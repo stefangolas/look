@@ -3281,3 +3281,34 @@ uncommitted - left for the orchestrator, no dispatch impact.
   touched. Growing the volume / clearing non-loop scratch is an owner call.
 - OPERATOR ACTION: did NOT reclaim, did NOT run the janitor. START FROM: `Get-PSDrive C`;
   `python loop/janitor.py status`; reclaim slot-2 `wt/target` (1.35 GB) once CT-202's slot is recycled.
+
+## [operator 2026-09-14T21:32Z] two workers suspected stalled - slots 1 (CT-000) and 5 (CT-202)
+
+- WHAT: slots 1 and 5 have live `cmd.exe` + `opencode.exe` children, but `loop/slots/1/events.jsonl` (1.0 KB)
+  and `loop/slots/5/events.jsonl` (0.75 KB) contain ONLY `step_start` records - zero tool calls - across
+  ~80 min (slot 1, pid 15292) and ~60 min (slot 5, pid 35484). Healthy peers emit tool events (slots 0/2:
+  42 KB / 168 KB). `slot_status.py` classifies slot 5 STALLED; slot 1 reads RUNNING only because the
+  `step_start` cadence (~15 min) keeps its event mtime under 15 min.
+- WHY HUMAN/ORCHESTRATOR: the workers are ALIVE, so the operator's "never restart a worker that is alive"
+  rule and the "stall vs slow model thinking" ambiguity block a kill/reset. If this is the API-402 class,
+  balance is human-owned (charter step 3b: do NOT resume). If it is a hung step, the correct action is
+  `run_packet --reset-only` then re-dispatch - the next operator should verify the two files are unchanged
+  and reset them.
+- START FROM: `Get-Content loop/slots/1/events.jsonl -Tail 8` and `loop/slots/5/events.jsonl -Tail 8`
+  (confirm still only `step_start`); `python loop/slot_status.py`. If unchanged, reset+redispatch.
+- CARRIED: CT dependency-order stall / CT-000 restore+land (slot 1 IS CT-000 - landing it is the wave
+  unblock; see the 18:03Z/18:27Z escalations).
+
+## [operator 2026-09-14T21:32Z] cargoq production server was DOWN at entry (restarted; guard still dead)
+
+- WHAT: `curl 127.0.0.1:8231/ping` refused; `netstat` showed no :8231 listener, but a stale cargoq TEST
+  server (python pid 28704 + launcher 3124, launched from `%TEMP%\opencode\cargoq-test`) was listening on
+  :8232. The production server had died silently; `fallback.log` last DIRECT entry 14:01 predates it.
+- OPERATOR ACTION: restarted the production server detached via `Invoke-CimMethod Win32_Process Create`
+  (`C:\Program Files\PyManager\python.exe loop\cargoq\server.py`) -> pid 30532; ping ok. Did NOT kill the
+  :8232 test server (not clearly mine to reap).
+- WHY HUMAN/ORCHESTRATOR: the watchdog/supervisor that should restart cargoq is DEAD (carried since
+  2026-09-10), so cargoq can silently die again mid-wave and put the machine back in the spike-overlap
+  regime. Reviving the supervisor/watchdog guard is the durable fix.
+- START FROM: `loop/watchdog.py` / `loop/supervisor.py`; `loop/supervisor.log`; `loop/watchdog.lock`
+  (stale pid).

@@ -12078,3 +12078,49 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   packets; dead substrate stack; cargoq 0xC0000139 DLL/PATH class.
 - Leaving: HEAD `87530f6` + this cycle's STATE/log/escalation commit; 2 workers running; CT-000 recovery
   JSON in TEMP; PACKETS.jsonl untouched.
+
+## [operator 2026-09-14T21:32Z] cycle report - cargoq production server was DOWN (restarted); two workers suspected stalled
+
+- BOARD: 4 workers claimed (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW pid 34296, events 2.0 min, 42 KB,
+  progressing / slot 1 CT-000-ATLAS-CONTRACT-SHIM pid 15292, events 7.6 min, 1.0 KB, ONLY step_start, no tool
+  calls in ~80 min / slot 2 CT-101-SELECTOR-SEMANTICS pid 5640, events 1.9 min, 168 KB, progressing / slot 5
+  STALLED CT-202-GRAPH-CORE pid 35484, events 14.1 min, 0.75 KB, ONLY step_start, no tool calls in ~60 min) /
+  0 landed-this-cycle / 4 FINISHED landed residue (slots 3/4/6/7) / 0 unblocked / 0 registry flips / 0
+  dispatched-live. All @base `8f03800`. HEAD `8f03800`. Board re-derived by command.
+- HEALTH (step 1): heartbeat exactly 1 (27872; the `-match` count of 2 was this operator's own query shell,
+  confirmed by CommandLine). operator_runner 1 (27876; likewise). watchdog/supervisor/overnight 0 (carried
+  dead, not restarted). **cargoq production server was DOWN at entry** - `curl 127.0.0.1:8231/ping` refused;
+  netstat showed no :8231 listener, but a stale TEST server on :8232 (python pid 28704, launcher 3124, from
+  `%TEMP%\opencode\cargoq-test`) was resident. Restarted the production server detached via
+  `Invoke-CimMethod Win32_Process Create` -> pid 30532; ping now `{"ok":true,"queued":0,"running":false}`.
+  Disk 21.48 GB free (ABOVE the 15 GB goal). RAM 2.9 GB free (below 3). No `%TEMP%/look-verify-baseline-*`
+  leaks. fallback.log last DIRECT 14:01 (carried).
+- LAND (step 2): NONE. Worker commits e6553db/3c2109b/ee97499/713f205/5cf4811 are ancestors of HEAD
+  (`git merge-base --is-ancestor` exit 0 each). Slot 4 F1-AUTHORING-ARMS is LANDED-WITH-FINDINGS (not DONE).
+  Nothing landable.
+- UNBLOCK (step 3): slots 1 and 5 are suspected stalls - live opencode children, but `events.jsonl` holds
+  ONLY `step_start` records (1.0 KB / 0.75 KB) with zero tool calls across ~80/~60 min, while slots 0/2 emit
+  tool events normally (42 KB / 168 KB). Did NOT kill/reset/redispatch any worker: the workers are alive,
+  stall-vs-model-thinking is ambiguous, and the API-402 class is human-owned. Escalated with the evidence and
+  a next-cycle reset recommendation.
+- REGISTRY (step 4): re-derived READ-ONLY (380 unique, last-wins): 275 DONE / 93 READY / 10 BLOCKED / 2
+  SUPERSEDED. NO mechanical flip. Verified the 3 candidate BLOCKED rows by command: DEF-SEEDRAY-B needs
+  DEF-SEEDRAY-A = READY; DEF-TESS-ANALYTIC-SEAM needs DEF-VENDOR-FIXTURES = READY; TOR-C needs
+  ADM-001-ADAPTER / ADM-002-CERTIFICATES = both READY (not landed). BG-CK-SPLINE-CENSUS deps landed but
+  owner-cancelled. NOT edited.
+- DISPATCH (step 5): did NOT run live - heartbeat 27872 owns dispatch (last cycle 17:21:51 local, ~9 min old,
+  cycling) and manual+heartbeat is the documented double-dispatch race; RAM is also below the 3 GB floor.
+  `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (3 running, 4 free); slot-assigned packets: 6`;
+  would dispatch CT-102-FALLBACK-LAWS -> slot 3; the other 5 clash on `truck123d/src/bd_bridge.rs`.
+- KEY FIND: the heartbeat re-dispatched the CT wave ~20:11Z (slots 0/1/2) and CT-202 at 20:31Z (slot 5)
+  against the still-UNLANDED CT-000 - and slot 1 IS CT-000 itself, one of the two stalled workers. The
+  carried dependency-order escalation (restore+land CT-000 first) is unchanged and now compounded by the
+  two stalls.
+- STATE (step 6): prepended the [operator 2026-09-14T21:32Z] LATEST GROUND TRUTH block + labeled "State of
+  the machine, as left" bullets. Traps/history untouched.
+- ESCALATIONS (step 7): 2 new - (1) slots 1/5 suspected stalled (no tool calls; reset next cycle if still
+  frozen); (2) cargoq production server was down at entry and was restarted, but the supervisor/watchdog
+  guard is still dead so it can silently die again. Carried: CT dependency-order stall / CT-000 restore+land;
+  stale cargoq TEST server on :8232; dead substrate stack (watchdog/supervisor/overnight).
+- Leaving: HEAD `8f03800` + this cycle's STATE/log/escalation commit; cargoq UP (pid 30532); PACKETS.jsonl
+  untouched; live workers untouched.

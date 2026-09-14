@@ -75,6 +75,39 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T21:32Z]: 4 workers claimed (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW
+> pid 34296, events 2.0 min, 42 KB, progressing; slot 1 CT-000-ATLAS-CONTRACT-SHIM pid 15292, events 7.6 min,
+> 1.0 KB, **only `step_start` events, NO tool calls in ~80 min = suspected API/step stall**; slot 2
+> CT-101-SELECTOR-SEMANTICS pid 5640, events 1.9 min, 168 KB, progressing; slot 5 STALLED CT-202-GRAPH-CORE
+> pid 35484, events 14.1 min, 0.75 KB, only `step_start`, NO tool calls in ~60 min = suspected stall). Slots
+> 3/4/6/7 FINISHED landed residue. All @base 8f03800. HEAD `8f03800` (new owner commit: untracked-file CONTENT
+> archive at slot reset). Board re-derived by command.
+> **LANDABLE: NONE.** Worker commits e6553db/3c2109b/ee97499/713f205/5cf4811 all ancestors of HEAD
+> (`git merge-base --is-ancestor` exit 0 each); slot 4 LANDED-WITH-FINDINGS.
+> **UNBLOCK:** slots 1/5 suspected stuck (live opencode children, but zero tool events). Did NOT
+> kill/reset/redispatch (alive; stall-vs-model-thinking is ambiguous; the API-402 class is human-owned) ->
+> escalated for the next cycle to reset if still frozen.
+> **REGISTRY (step 4):** re-derived READ-ONLY (380 unique, last-wins): 275 DONE / 93 READY / 10 BLOCKED /
+> 2 SUPERSEDED. NO mechanical flip: the 3 candidate BLOCKED rows have deps still READY (DEF-SEEDRAY-A,
+> DEF-VENDOR-FIXTURES, ADM-001-ADAPTER, ADM-002-CERTIFICATES all READY, NOT landed); BG-CK-SPLINE-CENSUS
+> owner-cancelled; rest needs=[]/None. NOT edited.
+> **DISPATCH (step 5):** did NOT run live (heartbeat 27872 owns dispatch; last cycle 17:21:51 local, ~9 min
+> old, cycling; manual+heartbeat = the documented double-dispatch race). `dispatch_ready --dry-run
+> --max-workers=4` = `slots: 8 (3 running, 4 free); slot-assigned packets: 6`; would dispatch
+> CT-102-FALLBACK-LAWS -> slot 3; the other 5 clash on `truck123d/src/bd_bridge.rs`.
+> **HEALTH:** heartbeat exactly 1 (27872; the `-match` 2 was this operator's own query shell);
+> operator_runner 1 (27876; likewise). watchdog/supervisor/overnight 0 (carried dead, not restarted).
+> **cargoq was DOWN at entry** (ping refused; 8231 not listening; a stale TEST server on 8232 pid 28704 is
+> resident) -> restarted the production server detached via WMI `Win32_Process Create` (pid 30532, ping ok,
+> queued 0, running false). Disk 21.48 GB free (ABOVE the 15 GB goal). RAM 2.9 GB free (below 3). No
+> `%TEMP%/look-verify-baseline-*` leaks. fallback.log quiet (last DIRECT 14:01, carried).
+> **KEY FIND:** the heartbeat re-dispatched the CT wave at ~20:11Z (slots 0/1/2) and CT-202 at 20:31Z (slot 5)
+> against the still-UNLANDED CT-000; slot 1 IS CT-000 itself and is one of the two stalled workers. The
+> dependency-order escalation (CT-000 restore+land first) is unchanged and now compounded by the two stalls.
+> **OPERATOR ACTION:** health sweep (restarted cargoq); re-derived landability (none); registry read-only (no
+> flip); did NOT run live dispatch; did NOT touch any live worker or the dirty files. STATE + log +
+> escalations written. Leaving: HEAD `8f03800` + this cycle's commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T18:27Z]: 2 RUNNING (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW
 > pid 3644, events 1.0 min; slot 1 CT-102-FALLBACK-LAWS pid 32448, events 0.6 min; both @base 87530f6) /
 > 0 landed-this-cycle / 1 FINISHED BLOCKED (slot 2 CT-202-GRAPH-CORE, RESULT BLOCKED, branch @base, no
@@ -1009,6 +1042,20 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-14T21:32Z] board: 4 workers claimed (slot 0 FHC-G16 pid 34296 / slot 1 CT-000 pid 15292 /
+  slot 2 CT-101 pid 5640 / slot 5 STALLED CT-202 pid 35484), all @base 8f03800; slots 3/4/6/7 FINISHED landed
+  residue / 0 landed-this-cycle / 0 unblocked / 0 registry flips / 0 dispatched-live; HEAD `8f03800`.
+- [operator 2026-09-14T21:32Z] suspected worker stalls: slots 1 (CT-000) and 5 (CT-202) have only
+  `step_start` events (1.0 KB / 0.75 KB) and ZERO tool calls in ~80/~60 min; slots 0/2 progressing (42/168 KB).
+  Did NOT kill (alive; ambiguous API stall). Escalated for reset next cycle if still frozen.
+- [operator 2026-09-14T21:32Z] health: heartbeat 1 (27872; `-match` 2 = operator's own shell);
+  operator_runner 1 (27876; likewise); watchdog/supervisor/overnight 0 (carried dead). **cargoq was DOWN
+  (8231 not listening; stale TEST server on 8232 pid 28704) -> restarted production detached via WMI
+  Create pid 30532, ping ok.** Disk 21.48 GB free (above 15 GB goal); RAM 2.9 GB free (below 3). No baseline
+  leaks. fallback.log last DIRECT 14:01 (carried).
+- [operator 2026-09-14T21:32Z] DIRT carried: `truck123d/tests/rdef_m2_sandwich.rs` enumerate refactor +
+  dirty `loop/cargoq/server.log`; untracked `benchmarks/*` + `loop/baselines/*` + large `scratch/*` set.
 
 - [operator 2026-09-14T18:27Z] board: 2 RUNNING (slot 0 FHC-G16 pid 3644 / slot 1 CT-102 pid 32448, both
   @base 87530f6) / 0 landed-this-cycle / 1 FINISHED BLOCKED (slot 2 CT-202, RESULT BLOCKED, no work) / 5
