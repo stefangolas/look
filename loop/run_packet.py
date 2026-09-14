@@ -285,16 +285,41 @@ def archive_and_reset(slot_root, wt, dirty):
     """Archive a dead run's edits to a patch beside the slot, then hard-reset
     the worktree. Shared by the --reset dispatch path and --reset-only; the
     archive exists because a run that got far enough to edit files is evidence
-    about the packet even when it is not usable code."""
+    about the packet even when it is not usable code.
+
+    Untracked files are archived WITH CONTENT into a companion
+    abandoned-<stamp>-untracked/ directory (git diff HEAD sees only tracked
+    files). The name-only listing that preceded this was paid for twice on
+    2026-09-14: CT-000's complete, cargo-check-green implementation
+    (truck123d/src/atlas/ + atlas_fixtures.rs, all untracked) was destroyed by
+    the heartbeat's re-fork while the abandoned patch held a 447 B tracked
+    lib.rs line. --exclude-standard honors .gitignore, so wt/target and other
+    ignored junk never enter the archive."""
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
     archive = slot_root / f"abandoned-{stamp}.patch"
     diff_res = subprocess.run(['git', '-C', str(wt), 'diff', 'HEAD'], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    untracked = git_lines(wt, 'ls-files', '--others', '--exclude-standard')
+    untracked_dir = slot_root / f"abandoned-{stamp}-untracked"
+    copied = 0
+    if untracked:
+        untracked_dir.mkdir(exist_ok=True)
+        for rel in untracked:
+            src = Path(wt) / rel
+            if not src.is_file():
+                continue  # a deleted-then-listed race; the name stays recorded below
+            dst = untracked_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            copied += 1
     with archive.open('w', encoding='utf-8', newline='\n') as f:
         f.write(diff_res.stdout)
-        untracked = git_lines(wt, 'ls-files', '--others', '--exclude-standard')
         if untracked:
-            f.write("\n# untracked, not captured above:\n# " + "\n# ".join(untracked))
-    print(f"archived {len(dirty)} abandoned change(s) to {archive}")
+            where = (f"content archived in {untracked_dir.name}/" if copied
+                     else "content NOT captured (files vanished mid-archive)")
+            f.write(f"\n# untracked ({copied} file(s), {where}):\n# "
+                    + "\n# ".join(untracked))
+    print(f"archived {len(dirty)} abandoned change(s) to {archive}"
+          + (f" + {copied} untracked file(s) to {untracked_dir.name}/" if copied else ""))
     subprocess.run(['git', '-C', str(wt), 'reset', '--hard', 'HEAD'], capture_output=True, text=True, encoding='utf-8', errors='replace')
     subprocess.run(['git', '-C', str(wt), 'clean', '-fd', '-e', 'PACKET.md'], capture_output=True, text=True, encoding='utf-8', errors='replace')
 
