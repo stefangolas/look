@@ -75,6 +75,50 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [main session, owner-directed, 2026-09-14 ~18:10 local]: THE
+> INCIDENT SESSION. Zero loop landings since 06:54 (FHC-G8/G9); FHC-G15 shipped
+> owner-direct 12:03. The afternoon was a six-failure supervision cascade, all in
+> the HARNESS, zero in packet code. Root causes now FIXED and COMMITTED
+> (`8f03800` + `9860229`, both with full reasoning): (1) slot resets archived
+> untracked file NAMES not CONTENT - CT-000's finished green implementation was
+> destroyed by a heartbeat re-fork 13:58; archiver now captures content
+> (already paid off: saved CT-102's atlas/laws.rs at 14:40). (2) An
+> alive-but-cargoq-blocked worker was misread as a dead dispatch and reset under
+> itself - slot ownership guards (loop/slot_guard.py: refuse_if_worker_alive
+> inside run_packet reset+dispatch and new_slot re-fork), WAITING_CARGO state in
+> slot_status, per-packet atomic claims in dispatch_ready (loop/claims/). (3)
+> cargoq queue head wedged by a hung test binary holding the inherited stdout
+> pipe - every job now runs in a kill-on-close Job Object; timeout terminates
+> the whole tree via TerminateJobObject. (4) RAM below floor all afternoon
+> killed workers (0xc0000409) - cargoq now has a RAM admission gate
+> (CARGOQ_MIN_FREE_GB=3.0: jobs HOLD below it; verified live). (5) multiple
+> servers could bind 8231 (SO_REUSEADDR) - exclusive bind. (6) THE OPERATOR
+> RUNNER REVERTED THE MAIN SESSION'S UNCOMMITTED HARNESS WORK at 21:32Z (its
+> git hygiene treated it as dirt) - OWNER DIRECTIVE: the operator loop must not
+> run while a main session is active. Implemented as loop/MAIN_SESSION_ACTIVE
+> (fresh lock < 4 h = skip cycle) checked in operator_runner.ps1; the runner
+> (27876) was KILLED at ~18:00 local by owner order and is NOT running. The
+> main session MUST refresh or delete MAIN_SESSION_ACTIVE when done. The
+> 21:58Z operator block below predates the fix package. **Machinery now**:
+> cargoq UP on fixed code (gate live; note free RAM ~2.5-3.5 GB means jobs
+> HOLD at the gate - the machine's baseline grew: steam/signal/webview/
+> dropbox residents; owner may want to trim). Watchdog RESTARTED (pid 29904,
+> first run since 09-10; lease-aware). Heartbeat alive (dispatch path
+> guarded). **Board**: slots 0/2 workers were reaped (wedged >20 min, no
+> lease, no work at base); slot 1 CT-000 died 3rd time; slot 5 CT-202
+> FINISHED BLOCKED at base; nothing landable at last board check. **Tests**:
+> selftest_slot_guard 12/12 PASS, selftest_dispatch PASS, py_compile clean.
+> **CT-000 recovery payload**: two verified copies (%TEMP%/opencode/
+> ct000-recovery.json + loop/slots/2/recovery/) - still UNAPPLIED; next
+> session: restore into a fresh CT-000 attempt or land directly. **Remaining
+> edge cases (known, accepted)**: pid-recycling can read a recycled pid as
+> ALIVE (conservative: refuses a reset, operator investigates); a fresh
+> lease after worker death blocks reset up to 50 min (orphaned cargo may
+> live); dispatch_ready releases claims only on its own paths - manual
+> orchestrator landings should release_claim. **The meta trap**: commit
+> harness changes IMMEDIATELY; two agents git-operating one worktree without
+> a lock is how the package was almost lost twice.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T21:58Z]: 1 RUNNING (slot 1 FHC-G16-ADMISSION-PAIRS-NARROW
 > pid 38088, events 4.6 min, 873 KB, progressing) / 0 landed-this-cycle / 2 IDLE-DEAD (slot 0 FHC-G16
 > pid 34296 and slot 2 CT-101 pid 5640, both workers died ~17:52:40/17:52:10 local mid-step, events static,

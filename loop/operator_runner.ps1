@@ -33,6 +33,26 @@ while ($true) {
         }
         Set-Content -LiteralPath $PIDFILE -Value "$PID"
 
+        # OWNER DIRECTIVE 2026-09-14: the operator loop must not run while
+        # a main (interactive) session is active. Its git hygiene reverted
+        # the main session's uncommitted harness work once already (the
+        # 21:32Z revert of the slot-ownership package) - two agents doing
+        # git operations on one worktree is the failure mode. The main
+        # session creates loop/MAIN_SESSION_ACTIVE and refreshes or deletes
+        # it when done; a lock older than 4 h is a crashed session and the
+        # operator proceeds.
+        $MAINLOCK = "C:\Users\stefa\look\loop\MAIN_SESSION_ACTIVE"
+        if (Test-Path $MAINLOCK) {
+            $ageMin = ((Get-Date) - (Get-Item $MAINLOCK).LastWriteTime).TotalMinutes
+            if ($ageMin -lt 240) {
+                Log ("GUARD: main session active (lock {0:N0} min old) - skipping cycle" -f $ageMin)
+                Start-Sleep -Seconds 1200
+                continue
+            } else {
+                Log ("GUARD: main-session lock stale ({0:N0} min) - treating as crashed, proceeding" -f $ageMin)
+            }
+        }
+
         Log "CYCLE START - spawning operator agent (deepseek-v4-flash, timeout 15 min)"
 
         # Spawn the agent via -EncodedCommand (no quoting issues): the child
