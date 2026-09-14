@@ -75,6 +75,16 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T17:36Z] (supersedes the 17:32Z block below): **DISPATCH
+> RECOVERED.** Disk rose 7.1 -> 9.96 GB free (above the 8 GB floor); re-ran LIVE `dispatch_ready
+> --max-workers=4` -> `dispatched 3`. **3 RUNNING**: slot 0 FHC-G17-TRIM-PRISM-EXTRUDE-ADMISSION (pid
+> 28064), slot 1 CT-000-ATLAS-CONTRACT-SHIM (pid 7276), slot 2 CT-101-SELECTOR-SEMANTICS (pid 15812);
+> all @base edfbcea, no work yet. HEAD `edfbcea`. The disk "blocker" in the 17:32Z block was transient.
+> **Slots 3/4 dispatch FAILED** (not disk): `new_slot` -> `git checkout -B` aborted on untracked
+> `CONTEXT.md`/`PACKET.md` left in `loop/slots/3/wt` and `loop/slots/4/wt` (the untracked-not-archived
+> trap) -> CT-102/CT-202 not started. Heartbeat 27872 (`--max-workers=3`) will see 3 running and
+> dispatch 0 at its next cycle. Escalated: the dirty-worktree dispatch defect.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T17:32Z]: 0 RUNNING / 0 landed-this-cycle / 1 FINISHED
 > SPEC_GAP residue (slot 0, FHC-G16-ADMISSION-PAIRS-NARROW, DONE_WITH_SPEC_GAP) / 7 FINISHED landed
 > residue (slots 1-7) / 0 unblocked / 0 registry flips / 0 dispatched-live. HEAD `dc6687c`. Board
@@ -936,6 +946,11 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## State of the machine, as left
 
+- [operator 2026-09-14T17:36Z] board: **3 RUNNING** (slot 0 FHC-G17 pid 28064 / slot 1 CT-000 pid 7276 /
+  slot 2 CT-101 pid 15812, all @base edfbcea) / 0 landed-this-cycle / 1 FINISHED SPEC_GAP residue (slot 0
+  now overwritten by the FHC-G17 dispatch) / 0 unblocked / 0 registry flips / **dispatched-live 3**; HEAD
+  `edfbcea`. Disk recovered to 9.96 GB free -> re-ran live dispatch; succeeded. Slots 3/4 dispatch failed
+  on untracked CONTEXT.md/PACKET.md in their worktrees (escalated).
 - [operator 2026-09-14T17:32Z] board: 0 RUNNING / 0 landed-this-cycle / 1 FINISHED SPEC_GAP residue
   (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW, DONE_WITH_SPEC_GAP) / 7 FINISHED landed residue (slots 1-7)
   / 0 unblocked / 0 registry flips / 0 dispatched-live; HEAD `dc6687c`. Board re-derived by command.

@@ -11987,3 +11987,14 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   "State of the machine, as left" bullets. Traps/history untouched.
 - Leaving: HEAD `dc6687c` + this cycle's STATE/log/escalation commit; 0 live workers; PACKETS.jsonl
   untouched.
+
+### [operator 2026-09-14T17:36Z] addendum - dispatch recovered (supersedes the 17:32Z "blocker")
+
+- Disk rose 7.1 -> 9.96 GB free between the step-1 measurement and the step-5 re-run (transient). Re-ran
+  LIVE `dispatch_ready --max-workers=4` -> `dispatched 3`: slot 0 FHC-G17-TRIM-PRISM-EXTRUDE-ADMISSION
+  (pid 28064), slot 1 CT-000-ATLAS-CONTRACT-SHIM (pid 7276), slot 2 CT-101-SELECTOR-SEMANTICS (pid
+  15812), all @base edfbcea, 0 work yet.
+- Slots 3/4 (CT-102-FALLBACK-LAWS, CT-202-GRAPH-CORE) FAILED to start: `new_slot` -> `git checkout -B`
+  aborted because `loop/slots/3/wt` and `loop/slots/4/wt` carry untracked `CONTEXT.md`/`PACKET.md` (the
+  untracked-not-archived trap). Escalated; did NOT delete the harness files.
+- STATE corrected with the 17:36Z block; HEAD now `edfbcea`. The 17:32Z "disk blocker" was transient.

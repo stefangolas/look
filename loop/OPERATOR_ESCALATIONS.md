@@ -3176,3 +3176,16 @@ uncommitted - left for the orchestrator, no dispatch impact.
   fix = wire the extremes-survive bbox gate through `admit_swept_pair`. Not landable by the operator.
 - OPERATOR ACTION: did NOT land, did NOT reset/redispatch (a DONE implementation already landed at slot 1).
 - START FROM: `loop/slots/0/RESULT.json` + `loop/packets/FHC-G16-ADMISSION-PAIRS-NARROW.md`.
+
+## [operator 2026-09-14T17:36Z] new_slot fails on untracked CONTEXT.md/PACKET.md left in slot worktrees
+
+- WHAT: live dispatch of CT-102-FALLBACK-LAWS -> slot 3 and CT-202-GRAPH-CORE -> slot 4 failed with
+  `git checkout -B packet/<ID> failed in loop/slots/N/wt: Your local changes to the following files would
+  be overwritten: CONTEXT.md PACKET.md`. Both slot worktrees carry stale untracked harness artifacts from
+  earlier packets, so `new_slot`'s branch checkout aborts. Disk was NOT the cause (9.96 GB free).
+- WHY HUMAN/ORCHESTRATOR: the fix is in `new_slot.py`/`run_packet.py` (clean or archive untracked harness
+  files before `checkout -B`) - harness code the operator may not edit. The charter landmine says never
+  commit those files from a slot worktree, so the operator did NOT delete or commit them.
+- OPERATOR ACTION: dispatched 3 (cap 4 reached); did NOT touch slots 3/4; reported.
+- START FROM: `loop/slots/3/wt` + `loop/slots/4/wt` (`git status`), then `loop/new_slot.py`'s
+  `checkout -B` path; the next dispatch of CT-102/CT-202 will hit this again.
