@@ -37,6 +37,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import slot_guard  # noqa: E402
+
 sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -195,6 +198,15 @@ def redispatch(slot_dir, slot_no, reason):
     if pid:
         kill_tree(pid)
         time.sleep(3)
+        # Ownership guarantee: never redispatch on top of a worker that
+        # survived the kill. run_packet's own reset guard would refuse the
+        # reset, but by then the attempt record would already have been
+        # disturbed -- abort here, visibly, instead.
+        if slot_guard.pid_alive(pid):
+            log(f"CRITICAL slot {slot_no}: worker pid {pid} SURVIVED "
+                f"kill_tree; NOT redispatching (the reset guard would "
+                f"refuse) - orchestrator must inspect")
+            return
     argv = [sys.executable, str(ROOT / "loop" / "run_packet.py"),
             "--slot", str(slot_no), "--packet", packet]
     if strategy == "resume":
@@ -398,6 +410,18 @@ def main():
                     continue
                 alive = pid_alive(info["pid"])
                 if alive:
+                    # A worker inside a cargo invocation (queued or DIRECT)
+                    # holds a fresh cargoq-wait lease and is silent in
+                    # events.jsonl without being wedged. Killing it produced
+                    # the 2026-09-14 CT-102 orphan/duplicate. cargoq's own
+                    # per-job timeout unblocks it; wait for that.
+                    if slot_guard.lease_fresh(slot_dir):
+                        log(f"WAIT slot {slot_no}: pid {info['pid']} silent "
+                            f"{int(stagnant)}s but holds a fresh cargoq "
+                            f"wait lease - blocked on a cargo invocation, "
+                            f"not wedged; leaving it alone")
+                        memory["seen"][key]["since"] = time.time()
+                        continue
                     redispatch(
                         slot_dir, slot_no,
                         f"wedged (pid {info['pid']} alive, events stagnant "

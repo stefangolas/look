@@ -19,6 +19,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import slot_guard  # noqa: E402
 
 CREATE_NO_WINDOW = 0x08000000
 
@@ -294,7 +295,14 @@ def archive_and_reset(slot_root, wt, dirty):
     (truck123d/src/atlas/ + atlas_fixtures.rs, all untracked) was destroyed by
     the heartbeat's re-fork while the abandoned patch held a 447 B tracked
     lib.rs line. --exclude-standard honors .gitignore, so wt/target and other
-    ignored junk never enter the archive."""
+    ignored junk never enters the archive."""
+    # Ownership guard, FIRST and inside the operation so no caller can
+    # bypass it: a slot whose worker pid is alive -- or that holds a fresh
+    # cargoq-wait lease (worker inside a cargo invocation, silent in
+    # events.jsonl) -- must never be reset or re-forked. 2026-09-14: the
+    # CT-102 worker blocked on a wedged cargoq was misread as a dead
+    # dispatch and reset under itself; the duplicate landed on slot 5.
+    slot_guard.refuse_if_worker_alive(slot_root, "reset")
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
     archive = slot_root / f"abandoned-{stamp}.patch"
     diff_res = subprocess.run(['git', '-C', str(wt), 'diff', 'HEAD'], capture_output=True, text=True, encoding='utf-8', errors='replace')
@@ -411,6 +419,13 @@ def main():
             sys.exit(f"slot {args.slot} has {len(dirty)} uncommitted change(s) from an earlier run. "
                       "Inspect them, or pass --reset to archive and discard them before dispatching.")
         archive_and_reset(slot_root, wt, dirty)
+
+    # Ownership guard on the dispatch path itself: a slot whose worker is
+    # alive (or inside a cargo invocation) must never receive a second
+    # worker, even when the worktree is clean -- the clean case is exactly
+    # how the 2026-09-14 CT-102 duplicate happened (worker blocked on
+    # cargoq, no edits yet, looked free).
+    slot_guard.refuse_if_worker_alive(slot_root, "dispatch onto")
 
     # The packet is copied into the worktree and the prompt points at it,
     # rather than being passed as the prompt itself (S2). A packet is ~9 KB

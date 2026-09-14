@@ -27,6 +27,9 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import slot_guard  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QUEUE = os.path.join(ROOT, "loop", "cargoq")
 
@@ -97,6 +100,110 @@ def rows():
 
 
 LANDED_RE = re.compile(r"landed [0-9a-f]{7,}")
+
+
+# ---------------------------------------------------------------------------
+# Per-packet dispatch claims (file-based, atomic via O_CREAT|O_EXCL).
+#
+# The 2026-09-14 CT-102 incident: two dispatch decisions for one packet were
+# both able to run because ownership lived only in volatile slot_state
+# classification. A claim file is created EXCLUSIVELY before any dispatch of
+# a packet and is released only when the attempt reaches a terminal state
+# (RESULT adjudicated / packet landed) or when the owning worker is
+# confirmed dead AND its work has been archived. A claim whose owning pid is
+# dead and whose slot holds no live worker or fresh cargoq lease is stale
+# and may be taken over. Paid again 2026-09-14 ~21:30Z: the parallel
+# operator agent's git hygiene REVERTED this file's uncommitted guard
+# edits, silently re-arming the bug -- commit harness changes immediately.
+# ---------------------------------------------------------------------------
+
+CLAIMS_DIR = os.path.join(ROOT, "loop", "claims")
+
+
+def claim_path(packet_id):
+    safe = packet_id.replace("/", "_")
+    return os.path.join(CLAIMS_DIR, safe + ".claim.json")
+
+
+def claim_packet(packet_id, slot, owner="dispatch_ready"):
+    """Atomically become this packet's dispatch owner. Returns
+    (True, None) on success, (False, existing_claim_dict) if a live claim
+    exists. A stale claim (dead pid, dead-or-absent slot worker, no fresh
+    cargoq lease) is taken over."""
+    os.makedirs(CLAIMS_DIR, exist_ok=True)
+    existing = read_claim(packet_id)
+    if existing is not None:
+        if claim_live(existing):
+            return False, existing
+        try:
+            os.unlink(claim_path(packet_id))
+        except OSError:
+            pass
+    claim = {"packet": packet_id, "slot": slot, "owner": owner,
+             "pid": None, "since": time.time()}
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    try:
+        fd = os.open(claim_path(packet_id), flags)
+    except FileExistsError:
+        return False, read_claim(packet_id)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(claim, f)
+    return True, None
+
+
+def read_claim(packet_id):
+    try:
+        with open(claim_path(packet_id), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def claim_live(claim):
+    """A claim owns the packet while its slot is owned (live worker pid or
+    fresh cargoq lease) or its recorded dispatch pid is alive. A slot with
+    a RESULT.json is terminal-pending: the claim still holds -- re-dispatch
+    under a finished-but-unadjudicated attempt is the duplicate class this
+    file exists to prevent."""
+    if not isinstance(claim, dict):
+        return False
+    slot = claim.get("slot")
+    if slot is not None:
+        slot_root = os.path.join(ROOT, "loop", "slots", str(slot))
+        if slot_guard.slot_owned(slot_root):
+            return True
+        for res in (os.path.join(slot_root, "outbox", "RESULT.json"),
+                    os.path.join(slot_root, "wt", "RESULT.json")):
+            if os.path.isfile(res):
+                return True
+    pid = claim.get("pid")
+    return bool(pid) and slot_guard.pid_alive(pid)
+
+
+def release_claim(packet_id):
+    try:
+        os.unlink(claim_path(packet_id))
+    except OSError:
+        pass
+
+
+def claim_record_worker(packet_id, slot):
+    """After a successful dispatch, record the worker pid in the claim so
+    staleness checks are precise."""
+    claim = read_claim(packet_id)
+    if claim is None:
+        return
+    claim["slot"] = slot
+    try:
+        with open(os.path.join(ROOT, "loop", "slots", str(slot),
+                               "worker.pid"), encoding="ascii") as f:
+            claim["pid"] = int(f.read().strip())
+    except (OSError, ValueError):
+        pass
+    tmp = claim_path(packet_id) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(claim, f)
+    os.replace(tmp, claim_path(packet_id))
 
 
 def landed(r):
@@ -538,10 +645,20 @@ def slot_states():
                         res_id = "?unreadable"
                 if parts[2] == "RUNNING" or res_id == pkt:
                     assigned.add(pkt)
+                elif slot_guard.slot_owned(
+                        os.path.join(ROOT, "loop", "slots", parts[1])):
+                    # Alive worker pid or fresh cargoq wait lease: the
+                    # attempt owns this slot even though events are stale
+                    # and no RESULT exists. 2026-09-14: an alive-but-quiet
+                    # worker (blocked on a wedged cargoq) was classified a
+                    # dead dispatch and the packet re-dispatched elsewhere,
+                    # producing two live workers on CT-102.
+                    assigned.add(pkt)
                 else:
-                    # Stale RESULT from another packet (or none): garbage -
-                    # the filed copy lives in loop/results/. The slot is
-                    # free for THIS packet after the stale file goes.
+                    # Stale RESULT from another packet (or none), and the
+                    # slot provably holds no live worker: garbage - the
+                    # filed copy lives in loop/results/. The slot is free
+                    # for THIS packet after the stale file goes.
                     dead.add(pkt)
     return states, assigned, dead, slot_of
 
@@ -603,7 +720,9 @@ def main():
         if landed(r):
             # LANDED marker beats a stale READY status (session-51: 307
             # was re-dispatched onto a slot minutes after its merge
-            # because only the status field was read).
+            # because only the status field was read). Its claim, if any,
+            # is litter now.
+            release_claim(r["id"])
             continue
         if r["id"] in assigned:
             continue  # already in a slot (ground truth beats row status)
@@ -619,10 +738,18 @@ def main():
                       f"matching RESULT) - would reset + delete + redispatch")
                 continue
             if s:
-                sh([sys.executable, os.path.join(ROOT, "loop",
-                    "run_packet.py"), "--slot", s, "--reset-only",
-                    "--packet", os.path.join(ROOT, "loop", "packets",
-                    r["id"] + ".md")])
+                reset = sh([sys.executable, os.path.join(ROOT, "loop",
+                            "run_packet.py"), "--slot", s, "--reset-only",
+                            "--packet", os.path.join(ROOT, "loop", "packets",
+                            r["id"] + ".md")])
+                if reset.returncode != 0:
+                    # The reset guard refused: the slot's worker is alive
+                    # (the 2026-09-14 orphan class). This is not a dead
+                    # dispatch after all -- leave everything in place.
+                    print(f"  {r['id']}: reset REFUSED (slot {s} worker "
+                          f"alive or cargoq wait active) - leaving it "
+                          f"alone: {(reset.stderr or '').strip()[-200:]}")
+                    continue
                 res = os.path.join(ROOT, "loop", "slots", s, "wt",
                                    "RESULT.json")
                 if os.path.isfile(res):
@@ -656,6 +783,16 @@ def main():
         if "FAIL" in lint.stdout:
             print(f"  {r['id']}: LINT FAIL:\n{lint.stdout[-300:]}")
             continue
+        # All pre-flight checks passed: atomically claim the packet. In a
+        # dry-run never create the file (it would block the real dispatch).
+        ok, existing = ((True, None) if dry
+                        else claim_packet(r["id"], slot=slot_of.get(r["id"])))
+        if not ok:
+            print(f"  {r['id']}: claim held by slot "
+                  f"{existing.get('slot') if existing else '?'} "
+                  f"(pid {existing.get('pid') if existing else '?'} live "
+                  f"or RESULT pending) - not dispatching a duplicate")
+            continue
         slot = free.pop(0) if free else str(next_slot)
         next_slot = max(next_slot, int(slot) + 1)
         branch = "packet/" + r["id"]
@@ -666,14 +803,22 @@ def main():
         shared_target = os.environ.get(
             "LOOK_SHARED_TARGET",
             os.path.join(ROOT, "loop", "target-shared"))
-        sh([sys.executable, os.path.join(ROOT, "loop", "run_packet.py"),
-            "--slot", slot, "--reset-only", "--packet", pk],
-           env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
+        pre = sh([sys.executable, os.path.join(ROOT, "loop", "run_packet.py"),
+                  "--slot", slot, "--reset-only", "--packet", pk],
+                 env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
+        if pre.returncode != 0:
+            # The reset guard refused: this slot's worker is alive or
+            # inside a cargo invocation -- the slot is not actually free.
+            print(f"  {r['id']}: pre-dispatch reset REFUSED for slot "
+                  f"{slot}: {(pre.stderr or pre.stdout or '').strip()[-200:]}")
+            release_claim(r["id"])
+            continue
         ns = sh([sys.executable, os.path.join(ROOT, "loop", "new_slot.py"),
                  "--slot", slot, "--branch", branch],
                 env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
         if ns.returncode != 0:
             print(f"  {r['id']}: new_slot FAILED:\n{ns.stderr[-300:]}")
+            release_claim(r["id"])
             continue
         env_path = QUEUE + os.pathsep + os.environ.get("PATH", "")
         # LOOK_SHARED_TARGET (session-50 machinery, switched on 2026-09-13):
@@ -693,11 +838,13 @@ def main():
             r["status"] = "RUNNING"
             acted += 1
             running_writes |= writes
-            # The attempt itself was minted and claimed by run_packet.py in
-            # this same environment (item 2); the dispatcher's SQLite role in
-            # shadow mode is the lease reaper above.
+            # The dispatch claim now records the live worker pid: it stays
+            # the packet's owner until a terminal result, or until the pid
+            # is dead and the slot provably holds no live worker.
+            claim_record_worker(r["id"], slot)
         else:
             print(f"  {r['id']}: run_packet FAILED (see above)")
+            release_claim(r["id"])
     if state_conn is not None:
         state_conn.close()
     print(f"dispatched {acted}; workers now ~{busy + acted}/{max_workers}")

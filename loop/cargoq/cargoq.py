@@ -3,6 +3,12 @@
 Falls back to DIRECT execution when the server is unreachable (degraded
 to spike-overlap behavior, never wedged). Streams nothing live: the
 server buffers and returns the full output with the exit code.
+
+While inside a cargo invocation (queued OR direct) the shim holds a
+per-slot lease at loop/slots/<N>/cargoq-wait.json (when run from a slot
+worktree). slot_guard and slot_status read it so a worker blocked here
+-- and therefore silent in events.jsonl -- is reported WAITING_CARGO and
+can never be mistaken for a dead worker and reset.
 """
 import json
 import os
@@ -11,8 +17,23 @@ import sys
 import time
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import slot_guard  # noqa: E402
+
 PORT = int(os.environ.get("CARGOQ_PORT", "8231"))
 TIMEOUT = int(os.environ.get("CARGOQ_TIMEOUT", "2400"))
+
+
+def slot_root_of_cwd():
+    """The slot root when cwd is a slot worktree (.../loop/slots/<N>/wt),
+    else None (main-tree cargo holds no lease)."""
+    cwd = os.getcwd()
+    wt = os.path.basename(cwd)
+    parent = os.path.basename(os.path.dirname(cwd))
+    grand = os.path.basename(os.path.dirname(os.path.dirname(cwd)))
+    if wt == "wt" and parent.isdigit() and grand == "slots":
+        return os.path.dirname(cwd)
+    return None
 
 
 def direct():
@@ -46,21 +67,34 @@ def direct():
 
 
 def main():
-    body = json.dumps({"args": sys.argv[1:], "timeout": TIMEOUT,
-                       "cwd": os.getcwd()}).encode()
+    root = slot_root_of_cwd()
+    if root:
+        # Held for BOTH the queued and the DIRECT path: the semantic is
+        # "this worker is inside a cargo invocation", which is exactly
+        # when a silent events.jsonl must not read as a dead worker.
+        try:
+            slot_guard.write_lease(root, sys.argv[1:])
+        except OSError:
+            root = None  # a failed lease write must not break the build
     try:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{PORT}/run", data=body,
-            headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=TIMEOUT + 60) as r:
-            result = json.loads(r.read().decode())
-    except Exception:  # noqa: BLE001 - any server failure falls back
-        sys.stderr.write("[cargoq] server unreachable, running direct\n")
-        direct()
-        return
-    sys.stdout.write(result.get("stdout", ""))
-    sys.stderr.write(result.get("stderr", ""))
-    sys.exit(result.get("exit", 1))
+        body = json.dumps({"args": sys.argv[1:], "timeout": TIMEOUT,
+                           "cwd": os.getcwd()}).encode()
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{PORT}/run", data=body,
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=TIMEOUT + 60) as r:
+                result = json.loads(r.read().decode())
+        except Exception:  # noqa: BLE001 - any server failure falls back
+            sys.stderr.write("[cargoq] server unreachable, running direct\n")
+            direct()
+            return
+        sys.stdout.write(result.get("stdout", ""))
+        sys.stderr.write(result.get("stderr", ""))
+        sys.exit(result.get("exit", 1))
+    finally:
+        if root:
+            slot_guard.clear_lease(root)
 
 
 if __name__ == "__main__":

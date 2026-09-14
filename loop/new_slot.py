@@ -14,6 +14,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import slot_guard  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -148,6 +151,12 @@ def main():
             is_existing_worktree = same
 
     if is_existing_worktree:
+        # Ownership guard BEFORE anything destructive: the clean/checkout/
+        # reset below would destroy an alive worker's uncommitted work (the
+        # untracked-not-archived trap that destroyed CT-000) and can orphan
+        # the worker itself. Same guard lives in run_packet's reset; this is
+        # the second door into the same room.
+        slot_guard.refuse_if_worker_alive(slot_root, "re-fork")
         # Idempotent path: reuse the worktree and target dir, just repoint the
         # branch. -B creates the branch if it doesn't exist and force-resets
         # it to base_ref if it does -- this is the "reset rather than error"

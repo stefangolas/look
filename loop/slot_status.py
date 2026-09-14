@@ -20,6 +20,9 @@ import tempfile
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import slot_guard  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -233,7 +236,16 @@ def main():
         # label is what the STALLED mis-calibration already cost an hour to.
         toolchain_busy = any_cargo_running()
 
-        if alive and age_min is not None and age_min > args.stall_minutes:
+        # An active cargo invocation holds a fresh cargoq-wait lease: the
+        # worker is alive but silent (blocked on the HTTP call), which the
+        # age test alone reads as STALLED. 2026-09-14: that misread is the
+        # CT-102 orphan/duplicate incident. WAITING_CARGO is diagnostic and
+        # protective -- nothing may reset or kill the slot off this state.
+        waiting_cargo = slot_guard.lease_fresh(slot)
+
+        if alive and waiting_cargo:
+            state = 'WAITING_CARGO'
+        elif alive and age_min is not None and age_min > args.stall_minutes:
             state = 'DEAD?' if not toolchain_busy and age_min > 60 else 'STALLED'
         elif alive:
             state = 'RUNNING'
@@ -245,7 +257,7 @@ def main():
         pid_col = worker_pid if alive else '-'
         age_col = age_min if age_min is not None else '-'
         git_col = f"{branch}@{head}" + (' (=base, no work)' if no_work else '')
-        print("slot {:<3} {:<9} packet={:<28} pid={:<7} events={:>8} bytes, {} min old  changed={}  {}  git={}  attempt={}  exec={}  outcome={}".format(
+        print("slot {:<3} {:<13} packet={:<28} pid={:<7} events={:>8} bytes, {} min old  changed={}  {}  git={}  attempt={}  exec={}  outcome={}".format(
             slot.name, state, Path(packet).name, pid_col, size, age_col, dirty, result, git_col, attempt_id, execution_status, outcome))
 
         if args.disk:
@@ -254,6 +266,14 @@ def main():
             print(f"     target {outer:5.2f} GB   wt/target {inner:5.2f} GB{note}")
 
         if state == 'STALLED' and args.kill_stalled:
+            # STALLED is diagnostic; the kill is the only action it may
+            # trigger, and never on a slot whose worker is inside a cargo
+            # invocation (WAITING_CARGO took that case above -- it can only
+            # reach here if the lease expired, i.e. genuinely silent).
+            if slot_guard.lease_fresh(slot):
+                print(f"  NOT killing pid {worker_pid}: fresh cargoq wait "
+                      f"lease (worker inside a cargo invocation)")
+                continue
             subprocess.run(['taskkill', '/PID', str(worker_pid), '/F'], capture_output=True, text=True, encoding='utf-8', errors='replace')
             print(f"  killed pid {worker_pid} after {age_min} min of silence")
 
