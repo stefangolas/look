@@ -12038,3 +12038,43 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   FHC-G16 DONE_WITH_SPEC_GAP; CT-anchor dependency-order; RG-23/RG-9 absent packets; dead substrate stack.
 - Leaving: HEAD `edfbcea` + this cycle's STATE/log/escalation commit; 2 workers running; CT-000 recovery
   JSON in TEMP; PACKETS.jsonl untouched.
+
+## [operator 2026-09-14T18:27Z] cycle report - CT dependency-order stall now burning cycles; nothing landed/dispatched
+
+- BOARD: 2 RUNNING (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW pid 3644, events 1.0 min; slot 1
+  CT-102-FALLBACK-LAWS pid 32448, events 0.6 min; both @base 87530f6) / 0 landed-this-cycle / 1 FINISHED
+  slot 2 CT-202-GRAPH-CORE RESULT BLOCKED (no work) / 5 FINISHED landed residue (slots 3-7) / 0 unblocked /
+  0 registry flips / 0 dispatched-live. HEAD `87530f6`. Board re-derived by command.
+- HEALTH (step 1): heartbeat exactly 1 (27872; the `-match` count of 2 was this operator's own query shell -
+  confirmed by CommandLine). operator_runner 1 (27876). watchdog/supervisor/overnight 0 (carried dead, not
+  restarted). cargoq UP (ping ok, queued 0, running=true = slot 1's `test -p truck123d --test
+  atlas_fallback_laws`); `/stats` shows two `test -p truck123d --lib --locked` finished exit 3221225781
+  (0xC0000139, the gnullvm test-exe DLL/PATH class); `fallback.log` shows DIRECT cargo 13:50-14:01
+  (pre-restart bypass). Disk 4.65 GB free (BELOW the 8 GB floor); RAM 2.85 GB free (below 3). No
+  `%TEMP%/look-verify-baseline-*` leaks.
+- LAND (step 2): NONE. All worker commits (e6553db/3c2109b/ee97499/713f205/5cf4811) are ancestors of HEAD
+  (exit 0 each). Slot 2 CT-202 RESULT status BLOCKED; slot 4 LANDED-WITH-FINDINGS. Nothing landable.
+- UNBLOCK (step 3): NONE. Slots 0/1 RUNNING and progressing (events <2 min). Slot 2 is a FINISHED BLOCKED
+  residue, not a stuck worker. Only QUESTION.md is slot 5 (2026-09-05 residue). Did NOT reset/redispatch/
+  kill any live worker.
+- REGISTRY (step 4): re-derived READ-ONLY (380 unique): 275 DONE / 93 READY / 10 BLOCKED / 2 SUPERSEDED.
+  All 10 BLOCKED owner/semantic parked; no mechanical flip. The CT-103/200/201 `\bmod atlas\b` floor-1-vs-0
+  anchor failures are the CT-000 dependency artifact, NOT anchor rot -> did NOT re-measure (that would set
+  the floor to 0 and defeat the dependency gate). NOT edited.
+- DISPATCH (step 5): did NOT run live (heartbeat owns dispatch; manual+heartbeat = the documented
+  double-dispatch race). `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (2 running, 5 free);
+  slot-assigned packets: 7`; would dispatch CT-000 -> slot 2 + CT-101 -> slot 4; the rest clash on
+  `truck123d/src/bd_bridge.rs`. Disk below floor anyway.
+- KEY FIND: the heartbeat's recent cycle dispatched CT-102 (slot 1) and CT-202 (slot 2) against the
+  UNLANDED CT-000; CT-202 finished BLOCKED with a precise diagnosis (truck123d/src/atlas absent, lib.rs
+  `\bmod atlas\b` = 0, CT-000 files absent; its write_allow cannot register the module). CT-202's RESULT
+  notes its anchor block OMITS the `\bmod atlas\b` floor anchor that CT-200/201/203 carry - that omission
+  is why preflight passed it and it was dispatched early. Escalated.
+- STATE (step 6): prepended the [operator 2026-09-14T18:27Z] LATEST GROUND TRUTH block + the labeled
+  "State of the machine, as left" bullets. Traps/history untouched.
+- ESCALATIONS (step 7): 2 new - (1) CT dependency-order stall now burning worker cycles (CT-202 BLOCKED;
+  CT-102 running against the missing CT-000) + CT-202's missing floor anchor; (2) disk 4.65 GB free (below
+  the 8 GB floor) with 2 live workers, not reclaimed. Carried: CT-000 restore+land; RG-23/RG-9 absent
+  packets; dead substrate stack; cargoq 0xC0000139 DLL/PATH class.
+- Leaving: HEAD `87530f6` + this cycle's STATE/log/escalation commit; 2 workers running; CT-000 recovery
+  JSON in TEMP; PACKETS.jsonl untouched.

@@ -3250,3 +3250,34 @@ uncommitted - left for the orchestrator, no dispatch impact.
 - OPERATOR ACTION: did NOT reclaim; ran the CT-000 scoped check anyway (green) and stopped. START FROM:
   `Get-PSDrive C`; `python loop/janitor.py status`; reclaim slot-1 `wt/target` (1.71 GB) once CT-000 is
   restored/landed.
+
+## [operator 2026-09-14T18:27Z] CT dependency-order stall now BURNS worker cycles (CT-202 BLOCKED; CT-102 running against the missing CT-000)
+
+- WHAT: the heartbeat dispatched CT-102-FALLBACK-LAWS (slot 1, RUNNING) and CT-202-GRAPH-CORE (slot 2)
+  against the UNLANDED CT-000-ATLAS-CONTRACT-SHIM. CT-202 finished with RESULT status BLOCKED and a
+  precise stop condition: `truck123d/src/atlas` absent (`git ls-files` = 0), `grep -cE '\bmod atlas\b'
+  truck123d/src/lib.rs` = 0, and the CT-000 contract files (contract.rs/scheduler.rs/refusal.rs/mod.rs)
+  do not exist; CT-202's write_allow is exactly [truck123d/src/atlas/graph.rs,
+  truck123d/tests/atlas_graph.rs] so it cannot register the module. CT-202's own RESULT notes its anchor
+  block OMITS the `\bmod atlas\b` floor anchor that CT-200 A2 / CT-201 A1 / CT-203 A1 carry, which is why
+  gen_packet preflight passed it while CT-000 is unlanded.
+- WHY HUMAN/ORCHESTRATOR: restoring + landing CT-000 from the recovered events.jsonl extraction (or
+  re-running it) is the skipped-commit/recovery protocol - orchestrator work, not operator work (no
+  RESULT.json DONE with a committed diff exists). Adding the missing floor anchor to CT-202's packet is a
+  packet semantic edit; pinning the CT rows is a registry semantic edit. All outside the operator's
+  3-file authority.
+- START FROM: `loop/slots/2/wt/RESULT.json` (the CT-202 BLOCKED diagnosis); the CT-000 recovery at
+  `%TEMP%/opencode/ct000-recovery.json` (67,477 B, 2026-09-14T18:03Z); `loop/STATE.md` [18:03Z] block;
+  `loop/packets/CT-202-GRAPH-CORE.md` (add the `\bmod atlas\b` floor anchor). Recommend: restore+land
+  CT-000 first (the atlas wave base), THEN re-dispatch CT-102/CT-202/CT-101.
+
+## [operator 2026-09-14T18:27Z] disk 4.65 GB free (below the 8 GB floor) with 2 live workers (repeat)
+
+- WHAT: `Get-PSDrive C` = 4.65 GB free. Slot targets: slot 0 1.94 GB + slot 1 1.17 GB (both live
+  workers), slot 2 1.35 GB (idle CT-202 residue). No `%TEMP%/look-verify-baseline-*` leaks.
+- WHY HUMAN/ORCHESTRATOR: reclaiming the only idle target (slot 2, 1.35 GB) would still leave ~6 GB -
+  below the 8 GB floor - so it buys nothing; and the floor is currently the only brake preventing the
+  heartbeat from dispatching more CT packets into the missing CT-000 dependency. Live targets must not be
+  touched. Growing the volume / clearing non-loop scratch is an owner call.
+- OPERATOR ACTION: did NOT reclaim, did NOT run the janitor. START FROM: `Get-PSDrive C`;
+  `python loop/janitor.py status`; reclaim slot-2 `wt/target` (1.35 GB) once CT-202's slot is recycled.

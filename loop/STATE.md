@@ -75,6 +75,46 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T18:27Z]: 2 RUNNING (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW
+> pid 3644, events 1.0 min; slot 1 CT-102-FALLBACK-LAWS pid 32448, events 0.6 min; both @base 87530f6) /
+> 0 landed-this-cycle / 1 FINISHED BLOCKED (slot 2 CT-202-GRAPH-CORE, RESULT BLOCKED, branch @base, no
+> work) / 5 FINISHED landed residue (slots 3-7) / 0 unblocked / 0 registry flips / 0 dispatched-live.
+> HEAD `87530f6`. Board re-derived by command.
+> **LANDABLE: NONE.** Worker commits e6553db/3c2109b/ee97499/713f205/5cf4811 all ancestors of HEAD
+> (`git merge-base --is-ancestor` exit 0 each); slot 2 RESULT status BLOCKED (not DONE); slot 4
+> LANDED-WITH-FINDINGS.
+> **UNBLOCK: NONE.** Slots 0/1 RUNNING and progressing (events <2 min, changed 0/3). Slot 2 is a
+> FINISHED BLOCKED residue, not a stuck worker. Only QUESTION.md is slot 5 (2026-09-05 residue). Did NOT
+> reset/redispatch/kill any live worker.
+> **REGISTRY (step 4):** re-derived READ-ONLY (380 unique, last-wins): 275 DONE / 93 READY / 10 BLOCKED /
+> 2 SUPERSEDED. All 10 BLOCKED owner/semantic parked (6 needs=[]/None; DEF-TESS-ANALYTIC-SEAM needs
+> DEF-VENDOR-FIXTURES READY; DEF-SEEDRAY-B needs DEF-SEEDRAY-A READY; TOR-C needs ADM-001/002 landed -
+> orchestrator-held; MONO-10/RDEF-M4/RDEF-M5 need authoring/preflight). NO mechanical flip. The
+> CT-103/CT-200/CT-201 `\bmod atlas\b` floor-1-vs-0 anchor failures are the CT-000 dependency artifact,
+> NOT anchor rot -> did NOT re-measure (re-measuring to 0 would defeat the dependency gate; the 17:32Z
+> and 18:03Z operators ruled the same). NOT edited.
+> **DISPATCH (step 5):** did NOT run live (heartbeat 27872 owns dispatch; manual+heartbeat is the known
+> double-dispatch race). `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (2 running, 5 free);
+> slot-assigned packets: 7`; would dispatch CT-000-ATLAS-CONTRACT-SHIM -> slot 2 and
+> CT-101-SELECTOR-SEMANTICS -> slot 4; the rest clash on `truck123d/src/bd_bridge.rs`. Disk below floor
+> anyway.
+> **HEALTH:** heartbeat exactly 1 (27872); operator_runner 1 (27876); watchdog/supervisor/overnight 0
+> (carried dead, not restarted). cargoq UP (ping ok, queued 0, running=true = slot 1's
+> `test -p truck123d --test atlas_fallback_laws`); `/stats` shows two `test -p truck123d --lib` finished
+> exit 3221225781 (0xC0000139, the gnullvm test-exe DLL/PATH class, carried); fallback.log shows DIRECT
+> cargo 13:50-14:01 (pre-restart bypass). **Disk 4.65 GB free (BELOW the 8 GB floor); RAM 2.85 GB free
+> (below 3).** No `%TEMP%/look-verify-baseline-*` leaks.
+> **KEY FIND - the CT dependency-order stall is now BURNING WORKER CYCLES:** the heartbeat dispatched
+> CT-102 (slot 1, RUNNING) and CT-202 (slot 2) against the UNLANDED CT-000; CT-202 finished BLOCKED with
+> a precise diagnosis (`truck123d/src/atlas` absent, `\bmod atlas\b` in lib.rs = 0, CT-000 files absent;
+> its write_allow cannot register the module). CT-202's own RESULT notes its anchor block OMITS the
+> `\bmod atlas\b` floor anchor that sibling cores carry - that omission is why preflight passed it.
+> CT-000 must be restored+landed (carried escalation) before the CT wave can proceed.
+> **OPERATOR ACTION:** health sweep; re-derived landability (none); registry read-only (no flip); did NOT
+> run live dispatch; did NOT reclaim disk (slot 2's idle target 1.35 GB would not reach the 8 GB floor;
+> the floor is the only brake on dispatching more CT packets into the missing CT-000); did NOT touch any
+> live worker. STATE + log + escalations written. Leaving: HEAD `87530f6` + this cycle's commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T18:03Z]: 2 RUNNING (slot 0 FHC-G17 pid 28064 / slot 2 CT-101
 > pid 15812, both @base edfbcea, events <2 min) / 0 landed-this-cycle / **1 FINISHED slot 1 CT-000
 > RESULT DONE but its work was DESTROYED by a slot re-fork** / 5 FINISHED landed residue (slots 3-7) /
@@ -969,6 +1009,20 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-14T18:27Z] board: 2 RUNNING (slot 0 FHC-G16 pid 3644 / slot 1 CT-102 pid 32448, both
+  @base 87530f6) / 0 landed-this-cycle / 1 FINISHED BLOCKED (slot 2 CT-202, RESULT BLOCKED, no work) / 5
+  FINISHED landed residue (slots 3-7) / 0 unblocked / 0 registry flips / 0 dispatched-live; HEAD `87530f6`.
+- [operator 2026-09-14T18:27Z] CT dependency-order stall now burning cycles: CT-202 finished BLOCKED
+  (atlas module absent, CT-000 unlanded); CT-102 running against the same gap. CT-202's anchor block
+  omits the `\bmod atlas\b` floor anchor siblings carry (why it passed preflight). Restore+land CT-000
+  (escalated) is the wave unblock.
+- [operator 2026-09-14T18:27Z] health: heartbeat 1 (27872); operator_runner 1 (27876);
+  watchdog/supervisor/overnight 0 (carried dead). cargoq UP (running = slot 1 atlas_fallback_laws test);
+  two `test -p truck123d --lib` exits 3221225781 (0xC0000139 DLL/PATH class). Disk 4.65 GB free (BELOW
+  8 GB floor, not reclaimed); RAM 2.85 GB free (below 3). No baseline leaks.
+- [operator 2026-09-14T18:27Z] DIRT carried: `truck123d/tests/rdef_m2_sandwich.rs` enumerate refactor +
+  dirty `loop/cargoq/server.log`; untracked `benchmarks/*` + `loop/baselines/*`.
 
 - [operator 2026-09-14T18:03Z] board: 2 RUNNING (slot 0 FHC-G17 pid 28064 / slot 2 CT-101 pid 15812, both
   @base edfbcea) / 0 landed-this-cycle / 1 FINISHED slot 1 CT-000 RESULT DONE but work DESTROYED / 5
