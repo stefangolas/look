@@ -3312,3 +3312,32 @@ uncommitted - left for the orchestrator, no dispatch impact.
   regime. Reviving the supervisor/watchdog guard is the durable fix.
 - START FROM: `loop/watchdog.py` / `loop/supervisor.py`; `loop/supervisor.log`; `loop/watchdog.lock`
   (stale pid).
+
+## [operator 2026-09-14T21:58Z] slots 0 (FHC-G16) and 2 (CT-101) workers died mid-run, no RESULT, no error
+
+- WHAT: slot 0 (pid 34296) and slot 2 (pid 5640) workers, running since 16:11 local (20:11Z), stopped
+  within 30 s of each other - `events.jsonl` last written 17:52:40 / 17:52:10 and static since; pids DEAD;
+  NO `RESULT.json`; NO error/API-402/abort event in either stream (last records are a `step_start` and
+  completed `tool_use` records). `slot_status.py` reports both IDLE. Their `attempt.json` bases are
+  `8f03800`. The heartbeat cycled at 17:52:40.
+- WHY HUMAN/ORCHESTRATOR: the workers are already dead (nothing to kill) and are under the charter's
+  15 min IDLE/DEAD threshold, so no operator action is warranted yet; but a double worker death mid-step
+  with no error is the API-402 / external-kill / crash class. If it is 402, balance is human-owned; if it
+  is an external kill, the kill source (heartbeat reap? slot_guard?) needs a human/orchestrator look. The
+  next operator cycle should confirm whether the heartbeat re-dispatched FHC-G16/CT-101 by ~18:02.
+- START FROM: `Get-Content loop/slots/0/events.jsonl -Tail 6` and `loop/slots/2/events.jsonl -Tail 6`;
+  `loop/slot_guard.py` (new 2026-09-14 15:48) and `dispatch_ready.py` (~line 512 180 s event-age rule);
+  `Get-Content loop/dispatch_heartbeat.log -Tail 40`.
+
+## [operator 2026-09-14T21:58Z] CT-000 still unlanded - Contact Atlas wave anchor-blocked (carried)
+
+- WHAT: HEAD `git grep -cE '\bmod atlas\b' -- truck123d/src/lib.rs` = 0 and `truck123d/src/atlas` is
+  absent, so CT-100/101/102/103/200/201/202/203/210/220/300/310 all fail `gen_packet --check` on the
+  `min: 1` `\bmod atlas\b` floor anchor and are undispatchable. `dispatch_ready --dry-run` confirms
+  CT-000-ATLAS-CONTRACT-SHIM itself is preflight-clean and would dispatch to slot 3.
+- WHY HUMAN/ORCHESTRATOR: CT-000 is the wave base; landing it is the unblock, and the operator may not
+  author packets or adjudicate the recovered CT-000 work (see the 18:03Z escalation: the work was
+  destroyed by a slot re-fork and recovered to `%TEMP%/opencode/ct000-recovery.json`). This has now
+  stalled the CT wave across many cycles.
+- START FROM: `%TEMP%/opencode/ct000-recovery.json`; `loop/packets/CT-000-ATLAS-CONTRACT-SHIM.md`;
+  `python loop/dispatch_ready.py --dry-run --max-workers=4` (CT-000 -> slot 3).

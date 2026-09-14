@@ -12124,3 +12124,43 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   stale cargoq TEST server on :8232; dead substrate stack (watchdog/supervisor/overnight).
 - Leaving: HEAD `8f03800` + this cycle's STATE/log/escalation commit; cargoq UP (pid 30532); PACKETS.jsonl
   untouched; live workers untouched.
+
+## [operator 2026-09-14T21:58Z] cycle report
+
+- HEALTH (step 1): heartbeat exactly 1 (27872; the `-match` 2 was this operator's own query shell);
+  operator_runner 1 (27876; likewise); watchdog/supervisor/overnight 0 (carried dead since 2026-09-10).
+  cargoq UP (ping ok, queued 1, running ["--version"]). Disk 15.75 GB free (above the 15 GB goal); RAM
+  2.76 GB free (below the 3 GB floor, 1 live worker + resident opencode 17972). No
+  `%TEMP%/look-verify-baseline-*` leaks. Janitor: idle slot 0/2 `wt/target` 1.9/1.2 GB reclaimable, but
+  disk is above goal -> did NOT reclaim. Board re-derived by command: 1 RUNNING / 2 IDLE-DEAD / 5 FINISHED.
+- LAND (step 2): NONE. Worker commits e6553db/3c2109b/713f205/5cf4811/9dc119b all ancestors of HEAD
+  (`git merge-base --is-ancestor` exit 0 each). Slot 4 F1-AUTHORING-ARMS LANDED-WITH-FINDINGS; slot 5
+  CT-102 RESULT BLOCKED. Nothing landable.
+- UNBLOCK (step 3): NONE. Slots 0 (FHC-G16 pid 34296) and 2 (CT-101 pid 5640) are IDLE with dead pids;
+  their `events.jsonl` stopped at 17:52:40 / 17:52:10 (no RESULT, no error/402 event, mid-step). Age
+  ~6 min, under the charter's 15 min threshold -> did NOT reset/redispatch. The heartbeat's dispatch_ready
+  holds a slot "RUNNING" for 180 s after its last event (session-54 belt-and-suspenders, dispatch_ready.py
+  ~line 512), which is why it read "3 running" at 17:52:40 while slot_status reads slot 1 only; once slots
+  0/2 age past 180 s the next heartbeat (~18:02) sees them free and should dispatch CT-000. Self-resolving.
+- REGISTRY (step 4): re-derived READ-ONLY (380 unique, last-wins): 275 DONE / 93 READY / 10 BLOCKED / 2
+  SUPERSEDED; 0 RUNNING rows. NO mechanical flip: the BLOCKED rows' deps (DEF-SEEDRAY-A, DEF-VENDOR-FIXTURES,
+  ADM-001-ADAPTER/ADM-002-CERTIFICATES) are READY, not landed; BG-CK-SPLINE-CENSUS owner-cancelled; the rest
+  needs=[]/None. The CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures are the CT-000 dependency
+  artifact (HEAD `git grep` = 0; `truck123d/src/atlas` absent), NOT anchor rot -> did NOT re-measure
+  (re-measuring to 0 would defeat the dependency gate). NOT edited.
+- DISPATCH (step 5): did NOT run live - heartbeat 27872 owns dispatch and manual+heartbeat is the documented
+  double-dispatch race. `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (3 running, 5 free);
+  slot-assigned packets: 5`; would dispatch CT-000-ATLAS-CONTRACT-SHIM -> slot 3 (preflight clean); RG-23,
+  RG-9, FHC-G17, FHC-G15 all clash on `truck123d/src/bd_bridge.rs`. Heartbeat `--max-workers=3` is at cap
+  until slots 0/2 expire.
+- KEY FIND: slots 0/2 workers (FHC-G16, CT-101; dispatched 16:11 local / 20:11Z) died within 30 s of each
+  other at 17:52:40/17:52:10, mid-step, with NO RESULT and NO error/402 event; the heartbeat cycled at
+  17:52:40. Cause unknown (external kill vs crash vs API stall) -> escalated. CT-000 remains unlanded, so
+  the whole Contact Atlas wave is still anchor-blocked on it (carried).
+- STATE (step 6): prepended the [operator 2026-09-14T21:58Z] LATEST GROUND TRUTH block + labeled "State of
+  the machine, as left" bullets. Traps/history untouched.
+- ESCALATIONS (step 7): 2 new - (1) slots 0/2 worker deaths with no RESULT/error; (2) CT-000 unlanded
+  dependency stall (carried, reiterated). Carried: dead substrate stack (watchdog/supervisor/overnight);
+  dirty `loop/cargoq/server.py` + `server.log`; large untracked sets.
+- Leaving: HEAD `9dc119b` + this cycle's STATE/log/escalation commit; cargoq UP; PACKETS.jsonl untouched;
+  live worker (slot 1) untouched.

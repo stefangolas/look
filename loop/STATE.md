@@ -75,6 +75,43 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T21:58Z]: 1 RUNNING (slot 1 FHC-G16-ADMISSION-PAIRS-NARROW
+> pid 38088, events 4.6 min, 873 KB, progressing) / 0 landed-this-cycle / 2 IDLE-DEAD (slot 0 FHC-G16
+> pid 34296 and slot 2 CT-101 pid 5640, both workers died ~17:52:40/17:52:10 local mid-step, events static,
+> NO RESULT, NO error event) / slots 3-7 FINISHED landed residue / 0 unblocked / 0 registry flips /
+> 0 dispatched-live. HEAD `9dc119b`. Board re-derived by command.
+> **LANDABLE: NONE.** Worker commits e6553db (SOLVER-SURVEY-C)/3c2109b (F1-AUTHORING-ARMS)/713f205
+> (CL-005)/5cf4811 (FRAME-REVOLVE)/9dc119b (CT-102) all ancestors of HEAD (`git merge-base --is-ancestor`
+> exit 0 each); slot 4 LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED.
+> **UNBLOCK: NONE.** Slots 0/2 are IDLE/DEAD only ~6 min (<15 min charter threshold) -> did NOT
+> reset/redispatch. The heartbeat's dispatch_ready holds a slot "RUNNING" for 180 s after its last event
+> (session-54 belt-and-suspenders), so it counted 3 running at 17:52:40; once slots 0/2 age past 180 s the
+> next cycle (~18:02) sees them free and should dispatch CT-000. Self-resolving; leaving it to the heartbeat.
+> **REGISTRY (step 4):** re-derived READ-ONLY (380 unique, last-wins): 275 DONE / 93 READY / 10 BLOCKED /
+> 2 SUPERSEDED. 0 RUNNING rows. NO mechanical flip: the BLOCKED rows' deps (DEF-SEEDRAY-A,
+> DEF-VENDOR-FIXTURES, ADM-001/002) are READY not landed; BG-CK-SPLINE-CENSUS owner-cancelled; rest
+> needs=[]/None. The CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures are the CT-000 dependency
+> artifact (HEAD has 0, `truck123d/src/atlas` absent), NOT anchor rot -> did NOT re-measure (would defeat
+> the dependency gate). NOT edited.
+> **DISPATCH (step 5):** did NOT run live (heartbeat 27872 owns dispatch; manual+heartbeat = the documented
+> double-dispatch race). `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (3 running, 5 free);
+> slot-assigned packets: 5`; would dispatch CT-000-ATLAS-CONTRACT-SHIM -> slot 3 (preflight clean); the
+> other 4 (RG-23, RG-9, FHC-G17, FHC-G15) clash on `truck123d/src/bd_bridge.rs`. The heartbeat
+> (`--max-workers=3`) is at cap until slots 0/2 expire; CT-000 is the wave unblock and should go out next.
+> **HEALTH:** heartbeat exactly 1 (27872; the `-match` 2 was this operator's own query shell); operator_runner
+> 1 (27876; likewise); watchdog/supervisor/overnight 0 (carried dead, not restarted). cargoq UP (ping ok,
+> queued 1, running ["--version"]). Disk 15.75 GB free (above the 15 GB goal); RAM 2.76 GB free (below 3,
+> 1 worker). No `%TEMP%/look-verify-baseline-*` leaks. Janitor: idle slot 0/2 `wt/target` 1.9/1.2 GB
+> reclaimable but disk is above goal -> did NOT reclaim.
+> **KEY FIND:** slots 0/2 workers (FHC-G16, CT-101, running since 16:11 local / 20:11Z) died within 30 s
+> of each other at 17:52:40/17:52:10, mid-step, with no RESULT and no error/402 event - the heartbeat
+> cycled at 17:52:40. Cause unknown (external kill vs crash vs API stall); escalated for the next cycle to
+> confirm re-dispatch or investigate. **CT-000 remains unlanded -> the entire Contact Atlas wave is still
+> anchor-blocked on it (carried escalation).**
+> **OPERATOR ACTION:** health sweep; re-derived landability (none); registry read-only (no flip); did NOT run
+> live dispatch; did NOT touch the live worker, the dirty files, or the dead slots. STATE + log + escalations
+> written. Leaving: HEAD `9dc119b` + this cycle's commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T21:32Z]: 4 workers claimed (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW
 > pid 34296, events 2.0 min, 42 KB, progressing; slot 1 CT-000-ATLAS-CONTRACT-SHIM pid 15292, events 7.6 min,
 > 1.0 KB, **only `step_start` events, NO tool calls in ~80 min = suspected API/step stall**; slot 2
@@ -1042,6 +1079,25 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-14T21:58Z] board: 1 RUNNING (slot 1 FHC-G16 pid 38088, events 4.6 min, progressing) /
+  2 IDLE-DEAD (slot 0 FHC-G16 pid 34296, slot 2 CT-101 pid 5640 - died ~17:52:40/17:52:10, no RESULT,
+  no error event) / 0 landed-this-cycle / 0 unblocked / 0 registry flips / 0 dispatched-live; HEAD `9dc119b`.
+- [operator 2026-09-14T21:58Z] landable: NONE. e6553db/3c2109b/713f205/5cf4811/9dc119b ancestors of HEAD.
+  slot 4 LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED.
+- [operator 2026-09-14T21:58Z] unblock: NONE. Slots 0/2 dead <15 min -> heartbeat re-dispatches once the
+  180 s event-age hold lapses (~18:02). CT-000 restore+land is still the Contact Atlas wave unblock.
+- [operator 2026-09-14T21:58Z] registry: 275 DONE / 93 READY / 10 BLOCKED / 2 SUPERSEDED (380 unique),
+  0 RUNNING rows. No flip (BLOCKED deps READY, not landed). No CT anchor re-measure (CT-000 dependency
+  artifact; tree `\bmod atlas\b` = 0, `truck123d/src/atlas` absent).
+- [operator 2026-09-14T21:58Z] dispatch: did NOT run live. dry-run --max-workers=4 = 3 running / 5 free;
+  would dispatch CT-000 -> slot 3; the other 4 clash on bd_bridge.rs. Heartbeat at cap 3.
+- [operator 2026-09-14T21:58Z] health: heartbeat 1 (27872); operator_runner 1 (27876); watchdog/supervisor/
+  overnight 0 (carried dead). cargoq UP (queued 1, running ["--version"]). Disk 15.75 GB free (above 15 goal);
+  RAM 2.76 GB free (below 3, 1 worker). No baseline leaks. Idle slot 0/2 wt/target 1.9/1.2 GB not reclaimed.
+- [operator 2026-09-14T21:58Z] DIRT carried: `truck123d/tests/rdef_m2_sandwich.rs` enumerate refactor +
+  dirty `loop/cargoq/server.log` + modified `loop/cargoq/server.py`; large untracked `benchmarks/*`,
+  `loop/baselines/*`, `scratch/*`.
 
 - [operator 2026-09-14T21:32Z] board: 4 workers claimed (slot 0 FHC-G16 pid 34296 / slot 1 CT-000 pid 15292 /
   slot 2 CT-101 pid 5640 / slot 5 STALLED CT-202 pid 35484), all @base 8f03800; slots 3/4/6/7 FINISHED landed
