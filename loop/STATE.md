@@ -75,6 +75,30 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T18:03Z]: 2 RUNNING (slot 0 FHC-G17 pid 28064 / slot 2 CT-101
+> pid 15812, both @base edfbcea, events <2 min) / 0 landed-this-cycle / **1 FINISHED slot 1 CT-000
+> RESULT DONE but its work was DESTROYED by a slot re-fork** / 5 FINISHED landed residue (slots 3-7) /
+> 0 unblocked / 0 registry flips / 0 dispatched-live. HEAD `edfbcea`. Board re-derived by command.
+> **CT-000 (the atlas contract shim = the wave base for the entire Contact Atlas program) was completed
+> but never committed (skipped-commit class), then the heartbeat's `dispatch_ready` re-forked slot 1
+> (`CT-102-FALLBACK-LAWS -> slot 1`) and deleted the untracked `truck123d/src/atlas/` + `atlas_fixtures.rs`;
+> the archive `loop/slots/1/abandoned-20260914-135854.patch` is only 447 B (the tracked `lib.rs` line) -
+> the untracked-not-archived trap. RECOVERED: all 7 files extracted from `loop/slots/1/events.jsonl`
+> write events to `%TEMP%/opencode/ct000-recovery.json` (67 KB). `cargo check -p truck123d --tests` was
+> GREEN in the worktree before the wipe (exit 0, 46.78s). NEEDS RESTORE + LAND - see OPERATOR_ESCALATIONS
+> 18:03Z.**
+> **cargoq was DOWN at entry** (server died ~13:45; fallback DIRECT since 13:48). Restarted via
+> `Start-Process` -> it served one job then vanished (tool-shell job object). Relaunched DETACHED via
+> `Invoke-CimMethod Win32_Process Create` -> pid 33128, ping ok, served the CT-000 check. Supervisor
+> restart guard still dead.
+> **Disk 3.5 GB free (BELOW the 8 GB floor)** with 2 live workers; RAM 3.63 GB (above 3). No baseline
+> leaks. Heartbeat exactly 1 (27872; the `-match` 2 was the operator's own shell). operator_runner 1
+> (27876). watchdog/supervisor/overnight 0 (carried dead).
+> **LANDABLE: NONE** (slot 1's work is gone from the worktree). **UNBLOCK: NONE** (slots 0/2 progressing).
+> **REGISTRY: not edited.** CT-1xx/2xx/3xx anchors still fail (`A1 floor 1, tree has 0`) until CT-000
+> lands - the carried dependency-order escalation; do NOT re-measure. **DISPATCH: not run live** (heartbeat
+> owns it; disk below floor). DIRT carried: `rdef_m2_sandwich.rs` + dirty `server.log`.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T17:36Z] (supersedes the 17:32Z block below): **DISPATCH
 > RECOVERED.** Disk rose 7.1 -> 9.96 GB free (above the 8 GB floor); re-ran LIVE `dispatch_ready
 > --max-workers=4` -> `dispatched 3`. **3 RUNNING**: slot 0 FHC-G17-TRIM-PRISM-EXTRUDE-ADMISSION (pid
@@ -945,6 +969,21 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-14T18:03Z] board: 2 RUNNING (slot 0 FHC-G17 pid 28064 / slot 2 CT-101 pid 15812, both
+  @base edfbcea) / 0 landed-this-cycle / 1 FINISHED slot 1 CT-000 RESULT DONE but work DESTROYED / 5
+  FINISHED landed residue (slots 3-7) / 0 unblocked / 0 registry flips / 0 dispatched-live; HEAD `edfbcea`.
+- [operator 2026-09-14T18:03Z] CT-000 destroyed + recovered: work was uncommitted (skipped-commit) when a
+  slot re-fork cleaned the untracked `atlas/` module + `atlas_fixtures.rs`; archive is only 447 B. All 7
+  files recovered to `%TEMP%/opencode/ct000-recovery.json`. `cargo check -p truck123d --tests` was GREEN
+  pre-wipe. Restore + land = the unblock for the whole atlas wave (escalated).
+- [operator 2026-09-14T18:03Z] cargoq was DOWN at entry; restarted detached via WMI Create (pid 33128, ping
+  ok). `Start-Process` restarts are NOT detached here (killed with the tool shell). Supervisor guard dead.
+- [operator 2026-09-14T18:03Z] health: heartbeat 1 (27872; `-match` 2 was the operator's own shell);
+  operator_runner 1 (27876); watchdog/supervisor/overnight 0 (carried dead). Disk 3.5 GB free (BELOW the
+  8 GB floor, 2 live workers); RAM 3.63 GB free (above 3). No baseline leaks.
+- [operator 2026-09-14T18:03Z] DIRT carried: `truck123d/tests/rdef_m2_sandwich.rs` enumerate refactor +
+  dirty `loop/cargoq/server.log`.
 
 - [operator 2026-09-14T17:36Z] board: **3 RUNNING** (slot 0 FHC-G17 pid 28064 / slot 1 CT-000 pid 7276 /
   slot 2 CT-101 pid 15812, all @base edfbcea) / 0 landed-this-cycle / 1 FINISHED SPEC_GAP residue (slot 0

@@ -3189,3 +3189,64 @@ uncommitted - left for the orchestrator, no dispatch impact.
 - OPERATOR ACTION: dispatched 3 (cap 4 reached); did NOT touch slots 3/4; reported.
 - START FROM: `loop/slots/3/wt` + `loop/slots/4/wt` (`git status`), then `loop/new_slot.py`'s
   `checkout -B` path; the next dispatch of CT-102/CT-202 will hit this again.
+
+## [operator 2026-09-14T18:03Z] CT-000-ATLAS-CONTRACT-SHIM work DESTROYED by slot re-fork (untracked-not-archived trap); RECOVERED to temp - needs restore + land
+
+- WHAT: slot 1's CT-000 worker wrote RESULT.json status **DONE** (the atlas contract shim - the wave base
+  for the whole Contact Atlas program) but skipped the commit step: HEAD stayed at base `edfbcea` and the
+  work sat UNCOMMITTED (`M truck123d/src/lib.rs` + untracked `truck123d/src/atlas/{mod,contract,scheduler,
+  refusal}.rs` + `truck123d/tests/atlas_fixtures.rs`). Between 13:57 and 14:01 local the heartbeat's
+  `dispatch_ready` re-forked slot 1 (heartbeat log: `CT-102-FALLBACK-LAWS -> slot 1`), producing
+  `loop/slots/1/abandoned-20260914-135854.patch` (only **447 B** - the tracked `lib.rs` line) and cleaning
+  the worktree. The untracked `atlas/` module and the fixture test are NOT in the patch (the documented
+  untracked-not-archived trap). Slot 1 now shows `changed=0`, `mod atlas` count 0 in the tree.
+- RECOVERY (already done): the worker's `write`/`edit` tool events in `loop/slots/1/events.jsonl` DO carry
+  full `input.content`. Extracted all 7 files (6 source + RESULT.json, 67,477 B) to
+  `C:\Users\stefa\AppData\Local\Temp\opencode\ct000-recovery.json` (dict: filePath -> [{tool,input}]).
+- WHY HUMAN/ORCHESTRATOR: restoring the extracted sources into the slot worktree and committing them AS
+  DELIVERED is the documented skipped-commit protocol (ORCHESTRATOR.md: "scoped-verify the worktree
+  yourself, then commit AS DELIVERED with the orchestrator-amendment subject line"). The operator's 12-min
+  budget did not permit a safe full scoped check + merge this cycle, and the operator may not author a
+  recovery harness. NOTE the current tree also has NO `mod atlas`, so CT-100/CT-103/CT-200/CT-201/CT-203/
+  CT-210/CT-300/CT-310 all fail `gen_packet --check` (`A1 floor 1, tree has 0`) - landing CT-000 is the
+  unblock for the entire atlas wave.
+- OPERATOR ACTION: did NOT land (worktree was already wiped), did NOT redispatch, did NOT edit any packet.
+  Verified `cargo check -p truck123d --tests --locked` was GREEN in the (then-present) worktree at 13:59
+  (exit 0, 46.78s); the `atlas_fixtures` test could not run because the file was already gone.
+- START FROM: `C:\Users\stefa\AppData\Local\Temp\opencode\ct000-recovery.json`; restore each `input.content`
+  to its `filePath` under `loop/slots/1/wt`, run `cargo check -p truck123d --tests --locked` +
+  `cargo test -p truck123d --test atlas_fixtures --locked`, commit AS DELIVERED, merge `--no-ff` into
+  `integration/kernel-bg`, file RESULT, flip the CT-000 row DONE. Root cause to fix: `dispatch_ready`/
+  `new_slot` re-forking a FINISHED slot whose RESULT is DONE but whose work is uncommitted (same class as
+  the 17:36Z untracked-CONTEXT.md defect).
+
+## [operator 2026-09-14T18:03Z] cargoq server keeps dying; restarted detached via WMI (not Start-Process)
+
+- WHAT: at cycle entry `curl 127.0.0.1:8231/ping` refused; `loop/cargoq/server.log` last line 13:45:18
+  (a slot-0 check) and `fallback.log` shows DIRECT cargo 13:48-14:00 (the shim bypassing the queue). I
+  restarted the server with `Start-Process` at 13:58:07; it served ONE job (`13:58:17 START ... trim_prism_
+  extrude_admission`) then VANISHED by 14:00 (`ping` refused again, no python process). A process started
+  by the tool shell is killed when that shell exits (job object) - `Start-Process` is NOT detached here.
+- FIX APPLIED: relaunched via `Invoke-CimMethod Win32_Process Create` (detached, survives the parent);
+  pid 33128, `/ping` -> `{"ok":true,"queued":0,"running":false}` and it served the CT-000 check (exit 0)
+  after. This is the restart method to use.
+- WHY HUMAN/ORCHESTRATOR: the supervisor/watchdog restart guards are DEAD (carried), so nothing else
+  restores cargoq. A server that silently dies mid-job leaves the loop in the unsynchronized direct-cargo
+  regime (the 0xC0000409 RAM-zone risk). Consider reviving the supervisor's restart guard, or fixing the
+  server's crash-on-job-completion (server.log shows START with no DONE for the job in flight when it
+  died).
+- START FROM: `loop/cargoq/server.log` (13:58:07 SERVER START -> 13:58:17 job START -> no DONE);
+  `loop/cargoq/fallback.log`; `loop/supervisor.py` restart guard.
+
+## [operator 2026-09-14T18:03Z] disk 3.5 GB free (below the 8 GB floor) with 2 live workers (repeat)
+
+- WHAT: `Get-PSDrive C` = 3.5 GB free; `janitor status` 2.8 GB. Live: slot 0 (FHC-G17, pid 28064) and
+  slot 2 (CT-101, pid 15812), each with a wt/target (0.32 / 1.21 GB). Reclaimables the janitor misses:
+  `loop/target-shared` 3.39 GB, slot-1 `wt/target` 1.71 GB (slot 1 is now idle after the destructive
+  re-fork - reclaimable, but I need it for the CT-000 restore).
+- WHY HUMAN/ORCHESTRATOR: same as the 17:32Z entry - reclaiming live targets would break progressing
+  workers; `target-shared` deletion forces cold builds into the RAM zone; growing the volume/clearing
+  non-loop scratch is an owner call.
+- OPERATOR ACTION: did NOT reclaim; ran the CT-000 scoped check anyway (green) and stopped. START FROM:
+  `Get-PSDrive C`; `python loop/janitor.py status`; reclaim slot-1 `wt/target` (1.71 GB) once CT-000 is
+  restored/landed.

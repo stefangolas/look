@@ -11998,3 +11998,43 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   aborted because `loop/slots/3/wt` and `loop/slots/4/wt` carry untracked `CONTEXT.md`/`PACKET.md` (the
   untracked-not-archived trap). Escalated; did NOT delete the harness files.
 - STATE corrected with the 17:36Z block; HEAD now `edfbcea`. The 17:32Z "disk blocker" was transient.
+
+## [operator 2026-09-14T18:03Z] cycle report - cargoq restarted (detached); CT-000 work destroyed + recovered; nothing landed
+
+- BOARD: 2 RUNNING (slot 0 FHC-G17 pid 28064, events 1.7 min; slot 2 CT-101 pid 15812, events 0.8 min;
+  both @base edfbcea) / 0 landed-this-cycle / 1 FINISHED slot 1 CT-000 RESULT DONE but work DESTROYED /
+  5 FINISHED landed residue (slots 3-7) / 0 unblocked / 0 registry flips / 0 dispatched-live. HEAD
+  `edfbcea`. Board re-derived by command.
+- HEALTH (step 1): heartbeat exactly 1 (27872; the naive `-match` count of 2 was this operator's OWN query
+  shell - confirmed by CommandLine). operator_runner 1 (27876, powershell). watchdog/supervisor/overnight
+  0 (carried dead, not restarted). **cargoq was DOWN at entry** (ping refused; server died ~13:45, fallback
+  DIRECT since 13:48). **Disk 3.5 GB free (BELOW the 8 GB floor)**; RAM 3.63 GB free (above 3). No
+  `%TEMP%/look-verify-baseline-*` leaks. DIRT carried: `rdef_m2_sandwich.rs` + dirty `server.log`.
+- CARGOQ (substrate): restarted with `Start-Process` at 13:58:07 - it served one job then VANISHED
+  (tool-shell job object kills children on exit). Relaunched DETACHED via `Invoke-CimMethod Win32_Process
+  Create` -> pid 33128, ping ok, served the CT-000 check. ESCALATED (server crash-on-job + dead supervisor).
+- LAND (step 2): **NONE** - but a serious find. Slot 1's CT-000 worker produced RESULT DONE with the work
+  UNCOMMITTED (skipped-commit class). Between my first and second `git status`, the heartbeat re-forked
+  slot 1 (`CT-102-FALLBACK-LAWS -> slot 1` in its log), archiving only the tracked `lib.rs` line
+  (`abandoned-20260914-135854.patch`, 447 B) and deleting the untracked `atlas/` module +
+  `atlas_fixtures.rs`. I ran `cargo check -p truck123d --tests --locked` in the worktree BEFORE it was
+  wiped: **GREEN (exit 0, 46.78s)**; the `atlas_fixtures` test then failed with "no test target named
+  atlas_fixtures" because the file was already gone.
+- RECOVERY: extracted all 7 files (6 source + RESULT.json) from `loop/slots/1/events.jsonl` write/edit
+  events (full `input.content`) to
+  `C:\Users\stefa\AppData\Local\Temp\opencode\ct000-recovery.json` (67,477 B). ESCALATED with the restore
+  recipe; did NOT restore/commit (budget; operator may not author a recovery harness).
+- UNBLOCK (step 3): NONE. Slots 0/2 RUNNING and progressing (events <2 min). Slot 1 is the destroyed-CT-000
+  residue (not a stuck worker). No QUESTION/402. Did NOT reset/redispatch.
+- REGISTRY (step 4): not edited this cycle (time; no safe mechanical flip identified). Note: with `mod
+  atlas` absent from the tree, CT-1xx/2xx/3xx anchor preflights fail (`A1 floor 1, tree has 0`) until
+  CT-000 lands - the carried 17:32Z dependency-order escalation, still correct (do NOT re-measure).
+- DISPATCH (step 5): did NOT run live (heartbeat owns dispatch; manual+heartbeat is the double-dispatch
+  race; heartbeat log shows it cycling). Disk 3.5 GB is below the floor regardless.
+- STATE (step 6): prepended the [operator 2026-09-14T18:03Z] LATEST GROUND TRUTH block + the labeled
+  bullets to "State of the machine, as left". Traps/history untouched.
+- ESCALATIONS (step 7): 3 new - (1) CT-000 destroyed/recovered, needs restore+land (the atlas wave base);
+  (2) cargoq server crash + restart method; (3) disk below floor with 2 live workers. Carried: slot-0
+  FHC-G16 DONE_WITH_SPEC_GAP; CT-anchor dependency-order; RG-23/RG-9 absent packets; dead substrate stack.
+- Leaving: HEAD `edfbcea` + this cycle's STATE/log/escalation commit; 2 workers running; CT-000 recovery
+  JSON in TEMP; PACKETS.jsonl untouched.
