@@ -12164,3 +12164,41 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   dirty `loop/cargoq/server.py` + `server.log`; large untracked sets.
 - Leaving: HEAD `9dc119b` + this cycle's STATE/log/escalation commit; cargoq UP; PACKETS.jsonl untouched;
   live worker (slot 1) untouched.
+
+## 2026-09-14T23:03Z - operator cycle: CT-202 landed by the driver (HEAD `deaf1f7`); CT-101 finished as skipped-commit residue; nothing landable/unblockable/flippable
+
+- Health (step 1): `slot_status` = 1 RUNNING/WAITING_CARGO (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW pid 18932,
+  events 0.0 min old, changed=2, @996ad7d) + 7 FINISHED residue (slots 1-7). Heartbeat exactly 1 (27872);
+  operator_runner exactly 1 (38088); watchdog **TWO** (27888 + 29904, both created 18:05:32, lock=29904) ->
+  escalated. cargoq UP idle (ping ok, queued 0, running false). Disk 14.37 GB free (above 8 floor, below 15
+  goal); RAM 3.32 GB free (above 3 floor). No `%TEMP%/look-verify-baseline-*` leaks; fallback.log last DIRECT
+  2026-09-14 14:01 (pre-restart, carried). `loop/MAIN_SESSION_ACTIVE` is ABSENT (deleted by the main session,
+  `D` uncommitted) -> the operator loop is legitimately running.
+- Landable (step 2): NONE. CT-202 (slot 1, worker `072daf1`) was already landed by the DRIVER at `deaf1f7`
+  (merge `04f971a`; RESULT filed `loop/results/CT-202-GRAPH-CORE.json`, registry DONE) - the first loop
+  landing since 06:54. All other worker commits (e6553db/713f205/5cf4811) are ancestors of HEAD; slot 4
+  LANDED-WITH-FINDINGS; slot 5 BLOCKED. Nothing for the operator to merge.
+- Unblock (step 3): NONE. Slot 0 is WAITING_CARGO and progressing (events fresh) -> did NOT touch. No
+  IDLE/DEAD slot >15 min.
+- Registry hygiene (step 4): re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY /
+  10 BLOCKED / 2 SUPERSEDED. NO mechanical flip: all 10 BLOCKED owner/semantic parked (6 needs=[]/None;
+  MONO-10's packet file is ABSENT; RDEF-M4's A1 references a deleted file
+  `vendor/truck/truck-certified/src/tangency/classify.rs` = re-scope, not a count fix; RDEF-M5 needs RDEF-M4
+  still BLOCKED). The CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures remain the CT-000
+  dependency artifact -> did NOT re-measure. NOT edited.
+- Dispatch (step 5): did NOT run live (heartbeat 27872 owns dispatch and is cycling; its log tail is
+  `dispatched 0; workers now ~1/3`; manual+heartbeat = the documented double-dispatch race).
+  `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (1 running, 7 free); slot-assigned packets: 7`;
+  would dispatch CT-000-ATLAS-CONTRACT-SHIM -> slot 1 (preflight clean); RG-23/RG-9/FHC-G17/FHC-G15/CT-100/
+  CT-210/CT-220/CT-310 clash on `truck123d/src/bd_bridge.rs`; CT-103/200/201/203/300 anchor-fail.
+- KEY FIND: slot 2 CT-101-SELECTOR-SEMANTICS FINISHED with RESULT status `done` (lowercase) and
+  `commit: null`; its work is UNCOMMITTED in the worktree as untracked
+  `truck123d/tests/atlas_selector_semantics.rs` (21469 B, mtime 18:09:35 local) = the skipped-commit class.
+  NOT landed (operator may not commit-as-delivered); escalated.
+- STATE (step 6): prepended the [operator 2026-09-14T23:03Z] LATEST GROUND TRUTH block + "State of the
+  machine, as left" bullets. Traps/history untouched.
+- ESCALATIONS (step 7): 2 new - (1) CT-101 skipped-commit residue (uncommitted test file, lowercase status);
+  (2) duplicate watchdog (27888 + 29904). Carried: CT-000 unlanded wave block; large untracked sets; dirty
+  `loop/cargoq/server.log`.
+- Leaving: HEAD `deaf1f7` + this cycle's STATE/log/escalation commit; cargoq UP; PACKETS.jsonl untouched;
+  live worker (slot 0) untouched.

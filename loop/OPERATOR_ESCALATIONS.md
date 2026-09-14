@@ -3341,3 +3341,31 @@ uncommitted - left for the orchestrator, no dispatch impact.
   stalled the CT wave across many cycles.
 - START FROM: `%TEMP%/opencode/ct000-recovery.json`; `loop/packets/CT-000-ATLAS-CONTRACT-SHIM.md`;
   `python loop/dispatch_ready.py --dry-run --max-workers=4` (CT-000 -> slot 3).
+
+## [operator 2026-09-14T23:03Z] CT-101-SELECTOR-SEMANTICS finished as a skipped-commit: RESULT `done` but no commit, work untracked
+
+- WHAT: slot 2 is FINISHED with `loop/slots/2/wt/RESULT.json` status `done` (lowercase), `commit: null`,
+  `branch: null`, `tests_added: 18`. `git -C loop/slots/2/wt status --short` shows only
+  `?? truck123d/tests/atlas_selector_semantics.rs` (21469 B, mtime 18:09:35 local), and the packet branch
+  sits at `7164ed8` (= base, no work). The RESULT describes a tests-only file driving the landed
+  `certify_boolean_volume` fold through `truck123d.bd_facts`. This is the documented skipped-commit class
+  (work complete, RESULT written, commit skipped), but the OPERATOR may not commit-as-delivered and the
+  status is not the literal `DONE` the charter's landing step requires.
+- WHY HUMAN/ORCHESTRATOR: either commit the untracked test as-delivered (orchestrator-amendment subject line,
+  per ORCHESTRATOR.md's skipped-commit protocol) or re-dispatch CT-101. Note CT-101's declared dependency
+  CT-000 is still unlanded and its registry row is still READY; the lowercase RESULT status may itself be a
+  worker/harness defect worth recording.
+- START FROM: `loop/slots/2/wt/RESULT.json`; `git -C loop/slots/2/wt status --short`;
+  `loop/packets/CT-101-SELECTOR-SEMANTICS.md`; ORCHESTRATOR.md "Recurring worker behavior, codified".
+
+## [operator 2026-09-14T23:03Z] duplicate watchdog processes (27888 + 29904)
+
+- WHAT: two `python ...\loop\watchdog.py` processes are alive, both with `CreationDate 9/14/2026 6:05:32 PM`
+  (one resolved via the PATH shim `python`, one via the full `pythoncore-3.14-64` interpreter path);
+  `loop/watchdog.lock` contains `29904`. STATE's carried line said the watchdog/supervisor stack was dead, so
+  a double start is new.
+- WHY HUMAN/ORCHESTRATOR: duplicate supervisors can race (the heartbeat duplicate rule is the precedent). The
+  operator may not kill anything except its own timed-out predecessor's leftovers, and it cannot distinguish
+  a launcher wrapper (benign) from a second independent loop beyond the lock file.
+- START FROM: `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | ? { $_.CommandLine -match
+  'watchdog' } | select ProcessId,ParentProcessId,CreationDate`; `loop/watchdog.lock`; `loop/watchdog.log`.

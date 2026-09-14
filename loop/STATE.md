@@ -75,6 +75,37 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T23:03Z]: 1 RUNNING/WAITING_CARGO (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW
+> pid 18932, events fresh, changed=2) / 0 landed-this-cycle / 7 FINISHED residue (slots 1-7) / 0 unblocked /
+> 0 registry flips / 0 dispatched-live. HEAD `deaf1f7`. Board re-derived by command.
+> **LANDABLE: NONE.** All worker commits (072daf1 CT-202 / e6553db / 713f205 / 5cf4811) are ancestors of HEAD;
+> slot 4 LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED. CT-202 (slot 1) was already landed by the driver at
+> `deaf1f7` (merge `04f971a`; RESULT filed, registry DONE) - first loop landing since 06:54.
+> **UNBLOCK: NONE.** Slot 0 is WAITING_CARGO and progressing (events 0.0 min old) -> did NOT touch. No IDLE/DEAD
+> slot >15 min.
+> **REGISTRY (step 4):** re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY /
+> 10 BLOCKED / 2 SUPERSEDED. NO mechanical flip: all 10 BLOCKED owner/semantic parked (6 needs=[]/None;
+> MONO-10's packet file is ABSENT; RDEF-M4's A1 references a deleted file
+> `vendor/truck/truck-certified/src/tangency/classify.rs` = re-scope, not a count fix; RDEF-M5 needs RDEF-M4
+> still BLOCKED). The CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures remain the CT-000 dependency
+> artifact (tree = 0, `truck123d/src/atlas` absent) -> did NOT re-measure. NOT edited.
+> **DISPATCH (step 5):** did NOT run live (heartbeat 27872 owns dispatch and is cycling - its log tail shows
+> `dispatched 0; workers now ~1/3`; manual+heartbeat = the documented double-dispatch race).
+> `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (1 running, 7 free); slot-assigned packets: 7`;
+> would dispatch CT-000-ATLAS-CONTRACT-SHIM -> slot 1 (preflight clean); RG-23/RG-9/FHC-G17/FHC-G15/CT-100/
+> CT-210/CT-220/CT-310 clash on `truck123d/src/bd_bridge.rs`; CT-103/CT-200/CT-201/CT-203/CT-300 anchor-fail.
+> **HEALTH:** heartbeat exactly 1 (27872); operator_runner exactly 1 (38088); watchdog **TWO** (27888 + 29904,
+> both created 18:05:32; `watchdog.lock` = 29904) - duplicate supervisor, escalated. cargoq UP idle (ping ok,
+> queued 0, running false). Disk 14.37 GB free (above 8 floor, below 15 goal); RAM 3.32 GB free (above 3 floor).
+> No `%TEMP%/look-verify-baseline-*` leaks; fallback.log last DIRECT 2026-09-14 14:01 (pre-restart, carried).
+> **KEY FIND:** slot 2 CT-101-SELECTOR-SEMANTICS FINISHED with RESULT status `done` (lowercase) and `commit:
+> null`; its work is UNCOMMITTED in the worktree as untracked `truck123d/tests/atlas_selector_semantics.rs`
+> (21469 B) = the skipped-commit class. NOT landed (operator may not commit-as-delivered); escalated.
+> **CT-000 remains unlanded -> the entire Contact Atlas wave is still anchor-blocked on it (carried).**
+> **OPERATOR ACTION:** health sweep; re-derived landability (none); registry read-only (no flip); did NOT run
+> live dispatch; did NOT touch the live worker, the dead slots, or the dirty files. STATE + log + escalations
+> written. Leaving: HEAD `deaf1f7` + this cycle's STATE/log/escalation commit.
+
 > LATEST GROUND TRUTH [main session, owner-directed, 2026-09-14 ~18:10 local]: THE
 > INCIDENT SESSION. Zero loop landings since 06:54 (FHC-G8/G9); FHC-G15 shipped
 > owner-direct 12:03. The afternoon was a six-failure supervision cascade, all in
@@ -1123,6 +1154,27 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-14T23:03Z] board: 1 RUNNING/WAITING_CARGO (slot 0 FHC-G16 pid 18932, events fresh,
+  changed=2) / 0 landed-this-cycle / 7 FINISHED residue (slots 1-7; slot 1 CT-202 DONE and landed by the
+  driver at `deaf1f7`) / 0 unblocked / 0 registry flips / 0 dispatched-live; HEAD `deaf1f7`.
+- [operator 2026-09-14T23:03Z] landable: NONE. 072daf1/e6553db/713f205/5cf4811 ancestors of HEAD; slot 4
+  LANDED-WITH-FINDINGS; slot 5 BLOCKED. CT-101 (slot 2) has NO commit (`commit: null`, branch at base).
+- [operator 2026-09-14T23:03Z] unblock: NONE. Slot 0 WAITING_CARGO and progressing. CT-000 restore+land is
+  still the Contact Atlas wave unblock (carried).
+- [operator 2026-09-14T23:03Z] registry: 276 DONE / 92 READY / 10 BLOCKED / 2 SUPERSEDED (380 unique). No
+  mechanical flip (BLOCKED rows owner/semantic parked; MONO-10 packet absent; RDEF-M4 A1 file deleted).
+- [operator 2026-09-14T23:03Z] dispatch: did NOT run live. dry-run --max-workers=4 = 1 running / 7 free;
+  would dispatch CT-000 -> slot 1 (preflight clean); the rest clash on bd_bridge.rs or anchor-fail. Heartbeat
+  27872 cycling (log tail `dispatched 0; workers now ~1/3`).
+- [operator 2026-09-14T23:03Z] health: heartbeat 1 (27872); operator_runner 1 (38088); watchdog 2 (27888 +
+  29904, both 18:05:32, lock=29904) = DUPLICATE, escalated. cargoq UP idle. Disk 14.37 GB free (above 8 floor,
+  below 15 goal); RAM 3.32 GB free (above 3 floor). No baseline leaks.
+- [operator 2026-09-14T23:03Z] KEY FIND: slot 2 CT-101 RESULT status `done` (lowercase) + `commit: null`;
+  work UNCOMMITTED as untracked `truck123d/tests/atlas_selector_semantics.rs` (21469 B) = skipped-commit
+  class; NOT landed, escalated.
+- [operator 2026-09-14T23:03Z] DIRT carried: `D loop/MAIN_SESSION_ACTIVE` (main session deleted the lock,
+  uncommitted) + `M loop/cargoq/server.log`; untracked `benchmarks/*`, `loop/baselines/*`.
 
 - [operator 2026-09-14T21:58Z] board: 1 RUNNING (slot 1 FHC-G16 pid 38088, events 4.6 min, progressing) /
   2 IDLE-DEAD (slot 0 FHC-G16 pid 34296, slot 2 CT-101 pid 5640 - died ~17:52:40/17:52:10, no RESULT,
