@@ -11947,3 +11947,43 @@ Actions:
   "State of the machine, as left" bullets. Traps/history untouched.
 - Leaving: HEAD `13fc85a` + this cycle's STATE/log/escalation commit; 0 live workers; PACKETS.jsonl
   untouched.
+
+## [operator 2026-09-14T17:32Z] disk-floor stall: dispatch blocked, nothing landable
+
+Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINISHED SPEC_GAP residue
+(slot 0 FHC-G16-ADMISSION-PAIRS-NARROW, DONE_WITH_SPEC_GAP) / 7 FINISHED landed residue (slots 1-7) /
+0 unblocked / 0 registry flips / 0 dispatched-live. HEAD `dc6687c`.
+
+- HEALTH (step 1): cargoq UP idle (`{"ok":true,"queued":0,"running":false}`). Heartbeat exactly 1 (pid
+  27872; log 17:28:28Z, cycling `--max-workers=3`); the other two regex hits were my own operator
+  process + health-check command text, NOT heartbeats - did NOT kill. Watchdog 0 (dead, carried owner
+  posture). Disk 5.85 GB at entry -> janitor `ensure --need 8` reclaimed ~0 -> 7.1 GB free (BELOW the
+  8 GB floor). RAM 4.74 GB free (above 3). No `%TEMP%/look-verify-baseline-*` leaks; no slot targets;
+  no repo-root target.
+- LANDABLE (step 2): NONE. All 7 worker commits da55a1a/f815d36/e6553db/3c2109b/ee97499/713f205/5cf4811
+  are ancestors of HEAD (`git merge-base --is-ancestor` exit 0 each). Slot 0 RESULT is DONE_WITH_SPEC_GAP
+  (not plain DONE) -> did NOT land; carried escalation.
+- UNBLOCK (step 3): NONE. 0 RUNNING; all 8 `worker.pid` dead (slot_status pid=-). No stuck worker.
+- REGISTRY (step 4): re-derived READ-ONLY (last-wins): 275 DONE / 93 READY / 10 BLOCKED / 2 SUPERSEDED
+  (380 unique). NO mechanical flip: the only BLOCKED row with all-landed deps, BG-CK-SPLINE-CENSUS
+  (needs BG-CK-P0-PREVALENCE DONE), is "CANCELLED BY OWNER (session 49)" -> stays BLOCKED. The other 9
+  are needs=[]/None or deps still READY (DEF-VENDOR-FIXTURES, DEF-SEEDRAY-A, ADM-001/002). NO anchor
+  re-measure: the CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-tree-0 failures are DEPENDENCY artifacts
+  (CT-000 shim, which creates `mod atlas`, has not landed) - re-measuring to floor 0 would invent a lower
+  expectation and defeat the anchor. RG-23/RG-9 packet files ABSENT. PACKETS.jsonl NOT edited.
+- DISPATCH (step 5): ran LIVE `python loop/dispatch_ready.py --max-workers=4` -> `dispatched 0`. Every
+  candidate (FHC-G17/FHC-G15/CT-000/CT-101/CT-102/CT-202/CT-220) failed `new_slot` with "7.0 GB free on
+  C:, below the 8.0 GB floor". Heartbeat 27872 independently cycled 17:28:28Z and also dispatched 0 (same
+  floor). ROOT BLOCKER = DISK.
+- ESCALATIONS (2 new + 1 repeat): (1) disk below floor stalls ALL dispatch; janitor has nothing it
+  covers, but identified reclaimables it MISSES: `loop/target-shared` 4.25 GB, 19x
+  `%TEMP%/truck123d_fhc_g7_*` 1.51 GB (janitor's TEMP filter only matches `proc-macro*`/`look-verify*`),
+  `%TEMP%/opencode` 3.86 GB. Did NOT delete any (not a documented operator action; target-shared deletion
+  re-enters the cold-build RAM zone). (2) CT wave anchors authored against the post-CT-000 tree. Repeat:
+  slot 0 FHC-G16 DONE_WITH_SPEC_GAP.
+- DIRT carried: `truck123d/tests/rdef_m2_sandwich.rs` enumerate refactor + always-dirty
+  `loop/cargoq/server.log`; untracked `benchmarks/*` + `loop/baselines/*.json`. Did NOT touch.
+- STATE (step 6): prepended the [operator 2026-09-14T17:32Z] LATEST GROUND TRUTH block and the
+  "State of the machine, as left" bullets. Traps/history untouched.
+- Leaving: HEAD `dc6687c` + this cycle's STATE/log/escalation commit; 0 live workers; PACKETS.jsonl
+  untouched.

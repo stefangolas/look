@@ -3132,3 +3132,47 @@ uncommitted - left for the orchestrator, no dispatch impact.
   shared target or non-loop scratch; reported only.
 - START FROM: `Get-PSDrive C`; `python loop/janitor.py status`; separate non-loop scratch from
   `loop/target-shared` before any further reclaim.
+
+## [operator 2026-09-14T17:32Z] disk below the 8 GB floor blocks ALL dispatch (repeat + new reclaimables)
+
+- WHAT: `Get-PSDrive C` = 5.85 GB free at entry; `janitor ensure --need 8` reclaimed ~0 -> 7.1 GB,
+  STILL below the 8 GB floor. Every live dispatch candidate (FHC-G17/FHC-G15/CT-000/CT-101/CT-102/
+  CT-202/CT-220) fails `new_slot` with "7.0 GB free on C:, below the 8.0 GB floor"; the heartbeat
+  (27872) also dispatched 0 at 17:28:28Z. This stalls the ENTIRE Contact Atlas program (CT-000 is the
+  wave base; CT-1xx/2xx/3xx anchors are authored against the post-CT-000 tree and cannot preflight
+  until it lands).
+- WHY HUMAN/ORCHESTRATOR: the janitor covers repo-root target, idle slot targets, `proc-macro*`/
+  `look-verify*` TEMP, and worktree prune - all empty. Reclaimables the janitor MISSES (measured this
+  cycle): `loop/target-shared` 4.25 GB (the shared CARGO_TARGET_DIR; deleting it forces cold warm-builds
+  and re-enters the 0xc0000409 RAM zone - owner call); 19x `%TEMP%/truck123d_fhc_g7_*` dirs = 1.51 GB
+  (FHC-G7 pytest scratch: `truck123d.pyd` + python DLLs, from 2026-09-12; the janitor's TEMP prefix
+  filter only matches `proc-macro*`/`look-verify*`); `%TEMP%/opencode` 3.86 GB (session storage, not
+  loop-owned). Growing the volume or clearing non-loop scratch is an owner call.
+- OPERATOR ACTION: ran `janitor ensure --need 8` (reclaimed ~0); ran live dispatch (dispatched 0); did
+  NOT delete `target-shared` or any TEMP dir; reported only.
+- START FROM: `Get-PSDrive C`; `python loop/janitor.py status`; then decide the reclaim order -
+  `Remove-Item -Recurse -Force C:\Users\stefa\look\loop\target-shared` (or the fhc_g7 TEMP dirs) to
+  clear the floor. `loop/janitor.py:110-128` shows the TEMP filter to widen if the fhc_g7 class should
+  be auto-reclaimed.
+
+## [operator 2026-09-14T17:32Z] Contact Atlas CT-1xx/2xx/3xx anchors fail preflight until CT-000 lands
+
+- WHAT: `dispatch_ready` reports `MISMATCH A?: floor 1, tree has 0 [grep -cE '\bmod atlas\b'
+  truck123d/src/lib.rs]` for CT-100/CT-103/CT-200/CT-201/CT-203/CT-210/CT-300/CT-310. The CT-000
+  contract shim (which creates `mod atlas`) is READY but has not landed (disk-blocked).
+- WHY HUMAN/ORCHESTRATOR: this is a DEPENDENCY-ORDER artifact, not a stale anchor - re-measuring the
+  expect to floor 0 would "invent" a lower expectation and defeat the floor anchor (the packet's premise
+  is the post-CT-000 tree). The correct unblock is to land CT-000 first; no packet edit is warranted.
+- OPERATOR ACTION: did NOT re-measure any CT anchor (would be inventing). Left PACKETS.jsonl and the
+  packets untouched.
+- START FROM: `python loop/dispatch_ready.py --dry-run --max-workers=4`; land CT-000
+  (`loop/packets/CT-000-ATLAS-CONTRACT-SHIM.md`) once disk permits, then re-run the preflight.
+
+## [operator 2026-09-14T17:32Z] slot 0 FHC-G16 DONE_WITH_SPEC_GAP (repeat, still unadjudicated)
+
+- WHAT: slot 0 FINISHED, `RESULT.json` status DONE_WITH_SPEC_GAP, worker commit `7662c64` == base (no
+  work). Escalated at 17:09Z and earlier; still awaiting adjudication.
+- WHY HUMAN/ORCHESTRATOR: geometry/correctness judgment - silent wrong volume on the canonical fallback;
+  fix = wire the extremes-survive bbox gate through `admit_swept_pair`. Not landable by the operator.
+- OPERATOR ACTION: did NOT land, did NOT reset/redispatch (a DONE implementation already landed at slot 1).
+- START FROM: `loop/slots/0/RESULT.json` + `loop/packets/FHC-G16-ADMISSION-PAIRS-NARROW.md`.

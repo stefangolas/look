@@ -75,6 +75,31 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T17:32Z]: 0 RUNNING / 0 landed-this-cycle / 1 FINISHED
+> SPEC_GAP residue (slot 0, FHC-G16-ADMISSION-PAIRS-NARROW, DONE_WITH_SPEC_GAP) / 7 FINISHED landed
+> residue (slots 1-7) / 0 unblocked / 0 registry flips / 0 dispatched-live. HEAD `dc6687c`. Board
+> re-derived by command.
+> **LANDABLE: NONE.** All 7 worker commits da55a1a/f815d36/e6553db/3c2109b/ee97499/713f205/5cf4811 are
+> ancestors of HEAD (`git merge-base --is-ancestor` exit 0 each); slot 0 is DONE_WITH_SPEC_GAP (not
+> plain DONE) -> escalated, not landed.
+> **UNBLOCK: NONE.** 0 RUNNING; all 8 `worker.pid` dead (slot_status pid=-). No stuck worker.
+> **REGISTRY (step 4):** re-derived READ-ONLY (last-wins): 275 DONE / 93 READY / 10 BLOCKED / 2
+> SUPERSEDED (380 unique). No mechanical flip: BG-CK-SPLINE-CENSUS (the only all-landed-deps BLOCKED row)
+> is CANCELLED BY OWNER; the other 9 are needs=[]/None or deps still READY. No anchor re-measure: the CT
+> `\bmod atlas\b` floor-1-vs-0 failures are post-CT-000 dependency artifacts, not stale anchors.
+> RG-23/RG-9 packet files absent. NOT edited.
+> **DISPATCH (step 5):** ran LIVE `dispatch_ready --max-workers=4` -> `dispatched 0`; every candidate
+> (FHC-G17/FHC-G15/CT-000/CT-101/CT-102/CT-202/CT-220) failed `new_slot`: "7.0 GB free on C:, below the
+> 8.0 GB floor". Heartbeat 27872 (`--max-workers=3`) cycled 17:28:28Z, also dispatched 0. **ROOT BLOCKER
+> = DISK below the 8 GB floor** (janitor has nothing it covers; see escalation for reclaimables it
+> misses).
+> **HEALTH:** heartbeat exactly 1 (27872, cycling); operator_runner 1 (27876); watchdog/supervisor/
+> overnight 0 (carried dead). cargoq UP idle. Disk 7.1 GB free (BELOW the 8 GB floor; janitor reclaimed
+> ~0); RAM 4.74 GB free (above 3). No `%TEMP%/look-verify-baseline-*` leaks, no slot targets.
+> **DIRT carried:** `truck123d/tests/rdef_m2_sandwich.rs` enumerate refactor + always-dirty
+> `loop/cargoq/server.log`; untracked `benchmarks/*` + `loop/baselines/*.json`. Did NOT touch.
+> Leaving: HEAD `dc6687c` + this cycle's STATE/log/escalation commit.
+
 > LATEST GROUND TRUTH [owner-session handoff 2026-09-14T~18:4xZ]: **THE
 > CONTACT ATLAS PROGRAM IS FULLY BOOKED through Wave 3** - 13 CT packets
 > authored, registered READY, preflight-clean (gen_packet --check +
@@ -910,6 +935,24 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-14T17:32Z] board: 0 RUNNING / 0 landed-this-cycle / 1 FINISHED SPEC_GAP residue
+  (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW, DONE_WITH_SPEC_GAP) / 7 FINISHED landed residue (slots 1-7)
+  / 0 unblocked / 0 registry flips / 0 dispatched-live; HEAD `dc6687c`. Board re-derived by command.
+- [operator 2026-09-14T17:32Z] landable: NONE. da55a1a/f815d36/e6553db/3c2109b/ee97499/713f205/5cf4811
+  ancestors of HEAD. slot 0 DONE_WITH_SPEC_GAP -> escalated, not landed.
+- [operator 2026-09-14T17:32Z] unblock: NONE. 0 running; slot 0 is a finished RESULT, not a stuck worker.
+- [operator 2026-09-14T17:32Z] registry: 275 DONE / 93 READY / 10 BLOCKED / 2 SUPERSEDED (380 unique).
+  No flip: BG-CK-SPLINE-CENSUS owner-cancelled; others needs=[]/None or deps READY. No CT anchor
+  re-measure (post-CT-000 dependency artifact). RG-23/RG-9 packet files still absent.
+- [operator 2026-09-14T17:32Z] dispatch: ran LIVE --max-workers=4 -> dispatched 0; ALL candidates
+  failed `new_slot` on the 8 GB disk floor. Heartbeat 27872 also dispatched 0 (17:28:28Z). ROOT BLOCKER
+  = disk 7.1 GB free.
+- [operator 2026-09-14T17:32Z] health: heartbeat 1 (27872); operator_runner 1 (27876); watchdog/
+  supervisor/overnight 0 (carried dead). cargoq UP idle. Disk 7.1 GB free (BELOW 8 GB floor; janitor
+  reclaimed ~0). RAM 4.74 GB free (above 3). No baseline leaks.
+- [operator 2026-09-14T17:32Z] DIRT carried: `truck123d/tests/rdef_m2_sandwich.rs` enumerate refactor +
+  dirty `loop/cargoq/server.log`.
 
 - [operator 2026-09-14T17:09Z] board: 0 RUNNING / 0 landed-this-cycle / 1 FINISHED SPEC_GAP residue
   (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW, DONE_WITH_SPEC_GAP) / 7 FINISHED landed residue (slots 1-7)
