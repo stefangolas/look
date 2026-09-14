@@ -12202,3 +12202,46 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   `loop/cargoq/server.log`.
 - Leaving: HEAD `deaf1f7` + this cycle's STATE/log/escalation commit; cargoq UP; PACKETS.jsonl untouched;
   live worker (slot 0) untouched.
+
+## 2026-09-14T23:26Z - operator cycle: 0 workers, loop wedged on a STALE CT-000 CLAIM; nothing landable/unblockable/flippable; live dispatch ran and diagnosed the wedge
+
+- Health (step 1): `slot_status` = **0 RUNNING / 8 FINISHED residue (slots 0-7)**, all pids `-`. Heartbeat
+  exactly 1 (27872, last cycle 19:14:47 local, `dispatched 0; workers now ~1/3`); operator_runner exactly 1
+  (38088); watchdog **TWO** (27888 parent of 29904, both 18:05:32, `watchdog.lock`=29904) = duplicate,
+  escalated (carried). cargoq UP idle (ping ok, queued 0, running false). Disk 13.68 GB free (above 8 floor,
+  below 15 goal); RAM 3.65 GB free (above 3 floor). No `%TEMP%/look-verify-baseline-*` leaks.
+  `loop/MAIN_SESSION_ACTIVE` ABSENT (`D` uncommitted) -> operator loop legitimately running.
+- Landable (step 2): NONE. 072daf1 (CT-202)/e6553db (SOLVER-SURVEY-C)/713f205 (CL-005)/5cf4811 (FRAME-REVOLVE)/
+  7164ed8 all ancestors of HEAD (`git merge-base --is-ancestor` exit 0 each); slot 4 LANDED-WITH-FINDINGS;
+  slot 5 RESULT BLOCKED. Slot 0 FHC-G16 RESULT `DONE_WITH_SPEC_GAP` with NO commit (branch @996ad7d = base;
+  worktree `M truck123d/src/bd_bridge.rs` + `?? truck123d/tests/admission_pairs_narrow.rs`) = skipped-commit +
+  SPEC_GAP -> NOT landed, escalated. Slot 1 CT-202 DONE and already landed by the driver (`04f971a`/`deaf1f7`).
+- Unblock (step 3): NONE. 0 RUNNING; no IDLE/DEAD worker. Slot 2 CT-101 is the skipped-commit residue (RESULT
+  `done` lowercase, `commit: null`, untracked `truck123d/tests/atlas_selector_semantics.rs`, 21469 B) - not a
+  stuck worker; carried escalation.
+- Registry hygiene (step 4): re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY /
+  10 BLOCKED / 2 SUPERSEDED. NO mechanical flip: of the 10 BLOCKED, only BG-CK-SPLINE-CENSUS and MONO-10 have
+  all deps landed, but BG-CK is owner-cancelled and MONO-10's packet file is ABSENT; RDEF-M4's A1 references a
+  deleted file (re-scope); DEF-SEEDRAY-B / DEF-TESS-ANALYTIC-SEAM / RDEF-M5 / TOR-C have unmet deps; the rest
+  needs=[]/None. The CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures are the CT-000 dependency
+  artifact (tree = 0, `truck123d/src/atlas` absent) -> did NOT re-measure. NOT edited.
+- Dispatch (step 5): **RAN LIVE** `dispatch_ready.py --max-workers=4` (with cargoq on PATH) -> `dispatched 0;
+  workers now ~1/4`. `--dry-run --max-workers=4` FORECASTS `dispatched 1` (would send CT-000-ATLAS-CONTRACT-SHIM
+  -> slot 1, preflight clean); all other candidates clash on `truck123d/src/bd_bridge.rs` or fail the
+  CT-000-dependent anchor. The dry-run ignores per-packet claims; the LIVE path respects them.
+- KEY FIND (root cause of the CT-wave stall): `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json`
+  (`{"packet":"CT-000...","slot":"1","owner":"dispatch_ready","pid":11952,"since":...}`, mtime 18:03:03) is
+  treated LIVE by `dispatch_ready.claim_live()`: slot 1 now holds an UNRELATED `loop/slots/1/wt/RESULT.json`
+  (CT-202's, already landed) and `claim_live` returns True on the mere EXISTENCE of a RESULT.json, never
+  checking that it belongs to the claimed packet. Hence CT-000 can never dispatch - the heartbeat logs
+  `CT-000-ATLAS-CONTRACT-SHIM: claim held by slot 1 (pid 11952 live or RESULT pending) - not dispatching a
+  duplicate` - and with every other candidate clashing on bd_bridge.rs or failing anchors, dispatch is 0
+  forever. A one-line release (delete the claim file, or reset slot 1) would unblock; neither `loop/claims/`
+  nor `dispatch_ready.claim_live` is operator-editable -> escalated.
+- STATE (step 6): prepended the `[operator 2026-09-14T23:26Z]` LATEST GROUND TRUTH block + "State of the
+  machine, as left" bullets. Traps/history untouched.
+- ESCALATIONS (step 7): 2 new - (1) the stale CT-000 claim wedge (with the `claim_live` defect); (2) slot 0
+  FHC-G16 DONE_WITH_SPEC_GAP skipped-commit (uncommitted worktree, status not DONE). Carried: slot 2 CT-101
+  skipped-commit; duplicate watchdog; CT-000 unlanded wave block; dirty files.
+- Leaving: HEAD `6da2d2c` + this cycle's STATE/log/escalation commit; cargoq UP; PACKETS.jsonl untouched;
+  no worker to touch; no slot worktree or dirty file touched.

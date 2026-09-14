@@ -3369,3 +3369,43 @@ uncommitted - left for the orchestrator, no dispatch impact.
   a launcher wrapper (benign) from a second independent loop beyond the lock file.
 - START FROM: `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | ? { $_.CommandLine -match
   'watchdog' } | select ProcessId,ParentProcessId,CreationDate`; `loop/watchdog.lock`; `loop/watchdog.log`.
+
+## [operator 2026-09-14T23:26Z] STALE CT-000 CLAIM WEDGES THE WHOLE DISPATCHER (loop dispatches 0 forever)
+
+- WHAT: `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json` records
+  `{"packet":"CT-000-ATLAS-CONTRACT-SHIM","slot":"1","owner":"dispatch_ready","pid":11952,"since":1789423379.9}`
+  (mtime 18:03:03). Its pid is long dead, but `dispatch_ready.claim_live()` also returns True when the
+  recorded slot has a `wt/RESULT.json` or `outbox/RESULT.json`. Slot 1 now holds CT-202's RESULT.json (a
+  DIFFERENT, already-landed packet), so the CT-000 claim reads LIVE permanently. Result: LIVE
+  `dispatch_ready.py --max-workers=4` -> `dispatched 0` (heartbeat 27872 likewise logs
+  `CT-000-ATLAS-CONTRACT-SHIM: claim held by slot 1 (pid 11952 live or RESULT pending) - not dispatching a
+  duplicate`). Because every other READY candidate either clashes on `truck123d/src/bd_bridge.rs` or fails the
+  CT-000-dependent `\bmod atlas\b` anchor, the dispatcher can never dispatch anything. `--dry-run` FORECASTS
+  `dispatched 1` (CT-000 -> slot 1) because the dry path ignores claims, which is why previous cycles read
+  "nothing dispatchable" while the live path is the one that is stuck.
+- WHY HUMAN/ORCHESTRATOR: the fix is either (a) delete `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json`
+  (releasing the stale claim), or (b) reset/re-fork slot 1 so its RESULT.json is archived and `claim_live`
+  goes stale, or (c) fix `claim_live` to require the RESULT.json's packet id to match the claimed packet.
+  None of these is operator-editable (`loop/claims/` is not one of STATE.md / OPERATOR_LOG.md /
+  OPERATOR_ESCALATIONS.md, and there is no documented claim-release CLI). Note this interacts with the carried
+  CT-000 escalation: the recovered CT-000 work (`%TEMP%/opencode/ct000-recovery.json`) is still UNAPPLIED, so
+  whoever fixes the claim should decide restore+land vs fresh dispatch.
+- START FROM: `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json`; `loop/dispatch_ready.py` (`claim_live`,
+  `release_claim`, ~line 162); `loop/slots/1/wt/RESULT.json` (CT-202, already landed - safe to archive);
+  `python loop/dispatch_ready.py --dry-run --max-workers=4` (forecasts CT-000 -> slot 1).
+
+## [operator 2026-09-14T23:26Z] slot 0 FHC-G16-ADMISSION-PAIRS-NARROW: DONE_WITH_SPEC_GAP + skipped commit
+
+- WHAT: slot 0 is FINISHED, `loop/slots/0/wt/RESULT.json` status `DONE_WITH_SPEC_GAP` (not `DONE`), and the
+  packet branch sits at `996ad7d` (= base, no commit). `git -C loop/slots/0/wt status --short` shows
+  `M truck123d/src/bd_bridge.rs` + `?? truck123d/tests/admission_pairs_narrow.rs` - the work exists
+  uncommitted (the skipped-commit class) AND the worker recorded a SPEC_GAP: the widened carrier-pair
+  envelope is landed and green (6/6 ground-truth tests) but no production row flips; the named blockers are
+  compound/group tool operands, the EXTREMES-SURVIVE gate on over-extending coaxial pockets, and holed
+  section-prism cap tiling. The RESULT also flags two tests OUTSIDE its write_allow
+  (`rg4_boolean_product.rs`, `refusal_metadata.rs`) as intended narrowing / pre-existing.
+- WHY HUMAN/ORCHESTRATOR: the operator may not land a non-`DONE` RESULT nor commit-as-delivered, and the
+  SPEC_GAP adjudication is a geometry/semantics judgment (the packet's judgement 3). Decide: commit-as-delivered
+  as an orchestrator amendment + adjudicate the SPEC_GAP, or re-dispatch with the gap sharpened.
+- START FROM: `loop/slots/0/wt/RESULT.json`; `git -C loop/slots/0/wt status --short`; `git -C loop/slots/0/wt diff`;
+  `loop/packets/FHC-G16-ADMISSION-PAIRS-NARROW.md`.

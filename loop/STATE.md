@@ -75,6 +75,43 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T23:26Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0
+> landed-this-cycle / 0 unblocked / 0 registry flips / **0 dispatched-live (ran live, dispatched 0)**. HEAD
+> `6da2d2c`. Board re-derived by command.
+> **LANDABLE: NONE.** Worker commits 072daf1 (CT-202)/e6553db (SOLVER-SURVEY-C)/713f205 (CL-005)/5cf4811
+> (FRAME-REVOLVE)/7164ed8 are ALL ancestors of HEAD (`git merge-base --is-ancestor` exit 0 each); slot 4
+> LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED. Slot 0 FHC-G16 is DONE_WITH_SPEC_GAP with NO commit (branch
+> @996ad7d = base; worktree dirty `M truck123d/src/bd_bridge.rs` + `?? truck123d/tests/admission_pairs_narrow.rs`)
+> = skipped-commit + SPEC_GAP -> not landable, escalated.
+> **UNBLOCK: NONE.** 0 RUNNING; every slot FINISHED with pid=-. Slot 2 CT-101 is the skipped-commit residue
+> (status `done` lowercase, `commit: null`, untracked `truck123d/tests/atlas_selector_semantics.rs`) -> NOT a
+> stuck worker, escalated (carried from 23:03Z).
+> **REGISTRY (step 4):** re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY / 10
+> BLOCKED / 2 SUPERSEDED. NO mechanical flip: of the 10 BLOCKED, only BG-CK-SPLINE-CENSUS and MONO-10 have all
+> deps landed, but BG-CK is owner-cancelled and MONO-10's packet file is ABSENT; RDEF-M4 needs a deleted file
+> re-scope; DEF-SEEDRAY-B / DEF-TESS / RDEF-M5 / TOR-C have unmet deps; the rest needs=[]/None. The
+> CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures are the CT-000 dependency artifact (tree = 0) ->
+> did NOT re-measure. NOT edited.
+> **DISPATCH (step 5):** RAN LIVE `dispatch_ready.py --max-workers=4` -> `dispatched 0; workers now ~1/4`.
+> `--dry-run` FORECAST `dispatched 1` (would send CT-000-ATLAS-CONTRACT-SHIM -> slot 1, preflight clean); the
+> rest clash on `truck123d/src/bd_bridge.rs` or anchor-fail. The dry-run ignores per-packet claims; LIVE respects
+> them -> the divergence IS the wedge (below). Heartbeat 27872 last cycled 19:14:47 local, `dispatched 0`.
+> **KEY FIND (the CT-wave stall root cause):** `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json` (slot 1,
+> pid 11952, created 18:03:03) is treated LIVE by `dispatch_ready.claim_live()` because slot 1 now holds an
+> UNRELATED `wt/RESULT.json` (CT-202's, already landed) and `claim_live` checks only for a RESULT.json's
+> EXISTENCE, never that it belongs to the claimed packet. So CT-000 can never dispatch (heartbeat logs "claim
+> held by slot 1 (pid 11952 live or RESULT pending) - not dispatching a duplicate") and, since every other
+> candidate clashes on bd_bridge.rs or fails the CT-000-dependent anchor, the loop dispatches 0 forever. Fix
+> requires editing `loop/claims/` or `dispatch_ready.claim_live` (neither is operator-editable) -> escalated.
+> **HEALTH:** heartbeat exactly 1 (27872); operator_runner exactly 1 (38088); watchdog **TWO** (27888 parent of
+> 29904, both 18:05:32, lock=29904) - duplicate, escalated (carried). cargoq UP idle (ping ok, queued 0,
+> running false). Disk 13.68 GB free (above 8 floor, below 15 goal); RAM 3.65 GB free (above 3 floor). No
+> `%TEMP%/look-verify-baseline-*` leaks. `loop/MAIN_SESSION_ACTIVE` ABSENT (deleted, `D` uncommitted) -> the
+> operator loop is legitimately running.
+> **OPERATOR ACTION:** health sweep; re-derived landability (none); registry read-only (no flip); RAN live
+> dispatch (0, diagnosed the claim wedge); did NOT touch slot 0's uncommitted worktree, the dirty files, or the
+> resident processes. STATE + log + escalations written. Leaving: HEAD `6da2d2c` + this cycle's commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T23:03Z]: 1 RUNNING/WAITING_CARGO (slot 0 FHC-G16-ADMISSION-PAIRS-NARROW
 > pid 18932, events fresh, changed=2) / 0 landed-this-cycle / 7 FINISHED residue (slots 1-7) / 0 unblocked /
 > 0 registry flips / 0 dispatched-live. HEAD `deaf1f7`. Board re-derived by command.
@@ -1154,6 +1191,26 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-14T23:26Z] board: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0 landed-this-cycle / 0
+  unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched 0); HEAD `6da2d2c`.
+- [operator 2026-09-14T23:26Z] landable: NONE. 072daf1/e6553db/713f205/5cf4811/7164ed8 ancestors of HEAD; slot 4
+  LANDED-WITH-FINDINGS; slot 5 BLOCKED; slot 0 FHC-G16 DONE_WITH_SPEC_GAP with NO commit (dirty worktree);
+  slot 2 CT-101 skipped-commit residue.
+- [operator 2026-09-14T23:26Z] unblock: NONE (no IDLE/DEAD worker). CT-000 restore+land is still the Contact
+  Atlas wave unblock, now root-caused (see KEY FIND).
+- [operator 2026-09-14T23:26Z] KEY FIND: stale CT-000 claim (`loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json`,
+  slot 1, pid 11952) is LIVE because slot 1 holds CT-202's RESULT.json; `claim_live` never checks packet id ->
+  CT-000 can never dispatch, loop dispatches 0. Escalated; needs `loop/claims/` or `claim_live` fix.
+- [operator 2026-09-14T23:26Z] registry: 276 DONE / 92 READY / 10 BLOCKED / 2 SUPERSEDED (380 unique). No
+  mechanical flip (MONO-10 packet absent; BG-CK owner-cancelled; RDEF-M4 deleted-file re-scope).
+- [operator 2026-09-14T23:26Z] dispatch: ran LIVE --max-workers=4 -> dispatched 0 (heartbeat 27872 also 0);
+  dry-run forecasts 1 (CT-000 -> slot 1) but ignores claims. Difference = the wedge.
+- [operator 2026-09-14T23:26Z] health: heartbeat 1 (27872); operator_runner 1 (38088); watchdog 2 (27888 parent
+  of 29904, lock=29904) = DUPLICATE, escalated. cargoq UP idle. Disk 13.68 GB free (above 8 floor, below 15
+  goal); RAM 3.65 GB free (above 3 floor). No baseline leaks.
+- [operator 2026-09-14T23:26Z] DIRT carried: `D loop/MAIN_SESSION_ACTIVE` + `M loop/cargoq/server.log`;
+  untracked `benchmarks/*`, `loop/baselines/*`, large `scratch/*`.
 
 - [operator 2026-09-14T23:03Z] board: 1 RUNNING/WAITING_CARGO (slot 0 FHC-G16 pid 18932, events fresh,
   changed=2) / 0 landed-this-cycle / 7 FINISHED residue (slots 1-7; slot 1 CT-202 DONE and landed by the
