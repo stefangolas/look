@@ -75,6 +75,41 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-14T23:49Z]: 1 RUNNING (slot 0 CT-220-INTEGRATE-FOLD pid 29284,
+> events ~2.6 min, changed=2, @14a801a = base; heartbeat-dispatched ~19:35 local) / 0 landed-this-cycle /
+> 7 FINISHED residue (slots 1-7) / 0 unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched
+> 0). HEAD `14a801a`. Board re-derived by command.
+> **LANDABLE: NONE.** 072daf1 (CT-202)/e6553db/713f205/5cf4811/7164ed8/996ad7d all ancestors of HEAD
+> (`git merge-base --is-ancestor` exit 0 each); slot 4 LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED; slot 2
+> CT-101 skipped-commit residue (RESULT `done` lowercase, `commit: null`, untracked
+> `truck123d/tests/atlas_selector_semantics.rs`) -> escalated, not landed.
+> **UNBLOCK: NONE.** Slot 0 RUNNING and progressing (events fresh, changed=2) -> did NOT touch. No IDLE/DEAD
+> worker >15 min. CT-000 restore+land is still the Contact Atlas wave unblock.
+> **REGISTRY (step 4):** re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY /
+> 10 BLOCKED / 2 SUPERSEDED. NO mechanical flip: of the 10 BLOCKED, only BG-CK-SPLINE-CENSUS has all deps
+> landed (BG-CK-P0-PREVALENCE DONE) but it is owner-cancelled; DEF-VENDOR-FIXTURES / DEF-SEEDRAY-A /
+> ADM-001-ADAPTER / ADM-002-CERTIFICATES are READY (not landed); the rest needs=[]/None. The CT-1xx/2xx/3xx
+> `\bmod atlas\b` floor-1-vs-0 anchor failures remain the CT-000 dependency artifact (tree = 0) -> did NOT
+> re-measure. NOT edited.
+> **DISPATCH (step 5):** RAN LIVE `dispatch_ready.py --max-workers=4` -> `dispatched 0; workers now ~1/4`.
+> `--dry-run --max-workers=4` FORECASTS `dispatched 1` (would send CT-000 -> slot 1); every other candidate
+> clashes on `truck123d/src/bd_bridge.rs` (RUNNING CT-220) or fails the CT-000-dependent anchor. The dry-run
+> ignores claims; the LIVE path respects them -> the divergence IS the wedge.
+> **KEY FIND (carried):** the stale `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json` (slot 1, pid 11952,
+> since 18:03:03) is still treated LIVE by `dispatch_ready.claim_live()` because slot 1 holds CT-202's
+> already-landed `wt/RESULT.json` (the check tests only a RESULT.json's EXISTENCE, never its packet id). So
+> CT-000 can never dispatch and the wave stays anchor-blocked. The heartbeat got CT-220 out (it does not need
+> CT-000), but CT-000 itself remains wedged. Fix = delete the claim, reset/re-fork slot 1, or fix claim_live
+> (none operator-editable) -> escalated (carried).
+> **HEALTH:** heartbeat exactly 1 (27872; log cycle 19:46:02 local, `dispatched 0`); operator_runner 1 (38088);
+> watchdog **TWO** (27888 parent of 29904) = duplicate, carried. cargoq UP idle (ping ok, queued 0, running
+> false). Disk 13.71 GB free (above 8 floor, below 15 goal); RAM 3.38 GB free (above 3 floor). No
+> `%TEMP%/look-verify-baseline-*` leaks. `loop/MAIN_SESSION_ACTIVE` ABSENT (`D` uncommitted) -> operator loop
+> legitimately running.
+> **OPERATOR ACTION:** health sweep; re-derived landability (none); registry read-only (no flip); ran live
+> dispatch (0, wedge re-confirmed); did NOT touch slot 0's live worker, the dirty files, or resident
+> processes. STATE + log written. Leaving: HEAD `14a801a` + this cycle's commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T23:26Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0
 > landed-this-cycle / 0 unblocked / 0 registry flips / **0 dispatched-live (ran live, dispatched 0)**. HEAD
 > `6da2d2c`. Board re-derived by command.
@@ -1191,6 +1226,26 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-14T23:49Z] board: 1 RUNNING (slot 0 CT-220-INTEGRATE-FOLD pid 29284, fresh, changed=2,
+  @14a801a) / 7 FINISHED residue (slots 1-7) / 0 landed-this-cycle / 0 unblocked / 0 registry flips / 0
+  dispatched-live (ran live, dispatched 0); HEAD `14a801a`.
+- [operator 2026-09-14T23:49Z] landable: NONE. 072daf1/e6553db/713f205/5cf4811/7164ed8/996ad7d ancestors of
+  HEAD; slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED; slot 2 CT-101 skipped-commit residue (status `done`,
+  commit null, untracked test file).
+- [operator 2026-09-14T23:49Z] unblock: NONE. Slot 0 progressing -> untouched; no IDLE/DEAD worker. CT-000
+  restore+land remains the Contact Atlas wave unblock (carried).
+- [operator 2026-09-14T23:49Z] registry: 276 DONE / 92 READY / 10 BLOCKED / 2 SUPERSEDED (380 unique). No
+  mechanical flip (only BG-CK-SPLINE-CENSUS has all deps landed but is owner-cancelled; DEF-VENDOR-FIXTURES /
+  DEF-SEEDRAY-A / ADM-001/002 still READY). No CT anchor re-measure (CT-000 dependency artifact). NOT edited.
+- [operator 2026-09-14T23:49Z] dispatch: RAN LIVE --max-workers=4 -> dispatched 0; dry-run forecasts 1
+  (CT-000 -> slot 1) but ignores claims. The stale CT-000 claim (slot 1 holds CT-202's RESULT.json) wedges
+  the live path -> carried escalation.
+- [operator 2026-09-14T23:49Z] health: heartbeat 1 (27872, cycle 19:46:02 local); operator_runner 1 (38088);
+  watchdog TWO (27888 + 29904) = DUPLICATE, carried. cargoq UP idle. Disk 13.71 GB free (above 8 floor,
+  below 15 goal); RAM 3.38 GB free (above 3 floor). No baseline leaks.
+- [operator 2026-09-14T23:49Z] DIRT carried: `D loop/MAIN_SESSION_ACTIVE` + `M loop/cargoq/server.log`;
+  untracked `benchmarks/*`, `loop/baselines/*`, `scratch/*`.
 
 - [operator 2026-09-14T23:26Z] board: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0 landed-this-cycle / 0
   unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched 0); HEAD `6da2d2c`.

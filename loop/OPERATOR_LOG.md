@@ -12245,3 +12245,42 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   skipped-commit; duplicate watchdog; CT-000 unlanded wave block; dirty files.
 - Leaving: HEAD `6da2d2c` + this cycle's STATE/log/escalation commit; cargoq UP; PACKETS.jsonl untouched;
   no worker to touch; no slot worktree or dirty file touched.
+
+## 2026-09-14T23:49Z - operator cycle: 1 RUNNING (slot 0 CT-220, heartbeat-dispatched); nothing landable/unblockable/flippable; CT-000 claim wedge still wedges live dispatch (0)
+
+- Health (step 1): `slot_status` = **1 RUNNING (slot 0 CT-220-INTEGRATE-FOLD, pid 29284, events ~2.6 min,
+  changed=2, @14a801a = base) / 7 FINISHED residue (slots 1-7)**, all other pids `-`. Heartbeat exactly 1
+  (27872, log cycle 19:46:02 local, `dispatched 0; workers now ~1/3`); operator_runner exactly 1 (38088);
+  watchdog **TWO** (27888 parent of 29904) = duplicate, carried. cargoq UP idle (ping ok, queued 0, running
+  false). Disk 13.71 GB free (above 8 floor, below 15 goal); RAM 3.38 GB free (above 3 floor). No
+  `%TEMP%/look-verify-baseline-*` leaks. `loop/MAIN_SESSION_ACTIVE` ABSENT (`D` uncommitted) -> operator loop
+  legitimately running. Note: the 3rd `dispatch_heartbeat` regex hit was the operator's own command line.
+- Landable (step 2): NONE. 072daf1 (CT-202)/e6553db (SOLVER-SURVEY-C)/713f205 (CL-005)/5cf4811 (FRAME-REVOLVE)/
+  7164ed8/996ad7d all ancestors of HEAD (`git merge-base --is-ancestor` exit 0 each); slot 4
+  LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED; slot 2 CT-101 skipped-commit residue (RESULT `done` lowercase,
+  `commit: null`, untracked `truck123d/tests/atlas_selector_semantics.rs`) -> NOT landed, escalated (carried).
+- Unblock (step 3): NONE. Slot 0 is RUNNING and progressing (events fresh, changed=2) -> did NOT touch. No
+  IDLE/DEAD worker >15 min. CT-000 restore+land remains the Contact Atlas wave unblock (carried).
+- Registry hygiene (step 4): re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY /
+  10 BLOCKED / 2 SUPERSEDED. NO mechanical flip: of the 10 BLOCKED, only BG-CK-SPLINE-CENSUS has all deps
+  landed (BG-CK-P0-PREVALENCE DONE) but it is owner-cancelled; DEF-VENDOR-FIXTURES / DEF-SEEDRAY-A /
+  ADM-001-ADAPTER / ADM-002-CERTIFICATES are READY (not landed); the rest needs=[]/None (MONO-10 packet
+  absent, RDEF-M4 re-scope). The CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures remain the
+  CT-000 dependency artifact (tree = 0) -> did NOT re-measure. NOT edited.
+- Dispatch (step 5): **RAN LIVE** `dispatch_ready.py --max-workers=4` (cargoq on PATH) -> `dispatched 0;
+  workers now ~1/4`. `--dry-run --max-workers=4` FORECASTS `dispatched 1` (would send CT-000 ->
+  slot 1, preflight clean); every other candidate clashes on `truck123d/src/bd_bridge.rs` (RUNNING CT-220) or
+  fails the CT-000-dependent anchor. The dry-run ignores claims; the LIVE path respects them.
+- KEY FIND (carried, unchanged): `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json` (slot 1, pid 11952,
+  since 18:03:03) is still treated LIVE by `dispatch_ready.claim_live()` because slot 1 holds CT-202's
+  already-landed `wt/RESULT.json`; `claim_live` tests only a RESULT.json's EXISTENCE, never its packet id.
+  CT-000 therefore can never dispatch and the Contact Atlas wave stays anchor-blocked. New this cycle: the
+  heartbeat DID get CT-220 out (it does not depend on CT-000), so the loop is not fully idle - but CT-000
+  itself remains wedged. Fix = delete the claim, reset/re-fork slot 1, or fix `claim_live` (none
+  operator-editable) -> escalated (carried).
+- STATE (step 6): prepended the `[operator 2026-09-14T23:49Z]` LATEST GROUND TRUTH block + "State of the
+  machine, as left" bullets. Traps/history untouched.
+- ESCALATIONS (step 7): none new; the CT-000 claim wedge and slot 0/2 skipped-commit residue remain carried
+  (existing 23:26Z / 23:03Z entries). Carried: duplicate watchdog; CT-000 unlanded wave block; dirty files.
+- Leaving: HEAD `14a801a` + this cycle's STATE/log commit; cargoq UP; PACKETS.jsonl untouched; no worker to
+  touch; no slot worktree or dirty file touched.
