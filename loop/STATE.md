@@ -75,6 +75,51 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [main session, owner-directed, 2026-09-15T17:45Z local]: 3 RUNNING (slot 1
+> FHC-G17 pid 24752; slot 2 CT-210 pid 28564; slot 5 CT-404 pid 26372) / **2 landed-this-cycle** /
+> slots 0/6/7 landed residue. HEAD `e6907c3` + bookkeeping commit. Board re-derived by command.
+> **LANDED (skipped-commit class, commit-as-delivered):** **CT-401B-CHART-EXCLUSION** (worker work
+> untracked in slot 3, orchestrator commit `31d0ae9`, merge `1908e87`) and
+> **CT-402B-CONTINUATION-CLOSURE** (slot 4, commit `7e3f693`, merge `e6907c3`). Both additive inert
+> Wave-4 leaves, unregistered in the frozen CT-000 mod.rs by design (suite `#[path]` includes).
+> Orchestrator scoped checks at merged HEAD `e6907c3`: `cargo check -p truck123d --tests` exit 0;
+> atlas_chart_exclusion 5/5; atlas_continuation 6/6. RESULTs filed to `loop/results/`, ledger rows
+> appended, PACKETS.jsonl rows flipped DONE + LANDED note, both claims released (slots 3/4 now
+> dispatchable). Worktrees snapshotted to `%TEMP%/opencode/adjud-{3,4}` before landing (safety net).
+> **NOT LANDED / ESCALATED:** slot 0 FHC-G16 `DONE_WITH_SPEC_GAP` (2nd, carried, do-not-land);
+> **CT-402A-CHART-COVER anchor mismatch** (A2 floor 9 vs tree 6, `\bpub (struct|enum|fn|trait)\b`
+> on `truck123d/src/atlas/chart_]` — the described structure is gone = RE-SCOPE, not a count fix;
+> heartbeat flags it every cycle). CT-402C/CT-403x are blocked on CT-402A; CT-500 blocked on the
+> Wave-4 remainder. Landing CT-402B ahead of its depends_on CT-402A is fine: its real contract
+> dep (CT-000) is landed; CT-402A is a sibling.
+> **WATCH:** FHC-G17's full `test --profile quick -p truck123d --lib --tests --no-fail-fast` sweep
+> (NOT in its done-when) hit the 2400s CARGOQ_TIMEOUT at 16:10:58 after monopolizing the queue head
+> for 40 min. If it re-queues the same oversized suite and times out again, PAUSE SLOT 1 rather than
+> let it livelock the FIFO.
+> **MACHINERY FINDINGS (paid this session, evidence in the traps):** (1) cargoq `/run` forwards NO
+> env — the server executes with its own os.environ, so client-side CARGO_TARGET_DIR/
+> LOOK_SHARED_TARGET never reach server-side cargo; with the current server env the shared-target
+> policy is INERT (workers build slot-local `wt/target`; `loop/target-shared` 5.6 GB sits warm but
+> unused). (2) The WATCHDOG reclaims idle-slot wt/targets below its hard disk floor and its
+> live-detection cannot see orchestrator cargo: it wiped slot 3's target mid-verify TWICE
+> (watchdog.log 16:57:28 ACTION). Orchestrator scoped checks must run at merged HEAD / repo root,
+> or into a target outside `loop/slots/`. (3) `/stats` `queued` is a bare count; PowerShell
+> `.Count` on a scalar returns 1 — misread 7 queued as 1. (4) Buffered output (`Select-Object
+> -Last N`) made a queued-not-hung cargo run look dead for 20 min. (5) Orchestrator direct-cargo
+> bypasses are LEGITIMATE for env reasons but must append a deliberate-bypass line to
+> `loop/cargoq/fallback.log` (done) and respect the RAM gate (waited for >3.2 GB free).
+> **MACHINE:** disk 6.7-11.6 GB (watchdog hard-floor band; slot 7's idle target 1.24 GB reclaimed
+> on the watchdog's explicit ask; slot 1/2/5 live targets NOT touched); RAM dipped to 1.59 GB
+> (below the 3.0 gate — cargoq HELD jobs, orchestrator waited it out). cargoq UP, queue cycling;
+> heartbeat cycling (dispatched 0; slots 3/4 now free for its next cycle). watchdog ACTIVE and
+> revived a fresh operator_runner at 16:57:27.
+> **MAIN_SESSION_ACTIVE:** CREATED — owner present and directing this session; the operator loop
+> must skip cycles per the incident directive. Refresh or delete when this session hands back.
+> **OPERATOR ACTION:** adjudicated the two skipped-commit slots (scoped-verify, commit-as-delivered,
+> merge, merged-HEAD checks, ledger/registry/claims); reclaimed slot 7 idle target; diagnosed the
+> watchdog-vs-orchestrator target wipe race and the cargoq env non-forwarding; did NOT touch live
+> workers, live slot targets, or FHC-G16's worktree. STATE + log + this block written.
+
 > LATEST GROUND TRUTH [operator 2026-09-15T18:41Z]: 0 RUNNING / 8 slots (0-7) / 0 landed-this-cycle / 0
 > unblocked / 1 anchor fix (FHC-G17 A3) / 0 dispatched-live (heartbeat owns dispatch; disk was below floor).
 > HEAD `7bdc340` (this cycle's anchor-ritual commit). Board re-derived by command.
