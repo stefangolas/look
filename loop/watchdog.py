@@ -369,7 +369,18 @@ def revive_operator_runner():
     and spawn a fresh one DETACHED - the watchdog is CIM-spawned, so its
     children outlive the tool shells that keep dying with their job
     objects."""
-    log_path = ROOT / "loop" / "operator.log"
+    # 2026-09-15 fix: the runner writes operator2.log ($LOG in
+    # operator_runner.ps1) and its opencode child appends there too;
+    # operator.log went stale forever ago, so this check measured a
+    # DEAD FILE and murdered every fresh runner within one poll
+    # (killed 24220 at 17:46:59 "stale 189 min" seconds before its
+    # first cycle could land). Check the file the runner actually
+    # writes: the newest operator*.log by mtime.
+    import glob as _glob
+    _cands = [Path(p) for p in _glob.glob(str(ROOT / "loop" / "operator*.log"))]
+    if not _cands:
+        return
+    log_path = max(_cands, key=lambda p: p.stat().st_mtime)
     try:
         stale_s = time.time() - log_path.stat().st_mtime
     except OSError:
