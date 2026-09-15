@@ -67,6 +67,15 @@ use crate::python::binding::{EdgeSelectorRow, FilletBaseRow, FilletRefusal, Fill
 
 use self::membership::BooleanVolumeRefusal;
 
+// CT-220-INTEGRATE-FOLD: the CT-202 certified interaction graph. The CT-000
+// spine (`truck123d/src/atlas/mod.rs`) is frozen and does not declare this
+// Wave-2 leaf, so the fold integration includes it by path exactly as the
+// CT-202 suite does. `graph.rs` is std-only and names no CT-000 type, so it
+// builds unchanged as this crate's private `atlas_graph` module.
+#[allow(dead_code, clippy::expect_used)]
+#[path = "atlas/graph.rs"]
+mod atlas_graph;
+
 const TAU: f64 = std::f64::consts::TAU;
 
 /// The node count of the equal-spaced trigonometric rule used for the exact
@@ -583,6 +592,24 @@ pub struct BlendFacts {
     pub max_profile_width: f64,
 }
 
+/// CT-220: the per-dispatch fold-integration stats recorded with the measured
+/// facts. They are cached with the record so a memo hit returns them
+/// bit-for-bit (the FHC-FACTS-CACHE contract); they are additive diagnostics
+/// and never influence any measured value.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FoldDispatchStats {
+    /// The interaction graph's component count summed over the dispatches.
+    pub components: u64,
+    /// The interaction graph's edge count summed over the dispatches.
+    pub graph_edges: u64,
+    /// Own-volume memo reuses summed over the dispatches.
+    pub memo_hits: u64,
+    /// Own-volume memo refinements summed over the dispatches.
+    pub memo_refines: u64,
+    /// Multi-operand Boolean sub-folds actually dispatched.
+    pub boolean_dispatches: u64,
+}
+
 /// The measured facts of a submitted construction tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Facts {
@@ -625,6 +652,8 @@ pub struct Facts {
     /// child, in script order. `None` for a part top node (and for a boolean
     /// top node); a nested group appears as ONE row carrying its aggregate.
     pub rows: Option<Vec<RowFacts>>,
+    /// CT-220: the fold-integration stats of this evaluation.
+    pub fold: FoldDispatchStats,
 }
 
 /// The measured facts of one immediate child of a group top node. The
@@ -4351,6 +4380,17 @@ fn product_memo() -> &'static Mutex<HashMap<ContentKey, f64>> {
     MEMO.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// CT-220 (CT-203 scope): the process-wide memo of closed-operand own-volume
+/// brackets, keyed by the operand's canonical row bytes. This is the "closed
+/// operand volume phase" the fold integration pays once per immutable
+/// construction; a component sub-fold's INTERNAL work is never memoized
+/// (spec section 6C's scope limit). Entries are written only from certified
+/// computations, so a returned bracket is always sound.
+fn own_volume_memo() -> &'static Mutex<HashMap<ContentKey, [f64; 2]>> {
+    static MEMO: OnceLock<Mutex<HashMap<ContentKey, [f64; 2]>>> = OnceLock::new();
+    MEMO.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// Locks one process-wide memo, recovering the map from a poisoned lock: a
 /// panic elsewhere must never disable the pure memo (the stored values are
 /// immutable once inserted, so recovery is sound).
@@ -4363,7 +4403,7 @@ fn lock_memo<M>(memo: &'static Mutex<M>) -> MutexGuard<'static, M> {
 
 /// The canonical content bytes of one serializable node, or `None` when the
 /// node cannot be canonically serialized (the caller then evaluates uncached).
-fn content_key<T: Serialize>(value: &T) -> Option<ContentKey> {
+fn content_key<T: Serialize + ?Sized>(value: &T) -> Option<ContentKey> {
     serde_json::to_vec(value).ok()
 }
 
@@ -4380,11 +4420,52 @@ thread_local! {
     static PHASE_BBOX_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PHASE_MESH_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PHASE_STL_WRITE_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// CT-220 per-call fold-dispatch stats: the interaction graph's component
+    /// and edge counts, the own-volume memo's hits, and the number of
+    /// multi-operand Boolean sub-folds actually dispatched. Additive
+    /// diagnostics only: they never influence any measured fact.
+    static FOLD_COMPONENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FOLD_GRAPH_EDGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FOLD_MEMO_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FOLD_MEMO_REFINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FOLD_BOOLEAN_DISPATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn reset_cache_counters() {
     FACTS_CACHE_HITS.with(|cell| cell.set(0));
     PATCH_CACHE_HITS.with(|cell| cell.set(0));
+    FOLD_COMPONENTS.with(|cell| cell.set(0));
+    FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
+    FOLD_MEMO_HITS.with(|cell| cell.set(0));
+    FOLD_MEMO_REFINES.with(|cell| cell.set(0));
+    FOLD_BOOLEAN_DISPATCHES.with(|cell| cell.set(0));
+}
+
+/// CT-220: records one interaction graph's component and edge counts.
+fn record_fold_graph(components: usize, edges: usize) {
+    FOLD_COMPONENTS.with(|cell| cell.set(cell.get().saturating_add(components as u64)));
+    FOLD_GRAPH_EDGES.with(|cell| cell.set(cell.get().saturating_add(edges as u64)));
+}
+
+/// CT-220: counts one multi-operand Boolean sub-fold dispatch.
+fn record_boolean_dispatch() {
+    FOLD_BOOLEAN_DISPATCHES.with(|cell| cell.set(cell.get().saturating_add(1)));
+}
+
+/// CT-220: counts one own-volume memo reuse.
+fn record_memo_hit() {
+    FOLD_MEMO_HITS.with(|cell| cell.set(cell.get().saturating_add(1)));
+}
+
+/// CT-220: the current call's fold-dispatch stats.
+fn fold_stats() -> FoldDispatchStats {
+    FoldDispatchStats {
+        components: FOLD_COMPONENTS.with(std::cell::Cell::get),
+        graph_edges: FOLD_GRAPH_EDGES.with(std::cell::Cell::get),
+        memo_hits: FOLD_MEMO_HITS.with(std::cell::Cell::get),
+        memo_refines: FOLD_MEMO_REFINES.with(std::cell::Cell::get),
+        boolean_dispatches: FOLD_BOOLEAN_DISPATCHES.with(std::cell::Cell::get),
+    }
 }
 
 /// FHC-G6: clears the per-call phase accumulators.
@@ -4462,6 +4543,9 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
     collect_boolean_events(root, &mut boolean_events)?;
     let blend = top_blend(root)?;
     let (label, color, rows) = top_metadata(root)?;
+    // CT-220: the fold stats of this evaluation are captured into the record so
+    // a later content-identical evaluation returns them bit-for-bit.
+    let fold = fold_stats();
     Ok(Facts {
         solid_count: count,
         volume,
@@ -4473,6 +4557,7 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
         label,
         color,
         rows,
+        fold,
     })
 }
 
@@ -11805,27 +11890,143 @@ pub mod membership {
         Ok((exact_lo + contact_lo, exact_hi + contact_hi))
     }
 
-    /// The certified multi-operand fold volume of `base op tools...` (MONO-9,
-    /// theory statement section 4). `base` is the first recorded operand and
-    /// `tools` the remaining operands in recorded order; `mode` is the single
-    /// fold mode. Every operand is a closed oriented unit-weight patch
-    /// 2-cycle. No intermediate union is constructed.
-    pub fn certify_fold_volume(
-        base: &[VolumeRow],
-        tools: &[Vec<VolumeRow>],
+    /// CT-220: the conservative world-space control-hull box of one operand's
+    /// recorded patch rows. The box encloses every numerator control point; an
+    /// operand with no finite control point (already refused upstream as
+    /// malformed) falls back to a non-finite box that can never certify a
+    /// separation, so the interaction graph conservatively keeps it connected.
+    fn operand_hull(rows: &[VolumeRow]) -> super::atlas_graph::HullBox {
+        use super::atlas_graph::HullBox;
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut any = false;
+        for row in rows {
+            for grid_row in &row.numerator {
+                for point in grid_row {
+                    any = true;
+                    for axis in 0..3 {
+                        lo[axis] = lo[axis].min(point[axis]);
+                        hi[axis] = hi[axis].max(point[axis]);
+                    }
+                }
+            }
+        }
+        if any && lo.iter().all(|v| v.is_finite()) && hi.iter().all(|v| v.is_finite()) {
+            HullBox::new(lo, hi)
+        } else {
+            HullBox {
+                lo: [f64::NAN; 3],
+                hi: [f64::NAN; 3],
+            }
+        }
+    }
+
+    /// CT-220 (CT-203 scope): the closed-operand own-volume bracket of one
+    /// operand, through the process-wide content-keyed memo. This is the
+    /// "closed-operand volume phase" paid once per immutable construction; the
+    /// bracket is the exact per-patch flux certificate summed over the
+    /// operand's patches. A memo reuse is counted. Entries are only ever
+    /// written from this certified computation, so a returned bracket is
+    /// always sound.
+    fn own_volume_bracket(rows: &[VolumeRow]) -> Result<[f64; 2], BooleanVolumeRefusal> {
+        let key = super::content_key(rows);
+        if let Some(key) = &key
+            && let Some(cached) = super::lock_memo(super::own_volume_memo()).get(key).copied()
+        {
+            super::record_memo_hit();
+            return Ok(cached);
+        }
+        let mut lo = 0.0f64;
+        let mut hi = 0.0f64;
+        for row in rows {
+            let patch = parse_patch(row)?;
+            let (patch_lo, patch_hi) = cell_flux_exact(&patch, &ParamCell::unit())?;
+            lo += patch_lo;
+            hi += patch_hi;
+        }
+        if let Some(key) = key {
+            super::lock_memo(super::own_volume_memo()).insert(key, [lo, hi]);
+        }
+        Ok([lo, hi])
+    }
+
+    /// CT-220: the zero certificate a running union total starts from.
+    fn zero_fold_certificate() -> FoldVolumeCertificate {
+        FoldVolumeCertificate {
+            bracket_lo: 0.0,
+            bracket_hi: 0.0,
+            value: 0.0,
+            width: 0.0,
+            relative_width: 0.0,
+            volume_base: 0.0,
+            operand_brackets: Vec::new(),
+            operand_volumes: Vec::new(),
+            fold_count: 0,
+            solid_count: 1,
+            clear_cells: 0,
+            contact_cells: 0,
+            max_depth: 0,
+            cover_cells: 0,
+            phases: [0; 3],
+        }
+    }
+
+    /// CT-220: the zero-width zero certificate of a certified-empty
+    /// intersection (the `IntersectionEmpty` decomposition).
+    fn empty_fold_certificate(operand_count: usize) -> FoldVolumeCertificate {
+        let mut certificate = zero_fold_certificate();
+        certificate.operand_brackets = vec![[0.0, 0.0]; operand_count];
+        certificate.operand_volumes = vec![0.0; operand_count];
+        certificate.fold_count = operand_count.saturating_sub(1);
+        certificate
+    }
+
+    /// CT-220: folds one component's certificate into a running union total.
+    fn accumulate_certificate(total: &mut FoldVolumeCertificate, part: &FoldVolumeCertificate) {
+        total.bracket_lo += part.bracket_lo;
+        total.bracket_hi += part.bracket_hi;
+        total.value = 0.5 * (total.bracket_lo + total.bracket_hi);
+        total.width = total.bracket_hi - total.bracket_lo;
+        total.volume_base += part.volume_base;
+        total.relative_width = if total.volume_base.abs() > 0.0 {
+            total.width / total.volume_base.abs()
+        } else {
+            0.0
+        };
+        total
+            .operand_brackets
+            .extend_from_slice(&part.operand_brackets);
+        total
+            .operand_volumes
+            .extend_from_slice(&part.operand_volumes);
+        total.clear_cells += part.clear_cells;
+        total.contact_cells += part.contact_cells;
+        total.max_depth = total.max_depth.max(part.max_depth);
+        total.cover_cells += part.cover_cells;
+        for (slot, add) in total.phases.iter_mut().zip(part.phases.iter()) {
+            *slot += *add;
+        }
+    }
+
+    /// CT-220: the landed MONO-9 integration over one selected operand set, in
+    /// recorded order (base first). The per-operand certified machinery is
+    /// unchanged; only the operand selection comes from the graph
+    /// decomposition's component (or the retained difference operands).
+    fn fold_selected(
+        operands_rows: &[Vec<VolumeRow>],
+        indices: &[usize],
         mode: ModeValue,
         options: &BooleanVolumeOptions,
     ) -> Result<FoldVolumeCertificate, BooleanVolumeRefusal> {
-        if base.is_empty() || tools.iter().any(|tool| tool.is_empty()) {
-            return Err(BooleanVolumeRefusal::MalformedPatch);
+        let selected_rows: Vec<Vec<VolumeRow>> = indices
+            .iter()
+            .map(|&index| operands_rows[index].clone())
+            .collect();
+        if selected_rows.len() >= 2 {
+            super::record_boolean_dispatch();
         }
-        let mut operands_rows: Vec<Vec<VolumeRow>> = Vec::with_capacity(tools.len() + 1);
-        operands_rows.push(base.to_vec());
-        for tool in tools {
-            operands_rows.push(tool.clone());
-        }
-        let mut operands: Vec<Vec<Patch>> = Vec::with_capacity(operands_rows.len());
-        for rows in &operands_rows {
+        let mut operands: Vec<Vec<Patch>> = Vec::with_capacity(selected_rows.len());
+        for rows in &selected_rows {
             operands.push(
                 rows.iter()
                     .map(parse_patch)
@@ -11834,17 +12035,15 @@ pub mod membership {
             );
         }
 
-        // V(base) from the landed per-patch flux certificate (the budget base).
-        let Some((base_patches, _)) = operands.split_first() else {
+        // The closed-operand own-volume phase (memoized by content identity);
+        // V(base) is the budget base of this sub-fold.
+        let mut own_brackets: Vec<[f64; 2]> = Vec::with_capacity(selected_rows.len());
+        for rows in &selected_rows {
+            own_brackets.push(own_volume_bracket(rows)?);
+        }
+        let Some([va_lo, va_hi]) = own_brackets.first().copied() else {
             return Err(BooleanVolumeRefusal::MalformedPatch);
         };
-        let mut va_lo = 0.0f64;
-        let mut va_hi = 0.0f64;
-        for p in base_patches {
-            let (lo, hi) = cell_flux_exact(p, &ParamCell::unit())?;
-            va_lo += lo;
-            va_hi += hi;
-        }
         let va = 0.5 * (va_lo + va_hi);
         if !va.is_finite() || va.abs() <= 0.0 {
             return Err(BooleanVolumeRefusal::NonRegularPatch);
@@ -11870,7 +12069,7 @@ pub mod membership {
             let mut k_lo = 0.0f64;
             let mut k_hi = 0.0f64;
             let operand = FoldOperand {
-                rows: &operands_rows,
+                rows: &selected_rows,
                 index: k,
                 mode,
             };
@@ -11904,7 +12103,7 @@ pub mod membership {
             volume_base: va,
             operand_brackets,
             operand_volumes,
-            fold_count: tools.len(),
+            fold_count: selected_rows.len().saturating_sub(1),
             solid_count: 1,
             clear_cells: stats.clear_cells,
             contact_cells: stats.contact_cells,
@@ -11912,6 +12111,110 @@ pub mod membership {
             cover_cells: stats.cover_cells,
             phases: [stats.cover_cells, stats.clear_cells, stats.refinement],
         })
+    }
+
+    /// The certified multi-operand fold volume of `base op tools...` (MONO-9,
+    /// theory statement section 4; CT-220 integration of Theorems 8B/8C). The
+    /// operands' control-hull boxes build the CT-202 interaction graph, whose
+    /// operation-specific decomposition routes the fold:
+    ///
+    /// * union: pairwise-certified-disjoint components are independent
+    ///   sub-folds, summed; a singleton component is its own volume with no
+    ///   Boolean work;
+    /// * intersection: more than one certified-disjoint component returns the
+    ///   empty certificate (zero with a zero-width bracket);
+    /// * difference: subtractors certified disjoint from the base are dropped
+    ///   before any Boolean work.
+    ///
+    /// A single-component graph (the today-normal case) routes to the exact
+    /// landed fold path, so the graph is invisible when every operand
+    /// interacts. The closed-operand own-volume phase is paid once per
+    /// immutable construction through the CT-203-scope memo. Every operand is
+    /// a closed oriented unit-weight patch 2-cycle; no intermediate union is
+    /// constructed.
+    pub fn certify_fold_volume(
+        base: &[VolumeRow],
+        tools: &[Vec<VolumeRow>],
+        mode: ModeValue,
+        options: &BooleanVolumeOptions,
+    ) -> Result<FoldVolumeCertificate, BooleanVolumeRefusal> {
+        use super::atlas_graph::{Decomposition, FoldOp, InteractionGraph};
+
+        if base.is_empty() || tools.iter().any(|tool| tool.is_empty()) {
+            return Err(BooleanVolumeRefusal::MalformedPatch);
+        }
+        let mut operands_rows: Vec<Vec<VolumeRow>> = Vec::with_capacity(tools.len() + 1);
+        operands_rows.push(base.to_vec());
+        for tool in tools {
+            operands_rows.push(tool.clone());
+        }
+
+        let hulls: Vec<_> = operands_rows
+            .iter()
+            .map(|rows| operand_hull(rows))
+            .collect();
+        let graph = InteractionGraph::build(&hulls);
+        super::record_fold_graph(graph.components().len(), graph.edges().len());
+        let op = match mode {
+            ModeValue::Add => FoldOp::Union,
+            ModeValue::Intersect => FoldOp::Intersection,
+            ModeValue::Subtract => FoldOp::Difference,
+        };
+        let decomposition = graph
+            .decompose(op)
+            .map_err(|_| BooleanVolumeRefusal::MalformedPatch)?;
+
+        match decomposition {
+            Decomposition::IntersectionEmpty => Ok(empty_fold_certificate(operands_rows.len())),
+            Decomposition::Union { components } if components.len() > 1 => {
+                let mut total = zero_fold_certificate();
+                for component in &components {
+                    if component.len() == 1 {
+                        // A certified-disjoint singleton needs no Boolean work:
+                        // its own-volume bracket is its whole contribution.
+                        let own = own_volume_bracket(&operands_rows[component[0]])?;
+                        let midpoint = 0.5 * (own[0] + own[1]);
+                        let singleton = FoldVolumeCertificate {
+                            bracket_lo: own[0],
+                            bracket_hi: own[1],
+                            value: midpoint,
+                            width: own[1] - own[0],
+                            relative_width: 0.0,
+                            volume_base: midpoint,
+                            operand_brackets: vec![own],
+                            operand_volumes: vec![midpoint],
+                            fold_count: 0,
+                            solid_count: 1,
+                            clear_cells: 0,
+                            contact_cells: 0,
+                            max_depth: 0,
+                            cover_cells: 0,
+                            phases: [0; 3],
+                        };
+                        accumulate_certificate(&mut total, &singleton);
+                    } else {
+                        let part = fold_selected(&operands_rows, component, mode, options)?;
+                        accumulate_certificate(&mut total, &part);
+                    }
+                }
+                total.fold_count = operands_rows.len().saturating_sub(1);
+                Ok(total)
+            }
+            Decomposition::Difference {
+                base: difference_base,
+                subtractors,
+                discarded,
+            } if !discarded.is_empty() => {
+                let mut retained = Vec::with_capacity(subtractors.len() + 1);
+                retained.push(difference_base);
+                retained.extend_from_slice(&subtractors);
+                fold_selected(&operands_rows, &retained, mode, options)
+            }
+            _ => {
+                let all: Vec<usize> = (0..operands_rows.len()).collect();
+                fold_selected(&operands_rows, &all, mode, options)
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -13400,6 +13703,24 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
                 map.insert(
                     "boolean_events".to_string(),
                     serde_json::json!(facts.boolean_events),
+                );
+            }
+            let fold = facts.fold;
+            if (fold.components > 0
+                || fold.graph_edges > 0
+                || fold.memo_hits > 0
+                || fold.boolean_dispatches > 0)
+                && let Some(map) = value.as_object_mut()
+            {
+                map.insert(
+                    "fold".to_string(),
+                    serde_json::json!({
+                        "components": fold.components,
+                        "graph_edges": fold.graph_edges,
+                        "memo_hits": fold.memo_hits,
+                        "memo_refines": fold.memo_refines,
+                        "boolean_dispatches": fold.boolean_dispatches,
+                    }),
                 );
             }
             if let Some(map) = value.as_object_mut() {
