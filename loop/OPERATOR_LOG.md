@@ -12439,3 +12439,32 @@ Health sweep:
 - Leaving: HEAD `4dc22bc` + this cycle's STATE/log/escalation commit; no slot worktree, dirty file, or
   resident process touched.
 
+## [operator 2026-09-15T18:36Z] AWAY_MODE cycle - landed 5 skipped-commit packets
+
+- Health (step 1): `slot_status` = 8 FINISHED, 0 RUNNING; cargoq UP idle (queued 0, running false);
+  heartbeat exactly 1 (27872); watchdog alive (`watchdog.py`); disk 8.6 GB (above 8 floor); RAM 3.1-3.95 GB
+  (above 3 floor). `MAIN_SESSION_ACTIVE` ABSENT; `loop/AWAY_MODE` present (owner away ~3h).
+- Landable (step 2, AWAY_MODE skipped-commit class): 5 of 8 slots. Committed each worktree AS DELIVERED
+  (worker files only; RESULT.json never committed), merged --no-ff, scoped-checked at the merged HEAD
+  `5e48458`:
+  - CT-100-SCHEDULER-WRAP (slot 5, worker fbb8997, merge 3346eff) - bd_bridge.rs global residual scheduler
+  - CT-200-BVH-CORE (slot 3, be9d863, 9b512a8) - inert atlas/bvh.rs + suite
+  - CT-102-FALLBACK-LAWS (slot 1, 82a4c56, 6979746) - inert atlas/laws.rs + suite
+  - CT-400-TRANSVERSALITY-MARGIN (slot 4, f2397f7, b6678ca) - inert atlas/margin.rs + suite
+  - CT-401A-CHART-INCLUSION (slot 7, 5097de9, 5e48458) - inert atlas/chart_inclusion.rs + suite
+  Checks green: `cargo check -p truck123d --tests` exit 0; atlas_scheduler_wrap 6/6, atlas_bvh 15/15,
+  atlas_fallback_laws 5/5, atlas_margin 7/7, atlas_chart_inclusion 4/4, lib
+  `boolean_volume_scheduler_records_greedy_order` 1/1, fuse_fold 5/5, facts_cache 5/5. RESULTs filed to
+  loop/results/, ledger rows appended, PACKETS.jsonl flipped DONE + LANDED, claims released.
+  The `--lib` filter first returned 0xC0000135 (DLL_NOT_FOUND) through cargoq (its env lacks the Python
+  dir); re-ran DIRECT with `pythoncore-3.14-64` on PATH -> 1/1 green. Bypass recorded (fallback.log class).
+- Not landed / escalated: slot 0 FHC-G16 DONE_WITH_SPEC_GAP (2nd) - corner tyre cut still refuses at the
+  EXTREMES-SURVIVE bbox gate; judgement 4 unmet -> do NOT land. See ESCALATIONS.
+- Unblock (step 3): NONE - 0 RUNNING, all pids `-`, no stuck worker >15 min.
+- Registry (step 4): flipped CT-100/CT-102/CT-200/CT-400/CT-401A to DONE + LANDED note. No other
+  mechanically-flippable BLOCKED rows.
+- Dispatch (step 5): did NOT run live (heartbeat owns dispatch; manual+heartbeat races it). The heartbeat
+  should now dispatch the newly-unblocked frontier.
+- STATE (step 6): prepended the `[operator 2026-09-15T18:36Z]` block under "Where we are".
+- Leaving: HEAD `1164641` (5 merges + bookkeeping) + this STATE/log/escalation commit.
+

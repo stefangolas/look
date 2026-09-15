@@ -75,6 +75,35 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T18:36Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / **5
+> landed-this-cycle** / 0 unblocked / 5 registry flips / 0 dispatched-live (heartbeat owns dispatch).
+> HEAD `1164641` (5 as-delivered merge commits + this bookkeeping commit). Board re-derived by command.
+> **AWAY_MODE ON** (owner away ~3h); `loop/MAIN_SESSION_ACTIVE` ABSENT -> operator legitimately ran.
+> **LANDED (step 2, AWAY_MODE skipped-commit class):** 5 packets committed as-delivered in their slots,
+> merged --no-ff, scoped-checked at merged HEAD `5e48458`: **CT-100-SCHEDULER-WRAP** (worker fbb8997,
+> merge 3346eff), **CT-200-BVH-CORE** (be9d863, 9b512a8), **CT-102-FALLBACK-LAWS** (82a4c56, 6979746),
+> **CT-400-TRANSVERSALITY-MARGIN** (f2397f7, b6678ca), **CT-401A-CHART-INCLUSION** (5097de9, 5e48458).
+> Checks green at merged HEAD: `cargo check -p truck123d --tests` exit 0; atlas_scheduler_wrap 6/6,
+> atlas_bvh 15/15, atlas_fallback_laws 5/5, atlas_margin 7/7, atlas_chart_inclusion 4/4, lib
+> `boolean_volume_scheduler_records_greedy_order` 1/1, fuse_fold 5/5, facts_cache 5/5. RESULTs filed to
+> `loop/results/`, ledger rows appended, registry rows flipped DONE + LANDED note, dispatch claims released.
+> **NOT LANDED / ESCALATED:** slot 0 FHC-G16-ADMISSION-PAIRS-NARROW RESULT `DONE_WITH_SPEC_GAP` (2nd):
+> the corner tyre cut still refuses at the EXTREMES-SURVIVE bbox gate (`ExtremeSlabContaminated`), so the
+> packet's judgement 4 (corner wheels CONSTRUCT) is unmet -> do NOT land; escalated for main-session
+> adjudication (the widening is routing + exact extraction; the missing machinery is a sound product-bbox
+> certificate through `admit_swept_pair`).
+> **UNBLOCK: NONE.** 0 RUNNING; all 8 pids `-`. No stuck worker >15 min.
+> **DISPATCH (step 5):** did NOT run live (heartbeat 27872 owns dispatch; manual+heartbeat = the
+> double-dispatch race). The heartbeat should now see CT-100/CT-200/CT-400/CT-401A DONE and dispatch the
+> newly-unblocked Wave-4/5 frontier (CT-210, CT-310, CT-402A, ...) on its next cycle.
+> **HEALTH:** heartbeat exactly 1 (27872); watchdog alive (`watchdog.py`); cargoq UP idle (ping ok,
+> queued 0, running false). Disk 8.6 GB free (above 8 floor, below 15 goal); RAM 3.1-3.95 GB free (above
+> 3 floor). No `%TEMP%/look-verify-baseline-*` leaks. `loop/cargoq/fallback.log` records the one direct
+> `--lib` run (the DLL_NOT_FOUND class: cargoq's env lacks the Python dir; a direct run with
+> `pythoncore-3.14-64` on PATH passed 1/1).
+> **OPERATOR ACTION:** health sweep; landed 5; escalated FHC-G16; registry read-write (5 flips); STATE +
+> log + escalation written. Leaving: HEAD `1164641` + this commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-15T01:21Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0
 > landed-this-cycle / 0 unblocked / 0 registry flips / **0 dispatched-live (OPERATOR STOOD DOWN)**. HEAD
 > `4dc22bc` (moved this cycle by the MAIN SESSION: `claim_live` now matches the RESULT packet id). Board

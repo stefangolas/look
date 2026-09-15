@@ -3505,3 +3505,18 @@ alive+silent when you cycle: they are wedged on model calls; kill + reset-only +
 watchdog's Rule A action (verify pid dead first; the guards refuse otherwise). Wave 4/CT-500 are
 FULLY authored and READY (2c61c1e) - dispatch_ready owns filling slots; 403d serializes behind
 403a/b/c; CT-500 behind everything. Commit bookkeeping immediately after each landing.
+
+## [operator 2026-09-15T18:36Z] FHC-G16 SPEC_GAP (2nd) - main-session adjudication required
+slot 0 FHC-G16-ADMISSION-PAIRS-NARROW returned `DONE_WITH_SPEC_GAP` again (worker work uncommitted:
+`M truck123d/src/bd_bridge.rs` + `?? truck123d/tests/admission_pairs_narrow.rs`). The widening is
+routing + exact extraction (five R4 pair classes now reach the ONE certification funnel); four of five
+rows narrow from `non_canonical_carrier` to `contact_reduction_deferred`, and the five ground-truth
+tests are green. But judgement 4 ("the corner wheels CONSTRUCT after the packet") is still UNMET: the
+corner tyre cut reaches the gate and refuses at the Amendment-1 EXTREMES-SURVIVE bbox gate
+(`ExtremeSlabContaminated`) because the knife bbox reaches the casing extremes. The worker records that
+the landed (G) sandwich fallback is deliberately withheld on the widened carriers (enabling it earlier
+produced a silent wrong volume, 5 vs 4). Missing machinery: a sound product-bbox certificate (or a
+certified product bracket surviving a tool reaching the base extremes) through `admit_swept_pair`.
+NOT LANDED (non-DONE status). Start from `loop/slots/0/wt/RESULT.json` `residuals` + the packet's
+judgement 4; decide whether to accept the narrowed typed refusal as satisfying the row or book the
+product-bbox certificate as a new packet. Worker commit was NOT made (slot still at base 40c897b).
