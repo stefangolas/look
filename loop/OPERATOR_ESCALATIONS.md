@@ -3409,3 +3409,33 @@ uncommitted - left for the orchestrator, no dispatch impact.
   as an orchestrator amendment + adjudicate the SPEC_GAP, or re-dispatch with the gap sharpened.
 - START FROM: `loop/slots/0/wt/RESULT.json`; `git -C loop/slots/0/wt status --short`; `git -C loop/slots/0/wt diff`;
   `loop/packets/FHC-G16-ADMISSION-PAIRS-NARROW.md`.
+
+## [operator 2026-09-15T00:13Z] slot 0 CT-220-INTEGRATE-FOLD: RESULT DONE but UNCOMMITTED (skipped-commit) + missing-dependency workaround
+
+- WHAT: slot 0 is FINISHED with `loop/slots/0/wt/RESULT.json` status `DONE`, but the packet branch
+  `packet/CT-220-INTEGRATE-FOLD` sits at `14a801a` (= base, no commit) and the work is uncommitted:
+  `git -C loop/slots/0/wt status --short` -> `M truck123d/src/bd_bridge.rs` +
+  `?? truck123d/tests/atlas_integrate_fold.rs`. The RESULT's own `dependency_note` states CT-100-SCHEDULER-WRAP
+  and CT-203-MEMO-CORE are NOT present, the CT-000 spine is absent, and the packet satisfied them inside its
+  own write_allow (a `#[path = "atlas/graph.rs"]` include and an in-file `own_volume_memo`), because
+  `truck123d/src/lib.rs` / `src/atlas/mod.rs` are outside write_allow. The RESULT also notes the cargoq server
+  was unreachable and all its invocations ran DIRECT.
+- WHY HUMAN/ORCHESTRATOR: the operator may not commit-as-delivered worker code (3-file edit limit) nor land a
+  workaround whose dependency contracts (CT-000/CT-100/CT-203) are unlanded; that is an integration/semantics
+  judgment. Decide: (a) restore+land CT-000 first, then commit CT-220 as-delivered and re-scope its memo key,
+  or (b) re-dispatch CT-220 against the landed CT-000/CT-100/CT-203, or (c) commit-as-delivered as an
+  orchestrator amendment and adjudicate the workaround.
+- START FROM: `loop/slots/0/wt/RESULT.json` (`dependency_note`, `verification`); `git -C loop/slots/0/wt
+  status --short`; `git -C loop/slots/0/wt diff -- truck123d/src/bd_bridge.rs`;
+  `loop/packets/CT-220-INTEGRATE-FOLD.md`; the carried CT-000 restore escalation.
+
+## [operator 2026-09-15T00:13Z] watchdog process is DEAD (0 instances); cargoq was DOWN
+
+- WHAT: `Get-CimInstance Win32_Process -Filter "Name='python.exe'"` matching `watchdog` = 0. Prior cycles
+  carried a DUPLICATE watchdog (27888 + 29904); it is now absent entirely. The cargoq server was also DOWN at
+  cycle entry (ping refused; `loop/cargoq/fallback.log` shows DIRECT cargo 20:08-20:10 from the CT-220
+  worker) -> the operator restarted cargoq detached (pid 38488, ping ok).
+- WHY HUMAN/ORCHESTRATOR: the watchdog is the supervisor that restarts cargoq; without it cargoq dies and
+  every worker silently falls back to DIRECT cargo (the spike-overlap / 0xc0000409 regime). Starting the
+  watchdog is not among the operator's documented health actions, and the duplicate-watchdog hazard is known.
+- START FROM: `loop/watchdog.py`; `loop/watchdog.log`; `loop/watchdog.lock`; `loop/cargoq/server.log`.

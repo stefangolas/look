@@ -75,6 +75,42 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T00:13Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0
+> landed-this-cycle / 0 unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched 0). HEAD
+> `6d69be5`. Board re-derived by command.
+> **LANDABLE: NONE.** 072daf1 (CT-202)/e6553db (SOLVER-SURVEY-C)/713f205 (CL-005)/5cf4811 (FRAME-REVOLVE)/
+> 3c2109b (F1-ARMS) are all ancestors of HEAD (`git merge-base --is-ancestor` exit 0 each); slot 4
+> LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED. Slot 0 CT-220-INTEGRATE-FOLD RESULT `DONE` but its work is
+> UNCOMMITTED (skipped-commit: branch @14a801a = base; `M truck123d/src/bd_bridge.rs` +
+> `?? truck123d/tests/atlas_integrate_fold.rs`) and its RESULT `dependency_note` records it worked around the
+> absent CT-000 spine / CT-100 / CT-203 -> escalated, not landed. Slot 2 CT-101 skipped-commit residue
+> (status `done` lowercase, `commit: null`) -> escalated, not landed.
+> **UNBLOCK: NONE.** 0 RUNNING; all 8 pids `-`. No IDLE/DEAD worker. CT-000 restore+land remains the Contact
+> Atlas wave unblock (carried).
+> **REGISTRY (step 4):** re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY / 10
+> BLOCKED / 2 SUPERSEDED. NO mechanical flip: BG-CK-SPLINE-CENSUS has all deps landed but is CANCELLED BY
+> OWNER; MONO-10 dep DONE but packet file ABSENT + owner-gated note; RDEF-M4 dep DONE but its A1 anchor
+> references a DELETED file (`vendor/truck/truck-certified/src/tangency/classify.rs`) -> `gen_packet --check`
+> MISMATCH = re-scope, not a count fix; DEF-VENDOR-FIXTURES / DEF-SEEDRAY-A / ADM-001/002 are READY. The
+> CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures remain the CT-000 dependency artifact (tree = 0)
+> -> did NOT re-measure. NOT edited.
+> **DISPATCH (step 5):** RAN LIVE `dispatch_ready.py --max-workers=4` -> `slots: 8 (0 running, 8 free);
+> dispatched 0; workers now ~0/4`. Every READY candidate is claim-held (CT-000 by slot 1; FHC-G16/G17/G15 by
+> slot 0) or fails the CT-000-dependent anchor; RG-23/RG-9 anchor-fail (packet files absent).
+> **KEY FIND (carried, root cause unchanged):** `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json` (slot 1,
+> pid 11952 dead, since 18:03:03) is treated LIVE by `dispatch_ready.claim_live()` because slot 1 holds CT-202's
+> already-landed `wt/RESULT.json`; `claim_live` tests only a RESULT.json's EXISTENCE, never its packet id. The
+> same bug holds FHC-G16/G17/G15 against slot 0's CT-220 RESULT. Fix = delete the claim(s), reset/re-fork the
+> slot, or fix `claim_live` (none operator-editable) -> escalated.
+> **HEALTH:** heartbeat exactly 1 (27872; last cycle 20:06:34 local); operator_runner 1 (38088); watchdog 0
+> (DEAD, carried). cargoq was DOWN at entry (ping refused; CT-220's RESULT notes the worker ran DIRECT) ->
+> OPERATOR RESTARTED it detached (pid 38488; ping ok, queued 0, running false). Disk 11.5 GB free (above 8
+> floor, below 15 goal); RAM 3.47 GB free (above 3 floor). No `%TEMP%/look-verify-baseline-*` leaks.
+> `loop/MAIN_SESSION_ACTIVE` ABSENT -> operator loop legitimately running.
+> **OPERATOR ACTION:** health sweep (restarted cargoq); re-derived landability (none); registry read-only (no
+> flip); ran live dispatch (0, claim wedge re-confirmed); did NOT touch any slot worktree, the dirty files, or
+> resident processes. STATE + log + escalations written. Leaving: HEAD `6d69be5` + this cycle's commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-14T23:49Z]: 1 RUNNING (slot 0 CT-220-INTEGRATE-FOLD pid 29284,
 > events ~2.6 min, changed=2, @14a801a = base; heartbeat-dispatched ~19:35 local) / 0 landed-this-cycle /
 > 7 FINISHED residue (slots 1-7) / 0 unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched
@@ -1226,6 +1262,24 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-15T00:13Z] board: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0 landed-this-cycle / 0
+  unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched 0); HEAD `6d69be5`.
+- [operator 2026-09-15T00:13Z] landable: NONE. 072daf1/e6553db/713f205/5cf4811/3c2109b ancestors of HEAD;
+  slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED; slot 0 CT-220 RESULT DONE but UNCOMMITTED (skipped-commit,
+  dependency workaround) -> escalated; slot 2 CT-101 skipped-commit residue (status `done`, commit null).
+- [operator 2026-09-15T00:13Z] unblock: NONE (0 RUNNING; no IDLE/DEAD worker). CT-000 restore+land remains
+  the Contact Atlas wave unblock (carried).
+- [operator 2026-09-15T00:13Z] registry: 276 DONE / 92 READY / 10 BLOCKED / 2 SUPERSEDED (380 unique). No
+  mechanical flip (BG-CK owner-cancelled; MONO-10 packet absent + owner-gated; RDEF-M4 A1 = deleted file,
+  re-scope). NOT edited.
+- [operator 2026-09-15T00:13Z] dispatch: RAN LIVE --max-workers=4 -> dispatched 0; all candidates claim-held
+  (CT-000 slot 1; FHC-G16/G17/G15 slot 0) or CT-000-anchor-fail. Stale-claim wedge carried.
+- [operator 2026-09-15T00:13Z] health: heartbeat 1 (27872, cycle 20:06:34 local); operator_runner 1 (38088);
+  watchdog 0 = DEAD, carried. cargoq was DOWN -> restarted detached (pid 38488; ping ok). Disk 11.5 GB free
+  (above 8 floor, below 15 goal); RAM 3.47 GB free (above 3 floor). No baseline leaks.
+- [operator 2026-09-15T00:13Z] DIRT carried: `D loop/MAIN_SESSION_ACTIVE` + `M loop/cargoq/server.log`;
+  untracked `benchmarks/*`, `loop/baselines/*`, `scratch/*`; slot 0 uncommitted CT-220 work.
 
 - [operator 2026-09-14T23:49Z] board: 1 RUNNING (slot 0 CT-220-INTEGRATE-FOLD pid 29284, fresh, changed=2,
   @14a801a) / 7 FINISHED residue (slots 1-7) / 0 landed-this-cycle / 0 unblocked / 0 registry flips / 0

@@ -12284,3 +12284,48 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   (existing 23:26Z / 23:03Z entries). Carried: duplicate watchdog; CT-000 unlanded wave block; dirty files.
 - Leaving: HEAD `14a801a` + this cycle's STATE/log commit; cargoq UP; PACKETS.jsonl untouched; no worker to
   touch; no slot worktree or dirty file touched.
+
+## 2026-09-15T00:13Z - operator cycle: cargoq restarted; 0 RUNNING; nothing landable (slot 0 CT-220 skipped-commit DONE); stale-claim wedge re-confirmed (live dispatch 0)
+
+- Health (step 1): `slot_status` = **0 RUNNING / 8 FINISHED residue (slots 0-7)**, all pids `-`. Heartbeat
+  exactly 1 (27872, last cycle 20:06:34 local); operator_runner exactly 1 (38088); watchdog **0 = DEAD**
+  (carried). cargoq was **DOWN at entry** (ping refused; fallback.log shows CT-220's worker ran DIRECT at
+  20:08-20:10) -> **OPERATOR RESTARTED it detached** via `Invoke-CimMethod Win32_Process Create` (pid 38488;
+  ping `{"ok":true,"queued":0,"running":false}`). Disk 11.5 GB free (above 8 floor, below 15 goal); RAM
+  3.47 GB free (above 3 floor). No `%TEMP%/look-verify-baseline-*` leaks. `loop/MAIN_SESSION_ACTIVE` ABSENT.
+- Landable (step 2): NONE. 072daf1 (CT-202)/e6553db (SOLVER-SURVEY-C)/713f205 (CL-005)/5cf4811
+  (FRAME-REVOLVE)/3c2109b (F1-ARMS) all ancestors of HEAD (`git merge-base --is-ancestor` exit 0 each);
+  slot 4 LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED. **Slot 0 CT-220-INTEGRATE-FOLD: RESULT status `DONE`
+  but the work is UNCOMMITTED** (branch @14a801a = base; `M truck123d/src/bd_bridge.rs` +
+  `?? truck123d/tests/atlas_integrate_fold.rs`) = skipped-commit class; its `dependency_note` records it
+  worked around the absent CT-000 spine / CT-100-SCHEDULER-WRAP / CT-203-MEMO-CORE with a `#[path]` include
+  and an in-file memo -> NOT landed, escalated (semantic workaround + skipped commit). Slot 2 CT-101
+  skipped-commit residue (status `done` lowercase, `commit: null`) -> NOT landed, escalated (carried).
+- Unblock (step 3): NONE. 0 RUNNING; all 8 `worker.pid` dead (slot_status pid=-). No IDLE/DEAD worker >15 min.
+  CT-000 restore+land remains the Contact Atlas wave unblock (carried).
+- Registry hygiene (step 4): re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY /
+  10 BLOCKED / 2 SUPERSEDED. NO mechanical flip: BG-CK-SPLINE-CENSUS has all deps landed (BG-CK-P0-PREVALENCE
+  DONE) but is CANCELLED BY OWNER; MONO-10's dep MONO-8 is DONE but its packet file is ABSENT and its note is
+  owner-gated ("Do not author until the owner rules"); RDEF-M4's dep RDEF-M3 is DONE but `gen_packet --check`
+  reports `MISMATCH A1: ... classify.rs: No such file or directory` = a deleted-file re-scope, not a count
+  fix; DEF-VENDOR-FIXTURES / DEF-SEEDRAY-A / ADM-001/002 are READY (not landed). The CT-1xx/2xx/3xx
+  `\bmod atlas\b` floor-1-vs-0 anchor failures remain the CT-000 dependency artifact (tree = 0) -> did NOT
+  re-measure. NOT edited.
+- Dispatch (step 5): **RAN LIVE** `dispatch_ready.py --max-workers=4` (cargoq on PATH) -> `slots: 8 (0
+  running, 8 free); dispatched 0; workers now ~0/4`. All candidates claim-held or anchor-failed: CT-000
+  (slot 1), FHC-G16/G17/G15 (slot 0) -> "claim held ... not dispatching a duplicate"; CT-100/103/200/201/203/
+  210/300/310 -> `\bmod atlas\b` anchor fail (CT-000 dependency artifact); RG-23/RG-9 -> anchor check failed
+  (packet files absent).
+- KEY FIND (carried, root cause unchanged): the stale `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json`
+  (slot 1, pid 11952 dead, since 18:03:03) is treated LIVE by `dispatch_ready.claim_live()` because slot 1
+  holds CT-202's already-landed `wt/RESULT.json`; `claim_live` tests only a RESULT.json's EXISTENCE, never its
+  packet id. The same bug holds the FHC-G16/G17/G15 claims against slot 0's CT-220 RESULT.json. CT-000 can
+  therefore never dispatch and the Contact Atlas wave stays anchor-blocked. Fix = delete the claim(s),
+  reset/re-fork the slot, or fix `claim_live` (none operator-editable) -> escalated (carried).
+- STATE (step 6): prepended the `[operator 2026-09-15T00:13Z]` LATEST GROUND TRUTH block + "State of the
+  machine, as left" bullets. Traps/history untouched.
+- ESCALATIONS (step 7): 1 new - slot 0 CT-220 DONE-with-uncommitted-work (skipped-commit + missing-dependency
+  workaround), not landable by the operator. Carried: CT-000 stale-claim wedge; slot 2 CT-101 skipped-commit;
+  slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED; RDEF-M4 deleted-file re-scope; watchdog DEAD.
+- Leaving: HEAD `6d69be5` + this cycle's STATE/log/escalation commit; cargoq UP; PACKETS.jsonl untouched; no
+  slot worktree, dirty file, or resident process touched.
