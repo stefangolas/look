@@ -9,8 +9,11 @@
 //!
 //! * [`AbsoluteWidthGate`] — `W <= tau`;
 //! * [`MixedWidthGate`] — `W <= eps_abs + eps_rel * max(V_lo, 0)` (Theorem 5);
-//! * [`DecisionGate`] — the decision predicates `V_lo > X` / `V_hi <= X`
-//!   (Theorem 5A).
+//! * [`DecisionGate`] — the threshold decision predicate `V_lo > X` /
+//!   `V_hi < X` (Theorem 5A), with the pairwise comparison `V_1 > V_2`
+//!   ([`ComparisonGate`]) decided on the difference interval. A
+//!   [`DecisionCertificate`] records the predicate and the answer, or the
+//!   residual margin still required to decide.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -109,14 +112,135 @@ impl Gate for MixedWidthGate {
 pub enum BracketDecision {
     /// `V_lo > X`: the bracket lies strictly above the threshold.
     Above,
-    /// `V_hi <= X`: the bracket lies at or below the threshold.
+    /// `V_hi < X`: the bracket lies strictly below the threshold. The exact
+    /// boundary `V_hi == X` carries zero certified margin and refuses to
+    /// decide (Theorem 5A's boundary case).
     AtOrBelow,
     /// The threshold falls inside the bracket.
     Undecided,
 }
 
-/// Decision gate: accepts exactly when `V_lo > X` or `V_hi <= X`
+/// The strict three-valued decision of a bracket against the threshold `x`
 /// (Theorem 5A).
+///
+/// Decides [`BracketDecision::Above`] exactly when `v_lo > x` and
+/// [`BracketDecision::AtOrBelow`] exactly when `v_hi < x`; both carry a
+/// strictly positive certified margin. Every other bracket is
+/// [`BracketDecision::Undecided`], including the zero-margin boundary
+/// `v_hi == x`, which refuses to decide.
+pub fn decide_bracket(bracket: VolumeBracket, x: f64) -> BracketDecision {
+    if bracket.v_lo > x {
+        BracketDecision::Above
+    } else if bracket.v_hi < x {
+        BracketDecision::AtOrBelow
+    } else {
+        BracketDecision::Undecided
+    }
+}
+
+/// The difference bracket `[L_1 - U_2, U_1 - L_2]` of the pairwise comparison
+/// `V_1 > V_2`, with `V_1` in `left` and `V_2` in `right`.
+pub fn difference_bracket(left: VolumeBracket, right: VolumeBracket) -> VolumeBracket {
+    VolumeBracket::new(left.v_lo - right.v_hi, left.v_hi - right.v_lo)
+}
+
+/// The residual decision margin `W - |V(R) - X|` of a bracket (Theorem 5A),
+/// with the bracket midpoint standing in for the certified value `V(R)`.
+///
+/// This is the width the caller must still remove before the predicate can be
+/// decided, so an undecided caller can use it as the next refinement
+/// tolerance. A decided bracket carries a strictly positive certified
+/// separation and reports a margin of `0.0`.
+pub fn residual_margin(bracket: VolumeBracket, x: f64) -> f64 {
+    let width = bracket.width();
+    let midpoint = bracket.v_lo + width * 0.5;
+    (width - (midpoint - x).abs()).max(0.0)
+}
+
+/// The Theorem 5A predicate a [`DecisionCertificate`] answers.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DecisionPredicate {
+    /// The threshold predicate `V(R) > X`.
+    Threshold {
+        /// The decision threshold.
+        x: f64,
+    },
+    /// The pairwise comparison `V_1 > V_2`.
+    Comparison {
+        /// The left bracket `V_1` in `[L_1, U_1]`.
+        left: VolumeBracket,
+        /// The right bracket `V_2` in `[L_2, U_2]`.
+        right: VolumeBracket,
+    },
+}
+
+/// A certified Theorem 5A decision: the predicate, the bracket it was tested
+/// on, and either the answer or the residual margin still required.
+///
+/// `decided == Some(_)` records that the predicate was decided on this
+/// bracket; `decided == None` records an undecided bracket that carries the
+/// residual margin `delta_needed`. The flag exists so a caller cannot mistake
+/// an early decision (which may be a wide, unconverged bracket) for a
+/// numerically converged one.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DecisionCertificate {
+    /// The predicate that was tested.
+    pub predicate: DecisionPredicate,
+    /// The bracket the decision was tested on: `[V_lo, V_hi]` for a threshold,
+    /// or the difference bracket `[L_1 - U_2, U_1 - L_2]` for a comparison.
+    pub bracket: VolumeBracket,
+    /// `Some(answer)` when the predicate is decided, `None` when undecided.
+    pub decided: Option<bool>,
+    /// `Some(margin)` when undecided: the residual margin the caller must
+    /// still remove. `None` when decided.
+    pub delta_needed: Option<f64>,
+}
+
+impl DecisionCertificate {
+    /// Whether the predicate is decided.
+    pub fn is_decided(&self) -> bool {
+        self.decided.is_some()
+    }
+
+    /// The predicate's truth value when decided.
+    pub fn answer(&self) -> Option<bool> {
+        self.decided
+    }
+}
+
+/// Builds the certificate for `bracket` against the threshold `x` under
+/// `predicate`.
+fn certificate(
+    predicate: DecisionPredicate,
+    bracket: VolumeBracket,
+    x: f64,
+) -> DecisionCertificate {
+    match decide_bracket(bracket, x) {
+        BracketDecision::Above => DecisionCertificate {
+            predicate,
+            bracket,
+            decided: Some(true),
+            delta_needed: None,
+        },
+        BracketDecision::AtOrBelow => DecisionCertificate {
+            predicate,
+            bracket,
+            decided: Some(false),
+            delta_needed: None,
+        },
+        BracketDecision::Undecided => DecisionCertificate {
+            predicate,
+            bracket,
+            decided: None,
+            delta_needed: Some(residual_margin(bracket, x)),
+        },
+    }
+}
+
+/// Decision gate: accepts exactly when `V_lo > X` or `V_hi < X`
+/// (Theorem 5A). The boundary `V_lo <= X <= V_hi` is undecided, and the exact
+/// zero-margin case `V_hi == X` refuses rather than deciding.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DecisionGate {
     /// The decision threshold.
@@ -126,19 +250,60 @@ pub struct DecisionGate {
 impl DecisionGate {
     /// The three-valued decision of the candidate's bracket against `X`.
     pub fn decide(&self, candidate: &Candidate) -> BracketDecision {
-        if candidate.volume.v_lo > self.x {
-            BracketDecision::Above
-        } else if candidate.volume.v_hi <= self.x {
-            BracketDecision::AtOrBelow
-        } else {
-            BracketDecision::Undecided
-        }
+        decide_bracket(candidate.volume, self.x)
+    }
+
+    /// The certified decision of the candidate's bracket against `X`, carrying
+    /// the residual margin when undecided (Theorem 5A).
+    pub fn certify(&self, candidate: &Candidate) -> DecisionCertificate {
+        certificate(
+            DecisionPredicate::Threshold { x: self.x },
+            candidate.volume,
+            self.x,
+        )
     }
 }
 
 impl Gate for DecisionGate {
     fn accepts(&self, candidate: &Candidate) -> bool {
         !matches!(self.decide(candidate), BracketDecision::Undecided)
+    }
+}
+
+/// Comparison gate: the pairwise predicate `V_1 > V_2`, decided on the
+/// difference interval `[L_1 - U_2, U_1 - L_2]` (Theorem 5A). The comparison
+/// is certified TRUE when `L_1 > U_2` and FALSE when `U_1 < L_2`; a touching
+/// difference endpoint (zero margin) refuses to decide.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ComparisonGate {
+    /// The left bracket `V_1` in `[L_1, U_1]`.
+    pub left: VolumeBracket,
+    /// The right bracket `V_2` in `[L_2, U_2]`.
+    pub right: VolumeBracket,
+}
+
+impl ComparisonGate {
+    /// The difference bracket `[L_1 - U_2, U_1 - L_2]`.
+    pub fn difference(&self) -> VolumeBracket {
+        difference_bracket(self.left, self.right)
+    }
+
+    /// The three-valued decision of `V_1 > V_2` on the difference interval.
+    pub fn decide(&self) -> BracketDecision {
+        decide_bracket(self.difference(), 0.0)
+    }
+
+    /// The certified decision of `V_1 > V_2`, carrying the residual margin
+    /// when undecided (Theorem 5A).
+    pub fn certify(&self) -> DecisionCertificate {
+        certificate(
+            DecisionPredicate::Comparison {
+                left: self.left,
+                right: self.right,
+            },
+            self.difference(),
+            0.0,
+        )
     }
 }
 
@@ -306,5 +471,17 @@ impl<G: Gate> Scheduler<G> {
                 });
             }
         }
+    }
+}
+
+impl Scheduler<DecisionGate> {
+    /// Runs the scheduler to a threshold decision (Theorem 5A). The run stops
+    /// the moment the bracket decides the predicate, which may be long before
+    /// the bracket is numerically converged; an empty queue or an exhausted
+    /// budget is still a typed refusal carrying the current bracket
+    /// (Theorem 26).
+    pub fn decide(&mut self) -> Result<DecisionCertificate, SchedulerRefusal> {
+        let candidate = self.run()?;
+        Ok(self.gate.certify(&candidate))
     }
 }
