@@ -75,6 +75,18 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T22:0xZ]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **4 landed
+> this cycle** (skipped-commit class, commit-as-delivered + merge --no-ff, bookkept): **CT-404-ARRANGEMENT**
+> (slot 5, 63c212c / dca857a, additive), **FHC-G17-TRIM-PRISM-EXTRUDE-ADMISSION** (slot 1, 9718bc0 / b082baf),
+> **CT-210-INTEGRATE-HIERARCHY** (slot 2, f87a222 / 15a90d5), **CT-310-INTEGRATE-COSUPPORT** (slot 7, d6f2241
+> / 9809f72). The last three all edit `truck123d/src/bd_bridge.rs`; CT-310 conflicted and was resolved
+> mechanically (three purely additive regions -> kept both sides). RESULTs filed, 4 ledger rows, registry
+> DONE, claims released. HEAD `9809f72`. **CAUTION: merged HEAD is UNVERIFIED** — the combined scoped test
+> build overran the operator budget and was killed before a result; run `cargo check -p truck123d --tests`
+> + the four test targets UNBUFFERED at `9809f72` (escalated, top priority). Board: 2 RUNNING (slots 3
+> CT-402C, 4 CT-403A, fresh), 6 free; slot 0 FHC-G16 DONE_WITH_SPEC_GAP (do-not-land, carried). cargoq UP
+> idle; heartbeat 32432; watchdog 1 logical (child 19740); disk 8.56 GB; RAM 1.98 GB.
+
 > AWAY-MODE HANDOFF [main session, 2026-09-15 ~18:4x local, owner leaving for ~4h]: **AWAY_MODE ON** —
 > `loop/MAIN_SESSION_ACTIVE` DELETED (D uncommitted = legit); machinery restarted DETACHED and verified:
 > heartbeat pid 32432 (dispatch_ready every 10 min), operator_runner pid 32444 (20-min cycles, watchdog
