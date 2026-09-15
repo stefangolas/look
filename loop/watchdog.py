@@ -360,6 +360,48 @@ def guard_disk(memory):
     memory["last_disk_gb"] = free_gb
 
 
+def revive_operator_runner():
+    """Self-healing for the runner-wedge class (2026-09-15 ~03:00): the
+    runner powershell went silent for 5+ hours (no cycle logs, no agent
+    spawns, no landings) while alive as a process, and the whole loop
+    idled behind its landing queue. If operator.log is stale beyond 35
+    min (a full agent cycle is 15-20 min), reap any runner powershells
+    and spawn a fresh one DETACHED - the watchdog is CIM-spawned, so its
+    children outlive the tool shells that keep dying with their job
+    objects."""
+    log_path = ROOT / "loop" / "operator.log"
+    try:
+        stale_s = time.time() - log_path.stat().st_mtime
+    except OSError:
+        return
+    if stale_s < 35 * 60:
+        return
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" "
+         "| Where-Object { $_.CommandLine -match 'operator_runner' } "
+         "| Select-Object -ExpandProperty ProcessId"],
+        capture_output=True, text=True, timeout=30).stdout
+    victims = [l.strip() for l in out.splitlines() if l.strip().isdigit()]
+    for pid in victims:
+        subprocess.run(["taskkill", "/PID", pid, "/T", "/F"],
+                       capture_output=True)
+        log(f"ACTION runner-revive: killed wedged runner pid {pid}")
+    try:
+        (ROOT / "loop" / "operator_runner.pid").unlink()
+    except OSError:
+        pass
+    flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+    subprocess.Popen(
+        [sys.executable if False else "powershell", "-NoProfile",
+         "-ExecutionPolicy", "Bypass", "-File",
+         str(ROOT / "loop" / "operator_runner.ps1")],
+        creationflags=flags, cwd=str(ROOT),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log("ACTION runner-revive: spawned fresh operator_runner (log was "
+        f"stale {int(stale_s / 60)} min)")
+
+
 def main():
     # Single instance: a lock holding a pid whose process is alive.
     if LOCK.exists():
@@ -437,6 +479,7 @@ def main():
                 memory["seen"][key]["since"] = time.time()
             memory["polls"] += 1
             if memory["polls"] % HEARTBEAT_EVERY == 0:
+                revive_operator_runner()
                 try:
                     free_gb = shutil.disk_usage(str(ROOT)).free / (1000 ** 3)
                     log(f"HEARTBEAT poll {memory['polls']} "

@@ -10,7 +10,7 @@ $env:PYTHONIOENCODING = 'utf-8'
 $env:PATH = "C:\Users\stefa\look\loop\cargoq;C:\Users\stefa\AppData\Local\Python\pythoncore-3.14-64;C:\Program Files\PyManager\runtime;" + $env:PATH
 Set-Location C:\Users\stefa\look
 
-$LOG = "C:\Users\stefa\look\loop\operator.log"
+$LOG = "C:\Users\stefa\look\loop\operator2.log"
 
 function Log([string]$msg) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
@@ -73,7 +73,7 @@ while ($true) {
         # reads the charter from file itself, appends the execute directive,
         # and tees all output to the log. NOTE: glm-5.3-flash's zai route
         # 500s ("Unexpected server error") - deepseek is the operator model.
-        $childCmd = "opencode.cmd run -m deepseek/deepseek-v4-flash ((Get-Content 'C:\Users\stefa\look\loop\OPERATOR_CHARTER.md' -Raw) + [char]10 + 'EXECUTE THIS CHARTER NOW. One pass: run the procedure steps 1-7 in order, act strictly within the MAY list, log everything, then exit.') *>> 'C:\Users\stefa\look\loop\operator.log'"
+        $childCmd = "opencode.cmd run -m deepseek/deepseek-v4-flash ((Get-Content 'C:\Users\stefa\look\loop\OPERATOR_CHARTER.md' -Raw) + [char]10 + 'EXECUTE THIS CHARTER NOW. One pass: run the procedure steps 1-7 in order, act strictly within the MAY list, log everything, then exit.') *>> 'C:\Users\stefa\look\loop\operator2.log'"
         $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCmd))
         $child = Start-Process -FilePath "powershell.exe" `
             -ArgumentList @('-NoProfile', '-EncodedCommand', $b64) `
