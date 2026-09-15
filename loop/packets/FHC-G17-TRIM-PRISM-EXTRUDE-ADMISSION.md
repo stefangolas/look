@@ -26,7 +26,7 @@ tests_required: [truck123d/tests/trim_prism_extrude_admission.rs]
 anchors:
   - {id: A1, expect: 48, cmd: "grep -cE '\\bSweptAdmissionRefusal\\b' truck123d/src/bd_bridge.rs"}
   - {id: A2, expect: 3,  cmd: "grep -cE '\\btrim_prism\\b' truck123d/src/bd_bridge.rs"}
-  - {id: A3, expect: 5,  cmd: "grep -cE '\\bRowFacts\\b' truck123d/src/bd_bridge.rs"}
+  - {id: A3, expect: 6,  cmd: "grep -cE '\\bRowFacts\\b' truck123d/src/bd_bridge.rs"}
 budget:      {turns: 35, ctx_tokens: 120000}
 ```
 
