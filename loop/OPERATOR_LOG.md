@@ -12492,4 +12492,11 @@ Health sweep:
 - ESCALATIONS (step 7): CT-402A re-scope, RG-23/RG-9 absent packet files, heartbeat slot 8-12 anomaly.
 - Leaving: HEAD `7bdc340` + this STATE/log/escalation commit; no slot worktree, dirty file, or resident
   process touched.
+- FOLLOW-UP (18:45Z): the 14:42:35 heartbeat cycle DID see `5 free` and assigned FHC-G17->1, CT-210->3,
+  CT-310->4, CT-401B->5, CT-402B->7 - but EVERY `new_slot` FAILED: `7.4 GB free on C:, below the 8.0 GB
+  floor`. Disk had fallen back from the 8.12 GB the janitor reached at 18:38. A second
+  `janitor.py ensure --need 10` reclaimed `~0.0 GB` (nothing left in its list; repo-root `target/` already
+  gone, no slot targets, no TEMP leaks). The consumer is `loop/target-shared` (LOOK_SHARED_TARGET) at
+  5.61 GB, which the janitor does NOT cover. **Dispatch is now hard-blocked on disk; escalated - did NOT
+  delete the shared cache (owner/staging decision).** HEAD `d11a349`.
 

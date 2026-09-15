@@ -3539,3 +3539,15 @@ The 18:32Z heartbeat cycle saw `slots: 8 (0 running, 0 free)` and assigned 8 REA
 landings freed slots 1/3/4/5/7, so dispatch_ready saw 0 free and walked past the existing 8 slots. Not
 operator-editable (`loop/dispatch_ready.py`). The 18:42Z cycle should see 5 free. If it recurs with
 free>0, that is a harness bug for the orchestrator.
+
+## [operator 2026-09-15T18:45Z] DISK BLOCKER - loop/target-shared 5.61 GB, janitor cannot reclaim, dispatch refused
+The loop is hard-blocked on disk. `new_slot` refuses every dispatch with `7.4 GB free on C:, below the
+8.0 GB floor` (the 14:42:35 heartbeat assigned 5 packets but all 5 new_slots failed). `Get-PSDrive C` =
+7.38 GB free; the machine needs >= 8 GB. `python loop/janitor.py ensure --need 10` reclaims `~0.0 GB`:
+its priority list is exhausted (repo-root `target/` already reclaimed at 18:38, no `loop/slots/*/target`,
+no `%TEMP%/look-verify-baseline-*`). The 7.42 GB under `loop/` is dominated by **`loop/target-shared`
+5.61 GB** (the `LOOK_SHARED_TARGET` shared CARGO_TARGET_DIR), which the janitor does NOT cover by design.
+Owner decision needed: (a) delete/relocate `loop/target-shared` (safe when 0 workers run, but a cold
+rebuild costs disk + time), (b) raise the new_slot floor deliberately, or (c) free space elsewhere
+(`loop/nightly_ops` 0.77 GB, `scratch` 0.8 GB are candidates). The operator did NOT delete the shared
+cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py status`.
