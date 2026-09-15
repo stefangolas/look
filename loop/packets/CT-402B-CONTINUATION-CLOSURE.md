@@ -14,7 +14,7 @@ contract:    [CT-402B-CONTINUATION-CLOSURE]
 class:       design
 crates:      [truck123d]
 depends_on:  [CT-000-ATLAS-CONTRACT-SHIM]
-needs:       [CT-402A-CHART-COVER]
+needs:       [CT-000-ATLAS-CONTRACT-SHIM]
 write_allow:
   - truck123d/src/atlas/continuation.rs
   - truck123d/tests/atlas_continuation.rs
@@ -24,11 +24,11 @@ read_allow:
 tests_required: [truck123d/tests/atlas_continuation.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE '\\bmod atlas\\b' truck123d/src/lib.rs"}
-  - {id: A2, min: 9, cmd: "grep -cE '\\bpub (struct|enum|fn|trait)\\b' truck123d/src/atlas/cover.rs"}
+  - {id: A2, min: 7, cmd: "grep -cE 'TraceSpanResidual' truck123d/src/atlas/contract.rs"}
 budget:      {turns: 45, ctx_tokens: 140000}
 ```
 
-Anchor A2 floor presumes landed CT-402a; re-measure at dispatch.
+WAVE-MODE FLATTENED 2026-09-15 (owner directive): this packet consumes SYNTHETIC chart-box fixtures (a local SyntheticChartBox struct this packet owns: parameter box + marching coordinate + certificate record), not CT-402a's landed output. Production substitution + seam composition happen at CT-500; integration mismatches are amendments to the owning packet via --resume, never redispatches.
 
 ## Pre-made judgements
 

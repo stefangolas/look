@@ -3491,3 +3491,17 @@ Every worker spawn since ~01:50 local dies at its first model call: APIError 402
 at a funded provider. Machinery is otherwise healthy: disk 13.5 GB, commit 81%, watchdog alive,
 cargoq up with the commit gate, 5 landings tonight, Wave 4 tranche 1 (CT-400/401a/401b) authored
 and READY - they dispatch the moment a funded model is available.
+
+## [main session handoff 2026-09-15 ~02:45 local] owner away ~3h - away mode ON, landing queue + guidance
+AWAY_MODE is armed: land DONE + skipped-commit slots per charter (scoped checks green at merged HEAD,
+bookkeep, release claims). PENDING LANDING QUEUE (all skipped-commit, all scoped-check then land):
+slot 1 CT-102-FALLBACK-LAWS, slot 3 CT-200-BVH-CORE, slot 4 CT-400-TRANSVERSALITY-MARGIN (Wave 4
+tranche 1 - its RESULT id field is None; read packet/worker.packet for identity). FHC-G16 slot 0 is
+DONE_WITH_SPEC_GAP (2nd): do NOT land; read the full RESULT first - the worker claims the widening is
+'routing plus exact extraction' now; if the spec gap (extremes-survive bbox gate through
+admit_swept_pair) is addressed, flag for main-session adjudication in ESCALATIONS; else escalate as
+before. Slots 5/7 (CT-100, CT-401A) were STALLED >40 min with no lease - per watchdog rules, if still
+alive+silent when you cycle: they are wedged on model calls; kill + reset-only + redispatch is the
+watchdog's Rule A action (verify pid dead first; the guards refuse otherwise). Wave 4/CT-500 are
+FULLY authored and READY (2c61c1e) - dispatch_ready owns filling slots; 403d serializes behind
+403a/b/c; CT-500 behind everything. Commit bookkeeping immediately after each landing.

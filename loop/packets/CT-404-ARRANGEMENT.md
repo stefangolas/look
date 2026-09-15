@@ -15,7 +15,7 @@ contract:    [CT-404-ARRANGEMENT]
 class:       design
 crates:      [truck123d]
 depends_on:  [CT-000-ATLAS-CONTRACT-SHIM]
-needs:       [CT-402C-PROJECTION-COVERAGE-JUNCTIONS]
+needs:       [CT-000-ATLAS-CONTRACT-SHIM]
 write_allow:
   - truck123d/src/atlas/arrangement.rs
   - truck123d/tests/atlas_arrangement.rs
@@ -25,11 +25,11 @@ read_allow:
 tests_required: [truck123d/tests/atlas_arrangement.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE '\\bmod atlas\\b' truck123d/src/lib.rs"}
-  - {id: A2, min: 3, cmd: "grep -cE 'JunctionBox|ProjectionIncomplete' truck123d/src/atlas/coverage.rs"}
+  - {id: A2, min: 7, cmd: "grep -cE 'TraceSpanResidual' truck123d/src/atlas/contract.rs"}
 budget:      {turns: 45, ctx_tokens: 140000}
 ```
 
-Anchor A2 floor presumes landed CT-402c. Re-measure at dispatch.
+WAVE-MODE FLATTENED 2026-09-15 (owner directive): synthetic trace/face fixtures (locally owned structures mirroring the frozen contracts), not CT-402c's landed coverage output; production substitution + seam composition at CT-500.
 
 ## Pre-made judgements
 
