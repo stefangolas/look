@@ -12559,3 +12559,15 @@ Health sweep:
 - DISPATCH: dispatch_ready --max-workers=4 -> CT-403B-APPROXIMANT-REMAINDER to slot 1 (pid 9372, base 1d01d88); workers ~2/4. RG-23/RG-9 anchor-fail (packet files absent). CT-403C/D, CT-500 blocked on the chain.
 - ESCALATED: duplicate CT-403A implementations in slots 1 and 4 (two different APIs, packet freezes no type names); landed slot 1, discarded slot 4's untracked work.
 - Did NOT touch: slot 2's live worker, slot 4's residue, FHC-G16 slot 0, cargoq, heartbeat, watchdog.
+
+## [operator 2026-09-15T23:52Z] cycle report
+- AWAY_MODE ON; MAIN_SESSION_ACTIVE absent; operator legitimately ran.
+- Board on entry: 0 RUNNING, 8 FINISHED residue (slot 1 CT-403B, slot 2 CT-406 both DONE skipped-commit); heartbeat exactly 1 (32432, last cycle 19:42Z dispatched 0); watchdog 1 logical (32436 parent of 19740); operator_runner 30716; cargoq UP idle; disk 9.7 GB; RAM 3.89 GB.
+- LANDED (AWAY_MODE skipped-commit class): **CT-403B-APPROXIMANT-REMAINDER** (slot 1 as-delivered 243dd03, merge c9bbf1e8; additive truck123d/src/atlas/trace_approx.rs + tests/atlas_trace_approx.rs) and **CT-406-ISOLATED-EVENTS** (slot 2 as-delivered 4e490f6, merge 44cf053f; additive truck123d/src/atlas/events.rs + tests/atlas_events.rs).
+- Scoped check at merged HEAD 44cf053f: cargo test -p truck123d --test atlas_trace_approx --test atlas_events --locked = atlas_trace_approx 8/8 + atlas_events 8/8 green (direct cargo, C:\Users\stefa\AppData\Local\Python\pythoncore-3.14-64 on PATH; cargoq server env lacks the Python dir; deliberate bypass appended to fallback.log).
+- Bookkeeping: RESULTs filed to loop/results/, worktree RESULT.json deleted (slots 1/2), 2 LEDGER rows (AWAY_MODE_AS_DELIVERED), PACKETS.jsonl rows 392+398 edited in place to DONE + LANDED note (not appended), both claims released. Commit 438341d9.
+- DUPLICATE-API ESCALATION RESOLVED: CT-403B consumes slot-1s landed CT-403A API (DerivativeEnclosure<ORDER> / RationalSpline / enclose_chart_derivatives), not slot 4s discarded TraceSpanDerivatives/TraceSpline. Slot-1 API is canonical; slot 4 residue discardable.
+- DISPATCH (step 5): did NOT run live (heartbeat 32432 owns dispatch; manual+heartbeat = the double-dispatch race). Dry-run --max-workers=4 forecasts CT-403C-TUBE-FLUX-BOUND -> slot 1 only; CT-403D blocked on CT-403C; CT-500 blocked on the chain; RG-23/RG-9 anchor-fail (packet files absent).
+- STATE (step 6): prepended the [operator 2026-09-15T23:52Z] block under "Where we are"; updated the Updated line.
+- Did NOT touch: any live worker (none), slot 0 FHC-G16 residue, slot 3/4 residue, cargoq, heartbeat, watchdog, or the many untracked scratch/benchmark files.
+- Leaving: HEAD 438341d9 + this STATE/log/escalation commit.

@@ -9,7 +9,7 @@ you are picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-11, operator cycles (the FHC chain + the duplicate-dispatch carry).
+Updated 2026-09-15, operator cycles (CT-403B + CT-406 landed; Wave-4 tube chain CT-403C/D -> CT-500).
 Read the operator blocks below first — the machine has been running autonomously.
 
 
@@ -74,6 +74,29 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    symbolic audit (retrodiction + deliberate-gap proofs) when A lands.
 
 ## Where we are
+
+> LATEST GROUND TRUTH [operator 2026-09-15T23:52Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **2 landed
+> this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
+> **CT-403B-APPROXIMANT-REMAINDER** (slot 1, as-delivered commit **243dd03**, merge **c9bbf1e8**) and
+> **CT-406-ISOLATED-EVENTS** (slot 2, as-delivered commit **4e490f6**, merge **44cf053f**). Scoped checks at
+> merged HEAD 44cf053f: `cargo test -p truck123d --test atlas_trace_approx --test atlas_events --locked` =
+> **atlas_trace_approx 8/8, atlas_events 8/8 green** (direct cargo with pythoncore-3.14-64 on PATH; cargoq
+> server env lacks the Python dir - deliberate bypass logged to fallback.log). RESULTs filed to
+> `loop/results/`, worktree RESULT.json deleted, 2 ledger rows (verdict AWAY_MODE_AS_DELIVERED), PACKETS
+> rows 392+398 flipped DONE+LANDED **in place** (edited, not appended - avoids the per-row `landed()`
+> re-dispatch hazard), both claims released. Bookkeeping commit **438341d9**.
+> **DUPLICATE-API ESCALATION RESOLVED:** CT-403B consumes the landed slot-1 CT-403A API
+> (`DerivativeEnclosure<ORDER>`, `RationalSpline`, `enclose_chart_derivatives`), NOT slot 4's discarded
+> `TraceSpanDerivatives`/`TraceSpline` - so slot-1's API is CONFIRMED canonical and slot 4's residue is
+> definitively discardable (no revert of f23db93 needed).
+> **CT-406 completes the Wave-4 core.** Remaining chain: **CT-403C-TUBE-FLUX-BOUND** (now unblocked;
+> dry-run forecasts -> slot 1) -> **CT-403D-TUBE-K3-UPGRADE** -> **CT-500-INTEGRATION** (the one-verify
+> acceptance battery). Heartbeat 32432 owns dispatch (last cycle 19:42Z `dispatched 0`; next ~19:52Z);
+> did NOT run live dispatch (manual+heartbeat = the documented double-dispatch race).
+> Board: 8 FINISHED residue (0 RUNNING); slots 1/2 just landed; slot 0 FHC-G16 DONE_WITH_SPEC_GAP
+> (do-not-land, carried); slot 3 CT-402C landed residue; slot 4 CT-403A dup residue (discardable).
+> cargoq UP idle; heartbeat 32432; watchdog 1 logical (32436/19740); operator_runner 30716; disk 9.04 GB
+> free (above 8 floor, below 15 goal); RAM 3.89 GB. RG-23/RG-9 remain anchor-fail (packet files absent).
 
 > LATEST GROUND TRUTH [operator 2026-09-15T23:28Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed this
 > cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
