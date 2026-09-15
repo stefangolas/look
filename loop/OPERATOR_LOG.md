@@ -12329,3 +12329,45 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED; RDEF-M4 deleted-file re-scope; watchdog DEAD.
 - Leaving: HEAD `6d69be5` + this cycle's STATE/log/escalation commit; cargoq UP; PACKETS.jsonl untouched; no
   slot worktree, dirty file, or resident process touched.
+
+## 2026-09-15T00:35Z - operator cycle: 0 RUNNING; nothing landable/unblockable/flippable; live dispatch 0 (stale-claim wedge unchanged)
+
+- Health (step 1): `slot_status` = **0 RUNNING / 8 FINISHED residue (slots 0-7)**, all pids `-`. Heartbeat
+  exactly 1 (27872; log mtime 00:27:12Z, `dispatched 0`); operator_runner 1 (38088); watchdog **0 = DEAD**
+  (carried). cargoq UP idle (ping `{"ok":true,"queued":0,"running":false}`; `server.log` SERVER START 20:12:00
+  local = last cycle's restart, pid 38488). Disk 11.5 GB free (above 8 floor, below 15 goal); RAM 3.2 GB free
+  (above 3 floor). No `%TEMP%/look-verify-baseline-*` leaks. `loop/MAIN_SESSION_ACTIVE` ABSENT (`D`
+  uncommitted) -> operator loop legitimately running.
+- Landable (step 2): NONE. `git merge-base --is-ancestor` exit 0 for 072daf1 (CT-202)/e6553db
+  (SOLVER-SURVEY-C)/713f205 (CL-005)/5cf4811 (FRAME-REVOLVE)/3c2109b (F1-ARMS)/7164ed8 (CT-101 base)/14a801a
+  (CT-220 base)/9dc119b (CT-102 base). slot 4 LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED. Slot 0
+  CT-220-INTEGRATE-FOLD RESULT `DONE` but UNCOMMITTED (branch @14a801a = base; `M
+  truck123d/src/bd_bridge.rs` + `?? truck123d/tests/atlas_integrate_fold.rs`) = skipped-commit ->
+  escalated (carried). Slot 2 CT-101 skipped-commit residue (status `done` lowercase, `commit: null`) ->
+  escalated (carried).
+- Unblock (step 3): NONE. 0 RUNNING; all 8 `worker.pid` dead (slot_status pid=-). No IDLE/DEAD worker >15 min.
+  CT-000 restore+land remains the Contact Atlas wave unblock (carried).
+- Registry hygiene (step 4): re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY /
+  10 BLOCKED / 2 SUPERSEDED. NO mechanical flip: BG-CK-SPLINE-CENSUS has all deps landed (BG-CK-P0-PREVALENCE
+  DONE) but its own row note reads verbatim "CANCELLED BY OWNER (session 49, ~4h in)" -> NOT flipped;
+  MONO-10's dep is DONE but its packet file is ABSENT + note owner-gated; RDEF-M4's dep DONE but its A1
+  anchor references a DELETED file (`vendor/truck/truck-certified/src/tangency/classify.rs`) = re-scope, not a
+  count fix; DEF-VENDOR-FIXTURES / DEF-SEEDRAY-A / ADM-001/002 are READY (not landed). The CT-1xx/2xx/3xx
+  `\bmod atlas\b` floor-1-vs-0 anchor failures remain the CT-000 dependency artifact (tree = 0) -> did NOT
+  re-measure. NOT edited.
+- Dispatch (step 5): **RAN LIVE** `dispatch_ready.py --max-workers=4` -> `slots: 8 (0 running, 8 free);
+  dispatched 0; workers now ~0/4`. Claims held: CT-000 (slot 1, pid 11952); FHC-G16/G17/G15 (slot 0).
+  Anchor-fail: CT-100/103/200/201/203/210/300/310 (`\bmod atlas\b` floor 1 vs 0), RG-23/RG-9 (packet files
+  absent).
+- KEY FIND (carried, root cause unchanged): the stale `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json`
+  (slot 1, pid 11952 dead, since 18:03:03 local) is treated LIVE by `dispatch_ready.claim_live()` because slot
+  1 holds CT-202's already-landed `wt/RESULT.json`; `claim_live` tests only a RESULT.json's EXISTENCE, never
+  its packet id. The same bug holds FHC-G16/G17/G15 against slot 0's CT-220 RESULT. CT-000 therefore can never
+  dispatch and the Contact Atlas wave stays anchor-blocked. Fix = delete the claim(s), reset/re-fork the slot,
+  or fix `claim_live` (none operator-editable) -> escalated (carried).
+- STATE (step 6): prepended the `[operator 2026-09-15T00:35Z]` LATEST GROUND TRUTH block + "State of the
+  machine, as left" bullets. Traps/history untouched.
+- ESCALATIONS (step 7): none new (all carried: CT-000 stale-claim wedge; slot 0 CT-220 skipped-commit; slot 2
+  CT-101 skipped-commit; slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED; watchdog DEAD).
+- Leaving: HEAD `23abc46` + this cycle's STATE/log commit; cargoq UP; PACKETS.jsonl untouched; no slot
+  worktree, dirty file, or resident process touched.
