@@ -41,6 +41,7 @@
 )]
 
 mod assembly_emit;
+pub mod atlas;
 mod bd_bridge;
 mod exceptions;
 mod facade;
