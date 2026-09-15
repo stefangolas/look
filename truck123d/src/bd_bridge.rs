@@ -610,6 +610,22 @@ pub struct FoldDispatchStats {
     pub boolean_dispatches: u64,
 }
 
+/// CT-100-SCHEDULER-WRAP: the global residual scheduler's per-call
+/// observability stats. These are additive diagnostics (they never influence
+/// any measured value) and ride the boolean-volume certificate and the
+/// `bd_facts` scheduler object, so an instrumented run can observe the
+/// greedy refinement order the acceptance policy used.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct SchedulerStats {
+    /// The number of certified refinement steps the global scheduler spent.
+    pub refinements: u64,
+    /// The final global bracket width at acceptance.
+    pub global_width: f64,
+    /// The greedy pop order `[width, canonical_id]`, one entry per refinement
+    /// step, truncated to the first `GREEDY_TRACE_CAP` steps.
+    pub greedy_trace: Vec<[f64; 2]>,
+}
+
 /// The measured facts of a submitted construction tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Facts {
@@ -656,6 +672,8 @@ pub struct Facts {
     pub rows: Option<Vec<RowFacts>>,
     /// CT-220: the fold-integration stats of this evaluation.
     pub fold: FoldDispatchStats,
+    /// CT-100: the global residual scheduler's stats of this evaluation.
+    pub scheduler: SchedulerStats,
 }
 
 /// The measured facts of one immediate child of a group top node. The
@@ -4439,6 +4457,12 @@ thread_local! {
     static FOLD_MEMO_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FOLD_MEMO_REFINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FOLD_BOOLEAN_DISPATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// CT-100 per-call global-scheduler stats. Additive diagnostics only: they
+    /// never influence any measured fact or artifact.
+    static SCHEDULER_REFINEMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SCHEDULER_GLOBAL_WIDTH: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    static SCHEDULER_TRACE: std::cell::RefCell<Vec<[f64; 2]>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn reset_cache_counters() {
@@ -4449,6 +4473,26 @@ fn reset_cache_counters() {
     FOLD_MEMO_HITS.with(|cell| cell.set(0));
     FOLD_MEMO_REFINES.with(|cell| cell.set(0));
     FOLD_BOOLEAN_DISPATCHES.with(|cell| cell.set(0));
+    SCHEDULER_REFINEMENTS.with(|cell| cell.set(0));
+    SCHEDULER_GLOBAL_WIDTH.with(|cell| cell.set(0.0));
+    SCHEDULER_TRACE.with(|cell| cell.borrow_mut().clear());
+}
+
+/// CT-100: records one boolean-volume certificate's global-scheduler stats into
+/// the per-call accumulators the facts record carries.
+fn record_scheduler_stats(stats: &SchedulerStats) {
+    SCHEDULER_REFINEMENTS.with(|cell| cell.set(cell.get().saturating_add(stats.refinements)));
+    SCHEDULER_GLOBAL_WIDTH.with(|cell| cell.set(stats.global_width));
+    SCHEDULER_TRACE.with(|cell| cell.borrow_mut().extend_from_slice(&stats.greedy_trace));
+}
+
+/// CT-100: the current call's accumulated global-scheduler stats.
+fn scheduler_stats() -> SchedulerStats {
+    SchedulerStats {
+        refinements: SCHEDULER_REFINEMENTS.with(std::cell::Cell::get),
+        global_width: SCHEDULER_GLOBAL_WIDTH.with(std::cell::Cell::get),
+        greedy_trace: SCHEDULER_TRACE.with(|cell| cell.borrow().clone()),
+    }
 }
 
 /// CT-220: records one interaction graph's component and edge counts.
@@ -4556,6 +4600,9 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
     // CT-220: the fold stats of this evaluation are captured into the record so
     // a later content-identical evaluation returns them bit-for-bit.
     let fold = fold_stats();
+    // CT-100: the global scheduler's stats of this evaluation, captured the
+    // same way (a memo hit returns them bit-for-bit).
+    let scheduler = scheduler_stats();
     Ok(Facts {
         solid_count: count,
         volume,
@@ -4568,6 +4615,7 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
         color,
         rows,
         fold,
+        scheduler,
     })
 }
 
@@ -5130,7 +5178,8 @@ fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refusal {
         | BooleanVolumeRefusal::ExtremeSlabContaminated
         | BooleanVolumeRefusal::MalformedPatch
         | BooleanVolumeRefusal::RationalWeights
-        | BooleanVolumeRefusal::BooleanProductVolumeUnavailable => {
+        | BooleanVolumeRefusal::BooleanProductVolumeUnavailable
+        | BooleanVolumeRefusal::RefinementBudgetExceeded => {
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
         }
         // FHC-G1: the rational flux could not close. This is a numerical
@@ -5927,7 +5976,8 @@ fn admit_swept_pair(
                 }
             }
         }
-        Err(membership::BooleanVolumeRefusal::BudgetExceeded) => {
+        Err(membership::BooleanVolumeRefusal::BudgetExceeded)
+        | Err(membership::BooleanVolumeRefusal::RefinementBudgetExceeded) => {
             Err(SweptAdmissionRefusal::BudgetExhausted)
         }
         Err(_) => Err(SweptAdmissionRefusal::ExtractionUnavailable),
@@ -5967,6 +6017,7 @@ fn sandwich_to_boolean_certificate(
         max_depth: 0,
         cover_cells: 0,
         phases: [0, 0, certificate.refined_cells],
+        scheduler: SchedulerStats::default(),
     }
 }
 
@@ -9145,6 +9196,11 @@ pub mod membership {
         /// radius, or a tail that did not close). This is the typed
         /// `rational_flux_inconclusive` refusal -- never `unsupported_envelope`.
         RationalFluxInconclusive,
+        /// CT-100 (spec §26): the global residual scheduler's queue emptied or
+        /// its finite refinement budget was exhausted before the global-width
+        /// gate was met. The current sound bracket is reported through the
+        /// scheduler observability surface; the tolerance is never widened.
+        RefinementBudgetExceeded,
     }
 
     impl From<MembershipRefusal> for BooleanVolumeRefusal {
@@ -9290,6 +9346,9 @@ pub mod membership {
         pub cover_cells: usize,
         /// The per-phase work: `[broad, exclusion, refinement]`.
         pub phases: [usize; 3],
+        /// CT-100: the global residual scheduler's stats (refinement count,
+        /// final global width, greedy pop order). Additive diagnostics.
+        pub scheduler: super::SchedulerStats,
     }
 
     /// The running per-phase work counters of one integration.
@@ -11338,118 +11397,186 @@ pub mod membership {
         }
     }
 
-    /// Integrates `1_B(P) g_P` over one patch's unit square against the
-    /// `others` solid, returning the certified bracket of the patch's
-    /// contribution to `V(A n B)`.
+    /// CT-100: the global greedy trace is a bounded diagnostic; the first
+    /// `GREEDY_TRACE_CAP` refinement pops are recorded.
+    const GREEDY_TRACE_CAP: usize = 64;
+
+    /// CT-100: one patch's global integration task: the patch, the other
+    /// operand's patches (the separation/clear test), the other operand's rows
+    /// (the membership witness) and the patch's precomputed contact cover.
+    struct GlobalPatchTask<'a> {
+        patch: &'a Patch,
+        others: &'a [Patch],
+        others_rows: &'a [VolumeRow],
+        cover: Vec<ParamCell>,
+    }
+
+    /// CT-100: one unresolved contact cell of the global residual queue.
+    struct GlobalCell {
+        task: usize,
+        cell: ParamCell,
+        depth: u32,
+        lo: f64,
+        hi: f64,
+        id: u64,
+    }
+
+    impl GlobalCell {
+        /// The residual's certified support width.
+        fn width(&self) -> f64 {
+            self.hi - self.lo
+        }
+    }
+
+    /// CT-100: integrates `1_B(P) g_P` over EVERY patch's unit square against
+    /// its `others` solid under the atlas GLOBAL residual scheduler. The
+    /// per-patch budget split is gone: one residual per patch seeds a single
+    /// best-first queue (descending certified bracket width, ascending
+    /// canonical id), and the loop accepts only when the GLOBAL bracket
+    /// `W = (va_hi - va_lo) + (inter_hi - inter_lo)` meets
+    /// `W <= target_width` (Theorems 25/27). A drained queue or an exhausted
+    /// refinement budget refuses typed `RefinementBudgetExceeded`; the
+    /// tolerance is never widened. Returns `(inter_lo, inter_hi, scheduler)`.
     #[allow(clippy::too_many_arguments)]
-    fn integrate_patch(
-        p: &Patch,
-        others_rows: &[VolumeRow],
-        others: &[Patch],
-        budget: f64,
+    fn integrate_patches_global(
+        tasks: &[GlobalPatchTask<'_>],
+        va_lo: f64,
+        va_hi: f64,
+        target_width: f64,
         options: &BooleanVolumeOptions,
         stats: &mut PhaseStats,
         admit_rational: bool,
-    ) -> Result<(f64, f64), BooleanVolumeRefusal> {
-        let cover = cover_boxes(p, others, options.cover_depth);
-        stats.cover_cells += cover.len();
-
+    ) -> Result<(f64, f64, super::SchedulerStats), BooleanVolumeRefusal> {
         let mut exact_lo = 0.0f64;
         let mut exact_hi = 0.0f64;
-        let mut work: Vec<(ParamCell, u32, f64, f64)> = Vec::new();
-        let mut leaves: Vec<(f64, f64)> = Vec::new();
+        let mut frozen_lo = 0.0f64;
+        let mut frozen_hi = 0.0f64;
+        let mut queue: Vec<GlobalCell> = Vec::new();
+        let mut trace: Vec<[f64; 2]> = Vec::new();
+        let mut next_id: u64 = 1;
 
-        let seed = ParamCell::unit();
-        if !cover.iter().any(|c| c.intersects(&seed))
-            || is_clear(p, &seed, others, options.separation_depth)
-        {
-            let (lo, hi) = clear_flux(p, &seed, others_rows, options, admit_rational)?;
-            exact_lo += lo;
-            exact_hi += hi;
-            stats.clear_cells += 1;
-        } else {
-            let (lo, hi) = contact_bracket(p, &seed);
-            work.push((seed, 0, lo, hi));
+        // Seed the global queue with one residual per patch (its initial
+        // bracket). A patch whose unit cell is clear contributes its exact flux
+        // and enters no residual.
+        for (index, task) in tasks.iter().enumerate() {
+            stats.cover_cells += task.cover.len();
+            let seed = ParamCell::unit();
+            if !task.cover.iter().any(|c| c.intersects(&seed))
+                || is_clear(task.patch, &seed, task.others, options.separation_depth)
+            {
+                let (lo, hi) =
+                    clear_flux(task.patch, &seed, task.others_rows, options, admit_rational)?;
+                exact_lo += lo;
+                exact_hi += hi;
+                stats.clear_cells += 1;
+            } else {
+                let (lo, hi) = contact_bracket(task.patch, &seed);
+                queue.push(GlobalCell {
+                    task: index,
+                    cell: seed,
+                    depth: 0,
+                    lo,
+                    hi,
+                    id: next_id,
+                });
+                next_id += 1;
+            }
         }
 
-        // Error-directed refinement (method item 3): priority is the cell's
-        // bracket width (descending); terminate when the summed width is
-        // within the per-patch budget (eq. 8).
+        // Best-first under the GLOBAL width gate (Theorems 25/27). Refining a
+        // residual replaces it by certified enclosures of the same semantic
+        // contribution; only the global acceptance test is consulted.
         loop {
-            let mut contact_lo = 0.0f64;
-            let mut contact_hi = 0.0f64;
-            for &(_, _, lo, hi) in &work {
-                contact_lo += lo;
-                contact_hi += hi;
+            let mut contact_lo = frozen_lo;
+            let mut contact_hi = frozen_hi;
+            for item in &queue {
+                contact_lo += item.lo;
+                contact_hi += item.hi;
             }
-            for &(lo, hi) in &leaves {
-                contact_lo += lo;
-                contact_hi += hi;
-            }
-            if contact_hi - contact_lo <= budget {
+            let inter_lo = exact_lo + contact_lo;
+            let inter_hi = exact_hi + contact_hi;
+            let width = (va_hi - va_lo) + (inter_hi - inter_lo);
+            if width <= target_width {
                 break;
             }
+            if queue.is_empty() || stats.refinement >= options.max_cells {
+                return Err(BooleanVolumeRefusal::RefinementBudgetExceeded);
+            }
 
-            let mut best: Option<usize> = None;
-            let mut best_width = f64::NEG_INFINITY;
-            for (i, &(_, _, lo, hi)) in work.iter().enumerate() {
-                let width = hi - lo;
-                if width > best_width {
-                    best_width = width;
-                    best = Some(i);
+            // Pop the maximum-width residual; equal widths pop by ascending id.
+            let mut best = 0usize;
+            for (i, item) in queue.iter().enumerate() {
+                let candidate = &queue[best];
+                let better = item
+                    .width()
+                    .total_cmp(&candidate.width())
+                    .then_with(|| candidate.id.cmp(&item.id))
+                    .is_gt();
+                if better {
+                    best = i;
                 }
             }
-            let Some(index) = best else { break };
-            let (cell, depth, lo, hi) = work.swap_remove(index);
-            if depth >= options.max_depth || stats.refinement >= options.max_cells {
-                leaves.push((lo, hi));
+            let item = queue.swap_remove(best);
+            if trace.len() < GREEDY_TRACE_CAP {
+                trace.push([item.width(), item.id as f64]);
+            }
+            if item.depth >= options.max_depth {
+                // A depth-limited residual is frozen as a certified enclosure.
+                frozen_lo += item.lo;
+                frozen_hi += item.hi;
                 stats.contact_cells += 1;
                 continue;
             }
             stats.refinement += 1;
-            let (c0, c1) = cell.split();
+            let (c0, c1) = item.cell.split();
+            let task = &tasks[item.task];
             for child in [c0, c1] {
-                if !cover.iter().any(|c| c.intersects(&child))
-                    || is_clear(p, &child, others, options.separation_depth)
+                if !task.cover.iter().any(|c| c.intersects(&child))
+                    || is_clear(task.patch, &child, task.others, options.separation_depth)
                 {
-                    let (clo, chi) = clear_flux(p, &child, others_rows, options, admit_rational)?;
+                    let (clo, chi) = clear_flux(
+                        task.patch,
+                        &child,
+                        task.others_rows,
+                        options,
+                        admit_rational,
+                    )?;
                     exact_lo += clo;
                     exact_hi += chi;
                     stats.clear_cells += 1;
                 } else {
-                    let (clo, chi) = contact_bracket(p, &child);
-                    work.push((child, depth + 1, clo, chi));
-                    stats.max_depth = stats.max_depth.max(depth + 1);
-                }
-            }
-            if stats.refinement >= options.max_cells {
-                let mut rem_lo = 0.0f64;
-                let mut rem_hi = 0.0f64;
-                for &(_, _, lo, hi) in &work {
-                    rem_lo += lo;
-                    rem_hi += hi;
-                }
-                for &(lo, hi) in &leaves {
-                    rem_lo += lo;
-                    rem_hi += hi;
-                }
-                if rem_hi - rem_lo > budget {
-                    return Err(BooleanVolumeRefusal::BudgetExceeded);
+                    let (clo, chi) = contact_bracket(task.patch, &child);
+                    queue.push(GlobalCell {
+                        task: item.task,
+                        cell: child,
+                        depth: item.depth + 1,
+                        lo: clo,
+                        hi: chi,
+                        id: next_id,
+                    });
+                    next_id += 1;
+                    stats.max_depth = stats.max_depth.max(item.depth + 1);
                 }
             }
         }
 
-        for (_, _, lo, hi) in work {
-            leaves.push((lo, hi));
+        // Every residual still queued at acceptance is a certified enclosure of
+        // its cell's contribution; fold it into the reported contact sum.
+        let mut contact_lo = frozen_lo;
+        let mut contact_hi = frozen_hi;
+        for item in &queue {
+            contact_lo += item.lo;
+            contact_hi += item.hi;
             stats.contact_cells += 1;
         }
-        let mut contact_lo = 0.0f64;
-        let mut contact_hi = 0.0f64;
-        for (lo, hi) in leaves {
-            contact_lo += lo;
-            contact_hi += hi;
-        }
-        Ok((exact_lo + contact_lo, exact_hi + contact_hi))
+        let inter_lo = exact_lo + contact_lo;
+        let inter_hi = exact_hi + contact_hi;
+        let scheduler = super::SchedulerStats {
+            refinements: stats.refinement as u64,
+            global_width: (va_hi - va_lo) + (inter_hi - inter_lo),
+            greedy_trace: trace,
+        };
+        Ok((inter_lo, inter_hi, scheduler))
     }
 
     /// The control-hull bounding box of a patch set.
@@ -11591,25 +11718,42 @@ pub mod membership {
             None
         };
 
+        // CT-100: the GLOBAL acceptance width is `relative_tolerance * |V(A)|`
+        // (the landed relative band). The per-patch budget split is gone: every
+        // patch feeds ONE global best-first residual queue and the loop accepts
+        // only when the global bracket meets the gate (Theorems 25/27).
         let target_width = options.relative_tolerance * va.abs();
-        let patch_count = a_parsed.len() + b_parsed.len();
-        let budget = target_width / (2.0 * patch_count.max(1) as f64);
 
-        // Method item 1: V(A n B) over both boundary families.
-        let mut inter_lo = 0.0f64;
-        let mut inter_hi = 0.0f64;
+        // Method item 1: V(A n B) over both boundary families, one residual per
+        // patch in a single global scheduler.
+        let mut tasks: Vec<GlobalPatchTask<'_>> =
+            Vec::with_capacity(a_parsed.len() + b_parsed.len());
         for p in &a_parsed {
-            let (lo, hi) =
-                integrate_patch(p, b, &b_parsed, budget, options, &mut stats, admit_rational)?;
-            inter_lo += lo;
-            inter_hi += hi;
+            tasks.push(GlobalPatchTask {
+                patch: p,
+                others: &b_parsed,
+                others_rows: b,
+                cover: cover_boxes(p, &b_parsed, options.cover_depth),
+            });
         }
         for q in &b_parsed {
-            let (lo, hi) =
-                integrate_patch(q, a, &a_parsed, budget, options, &mut stats, admit_rational)?;
-            inter_lo += lo;
-            inter_hi += hi;
+            tasks.push(GlobalPatchTask {
+                patch: q,
+                others: &a_parsed,
+                others_rows: a,
+                cover: cover_boxes(q, &a_parsed, options.cover_depth),
+            });
         }
+        let (inter_lo, inter_hi, scheduler) = integrate_patches_global(
+            &tasks,
+            va_lo,
+            va_hi,
+            target_width,
+            options,
+            &mut stats,
+            admit_rational,
+        )?;
+        super::record_scheduler_stats(&scheduler);
 
         let diff_lo = va_lo - inter_hi;
         let diff_hi = va_hi - inter_lo;
@@ -11619,7 +11763,7 @@ pub mod membership {
             return Err(BooleanVolumeRefusal::NonRegularPatch);
         }
         if width > target_width {
-            return Err(BooleanVolumeRefusal::BudgetExceeded);
+            return Err(BooleanVolumeRefusal::RefinementBudgetExceeded);
         }
 
         Ok(BooleanVolumeCertificate {
@@ -11644,6 +11788,7 @@ pub mod membership {
             max_depth: stats.max_depth,
             cover_cells: stats.cover_cells,
             phases: [broad, excluded, stats.refinement],
+            scheduler,
         })
     }
 
@@ -13373,6 +13518,9 @@ fn boolean_volume_refusal_tag(refusal: membership::BooleanVolumeRefusal) -> Stri
         membership::BooleanVolumeRefusal::RationalFluxInconclusive => {
             "rational_flux_inconclusive".to_string()
         }
+        membership::BooleanVolumeRefusal::RefinementBudgetExceeded => {
+            "refinement_budget_exceeded".to_string()
+        }
     }
 }
 
@@ -13741,6 +13889,21 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
                         "boolean_dispatches": fold.boolean_dispatches,
                     }),
                 );
+            }
+            // CT-100: the global residual scheduler's observability stats. The
+            // greedy trace is emitted only when the wrapped funnel ran.
+            let scheduler = &facts.scheduler;
+            if scheduler.refinements > 0 || !scheduler.greedy_trace.is_empty() {
+                if let Some(map) = value.as_object_mut() {
+                    map.insert(
+                        "scheduler".to_string(),
+                        serde_json::json!({
+                            "refinements": scheduler.refinements,
+                            "global_width": scheduler.global_width,
+                            "greedy_trace": scheduler.greedy_trace,
+                        }),
+                    );
+                }
             }
             if let Some(map) = value.as_object_mut() {
                 map.insert(
@@ -16666,6 +16829,50 @@ print(json.dumps([z_row, loft_row]))
             certificate.cover_cells,
             certificate.phases
         );
+    }
+
+    #[test]
+    fn boolean_volume_scheduler_records_greedy_order() {
+        // A = [0,2]^3, B = [0.5,1.5]^2 x [0.5,3]. The bbox gate is disabled so
+        // the genuine contact refinement runs; a tight global gate forces the
+        // scheduler to refine, and the certificate records the greedy
+        // max-width-first order (CT-100 observability).
+        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
+        let b = box_rows([0.5, 0.5, 0.5], [1.5, 1.5, 3.0]);
+        let mut options = membership::BooleanVolumeOptions::default();
+        options.relative_tolerance = 0.5;
+        options.max_depth = 8;
+        options.enforce_bbox_certificate = false;
+        let certificate = membership::certify_boolean_volume(&a, &b, &options)
+            .expect("the crossing boxes certify");
+        let scheduler = &certificate.scheduler;
+        assert!(
+            scheduler.refinements > 0,
+            "the tight global gate must force refinements: {scheduler:?}"
+        );
+        assert!(
+            certificate.bracket_lo <= 6.5 && 6.5 <= certificate.bracket_hi,
+            "the bracket [{}, {}] must still contain 6.5",
+            certificate.bracket_lo,
+            certificate.bracket_hi
+        );
+        assert!(
+            scheduler.global_width
+                <= options.relative_tolerance * certificate.volume_a.abs() + 1.0e-12,
+            "the global-width gate must hold at acceptance: {}",
+            scheduler.global_width
+        );
+        assert!(
+            !scheduler.greedy_trace.is_empty(),
+            "the instrumented run must record the greedy order"
+        );
+        for pair in scheduler.greedy_trace.windows(2) {
+            assert!(
+                pair[0][0] >= pair[1][0],
+                "the greedy popped widths must not increase: {:?}",
+                scheduler.greedy_trace
+            );
+        }
     }
 
     #[test]
