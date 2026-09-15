@@ -3471,3 +3471,23 @@ uncommitted - left for the orchestrator, no dispatch impact.
   into an active session (the 2026-09-14 21:32Z-class collision hazard).
 - START FROM: `loop/MAIN_SESSION_ACTIVE` (git-tracked, currently deleted); `loop/operator_runner.ps1`;
   `git -C C:\Users\stefa\look log --oneline -3` (`4dc22bc`); `loop/cargoq/server.log` (HOLD line 4386).
+
+## [main session handoff 2026-09-14 ~23:59 local] CT-300 landing PENDING - build environment exhausted, NOT packet code
+CT-300-COSUPPORT-CORE finished DONE in slot 5 (skipped-commit class: truck123d/src/atlas/cosupport.rs +
+tests/atlas_cosupport.rs uncommitted; RESULT status DONE). Scoped verification failed TWICE on
+build-environment deaths (proc-macro2 build script, then itertools lib) - the commit-exhaustion
+class (25.9/27.2 GB committed; cargoq now gates on 7% commit headroom, commit 6714985). DO NOT
+merge CT-300 without a green scoped check: retry 'cargo check -p truck123d --tests --locked' +
+'cargo test -p truck123d --test atlas_cosupport --locked' in loop/slots/5/wt when the worker
+count drains (then commit-as-delivered, merge --no-ff, re-run at merged HEAD, bookkeep per
+charter away-mode rules). Root fix for the night: the machine cannot afford 4 workers - the
+heartbeat's cap of 3 stands; do NOT raise it.
+
+## [main session 2026-09-15 ~02:05 local] PROVIDER BALANCE EXHAUSTED - workers 402-die on spawn; redispatch futile until topped up
+Every worker spawn since ~01:50 local dies at its first model call: APIError 402 'Insufficient Balance'
+(deepseek/deepseek-v4-flash, api.deepseek.com). Three spawns died header-only in slots 0/1/2; the
+02:05 redispatch (3 more) will die identically - do NOT keep redispatching. Balance is human-owned
+(charter). Options for the owner: (a) top up the deepseek account, or (b) point run_packet's --model
+at a funded provider. Machinery is otherwise healthy: disk 13.5 GB, commit 81%, watchdog alive,
+cargoq up with the commit gate, 5 landings tonight, Wave 4 tranche 1 (CT-400/401a/401b) authored
+and READY - they dispatch the moment a funded model is available.
