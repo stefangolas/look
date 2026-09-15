@@ -3520,3 +3520,22 @@ certified product bracket surviving a tool reaching the base extremes) through `
 NOT LANDED (non-DONE status). Start from `loop/slots/0/wt/RESULT.json` `residuals` + the packet's
 judgement 4; decide whether to accept the narrowed typed refusal as satisfying the row or book the
 product-bbox certificate as a new packet. Worker commit was NOT made (slot still at base 40c897b).
+
+## [operator 2026-09-15T18:41Z] CT-402A-CHART-COVER floor anchor A2 - re-scope, not a count fix
+`gen_packet --check` fails CT-402A A2: floor 9, tree has 6 (`grep -cE '\bpub (struct|enum|fn|trait)\b'
+truck123d/src/atlas/chart_*`). A floor shortfall means the described structure is gone, not a drifted
+exact count, so the anchor ritual (re-measure and update the expect) does NOT apply. Needs a semantic
+re-scope against the landed chart_inclusion module. Start from `loop/packets/CT-402A-CHART-COVER.md`
+anchors + `truck123d/src/atlas/chart_inclusion.rs`.
+
+## [operator 2026-09-15T18:41Z] RG-23 / RG-9 packet files absent (carried)
+`dispatch_ready` reports ANCHOR CHECK FAILED with no detail for RG-23-CERTIFIED-ENTRY-WIRING and
+RG-9-REFLECT-SOLID-PRODUCTION: their packet files do not exist under `loop/packets/`. Author them or
+mark the rows. Carried.
+
+## [operator 2026-09-15T18:41Z] heartbeat assigned packets to nonexistent slots 8-12 (self-resolved)
+The 18:32Z heartbeat cycle saw `slots: 8 (0 running, 0 free)` and assigned 8 READY packets to slots
+8-12, each refused ("no worktree"). Root cause: the cycle ran BEFORE the previous operator's 18:36Z
+landings freed slots 1/3/4/5/7, so dispatch_ready saw 0 free and walked past the existing 8 slots. Not
+operator-editable (`loop/dispatch_ready.py`). The 18:42Z cycle should see 5 free. If it recurs with
+free>0, that is a harness bug for the orchestrator.

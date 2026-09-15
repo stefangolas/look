@@ -12468,3 +12468,28 @@ Health sweep:
 - STATE (step 6): prepended the `[operator 2026-09-15T18:36Z]` block under "Where we are".
 - Leaving: HEAD `1164641` (5 merges + bookkeeping) + this STATE/log/escalation commit.
 
+## [operator 2026-09-15T18:41Z] AWAY_MODE cycle - disk reclaimed, FHC-G17 anchor fixed, nothing landable
+
+- Health (step 1): `slot_status` = 8 slots, 0 RUNNING, all pids `-`; cargoq UP idle (queued 0, running
+  false); heartbeat exactly 1 (27872; last cycle 18:32Z, dispatched 0); watchdog ONE logical instance
+  (6068 is a child of 13856); disk 6.3 GB (BELOW the 8 GB floor) -> reclaimed; RAM 3.26-4.3 GB.
+  `MAIN_SESSION_ACTIVE` ABSENT; `loop/AWAY_MODE` present.
+- Landable (step 2): NONE. e6d2689 (CT-103) / 706a673 (FHC-G15) / 40c897b (FHC-G16 base) / fbb8997
+  (CT-100) are all ancestors of HEAD (`git merge-base --is-ancestor` exit 0 each). Slot 0 FHC-G16
+  RESULT `DONE_WITH_SPEC_GAP` (2nd) -> not landed, escalated (carried).
+- Unblock (step 3): NONE - 0 RUNNING, all pids `-`, no IDLE/DEAD worker >15 min.
+- Registry (step 4): re-derived READ-ONLY: 287 DONE / 96 READY / 10 BLOCKED / 2 SUPERSEDED (395 unique,
+  last-wins). No mechanical BLOCKED->READY flip; NOT edited. Anchor ritual: FHC-G17-TRIM-PRISM-EXTRUDE
+  A3 `\bRowFacts\b` re-measured 5 -> 6 (FHC-G15 landing added one reference); `gen_packet --check` now
+  `all checked claims hold`; committed `7bdc340`.
+- Dispatch (step 5): did NOT run live (heartbeat owns dispatch; manual+heartbeat = the double-dispatch
+  race). Entry blocker = disk 6.3 GB < 8 GB floor; ran `python loop/janitor.py ensure --need 12` ->
+  reclaimed ~2.0 GB (repo-root `target/`) -> 8.12 GB free. Dry-run `--max-workers=3` FORECASTS
+  `dispatched 3`: FHC-G17->1, CT-210->3, CT-310->4. RG-23/RG-9 (absent packet files) + CT-402A (floor
+  anchor A2 9 vs tree 6) anchor-fail -> escalated.
+- STATE (step 6): prepended the `[operator 2026-09-15T18:41Z]` block under "Where we are" and in
+  "State of the machine, as left".
+- ESCALATIONS (step 7): CT-402A re-scope, RG-23/RG-9 absent packet files, heartbeat slot 8-12 anomaly.
+- Leaving: HEAD `7bdc340` + this STATE/log/escalation commit; no slot worktree, dirty file, or resident
+  process touched.
+

@@ -75,6 +75,34 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T18:41Z]: 0 RUNNING / 8 slots (0-7) / 0 landed-this-cycle / 0
+> unblocked / 1 anchor fix (FHC-G17 A3) / 0 dispatched-live (heartbeat owns dispatch; disk was below floor).
+> HEAD `7bdc340` (this cycle's anchor-ritual commit). Board re-derived by command.
+> **AWAY_MODE ON**; `loop/MAIN_SESSION_ACTIVE` ABSENT -> operator legitimately ran.
+> **LANDABLE: NONE.** Every worker commit is an ancestor of HEAD (`git merge-base --is-ancestor` exit 0
+> each): e6d2689 (CT-103), 706a673 (FHC-G15), 40c897b (FHC-G16 base), fbb8997 (CT-100). Slot 0 FHC-G16
+> RESULT `DONE_WITH_SPEC_GAP` (2nd) -> do NOT land; escalated (carried).
+> **UNBLOCK: NONE.** 0 RUNNING; all 8 pids `-`. No stuck worker >15 min.
+> **REGISTRY (step 4):** re-derived READ-ONLY: 287 DONE / 96 READY / 10 BLOCKED / 2 SUPERSEDED (395
+> unique, last-wins). No mechanical BLOCKED->READY flip: every BLOCKED row is owner/semantic parked or
+> needs a still-READY dep (DEF-VENDOR-FIXTURES / DEF-SEEDRAY-A / ADM-001 / ADM-002). NOT edited.
+> **ANCHOR RITUAL (step 4, commit `7bdc340`):** FHC-G17-TRIM-PRISM-EXTRUDE-ADMISSION A3 `\bRowFacts\b`
+> re-measured 5 -> 6 (FHC-G15's landing added one reference); `gen_packet --check` now reports `all
+> checked claims hold`; the packet preflights and the dry-run assigns it to slot 1.
+> **DISPATCH (step 5):** did NOT run live (heartbeat 27872 owns dispatch; manual+heartbeat = the
+> documented double-dispatch race). ENTRY BLOCKER: disk 6.3 GB free < 8 GB floor -> ran `janitor.py
+> ensure --need 12`, reclaimed ~2.0 GB (repo-root `target/`) -> 8.12 GB. The 18:32Z heartbeat cycle saw 0
+> free (pre-landing residue) and mis-assigned packets to nonexistent slots 8-12; the 18:42Z cycle should
+> see 5 free. `--dry-run --max-workers=3` FORECASTS `dispatched 3`: FHC-G17->1, CT-210->3, CT-310->4.
+> RG-23 / RG-9 (packet files absent) and CT-402A (floor anchor A2 9 vs tree 6 = re-scope) stay anchor-fail
+> -> escalated.
+> **HEALTH:** heartbeat exactly 1 (27872); watchdog ONE logical instance (6068 is a child of 13856);
+> cargoq UP idle (ping ok, queued 0, running false); `fallback.log` quiet (last DIRECT 2026-09-14 22:58).
+> Disk 8.12 GB free (above 8 floor, below 15 goal); RAM 3.26-4.3 GB (above 3). No baseline leaks.
+> **OPERATOR ACTION:** health sweep; reclaimed disk; anchor ritual (1 packet); registry read-only; no live
+> dispatch/landing; did NOT touch any slot worktree, dirty file, or resident process. STATE + log +
+> escalation written. Leaving: HEAD `7bdc340` + this commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-15T18:36Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / **5
 > landed-this-cycle** / 0 unblocked / 5 registry flips / 0 dispatched-live (heartbeat owns dispatch).
 > HEAD `1164641` (5 as-delivered merge commits + this bookkeeping commit). Board re-derived by command.
@@ -1395,6 +1423,25 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-15T18:41Z] board: 0 RUNNING / 8 slots (0-7) / 0 landed-this-cycle / 0 unblocked / 1
+  anchor fix / 0 dispatched-live; HEAD `7bdc340`. Slots 1/3/4/5/7 IDLE (landed residue); slots 0/2/6
+  FINISHED (slot 0 FHC-G16 DONE_WITH_SPEC_GAP; slots 2/6 CT-103/FHC-G15 landed residue).
+- [operator 2026-09-15T18:41Z] landable: NONE. e6d2689 (CT-103) / 706a673 (FHC-G15) / 40c897b (FHC-G16
+  base) / fbb8997 (CT-100) all ancestors of HEAD. Slot 0 FHC-G16 non-DONE -> escalated (carried).
+- [operator 2026-09-15T18:41Z] unblock: NONE (0 RUNNING; all pids `-`).
+- [operator 2026-09-15T18:41Z] registry: 287 DONE / 96 READY / 10 BLOCKED / 2 SUPERSEDED (395 unique). No
+  mechanical flip. NOT edited. Anchor ritual: FHC-G17 A3 RowFacts 5 -> 6 committed `7bdc340`.
+- [operator 2026-09-15T18:41Z] dispatch: did NOT run live (heartbeat owns it). Entry blocker disk 6.3 GB
+  < 8 floor -> `janitor ensure --need 12` reclaimed ~2.0 GB -> 8.12 GB. Dry-run `--max-workers=3`
+  forecasts 3 (FHC-G17->1, CT-210->3, CT-310->4). RG-23/RG-9 absent files + CT-402A floor anchor ->
+  escalated.
+- [operator 2026-09-15T18:41Z] health: heartbeat 1 (27872, last cycle 18:32Z, dispatched 0); watchdog 1
+  logical (6068 child of 13856); cargoq UP idle; AWAY_MODE on, MAIN_SESSION_ACTIVE absent. Disk 8.12 GB
+  free; RAM 3.26-4.3 GB free. No baseline leaks.
+- [operator 2026-09-15T18:41Z] DIRT carried: `M loop/cargoq/server.log` + `M loop/operator_runner.ps1` +
+  `M loop/watchdog.py`; untracked `benchmarks/*`, `loop/baselines/*`, `scratch/*`; slot 0 uncommitted
+  FHC-G16 work.
 
 - [operator 2026-09-15T00:35Z] board: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0 landed-this-cycle / 0
   unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched 0); HEAD `23abc46`.
