@@ -182,3 +182,5 @@ locked
 2026-09-15 17:37:20 DIRECT: cargo test -p truck123d --test atlas_cover --locked
 2026-09-15 17:37:23 DIRECT: cargo fmt --all -- --check
 DIRECT: cargo test -p truck123d --tests at merged HEAD a32b98e (AWAY_MODE verification; interpreter dir on PATH for pyo3 test-exe)
+DIRECT 2026-09-15 19:25:48 operator CT-403A scoped check (cargoq server env lacks Python dir; queue busy with slot2)
+[2026-09-15T19:49:37.7229784-04:00] operator merged-HEAD scoped check (direct cargo; cargoq server env lacks Python dir) atlas_trace_approx+atlas_events @ 44cf053f
