@@ -45,7 +45,21 @@ while ($true) {
         if (Test-Path $MAINLOCK) {
             $ageMin = ((Get-Date) - (Get-Item $MAINLOCK).LastWriteTime).TotalMinutes
             if ($ageMin -lt 240) {
-                Log ("GUARD: main session active (lock {0:N0} min old) - skipping cycle" -f $ageMin)
+                Log ("GUARD: main session active (lock {0:N0} min old) - infra health only, no agent cycle" -f $ageMin)
+                # Infrastructure health is NEVER gated by the lock: a dead
+                # cargoq during a main session stalls every worker silently
+                # (paid 2026-09-14 ~22:00). Keep the substrate alive; do not
+                # spawn the agent (no git operations, no landings).
+                $ping = & curl.exe -s --max-time 5 http://127.0.0.1:8231/ping
+                if (-not $ping -or $ping -notmatch '"ok"') {
+                    Log "GUARD-INFRA: cargoq down - restarting"
+                    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'python C:\Users\stefa\look\loop\cargoq\server.py' } | Out-Null
+                }
+                $wdPid = Get-Content C:\Users\stefa\look\loop\watchdog.lock -ErrorAction SilentlyContinue
+                if (-not ($wdPid -and (Get-Process -Id $wdPid -ErrorAction SilentlyContinue))) {
+                    Log "GUARD-INFRA: watchdog dead - restarting"
+                    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'python C:\Users\stefa\look\loop\watchdog.py' } | Out-Null
+                }
                 Start-Sleep -Seconds 1200
                 continue
             } else {
