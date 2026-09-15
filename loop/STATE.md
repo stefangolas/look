@@ -75,6 +75,24 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T22:3xZ]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed
+> this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
+> **CT-405A-RESOLVED-FLUX-POLY** (slot 1, commit 4e3045b, merge **a32b98e**). Its worktree carried the
+> fix for the previous cycle's UNVERIFIED merged HEAD: the CT-310 merge had dropped CT-210's
+> `hierarchy` field from the early-return `BooleanVolumeCertificate` literal at
+> `truck123d/src/bd_bridge.rs:6139` -> E0063; the one-line `hierarchy: HierarchyDispatchStats::default(),`
+> is now at BOTH initializers, so the merged base compiles again. Scoped check: `cargo test -p truck123d
+> --test atlas_flux_poly --locked` = **11/11 green** in the worker tree (= merged content). HEAD
+> **a32b98e**. **CAUTION: the repo-root 5-target merged-HEAD run (trim_prism_extrude_admission +
+> atlas_integrate_hierarchy + atlas_arrangement + atlas_integrate_cosupport + atlas_flux_poly) exceeded
+> the operator's 600 s shell budget and was killed (no result captured; buffered Tee-Object). The base
+> compiles and flux_poly is green, but the other four targets are still unconfirmed at a32b98e — run
+> them UNBUFFERED next cycle (escalated).** Board: 0 RUNNING, 8 slots; slot 0 FHC-G16 DONE_WITH_SPEC_GAP
+> (do-not-land, carried); slot 3 CT-402C **DONE, clean additive, NOW LANDABLE** (base fixed); slot 4
+> CT-403A **IDLE/dead, no RESULT, WIP trace_deriv.rs** (escalated); slots 2/5/6/7 landed residue.
+> cargoq UP idle; heartbeat 32432; watchdog 1 logical (32436/19740); disk 8.94 GB; RAM 1.64 GB (low,
+> orphaned cargo killed). Registry: CT-405A flipped DONE (landed note), claim released.
+
 > LATEST GROUND TRUTH [operator 2026-09-15T22:0xZ]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **4 landed
 > this cycle** (skipped-commit class, commit-as-delivered + merge --no-ff, bookkept): **CT-404-ARRANGEMENT**
 > (slot 5, 63c212c / dca857a, additive), **FHC-G17-TRIM-PRISM-EXTRUDE-ADMISSION** (slot 1, 9718bc0 / b082baf),

@@ -3574,3 +3574,20 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - WHY HUMAN/ORCHESTRATOR: the charter's verification bar is not met -- `9809f72` has NOT been compiled or tested at the merged HEAD. The conflict resolution is believed correct (additive only) but that is a claim, not a verdict.
 - START FROM: `cargo check -p truck123d --tests --locked` then `cargo test -p truck123d --test trim_prism_extrude_admission --test atlas_integrate_hierarchy --test atlas_arrangement --test atlas_integrate_cosupport --locked` at HEAD `9809f72`, run UNBUFFERED (a prior run piped to `Select-Object -Last 60` and produced no output when killed). If red, inspect the CT-310 merge in `truck123d/src/bd_bridge.rs` (the three combined regions) first. Use direct cargo with `C:\Users\stefa\AppData\Local\Python\pythoncore-3.14-64` on PATH (the pyo3 cdylib test-exe DLL trap) and append a deliberate-bypass line to `loop/cargoq/fallback.log`.
 - SECONDARY: CT-404-ARRANGEMENT's RESULT status was lowercase `done`, not `DONE`. It was landed as DONE because the away-mode handoff explicitly listed it as one of the four awaiting AWAY_MODE adjudication. If the lowercase status was intentional, the row/ledger need correcting.
+
+## [operator 2026-09-15T22:3xZ] merged HEAD 32b98e PARTIALLY verified (base fix landed; 4 targets still unconfirmed)
+- WHAT: The prior cycle's unverified merged HEAD was confirmed RED: the CT-310 merge had dropped CT-210's hierarchy field from the early-return BooleanVolumeCertificate literal at 	ruck123d/src/bd_bridge.rs:6139 (E0063). CT-405A's worktree carried the exact one-line fix; it was landed as-delivered (commit 4e3045b, merge a32b98e), so the merged base now compiles.
+- EVIDENCE: cargo test -p truck123d --test atlas_flux_poly --locked = 11 passed / 0 failed in the slot-1 tree (= merged content); both hierarchy: HierarchyDispatchStats::default(), initializers present at HEAD.
+- STILL OPEN: the repo-root 5-target run (trim_prism_extrude_admission + atlas_integrate_hierarchy + atlas_arrangement + atlas_integrate_cosupport + atlas_flux_poly) exceeded the operator's 600 s shell budget and was killed before producing output. Run it UNBUFFERED next cycle (direct cargo, C:\Users\stefa\AppData\Local\Python\pythoncore-3.14-64 on PATH, append a deliberate-bypass line to loop/cargoq/fallback.log). If red, the CT-310 merge in bd_bridge.rs is still the first suspect.
+- START FROM: cargo test -p truck123d --test trim_prism_extrude_admission --test atlas_integrate_hierarchy --test atlas_arrangement --test atlas_integrate_cosupport --test atlas_flux_poly --locked --no-fail-fast at HEAD 32b98e.
+
+## [operator 2026-09-15T22:3xZ] CT-402C-PROJECTION-COVERAGE-JUNCTIONS is now LANDABLE
+- WHAT: slot 3 holds RESULT status DONE with complete uncommitted additive work (	ruck123d/src/atlas/coverage.rs + 	ests/atlas_coverage.rs, branch at base cabfb33). It was blocked by the red base; with CT-405A landed (a32b98e) the base compiles, so it can be committed-as-delivered + merged + scoped-tested (cargo test -p truck123d --test atlas_coverage --locked, RESULT claims 5/5).
+- START FROM: git -C loop/slots/3/wt status --short and loop/slots/3/wt/RESULT.json.
+
+## [operator 2026-09-15T22:3xZ] slot 4 CT-403A-DERIVATIVE-ENCLOSURES dead worker, no RESULT
+- WHAT: slot 4 is IDLE with no RESULT.json, no worker commit, events ~25 min stale, WIP untracked (	ruck123d/src/atlas/trace_deriv.rs + 	ests/atlas_trace_deriv.rs). It was dispatched into the then-red base. Not reset by the operator (resetting re-dispatches; the base is now fixed).
+- START FROM: Get-Content loop/slots/4/events.jsonl -Tail 5; then either un_packet.py --reset-only + re-dispatch CT-403A, or resume the interrupted WIP (--resume-interrupted).
+
+## [operator 2026-09-15T22:3xZ] CT-405A landed with lowercase done status
+- WHAT: CT-405A's RESULT status was done (lowercase), not DONE. It was landed as DONE per the AWAY_MODE CT-404 precedent (prior cycle). If the lowercase status was intentional, the ledger/registry row needs correcting.

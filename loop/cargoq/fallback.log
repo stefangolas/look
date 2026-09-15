@@ -1,0 +1,184 @@
+2026-09-03 13:12:21 DIRECT: cargo metadata --no-deps --format-version 1
+2026-09-03 13:12:24 DIRECT: cargo metadata --no-deps --format-version 1
+2026-09-03 13:12:32 DIRECT: cargo test -p truck-certified --test kernel_sheet --no-run
+2026-09-03 13:13:27 DIRECT: cargo metadata --no-deps --format-version 1
+2026-09-03 13:13:30 DIRECT: cargo metadata --no-deps --format-version 1
+2026-09-03 13:13:38 DIRECT: cargo test -p truck-certified --test kernel_sheet
+2026-09-03 13:14:04 DIRECT: cargo fmt --all -- --check
+2026-09-03 13:14:37 DIRECT: cargo clippy -p truck-certified --lib --no-deps
+2026-09-03 13:15:03 DIRECT: cargo clippy -p truck-certified --lib --no-deps
+2026-09-03 13:15:16 DIRECT: cargo clippy -p truck-certified --test kernel_sheet --no-deps
+2026-09-03 13:15:28 DIRECT: cargo check -p truck-certified --all-targets --locked
+2026-09-03 13:15:49 DIRECT: cargo test -p truck-certified --lib
+2026-09-03 15:23:33 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast
+2026-09-03 15:24:48 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast
+2026-09-03 15:27:13 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast
+2026-09-03 15:29:42 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast
+2026-09-03 15:30:20 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine ladder_margin_refusals_are_budget_backed
+2026-09-03 15:31:27 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine ladder_margin_refusals_are_budget_backed
+2026-09-03 15:32:28 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine ladder_margin_refusals_are_budget_backed
+2026-09-03 15:32:57 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine ladder_margin_refusals_are_budget_backed
+2026-09-03 15:33:56 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine ladder_margin_refusals_are_budget_backed
+2026-09-03 15:34:25 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast -- --nocapture
+2026-09-03 15:35:01 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine tube_reach_envelope_measured_and_published s4a_remaining_three_tests_pass_after_engine_fix -- --nocapture
+2026-09-03 15:35:09 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast -- --nocapture
+2026-09-03 15:35:53 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine tube_reach_envelope_measured_and_published -- --nocapture
+2026-09-03 15:36:35 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast -- --nocapture
+2026-09-03 15:37:04 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine tube_reach_envelope_measured_and_published -- --nocapture
+2026-09-03 15:37:35 DIRECT: cargo fmt -- vendor/truck/truck-certified/src/kernel/engine.rs vendor/truck/truck-certified/tests/kernel_engine.rs
+2026-09-03 15:37:49 DIRECT: cargo test --profile quick --locked -p truck-certified --lib --tests --no-fail-fast
+2026-09-03 15:38:42 DIRECT: cargo fmt -- --check
+2026-09-03 15:38:52 DIRECT: cargo fmt -- vendor\truck\truck-certified\src\kernel\engine.rs vendor\truck\truck-certified\tests\kernel_engine.rs
+2026-09-03 15:38:58 DIRECT: cargo fmt --all -- --check
+2026-09-03 15:39:16 DIRECT: cargo fmt --all
+2026-09-03 15:39:21 DIRECT: cargo fmt --all -- --check
+2026-09-03 15:39:34 DIRECT: cargo clippy --profile quick -p truck-certified --tests --no-deps
+2026-09-03 15:40:20 DIRECT: cargo check --workspace --all-targets --locked
+2026-09-03 15:41:28 DIRECT: cargo check --locked -p truck-certified --all-targets
+2026-09-03 15:42:46 DIRECT: cargo fmt --all
+2026-09-03 15:42:53 DIRECT: cargo fmt --all -- --check
+2026-09-03 15:43:51 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast
+2026-09-03 15:45:13 DIRECT: cargo fmt --all
+2026-09-03 15:45:20 DIRECT: cargo test --profile quick --locked -p truck-certified --test kernel_engine --no-fail-fast
+2026-09-06 16:37:12 DIRECT: cargo test -p truck123d --locked --lib
+2026-09-06 16:37:48 DIRECT: cargo test -p truck123d --locked
+2026-09-07 09:09:06 DIRECT: cargo test -p truck123d --test pb_facade --locked
+2026-09-07 09:09:50 DIRECT: cargo test -p truck123d --test pb_op_matrix --locked
+2026-09-07 09:09:59 DIRECT: cargo test -p truck123d --lib --test pb_conformance --test pb_assembly --test pb_glb_emit --locked
+2026-09-07 09:10:20 DIRECT: cargo test -p truck123d --test ttc_harness --locked
+2026-09-07 09:15:59 DIRECT: cargo fmt -p truck123d
+2026-09-07 09:16:08 DIRECT: cargo clippy -p truck123d -p truck-evidence --all-targets --locked -- -D warnings
+2026-09-07 09:16:49 DIRECT: cargo clippy -p truck123d --all-targets --locked -- -D warnings
+2026-09-07 09:17:11 DIRECT: cargo test -p truck123d --locked
+2026-09-07 09:24:00 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-07 09:25:18 DIRECT: cargo test -p truck123d --test pb_parity --locked
+2026-09-07 09:27:43 DIRECT: cargo fmt -p truck123d
+2026-09-07 09:27:46 DIRECT: cargo clippy -p truck123d --all-targets --locked -- -D warnings
+2026-09-07 09:28:16 DIRECT: cargo fmt -p truck123d
+2026-09-07 09:28:19 DIRECT: cargo clippy -p truck123d --all-targets --locked -- -D warnings
+2026-09-07 09:28:27 DIRECT: cargo test -p truck123d --test pb_parity --test pb_op_matrix --locked
+2026-09-07 09:29:42 DIRECT: cargo test -p truck123d --locked
+2026-09-07 09:36:38 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-11 13:32:20 DIRECT: cargo test -p truck123d --lib --locked
+2026-09-11 13:35:10 DIRECT: cargo test -p truck123d --test door_circle_flip --test ttc_lathe_spline --test ttc_authoring_arms --locked
+2026-09-11 13:41:20 DIRECT: cargo test -p truck123d --test census_names --locked
+2026-09-11 13:42:23 DIRECT: cargo test -p truck123d --test census_names --locked
+2026-09-14 03:05:15 DIRECT: cargo clippy -p truck123d --all-targets -j 1 -- -D warnings
+2026-09-14 12:53:23 DIRECT: cargo test -p truck123d --test admission_pairs_narrow --locked
+2026-09-14 12:56:42 DIRECT: cargo test -p truck123d --test admission_pairs_narrow --locked
+2026-09-14 12:56:52 DIRECT: cargo test -p truck123d --lib --locked
+2026-09-14 12:59:09 DIRECT: cargo test -p truck123d --test admission_pairs_narrow --locked
+2026-09-14 12:59:22 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 12:59:31 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 12:59:52 DIRECT: cargo check -p truck123d --tests --locked
+2026-09-14 13:00:00 DIRECT: cargo clippy --locked --all-targets -- -D warnings
+2026-09-14 13:00:03 DIRECT: cargo fmt --all -- --check
+2026-09-14 13:00:36 DIRECT: cargo test -p truck123d --test admission_pairs_narrow --locked
+2026-09-14 13:01:36 DIRECT: cargo clippy --locked --all-targets -- -D warnings
+2026-09-14 13:01:39 DIRECT: cargo fmt --all -- --check
+2026-09-14 13:45:42 DIRECT: cargo fmt -p truck123d -- --check
+locked
+2026-09-14 13:45:49 DIRECT: cargo test -p truck123d --test fuse_fold --locked
+2026-09-14 13:45:49 DIRECT: cargo check -p truck123d --tests --locked
+2026-09-14 13:47:26 DIRECT: cargo check -p truck123d --tests --locked
+2026-09-14 13:47:38 DIRECT: cargo test -p truck123d --test trim_prism_extrude_admission --locked -- --nocapture
+2026-09-14 13:48:27 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 13:48:34 DIRECT: cargo test -p truck123d --test atlas_fixtures --locked
+2026-09-14 13:48:54 DIRECT: cargo test -p truck123d --test atlas_fixtures --locked
+2026-09-14 13:49:05 DIRECT: cargo check -p truck123d --lib --locked
+2026-09-14 13:49:23 DIRECT: cargo clean -p truck123d
+2026-09-14 13:49:32 DIRECT: cargo test -p truck123d --test atlas_fixtures --locked
+2026-09-14 13:49:38 DIRECT: cargo build -p truck123d --locked
+2026-09-14 13:50:11 DIRECT: cargo check -p truck123d --tests --locked
+2026-09-14 13:50:49 DIRECT: cargo clippy -p truck123d --lib --locked
+2026-09-14 13:51:43 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 13:56:53 DIRECT: cargo test -p truck123d --test extraction_breadth_b curved_section_loft_boolean_refuses_typed_at_the_solver --locked -- --nocapture
+2026-09-14 14:00:38 DIRECT: cargo test -p truck123d --test trim_prism_extrude_admission --locked -- --nocapture
+2026-09-14 14:01:04 DIRECT: cargo test -p truck123d --test trim_prism_extrude_admission --locked --no-run
+2026-09-14 19:56:12 DIRECT: cargo test -p truck123d --test facts_cache --test mono_row_assembly --test rg4_boolean_product --test mesh_cache --locked
+2026-09-14 19:57:55 DIRECT: cargo test -p truck123d --test facts_cache --locked
+2026-09-14 19:58:21 DIRECT: cargo test -p truck123d --test atlas_integrate_fold --test fuse_fold --test atlas_graph --test mono_row_assembly --test rg4_boolean_product --test mesh_cache --locked --no-fail-fast
+2026-09-14 20:01:27 DIRECT: cargo test -p truck123d --test fuse_fold --locked
+2026-09-14 20:03:59 DIRECT: cargo build -p truck123d --locked
+2026-09-14 20:05:20 DIRECT: cargo test -p truck123d --test atlas_integrate_fold --test fuse_fold --locked --no-fail-fast
+2026-09-14 20:08:03 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 20:08:06 DIRECT: cargo clippy -p truck123d --lib --locked
+2026-09-14 20:10:44 DIRECT: cargo check -p truck123d --tests --locked
+2026-09-14 21:19:58 DIRECT: cargo check -p truck123d --tests --locked
+2026-09-14 21:26:37 DIRECT: cargo test -p truck123d --test atlas_integrate_fold --locked
+2026-09-14 21:27:35 DIRECT: cargo check -p truck123d --tests --locked
+2026-09-14 21:28:44 DIRECT: cargo test -p truck123d --test atlas_integrate_fold --locked
+2026-09-14 21:31:22 DIRECT: cargo --version
+2026-09-14 21:31:25 DIRECT: cargo metadata --no-deps --format-version 1
+2026-09-14 21:31:30 DIRECT: cargo --version
+2026-09-14 21:32:57 DIRECT: cargo test -p truck123d --test atlas_selector_semantics --locked
+2026-09-14 21:33:01 DIRECT: cargo check -p truck123d --tests --locked
+2026-09-14 21:33:50 DIRECT: cargo --version
+2026-09-14 21:33:51 DIRECT: cargo test -p truck123d --test atlas_fixtures --locked
+2026-09-14 21:34:56 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 21:34:58 DIRECT: cargo test -p truck123d --test atlas_selector_semantics --locked
+2026-09-14 21:35:03 DIRECT: cargo fmt -p truck123d
+2026-09-14 21:35:04 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 21:35:09 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 21:35:11 DIRECT: cargo qcheck -p truck123d --tests
+2026-09-14 21:35:12 DIRECT: cargo clippy -p truck123d --lib --locked
+2026-09-14 21:35:49 DIRECT: cargo test -p truck123d --test fuse_fold --locked
+2026-09-14 21:37:05 DIRECT: cargo test --profile quick -p truck123d --test admission_pairs_narrow --locked -- --nocapture --test-threads=1
+2026-09-14 21:37:38 DIRECT: cargo test -p truck123d --test atlas_fixtures --locked
+2026-09-14 22:44:50 DIRECT: cargo test -p truck123d --test atlas_bvh --locked
+2026-09-14 22:44:50 DIRECT: cargo test -p truck123d --test atlas_cosupport --locked
+2026-09-14 22:44:57 DIRECT: cargo clippy -p truck123d --lib --locked
+2026-09-14 22:45:27 DIRECT: cargo fmt --all -- --check
+2026-09-14 22:45:37 DIRECT: cargo clippy -p truck123d --lib --locked
+2026-09-14 22:46:10 DIRECT: cargo fmt --all -- --check
+2026-09-14 22:46:18 DIRECT: cargo clippy -p truck123d --all-targets --message-format=short --no-deps --locked
+2026-09-14 22:46:18 DIRECT: cargo clippy -p truck123d --test atlas_bvh --locked
+2026-09-14 22:46:30 DIRECT: cargo fmt -p truck123d
+2026-09-14 22:46:36 DIRECT: cargo fmt --all -- --check
+2026-09-14 22:46:48 DIRECT: cargo clippy -p truck123d --lib --locked
+2026-09-14 22:46:53 DIRECT: cargo test -p truck123d --test atlas_fixtures --locked
+2026-09-14 22:47:23 DIRECT: cargo clippy -p truck123d --test atlas_cosupport --locked
+2026-09-14 22:47:29 DIRECT: cargo test -p truck123d --test atlas_cosupport --locked
+2026-09-14 22:47:40 DIRECT: cargo test -p truck123d --lib --locked
+2026-09-14 22:48:00 DIRECT: cargo test -p truck123d --test atlas_decision_gates --locked
+2026-09-14 22:48:01 DIRECT: cargo check -p truck123d --all-targets --locked
+2026-09-14 22:48:28 DIRECT: cargo test -p truck123d --test atlas_decision_gates --locked
+2026-09-14 22:48:44 DIRECT: cargo clean -p truck123d
+2026-09-14 22:48:48 DIRECT: cargo test -p truck123d --test atlas_decision_gates --locked
+2026-09-14 22:49:15 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 22:49:29 DIRECT: cargo clippy -p truck123d --lib --locked
+2026-09-14 22:54:55 DIRECT: cargo test -p truck123d --test atlas_retire --locked
+2026-09-14 22:56:06 DIRECT: cargo test -p truck123d --test atlas_retire --locked
+2026-09-14 22:56:19 DIRECT: cargo test -p truck123d --test atlas_retire --locked
+2026-09-14 22:56:30 DIRECT: cargo test -p truck123d --test atlas_retire --locked
+2026-09-14 22:56:39 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 22:56:50 DIRECT: cargo fmt -p truck123d -- --check
+2026-09-14 22:56:57 DIRECT: cargo clippy -p truck123d --test atlas_retire --locked
+2026-09-14 22:57:32 DIRECT: cargo clippy -p truck123d --lib --locked
+2026-09-14 22:58:08 DIRECT: cargo test -p truck123d --test atlas_retire --locked
+2026-09-15 17:01:11 ORCHESTRATOR-BYPASS: deliberate direct cargo (queue healthy) - cargoq /run forwards no env, CARGO_TARGET_DIR needed to dodge watchdog idle-slot wipes; scoped check CT-401B/CT-402B
+2026-09-15 17:25:08 DIRECT: cargo clippy -p truck123d --lib --locked --message-format=short --no-deps
+2026-09-15 17:26:01 DIRECT: cargo clippy -p truck123d --lib --locked --message-format=short --no-deps
+2026-09-15 17:28:28 DIRECT: cargo clippy -p truck123d --test atlas_integrate_cosupport --locked --message-format=short --no-deps
+2026-09-15 17:29:32 DIRECT: cargo fmt -p truck123d
+2026-09-15 17:29:34 DIRECT: cargo fmt --all -- --check
+2026-09-15 17:29:42 DIRECT: cargo test -p truck123d --test atlas_integrate_cosupport --locked
+2026-09-15 17:30:26 DIRECT: cargo test -p truck123d --test atlas_cover --locked -- diag --nocapture
+2026-09-15 17:31:34 DIRECT: cargo clippy -p truck123d --lib --test atlas_integrate_cosupport --locked --message-format=short --no-deps
+2026-09-15 17:32:01 DIRECT: cargo test -p truck123d --test atlas_cover --locked -- diag --nocapture
+2026-09-15 17:32:50 DIRECT: cargo test -p truck123d --test atlas_cover --locked -- diag --nocapture
+2026-09-15 17:33:13 DIRECT: cargo test -p truck123d --test atlas_cover --locked -- diag --nocapture
+2026-09-15 17:33:17 DIRECT: cargo test -p truck123d --lib --test fuse_fold --locked
+2026-09-15 17:33:25 DIRECT: cargo test -p truck123d --test atlas_cover --locked -- diag --nocapture
+2026-09-15 17:34:34 DIRECT: cargo test -p truck123d --test atlas_cover --locked -- diag --nocapture
+2026-09-15 17:35:05 DIRECT: cargo test -p truck123d --test atlas_cover --locked
+2026-09-15 17:35:13 DIRECT: cargo test -p truck123d --test atlas_cover --locked
+2026-09-15 17:35:22 DIRECT: cargo fmt --all -- --check
+2026-09-15 17:35:48 DIRECT: cargo fmt --all -- --check
+2026-09-15 17:35:57 DIRECT: cargo fmt --all -- --check
+2026-09-15 17:36:06 DIRECT: cargo clippy -p truck123d --test atlas_cover --locked
+2026-09-15 17:36:48 DIRECT: cargo --version
+2026-09-15 17:36:48 DIRECT: cargo test -p truck123d --test atlas_cover --locked
+2026-09-15 17:37:20 DIRECT: cargo test -p truck123d --test atlas_cover --locked
+2026-09-15 17:37:23 DIRECT: cargo fmt --all -- --check
+DIRECT: cargo test -p truck123d --tests at merged HEAD a32b98e (AWAY_MODE verification; interpreter dir on PATH for pyo3 test-exe)
