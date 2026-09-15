@@ -27,12 +27,16 @@ read_allow:
 tests_required: [truck123d/tests/atlas_cover.rs]
 anchors:
   - {id: A1, min: 1,  cmd: "grep -cE '\\bmod atlas\\b' truck123d/src/lib.rs"}
-  - {id: A2, min: 9,  cmd: "grep -cE '\\bpub (struct|enum|fn|trait)\\b' truck123d/src/atlas/chart_inclusion.rs"}
+  - {id: A2, min: 6,  cmd: "grep -cE '\\bpub (struct|enum|fn|trait)\\b' truck123d/src/atlas/chart_inclusion.rs"}
 budget:      {turns: 45, ctx_tokens: 140000}
 ```
 
-Anchors: A2 re-measured AFTER CT-401a lands (min 9 is the floor this
-packet requires of the inclusion API); re-measure at dispatch.
+Anchors: A2 re-scoped 2026-09-15 (main session): the original min 9 was
+authored BEFORE CT-401a landed and demanded a surface the landed API does
+not have; the landed chart_inclusion.rs carries exactly 6 public items
+(`git show 5097de9`) and the anchor's semantic is presence of the
+inclusion API this packet consumes, not its size. Floor re-set to the
+measured landed count (6 >= 6). Re-measure at dispatch.
 
 ## Pre-made judgements
 

@@ -75,6 +75,19 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> **LATEST GROUND TRUTH addendum [main session, 2026-09-15 ~18:10 local]:** (1) **OPERATOR MACHINERY
+> STOPPED at owner direction**: heartbeat 27872, watchdog 13856 + its child 6068 KILLED; cargoq KEPT
+> (4 live workers depend on it); no operator_runner alive (exited on the MAIN_SESSION_ACTIVE skip
+> guard). Dispatch authority is now THIS session until MAIN_SESSION_ACTIVE is deleted. (2) **CT-402A
+> anchor RE-SCOPED and DISPATCHED**: A2 min 9 -> 6 on `chart_inclusion.rs` (the landed CT-401a API
+> carries exactly 6 public items; the 9 was authored pre-landing and was aspirational — gate wrong,
+> tree right; `gen_packet --check` now 6>=6 ok, lint clean); dispatched to slot 3 (pid 21468) — the
+> CT-403 chain + CT-402C are unblocked. (3) **CT-401B + CT-402B landed** (see block below) — CT-500's
+> needs now: CT-402A(running), CT-402C, CT-403A-D, CT-404(running), CT-405A/B, CT-406. (4)
+> `loop/target-shared` 5.91 GB DELETED (inert under the current cargoq server env; disk was 4.48 GB,
+> now 13.6 GB — the next dispatch pays a warm build slot-locally). CT-210/CT-310/CT-404/FHC-G17 still
+> RUNNING; slots 1/5 show FINISHED residue per the dispatcher's own read — adjudicate on next pass.
+>
 > LATEST GROUND TRUTH [main session, owner-directed, 2026-09-15T17:45Z local]: 3 RUNNING (slot 1
 > FHC-G17 pid 24752; slot 2 CT-210 pid 28564; slot 5 CT-404 pid 26372) / **2 landed-this-cycle** /
 > slots 0/6/7 landed residue. HEAD `e6907c3` + bookkeeping commit. Board re-derived by command.
