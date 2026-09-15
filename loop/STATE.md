@@ -94,6 +94,14 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 > escalated (DONE_WITH_SPEC_GAP 2nd, do-not-land); RG-23/RG-9 anchor-fail (packet files absent).
 > **Do NOT re-measure CT anchors to defeat dependency gates. Do not restart cargoq while running jobs
 > exist. cargoq /run forwards no env — client CARGO_TARGET_DIR never reaches server-side cargo.**
+> **ADDENDUM 18:0x local — the "nothing running" incident, fixed:** the board was idle 30+ min because
+> the watchdog's runner-revive check measured staleness on `operator.log` (dead since 14:37) while
+> runners write `operator2.log` — it killed every freshly-spawned runner within one poll ("stale 189
+> min" for a runner alive 90 s), so no skipped-commit landing could ever run. FIXED in `cabfb33`
+> (watchdog now checks the newest `operator*.log` by mtime; watchdog relaunched pid 32436/19740; fresh
+> runner pid 30716 spawned and its charter agent is mid-landing). Lesson: when the loop idles with
+> "0 running" and landable residue, diff the watchdog's staleness SIGNAL against the runner's actual
+> LOG TARGET before assuming the queue or deps are the blocker.
 >
 > **LATEST GROUND TRUTH addendum [main session, 2026-09-15 ~18:10 local]:** (1) **OPERATOR MACHINERY
 > STOPPED at owner direction**: heartbeat 27872, watchdog 13856 + its child 6068 KILLED; cargoq KEPT
