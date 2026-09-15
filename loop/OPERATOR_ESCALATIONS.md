@@ -3455,3 +3455,19 @@ uncommitted - left for the orchestrator, no dispatch impact.
   highest-value unblock for the next orchestrator session.
 - START FROM: `loop/dispatch_ready.py` (`claim_live`); `loop/claims/`; `loop/slots/0/wt/RESULT.json` (CT-220);
   `loop/slots/1/wt/RESULT.json` (CT-202); the carried CT-000 restore+land escalation.
+
+## [operator 2026-09-15T01:21Z] main session ACTIVE but MAIN_SESSION_ACTIVE lock ABSENT; operator stood down
+
+- WHAT: pid 17972 (opencode, since 14:07 local) committed `4dc22bc` at 21:11:02 local ("claim_live matches
+  RESULT packet id") and ran a scoped CT-220 `cargo check -p truck123d --tests --locked` through cargoq at
+  21:11-21:15 (held at the RAM gate, free 1.14 GB < 3.0). Yet `loop/MAIN_SESSION_ACTIVE` is deleted (`D`
+  uncommitted) -> the runner's skip-cycle guard did not fire and this operator instance was spawned during
+  live main-session work. Per the owner directive ("the operator loop must not run while a main session is
+  active"), this cycle STOOD DOWN: no live dispatch, no landing, no slot/worktree/dirty-file touch. The main
+  session has already fixed the carried claim wedge (`4dc22bc`; `--dry-run` now forecasts CT-000 dispatch)
+  and restarted the watchdog (lock 18812).
+- WHY HUMAN/ORCHESTRATOR: recreating/refreshing `MAIN_SESSION_ACTIVE` is outside the operator's 3-file edit
+  limit; the main session must refresh or delete it when done. Without it the runner keeps spawning operators
+  into an active session (the 2026-09-14 21:32Z-class collision hazard).
+- START FROM: `loop/MAIN_SESSION_ACTIVE` (git-tracked, currently deleted); `loop/operator_runner.ps1`;
+  `git -C C:\Users\stefa\look log --oneline -3` (`4dc22bc`); `loop/cargoq/server.log` (HOLD line 4386).

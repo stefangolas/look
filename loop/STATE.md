@@ -75,6 +75,40 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T01:21Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0
+> landed-this-cycle / 0 unblocked / 0 registry flips / **0 dispatched-live (OPERATOR STOOD DOWN)**. HEAD
+> `4dc22bc` (moved this cycle by the MAIN SESSION: `claim_live` now matches the RESULT packet id). Board
+> re-derived by command.
+> **MAIN SESSION ACTIVE (pid 17972, opencode; commit `4dc22bc` at 21:11:02 local; scoped CT-220 `cargo
+> check -p truck123d --tests` via cargoq 21:11-21:15). `loop/MAIN_SESSION_ACTIVE` is ABSENT (`D`
+> uncommitted) while that session works -> the runner's skip-cycle guard did not fire. Owner directive: the
+> operator loop must not run while a main session is active. OPERATOR STOOD DOWN: did NOT run live
+> dispatch, did NOT land, did NOT touch any slot worktree/dirty file. Escalated.**
+> **LANDABLE: NONE.** All 8 worker commits are ancestors of HEAD (`git merge-base --is-ancestor` exit 0
+> each): 072daf1 (CT-202)/e6553db (SOLVER-SURVEY-C)/713f205 (CL-005)/5cf4811 (FRAME-REVOLVE)/3c2109b
+> (F1-ARMS)/7164ed8 (CT-101 base)/14a801a (CT-220 base)/9dc119b (CT-102 base). Slot 4 LANDED-WITH-FINDINGS;
+> slot 5 RESULT BLOCKED. Slot 0 CT-220-INTEGRATE-FOLD RESULT `DONE` but UNCOMMITTED (`M
+> truck123d/src/bd_bridge.rs` + `?? truck123d/tests/atlas_integrate_fold.rs`) and the main session is
+> scoped-checking it NOW -> not touched, escalated. Slot 2 CT-101 skipped-commit residue (status `done`
+> lowercase, `commit: null`) -> escalated.
+> **UNBLOCK: NONE.** 0 RUNNING; all 8 pids `-`. No IDLE/DEAD worker >15 min. The carried CT-000 stale-claim
+> wedge is FIXED by `4dc22bc`; the wave unblock now depends only on CT-000 dispatching.
+> **REGISTRY (step 4):** re-derived READ-ONLY (384 lines): 280 DONE / 92 READY / 10 BLOCKED / 2 SUPERSEDED.
+> NO mechanical flip (BLOCKED rows are owner/semantic parked or need READY deps). NOT edited (3-file limit).
+> **DISPATCH (step 5):** did NOT run live (main session active + RAM 1.57 GB below the 3 GB floor + the
+> heartbeat owns dispatch; manual+heartbeat = the double-dispatch race). `--dry-run --max-workers=4`
+> FORECASTS `dispatched 4`: FHC-G16->slot 0, FHC-G17->slot 1, FHC-G15->slot 2, **CT-000->slot 3** (the wedge
+> fix now lets CT-000 through). RG-23/RG-9 anchor-fail (packet files absent). The heartbeat (27872,
+> --max-workers=3) should dispatch CT-000 on its next cycle once RAM clears.
+> **HEALTH:** heartbeat exactly 1 (27872); watchdog lock 18812 (main session restarted it 21:11:22);
+> operator_runner: none distinct (my own query shell only). cargoq UP but HOLDING the main session's
+> `cargo check -p truck123d --tests` at the RAM gate (free 1.14-1.57 GB < 3.0). Disk 9.12 GB free (above 8
+> floor, below 15 goal). RAM 1.57 GB free (below 3 floor). No `%TEMP%/look-verify-baseline-*` leaks.
+> **OPERATOR ACTION:** health sweep; re-derived landability (none); registry read-only (no flip); dry-run
+> dispatch only (forecast 4, CT-000 unblocked); stood down from live dispatch/landing to avoid racing the
+> active main session; logged + escalated; STATE + log written. Leaving: HEAD `4dc22bc` + this cycle's
+> commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-15T00:58Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0
 > landed-this-cycle / 0 unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched 0). HEAD
 > `9716b55`. Board re-derived by command.

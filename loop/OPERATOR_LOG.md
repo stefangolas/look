@@ -12410,3 +12410,31 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   CT-101 skipped-commit; slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED; watchdog DEAD).
 - Leaving: HEAD `9716b55` + this cycle's STATE/log commit; cargoq UP; PACKETS.jsonl untouched; no slot
   worktree, dirty file, or resident process touched.
+
+## 2026-09-15 01:21 UTC (operator) - MAIN SESSION ACTIVE; stood down (no live dispatch/landing)
+
+Board at start: 0 RUNNING / 8 FINISHED residue (slots 0-7). HEAD `4dc22bc`.
+
+Health sweep:
+- heartbeat exactly 1 (27872); watchdog lock 18812 (main session restarted it 21:11:22); operator_runner
+  none distinct; cargoq UP but HOLDING the main session's `cargo check -p truck123d --tests --locked` at
+  the RAM gate (free 1.14-1.57 GB < 3.0); disk 9.12 GB free; RAM 1.57 GB free (below 3 floor); no
+  %TEMP%/look-verify-baseline-* leaks.
+- MAIN SESSION ACTIVE: pid 17972 (opencode, since 14:07) committed `4dc22bc` at 21:11:02 local and ran the
+  scoped CT-220 check 21:11-21:15. `loop/MAIN_SESSION_ACTIVE` is deleted (`D` uncommitted) -> the runner's
+  skip-cycle guard did not fire. Per the owner directive, the operator STOOD DOWN this cycle.
+
+- Landable (step 2): NONE. `git merge-base --is-ancestor` exit 0 for 072daf1/e6553db/713f205/5cf4811/
+  3c2109b/7164ed8/14a801a/9dc119b. Slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED. Slot 0 CT-220 RESULT `DONE`
+  but UNCOMMITTED and being scoped-checked by the main session NOW -> not touched, escalated. Slot 2 CT-101
+  skipped-commit (status `done`, commit null) -> escalated.
+- Unblock (step 3): NONE. 0 RUNNING; all pids `-`. CT-000 stale-claim wedge is FIXED by `4dc22bc`.
+- Registry (step 4): READ-ONLY re-derive (384 lines): 280 DONE / 92 READY / 10 BLOCKED / 2 SUPERSEDED. No
+  flip. NOT edited.
+- Dispatch (step 5): did NOT run live (main session active + RAM below floor + heartbeat owns dispatch).
+  `--dry-run --max-workers=4` FORECASTS `dispatched 4`: FHC-G16->0, FHC-G17->1, FHC-G15->2, CT-000->3.
+  RG-23/RG-9 anchor-fail.
+- STATE (step 6): prepended the `[operator 2026-09-15T01:21Z]` block.
+- ESCALATIONS (step 7): one new - main session active but MAIN_SESSION_ACTIVE lock absent (stood down).
+- Leaving: HEAD `4dc22bc` + this cycle's STATE/log/escalation commit; no slot worktree, dirty file, or
+  resident process touched.
