@@ -75,6 +75,29 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T23:02Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **2 landed
+> this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff, bookkept):
+> **CT-402C-PROJECTION-COVERAGE-JUNCTIONS** (slot 3, commit 3b7dd53, merge **d17f575**) and
+> **CT-405B-RESOLVED-FLUX-RATIONAL** (slot 2, commit 4b4219d, merge **281caa8**). Scoped checks at merged
+> HEAD 281caa8: `cargo test -p truck123d --test atlas_coverage --test atlas_flux_rational --locked` =
+> **atlas_coverage 5/5, atlas_flux_rational 12/12 green**. RESULTs filed to `loop/results/`, worktree
+> RESULT.json deleted, 2 ledger rows, registry rows DONE+LANDED, claims released. HEAD **91485e0**.
+> **REGISTRY HYGIENE (a real dispatch hazard, fixed this cycle):** `dispatch_ready.landed()` is PER-ROW and
+> `rows()` does NOT last-win, so an append-only DONE row leaves the earlier READY row as a dispatchable
+> candidate. The dry-run forecast re-dispatch of the already-LANDED CT-405A (and would have for FHC-G15).
+> Backfilled the `LANDED <sha>` marker onto the 4 stale duplicate rows (FHC-G15, CT-405A, CT-402C, CT-405B);
+> dry-run now clean. **This is the mechanism behind the recurring "would reset + delete + redispatch a
+> LANDED packet" escalations - the fix is to put the marker on EVERY row of a landed packet, or edit the
+> row in place.**
+> **CAUTION / NEW ESCALATION:** slots 3 and 4 now hold DUPLICATE re-dispatches - slot 3 CT-402C pid 37452
+> (already merged) and slot 4 CT-403A pid 30444 (slot 1 also runs CT-403A pid 3848). The heartbeat log's
+> 19:02 cycle says `dispatched 0`, so the spawner is unclear; NOT killed (live workers). Escalated.
+> Board: slot 1 WAITING_CARGO CT-403A pid 3848; slot 3 RUNNING CT-402C (dup); slot 4 RUNNING CT-403A (dup);
+> slot 0 FHC-G16 DONE_WITH_SPEC_GAP (do-not-land, carried); slots 2/5/6/7 landed residue.
+> cargoq UP (running slot 1's job); heartbeat 32432; watchdog 1 logical (32436 parent of 19740); disk 8.55 GB
+> free (above 8 floor, below 15 goal); RAM ~4 GB. Registry: BG-CK-SPLINE-CENSUS is the only BLOCKED row with
+> all deps landed but it is owner-cancelled -> not flipped.
+
 > LATEST GROUND TRUTH [operator 2026-09-15T22:3xZ]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed
 > this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
 > **CT-405A-RESOLVED-FLUX-POLY** (slot 1, commit 4e3045b, merge **a32b98e**). Its worktree carried the
@@ -1539,6 +1562,27 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-15T23:02Z] board: 3 RUNNING (slot 1 CT-403A WAITING_CARGO pid 3848; slot 3 CT-402C pid
+  37452 = DUPLICATE of landed work; slot 4 CT-403A pid 30444 = DUPLICATE of slot 1) / 2 landed-this-cycle /
+  0 unblocked / 1 registry-hygiene fix / 0 dispatched-live (dry-run only); HEAD `91485e0`.
+- [operator 2026-09-15T23:02Z] landed: CT-402C-PROJECTION-COVERAGE-JUNCTIONS (slot 3, commit 3b7dd53 -> merge
+  d17f575) and CT-405B-RESOLVED-FLUX-RATIONAL (slot 2, commit 4b4219d -> merge 281caa8); scoped checks at
+  281caa8: atlas_coverage 5/5 + atlas_flux_rational 12/12 green.
+- [operator 2026-09-15T23:02Z] landable remaining: NONE (slot 0 FHC-G16 DONE_WITH_SPEC_GAP, do-not-land;
+  slots 2/5/6/7 landed residue).
+- [operator 2026-09-15T23:02Z] unblock: slot 4's old IDLE CT-403A residue was superseded by the heartbeat's
+  fresh CT-403A on slot 1; not touched. Duplicate re-dispatches on slots 3/4 escalated.
+- [operator 2026-09-15T23:02Z] registry: backfilled LANDED markers on 4 stale duplicate rows (FHC-G15,
+  CT-405A, CT-402C, CT-405B) so `landed()` is true for every row of a landed packet; dry-run no longer
+  forecasts re-dispatch. BG-CK-SPLINE-CENSUS is the only BLOCKED row with all deps landed but is
+  owner-cancelled -> not flipped.
+- [operator 2026-09-15T23:02Z] health: heartbeat 1 (32432, last cycle 19:02 `dispatched 0`); watchdog 1
+  logical (32436 parent of 19740); cargoq UP (running slot 1's atlas_trace_deriv job); disk 8.55 GB free
+  (above 8 floor, below 15 goal); RAM ~4 GB free. AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
+- [operator 2026-09-15T23:02Z] DIRT carried: `D loop/MAIN_SESSION_ACTIVE`, `M loop/cargoq/server.log`,
+  `M loop/claims/CT-403A-DERIVATIVE-ENCLOSURES.claim.json`; untracked `benchmarks/*`, `loop/baselines/*`,
+  `scratch/*`, `loop/target-shared/`.
 
 - [operator 2026-09-15T18:41Z] board: 0 RUNNING / 8 slots (0-7) / 0 landed-this-cycle / 0 unblocked / 1
   anchor fix / 0 dispatched-live; HEAD `7bdc340`. Slots 1/3/4/5/7 IDLE (landed residue); slots 0/2/6

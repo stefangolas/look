@@ -3591,3 +3591,18 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 
 ## [operator 2026-09-15T22:3xZ] CT-405A landed with lowercase done status
 - WHAT: CT-405A's RESULT status was done (lowercase), not DONE. It was landed as DONE per the AWAY_MODE CT-404 precedent (prior cycle). If the lowercase status was intentional, the ledger/registry row needs correcting.
+
+## [operator 2026-09-15T23:02Z] DUPLICATE re-dispatches on slots 3 and 4 (live workers left running)
+
+- WHAT: After this cycle's AWAY_MODE landings (CT-402C merged d17f575, CT-405B merged 281caa8; HEAD 91485e0), `slot_status.py` shows slot 3 RUNNING CT-402C-PROJECTION-COVERAGE-JUNCTIONS pid 37452 (branch `packet/CT-402C-...@3b7dd53`, i.e. the already-merged as-delivered commit) and slot 4 RUNNING CT-403A-DERIVATIVE-ENCLOSURES pid 30444, while slot 1 is already WAITING_CARGO on CT-403A pid 3848. Both are duplicates: CT-402C is landed, and CT-403A now has two live workers.
+- EVIDENCE: `python loop/slot_status.py` (slots 3/4 RUNNING, events <1 min); heartbeat log's most recent cycle 2026-09-15 19:02:25 reads `slots: 8 (3 running, 4 free); dispatched 0` - so the heartbeat did NOT spawn these and the spawner is unidentified. The prior stale-READY-row hazard (see next item) explains why CT-402C was eligible.
+- WHY HUMAN/ORCHESTRATOR: the charter forbids restarting/killing a live worker that is making progress, so the operator left both running. Landing either duplicate would be wrong (CT-402C is already merged; a second CT-403A run would collide on the same write set). A human/orchestrator should (a) confirm the spawner (is a second live dispatcher running? `Get-CimInstance Win32_Process` for `dispatch_ready`/`dispatch_heartbeat`), and (b) let the duplicate CT-402C run finish and discard its RESULT (do NOT merge), or reset it if it is confirmed to be redoing landed work.
+- START FROM: `python loop/slot_status.py`; `Get-Content loop/slots/3/events.jsonl -Tail 5`; `Get-Content loop/slots/4/events.jsonl -Tail 5`; `Get-Content loop/dispatch_heartbeat.log -Tail 40`.
+
+## [operator 2026-09-15T23:02Z] HARNESS: `dispatch_ready.landed()` is per-row; append-only DONE rows re-dispatch landed packets
+
+- WHAT: `dispatch_ready.rows()` returns ALL rows for a packet (no last-wins) and `landed(r)` tests a SINGLE row's `status=="done"` or its `LANDED <sha>` note marker. Flipping a packet by APPENDING a DONE row therefore leaves the earlier READY row in the candidate set, and the live dispatcher will re-dispatch an already-merged packet (and reset the slot that holds it). This is the mechanism behind the recurring "DEAD dispatch ... would reset + delete + redispatch" escalations.
+- EVIDENCE: after landing CT-405A (append DONE row) the dry-run printed `CT-405A-RESOLVED-FLUX-POLY -> slot 2`; a scan found exactly 4 packets with a landed row plus an unlanded duplicate (FHC-G15, CT-405A, CT-402C, CT-405B).
+- OPERATOR MITIGATION APPLIED: backfilled the `LANDED <sha>` marker onto the 4 stale duplicate rows (commit 91485e0); re-run dry-run forecasts no re-dispatch. NOT a harness-code fix (dispatch_ready.py is orchestrator-owned).
+- WHY HUMAN/ORCHESTRATOR: the durable fix is in the harness - either make `landed()` packet-level (any row landed => landed) or make `rows()` last-wins, and/or standardize landings to EDIT the row in place rather than append. Then re-test with a deliberately duplicated row ("watch it fail before you trust it").
+- START FROM: `loop/dispatch_ready.py` lines 91-99 (`rows`) and 233-240 (`landed`).
