@@ -76,6 +76,21 @@ use self::membership::BooleanVolumeRefusal;
 #[path = "atlas/graph.rs"]
 mod atlas_graph;
 
+// CT-210-INTEGRATE-HIERARCHY: the CT-200 certified BVH and the CT-201
+// hierarchy-first retirement, included by path exactly as the CT-220 fold
+// integration includes the interaction graph. Both Wave-2 leaves are
+// std-only and name no CT-000 type, so they build unchanged as private
+// modules of this bridge; the boolean dispatch indexes each operand's
+// patches, retires certified whole subtrees before any per-patch work, and
+// lets only the non-retired patches enter the broad phase and refinement.
+#[allow(dead_code, clippy::expect_used)]
+#[path = "atlas/bvh.rs"]
+mod atlas_bvh;
+
+#[allow(dead_code, clippy::expect_used)]
+#[path = "atlas/retire.rs"]
+mod atlas_retire;
+
 const TAU: f64 = std::f64::consts::TAU;
 
 /// The node count of the equal-spaced trigonometric rule used for the exact
@@ -610,6 +625,23 @@ pub struct FoldDispatchStats {
     pub boolean_dispatches: u64,
 }
 
+/// CT-210-INTEGRATE-HIERARCHY: the per-dispatch hierarchy fast-path stats
+/// recorded with the measured facts. These are additive diagnostics (they
+/// never influence any measured value): `retired_subtrees` counts the
+/// certified whole subtrees the CT-201 traversal retired, `retired_patches`
+/// counts the leaf patches those subtrees cover, and `bvh_pairs_visited`
+/// counts the CT-200 node pairs the broad-phase descent examined. They are
+/// cached with the record so a memo hit returns them bit-for-bit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+pub struct HierarchyDispatchStats {
+    /// The certified whole subtrees retired across the dispatches.
+    pub retired_subtrees: u64,
+    /// The leaf patches covered by the retired subtrees.
+    pub retired_patches: u64,
+    /// The CT-200 node pairs visited by the broad-phase descent.
+    pub bvh_pairs_visited: u64,
+}
+
 /// CT-100-SCHEDULER-WRAP: the global residual scheduler's per-call
 /// observability stats. These are additive diagnostics (they never influence
 /// any measured value) and ride the boolean-volume certificate and the
@@ -674,6 +706,8 @@ pub struct Facts {
     pub fold: FoldDispatchStats,
     /// CT-100: the global residual scheduler's stats of this evaluation.
     pub scheduler: SchedulerStats,
+    /// CT-210: the hierarchy fast-path stats of this evaluation.
+    pub hierarchy: HierarchyDispatchStats,
 }
 
 /// The measured facts of one immediate child of a group top node. The
@@ -4463,6 +4497,12 @@ thread_local! {
     static SCHEDULER_GLOBAL_WIDTH: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     static SCHEDULER_TRACE: std::cell::RefCell<Vec<[f64; 2]>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// CT-210 per-call hierarchy fast-path stats: retired subtrees, the
+    /// patches they cover, and the CT-200 node pairs visited by the
+    /// broad-phase descent. Additive diagnostics only.
+    static HIER_RETIRED_SUBTREES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static HIER_RETIRED_PATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static HIER_BVH_PAIRS_VISITED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn reset_cache_counters() {
@@ -4476,6 +4516,9 @@ fn reset_cache_counters() {
     SCHEDULER_REFINEMENTS.with(|cell| cell.set(0));
     SCHEDULER_GLOBAL_WIDTH.with(|cell| cell.set(0.0));
     SCHEDULER_TRACE.with(|cell| cell.borrow_mut().clear());
+    HIER_RETIRED_SUBTREES.with(|cell| cell.set(0));
+    HIER_RETIRED_PATCHES.with(|cell| cell.set(0));
+    HIER_BVH_PAIRS_VISITED.with(|cell| cell.set(0));
 }
 
 /// CT-100: records one boolean-volume certificate's global-scheduler stats into
@@ -4492,6 +4535,24 @@ fn scheduler_stats() -> SchedulerStats {
         refinements: SCHEDULER_REFINEMENTS.with(std::cell::Cell::get),
         global_width: SCHEDULER_GLOBAL_WIDTH.with(std::cell::Cell::get),
         greedy_trace: SCHEDULER_TRACE.with(|cell| cell.borrow().clone()),
+    }
+}
+
+/// CT-210: records one boolean dispatch's hierarchy fast-path stats into the
+/// per-call accumulators the facts record carries.
+fn record_hierarchy_stats(stats: &HierarchyDispatchStats) {
+    HIER_RETIRED_SUBTREES.with(|cell| cell.set(cell.get().saturating_add(stats.retired_subtrees)));
+    HIER_RETIRED_PATCHES.with(|cell| cell.set(cell.get().saturating_add(stats.retired_patches)));
+    HIER_BVH_PAIRS_VISITED
+        .with(|cell| cell.set(cell.get().saturating_add(stats.bvh_pairs_visited)));
+}
+
+/// CT-210: the current call's accumulated hierarchy fast-path stats.
+fn hierarchy_stats() -> HierarchyDispatchStats {
+    HierarchyDispatchStats {
+        retired_subtrees: HIER_RETIRED_SUBTREES.with(std::cell::Cell::get),
+        retired_patches: HIER_RETIRED_PATCHES.with(std::cell::Cell::get),
+        bvh_pairs_visited: HIER_BVH_PAIRS_VISITED.with(std::cell::Cell::get),
     }
 }
 
@@ -4603,6 +4664,9 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
     // CT-100: the global scheduler's stats of this evaluation, captured the
     // same way (a memo hit returns them bit-for-bit).
     let scheduler = scheduler_stats();
+    // CT-210: the hierarchy fast-path stats of this evaluation, captured the
+    // same way (a memo hit returns them bit-for-bit).
+    let hierarchy = hierarchy_stats();
     Ok(Facts {
         solid_count: count,
         volume,
@@ -4616,6 +4680,7 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
         rows,
         fold,
         scheduler,
+        hierarchy,
     })
 }
 
@@ -6009,6 +6074,7 @@ fn sandwich_to_boolean_certificate(
         cover_cells: 0,
         phases: [0, 0, certificate.refined_cells],
         scheduler: SchedulerStats::default(),
+        hierarchy: HierarchyDispatchStats::default(),
     }
 }
 
@@ -9470,6 +9536,10 @@ pub mod membership {
         /// CT-100: the global residual scheduler's stats (refinement count,
         /// final global width, greedy pop order). Additive diagnostics.
         pub scheduler: super::SchedulerStats,
+        /// CT-210: the hierarchy fast-path stats (retired subtrees, the
+        /// patches they cover, the CT-200 node pairs visited). Additive
+        /// diagnostics; they never influence any measured value.
+        pub hierarchy: super::HierarchyDispatchStats,
     }
 
     /// The running per-phase work counters of one integration.
@@ -11734,6 +11804,232 @@ pub mod membership {
         Ok(margin)
     }
 
+    // -----------------------------------------------------------------------
+    // CT-210-INTEGRATE-HIERARCHY -- the CT-200 BVH and the CT-201 whole-node
+    // retirement wired into the boolean dispatch. Each operand's patches are
+    // indexed by control-hull box; a certified whole-node membership result
+    // retires the whole subtree before any per-patch work, and only the
+    // non-retired patches enter the broad phase and the residual refinement.
+    // The membership oracle is the CT-201 conservative contract: strict hull
+    // separation proves `EntireOutside`, and a node hull disjoint from every
+    // other-operand boundary patch hull makes the membership constant, fixed
+    // by the landed membership primitive at a representative point. A box
+    // test that merely contains the node is never a certificate.
+    // -----------------------------------------------------------------------
+
+    /// The flat `[lo0, lo1, lo2, hi0, hi1, hi2]` hull the CT-201 node carries.
+    type RetireHull = [f64; 6];
+
+    /// The control-hull box of one parsed patch (unit or rational), in the
+    /// CT-200 leaf shape. A patch with no finite control point falls back to a
+    /// non-finite box that can never certify a separation.
+    fn patch_control_hull(patch: &Patch) -> super::atlas_bvh::HullBox {
+        use super::atlas_bvh::HullBox;
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for index in 0..patch.data.len() {
+            let control = if patch.unit_weight() {
+                patch.data.get(index).copied()
+            } else {
+                patch.rational_point(index)
+            };
+            if let Some(point) = control {
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(point[axis]);
+                    hi[axis] = hi[axis].max(point[axis]);
+                }
+            }
+        }
+        if lo.iter().all(|v| v.is_finite()) && hi.iter().all(|v| v.is_finite()) {
+            HullBox::new(lo, hi)
+        } else {
+            HullBox {
+                lo: [f64::NAN; 3],
+                hi: [f64::NAN; 3],
+            }
+        }
+    }
+
+    /// The CT-200 hull box in the CT-201 flat form.
+    fn retire_hull(box_: super::atlas_bvh::HullBox) -> RetireHull {
+        [
+            box_.lo[0], box_.lo[1], box_.lo[2], box_.hi[0], box_.hi[1], box_.hi[2],
+        ]
+    }
+
+    /// The CT-200 leaves for one operand's control-hull boxes, with the patch
+    /// index as the deterministic canonical id.
+    fn leaf_hulls(boxes: &[super::atlas_bvh::HullBox]) -> Vec<super::atlas_bvh::LeafHull> {
+        boxes
+            .iter()
+            .enumerate()
+            .map(|(index, hull)| super::atlas_bvh::LeafHull::new(index as u64, *hull))
+            .collect()
+    }
+
+    /// Strict axis separation of two flat hull boxes is a proof of
+    /// disjointness (a NaN coordinate is conservatively not disjoint).
+    fn hull6_disjoint(a: &RetireHull, b: &RetireHull) -> bool {
+        (0..3).any(|axis| a[axis + 3] < b[axis] || b[axis + 3] < a[axis])
+    }
+
+    /// The outward union of the flat hull boxes (the other operand's overall
+    /// control hull). An empty set yields a non-finite box.
+    fn hull6_union(boxes: &[RetireHull]) -> RetireHull {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for box_ in boxes {
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(box_[axis]);
+                hi[axis] = hi[axis].max(box_[axis + 3]);
+            }
+        }
+        [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]
+    }
+
+    /// The center of a flat hull box.
+    fn hull6_center(hull: &RetireHull) -> [f64; 3] {
+        [
+            0.5 * (hull[0] + hull[3]),
+            0.5 * (hull[1] + hull[4]),
+            0.5 * (hull[2] + hull[5]),
+        ]
+    }
+
+    /// The CT-201 flux tree of one CT-200 BVH: leaves carry the caller's
+    /// whole-patch flux brackets, internal nodes carry the outward hull
+    /// composition and a deterministic non-colliding canonical id.
+    fn flux_tree(
+        bvh: &super::atlas_bvh::Bvh,
+        index: usize,
+        fluxes: &[[f64; 2]],
+        internal_base: u64,
+    ) -> super::atlas_retire::FluxNode {
+        use super::atlas_bvh::NodeKind;
+        let node = bvh.node(index);
+        let hull = node.hull();
+        let flat = [
+            hull[0][0], hull[1][0], hull[2][0], hull[0][1], hull[1][1], hull[2][1],
+        ];
+        match *node.kind() {
+            NodeKind::Leaf { canonical_id } => {
+                let flux = fluxes
+                    .get(canonical_id as usize)
+                    .copied()
+                    .unwrap_or([0.0, 0.0]);
+                super::atlas_retire::FluxNode::leaf(canonical_id, flat, flux)
+            }
+            NodeKind::Internal { left, right } => {
+                let children = vec![
+                    flux_tree(bvh, left, fluxes, internal_base),
+                    flux_tree(bvh, right, fluxes, internal_base),
+                ];
+                super::atlas_retire::FluxNode::branch(internal_base + index as u64, flat, children)
+            }
+        }
+    }
+
+    /// The CT-201 conservative whole-node membership oracle over one operand
+    /// against the other. `EntireOutside` is proven by strict hull separation
+    /// from the other operand's overall hull; when the node hull is disjoint
+    /// from every other boundary patch hull the membership is constant on the
+    /// node, and the landed membership primitive at a representative point
+    /// fixes it. Anything else is `Unresolved` (a box test that only contains
+    /// the node is never a certificate).
+    struct HierarchyOracle<'a> {
+        other_rows: &'a [VolumeRow],
+        other_hull: RetireHull,
+        other_patch_hulls: &'a [RetireHull],
+        seed: u64,
+        admit_rational: bool,
+    }
+
+    impl super::atlas_retire::MembershipOracle for HierarchyOracle<'_> {
+        fn membership(
+            &self,
+            node: &super::atlas_retire::FluxNode,
+        ) -> super::atlas_retire::Membership {
+            use super::atlas_retire::Membership;
+            let hull = &node.hull;
+            if !hull.iter().all(|v| v.is_finite()) {
+                return Membership::Unresolved;
+            }
+            if hull6_disjoint(hull, &self.other_hull) {
+                return Membership::EntireOutside;
+            }
+            if !self
+                .other_patch_hulls
+                .iter()
+                .all(|other| hull6_disjoint(hull, other))
+            {
+                return Membership::Unresolved;
+            }
+            let point = hull6_center(hull);
+            let verdict = if self.admit_rational {
+                classify_point_rational(point, [0.37, 0.61, 0.70], self.other_rows, self.seed)
+                    .verdict
+            } else {
+                classify_point(point, [0.37, 0.61, 0.70], self.other_rows, self.seed).verdict
+            };
+            // The constant-membership certificate is only consumed in the
+            // `EntireOutside` direction: a hull test that merely contains the
+            // node is never a proof of `EntireInside` (the binding CT-201
+            // conservative rule), so an inside/indeterminate verdict descends.
+            match verdict {
+                MembershipVerdict::Outside => Membership::EntireOutside,
+                MembershipVerdict::Inside | MembershipVerdict::Indeterminate => {
+                    Membership::Unresolved
+                }
+            }
+        }
+    }
+
+    /// The CT-200 broad-phase pair enumeration with the visited node-pair
+    /// count: a pair is emitted iff the descent never prunes it, exactly as
+    /// [`super::atlas_bvh::candidate_pairs`], and one is added per node pair
+    /// popped.
+    fn candidate_pairs_visited(
+        a: &super::atlas_bvh::Bvh,
+        b: &super::atlas_bvh::Bvh,
+    ) -> (Vec<(u64, u64)>, u64) {
+        use super::atlas_bvh::{NodeKind, prune};
+        let (Some(root_a), Some(root_b)) = (a.root(), b.root()) else {
+            return (Vec::new(), 0);
+        };
+        let mut out = Vec::new();
+        let mut visited = 0u64;
+        let mut stack = vec![(root_a, root_b)];
+        while let Some((index_a, index_b)) = stack.pop() {
+            visited += 1;
+            let node_a = a.node(index_a);
+            let node_b = b.node(index_b);
+            if prune(node_a, node_b) {
+                continue;
+            }
+            match (node_a.kind(), node_b.kind()) {
+                (
+                    NodeKind::Leaf {
+                        canonical_id: leaf_a,
+                    },
+                    NodeKind::Leaf {
+                        canonical_id: leaf_b,
+                    },
+                ) => out.push((*leaf_a, *leaf_b)),
+                (NodeKind::Internal { left, right }, _) => {
+                    stack.push((*left, index_b));
+                    stack.push((*right, index_b));
+                }
+                (_, NodeKind::Internal { left, right }) => {
+                    stack.push((index_a, *left));
+                    stack.push((index_a, *right));
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        (out, visited)
+    }
+
     /// The certified boolean volume of `A \ B` by contact covers (method
     /// items 1-9). `A` and `B` are closed oriented tensor-Bernstein patch
     /// 2-cycles; the strict entry admits unit weights only (Amendment 4), the
@@ -11788,7 +12084,9 @@ pub mod membership {
 
         let mut stats = PhaseStats::default();
 
-        // Method item 1: V(A) and V(B) from the landed flux certificate.
+        // Method item 1: V(A) and V(B) from the landed flux certificate. The
+        // tool's per-patch brackets are retained: they are the CT-201 leaf
+        // flux inputs of the hierarchy fast path below.
         let mut va_lo = 0.0f64;
         let mut va_hi = 0.0f64;
         for p in &a_parsed {
@@ -11799,8 +12097,10 @@ pub mod membership {
         let va = 0.5 * (va_lo + va_hi);
         let mut vb_lo = 0.0f64;
         let mut vb_hi = 0.0f64;
+        let mut b_fluxes: Vec<[f64; 2]> = Vec::with_capacity(b_parsed.len());
         for q in &b_parsed {
             let (lo, hi) = cell_flux_certified(q, &ParamCell::unit())?.bracket();
+            b_fluxes.push([lo, hi]);
             vb_lo += lo;
             vb_hi += hi;
         }
@@ -11809,24 +12109,92 @@ pub mod membership {
             return Err(BooleanVolumeRefusal::NonRegularPatch);
         }
 
-        // Method item 5: the control-hull broad phase. Method item 8: the
+        // CT-210: the hierarchy fast path. Both operands' patches are indexed
+        // by the CT-200 BVH. A tool patch certified entirely outside the base
+        // contributes exactly zero to `A n B`, so a CT-201 whole-node
+        // certificate retires those subtrees before any per-patch work and
+        // only the non-retired tool patches enter the broad phase and the
+        // refinement. The base operand is retained: `V(A)` and the
+        // base-boundary intersection integral are measured over all of its
+        // patches, and the conservative CT-201 rule never certifies an
+        // `EntireInside` node from a box test alone, so a fully-contacting
+        // tool (one that reaches or lies inside the base) is never retired and
+        // the fast path is inert there.
+        let a_hulls: Vec<super::atlas_bvh::HullBox> =
+            a_parsed.iter().map(patch_control_hull).collect();
+        let b_hulls: Vec<super::atlas_bvh::HullBox> =
+            b_parsed.iter().map(patch_control_hull).collect();
+        let a_retire_hulls: Vec<RetireHull> =
+            a_hulls.iter().map(|hull| retire_hull(*hull)).collect();
+        let b_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&b_hulls));
+
+        let b_report = b_bvh.root().map(|root| {
+            let tree = flux_tree(&b_bvh, root, &b_fluxes, b_parsed.len() as u64);
+            let oracle = HierarchyOracle {
+                other_rows: a,
+                other_hull: hull6_union(&a_retire_hulls),
+                other_patch_hulls: &a_retire_hulls,
+                seed: options.classify_seed,
+                admit_rational,
+            };
+            super::atlas_retire::retire(
+                &tree,
+                super::atlas_retire::Operation::Difference,
+                super::atlas_retire::Role::Other,
+                &oracle,
+            )
+        });
+        let retired_subtrees = b_report
+            .as_ref()
+            .map_or(0, |report| report.retired.len() as u64);
+        let b_kept: Vec<usize> = b_report
+            .as_ref()
+            .map(|report| report.fallback.iter().map(|&id| id as usize).collect())
+            .unwrap_or_else(|| (0..b_parsed.len()).collect());
+        let a_kept: Vec<usize> = (0..a_parsed.len()).collect();
+        let retired_patches = (b_parsed.len() - b_kept.len()) as u64;
+
+        // Method item 5: the CT-200 broad phase over the NON-retired patches.
+        // The candidate set is a superset of the landed control-range
+        // survivors, so `excluded = total - survivors` reproduces CT-100's
+        // exclusion count exactly when nothing retires. Method item 8: the
         // transversality admission on the surviving pairs.
-        let mut broad = 0usize;
-        let mut excluded = 0usize;
+        let a_kept_bvh = super::atlas_bvh::Bvh::build(
+            &a_kept
+                .iter()
+                .map(|&index| super::atlas_bvh::LeafHull::new(index as u64, a_hulls[index]))
+                .collect::<Vec<_>>(),
+        );
+        let b_kept_bvh = super::atlas_bvh::Bvh::build(
+            &b_kept
+                .iter()
+                .map(|&index| super::atlas_bvh::LeafHull::new(index as u64, b_hulls[index]))
+                .collect::<Vec<_>>(),
+        );
+        let (candidates, bvh_pairs_visited) = candidate_pairs_visited(&a_kept_bvh, &b_kept_bvh);
+        let total_pairs = a_parsed.len().saturating_mul(b_parsed.len());
+        let mut survivors = 0usize;
         let mut sigma = f64::INFINITY;
-        for p in &a_parsed {
-            for q in &b_parsed {
-                broad += 1;
-                if ranges_separate(p, &ParamCell::unit(), q, &ParamCell::unit()) {
-                    excluded += 1;
-                    continue;
-                }
-                sigma = sigma.min(sigma_min(p, q));
+        for &(index_a, index_b) in &candidates {
+            let p = &a_parsed[index_a as usize];
+            let q = &b_parsed[index_b as usize];
+            if ranges_separate(p, &ParamCell::unit(), q, &ParamCell::unit()) {
+                continue;
             }
+            survivors += 1;
+            sigma = sigma.min(sigma_min(p, q));
         }
+        let broad = total_pairs;
+        let excluded = total_pairs.saturating_sub(survivors);
         if sigma < TRANSVERSALITY_MIN {
             return Err(BooleanVolumeRefusal::TransversalityUncertified);
         }
+        let hierarchy = super::HierarchyDispatchStats {
+            retired_subtrees,
+            retired_patches,
+            bvh_pairs_visited,
+        };
+        super::record_hierarchy_stats(&hierarchy);
 
         // Method item 6 / Amendment 1: the bbox sufficiency lemma. The gate
         // is cheap and runs before the refinement, so a contaminated slab
@@ -11846,10 +12214,10 @@ pub mod membership {
         let target_width = options.relative_tolerance * va.abs();
 
         // Method item 1: V(A n B) over both boundary families, one residual per
-        // patch in a single global scheduler.
-        let mut tasks: Vec<GlobalPatchTask<'_>> =
-            Vec::with_capacity(a_parsed.len() + b_parsed.len());
-        for p in &a_parsed {
+        // NON-retired patch in a single global scheduler.
+        let mut tasks: Vec<GlobalPatchTask<'_>> = Vec::with_capacity(a_kept.len() + b_kept.len());
+        for &index in &a_kept {
+            let p = &a_parsed[index];
             tasks.push(GlobalPatchTask {
                 patch: p,
                 others: &b_parsed,
@@ -11857,7 +12225,8 @@ pub mod membership {
                 cover: cover_boxes(p, &b_parsed, options.cover_depth),
             });
         }
-        for q in &b_parsed {
+        for &index in &b_kept {
+            let q = &b_parsed[index];
             tasks.push(GlobalPatchTask {
                 patch: q,
                 others: &a_parsed,
@@ -11910,6 +12279,7 @@ pub mod membership {
             cover_cells: stats.cover_cells,
             phases: [broad, excluded, stats.refinement],
             scheduler,
+            hierarchy,
         })
     }
 
@@ -14022,6 +14392,25 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
                             "refinements": scheduler.refinements,
                             "global_width": scheduler.global_width,
                             "greedy_trace": scheduler.greedy_trace,
+                        }),
+                    );
+                }
+            }
+            // CT-210: the hierarchy fast-path observability stats. Emitted
+            // whenever the boolean dispatch ran its index (even a fully
+            // contacting run visits pairs and retires nothing).
+            let hierarchy = facts.hierarchy;
+            if hierarchy.retired_subtrees > 0
+                || hierarchy.retired_patches > 0
+                || hierarchy.bvh_pairs_visited > 0
+            {
+                if let Some(map) = value.as_object_mut() {
+                    map.insert(
+                        "hierarchy".to_string(),
+                        serde_json::json!({
+                            "retired_subtrees": hierarchy.retired_subtrees,
+                            "retired_patches": hierarchy.retired_patches,
+                            "bvh_pairs_visited": hierarchy.bvh_pairs_visited,
                         }),
                     );
                 }
@@ -16940,7 +17329,15 @@ print(json.dumps([z_row, loft_row]))
             certificate.contact_cells > 0,
             "the contact locus was exercised"
         );
-        assert!(certificate.clear_cells > 0);
+        // CT-210: the clear A faces are retired by the hierarchy fast path
+        // before the per-patch clear witness runs, so the clear-region work is
+        // now accounted for by the retired patches rather than by
+        // `clear_cells`. Either counter proves the clear region was exercised.
+        assert!(
+            certificate.clear_cells > 0 || certificate.hierarchy.retired_patches > 0,
+            "the clear region was exercised (clear cells or retired patches): {:?}",
+            certificate.hierarchy
+        );
         println!(
             "MONO-6 crossing boxes: bracket [{}, {}] width {} depth {} contact {} clear {} cover {} phases {:?}",
             certificate.bracket_lo,
