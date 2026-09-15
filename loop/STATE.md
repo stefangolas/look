@@ -75,6 +75,26 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> AWAY-MODE HANDOFF [main session, 2026-09-15 ~18:4x local, owner leaving for ~4h]: **AWAY_MODE ON** —
+> `loop/MAIN_SESSION_ACTIVE` DELETED (D uncommitted = legit); machinery restarted DETACHED and verified:
+> heartbeat pid 32432 (dispatch_ready every 10 min), operator_runner pid 32444 (20-min cycles, watchdog
+> guard), watchdog pid 37832, cargoq UP idle (UNTOUCHED old instance — its env lacks LOOK_SHARED_TARGET;
+> see the machinery traps below; do NOT restart while jobs run, and if restarting use a cmd `set` wrapper
+> and verify `/ping` after — a botched restart means workers go DIRECT and the spike-overlap class returns).
+> `loop/target-shared` was DELETED this session (inert; disk 4.48 -> 13.6 GB) — the next new_slot pays a
+> one-time warm build.
+> **BOARD AT DEPARTURE: 8/8 slots FINISHED, 0 RUNNING.** Landed this session: CT-401B (`1908e87`),
+> CT-402B (`e6907c3`), **CT-402A** (operator runner landed `05297c3`->`00a8e4e` on its FIRST cycle —
+> but only merged; the main session completed its bookkeeping: ledger row, registry DONE flip, claim
+> released, RESULT filed). **AWAITING ADJUDICATION (all skipped-commit class, runner's job, AWAY_MODE
+> commit-as-delivered precedent): slot 1 FHC-G17 DONE@base, slot 2 CT-210 DONE@base, slot 5 CT-404
+> `done`-lowercase@base, slot 7 CT-310 DONE@base.** After those land, the heartbeat should dispatch:
+> CT-403A (dep CT-402A now DONE), CT-402C, CT-405A (dep CT-404), then CT-403B/C/D -> CT-406 -> CT-405B
+> -> **CT-500-INTEGRATION** (the one-verify acceptance battery). FHC-G16 slot 0 residue STAYS
+> escalated (DONE_WITH_SPEC_GAP 2nd, do-not-land); RG-23/RG-9 anchor-fail (packet files absent).
+> **Do NOT re-measure CT anchors to defeat dependency gates. Do not restart cargoq while running jobs
+> exist. cargoq /run forwards no env — client CARGO_TARGET_DIR never reaches server-side cargo.**
+>
 > **LATEST GROUND TRUTH addendum [main session, 2026-09-15 ~18:10 local]:** (1) **OPERATOR MACHINERY
 > STOPPED at owner direction**: heartbeat 27872, watchdog 13856 + its child 6068 KILLED; cargoq KEPT
 > (4 live workers depend on it); no operator_runner alive (exited on the MAIN_SESSION_ACTIVE skip
