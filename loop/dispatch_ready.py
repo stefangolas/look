@@ -162,11 +162,15 @@ def read_claim(packet_id):
 def claim_live(claim):
     """A claim owns the packet while its slot is owned (live worker pid or
     fresh cargoq lease) or its recorded dispatch pid is alive. A slot with
-    a RESULT.json is terminal-pending: the claim still holds -- re-dispatch
-    under a finished-but-unadjudicated attempt is the duplicate class this
-    file exists to prevent."""
+    a RESULT FOR THIS PACKET is terminal-pending: the claim still holds --
+    re-dispatch under a finished-but-unadjudicated attempt is the
+    duplicate class this file exists to prevent. A RESULT for a DIFFERENT
+    packet is landing residue (the CT-202-in-slot-1 class that wedged
+    CT-000's claim for 5 operator cycles on 2026-09-15): it does not hold
+    the claim."""
     if not isinstance(claim, dict):
         return False
+    packet = claim.get("packet")
     slot = claim.get("slot")
     if slot is not None:
         slot_root = os.path.join(ROOT, "loop", "slots", str(slot))
@@ -175,7 +179,16 @@ def claim_live(claim):
         for res in (os.path.join(slot_root, "outbox", "RESULT.json"),
                     os.path.join(slot_root, "wt", "RESULT.json")):
             if os.path.isfile(res):
-                return True
+                try:
+                    with open(res, encoding="utf-8-sig") as f:
+                        rj = json.load(f)
+                    rid = rj.get("packet") or rj.get("id")
+                except (OSError, ValueError):
+                    rid = None
+                # Unreadable RESULT: assume it is this attempt's (hold).
+                if rid is None or rid == packet:
+                    return True
+                # Residue from another packet: not ours, does not hold.
     pid = claim.get("pid")
     return bool(pid) and slot_guard.pid_alive(pid)
 
