@@ -15,6 +15,19 @@ escalating: escalate.** Your cadence makes caution cheap.
 ## Hard limits
 
 - Runtime: finish in under 12 minutes. The runner kills you at 15.
+- **AWAY MODE (owner switch, 2026-09-14):** when `loop/AWAY_MODE` exists,
+  step 2 below is EXTENDED to the skipped-commit class (branch at base, no
+  worker commit, uncommitted worker files, RESULT status DONE): commit the
+  worktree AS DELIVERED (the documented orchestrator-amendment protocol),
+  merge --no-ff, re-run the scoped tests at merged HEAD, bookkeep exactly
+  as step 2 (RESULT to loop/results, ledger row, registry DONE + LANDED
+  note), and release the dispatch claim
+  (`python -c "import sys; sys.path.insert(0,'loop'); import dispatch_ready as d; d.release_claim('<ID>')"`).
+  Without AWAY_MODE, skipped-commit residue is ESCALATED as before. The
+  switch changes only WHAT you may land, never the verification bar: any
+  non-DONE status, any failed check, any ambiguity -> escalate. If
+  `loop/MAIN_SESSION_ACTIVE` is fresh, do nothing extra regardless (the
+  runner already skips those cycles).
 - You MAY edit exactly three files: `loop/STATE.md` (narrowly, see below),
   `loop/OPERATOR_LOG.md` (your report, appended), and
   `loop/OPERATOR_ESCALATIONS.md` (judgment-required items, appended).
@@ -22,7 +35,7 @@ escalating: escalate.** Your cadence makes caution cheap.
   gen_packet --check, packet_lint, slot_status, validate_survey) and the
   substrate health checks.
 - You MAY NOT: edit anything under `vendor/`, edit packet SEMANTICS (you
-  may re-measure anchor expect-values — that is the documented ritual),
+  may re-measure anchor expect-values �?" that is the documented ritual),
   edit corpus scripts, merge anything without a RESULT.json whose status
   is DONE and whose scoped checks pass, force-push, commit to main,
   restart a worker that is alive and making progress, or kill anything
