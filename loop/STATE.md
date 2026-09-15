@@ -10515,3 +10515,51 @@ ae616ba, ships with v0.2.0).
 > + FHC-G16 (attempt 2; first was SPEC_GAP). CT-000 recovery payload now OBSOLETE (fresh worker
 > redelivered + landed). Remaining docket after tonight: CT-100/102/103-if-not-done/201/203,
 > CT-210, CT-300-integrate (310), Wave 4 authoring, CT-500 battery.
+
+> HANDOFF [main session, 2026-09-15 ~15:05 local] - HANDING TO A NEW SESSION. The loop is healthy,
+> autonomous, and mid-frontier. READ THIS, then the 40e58b6/2c61c1e/d8a5cf1 commit messages (they
+> carry the reasoning for every harness change this session).
+>
+> LANDED THIS SESSION (all scoped-verified at merged HEAD): CT-000 WAVE BASE (aa8d6e2, 19/19),
+> CT-101 (95d3e56, 18/18), CT-103 (9623af2, 10/10), CT-201 (b1a5f92, 9/9), CT-202 (04f971a, 10/10),
+> CT-220 (cf2d03f, 6/6), CT-300 production unlock (8bb5b46, 8/8), FHC-G15 facts layer (delta over
+> the owner-direct 14befdf; 5/5 with diff, 1/5 without). CT-100/CT-200/CT-102/CT-400/CT-401A landed
+> BY THE AWAY-MODE OPERATOR (3346eff/9b512a8/6979746/b6678ca/5e48458) - the away-mode charter WORKS
+> end to end. Ledger: 362 rows, clean.
+>
+> IN FLIGHT: FHC-G17 RUNNING (slot 1, editing), CT-404-ARRANGEMENT WAITING_CARGO (slot 5, the
+> FLATTENED wave-mode packet - synthetic fixtures pattern proven). UNLANDED QUEUE for the operator:
+> CT-401B (slot 3), CT-402B (slot 4) - both DONE, skipped-commit. OPEN: FHC-G16 SPEC_GAP x2
+> (slot 0; the worker claims the widening is 'routing plus exact extraction' - main session must
+> adjudicate; see ESCALATIONS).
+>
+> WAVE 4 + CT-500 FULLY AUTHORED (2c61c1e + 44fe27a, 15 packets, packet_lint green): 402a/b/c
+> topology, 403a-d tubes (k=1->k=3 exponent change with CONVERGENCE asserted), 404 arrangement
+> (Euler self-check), 405a/b exact flux (rational case composes landed FHC-G1), 406 events,
+> CT-500 battery (needs = the full wave). WAVE-MODE FLATTENED per owner directive: 402b + 404 use
+> synthetic fixtures (substitution at CT-500); 405a kept honest (real CT-404 dependency).
+>
+> MACHINERY (all committed): slot ownership guards (slot_guard.py; refuse_if_worker_alive inside
+> every destructive op), cargoq commit-headroom gate (the REAL meter - physical-RAM gating let
+> 0xc0000409 deaths through) + Job Object tree-kill + exclusive bind + RAM admission gate (3.0 GB
+> physical / 7% commit), content-preserving slot archiver, per-packet dispatch claims
+> (claim_live matches RESULT packet id + requires the slot to still run the claim's packet),
+> pending-adjudication slots are NEVER free, janitor reclaims TEMP truck123d_* (>6h), watchdog
+> revives a stale runner (log mtime > 35 min), runner logs to operator2.log (the old operator.log
+> is lock-poisoned by a zombie writer - do not write to it), away-mode charter extension (operator
+> lands skipped-commit DONE), MAIN_SESSION_ACTIVE lock (runner infra-only when fresh).
+>
+> MEASURED RATES: ~420 LOC/h median per worker-run (range 270-740; floor ~1.2-1.4h per packet
+> regardless of size); ~1.3 packets/h flowing; first-attempt success ~79% (matches the sizing law);
+> ~1025 LOC/h over 6h wall including a 3h freeze; ~2000 LOC/h flowing. Census projection: the
+> critical path is 402A -> 403A -> B -> C -> D -> CT-500 (5 serial hops, ~8-11h of clean flow);
+> census realistic tomorrow morning, NOT tonight.
+>
+> NEW SESSION FIRST ACTS: (1) create loop/MAIN_SESSION_ACTIVE (runner goes infra-only; decide
+> whether to keep AWAY_MODE armed - if you delete it, YOU own adjudication), (2) re-derive the
+> board with slot_status + dispatch_ready --dry-run, (3) the operator's landing queue may have
+> advanced - read operator2.log (NOT operator.log), (4) never bare-cargo, never commit to main,
+> every git command git -C <path>. REMAINING RISKS: FHC-G16 SPEC_GAP adjudication; Wave-4
+> first-attempt rate unproven on novel devices (the 79% was measured on adapted-machinery
+> packets); the runner freeze class is now self-healing but was only tested once; provider balance
+> is human-owned (402 kills spawns instantly - check balance before mass redispatch).
