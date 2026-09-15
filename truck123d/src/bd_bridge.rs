@@ -6137,6 +6137,7 @@ fn admit_swept_pair(
                 cover_cells: 0,
                 phases: [0, 0, 0],
                 scheduler: SchedulerStats::default(),
+                hierarchy: HierarchyDispatchStats::default(),
             });
         }
         Ok(None) => {}
