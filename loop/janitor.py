@@ -108,16 +108,25 @@ def reclaim(skip_slots, dry=False):
                     log(f"reclaim idle slot {name} target {s:.1f} GB")
                     freed += s
     # 3. TEMP leaks (proc-macro-srv, look-verify baselines, old build dirs)
+    #    + worker scratch dirs (truck123d_*): 2026-09-14/15 night class -
+    #    every worker run leaves 60-120 MB of compiled test binaries in
+    #    %TEMP%, 80 dirs / ~6 GB per shift, the recurring "disk smoked"
+    #    stall. The 6 h age cutoff protects live workers: an active run
+    #    touches its dir continuously.
     tmp = os.environ.get("TEMP", "")
     if os.path.isdir(tmp):
         cutoff = time.time() - 2 * 3600
+        scratch_cutoff = time.time() - 6 * 3600
         for name in sorted(os.listdir(tmp)):
-            if not (name.startswith("proc-macro")
-                    or name.startswith("look-verify")):
+            is_leak = name.startswith("proc-macro") or \
+                name.startswith("look-verify")
+            is_scratch = name.startswith("truck123d_")
+            if not (is_leak or is_scratch):
                 continue
             p = os.path.join(tmp, name)
             try:
-                if os.path.getmtime(p) > cutoff:
+                if os.path.getmtime(p) > (scratch_cutoff if is_scratch
+                                          else cutoff):
                     continue
                 s = dir_size_gb(p)
                 if not dry:

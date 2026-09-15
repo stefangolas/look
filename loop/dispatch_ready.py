@@ -631,6 +631,11 @@ def slot_states():
     assigned = set()
     dead = set()   # FINISHED with no RESULT.json in the wt = dead dispatch
     slot_of = {}   # packet id -> slot number
+    pending = {}   # slot -> packet id: FINISHED with a MATCHED, unlanded
+                   # RESULT - awaiting adjudication, NEVER free (the
+                   # original CT-000 sin: a heartbeat re-fork destroyed a
+                   # finished, green implementation; paid again with
+                   # CT-300's pending landing on 2026-09-15 00:34)
     for line in out.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[0] == "slot" and parts[1].isdigit():
@@ -669,6 +674,8 @@ def slot_states():
                         res_id = "?unreadable"
                 if parts[2] == "RUNNING" or res_id == pkt:
                     assigned.add(pkt)
+                    if parts[2] == "FINISHED" and res_id == pkt:
+                        pending[parts[1]] = pkt
                 elif slot_guard.slot_owned(
                         os.path.join(ROOT, "loop", "slots", parts[1])):
                     # Alive worker pid or fresh cargoq wait lease: the
@@ -684,7 +691,7 @@ def slot_states():
                     # filed copy lives in loop/results/. The slot is free
                     # for THIS packet after the stale file goes.
                     dead.add(pkt)
-    return states, assigned, dead, slot_of
+    return states, assigned, dead, slot_of, pending
 
 
 def main():
@@ -700,7 +707,7 @@ def main():
             max_workers = int(a.split("=")[1])
     rs = rows()
     by_id = {r["id"]: r for r in rs}
-    states, assigned, dead, slot_of = slot_states()
+    states, assigned, dead, slot_of, pending = slot_states()
     # Session-54 fix (paid by CFP-001 x BREP-002): the running write-set
     # came from rows with status == "RUNNING", but this program's rows stay
     # READY with the LANDED-marker-in-note convention, so every in-flight
@@ -711,7 +718,15 @@ def main():
                if states.get(s) == "RUNNING" and p in by_id
                and not landed(by_id[p])]
     running_writes = {w for r in running for w in r.get("writes", [])}
-    free = [s for s, st in states.items() if st in ("IDLE", "FINISHED")]
+    # A FINISHED slot whose matched RESULT is not yet landed (registry row
+    # not DONE) is PENDING ADJUDICATION - the slot is not free, its
+    # worktree holds the only copy of the worker's evidence. Landed
+    # residue (row already DONE) is genuinely free.
+    pending_free = {s for s, p in pending.items()
+                    if p in by_id and landed(by_id[p])}
+    pending_hold = {s for s in pending if s not in pending_free}
+    free = [s for s, st in states.items()
+            if st in ("IDLE", "FINISHED") and s not in pending_hold]
     next_slot = max((int(s) for s in states), default=-1) + 1
     busy = sum(1 for st in states.values() if st == "RUNNING")
 
