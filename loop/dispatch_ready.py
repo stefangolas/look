@@ -174,7 +174,18 @@ def claim_live(claim):
     slot = claim.get("slot")
     if slot is not None:
         slot_root = os.path.join(ROOT, "loop", "slots", str(slot))
-        if slot_guard.slot_owned(slot_root):
+        # Slot ownership holds the claim ONLY while the slot still runs
+        # THIS packet: a re-forged slot runs a different packet whose
+        # worker would otherwise hold the old packet's claim forever
+        # (paid: CT-103's claim held by CT-102's worker, 2026-09-14
+        # ~23:00).
+        pkt_file = os.path.join(slot_root, "worker.packet")
+        try:
+            slot_packet = Path(pkt_file).read_text(
+                encoding="ascii").strip().removesuffix(".md")
+        except OSError:
+            slot_packet = None
+        if slot_packet == packet and slot_guard.slot_owned(slot_root):
             return True
         for res in (os.path.join(slot_root, "outbox", "RESULT.json"),
                     os.path.join(slot_root, "wt", "RESULT.json")):

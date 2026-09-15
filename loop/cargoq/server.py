@@ -71,10 +71,13 @@ env["PATH"] = os.pathsep.join(
 
 
 def free_ram_gb():
-    """Free physical RAM in GB; 999.0 when unmeasurable (fail open -- the
-    queue must never refuse work because a probe broke)."""
+    """(free physical GB, commit headroom fraction). Callers hold jobs when
+    EITHER meter is short: the 2026-09-14 night deaths (cargoq server,
+    watchdog WinError 1455, test binaries 0xC0000409/0xC000013A) were COMMIT
+    exhaustion - committed 25.9 of 27.2 GB with 4 worker hosts resident -
+    while the physical-free gate looked satisfiable through the pagefile."""
     if sys.platform != "win32":
-        return 999.0
+        return 999.0, 0.0
     import ctypes
 
     class MEMORYSTATUSEX(ctypes.Structure):
@@ -92,8 +95,11 @@ def free_ram_gb():
     st = MEMORYSTATUSEX()
     st.dwLength = ctypes.sizeof(st)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
-        return 999.0
-    return st.ullAvailPhys / 2**30
+        return 999.0, 0.0
+    total_commit = st.ullTotalPageFile
+    avail_commit = st.ullAvailPageFile
+    headroom = (avail_commit / total_commit) if total_commit else 0.0
+    return st.ullAvailPhys / 2**30, headroom
 
 
 # --- Windows Job Object support -------------------------------------------------
@@ -270,18 +276,24 @@ def pump():
             job = _queue.popleft()
             _running = (job["args"], time.time())
         # RAM admission gate, OUTSIDE the lock: hold the job while the
-        # machine cannot afford the spike. A held job still counts as
-        # _running (ping shows it); workers waiting on it hold their HTTP
-        # call exactly as for a long build.
+        # machine cannot afford the spike - free physical below the floor
+        # OR commit headroom below 7% (the silent-death regime: a held job
+        # still counts as _running (ping shows it); workers waiting on it
+        # hold their HTTP call exactly as for a long build).
         held = False
-        while free_ram_gb() < MIN_FREE_GB:
+        while True:
+            free_gb, commit_head = free_ram_gb()
+            if free_gb >= MIN_FREE_GB and commit_head >= 0.07:
+                break
             if not held:
-                log(f"HOLD free RAM {free_ram_gb():.2f} GB < "
-                    f"{MIN_FREE_GB}: holding 'cargo {' '.join(job['args'])}'")
+                log(f"HOLD free RAM {free_gb:.2f} GB, commit headroom "
+                    f"{commit_head:.1%}: holding "
+                    f"'cargo {' '.join(job['args'])}'")
                 held = True
             time.sleep(20)
         if held:
-            log(f"RELEASE free RAM {free_ram_gb():.2f} GB: starting "
+            log(f"RELEASE free RAM {free_gb:.2f} GB, commit headroom "
+                f"{commit_head:.1%}: starting "
                 f"'cargo {' '.join(job['args'])}'")
         threading.Thread(target=worker, args=(job, cond),
                          daemon=True).start()
