@@ -12371,3 +12371,42 @@ Board at entry (re-derived by command): 0 RUNNING / 0 landed-this-cycle / 1 FINI
   CT-101 skipped-commit; slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED; watchdog DEAD).
 - Leaving: HEAD `23abc46` + this cycle's STATE/log commit; cargoq UP; PACKETS.jsonl untouched; no slot
   worktree, dirty file, or resident process touched.
+
+## 2026-09-15T00:58Z - operator cycle: 0 RUNNING; nothing landable/unblockable/flippable; live dispatch 0 (stale-claim wedge unchanged)
+
+- Health (step 1): `slot_status` = **0 RUNNING / 8 FINISHED residue (slots 0-7)**, all pids `-`. Heartbeat
+  exactly 1 (27872; log tail `dispatched 0; workers now ~0/3`); operator_runner 1 (38088); watchdog **0 =
+  DEAD** (carried). The count-2 on heartbeat/operator_runner was this operator's own query shell (pid 35828,
+  its command line contains both match strings). cargoq UP idle (ping `{"ok":true,"queued":0,"running":false}`).
+  Disk 11.65 GB free (above 8 floor, below 15 goal); RAM 3.12 GB free (above 3 floor). No
+  `%TEMP%/look-verify-baseline-*` leaks. `loop/MAIN_SESSION_ACTIVE` ABSENT -> operator loop legitimately running.
+- Landable (step 2): NONE. `git merge-base --is-ancestor` exit 0 for 072daf1 (CT-202)/e6553db
+  (SOLVER-SURVEY-C)/713f205 (CL-005)/5cf4811 (FRAME-REVOLVE)/3c2109b (F1-ARMS)/7164ed8 (CT-101 base)/14a801a
+  (CT-220 base)/9dc119b (CT-102 base). slot 4 LANDED-WITH-FINDINGS; slot 5 RESULT BLOCKED. Slot 0
+  CT-220-INTEGRATE-FOLD RESULT `DONE` but UNCOMMITTED (branch @14a801a = base; `M truck123d/src/bd_bridge.rs` +
+  `?? truck123d/tests/atlas_integrate_fold.rs`) = skipped-commit -> escalated (carried). Slot 2 CT-101
+  skipped-commit residue (status `done` lowercase, `commit: null`) -> escalated (carried).
+- Unblock (step 3): NONE. 0 RUNNING; all 8 `worker.pid` dead (slot_status pid=-). No IDLE/DEAD worker >15 min.
+  CT-000 restore+land remains the Contact Atlas wave unblock (carried).
+- Registry hygiene (step 4): re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY / 10
+  BLOCKED / 2 SUPERSEDED. NO mechanical flip: DEF-SEEDRAY-B needs DEF-SEEDRAY-A (READY); DEF-TESS-ANALYTIC-SEAM
+  needs DEF-VENDOR-FIXTURES (READY); TOR-C needs ADM-001/002 (READY); BG-CK-SPLINE-CENSUS has all deps landed
+  but is owner-cancelled; RDEF-M4/M5 + MONO-10 semantic/absent; BG-AUD-FIX-004 OWNER_BLOCKED; SEM-PCURVE
+  superseded. The CT-1xx/2xx/3xx `\bmod atlas\b` floor-1-vs-0 anchor failures remain the CT-000 dependency
+  artifact (tree = 0) -> did NOT re-measure. NOT edited.
+- Dispatch (step 5): **RAN LIVE** `dispatch_ready.py --max-workers=4` -> `slots: 8 (0 running, 8 free);
+  dispatched 0; workers now ~0/4`. `--dry-run` FORECASTS `dispatched 4` (FHC-G16->0, FHC-G17->1, FHC-G15->2,
+  CT-000->3). Claims held: CT-000 (slot 1, pid 11952); FHC-G16/G17/G15 (slot 0). Anchor-fail:
+  CT-100/103/200/201/203/210/300/310 (`\bmod atlas\b` floor 1 vs 0), RG-23/RG-9 (packet files absent).
+- KEY FIND (carried, root cause unchanged): the stale `loop/claims/CT-000-ATLAS-CONTRACT-SHIM.claim.json`
+  (slot 1, pid 11952 dead, since 18:03:03 local) and `loop/claims/{FHC-G16,FHC-G17,FHC-G15}.claim.json`
+  (slot 0, dead pids) are treated LIVE by `dispatch_ready.claim_live()` because slots 0/1 hold already-landed
+  CT-220/CT-202 `wt/RESULT.json`; `claim_live` tests only a RESULT.json's EXISTENCE, never its packet id.
+  CT-000 therefore can never dispatch and the Contact Atlas wave stays anchor-blocked. Fix = delete the
+  claim(s), reset/re-fork the slot, or fix `claim_live` (none operator-editable) -> escalated (carried).
+- STATE (step 6): prepended the `[operator 2026-09-15T00:58Z]` LATEST GROUND TRUTH block. Traps/history
+  untouched.
+- ESCALATIONS (step 7): none new (all carried: CT-000 stale-claim wedge; slot 0 CT-220 skipped-commit; slot 2
+  CT-101 skipped-commit; slot 4 LANDED-WITH-FINDINGS; slot 5 BLOCKED; watchdog DEAD).
+- Leaving: HEAD `9716b55` + this cycle's STATE/log commit; cargoq UP; PACKETS.jsonl untouched; no slot
+  worktree, dirty file, or resident process touched.

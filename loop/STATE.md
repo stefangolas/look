@@ -75,6 +75,40 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T00:58Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0
+> landed-this-cycle / 0 unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched 0). HEAD
+> `9716b55`. Board re-derived by command.
+> **LANDABLE: NONE.** `git merge-base --is-ancestor` exit 0 for 072daf1 (CT-202)/e6553db (SOLVER-SURVEY-C)/
+> 713f205 (CL-005)/5cf4811 (FRAME-REVOLVE)/3c2109b (F1-ARMS)/7164ed8 (CT-101 base)/14a801a (CT-220 base)/
+> 9dc119b (CT-102 base) — every worker commit is an ancestor of HEAD. Slot 4 LANDED-WITH-FINDINGS; slot 5
+> RESULT BLOCKED. Slot 0 CT-220-INTEGRATE-FOLD RESULT `DONE` but UNCOMMITTED (skipped-commit: branch @14a801a
+> = base; `M truck123d/src/bd_bridge.rs` + `?? truck123d/tests/atlas_integrate_fold.rs`) -> escalated, not
+> landed. Slot 2 CT-101 skipped-commit residue (status `done` lowercase, `commit: null`, untracked
+> `truck123d/tests/atlas_selector_semantics.rs`) -> escalated, not landed.
+> **UNBLOCK: NONE.** 0 RUNNING; all 8 pids `-`. No IDLE/DEAD worker >15 min. CT-000 restore+land remains the
+> Contact Atlas wave unblock (carried).
+> **REGISTRY (step 4):** re-derived READ-ONLY (384 lines / 380 unique, last-wins): 276 DONE / 92 READY / 10
+> BLOCKED / 2 SUPERSEDED. NO mechanical flip: DEF-SEEDRAY-B needs DEF-SEEDRAY-A (READY); DEF-TESS-ANALYTIC-SEAM
+> needs DEF-VENDOR-FIXTURES (READY); TOR-C needs ADM-001/002 (READY); BG-CK-SPLINE-CENSUS owner-cancelled;
+> RDEF-M4/M5 + MONO-10 semantic/absent; BG-AUD-FIX-004 OWNER_BLOCKED. The CT-1xx/2xx/3xx `\bmod atlas\b`
+> floor-1-vs-0 anchor failures remain the CT-000 dependency artifact (tree = 0) -> did NOT re-measure. NOT
+> edited.
+> **DISPATCH (step 5):** RAN LIVE `dispatch_ready.py --max-workers=4` -> `slots: 8 (0 running, 8 free);
+> dispatched 0; workers now ~0/4`. `--dry-run --max-workers=4` FORECASTS `dispatched 4` (FHC-G16->slot 0,
+> FHC-G17->slot 1, FHC-G15->slot 2, CT-000->slot 3). The live/dry divergence IS the stale-claim wedge: the
+> `loop/claims/{FHC-G16,FHC-G17,FHC-G15}.claim.json` (slot 0, dead pids 18932/12812/23940) and
+> `CT-000.claim.json` (slot 1, dead pid 11952) read LIVE because `dispatch_ready.claim_live()` tests only a
+> `RESULT.json`'s EXISTENCE, never its packet id, and slots 0/1 hold CT-220/CT-202 RESULTs. RG-23/RG-9
+> anchor-fail (packet files ABSENT).
+> **HEALTH:** heartbeat exactly 1 (27872; the count-2 was this operator's own query shell, pid 35828);
+> operator_runner 1 (38088; likewise); watchdog 0 (DEAD, carried). cargoq UP idle (ping ok, queued 0, running
+> false). Disk 11.65 GB free (above 8 floor, below 15 goal). RAM 3.12 GB free (above 3 floor). No
+> `%TEMP%/look-verify-baseline-*` leaks. `loop/MAIN_SESSION_ACTIVE` ABSENT -> operator loop legitimately
+> running.
+> **OPERATOR ACTION:** health sweep; re-derived landability (none); registry read-only (no flip); ran live
+> dispatch (0, claim wedge re-confirmed); did NOT touch any slot worktree, the dirty files, or resident
+> processes. STATE + log written. Leaving: HEAD `9716b55` + this cycle's commit.
+
 > LATEST GROUND TRUTH [operator 2026-09-15T00:35Z]: 0 RUNNING / 8 FINISHED residue (slots 0-7) / 0
 > landed-this-cycle / 0 unblocked / 0 registry flips / 0 dispatched-live (ran live, dispatched 0). HEAD
 > `23abc46`. Board re-derived by command.

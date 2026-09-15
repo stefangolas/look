@@ -3439,3 +3439,19 @@ uncommitted - left for the orchestrator, no dispatch impact.
   every worker silently falls back to DIRECT cargo (the spike-overlap / 0xc0000409 regime). Starting the
   watchdog is not among the operator's documented health actions, and the duplicate-watchdog hazard is known.
 - START FROM: `loop/watchdog.py`; `loop/watchdog.log`; `loop/watchdog.lock`; `loop/cargoq/server.log`.
+
+## [operator 2026-09-15T00:58Z] stale-claim wedge STILL unaddressed; live dispatch 0 for the 5th consecutive cycle
+
+- WHAT: nothing new this cycle (all prior escalations carried). `dispatch_ready.py --max-workers=4` ran LIVE ->
+  `dispatched 0`, while `--dry-run` forecasts `dispatched 4` (FHC-G16/FHC-G17/FHC-G15/CT-000). The divergence
+  is the carried `claim_live()` bug: `loop/claims/{FHC-G16,FHC-G17,FHC-G15}.claim.json` (slot 0) and
+  `CT-000.claim.json` (slot 1) name dead pids but read LIVE because slots 0/1 hold already-landed CT-220/CT-202
+  `wt/RESULT.json`, and the check tests only a RESULT.json's existence, never its packet id. Every other READY
+  candidate is CT-000-dependent (anchor `\bmod atlas\b` floor 1 vs tree 0) or an absent packet file
+  (RG-23/RG-9). The loop has dispatched 0 since ~23:26Z.
+- WHY HUMAN/ORCHESTRATOR: the three fixes (delete `loop/claims/*.claim.json`; reset/re-fork the finished
+  slots; or fix `dispatch_ready.claim_live`) are all outside the operator's 3-file edit limit and the
+  slot-reset would risk the uncommitted CT-220 work (the 13:58 CT-000 destruction class). This is the single
+  highest-value unblock for the next orchestrator session.
+- START FROM: `loop/dispatch_ready.py` (`claim_live`); `loop/claims/`; `loop/slots/0/wt/RESULT.json` (CT-220);
+  `loop/slots/1/wt/RESULT.json` (CT-202); the carried CT-000 restore+land escalation.
