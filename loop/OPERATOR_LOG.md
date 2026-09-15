@@ -12551,3 +12551,11 @@ Health sweep:
 - STATE (step 6): prepended the `[operator 2026-09-15T23:02Z]` block under "Where we are" and a matching bullet group in "State of the machine, as left".
 - ESCALATIONS (step 7): duplicate re-dispatches (slots 3/4); registry duplicate-row mechanism documented.
 - Leaving: HEAD `91485e0` + this STATE/log/escalation commit. No live worker, slot worktree, or resident process killed; no dirty file touched except the registry bookkeeping.
+
+## [operator 2026-09-15T23:28Z] cycle report
+- AWAY_MODE ON; MAIN_SESSION_ACTIVE absent; operator legitimately ran.
+- Board on entry: 1 RUNNING (slot 2 CT-406 WAITING_CARGO), 7 FINISHED residue; heartbeat exactly 1 (32432, the transient 37232 already gone); watchdog 1 logical (32436/19740); operator_runner 30716; cargoq UP; disk 8.93 GB; RAM 3.66 GB.
+- LANDED (AWAY_MODE skipped-commit): CT-403A-DERIVATIVE-ENCLOSURES. Slot 1 as-delivered commit 1234101, merge f23db93. Scoped check at merged HEAD f23db93: cargo test -p truck123d --test atlas_trace_deriv --locked = 6/6 green (direct cargo; cargoq server env lacks the Python dir; deliberate bypass appended to fallback.log). RESULT -> loop/results/, worktree RESULT.json deleted, ledger row, PACKETS row 391 DONE+LANDED, claim released. Bookkeeping commit 1d01d88.
+- DISPATCH: dispatch_ready --max-workers=4 -> CT-403B-APPROXIMANT-REMAINDER to slot 1 (pid 9372, base 1d01d88); workers ~2/4. RG-23/RG-9 anchor-fail (packet files absent). CT-403C/D, CT-500 blocked on the chain.
+- ESCALATED: duplicate CT-403A implementations in slots 1 and 4 (two different APIs, packet freezes no type names); landed slot 1, discarded slot 4's untracked work.
+- Did NOT touch: slot 2's live worker, slot 4's residue, FHC-G16 slot 0, cargoq, heartbeat, watchdog.

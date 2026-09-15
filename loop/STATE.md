@@ -75,6 +75,30 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> LATEST GROUND TRUTH [operator 2026-09-15T23:28Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed this
+> cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
+> **CT-403A-DERIVATIVE-ENCLOSURES** (slot 1 as-delivered commit **1234101**, merge **f23db93**). Scoped check at
+> merged HEAD f23db93: `cargo test -p truck123d --test atlas_trace_deriv --locked` = **6/6 green** (direct cargo;
+> cargoq server env lacks the Python dir - deliberate bypass logged to fallback.log). RESULT filed to
+> `loop/results/`, worktree RESULT.json deleted, ledger row appended, registry row 391 flipped DONE+LANDED,
+> claim released. Bookkeeping commit **1d01d88**. **DISK-FREEING UNBLOCK: CT-403A was the Wave-4 tube-tranche
+> gate** - CT-403B dispatched to slot 1 (pid 9372, base 1d01d88) by `dispatch_ready --max-workers=4`;
+> CT-403C/D and CT-500 now form the remaining dependency chain.
+> **NEW ESCALATION (duplicate dispatch):** slots 1 and 4 BOTH held a FINISHED, DONE, skipped-commit CT-403A
+> with two DIFFERENT implementations (slot 1: `DerivativeEnclosure<ORDER>` + `RationalSpline::split_span`,
+> 673 src lines; slot 4: `TraceSpanDerivatives<ORDER>` + `TraceSpline`, 510 src lines). Neither is in HEAD;
+> the packet does NOT freeze type names, so both satisfy the contract. Landed slot 1 (canonical/earlier
+> dispatch); **slot 4's independent implementation was DISCARDED** - its untracked
+> `truck123d/src/atlas/trace_deriv.rs` + `truck123d/tests/atlas_trace_deriv.rs` are still in `loop/slots/4/wt/`.
+> A human should confirm slot-1's API is the one CT-403B/C/D/CT-500 consume; if slot 4's was intended, revert
+> f23db93/1d01d88 and land slot 4. Slot 4 will be re-forked (and its duplicate lost) on its next dispatch.
+> Board: slot 1 RUNNING CT-403B pid 9372; slot 2 WAITING_CARGO CT-406 pid 3616; slots 0 (FHC-G16
+> DONE_WITH_SPEC_GAP, do-not-land, carried), 3 (CT-402C landed residue), 4 (CT-403A dup residue), 5 (CT-404
+> landed residue), 6 (FHC-G15 landed residue), 7 (CT-310 landed residue) FINISHED. cargoq UP (running slot 2's
+> clippy); heartbeat exactly 1 (32432); watchdog 1 logical (32436 parent of 19740); operator_runner 30716;
+> disk 8.93 GB free (above 8 floor, below 15 goal); RAM 3.66 GB. RG-23/RG-9 remain anchor-fail (packet files
+> absent).
+
 > LATEST GROUND TRUTH [operator 2026-09-15T23:02Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **2 landed
 > this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff, bookkept):
 > **CT-402C-PROJECTION-COVERAGE-JUNCTIONS** (slot 3, commit 3b7dd53, merge **d17f575**) and
