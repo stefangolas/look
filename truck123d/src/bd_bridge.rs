@@ -615,18 +615,20 @@ pub struct FoldDispatchStats {
 pub struct Facts {
     /// The solid count (every part anywhere in the tree).
     pub solid_count: u64,
-    /// The volume of the measured top node, following the recorded OCC
-    /// compound semantics the reference was measured with: a group's volume
-    /// is the sum over its *immediate child parts only* (nested groups
-    /// contribute nothing); a part's volume is its own; a boolean row is the
-    /// PRODUCT's certified volume (the landed MONO-6 contact-cover
-    /// certificate), never the base operand's.
+    /// The volume of the measured top node: a group's volume is the interval
+    /// sum over ALL of its descendant parts (nested groups expand recursively,
+    /// so a nested group contributes its own descendants' sum, never zero); a
+    /// part's volume is its own; a boolean row is the PRODUCT's certified
+    /// volume (the landed MONO-6 contact-cover certificate), never the base
+    /// operand's. The scalar value is the midpoint of `volume_bracket`.
     pub volume: f64,
     /// The interval-valued volume fact of the measured top node (MONO-8,
     /// theory statement section 5): a certified boolean node carries the
     /// solver's bracket `[V_lo, V_hi]`; a scalar node carries the degenerate
-    /// interval `[V, V]`; a group aggregates interval sums over its immediate
-    /// children. `volume` is this bracket's midpoint.
+    /// interval `[V, V]`; a group aggregates interval sums over ALL of its
+    /// descendant parts (nested groups expand recursively; an empty group
+    /// contributes the degenerate zero `[0, 0]`). `volume` is this bracket's
+    /// midpoint.
     pub volume_bracket: [f64; 2],
     /// The axis-aligned bounding box of every part in the tree, `[min, max]`.
     pub bbox: [[f64; 3]; 2],
@@ -658,9 +660,11 @@ pub struct Facts {
 
 /// The measured facts of one immediate child of a group top node. The
 /// arithmetic is the aggregate path's (`count_and_union` / `top_volume`): a
-/// nested group's row reports its immediate-child aggregate, exactly as the
-/// aggregate rule weights it. `label` is the child's recorded metadata, when
-/// present.
+/// nested group's row reports its own recursive descendant aggregate, exactly
+/// as the aggregate rule weights it, and carries its own `rows` sub-list
+/// (one entry per immediate child) so the nested structure is exposed. A part
+/// (or boolean, or fillet) row carries no sub-list. `label` is the child's
+/// recorded metadata, when present.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RowFacts {
     /// The child's recorded label, when present.
@@ -668,10 +672,16 @@ pub struct RowFacts {
     pub label: Option<String>,
     /// The child's solid count (every part in the child's subtree).
     pub solid_count: u64,
-    /// The child's measured volume (the aggregate rule).
+    /// The child's measured volume (the aggregate rule: recursive for a
+    /// nested group).
     pub volume: f64,
     /// The child's world axis-aligned bounding box, `[min, max]`.
     pub bbox: [[f64; 3]; 2],
+    /// The child's own per-row breakdown when the child is a group: one entry
+    /// per IMMEDIATE grandchild, in script order. `None` for a part, boolean
+    /// or fillet child (a nested group appears as ONE row at each level).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rows: Option<Vec<RowFacts>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -4634,10 +4644,11 @@ fn fillet_refusal_to_refusal(refusal: FilletRefusal) -> Refusal {
 }
 
 /// The top node's recorded metadata plus, for a group top node, the per-row
-/// breakdown of its IMMEDIATE children. The breakdown is an addition only: it
-/// recomputes each child with the same aggregate arithmetic and never changes
-/// the top-level facts. A part top node carries no rows; a boolean top node
-/// carries no metadata.
+/// breakdown of its IMMEDIATE children (each nested group row carrying its own
+/// recursive aggregate and its own `rows` sub-list). The breakdown is an
+/// addition only: it recomputes each child with the same aggregate arithmetic
+/// and never changes the top-level facts. A part top node carries no rows; a
+/// boolean top node carries no metadata.
 fn top_metadata(
     root: &TreeNode,
 ) -> Result<(Option<String>, Option<String>, Option<Vec<RowFacts>>), Refusal> {
@@ -4659,24 +4670,33 @@ fn top_metadata(
     }
 }
 
-/// One immediate child's row facts, using the aggregate path's arithmetic.
+/// One immediate child's row facts, using the aggregate path's arithmetic. A
+/// group child recurses so its row carries its own descendant aggregate and
+/// its own `rows` sub-list; every other child carries no sub-list.
 fn child_row_facts(node: &TreeNode) -> Result<RowFacts, Refusal> {
     let mut count = 0u64;
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     count_and_union(node, &mut count, &mut min, &mut max)?;
     let volume = top_volume(node)?;
-    let label = match node {
-        TreeNode::Part { part } => part.label.clone(),
-        TreeNode::Group { label, .. } => label.clone(),
-        TreeNode::Boolean { .. } => None,
-        TreeNode::Fillet { .. } => None,
+    let (label, rows) = match node {
+        TreeNode::Part { part } => (part.label.clone(), None),
+        TreeNode::Group { group, label, .. } => {
+            let mut sub = Vec::with_capacity(group.len());
+            for child in group {
+                sub.push(child_row_facts(child)?);
+            }
+            (label.clone(), Some(sub))
+        }
+        TreeNode::Boolean { .. } => (None, None),
+        TreeNode::Fillet { .. } => (None, None),
     };
     Ok(RowFacts {
         label,
         solid_count: count,
         volume,
         bbox: [min, max],
+        rows,
     })
 }
 
@@ -5212,12 +5232,12 @@ fn boolean_fold_volume(node: &TreeNode) -> Result<membership::FoldVolumeCertific
     .map_err(boolean_volume_refusal_to_refusal)
 }
 
-/// The measured volume of a top node: a group sums only its immediate child
-/// parts (nested groups contribute nothing, mirroring the OCC `Compound`
-/// measurement the reference was recorded with); a part is its own volume;
-/// a boolean row is the PRODUCT's certified volume (never the base
-/// operand's). The scalar value is the midpoint of [`top_volume_bracket`]
-/// (identical to the scalar measurement whenever the bracket is degenerate).
+/// The measured volume of a top node: a group sums ALL of its descendant
+/// parts recursively (a nested group contributes its own descendants' sum,
+/// never zero); a part is its own volume; a boolean row is the PRODUCT's
+/// certified volume (never the base operand's). The scalar value is the
+/// midpoint of [`top_volume_bracket`] (identical to the scalar measurement
+/// whenever the bracket is degenerate).
 fn top_volume(node: &TreeNode) -> Result<f64, Refusal> {
     let [lo, hi] = top_volume_bracket(node)?;
     Ok(if lo == hi { lo } else { 0.5 * (lo + hi) })
@@ -5225,11 +5245,11 @@ fn top_volume(node: &TreeNode) -> Result<f64, Refusal> {
 
 /// The interval-valued volume fact of a node (MONO-8, theory statement section
 /// 5). A scalar node carries the degenerate interval `[V, V]`; a group
-/// aggregates interval sums over its immediate children (a nested group
-/// contributes nothing, matching the aggregate rule); a certified
-/// `Swept x Swept` boolean carries the solver's bracket; a canonical boolean
-/// carries the PRODUCT's volume as a degenerate interval (RG-4: never the
-/// base operand's).
+/// aggregates interval sums over ALL of its descendant parts (nested groups
+/// expand recursively; an empty group contributes the degenerate zero
+/// `[0, 0]`); a certified `Swept x Swept` boolean carries the solver's
+/// bracket; a canonical boolean carries the PRODUCT's volume as a degenerate
+/// interval (RG-4: never the base operand's).
 fn top_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
     match node {
         TreeNode::Part { part } => {
@@ -5259,17 +5279,16 @@ fn top_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
             top_volume_bracket(&fillet.base)
         }
         TreeNode::Group { group, .. } => {
+            // Interval addition is the composition rule: brackets stay sound
+            // and widths add. Nested groups expand, so every descendant part
+            // contributes its own certified bracket; an empty group is the
+            // legitimate empty sum `[0, 0]`.
             let mut lo = 0.0;
             let mut hi = 0.0;
             for child in group {
-                match child {
-                    TreeNode::Part { .. } | TreeNode::Boolean { .. } | TreeNode::Fillet { .. } => {
-                        let [clo, chi] = top_volume_bracket(child)?;
-                        lo += clo;
-                        hi += chi;
-                    }
-                    TreeNode::Group { .. } => {}
-                }
+                let [clo, chi] = top_volume_bracket(child)?;
+                lo += clo;
+                hi += chi;
             }
             Ok([lo, hi])
         }
