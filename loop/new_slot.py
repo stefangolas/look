@@ -163,11 +163,12 @@ def main():
         # contract.
         print(f"Slot {args.slot} worktree exists at {wt}; resetting branch {args.branch} to {base_ref}")
         release_orphaned_branch(args.branch, wt)
-        # Clean BEFORE the checkout: a previous dispatch leaves untracked
-        # PACKET.md/CONTEXT.md artifacts, and `checkout -B` aborts when the
-        # incoming branch tracks files with those names -- the recorded
-        # "untracked working tree files would be overwritten" loop (the
-        # clean below never ran because checkout failed first).
+        # ORDER IS LOAD-BEARING: reset --hard FIRST (clears TRACKED
+        # modifications - a dead run's modified PACKET.md aborts
+        # `checkout -B` with "Please commit your changes", paid
+        # 2026-09-14 ~22:30 when it blocked CT-201's dispatch), THEN
+        # clean (untracked), THEN checkout -B on an unobstructed tree.
+        git(wt, 'reset', '--hard', base_ref)
         git(wt, 'clean', '-fdx', '-e', 'target')
         res = git(wt, 'checkout', '-B', args.branch, base_ref)
         if res.returncode != 0:
