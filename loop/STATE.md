@@ -10423,3 +10423,19 @@ door spot-check) - file attempt evidence under the new convention;
 (5) cascade the wave; (6) census R4; (7) register + v0.2.0 tag +
 announce on issue #3 (the wgpu-256-MiB reporter: fixed on main since
 ae616ba, ships with v0.2.0).
+> LATEST GROUND TRUTH [main session, 2026-09-14T22:45 local]: THE LOOP IS HEALTHY AND 4-WIDE.
+> Landed tonight by the main session (all scoped-verified at merged HEAD): CT-202-GRAPH-CORE
+> (04f971a, 10/10), CT-220-INTEGRATE-FOLD (cf2d03f, 6/6), CT-101-SELECTOR-SEMANTICS (95d3e56,
+> 18/18), and CT-000-ATLAS-CONTRACT-SHIM (aa8d6e2, 19/19) - THE WAVE BASE. The Contact Atlas
+> frontier is OPEN: FHC-G16 + CT-103 + CT-200 + CT-300 RUNNING (4/4 cap); CT-201 + CT-102 queue
+> for freed slots. Machinery: cargoq on hardened code (Job Object tree-kill, RAM gate 3.0 GB,
+> exclusive bind) - NOTE the RAM gate HOLDS jobs below 3 GB free; machine idle baseline ~2.5-4 GB
+> (owner may want to trim steam/signal/dropbox/webview residents). Watchdog live (pid 23004,
+> lock restored after an accidental delete - restarts self via runner guard now). Operator
+> runner: AWAY_MODE armed (charter extends to skipped-commit landings), MAIN_SESSION_ACTIVE
+> fresh = infra-only cycles (cargoq/watchdog restarts NEVER gated - paid once, fixed 4a805c6).
+> new_slot fix: reset --hard BEFORE clean/checkout -B (tracked-modified PACKET.md aborted
+> CT-201's re-fork, paid 042f2e7). Next adjudications when workers finish: CT-103/CT-200/CT-300
+> + FHC-G16 (attempt 2; first was SPEC_GAP). CT-000 recovery payload now OBSOLETE (fresh worker
+> redelivered + landed). Remaining docket after tonight: CT-100/102/103-if-not-done/201/203,
+> CT-210, CT-300-integrate (310), Wave 4 authoring, CT-500 battery.

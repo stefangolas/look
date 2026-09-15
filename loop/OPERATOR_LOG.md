@@ -12438,3 +12438,4 @@ Health sweep:
 - ESCALATIONS (step 7): one new - main session active but MAIN_SESSION_ACTIVE lock absent (stood down).
 - Leaving: HEAD `4dc22bc` + this cycle's STATE/log/escalation commit; no slot worktree, dirty file, or
   resident process touched.
+
