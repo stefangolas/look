@@ -818,9 +818,9 @@ fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             trim_net,
             tolerance,
         } => {
-            if is_spline_profile_prism(profile, trim_curve, trim_net) {
-                return spline_profile_prism_facts(trim_curve, *amount, *both)
-                    .map(|(volume, _, _)| volume);
+            if trim_net.is_empty() && !trim_curve.is_empty() {
+                let spans = trim_prism_spans(profile, trim_curve, trim_net)?;
+                return spline_prism_facts(&spans, *amount, *both).map(|(volume, _, _)| volume);
             }
             trim_amount_guard(*amount)?;
             crate::python::binding::trim_extrude_solid(
@@ -1406,9 +1406,9 @@ fn solid_local_bbox(solid: &SolidSpec) -> Result<[[f64; 3]; 2], Refusal> {
             trim_net,
             tolerance,
         } => {
-            if is_spline_profile_prism(profile, trim_curve, trim_net) {
-                return spline_profile_prism_facts(trim_curve, *amount, *both)
-                    .map(|(_, bbox, _)| bbox);
+            if trim_net.is_empty() && !trim_curve.is_empty() {
+                let spans = trim_prism_spans(profile, trim_curve, trim_net)?;
+                return spline_prism_facts(&spans, *amount, *both).map(|(_, bbox, _)| bbox);
             }
             trim_amount_guard(*amount)?;
             crate::python::binding::trim_extrude_solid(
@@ -4256,7 +4256,7 @@ fn solid_carrier_class(solid: &SolidSpec) -> CarrierClass {
             trim_net,
             ..
         } => {
-            if is_spline_profile_prism(profile, trim_curve, trim_net) {
+            if trim_prism_spans(profile, trim_curve, trim_net).is_ok() {
                 CarrierClass::Swept
             } else {
                 CarrierClass::Canonical
@@ -5713,42 +5713,39 @@ fn loft_end_caps(
     }
 }
 
-/// The two closed spline sections of one spline-profile prism (the corpus
-/// louvre / `_plate` idiom): the recorded loop and its translation along the
-/// loop-plane normal by the sweep range. `None` when the recorded carrier is
-/// open or degenerate, so the extraction refuses typed rather than
-/// approximating. The prism is exactly the two-station loft between these
-/// sections, so its extracted 2-cycle rides the landed loft side/cap
-/// machinery.
+/// Translates one admitted boundary edge by `t * normal`. Only the line and
+/// spline edges an admitted trimmed-prism ring carries are translated.
+fn offset_profile_edge(edge: &ProfileEdge, normal: [f64; 3], t: f64) -> Option<ProfileEdge> {
+    let shift = [t * normal[0], t * normal[1], t * normal[2]];
+    let move_point = |p: [f64; 3]| [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]];
+    match edge {
+        ProfileEdge::Line { a, b } => Some(ProfileEdge::Line {
+            a: move_point(*a),
+            b: move_point(*b),
+        }),
+        ProfileEdge::Spline { points } => Some(ProfileEdge::Spline {
+            points: points.iter().map(|p| move_point(*p)).collect(),
+        }),
+        _ => None,
+    }
+}
+
+/// The two closed sections of one admitted trimmed prism (the corpus louvre /
+/// `_plate` idiom and the mixed `_sill_cutter` / `_xz_band` side profiles):
+/// the reconstructed boundary ring and its translation along the loop-plane
+/// normal by the sweep range. `None` when the ring is open or degenerate, so
+/// the extraction refuses typed rather than approximating. The prism is
+/// exactly the two-station loft between these sections, so its extracted
+/// 2-cycle rides the landed loft side/cap machinery.
 fn spline_prism_sections(
-    trim_curve: &[[f64; 3]],
+    ring: &[ProfileEdge],
     amount: f64,
     both: bool,
 ) -> Option<Vec<Vec<ProfileEdge>>> {
-    if !amount.is_finite() || amount <= 0.0 {
+    if !amount.is_finite() || amount == 0.0 {
         return None;
     }
-    let mut scale = 0.0f64;
-    for p in trim_curve {
-        for c in p {
-            if !c.is_finite() {
-                return None;
-            }
-            scale = scale.max(c.abs());
-        }
-    }
-    let spans = spline_spans3(trim_curve).ok()?;
-    let first = spans.first()?;
-    let last = spans.last()?;
-    let start = [first.x[0], first.y[0], first.z[0]];
-    let end = [
-        last.x[0] + last.x[1] + last.x[2] + last.x[3],
-        last.y[0] + last.y[1] + last.y[2] + last.y[3],
-        last.z[0] + last.z[1] + last.z[2] + last.z[3],
-    ];
-    if v3_norm(v3_sub(end, start)) > 1.0e-9 * (1.0 + scale) {
-        return None;
-    }
+    let spans = spline_loop_spans(ring).ok()?;
     let area_vec = spline_loop_area_vector(&spans);
     let area = v3_norm(area_vec);
     if !area.is_finite() || area <= 0.0 {
@@ -5756,25 +5753,18 @@ fn spline_prism_sections(
     }
     let normal = [area_vec[0] / area, area_vec[1] / area, area_vec[2] / area];
     let (t_lo, t_hi) = if both {
-        (-amount, amount)
-    } else {
+        (-amount.abs(), amount.abs())
+    } else if amount > 0.0 {
         (0.0, amount)
+    } else {
+        (amount, 0.0)
     };
-    let offset = |t: f64| {
-        vec![ProfileEdge::Spline {
-            points: trim_curve
-                .iter()
-                .map(|p| {
-                    [
-                        p[0] + t * normal[0],
-                        p[1] + t * normal[1],
-                        p[2] + t * normal[2],
-                    ]
-                })
-                .collect(),
-        }]
+    let offset = |t: f64| -> Option<Vec<ProfileEdge>> {
+        ring.iter()
+            .map(|edge| offset_profile_edge(edge, normal, t))
+            .collect()
     };
-    Some(vec![offset(t_lo), offset(t_hi)])
+    Some(vec![offset(t_lo)?, offset(t_hi)?])
 }
 
 /// The local tensor-Bernstein patch 2-cycle of one landed solid carrier. The
@@ -5842,13 +5832,15 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
         // The corpus spline-profile extrude idiom (FHC-TRIM-EXTRUDE-ENVELOPE):
         // `bd.extrude(plane * make_face(bd.Spline(*pts, periodic=True)),
         // amount, both=True)` is a straight ruled sweep of one closed spline
-        // loop along its plane normal. It extracts as the exact two-station
-        // loft between the loop and its normal offset, so the landed loft
-        // side/cap machinery carries its patch 2-cycle and a composition path
-        // (`_plate` cut/fuse, a louvre cutter cut) consumes the same certified
-        // extraction as every other swept carrier. Only the closed
-        // spline-profile shape is admitted; the line-base real-trim carrier
-        // stays outside the extracted vocabulary and refuses typed.
+        // loop along its plane normal. The mixed line+spline side profiles
+        // (`_sill_cutter`, `_xz_band`) are the same straight ruled sweep over
+        // their reconstructed closed boundary ring (FHC-G17). Both extract as
+        // the exact two-station loft between the ring and its normal offset, so
+        // the landed loft side/cap machinery carries the patch 2-cycle and a
+        // composition path consumes the same certified extraction as every
+        // other swept carrier. A genuine interior trim (a line base with a
+        // disconnected trim loop) stays outside the extracted vocabulary and
+        // refuses typed.
         SolidSpec::TrimPrism {
             profile,
             amount,
@@ -5857,10 +5849,9 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             trim_net,
             ..
         } => {
-            if !is_spline_profile_prism(profile, trim_curve, trim_net) {
-                return Err(SweptAdmissionRefusal::ExtractionUnavailable);
-            }
-            let sections = spline_prism_sections(trim_curve, *amount, *both)
+            let ring = trim_prism_ring(profile, trim_curve, trim_net)
+                .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+            let sections = spline_prism_sections(&ring, *amount, *both)
                 .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
             extract_local_patches(&SolidSpec::Loft {
                 sections,
@@ -6307,9 +6298,9 @@ fn solid_mesh(solid: &SolidSpec, deflection: Option<f64>) -> Result<Vec<Triangle
             trim_net,
             tolerance,
         } => {
-            if is_spline_profile_prism(profile, trim_curve, trim_net) {
-                return spline_profile_prism_facts(trim_curve, *amount, *both)
-                    .map(|(_, _, mesh)| mesh);
+            if trim_net.is_empty() && !trim_curve.is_empty() {
+                let spans = trim_prism_spans(profile, trim_curve, trim_net)?;
+                return spline_prism_facts(&spans, *amount, *both).map(|(_, _, mesh)| mesh);
             }
             trim_amount_guard(*amount)?;
             crate::python::binding::trim_extrude_solid(
@@ -6615,34 +6606,80 @@ fn offset_point(p: [f64; 3], n: [f64; 3], t: f64) -> [f64; 3] {
 // prism against a spline-carried shell is the wave-3 boolean frontier and
 // stays a typed refusal at the boolean boundary.
 
-/// Whether a trim-prism row records the corpus spline-profile extrude idiom:
-/// no line base profile, no recorded pullback net, and a closed recorded
-/// spline curve (the base profile). Anything else keeps the landed trim
-/// constructor's own classification and refusal.
-fn is_spline_profile_prism(
+/// The reconstructed closed boundary of an admitted trimmed-prism row.
+///
+/// Two recorded shapes are admitted as an exact prism over a closed planar
+/// boundary:
+///
+///  * the spline-profile extrude idiom (MONO-4): an empty line profile and a
+///    closed recorded spline curve (the corpus periodic outline);
+///  * the mixed boundary: the recorded line edges plus one or more spline runs
+///    whose concatenated samples are `trim_curve` (the corpus `_sill_cutter` /
+///    `_xz_band` side profiles), chained into one closed ring.
+///
+/// A recorded pullback net means the binding's real-trim constructor owns the
+/// row; a boundary the line edges and spline runs cannot chain into one closed
+/// ring (a genuine interior trim loop) is outside the envelope and refuses
+/// typed naming the missing piece.
+fn trim_prism_ring(
     profile: &[ProfileEdge],
     trim_curve: &[[f64; 3]],
     trim_net: &[Vec<f64>],
-) -> bool {
-    profile.is_empty() && trim_net.is_empty() && trim_curve.len() >= 3
-}
-
-/// The realized `(volume, local_bbox, local_mesh)` of one spline-profile
-/// prism row.
-type SplinePrismFacts = (f64, [[f64; 3]; 2], Vec<Triangle>);
-
-/// The exact local facts of the spline-profile extrude idiom: the prism over
-/// the reconstructed closed spline loop, swept along the loop's plane normal.
-/// An open recorded carrier refuses typed (`NonCanonicalCarrier`), never a
-/// bounded guess.
-fn spline_profile_prism_facts(
-    trim_curve: &[[f64; 3]],
-    amount: f64,
-    both: bool,
-) -> Result<SplinePrismFacts, Refusal> {
-    if !amount.is_finite() || amount == 0.0 {
+) -> Result<Vec<ProfileEdge>, Refusal> {
+    if !trim_net.is_empty() {
+        return Err(Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused));
+    }
+    if trim_curve.is_empty() {
         return Err(Refusal::Empty);
     }
+    if profile.is_empty() {
+        // The pure spline-profile idiom records one closed spline curve (the
+        // door appends the closure sample). An open recorded curve is not a
+        // closed base profile and refuses typed, never a bounded guess.
+        let mut scale = 0.0f64;
+        for p in trim_curve {
+            for c in p {
+                if !c.is_finite() {
+                    return Err(Refusal::Empty);
+                }
+                scale = scale.max(c.abs());
+            }
+        }
+        let first = *trim_curve.first().ok_or(Refusal::Empty)?;
+        let last = *trim_curve.last().ok_or(Refusal::Empty)?;
+        if v3_norm(v3_sub(last, first)) > 1.0e-9 * (1.0 + scale) {
+            return Err(Refusal::UnsupportedEnvelope(
+                EnvelopeCase::NonCanonicalCarrier,
+            ));
+        }
+        return Ok(vec![ProfileEdge::Spline {
+            points: trim_curve.to_vec(),
+        }]);
+    }
+    mixed_trim_prism_ring(profile, trim_curve)
+}
+
+/// Whether one recorded line edge joins the two samples `a`-`b` (either
+/// orientation) within `tol`.
+fn line_edge_matches(edge: &ProfileEdge, a: [f64; 3], b: [f64; 3], tol: f64) -> bool {
+    let ProfileEdge::Line { a: ea, b: eb } = edge else {
+        return false;
+    };
+    let forward = v3_norm(v3_sub(*ea, a)) <= tol && v3_norm(v3_sub(*eb, b)) <= tol;
+    let reverse = v3_norm(v3_sub(*ea, b)) <= tol && v3_norm(v3_sub(*eb, a)) <= tol;
+    forward || reverse
+}
+
+/// The mixed line+spline boundary ring: splits the concatenated spline samples
+/// at the segments that coincide with a recorded line edge, then joins the
+/// spline runs and the remaining line edges into one edge list. The result is
+/// oriented and closure-checked by [`spline_loop_spans`]; a genuine interior
+/// trim loop (disconnected from the base boundary) fails that closure and
+/// refuses.
+fn mixed_trim_prism_ring(
+    profile: &[ProfileEdge],
+    trim_curve: &[[f64; 3]],
+) -> Result<Vec<ProfileEdge>, Refusal> {
     let mut scale = 0.0f64;
     for p in trim_curve {
         for c in p {
@@ -6652,19 +6689,103 @@ fn spline_profile_prism_facts(
             scale = scale.max(c.abs());
         }
     }
-    let spans = spline_spans3(trim_curve)?;
-    let first = spans.first().ok_or(Refusal::Empty)?;
-    let last = spans.last().ok_or(Refusal::Empty)?;
-    let start = [first.x[0], first.y[0], first.z[0]];
-    let end = [
-        last.x[0] + last.x[1] + last.x[2] + last.x[3],
-        last.y[0] + last.y[1] + last.y[2] + last.y[3],
-        last.z[0] + last.z[1] + last.z[2] + last.z[3],
-    ];
-    if v3_norm(v3_sub(end, start)) > 1.0e-9 * (1.0 + scale) {
-        return Err(open_smooth_loft());
+    for edge in profile {
+        if let Some((a, b)) = profile_edge_endpoints(edge) {
+            for p in [a, b] {
+                for c in p {
+                    if !c.is_finite() {
+                        return Err(Refusal::Empty);
+                    }
+                    scale = scale.max(c.abs());
+                }
+            }
+        }
     }
-    let area_vec = spline_loop_area_vector(&spans);
+    let tol = 1.0e-9 * (1.0 + scale);
+    // The door closes a recorded spline outline on its first sample; the
+    // appended duplicate is not a boundary segment.
+    let mut points = trim_curve.to_vec();
+    if points.len() >= 2 {
+        let first = points[0];
+        let last = *points.last().ok_or(Refusal::Empty)?;
+        if v3_norm(v3_sub(last, first)) <= tol {
+            points.pop();
+        }
+    }
+    if points.len() < 2 {
+        return Err(Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused));
+    }
+    let mut matched = vec![false; profile.len()];
+    let mut ring: Vec<ProfileEdge> = Vec::new();
+    let mut run_start = 0usize;
+    for i in 0..points.len() - 1 {
+        let a = points[i];
+        let b = points[i + 1];
+        let hit = profile
+            .iter()
+            .enumerate()
+            .find(|(index, edge)| !matched[*index] && line_edge_matches(edge, a, b, tol));
+        let Some((index, _)) = hit else {
+            continue;
+        };
+        if i > run_start {
+            ring.push(ProfileEdge::Spline {
+                points: points[run_start..=i].to_vec(),
+            });
+        }
+        ring.push(profile[index].clone());
+        matched[index] = true;
+        run_start = i + 1;
+    }
+    if points.len() - 1 > run_start {
+        ring.push(ProfileEdge::Spline {
+            points: points[run_start..].to_vec(),
+        });
+    }
+    for (index, edge) in profile.iter().enumerate() {
+        if !matched[index] {
+            ring.push(edge.clone());
+        }
+    }
+    Ok(ring)
+}
+
+/// The exact closed span loop of an admitted trimmed-prism row, or the typed
+/// refusal naming the piece the boundary cannot supply. `spline_loop_spans`
+/// reports a non-canonical carrier for a ring that does not close; the
+/// admission boundary renames that to the constructive refusal so a missing
+/// boundary piece is never a bare envelope case.
+fn trim_prism_spans(
+    profile: &[ProfileEdge],
+    trim_curve: &[[f64; 3]],
+    trim_net: &[Vec<f64>],
+) -> Result<Vec<SpanPoly3>, Refusal> {
+    let ring = trim_prism_ring(profile, trim_curve, trim_net)?;
+    match spline_loop_spans(&ring) {
+        Ok(spans) => Ok(spans),
+        Err(Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)) => {
+            Err(Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// The realized `(volume, local_bbox, local_mesh)` of one trimmed-prism row.
+type SplinePrismFacts = (f64, [[f64; 3]; 2], Vec<Triangle>);
+
+/// The exact local facts of one admitted trimmed-prism row: the prism over the
+/// reconstructed closed boundary loop, swept along the loop's plane normal.
+/// The boundary is supplied already closed (see [`trim_prism_spans`]); a
+/// degenerate or zero-area loop refuses typed, never a bounded guess.
+fn spline_prism_facts(
+    spans: &[SpanPoly3],
+    amount: f64,
+    both: bool,
+) -> Result<SplinePrismFacts, Refusal> {
+    if !amount.is_finite() || amount == 0.0 {
+        return Err(Refusal::Empty);
+    }
+    let area_vec = spline_loop_area_vector(spans);
     let area = v3_norm(area_vec);
     if !area.is_finite() || area <= 0.0 {
         return Err(Refusal::Empty);
@@ -6683,7 +6804,7 @@ fn spline_profile_prism_facts(
 
     // The exact local AABB: the loop's span-extrema box widened along the
     // sweep normal (the sweep parameter is independent of the cross-section).
-    let [b_lo, b_hi] = spline_loop_bbox3(&spans)?;
+    let [b_lo, b_hi] = spline_loop_bbox3(spans)?;
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for (((normal_axis, lo), hi), (b_lo_axis, b_hi_axis)) in normal
@@ -6706,7 +6827,7 @@ fn spline_profile_prism_facts(
 
     // The deterministic swept mesh: the sampled reconstructed loop at the two
     // sweep planes plus the two cap fans (the spline-profile `prism_mesh`).
-    let profile = sample_loop3(&spans);
+    let profile = sample_loop3(spans);
     let count = profile.len();
     if count < 3 {
         return Err(Refusal::Empty);
@@ -16451,7 +16572,9 @@ print(json.dumps([z_row, loft_row]))
 
         // A line base profile with a recorded spline trim and no pullback net
         // is the landed constructor's real-trim carrier: it still refuses the
-        // named pullback gap rather than being read as a spline base profile.
+        // named constructive gap rather than being read as a spline base
+        // profile (FHC-G17: the missing boundary piece is named, not a bare
+        // non-canonical envelope).
         let line_trim = SolidSpec::TrimPrism {
             profile: vec![
                 ProfileEdge::Line {
@@ -16487,7 +16610,7 @@ print(json.dumps([z_row, loft_row]))
             .expect_err("a line-base trim with no pullback net must refuse typed");
         assert!(matches!(
             refusal,
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+            Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused)
         ));
     }
 
