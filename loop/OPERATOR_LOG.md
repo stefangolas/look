@@ -12500,3 +12500,10 @@ Health sweep:
   5.61 GB, which the janitor does NOT cover. **Dispatch is now hard-blocked on disk; escalated - did NOT
   delete the shared cache (owner/staging decision).** HEAD `d11a349`.
 
+
+## [operator 2026-09-15T21:47Z] cycle (AWAY_MODE on; MAIN_SESSION_ACTIVE absent but a MAIN SESSION IS LIVE)
+- HEALTH: heartbeat exactly 1 (pid 32432); operator_runner 1 (32444); watchdog 0 (DEAD, carried). cargoq was DOWN at entry -> RESTARTED detached (ping ok, queued 0, running false). Disk 12.87 GB free (above 8 floor); RAM 4.17 GB (above 3). No look-verify-baseline leaks.
+- ACTIVE MAIN SESSION DETECTED: opencode.exe pid 31272 (started 17:41 local, author of c310c14) + node 37564 are live; loop/MAIN_SESSION_ACTIVE is ABSENT (deleted, tracked-D) so the runner's skip guard did not fire. The session wrote the CT-402A ledger row (ts 21:44:09Z) concurrently with this cycle. STOOD DOWN from all further landings and from live dispatch per the incident directive; did NOT edit STATE.md.
+- LANDED (step 2, skipped-commit DONE): CT-402A-CHART-COVER (slot 3, RESULT DONE, additive new files truck123d/src/atlas/cover.rs + tests/atlas_cover.rs). Operator commit-as-delivered 05297c3, merge --no-ff 00a8e4e, scoped cargo test -p truck123d --test atlas_cover --locked = 5/5 green (exit 0) at merged HEAD. RESULT filed to loop/results/ (already present), worktree RESULT.json deleted, claim released. Ledger row + registry DONE/LANDED note were completed by the main session in parallel.
+- NOT LANDED / ESCALATED: FHC-G16-ADMISSION-PAIRS-NARROW (slot 0, DONE_WITH_SPEC_GAP, carried); FHC-G17-TRIM-PRISM-EXTRUDE-ADMISSION (slot 1, DONE) and CT-310-INTEGRATE-COSUPPORT (slot 7, DONE) both modify truck123d/src/bd_bridge.rs -> same-file collision needing integration judgment; CT-404-ARRANGEMENT (slot 5, RESULT status lowercase "done") -> non-DONE.
+- DISPATCH: NOT run (main session active + heartbeat 32432 cycling = double-dispatch race). RUNNING: slot 2 CT-210 pid 28564 (events 8.6 min, progressing) -> untouched.

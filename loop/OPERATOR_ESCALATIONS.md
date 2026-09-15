@@ -3561,3 +3561,9 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - ALSO ESCALATED (carried): CT-402A-CHART-COVER A2 anchor mismatch (floor 9 vs tree 6) = re-scope, blocks CT-402C/CT-403x/CT-500 Wave-4 remainder; FHC-G16 DONE_WITH_SPEC_GAP 2nd (do-not-land); FHC-G17 oversized verification sweep risk (see STATE watch line).
 
 - UPDATE 2026-09-15 17:5x local: loop/target-shared (5.63 GB) DELETED by the main session - it was inert (server env lacks LOOK_SHARED_TARGET; workers build slot-local) and the 8 GB dispatch floor needed the disk. Consequence: the next dispatch pays a warm build into the slot-local target (the CARGO_TARGET_DIR env for new_slot's warm build also dies at the server for queued runs, so it lands where the worker builds anyway). cargoq restart WITH LOOK_SHARED_TARGET at 0-running remains the proper fix.
+
+## [operator 2026-09-15T21:47Z] judgment items (main session active -> operator stood down)
+1. FHC-G17-TRIM-PRISM-EXTRUDE-ADMISSION (slot 1) and CT-310-INTEGRATE-COSUPPORT (slot 7) are both RESULT DONE with complete uncommitted work, but BOTH modify truck123d/src/bd_bridge.rs. Landing them requires a same-file 3-way merge resolution (semantic integration judgment). Start from: git -C loop/slots/1/wt diff and git -C loop/slots/7/wt diff.
+2. CT-404-ARRANGEMENT (slot 5) RESULT status is lowercase "done" (non-DONE per charter) with complete untracked work (truck123d/src/atlas/arrangement.rs + tests/atlas_arrangement.rs). Needs an explicit DONE confirmation before landing.
+3. FHC-G16-ADMISSION-PAIRS-NARROW (slot 0) DONE_WITH_SPEC_GAP (2nd) - carried, do-not-land.
+4. A MAIN SESSION IS ACTIVE (opencode pid 31272) while loop/MAIN_SESSION_ACTIVE is ABSENT. Refresh/delete the lock so the operator skip guard fires, or stop the operator runner, to prevent operator/main-session races.
