@@ -76,6 +76,16 @@ use self::membership::BooleanVolumeRefusal;
 #[path = "atlas/graph.rs"]
 mod atlas_graph;
 
+// CT-310-INTEGRATE-COSUPPORT: the CT-300 certified planar co-support oracle
+// (`truck123d/src/atlas/cosupport.rs`). The CT-000 spine is frozen and does
+// not declare this Wave-3 leaf, so the integration includes it by path (the
+// CT-220 `atlas_graph` precedent). It names only the landed CT-000 contracts
+// (`crate::atlas::contract`, `crate::atlas::refusal`), which exist in this
+// crate, so it builds unchanged here as the private `atlas_cosupport` module.
+#[allow(dead_code)]
+#[path = "atlas/cosupport.rs"]
+mod atlas_cosupport;
+
 const TAU: f64 = std::f64::consts::TAU;
 
 /// The node count of the equal-spaced trigonometric rule used for the exact
@@ -608,6 +618,18 @@ pub struct FoldDispatchStats {
     pub memo_refines: u64,
     /// Multi-operand Boolean sub-folds actually dispatched.
     pub boolean_dispatches: u64,
+    /// CT-310: candidate pairs the CT-300 co-support oracle certified as
+    /// `Resolved` (positive-area coincident support) summed over the
+    /// dispatches. A resolved pair never reaches the transversality gate.
+    pub cosupport_resolved: u64,
+    /// CT-310: candidate pairs the CT-300 oracle answered
+    /// `UnknownPositiveAreaOverlap` (the typed `CoincidentSupportUncertified`
+    /// admission refusal) summed over the dispatches.
+    pub cosupport_refused: u64,
+    /// CT-310: patches whose shared interface exited the refinement queue
+    /// (Theorem 6 contribution applied analytically) summed over the
+    /// dispatches.
+    pub pairs_exited: u64,
 }
 
 /// CT-100-SCHEDULER-WRAP: the global residual scheduler's per-call
@@ -4457,12 +4479,41 @@ thread_local! {
     static FOLD_MEMO_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FOLD_MEMO_REFINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FOLD_BOOLEAN_DISPATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// CT-310 per-call co-support admission stats. Additive diagnostics only.
+    static FOLD_COSUPPORT_RESOLVED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FOLD_COSUPPORT_REFUSED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FOLD_PAIRS_EXITED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// CT-100 per-call global-scheduler stats. Additive diagnostics only: they
     /// never influence any measured fact or artifact.
     static SCHEDULER_REFINEMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SCHEDULER_GLOBAL_WIDTH: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
     static SCHEDULER_TRACE: std::cell::RefCell<Vec<[f64; 2]>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// CT-310: the pair identity and current sound bracket of the most recent
+    /// `CoincidentSupportUncertified` admission refusal. `refusal_to_pyerr`
+    /// drains it into the typed exception payload; it never influences a
+    /// measured value.
+    static COSUPPORT_DETAIL: std::cell::RefCell<Option<CoSupportDetail>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// CT-310: the pair identity and current sound bracket recorded with a
+/// `CoincidentSupportUncertified` refusal (pre-made judgement 2). The bracket
+/// is the sound `[lo, hi]` the caller held when the pair was refused.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CoSupportDetail {
+    /// The left operand index.
+    left_operand: usize,
+    /// The left patch index.
+    left_patch: usize,
+    /// The right operand index.
+    right_operand: usize,
+    /// The right patch index.
+    right_patch: usize,
+    /// The current sound lower volume bracket bound.
+    bracket_lo: f64,
+    /// The current sound upper volume bracket bound.
+    bracket_hi: f64,
 }
 
 fn reset_cache_counters() {
@@ -4473,9 +4524,13 @@ fn reset_cache_counters() {
     FOLD_MEMO_HITS.with(|cell| cell.set(0));
     FOLD_MEMO_REFINES.with(|cell| cell.set(0));
     FOLD_BOOLEAN_DISPATCHES.with(|cell| cell.set(0));
+    FOLD_COSUPPORT_RESOLVED.with(|cell| cell.set(0));
+    FOLD_COSUPPORT_REFUSED.with(|cell| cell.set(0));
+    FOLD_PAIRS_EXITED.with(|cell| cell.set(0));
     SCHEDULER_REFINEMENTS.with(|cell| cell.set(0));
     SCHEDULER_GLOBAL_WIDTH.with(|cell| cell.set(0.0));
     SCHEDULER_TRACE.with(|cell| cell.borrow_mut().clear());
+    COSUPPORT_DETAIL.with(|cell| *cell.borrow_mut() = None);
 }
 
 /// CT-100: records one boolean-volume certificate's global-scheduler stats into
@@ -4511,6 +4566,42 @@ fn record_memo_hit() {
     FOLD_MEMO_HITS.with(|cell| cell.set(cell.get().saturating_add(1)));
 }
 
+/// CT-310: records one dispatch's co-support admission outcome: the number of
+/// `Resolved` pairs, the number of `Unknown` refusals, and the number of
+/// patches that exited the refinement queue.
+fn record_cosupport_admission(resolved: u64, refused: u64, exited: u64) {
+    FOLD_COSUPPORT_RESOLVED.with(|cell| cell.set(cell.get().saturating_add(resolved)));
+    FOLD_COSUPPORT_REFUSED.with(|cell| cell.set(cell.get().saturating_add(refused)));
+    FOLD_PAIRS_EXITED.with(|cell| cell.set(cell.get().saturating_add(exited)));
+}
+
+/// CT-310: records the pair identity and current sound bracket of one
+/// `CoincidentSupportUncertified` admission refusal. The detail is drained into
+/// the typed exception payload by [`refusal_to_pyerr`].
+fn record_cosupport_refusal(
+    left_operand: usize,
+    left_patch: usize,
+    right_operand: usize,
+    right_patch: usize,
+    bracket: [f64; 2],
+) {
+    COSUPPORT_DETAIL.with(|cell| {
+        *cell.borrow_mut() = Some(CoSupportDetail {
+            left_operand,
+            left_patch,
+            right_operand,
+            right_patch,
+            bracket_lo: bracket[0],
+            bracket_hi: bracket[1],
+        });
+    });
+}
+
+/// CT-310: drains the recorded co-support refusal detail, if any.
+fn take_cosupport_detail() -> Option<CoSupportDetail> {
+    COSUPPORT_DETAIL.with(|cell| cell.borrow_mut().take())
+}
+
 /// CT-220: the current call's fold-dispatch stats.
 fn fold_stats() -> FoldDispatchStats {
     FoldDispatchStats {
@@ -4519,6 +4610,9 @@ fn fold_stats() -> FoldDispatchStats {
         memo_hits: FOLD_MEMO_HITS.with(std::cell::Cell::get),
         memo_refines: FOLD_MEMO_REFINES.with(std::cell::Cell::get),
         boolean_dispatches: FOLD_BOOLEAN_DISPATCHES.with(std::cell::Cell::get),
+        cosupport_resolved: FOLD_COSUPPORT_RESOLVED.with(std::cell::Cell::get),
+        cosupport_refused: FOLD_COSUPPORT_REFUSED.with(std::cell::Cell::get),
+        pairs_exited: FOLD_PAIRS_EXITED.with(std::cell::Cell::get),
     }
 }
 
@@ -5170,7 +5264,8 @@ fn boolean_product_volume(boolean: &BooleanNode) -> Result<f64, Refusal> {
 fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refusal {
     match refusal {
         BooleanVolumeRefusal::TransversalityUncertified
-        | BooleanVolumeRefusal::MembershipIndeterminate => {
+        | BooleanVolumeRefusal::MembershipIndeterminate
+        | BooleanVolumeRefusal::CoincidentSupportUncertified => {
             Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred)
         }
         BooleanVolumeRefusal::NonRegularPatch
@@ -5391,6 +5486,10 @@ pub enum SweptAdmissionRefusal {
     GraphNotInjective,
     /// Coincidence without an exact common-carrier certificate.
     CoincidenceWithoutExactCarrier,
+    /// CT-310: a candidate pair's coincident support could not be certified
+    /// either way (the CT-300 oracle answered `UnknownPositiveAreaOverlap`).
+    /// The typed `CoincidentSupportUncertified` admission refusal.
+    CoincidentSupportUncertified,
     /// The error schedule did not reach the budget within the subdivision cap.
     BudgetExhausted,
 }
@@ -5407,7 +5506,8 @@ fn swept_refusal_to_refusal(stage: SweptAdmissionRefusal) -> Refusal {
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
         }
         SweptAdmissionRefusal::GraphNotInjective
-        | SweptAdmissionRefusal::CoincidenceWithoutExactCarrier => {
+        | SweptAdmissionRefusal::CoincidenceWithoutExactCarrier
+        | SweptAdmissionRefusal::CoincidentSupportUncertified => {
             Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred)
         }
         SweptAdmissionRefusal::BudgetExhausted => Refusal::NumericallyUnresolved {
@@ -5934,6 +6034,61 @@ fn admit_swept_pair(
     let b = extract_patches(&boolean.b)?;
     let a_rows: Vec<Patch> = a.into_iter().map(|(row, _)| row).collect();
     let b_rows: Vec<Patch> = b.into_iter().map(|(row, _)| row).collect();
+    // CT-310: the co-support oracle runs FIRST (pre-made judgement 1). A pure
+    // antiparallel abutting interface answers analytically and never reaches
+    // the transversality gate; an uncertifiable pair refuses typed with the
+    // pair identity; every other family flows to the landed gate unchanged.
+    match membership::cosupport_admit(&[a_rows.clone(), b_rows.clone()], boolean.mode) {
+        Ok(Some(outcome)) => {
+            let [bracket_lo, bracket_hi] = outcome.bracket;
+            let value = 0.5 * (bracket_lo + bracket_hi);
+            let width = bracket_hi - bracket_lo;
+            let base = outcome
+                .operand_brackets
+                .first()
+                .copied()
+                .unwrap_or([0.0, 0.0]);
+            let volume_a = 0.5 * (base[0] + base[1]);
+            let volume_b = outcome
+                .operand_brackets
+                .get(1)
+                .copied()
+                .map(|bounds| 0.5 * (bounds[0] + bounds[1]))
+                .unwrap_or(0.0);
+            return Ok(membership::BooleanVolumeCertificate {
+                bracket_lo,
+                bracket_hi,
+                value,
+                width,
+                relative_width: if volume_a.abs() > 0.0 {
+                    width / volume_a.abs()
+                } else {
+                    0.0
+                },
+                volume_a,
+                volume_b,
+                intersection_lo: 0.0,
+                intersection_hi: 0.0,
+                bbox_lo: [0.0; 3],
+                bbox_hi: [0.0; 3],
+                bbox_margin: None,
+                solid_count: 1,
+                broad_phase_pairs: a_rows.len().saturating_mul(b_rows.len()),
+                excluded_pairs: outcome.exited_patches as usize,
+                clear_cells: 0,
+                contact_cells: 0,
+                max_depth: 0,
+                cover_cells: 0,
+                phases: [0, 0, 0],
+                scheduler: SchedulerStats::default(),
+            });
+        }
+        Ok(None) => {}
+        Err(membership::BooleanVolumeRefusal::CoincidentSupportUncertified) => {
+            return Err(SweptAdmissionRefusal::CoincidentSupportUncertified);
+        }
+        Err(_) => {}
+    }
     let options = membership::BooleanVolumeOptions::default();
     match membership::certify_boolean_volume(&a_rows, &b_rows, &options) {
         Ok(certificate) => Ok(certificate),
@@ -9201,6 +9356,12 @@ pub mod membership {
         /// gate was met. The current sound bracket is reported through the
         /// scheduler observability surface; the tolerance is never widened.
         RefinementBudgetExceeded,
+        /// CT-310 (spec §5, `CoincidentSupportUncertified`): a candidate pair
+        /// the CT-300 co-support oracle answered `UnknownPositiveAreaOverlap`.
+        /// The pair identity and current sound bracket ride the recorded
+        /// [`CoSupportDetail`] into the typed exception payload; the pair is
+        /// never silently deferred into refinement.
+        CoincidentSupportUncertified,
     }
 
     impl From<MembershipRefusal> for BooleanVolumeRefusal {
@@ -12172,6 +12333,405 @@ pub mod membership {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // CT-310-INTEGRATE-COSUPPORT -- the CT-300 co-support-first admission.
+    //
+    // Pre-made judgement 1 (frozen): the co-support oracle runs FIRST on the
+    // candidate pairs the broad phase leaves, THEN the transversality gate on
+    // what remains. A pair the oracle certifies `Resolved` with antiparallel
+    // orientation is an abutting interface: Theorem 6 gives it exactly zero
+    // flux for union/intersection and the A copy for difference, so the shared
+    // interface exits the refinement queue and the operands' own volumes answer
+    // the fold analytically. A pair the oracle cannot certify is the typed
+    // `CoincidentSupportUncertified` refusal (never a silent deferral).
+    // `NoPositiveAreaOverlap` (including a coplanar zero-area touch) is
+    // harmless; a distinct-plane pair is harmless only when the patches meet
+    // on their boundaries, so a positive-length crossing falls back to the
+    // landed path unchanged.
+    // -----------------------------------------------------------------------
+
+    /// The absolute plane/overlap length tolerance the co-support certificate
+    /// is read at (the CT-300 oracle's length tolerance).
+    const COSUPPORT_LENGTH_TOL: f64 = 1.0e-9;
+    /// The angle tolerance bounding a certified normal's drift from an exact
+    /// parallel/antiparallel before the answer degrades to `Unknown`.
+    const COSUPPORT_ANGLE_TOL: f64 = 1.0e-9;
+    /// The degeneracy floor of the plane-intersection line direction.
+    const COSUPPORT_DIR_TOL: f64 = 1.0e-18;
+    /// The positive-length floor of a genuine patch crossing along the
+    /// plane-intersection line (below it the contact is a boundary touch).
+    const COSUPPORT_LINE_TOL: f64 = 1.0e-9;
+
+    /// CT-310: the analytic outcome of one co-support-first fold admission.
+    pub struct CosupportOutcome {
+        /// The number of candidate pairs certified `Resolved`.
+        pub resolved_pairs: u64,
+        /// The number of patches whose shared interface exited the queue.
+        pub exited_patches: u64,
+        /// The analytic boolean volume bracket of the operand set.
+        pub bracket: [f64; 2],
+        /// The per-operand own-volume brackets, in recorded order.
+        pub operand_brackets: Vec<[f64; 2]>,
+        /// The per-operand own-volume midpoints, in recorded order.
+        pub operand_volumes: Vec<f64>,
+    }
+
+    /// The unit vector in the direction of `v`, or `None` when degenerate.
+    fn cs_unit3(v: [f64; 3]) -> Option<[f64; 3]> {
+        let length = super::v3_norm(v);
+        if length > 0.0 && length.is_finite() {
+            Some([v[0] / length, v[1] / length, v[2] / length])
+        } else {
+            None
+        }
+    }
+
+    /// The scaled vector `s * v`.
+    fn cs_scale3(v: [f64; 3], s: f64) -> [f64; 3] {
+        [v[0] * s, v[1] * s, v[2] * s]
+    }
+
+    /// The sum `a + b`.
+    fn cs_add3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+        [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+    }
+
+    /// CT-310: the affine planar region of one extracted patch row, or `None`
+    /// when the row is not a certified planar unit-weight patch. The frame is
+    /// read from the control-net corners; the certificate then confirms every
+    /// control point lies on that plane within the length tolerance.
+    fn patch_planar_region(
+        row: &VolumeRow,
+        id: u64,
+    ) -> Option<super::atlas_cosupport::PlanarRegion> {
+        let rows = row.numerator.len();
+        let cols = row.numerator.first().map_or(0, Vec::len);
+        if rows < 2 || cols < 2 || row.weights.len() != rows {
+            return None;
+        }
+        if row.weights.iter().flatten().any(|weight| *weight != 1.0) {
+            return None;
+        }
+        let c00 = *row.numerator.first()?.first()?;
+        let c10 = *row.numerator.get(rows - 1)?.first()?;
+        let c01 = *row.numerator.first()?.get(cols - 1)?;
+        let axis_u = cs_unit3(super::v3_sub(c10, c00))?;
+        let axis_v = cs_unit3(super::v3_sub(c01, c00))?;
+        let control: Vec<[f64; 3]> = row.numerator.iter().flatten().copied().collect();
+        let region = super::atlas_cosupport::PlanarRegion {
+            id,
+            origin: c00,
+            axis_u,
+            axis_v,
+            domain: [[0.0, 1.0], [0.0, 1.0]],
+            control,
+        };
+        let certificate =
+            super::atlas_cosupport::planarity_certificate(&region, COSUPPORT_LENGTH_TOL)?;
+        if certificate.certified {
+            Some(region)
+        } else {
+            None
+        }
+    }
+
+    /// CT-310: the interval of the line `p0 + t d` that lies inside `region`'s
+    /// unit parameter square, or `None` when the line misses it. `d` is the
+    /// plane-intersection direction, so it lies in the region's plane.
+    fn region_line_interval(
+        region: &super::atlas_cosupport::PlanarRegion,
+        p0: [f64; 3],
+        d: [f64; 3],
+    ) -> Option<[f64; 2]> {
+        let offset = super::v3_sub(p0, region.origin);
+        let a0 = super::v3_dot(offset, region.axis_u);
+        let b0 = super::v3_dot(offset, region.axis_v);
+        let da = super::v3_dot(d, region.axis_u);
+        let db = super::v3_dot(d, region.axis_v);
+        let mut lo = f64::NEG_INFINITY;
+        let mut hi = f64::INFINITY;
+        for (value, direction) in [(a0, da), (b0, db)] {
+            if direction.abs() < COSUPPORT_DIR_TOL {
+                if value < -COSUPPORT_LINE_TOL || value > 1.0 + COSUPPORT_LINE_TOL {
+                    return None;
+                }
+            } else {
+                let t1 = (0.0 - value) / direction;
+                let t2 = (1.0 - value) / direction;
+                lo = lo.max(t1.min(t2));
+                hi = hi.min(t1.max(t2));
+            }
+        }
+        if lo <= hi { Some([lo, hi]) } else { None }
+    }
+
+    /// CT-310: whether two certified planar patches with distinct planes meet
+    /// in a positive-length curve (a genuine transversal contact). A
+    /// boundary-only touch returns `false`.
+    fn distinct_patches_cross(
+        a: &super::atlas_cosupport::PlanarRegion,
+        b: &super::atlas_cosupport::PlanarRegion,
+    ) -> bool {
+        let (Some(na), Some(nb)) = (a.normal(), b.normal()) else {
+            return true;
+        };
+        let d = super::v3_cross(na, nb);
+        let denom = super::v3_dot(d, d);
+        if !(denom > COSUPPORT_DIR_TOL) {
+            return true;
+        }
+        let da = super::v3_dot(na, a.origin);
+        let db = super::v3_dot(nb, b.origin);
+        let p0 = cs_scale3(
+            cs_add3(
+                cs_scale3(super::v3_cross(nb, d), da),
+                cs_scale3(super::v3_cross(d, na), db),
+            ),
+            1.0 / denom,
+        );
+        let (Some(ia), Some(ib)) = (
+            region_line_interval(a, p0, d),
+            region_line_interval(b, p0, d),
+        ) else {
+            return false;
+        };
+        let overlap_lo = ia[0].max(ib[0]);
+        let overlap_hi = ia[1].min(ib[1]);
+        if overlap_hi - overlap_lo <= COSUPPORT_LINE_TOL {
+            return false;
+        }
+        // A crossing that runs along either patch's domain boundary edge is a
+        // measure-zero touch (the abutting-solid edge case), not a genuine
+        // transversal contact.
+        !line_on_boundary(a, p0, d) && !line_on_boundary(b, p0, d)
+    }
+
+    /// CT-310: whether the plane-intersection line `p0 + t d` lies along a
+    /// boundary edge of `region`'s unit parameter square (a parallel line at a
+    /// constant coordinate `0` or `1`).
+    fn line_on_boundary(
+        region: &super::atlas_cosupport::PlanarRegion,
+        p0: [f64; 3],
+        d: [f64; 3],
+    ) -> bool {
+        let offset = super::v3_sub(p0, region.origin);
+        let a0 = super::v3_dot(offset, region.axis_u);
+        let b0 = super::v3_dot(offset, region.axis_v);
+        let da = super::v3_dot(d, region.axis_u);
+        let db = super::v3_dot(d, region.axis_v);
+        let on_edge = |value: f64, direction: f64| {
+            direction.abs() < COSUPPORT_DIR_TOL
+                && (value.abs() < COSUPPORT_LINE_TOL || (value - 1.0).abs() < COSUPPORT_LINE_TOL)
+        };
+        on_edge(a0, da) || on_edge(b0, db)
+    }
+
+    /// CT-310: the co-support-first admission of one operand set.
+    ///
+    /// Returns `Ok(Some(outcome))` when every candidate pair the broad phase
+    /// leaves is a certified antiparallel abutting interface (a measure-zero
+    /// contact): the operands' own volumes answer the fold analytically.
+    /// Returns `Ok(None)` when the landed path must own the pair family.
+    /// Returns the typed `CoincidentSupportUncertified` refusal when the
+    /// oracle cannot certify a pair either way, recording the pair identity and
+    /// the current sound bracket.
+    pub fn cosupport_admit(
+        operands_rows: &[Vec<VolumeRow>],
+        mode: ModeValue,
+    ) -> Result<Option<CosupportOutcome>, BooleanVolumeRefusal> {
+        use crate::atlas::contract::{
+            CandidatePair, CoSupportAnswer, CoSupportOracle, Orientation,
+        };
+        if operands_rows.len() < 2 {
+            return Ok(None);
+        }
+        let mut operand_brackets: Vec<[f64; 2]> = Vec::with_capacity(operands_rows.len());
+        for rows in operands_rows {
+            operand_brackets.push(own_volume_bracket(rows)?);
+        }
+        let mut oracle = super::atlas_cosupport::PlanarCoSupportOracle::new(COSUPPORT_LENGTH_TOL)
+            .with_angle_tolerance(COSUPPORT_ANGLE_TOL);
+        let mut regions: Vec<Vec<Option<super::atlas_cosupport::PlanarRegion>>> =
+            Vec::with_capacity(operands_rows.len());
+        let mut next_id = 1u64;
+        for rows in operands_rows {
+            let mut per_patch = Vec::with_capacity(rows.len());
+            for row in rows {
+                match patch_planar_region(row, next_id) {
+                    Some(region) => {
+                        oracle.insert(region.clone());
+                        next_id += 1;
+                        per_patch.push(Some(region));
+                    }
+                    None => per_patch.push(None),
+                }
+            }
+            regions.push(per_patch);
+        }
+        let parsed: Vec<Vec<Patch>> = operands_rows
+            .iter()
+            .map(|rows| {
+                rows.iter()
+                    .map(parse_patch)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(BooleanVolumeRefusal::from)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let unit = ParamCell::unit();
+        let mut resolved: u64 = 0;
+        for k in 0..parsed.len() {
+            for l in (k + 1)..parsed.len() {
+                for i in 0..parsed[k].len() {
+                    for j in 0..parsed[l].len() {
+                        if ranges_separate(&parsed[k][i], &unit, &parsed[l][j], &unit) {
+                            continue;
+                        }
+                        let (Some(region_a), Some(region_b)) =
+                            (regions[k][i].as_ref(), regions[l][j].as_ref())
+                        else {
+                            return Ok(None);
+                        };
+                        let (Some(cert_a), Some(cert_b)) = (
+                            super::atlas_cosupport::planarity_certificate(
+                                region_a,
+                                COSUPPORT_LENGTH_TOL,
+                            ),
+                            super::atlas_cosupport::planarity_certificate(
+                                region_b,
+                                COSUPPORT_LENGTH_TOL,
+                            ),
+                        ) else {
+                            return Ok(None);
+                        };
+                        if !cert_a.certified || !cert_b.certified {
+                            return Ok(None);
+                        }
+                        match super::atlas_cosupport::relate_planes(
+                            &cert_a,
+                            &cert_b,
+                            COSUPPORT_LENGTH_TOL,
+                            COSUPPORT_ANGLE_TOL,
+                        ) {
+                            super::atlas_cosupport::PlaneRelation::Coincident { .. } => {
+                                let answer = oracle.answer(CandidatePair {
+                                    left: region_a.id,
+                                    right: region_b.id,
+                                });
+                                match answer {
+                                    CoSupportAnswer::Resolved { orientations, .. } => {
+                                        let antiparallel = orientations.iter().all(|orientation| {
+                                            *orientation == Orientation::Opposite
+                                        });
+                                        if !antiparallel {
+                                            // A parallel duplicated face is not
+                                            // the abutting unlock; the landed
+                                            // path owns it.
+                                            return Ok(None);
+                                        }
+                                        resolved += 1;
+                                    }
+                                    CoSupportAnswer::NoPositiveAreaOverlap => {
+                                        // Coplanar but zero-area overlap: a
+                                        // measure-zero touch, harmless.
+                                    }
+                                    CoSupportAnswer::UnknownPositiveAreaOverlap => {
+                                        super::record_cosupport_refusal(
+                                            k,
+                                            i,
+                                            l,
+                                            j,
+                                            current_cosupport_bracket(&operand_brackets, mode),
+                                        );
+                                        super::record_cosupport_admission(0, 1, 0);
+                                        return Err(
+                                            BooleanVolumeRefusal::CoincidentSupportUncertified,
+                                        );
+                                    }
+                                }
+                            }
+                            super::atlas_cosupport::PlaneRelation::Uncertain => {
+                                super::record_cosupport_refusal(
+                                    k,
+                                    i,
+                                    l,
+                                    j,
+                                    current_cosupport_bracket(&operand_brackets, mode),
+                                );
+                                super::record_cosupport_admission(0, 1, 0);
+                                return Err(BooleanVolumeRefusal::CoincidentSupportUncertified);
+                            }
+                            super::atlas_cosupport::PlaneRelation::Distinct => {
+                                if distinct_patches_cross(region_a, region_b) {
+                                    return Ok(None);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if resolved == 0 {
+            return Ok(None);
+        }
+        let bracket = match mode {
+            ModeValue::Add => {
+                let mut lo = 0.0;
+                let mut hi = 0.0;
+                for bounds in &operand_brackets {
+                    lo += bounds[0];
+                    hi += bounds[1];
+                }
+                [lo, hi]
+            }
+            ModeValue::Intersect => [0.0, 0.0],
+            ModeValue::Subtract => operand_brackets.first().copied().unwrap_or([0.0, 0.0]),
+        };
+        let exited = resolved.saturating_mul(2);
+        super::record_cosupport_admission(resolved, 0, exited);
+        let operand_volumes = operand_brackets
+            .iter()
+            .map(|bounds| 0.5 * (bounds[0] + bounds[1]))
+            .collect();
+        Ok(Some(CosupportOutcome {
+            resolved_pairs: resolved,
+            exited_patches: exited,
+            bracket,
+            operand_brackets,
+            operand_volumes,
+        }))
+    }
+
+    /// CT-310: the current sound boolean-volume bracket the refusal payload
+    /// carries, from the per-operand own-volume brackets.
+    fn current_cosupport_bracket(operand_brackets: &[[f64; 2]], mode: ModeValue) -> [f64; 2] {
+        match mode {
+            ModeValue::Add => {
+                let mut hi = 0.0;
+                for bounds in operand_brackets {
+                    hi += bounds[1];
+                }
+                [0.0, hi]
+            }
+            ModeValue::Intersect => {
+                let mut hi = f64::INFINITY;
+                for bounds in operand_brackets {
+                    hi = hi.min(bounds[1]);
+                }
+                [0.0, if hi.is_finite() { hi } else { 0.0 }]
+            }
+            ModeValue::Subtract => {
+                let Some(base) = operand_brackets.first().copied() else {
+                    return [0.0, 0.0];
+                };
+                let mut tool_hi = 0.0;
+                for bounds in operand_brackets.iter().skip(1) {
+                    tool_hi += bounds[1];
+                }
+                [base[0] - tool_hi, base[1]]
+            }
+        }
+    }
+
     /// CT-220: the landed MONO-9 integration over one selected operand set, in
     /// recorded order (base first). The per-operand certified machinery is
     /// unchanged; only the operand selection comes from the graph
@@ -12188,6 +12748,45 @@ pub mod membership {
             .collect();
         if selected_rows.len() >= 2 {
             super::record_boolean_dispatch();
+        }
+        // CT-310: the co-support-first admission. A pure abutting operand set
+        // (every candidate pair a certified antiparallel interface) answers
+        // analytically and exits the refinement queue; an uncertifiable pair
+        // refuses typed; every other family falls through to the landed path.
+        if selected_rows.len() >= 2 {
+            let admitted = cosupport_admit(&selected_rows, mode)?;
+            if let Some(outcome) = admitted {
+                let [total_lo, total_hi] = outcome.bracket;
+                let value = 0.5 * (total_lo + total_hi);
+                let width = total_hi - total_lo;
+                let base = outcome
+                    .operand_brackets
+                    .first()
+                    .copied()
+                    .unwrap_or([0.0, 0.0]);
+                let va = 0.5 * (base[0] + base[1]);
+                return Ok(FoldVolumeCertificate {
+                    bracket_lo: total_lo,
+                    bracket_hi: total_hi,
+                    value,
+                    width,
+                    relative_width: if va.abs() > 0.0 {
+                        width / va.abs()
+                    } else {
+                        0.0
+                    },
+                    volume_base: va,
+                    operand_brackets: outcome.operand_brackets,
+                    operand_volumes: outcome.operand_volumes,
+                    fold_count: selected_rows.len().saturating_sub(1),
+                    solid_count: 1,
+                    clear_cells: 0,
+                    contact_cells: 0,
+                    max_depth: 0,
+                    cover_cells: 0,
+                    phases: [0; 3],
+                });
+            }
         }
         let mut operands: Vec<Vec<Patch>> = Vec::with_capacity(selected_rows.len());
         for rows in &selected_rows {
@@ -13521,6 +14120,9 @@ fn boolean_volume_refusal_tag(refusal: membership::BooleanVolumeRefusal) -> Stri
         membership::BooleanVolumeRefusal::RefinementBudgetExceeded => {
             "refinement_budget_exceeded".to_string()
         }
+        membership::BooleanVolumeRefusal::CoincidentSupportUncertified => {
+            "coincident_support_uncertified".to_string()
+        }
     }
 }
 
@@ -13876,7 +14478,10 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
             if (fold.components > 0
                 || fold.graph_edges > 0
                 || fold.memo_hits > 0
-                || fold.boolean_dispatches > 0)
+                || fold.boolean_dispatches > 0
+                || fold.cosupport_resolved > 0
+                || fold.cosupport_refused > 0
+                || fold.pairs_exited > 0)
                 && let Some(map) = value.as_object_mut()
             {
                 map.insert(
@@ -13887,6 +14492,9 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
                         "memo_hits": fold.memo_hits,
                         "memo_refines": fold.memo_refines,
                         "boolean_dispatches": fold.boolean_dispatches,
+                        "cosupport_resolved": fold.cosupport_resolved,
+                        "cosupport_refused": fold.cosupport_refused,
+                        "pairs_exited": fold.pairs_exited,
                     }),
                 );
             }
@@ -13999,14 +14607,37 @@ pub fn bd_glb(
 /// `Refused`/`Unresolved` classes), never a bare `Exception`.
 fn refusal_to_pyerr(py: Python<'_>, refusal: &Refusal) -> PyErr {
     let marshaled = Marshaled::from_refusal(refusal);
-    let payload_json = match &marshaled.payload {
+    let mut payload_value = match &marshaled.payload {
         MarshaledPayload::Refused(payload) => {
-            serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string())
+            serde_json::to_value(payload).unwrap_or_else(|_| serde_json::json!({}))
         }
         MarshaledPayload::Unresolved(payload) => {
-            serde_json::to_string(payload).unwrap_or_else(|_| "{}".to_string())
+            serde_json::to_value(payload).unwrap_or_else(|_| serde_json::json!({}))
         }
     };
+    // CT-310: a `CoincidentSupportUncertified` refusal carries the pair
+    // identity (operand/patch indices) and the current sound bracket on the
+    // typed payload's `stage` field (the frozen `RefusedPayload` schema has no
+    // free-form detail slot), so a later widening packet reads exactly which
+    // configuration was uncertifiable (pre-made judgement 2).
+    if let Some(detail) = take_cosupport_detail()
+        && let Some(map) = payload_value.as_object_mut()
+    {
+        map.insert(
+            "stage".to_string(),
+            serde_json::json!(format!(
+                "coincident_support_uncertified left_operand={} left_patch={} \
+                 right_operand={} right_patch={} bracket=[{},{}]",
+                detail.left_operand,
+                detail.left_patch,
+                detail.right_operand,
+                detail.right_patch,
+                detail.bracket_lo,
+                detail.bracket_hi,
+            )),
+        );
+    }
+    let payload_json = payload_value.to_string();
     let instance = match marshaled.class {
         ExceptionClass::Refused => python::marshal_refused(py, &payload_json),
         ExceptionClass::Unresolved => python::marshal_unresolved(py, &payload_json),
