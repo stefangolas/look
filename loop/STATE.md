@@ -10,39 +10,40 @@ you are picking this up cold, read **this file, then
 `python loop/slot_status.py`** - nothing else.
 
 
-Updated 2026-09-16T22:45Z, operator cycle (HEAD 326b67a0 + bookkeeping). [operator 2026-09-16T22:45Z] **LANDED LP-ADM-2A-SSI-REGIME-CENSUS** (worker fc7f64d9, merge cb0b55fd, filing 326b67a0; scoped check re-run by operator at the merge-equivalent tree `cargo test -p truck123d --test ssi_regime_census --locked` exit 0; ledger row + registry DONE + RESULT filed + claim released). **Nothing RUNNING; all 8 slots FINISHED.** LP-ADM-2B (slot 6 @05b07138) and LP-ADM-2C (slot 7 @c5177de3) are FINISHED/DONE with green scoped suites and clean merges, but were dispatched OUT OF ORDER (2A unlanded; the `depends_on`-vs-`needs` harness defect escalated 21:16Z), so both are SELF-CONTAINED re-implementations of their dependencies' contracts, not the intended chained stages; plus 2A's own RESULT recommends a dedicated bbox-sufficiency gate packet BEFORE committing to the B-G build. **Do NOT land 2B/2C; ESCALATED** for main-session composition + re-scope verdict. FHC-B-PLANAR-REGION-BOOLEAN still FINISHED/DONE, NOT landed (stale `multi_contour_sections` tests + seam verdict owed; clean merge). Disk **10.0 GB** (above the 8 GB floor, below the 15 GB goal); RAM **4.3 GB** (above the 3 GB floor); heartbeat 1 (39096); watchdog alive; cargoq alive; AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
+Updated 2026-09-16T22:48Z, operator cycle (HEAD 4fd3ffff + bookkeeping). [operator 2026-09-16T22:48Z] **NO LANDING** (nothing landable: LP-ADM-2D FINISHED/done but self-contained out-of-order like 2B/2C -> escalated; FHC-B DONE-but-escalated; PROFILE-1/LOFT-1 NON-DONE; FHC-G16 SPEC_GAP; LP-ADM-2 SUPERSEDED). **0 RUNNING / 8 FINISHED; 0 free slots -> dispatch STALLED.** LP-ADM-2D (slot 4, 2a399230) finished this cycle; its RESULT dependency_note records 2C unlanded (neutral CutFragment, distinct names). Stale duplicate LP-ADM-2A registry row (line 413 READY vs line 420 DONE) would re-dispatch landed work. Disk 10.37 GB (janitor +0.3), RAM 4.20 GB; heartbeat 1 (39096); watchdog/cargoq alive; AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
 
 ## Where we are
 
-**Program (operator measurement [operator 2026-09-16T21:39Z]).** SPLINE-TRIM-EXTRUDE-ADMIT LANDED (ef598e52 / 9e246842). LP-ADM-1B LANDED; MEM-3 LANDED; LP-ADM-1A LANDED; HYPERCAR-RECENSUS-R2 LANDED. LP-ADM-2A RUNNING (slot 4, base 5667a82d) - the first stage of the 2A->2E chain. FHC-B FINISHED/DONE but do NOT land (stale in-tree tests + seam adjudication owed; ESCALATED). PROFILE-1 FINISHED/NON-DONE (75ce7ad6, premises stale, do NOT land). LOFT-1 FINISHED/NON-DONE (r2 7d6e70fb, semantic deviations, do NOT land). FHC-G16 DONE_WITH_SPEC_GAP (do NOT land). LP-ADM-2-TOPOLOGY-FIRST SUPERSEDED; the staged chain 2A->2E is the route.
+**Program (operator measurement [operator 2026-09-16T22:48Z]).** LP-ADM-2A-SSI-REGIME-CENSUS LANDED (fc7f64d9 / merge cb0b55fd). The LP-ADM-2 staged chain has now produced 2B/2C/2D as FINISHED/DONE but ALL unlanded: they were dispatched OUT OF ORDER (the `depends_on`-vs-`needs` harness defect, escalated 21:16Z), so each is a SELF-CONTAINED re-implementation of its unlanded dependency's contracts. LP-ADM-2D-CUT-GRAPH-REGIONS (slot 4, worker 2a399230) FINISHED this cycle, same class (its RESULT dependency_note records 2C unlanded; neutral `regions::CutFragment` under distinct names). **Do NOT land 2B/2C/2D** - ESCALATED for main-session composition + re-scope verdict; 2A's own RESULT recommends a dedicated bbox-sufficiency gate packet BEFORE committing to the B-G build. 2E remains undispatched (depends_on 2D). FHC-B-PLANAR-REGION-BOOLEAN FINISHED/DONE, NOT landed (stale `multi_contour_sections` tests + seam verdict owed; clean merge). PROFILE-1 FINISHED/NON-DONE; LOFT-1 FINISHED/NON-DONE; FHC-G16 DONE_WITH_SPEC_GAP; LP-ADM-2-TOPOLOGY-FIRST SUPERSEDED.
 
-- **FHC-B-PLANAR-REGION-BOOLEAN FINISHED/DONE, NOT LANDED** (slot 5, worker commit 54f6a969, base a3b4c255). Touches corpus/ttc/door.py, truck123d/src/{bd_bridge,facade}.rs, tests/planar_region_boolean.rs. Clean merge into integration/kernel-bg (no conflicts). Named checks green (planar_region_boolean 4/4, trim_prism_extrude_admission 4/4, planarity_router 5/5, facts_cache 5/5, truck123d lib 89/89). Blocker is semantic: its deviations record two `multi_contour_sections.rs` tests failing by design, and that file is not in its write set. ESCALATED.
-- **SPLINE-TRIM-EXTRUDE-ADMIT LANDED** (worker ef598e52, merge 9e246842, row DONE). Its bd_bridge.rs hold is released.
-- **PROFILE-1-GENERAL-PLANAR-BOOLEAN FINISHED, NON-DONE** (slot 2, branch 75ce7ad6). Closed-form planar cap flux implemented, synthetic suite green, but the packet's measured premises for the two suspension rows are STALE at this HEAD. ESCALATED; do NOT land. Writes bd_bridge.rs.
-- **LOFT-1-CERTIFIED-MULTISTATION FINISHED, NON-DONE** (slot 3, branch 7d6e70fb). ESCALATED; do NOT land; writes bd_bridge.rs -> semantic hand-resolution owed.
-- **LP-ADM-2-TOPOLOGY-FIRST SUPERSEDED** (slot 1 FINISHED BLOCKED, no work).
-- **FHC-G16 DONE_WITH_SPEC_GAP** (slot 0) - do NOT land, escalated.
-- **LP-ADM-2A RUNNING; 2B..2E READY**: 2A dispatched by the heartbeat into slot 4; 2B..2E stay serialized on bd_bridge.rs/atlas/arrangement.rs. RG-23/RG-9 remain packetless (registry `packet: ""`).
+- **LP-ADM-2D-CUT-GRAPH-REGIONS FINISHED/done, NOT LANDED** (slot 4, worker 2a399230, base 4fd3ffff). RESULT status "done"; self-contained stages D+E (`regions::CutFragment` + `embed_operand` against landed LP-ADM-1 provenance; 2C's `IntersectionGraph`/`SsiFragment` not in tree). New suite `truck123d/tests/lpadm_2d_regions.rs`; not wired into bd_bridge dispatch. Same out-of-order class as 2B/2C -> do NOT land.
+- **LP-ADM-2B (slot 6 @05b07138) / 2C (slot 7 @c5177de3) FINISHED/done, NOT LANDED** - self-contained duplicates; escalated 22:45Z.
+- **FHC-B-PLANAR-REGION-BOOLEAN FINISHED/DONE, NOT LANDED** (slot 5, 54f6a969) - stale `multi_contour_sections` tests fail by design + seam verdict owed. ESCALATED.
+- **PROFILE-1-GENERAL-PLANAR-BOOLEAN FINISHED/NON-DONE** (slot 2, 75ce7ad6) - premises stale; do NOT land.
+- **LOFT-1-CERTIFIED-MULTISTATION FINISHED/NON-DONE** (slot 3, r2 7d6e70fb) - union-vs-finest + Gauss-flux deviations; do NOT land.
+- **FHC-G16 DONE_WITH_SPEC_GAP** (slot 0) - do NOT land. **LP-ADM-2-TOPOLOGY-FIRST SUPERSEDED** (slot 1, no work).
+- **LP-ADM-2E-WITNESSES-REGION-FLUX READY but undispatched**: `dispatch_ready` reports **0 free slots** - all 8 slots are FINISHED and held by unlanded/do-not-land packets, so the loop cannot dispatch (it invents slots 8/9 and refuses: "no worktree"). The loop is STALLED behind main-session adjudication. RG-23/RG-9 remain packetless.
 
-**Board (re-derived by command, [operator 2026-09-16T21:39Z]).** 1 RUNNING / 8 slots:
+**Board (re-derived by command, [operator 2026-09-16T22:48Z]).** 0 RUNNING / 8 slots:
 
 - slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP - escalated, do NOT land.
 - slot 1 FINISHED LP-ADM-2-TOPOLOGY-FIRST (SUPERSEDED) BLOCKED, no work - do not land.
-- slot 2 FINISHED PROFILE-1-GENERAL-PLANAR-BOOLEAN (75ce7ad6) NON-DONE - do NOT land.
-- slot 3 FINISHED LOFT-1-CERTIFIED-MULTISTATION (r2 7d6e70fb) - do NOT land.
-- slot 4 RUNNING LP-ADM-2A-SSI-REGIME-CENSUS (pid 28800, base 5667a82d; events fresh, no RESULT yet) - holds bd_bridge.rs.
-- slot 5 FINISHED FHC-B-PLANAR-REGION-BOOLEAN (54f6a969) DONE - NOT landed; adjudication owed.
-- slots 6/7 FINISHED landed residue (ancestors of HEAD).
+- slot 2 FINISHED PROFILE-1 (75ce7ad6) NON-DONE - do NOT land.
+- slot 3 FINISHED LOFT-1 (r2 7d6e70fb) NON-DONE - do NOT land.
+- slot 4 FINISHED LP-ADM-2D (2a399230) done - self-contained out-of-order, do NOT land.
+- slot 5 FINISHED FHC-B (54f6a969) DONE - NOT landed; adjudication owed.
+- slot 6 FINISHED LP-ADM-2B (05b07138) done - self-contained out-of-order, do NOT land.
+- slot 7 FINISHED LP-ADM-2C (c5177de3) done - self-contained out-of-order, do NOT land.
 
-**Landable now: NONE** (FHC-B DONE but semantic blockers -> escalated; PROFILE-1/LOFT-1 NON-DONE; FHC-G16 SPEC_GAP; LP-ADM-2 SUPERSEDED/BLOCKED).
+**Landable now: NONE.**
 
-**Dispatch [operator 2026-09-16T21:39Z].** `dispatch_ready.py --dry-run --max-workers=4` = 1 running / 2 free, **dispatched 0**: RG-23, RG-9, LP-ADM-2B..2E all clash with RUNNING LP-ADM-2A on `truck123d/src/bd_bridge.rs`. The heartbeat already dispatched LP-ADM-2A (slot 4). Did NOT run live (heartbeat 39096 owns dispatch; manual+heartbeat = the documented double-dispatch race). cargoq alive.
+**Dispatch [operator 2026-09-16T22:48Z].** `dispatch_ready --dry-run --max-workers=4` = 0 running / **0 free**, reports 2 candidates: LP-ADM-2A (a STALE DUPLICATE registry row - line 413 READY while line 420 is DONE; would re-run landed work) and LP-ADM-2E (depends_on unlanded 2D). Live path refuses both ("no worktree at slot 8/9") -> dispatched 0. Heartbeat 39096 ran at 18:47:43 local (22:47Z) and also dispatched 0. Did NOT run live (heartbeat owns dispatch).
 
-**Health [operator 2026-09-16T21:39Z].** heartbeat exactly 1 (39096; a second `dispatch_heartbeat` match was my own operator shell self-matching on the charter text - the documented self-match class); watchdog alive (33964 + wrapper 34616); cargoq alive (`{"ok": true, "queued": 0, "running": false}`; recent jobs include LP-ADM-2A's `ssi_regime_census` green). Disk **7.1 GB** (BELOW the 8 GB `new_slot` floor, well below the 15 GB goal) - `janitor ensure --need 15` reclaimed ~0.0 GB because only the live slot-4 target pair (4.1 GB wt/target) remains and `C:\Dumps` (10.7 GB, 10 files) is outside the janitor's set. RAM **~2.6 GB free** (BELOW the 3 GB floor; one live worker, cargoq serializes spikes). No `%TEMP%/look-verify-baseline-*` leaks. `fallback.log` tail old (11:56Z) - no new bypass. AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
+**Health [operator 2026-09-16T22:48Z].** heartbeat exactly 1 (39096, last cycle 18:47:43 local / 22:47Z); watchdog alive (33964 + wrapper 34616); cargoq alive (`{"ok": true, "queued": 0, "running": false}`; recent jobs green incl. `lpadm_2d_regions`). Disk **10.37 GB** after `janitor ensure --need 15` (reclaimed ~0.3 GB; above the 8 GB floor, below the 15 GB goal; `C:\Dumps` outside the janitor's set). RAM **4.20 GB** (above the 3 GB floor). No `%TEMP%/look-verify-baseline-*` leaks. AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
 
-**Next cycle.** Re-derive the board. LP-ADM-2A is RUNNING (slot 4); on FINISHED adjudicate normally, then 2B dispatches (serialized on bd_bridge.rs). TOP remains the main-session adjudications: FHC-B (DONE, clean merge, stale `multi_contour_sections` tests + seam verdict), PROFILE-1, LOFT-1. Do NOT land PROFILE-1/LOFT-1/FHC-G16. Watch disk - **below the 8 GB floor with a live worker**; `C:\Dumps` (10.7 GB) is the lever; RAM below the 3 GB floor.
+**Next cycle.** Re-derive. Nothing landable; the loop is STALLED (0 free slots + unlanded chain). TOP: main-session adjudication of the LP-ADM-2B/2C/2D landing-vs-re-scope, plus FHC-B/PROFILE-1/LOFT-1/FHC-G16. Fix the duplicate LP-ADM-2A registry row (line 413 READY vs line 420 DONE) so the heartbeat cannot re-dispatch landed work. Do NOT land 2B/2C/2D/FHC-B/PROFILE-1/LOFT-1/FHC-G16. Watch disk (`C:\Dumps` 10.7 GB) and RAM.
 
-**Carried escalations.** FHC-B FINISHED/DONE not landed (stale multi_contour_sections tests + seam adjudication); dispatch_ready dependency gating is DEAD (rows carry `depends_on`, `dispatchable()` reads `needs` - dispatch_ready.py:558,797); PROFILE-1 FINISHED/NON-DONE (premises stale); LOFT-1 FINISHED/NON-DONE (union breakpoints + Gauss quadrature) and its bd_bridge.rs seam vs landed 1B (7d6e70fb); FHC-G16 DONE_WITH_SPEC_GAP; RG-23/RG-9 READY but packetless; registry duplicate rows (PROFILE-1 BOOKED+READY; LP-ADM-2-TOPOLOGY-FIRST READY x2 + SUPERSEDED); disk below the 8 GB floor with a live worker (`C:\Dumps` 10.7 GB is the lever); `loop/results/HYPERCAR-RECENSUS-R2.json` filed but UNCOMMITTED (untracked); BG-CK-SPLINE-CENSUS BLOCKED with needs landed but ambiguous (old-program row).
+**Carried escalations.** LP-ADM-2B/2C/2D out-of-order self-contained; 2A's bbox-sufficiency gate recommendation; FHC-B DONE-not-landed (stale multi_contour_sections tests + seam); PROFILE-1 NON-DONE; LOFT-1 NON-DONE; FHC-G16 SPEC_GAP; dispatch_ready `depends_on`-vs-`needs` dead gating; duplicate registry rows (LP-ADM-2A READY+DONE, PROFILE-1 BOOKED+READY, LP-ADM-2-TOPOLOGY-FIRST READY x2 + SUPERSEDED); 0 free slots stalling dispatch; RG-23/RG-9 packetless; disk below the 15 GB goal (`C:\Dumps`); `loop/results/HYPERCAR-RECENSUS-R2.json` untracked; BG-CK-SPLINE-CENSUS ambiguous BLOCKED.
 
 ## Where we are
 
@@ -147,19 +148,18 @@ Updated 2026-09-16T22:45Z, operator cycle (HEAD 326b67a0 + bookkeeping). [operat
 
 ## The parallelism picture
 
-LP-ADM-2A is RUNNING now [operator 2026-09-16T21:39Z] (slot 4, pid 28800), holding
-`bd_bridge.rs`. The `bd_bridge.rs` queue: LP-ADM-1A (LANDED)
--> MEM-3 (LANDED) -> LP-ADM-1B (LANDED 9ca4e99d) -> LOFT-1 (FINISHED/NON-DONE,
-escalated do-not-land) -> PROFILE-1 (FINISHED/NON-DONE, escalated) ->
-SPLINE-TRIM-EXTRUDE-ADMIT (LANDED ef598e52 / merge 9e246842) ->
-FHC-B-PLANAR-REGION-BOOLEAN (FINISHED/DONE 54f6a969, clean merge, NOT landed: stale
-`multi_contour_sections` tests + seam verdict owed) -> LP-ADM-2A
-(RUNNING, gates the 2A->2E staged chain) -> 2B/2C/2D/2E (serialized on
-bd_bridge.rs/atlas/arrangement.rs). LOFT-1, PROFILE-1 and FHC-B need
-main-session adjudication before any can land. Beyond them, RG-23/RG-9 are
-packetless, BG-CK-SPLINE-CENSUS is an ambiguous BLOCKED old-program row, and
-ALL-54 is last. The bottleneck is main-session adjudication + authoring, not
-machine capacity.
+**0 RUNNING; all 8 slots FINISHED and none landable** [operator 2026-09-16T22:48Z]. The
+`bd_bridge.rs` queue: LP-ADM-1A (LANDED) -> MEM-3 (LANDED) -> LP-ADM-1B (LANDED
+9ca4e99d) -> LOFT-1 (FINISHED/NON-DONE) -> PROFILE-1 (FINISHED/NON-DONE) ->
+SPLINE-TRIM-EXTRUDE-ADMIT (LANDED ef598e52 / 9e246842) -> FHC-B (FINISHED/DONE,
+NOT landed) -> LP-ADM-2A (LANDED cb0b55fd) -> 2B (FINISHED/done, unlanded) ->
+2C (FINISHED/done, unlanded) -> 2D (FINISHED/done, unlanded) -> 2E (READY,
+undispatched). Because every slot is FINISHED with an unlanded RESULT,
+`dispatch_ready` sees 0 free slots and the loop cannot dispatch - it is STALLED
+behind main-session adjudication, not machine capacity. LOFT-1, PROFILE-1,
+FHC-B and the whole LP-ADM-2B/2C/2D set need a main-session verdict before any
+can land. Beyond them, RG-23/RG-9 are packetless, BG-CK-SPLINE-CENSUS is an
+ambiguous BLOCKED old-program row, and ALL-54 is last.
 
 ### Session 57 (2026-09-08 evening, ~21:30) - paid in full
 
