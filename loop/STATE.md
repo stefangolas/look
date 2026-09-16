@@ -10,37 +10,36 @@ you are picking this up cold, read **this file, then
 `python loop/slot_status.py`** - nothing else.
 
 
-Updated 2026-09-16T18:30Z, operator cycle (HEAD a3b68518). [operator 2026-09-16T18:30Z] **ONE landing: HYPERCAR-RECENSUS-R2 (survey/docs, skipped-commit class, RESULT DONE) merged as delivered. FHC-G16 DONE_WITH_SPEC_GAP escalated (do not land). LP-ADM-1B just FINISHED with a DONE RESULT + skipped-commit residue; NOT landed (out of budget) - TOP action for the next cycle.** The prior operator had carried HYPERCAR-RECENSUS-R2 as "SUPERSEDED - do not land"; this cycle landed it under AWAY_MODE on the grounds that the supersede premise ("killed pre-completion") is false (the census completed: 13 rows, 0 green / 13 typed refusal, docs written), its RESULT status is DONE, and the change is additive docs only and trivially revertible (`git revert -m 1 36c85521`). Recorded here and in ESCALATIONS for main-session review.
+Updated 2026-09-16T18:58Z, operator cycle (HEAD 9ca4e99d). [operator 2026-09-16T18:58Z] **ONE landing: LP-ADM-1B-LOFT-ADMISSION (skipped-commit class, RESULT DONE) committed as delivered (3ec6c955), merged --no-ff (9ca4e99d), scoped checks re-run GREEN at merged HEAD** (`cargo check -p truck123d --tests --locked` exit 0; `cargo test -p truck123d --test lpadm_loft_admission --locked` exit 0). Ledger ACCEPTED, registry DONE, RESULT filed, claim released. Delivered: stage-honest funnel-refusal mapping (seven funnel failures no longer collapse onto NonCanonicalCarrier) + `truck123d/tests/lpadm_loft_admission.rs`. Per packet judgement-0 AUDIT REVISION the original "monocoque/engine_cover construct" headline is a non-obligation; the door probe measured both refusing stage-honestly at TRANSVERSALITY/extreme_slab_contaminated (the solver bbox-sufficiency gate). CARRIED seam: LOFT-1 (unlanded, do-not-land) also writes bd_bridge.rs.
 
 ## Where we are
 
-**Program (operator measurement [operator 2026-09-16T18:30Z]).** MEM-3 SETTLED/LANDED; LP-ADM-1A LANDED; LOFT-1 FINISHED-UNLANDED (semantic deviations, escalated); LP-ADM-1B FINISHED-UNLANDED (DONE RESULT, skipped-commit residue, base 237851bd); HYPERCAR-RECENSUS-R2 LANDED (this cycle).
+**Program (operator measurement [operator 2026-09-16T18:58Z]).** LP-ADM-1B LANDED (9ca4e99d, this cycle); MEM-3 SETTLED/LANDED; LP-ADM-1A LANDED; HYPERCAR-RECENSUS-R2 LANDED. LOFT-1 FINISHED-UNLANDED (semantic deviations, escalated, do NOT land); FHC-G16 DONE_WITH_SPEC_GAP (do NOT land).
 
-- **LP-ADM-1B-LOFT-ADMISSION FINISHED-UNLANDED** (slot 1, branch at base 237851bd, no worker commit; `M truck123d/src/bd_bridge.rs`, `?? truck123d/tests/lpadm_loft_admission.rs`; RESULT status **done**). Design packet. Landing needs `cargo check -p truck123d --tests --locked` + `cargo test -p truck123d --test lpadm_loft_admission --locked` at the merged HEAD, and a semantic `bd_bridge.rs` resolution vs the still-unlanded LOFT-1 (its base predates LOFT-1's unlanded work). TOP ACTION next cycle.
-- **LOFT-1-CERTIFIED-MULTISTATION FINISHED-UNLANDED** (slot 3, branch d9523fd5, worker COMMITTED, RESULT present): every scoped suite green but the RESULT records substantive DEVIATIONS from the packet's literal law (union breakpoints, not the finest section's set; exact-Gauss flux replacing `volume_facts` Expansion). Landing needs a 4-hunk semantic `bd_bridge.rs` hand-resolution. ESCALATED; do NOT land.
-- **HYPERCAR-RECENSUS-R2 LANDED** (slot 2, commit bea33815, merge 36c85521; ledger ACCEPTED, registry DONE; anchor A1=36). Slot 2 now IDLE.
+- **LP-ADM-1B-LOFT-ADMISSION LANDED** (slot 1, commit 3ec6c955, merge 9ca4e99d; ledger ACCEPTED, registry DONE; RESULT filed; claim released). Slot 1 now IDLE.
+- **LOFT-1-CERTIFIED-MULTISTATION FINISHED-UNLANDED** (slot 3, branch d9523fd5, worker COMMITTED, RESULT present): every scoped suite green but the RESULT records substantive DEVIATIONS from the packet's literal law (union breakpoints, not the finest section's set; exact-Gauss flux replacing `volume_facts` Expansion). ESCALATED; do NOT land. It writes bd_bridge.rs, now landed by 1B - if ever landed it needs a semantic hand-resolution against 1B.
 - **FHC-G16 DONE_WITH_SPEC_GAP** (slot 0) - do NOT land, escalated, stale claim released.
 - **MEM-3-FUNNEL-ORDERING** (slot 4) - already landed; spurious re-dispatch, no code changes.
-- **LP-ADM-2 / PROFILE-1 / RG-23 / RG-9 / SPLINE-TRIM-EXTRUDE-ADMIT / FHC-B-PLANAR-REGION-BOOLEAN READY**: all clash with RUNNING LOFT-1 on `bd_bridge.rs` (not dispatchable).
+- **LP-ADM-2 / PROFILE-1 / RG-23 / RG-9 / SPLINE-TRIM-EXTRUDE-ADMIT / FHC-B-PLANAR-REGION-BOOLEAN READY**: LP-ADM-2's dep 1B is now landed, but LP-ADM-2 and PROFILE-1 write bd_bridge.rs and clash with RUNNING LOFT-1 (not dispatchable until that hold clears).
 
-**Board (re-derived by command, [operator 2026-09-16T18:30Z]).** 1 RUNNING / 7 finished / 8 slots:
+**Board (re-derived by command, [operator 2026-09-16T18:58Z]).** 1 RUNNING / 7 finished / 8 slots:
 
-- slot 1 FINISHED LP-ADM-1B-LOFT-ADMISSION (DONE, skipped-commit residue) - LAND next cycle.
-- slot 3 RUNNING LOFT-1-CERTIFIED-MULTISTATION (pid 30496) - do not touch; do NOT land.
 - slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP - escalated, do NOT land.
-- slot 2 IDLE (HYPERCAR-RECENSUS-R2 landed; worktree at bea33815, RESULT removed).
+- slot 1 FINISHED LP-ADM-1B-LOFT-ADMISSION - LANDED this cycle (9ca4e99d); now idle.
+- slot 2 IDLE.
+- slot 3 RUNNING LOFT-1-CERTIFIED-MULTISTATION (pid 30496, events fresh) - do not touch; do NOT land.
 - slot 4 FINISHED MEM-3-FUNNEL-ORDERING (already landed) - do NOT land.
 - slots 5/6/7 FINISHED landed residue (ancestors of HEAD).
 
-**Landable now: NONE** (LP-ADM-1B needs scoped cargo checks + a LOFT-1 seam resolution; out of this cycle's budget).
+**Landable now: NONE** (FHC-G16 is SPEC_GAP; MEM-3 already landed).
 
-**Dispatch [operator 2026-09-16T18:30Z].** Ran `dispatch_ready --max-workers=4` (cargoq PATH set): **dispatched 0** - RG-23/RG-9, LP-ADM-2, PROFILE-1, SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B-PLANAR-REGION-BOOLEAN all clash with the RUNNING LOFT-1 on `bd_bridge.rs`. cargoq alive (`{"ok": true, "queued": 0, "running": false}`).
+**Dispatch [operator 2026-09-16T18:58Z].** Not re-run this cycle (budget spent on the 1B landing + merged-HEAD checks). Prior cycle's dispatch was 0: RG-23/RG-9, LP-ADM-2, PROFILE-1, SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B-PLANAR-REGION-BOOLEAN all clash with the RUNNING LOFT-1 on `bd_bridge.rs`. cargoq alive.
 
-**Health [operator 2026-09-16T18:30Z].** heartbeat exactly 1 (39096); watchdog alive (33964 + wrapper 34616); cargoq alive; disk **10.3 GB** (`janitor ensure --need 10` reclaimed ~0.5 GB to 9.6 GB, still short of the 15 GB goal but above the 8 GB new_slot floor; `C:\Dumps` remains the consumer outside the janitor's set); RAM **4.04 GB** (above the 3 GB floor). AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
+**Health [operator 2026-09-16T18:58Z].** heartbeat exactly 1 (39096); watchdog alive (33964 + wrapper 34616); cargoq alive (`{"ok": true, "queued": 0, "running": false}`). Disk **9.0 GB** (`janitor ensure --need 15` reclaimed ~0.0 GB - STILL SHORT of the 15 GB goal but above the 8 GB new_slot floor; `C:\Dumps` remains the consumer outside the janitor's set). RAM **3.45 GB free** (above the 3 GB floor). AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
 
-**Next cycle.** Re-derive the board. TOP: adjudicate + land LP-ADM-1B (skipped-commit, DONE) - run its scoped checks at the merged HEAD, commit as delivered, merge, bookkeep, release claim; watch for a `bd_bridge.rs` seam vs the still-unlanded LOFT-1. Do NOT land LOFT-1 (semantic) or MEM-3 (already landed). Watch disk (C:\Dumps is the lever) and RAM. Confirm the watchdog misfire stays gone.
+**Next cycle.** Re-derive the board. TOP: adjudicate + land LP-ADM-2-TOPOLOGY-FIRST once LOFT-1's `bd_bridge.rs` hold clears (or after LOFT-1 is resolved/killed) - its dep 1B is now landed. Do NOT land LOFT-1 (semantic) or FHC-G16 (SPEC_GAP) or MEM-3 (already landed). Watch disk (C:\Dumps is the lever) and RAM. Confirm the watchdog misfire stays gone.
 
-**Carried escalations.** HYPERCAR-RECENSUS-R2 landed this cycle against the prior "superseded" carry (main-session review: revert with `git revert -m 1 36c85521` if reading (a) was intended); FHC-G16 DONE_WITH_SPEC_GAP; LOFT-1 semantic deviations (union breakpoints + Gauss quadrature); LP-ADM-1B landing seam vs LOFT-1; RG-23/RG-9 packet files ABSENT; `C:\Dumps` disk consumer outside the janitor; watchdog reclaiming a live slot's targets after warning "orchestrator must decide"; BG-CK-SPLINE-CENSUS BLOCKED with needs landed but left untouched (old-program row, ambiguous).
+**Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP; LOFT-1 semantic deviations (union breakpoints + Gauss quadrature) and its now-explicit `bd_bridge.rs` seam vs landed 1B; RG-23/RG-9 packet files ABSENT; `C:\Dumps` disk consumer outside the janitor; `loop/results/HYPERCAR-RECENSUS-R2.json` filed but left UNCOMMITTED by the prior cycle (untracked); BG-CK-SPLINE-CENSUS BLOCKED with needs landed but left untouched (old-program row, ambiguous).
 
 ## Where we are
 
@@ -130,14 +129,15 @@ Updated 2026-09-16T18:30Z, operator cycle (HEAD a3b68518). [operator 2026-09-16T
 
 ## The parallelism picture
 
-One worker runs (LP-ADM-1B on `bd_bridge.rs` [operator 2026-09-16T18:03Z]), and
+One worker runs (LOFT-1 on `bd_bridge.rs` [operator 2026-09-16T18:58Z]), and
 the heartbeat refills freed slots from whatever the driver ships. The queue on
-`bd_bridge.rs` is LP-ADM-1A (LANDED) -> LOFT-1 (FINISHED-UNLANDED, escalated) ->
-1B (RUNNING) -> 2; the two unlanded/running members will collide on that file at
-integration. Beyond them, PROFILE-1, ALL-54 (LAST, after the wave) and the
-RG-23/RG-9 packet files are blocked on authoring, not on machine capacity; idle
-slots sit behind the authoring frontier. The bottleneck is packet authoring and
-adjudication, which is main-session work.
+`bd_bridge.rs` is LP-ADM-1A (LANDED) -> MEM-3 (LANDED) -> LP-ADM-1B (LANDED
+9ca4e99d this cycle) -> LOFT-1 (RUNNING, escalated do-not-land) -> LP-ADM-2.
+LOFT-1 now holds the file; when it clears, LP-ADM-2/PROFILE-1 can dispatch.
+Beyond them, ALL-54 (LAST, after the wave) and the RG-23/RG-9 packet files are
+blocked on authoring, not on machine capacity; idle slots sit behind the
+authoring frontier. The bottleneck is packet authoring and adjudication, which
+is main-session work.
 
 
 ### Session 57 (2026-09-08 evening, ~21:30) - paid in full
