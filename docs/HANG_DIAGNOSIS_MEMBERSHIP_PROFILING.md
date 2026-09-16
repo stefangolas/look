@@ -400,3 +400,76 @@ budget (old Fix A) is demoted to Fix 3.
 - Probe outputs: `%TEMP%/opencode/stack_*.txt`, `hot_rips.txt`
 - The five rows' delta verdicts:
   `loop/results/R4-DELTA-DNF-ROWS/r4_delta_verdicts.json`
+
+## 6. RUNTIME ANALYSIS (2026-09-16, post-MEM-1): where the >10 s rows actually spend time
+
+Method: whole-run stack-return-address sampling (loop/scripts/runtime_profile.py —
+page-wise ReadProcessMemory at Rsp per suspended thread, 0.3 s cadence for the
+row's entire wall; NOTE the monolithic single 64 KB read fails ~80% with
+ERROR_PARTIAL_COPY at stack tails — read 4 KB pages and skip failures), leaf RIP
+sampling, and llvm-symbolizer against a debug-symbols build
+(CARGO_PROFILE_RELEASE_DEBUG=true CARGO_PROFILE_RELEASE_STRIP=none, direct cargo —
+the queue forwards no env). Rows: f1/monocoque 27.0 s, f1/engine_cover 15.7 s,
+f1/cockpit 47.3 s; 2900-8800 samples each.
+
+### 6.1 The measured hot frames (common to ALL three rows)
+
+1. tlas_retire::visit::<membership::HierarchyOracle> (atlas/retire.rs) — up to
+   12.8% (monocoque's #1 frame). The flux-tree retirement visit runs per
+   d_facts call and invokes the membership oracle per BVH node
+   (bd_bridge.rs:12721 HierarchyOracle::membership -> the membership primitive
+   per unresolved node).
+2. serde_json serialize + deserialize everywhere: ser::Compound,
+   ContentDeserializer, <u64 as Display>::fmt, zmij::write::<f64>. Two
+   sources: (a) content_key (bd_bridge.rs:4490) computes the facts-memo key by
+   serde_json::to_vec(value) — **the whole subtree is serialized to JSON just to
+   hash it, on every 	ree_facts call**; (b) the pyo3 boundary parses the node
+   JSON and re-serializes the Facts per verb.
+3. 	ree_facts / 	ree_facts_uncached (bd_bridge.rs:4721/4734) +
+   count_and_union (4951) + 	op_volume_bracket (5471): the per-verb recursion
+   re-derives the WHOLE growing tree's facts from scratch on every boolean verb
+   of the corpus script — O(N^2) over a script of N verbs, because each verb's
+   tree is a new content key (the memo only helps content-IDENTICAL repeats).
+4. lux_tree (bd_bridge.rs:12681) rebuilds the FluxNode tree (fresh Vec
+   allocations per node) per call; __rdl_dealloc/copy_to_nonoverlapping/vec
+   churn is the measured allocation signature (leaf in ntdll heap for the large
+   majority of samples).
+
+The geometric membership/certification work itself is NOT the dominant cost
+anymore (MEM-1's subdivision funnel: cockpit's volume bracket now certifies in
+seconds). The dominant cost is tree-walking + JSON + allocation overhead paid
+per verb, quadratically over each script.
+
+### 6.2 Specific lines (the loop sites)
+
+- bd_bridge.rs:4490 content_key -> serde_json::to_vec — subtree serialization
+  per memo-key computation.
+- bd_bridge.rs:4721 	ree_facts / 4734 	ree_facts_uncached — the per-verb
+  full-tree re-derivation (count_and_union, top_volume_bracket, seam, metadata).
+- bd_bridge.rs:12681 lux_tree — FluxNode tree rebuilt per call.
+- bd_bridge.rs:12721 HierarchyOracle::membership — per-node oracle; the
+  membership primitive runs per unresolved node with no cross-call amortization.
+- atlas/retire.rs isit — the walk that drives 2.
+- pyo3 boundary: __pyfunction_bd_facts (parse node JSON) + Facts -> JSON
+  (serialize, zmij/u64 formatting).
+
+### 6.3 The wins, in expected-size order
+
+1. **Hash without serializing**: replace content_key's serde_json::to_vec
+   with an incremental content hash computed during the tree walk (or hash the
+   already-parsed TreeNode via a visiting hasher). Removes the O(tree) JSON
+   alloc per memo lookup — pure win, bit-identical keys if the hasher is
+   canonical (careful: key stability changes invalidate the process memo only).
+2. **Per-subtree fact caching**: count_and_union/	op_volume_bracket should
+   consume memoized CHILD facts (children of node N are content-identical to
+   previously-seen trees) instead of re-deriving from leaves — turns the O(N^2)
+   script cost into O(N) amortized. The memo infrastructure already exists.
+3. **Keep the flux tree + patch hierarchies across verbs**: lux_tree and the
+   MEM-1 patch hierarchies are functions of the operand patches, which repeat
+   across a script's verbs; cache per content-keyed operand, not per call.
+4. **Trim the serde boundary**: one parse at entry, one serialize at return;
+   no internal Value round-trips.
+
+Soundness note: all four are representation/caching changes; every certified
+number still comes from the same primitives. 1+2 alone should bring the three
+rows well under 20 s (the geometric core is already seconds).
