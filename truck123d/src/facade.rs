@@ -120,6 +120,15 @@ pub enum CarrierClass {
     /// A revolved carrier (a `revolve`/`revolve_arc` solid over a spline
     /// profile).
     Revolved,
+    /// An extruded planar-section prism carrier (the landed `Prism` /
+    /// `SectionPrism` solid: a closed planar profile, optionally with hole
+    /// rings, swept along its plane normal). FHC-B-PLANAR-REGION-BOOLEAN: the
+    /// straight extrusion commutes with the planar boolean, so a planar
+    /// profile boolean records as the prism BooleanOp and the carrier joins
+    /// the funnel-carrier set. The extruded-section patches are extracted by
+    /// the landed prism/loft machinery, so the fixed gate order decides the
+    /// pair at the geometry granularity.
+    SectionPrism,
     /// A torus carrier: the certified funnel refuses torus carriers in swept
     /// pairs (the torus is excluded from the implicit-reduction stage).
     Torus,
@@ -127,11 +136,15 @@ pub enum CarrierClass {
 
 impl CarrierClass {
     /// Whether the class is a swept carrier the certified funnel supports
-    /// (spline/swept/revolved per the CFP-004 stage contract).
+    /// (spline/swept/revolved per the CFP-004 stage contract, plus the
+    /// extruded-section prism carrier widened by FHC-B-PLANAR-REGION-BOOLEAN).
     pub const fn is_funnel_carrier(self) -> bool {
         matches!(
             self,
-            CarrierClass::Spline | CarrierClass::Swept | CarrierClass::Revolved
+            CarrierClass::Spline
+                | CarrierClass::Swept
+                | CarrierClass::Revolved
+                | CarrierClass::SectionPrism
         )
     }
 }

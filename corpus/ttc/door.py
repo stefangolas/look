@@ -162,6 +162,17 @@ REFUSAL_PHASES = {
     "forward_tolerance_exceeded": "solver",
 }
 
+# FHC-B-PLANAR-REGION-BOOLEAN: the verb -> kernel boolean-mode map of a planar
+# profile boolean. A non-nested (or fuse/intersect) region is recorded as the
+# prism BooleanOp with the mapped mode.
+_REGION_BOOLEAN_MODES = {
+    "cut": "subtract",
+    "subtract": "subtract",
+    "fuse": "union",
+    "union": "union",
+    "intersect": "intersect",
+}
+
 # The door-side known-gap lookup table (FHC-G7). Keyed by
 # `(refusal_code, verb, carrier-prefix)` -> `{register, section, hint}`. This
 # is documentation as data, maintained BY HAND; unknown combinations simply
@@ -1660,10 +1671,18 @@ class Face:
         The landed section representation is one or more oriented rings: the
         outer boundary is this face's boundary and the tool boundary is the
         hole. Contour correspondence and nesting (the tool ring strictly inside
-        the outer ring, no crossings) are validated here as data; anything
-        ambiguous refuses typed with `E_NESTING_INVALID`. There is no 2D
-        boolean machinery: a genuine boolean is a different carrier."""
-        if verb not in ("cut", "subtract") or not isinstance(other, Face):
+        the outer ring, no crossings) are validated here as data. A strictly
+        nested pair records the landed multi-contour section (the existing
+        fast path). A coplanar NON-nested pair (a crossing cut that splits the
+        outer region, or a tool ring outside the outer boundary) records the
+        planar region as the corresponding prism BooleanOp -- extrusion
+        commutes with the planar boolean for a straight prism -- so the
+        kernel certifies `prism(A) op prism(B)` through the landed funnel;
+        there is still no 2D boolean machinery here. Anything the recording
+        arm cannot express (a multi-contour sketch, a non-coplanar or
+        degenerate tool) refuses typed with `E_NESTING_INVALID`."""
+        mode = _REGION_BOOLEAN_MODES.get(verb)
+        if mode is None or not isinstance(other, Face):
             _refuse(
                 "a planar profile boolean outside the recorded two-contour section "
                 "is not a kernel-engine row",
@@ -1683,23 +1702,47 @@ class Face:
                 carrier="face_boolean",
                 phase="admission",
             )
-        if not _contour_encloses(outer[0], inner[0]):
+        nested = _contour_encloses(outer[0], inner[0])
+        if mode == "subtract" and nested:
+            # The nested fast path is untouched: a strictly-nested cut is the
+            # landed two-contour section (the annulus) with bit-identical
+            # recorded rows.
+            result = Face.__new__(Face)
+            result.label = ""
+            result.color = None
+            result._occ = None
+            result.edges = list(outer[0])
+            result.wire = Wire(result.edges)
+            result.contours = [list(outer[0]), list(inner[0])]
+            return result
+        # The widened route: a coplanar crossing/outside cut, or any fuse /
+        # intersect, is recorded as the prism BooleanOp. Non-coplanar or
+        # degenerate contours stay typed refusals -- the widening admits
+        # crossing/outside rings, it does not admit guessing.
+        outer_plane = _contour_plane(outer[0])
+        inner_plane = _contour_plane(inner[0])
+        if outer_plane is None or inner_plane is None:
             _refuse(
-                "a planar profile boolean whose contours are not strictly nested "
-                "is not a kernel-engine row",
+                "a planar profile boolean with a degenerate contour is not a "
+                "kernel-engine row",
                 code="E_NESTING_INVALID",
                 verb=verb,
                 carrier="face_boolean",
                 phase="admission",
             )
-        result = Face.__new__(Face)
-        result.label = ""
-        result.color = None
-        result._occ = None
-        result.edges = list(outer[0])
-        result.wire = Wire(result.edges)
-        result.contours = [list(outer[0]), list(inner[0])]
-        return result
+        (no, do), (ni, di) = outer_plane, inner_plane
+        if abs(abs(_vdot(no, ni)) - 1.0) > 1e-9 or abs(do - di) > 1e-9 * (
+            1.0 + abs(do)
+        ):
+            _refuse(
+                "a planar profile boolean whose contours are not coplanar is "
+                "not a kernel-engine row",
+                code="E_NESTING_INVALID",
+                verb=verb,
+                carrier="face_boolean",
+                phase="admission",
+            )
+        return _PrismBoolean([outer[0], inner[0]], mode)
 
     def __sub__(self, other):
         return self._profile_boolean(other, "cut")
@@ -1851,6 +1894,35 @@ def _contour_encloses(outer, inner):
         if not _contour_contains(outer, point):
             return False
     return True
+
+
+def _contour_plane(ring):
+    """The ``(normal, offset)`` plane of one recorded contour, as data.
+
+    A single exact conic edge answers its recorded plane directly; a
+    line/spline boundary answers the Newell normal of its sampled polygon.
+    ``None`` when the contour does not determine a plane (fewer than three
+    samples, or a degenerate normal). This is the coplanarity guard the widened
+    planar-region branch uses: a non-coplanar tool is a form the recording arm
+    cannot express and refuses typed rather than being guessed."""
+    if len(ring) == 1 and ring[0].kind in ("circle", "ellipse", "arc"):
+        edge = ring[0]
+        n = _vnormalize(edge.normal.to_tuple())
+        return n, _vdot(n, edge.center.to_tuple())
+    pts = _contour_samples(ring)
+    if len(pts) < 3:
+        return None
+    normal = [0.0, 0.0, 0.0]
+    for i in range(len(pts)):
+        a = pts[i]
+        b = pts[(i + 1) % len(pts)]
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2])
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0])
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1])
+    unit = _vnormalize(tuple(normal))
+    if _vlen(unit) == 0.0:
+        return None
+    return unit, _vdot(unit, pts[0])
 
 
 def _occ_edge(edge):
@@ -2455,6 +2527,145 @@ class _Part(_Shape):
 
     def __repr__(self):
         return f"Part(solid={self._solid.get('kind')})"
+
+
+def _part_frame(part):
+    """The recorded placement of a part row as a ``_Frame``, or ``None`` for
+    the identity placement.
+
+    The frame is reconstructed from the row's own recorded algebra (the full
+    orthonormal columns, or the pure-z rotation). A mirrored row cannot be
+    expressed as a frame here and refuses typed: the planar-region prism row
+    is never mirrored."""
+    if part._mirror is not None:
+        _refuse(
+            "a mirrored planar-region prism row is not a kernel-engine row",
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="mirror",
+            carrier="region_boolean",
+            phase="admission",
+        )
+    if part._rot is None:
+        if part._x == 0.0 and part._y == 0.0 and part._z == 0.0 and part._rz == 0.0:
+            return None
+        cols = _rotz_columns(math.radians(part._rz))
+        return _Frame((part._x, part._y, part._z), cols[0], cols[1], cols[2])
+    return _Frame(
+        (part._x, part._y, part._z), part._rot[0], part._rot[1], part._rot[2]
+    )
+
+
+class _PrismBoolean(_Part):
+    """A planar profile boolean recorded as the prism BooleanOp.
+
+    FHC-B-PLANAR-REGION-BOOLEAN: for a straight (plane-normal) extrusion the
+    prism over ``region(A op B)`` is exactly ``prism(A) op prism(B)`` --
+    extrusion commutes with the planar boolean. The crossing/outside planar
+    region is therefore recorded as the BooleanOp of the operand prisms, which
+    the kernel certifies through the landed funnel; there is no 2D clipping.
+    The row places like a part (the frame composes onto every operand); a
+    further same-mode operand extends the recorded fold, and a mixed-mode
+    composition refuses typed. The extrusion amount is supplied by `extrude`,
+    which is the first arm that knows the swept length."""
+
+    def __init__(self, contours, mode, amount=None, both=False):
+        super().__init__(None)
+        self._contours = [list(ring) for ring in contours]
+        self._mode = mode
+        self._amount = amount
+        self._both = bool(both)
+
+    def _with_amount(self, amount, both):
+        out = self._copy()
+        out._amount = amount
+        out._both = bool(both)
+        return out
+
+    def _extend(self, other, mode):
+        if not isinstance(other, (Face, _PrismBoolean)):
+            _refuse(
+                "a planar profile boolean outside the recorded section is not a "
+                "kernel-engine row",
+                code="E_UNSUPPORTED_ENVELOPE",
+                verb="boolean",
+                carrier="region_boolean",
+                phase="admission",
+            )
+        if mode != self._mode:
+            _refuse(
+                "a mixed-mode planar region composition is not a kernel-engine "
+                "row",
+                code="E_UNSUPPORTED_ENVELOPE",
+                verb="boolean",
+                carrier="region_boolean",
+                phase="admission",
+            )
+        out = self._copy()
+        if isinstance(other, _PrismBoolean):
+            out._contours = self._contours + [
+                list(ring) for ring in other._contours
+            ]
+        else:
+            out._contours = self._contours + [
+                list(ring) for ring in other.contours
+            ]
+        return out
+
+    def __sub__(self, other):
+        return self._extend(other, "subtract")
+
+    def __add__(self, other):
+        return self._extend(other, "union")
+
+    def __and__(self, other):
+        return self._extend(other, "intersect")
+
+    def _node(self):
+        if self._amount is None:
+            _refuse(
+                "a planar-region prism row must be extruded before it is "
+                "measured",
+                code="E_UNSUPPORTED_ENVELOPE",
+                verb="extrude",
+                carrier="region_boolean",
+                phase="admission",
+            )
+        frame = _part_frame(self)
+        operands = []
+        for ring in self._contours:
+            # Each operand is the extruded planar section recorded as the
+            # landed `section_prism` carrier (the exact boundary ring swept
+            # along its plane normal). The kernel extracts the outer prism's
+            # patch 2-cycle from the same landed prism/loft machinery.
+            part = _Part(
+                {
+                    "kind": "section_prism",
+                    "profile": [_edge3(edge) for edge in ring],
+                    "holes": [],
+                    "amount": self._amount,
+                    "both": self._both,
+                }
+            )
+            if frame is not None:
+                part = _apply_frame_to_part(part, frame)
+            operands.append(part._node())
+        node = operands[0]
+        for operand in operands[1:]:
+            node = {"boolean": {"mode": self._mode, "a": node, "b": operand}}
+        return node
+
+    def _copy(self):
+        out = _PrismBoolean(self._contours, self._mode, self._amount, self._both)
+        out._x, out._y, out._z = self._x, self._y, self._z
+        out._rz = self._rz
+        out._rot = self._rot
+        out._mirror = self._mirror
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def __repr__(self):
+        return f"PrismBoolean({len(self._contours)} contours, {self._mode})"
 
 
 class _BooleanResult(_Shape):
@@ -3524,7 +3735,29 @@ def _extrude_multi_contour(contours, amount, both):
     The outer contour and each hole ring are recorded exactly (never
     flattened); the kernel's planar cap is the matched quad strip between
     corresponding rings. A contour outside the recorded line/conic vocabulary
-    refuses typed."""
+    refuses typed.
+
+    A NON-nested section (a crossing cut or a tool ring outside the outer
+    boundary, admitted by the widened `_profile_boolean`) is recorded as the
+    prism BooleanOp: the planar region `outer \\ (holes)` extrudes to
+    `prism(outer) - prism(hole_1) - ...`, which the kernel certifies through
+    the landed funnel. No 2D clipping happens here."""
+
+    if len(contours) >= 2 and not all(
+        _contour_encloses(contours[0], ring) for ring in contours[1:]
+    ):
+        part = _PrismBoolean(
+            [list(ring) for ring in contours], "subtract", _num(amount), both
+        )
+        if _T123D is not None:
+            _kernel_facts(
+                part._node(),
+                verb="extrude",
+                carrier="region_boolean",
+                phase="admission",
+                via="extrude",
+            )
+        return part
 
     def record_ring(ring):
         out = []
@@ -3575,6 +3808,20 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
     spline class the composition cannot close surfaces its typed refusal here --
     never a silent fallback.
     """
+    if isinstance(shape, _PrismBoolean):
+        # The planar-region prism row: the swept length is supplied here, the
+        # first arm that knows it. The recorded BooleanOp is dispatched at
+        # record time exactly like any other boolean row.
+        part = shape._with_amount(_num(amount), both)
+        if _T123D is not None:
+            _kernel_facts(
+                part._node(),
+                verb="extrude",
+                carrier="region_boolean",
+                phase="admission",
+                via="extrude",
+            )
+        return part
     if not isinstance(shape, Face):
         _refuse("Face extrusion is not yet a kernel-engine row")
     contours = getattr(shape, "contours", [shape.edges])

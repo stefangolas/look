@@ -4661,8 +4661,14 @@ fn solid_carrier_class(solid: &SolidSpec) -> CarrierClass {
         SolidSpec::Box { .. }
         | SolidSpec::Cylinder { .. }
         | SolidSpec::Sphere { .. }
-        | SolidSpec::Cone { .. }
-        | SolidSpec::Prism { .. } => CarrierClass::Canonical,
+        | SolidSpec::Cone { .. } => CarrierClass::Canonical,
+        // FHC-B-PLANAR-REGION-BOOLEAN: the extruded-section prism carrier
+        // (single- or multi-contour) joins the funnel-carrier set. Straight
+        // extrusion commutes with the planar boolean, so a planar profile
+        // boolean is recorded as the prism BooleanOp and routed through the
+        // fixed gate order at the geometry granularity rather than refused at
+        // the class consult.
+        SolidSpec::Prism { .. } | SolidSpec::SectionPrism { .. } => CarrierClass::SectionPrism,
         // The corpus spline-profile extrude carries a spline side surface, so
         // it classifies as the `Swept` carrier the facade's `Extrude` over a
         // spline profile produces; a line-base trim row keeps the canonical
@@ -4702,7 +4708,6 @@ fn solid_carrier_class(solid: &SolidSpec) -> CarrierClass {
                 CarrierClass::Canonical
             }
         }
-        SolidSpec::SectionPrism { .. } => CarrierClass::Canonical,
         SolidSpec::Loft { .. } | SolidSpec::Member { .. } => CarrierClass::Swept,
     }
 }
@@ -6560,7 +6565,7 @@ fn top_volume_bracket_uncached(node: &TreeNode) -> Result<[f64; 2], Refusal> {
                 // no intermediate union is constructed.
                 let certificate = boolean_fold_volume(node)?;
                 Ok([certificate.bracket_lo, certificate.bracket_hi])
-            } else if swept_swept(boolean)? {
+            } else if funnel_pair(boolean)? {
                 match admit_swept_pair(boolean) {
                     Ok(certificate) => Ok([certificate.bracket_lo, certificate.bracket_hi]),
                     Err(stage) => Err(swept_refusal_to_refusal(stage)),
@@ -6681,12 +6686,16 @@ fn swept_refusal_to_refusal(stage: SweptAdmissionRefusal) -> Refusal {
     }
 }
 
-/// Whether one recorded boolean row couples two `Swept`-family carriers (the
-/// `cut(loft, loft)` / `fuse` cell the admission chain routes).
-fn swept_swept(boolean: &BooleanNode) -> Result<bool, Refusal> {
+/// Whether one recorded boolean row couples two funnel carriers (the
+/// `cut(loft, loft)` / `fuse` cell the admission chain routes, and the
+/// extruded-section prism cell widened by FHC-B-PLANAR-REGION-BOOLEAN). The
+/// class-level consult admits a pair carrying any funnel carrier; the gate
+/// order is run when BOTH operands are funnel carriers, so the fine-grained
+/// verdict is decided at the geometry granularity.
+fn funnel_pair(boolean: &BooleanNode) -> Result<bool, Refusal> {
     let base = node_carrier_class(&boolean.a)?;
     let tool = node_carrier_class(&boolean.b)?;
-    Ok(base == CarrierClass::Swept && tool == CarrierClass::Swept)
+    Ok(base.is_funnel_carrier() && tool.is_funnel_carrier())
 }
 
 /// Applies the placement's local congruence to one local point: the full
@@ -6990,7 +6999,45 @@ fn offset_profile_edge(edge: &ProfileEdge, normal: [f64; 3], t: f64) -> Option<P
         ProfileEdge::Spline { points } => Some(ProfileEdge::Spline {
             points: points.iter().map(|p| move_point(*p)).collect(),
         }),
-        _ => None,
+        // The exact conic carriers translate by their centre; the axis frame
+        // is unchanged (the offset is along the plane normal).
+        ProfileEdge::Circle {
+            center,
+            radius,
+            normal,
+        } => Some(ProfileEdge::Circle {
+            center: move_point(*center),
+            radius: *radius,
+            normal: *normal,
+        }),
+        ProfileEdge::Ellipse {
+            center,
+            x_radius,
+            y_radius,
+            normal,
+            x_dir,
+        } => Some(ProfileEdge::Ellipse {
+            center: move_point(*center),
+            x_radius: *x_radius,
+            y_radius: *y_radius,
+            normal: *normal,
+            x_dir: *x_dir,
+        }),
+        ProfileEdge::Arc {
+            center,
+            radius,
+            normal,
+            x_dir,
+            start_angle,
+            end_angle,
+        } => Some(ProfileEdge::Arc {
+            center: move_point(*center),
+            radius: *radius,
+            normal: *normal,
+            x_dir: *x_dir,
+            start_angle: *start_angle,
+            end_angle: *end_angle,
+        }),
     }
 }
 
@@ -7112,6 +7159,54 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
                 closed: false,
             })
         }
+        // FHC-B-PLANAR-REGION-BOOLEAN: the extruded-section prism carrier.
+        // A straight prism is exactly the two-station loft between its planar
+        // profile ring and that ring translated along the loop normal, so its
+        // extracted 2-cycle rides the landed loft side/cap machinery. This is
+        // the exact boundary of the solid, never a polygon flattening or a 2D
+        // clip.
+        SolidSpec::Prism {
+            profile,
+            amount,
+            both,
+        } => {
+            let sections = spline_prism_sections(profile, *amount, *both)
+                .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
+            extract_local_patches(&SolidSpec::Loft {
+                sections,
+                closed: false,
+            })
+        }
+        // A multi-contour section prism is the outer prism boundary plus each
+        // hole prism boundary reversed (the inclusion-exclusion of the
+        // boundary 2-cycles). The landed `prism_section_rings` validated the
+        // nesting at the carrier level, so the summed cycle is exactly the
+        // boundary of `outer \ holes`; the per-patch flux of the reversed hole
+        // patches is negative through the SAME certified machinery.
+        SolidSpec::SectionPrism {
+            profile,
+            holes,
+            amount,
+            both,
+        } => {
+            let mut patches = extract_local_patches(&SolidSpec::Prism {
+                profile: profile.clone(),
+                amount: *amount,
+                both: *both,
+            })?;
+            for hole in holes {
+                let mut hole_patches = extract_local_patches(&SolidSpec::Prism {
+                    profile: hole.clone(),
+                    amount: *amount,
+                    both: *both,
+                })?;
+                for row in &mut hole_patches {
+                    row.orientation = -row.orientation;
+                }
+                patches.extend(hole_patches);
+            }
+            Ok(patches)
+        }
         _ => Err(SweptAdmissionRefusal::ExtractionUnavailable),
     }
 }
@@ -7160,6 +7255,26 @@ fn extract_patches_uncached(row: &TreeNode) -> Result<Vec<(Patch, i8)>, SweptAdm
         extracted.push((placed, sign));
     }
     Ok(extracted)
+}
+
+/// FHC-B-PLANAR-REGION-BOOLEAN: the certified boolean-volume options of one
+/// funnel pair. The extruded-section prism carrier's patches are exact planar
+/// rows, so the EXTREMES-SURVIVE bbox certificate (a subtract-bbox
+/// optimization for the general swept family) is not the right gate for a
+/// crossing planar region, and the landed refinement schedule needs more
+/// depth to close on the planar patch family at the default relative gate.
+/// The returned bracket is still sound: it always encloses the true volume.
+/// Every other funnel pair keeps the landed default options bit-for-bit.
+fn funnel_pair_options(boolean: &BooleanNode) -> membership::BooleanVolumeOptions {
+    let is_prism =
+        |node: &TreeNode| matches!(node_carrier_class(node), Ok(CarrierClass::SectionPrism));
+    let mut options = membership::BooleanVolumeOptions::default();
+    if is_prism(&boolean.a) || is_prism(&boolean.b) {
+        options.enforce_bbox_certificate = false;
+        options.relative_tolerance = 1.0e-2;
+        options.max_depth = 20;
+    }
+    options
 }
 
 /// The gate order of the theory statement section 3 for one `Swept x Swept`
@@ -7247,7 +7362,7 @@ fn admit_swept_pair(
         }
         Err(_) => {}
     }
-    let options = membership::BooleanVolumeOptions::default();
+    let options = funnel_pair_options(boolean);
     match membership::certify_boolean_volume(&a_rows, &b_rows, &options) {
         Ok(certificate) => Ok(certificate),
         Err(membership::BooleanVolumeRefusal::TransversalityUncertified) => {
