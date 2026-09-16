@@ -15,8 +15,12 @@
 //!   2. `section_hit_is_exact` — the unified sections hit the recorded sections
 //!      exactly at every parameter, and the unified surface's control rows at
 //!      every station parameter equal that section's split control rows.
-//!   3. `uniform_stack_is_bit_identical` — an already-uniform stack keeps the
-//!      landed path's exact facts (the unification is a no-op there).
+//!   3. `uniform_stack_is_bit_identical` — a stack whose sections share one
+//!      IDENTICAL normalized breakpoint set keeps the landed path's exact facts
+//!      (the true no-op case). `equal_span_different_breakpoints_keep_the_landed_positional_facts`
+//!      pins that an equal-span stack with differing breakpoints keeps the
+//!      landed positional pairing (the union alternative is recorded in
+//!      RESULT.json).
 //!   4. `floor_shaped_stack_certifies_in_bounded_wall` — a 36-station stack
 //!      with 88..130 samples and realistic chord growth certifies; the
 //!      measured wall is recorded in the output.
@@ -31,6 +35,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn python_prefix() -> &'static Path {
     static PREFIX: OnceLock<PathBuf> = OnceLock::new();
@@ -133,9 +138,18 @@ fn scratch_dir() -> PathBuf {
 
 /// Runs the driver on one tree (written to a scratch file: a 36-station stack
 /// overflows the Windows command line) and mode; returns its parsed record.
+///
+/// The scratch file name carries a per-process monotonic counter: the test
+/// binary runs its tests on parallel threads, so a name keyed only by `mode`
+/// (as the r1 harness had) lets one test overwrite another's tree between the
+/// write and the driver's read. That race is a test-harness defect, not a
+/// kernel behaviour, and it is the reason the r1 `uniform_stack_is_bit_identical`
+/// recorded the floor-shaped stack's facts on some schedules.
 fn run_driver(tree: &serde_json::Value, mode: &str) -> serde_json::Value {
+    static RUN: AtomicU64 = AtomicU64::new(0);
     let tree_json = serde_json::to_string(tree).expect("tree json");
-    let tree_path = scratch_dir().join(format!("tree_{mode}.json"));
+    let run = RUN.fetch_add(1, Ordering::Relaxed);
+    let tree_path = scratch_dir().join(format!("tree_{mode}_{run}.json"));
     std::fs::write(&tree_path, tree_json).expect("write tree json");
     let output = python_command()
         .arg("-c")
@@ -255,17 +269,24 @@ fn section_hit_is_exact() {
 }
 
 // ---------------------------------------------------------------------------
-// Test 3: an already-uniform stack keeps the landed path's exact facts.
+// Test 3: a truly u-unified stack keeps the landed path's exact facts.
 // ---------------------------------------------------------------------------
 
 #[test]
 fn uniform_stack_is_bit_identical() {
-    // The pre-packet certified value of this uniform stack (12 stations, all
-    // 16 samples): the uniform arm never enters the unification, so it runs the
-    // landed binding path bit-for-bit. The constant is the regression pin.
-    const UNIFORM_VOLUME: f64 = 21.68739724822498;
+    // A stack whose sections all share ONE IDENTICAL normalized breakpoint set
+    // is the true no-op case: `unify_loft_loops` returns it unchanged and every
+    // fact takes the landed binding path bit-for-bit. These 12 stations are the
+    // SAME 16-sample section translated in z only, so the within-section chord
+    // lengths (and therefore the normalized breakpoints) are bit-identical
+    // across stations.
+    //
+    // The pin is the pre-packet landed arm's exact value for this fixture,
+    // measured independently from the installed pre-packet `truck123d.pyd`
+    // (2026-09-16 09:16, before the r1 commit): volume 17.5445452876375.
+    const UNIFORM_VOLUME: f64 = 17.5445452876375;
     let sections: Vec<Vec<[f64; 3]>> = (0..12)
-        .map(|i| section_points(i as f64 * 0.5, 16, 1.0 + 0.02 * i as f64))
+        .map(|i| section_points(i as f64 * 0.5, 16, 1.0))
         .collect();
     let first = run_driver(&loft_tree(&sections), "facts");
     let second = run_driver(&loft_tree(&sections), "facts");
@@ -273,11 +294,50 @@ fn uniform_stack_is_bit_identical() {
     assert_eq!(
         volume.to_bits(),
         UNIFORM_VOLUME.to_bits(),
-        "the uniform stack must keep the landed path's exact facts: {first}"
+        "the truly unified stack must keep the landed path's exact facts: {first}"
     );
     assert_eq!(
         first["volume"], second["volume"],
-        "a uniform stack's facts must be deterministic across fresh processes"
+        "a unified stack's facts must be deterministic across fresh processes"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test 3b: an equal-span stack with differing breakpoints keeps the landed path.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn equal_span_different_breakpoints_keep_the_landed_positional_facts() {
+    // 12 stations, all 16 samples, each a SCALED copy of the section, so the
+    // normalized chord-length breakpoints differ in the last bits. The landed
+    // arm compared span counts only and paired these sections positionally
+    // (span index); because the span counts agree, this stack keeps that path
+    // bit-for-bit. The union law would refine every section at the shared
+    // breakpoints instead and produce a slightly different control net; that
+    // alternative was measured (see RESULT.json `judgement_correction_1`) at
+    // 21.68739724822496, a delta of -1.78e-14 from the landed value. It is NOT
+    // engaged because it changes an already-constructing stack's facts.
+    //
+    // The pin is the pre-packet landed arm's exact value for this fixture,
+    // measured independently from the installed pre-packet `truck123d.pyd`.
+    const POSITIONAL_VOLUME: f64 = 21.68739724822498;
+    let sections: Vec<Vec<[f64; 3]>> = (0..12)
+        .map(|i| section_points(i as f64 * 0.5, 16, 1.0 + 0.02 * i as f64))
+        .collect();
+    let record = run_driver(&loft_tree(&sections), "full");
+    let volume = record["volume"].as_f64().expect("kernel volume");
+    let reference = record["reference"].as_f64().expect("reference volume");
+    eprintln!(
+        "LOFT-1 equal-span/different-breakpoint: landed positional={POSITIONAL_VOLUME} kernel={volume}"
+    );
+    assert_eq!(
+        volume.to_bits(),
+        POSITIONAL_VOLUME.to_bits(),
+        "an equal-span stack must keep the landed positional facts: {record}"
+    );
+    assert!(
+        (volume - reference).abs() < 1.0e-6 * (1.0 + reference.abs()),
+        "the landed value must match the independent positional reference {reference}: {record}"
     );
 }
 
@@ -540,6 +600,10 @@ def union_targets(loops):
 
 
 def union_refine(loops):
+    # The kernel's gate is the landed arm's refusal condition: the union
+    # refinement engages iff the span counts differ. An equal-span stack keeps
+    # the landed positional pairing (see `union_targets`/`refine` for the
+    # shared-breakpoint alternative recorded against it).
     if all(len(l) == len(loops[0]) for l in loops):
         return [list(l) for l in loops]
     targets = union_targets(loops)

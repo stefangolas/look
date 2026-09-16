@@ -1988,13 +1988,25 @@ fn refine_loop_at(loop3: &[SpanPoly3], targets: &[f64]) -> Result<Vec<SpanPoly3>
     Ok(out)
 }
 
-/// The exact u-unification of a section stack with mismatched span counts:
-/// every section is refined at the union of the sections' own normalized
-/// chord-length breakpoints, so after refinement every section carries the
-/// same spans and the spans correspond 1:1 across stations. Each section
-/// curve is unchanged by the refinement (a split cubic is the same polynomial
-/// restricted); no resampling, no tolerance. A stack whose span counts already
-/// agree is returned unchanged, so the landed arm's facts stay bit-identical.
+/// The exact u-unification of a section stack: every section is refined at the
+/// union of the sections' own normalized chord-length breakpoints, so after
+/// refinement every section carries the same spans and the spans correspond
+/// 1:1 across stations. Each section curve is unchanged by the refinement (a
+/// split cubic is the same polynomial restricted); no resampling, no
+/// tolerance.
+///
+/// The returned flag is `true` iff the union refinement actually engaged. The
+/// gate is the landed arm's own refusal condition — the span counts differ —
+/// so a stack the landed arm already constructs is returned unchanged and
+/// every downstream fact keeps the landed positional path bit-for-bit. This is
+/// deliberate: the union law changes the u-parameter correspondence, so
+/// engaging it on an already-constructing stack would change that row's facts.
+/// Measured on f1/cockpit (1378 loft nodes, all equal-span), the
+/// breakpoint-difference criterion changes those facts and breaks the row's
+/// construction; see RESULT.json `judgement_correction_1`. The bit-identity
+/// promise is therefore scoped to equal-span stacks, and the exact
+/// shared-breakpoint correspondence is used exactly where the landed arm
+/// refused.
 ///
 /// NOTE on the packet law: the recorded sections are chord-length clamped
 /// cubics whose knots are their own samples. The recorded sample sets are NOT
@@ -2004,13 +2016,13 @@ fn refine_loop_at(loop3: &[SpanPoly3], targets: &[f64]) -> Result<Vec<SpanPoly3>
 /// interior knots in place and the span counts would still differ. The shared
 /// breakpoint set that actually makes the spans correspond 1:1 is the union,
 /// which is what this function builds. See RESULT.json.
-fn unify_loft_loops(loops: &[Vec<SpanPoly3>]) -> Result<Vec<Vec<SpanPoly3>>, Refusal> {
+fn unify_loft_loops(loops: &[Vec<SpanPoly3>]) -> Result<(Vec<Vec<SpanPoly3>>, bool), Refusal> {
     let first = loops.first().ok_or(Refusal::Empty)?;
     if first.is_empty() {
         return Err(open_smooth_loft());
     }
     if loops.iter().all(|loop3| loop3.len() == first.len()) {
-        return Ok(loops.to_vec());
+        return Ok((loops.to_vec(), false));
     }
     let mut targets: Vec<f64> = Vec::new();
     for loop3 in loops {
@@ -2026,7 +2038,7 @@ fn unify_loft_loops(loops: &[Vec<SpanPoly3>]) -> Result<Vec<Vec<SpanPoly3>>, Ref
     for loop3 in loops {
         out.push(refine_loop_at(loop3, &targets)?);
     }
-    Ok(out)
+    Ok((out, true))
 }
 
 /// The 5-point Gauss-Legendre nodes on `[0, 1]`.
@@ -2773,14 +2785,13 @@ fn spline_loft_volume_rows(
     if span_count == 0 {
         return Err(open_smooth_loft());
     }
-    let unified = !loops.iter().all(|loop3| loop3.len() == span_count);
     let surface_started = std::time::Instant::now();
     // The v-law is the landed station-parameter law measured on the RECORDED
     // sections, so it is taken before the exact u-refinement changes the span
     // partition (the refinement preserves each curve but resamples the
     // per-span centroid samples).
     let v = station_params(&loops)?;
-    let loops = unify_loft_loops(&loops)?;
+    let (loops, unified) = unify_loft_loops(&loops)?;
     let span_count = loops.first().map(Vec::len).unwrap_or(0);
     let station_count = loops.len();
     let mut volume_rows = Vec::new();
@@ -3086,7 +3097,7 @@ fn nstation_control_enclosure(sections: &[Vec<ProfileEdge>]) -> Result<[[f64; 3]
     // uses). The refinement only adds exact sub-spans, so the control-net
     // enclosure stays valid.
     let v = station_params(&loops)?;
-    let loops = unify_loft_loops(&loops)?;
+    let (loops, _) = unify_loft_loops(&loops)?;
     let span_count = loops.first().map(Vec::len).unwrap_or(0);
     let station_count = loops.len();
     let mut min = [f64::INFINITY; 3];
@@ -3170,7 +3181,7 @@ fn spline_loft_mesh(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Triangle>, Refu
     if span_count == 0 {
         return Err(open_smooth_loft());
     }
-    let loops = unify_loft_loops(&loops)?;
+    let (loops, _) = unify_loft_loops(&loops)?;
     let sampled: Vec<Vec<[f64; 3]>> = loops.iter().map(|loop3| sample_loop3(loop3)).collect();
     let count = sampled.first().map(Vec::len).unwrap_or(0);
     if count == 0 {
