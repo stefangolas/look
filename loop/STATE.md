@@ -9,7 +9,7 @@ you are picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-16T01:44Z, operator cycles (Wave-4 tube chain complete; CT-500-INTEGRATION still running on slot 1 - the only remaining packet).
+Updated 2026-09-16T02:10Z, operator cycles (CT-500-INTEGRATION LANDED - the Contact Atlas program is COMPLETE; 0 packets remain).
 Read the operator blocks below first — the machine has been running autonomously.
 
 
@@ -74,6 +74,27 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    symbolic audit (retrodiction + deliberate-gap proofs) when A lands.
 
 ## Where we are
+
+> LATEST GROUND TRUTH [operator 2026-09-16T02:10Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed this
+> cycle: CT-500-INTEGRATION — the Wave 4 acceptance battery, the LAST packet of the Contact Atlas program.**
+> CT-500 FINISHED DONE with a real worker commit `500c28d0` (NOT skipped-commit: it adds
+> `truck123d/tests/atlas_acceptance.rs` + `docs/CONTACT_ATLAS_WAVE_MANIFEST.md`), base `ca33835f` an ancestor
+> of HEAD. Merged --no-ff -> **abc726c3**. Scoped check at merged HEAD abc726c3:
+> `cargo test -p truck123d --test atlas_acceptance --locked` = **1 passed / 0 failed / 1 ignored, exit 0**
+> (the ignored test is the R4 corpus replay by design; direct cargo with pythoncore-3.14-64 on PATH — the
+> cargoq server env lacks the interpreter dir; deliberate bypass logged to fallback.log). RESULT filed to
+> `loop/results/CT-500-INTEGRATION.json`, worktree RESULT.json deleted, ledger row (verdict LANDED), the single
+> PACKETS row edited in place to DONE, claim released. **Wave 5 / the Contact Atlas program is COMPLETE: 0
+> packets remain.** Board: 0 RUNNING; slots 0 (FHC-G16 DONE_WITH_SPEC_GAP, do-not-land, carried), 2 (CT-406
+> IDLE landed residue), 3/4/5/6/7 FINISHED landed residue. **LANDABLE: NONE** (all worker commits ancestors of
+> HEAD). **UNBLOCK: NONE** (nothing running). **REGISTRY:** re-derived after the flip: 395 unique, last-wins =
+> 304 DONE / 79 READY / 10 BLOCKED / 2 SUPERSEDED; every BLOCKED row is owner/semantic parked or needs a
+> still-READY dep -> no mechanical flip. **DISPATCH (step 5):** did NOT run live (heartbeat 32432 owns
+> dispatch; manual+heartbeat = the documented double-dispatch race). **HEALTH:** heartbeat exactly 1 (32432);
+> watchdog 1 logical (32436 parent of 19740); cargoq UP idle (ping ok, queued 0, running false); disk 10.71 GB
+> free (above 8 floor, below 15 goal); RAM 3.61 GB free (above 3 floor); no
+> `%TEMP%/look-verify-baseline-*` leaks. Next cycle: nothing to land or dispatch; the program awaits owner
+> review of the filed end-of-program battery (RESULT carries the full fixture-kit + R4 corpus table).
 
 > LATEST GROUND TRUTH [operator 2026-09-16T01:44Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **0 landed this
 > cycle; nothing landable.** **CT-500-INTEGRATION still RUNNING on slot 1** (worker cmd 22244 -> opencode 32996
@@ -1699,6 +1720,26 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-16T02:10Z] board: 0 RUNNING / 8 slots (0-7) / 1 landed-this-cycle (CT-500-INTEGRATION,
+  worker commit 500c28d0 -> merge abc726c3) / 0 unblocked / 0 dispatched-live (heartbeat owns it); HEAD
+  `abc726c3` + this bookkeeping commit. **The Contact Atlas program is complete: 0 packets remain.**
+- [operator 2026-09-16T02:10Z] landed: CT-500-INTEGRATION (slot 1 DONE with a real commit — not
+  skipped-commit); scoped check at merged HEAD abc726c3 `cargo test -p truck123d --test atlas_acceptance
+  --locked` = 1 passed / 0 failed / 1 ignored, exit 0 (the ignored test is the R4 corpus replay by design;
+  direct cargo with pythoncore-3.14-64 on PATH, cargoq bypass logged to fallback.log). Ledger row verdict
+  LANDED; PACKETS row edited in place to DONE; RESULT filed; claim released.
+- [operator 2026-09-16T02:10Z] landable remaining: NONE (all finished worker commits are ancestors of HEAD;
+  slot 0 FHC-G16 DONE_WITH_SPEC_GAP, do-not-land, carried).
+- [operator 2026-09-16T02:10Z] unblock: NONE (0 RUNNING; all pids `-`).
+- [operator 2026-09-16T02:10Z] registry: re-derived 395 unique = 304 DONE / 79 READY / 10 BLOCKED / 2
+  SUPERSEDED (CT-500 flipped DONE this cycle); no mechanical BLOCKED->READY flip.
+- [operator 2026-09-16T02:10Z] dispatch: did NOT run live (heartbeat 32432 owns it); nothing READY to dispatch.
+- [operator 2026-09-16T02:10Z] health: heartbeat exactly 1 (32432); watchdog 1 logical (32436/19740); cargoq
+  UP idle (ping ok, queued 0, running false); disk 10.71 GB free; RAM 3.61 GB free. AWAY_MODE on;
+  MAIN_SESSION_ACTIVE absent. No `%TEMP%/look-verify-baseline-*` leaks.
+- [operator 2026-09-16T02:10Z] DIRT carried: `D loop/MAIN_SESSION_ACTIVE`, `M loop/cargoq/server.log`;
+  untracked `benchmarks/*`, `loop/baselines/*`, `scratch/*`, `loop/target-shared/`, `loop/nightly_ops/*`.
 
 - [operator 2026-09-16T01:44Z] board: 1 RUNNING (slot 1 CT-500-INTEGRATION pid 22244, opencode 32996 live,
   cargoq running its `--lib --tests --no-fail-fast` job) / 8 slots (0-7) / 0 landed-this-cycle / 0 unblocked /

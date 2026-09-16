@@ -186,3 +186,4 @@ DIRECT 2026-09-15 19:25:48 operator CT-403A scoped check (cargoq server env lack
 [2026-09-15T19:49:37.7229784-04:00] operator merged-HEAD scoped check (direct cargo; cargoq server env lacks Python dir) atlas_trace_approx+atlas_events @ 44cf053f
 [2026-09-15T20:14:31.5845883-04:00] operator merged-HEAD scoped check (direct cargo; cargoq server env lacks Python dir) atlas_trace_tube @ 2440818a
 [2026-09-15T20:37:13.5544412-04:00] operator merged-HEAD scoped check (direct cargo; cargoq server env lacks Python dir) atlas_trace_approx+atlas_trace_tube @ 1c4ef506
+2026-09-16T02:10:26.329543Z DIRECT orchestrator scoped check CT-500-INTEGRATION at abc726c3: cargo test -p truck123d --test atlas_acceptance --locked with pythoncore-3.14-64 on PATH (cargoq server env lacks the interpreter dir); 1 passed / 1 ignored / exit 0. Deliberate bypass.
