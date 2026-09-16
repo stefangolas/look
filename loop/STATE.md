@@ -109,6 +109,21 @@ Updated 2026-09-16T18:58Z, operator cycle (HEAD 9ca4e99d). [operator 2026-09-16T
 >    LP-ADM-2 is the route. NO new theory on either branch.
 > 5. **RG-23/RG-9 still packetless** (registered 2026-09-10 - premise-staleness risk, the
 >    LOFT-1 lesson applies: re-measure their premises before authoring).
+> 8. **LP-ADM-2 SPLIT INTO A STAGED CHAIN** (023bc963, owner direction before stepping away):
+>    2A (hull gate + SSI regime census, READY, gating) -> 2B (candidate SSI, stage B) -> 2C
+>    (certified stitching - the audit's highest-risk primitive, isolated, with a refuse-dont-guess
+>    negative test) -> 2D (cut graph + conservative flood-fill; the R/C ratio measurement) -> 2E
+>    (witnesses + region flux + TPC-2 acceptance + monocoque/engine_cover corpus probes). Each
+>    200-500 LOC with a scope guard; monolith SUPERSEDED (stays as the chain's shared theory
+>    source); stage H (hierarchical flux retirement) deferred until the chain is green. All
+>    anchors hold, lint clean.
+> 9. **AWAY PLAN (owner away ~few hours):** LOFT-1 r2 RUNNING (slot 3). Operator: adjudicate r2
+>    when FINISHED - the r2 amendment REQUIRES the new suite green on BOTH dev AND --profile
+>    quick (r1 was rejected for a 4.8x uniform-stack pin regression on dev that the worker's
+>    quick-only run missed); if either profile fails, do NOT land - log to ESCALATIONS. After
+>    r2 lands, the heartbeat ships in registry order: LP-ADM-2A -> 2B -> 2C -> 2D -> 2E (all
+>    READY, all serialized on bd_bridge.rs via depends_on AND write-set), then PROFILE-1,
+>    SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B. Dispatch is the heartbeat's (exactly ONE instance).
 > 7. **BATCH RE-MEASURE + 2 MORE PACKETS (833d7ac6, ~23:00 local):** ran 15 hypercar/falcon
 >    rows serially on the staged pyd (artifact: loop/results/HYPERCAR-FALCON-REMEASURE-2026-09-16.json).
 >    FINDINGS: falcon second_stage/vehicle/cutaway CONSTRUCT now (Compound.moved already fixed -
