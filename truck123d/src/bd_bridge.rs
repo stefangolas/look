@@ -5265,6 +5265,7 @@ fn boolean_product_volume_certified(boolean: &BooleanNode) -> Result<f64, Boolea
 }
 
 fn certified_boolean_product_value(boolean: &BooleanNode) -> Result<f64, BooleanVolumeRefusal> {
+    membership::reset_work_budget();
     let a = node_box_patches(&boolean.a)?;
     let b = node_box_patches(&boolean.b)?;
     let options = membership::BooleanVolumeOptions::default();
@@ -5384,6 +5385,14 @@ fn fold_collect<'a>(
 /// Whether a boolean node is a multi-operand fold (a depth-2+ chain): the
 /// depth-1 pair keeps the landed pairwise product path bit-for-bit, and only
 /// the chained composition dispatches through the MONO-9 fold evaluator.
+fn look_trace(msg: &str) {
+    if std::env::var_os("LOOK_TRACE").is_some() {
+        eprintln!("[trace] {msg}");
+    }
+}
+
+static CLASSIFY_TRACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn is_fold_chain(node: &TreeNode) -> bool {
     match node {
         TreeNode::Boolean { boolean } => {
@@ -6086,10 +6095,12 @@ fn extract_patches_uncached(row: &TreeNode) -> Result<Vec<(Patch, i8)>, SweptAdm
 fn admit_swept_pair(
     boolean: &BooleanNode,
 ) -> Result<membership::BooleanVolumeCertificate, SweptAdmissionRefusal> {
+    membership::reset_work_budget();
     let a = extract_patches(&boolean.a)?;
     let b = extract_patches(&boolean.b)?;
     let a_rows: Vec<Patch> = a.into_iter().map(|(row, _)| row).collect();
     let b_rows: Vec<Patch> = b.into_iter().map(|(row, _)| row).collect();
+    look_trace(&format!("admit_swept_pair a={} b={}", a_rows.len(), b_rows.len()));
     // CT-310: the co-support oracle runs FIRST (pre-made judgement 1). A pure
     // antiparallel abutting interface answers analytically and never reaches
     // the transversality gate; an uncertifiable pair refuses typed with the
@@ -8202,6 +8213,8 @@ fn glb_len_u32_checked(value: usize) -> Result<u32, Refusal> {
 // module is.
 #[allow(dead_code)]
 pub mod membership {
+    use std::cell::{Cell, RefCell};
+
     use serde::Serialize;
 
     use truck_certified::construct::patches::{PatchParent, TensorBernsteinPatch};
@@ -9046,11 +9059,485 @@ pub mod membership {
         Some(t)
     }
 
+    // -- certified de Casteljau subdivision (MEM-1-SUBDIVISION-HIERARCHY) ----
+    //
+    // The per-box 3D enclosure is the axis-aligned hull of an interval control
+    // net derived from the parent net by de Casteljau splitting at the box
+    // midpoint. Every child control point is an outward-rounded interval
+    // (`down`/`up`), so the net is a certified enclosure of the true child net
+    // and the convex-hull property bounds the surface over the box without a
+    // separate roundoff term. The old interval-Bernstein basis
+    // (`bernstein_iv`/`numerator_range`) stays in the file for the
+    // derivative/cover helpers; the subdivision loop no longer rebuilds the
+    // basis per box.
+
+    /// The coarse relative tolerance of the once-per-call subdivision
+    /// hierarchy: subdivide a patch while its control-hull diameter exceeds
+    /// this fraction of the solid's bounding diameter.
+    const COARSE_TOL: f64 = 1.0e-3;
+
+    /// The coarse hierarchy depth cap.
+    const COARSE_MAX_DEPTH: u32 = 10;
+
+    /// The coarse hierarchy leaf cap: a patch that fat cannot be certified
+    /// cheaply, so the whole call refuses.
+    const MAX_COARSE_LEAVES: usize = 8192;
+
+    /// The global box-evaluation cap of one membership computation (`2^22`
+    /// box evaluations across every phase, ray and patch). Exhaustion is the
+    /// typed indeterminate refusal, never a hang.
+    const MAX_WORK: u64 = 1 << 22;
+
+    thread_local! {
+        /// The running box-evaluation counter of the current membership
+        /// computation (thread-local so concurrent classifications keep
+        /// separate budgets).
+        static WORK_COUNTER: Cell<u64> = const { Cell::new(0) };
+        /// The small hierarchy cache: exact patch-set keys plus the coarse
+        /// hierarchies built for them. A boolean solve classifies many sample
+        /// points against a fixed small family of patch sets (the base operand
+        /// and the tool operand), so the hierarchies are built once and reused
+        /// even when the two sets alternate.
+        static HIERARCHY_CACHE: RefCell<Vec<(Vec<u64>, Vec<CoarseNode>)>> =
+            const { RefCell::new(Vec::new()) };
+    }
+
+    /// The hierarchy-cache entry cap (the number of distinct patch sets whose
+    /// coarse hierarchy is retained).
+    const HIERARCHY_CACHE_CAP: usize = 8;
+
+    /// Resets the per-call box-evaluation budget.
+    pub fn reset_work_budget() {
+        WORK_COUNTER.with(|counter| counter.set(0));
+    }
+
+    /// Charges `n` box evaluations against the budget; exhaustion is the typed
+    /// indeterminate refusal.
+    fn charge_work(n: u64) -> Result<(), MembershipRefusal> {
+        WORK_COUNTER.with(|counter| {
+            let spent = counter.get().saturating_add(n);
+            counter.set(spent);
+            if spent > MAX_WORK {
+                Err(MembershipRefusal::MembershipIndeterminate)
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    /// A tensor interval control net: the certified enclosure of one patch's
+    /// control net over its current parameter box. `data` is the numerator net
+    /// (`A`), `weights` the parallel weight channel (`W`). A unit-weight patch
+    /// carries an all-ones weight net and hulls the numerator directly.
+    #[derive(Clone)]
+    struct IvNet {
+        rows: usize,
+        cols: usize,
+        data: Vec<[Iv; 3]>,
+        weights: Vec<Iv>,
+        unit_weight: bool,
+    }
+
+    impl Iv {
+        /// The outward-rounded midpoint of two intervals.
+        fn midpoint(a: Iv, b: Iv) -> Iv {
+            Iv {
+                lo: down(0.5 * (a.lo + b.lo)),
+                hi: up(0.5 * (a.hi + b.hi)),
+            }
+        }
+    }
+
+    impl IvNet {
+        /// The root net of one patch (every control point a degenerate
+        /// interval).
+        fn root(patch: &Patch) -> IvNet {
+            IvNet {
+                rows: patch.rows,
+                cols: patch.cols,
+                data: patch
+                    .data
+                    .iter()
+                    .map(|p| [Iv::point(p[0]), Iv::point(p[1]), Iv::point(p[2])])
+                    .collect(),
+                weights: patch.weights.iter().map(|w| Iv::point(*w)).collect(),
+                unit_weight: patch.unit_weight(),
+            }
+        }
+
+        /// The certified 3D enclosure of the surface over the net's box: the
+        /// axis-aligned hull of the interval control points. A rational net
+        /// divides the numerator hull by the weight hull outward; a weight
+        /// hull that straddles zero refuses typed.
+        fn enclosure(&self) -> Result<([f64; 3], [f64; 3]), MembershipRefusal> {
+            let mut alo = [f64::INFINITY; 3];
+            let mut ahi = [f64::NEG_INFINITY; 3];
+            for p in &self.data {
+                for axis in 0..3 {
+                    if let Some(slot) = alo.get_mut(axis) {
+                        *slot = slot.min(p[axis].lo);
+                    }
+                    if let Some(slot) = ahi.get_mut(axis) {
+                        *slot = slot.max(p[axis].hi);
+                    }
+                }
+            }
+            if self.unit_weight {
+                return Ok((alo, ahi));
+            }
+            let mut wlo = f64::INFINITY;
+            let mut whi = f64::NEG_INFINITY;
+            for w in &self.weights {
+                wlo = wlo.min(w.lo);
+                whi = whi.max(w.hi);
+            }
+            if !wlo.is_finite() || wlo <= 0.0 {
+                return Err(MembershipRefusal::MembershipIndeterminate);
+            }
+            let w_iv = Iv {
+                lo: down(wlo),
+                hi: up(whi),
+            };
+            let mut lo = [f64::NEG_INFINITY; 3];
+            let mut hi = [f64::INFINITY; 3];
+            for axis in 0..3 {
+                let a_iv = Iv {
+                    lo: down(alo[axis]),
+                    hi: up(ahi[axis]),
+                };
+                if let Some(q) = a_iv.div(w_iv) {
+                    lo[axis] = q.lo;
+                    hi[axis] = q.hi;
+                }
+            }
+            Ok((lo, hi))
+        }
+
+        /// The de Casteljau split of the net at its parameter midpoint: the
+        /// two child nets are the exact restrictions to the lower and upper
+        /// half of the current box.
+        fn split(&self, along_u: bool) -> (IvNet, IvNet) {
+            let rows = self.rows;
+            let cols = self.cols;
+            let n = if along_u { rows } else { cols };
+            let lines = if along_u { cols } else { rows };
+            let index = |line: usize, pos: usize| {
+                if along_u {
+                    pos * cols + line
+                } else {
+                    line * cols + pos
+                }
+            };
+            let mut left_data = vec![[Iv::point(0.0); 3]; rows * cols];
+            let mut right_data = vec![[Iv::point(0.0); 3]; rows * cols];
+            let mut left_w = vec![Iv::point(1.0); rows * cols];
+            let mut right_w = vec![Iv::point(1.0); rows * cols];
+            for line in 0..lines {
+                let mut points: Vec<[Iv; 3]> =
+                    (0..n).map(|pos| self.data[index(line, pos)]).collect();
+                let mut weights: Vec<Iv> =
+                    (0..n).map(|pos| self.weights[index(line, pos)]).collect();
+                if let Some(slot) = left_data.get_mut(index(line, 0)) {
+                    *slot = points[0];
+                }
+                if let Some(slot) = right_data.get_mut(index(line, n - 1)) {
+                    *slot = points[n - 1];
+                }
+                if let Some(slot) = left_w.get_mut(index(line, 0)) {
+                    *slot = weights[0];
+                }
+                if let Some(slot) = right_w.get_mut(index(line, n - 1)) {
+                    *slot = weights[n - 1];
+                }
+                for r in 1..n {
+                    for i in 0..(n - r) {
+                        points[i] = [
+                            Iv::midpoint(points[i][0], points[i + 1][0]),
+                            Iv::midpoint(points[i][1], points[i + 1][1]),
+                            Iv::midpoint(points[i][2], points[i + 1][2]),
+                        ];
+                        weights[i] = Iv::midpoint(weights[i], weights[i + 1]);
+                    }
+                    let last = n - 1 - r;
+                    if let Some(slot) = left_data.get_mut(index(line, r)) {
+                        *slot = points[0];
+                    }
+                    if let Some(slot) = right_data.get_mut(index(line, last)) {
+                        *slot = points[last];
+                    }
+                    if let Some(slot) = left_w.get_mut(index(line, r)) {
+                        *slot = weights[0];
+                    }
+                    if let Some(slot) = right_w.get_mut(index(line, last)) {
+                        *slot = weights[last];
+                    }
+                }
+            }
+            (
+                IvNet {
+                    rows,
+                    cols,
+                    data: left_data,
+                    weights: left_w,
+                    unit_weight: self.unit_weight,
+                },
+                IvNet {
+                    rows,
+                    cols,
+                    data: right_data,
+                    weights: right_w,
+                    unit_weight: self.unit_weight,
+                },
+            )
+        }
+    }
+
+    /// The Euclidean diameter of an axis-aligned enclosure.
+    fn enclosure_diameter(lo: [f64; 3], hi: [f64; 3]) -> f64 {
+        let [sx, sy, sz] = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        (sx * sx + sy * sy + sz * sz).sqrt()
+    }
+
+    /// One node of the coarse per-patch subdivision hierarchy: its parameter
+    /// box, the certified AABB of the surface over it, and (for an internal
+    /// node) the split axis and its two children. Nets are never stored; they
+    /// are re-derived on descent.
+    struct CoarseNode {
+        u: Iv,
+        v: Iv,
+        lo: [f64; 3],
+        hi: [f64; 3],
+        depth: u32,
+        along_u: bool,
+        children: Vec<CoarseNode>,
+    }
+
+    /// Builds the coarse subdivision hierarchy of one patch once per call:
+    /// subdivide while the control-hull diameter exceeds `coarse_tol`, to the
+    /// depth and leaf caps. Exceeding a cap refuses the whole call.
+    fn build_coarse_hierarchy(
+        patch: &Patch,
+        net: &IvNet,
+        u: Iv,
+        v: Iv,
+        depth: u32,
+        coarse_tol: f64,
+        leaves: &mut usize,
+    ) -> Result<CoarseNode, MembershipRefusal> {
+        charge_work(1)?;
+        let (lo, hi) = net.enclosure()?;
+        if enclosure_diameter(lo, hi) <= coarse_tol || depth >= COARSE_MAX_DEPTH {
+            *leaves += 1;
+            if *leaves > MAX_COARSE_LEAVES {
+                return Err(MembershipRefusal::MembershipIndeterminate);
+            }
+            return Ok(CoarseNode {
+                u,
+                v,
+                lo,
+                hi,
+                depth,
+                along_u: true,
+                children: Vec::new(),
+            });
+        }
+        let u_score = norm3(derivative_point_u(patch, u.mid(), v.mid())) * u.width();
+        let v_score = norm3(derivative_point_v(patch, u.mid(), v.mid())) * v.width();
+        let along_u = u_score >= v_score;
+        let (left_net, right_net) = net.split(along_u);
+        let (uc0, uc1, vc0, vc1) = if along_u {
+            let mid = u.mid();
+            (Iv { lo: u.lo, hi: mid }, Iv { lo: mid, hi: u.hi }, v, v)
+        } else {
+            let mid = v.mid();
+            (u, u, Iv { lo: v.lo, hi: mid }, Iv { lo: mid, hi: v.hi })
+        };
+        let c0 = build_coarse_hierarchy(patch, &left_net, uc0, vc0, depth + 1, coarse_tol, leaves)?;
+        let c1 =
+            build_coarse_hierarchy(patch, &right_net, uc1, vc1, depth + 1, coarse_tol, leaves)?;
+        Ok(CoarseNode {
+            u,
+            v,
+            lo,
+            hi,
+            depth,
+            along_u,
+            children: vec![c0, c1],
+        })
+    }
+
+    /// The ray-guided deep isolation of one net over `u x v`, with certified
+    /// child nets down to `iso_tol`. `budget` is the per-patch visited-box
+    /// counter (the surviving-set cap).
+    #[allow(clippy::too_many_arguments)]
+    fn deep_isolate(
+        patch: &Patch,
+        net: &IvNet,
+        u: Iv,
+        v: Iv,
+        depth: u32,
+        point: [f64; 3],
+        direction: [f64; 3],
+        t_cap: f64,
+        iso_tol: f64,
+        budget: &mut usize,
+        leaves: &mut Vec<Leaf>,
+    ) -> Result<(), MembershipRefusal> {
+        charge_work(1)?;
+        *budget += 1;
+        if *budget > MAX_LEAVES {
+            return Err(MembershipRefusal::MembershipIndeterminate);
+        }
+        let (lo, hi) = net.enclosure()?;
+        let Some(t) = ray_slab(point, direction, lo, hi, t_cap) else {
+            return Ok(());
+        };
+        if enclosure_diameter(lo, hi) <= iso_tol {
+            leaves.push(Leaf { u, v, t, lo, hi });
+            if leaves.len() > MAX_LEAVES {
+                return Err(MembershipRefusal::MembershipIndeterminate);
+            }
+            return Ok(());
+        }
+        if depth >= MAX_DEPTH {
+            return Err(MembershipRefusal::MembershipIndeterminate);
+        }
+        let u_score = norm3(derivative_point_u(patch, u.mid(), v.mid())) * u.width();
+        let v_score = norm3(derivative_point_v(patch, u.mid(), v.mid())) * v.width();
+        let along_u = u_score >= v_score;
+        let (left_net, right_net) = net.split(along_u);
+        if along_u {
+            let mid = u.mid();
+            deep_isolate(
+                patch,
+                &left_net,
+                Iv { lo: u.lo, hi: mid },
+                v,
+                depth + 1,
+                point,
+                direction,
+                t_cap,
+                iso_tol,
+                budget,
+                leaves,
+            )?;
+            deep_isolate(
+                patch,
+                &right_net,
+                Iv { lo: mid, hi: u.hi },
+                v,
+                depth + 1,
+                point,
+                direction,
+                t_cap,
+                iso_tol,
+                budget,
+                leaves,
+            )?;
+        } else {
+            let mid = v.mid();
+            deep_isolate(
+                patch,
+                &left_net,
+                u,
+                Iv { lo: v.lo, hi: mid },
+                depth + 1,
+                point,
+                direction,
+                t_cap,
+                iso_tol,
+                budget,
+                leaves,
+            )?;
+            deep_isolate(
+                patch,
+                &right_net,
+                u,
+                Iv { lo: mid, hi: v.hi },
+                depth + 1,
+                point,
+                direction,
+                t_cap,
+                iso_tol,
+                budget,
+                leaves,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Walks the coarse hierarchy against one ray: subtrees whose stored AABB
+    /// the ray misses are rejected conservatively, and the ray's coarse leaves
+    /// run the deep subdivision from their re-derived nets.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_coarse(
+        patch: &Patch,
+        node: &CoarseNode,
+        net: &IvNet,
+        point: [f64; 3],
+        direction: [f64; 3],
+        t_cap: f64,
+        iso_tol: f64,
+        budget: &mut usize,
+        leaves: &mut Vec<Leaf>,
+    ) -> Result<(), MembershipRefusal> {
+        charge_work(1)?;
+        if ray_slab(point, direction, node.lo, node.hi, t_cap).is_none() {
+            return Ok(());
+        }
+        if node.children.is_empty() {
+            return deep_isolate(
+                patch, net, node.u, node.v, node.depth, point, direction, t_cap, iso_tol, budget,
+                leaves,
+            );
+        }
+        let (left_net, right_net) = net.split(node.along_u);
+        if let Some(child) = node.children.first() {
+            walk_coarse(
+                patch, child, &left_net, point, direction, t_cap, iso_tol, budget, leaves,
+            )?;
+        }
+        if let Some(child) = node.children.get(1) {
+            walk_coarse(
+                patch, child, &right_net, point, direction, t_cap, iso_tol, budget, leaves,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The certified crossings of one patch under one ray, from a prebuilt
+    /// coarse hierarchy.
+    fn isolate_patch_leaves_hier(
+        patch: &Patch,
+        root: &CoarseNode,
+        point: [f64; 3],
+        direction: [f64; 3],
+        t_cap: f64,
+        iso_tol: f64,
+    ) -> Result<Vec<Leaf>, MembershipRefusal> {
+        let mut leaves = Vec::new();
+        let mut budget = 0usize;
+        let net = IvNet::root(patch);
+        walk_coarse(
+            patch,
+            root,
+            &net,
+            point,
+            direction,
+            t_cap,
+            iso_tol,
+            &mut budget,
+            &mut leaves,
+        )?;
+        Ok(leaves)
+    }
+
     /// Bernstein-clip one patch's parameter domain against the ray, collecting
-    /// the surviving crossing enclosures. The hull property makes every box at
-    /// positive distance from a transversal crossing exclude at finite depth;
-    /// a positive-dimensional surviving set (grazing/coplanar) hits the leaf
-    /// cap or the depth cap and is refused.
+    /// the surviving crossing enclosures. The enclosure of every box is the
+    /// certified control-net hull of a de Casteljau child net (roundoff inside
+    /// the intervals); a positive-dimensional surviving set (grazing/coplanar)
+    /// hits the per-patch budget or the depth cap and is refused. This is the
+    /// standalone (uncached) form; the boolean path walks a cached hierarchy.
     fn isolate_patch_leaves(
         patch: &Patch,
         point: [f64; 3],
@@ -9058,40 +9545,20 @@ pub mod membership {
         t_cap: f64,
         iso_tol: f64,
     ) -> Result<Vec<Leaf>, MembershipRefusal> {
-        let mut leaves = Vec::new();
-        let mut stack: Vec<(Iv, Iv, u32)> = vec![(Iv::unit(), Iv::unit(), 0)];
-        while let Some((u, v, depth)) = stack.pop() {
-            let (lo, hi) = patch_range(patch, u, v);
-            let Some(t) = ray_slab(point, direction, lo, hi, t_cap) else {
-                continue;
-            };
-            let [sx, sy, sz] = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-            let diameter = (sx * sx + sy * sy + sz * sz).sqrt();
-            if diameter <= iso_tol {
-                leaves.push(Leaf { u, v, t, lo, hi });
-                if leaves.len() > MAX_LEAVES {
-                    return Err(MembershipRefusal::MembershipIndeterminate);
-                }
-            } else if depth >= MAX_DEPTH {
-                return Err(MembershipRefusal::MembershipIndeterminate);
-            } else {
-                let u_score = norm3(derivative_point_u(patch, u.mid(), v.mid())) * u.width();
-                let v_score = norm3(derivative_point_v(patch, u.mid(), v.mid())) * v.width();
-                if u_score >= v_score {
-                    let mid = u.mid();
-                    stack.push((Iv { lo: u.lo, hi: mid }, v, depth + 1));
-                    stack.push((Iv { lo: mid, hi: u.hi }, v, depth + 1));
-                } else {
-                    let mid = v.mid();
-                    stack.push((u, Iv { lo: v.lo, hi: mid }, depth + 1));
-                    stack.push((u, Iv { lo: mid, hi: v.hi }, depth + 1));
-                }
-                if stack.len() > MAX_LEAVES {
-                    return Err(MembershipRefusal::MembershipIndeterminate);
-                }
-            }
-        }
-        Ok(leaves)
+        let scale = solid_scale(std::slice::from_ref(patch));
+        let coarse_tol = COARSE_TOL * scale;
+        let net = IvNet::root(patch);
+        let mut coarse_leaves = 0usize;
+        let root = build_coarse_hierarchy(
+            patch,
+            &net,
+            Iv::unit(),
+            Iv::unit(),
+            0,
+            coarse_tol,
+            &mut coarse_leaves,
+        )?;
+        isolate_patch_leaves_hier(patch, &root, point, direction, t_cap, iso_tol)
     }
 
     /// Merges a cluster of adjacent leaves around one crossing and certifies
@@ -9154,15 +9621,22 @@ pub mod membership {
         })
     }
 
-    /// The certified crossings of one patch under one ray.
+    /// The certified crossings of one patch under one ray. `root` is the
+    /// prebuilt coarse hierarchy of the patch when the boolean path supplies
+    /// one; the standalone path (no cached hierarchy) subdivides from the
+    /// root.
     fn patch_crossings(
         patch: &Patch,
+        root: Option<&CoarseNode>,
         point: [f64; 3],
         direction: [f64; 3],
         t_cap: f64,
         iso_tol: f64,
     ) -> Result<Vec<CrossingEvidence>, MembershipRefusal> {
-        let mut sorted = isolate_patch_leaves(patch, point, direction, t_cap, iso_tol)?;
+        let mut sorted = match root {
+            Some(root) => isolate_patch_leaves_hier(patch, root, point, direction, t_cap, iso_tol)?,
+            None => isolate_patch_leaves(patch, point, direction, t_cap, iso_tol)?,
+        };
         if sorted.is_empty() {
             return Ok(Vec::new());
         }
@@ -9253,14 +9727,89 @@ pub mod membership {
         }
     }
 
-    /// Casts one ray and returns its certified crossings, in ray-parameter
-    /// order. A point strictly outside the patch control hull is certified
-    /// outside by the Bernstein hull property (zero crossings). A shared
-    /// edge/vertex hit (two patches at one ray parameter) is refused.
-    fn cast_ray(
+    /// The exact byte key of one parsed patch set (the hierarchy cache key).
+    /// Every control coordinate and weight is included, so a cache hit is an
+    /// exact identity, never a hash collision.
+    fn patch_set_key(patches: &[Patch]) -> Vec<u64> {
+        let mut key = Vec::new();
+        key.push(patches.len() as u64);
+        for patch in patches {
+            key.push(patch.rows as u64);
+            key.push(patch.cols as u64);
+            key.push(patch.orientation.to_bits());
+            for p in &patch.data {
+                key.push(p[0].to_bits());
+                key.push(p[1].to_bits());
+                key.push(p[2].to_bits());
+            }
+            for w in &patch.weights {
+                key.push(w.to_bits());
+            }
+        }
+        key
+    }
+
+    /// Builds each patch's coarse subdivision hierarchy once (the whole
+    /// solid's scale fixes `COARSE_TOL`).
+    fn build_hierarchies(patches: &[Patch]) -> Result<Vec<CoarseNode>, MembershipRefusal> {
+        let coarse_tol = COARSE_TOL * solid_scale(patches);
+        let mut roots = Vec::with_capacity(patches.len());
+        for patch in patches {
+            let net = IvNet::root(patch);
+            let mut leaves = 0usize;
+            roots.push(build_coarse_hierarchy(
+                patch,
+                &net,
+                Iv::unit(),
+                Iv::unit(),
+                0,
+                coarse_tol,
+                &mut leaves,
+            )?);
+        }
+        Ok(roots)
+    }
+
+    /// Runs `f` with the coarse hierarchies of `patches`, building them once
+    /// and reusing the cached sets while the patch set is unchanged (a boolean
+    /// solve classifies many points against a fixed small family of patch
+    /// sets, so the two operand sets never thrash the cache).
+    fn with_hierarchies<R>(
+        patches: &[Patch],
+        f: impl FnOnce(&[CoarseNode]) -> R,
+    ) -> Result<R, MembershipRefusal> {
+        let key = patch_set_key(patches);
+        HIERARCHY_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let index = match cache.iter().position(|(cached, _)| *cached == key) {
+                Some(index) => index,
+                None => {
+                    let roots = build_hierarchies(patches)?;
+                    cache.push((key, roots));
+                    if cache.len() > HIERARCHY_CACHE_CAP {
+                        cache.remove(0);
+                    }
+                    cache.len() - 1
+                }
+            };
+            let roots = cache
+                .get(index)
+                .map(|(_, roots)| roots.as_slice())
+                .unwrap_or(&[]);
+            Ok(f(roots))
+        })
+    }
+
+    /// Casts one ray against a prebuilt hierarchy set and returns its
+    /// certified crossings, in ray-parameter order. A point strictly outside
+    /// the patch control hull is certified outside by the Bernstein hull
+    /// property (zero crossings). A shared edge/vertex hit (two patches at one
+    /// ray parameter) is refused.
+    fn cast_ray_with(
         point: [f64; 3],
         direction: [f64; 3],
         patches: &[Patch],
+        roots: &[CoarseNode],
     ) -> Result<Vec<CrossingEvidence>, MembershipRefusal> {
         let Some(unit) = normalize(direction) else {
             return Err(MembershipRefusal::MembershipIndeterminate);
@@ -9294,7 +9843,8 @@ pub mod membership {
         let iso_tol = ISOLATION_TOL * solid_scale(patches);
         let mut all: Vec<CrossingEvidence> = Vec::new();
         for (index, patch) in patches.iter().enumerate() {
-            let mut crossings = patch_crossings(patch, point, unit, t_cap, iso_tol)?;
+            let mut crossings =
+                patch_crossings(patch, roots.get(index), point, unit, t_cap, iso_tol)?;
             for crossing in &mut crossings {
                 crossing.patch = index;
             }
@@ -9377,7 +9927,9 @@ pub mod membership {
             .iter()
             .map(parse_patch)
             .collect::<Result<Vec<_>, _>>()?;
-        let crossings = cast_ray(point, direction, &parsed)?;
+        let crossings = with_hierarchies(&parsed, |roots| {
+            cast_ray_with(point, direction, &parsed, roots)
+        })??;
         let verdict = verdict_of(&crossings);
         Ok((verdict, crossings))
     }
@@ -9392,33 +9944,56 @@ pub mod membership {
         patches: &[VolumeRow],
         seed: u64,
     ) -> MembershipCertificate {
-        let mut last_refusal = MembershipRefusal::MembershipIndeterminate;
-        for attempt in 0..=RETRY_BOUND {
-            let candidate = if attempt == 0 {
-                direction
-            } else {
-                retry_direction(seed, attempt - 1)
-            };
-            match classify_ray_with_evidence(point, candidate, patches) {
-                Ok((verdict, crossings)) => {
-                    return MembershipCertificate {
-                        verdict,
-                        attempts: attempt,
-                        direction: normalize(candidate).unwrap_or(candidate),
-                        crossings,
-                        refusal: None,
-                    };
-                }
-                Err(refusal) => last_refusal = refusal,
-            }
+        let trace_id = super::CLASSIFY_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if trace_id % 2000 == 0 {
+            super::look_trace(&format!(
+                "classify_point #{} patches={}",
+                trace_id,
+                patches.len()
+            ));
         }
-        MembershipCertificate {
+        let indeterminate = |attempts: usize, refusal: MembershipRefusal| MembershipCertificate {
             verdict: MembershipVerdict::Indeterminate,
-            attempts: RETRY_BOUND,
+            attempts,
             direction: normalize(direction).unwrap_or(direction),
             crossings: Vec::new(),
-            refusal: Some(last_refusal),
+            refusal: Some(refusal),
+        };
+        if !point.iter().all(|c| c.is_finite()) {
+            return indeterminate(0, MembershipRefusal::MalformedPatch);
         }
+        let Ok(parsed) = patches
+            .iter()
+            .map(parse_patch)
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return indeterminate(0, MembershipRefusal::MalformedPatch);
+        };
+        let outcome = with_hierarchies(&parsed, |roots| {
+            let mut last_refusal = MembershipRefusal::MembershipIndeterminate;
+            for attempt in 0..=RETRY_BOUND {
+                let candidate = if attempt == 0 {
+                    direction
+                } else {
+                    retry_direction(seed, attempt - 1)
+                };
+                match cast_ray_with(point, candidate, &parsed, roots) {
+                    Ok(crossings) => {
+                        let verdict = verdict_of(&crossings);
+                        return MembershipCertificate {
+                            verdict,
+                            attempts: attempt,
+                            direction: normalize(candidate).unwrap_or(candidate),
+                            crossings,
+                            refusal: None,
+                        };
+                    }
+                    Err(refusal) => last_refusal = refusal,
+                }
+            }
+            indeterminate(RETRY_BOUND, last_refusal)
+        });
+        outcome.unwrap_or_else(|refusal| indeterminate(0, refusal))
     }
 
     // =======================================================================
@@ -11280,47 +11855,48 @@ pub mod membership {
         patches: &[VolumeRow],
         seed: u64,
     ) -> MembershipCertificate {
-        let mut last_refusal = MembershipRefusal::MembershipIndeterminate;
-        for attempt in 0..=RETRY_BOUND {
-            let candidate = if attempt == 0 {
-                direction
-            } else {
-                retry_direction(seed, attempt - 1)
-            };
-            let parsed = patches
-                .iter()
-                .map(parse_rational_patch)
-                .collect::<Result<Vec<_>, _>>();
-            let Ok(parsed) = parsed else {
-                return MembershipCertificate {
-                    verdict: MembershipVerdict::Indeterminate,
-                    attempts: attempt,
-                    direction: normalize(candidate).unwrap_or(candidate),
-                    crossings: Vec::new(),
-                    refusal: Some(MembershipRefusal::MalformedPatch),
-                };
-            };
-            match cast_ray(point, candidate, &parsed) {
-                Ok(crossings) => {
-                    let verdict = verdict_of(&crossings);
-                    return MembershipCertificate {
-                        verdict,
-                        attempts: attempt,
-                        direction: normalize(candidate).unwrap_or(candidate),
-                        crossings,
-                        refusal: None,
-                    };
-                }
-                Err(refusal) => last_refusal = refusal,
-            }
-        }
-        MembershipCertificate {
+        let indeterminate = |attempts: usize, refusal: MembershipRefusal| MembershipCertificate {
             verdict: MembershipVerdict::Indeterminate,
-            attempts: RETRY_BOUND,
+            attempts,
             direction: normalize(direction).unwrap_or(direction),
             crossings: Vec::new(),
-            refusal: Some(last_refusal),
+            refusal: Some(refusal),
+        };
+        if !point.iter().all(|c| c.is_finite()) {
+            return indeterminate(0, MembershipRefusal::MalformedPatch);
         }
+        let Ok(parsed) = patches
+            .iter()
+            .map(parse_rational_patch)
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return indeterminate(0, MembershipRefusal::MalformedPatch);
+        };
+        let outcome = with_hierarchies(&parsed, |roots| {
+            let mut last_refusal = MembershipRefusal::MembershipIndeterminate;
+            for attempt in 0..=RETRY_BOUND {
+                let candidate = if attempt == 0 {
+                    direction
+                } else {
+                    retry_direction(seed, attempt - 1)
+                };
+                match cast_ray_with(point, candidate, &parsed, roots) {
+                    Ok(crossings) => {
+                        let verdict = verdict_of(&crossings);
+                        return MembershipCertificate {
+                            verdict,
+                            attempts: attempt,
+                            direction: normalize(candidate).unwrap_or(candidate),
+                            crossings,
+                            refusal: None,
+                        };
+                    }
+                    Err(refusal) => last_refusal = refusal,
+                }
+            }
+            indeterminate(RETRY_BOUND, last_refusal)
+        });
+        outcome.unwrap_or_else(|refusal| indeterminate(0, refusal))
     }
 
     /// The exact child control net of `patch` over `cell` (the parent net for
@@ -11633,42 +12209,60 @@ pub mod membership {
     /// the pair is a contact candidate. The recursion stops subdividing `q`
     /// once its cell is no larger than `pc` (or the depth/work cap fires), so
     /// a clear `pc` at positive distance separates as it shrinks.
-    fn q_has_contact(p: &Patch, pc: &ParamCell, q: &Patch, separation_depth: u32) -> bool {
+    fn q_has_contact(
+        p: &Patch,
+        pc: &ParamCell,
+        q: &Patch,
+        separation_depth: u32,
+    ) -> Result<bool, MembershipRefusal> {
         let pdiam = pc.diameter();
         let mut stack: Vec<(ParamCell, u32)> = vec![(ParamCell::unit(), 0)];
         let mut explored = 0usize;
         while let Some((qc, depth)) = stack.pop() {
+            charge_work(1)?;
             if ranges_separate(p, pc, q, &qc) {
                 continue;
             }
             if depth >= separation_depth || qc.diameter() <= pdiam || explored >= SEPARATION_BOX_CAP
             {
-                return true;
+                return Ok(true);
             }
             explored += 1;
             let (c0, c1) = qc.split();
             stack.push((c0, depth + 1));
             stack.push((c1, depth + 1));
         }
-        false
+        Ok(false)
     }
 
     /// Whether `p`'s image over `pc` is certified away from the boundary of
     /// the `others` solid (a clear cell: constant membership).
-    fn is_clear(p: &Patch, pc: &ParamCell, others: &[Patch], separation_depth: u32) -> bool {
-        others
-            .iter()
-            .all(|q| !q_has_contact(p, pc, q, separation_depth))
+    fn is_clear(
+        p: &Patch,
+        pc: &ParamCell,
+        others: &[Patch],
+        separation_depth: u32,
+    ) -> Result<bool, MembershipRefusal> {
+        for q in others {
+            if q_has_contact(p, pc, q, separation_depth)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// The contact cover of `p` against `others`: the parameter cells whose
     /// images can meet a boundary patch, refined to `depth`. Any cell outside
     /// the cover is certifiably clear (method item 2).
-    fn cover_boxes(p: &Patch, others: &[Patch], depth: u32) -> Vec<ParamCell> {
+    fn cover_boxes(
+        p: &Patch,
+        others: &[Patch],
+        depth: u32,
+    ) -> Result<Vec<ParamCell>, MembershipRefusal> {
         let mut cover = Vec::new();
         let mut stack: Vec<(ParamCell, u32)> = vec![(ParamCell::unit(), 0)];
         while let Some((cell, d)) = stack.pop() {
-            if is_clear(p, &cell, others, COVER_SEPARATION_DEPTH) {
+            if is_clear(p, &cell, others, COVER_SEPARATION_DEPTH)? {
                 continue;
             }
             if d >= depth {
@@ -11679,7 +12273,7 @@ pub mod membership {
             stack.push((c0, d + 1));
             stack.push((c1, d + 1));
         }
-        cover
+        Ok(cover)
     }
 
     /// The public contact-cover entry (method item 2): the parameter cells of
@@ -11696,7 +12290,7 @@ pub mod membership {
             .map(parse_patch)
             .collect::<Result<Vec<_>, _>>()
             .map_err(BooleanVolumeRefusal::from)?;
-        Ok(cover_boxes(&p, &qs, depth))
+        Ok(cover_boxes(&p, &qs, depth)?)
     }
 
     /// The certified bracket of one unresolved contact cell:
@@ -11815,7 +12409,7 @@ pub mod membership {
             stats.cover_cells += task.cover.len();
             let seed = ParamCell::unit();
             if !task.cover.iter().any(|c| c.intersects(&seed))
-                || is_clear(task.patch, &seed, task.others, options.separation_depth)
+                || is_clear(task.patch, &seed, task.others, options.separation_depth)?
             {
                 let (lo, hi) =
                     clear_flux(task.patch, &seed, task.others_rows, options, admit_rational)?;
@@ -11835,6 +12429,15 @@ pub mod membership {
                 next_id += 1;
             }
         }
+        super::look_trace(&format!(
+            "seed done clear={} contact={} queue={} va_width={} exact_width={} target={}",
+            stats.clear_cells,
+            stats.contact_cells,
+            queue.len(),
+            va_hi - va_lo,
+            exact_hi - exact_lo,
+            target_width
+        ));
 
         // Best-first under the GLOBAL width gate (Theorems 25/27). Refining a
         // residual replaces it by certified enclosures of the same semantic
@@ -11881,11 +12484,20 @@ pub mod membership {
                 continue;
             }
             stats.refinement += 1;
+            if stats.refinement % 2000 == 0 {
+                super::look_trace(&format!(
+                    "refine {} queue={} width={} va_width={}",
+                    stats.refinement,
+                    queue.len(),
+                    width,
+                    va_hi - va_lo
+                ));
+            }
             let (c0, c1) = item.cell.split();
             let task = &tasks[item.task];
             for child in [c0, c1] {
                 if !task.cover.iter().any(|c| c.intersects(&child))
-                    || is_clear(task.patch, &child, task.others, options.separation_depth)
+                    || is_clear(task.patch, &child, task.others, options.separation_depth)?
                 {
                     let (clo, chi) = clear_flux(
                         task.patch,
@@ -12244,6 +12856,11 @@ pub mod membership {
             .collect::<Result<Vec<_>, _>>()
             .map_err(BooleanVolumeRefusal::from)?;
 
+        super::look_trace(&format!(
+            "certify_boolean_volume_impl begin a={} b={}",
+            a_parsed.len(),
+            b_parsed.len()
+        ));
         let mut stats = PhaseStats::default();
 
         // Method item 1: V(A) and V(B) from the landed flux certificate. The
@@ -12377,6 +12994,12 @@ pub mod membership {
 
         // Method item 1: V(A n B) over both boundary families, one residual per
         // NON-retired patch in a single global scheduler.
+        super::look_trace(&format!(
+            "cover begin a_kept={} b_kept={} cover_depth={}",
+            a_kept.len(),
+            b_kept.len(),
+            options.cover_depth
+        ));
         let mut tasks: Vec<GlobalPatchTask<'_>> = Vec::with_capacity(a_kept.len() + b_kept.len());
         for &index in &a_kept {
             let p = &a_parsed[index];
@@ -12384,7 +13007,7 @@ pub mod membership {
                 patch: p,
                 others: &b_parsed,
                 others_rows: b,
-                cover: cover_boxes(p, &b_parsed, options.cover_depth),
+                cover: cover_boxes(p, &b_parsed, options.cover_depth)?,
             });
         }
         for &index in &b_kept {
@@ -12393,9 +13016,10 @@ pub mod membership {
                 patch: q,
                 others: &a_parsed,
                 others_rows: a,
-                cover: cover_boxes(q, &a_parsed, options.cover_depth),
+                cover: cover_boxes(q, &a_parsed, options.cover_depth)?,
             });
         }
+        super::look_trace("cover end; integrate begin");
         let (inter_lo, inter_hi, scheduler) = integrate_patches_global(
             &tasks,
             va_lo,
@@ -12405,6 +13029,7 @@ pub mod membership {
             &mut stats,
             admit_rational,
         )?;
+        super::look_trace("integrate end");
         super::record_scheduler_stats(&scheduler);
 
         let diff_lo = va_lo - inter_hi;
@@ -12602,7 +13227,7 @@ pub mod membership {
         options: &BooleanVolumeOptions,
         stats: &mut PhaseStats,
     ) -> Result<(f64, f64), BooleanVolumeRefusal> {
-        let cover = cover_boxes(p, others, options.cover_depth);
+        let cover = cover_boxes(p, others, options.cover_depth)?;
         stats.cover_cells += cover.len();
         let sign = operand.sign();
 
@@ -12613,7 +13238,7 @@ pub mod membership {
 
         let seed = ParamCell::unit();
         if !cover.iter().any(|c| c.intersects(&seed))
-            || is_clear(p, &seed, others, options.separation_depth)
+            || is_clear(p, &seed, others, options.separation_depth)?
         {
             let (lo, hi) = fold_clear_flux(p, &seed, operand, options)?;
             exact_lo += lo;
@@ -12660,7 +13285,7 @@ pub mod membership {
             let (c0, c1) = cell.split();
             for child in [c0, c1] {
                 if !cover.iter().any(|c| c.intersects(&child))
-                    || is_clear(p, &child, others, options.separation_depth)
+                    || is_clear(p, &child, others, options.separation_depth)?
                 {
                     let (clo, chi) = fold_clear_flux(p, &child, operand, options)?;
                     exact_lo += clo;
@@ -14485,6 +15110,176 @@ pub mod membership {
             floor: None,
         })
     }
+
+    // -----------------------------------------------------------------------
+    // MEM-1-SUBDIVISION-HIERARCHY soundness obligations (1-4): the certified
+    // de Casteljau subdivision the membership funnel now runs on.
+    // -----------------------------------------------------------------------
+    #[cfg(test)]
+    mod subdivision_tests {
+        use super::*;
+
+        fn patch(rows: usize, cols: usize, data: Vec<[f64; 3]>, weights: Vec<f64>) -> Patch {
+            Patch {
+                rows,
+                cols,
+                data,
+                weights,
+                orientation: 1.0,
+            }
+        }
+
+        fn bilinear_quad(c00: [f64; 3], c10: [f64; 3], c01: [f64; 3], c11: [f64; 3]) -> Patch {
+            patch(2, 2, vec![c00, c01, c10, c11], vec![1.0; 4])
+        }
+
+        fn within(point: [f64; 3], lo: [f64; 3], hi: [f64; 3], slack: f64) -> bool {
+            (0..3).all(|k| point[k] >= lo[k] - slack && point[k] <= hi[k] + slack)
+        }
+
+        /// Descends the coarse hierarchy to the depth-`target_depth` ancestor
+        /// containing `(u, v)`; `children[0]` is the lower half of the split
+        /// axis (the build order).
+        fn descend(root: &CoarseNode, target_depth: u32, u: f64, v: f64) -> &CoarseNode {
+            let mut node = root;
+            let (mut ulo, mut uhi, mut vlo, mut vhi) = (0.0, 1.0, 0.0, 1.0);
+            while node.depth < target_depth && !node.children.is_empty() {
+                if node.along_u {
+                    let mid = 0.5 * (ulo + uhi);
+                    if u <= mid {
+                        node = &node.children[0];
+                        uhi = mid;
+                    } else {
+                        node = &node.children[1];
+                        ulo = mid;
+                    }
+                } else {
+                    let mid = 0.5 * (vlo + vhi);
+                    if v <= mid {
+                        node = &node.children[0];
+                        vhi = mid;
+                    } else {
+                        node = &node.children[1];
+                        vlo = mid;
+                    }
+                }
+            }
+            node
+        }
+
+        /// Obligation 1: every sampled surface point lies within the root hull
+        /// and within the hull of the depth-k ancestor box containing its
+        /// parameters.
+        #[test]
+        fn obligation_1_sampled_surface_points_lie_in_ancestor_hulls() {
+            let p = bilinear_quad([0., 0., 0.], [2., 0., 1.], [0., 3., -1.], [2., 3., 0.5]);
+            let root = IvNet::root(&p);
+            let (rlo, rhi) = root.enclosure().expect("the root hull encloses");
+            let scale = solid_scale(std::slice::from_ref(&p));
+            let mut leaves = 0usize;
+            let hier = build_coarse_hierarchy(
+                &p,
+                &root,
+                Iv::unit(),
+                Iv::unit(),
+                0,
+                1.0e-3 * scale,
+                &mut leaves,
+            )
+            .expect("the coarse hierarchy builds");
+            let slack = 1.0e-9 * scale.max(1.0);
+            for i in 0..=16 {
+                for j in 0..=16 {
+                    let u = i as f64 / 16.0;
+                    let v = j as f64 / 16.0;
+                    let point = patch_eval(&p, u, v);
+                    assert!(
+                        within(point, rlo, rhi, slack),
+                        "the root hull must contain the surface point {point:?}"
+                    );
+                    let node = descend(&hier, 4, u, v);
+                    assert!(
+                        within(point, node.lo, node.hi, slack),
+                        "the depth-{} ancestor hull must contain {point:?}",
+                        node.depth
+                    );
+                }
+            }
+        }
+
+        /// Obligation 2: the union of the two child hulls contains the parent
+        /// surface, and the child nets share the split boundary exactly.
+        #[test]
+        fn obligation_2_child_nets_partition_and_cover_the_parent() {
+            let p = bilinear_quad([0., 0., 0.], [2., 0., 1.], [0., 3., -1.], [2., 3., 0.5]);
+            let root = IvNet::root(&p);
+            let (left, right) = root.split(true);
+            let (llo, lhi) = left.enclosure().expect("the left hull encloses");
+            let (rlo, rhi) = right.enclosure().expect("the right hull encloses");
+            let scale = solid_scale(std::slice::from_ref(&p));
+            let slack = 1.0e-9 * scale.max(1.0);
+            for i in 0..=32 {
+                for j in 0..=32 {
+                    let u = i as f64 / 32.0;
+                    let v = j as f64 / 32.0;
+                    let point = patch_eval(&p, u, v);
+                    assert!(
+                        within(point, llo, lhi, slack) || within(point, rlo, rhi, slack),
+                        "the two child hulls must cover {point:?}"
+                    );
+                }
+            }
+            let cols = root.cols;
+            let last_row = root.rows - 1;
+            for j in 0..cols {
+                let a = left.data[last_row * cols + j];
+                let b = right.data[j];
+                assert_eq!((a[0].lo, a[0].hi), (b[0].lo, b[0].hi), "shared u=1 column");
+            }
+        }
+
+        /// Obligation 3: a positive weight net yields positive child weight
+        /// hulls at every depth (tested to depth 12).
+        #[test]
+        fn obligation_3_positive_weight_nets_subdivide_positive() {
+            let p = patch(
+                2,
+                2,
+                vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+                vec![1.0, 2.0, 3.0, 4.0],
+            );
+            fn recurse(net: &IvNet, depth: u32) {
+                assert!(!net.unit_weight, "the rational net is not unit weight");
+                for w in &net.weights {
+                    assert!(w.lo > 0.0, "a positive weight net stays positive");
+                }
+                assert!(net.enclosure().is_ok(), "the child enclosure certifies");
+                if depth == 0 {
+                    return;
+                }
+                let (left, right) = net.split(depth % 2 == 0);
+                recurse(&left, depth - 1);
+                recurse(&right, depth - 1);
+            }
+            recurse(&IvNet::root(&p), 12);
+        }
+
+        /// Obligation 4: the global work backstop exhausts to the typed
+        /// indeterminate refusal and resets cleanly.
+        #[test]
+        fn obligation_4_work_budget_exhausts_to_typed_indeterminate() {
+            reset_work_budget();
+            for _ in 0..MAX_WORK {
+                assert!(charge_work(1).is_ok());
+            }
+            assert_eq!(
+                charge_work(1),
+                Err(MembershipRefusal::MembershipIndeterminate)
+            );
+            reset_work_budget();
+            assert!(charge_work(1).is_ok());
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -14770,6 +15565,7 @@ pub fn certify_rational_flux_probe(
             let rows = to_rows(&row.patches);
             let point = row.point.unwrap_or([0.0; 3]);
             let direction = row.direction.unwrap_or([0.37, 0.61, 0.70]);
+            membership::reset_work_budget();
             let certificate =
                 membership::classify_point_rational(point, direction, &rows, 0x0000_4D4F_4E4F_3601);
             let verdict = match certificate.verdict {
