@@ -117,7 +117,11 @@ skipped-commit class -> AWAY_MODE as-delivered, merge `--no-ff`, scoped checks);
 MEM-3's landing removes the funnel budget burn on the `spline_loft*spline_loft`
 refusal rows. DROP-IN awaits adjudication (do NOT land the empty diff); its
 close would unblock ALL-54-RECENSUS-R2 (still unauthored). Escalate on any
-failed check.
+failed check. **A main session is authoring concurrently**: `7a7f8e8a` landed
+mid-cycle (LP-ADM-1A boundary extractor + LP-ADM-1B loft admission, registered,
+dispatch sequenced behind MEM-3) and `loop/packets/LP-ADM-1B-LOFT-ADMISSION.md`
+is modified uncommitted - expect LP-ADM-1A to dispatch as soon as MEM-3 frees its
+write set (`bd_bridge.rs`).
 
 **Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP (do-not-land);
 HYPERCAR-RECENSUS-R2 supersede-vs-DONE-RESULT registry discrepancy; **DROP-IN
