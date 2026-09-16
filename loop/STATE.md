@@ -90,6 +90,30 @@ Updated 2026-09-16T17:33Z, operator cycle (HEAD 3589056f). [operator 2026-09-16T
 > floor/diffuser "non_canonical_carrier" record described the facts arm, not a boolean gate);
 > a packet's causal theory must name the MEASURED stage - MEM-3 shipped a mechanism for a stage
 > that never fires; commit-before-RESULT is now explicit in packet text (skipped-commit twice
+> **ADDENDUM [main session, 2026-09-16 ~late evening - the dispatch/author/book pass]:**
+> 1. **Registry DEDUPED** (418 -> 408 rows, last-wins preserved; commit 3589056f) - the stale
+>    MEM-3 READY duplicate that drove the 3x watchdog misfire is GONE; the misfire class should
+>    stop. Pre-dedup backup: %TEMP%/opencode/PACKETS.jsonl.bak.
+> 2. **Premise re-measurements (all with a fresh release pyd from HEAD, installed pyd untouched):**
+>    (a) **hypercar/lighting HANG IS STALE** - the row now refuses typed E_NESTING_INVALID
+>    (face_boolean, non-nested contours, door-side _profile_boolean, register 4b/FHC-B class)
+>    in bounded wall. The booked lighting-hang diagnostic packet is NOT NEEDED. (b) **f1/
+>    suspension_front** refuses typed 0.8s at phase=admission carrier=trim_prism*trim_prism
+>    (the MEM-3 ordering hoist works); **f1/suspension_rear** (same _rocker cut) burns >300s
+>    on the same refusal - register 4b's known ~200s slow-refusal class, not a new MEM-3-class
+>    ordering bug.
+> 3. **PROFILE-1-GENERAL-PLANAR-BOOLEAN AUTHORED + READY** (commit 0107bf08): register 4b's
+>    degenerate planar fan cap - closed-form planar cap flux (landed cap form), sandwich path
+>    untouched for non-degenerate caps; 2 rows; gen_packet --check + lint clean at 3589056f.
+> 4. **PATCH-HIERARCHY-1-FUNNEL-INDEX BOOKED, CONDITIONAL** (do not author until 1B lands and
+>    its door probe names the mode): P1 (per-classification O(m) cost) -> patch-level hierarchy,
+>    soundness licensed by landed Lemma-3; P2 (cellwise convergence failure) -> packet is MOOT,
+>    LP-ADM-2 is the route. NO new theory on either branch.
+> 5. **RG-23/RG-9 still packetless** (registered 2026-09-10 - premise-staleness risk, the
+>    LOFT-1 lesson applies: re-measure their premises before authoring).
+> 6. Board: LOFT-1 RUNNING (slot 3, holds bd_bridge.rs); behind it LP-ADM-1B (anchors GREEN
+>    post-1A) -> LP-ADM-2 -> PROFILE-1 -> RG-23/RG-9, all by write-set clash; heartbeat refills.
+>    5 slots idle behind the single-file serialization.
 > on one packet in one day).
 
 ## The parallelism picture
