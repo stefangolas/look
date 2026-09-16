@@ -54,6 +54,7 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::Hasher;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use truck_base::evidence::{Budget, EnvelopeCase, Refusal, UnresolvedWitness};
 use truck_certified::construct::patches::{PatchParent, TensorBernsteinPatch};
@@ -4440,8 +4441,10 @@ fn collect_boolean_events(
 // order, so hash iteration order never reaches an output.
 // ---------------------------------------------------------------------------
 
-/// The exact content key of one canonical node: its canonical serialized bytes.
-type ContentKey = Vec<u8>;
+/// The process-local content key of one canonical node: the output of a
+/// canonical structural hash over the node (judgement 2). Cross-run stability
+/// is not required; equality classes are what the memos consume.
+type ContentKey = u64;
 
 /// The memoized extracted patch cycle of one operand node.
 type ExtractedPatches = Vec<(crate::python::binding::VolumeRow, i8)>;
@@ -4475,6 +4478,53 @@ fn own_volume_memo() -> &'static Mutex<HashMap<ContentKey, [f64; 2]>> {
     MEMO.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The process-wide memo of one node's certified volume bracket plus the
+/// additive diagnostic delta its evaluation contributed (judgement 3). The
+/// bracket is memoized by the node's OWN content key and is never derived from
+/// child brackets by an algebraic rule; the stored diagnostic delta is replayed
+/// on a hit so a memoized evaluation reproduces the record bit-for-bit
+/// (judgement 1).
+#[derive(Clone)]
+struct BracketEntry {
+    /// The node's certified volume bracket.
+    bracket: [f64; 2],
+    /// The fold-dispatch delta the evaluation contributed.
+    fold: FoldDispatchStats,
+    /// The scheduler refinement delta the evaluation contributed.
+    sched_refinements: u64,
+    /// The scheduler global width the evaluation left behind, when it touched
+    /// the scheduler at all.
+    sched_global_width: Option<f64>,
+    /// The greedy-trace suffix the evaluation appended.
+    sched_trace: Vec<[f64; 2]>,
+    /// The hierarchy fast-path delta the evaluation contributed.
+    hierarchy: HierarchyDispatchStats,
+}
+
+fn bracket_memo() -> &'static Mutex<HashMap<ContentKey, BracketEntry>> {
+    static MEMO: OnceLock<Mutex<HashMap<ContentKey, BracketEntry>>> = OnceLock::new();
+    MEMO.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The process-wide memo of one node's composable solid count and world bbox
+/// contribution (judgement 3). Parts, groups and the fillet/boolean base
+/// recursion record no diagnostics here, so the contribution is exactly
+/// composable (`count` is integer addition, `min`/`max` are associative).
+#[derive(Clone, Copy)]
+struct CountUnion {
+    /// The subtree's part count.
+    count: u64,
+    /// The subtree's world bbox minimum.
+    min: [f64; 3],
+    /// The subtree's world bbox maximum.
+    max: [f64; 3],
+}
+
+fn count_memo() -> &'static Mutex<HashMap<ContentKey, CountUnion>> {
+    static MEMO: OnceLock<Mutex<HashMap<ContentKey, CountUnion>>> = OnceLock::new();
+    MEMO.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// Locks one process-wide memo, recovering the map from a poisoned lock: a
 /// panic elsewhere must never disable the pure memo (the stored values are
 /// immutable once inserted, so recovery is sound).
@@ -4485,10 +4535,395 @@ fn lock_memo<M>(memo: &'static Mutex<M>) -> MutexGuard<'static, M> {
     }
 }
 
-/// The canonical content bytes of one serializable node, or `None` when the
-/// node cannot be canonically serialized (the caller then evaluates uncached).
-fn content_key<T: Serialize + ?Sized>(value: &T) -> Option<ContentKey> {
-    serde_json::to_vec(value).ok()
+/// A type that folds itself into a canonical structural hash (judgement 2):
+/// enum discriminants first, then fields in declaration order. `f64` fields are
+/// written by `to_bits()`, so hashing is exact and never float-canonicalizing
+/// (`-0.0` and `+0.0` are distinct, NaN payloads are preserved). The visitor
+/// allocates nothing: it writes straight into a single running hasher.
+trait CanonicalHash {
+    /// Folds `self` into `state`.
+    fn canonical_hash<H: Hasher>(&self, state: &mut H);
+}
+
+/// Writes a discriminant byte.
+fn hash_tag<H: Hasher>(state: &mut H, tag: u8) {
+    state.write_u8(tag);
+}
+
+/// Writes one `f64` exactly, by its bit pattern.
+fn hash_f64<H: Hasher>(state: &mut H, value: f64) {
+    state.write_u64(value.to_bits());
+}
+
+/// Writes one string length-prefixed (so concatenations cannot alias).
+fn hash_str<H: Hasher>(state: &mut H, value: &str) {
+    state.write_usize(value.len());
+    state.write(value.as_bytes());
+}
+
+impl CanonicalHash for f64 {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        hash_f64(state, *self);
+    }
+}
+
+impl CanonicalHash for bool {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u8(u8::from(*self));
+    }
+}
+
+impl CanonicalHash for str {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        hash_str(state, self);
+    }
+}
+
+impl CanonicalHash for String {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        hash_str(state, self.as_str());
+    }
+}
+
+impl<T: CanonicalHash> CanonicalHash for [T] {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        state.write_usize(self.len());
+        for item in self {
+            item.canonical_hash(state);
+        }
+    }
+}
+
+impl<T: CanonicalHash> CanonicalHash for Vec<T> {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.as_slice().canonical_hash(state);
+    }
+}
+
+impl<T: CanonicalHash, const N: usize> CanonicalHash for [T; N] {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        state.write_usize(N);
+        for item in self {
+            item.canonical_hash(state);
+        }
+    }
+}
+
+impl<T: CanonicalHash> CanonicalHash for Option<T> {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            None => hash_tag(state, 0),
+            Some(value) => {
+                hash_tag(state, 1);
+                value.canonical_hash(state);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for LatheEdge {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            LatheEdge::Line { a, b } => {
+                hash_tag(state, 0);
+                a.canonical_hash(state);
+                b.canonical_hash(state);
+            }
+            LatheEdge::Spline { points } => {
+                hash_tag(state, 1);
+                points.canonical_hash(state);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for ProfileEdge {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            ProfileEdge::Line { a, b } => {
+                hash_tag(state, 0);
+                a.canonical_hash(state);
+                b.canonical_hash(state);
+            }
+            ProfileEdge::Spline { points } => {
+                hash_tag(state, 1);
+                points.canonical_hash(state);
+            }
+            ProfileEdge::Circle {
+                center,
+                radius,
+                normal,
+            } => {
+                hash_tag(state, 2);
+                center.canonical_hash(state);
+                hash_f64(state, *radius);
+                normal.canonical_hash(state);
+            }
+            ProfileEdge::Ellipse {
+                center,
+                x_radius,
+                y_radius,
+                normal,
+                x_dir,
+            } => {
+                hash_tag(state, 3);
+                center.canonical_hash(state);
+                hash_f64(state, *x_radius);
+                hash_f64(state, *y_radius);
+                normal.canonical_hash(state);
+                x_dir.canonical_hash(state);
+            }
+            ProfileEdge::Arc {
+                center,
+                radius,
+                normal,
+                x_dir,
+                start_angle,
+                end_angle,
+            } => {
+                hash_tag(state, 4);
+                center.canonical_hash(state);
+                hash_f64(state, *radius);
+                normal.canonical_hash(state);
+                x_dir.canonical_hash(state);
+                hash_f64(state, *start_angle);
+                hash_f64(state, *end_angle);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for SolidSpec {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            SolidSpec::Box {
+                length,
+                width,
+                height,
+            } => {
+                hash_tag(state, 0);
+                hash_f64(state, *length);
+                hash_f64(state, *width);
+                hash_f64(state, *height);
+            }
+            SolidSpec::Cylinder {
+                radius,
+                height,
+                axis,
+            } => {
+                hash_tag(state, 1);
+                hash_f64(state, *radius);
+                hash_f64(state, *height);
+                axis.canonical_hash(state);
+            }
+            SolidSpec::Cone {
+                bottom_radius,
+                top_radius,
+                height,
+            } => {
+                hash_tag(state, 2);
+                hash_f64(state, *bottom_radius);
+                hash_f64(state, *top_radius);
+                hash_f64(state, *height);
+            }
+            SolidSpec::Sphere { radius } => {
+                hash_tag(state, 3);
+                hash_f64(state, *radius);
+            }
+            SolidSpec::Torus { major, minor } => {
+                hash_tag(state, 4);
+                hash_f64(state, *major);
+                hash_f64(state, *minor);
+            }
+            SolidSpec::Lathe {
+                profile,
+                arc_deg,
+                start_deg,
+            } => {
+                hash_tag(state, 5);
+                profile.canonical_hash(state);
+                hash_f64(state, *arc_deg);
+                hash_f64(state, *start_deg);
+            }
+            SolidSpec::SectionLathe {
+                profile,
+                holes,
+                arc_deg,
+                start_deg,
+            } => {
+                hash_tag(state, 6);
+                profile.canonical_hash(state);
+                holes.canonical_hash(state);
+                hash_f64(state, *arc_deg);
+                hash_f64(state, *start_deg);
+            }
+            SolidSpec::Prism {
+                profile,
+                amount,
+                both,
+            } => {
+                hash_tag(state, 7);
+                profile.canonical_hash(state);
+                hash_f64(state, *amount);
+                both.canonical_hash(state);
+            }
+            SolidSpec::SectionPrism {
+                profile,
+                holes,
+                amount,
+                both,
+            } => {
+                hash_tag(state, 8);
+                profile.canonical_hash(state);
+                holes.canonical_hash(state);
+                hash_f64(state, *amount);
+                both.canonical_hash(state);
+            }
+            SolidSpec::TrimPrism {
+                profile,
+                amount,
+                both,
+                trim_curve,
+                trim_net,
+                tolerance,
+            } => {
+                hash_tag(state, 9);
+                profile.canonical_hash(state);
+                hash_f64(state, *amount);
+                both.canonical_hash(state);
+                trim_curve.canonical_hash(state);
+                trim_net.canonical_hash(state);
+                hash_f64(state, *tolerance);
+            }
+            SolidSpec::Loft { sections, closed } => {
+                hash_tag(state, 10);
+                sections.canonical_hash(state);
+                closed.canonical_hash(state);
+            }
+            SolidSpec::Member {
+                profile,
+                stations,
+                ruled,
+            } => {
+                hash_tag(state, 11);
+                profile.canonical_hash(state);
+                stations.canonical_hash(state);
+                ruled.canonical_hash(state);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for RotationFrame {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.x_dir.canonical_hash(state);
+        self.y_dir.canonical_hash(state);
+        self.z_dir.canonical_hash(state);
+    }
+}
+
+impl CanonicalHash for StationFrame {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.origin.canonical_hash(state);
+        self.x_dir.canonical_hash(state);
+        self.y_dir.canonical_hash(state);
+        self.z_dir.canonical_hash(state);
+    }
+}
+
+impl CanonicalHash for PartSpec {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.solid.canonical_hash(state);
+        hash_f64(state, self.x);
+        hash_f64(state, self.y);
+        hash_f64(state, self.z);
+        hash_f64(state, self.rz);
+        self.rotation.canonical_hash(state);
+        self.mirror.canonical_hash(state);
+        self.label.canonical_hash(state);
+        self.color.canonical_hash(state);
+    }
+}
+
+impl CanonicalHash for crate::facade::ModeValue {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        let tag = match self {
+            crate::facade::ModeValue::Add => 0,
+            crate::facade::ModeValue::Subtract => 1,
+            crate::facade::ModeValue::Intersect => 2,
+        };
+        hash_tag(state, tag);
+    }
+}
+
+impl CanonicalHash for BooleanNode {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.mode.canonical_hash(state);
+        self.a.canonical_hash(state);
+        self.b.canonical_hash(state);
+    }
+}
+
+impl CanonicalHash for EdgeSelectorRow {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.a.canonical_hash(state);
+        self.b.canonical_hash(state);
+    }
+}
+
+impl CanonicalHash for FilletNode {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.base.canonical_hash(state);
+        hash_f64(state, self.radius);
+        self.edges.canonical_hash(state);
+    }
+}
+
+impl CanonicalHash for TreeNode {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            TreeNode::Part { part } => {
+                hash_tag(state, 0);
+                part.canonical_hash(state);
+            }
+            TreeNode::Group {
+                group,
+                label,
+                color,
+            } => {
+                hash_tag(state, 1);
+                group.canonical_hash(state);
+                label.canonical_hash(state);
+                color.canonical_hash(state);
+            }
+            TreeNode::Boolean { boolean } => {
+                hash_tag(state, 2);
+                boolean.canonical_hash(state);
+            }
+            TreeNode::Fillet { fillet } => {
+                hash_tag(state, 3);
+                fillet.canonical_hash(state);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for crate::python::binding::VolumeRow {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.numerator.canonical_hash(state);
+        self.weights.canonical_hash(state);
+        hash_f64(state, self.orientation);
+    }
+}
+
+/// The canonical content key of one node: a structural hash over its subtree.
+/// Keys are process-local memo keys; a collision is astronomically unlikely and
+/// is the same class of event as a hash-map collision. Nothing here allocates
+/// per node (judgement 2).
+fn content_key<T: CanonicalHash + ?Sized>(value: &T) -> Option<ContentKey> {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.canonical_hash(&mut hasher);
+    Some(hasher.finish())
 }
 
 thread_local! {
@@ -4496,6 +4931,9 @@ thread_local! {
     /// kernel closure, so a thread-local is the call's own counter).
     static FACTS_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PATCH_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// MEM-2 per-subtree memo reuses (judgement 3).
+    static BRACKET_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static COUNT_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// FHC-G6 per-phase wall-clock accumulators (nanoseconds). Additive
     /// diagnostics only: they never influence any measured fact or artifact.
     static PHASE_SECTION_NS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -4559,6 +4997,9 @@ struct CoSupportDetail {
 fn reset_cache_counters() {
     FACTS_CACHE_HITS.with(|cell| cell.set(0));
     PATCH_CACHE_HITS.with(|cell| cell.set(0));
+    BRACKET_CACHE_HITS.with(|cell| cell.set(0));
+    COUNT_CACHE_HITS.with(|cell| cell.set(0));
+    self::membership::reset_cache_stats();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
     FOLD_MEMO_HITS.with(|cell| cell.set(0));
@@ -4609,6 +5050,122 @@ fn hierarchy_stats() -> HierarchyDispatchStats {
         retired_patches: HIER_RETIRED_PATCHES.with(std::cell::Cell::get),
         bvh_pairs_visited: HIER_BVH_PAIRS_VISITED.with(std::cell::Cell::get),
     }
+}
+
+/// A cheap snapshot of the per-call diagnostic accumulators, taken around one
+/// memoizable subtree evaluation so its additive contribution can be stored and
+/// replayed on a cache hit. Only the trace length is captured (the trace only
+/// grows within a call), never the trace itself.
+#[derive(Clone, Copy)]
+struct StatsMark {
+    /// The fold-dispatch accumulator.
+    fold: FoldDispatchStats,
+    /// The scheduler refinement accumulator.
+    sched_refinements: u64,
+    /// The scheduler global width.
+    sched_global_width: f64,
+    /// The scheduler trace length.
+    sched_trace_len: usize,
+    /// The hierarchy fast-path accumulator.
+    hierarchy: HierarchyDispatchStats,
+}
+
+/// Snapshots the per-call diagnostic accumulators.
+fn stats_mark() -> StatsMark {
+    StatsMark {
+        fold: fold_stats(),
+        sched_refinements: SCHEDULER_REFINEMENTS.with(std::cell::Cell::get),
+        sched_global_width: SCHEDULER_GLOBAL_WIDTH.with(std::cell::Cell::get),
+        sched_trace_len: SCHEDULER_TRACE.with(|cell| cell.borrow().len()),
+        hierarchy: hierarchy_stats(),
+    }
+}
+
+/// The componentwise saturating difference of two fold accumulators.
+fn sub_fold(after: FoldDispatchStats, before: FoldDispatchStats) -> FoldDispatchStats {
+    FoldDispatchStats {
+        components: after.components.saturating_sub(before.components),
+        graph_edges: after.graph_edges.saturating_sub(before.graph_edges),
+        memo_hits: after.memo_hits.saturating_sub(before.memo_hits),
+        memo_refines: after.memo_refines.saturating_sub(before.memo_refines),
+        boolean_dispatches: after
+            .boolean_dispatches
+            .saturating_sub(before.boolean_dispatches),
+        cosupport_resolved: after
+            .cosupport_resolved
+            .saturating_sub(before.cosupport_resolved),
+        cosupport_refused: after
+            .cosupport_refused
+            .saturating_sub(before.cosupport_refused),
+        pairs_exited: after.pairs_exited.saturating_sub(before.pairs_exited),
+    }
+}
+
+/// Builds the memo entry of one bracket evaluation: the bracket plus the
+/// additive diagnostic delta observed between `before` and `after`.
+fn bracket_entry(bracket: [f64; 2], before: StatsMark, after: StatsMark) -> BracketEntry {
+    let hierarchy = HierarchyDispatchStats {
+        retired_subtrees: after
+            .hierarchy
+            .retired_subtrees
+            .saturating_sub(before.hierarchy.retired_subtrees),
+        retired_patches: after
+            .hierarchy
+            .retired_patches
+            .saturating_sub(before.hierarchy.retired_patches),
+        bvh_pairs_visited: after
+            .hierarchy
+            .bvh_pairs_visited
+            .saturating_sub(before.hierarchy.bvh_pairs_visited),
+    };
+    let sched_refinements = after
+        .sched_refinements
+        .saturating_sub(before.sched_refinements);
+    let touched = after.sched_refinements != before.sched_refinements
+        || after.sched_trace_len != before.sched_trace_len
+        || after.sched_global_width.to_bits() != before.sched_global_width.to_bits();
+    let sched_global_width = if touched {
+        Some(after.sched_global_width)
+    } else {
+        None
+    };
+    let sched_trace = SCHEDULER_TRACE.with(|cell| {
+        cell.borrow()
+            .get(before.sched_trace_len..)
+            .map(<[[f64; 2]]>::to_vec)
+            .unwrap_or_default()
+    });
+    BracketEntry {
+        bracket,
+        fold: sub_fold(after.fold, before.fold),
+        sched_refinements,
+        sched_global_width,
+        sched_trace,
+        hierarchy,
+    }
+}
+
+/// Replays one memoized bracket entry's additive diagnostic delta into the
+/// per-call accumulators, exactly reproducing the effect of having evaluated
+/// the subtree in place (judgement 1).
+fn replay_bracket_stats(entry: &BracketEntry) {
+    FOLD_COMPONENTS.with(|c| c.set(c.get().saturating_add(entry.fold.components)));
+    FOLD_GRAPH_EDGES.with(|c| c.set(c.get().saturating_add(entry.fold.graph_edges)));
+    FOLD_MEMO_HITS.with(|c| c.set(c.get().saturating_add(entry.fold.memo_hits)));
+    FOLD_MEMO_REFINES.with(|c| c.set(c.get().saturating_add(entry.fold.memo_refines)));
+    FOLD_BOOLEAN_DISPATCHES.with(|c| c.set(c.get().saturating_add(entry.fold.boolean_dispatches)));
+    FOLD_COSUPPORT_RESOLVED.with(|c| c.set(c.get().saturating_add(entry.fold.cosupport_resolved)));
+    FOLD_COSUPPORT_REFUSED.with(|c| c.set(c.get().saturating_add(entry.fold.cosupport_refused)));
+    FOLD_PAIRS_EXITED.with(|c| c.set(c.get().saturating_add(entry.fold.pairs_exited)));
+    HIER_RETIRED_SUBTREES.with(|c| c.set(c.get().saturating_add(entry.hierarchy.retired_subtrees)));
+    HIER_RETIRED_PATCHES.with(|c| c.set(c.get().saturating_add(entry.hierarchy.retired_patches)));
+    HIER_BVH_PAIRS_VISITED
+        .with(|c| c.set(c.get().saturating_add(entry.hierarchy.bvh_pairs_visited)));
+    SCHEDULER_REFINEMENTS.with(|c| c.set(c.get().saturating_add(entry.sched_refinements)));
+    if let Some(width) = entry.sched_global_width {
+        SCHEDULER_GLOBAL_WIDTH.with(|c| c.set(width));
+    }
+    SCHEDULER_TRACE.with(|c| c.borrow_mut().extend_from_slice(&entry.sched_trace));
 }
 
 /// CT-220: records one interaction graph's component and edge counts.
@@ -4711,6 +5268,24 @@ fn facts_cache_hit_count() -> u64 {
 
 fn patch_cache_hit_count() -> u64 {
     PATCH_CACHE_HITS.with(std::cell::Cell::get)
+}
+
+fn bracket_cache_hit_count() -> u64 {
+    BRACKET_CACHE_HITS.with(std::cell::Cell::get)
+}
+
+fn count_cache_hit_count() -> u64 {
+    COUNT_CACHE_HITS.with(std::cell::Cell::get)
+}
+
+/// The current number of retained per-subtree bracket memo entries.
+fn bracket_cache_entries() -> u64 {
+    lock_memo(bracket_memo()).len() as u64
+}
+
+/// The current number of retained per-subtree count/bbox memo entries.
+fn count_cache_entries() -> u64 {
+    lock_memo(count_memo()).len() as u64
 }
 
 /// Measures the submitted tree with the recorded OCC top-node semantics.
@@ -4947,20 +5522,57 @@ fn top_seam_mismatch(root: &TreeNode) -> Result<Option<f64>, Refusal> {
     }
 }
 
-/// Recursively counts every part and unions every part's world bbox.
+/// Recursively counts every part and unions every part's world bbox. The
+/// per-subtree contribution is memoized (judgement 3): a content-identical
+/// subtree composes from its cached `(count, bbox)` contribution instead of
+/// being re-walked. `count`/`min`/`max` composition is exact, so the aggregate
+/// is bit-identical to the uncached recursion.
 fn count_and_union(
     node: &TreeNode,
     count: &mut u64,
     min: &mut [f64; 3],
     max: &mut [f64; 3],
 ) -> Result<(), Refusal> {
+    let contribution = count_union_of(node)?;
+    *count = count.saturating_add(contribution.count);
+    for axis in 0..3 {
+        min[axis] = min[axis].min(contribution.min[axis]);
+        max[axis] = max[axis].max(contribution.max[axis]);
+    }
+    Ok(())
+}
+
+/// The memoized composable `(count, bbox)` contribution of one subtree.
+fn count_union_of(node: &TreeNode) -> Result<CountUnion, Refusal> {
+    let key = content_key(node);
+    if let Some(key) = &key
+        && let Some(cached) = lock_memo(count_memo()).get(key).copied()
+    {
+        COUNT_CACHE_HITS.with(|cell| cell.set(cell.get().saturating_add(1)));
+        return Ok(cached);
+    }
+    let mut contribution = CountUnion {
+        count: 0,
+        min: [f64::INFINITY; 3],
+        max: [f64::NEG_INFINITY; 3],
+    };
+    count_union_uncached(node, &mut contribution)?;
+    if let Some(key) = key {
+        lock_memo(count_memo()).insert(key, contribution);
+    }
+    Ok(contribution)
+}
+
+/// The uncached `(count, bbox)` recursion of one subtree; group children go
+/// back through the memoized entry so a shared subtree is walked once.
+fn count_union_uncached(node: &TreeNode, out: &mut CountUnion) -> Result<(), Refusal> {
     match node {
         TreeNode::Part { part } => {
-            *count = count.saturating_add(1);
+            out.count = out.count.saturating_add(1);
             let bbox = part_world_bbox(part)?;
             for axis in 0..3 {
-                min[axis] = min[axis].min(bbox[0][axis]);
-                max[axis] = max[axis].max(bbox[1][axis]);
+                out.min[axis] = out.min[axis].min(bbox[0][axis]);
+                out.max[axis] = out.max[axis].max(bbox[1][axis]);
             }
             Ok(())
         }
@@ -4969,18 +5581,23 @@ fn count_and_union(
         // envelope case) and the routed event is collected separately.
         TreeNode::Boolean { boolean } => {
             dispatch_boolean(boolean)?;
-            count_and_union(&boolean.a, count, min, max)
+            count_union_uncached(&boolean.a, out)
         }
         // A fillet row's measured geometry is its base operand; the blend
         // certificate is validated here (so a nested fillet is certified too)
         // and measured separately by `top_blend` for a fillet top node.
         TreeNode::Fillet { fillet } => {
             fillet_blend(fillet)?;
-            count_and_union(&fillet.base, count, min, max)
+            count_union_uncached(&fillet.base, out)
         }
         TreeNode::Group { group, .. } => {
             for child in group {
-                count_and_union(child, count, min, max)?;
+                let child = count_union_of(child)?;
+                out.count = out.count.saturating_add(child.count);
+                for axis in 0..3 {
+                    out.min[axis] = out.min[axis].min(child.min[axis]);
+                    out.max[axis] = out.max[axis].max(child.max[axis]);
+                }
             }
             Ok(())
         }
@@ -5468,7 +6085,30 @@ fn top_volume(node: &TreeNode) -> Result<f64, Refusal> {
 /// `[0, 0]`); a certified `Swept x Swept` boolean carries the solver's
 /// bracket; a canonical boolean carries the PRODUCT's volume as a degenerate
 /// interval (RG-4: never the base operand's).
+/// The memoized certified volume bracket of one node (judgement 3). A
+/// content-identical subtree returns its stored bracket and replays the stored
+/// additive diagnostic delta, so the surrounding record is bit-identical to the
+/// uncached evaluation (judgement 1). A novel subtree runs the certified funnel
+/// and stores its own bracket, never a bracket derived from child brackets.
 fn top_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
+    let key = content_key(node);
+    if let Some(key) = &key
+        && let Some(entry) = lock_memo(bracket_memo()).get(key).cloned()
+    {
+        BRACKET_CACHE_HITS.with(|cell| cell.set(cell.get().saturating_add(1)));
+        replay_bracket_stats(&entry);
+        return Ok(entry.bracket);
+    }
+    let before = stats_mark();
+    let bracket = top_volume_bracket_uncached(node)?;
+    let after = stats_mark();
+    if let Some(key) = key {
+        lock_memo(bracket_memo()).insert(key, bracket_entry(bracket, before, after));
+    }
+    Ok(bracket)
+}
+
+fn top_volume_bracket_uncached(node: &TreeNode) -> Result<[f64; 2], Refusal> {
     match node {
         TreeNode::Part { part } => {
             let volume = solid_volume(&part.solid)?;
@@ -6100,7 +6740,11 @@ fn admit_swept_pair(
     let b = extract_patches(&boolean.b)?;
     let a_rows: Vec<Patch> = a.into_iter().map(|(row, _)| row).collect();
     let b_rows: Vec<Patch> = b.into_iter().map(|(row, _)| row).collect();
-    look_trace(&format!("admit_swept_pair a={} b={}", a_rows.len(), b_rows.len()));
+    look_trace(&format!(
+        "admit_swept_pair a={} b={}",
+        a_rows.len(),
+        b_rows.len()
+    ));
     // CT-310: the co-support oracle runs FIRST (pre-made judgement 1). A pure
     // antiparallel abutting interface answers analytically and never reaches
     // the transversality gate; an uncertifiable pair refuses typed with the
@@ -9100,11 +9744,47 @@ pub mod membership {
         /// even when the two sets alternate.
         static HIERARCHY_CACHE: RefCell<Vec<(Vec<u64>, Vec<CoarseNode>)>> =
             const { RefCell::new(Vec::new()) };
+        /// MEM-2 (judgement 4): the content-keyed per-operand FluxNode tree
+        /// cache. The tree is a pure function of the operand's parsed patch
+        /// set, so the exact `patch_set_key` is the key. Bounded, clear on
+        /// breach.
+        static FLUX_TREE_CACHE: RefCell<Vec<(Vec<u64>, super::atlas_retire::FluxNode)>> =
+            const { RefCell::new(Vec::new()) };
+        /// MEM-2 per-call cache observability counters.
+        static HIER_CACHE_HITS: Cell<u64> = const { Cell::new(0) };
+        static FLUX_CACHE_HITS: Cell<u64> = const { Cell::new(0) };
+        static ORACLE_MEMO_HITS: Cell<u64> = const { Cell::new(0) };
     }
 
     /// The hierarchy-cache entry cap (the number of distinct patch sets whose
-    /// coarse hierarchy is retained).
-    const HIERARCHY_CACHE_CAP: usize = 8;
+    /// coarse hierarchy is retained). MEM-2 raised this from 8 to the
+    /// judgement-4 bound of 64.
+    const HIERARCHY_CACHE_CAP: usize = 64;
+
+    /// The FluxNode tree cache entry cap (judgement 4).
+    const FLUX_TREE_CACHE_CAP: usize = 64;
+
+    /// MEM-2: clears the per-call cache observability counters.
+    pub fn reset_cache_stats() {
+        HIER_CACHE_HITS.with(|cell| cell.set(0));
+        FLUX_CACHE_HITS.with(|cell| cell.set(0));
+        ORACLE_MEMO_HITS.with(|cell| cell.set(0));
+    }
+
+    /// MEM-2: the per-call cache observability tuple
+    /// `(hierarchy_hits, hierarchy_entries, flux_hits, flux_entries,
+    /// oracle_memo_hits)`.
+    pub fn cache_stats() -> (u64, u64, u64, u64, u64) {
+        let hierarchy_entries = HIERARCHY_CACHE.with(|cache| cache.borrow().len() as u64);
+        let flux_entries = FLUX_TREE_CACHE.with(|cache| cache.borrow().len() as u64);
+        (
+            HIER_CACHE_HITS.with(Cell::get),
+            hierarchy_entries,
+            FLUX_CACHE_HITS.with(Cell::get),
+            flux_entries,
+            ORACLE_MEMO_HITS.with(Cell::get),
+        )
+    }
 
     /// Resets the per-call box-evaluation budget.
     pub fn reset_work_budget() {
@@ -9782,13 +10462,18 @@ pub mod membership {
         HIERARCHY_CACHE.with(|cache| {
             let mut cache = cache.borrow_mut();
             let index = match cache.iter().position(|(cached, _)| *cached == key) {
-                Some(index) => index,
+                Some(index) => {
+                    HIER_CACHE_HITS.with(|cell| cell.set(cell.get().saturating_add(1)));
+                    index
+                }
                 None => {
                     let roots = build_hierarchies(patches)?;
-                    cache.push((key, roots));
-                    if cache.len() > HIERARCHY_CACHE_CAP {
-                        cache.remove(0);
+                    if cache.len() >= HIERARCHY_CACHE_CAP {
+                        // Judgement 4: a bound breach clears the cache, it never
+                        // evicts into incorrectness.
+                        cache.clear();
                     }
+                    cache.push((key, roots));
                     cache.len() - 1
                 }
             };
@@ -12703,6 +13388,30 @@ pub mod membership {
         }
     }
 
+    /// MEM-2 (judgement 4): the FluxNode tree of one operand through the
+    /// bounded content-keyed cache. The tree is a pure function of the
+    /// operand's parsed patch set (its BVH and leaf fluxes), so the exact
+    /// `patch_set_key` is the key. A bound breach clears the cache; it never
+    /// evicts into incorrectness.
+    fn cached_flux_tree(
+        key: Vec<u64>,
+        build: impl FnOnce() -> super::atlas_retire::FluxNode,
+    ) -> super::atlas_retire::FluxNode {
+        FLUX_TREE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if let Some((_, tree)) = cache.iter().find(|(cached, _)| *cached == key) {
+                FLUX_CACHE_HITS.with(|cell| cell.set(cell.get().saturating_add(1)));
+                return tree.clone();
+            }
+            let tree = build();
+            if cache.len() >= FLUX_TREE_CACHE_CAP {
+                cache.clear();
+            }
+            cache.push((key, tree.clone()));
+            tree
+        })
+    }
+
     /// The CT-201 conservative whole-node membership oracle over one operand
     /// against the other. `EntireOutside` is proven by strict hull separation
     /// from the other operand's overall hull; when the node hull is disjoint
@@ -12716,6 +13425,13 @@ pub mod membership {
         other_patch_hulls: &'a [RetireHull],
         seed: u64,
         admit_rational: bool,
+        /// MEM-2 (judgement 5): the per-call verdict memo, keyed by the node's
+        /// canonical id and control hull -- the inputs that determine the
+        /// verdict for a fixed other operand. Interior mutability because the
+        /// oracle is consulted through `&self`.
+        memo: std::cell::RefCell<
+            std::collections::HashMap<(u64, [u64; 6]), super::atlas_retire::Membership>,
+        >,
     }
 
     impl super::atlas_retire::MembershipOracle for HierarchyOracle<'_> {
@@ -12724,37 +13440,44 @@ pub mod membership {
             node: &super::atlas_retire::FluxNode,
         ) -> super::atlas_retire::Membership {
             use super::atlas_retire::Membership;
+            let key = (node.canonical_id, node.hull.map(f64::to_bits));
+            if let Some(cached) = self.memo.borrow().get(&key).copied() {
+                ORACLE_MEMO_HITS.with(|cell| cell.set(cell.get().saturating_add(1)));
+                return cached;
+            }
             let hull = &node.hull;
-            if !hull.iter().all(|v| v.is_finite()) {
-                return Membership::Unresolved;
-            }
-            if hull6_disjoint(hull, &self.other_hull) {
-                return Membership::EntireOutside;
-            }
-            if !self
+            let verdict = if !hull.iter().all(|v| v.is_finite()) {
+                Membership::Unresolved
+            } else if hull6_disjoint(hull, &self.other_hull) {
+                Membership::EntireOutside
+            } else if !self
                 .other_patch_hulls
                 .iter()
                 .all(|other| hull6_disjoint(hull, other))
             {
-                return Membership::Unresolved;
-            }
-            let point = hull6_center(hull);
-            let verdict = if self.admit_rational {
-                classify_point_rational(point, [0.37, 0.61, 0.70], self.other_rows, self.seed)
-                    .verdict
+                Membership::Unresolved
             } else {
-                classify_point(point, [0.37, 0.61, 0.70], self.other_rows, self.seed).verdict
-            };
-            // The constant-membership certificate is only consumed in the
-            // `EntireOutside` direction: a hull test that merely contains the
-            // node is never a proof of `EntireInside` (the binding CT-201
-            // conservative rule), so an inside/indeterminate verdict descends.
-            match verdict {
-                MembershipVerdict::Outside => Membership::EntireOutside,
-                MembershipVerdict::Inside | MembershipVerdict::Indeterminate => {
-                    Membership::Unresolved
+                let point = hull6_center(hull);
+                let verdict = if self.admit_rational {
+                    classify_point_rational(point, [0.37, 0.61, 0.70], self.other_rows, self.seed)
+                        .verdict
+                } else {
+                    classify_point(point, [0.37, 0.61, 0.70], self.other_rows, self.seed).verdict
+                };
+                // The constant-membership certificate is only consumed in the
+                // `EntireOutside` direction: a hull test that merely contains
+                // the node is never a proof of `EntireInside` (the binding
+                // CT-201 conservative rule), so an inside/indeterminate verdict
+                // descends.
+                match verdict {
+                    MembershipVerdict::Outside => Membership::EntireOutside,
+                    MembershipVerdict::Inside | MembershipVerdict::Indeterminate => {
+                        Membership::Unresolved
+                    }
                 }
-            }
+            };
+            self.memo.borrow_mut().insert(key, verdict);
+            verdict
         }
     }
 
@@ -12908,13 +13631,16 @@ pub mod membership {
         let b_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&b_hulls));
 
         let b_report = b_bvh.root().map(|root| {
-            let tree = flux_tree(&b_bvh, root, &b_fluxes, b_parsed.len() as u64);
+            let tree = cached_flux_tree(patch_set_key(&b_parsed), || {
+                flux_tree(&b_bvh, root, &b_fluxes, b_parsed.len() as u64)
+            });
             let oracle = HierarchyOracle {
                 other_rows: a,
                 other_hull: hull6_union(&a_retire_hulls),
                 other_patch_hulls: &a_retire_hulls,
                 seed: options.classify_seed,
                 admit_rational,
+                memo: std::cell::RefCell::new(std::collections::HashMap::new()),
             };
             super::atlas_retire::retire(
                 &tree,
@@ -15725,6 +16451,17 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     let facts_ms = facts_started.elapsed().as_secs_f64() * 1000.0;
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
+    let bracket_cache_hits = bracket_cache_hit_count();
+    let count_cache_hits = count_cache_hit_count();
+    let bracket_cache_entries = bracket_cache_entries();
+    let count_cache_entries = count_cache_entries();
+    let (
+        hier_cache_hits,
+        hier_cache_entries,
+        flux_cache_hits,
+        flux_cache_entries,
+        oracle_memo_hits,
+    ) = self::membership::cache_stats();
     let section_extraction_ms = phase_ms(&PHASE_SECTION_NS);
     let loft_surface_ms = phase_ms(&PHASE_LOFT_SURFACE_NS);
     let patch_certification_ms = phase_ms(&PHASE_PATCH_CERTIFY_NS);
@@ -15828,6 +16565,15 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
                         "facts_ms": facts_ms,
                         "cache_hit": cache_hit,
                         "patch_cache_hits": patch_cache_hits,
+                        "bracket_cache_hits": bracket_cache_hits,
+                        "bracket_cache_entries": bracket_cache_entries,
+                        "count_cache_hits": count_cache_hits,
+                        "count_cache_entries": count_cache_entries,
+                        "hier_cache_hits": hier_cache_hits,
+                        "hier_cache_entries": hier_cache_entries,
+                        "flux_cache_hits": flux_cache_hits,
+                        "flux_cache_entries": flux_cache_entries,
+                        "oracle_memo_hits": oracle_memo_hits,
                         "phases": {
                             "section_extraction_ms": section_extraction_ms,
                             "loft_surface_ms": loft_surface_ms,
