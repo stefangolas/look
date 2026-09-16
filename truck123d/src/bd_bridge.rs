@@ -6333,32 +6333,80 @@ fn boolean_product_volume(boolean: &BooleanNode) -> Result<f64, Refusal> {
     boolean_product_volume_certified(boolean).map_err(boolean_volume_refusal_to_refusal)
 }
 
+/// LP-ADM-1B (judgement 0/4): the LP-ADM-1 section-19 stage and kind of one
+/// certified funnel refusal. Every stage names itself -- EXTRACTION /
+/// WEIGHT_HULL / SEAM / TRANSVERSALITY / MEMBERSHIP / SOLVER_BUDGET -- and the
+/// generic `E_UNSUPPORTED_ENVELOPE / NonCanonicalCarrier` is no longer the
+/// final answer for a pair that compiles. The pair rides the existing MEM-3
+/// refusal-detail slot into the typed payload's `stage` field, so an agent can
+/// read exactly which funnel stage refused without re-instrumenting.
+pub fn boolean_volume_refusal_stage(refusal: BooleanVolumeRefusal) -> (&'static str, &'static str) {
+    match refusal {
+        BooleanVolumeRefusal::NonRegularPatch => ("EXTRACTION", "non_regular_patch"),
+        BooleanVolumeRefusal::MalformedPatch => ("EXTRACTION", "malformed_patch"),
+        BooleanVolumeRefusal::BooleanProductVolumeUnavailable => {
+            ("EXTRACTION", "boolean_product_volume_unavailable")
+        }
+        BooleanVolumeRefusal::RationalWeights => ("WEIGHT_HULL", "rational_weights"),
+        BooleanVolumeRefusal::RationalFluxInconclusive => {
+            ("WEIGHT_HULL", "rational_flux_inconclusive")
+        }
+        BooleanVolumeRefusal::TransversalityUncertified => {
+            ("TRANSVERSALITY", "transversality_uncertified")
+        }
+        BooleanVolumeRefusal::CoincidentSupportUncertified => {
+            ("TRANSVERSALITY", "coincident_support_uncertified")
+        }
+        BooleanVolumeRefusal::ExtremeSlabContaminated => {
+            ("TRANSVERSALITY", "extreme_slab_contaminated")
+        }
+        BooleanVolumeRefusal::MembershipIndeterminate => ("MEMBERSHIP", "membership_indeterminate"),
+        BooleanVolumeRefusal::BudgetExceeded => ("SOLVER_BUDGET", "budget_exceeded"),
+        BooleanVolumeRefusal::RefinementBudgetExceeded => {
+            ("SOLVER_BUDGET", "refinement_budget_exceeded")
+        }
+    }
+}
+
 /// Maps the certified boolean-volume refusal onto the executor's frozen typed
-/// kernel refusal vocabulary: the contact/membership indeterminacies name the
-/// deferred contact reduction, every other case names the open carrier.
-fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refusal {
+/// kernel refusal vocabulary, stage-honestly (LP-ADM-1B judgement 4). The
+/// contact/transversality failures name the deferred contact reduction; the
+/// weight-hull failure names the non-positive NURBS weight envelope; the
+/// membership/budget indeterminacies are the typed `NumericallyUnresolved`
+/// refusals (they are numerical, never carrier refusals); only the genuine
+/// extraction/caller-defect/open-carrier cases keep the `NonCanonicalCarrier`
+/// carrier refusal. The exact stage and kind are recorded on the refusal-detail
+/// slot for the typed payload's `stage` field.
+pub fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refusal {
+    let (stage, kind) = boolean_volume_refusal_stage(refusal);
+    set_refusal_detail(format!("funnel_stage={stage} kind={kind}"));
     match refusal {
         BooleanVolumeRefusal::TransversalityUncertified
-        | BooleanVolumeRefusal::MembershipIndeterminate
-        | BooleanVolumeRefusal::CoincidentSupportUncertified => {
+        | BooleanVolumeRefusal::CoincidentSupportUncertified
+        | BooleanVolumeRefusal::ExtremeSlabContaminated => {
             Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred)
         }
-        BooleanVolumeRefusal::NonRegularPatch
-        | BooleanVolumeRefusal::BudgetExceeded
-        | BooleanVolumeRefusal::ExtremeSlabContaminated
-        | BooleanVolumeRefusal::MalformedPatch
-        | BooleanVolumeRefusal::RationalWeights
-        | BooleanVolumeRefusal::BooleanProductVolumeUnavailable
-        | BooleanVolumeRefusal::RefinementBudgetExceeded => {
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+        BooleanVolumeRefusal::RationalWeights => {
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonPositiveNurbsWeight)
         }
-        // FHC-G1: the rational flux could not close. This is a numerical
-        // indeterminacy, never an envelope/carrier refusal -- the packet's
-        // `rational_flux_inconclusive` typed refusal.
-        BooleanVolumeRefusal::RationalFluxInconclusive => Refusal::NumericallyUnresolved {
+        BooleanVolumeRefusal::MembershipIndeterminate => Refusal::NumericallyUnresolved {
+            spent: Budget::new(0, 0, 0),
+            witness: UnresolvedWitness::UncertifiedContainment,
+        },
+        // FHC-G1: the rational flux could not close; the budget schedules did
+        // not reach their gate. These are numerical indeterminacies, never
+        // envelope/carrier refusals.
+        BooleanVolumeRefusal::BudgetExceeded
+        | BooleanVolumeRefusal::RefinementBudgetExceeded
+        | BooleanVolumeRefusal::RationalFluxInconclusive => Refusal::NumericallyUnresolved {
             spent: Budget::new(0, 0, 0),
             witness: UnresolvedWitness::DeviationUncertified,
         },
+        BooleanVolumeRefusal::NonRegularPatch
+        | BooleanVolumeRefusal::MalformedPatch
+        | BooleanVolumeRefusal::BooleanProductVolumeUnavailable => {
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+        }
     }
 }
 
@@ -6598,13 +6646,22 @@ pub enum SweptAdmissionRefusal {
     CoincidentSupportUncertified,
     /// The error schedule did not reach the budget within the subdivision cap.
     BudgetExhausted,
+    /// LP-ADM-1B: the extraction succeeded but the certified funnel refused the
+    /// pair with the underlying [`membership::BooleanVolumeRefusal`] kind
+    /// preserved (stage-honest mapping, judgement 0/4). The generic
+    /// `NonCanonicalCarrier` is no longer the final answer for a pair that
+    /// compiles.
+    FunnelRefused(membership::BooleanVolumeRefusal),
 }
 
 /// The boundary marshaling of one admission stage onto the frozen kernel
 /// refusal vocabulary. `ExtractionUnavailable` and `SingularParametrization`
 /// keep the landed `NonCanonicalCarrier` carrier refusal; the regime/sandwich
 /// refusals name the deferred contact reduction; `BudgetExhausted` is the
-/// typed unresolved budget refusal.
+/// typed unresolved budget refusal. LP-ADM-1B: `FunnelRefused` carries the
+/// exact funnel kind through the stage-honest mapping, so a pair that compiles
+/// and then fails inside the funnel names its stage rather than collapsing to
+/// the generic carrier refusal.
 fn swept_refusal_to_refusal(stage: SweptAdmissionRefusal) -> Refusal {
     match stage {
         SweptAdmissionRefusal::ExtractionUnavailable
@@ -6620,6 +6677,7 @@ fn swept_refusal_to_refusal(stage: SweptAdmissionRefusal) -> Refusal {
             spent: Budget::new(0, 0, 0),
             witness: UnresolvedWitness::DeviationUncertified,
         },
+        SweptAdmissionRefusal::FunnelRefused(refusal) => boolean_volume_refusal_to_refusal(refusal),
     }
 }
 
@@ -7227,15 +7285,16 @@ fn admit_swept_pair(
                     Err(SweptAdmissionRefusal::BudgetExhausted)
                 }
                 Err(membership::SandwichRefusal::MalformedPatch) => {
-                    Err(SweptAdmissionRefusal::ExtractionUnavailable)
+                    Err(SweptAdmissionRefusal::FunnelRefused(
+                        membership::BooleanVolumeRefusal::MalformedPatch,
+                    ))
                 }
             }
         }
-        Err(membership::BooleanVolumeRefusal::BudgetExceeded)
-        | Err(membership::BooleanVolumeRefusal::RefinementBudgetExceeded) => {
-            Err(SweptAdmissionRefusal::BudgetExhausted)
-        }
-        Err(_) => Err(SweptAdmissionRefusal::ExtractionUnavailable),
+        // LP-ADM-1B: the extraction succeeded and the funnel refused; preserve
+        // the exact funnel kind so the stage names itself rather than collapsing
+        // to the generic `NonCanonicalCarrier` (judgement 0/4).
+        Err(other) => Err(SweptAdmissionRefusal::FunnelRefused(other)),
     }
 }
 
@@ -14054,6 +14113,31 @@ pub mod membership {
         certify_boolean_volume_impl(a, b, options, true)
     }
 
+    /// LP-ADM-1B interaction census (judgement 6 / LP-ADM-1A addendum section
+    /// 18): the candidate interaction-graph component count over the CT-200 BVH
+    /// candidate pairs, by union-find on the patch indices (operand B's indices
+    /// offset by A's patch count). Trace-only instrumentation; it never
+    /// influences a verdict.
+    fn candidate_component_count(candidates: &[(u64, u64)], n_a: usize, n_b: usize) -> usize {
+        let total = n_a + n_b;
+        let mut parent: Vec<usize> = (0..total).collect();
+        let find = |parent: &mut Vec<usize>, mut x: usize| -> usize {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        };
+        for &(a, b) in candidates {
+            let ra = find(&mut parent, a as usize);
+            let rb = find(&mut parent, n_a + b as usize);
+            if ra != rb {
+                parent[ra] = rb;
+            }
+        }
+        (0..total).filter(|&i| find(&mut parent, i) == i).count()
+    }
+
     fn certify_boolean_volume_impl(
         a: &[VolumeRow],
         b: &[VolumeRow],
@@ -14193,6 +14277,21 @@ pub mod membership {
         }
         let broad = total_pairs;
         let excluded = total_pairs.saturating_sub(survivors);
+        // LP-ADM-1B interaction census (judgement 6): trace-only measurement of
+        // the compiled patch counts, the naive pair count, the CT-200 BVH
+        // candidate-pair count after traversal, and the candidate
+        // interaction-component estimate. It never influences a verdict.
+        if std::env::var_os("LOOK_TRACE").is_some() {
+            super::look_trace(&format!(
+                "census patches_a={} patches_b={} naive_pairs={} candidate_pairs={} bvh_pairs_visited={} candidate_components={}",
+                a_parsed.len(),
+                b_parsed.len(),
+                total_pairs,
+                candidates.len(),
+                bvh_pairs_visited,
+                candidate_component_count(&candidates, a_parsed.len(), b_parsed.len()),
+            ));
+        }
         if sigma < TRANSVERSALITY_MIN {
             return Err(BooleanVolumeRefusal::TransversalityUncertified);
         }
