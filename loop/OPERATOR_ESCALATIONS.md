@@ -3712,3 +3712,57 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
   predicate stays unresolved.
 - START FROM: `grep -n 'MONO-10-CERTIFIED-BOUNDARY-MESH' loop/PACKETS.jsonl`;
   the row's note in `loop/PACKETS.jsonl`.
+
+## [operator 2026-09-16T15:57Z] MEM-3-FUNNEL-ORDERING: RESULT status is NOT DONE (headline obligation FAILED) and the branch is at base with uncommitted work
+
+- WHAT: slot 3's worker finished 27 min ago. `loop/slots/3/wt/RESULT.json`
+  `status` is a prose sentence, not `DONE`: "implemented and verified; the
+  mechanism is in place and every existing suite is green, but the door-probe
+  headline obligation is NOT met". The packet's deliverable was monocoque /
+  engine_cover / power_unit refusing in < 2 s; the measured rows are 79.0 s /
+  58.8 s / >180 s (headline_obligation.result = FAIL). The branch
+  `packet/MEM-3-FUNNEL-ORDERING` is still at base `f7d4a59e` with **422
+  uncommitted insertions** in `truck123d/src/bd_bridge.rs` +
+  `truck123d/tests/membership_facts_runtime.rs`.
+- WHY HUMAN/ORCHESTRATOR: (a) the charter's AWAY_MODE skipped-commit landing
+  extension applies ONLY to status DONE; this status is explicitly a
+  headline-FAIL / honest-negative, so it must not be landed by the operator.
+  (b) Deciding whether to land a LANDED-WITH-FINDINGS packet, re-scope it, or
+  accept the honest negative is orchestrator/session judgment. (c) The
+  uncommitted work is real and would be lost if slot 3 is re-forked.
+- WHAT I DID: nothing to the branch. Saved the uncommitted diff to
+  `%TEMP%/opencode/MEM-3-FUNNEL-ORDERING-uncommitted-20260916T1557Z.patch`
+  (53,934 bytes). Did NOT commit, merge, or reset.
+- RISK IF LEFT: MEM-3's work is unlanded; the heartbeat may re-fork slot 3 and
+  lose the worktree copy (the temp patch is the backstop). No other packet is
+  blocked by it (LP-ADM-1B/2 clash on `bd_bridge.rs`, which LP-ADM-1A now
+  holds, not MEM-3).
+- START FROM: `Get-Content loop/slots/3/wt/RESULT.json -Raw` (the
+  `honest_negatives` + `door_probe` blocks); `git -C loop/slots/3/wt diff`;
+  `docs/LP_ADM_AUDIT.md` section 0 (the CT-210 retire-oracle burn the worker
+  attributes the failure to).
+
+## [operator 2026-09-16T15:57Z] cargoq server was DOWN ~50 min (all cargo bypassed via DIRECT fallback) â€” restarted
+
+- WHAT: at cycle entry `curl 127.0.0.1:8231/ping` returned exit 7 (connection
+  refused). `loop/cargoq/server.log`'s last line is 11:06:42; `fallback.log`
+  shows every cargo from 11:29 to 11:55 ran `DIRECT` (the client's
+  server-unreachable path). The machine was back in the spike-overlap regime
+  the queue exists to prevent, while a worker (LP-ADM-1A) was building.
+- WHY: a dead cargoq stalls every worker silently and re-exposes the
+  ENOMEM / `Thread failed to start` / `0xc0000409` class. `operator_runner.ps1`
+  treats this as infra health that is NEVER gated, but its infra block only
+  runs while `MAIN_SESSION_ACTIVE` is fresh; that lock is absent, so the runner
+  did not restart it and the operator had to.
+- WHAT I DID: restarted the server per the runner's own command
+  (`Invoke-CimMethod Win32_Process Create 'python ...\cargoq\server.py'`),
+  new pid 31636; ping now `{"ok": true, "queued": 0, "running": true}`. Also
+  restarted the ABSENT watchdog (pid 33964, `watchdog.lock` updated) per the
+  runner's guard command.
+- RISK IF LEFT: cargo builds overlap across workers -> RAM/disk crash class.
+  RAM is currently 1.94-2.53 GB free (below the 3 GB floor); the restarted
+  server holds jobs on its `min_free_gb=3.0` guard, which is the intended
+  behavior.
+- START FROM: `curl.exe -s http://127.0.0.1:8231/ping`; `Get-Content
+  loop/cargoq/server.log -Tail 5`; `Get-Content loop/cargoq/fallback.log -Tail 20`.
+
