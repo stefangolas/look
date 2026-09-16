@@ -10,39 +10,38 @@ you are picking this up cold, read **this file, then
 `python loop/slot_status.py`** - nothing else.
 
 
-Updated 2026-09-16T16:27Z, operator cycle (HEAD e7e7f6bf). [operator 2026-09-16T16:27Z] **Watchdog misfire: at 12:16:40 the watchdog re-dispatched the already-LANDED MEM-3-FUNNEL-ORDERING into slot 3 (pid 39584, base `40b709d6`) — spurious, do NOT land (ESCALATED).** slot 4 LOFT-1 worker crashed (Bun `Illegal instruction`, no RESULT); the heartbeat owns re-dispatch. slot 1 LP-ADM-1A RUNNING (WAITING_CARGO). Nothing landable. RAM ~1.5 GB (below the 3 GB floor); disk 14.2 GB (below the 15 GB goal). The main-session handoff below is the authoritative program state; MEM-3 is SETTLED — do not re-open.
+Updated 2026-09-16T16:45Z, operator cycle (HEAD 134f9de0). [operator 2026-09-16T16:45Z] **LP-ADM-1A-BOUNDARY-EXTRACTOR LANDED** (skipped-commit class committed as delivered 49eeaa44, merged c31acd39; scoped checks re-run by the operator at the MERGED HEAD: check -p truck123d --tests exit 0, lpadm_boundary_extractor 92/92, fmt clean; ledger ACCEPTED, registry DONE, claim released). The merged HEAD is a SEMANTIC merge (worker base 8079c8a2 predates MEM-3). Two live workers: LOFT-1 (slot 3, pid 25808) and a SPURIOUS MEM-3 re-dispatch (slot 4, pid 20984, already landed 4cac3166 — do NOT land; the watchdog misfire RECURRED). Disk 12.8 GB (below the 15 GB goal); RAM 3.9 GB (above the 3 GB floor). The main-session handoff below is the authoritative program state; MEM-3 is SETTLED — do not re-open.
 
 ## Where we are
 
-**Program (operator measurement [operator 2026-09-16T16:27Z]).** MEM-3 is SETTLED and LANDED — see the main-session handoff below; the earlier bullets this block replaces are superseded. Live program: the LP-ADM chain (1A -> 1B -> 2) plus LOFT-1.
+**Program (operator measurement [operator 2026-09-16T16:45Z]).** MEM-3 is SETTLED and LANDED; LP-ADM-1A is now LANDED. Live program: the LP-ADM chain (1B -> 2) plus LOFT-1.
 
-- **LP-ADM-1A-BOUNDARY-EXTRACTOR RUNNING** (slot 1, cmd pid 21060, base `8079c8a2`, WAITING_CARGO): the first link of the LP-ADM chain; its landing frees `bd_bridge.rs` for 1B.
-- **MEM-3-FUNNEL-ORDERING SPURIOUSLY RE-DISPATCHED** (slot 3, cmd pid 39584, base `40b709d6`): the watchdog's 12:16:40 misfire (stale original pid 24664 + stagnant events). MEM-3 is already merged (`4cac3166`). Do NOT land; ESCALATED.
-- **LOFT-1-CERTIFIED-MULTISTATION dispatch DEAD** (slot 4): worker pid 28828 crashed with a Bun `Illegal instruction` (~115 s, no RESULT); `dispatch_ready --dry-run` flags it DEAD (would reset + redispatch). The heartbeat owns the retry.
-- **LP-ADM-1B / LP-ADM-2 READY, clash with LP-ADM-1A on `bd_bridge.rs`**; both still fail `gen_packet --check` on A1 (`spline_loft_boundary_rows`, floor 1 tree 0) — EXPECTED pre-1A.
+- **LP-ADM-1A-BOUNDARY-EXTRACTOR LANDED** (49eeaa44, merge c31acd39, HEAD 134f9de0): the neutral certified loft boundary extractor; the Python-binding hop is removed from the certification path; single-solid arm bit-identical (inert refactor).
+- **LOFT-1-CERTIFIED-MULTISTATION RUNNING** (slot 3, pid 25808, base c122b035, WAITING_CARGO): re-dispatched by the heartbeat after the slot-4 Bun crash; its branch forks pre-LP-ADM-1A and edits bd_bridge.rs, so its landing will CONFLICT with the now-landed LP-ADM-1A — semantic hand-resolution, never --theirs.
+- **MEM-3-FUNNEL-ORDERING SPURIOUSLY RE-DISPATCHED AGAIN** (slot 4, pid 20984, base c122b035): the watchdog misfire RECURRED (same duplicate-row root cause as 16:27). MEM-3 is already merged (4cac3166). Do NOT land; ESCALATED.
+- **LP-ADM-1B / LP-ADM-2 READY**: 1A's landing creates `spline_loft_boundary_rows`, so their `gen_packet --check` A1 should now pass (not re-measured this cycle); both still clash with the RUNNING LOFT-1 on `bd_bridge.rs`.
 - **FHC-G16 DONE_WITH_SPEC_GAP** (slot 0) — do NOT land, carried.
 - **HYPERCAR-RECENSUS-R2** (slot 2, DONE, SUPERSEDED) — do NOT land, carried.
-- **MEM-3 registry duplicate rows** (a stale READY row plus the DONE row; last-wins DONE) — the enabling condition for the slot-3 misfire; registry dedup carried.
 - **BOOKED/UNAUTHORED** (main-session authoring): PROFILE-1, the lighting-hang diagnostic, ALL-54-RECENSUS-R2 (last), RG-23/RG-9 packet files.
 
-**Board (re-derived by command, [operator 2026-09-16T16:27Z]).** 2 RUNNING / 5 finished / 8 slots:
+**Board (re-derived by command, [operator 2026-09-16T16:45Z]).** 2 RUNNING / 6 finished / 8 slots:
 
-- slot 1 RUNNING LP-ADM-1A-BOUNDARY-EXTRACTOR (cmd pid 21060, WAITING_CARGO) — do not touch.
-- slot 3 RUNNING MEM-3-FUNNEL-ORDERING (cmd pid 39584, spurious watchdog re-dispatch) — do not touch, do NOT land.
-- slot 4 FINISHED LOFT-1-CERTIFIED-MULTISTATION (worker pid 28828 GONE, Bun crash, no RESULT) — dead dispatch.
+- slot 3 RUNNING LOFT-1-CERTIFIED-MULTISTATION (pid 25808, WAITING_CARGO) — do not touch.
+- slot 4 RUNNING MEM-3-FUNNEL-ORDERING (pid 20984, spurious watchdog re-dispatch) — do not touch, do NOT land.
+- slot 1 FINISHED LP-ADM-1A-BOUNDARY-EXTRACTOR — LANDED this cycle (134f9de0).
 - slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP — carried, do NOT land.
 - slot 2 FINISHED HYPERCAR-RECENSUS-R2 (SUPERSEDED) — do NOT land.
 - slots 5/6/7 FINISHED landed residue (ancestors of HEAD).
 
-**Landable: NONE.**
+**Landable: NONE** (slot 1 was the only candidate; landed this cycle).
 
-**Dispatch [operator 2026-09-16T16:27Z].** `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (2 running, 3 free); dispatched 0`: RG-23/RG-9/LP-ADM-1B/2 clash on `truck123d/src/bd_bridge.rs`; LOFT-1 flagged DEAD. Did NOT run live (heartbeat 39096 owns dispatch — the double-dispatch race).
+**Dispatch [operator 2026-09-16T16:45Z].** Not run live (heartbeat 39096 owns dispatch — the double-dispatch race). cargoq `/stats`: 1 running (slot 3 `loft1_unification_probe`) + 1 queued. LP-ADM-1B/2 and RG-23/RG-9 clash with the RUNNING LOFT-1 on `bd_bridge.rs`.
 
-**Health [operator 2026-09-16T16:27Z].** heartbeat exactly 1 (39096); operator_runner 1 (29476); watchdog present (33964 + wrapper 34616) — **and it misfired at 12:16:40**; cargoq alive (`{"ok": true, "queued": 0, "running": true}`) and HOLDing LP-ADM-1A's test on its `min_free_gb=3.0` guard; disk 11.8 GB -> `janitor.py ensure --need 15` reclaimed the repo-root target 2.6 GB -> **14.2 GB free** (still below the 15 GB goal; live slot targets untouched); RAM **~1.5 GB free — BELOW the 3 GB floor**. AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
+**Health [operator 2026-09-16T16:45Z].** heartbeat exactly 1 (39096); watchdog alive (33964 + wrapper 34616); cargoq alive (`{"ok": true, "queued": 1, "running": true}`); disk 12.8 GB (below the 15 GB goal); RAM 3.9 GB (above the 3 GB floor). AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
 
-**Next cycle.** Re-derive the board. Do NOT land slot 3 (MEM-3 already merged). Watch slot 4: if the heartbeat's retry dies the same way, treat the Bun crash as an opencode runtime fault. On LP-ADM-1A FINISHED: adjudicate (inert extractor; bit-identical-or-QUESTION tripwire), land under AWAY_MODE if DONE + scoped checks pass, then LP-ADM-1B/2 and LOFT-1 dispatch. Keep watching cargoq and the RAM floor.
+**Next cycle.** Re-derive the board. Do NOT land slot 4 (MEM-3 already merged). On LOFT-1 FINISHED: adjudicate + land under AWAY_MODE (semantic bd_bridge.rs conflict with LP-ADM-1A — hand-resolve), then LP-ADM-1B/2 dispatch once the write set frees. Registry dedup pass still owed (the watchdog misfire's root cause).
 
-**Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP; HYPERCAR-RECENSUS-R2 supersede-vs-DONE discrepancy; RG-23/RG-9 packet files ABSENT; LOFT-1/PROFILE-1 authoring; registry dedup pass (the MEM-3 duplicate is its concrete cost); RDEF-M4 stale packet; MONO-10 owner-parked; **watchdog misfire re-dispatched a landed packet (new [operator 2026-09-16T16:27Z])**; **slot 4 Bun crash (new [operator 2026-09-16T16:27Z])**; RAM below the floor.
+**Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP; HYPERCAR-RECENSUS-R2 supersede-vs-DONE discrepancy; RG-23/RG-9 packet files ABSENT; LOFT-1/PROFILE-1 authoring; registry dedup pass (the MEM-3 duplicate's concrete cost); RDEF-M4 stale packet; MONO-10 owner-parked; watchdog misfire re-dispatched a landed packet (RECURRED [operator 2026-09-16T16:45Z]); RAM/disk near floors.
 
 ## Where we are
 
