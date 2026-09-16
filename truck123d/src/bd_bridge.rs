@@ -58,6 +58,7 @@ use std::hash::Hasher;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use truck_base::evidence::{Budget, EnvelopeCase, Refusal, UnresolvedWitness};
 use truck_certified::construct::patches::{PatchParent, TensorBernsteinPatch};
+use truck_certified::construct::volume_facts::{VolumeOptions, certify_patch_form};
 use truck_certified::kernel::patch::IBox2;
 
 use crate::facade::{BooleanPairVerdict, CarrierClass, SweptBooleanEvent};
@@ -764,7 +765,7 @@ pub struct RowFacts {
 // ---------------------------------------------------------------------------
 
 /// The analytic volume of one unplaced solid.
-fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
+pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
     match solid {
         SolidSpec::Box {
             length,
@@ -1734,8 +1735,8 @@ fn cubic_roots(c: &[f64; 4]) -> Vec<f64> {
 // inside this arm.
 
 /// One reconstructed 3-D spline span in the power basis over `u in [0, 1]`.
-#[derive(Debug, Clone, Copy)]
-struct SpanPoly3 {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpanPoly3 {
     /// The x component `x(u)`.
     x: [f64; 4],
     /// The y component `y(u)`.
@@ -2453,15 +2454,328 @@ fn station_params(loops: &[Vec<SpanPoly3>]) -> Result<Vec<f64>, Refusal> {
     Ok(params)
 }
 
-/// The certified volume of an N-station spline-section loft under the
-/// kernel-canonical convention: every side patch's face form through the
-/// sanctioned `binding_volume_facts` entry plus the exact planar end-cap
-/// moments, returned as `(value, lo, hi)`. A stack whose section spans do not
-/// match (the u-unification cannot be completed by knot insertion alone)
-/// refuses typed naming the open smooth carrier.
-fn spline_loft_volume_rows(
+/// The role of one extracted boundary row (LP-ADM-1 section 9): a side row of
+/// the lofted surface, or a materialized planar end-cap row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoundaryRole {
+    /// A side row of the lofted surface.
+    Side,
+    /// A materialized planar end-cap row.
+    Cap,
+}
+
+/// The family of source curve one boundary edge runs along (LP-ADM-1 section
+/// 9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BoundaryAxis {
+    /// A cross-section curve: constant station, running along the section loop.
+    Station,
+    /// A section-vertex curve: constant section boundary, running along the
+    /// station direction.
+    Section,
+    /// A collapsed (zero-length) boundary: the apex edge of a cap fan, where
+    /// the patch degenerates to its centroid.
+    Degenerate,
+}
+
+/// The identity of one native boundary curve (the LP-ADM-1 section 9
+/// `EdgeId`, realized as `(loft, axis, station, section span)`). Two rows that
+/// share a native seam carry the same `BoundaryEdgeId`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoundaryEdgeId {
+    /// The loft index (always `0` in this single-loft extractor; the boolean
+    /// consumer numbers operands here).
+    pub loft: usize,
+    /// The curve family (station cross-section vs section-vertex).
+    pub axis: BoundaryAxis,
+    /// The station index: the station boundary for a `Station` edge, the
+    /// station segment for a `Section` edge.
+    pub station: usize,
+    /// The section index: the section span for a `Station` edge, the section
+    /// boundary for a `Section` edge.
+    pub section_span: usize,
+}
+
+/// One directed boundary edge of an extracted row: the shared curve identity
+/// plus the induced orientation sign `+/-1` relative to the curve's canonical
+/// direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoundaryEdgeRef {
+    /// The shared source-curve identity.
+    pub id: BoundaryEdgeId,
+    /// The induced orientation of this row's traversal of the curve: `+1`/`-1`
+    /// for a real boundary, `0` for a collapsed ([`BoundaryAxis::Degenerate`])
+    /// edge.
+    pub sign: i8,
+}
+
+/// The structural provenance of one extracted row (LP-ADM-1 section 9): the
+/// loft, the station (loft-direction) segment, the section span, the row's
+/// role, and the four directed boundary edges `[u0, u1, v0, v1]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoundaryRowProvenance {
+    /// The loft index (always `0` here).
+    pub loft: usize,
+    /// The station (loft-direction) segment index of the row.
+    pub loft_span_index: usize,
+    /// The section span index of the row.
+    pub section_span_index: usize,
+    /// The row's role: side or cap.
+    pub role: BoundaryRole,
+    /// The four directed boundary edges, in the order `[u0, u1, v0, v1]`.
+    pub edges: [BoundaryEdgeRef; 4],
+}
+
+/// The materialized planar end-cap rows of one extracted loft: the oriented
+/// cap patches (pairwise interior-disjoint, union the cap region) plus their
+/// provenance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplineLoftCaps {
+    /// The oriented cap rows.
+    pub rows: Vec<crate::python::binding::VolumeRow>,
+    /// The provenance of each cap row (parallel to `rows`).
+    pub provenance: Vec<BoundaryRowProvenance>,
+}
+
+/// The neutral certified boundary extraction of an N-station spline-section
+/// loft (LP-ADM-1): the side rows plus their structural provenance, the
+/// recorded section loops, and the materialized planar end caps. This is the
+/// single decomposition both the single-solid volume arm and the boolean
+/// extraction adapter consume (LP-ADM-1A pre-made judgement 1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplineLoftBoundary {
+    /// The side (loft surface) rows, in the landed order.
+    pub rows: Vec<crate::python::binding::VolumeRow>,
+    /// The provenance of each side row (parallel to `rows`).
+    pub provenance: Vec<BoundaryRowProvenance>,
+    /// The recorded section loops (the scalar cap term's source and the cap
+    /// decomposition's source).
+    pub loops: Vec<Vec<SpanPoly3>>,
+    /// The materialized end caps, when the recorded loops admit an exact
+    /// planar cap; `None` when they do not (the side extraction still
+    /// succeeds, so the single-solid arm is unaffected).
+    pub caps: Option<SplineLoftCaps>,
+}
+
+/// The directed boundary-edge provenance of one side row of section span
+/// `span_index` and station segment `segment_index` (LP-ADM-1 section 9). The
+/// four edges are `[u0, u1, v0, v1]`; the induced signs are the standard
+/// outward-oriented boundary traversal of the parameter square.
+fn side_row_provenance(
+    span_index: usize,
+    segment_index: usize,
+    span_count: usize,
+) -> BoundaryRowProvenance {
+    let section_next = (span_index + 1) % span_count.max(1);
+    BoundaryRowProvenance {
+        loft: 0,
+        loft_span_index: segment_index,
+        section_span_index: span_index,
+        role: BoundaryRole::Side,
+        edges: [
+            BoundaryEdgeRef {
+                id: BoundaryEdgeId {
+                    loft: 0,
+                    axis: BoundaryAxis::Section,
+                    station: segment_index,
+                    section_span: span_index,
+                },
+                sign: 1,
+            },
+            BoundaryEdgeRef {
+                id: BoundaryEdgeId {
+                    loft: 0,
+                    axis: BoundaryAxis::Section,
+                    station: segment_index,
+                    section_span: section_next,
+                },
+                sign: -1,
+            },
+            BoundaryEdgeRef {
+                id: BoundaryEdgeId {
+                    loft: 0,
+                    axis: BoundaryAxis::Station,
+                    station: segment_index,
+                    section_span: span_index,
+                },
+                sign: 1,
+            },
+            BoundaryEdgeRef {
+                id: BoundaryEdgeId {
+                    loft: 0,
+                    axis: BoundaryAxis::Station,
+                    station: segment_index + 1,
+                    section_span: span_index,
+                },
+                sign: -1,
+            },
+        ],
+    }
+}
+
+/// The provenance of one cap row: the cap ordinal (`0` first, `1` last), the
+/// row index within the cap, the section span, and the directed cap edges. A
+/// fan row (`is_fan`) carries the outer span curve plus its two radial edges,
+/// so adjacent fan rows share a radial edge with opposite orientation; the
+/// exact planar quad carries its four recorded section-span edges.
+fn cap_row_provenance(
+    cap_ordinal: usize,
+    row_index: usize,
+    section_span: usize,
+    span_count: usize,
+    is_fan: bool,
+) -> BoundaryRowProvenance {
+    let span_count = span_count.max(1);
+    // The cap's outer boundary is traversed opposite the loft side it closes
+    // against: the first cap (outward backward) is negative, the last positive.
+    let outer_sign: i8 = if cap_ordinal == 0 { -1 } else { 1 };
+    let (edges, section_span_index) = if is_fan {
+        // A fan row for section span `s`: `v = 0` is the outer span curve,
+        // `u = 0`/`u = 1` are the radial edges to the apex, and `v = 1` is the
+        // collapsed apex. Adjacent fan rows share a radial edge with opposite
+        // orientation.
+        let start = section_span;
+        let end = (section_span + 1) % span_count;
+        (
+            [
+                BoundaryEdgeRef {
+                    id: BoundaryEdgeId {
+                        loft: 0,
+                        axis: BoundaryAxis::Section,
+                        station: cap_ordinal,
+                        section_span: start,
+                    },
+                    sign: -1,
+                },
+                BoundaryEdgeRef {
+                    id: BoundaryEdgeId {
+                        loft: 0,
+                        axis: BoundaryAxis::Section,
+                        station: cap_ordinal,
+                        section_span: end,
+                    },
+                    sign: 1,
+                },
+                BoundaryEdgeRef {
+                    id: BoundaryEdgeId {
+                        loft: 0,
+                        axis: BoundaryAxis::Station,
+                        station: cap_ordinal,
+                        section_span: start,
+                    },
+                    sign: outer_sign,
+                },
+                BoundaryEdgeRef {
+                    id: BoundaryEdgeId {
+                        loft: 0,
+                        axis: BoundaryAxis::Degenerate,
+                        station: cap_ordinal,
+                        section_span: start,
+                    },
+                    sign: 0,
+                },
+            ],
+            start,
+        )
+    } else {
+        // The exact planar quad covers the whole cap; its four boundary curves
+        // are the recorded section spans, all at the cap's station.
+        let start = row_index % span_count;
+        (
+            [
+                BoundaryEdgeRef {
+                    id: BoundaryEdgeId {
+                        loft: 0,
+                        axis: BoundaryAxis::Station,
+                        station: cap_ordinal,
+                        section_span: start,
+                    },
+                    sign: outer_sign,
+                },
+                BoundaryEdgeRef {
+                    id: BoundaryEdgeId {
+                        loft: 0,
+                        axis: BoundaryAxis::Station,
+                        station: cap_ordinal,
+                        section_span: (start + 1) % span_count,
+                    },
+                    sign: outer_sign,
+                },
+                BoundaryEdgeRef {
+                    id: BoundaryEdgeId {
+                        loft: 0,
+                        axis: BoundaryAxis::Station,
+                        station: cap_ordinal,
+                        section_span: (start + 2) % span_count,
+                    },
+                    sign: outer_sign,
+                },
+                BoundaryEdgeRef {
+                    id: BoundaryEdgeId {
+                        loft: 0,
+                        axis: BoundaryAxis::Station,
+                        station: cap_ordinal,
+                        section_span: (start + 3) % span_count,
+                    },
+                    sign: outer_sign,
+                },
+            ],
+            start,
+        )
+    };
+    BoundaryRowProvenance {
+        loft: 0,
+        loft_span_index: cap_ordinal,
+        section_span_index,
+        role: BoundaryRole::Cap,
+        edges,
+    }
+}
+
+/// The materialized planar end caps of a recorded section stack: the first
+/// loop oriented backward along the loft direction, the last oriented
+/// forward, exactly as the boolean extraction adapter consumed them before
+/// this refactor. `None` when the recorded loops admit no exact planar cap
+/// (the single-solid arm ignores caps, so this never gates it).
+fn materialize_loft_caps(loops: &[Vec<SpanPoly3>]) -> Option<SplineLoftCaps> {
+    let first = loops.first()?;
+    let last = loops.last()?;
+    let [dx, dy, dz] = loft_direction(loops).ok()?;
+    let backward = [-dx, -dy, -dz];
+    let first_rows = loft_end_caps(first, backward).ok()?;
+    let last_rows = loft_end_caps(last, [dx, dy, dz]).ok()?;
+    let span_count = first.len();
+    let mut rows = Vec::with_capacity(first_rows.len() + last_rows.len());
+    let mut provenance = Vec::with_capacity(first_rows.len() + last_rows.len());
+    for (cap_ordinal, cap_rows) in [first_rows, last_rows].into_iter().enumerate() {
+        let is_fan = cap_rows.len() == span_count && !(span_count == 4 && cap_rows.len() == 1);
+        for (row_index, row) in cap_rows.into_iter().enumerate() {
+            let section_span = if is_fan { row_index } else { 0 };
+            provenance.push(cap_row_provenance(
+                cap_ordinal,
+                row_index,
+                section_span,
+                span_count,
+                is_fan,
+            ));
+            rows.push(row);
+        }
+    }
+    Some(SplineLoftCaps { rows, provenance })
+}
+
+/// The neutral certified boundary extraction of an N-station spline-section
+/// loft (LP-ADM-1): the side rows, their provenance, the recorded loops, and
+/// the materialized end caps. The side assembly is exactly the landed
+/// `spline_loft_volume_rows` decomposition; there is no second algorithm.
+pub fn spline_loft_boundary_rows(
     sections: &[Vec<ProfileEdge>],
-) -> Result<(Vec<crate::python::binding::VolumeRow>, Vec<Vec<SpanPoly3>>), Refusal> {
+) -> Result<SplineLoftBoundary, Refusal> {
     if sections.len() < 2 {
         return Err(Refusal::Empty);
     }
@@ -2484,6 +2798,7 @@ fn spline_loft_volume_rows(
     let v = station_params(&loops)?;
     let station_count = loops.len();
     let mut volume_rows = Vec::new();
+    let mut provenance = Vec::new();
     for span_index in 0..span_count {
         // The four u-control rows of this span, one 3-D value per station.
         let mut rows: [Vec<[f64; 3]>; 4] = [
@@ -2522,36 +2837,57 @@ fn spline_loft_volume_rows(
                 weights,
                 orientation: 1.0,
             });
+            provenance.push(side_row_provenance(span_index, segment_index, span_count));
         }
     }
     add_phase(&PHASE_LOFT_SURFACE_NS, surface_started);
-    Ok((volume_rows, loops))
+    let caps = materialize_loft_caps(&loops);
+    Ok(SplineLoftBoundary {
+        rows: volume_rows,
+        provenance,
+        loops,
+        caps,
+    })
 }
 
-fn certified_spline_loft_volume(sections: &[Vec<ProfileEdge>]) -> Result<(f64, f64, f64), Refusal> {
-    let (rows, loops) = spline_loft_volume_rows(sections)?;
-    let mut value = 0.0f64;
-    let mut lo = 0.0f64;
-    let mut hi = 0.0f64;
-    let certify_started = std::time::Instant::now();
-    for row in &rows {
-        let json = crate::python::binding::volume_facts(row).map_err(|_| open_smooth_loft())?;
-        let outcome: serde_json::Value = serde_json::from_str(&json).map_err(|_| Refusal::Empty)?;
-        value += outcome
-            .get("value")
-            .and_then(serde_json::Value::as_f64)
-            .ok_or(Refusal::Empty)?;
-        lo += outcome
-            .pointer("/bracket/lo")
-            .and_then(serde_json::Value::as_f64)
-            .ok_or(Refusal::Empty)?;
-        hi += outcome
-            .pointer("/bracket/hi")
-            .and_then(serde_json::Value::as_f64)
-            .ok_or(Refusal::Empty)?;
-    }
-    add_phase(&PHASE_PATCH_CERTIFY_NS, certify_started);
+/// The landed side-row decomposition of an N-station spline-section loft,
+/// preserved as the `(rows, loops)` view of [`spline_loft_boundary_rows`] (the
+/// LP-ADM-1A anchor A1). Only the boundary-extractor suite consumes this view
+/// today, so the crate-internal build reads it as dead.
+#[allow(dead_code)]
+pub fn spline_loft_volume_rows(
+    sections: &[Vec<ProfileEdge>],
+) -> Result<(Vec<crate::python::binding::VolumeRow>, Vec<Vec<SpanPoly3>>), Refusal> {
+    let boundary = spline_loft_boundary_rows(sections)?;
+    Ok((boundary.rows, boundary.loops))
+}
 
+/// The certified per-row patch volume bracket through the landed
+/// `certify_patch_form` -- the same computation `binding::volume_facts` runs,
+/// without the interpreter round-trip (LP-ADM-1A pre-made judgement 2).
+pub fn certify_boundary_row(
+    row: &crate::python::binding::VolumeRow,
+) -> Result<(f64, f64, f64), Refusal> {
+    let patch = TensorBernsteinPatch::try_new(
+        row.numerator.clone(),
+        row.weights.clone(),
+        IBox2 {
+            lo: [0.0, 0.0],
+            hi: [1.0, 1.0],
+        },
+        PatchParent::new(0, None),
+    )
+    .map_err(|_| open_smooth_loft())?;
+    let fact = certify_patch_form(&patch, row.orientation, &VolumeOptions::default())
+        .map_err(|_| open_smooth_loft())?;
+    Ok((fact.value, fact.bracket.lo, fact.bracket.hi))
+}
+
+/// The exact scalar planar end-cap flux of a recorded section stack: the
+/// single-solid arm's cap term (LP-ADM-1A pre-made judgement 3). The end caps
+/// remain a scalar term on the single-solid path; the boolean consumer uses
+/// the materialized cap rows instead.
+pub fn spline_loft_scalar_cap(loops: &[Vec<SpanPoly3>]) -> Result<f64, Refusal> {
     // The planar end caps: `(1/3) d A` with the recorded-loop winding, exactly
     // as the landed line-loft arm's cap terms.
     let first = loops.first().ok_or(Refusal::Empty)?;
@@ -2571,9 +2907,34 @@ fn certified_spline_loft_volume(sections: &[Vec<ProfileEdge>]) -> Result<(f64, f
     let point_b = [start_b.x[0], start_b.y[0], start_b.z[0]];
     let cap_a = -(1.0 / 3.0) * mag_a * v3_dot(normal_a, point_a);
     let cap_b = (1.0 / 3.0) * mag_b * v3_dot(normal_b, point_b);
-    value += cap_a + cap_b;
-    lo += cap_a + cap_b;
-    hi += cap_a + cap_b;
+    Ok(cap_a + cap_b)
+}
+
+/// The certified volume bracket of an N-station spline-section loft: the sum
+/// of the extractor's side-row brackets plus the exact scalar end-cap term.
+/// The Python-binding hop (`binding::volume_facts`) no longer appears on this
+/// path (LP-ADM-1A pre-made judgement 2); the per-row certification is
+/// [`certify_boundary_row`], the same landed computation the binding calls.
+pub fn certified_spline_loft_volume(
+    sections: &[Vec<ProfileEdge>],
+) -> Result<(f64, f64, f64), Refusal> {
+    let boundary = spline_loft_boundary_rows(sections)?;
+    let mut value = 0.0f64;
+    let mut lo = 0.0f64;
+    let mut hi = 0.0f64;
+    let certify_started = std::time::Instant::now();
+    for row in &boundary.rows {
+        let (row_value, row_lo, row_hi) = certify_boundary_row(row)?;
+        value += row_value;
+        lo += row_lo;
+        hi += row_hi;
+    }
+    add_phase(&PHASE_PATCH_CERTIFY_NS, certify_started);
+
+    let cap = spline_loft_scalar_cap(&boundary.loops)?;
+    value += cap;
+    lo += cap;
+    hi += cap;
     if !value.is_finite() || !lo.is_finite() || !hi.is_finite() {
         return Err(Refusal::Empty);
     }
@@ -6600,19 +6961,14 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             ))
         }
         SolidSpec::Loft { sections, closed } => {
-            let (mut patches, loops) = spline_loft_volume_rows(sections)
+            let boundary = spline_loft_boundary_rows(sections)
                 .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+            let mut patches = boundary.rows;
             if !*closed {
-                let first = loops
-                    .first()
+                let caps = boundary
+                    .caps
                     .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
-                let last = loops
-                    .last()
-                    .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
-                let [dx, dy, dz] = loft_direction(&loops)?;
-                let backward = [-dx, -dy, -dz];
-                patches.extend(loft_end_caps(first, backward)?);
-                patches.extend(loft_end_caps(last, [dx, dy, dz])?);
+                patches.extend(caps.rows);
             }
             Ok(patches)
         }
@@ -6629,18 +6985,13 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             }
             let sections = member_sections(profile, stations)
                 .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
-            let (mut patches, loops) = spline_loft_volume_rows(&sections)
+            let boundary = spline_loft_boundary_rows(&sections)
                 .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
-            let first = loops
-                .first()
+            let mut patches = boundary.rows;
+            let caps = boundary
+                .caps
                 .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
-            let last = loops
-                .last()
-                .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
-            let [dx, dy, dz] = loft_direction(&loops)?;
-            let backward = [-dx, -dy, -dz];
-            patches.extend(loft_end_caps(first, backward)?);
-            patches.extend(loft_end_caps(last, [dx, dy, dz])?);
+            patches.extend(caps.rows);
             Ok(patches)
         }
         // The corpus spline-profile extrude idiom (FHC-TRIM-EXTRUDE-ENVELOPE):
