@@ -12713,3 +12713,15 @@ Health sweep:
 - Did NOT touch: the live LP-ADM-1A worker, slot 0/2/3/4/5/6/7 residue, the heartbeat, `PACKETS.jsonl`, the main session's LP-ADM packets, or the untracked scratch/benchmark files. Preserved MEM-3's uncommitted diff to a temp patch (not in the repo).
 - Leaving: HEAD 8079c8a2 (the main session's SESSION HANDOFF commit) + this STATE/log/escalations bookkeeping commit; 1 worker live (LP-ADM-1A slot 1); cargoq + watchdog restored.
 
+
+## [operator 2026-09-16T16:27Z] cycle report
+- AWAY_MODE ON; MAIN_SESSION_ACTIVE absent. HEAD e7e7f6bf (main-session STATE handoff). Entry board: 3 RUNNING / 5 finished / 8 slots.
+- Board (re-derived): slot 1 RUNNING LP-ADM-1A (pid 21060, WAITING_CARGO); slot 3 RUNNING **MEM-3-FUNNEL-ORDERING** (pid 39584, base 40b709d6) - SPURIOUS watchdog re-dispatch of an already-LANDED packet (see escalation); slot 4 LOFT-1 dispatch DEAD (pid 28828 gone, Bun `Illegal instruction`, no RESULT, target absent); slot 0 FHC-G16 DONE_WITH_SPEC_GAP; slot 2 HYPERCAR-RECENSUS-R2 superseded; slots 5/6/7 landed residue.
+- LANDABLE (step 2): NONE. slot 0/2 non-DONE/SUPERSEDED; slot 4 no RESULT; 5/6/7 already ancestors of HEAD.
+- UNBLOCK (step 3): none acted. slot 4 DEAD but <15 min old and the heartbeat owns re-dispatch (double-dispatch race); slot 3 spurious (escalated, not killed - charter limit); slot 1 progressing.
+- REGISTRY (step 4): NOT edited. Root cause of the slot-3 misfire is a DUPLICATE MEM-3 row set (a READY row plus the DONE row; last-wins DONE) that keeps the packet dispatchable.
+- DISPATCH (step 5): did NOT run live (heartbeat 39096 owns dispatch). `dispatch_ready --dry-run --max-workers=4` = 2 running/3 free, dispatched 0: RG-23/RG-9/LP-ADM-1B/2 clash on bd_bridge.rs; LOFT-1 flagged DEAD dispatch (would reset+redispatch).
+- HEALTH (step 1): heartbeat exactly 1 (39096); operator_runner 1 (29476); watchdog present (33964 + wrapper 34616) - and it MISFIRED at 12:16:40; cargoq alive (`{"ok":true,...}`), server.log HOLDing LP-ADM-1A's test on the 3 GB RAM guard; disk 11.8 GB -> `janitor.py ensure --need 15` reclaimed repo-root target 2.6 GB -> 14.2 GB (still < 15 GB goal; live slot targets untouched); RAM ~1.5 GB free - BELOW the 3 GB floor.
+- STATE (step 6): updated the operator volatile block (Updated line, Program, Board, Dispatch, Health, Next cycle, Carried) labeled [operator 2026-09-16T16:27Z]; main-session handoff and traps untouched.
+- Did NOT touch: the live workers, the heartbeat, PACKETS.jsonl, vendor/**, packets, corpus.
+- Leaving: HEAD e7e7f6bf + this bookkeeping commit; 2 live workers (LP-ADM-1A slot 1, spurious MEM-3 slot 3); slot 4 LOFT-1 dead (heartbeat to redispatch).

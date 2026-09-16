@@ -9,110 +9,40 @@ you are picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-16T15:57Z, operator cycle (HEAD 8079c8a2 — moved from 1e9bf978 mid-cycle by the main session's SESSION HANDOFF commit `8079c8a2`, which also deleted `loop/MAIN_SESSION_ACTIVE`). [operator 2026-09-16T15:57Z] MEM-3-FUNNEL-ORDERING finished with a NON-DONE RESULT (headline obligation FAILED — the three measured rows still burn the funnel budget); branch at base `f7d4a59e` with 422 uncommitted insertions, NOT landed (ESCALATED). The heartbeat dispatched **LP-ADM-1A-BOUNDARY-EXTRACTOR** (slot 1, base `8079c8a2`, live, WAITING_CARGO). Operator restarted the DOWN cargoq server (~50 min of DIRECT bypass) and the ABSENT watchdog. RAM below the 3 GB floor.
+
+Updated 2026-09-16T16:27Z, operator cycle (HEAD e7e7f6bf). [operator 2026-09-16T16:27Z] **Watchdog misfire: at 12:16:40 the watchdog re-dispatched the already-LANDED MEM-3-FUNNEL-ORDERING into slot 3 (pid 39584, base `40b709d6`) — spurious, do NOT land (ESCALATED).** slot 4 LOFT-1 worker crashed (Bun `Illegal instruction`, no RESULT); the heartbeat owns re-dispatch. slot 1 LP-ADM-1A RUNNING (WAITING_CARGO). Nothing landable. RAM ~1.5 GB (below the 3 GB floor); disk 14.2 GB (below the 15 GB goal). The main-session handoff below is the authoritative program state; MEM-3 is SETTLED — do not re-open.
 
 ## Where we are
 
-**Program.** The Contact Atlas program is COMPLETE (CT-500 landed; 0 CT
-packets remain). The live program is the **membership/runtime (MEM) closure**
-plus the **loft-admission (LP-ADM) / door-envelope widening** it unblocks:
+**Program (operator measurement [operator 2026-09-16T16:27Z]).** MEM-3 is SETTLED and LANDED — see the main-session handoff below; the earlier bullets this block replaces are superseded. Live program: the LP-ADM chain (1A -> 1B -> 2) plus LOFT-1.
 
-- **MEM-3-FUNNEL-ORDERING FINISHED / NOT LANDABLE** (slot 3, base `f7d4a59e`):
-  the worker's `RESULT.json` status is a sentence, not `DONE` — it reports
-  "implemented and verified ... but the door-probe headline obligation is NOT
-  met": monocoque 79.0 s, engine_cover 58.8 s, power_unit >180 s (all still
-  burn the budget; the burn is the CT-210 retire oracle's `classify_point`
-  over a ~1620-patch loft set, not the subdivision non-convergence the packet
-  named). Branch is at base with **422 uncommitted insertions** in
-  `truck123d/src/bd_bridge.rs` + `truck123d/tests/membership_facts_runtime.rs`.
-  Under AWAY_MODE the skipped-commit landing extension applies ONLY to status
-  DONE -> **NOT landed; ESCALATED** (patch preserved to
-  `%TEMP%/opencode/MEM-3-FUNNEL-ORDERING-uncommitted-20260916T1557Z.patch`).
-  This is a LANDED-WITH-FINDINGS / honest-negative packet: main-session
-  adjudication required.
-- **LP-ADM-1A-BOUNDARY-EXTRACTOR RUNNING** (slot 1, cmd pid 21060, base
-  `8079c8a2`, events ~1 min fresh, WAITING_CARGO on
-  `cargo test -p truck123d --test lpadm_boundary_extractor`): the heartbeat
-  dispatched it after MEM-3's worker freed the slot. It is the first link of
-  the LP-ADM chain and frees `bd_bridge.rs` for 1B when it lands.
-- **LP-ADM-1B / LP-ADM-2 READY, clash with LP-ADM-1A on `bd_bridge.rs`**:
-  dispatch when 1A frees the write set. Both still fail `gen_packet --check`
-  on A1 (`spline_loft_boundary_rows`, floor 1, tree 0) — EXPECTED pre-1A
-  (1A creates the fn); re-check after 1A lands (anchor-drift ritual).
-- **FHC-G16 DONE_WITH_SPEC_GAP** (slot 0, `@40c897bf` = base, no work) — do
-  NOT land, carried.
-- **HYPERCAR-RECENSUS-R2** (slot 2, DONE RESULT uncommitted, branch at base,
-  SUPERSEDED by `8c80c00b`) — do NOT land, carried.
-- **RDEF-M2/M3 + MONO-8 + BG-CK-P0-PREVALENCE LANDED IN THE REGISTRY.** RDEF-M4
-  (dep RDEF-M3 DONE) and MONO-10 (dep MONO-8 DONE) have landed deps but are
-  stale / owner-parked -> BLOCKED, escalated (carried).
-- **SURVEY-DOOR-ENVELOPE FILED** (`loop/results/SURVEY-DOOR-ENVELOPE.json`, 28
-  rows).
-- **BOOKED, UNAUTHORED** (design class, main-session authoring required):
-  `ALL-54-RECENSUS-R2`, `LOFT-1-CERTIFIED-MULTISTATION`,
-  `PROFILE-1-GENERAL-PLANAR-BOOLEAN`; survey proposals RATIONAL-PATCH-FLUX,
-  PROBE-QUERY-SURFACE. `RG-23-CERTIFIED-ENTRY-WIRING` and
-  `RG-9-REFLECT-SOLID-PRODUCTION` are READY with **NO packet file** (mechanical,
-  registered 2026-09-10) — authoring is the frontier.
+- **LP-ADM-1A-BOUNDARY-EXTRACTOR RUNNING** (slot 1, cmd pid 21060, base `8079c8a2`, WAITING_CARGO): the first link of the LP-ADM chain; its landing frees `bd_bridge.rs` for 1B.
+- **MEM-3-FUNNEL-ORDERING SPURIOUSLY RE-DISPATCHED** (slot 3, cmd pid 39584, base `40b709d6`): the watchdog's 12:16:40 misfire (stale original pid 24664 + stagnant events). MEM-3 is already merged (`4cac3166`). Do NOT land; ESCALATED.
+- **LOFT-1-CERTIFIED-MULTISTATION dispatch DEAD** (slot 4): worker pid 28828 crashed with a Bun `Illegal instruction` (~115 s, no RESULT); `dispatch_ready --dry-run` flags it DEAD (would reset + redispatch). The heartbeat owns the retry.
+- **LP-ADM-1B / LP-ADM-2 READY, clash with LP-ADM-1A on `bd_bridge.rs`**; both still fail `gen_packet --check` on A1 (`spline_loft_boundary_rows`, floor 1 tree 0) — EXPECTED pre-1A.
+- **FHC-G16 DONE_WITH_SPEC_GAP** (slot 0) — do NOT land, carried.
+- **HYPERCAR-RECENSUS-R2** (slot 2, DONE, SUPERSEDED) — do NOT land, carried.
+- **MEM-3 registry duplicate rows** (a stale READY row plus the DONE row; last-wins DONE) — the enabling condition for the slot-3 misfire; registry dedup carried.
+- **BOOKED/UNAUTHORED** (main-session authoring): PROFILE-1, the lighting-hang diagnostic, ALL-54-RECENSUS-R2 (last), RG-23/RG-9 packet files.
 
-**Board (re-derived by command, [operator 2026-09-16T15:57Z]).** 1 RUNNING / 7
-finished / 8 slots:
+**Board (re-derived by command, [operator 2026-09-16T16:27Z]).** 2 RUNNING / 5 finished / 8 slots:
 
-- slot 1 RUNNING LP-ADM-1A-BOUNDARY-EXTRACTOR (cmd pid 21060, base `8079c8a2`,
-  events ~1 min fresh, WAITING_CARGO) — do not touch.
-- slot 3 FINISHED MEM-3-FUNNEL-ORDERING (RESULT status non-DONE, branch at
-  base `f7d4a59e`, 422 uncommitted insertions) — NOT landable, escalated.
-- slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP (`@40c897bf` = base, no work) —
-  carried, do NOT land.
-- slot 2 FINISHED HYPERCAR-RECENSUS-R2 (DONE RESULT uncommitted, branch at
-  base; SUPERSEDED) — do NOT land.
-- slots 4/5/6/7 FINISHED landed residue (`cabfb334` / `63c212cd` / `706a6737` /
-  `d6f22417`, all ancestors of HEAD).
+- slot 1 RUNNING LP-ADM-1A-BOUNDARY-EXTRACTOR (cmd pid 21060, WAITING_CARGO) — do not touch.
+- slot 3 RUNNING MEM-3-FUNNEL-ORDERING (cmd pid 39584, spurious watchdog re-dispatch) — do not touch, do NOT land.
+- slot 4 FINISHED LOFT-1-CERTIFIED-MULTISTATION (worker pid 28828 GONE, Bun crash, no RESULT) — dead dispatch.
+- slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP — carried, do NOT land.
+- slot 2 FINISHED HYPERCAR-RECENSUS-R2 (SUPERSEDED) — do NOT land.
+- slots 5/6/7 FINISHED landed residue (ancestors of HEAD).
 
-**Landable: NONE.** `git merge-base --is-ancestor` exit 0 for every finished
-worker commit.
+**Landable: NONE.**
 
-**Registry (last-wins, [operator 2026-09-16T15:57Z]).** 408 unique = 309 DONE /
-84 READY / 10 BLOCKED / 3 BOOKED / 2 SUPERSEDED. No mechanical BLOCKED->READY
-flip: DEF-TESS-ANALYTIC-SEAM / DEF-SEEDRAY-B have unlanded deps; TOR-C has no
-packet file; BG-CK-SPLINE-CENSUS (all deps DONE) is owner-cancelled;
-BG-AUD-FIX-004 / DEF-SPINEFRAME-GRAZE / SEM-PCURVE-MASTER-001-FIX owner/semantic
-parked; RDEF-M4 stale packet / MONO-10 owner-parked; RDEF-M5 unlanded deps.
+**Dispatch [operator 2026-09-16T16:27Z].** `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (2 running, 3 free); dispatched 0`: RG-23/RG-9/LP-ADM-1B/2 clash on `truck123d/src/bd_bridge.rs`; LOFT-1 flagged DEAD. Did NOT run live (heartbeat 39096 owns dispatch — the double-dispatch race).
 
-**Dispatch [operator 2026-09-16T15:57Z].** `dispatch_ready --dry-run
---max-workers=4` = `slots: 8 (1 running, 4 free); dispatched 0`: RG-23/RG-9 and
-LP-ADM-1B/2 all clash with the RUNNING LP-ADM-1A on
-`truck123d/src/bd_bridge.rs`. Live dispatch is the heartbeat's (pid 39096); did
-NOT run manual `dispatch_ready` (the double-dispatch race).
+**Health [operator 2026-09-16T16:27Z].** heartbeat exactly 1 (39096); operator_runner 1 (29476); watchdog present (33964 + wrapper 34616) — **and it misfired at 12:16:40**; cargoq alive (`{"ok": true, "queued": 0, "running": true}`) and HOLDing LP-ADM-1A's test on its `min_free_gb=3.0` guard; disk 11.8 GB -> `janitor.py ensure --need 15` reclaimed the repo-root target 2.6 GB -> **14.2 GB free** (still below the 15 GB goal; live slot targets untouched); RAM **~1.5 GB free — BELOW the 3 GB floor**. AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
 
-**Health [operator 2026-09-16T15:57Z].** heartbeat exactly 1 (39096);
-operator_runner 1 (29476); **watchdog was ABSENT -> RESTARTED this cycle**
-(pid 33964, `watchdog.lock` updated); **cargoq server was DOWN ~50 min** (last
-`server.log` line 11:06:42; `fallback.log` shows every cargo from 11:29 to
-11:55 ran DIRECT — the spike-overlap regime) -> **RESTARTED** (pid 31636, ping
-`{"ok": true, "queued": 0, "running": true}`); disk **17.04 GB free** (above the
-15 GB goal); RAM **1.94-2.53 GB free** — BELOW the 3 GB floor (the cargoq server
-is holding jobs on its own `min_free_gb=3.0` guard); disk fell to **14.62 GB**
-under LP-ADM-1A's build -> `janitor.py ensure --need 15` reclaimed ~4 GB ->
-**18.11 GB free** (idle-slot targets; the live slot 1 target was untouched —
-confirmed slot 1 still alive after); no `%TEMP%/look-verify-baseline-*` leaks.
-AWAY_MODE on; `loop/MAIN_SESSION_ACTIVE` was deleted mid-cycle by the main
-session (git status ` D`).
+**Next cycle.** Re-derive the board. Do NOT land slot 3 (MEM-3 already merged). Watch slot 4: if the heartbeat's retry dies the same way, treat the Bun crash as an opencode runtime fault. On LP-ADM-1A FINISHED: adjudicate (inert extractor; bit-identical-or-QUESTION tripwire), land under AWAY_MODE if DONE + scoped checks pass, then LP-ADM-1B/2 and LOFT-1 dispatch. Keep watching cargoq and the RAM floor.
 
-**Next cycle.** Poll slot 1 (LP-ADM-1A). On FINISHED: adjudicate — if the
-RESULT status is DONE and the scoped checks pass, land under AWAY_MODE
-(skipped-commit extension applies); its landing frees `bd_bridge.rs` so
-LP-ADM-1B can dispatch (then 2 — the heartbeat refills). MEM-3 needs
-main-session adjudication (findings packet, do NOT land). Keep watching cargoq:
-it was down once this cycle; if it dies again, restart it.
-
-**Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP (do-not-land);
-HYPERCAR-RECENSUS-R2 supersede-vs-DONE-RESULT registry discrepancy; DROP-IN
-empty-diff DONE / stale premise (closed by the main session); RG-23/RG-9 packet
-files ABSENT; LOFT-1/PROFILE-1 unauthored; registry dedup pass; RDEF-M4 stale
-packet; MONO-10 owner-parked; **MEM-3 non-DONE RESULT with uncommitted work (new
-[operator 2026-09-16T15:57Z])**; **cargoq server was down, restarted (new
-[operator 2026-09-16T15:57Z])**.
+**Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP; HYPERCAR-RECENSUS-R2 supersede-vs-DONE discrepancy; RG-23/RG-9 packet files ABSENT; LOFT-1/PROFILE-1 authoring; registry dedup pass (the MEM-3 duplicate is its concrete cost); RDEF-M4 stale packet; MONO-10 owner-parked; **watchdog misfire re-dispatched a landed packet (new [operator 2026-09-16T16:27Z])**; **slot 4 Bun crash (new [operator 2026-09-16T16:27Z])**; RAM below the floor.
 
 ## Where we are
 

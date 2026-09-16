@@ -3766,3 +3766,20 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - START FROM: `curl.exe -s http://127.0.0.1:8231/ping`; `Get-Content
   loop/cargoq/server.log -Tail 5`; `Get-Content loop/cargoq/fallback.log -Tail 20`.
 
+
+## [operator 2026-09-16T16:27Z] watchdog re-dispatched an already-LANDED packet (slot 3)
+- WHAT: at 2026-09-16T12:16:40 the watchdog logged `slot 3: hard death (pid 24664 gone, no RESULT.json, events stagnant 1200s)` and re-dispatched **MEM-3-FUNNEL-ORDERING** fresh (pid 39584, base 40b709d6). MEM-3 is already DONE and LANDED (merge 4cac3166, orchestrator amendment 40b709d6); its claim was released. The stale pid 24664 was the ORIGINAL MEM-3 worker, which had exited cleanly (step_finish reason=stop) after the main session landed it.
+- WHY: the watchdog cannot distinguish "worker exited after a completed/landed packet" from "worker died". A duplicate MEM-3 row set in PACKETS.jsonl (a READY row plus the DONE row; last-wins = DONE) keeps the packet nominally dispatchable, and the watchdog used the slot's stale `worker.packet` without consulting registry status. It burns a worker + RAM/disk (RAM is already below the 3 GB floor) and will move the `packet/MEM-3-FUNNEL-ORDERING` branch off the landed commit.
+- WHAT I DID: escalated only (charter forbids killing a live worker). DO NOT LAND the slot-3 result; MEM-3 is already merged.
+- START FROM: `Get-Content loop/watchdog.log -Tail 20`; `Get-Content loop/slots/3/attempt.json`; `python loop/slot_status.py`; the stale-pid heuristic in `loop/watchdog.py`.
+
+## [operator 2026-09-16T16:27Z] slot 4 LOFT-1 worker crashed (Bun illegal instruction)
+- WHAT: the heartbeat dispatched LOFT-1-CERTIFIED-MULTISTATION to slot 4 at 12:20:10 (pid 28828, base e7e7f6bf). By 12:22 the worker was GONE with `panic(main thread): Illegal instruction` / `Bun has crashed` in `worker.err` (elapsed ~115 s, RSS 0.65 GB); no RESULT.json; `loop/slots/4/target` absent. `dispatch_ready --dry-run` now reports `LOFT-1 ... DEAD dispatch (slot 4 holds no matching RESULT) - would reset + delete + redispatch`.
+- WHY: this is an opencode/Bun runtime crash, NOT the exit-101/0xc0000409 RAM-zone class the charter's retry rule names. It may be memory-pressure-adjacent (RAM ~1.5 GB) or a genuine Bun bug; either way it is machinery, not packet code.
+- WHAT I DID: none (the heartbeat owns re-dispatch; a manual dispatch would race it). If it recurs after the heartbeat's retry, treat it as an opencode runtime fault.
+- START FROM: `Get-Content loop/slots/4/worker.err -Tail 20`; the bun.report URL in that file.
+
+## [operator 2026-09-16T16:27Z] MEM-3 duplicate registry rows (READY + DONE)
+- WHAT: `loop/PACKETS.jsonl` holds two MEM-3-FUNNEL-ORDERING rows - an early READY row (registered 2026-09-16 main session) and the later DONE row (LANDED 4cac3166). Last-wins status is DONE, but the stale READY row keeps the packet appearing dispatchable and is the enabling condition for the slot-3 watchdog misfire.
+- WHY: registry dedup is a carried escalation; this cycle it produced a concrete cost.
+- START FROM: `Select-String -Path loop/PACKETS.jsonl -Pattern 'MEM-3-FUNNEL-ORDERING'`; supersede/remove the stale READY row.
