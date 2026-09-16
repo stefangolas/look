@@ -4394,7 +4394,19 @@ fn dispatch_boolean(node: &BooleanNode) -> Result<Option<SweptBooleanEvent>, Ref
             base: route.base,
             tool: route.tool,
         })),
-        BooleanPairVerdict::Refused(refusal) => Err(Refusal::UnsupportedEnvelope(refusal.case)),
+        BooleanPairVerdict::Refused(refusal) => {
+            // MEM-3 (judgement 1): the carrier-class envelope consult runs
+            // before any extraction/subdivision work for the pair, so a
+            // refused cell answers in O(1). The detail names the consult and
+            // the (zero) work spent so an agent can distinguish it from a
+            // budget burn.
+            set_refusal_detail(format!(
+                "admission_consult case={:?} work={}",
+                refusal.case,
+                self::membership::work_spent()
+            ));
+            Err(Refusal::UnsupportedEnvelope(refusal.case))
+        }
     }
 }
 
@@ -4973,6 +4985,13 @@ thread_local! {
     /// measured value.
     static COSUPPORT_DETAIL: std::cell::RefCell<Option<CoSupportDetail>> =
         const { std::cell::RefCell::new(None) };
+    /// MEM-3: the typed detail of the most recent funnel refusal (the carrier
+    /// admission consult or the non-convergence early exit) plus the work spent
+    /// at the moment of the refusal. `refusal_to_pyerr` drains it into the
+    /// typed exception payload's `stage` field; it never influences a measured
+    /// value.
+    static REFUSAL_DETAIL: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// CT-310: the pair identity and current sound bracket recorded with a
@@ -5015,6 +5034,7 @@ fn reset_cache_counters() {
     HIER_RETIRED_PATCHES.with(|cell| cell.set(0));
     HIER_BVH_PAIRS_VISITED.with(|cell| cell.set(0));
     COSUPPORT_DETAIL.with(|cell| *cell.borrow_mut() = None);
+    REFUSAL_DETAIL.with(|cell| *cell.borrow_mut() = None);
 }
 
 /// CT-100: records one boolean-volume certificate's global-scheduler stats into
@@ -5218,6 +5238,17 @@ fn record_cosupport_refusal(
 /// CT-310: drains the recorded co-support refusal detail, if any.
 fn take_cosupport_detail() -> Option<CoSupportDetail> {
     COSUPPORT_DETAIL.with(|cell| cell.borrow_mut().take())
+}
+
+/// MEM-3: records the typed detail of the funnel refusal currently in flight
+/// (the carrier admission consult or the non-convergence early exit).
+fn set_refusal_detail(detail: String) {
+    REFUSAL_DETAIL.with(|cell| *cell.borrow_mut() = Some(detail));
+}
+
+/// MEM-3: drains the recorded funnel refusal detail, if any.
+fn take_refusal_detail() -> Option<String> {
+    REFUSAL_DETAIL.with(|cell| cell.borrow_mut().take())
 }
 
 /// CT-220: the current call's fold-dispatch stats.
@@ -6735,6 +6766,12 @@ fn extract_patches_uncached(row: &TreeNode) -> Result<Vec<(Patch, i8)>, SweptAdm
 fn admit_swept_pair(
     boolean: &BooleanNode,
 ) -> Result<membership::BooleanVolumeCertificate, SweptAdmissionRefusal> {
+    // MEM-3 (judgement 1): the carrier-class envelope consult runs BEFORE any
+    // extraction or subdivision work for the pair. The dispatch is the same
+    // deterministic consult `count_and_union` runs; hoisting it here guarantees
+    // a pair the class-level funnel does not admit refuses in O(1) with its
+    // full typed payload, never after burning the work budget.
+    dispatch_boolean(boolean).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
     membership::reset_work_budget();
     let a = extract_patches(&boolean.a)?;
     let b = extract_patches(&boolean.b)?;
@@ -9732,6 +9769,17 @@ pub mod membership {
     /// typed indeterminate refusal, never a hang.
     const MAX_WORK: u64 = 1 << 22;
 
+    /// MEM-3 (judgement 2): the consecutive-level window of the non-convergence
+    /// early exit. A branch whose enclosure diameter fails to shrink by a
+    /// factor of `NONCONV_SHRINK` in total across this many consecutive levels
+    /// is the interval-dependency-blowup signature and is abandoned rather
+    /// than subdivided to the global budget.
+    const NONCONV_DEPTH: u32 = 12;
+
+    /// MEM-3: the total shrink factor a subdivision branch must achieve within
+    /// [`NONCONV_DEPTH`] consecutive levels to be considered converging.
+    const NONCONV_SHRINK: f64 = 2.0;
+
     thread_local! {
         /// The running box-evaluation counter of the current membership
         /// computation (thread-local so concurrent classifications keep
@@ -9789,6 +9837,13 @@ pub mod membership {
     /// Resets the per-call box-evaluation budget.
     pub fn reset_work_budget() {
         WORK_COUNTER.with(|counter| counter.set(0));
+    }
+
+    /// MEM-3: the box-evaluation work spent by the current membership
+    /// computation. Diagnostic only: it rides the refusal payload so an agent
+    /// can distinguish an O(1) admission refusal from a budget burn.
+    pub fn work_spent() -> u64 {
+        WORK_COUNTER.with(Cell::get)
     }
 
     /// Charges `n` box evaluations against the budget; exhaustion is the typed
@@ -9994,7 +10049,10 @@ pub mod membership {
 
     /// Builds the coarse subdivision hierarchy of one patch once per call:
     /// subdivide while the control-hull diameter exceeds `coarse_tol`, to the
-    /// depth and leaf caps. Exceeding a cap refuses the whole call.
+    /// depth and leaf caps. Exceeding a cap refuses the whole call. MEM-3
+    /// (judgement 2): the same non-convergence window the deep isolation uses
+    /// is threaded here, so a coarse branch that fails to narrow is abandoned
+    /// as unresolved rather than built out to the leaf cap.
     fn build_coarse_hierarchy(
         patch: &Patch,
         net: &IvNet,
@@ -10003,10 +10061,13 @@ pub mod membership {
         depth: u32,
         coarse_tol: f64,
         leaves: &mut usize,
+        window_diam: f64,
+        stall: u32,
     ) -> Result<CoarseNode, MembershipRefusal> {
         charge_work(1)?;
         let (lo, hi) = net.enclosure()?;
-        if enclosure_diameter(lo, hi) <= coarse_tol || depth >= COARSE_MAX_DEPTH {
+        let diameter = enclosure_diameter(lo, hi);
+        if diameter <= coarse_tol || depth >= COARSE_MAX_DEPTH {
             *leaves += 1;
             if *leaves > MAX_COARSE_LEAVES {
                 return Err(MembershipRefusal::MembershipIndeterminate);
@@ -10021,6 +10082,10 @@ pub mod membership {
                 children: Vec::new(),
             });
         }
+        let (next_window, next_stall) = track_convergence(diameter, window_diam, stall);
+        if next_stall >= NONCONV_DEPTH {
+            return Err(nonconvergence_refusal(depth, diameter));
+        }
         let u_score = norm3(derivative_point_u(patch, u.mid(), v.mid())) * u.width();
         let v_score = norm3(derivative_point_v(patch, u.mid(), v.mid())) * v.width();
         let along_u = u_score >= v_score;
@@ -10032,9 +10097,28 @@ pub mod membership {
             let mid = v.mid();
             (u, u, Iv { lo: v.lo, hi: mid }, Iv { lo: mid, hi: v.hi })
         };
-        let c0 = build_coarse_hierarchy(patch, &left_net, uc0, vc0, depth + 1, coarse_tol, leaves)?;
-        let c1 =
-            build_coarse_hierarchy(patch, &right_net, uc1, vc1, depth + 1, coarse_tol, leaves)?;
+        let c0 = build_coarse_hierarchy(
+            patch,
+            &left_net,
+            uc0,
+            vc0,
+            depth + 1,
+            coarse_tol,
+            leaves,
+            next_window,
+            next_stall,
+        )?;
+        let c1 = build_coarse_hierarchy(
+            patch,
+            &right_net,
+            uc1,
+            vc1,
+            depth + 1,
+            coarse_tol,
+            leaves,
+            next_window,
+            next_stall,
+        )?;
         Ok(CoarseNode {
             u,
             v,
@@ -10046,9 +10130,46 @@ pub mod membership {
         })
     }
 
+    /// MEM-3 (judgement 2): the non-convergence early exit of one subdivision
+    /// branch. `window_diam` is the enclosure diameter at the start of the
+    /// current shrink window (`NAN` at a fresh root) and `stall` the number of
+    /// consecutive levels since the window last achieved a total shrink of
+    /// [`NONCONV_SHRINK`]. Returns the updated `(window, stall)`; `stall` is
+    /// capped at [`NONCONV_DEPTH`] so the caller abandons the branch. A finite
+    /// branch that reaches the shrink factor resets the window; an infinite or
+    /// non-narrowing enclosure never does, which is exactly the dependency
+    /// blowup signature.
+    fn track_convergence(diameter: f64, window_diam: f64, stall: u32) -> (f64, u32) {
+        let converged = diameter.is_finite()
+            && (window_diam.is_nan()
+                || !window_diam.is_finite()
+                || diameter * NONCONV_SHRINK <= window_diam);
+        if window_diam.is_nan() {
+            (diameter, 0)
+        } else if converged {
+            (diameter, 0)
+        } else {
+            (window_diam, stall.saturating_add(1))
+        }
+    }
+
+    /// The typed indeterminate refusal of a non-converging subdivision branch,
+    /// recorded with the box-evaluation work spent so the refusal payload names
+    /// `nonconvergence` (judgement 2). Soundness: an abandoned ray-reaching
+    /// branch makes the crossing count uncertifiable, so the cast refuses
+    /// rather than guessing.
+    fn nonconvergence_refusal(depth: u32, diameter: f64) -> MembershipRefusal {
+        super::set_refusal_detail(format!(
+            "nonconvergence depth={depth} diameter={diameter} work={} limit={MAX_WORK}",
+            work_spent()
+        ));
+        MembershipRefusal::MembershipIndeterminate
+    }
+
     /// The ray-guided deep isolation of one net over `u x v`, with certified
     /// child nets down to `iso_tol`. `budget` is the per-patch visited-box
-    /// counter (the surviving-set cap).
+    /// counter (the surviving-set cap). `window_diam`/`stall` carry the
+    /// non-convergence early-exit state of this branch (judgement 2).
     #[allow(clippy::too_many_arguments)]
     fn deep_isolate(
         patch: &Patch,
@@ -10062,6 +10183,8 @@ pub mod membership {
         iso_tol: f64,
         budget: &mut usize,
         leaves: &mut Vec<Leaf>,
+        window_diam: f64,
+        stall: u32,
     ) -> Result<(), MembershipRefusal> {
         charge_work(1)?;
         *budget += 1;
@@ -10072,12 +10195,17 @@ pub mod membership {
         let Some(t) = ray_slab(point, direction, lo, hi, t_cap) else {
             return Ok(());
         };
-        if enclosure_diameter(lo, hi) <= iso_tol {
+        let diameter = enclosure_diameter(lo, hi);
+        if diameter <= iso_tol {
             leaves.push(Leaf { u, v, t, lo, hi });
             if leaves.len() > MAX_LEAVES {
                 return Err(MembershipRefusal::MembershipIndeterminate);
             }
             return Ok(());
+        }
+        let (next_window, next_stall) = track_convergence(diameter, window_diam, stall);
+        if next_stall >= NONCONV_DEPTH {
+            return Err(nonconvergence_refusal(depth, diameter));
         }
         if depth >= MAX_DEPTH {
             return Err(MembershipRefusal::MembershipIndeterminate);
@@ -10100,6 +10228,8 @@ pub mod membership {
                 iso_tol,
                 budget,
                 leaves,
+                next_window,
+                next_stall,
             )?;
             deep_isolate(
                 patch,
@@ -10113,6 +10243,8 @@ pub mod membership {
                 iso_tol,
                 budget,
                 leaves,
+                next_window,
+                next_stall,
             )?;
         } else {
             let mid = v.mid();
@@ -10128,6 +10260,8 @@ pub mod membership {
                 iso_tol,
                 budget,
                 leaves,
+                next_window,
+                next_stall,
             )?;
             deep_isolate(
                 patch,
@@ -10141,6 +10275,8 @@ pub mod membership {
                 iso_tol,
                 budget,
                 leaves,
+                next_window,
+                next_stall,
             )?;
         }
         Ok(())
@@ -10167,8 +10303,19 @@ pub mod membership {
         }
         if node.children.is_empty() {
             return deep_isolate(
-                patch, net, node.u, node.v, node.depth, point, direction, t_cap, iso_tol, budget,
+                patch,
+                net,
+                node.u,
+                node.v,
+                node.depth,
+                point,
+                direction,
+                t_cap,
+                iso_tol,
+                budget,
                 leaves,
+                f64::NAN,
+                0,
             );
         }
         let (left_net, right_net) = net.split(node.along_u);
@@ -10237,6 +10384,8 @@ pub mod membership {
             0,
             coarse_tol,
             &mut coarse_leaves,
+            f64::NAN,
+            0,
         )?;
         isolate_patch_leaves_hier(patch, &root, point, direction, t_cap, iso_tol)
     }
@@ -10445,6 +10594,8 @@ pub mod membership {
                 0,
                 coarse_tol,
                 &mut leaves,
+                f64::NAN,
+                0,
             )?);
         }
         Ok(roots)
@@ -15911,6 +16062,8 @@ pub mod membership {
                 0,
                 1.0e-3 * scale,
                 &mut leaves,
+                f64::NAN,
+                0,
             )
             .expect("the coarse hierarchy builds");
             let slack = 1.0e-9 * scale.max(1.0);
@@ -16292,8 +16445,12 @@ pub fn certify_rational_flux_probe(
             let point = row.point.unwrap_or([0.0; 3]);
             let direction = row.direction.unwrap_or([0.37, 0.61, 0.70]);
             membership::reset_work_budget();
+            let _ = take_refusal_detail();
             let certificate =
                 membership::classify_point_rational(point, direction, &rows, 0x0000_4D4F_4E4F_3601);
+            let nonconvergence = take_refusal_detail()
+                .map(|detail| detail.contains("nonconvergence"))
+                .unwrap_or(false);
             let verdict = match certificate.verdict {
                 membership::MembershipVerdict::Inside => "inside",
                 membership::MembershipVerdict::Outside => "outside",
@@ -16306,9 +16463,13 @@ pub fn certify_rational_flux_probe(
                 error: None,
                 volume: None,
                 verdict: Some(verdict.to_string()),
-                refusal: certificate
-                    .refusal
-                    .map(|_| "membership_indeterminate".to_string()),
+                refusal: certificate.refusal.map(|_| {
+                    if nonconvergence {
+                        "nonconvergence".to_string()
+                    } else {
+                        "membership_indeterminate".to_string()
+                    }
+                }),
             }
         }
         RationalFluxKind::Fold => {
@@ -16446,6 +16607,7 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     let construct_ms = construct_started.elapsed().as_secs_f64() * 1000.0;
     reset_cache_counters();
     reset_phase_timers();
+    self::membership::reset_work_budget();
     let facts_started = std::time::Instant::now();
     let outcome = crate::gil::with_kernel_gil_released(py, move || tree_facts(&tree));
     let facts_ms = facts_started.elapsed().as_secs_f64() * 1000.0;
@@ -16689,6 +16851,16 @@ fn refusal_to_pyerr(py: Python<'_>, refusal: &Refusal) -> PyErr {
                 detail.bracket_hi,
             )),
         );
+    }
+    // MEM-3: the carrier-admission / non-convergence detail of the funnel
+    // refusal currently in flight rides the same `stage` slot (the frozen
+    // `RefusedPayload` schema has no free-form detail field). It never
+    // overwrites the CT-310 co-support detail.
+    if let Some(detail) = take_refusal_detail()
+        && let Some(map) = payload_value.as_object_mut()
+        && !map.contains_key("stage")
+    {
+        map.insert("stage".to_string(), serde_json::json!(detail));
     }
     let payload_json = payload_value.to_string();
     let instance = match marshaled.class {

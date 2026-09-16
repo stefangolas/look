@@ -26,6 +26,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use truck123d::{FacadeTable, run_facade};
+
 fn python_prefix() -> &'static Path {
     static PREFIX: OnceLock<PathBuf> = OnceLock::new();
     PREFIX.get_or_init(|| {
@@ -429,5 +431,241 @@ fn content_key_equality_classes() {
         timing_bool(&records[2], "cache_hit"),
         "an identical tree must share the content key: {}",
         records[2]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// MEM-3-FUNNEL-ORDERING: admission before the work budget, and the
+// non-convergence early exit.
+//
+//   5. `unadmitted_carrier_pair_refuses_before_any_work` -- a boolean pair the
+//      carrier-class consult refuses (a torus in a swept pair) answers its typed
+//      refusal with the box-evaluation work counter at zero: the admission
+//      consult runs before any extraction or subdivision work (judgement 1).
+//   6. `nonconverging_wide_enclosure_refuses_typed_in_bounded_work` -- a
+//      rational patch whose interval quotient `A / W` overflows is the
+//      dependency-blowup signature: the de Casteljau enclosure never narrows,
+//      so the early exit abandons the branch and the call refuses
+//      `nonconvergence` instead of burning the global budget (judgement 2).
+//   7. `cockpit_shaped_fixtures_construct_bit_identically` -- a rich
+//      constructing fixture (a fuse chain, a canonical boolean and primitive
+//      parts) still constructs and stays bit-identical across memoization
+//      (judgement 4: no verdict changes for constructing rows).
+// ---------------------------------------------------------------------------
+
+/// Runs `bd_facts` on one tree in a fresh interpreter and returns the typed
+/// refusal record (`refused`, `case`, `envelope`, `stage`) when it refuses.
+fn facts_refusal(tree: &serde_json::Value) -> serde_json::Value {
+    let script = r#"
+import json, sys
+import truck123d
+try:
+    truck123d.bd_facts(sys.argv[1])
+    print(json.dumps({"refused": False}))
+except truck123d.Refused as e:
+    payload = getattr(e, "payload", {}) or {}
+    print(json.dumps({
+        "refused": True,
+        "case": getattr(e, "case", None),
+        "envelope": getattr(e, "envelope", None),
+        "stage": payload.get("stage"),
+    }))
+except Exception as e:
+    print(json.dumps({"refused": "other", "error": type(e).__name__ + ": " + str(e)}))
+"#;
+    let tree_json = serde_json::to_string(tree).expect("tree json");
+    let stdout = run_python(script, &[&tree_json]);
+    serde_json::from_str(stdout.trim()).expect("refusal json")
+}
+
+/// A torus solid row (the carrier the class-level funnel refuses inside a
+/// swept pair).
+fn torus_solid(major: f64, minor: f64) -> serde_json::Value {
+    serde_json::json!({"kind": "torus", "major": major, "minor": minor})
+}
+
+/// One square `z = z0` section as four line edges (a valid closed loft
+/// section; the class-level refusal never inspects it).
+fn square_section(z0: f64) -> serde_json::Value {
+    serde_json::json!([
+        {"kind": "line", "a": [0.0, 0.0, z0], "b": [1.0, 0.0, z0]},
+        {"kind": "line", "a": [1.0, 0.0, z0], "b": [1.0, 1.0, z0]},
+        {"kind": "line", "a": [1.0, 1.0, z0], "b": [0.0, 1.0, z0]},
+        {"kind": "line", "a": [0.0, 1.0, z0], "b": [0.0, 0.0, z0]},
+    ])
+}
+
+/// A two-station ruled loft solid (a `Swept`-class carrier).
+fn loft_solid() -> serde_json::Value {
+    serde_json::json!({
+        "kind": "loft",
+        "sections": [square_section(0.0), square_section(2.0)],
+        "closed": false,
+    })
+}
+
+/// A rich constructing fixture: a three-part fuse chain, a disjoint canonical
+/// subtract, and primitive parts, grouped (the cockpit shape: many parts with
+/// nested boolean composition).
+fn cockpit_shaped() -> serde_json::Value {
+    let unit = || box_solid(1.0, 1.0, 1.0);
+    let chain = fuse_chain(
+        part_row(unit(), 0.5, 0.5, 0.5),
+        &[
+            part_row(unit(), 2.5, 0.5, 0.5),
+            part_row(unit(), 4.5, 0.5, 0.5),
+        ],
+    );
+    serde_json::json!({
+        "group": [
+            chain,
+            part_row(box_solid(2.0, 2.0, 2.0), 7.0, 0.5, 0.5),
+            boolean_row(
+                "subtract",
+                part_row(box_solid(2.0, 2.0, 2.0), 10.0, 0.5, 0.5),
+                part_row(unit(), 10.0, 0.5, 0.5),
+            ),
+        ]
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Test 5: an unadmitted carrier pair refuses before any box evaluation.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn unadmitted_carrier_pair_refuses_before_any_work() {
+    // A torus base combined with a swept (loft) tool: the carrier-class consult
+    // refuses the pair (`ContactReductionDeferred`) before extraction. The
+    // refusal detail carries the consult name and the box-evaluation counter.
+    let tree = boolean_row(
+        "subtract",
+        part_row(torus_solid(1.0, 0.3), 0.0, 0.0, 0.0),
+        part_row(loft_solid(), 0.0, 0.0, 0.0),
+    );
+    let refusal = facts_refusal(&tree);
+    assert_eq!(
+        refusal["refused"],
+        serde_json::json!(true),
+        "the unadmitted pair must refuse: {refusal}"
+    );
+    assert_eq!(
+        refusal["case"],
+        serde_json::json!("unsupported_envelope"),
+        "the typed refusal case: {refusal}"
+    );
+    assert_eq!(
+        refusal["envelope"],
+        serde_json::json!("contact_reduction_deferred"),
+        "the typed envelope case: {refusal}"
+    );
+    let stage = refusal["stage"].as_str().unwrap_or_default();
+    assert!(
+        stage.contains("admission_consult"),
+        "the refusal must name the admission consult: {refusal}"
+    );
+    assert!(
+        stage.contains("work=0"),
+        "the admission consult must run before any box evaluation: {refusal}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test 6: a non-converging wide enclosure refuses typed in bounded work.
+// ---------------------------------------------------------------------------
+
+/// One `classify` rational-flux probe row, mirroring `membership_subdivision`.
+fn classify(
+    patches: Vec<serde_json::Value>,
+    point: [f64; 3],
+    direction: [f64; 3],
+) -> serde_json::Value {
+    let table = serde_json::json!({
+        "ops": [{
+            "op": "rational_flux_probe",
+            "kind": "classify",
+            "patches": patches,
+            "point": point,
+            "direction": direction,
+        }]
+    });
+    let table: FacadeTable = serde_json::from_value(table).expect("the probe table deserializes");
+    let report = run_facade(&table).expect("the facade report is produced");
+    let value = serde_json::to_value(&report).expect("the report serializes");
+    value
+        .get("rational_flux")
+        .cloned()
+        .expect("the report carries the rational-flux outcome")
+}
+
+/// A rational patch with a wide (universal) enclosure. The pointwise rational
+/// controls are finite (`A_ij / W_ij` <= ~1e300), but the interval quotient
+/// `max A / min W = 1e300 / 1e-100` overflows to infinity, so the de Casteljau
+/// enclosure is the universal interval `(-inf, +inf)` and never narrows -- the
+/// dependency-blowup signature the early exit abandons. The control net spans
+/// all three axes so the sample point is strictly interior and no retry
+/// direction degenerates the ray cap to zero.
+fn wide_enclosure_patch() -> serde_json::Value {
+    serde_json::json!({
+        "numerator": [
+            [[1.0e300, 1.0e300, 1.0e300], [1.0e100, 1.0e100, 1.0e100]],
+            [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]],
+        ],
+        "weights": [
+            [1.0, 1.0e-100],
+            [1.0, 1.0],
+        ],
+        "orientation": 1.0,
+    })
+}
+
+#[test]
+fn nonconverging_wide_enclosure_refuses_typed_in_bounded_work() {
+    let started = std::time::Instant::now();
+    let outcome = classify(
+        vec![wide_enclosure_patch()],
+        [1.0e150, 1.0e150, 1.0e150],
+        [0.3, 0.7, 0.2],
+    );
+    let elapsed = started.elapsed();
+    assert_eq!(
+        outcome["verdict"].as_str(),
+        Some("indeterminate"),
+        "the wide enclosure must not guess a verdict: {outcome}"
+    );
+    assert_eq!(
+        outcome["refusal"].as_str(),
+        Some("nonconvergence"),
+        "the refusal must name the non-convergence early exit: {outcome}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "the early exit must bound the work, took {elapsed:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test 7: constructing rows keep their verdicts and bit-identical facts.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cockpit_shaped_fixtures_construct_bit_identically() {
+    let tree = cockpit_shaped();
+    let cold = strip_diagnostics(&facts_cold(&tree));
+    let records = facts_sequence(std::slice::from_ref(&tree), &[0, 0]);
+    assert!(
+        records[0]["solid_count"].as_u64().unwrap_or(0) > 0,
+        "the cockpit-shaped fixture must construct: {}",
+        records[0]
+    );
+    assert_eq!(
+        strip_diagnostics(&records[0]),
+        cold,
+        "a constructed fixture must be memo-independent"
+    );
+    assert_eq!(
+        strip_timing(&records[0]),
+        strip_timing(&records[1]),
+        "a repeated evaluation must be bit-identical"
     );
 }
