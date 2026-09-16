@@ -116,59 +116,62 @@ packet; MONO-10 owner-parked; **MEM-3 non-DONE RESULT with uncommitted work (new
 
 ## Where we are
 
-> SESSION HANDOFF [main session, 2026-09-16 ~17:xx local, handing to a fresh session]: read this,
-> then the operator's 15:13Z block below (mostly still true), then re-derive by command.
-> **LANDABLE/TODO AT HANDOFF:**
-> 1. **MEM-3-FUNNEL-ORDERING (slot 3)** — first worker died pre-commit; the heartbeat re-dispatched
->    (was STALLED 13.4 min at my last check — RE-DERIVE; if >15 min stale with no events, reset +
->    redispatch per charter; the work so far is `changed=2` in bd_bridge.rs, snapshotted by the
->    heartbeat's own archive on re-dispatch). Its deliverable: monocoque/engine_cover/power_unit
->    refuse in <2 s with stage-named refusals; cockpit constructs bit-identically.
-> 2. **DROP-IN-DATA-ROW-ATTRS CLOSED-NOOP** (this session, ledger + registry flipped): the four
->    attribute probes were already answered by FHC-G3 (a8b4ffc7) — the survey's STALE premise class,
->    third instance. The operator's "empty diff escalated" is RESOLVED; corner rows should construct
->    through the existing door — verify in the ALL-54 census, do not re-litigate the packet.
-> 3. **LP-ADM CHAIN (the path to monocoque/engine_cover constructing):** 1A (extractor, inert,
->    bit-identical-or-QUESTION.md tripwire) -> 1B (STAGE-HONEST refusal mapping per the audit —
->    the corpus E_UNSUPPORTED_ENVELOPE is a MISLABELED funnel failure, see
->    `docs/LP_ADM_AUDIT.md` section 0; measure WHICH funnel stage fails) -> 2 (topology-first,
->    census-gated; the CT-404 arrangement is the SSI backend; the cellwise funnel's convergence
->    failure on spline pairs makes this the likely CERTIFICATION route, not just a speedup).
->    1B and 2 fail `gen_packet --check` on A1 until 1A lands — EXPECTED, re-check after.
-> **AUTHORED+STAGED (dispatch sequenced by the rolling machinery):** LP-ADM-1A, LP-ADM-1B, LP-ADM-2.
-> **AUTHORED, RUNNING:** MEM-3, (DATA-ROW-ATTRS closed).
-> **BOOKED, UNAUTHORED (next authoring tasks, ROI order):** LOFT-1-CERTIFIED-MULTISTATION (2 rows:
->    floor/diffuser; no theory gap — read the smooth arm first), PROFILE-1-GENERAL-PLANAR-BOOLEAN
->    (1 row: suspension_front; survey located the gate), the lighting-hang diagnostic (1 row, the
->    only unexplained failure — different phase than the membership funnel), ALL-54-RECENSUS-R2
->    (LAST — run after the wave so one census counts everything; the R3 refusal record is NOT
->    evidence of current state: GATE-WIDEN proved 9/10 "blocked" rows already construct).
-> **THEORY ON FILE (owner-authored, normative):** LP-ADM-1 (loft admission),
->    `docs/LP_ADM_1A_TOPOLOGY_ADDENDUM.md` (topology-first; TPC-1/TPC-2),
->    `docs/RATIONAL_PATCH_FLUX_DESIGN.md` (superseded in framing by the audit — the cell routes,
->    the funnel stage is the blocker), `docs/LP_ADM_AUDIT.md` (the 10-question audit + the
->    mislabeling finding + LOC estimates), `docs/HANG_DIAGNOSIS_MEMBERSHIP_PROFILING.md` (the
->    profiling playbook + runtime analysis).
-> **Census trajectory:** R3 14 green / 54 -> current ~15-24 (cockpit + 9 F1 constructs + corners
->    pending verification) -> ALL-54 census after the wave records it.
-> **Carried:** FHC-G16 do-not-land; RG-23/RG-9 need authoring; RDEF-M4 re-scope; MONO-10
->    owner-parked; registry dedup pass; watchdog DOWN (relaunch if a long unattended run starts:
->    `python loop/watchdog.py` detached).
-> **Discipline reminders that paid this session:** the R3 refusal record is not evidence of current
->    state — re-run rows before classifying them; `landed()` beats stale READY status; ceiling
->    contracts must run the ignored corpus battery at acceptance; stage-named refusals or the
->    refusal vocabulary lies (the L5942 mislabeling shipped a 10k-LOC program's failure as a
->    carrier problem).
+> SESSION HANDOFF [main session, 2026-09-16 ~evening local, handing to a fresh session]: read this,
+> then re-derive by command. **MEM-3 IS SETTLED (diagnosed, landed, adjudicated) - do not re-open it:**
+> 1. **The "bizarre" MEM-3 partial had a mundane cause: the packet's causal theory was wrong.**
+>    The worker implemented the spec faithfully (mechanism green, suites 7/7, cockpit
+>    bit-identical) but the door rows CANNOT hit the <2 s target: they are class-ADMITTED at
+>    the carrier consult (Swept x Swept per MONO-8), so the hoisted O(1) refusal never fires
+>    for them; LOOK_TRACE shows the burn is the CT-210 retire-oracle `classify_point` over a
+>    1620-patch loft 2-cycle, and the emitted E_UNSUPPORTED_ENVELOPE is a MISLABELED funnel
+>    failure - independently confirming the LP-ADM audit. The judgement-2 early exit is
+>    unreachable on real rows (de Casteljau hulls narrow ~2x/level) but proven on the
+>    synthetic universal-enclosure class (test 6). Fix route: LP-ADM-1B (stage-honest
+>    mapping) + LP-ADM-2 (topology-first), both already authored.
+> 2. **MEM-3 LANDED as delivered** (skipped-commit class, SECOND occurrence for this packet;
+>    orchestrator commit 40b709d6, merge 4cac3166; scoped checks re-run at merged HEAD: fmt
+>    clean, check green, membership_facts_runtime 7/7). Ledger ACCEPTED fault=PACKET; registry
+>    DONE; claim released; slot 3 IDLE. HEAD moved to f818efa7 (then 28cb4307).
+> 3. **LOFT-1-CERTIFIED-MULTISTATION AUTHORED + READY (28cb4307) - premise re-measured FIRST**
+>    (the DROP-IN lesson, applied): the booking's "construction is missing" was STALE - the
+>    certified N-station facts arm IS landed (`spline_loft_volume_rows`). The real blocker
+>    (measured through the door's own `_wire_profile_edges` recorder): f1/floor + f1/diffuser
+>    refuse at **phase=facts** because the u-unification (by span index only) refuses
+>    mismatched recorded sample counts (uniform single closed splines, 88..130 samples per
+>    station). The packet = exact shared-breakpoint splitting law (de Casteljau, sections hit
+>    exactly, no resampling), v-law untouched, already-uniform stacks bit-identical. `gen_packet
+>    --check` + `packet_lint` clean at f818efa7 (anchors avoid the LP-ADM-1A rename target).
+>    It writes bd_bridge.rs -> it serializes behind the LP-ADM chain by write-set clash.
+> **RUNNING AT HANDOFF:** LP-ADM-1A (slot 1, pid 21060 at last check) - re-derive. On FINISHED:
+> adjudicate (inert extractor; bit-identical-or-QUESTION tripwire); 1B/2 then dispatch in order
+> (1B/2 fail gen_packet --check on A1 until 1A lands - EXPECTED). MEM-3's landing moved HEAD, so
+> 1A's merge may carry a bd_bridge.rs conflict - semantic hand-resolution, never --theirs.
+> **AUTHORING QUEUE (ROI order):** PROFILE-1-GENERAL-PLANAR-BOOLEAN (1 row, suspension_front;
+> survey located the gate), the lighting-hang diagnostic (playbook on file), ALL-54-RECENSUS-R2
+> (LAST - one census after the wave), RG-23/RG-9 packet files (READY, no packet file).
+> **Instrument note:** a staged release pyd from HEAD sits at
+> `%TEMP%/opencode/pyd-mem3/truck123d.pyd` (PYTHONPATH overlay; the INSTALLED pyd was not
+> touched). Door probes with it: floor + diffuser refuse E_UNSUPPORTED_ENVELOPE phase=facts
+> carrier=spline_loft (the LOFT-1 target); machine wall noise this session is ~8x on
+> door build_seconds while native volume_ms stays stable - do not trust wall deltas.
+> **Carried:** FHC-G16 do-not-land; HYPERCAR-RECENSUS-R2 supersede-vs-DONE discrepancy (slot 2);
+> DROP-IN CLOSED-NOOP (do not re-litigate); RDEF-M4 re-scope; MONO-10 owner-parked; registry
+> dedup pass; watchdog DOWN (relaunch `python loop/watchdog.py` detached for long unattended runs).
+> **Discipline reminders that paid THIS session:** re-run rows before classifying them (the R4
+> floor/diffuser "non_canonical_carrier" record described the facts arm, not a boolean gate);
+> a packet's causal theory must name the MEASURED stage - MEM-3 shipped a mechanism for a stage
+> that never fires; commit-before-RESULT is now explicit in packet text (skipped-commit twice
+> on one packet in one day).
 
 ## The parallelism picture
 
-One worker runs (MEM-3 on `bd_bridge.rs`), and the heartbeat refills freed slots
-from whatever the driver ships. The immediate queue behind MEM-3 is LP-ADM-1A ->
-1B -> 2, all write-set-clashing on the same file. Beyond them, ALL-54-RECENSUS-R2
-(survey, gated on DROP-IN's adjudication) and the RG-23/RG-9 authoring are
-blocked on authoring, not on machine capacity; seven slots sit idle behind the
-authoring frontier. The bottleneck is packet authoring, which is main-session
-work.
+One worker runs (LP-ADM-1A on `bd_bridge.rs` at last check - re-derive), and
+the heartbeat refills freed slots from whatever the driver ships. The queue on
+`bd_bridge.rs` is LP-ADM-1A -> 1B -> 2, then LOFT-1 (READY, authored, same
+write set). Beyond them, PROFILE-1, the lighting-hang diagnostic, ALL-54 (LAST,
+after the wave) and the RG-23/RG-9 packet files are blocked on authoring, not on
+machine capacity; idle slots sit behind the authoring frontier. The bottleneck
+is packet authoring, which is main-session work.
 
 
 ### Session 57 (2026-09-08 evening, ~21:30) - paid in full
