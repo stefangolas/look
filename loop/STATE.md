@@ -9,7 +9,7 @@ you are picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-16T13:26Z, operator cycle (HEAD 8c80c00b). The live program is the MEM/membership closure plus the door-envelope widening; two workers are live (DOOR-ENVELOPE-GATE-WIDEN, MEM-2-FACTS-RUNTIME). Older per-cycle operator ground-truth blocks were compacted here (they remain in git history); the durable traps below are untouched.
+Updated 2026-09-16T13:52Z, operator cycle (HEAD acfeb7c4). [operator 2026-09-16T13:52Z] Both wave packets (DOOR-ENVELOPE-GATE-WIDEN, MEM-2-FACTS-RUNTIME) are LANDED and recorded; two workers live (DROP-IN-DATA-ROW-ATTRS slot 1, MEM-3-FUNNEL-ORDERING slot 3); janitor reclaimed 8.8 GB (disk 20.6 GB free). Older per-cycle operator ground-truth blocks were compacted here (they remain in git history); the durable traps below are untouched.
 
 ## Where we are
 
@@ -22,14 +22,27 @@ plus the **door-envelope widening** it unblocks:
   Casteljau control-net subdivision funnel: cockpit now CONSTRUCTS at 56.5 s
   under the 120 s ceiling; 3 rows became honest typed refusals; lighting still
   hangs (follow-up booked).
-- **MEM-2-FACTS-RUNTIME RUNNING** (slot 3, pid 2804, base `6ce3c07d`,
-  WAITING_CARGO): facts-path runtime - structural content hashing, per-subtree
-  memoization, cross-call hierarchy/flux-tree caches; bit-identical facts
-  invariant; door probe targets engine_cover<10 s / monocoque<15 s /
-  cockpit<30 s. Packet `loop/packets/MEM-2-FACTS-RUNTIME.md`.
-- **DOOR-ENVELOPE-GATE-WIDEN RUNNING** (slot 1, pid 13940, base `273082dd`,
-  dispatched 09:06): widen the three stale door construction gates for the 10
-  SURVEY STALE_GATE F1 rows; writes `corpus/ttc/door.py`.
+- **MEM-2-FACTS-RUNTIME LANDED** (worker `b77fe929`, merge `3b5ad6ad`).
+  Facts-path runtime: structural content hashing, per-subtree memoization,
+  cross-call hierarchy/flux-tree caches, oracle verdict memo; bit-identical
+  facts invariant green; cockpit CONSTRUCTS 26.4 s (under the 30 s target).
+  monocoque/engine_cover refusal walls = funnel budget burn on the unadmitted
+  `spline_loft*spline_loft` cell -> RATIONAL-PATCH-FLUX + ordering amendment
+  booked (performance, not admission).
+- **DOOR-ENVELOPE-GATE-WIDEN LANDED** (worker `64caa176`, merge `a8912ff7`).
+  Three door gates widened; 9/10 surveyed F1 rows CONSTRUCT; f1/power_unit hits
+  the 120 s ceiling inside the native boolean admission - recorded as the
+  packet's honest headline FAIL (kernel budget burn, not a door gate). The
+  survey's STALE_GATE class was stale census data (the landed machinery already
+  answered those rows).
+- **DROP-IN-DATA-ROW-ATTRS RUNNING** (slot 1, pid 18500, base `a8912ff7`,
+  dispatched 13:48Z by the heartbeat): marshal Face.faces/bbox, Plane.origin,
+  Edge.edge from recorded carrier data; writes `corpus/ttc/door.py`.
+- **MEM-3-FUNNEL-ORDERING RUNNING** (slot 3, pid 16172, base `a8912ff7`,
+  dispatched by the heartbeat): admission consult before the work budget + early
+  exit on non-converging subdivision; targets monocoque/engine_cover/power_unit
+  refusing in <2 s instead of 30-120 s. RATIONAL-PATCH-FLUX stays booked (the
+  construction unlock for the `spline_loft*spline_loft` cell).
 - **SURVEY-DOOR-ENVELOPE FILED** (`loop/results/SURVEY-DOOR-ENVELOPE.json`, 28
   rows: 10 STALE_GATE / 3 LOFT_MULTISTATION / 15 OTHER).
 - **HYPERCAR-RECENSUS-R2 SUPERSEDED** (commit `8c80c00b`: wrong slice, stale on
@@ -37,29 +50,30 @@ plus the **door-envelope widening** it unblocks:
   + modified `docs/TTC_CENSUS_FINAL.md` sit uncommitted in slot 2, branch still
   at base. Registry row still reads READY -> escalated this cycle; do NOT land.
 - **BOOKED, UNAUTHORED** (design class, main-session authoring required):
-  `ALL-54-RECENSUS-R2` (BOOKED; deps GATE-WIDEN/DROP-IN/MEM-2),
-  `LOFT-1-CERTIFIED-MULTISTATION`, `PROFILE-1-GENERAL-PLANAR-BOOLEAN`.
-  Survey packet proposals: DROP-IN-DATA-ROW-ATTRS, RATIONAL-PATCH-FLUX,
-  PROBE-QUERY-SURFACE.
+  `ALL-54-RECENSUS-R2` (deps: GATE-WIDEN LANDED / DROP-IN RUNNING / MEM-2
+  LANDED), `LOFT-1-CERTIFIED-MULTISTATION`, `PROFILE-1-GENERAL-PLANAR-BOOLEAN`.
+  Survey packet proposals: RATIONAL-PATCH-FLUX, PROBE-QUERY-SURFACE.
+  **RG-23-CERTIFIED-ENTRY-WIRING and RG-9-REFLECT-SOLID-PRODUCTION are READY
+  with NO packet file** (mechanical class, registered 2026-09-10) - they fail
+  the anchor check on absence and cannot dispatch; authoring is the frontier.
 
-**Board (re-derived by command, [operator 2026-09-16T13:26Z]).** 1 RUNNING +
-1 WAITING_CARGO / 8 slots:
+**Board (re-derived by command, [operator 2026-09-16T13:52Z]).** 2 RUNNING / 6
+free / 8 slots:
 
-- slot 1 RUNNING DOOR-ENVELOPE-GATE-WIDEN (pid 13940, events fresh, active
-  tool calls) - do not touch.
-- slot 3 WAITING_CARGO MEM-2-FACTS-RUNTIME (pid 2804, events fresh; cargoq
-  running its job).
+- slot 1 RUNNING DROP-IN-DATA-ROW-ATTRS (pid 18500, events fresh, active tool
+  calls) - do not touch.
+- slot 3 RUNNING MEM-3-FUNNEL-ORDERING (pid 16172, events fresh) - do not touch.
+- slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP `@40c897bf` (=base, no work) -
+  carried, do NOT land.
 - slot 2 FINISHED HYPERCAR-RECENSUS-R2 (DONE RESULT + modified docs
   uncommitted, branch at base; SUPERSEDED by `8c80c00b`) - do NOT land.
-- slot 0 FHC-G16 DONE_WITH_SPEC_GAP `@40c897bf` (=base, no work) - carried, do
-  NOT land.
 - slots 4/5/6/7 FINISHED landed residue (`cabfb334` / `63c212cd` / `706a6737` /
   `d6f22417`, all ancestors of HEAD).
 
 **Landable: NONE.** `git merge-base --is-ancestor` exit 0 for every finished
 worker commit.
 
-**Registry (last-wins).** 411 lines / 404 unique = 306 DONE / 83 READY / 10
+**Registry (last-wins).** 405 unique = 308 DONE / 82 READY / 10
 BLOCKED / 2 SUPERSEDED / 3 BOOKED. No mechanical BLOCKED->READY flip this
 cycle: DEF-TESS-ANALYTIC-SEAM / DEF-SEEDRAY-B / RDEF-M4/M5 / MONO-10 have
 unlanded deps; BG-AUD-FIX-004 / DEF-SPINEFRAME-GRAZE / SEM-PCURVE-MASTER-001-FIX
@@ -67,47 +81,45 @@ are owner/semantic parked; BG-CK-SPLINE-CENSUS is owner-cancelled; TOR-C's deps
 (ADM-001/002) read landed-by-marker but it has NO packet file (`packet: ""`) ->
 anchor-fail, not dispatchable. A registry dedup/reconcile pass is worth booking.
 
-**Dispatch.** dry-run `dispatch_ready --max-workers=4` = `dispatched 0`:
-RG-23-CERTIFIED-ENTRY-WIRING and RG-9-REFLECT-SOLID-PRODUCTION fail the anchor
-check because their packet files are ABSENT; DROP-IN-DATA-ROW-ATTRS write-set
-clashes with the RUNNING gate-widen on `corpus/ttc/door.py` (serial by design).
-Live dispatch is the heartbeat's; do NOT run manual `dispatch_ready` while it is
-alive (the double-dispatch race).
+**Dispatch.** `dispatch_ready --dry-run --max-workers=3` = `dispatched 0`:
+DROP-IN-DATA-ROW-ATTRS is already RUNNING; RG-23-CERTIFIED-ENTRY-WIRING and
+RG-9-REFLECT-SOLID-PRODUCTION fail the anchor check because their packet files
+are ABSENT. Live dispatch is the heartbeat's (pid 39096); do NOT run manual
+`dispatch_ready` while it is alive (the double-dispatch race).
 
-**Health.** heartbeat exactly 1 (39096); operator_runner 1 (29476); watchdog
-ABSENT (last `watchdog.log` write 2026-09-15 22:24 local; no python watchdog
-process - carried escalation); cargoq UP (ping ok, queued 0, running true);
-disk 13.1-14.1 GB free (above the 8 GB floor, below the 15 GB goal); RAM 2.97 GB
-free (at/below the 3 GB floor); no `%TEMP%/look-verify-baseline-*` leaks;
-`fallback.log` last entry 2026-09-16 08:13 (orchestrator symbols build).
+**Health [operator 2026-09-16T13:48Z].** heartbeat exactly 1 (39096);
+operator_runner 1 (29476); watchdog ABSENT (`watchdog.lock`=19740 stale; last
+`watchdog.log` write 2026-09-15 22:24 local; no python watchdog process -
+carried escalation); cargoq UP (ping ok, queued 0, running false); disk **20.6 GB
+free** (janitor reclaimed 8.8 GB this cycle - above the 15 GB goal); RAM 3.48 GB
+free (above the 3 GB floor); no `%TEMP%/look-verify-baseline-*` leaks.
 AWAY_MODE on; `loop/MAIN_SESSION_ACTIVE` absent.
 
 **Harness (from the 09:02 main-session cycle).** `loop/scripts/validate_survey.py`
 extended to read the door-envelope row schema (`3d278125`); SURVEY-DOOR-ENVELOPE
 now validates 28/28 exit 0 and a copy with invented line numbers fails BAD_LINE.
 
-**Next cycle.** Poll slots 1 and 3. On FINISHED: adjudicate. GATE-WIDEN may be
-the skipped-commit class -> AWAY_MODE as-delivered, merge `--no-ff`, door probe.
-MEM-2 on FINISHED -> commit as delivered, merge, scoped checks
-`membership_facts_runtime` + facts_cache/membership/membership_subdivision.
-Their landings free `door.py` / `bd_bridge.rs`, unblocking DROP-IN,
-RG-23/RG-9 and ALL-54-RECENSUS-R2.
+**Next cycle.** Poll slots 1 (DROP-IN) and 3 (MEM-3). On FINISHED: adjudicate
+(likely the skipped-commit class -> AWAY_MODE as-delivered, merge `--no-ff`,
+scoped checks). DROP-IN's landing frees `corpus/ttc/door.py` and unblocks
+ALL-54-RECENSUS-R2 (deps then all landed); MEM-3's landing removes the funnel
+budget burn on the `spline_loft*spline_loft` refusal rows. Escalate on any
+failed check.
 
 **Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP (do-not-land);
-HYPERCAR-RECENSUS-R2 supersede-vs-DONE-RESULT registry discrepancy (new this
-cycle); RG-23/RG-9 packet files ABSENT; watchdog down; LOFT-1/PROFILE-1
-unauthored; registry dedup pass.
+HYPERCAR-RECENSUS-R2 supersede-vs-DONE-RESULT registry discrepancy; RG-23/RG-9
+packet files ABSENT; watchdog down; LOFT-1/PROFILE-1 unauthored; registry dedup
+pass.
 
 
 ## The parallelism picture
 
-The lemma wave (L1-L4, pure functions over the frozen shim type) is
-5-wide-parallelizable and nearly done; the assemblies are 3-wide; ADM-004
-and the re-census are serial closers. TOR-C branches after ADM-001/002.
-The operator + heartbeat + driver keep every freed slot filling without
-human input. Full F1 + FH coverage = the admission chain closing + the
-reference re-recording + the torus corner flips; every packet is
-registered with measured anchors and a committed spec.
+Two workers run in parallel (DROP-IN on `corpus/ttc/door.py`; MEM-3 on
+`bd_bridge.rs`), and the heartbeat refills freed slots from whatever the driver
+ships. Beyond those two, the wave's next packets - ALL-54-RECENSUS-R2 (survey)
+and the RG-23/RG-9 authoring - are blocked on authoring, not on machine
+capacity; six slots sit idle behind the authoring frontier. The bottleneck is
+packet authoring, which is main-session work.
 
 
 ### Session 57 (2026-09-08 evening, ~21:30) - paid in full
