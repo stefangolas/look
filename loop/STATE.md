@@ -111,6 +111,19 @@ Updated 2026-09-16T18:03Z, operator cycle (HEAD 237851bd). [operator 2026-09-16T
 >    LP-ADM-2 is the route. NO new theory on either branch.
 > 5. **RG-23/RG-9 still packetless** (registered 2026-09-10 - premise-staleness risk, the
 >    LOFT-1 lesson applies: re-measure their premises before authoring).
+> 7. **BATCH RE-MEASURE + 2 MORE PACKETS (833d7ac6, ~23:00 local):** ran 15 hypercar/falcon
+>    rows serially on the staged pyd (artifact: loop/results/HYPERCAR-FALCON-REMEASURE-2026-09-16.json).
+>    FINDINGS: falcon second_stage/vehicle/cutaway CONSTRUCT now (Compound.moved already fixed -
+>    the entire door-side API-gap packet class is MOOT); hypercar/wheels = spline_loft FACTS
+>    refusal (LOFT-1 class); body/chassis/glazing/powertrain/suspension_rear/hinge/details =
+>    swept-cell EXTRACTION-stage refusals (the cell table ADMITS them - facade.rs:216 admits every
+>    funnel-carrier pair - so the refusal is ExtractionUnavailable, plausibly the SAME
+>    section-mismatch mechanism LOFT-1 fixes; RE-PROBE all of them the moment LOFT-1 lands).
+>    Authored+READY: SPLINE-TRIM-EXTRUDE-ADMIT (hypercar/interior), FHC-B-PLANAR-REGION-BOOLEAN
+>    (lighting + hypercar/suspension_front; routes non-nested planar profile booleans through the
+>    certified funnel as prism booleans; sentinel = hypercar/brakes section_prism*section_prism
+>    must route). hypercar/aero reclassified: trim_prism*trim_prism admission (not the R3 empty
+>    refusal). All queue behind LOFT-1 on bd_bridge.rs; dispatch is the heartbeat's.
 > 6. Board: LOFT-1 RUNNING (slot 3, holds bd_bridge.rs); behind it LP-ADM-1B (anchors GREEN
 >    post-1A) -> LP-ADM-2 -> PROFILE-1 -> RG-23/RG-9, all by write-set clash; heartbeat refills.
 >    5 slots idle behind the single-file serialization.
