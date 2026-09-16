@@ -3616,3 +3616,28 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 ## [operator 2026-09-15T23:52Z] RESOLVED - duplicate CT-403A API: slot-1 (DerivativeEnclosure) is canonical
 - The 23:28Z escalation asked which of the two independent CT-403A implementations downstream consumes. Answer derived by command: CT-403B-APPROXIMANT-REMAINDER (slot 1, now landed c9bbf1e8) imports `use crate::atlas::trace_deriv::{DerivativeEnclosure, RationalSpline, TraceDerivRefusal, enclose_chart_derivatives}` and its suite compiles the landed slot-1 trace_deriv.rs; its 8 tests are green at merged HEAD 44cf053f. So slot-1s API (`DerivativeEnclosure<ORDER>` / `RationalSpline::split_span` / `KnotEvent` / `enclose_chart_derivatives`) is the canonical one and slot-4s discarded `TraceSpanDerivatives` / `TraceSpline` / `enclose_trace_derivatives` is NOT consumed. No revert of f23db93/1d01d88 is needed; slot 4s untracked residue may be discarded when its slot is re-forked.
 - No action required. Recorded so the next session does not re-open the question.
+
+## [operator 2026-09-16T13:26Z] HYPERCAR-RECENSUS-R2: superseded in git but registry row still READY; worker finished post-supersede with a DONE RESULT
+
+- WHAT: commit `8c80c00b` (HEAD) declares HYPERCAR-RECENSUS-R2 "superseded
+  (killed pre-completion - wrong slice, stale on arrival)" and books
+  ALL-54-RECENSUS-R2, but the `loop/PACKETS.jsonl` row was NOT flipped - it still
+  reads `status: READY` with no landed marker. The slot-2 worker was not actually
+  killed: it finished ~09:19Z (RESULT.json status DONE; `docs/TTC_CENSUS_FINAL.md`
+  + `docs/TT_TIMING_RESULTS.md` modified in `loop/slots/2/wt`; branch
+  `packet/HYPERCAR-RECENSUS-R2` still at base `273082dd`, no worker commit).
+- WHY HUMAN/ORCHESTRATOR: two readings - (a) the supersede stands, so the row
+  should be SUPERSEDED and the slot-2 residue discarded; (b) the supersede's
+  premise ("killed pre-completion") is false because the census completed (13
+  rows, 0 green / 13 typed refusals, docs written), so the hypercar-only census
+  may be worth landing or folding into ALL-54-RECENSUS-R2. Choosing between them
+  is a program/semantic decision the operator may not make.
+- WHAT I DID: nothing - did NOT land (DONE RESULT but the packet is recorded
+  superseded), did NOT flip the row, did NOT touch the slot. Recorded here and in
+  STATE.md.
+- RISK IF LEFT: when the heartbeat re-forks slot 2 the row becomes dispatchable
+  and the hypercar census re-runs (~6 min); harmless but wasted. The worktree work
+  is archived by the re-fork machinery.
+- START FROM: `git -C C:\Users\stefa\look show 8c80c00b`;
+  `loop/slots/2/wt/RESULT.json`; `loop/slots/2/wt/docs/TTC_CENSUS_FINAL.md`;
+  `grep -n 'HYPERCAR-RECENSUS-R2' loop/PACKETS.jsonl`.
