@@ -11,13 +11,20 @@ certified predicate and the hybrid fallback (section 25). This packet
 is gated on the LP-ADM-1B interaction census: if the census shows the
 corpus rows in the dense/adverse regime (section 17), the packet is
 closed with the census as its finding instead of the implementation.
+R2 AMENDMENT (orchestrator, 2026-09-16 late): additionally gated on
+LP-ADM-2A-SSI-REGIME-CENSUS — 1B's census found the broad phase sparse
+(233 / 9444 candidate pairs) but BOTH rows refuse at the solver's
+`ExtremeSlabContaminated` bbox-sufficiency gate; 2A measures whether the
+MEM-1 hull-exclusion gate dissolves it and produces the SSI verdict
+histogram. 2A's RESULT scopes this packet's shape: proceed B-G as
+authored, proceed split, or close in the adverse regime.
 
 ```yaml
 id:          LP-ADM-2-TOPOLOGY-FIRST
 contract:    [LP-ADM-2-TOPOLOGY-FIRST]
 class:       design
 crates:      [truck123d]
-depends_on:  [LP-ADM-1B-LOFT-ADMISSION, MEM-3-FUNNEL-ORDERING]
+depends_on:  [LP-ADM-1B-LOFT-ADMISSION, MEM-3-FUNNEL-ORDERING, LP-ADM-2A-SSI-REGIME-CENSUS]
 write_allow:
   - truck123d/src/bd_bridge.rs
   - truck123d/src/facade.rs
