@@ -143,6 +143,52 @@ now-landed dep (new [operator 2026-09-16T15:13Z])**; **MONO-10 dep landed but
 owner-parked (new [operator 2026-09-16T15:13Z])**.
 
 
+## Where we are
+
+> SESSION HANDOFF [main session, 2026-09-16 ~17:xx local, handing to a fresh session]: read this,
+> then the operator's 15:13Z block below (mostly still true), then re-derive by command.
+> **LANDABLE/TODO AT HANDOFF:**
+> 1. **MEM-3-FUNNEL-ORDERING (slot 3)** — first worker died pre-commit; the heartbeat re-dispatched
+>    (was STALLED 13.4 min at my last check — RE-DERIVE; if >15 min stale with no events, reset +
+>    redispatch per charter; the work so far is `changed=2` in bd_bridge.rs, snapshotted by the
+>    heartbeat's own archive on re-dispatch). Its deliverable: monocoque/engine_cover/power_unit
+>    refuse in <2 s with stage-named refusals; cockpit constructs bit-identically.
+> 2. **DROP-IN-DATA-ROW-ATTRS CLOSED-NOOP** (this session, ledger + registry flipped): the four
+>    attribute probes were already answered by FHC-G3 (a8b4ffc7) — the survey's STALE premise class,
+>    third instance. The operator's "empty diff escalated" is RESOLVED; corner rows should construct
+>    through the existing door — verify in the ALL-54 census, do not re-litigate the packet.
+> 3. **LP-ADM CHAIN (the path to monocoque/engine_cover constructing):** 1A (extractor, inert,
+>    bit-identical-or-QUESTION.md tripwire) -> 1B (STAGE-HONEST refusal mapping per the audit —
+>    the corpus E_UNSUPPORTED_ENVELOPE is a MISLABELED funnel failure, see
+>    `docs/LP_ADM_AUDIT.md` section 0; measure WHICH funnel stage fails) -> 2 (topology-first,
+>    census-gated; the CT-404 arrangement is the SSI backend; the cellwise funnel's convergence
+>    failure on spline pairs makes this the likely CERTIFICATION route, not just a speedup).
+>    1B and 2 fail `gen_packet --check` on A1 until 1A lands — EXPECTED, re-check after.
+> **AUTHORED+STAGED (dispatch sequenced by the rolling machinery):** LP-ADM-1A, LP-ADM-1B, LP-ADM-2.
+> **AUTHORED, RUNNING:** MEM-3, (DATA-ROW-ATTRS closed).
+> **BOOKED, UNAUTHORED (next authoring tasks, ROI order):** LOFT-1-CERTIFIED-MULTISTATION (2 rows:
+>    floor/diffuser; no theory gap — read the smooth arm first), PROFILE-1-GENERAL-PLANAR-BOOLEAN
+>    (1 row: suspension_front; survey located the gate), the lighting-hang diagnostic (1 row, the
+>    only unexplained failure — different phase than the membership funnel), ALL-54-RECENSUS-R2
+>    (LAST — run after the wave so one census counts everything; the R3 refusal record is NOT
+>    evidence of current state: GATE-WIDEN proved 9/10 "blocked" rows already construct).
+> **THEORY ON FILE (owner-authored, normative):** LP-ADM-1 (loft admission),
+>    `docs/LP_ADM_1A_TOPOLOGY_ADDENDUM.md` (topology-first; TPC-1/TPC-2),
+>    `docs/RATIONAL_PATCH_FLUX_DESIGN.md` (superseded in framing by the audit — the cell routes,
+>    the funnel stage is the blocker), `docs/LP_ADM_AUDIT.md` (the 10-question audit + the
+>    mislabeling finding + LOC estimates), `docs/HANG_DIAGNOSIS_MEMBERSHIP_PROFILING.md` (the
+>    profiling playbook + runtime analysis).
+> **Census trajectory:** R3 14 green / 54 -> current ~15-24 (cockpit + 9 F1 constructs + corners
+>    pending verification) -> ALL-54 census after the wave records it.
+> **Carried:** FHC-G16 do-not-land; RG-23/RG-9 need authoring; RDEF-M4 re-scope; MONO-10
+>    owner-parked; registry dedup pass; watchdog DOWN (relaunch if a long unattended run starts:
+>    `python loop/watchdog.py` detached).
+> **Discipline reminders that paid this session:** the R3 refusal record is not evidence of current
+>    state — re-run rows before classifying them; `landed()` beats stale READY status; ceiling
+>    contracts must run the ignored corpus battery at acceptance; stage-named refusals or the
+>    refusal vocabulary lies (the L5942 mislabeling shipped a 10k-LOC program's failure as a
+>    carrier problem).
+
 ## The parallelism picture
 
 One worker runs (MEM-3 on `bd_bridge.rs`), and the heartbeat refills freed slots
