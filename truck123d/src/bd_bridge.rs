@@ -13852,6 +13852,157 @@ pub mod membership {
         Ok(margin)
     }
 
+    /// The MEM-1 hull-exclusion allowance of the EXTREMES-SURVIVE gate: the
+    /// uniform de Casteljau subdivision depth applied to both operands'
+    /// control hulls when the coarse bbox gate refuses
+    /// `ExtremeSlabContaminated`. The refined leaf hulls are exact child
+    /// control hulls (the landed `control_range` machinery), so their union is
+    /// a strictly tighter certified enclosure of each surface than the raw
+    /// control bbox.
+    const HULL_GATE_DEPTH: u32 = 8;
+
+    /// The refined control-hull bounding box of a patch set at a uniform
+    /// de Casteljau subdivision depth. Each leaf contributes the control hull
+    /// of its exact child net ([`control_range`], the landed convex-hull
+    /// enclosure); the union over leaves is a certified enclosure of the whole
+    /// patch image, contained in `solid_bounds` and generally strictly
+    /// tighter. `None` when no leaf hull is finite.
+    fn refined_control_bbox(patches: &[Patch], depth: u32) -> Option<([f64; 3], [f64; 3])> {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut any = false;
+        for patch in patches {
+            let mut stack: Vec<(ParamCell, u32)> = vec![(ParamCell::unit(), 0)];
+            while let Some((cell, d)) = stack.pop() {
+                if d < depth {
+                    let (c0, c1) = cell.split();
+                    stack.push((c0, d + 1));
+                    stack.push((c1, d + 1));
+                    continue;
+                }
+                let (clo, chi) = control_range(patch, &cell);
+                if !clo.iter().all(|v| v.is_finite()) || !chi.iter().all(|v| v.is_finite()) {
+                    continue;
+                }
+                any = true;
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(clo[axis]);
+                    hi[axis] = hi[axis].max(chi[axis]);
+                }
+            }
+        }
+        if any { Some((lo, hi)) } else { None }
+    }
+
+    /// The certified outcome of the EXTREMES-SURVIVE bbox-sufficiency gate.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct BboxGateOutcome {
+        /// The lower corner of the certified `bbox(A)` enclosure the gate
+        /// preserves: the raw control hull when the coarse gate decided, the
+        /// refined hull otherwise.
+        pub bbox_lo: [f64; 3],
+        /// The upper corner of the certified `bbox(A)` enclosure.
+        pub bbox_hi: [f64; 3],
+        /// The minimum certified separation margin.
+        pub margin: f64,
+        /// True when the coarse bbox gate decided (the MEM-1 refined hull gate
+        /// did not fire) -- the regression-pin flag.
+        pub coarse: bool,
+    }
+
+    /// The full EXTREMES-SURVIVE gate (judgement 1). The cheap coarse bbox
+    /// test runs first; where it refuses `ExtremeSlabContaminated`, the MEM-1
+    /// refined control-hull test (de Casteljau subdivision of BOTH operands)
+    /// retries the same certified extreme predicate on the tighter
+    /// enclosures. The typed refusal fires only when both fail within the
+    /// subdivision allowance. A pair the coarse gate decides is returned
+    /// unchanged, so its facts stay bit-identical.
+    fn extremes_survive_with_hull(
+        a_parsed: &[Patch],
+        b_parsed: &[Patch],
+    ) -> Result<BboxGateOutcome, BooleanVolumeRefusal> {
+        let (a_lo, a_hi) = control_bbox(a_parsed);
+        let (b_lo, b_hi) = control_bbox(b_parsed);
+        if let Ok(margin) = extremes_survive(a_lo, a_hi, b_lo, b_hi) {
+            return Ok(BboxGateOutcome {
+                bbox_lo: a_lo,
+                bbox_hi: a_hi,
+                margin,
+                coarse: true,
+            });
+        }
+        let refusal = BooleanVolumeRefusal::ExtremeSlabContaminated;
+        let Some((ra_lo, ra_hi)) = refined_control_bbox(a_parsed, HULL_GATE_DEPTH) else {
+            return Err(refusal);
+        };
+        let Some((rb_lo, rb_hi)) = refined_control_bbox(b_parsed, HULL_GATE_DEPTH) else {
+            return Err(refusal);
+        };
+        match extremes_survive(ra_lo, ra_hi, rb_lo, rb_hi) {
+            Ok(margin) => Ok(BboxGateOutcome {
+                bbox_lo: ra_lo,
+                bbox_hi: ra_hi,
+                margin,
+                coarse: false,
+            }),
+            Err(_) => Err(refusal),
+        }
+    }
+
+    /// Parses a recorded row set into patches (rational-admitting), mapping
+    /// the membership refusal onto the boolean refusal vocabulary.
+    fn parse_row_set(rows: &[VolumeRow]) -> Result<Vec<Patch>, BooleanVolumeRefusal> {
+        rows.iter()
+            .map(|row| parse_rational_patch(row).map_err(BooleanVolumeRefusal::from))
+            .collect()
+    }
+
+    /// The public coarse (pre-MEM-1) EXTREMES-SURVIVE gate: the landed
+    /// bbox-sufficiency test on the raw control hulls, exactly as it ran
+    /// before this packet. Exposed for the census regression pin.
+    pub fn coarse_bbox_sufficiency(
+        a: &[VolumeRow],
+        b: &[VolumeRow],
+    ) -> Result<BboxGateOutcome, BooleanVolumeRefusal> {
+        let a_parsed = parse_row_set(a)?;
+        let b_parsed = parse_row_set(b)?;
+        let (a_lo, a_hi) = control_bbox(&a_parsed);
+        let (b_lo, b_hi) = control_bbox(&b_parsed);
+        extremes_survive(a_lo, a_hi, b_lo, b_hi).map(|margin| BboxGateOutcome {
+            bbox_lo: a_lo,
+            bbox_hi: a_hi,
+            margin,
+            coarse: true,
+        })
+    }
+
+    /// The public full EXTREMES-SURVIVE gate: the coarse bbox test plus the
+    /// MEM-1 refined hull fallback (judgement 1).
+    pub fn bbox_sufficiency_gate(
+        a: &[VolumeRow],
+        b: &[VolumeRow],
+    ) -> Result<BboxGateOutcome, BooleanVolumeRefusal> {
+        let a_parsed = parse_row_set(a)?;
+        let b_parsed = parse_row_set(b)?;
+        extremes_survive_with_hull(&a_parsed, &b_parsed)
+    }
+
+    /// The raw control-hull bounding box of a recorded patch set.
+    pub fn control_hull(a: &[VolumeRow]) -> Result<([f64; 3], [f64; 3]), BooleanVolumeRefusal> {
+        let parsed = parse_row_set(a)?;
+        Ok(control_bbox(&parsed))
+    }
+
+    /// The refined control-hull bounding box of a recorded patch set at the
+    /// given de Casteljau subdivision depth (the MEM-1 hull-gate enclosure).
+    pub fn refined_control_hull(
+        a: &[VolumeRow],
+        depth: u32,
+    ) -> Result<([f64; 3], [f64; 3]), BooleanVolumeRefusal> {
+        let parsed = parse_row_set(a)?;
+        refined_control_bbox(&parsed, depth).ok_or(BooleanVolumeRefusal::MalformedPatch)
+    }
+
     // -----------------------------------------------------------------------
     // CT-210-INTEGRATE-HIERARCHY -- the CT-200 BVH and the CT-201 whole-node
     // retirement wired into the boolean dispatch. Each operand's patches are
@@ -14166,6 +14317,206 @@ pub mod membership {
         (0..total).filter(|&i| find(&mut parent, i) == i).count()
     }
 
+    /// The de Casteljau subdivision depth of the per-pair SSI census: the
+    /// MEM-1 hull-exclusion refinement applied to each candidate patch pair.
+    const SSI_CENSUS_DEPTH: u32 = 5;
+
+    /// The certified per-pair SSI verdict of the interaction census (LP-ADM-1A
+    /// addendum section 18, second block). Every arm is a landed certificate:
+    /// `Disjoint` is a refined control-hull separation (the MEM-1 hull
+    /// exclusion, strictly stronger than the raw bbox), `Transversal` is a
+    /// certified contact candidate whose sampled normal sine clears the landed
+    /// transversality floor, and `Refused` carries the named landed condition.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SsiPairVerdict {
+        /// The refined control-hull enclosure certifies the two patch images
+        /// do not meet.
+        Disjoint,
+        /// The pair carries a certified transversal contact candidate.
+        Transversal,
+        /// Neither gate decided the pair; the named landed condition.
+        Refused(BooleanVolumeRefusal),
+    }
+
+    /// One patch pair's census record.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct SsiPairCensus {
+        /// The certified verdict.
+        pub verdict: SsiPairVerdict,
+        /// The contact-fragment count: the leaf child-box pairs the landed
+        /// interval machinery could not certify separated at the refinement
+        /// depth (zero for a certified `Disjoint`).
+        pub fragments: usize,
+        /// The sampled transversality margin when a contact candidate exists.
+        pub sigma: Option<f64>,
+    }
+
+    /// The interaction census of one operand pair (addendum section 18,
+    /// second block): the SSI verdict histogram over the CT-200 BVH candidate
+    /// pairs, the intersecting-pair count, the contact-fragment count, and the
+    /// per-pair wall distribution in microseconds.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct SsiRegimeCensus {
+        /// The compiled patch count of operand A.
+        pub patches_a: usize,
+        /// The compiled patch count of operand B.
+        pub patches_b: usize,
+        /// The naive patch-pair product.
+        pub naive_pairs: usize,
+        /// The CT-200 BVH candidate-pair count.
+        pub candidate_pairs: usize,
+        /// Candidate pairs certified `Disjoint`.
+        pub disjoint_pairs: usize,
+        /// Candidate pairs certified `Transversal`.
+        pub transversal_pairs: usize,
+        /// Candidate pairs refused with a named condition.
+        pub refused_pairs: usize,
+        /// The intersecting-pair count (the `Transversal` arm).
+        pub intersecting_pairs: usize,
+        /// The total contact-fragment count over all candidate pairs.
+        pub fragments: usize,
+        /// The per-candidate-pair wall time in microseconds, in candidate
+        /// order.
+        pub per_pair_micros: Vec<u64>,
+    }
+
+    /// The refined contact count of one patch pair: the number of leaf box
+    /// pairs of the depth-`depth` de Casteljau subdivision of both unit
+    /// squares whose exact child control hulls the landed interval machinery
+    /// cannot certify separated. Zero certifies the two images disjoint.
+    fn hull_contact_fragments(p: &Patch, q: &Patch, depth: u32) -> usize {
+        let mut stack: Vec<(ParamCell, ParamCell, u32)> =
+            vec![(ParamCell::unit(), ParamCell::unit(), 0)];
+        let mut fragments = 0usize;
+        while let Some((pc, qc, d)) = stack.pop() {
+            if ranges_separate(p, &pc, q, &qc) {
+                continue;
+            }
+            if d >= depth {
+                fragments += 1;
+                continue;
+            }
+            if pc.diameter() >= qc.diameter() {
+                let (c0, c1) = pc.split();
+                stack.push((c0, qc, d + 1));
+                stack.push((c1, qc, d + 1));
+            } else {
+                let (c0, c1) = qc.split();
+                stack.push((pc, c0, d + 1));
+                stack.push((pc, c1, d + 1));
+            }
+        }
+        fragments
+    }
+
+    /// The certified SSI verdict of one patch pair by the MEM-1 hull
+    /// exclusion. The coarse control-hull exclusion runs first (the landed
+    /// cheap test); a miss descends the de Casteljau subdivision of both unit
+    /// squares to `depth` and counts the leaf box pairs the landed interval
+    /// machinery cannot separate. Zero contact leaves certify `Disjoint`;
+    /// otherwise the pair is a contact candidate, and the sampled normal sine
+    /// decides `Transversal` against the landed transversality floor.
+    fn ssi_patch_pair_census(p: &Patch, q: &Patch, depth: u32) -> SsiPairCensus {
+        if ranges_separate(p, &ParamCell::unit(), q, &ParamCell::unit()) {
+            return SsiPairCensus {
+                verdict: SsiPairVerdict::Disjoint,
+                fragments: 0,
+                sigma: None,
+            };
+        }
+        let fragments = hull_contact_fragments(p, q, depth);
+        if fragments == 0 {
+            return SsiPairCensus {
+                verdict: SsiPairVerdict::Disjoint,
+                fragments: 0,
+                sigma: None,
+            };
+        }
+        let sigma = sigma_min(p, q);
+        if sigma >= TRANSVERSALITY_MIN {
+            SsiPairCensus {
+                verdict: SsiPairVerdict::Transversal,
+                fragments,
+                sigma: Some(sigma),
+            }
+        } else {
+            SsiPairCensus {
+                verdict: SsiPairVerdict::Refused(BooleanVolumeRefusal::TransversalityUncertified),
+                fragments,
+                sigma: Some(sigma),
+            }
+        }
+    }
+
+    /// The public per-pair SSI census entry (addendum section 18, second
+    /// block): the certified verdict of one candidate patch pair.
+    pub fn ssi_pair_census(a: &VolumeRow, b: &VolumeRow) -> SsiPairCensus {
+        match (parse_rational_patch(a), parse_rational_patch(b)) {
+            (Ok(p), Ok(q)) => ssi_patch_pair_census(&p, &q, SSI_CENSUS_DEPTH),
+            (Err(refusal), _) | (_, Err(refusal)) => SsiPairCensus {
+                verdict: SsiPairVerdict::Refused(BooleanVolumeRefusal::from(refusal)),
+                fragments: 0,
+                sigma: None,
+            },
+        }
+    }
+
+    /// The public interaction-census entry (addendum section 18, second
+    /// block): compile both patch sets, build the CT-200 BVH candidate pairs,
+    /// and run the certified per-pair SSI verdict over every candidate. The
+    /// solver calls the same per-pair work only under `LOOK_TRACE`; the census
+    /// never influences a verdict.
+    pub fn ssi_regime_census(
+        a: &[VolumeRow],
+        b: &[VolumeRow],
+    ) -> Result<SsiRegimeCensus, BooleanVolumeRefusal> {
+        if a.is_empty() || b.is_empty() {
+            return Err(BooleanVolumeRefusal::MalformedPatch);
+        }
+        let a_parsed = parse_row_set(a)?;
+        let b_parsed = parse_row_set(b)?;
+        let a_hulls: Vec<super::atlas_bvh::HullBox> =
+            a_parsed.iter().map(patch_control_hull).collect();
+        let b_hulls: Vec<super::atlas_bvh::HullBox> =
+            b_parsed.iter().map(patch_control_hull).collect();
+        let a_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&a_hulls));
+        let b_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&b_hulls));
+        let (candidates, _) = candidate_pairs_visited(&a_bvh, &b_bvh);
+        let mut report = SsiRegimeCensus {
+            patches_a: a_parsed.len(),
+            patches_b: b_parsed.len(),
+            naive_pairs: a_parsed.len().saturating_mul(b_parsed.len()),
+            candidate_pairs: candidates.len(),
+            disjoint_pairs: 0,
+            transversal_pairs: 0,
+            refused_pairs: 0,
+            intersecting_pairs: 0,
+            fragments: 0,
+            per_pair_micros: Vec::with_capacity(candidates.len()),
+        };
+        for &(index_a, index_b) in &candidates {
+            let start = std::time::Instant::now();
+            let pair = ssi_patch_pair_census(
+                &a_parsed[index_a as usize],
+                &b_parsed[index_b as usize],
+                SSI_CENSUS_DEPTH,
+            );
+            report
+                .per_pair_micros
+                .push(start.elapsed().as_micros() as u64);
+            match pair.verdict {
+                SsiPairVerdict::Disjoint => report.disjoint_pairs += 1,
+                SsiPairVerdict::Transversal => {
+                    report.transversal_pairs += 1;
+                    report.intersecting_pairs += 1;
+                }
+                SsiPairVerdict::Refused(_) => report.refused_pairs += 1,
+            }
+            report.fragments += pair.fragments;
+        }
+        Ok(report)
+    }
+
     fn certify_boolean_volume_impl(
         a: &[VolumeRow],
         b: &[VolumeRow],
@@ -14320,6 +14671,49 @@ pub mod membership {
                 candidate_component_count(&candidates, a_parsed.len(), b_parsed.len()),
             ));
         }
+        // LP-ADM-2A SSI-regime census (addendum section 18, second block):
+        // trace-only per-candidate-pair SSI verdict histogram over the SAME
+        // CT-200 BVH candidate pairs -- the intersecting-pair count, the
+        // contact-fragment count and the per-pair wall distribution. It never
+        // influences a verdict.
+        if std::env::var_os("LOOK_TRACE").is_some() {
+            let mut disjoint = 0usize;
+            let mut transversal = 0usize;
+            let mut refused = 0usize;
+            let mut fragments = 0usize;
+            let mut micros: Vec<u64> = Vec::with_capacity(candidates.len());
+            for &(index_a, index_b) in &candidates {
+                let start = std::time::Instant::now();
+                let pair = ssi_patch_pair_census(
+                    &a_parsed[index_a as usize],
+                    &b_parsed[index_b as usize],
+                    SSI_CENSUS_DEPTH,
+                );
+                micros.push(start.elapsed().as_micros() as u64);
+                match pair.verdict {
+                    SsiPairVerdict::Disjoint => disjoint += 1,
+                    SsiPairVerdict::Transversal => transversal += 1,
+                    SsiPairVerdict::Refused(_) => refused += 1,
+                }
+                fragments += pair.fragments;
+            }
+            micros.sort_unstable();
+            let total: u64 = micros.iter().sum();
+            let median = micros.get(micros.len() / 2).copied().unwrap_or(0);
+            let max = micros.last().copied().unwrap_or(0);
+            super::look_trace(&format!(
+                "ssi_census candidate_pairs={} disjoint={} transversal={} refused={} intersecting_pairs={} fragments={} per_pair_us_total={} per_pair_us_median={} per_pair_us_max={}",
+                candidates.len(),
+                disjoint,
+                transversal,
+                refused,
+                transversal,
+                fragments,
+                total,
+                median,
+                max,
+            ));
+        }
         if sigma < TRANSVERSALITY_MIN {
             return Err(BooleanVolumeRefusal::TransversalityUncertified);
         }
@@ -14330,16 +14724,20 @@ pub mod membership {
         };
         super::record_hierarchy_stats(&hierarchy);
 
-        // Method item 6 / Amendment 1: the bbox sufficiency lemma. The gate
-        // is cheap and runs before the refinement, so a contaminated slab
-        // refuses promptly.
-        let (a_lo, a_hi) = control_bbox(&a_parsed);
-        let (b_lo, b_hi) = control_bbox(&b_parsed);
-        let bbox_margin = if options.enforce_bbox_certificate {
-            Some(extremes_survive(a_lo, a_hi, b_lo, b_hi)?)
+        // Method item 6 / Amendment 1: the bbox sufficiency lemma. The cheap
+        // coarse gate runs first; where it refuses `ExtremeSlabContaminated`
+        // the MEM-1 refined control-hull gate (judgement 1) retries on the
+        // tighter de Casteljau child hulls before the typed refusal fires.
+        let gate = if options.enforce_bbox_certificate {
+            Some(extremes_survive_with_hull(&a_parsed, &b_parsed)?)
         } else {
             None
         };
+        let (a_lo, a_hi) = match gate {
+            Some(outcome) => (outcome.bbox_lo, outcome.bbox_hi),
+            None => control_bbox(&a_parsed),
+        };
+        let bbox_margin = gate.map(|outcome| outcome.margin);
 
         // CT-100: the GLOBAL acceptance width is `relative_tolerance * |V(A)|`
         // (the landed relative band). The per-patch budget split is gone: every
