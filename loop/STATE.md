@@ -10,21 +10,21 @@ you are picking this up cold, read **this file, then
 `python loop/slot_status.py`** - nothing else.
 
 
-Updated 2026-09-16T19:37Z, operator cycle (HEAD 4ebfcde8). [operator 2026-09-16T19:37Z] **No landing this cycle.** All prior landings re-verified as ancestors: LP-ADM-1B merge 9ca4e99d, HYPERCAR-RECENSUS-R2 merge 36c85521, MEM-3 merge 4cac3166. HEAD unchanged at **4ebfcde8**. LOFT-1 (slot 3) FINISHED with a NON-DONE prose RESULT (r2, branch 7d6e70fb) recording a semantic deviation (union breakpoints + exact-Gauss flux) -> ESCALATED, do NOT land. The heartbeat dispatched **PROFILE-1-GENERAL-PLANAR-BOOLEAN** to slot 2 (pid 34696, live, 15:35:42 local); it holds `bd_bridge.rs`, re-serializing the LP-ADM-2 chain behind it.
+Updated 2026-09-16T20:00Z, operator cycle (HEAD 4ebfcde8). [operator 2026-09-16T20:00Z] **No landing this cycle.** All prior landings re-verified as ancestors: LP-ADM-1B merge 9ca4e99d, HYPERCAR-RECENSUS-R2 merge 36c85521, MEM-3 merge 4cac3166. HEAD unchanged at **4ebfcde8**. LOFT-1 (slot 3) FINISHED with a NON-DONE prose RESULT (r2, branch 7d6e70fb) recording a semantic deviation (union breakpoints + exact-Gauss flux) -> ESCALATED, do NOT land. **PROFILE-1-GENERAL-PLANAR-BOOLEAN** (slot 2, pid 34696) is RUNNING and progressing (events fresh); it holds `bd_bridge.rs`, keeping the LP-ADM-2 chain serialized behind it.
 
 ## Where we are
 
-**Program (operator measurement [operator 2026-09-16T19:37Z]).** LP-ADM-1B LANDED; MEM-3 SETTLED/LANDED; LP-ADM-1A LANDED; HYPERCAR-RECENSUS-R2 LANDED. LOFT-1 FINISHED/NON-DONE (r2 7d6e70fb, semantic deviations, do NOT land). FHC-G16 DONE_WITH_SPEC_GAP (do NOT land). LP-ADM-2-TOPOLOGY-FIRST registry row is now SUPERSEDED (main session); the staged chain 2A->2E is the route, 2A authored+READY but gated on `bd_bridge.rs`.
+**Program (operator measurement [operator 2026-09-16T20:00Z]).** LP-ADM-1B LANDED; MEM-3 SETTLED/LANDED; LP-ADM-1A LANDED; HYPERCAR-RECENSUS-R2 LANDED. LOFT-1 FINISHED/NON-DONE (r2 7d6e70fb, semantic deviations, do NOT land). FHC-G16 DONE_WITH_SPEC_GAP (do NOT land). LP-ADM-2-TOPOLOGY-FIRST registry row is now SUPERSEDED (main session); the staged chain 2A->2E is the route, 2A authored+READY but gated on `bd_bridge.rs`.
 
-- **PROFILE-1-GENERAL-PLANAR-BOOLEAN RUNNING** (slot 2, pid 34696, events <0.1 min fresh, branch at base 4ebfcde8). Dispatched by the heartbeat at 15:35:42 local. Its write_allow includes `truck123d/src/bd_bridge.rs` -> it holds that file; every other bd_bridge.rs packet (LP-ADM-2A..2E, SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B-PLANAR-REGION-BOOLEAN) is serialized behind it.
+- **PROFILE-1-GENERAL-PLANAR-BOOLEAN RUNNING** (slot 2, pid 34696, events fresh, branch at base 4ebfcde8). Its write_allow includes `truck123d/src/bd_bridge.rs` -> it holds that file; every other bd_bridge.rs packet (LP-ADM-2A..2E, SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B-PLANAR-REGION-BOOLEAN) is serialized behind it.
 - **LOFT-1-CERTIFIED-MULTISTATION FINISHED, NON-DONE** (slot 3, branch 7d6e70fb, RESULT written 15:15 local). RESULT `status` is a prose paragraph, not "DONE": r2 fixes the dev/quick disagreement and the bit-identity fixture, but the shared breakpoint set is the UNION (not the finest section's set alone) and the unified stack uses exact 5x5 Gauss flux. ESCALATED; do NOT land; it also writes bd_bridge.rs, now landed by 1B -> landing needs semantic hand-resolution.
-- **LP-ADM-2-TOPOLOGY-FIRST SUPERSEDED** (row flipped by main session after the heartbeat had dispatched it to slot 1; slot 1 FINISHED BLOCKED, no work). Stale dispatch claim released this cycle.
+- **LP-ADM-2-TOPOLOGY-FIRST SUPERSEDED** (row flipped by main session after the heartbeat had dispatched it to slot 1; slot 1 FINISHED BLOCKED, no work). Stale dispatch claim released in a prior cycle.
 - **FHC-G16 DONE_WITH_SPEC_GAP** (slot 0) - do NOT land, escalated.
 - **MEM-3-FUNNEL-ORDERING** (slot 4) - already landed; spurious re-dispatch, no code changes.
 - **LP-ADM-2A/2B/2C/2D/2E + SPLINE-TRIM-EXTRUDE-ADMIT + FHC-B-PLANAR-REGION-BOOLEAN READY**: all clash with RUNNING PROFILE-1 on `truck123d/src/bd_bridge.rs` (not dispatchable until it clears).
-- **RG-23/RG-9 READY but packetless** (`loop/packets/RG-23-*.md`, `RG-9-*.md` ABSENT) -> gen_packet --check fails ("ANCHOR CHECK FAILED", file missing); not dispatchable without authoring.
+- **RG-23/RG-9 READY but packetless** (`loop/packets/RG-23-*.md`, `RG-9-*.md` ABSENT, re-confirmed by glob this cycle) -> gen_packet --check fails (file missing); not dispatchable without authoring.
 
-**Board (re-derived by command, [operator 2026-09-16T19:37Z]).** 1 RUNNING / 7 finished / 8 slots:
+**Board (re-derived by command, [operator 2026-09-16T20:00Z]).** 1 RUNNING / 7 finished / 8 slots:
 
 - slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP - escalated, do NOT land.
 - slot 1 FINISHED LP-ADM-2-TOPOLOGY-FIRST (SUPERSEDED) BLOCKED, no work - do not land.
@@ -35,9 +35,9 @@ Updated 2026-09-16T19:37Z, operator cycle (HEAD 4ebfcde8). [operator 2026-09-16T
 
 **Landable now: NONE** (LOFT-1 NON-DONE/escalated; FHC-G16 SPEC_GAP; LP-ADM-2 monolith BLOCKED/SUPERSEDED; MEM-3 already landed).
 
-**Dispatch [operator 2026-09-16T19:37Z].** `dispatch_ready.py --dry-run --max-workers=4` = 1 running / 4 free, **dispatched 0**: LP-ADM-2A..2E, SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B, RG-23, RG-9 all clash with RUNNING PROFILE-1 on `truck123d/src/bd_bridge.rs`. Did NOT run live (heartbeat 39096 owns dispatch; manual+heartbeat = the documented double-dispatch race). cargoq alive.
+**Dispatch [operator 2026-09-16T20:00Z].** `dispatch_ready.py --dry-run --max-workers=4` = 1 running / 4 free, **dispatched 0**: LP-ADM-2A..2E, SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B, RG-23, RG-9 all clash with RUNNING PROFILE-1 on `truck123d/src/bd_bridge.rs`. Did NOT run live (heartbeat 39096 owns dispatch; manual+heartbeat = the documented double-dispatch race). cargoq alive.
 
-**Health [operator 2026-09-16T19:37Z].** heartbeat exactly 1 (39096); watchdog alive (33964 + wrapper 34616); cargoq alive (`{"ok": true, "queued": 0, "running": false}`; server 31636 + wrapper 13276); runner alive (29476). Disk **12.05 GB** at first check -> `janitor ensure --need 15` reclaimed ~0.4 GB -> **12.47 GB** (above the 8 GB new_slot floor, below the 15 GB goal; `C:\Dumps` remains outside the janitor's set). RAM **3.98 GB free** (above the 3 GB floor). No `%TEMP%/look-verify-baseline-*` leaks. `fallback.log` tail old (11:56Z DIRECT entries) - no new bypass. AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
+**Health [operator 2026-09-16T20:00Z].** heartbeat exactly 1 (39096); watchdog alive (33964 + wrapper 34616); cargoq alive (`{"ok": true, "queued": 0, "running": false}`; server 31636 + wrapper 13276). Disk **11.0 GB** at first check -> `janitor ensure --need 15` reclaimed ~0.3 GB -> **11.2 GB** (above the 8 GB new_slot floor, below the 15 GB goal; `C:\Dumps` remains outside the janitor's set). RAM **3.75 GB free** (above the 3 GB floor). No `%TEMP%/look-verify-baseline-*` leaks. AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
 
 **Next cycle.** Re-derive the board. TOP: LOFT-1 adjudication (semantic deviation + bd_bridge.rs seam vs landed 1B) is main-session work and is the binding constraint. On PROFILE-1 FINISHED: adjudicate normally; once its hold clears, LP-ADM-2A dispatches first (gates the chain), then 2B->2E, SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B. Do NOT land LOFT-1/FHC-G16/MEM-3. Watch disk (below the 15 GB goal; `C:\Dumps` is the lever) and RAM.
 
@@ -146,7 +146,7 @@ Updated 2026-09-16T19:37Z, operator cycle (HEAD 4ebfcde8). [operator 2026-09-16T
 
 ## The parallelism picture
 
-One worker runs (PROFILE-1 on `bd_bridge.rs` [operator 2026-09-16T19:37Z]), and
+One worker runs (PROFILE-1 on `bd_bridge.rs` [operator 2026-09-16T20:00Z]), and
 the heartbeat refills freed slots. The `bd_bridge.rs` queue: LP-ADM-1A (LANDED)
 -> MEM-3 (LANDED) -> LP-ADM-1B (LANDED 9ca4e99d) -> LOFT-1 (FINISHED/NON-DONE,
 escalated do-not-land) -> PROFILE-1 (RUNNING, holds the file) -> LP-ADM-2A
