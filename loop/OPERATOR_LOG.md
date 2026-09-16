@@ -12594,3 +12594,15 @@ Health sweep:
 - STATE (step 6): prepended the [operator 2026-09-16T00:37Z] block under "Where we are" + a matching bullet group under "State of the machine, as left"; updated the Updated line.
 - Did NOT touch: slot 0 FHC-G16 residue, slot 2/3/4/5/6/7 residue, cargoq, heartbeat, watchdog, or the untracked scratch/benchmark files.
 - Leaving: HEAD 1c4ef506 + this STATE/log bookkeeping commit.
+
+## [operator 2026-09-16T00:59Z] cycle report
+- AWAY_MODE ON (`loop/AWAY_MODE` exists); MAIN_SESSION_ACTIVE absent -> operator legitimately ran.
+- Board on entry: **1 RUNNING** (slot 1 CT-500-INTEGRATION pid 22244, events fresh ~9 min, changed=0, @ca33835f = base; opencode pid 32996 + python 34736 + powershell 19716 children live); slot 2 IDLE CT-406 landed residue (no RESULT); slots 0 (FHC-G16 DONE_WITH_SPEC_GAP, do-not-land, carried), 3/4/5/6/7 FINISHED landed residue. HEAD ca33835f.
+- LANDABLE (step 2): **NONE.** `git merge-base --is-ancestor` exit 0 for every finished worker commit (3b7dd531 CT-402C, 63c212cd CT-404, 706a6737 FHC-G15, d6f22417 CT-310, 4e490f63 CT-406, cabfb334 CT-403A, 47775c5c CT-403D, 5bb8e72a CT-403C). Slot 0 RESULT is DONE_WITH_SPEC_GAP (not DONE) -> not landable, carried.
+- UNBLOCK (step 3): **NONE.** Slot 1 is progressing (don't touch); slot 2 is landed residue, not an IDLE/DEAD worker. No APIError 402, no QUESTION.
+- REGISTRY (step 4): re-derived READ-ONLY: 395 unique, last-wins = 303 DONE / 80 READY / 10 BLOCKED / 2 SUPERSEDED. **No mechanical flip:** BG-CK-SPLINE-CENSUS (dep BG-CK-P0-PREVALENCE DONE) is owner-cancelled; DEF-TESS-ANALYTIC-SEAM (needs DEF-VENDOR-FIXTURES READY), DEF-SEEDRAY-B (needs DEF-SEEDRAY-A READY), TOR-C (needs ADM-001/002 READY) all have unlanded deps; the rest are needs=[]/None owner/semantic parked. RG-23/RG-9 anchor-fail = packet files ABSENT (not a count fix) -> carried escalation. NOT edited.
+- DISPATCH (step 5): did NOT run live (heartbeat 32432 owns dispatch; manual+heartbeat = the documented double-dispatch race). `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (1 running, 6 free); dispatched 0`; only RG-23/RG-9 ANCHOR CHECK FAILED (packet files absent).
+- HEALTH (step 1): heartbeat exactly 1 (32432, last cycle `dispatched 0`); watchdog 1 logical (32436 parent of 19740; watchdog.log ACTION reclaimed 1.8 GB at loop/slots/4/target 20:47 local); operator_runner 30716; cargoq UP idle (server pid 39480; ping ok queued 0 running false); disk 9.4 GB free (above 8 floor, below 15 goal); RAM 3.00 GB (at the 3 GB floor, 1 worker resident); no `%TEMP%/look-verify-baseline-*` leaks; `loop/claims/` holds CT-103/FHC-G16 (stale, landed) + CT-500 (live).
+- STATE (step 6): prepended the [operator 2026-09-16T00:59Z] block under "Where we are"; updated the Updated line.
+- Did NOT touch: slot 1's live worker, slot 0 FHC-G16 residue, slots 2/3/4/5/6/7 residue, cargoq, heartbeat, watchdog, or the untracked scratch/benchmark files.
+- Leaving: HEAD ca33835f + this STATE/log bookkeeping commit. CT-500 is the last packet; land it next cycle when it FINISHES.

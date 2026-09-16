@@ -9,7 +9,7 @@ you are picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-16, operator cycles (CT-403C + CT-403D landed; Wave-4 tube chain complete; CT-500 integration is the only remaining packet).
+Updated 2026-09-16T00:59Z, operator cycles (Wave-4 tube chain complete; CT-500-INTEGRATION running on slot 1 - the only remaining packet).
 Read the operator blocks below first — the machine has been running autonomously.
 
 
@@ -74,6 +74,25 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    symbolic audit (retrodiction + deliberate-gap proofs) when A lands.
 
 ## Where we are
+
+> LATEST GROUND TRUTH [operator 2026-09-16T00:59Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **0 landed this
+> cycle; nothing landable.** **CT-500-INTEGRATION is RUNNING on slot 1** (pid 22244, events fresh ~9 min,
+> changed=0, branch @ca33835f = base; the one-verify acceptance battery, the only remaining packet). Board:
+> 1 RUNNING; slot 2 IDLE CT-406 landed residue; slots 0 (FHC-G16 DONE_WITH_SPEC_GAP, do-not-land, carried),
+> 3/4/5/6/7 FINISHED landed residue. **LANDABLE: NONE** - every worker commit is an ancestor of HEAD
+> (`git merge-base --is-ancestor` exit 0 for 3b7dd531/63c212cd/706a6737/d6f22417/4e490f63/cabfb334/47775c5c/5bb8e72a).
+> **UNBLOCK: NONE** - slot 1 progressing (opencode + python children live); slot 2 is landed residue, not a stuck
+> worker. **REGISTRY (read-only, no flips):** 395 unique, last-wins: 303 DONE / 80 READY / 10 BLOCKED /
+> 2 SUPERSEDED. The 10 BLOCKED rows are owner/semantic parked or have deps still READY (BG-CK-P0-PREVALENCE is
+> DONE but BG-CK-SPLINE-CENSUS is owner-cancelled; DEF-TESS-ANALYTIC-SEAM/DEF-SEEDRAY-B/TOR-C deps are READY,
+> not landed) -> no mechanical flip. **DISPATCH (step 5): did NOT run live** (heartbeat 32432 owns dispatch;
+> manual+heartbeat = the documented double-dispatch race). `dispatch_ready --dry-run --max-workers=4` =
+> `slots: 8 (1 running, 6 free); dispatched 0`; only RG-23/RG-9 are anchor-fail (packet files ABSENT, carried).
+> **HEALTH:** heartbeat exactly 1 (32432, last cycle `dispatched 0`); watchdog 1 logical (32436 parent of 19740;
+> reclaimed slot-4 target 1.8 GB at 20:47 local); operator_runner 30716; cargoq UP idle (39480, ping ok, queued 0,
+> running false); disk 9.4 GB free (above 8 floor, below 15 goal); RAM 3.00 GB (at the 3 GB floor, one worker
+> resident); no `%TEMP%/look-verify-baseline-*` leaks. Next cycle: poll CT-500; when it FINISHES (AWAY_MODE
+> skipped-commit class likely), land it and run the one-verify acceptance battery.
 
 > LATEST GROUND TRUTH [operator 2026-09-16T00:37Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed
 > this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
