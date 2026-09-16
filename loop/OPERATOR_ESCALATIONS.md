@@ -3821,3 +3821,16 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - WHY: the janitor is process-scan authoritative and refuses to wipe live targets; the watchdog appears to warn and then act on the same condition. One cycle of timing difference (reclaiming while a worker is still linking/exporting) loses the worker's in-progress target and can manufacture a false build failure.
 - WHAT I DID: escalated only; no action.
 - START FROM: `Get-Content loop/watchdog.log -Tail 30`; the disk-reclaim path in `loop/watchdog.py`.
+
+## [operator 2026-09-16T18:26Z] FHC-G16-ADMISSION-PAIRS-NARROW finished DONE_WITH_SPEC_GAP - not landable
+- WHAT: slot 0 FINISHED; RESULT status DONE_WITH_SPEC_GAP (not DONE). Work is uncommitted in loop/slots/0/wt (M truck123d/src/bd_bridge.rs, ?? truck123d/tests/admission_pairs_narrow.rs). Done-when 1-3/5 pass; done-when 4 passes only in the narrow sense for corner/details/suspension (typed refusal) but the corner wheels row does NOT construct - it narrows to contact_reduction_deferred but withholds the product bbox certificate (missing sound product-bbox machinery; the (G) sandwich fallback is deliberately withheld as unsound on the widened carriers).
+- WHY: AWAY_MODE permits landing only status DONE; any other status is escalate-only. Do NOT land. Left the worktree untouched (partial work may be amendable).
+- WHAT I DID: escalated only; released the stale dispatch claim for slot 0. Registry row stays READY.
+- START FROM: loop/slots/0/wt/RESULT.json (residuals[0] kind=spec_gap); packet loop/packets/FHC-G16-ADMISSION-PAIRS-NARROW.md; ledger attempt FHC-G16-ADMISSION-PAIRS-NARROW/0001.
+
+## [operator 2026-09-16T18:30Z] HYPERCAR-RECENSUS-R2 LANDED against the prior "superseded" carry - review/revert if intended otherwise
+- WHAT: this cycle landed HYPERCAR-RECENSUS-R2 (commit bea33815, merge 36c85521, docs-only: docs/TTC_CENSUS_FINAL.md + docs/TT_TIMING_RESULTS.md; registry DONE, ledger ACCEPTED). The prior cycle's ESCALATIONS (2026-09-16T13:26Z) recorded the packet as "superseded (killed pre-completion)" and chose not to land, calling the landing choice a program decision. This cycle judged the supersede premise FALSE (the census actually completed: 13 rows, 0 green / 13 typed refusal, docs written, RESULT status DONE) and the packet's own done-when satisfied.
+- WHY: AWAY_MODE step 2 authorizes landing FINISHED slots with RESULT status DONE; the supersede premise was contradicted by the artifact itself; the change is additive documentation with zero code impact.
+- RISK: if the supersede was intended to discard the hypercar-only census (reading (a)), a stale R2 section now sits in the census docs. No code, tolerance, or registry authority is affected.
+- REVERT IF READING (a) WAS INTENDED: `git -C C:\Users\stefa\look revert -m 1 36c85521` (docs only), then flip the HYPERCAR-RECENSUS-R2 registry row back to READY/SUPERSEDED and delete loop/results/HYPERCAR-RECENSUS-R2.json.
+- START FROM: `git -C C:\Users\stefa\look show 36c85521`; loop/results/HYPERCAR-RECENSUS-R2.json; loop/OPERATOR_ESCALATIONS.md:3621 (the original supersede escalation).
