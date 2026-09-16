@@ -767,3 +767,49 @@ p50. `wall` is seconds; the three bridge columns are milliseconds.
    `cargo`/`rustc`/test process; the release build preceded the series and no
    concurrent door run was made. No contended measurement was recorded.
 
+# HYPERCAR-RECENSUS-R2 — hypercar re-census (zero green rows; no kernel timing column)
+
+The hypercar re-census (`docs/TTC_CENSUS_FINAL.md`, `HYPERCAR-RECENSUS-R2`)
+re-ran all 13 hypercar manifest rows through the kernel door at this worktree
+HEAD (`273082dd`), release-built `truck123d` staged as `truck123d.pyd` (kernel
+door `door_version 3`), one fresh Python process per row, serial, 120 s cap.
+**Zero hypercar rows are green under the kernel-internal predicate** — all 13
+refuse typed before any kernel geometry fact exists — so **no hypercar row
+carries a kernel timing column** and no timing series (raw wall samples + bridge
+`construct_ms`/`facts_ms`/`mesh_ms`, p50 of 5 runs) is published for the family.
+The standing Falcon-Heavy and F1 timing content above is unchanged; the F1
+kernel timing column likewise stays closed row by row.
+
+The single-run wall times below are **diagnostics of the refusal path only**
+(they gate nothing and are not a published latency series); each is one fresh
+door process at the 120 s cap.
+
+| row | R2 verdict | wall (s) | refusal code | first blocking carrier |
+|---|---|---:|---|---|
+| hypercar/wheels | typed-refusal | 4.538 | `E_UNSUPPORTED_ENVELOPE` | `spline_loft` (facts phase) |
+| hypercar/aero | typed-refusal | 0.355 | `E_UNSUPPORTED_ENVELOPE` | `trim_prism*trim_prism` (boolean) |
+| hypercar/body | typed-refusal | 5.567 | `E_UNSUPPORTED_ENVELOPE` | `spline_loft*spline_loft` (boolean) |
+| hypercar/brakes | typed-refusal | 0.122 | `E_UNSUPPORTED_ENVELOPE` | `section_prism*section_prism` (boolean) |
+| hypercar/chassis | typed-refusal | 4.187 | `E_UNSUPPORTED_ENVELOPE` | `spline_loft*spline_loft` (boolean) |
+| hypercar/details | typed-refusal | 0.145 | `E_UNSUPPORTED_ENVELOPE` | `spline_loft*box` (boolean) |
+| hypercar/glazing | typed-refusal | 1.822 | `E_UNSUPPORTED_ENVELOPE` | `spline_loft*spline_loft` (boolean) |
+| hypercar/hinge | typed-refusal | 0.115 | `E_UNSUPPORTED_ENVELOPE` | `spline_loft*cylinder` (boolean) |
+| hypercar/interior | typed-refusal | 0.117 | `E_UNSUPPORTED_ENVELOPE` | `trim_prism` (extrude) |
+| hypercar/lighting | typed-refusal | 51.099 | `E_NESTING_INVALID` | `face_boolean` (boolean) |
+| hypercar/powertrain | typed-refusal | 0.119 | `E_UNSUPPORTED_ENVELOPE` | `spline_loft*spline_loft` (boolean) |
+| hypercar/suspension_front | typed-refusal | 0.121 | `E_UNSUPPORTED_ENVELOPE` | `face_boolean` (boolean) |
+| hypercar/suspension_rear | typed-refusal | 0.529 | `E_UNSUPPORTED_ENVELOPE` | `spline_loft*spline_loft` (boolean) |
+
+Findings — stop-condition record (HYPERCAR-RECENSUS-R2):
+
+1. **No hypercar row is green**, so no kernel timing column is opened for the
+   family. The census's timing statement is that the kernel timing column stays
+   closed row by row until a hypercar row certifies under the kernel-internal
+   predicate.
+2. **All 13 rows refuse typed**, so no bridge `construct_ms`/`facts_ms`/
+   `mesh_ms` series exists to record (those columns are only defined on a
+   constructed facts row). The wall times above are the refusal-path diagnostics.
+3. **Quiet-window stop condition**: the runs were serial with no concurrent
+   `cargo`/`rustc`/test process; the release build preceded the series and no
+   concurrent door run was made. No contended measurement was recorded.
+

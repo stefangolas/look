@@ -325,3 +325,124 @@ go green; eight FH rows joined the green set, none left it.
   content is unchanged).
 - A3 `grep -c 'kernel-internal' docs/MONO_CLOSURE_BOOKING.md` = 1 — holds
   (read-only).
+
+# HYPERCAR-RECENSUS-R2 — hypercar re-census at the current HEAD
+
+The R3 census above (`TTC-RECENSUS-F1-R3`) ran the 13 hypercar rows **before**
+the door-vocabulary fixes (`DOOR-CIRCLE-FLIP`, `DOOR-PARTIAL-ARC-FLIP`,
+`AUTHOR-CENSUS-NAMES`) and before `MEM-1`, so the family's recorded state was
+stale. The 2026-09-16 delta probe showed several hypercar DNFs re-classify
+(`wheels` reached the kernel, `details`/`hinge`/`powertrain` refuse typed). This
+section re-runs **all 13 hypercar rows fresh at HEAD `273082dd`** and records the
+R2 verdicts. It supersedes the R3 hypercar table for the family's current state.
+
+## Method (R2)
+
+One fresh Python process per row, serial, quiet machine, **120 s cap** per row,
+over the release-built `truck123d` at this HEAD
+(`cargo build --release -p truck123d --locked`, green, 5m55s; the release
+`truck123d.dll` staged as `truck123d.pyd` beside the 3.14 interpreter). The
+release build happened **once**. Each row ran the packet command verbatim:
+
+```console
+python corpus/ttc/door.py --engine truck <tree> <module> <entry> <args> <stl>
+```
+
+Verdict predicate is the kernel-internal one, unchanged from R3: **GREEN =
+kernel constructs + volume certificate bracket present + `solid_count`
+constructive + `bbox` carrier-derived + mesh emits.** A typed refusal is recorded
+verbatim with its FHC-G7 `refusal_code`/`verb`/`carrier`/`phase`; a DNF is
+recorded with its failure kind. **OCC deltas are diagnostics only and gate
+nothing** — no OCC process ran, and the recorded references stand as
+diagnostics. No kernel code, corpus tree, tolerance or manifest entry was
+changed; no concurrent door runs were made.
+
+## Machine / environment (R2 run)
+
+- Windows x86_64 (win32), measured 2026-09-16 in a quiet window.
+- Python 3.14.3; release-built `truck123d` at HEAD `273082dd`, kernel door
+  `door_version 3`.
+- Worktree HEAD `273082dd`, branch `packet/HYPERCAR-RECENSUS-R2`.
+
+## Census verdict table — 13 hypercar rows (R2)
+
+`R3 verdict` is the row's verdict in the R3 hypercar table above; `delta` is the
+R2−R3 move.
+
+| row | R2 verdict | carrier / reason (verbatim) | R3 verdict | delta |
+|---|---|---|---|---|
+| hypercar/wheels | typed-refusal | `kernel refusal: unsupported_envelope` (facts-phase `spline_loft` carrier; `verb=None`, `phase=facts`, via `_facts`) | DNF (`module 'bd' has no attribute 'RegularPolygon'`) | DNF → typed-refusal |
+| hypercar/aero | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `fuse` of `trim_prism*trim_prism`; `phase=admission`) | typed-refusal (`kernel refusal: empty`, `case empty`) | typed (message/carrier changed) |
+| hypercar/body | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `cut` of `spline_loft*spline_loft`; `phase=admission`) | typed-refusal | unchanged class |
+| hypercar/brakes | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `fuse` of `section_prism*section_prism`; `phase=admission`) | typed-refusal (`revolve needs a closed profile`) | typed (message/carrier changed) |
+| hypercar/chassis | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `fuse` of `spline_loft*spline_loft`; `phase=admission`) | typed-refusal | unchanged class |
+| hypercar/details | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `cut` of `spline_loft*box`; `phase=admission`) | DNF (`'Face' object has no attribute 'faces'`) | DNF → typed-refusal |
+| hypercar/glazing | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `cut` of `spline_loft*spline_loft`; `phase=admission`) | typed-refusal | unchanged class |
+| hypercar/hinge | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `cut` of `spline_loft*cylinder`; `phase=admission`) | DNF (`module 'bd' has no attribute 'Align'`) | DNF → typed-refusal |
+| hypercar/interior | typed-refusal | `kernel refusal: unsupported_envelope` (extrude `trim_prism`; `phase=admission`, payload envelope `construct_refused`) | typed-refusal | unchanged class |
+| hypercar/lighting | typed-refusal | `a planar profile boolean whose contours are not strictly nested is not a kernel-engine row` (`E_NESTING_INVALID`; boolean `cut` `face_boolean`; `phase=admission`) | DNF (`'Face' object has no attribute 'faces'`) | DNF → typed-refusal |
+| hypercar/powertrain | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `fuse` of `spline_loft*spline_loft`; `phase=admission`) | DNF (`module 'bd' has no attribute 'RectangleRounded'`) | DNF → typed-refusal |
+| hypercar/suspension_front | typed-refusal | `a planar profile boolean outside the recorded two-contour section is not a kernel-engine row` (`E_UNSUPPORTED_ENVELOPE`; boolean `fuse` `face_boolean`; `phase=admission`) | DNF (`'Plane' object has no attribute 'origin'`) | DNF → typed-refusal |
+| hypercar/suspension_rear | typed-refusal | `kernel refusal: unsupported_envelope` (boolean `fuse` of `spline_loft*spline_loft`; `phase=admission`) | DNF (`'Edge' object has no attribute 'edge'`) | DNF → typed-refusal |
+
+Verdict counts: **green 0, typed-refusal 13, DNF 0** (13 rows). The R3 hypercar
+counts were **green 0, typed-refusal 6, DNF 7**.
+
+## Delta against R3
+
+- **Seven previously-DNF rows re-classified to typed refusal** after the
+  vocabulary fixes: `wheels` (the `RegularPolygon` name gap closed; the row now
+  constructs through the tyre/rim/hub/spoke/arch-flare path and refuses typed at
+  its first non-canonical `spline_loft` fact), `details` (the `Face.faces`
+  selection gap closed; refuses at a `spline_loft*box` boolean), `hinge` (the
+  `Align` name gap closed; refuses at a `spline_loft*cylinder` boolean),
+  `lighting` (the `Face.faces` gap closed; refuses typed at its planar profile
+  boolean, `E_NESTING_INVALID`), `powertrain` (the `RectangleRounded` name gap
+  closed; refuses at a `spline_loft*spline_loft` boolean),
+  `suspension_front` (the `Plane.origin` data-row gap closed; refuses at its
+  planar profile boolean) and `suspension_rear` (the `Edge.edge` data-row gap
+  closed; refuses at a `spline_loft*spline_loft` boolean). The seven drop-in
+  name/data-row DNFs are gone; every hypercar row now dies with a **typed,
+  self-describing refusal**.
+- **Two previously-typed rows changed their verbatim carrier**: `aero` moved
+  from the R3 `case empty` to `unsupported_envelope` at a
+  `trim_prism*trim_prism` boolean, and `brakes` moved from
+  `revolve needs a closed profile` to `unsupported_envelope` at a
+  `section_prism*section_prism` boolean. Both are the FHC-G7-mapped standard
+  refusal on the row's actual first blocking verb.
+- **No hypercar row is green.** The dominant remaining carriers are the
+  multi-station spline loft (`spline_loft*spline_loft` on `body`, `chassis`,
+  `glazing`, `powertrain`, `suspension_rear`; `spline_loft*box`/`*cylinder` on
+  `details`/`hinge`; a lone `spline_loft` fact on `wheels`), the trim-prism
+  extrude (`interior`, and the `trim_prism*trim_prism` boolean on `aero`), the
+  section-prism boolean (`brakes`) and the planar profile boolean
+  (`lighting`, `suspension_front`). These are the same open-carrier classes the
+  R3 F1 rows and the `SURVEY-DOOR-ENVELOPE` survey booked; the vocabulary fixes
+  moved the family from **untyped DNF** to **honest typed refusal**, not to
+  green.
+
+## Findings (R2)
+
+1. **The hypercar family is fully typed now.** R3 recorded 6 typed refusals and
+   7 drop-in name/data-row DNFs; R2 records 13 typed refusals and 0 DNF. The
+   seven DNF rows re-classified after the door-vocabulary fixes
+   (`AUTHOR-CENSUS-NAMES` and the data-row attribute work); the family carries
+   no untyped failure.
+2. **The DNF→typed move is a verdict-class improvement, not a green.** No
+   hypercar row constructs to kernel facts: every row refuses typed before any
+   kernel geometry fact exists, so the family's green set stays empty.
+3. **The remaining blockers are the family's known carriers.** The multi-station
+   smooth/band loft, the trim-prism extrude and the planar-profile boolean are
+   the R3-booked open classes (`SURVEY-DOOR-ENVELOPE` classes
+   `LOFT_MULTISTATION` / `OTHER`); the vocabulary fixes did not admit them.
+4. **An honest refusal is the outcome.** Every row is recorded with its
+   verbatim message, `refusal_code`, `verb`, `carrier` and `phase`; nothing was
+   tuned and no tolerance was stretched.
+
+## Anchors (R2)
+
+- A1 `grep -cE 'hypercar/' docs/TTC_CENSUS_FINAL.md` ≥ 13 — holds at filing
+  (see `RESULT.json` for the measured count).
+- The standing R3 anchors A1 (`grep -c '"id"' corpus/ttc/MANIFEST.json` = 54),
+  A2 (`grep -c median docs/TT_TIMING_RESULTS.md` = 21) and A3 are unchanged;
+  the manifest and the timing doc's standing content were not touched.
