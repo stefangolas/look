@@ -101,7 +101,15 @@ MEM-2/GATE-WIDEN HEAD; A3=1 facade.rs; A4=1). Re-measure at dispatch.
    over.
 5. `cargo fmt -p truck123d -- --check`; `cargo clippy -p truck123d
    --lib --locked` clean on the diff.
-6. `RESULT.json` at the worktree root.
+6. **Interaction census recorded** (LP-ADM-1A addendum section 18):
+   for `f1/monocoque` and `f1/engine_cover`, the door probe RESULT
+   additionally reports the compiled patch counts (N_A, N_B), the
+   naive pair count, the AABB candidate-pair count after BVH
+   traversal, and the candidate interaction-component estimate. Cheap
+   instrumentation only — no architecture change in this packet; the
+   census decides whether the topology-first route
+   (LP-ADM-2-TOPOLOGY-FIRST) applies to these rows.
+7. `RESULT.json` at the worktree root.
 
 ## House rules
 
