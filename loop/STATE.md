@@ -9,7 +9,7 @@ you are picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-16T01:21Z, operator cycles (Wave-4 tube chain complete; CT-500-INTEGRATION still running on slot 1 - the only remaining packet).
+Updated 2026-09-16T01:44Z, operator cycles (Wave-4 tube chain complete; CT-500-INTEGRATION still running on slot 1 - the only remaining packet).
 Read the operator blocks below first — the machine has been running autonomously.
 
 
@@ -74,6 +74,26 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    symbolic audit (retrodiction + deliberate-gap proofs) when A lands.
 
 ## Where we are
+
+> LATEST GROUND TRUTH [operator 2026-09-16T01:44Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **0 landed this
+> cycle; nothing landable.** **CT-500-INTEGRATION still RUNNING on slot 1** (worker cmd 22244 -> opencode 32996
+> live; cargoq server executing its `cargo test -p truck123d --lib --tests --locked --no-fail-fast` since
+> 01:21:35Z, cwd `loop/slots/1/wt`, 0 rustc live = test binaries executing; slot events ~22 min old because the
+> run is long/blocking - not stalled). Board: 1 RUNNING; slot 2 IDLE CT-406 landed residue; slots 0 (FHC-G16
+> DONE_WITH_SPEC_GAP, do-not-land, carried), 3/4/5/6/7 FINISHED landed residue. **LANDABLE: NONE** -
+> `git merge-base --is-ancestor` exit 0 for every finished worker commit
+> (3b7dd531/63c212cd/706a6737/d6f22417/4e490f63/cabfb334/47775c5c/5bb8e72a/40c897bf). **UNBLOCK: NONE** - slot 1
+> progressing, slot 2 is landed residue. **REGISTRY (read-only, no flips):** 395 unique, last-wins: 303 DONE / 80
+> READY / 10 BLOCKED / 2 SUPERSEDED; every BLOCKED row is owner/semantic parked (needs=[]/None) or needs a still-
+> READY dep (DEF-VENDOR-FIXTURES/DEF-SEEDRAY-A/ADM-001/002) -> no mechanical flip. **DISPATCH (step 5): did NOT
+> run live** (heartbeat 32432 owns dispatch; manual+heartbeat = the documented double-dispatch race).
+> `dispatch_ready --dry-run --max-workers=4` = `slots: 8 (1 running, 6 free); dispatched 0`; only RG-23/RG-9 are
+> anchor-fail (packet files ABSENT, carried). **HEALTH:** heartbeat exactly 1 (32432); watchdog 1 logical (32436
+> parent of 19740, lock 19740); operator_runner 30716; cargoq UP (running slot 1's lib+tests job, queued 0); disk
+> entered at **6.6 GB (BELOW the 8 GB floor)** -> `janitor ensure --need 8` reclaimed ~4.5 GB -> **10.81 GB free**
+> (above floor, below 15 goal); RAM 3.27 GB free (above 3 floor); no `%TEMP%/look-verify-baseline-*` leaks; claims
+> CT-103/FHC-G16 stale-landed + CT-500 live. Next cycle: poll CT-500; when it FINISHES (AWAY_MODE skipped-commit
+> class likely), land it and record the one-verify acceptance battery.
 
 > LATEST GROUND TRUTH [operator 2026-09-16T01:21Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **0 landed this
 > cycle; nothing landable.** **CT-500-INTEGRATION still RUNNING on slot 1** (worker cmd 22244 -> opencode 32996
@@ -1679,6 +1699,24 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-16T01:44Z] board: 1 RUNNING (slot 1 CT-500-INTEGRATION pid 22244, opencode 32996 live,
+  cargoq running its `--lib --tests --no-fail-fast` job) / 8 slots (0-7) / 0 landed-this-cycle / 0 unblocked /
+  0 dispatched-live (heartbeat owns it); HEAD `d5e2f08a` + this bookkeeping commit.
+- [operator 2026-09-16T01:44Z] landable remaining: NONE (all finished worker commits are ancestors of HEAD;
+  slot 0 FHC-G16 DONE_WITH_SPEC_GAP, do-not-land, carried).
+- [operator 2026-09-16T01:44Z] unblock: NONE (slot 1 progressing on the long acceptance battery; slot 2 is
+  landed residue).
+- [operator 2026-09-16T01:44Z] registry: re-derived READ-ONLY 395 unique = 303 DONE / 80 READY / 10 BLOCKED /
+  2 SUPERSEDED; no mechanical BLOCKED->READY flip. NOT edited.
+- [operator 2026-09-16T01:44Z] dispatch: did NOT run live (heartbeat 32432 owns it); dry-run
+  `slots: 8 (1 running, 6 free); dispatched 0`; RG-23/RG-9 anchor-fail (packet files absent).
+- [operator 2026-09-16T01:44Z] health: heartbeat exactly 1 (32432); watchdog 1 logical (32436/19740); cargoq
+  UP (running slot 1's lib+tests job, queued 0); disk entered at 6.6 GB (below the 8 GB floor) ->
+  `janitor ensure --need 8` reclaimed ~4.5 GB -> 10.81 GB free; RAM 3.27 GB free. AWAY_MODE on;
+  MAIN_SESSION_ACTIVE absent. No `%TEMP%/look-verify-baseline-*` leaks.
+- [operator 2026-09-16T01:44Z] DIRT carried: `D loop/MAIN_SESSION_ACTIVE`, `M loop/cargoq/server.log`;
+  untracked `benchmarks/*`, `loop/baselines/*`, `scratch/*`, `loop/target-shared/`, `loop/nightly_ops/*`.
 
 - [operator 2026-09-16T01:21Z] board: 1 RUNNING (slot 1 CT-500-INTEGRATION pid 22244, opencode 32996 live,
   cargoq running its atlas_acceptance job) / 8 slots (0-7) / 0 landed-this-cycle / 0 unblocked / 0
