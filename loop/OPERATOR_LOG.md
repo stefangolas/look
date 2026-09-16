@@ -12571,3 +12571,14 @@ Health sweep:
 - STATE (step 6): prepended the [operator 2026-09-15T23:52Z] block under "Where we are"; updated the Updated line.
 - Did NOT touch: any live worker (none), slot 0 FHC-G16 residue, slot 3/4 residue, cargoq, heartbeat, watchdog, or the many untracked scratch/benchmark files.
 - Leaving: HEAD 438341d9 + this STATE/log/escalation commit.
+
+## [operator 2026-09-16T00:15Z] cycle report
+- AWAY_MODE ON; MAIN_SESSION_ACTIVE absent; operator legitimately ran.
+- Board on entry: 0 RUNNING, 8 FINISHED residue (slot 1 CT-403C DONE skipped-commit with untracked trace_tube.rs + tests; slot 2 IDLE CT-406 landed residue); heartbeat exactly 1 (32432, last cycle 20:13:01 local `dispatched 0`); watchdog 1 logical (32436 parent of 19740); operator_runner 30716; cargoq UP idle; disk 9.59 GB; RAM 3.92 GB; no look-verify-baseline leaks.
+- LANDED (AWAY_MODE skipped-commit class): **CT-403C-TUBE-FLUX-BOUND** (slot 1). Work complete in worktree (truck123d/src/atlas/trace_tube.rs + tests/atlas_trace_tube.rs untracked, RESULT.json present, branch @base) -> committed as-delivered **be3e73bb**, merged --no-ff **2440818a**.
+- Scoped check at merged HEAD 2440818a: `cargo test -p truck123d --test atlas_trace_tube --locked` = **6/6 green** (direct cargo, pythoncore-3.14-64 on PATH; cargoq server env lacks the Python dir; deliberate bypass appended to fallback.log).
+- Bookkeeping: RESULT filed to loop/results/CT-403C-TUBE-FLUX-BOUND.json, worktree RESULT.json deleted, LEDGER row (verdict AWAY_MODE_AS_DELIVERED), PACKETS.jsonl row 393 edited in place to DONE + LANDED note, claim released.
+- DISPATCH (step 5): did NOT run live (heartbeat 32432 owns dispatch; manual+heartbeat = the double-dispatch race). Dry-run --max-workers=4 now forecasts `CT-403D-TUBE-K3-UPGRADE -> slot 1` (dispatched 1); CT-500 blocked on CT-403D; RG-23/RG-9 anchor-fail (packet files absent).
+- STATE (step 6): prepended the [operator 2026-09-16T00:15Z] block under "Where we are"; updated the Updated line.
+- Did NOT touch: slot 0 FHC-G16 residue, slot 2/3/4/5/6/7 residue, cargoq, heartbeat, watchdog, or the untracked scratch/benchmark files.
+- Leaving: HEAD 2440818a + this STATE/log/escalation commit.

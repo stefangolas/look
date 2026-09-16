@@ -9,7 +9,7 @@ you are picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-15, operator cycles (CT-403B + CT-406 landed; Wave-4 tube chain CT-403C/D -> CT-500).
+Updated 2026-09-16, operator cycles (CT-403C landed; Wave-4 tube chain CT-403D -> CT-500).
 Read the operator blocks below first — the machine has been running autonomously.
 
 
@@ -74,6 +74,23 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    symbolic audit (retrodiction + deliberate-gap proofs) when A lands.
 
 ## Where we are
+
+> LATEST GROUND TRUTH [operator 2026-09-16T00:15Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed
+> this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
+> **CT-403C-TUBE-FLUX-BOUND** (slot 1, as-delivered commit **be3e73bb**, merge **2440818a**). Scoped check at
+> merged HEAD 2440818a: `cargo test -p truck123d --test atlas_trace_tube --locked` = **6/6 green** (direct cargo
+> with pythoncore-3.14-64 on PATH; cargoq server env lacks the Python dir - deliberate bypass logged to
+> fallback.log). RESULT filed to `loop/results/`, worktree RESULT.json deleted, ledger row (verdict
+> AWAY_MODE_AS_DELIVERED), PACKETS row 393 edited in place to DONE+LANDED (avoids the per-row `landed()`
+> re-dispatch hazard), claim released. Bookkeeping commit is this cycle's STATE/log commit.
+> **CT-403D-TUBE-K3-UPGRADE now unblocked** - dry-run `dispatch_ready --max-workers=4` forecasts
+> `CT-403D -> slot 1` (dispatched 1); heartbeat owns live dispatch (last cycle 20:13:01 local saw CT-403C still
+> READY; next cycle should take CT-403D). CT-500 blocked on CT-403D. RG-23/RG-9 remain anchor-fail (packet
+> files absent).
+> Board: 0 RUNNING; slot 1 just landed; slot 0 FHC-G16 DONE_WITH_SPEC_GAP (do-not-land, carried); slot 2 IDLE
+> CT-406 residue; slots 3/4/5/6/7 landed residue. cargoq UP idle; heartbeat 32432 (powershell, last cycle
+> 20:13:01, dispatched 0); watchdog 1 logical (32436/19740); operator_runner 30716; disk 9.59 GB free (above 8
+> floor, below 15 goal); RAM 3.92 GB. No baseline leaks.
 
 > LATEST GROUND TRUTH [operator 2026-09-15T23:52Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **2 landed
 > this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
