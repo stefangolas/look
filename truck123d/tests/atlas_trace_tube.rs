@@ -44,7 +44,7 @@ mod atlas {
     pub use crate::{contract, trace_approx, trace_deriv, trace_tube};
 }
 
-use atlas::trace_approx::{ChartApproximant, TubeRadius, approximate_span};
+use atlas::trace_approx::{ChartApproximant, ENCLOSURE_ORDER, TubeRadius, approximate_span};
 use atlas::trace_deriv::{
     DerivativeEnclosure, RationalSegment, RationalSpline, enclose_chart_derivatives,
 };
@@ -408,4 +408,242 @@ fn report_bound_ratios() {
         },
     });
     println!("TRACE_TUBE_TELEMETRY {telemetry}");
+}
+
+// ---------------------------------------------------------------------------
+// CT-403D: the k = 3 (ORDER = 4) exponent flip. The CT-403c budget fixtures
+// re-run on the const-generic chain at the flipped ENCLOSURE_ORDER, plus the
+// h -> h/2 convergence measurement of the certified tube radius and bound.
+// ---------------------------------------------------------------------------
+
+/// The exact line enclosure at k = 3 (derivatives two through four zero).
+fn exact_line_enclosure_k3() -> DerivativeEnclosure<ENCLOSURE_ORDER> {
+    let d = line_direction();
+    let position = [hull_of(0.0, d[0]), hull_of(0.0, d[1]), hull_of(0.0, d[2])];
+    let first = [[d[0], d[0]], [d[1], d[1]], [d[2], d[2]]];
+    let zero = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]];
+    DerivativeEnclosure {
+        marching: 2,
+        segment: 0,
+        span: [0.0, 1.0],
+        position,
+        derivatives: [first, zero, zero, zero],
+    }
+}
+
+fn line_span_k3() -> (ChartApproximant<ENCLOSURE_ORDER>, TubeFluxSpan) {
+    let enclosure = exact_line_enclosure_k3();
+    let approximant =
+        approximate_span::<ENCLOSURE_ORDER>(&enclosure, 10.0).expect("line approximant");
+    let surface = surface_element(&approximant).expect("line surface element");
+    let input = TubeFluxSpan {
+        span: approximant.span,
+        radius: approximant.radius,
+        ambient_flux: point_vec([0.0, 0.0, 1.0]),
+        normal: NormalEnclosure::point([0.0, 0.0, 1.0]),
+        surface_element: surface,
+        selector_diameter: 2.0,
+    };
+    (approximant, input)
+}
+
+fn curved_span_k3() -> (ChartApproximant<ENCLOSURE_ORDER>, TubeFluxSpan) {
+    let spline = curved_spline();
+    let enclosures = enclose_chart_derivatives::<ENCLOSURE_ORDER>(&spline, 0, [0.0, 1.0])
+        .expect("curved enclosures");
+    assert_eq!(enclosures.len(), 1);
+    let approximant =
+        approximate_span::<ENCLOSURE_ORDER>(&enclosures[0], 10.0).expect("curved approximant");
+    let surface = surface_element(&approximant).expect("curved surface element");
+    let input = TubeFluxSpan {
+        span: approximant.span,
+        radius: approximant.radius,
+        ambient_flux: point_vec([0.0, 0.0, 1.0]),
+        normal: NormalEnclosure::point([0.0, 0.0, 1.0]),
+        surface_element: surface,
+        selector_diameter: 2.0,
+    };
+    (approximant, input)
+}
+
+#[test]
+fn k3_zero_tube_radius_bound_is_exact() {
+    let (approximant, input) = line_span_k3();
+    assert!(
+        approximant.radius.is_exact_zero(),
+        "fixture radius must stay zero at k = 3"
+    );
+
+    let bound = bound_span(&input, 1.0).expect("a zero tube must bound");
+    assert!(
+        bound.is_exact_zero(),
+        "the k = 3 zero-radius bound must be exactly [0, 0], got {:?}",
+        bound.bound
+    );
+    assert_eq!(bound.bound, [0.0, 0.0]);
+    assert_eq!(bound.radius, 0.0);
+    assert_eq!(bound.strip, 0.0);
+    assert_eq!(bound.cap, 0.0);
+    assert_eq!(bound.tube_area, 0.0);
+    assert_eq!(bound.headroom, 1.0);
+}
+
+#[test]
+fn k3_curved_contact_bound_contains_and_is_tight() {
+    let (approximant, input) = curved_span_k3();
+    let bound = bound_span(&input, 1.0e9).expect("the k = 3 curve must bound");
+
+    let rho = approximant.radius.max();
+    assert!(rho > 0.0, "the curved fixture must have a positive radius");
+    let true_length = nominal_arc_length(&approximant);
+    assert!(true_length > 0.0);
+    let true_flux = 2.0 * true_tube_area(true_length, rho);
+
+    assert!(
+        bound.upper() + 1.0e-12 >= true_flux,
+        "the k = 3 certified bound {} must contain the true flux {true_flux}",
+        bound.upper()
+    );
+    assert!(
+        bound.upper() <= 10.0 * true_flux,
+        "the k = 3 certified bound {} must be within 10x of the true flux {true_flux}",
+        bound.upper()
+    );
+    assert!(bound.contains(true_flux));
+
+    // At k = 3 the surface element carries a genuine derivative remainder
+    // (the order-2 and order-3 Taylor coefficients are nonzero).
+    assert!(input.surface_element.midpoint > 0.0);
+    assert!(input.surface_element.derivative > 0.0);
+}
+
+#[test]
+fn k3_budget_fixtures_pass() {
+    // The CT-403c curved budget fixture at k = 3: the certified bound still
+    // fits the 1e9 residual budget with positive headroom.
+    let (curved_approximant, curved_input) = curved_span_k3();
+    let budget = 1.0e9;
+    let curved_bound =
+        bound_span(&curved_input, budget).expect("the k = 3 curve must fit the CT-403c budget");
+    let rho = curved_approximant.radius.max();
+    let true_flux = 2.0 * true_tube_area(nominal_arc_length(&curved_approximant), rho);
+    assert!(curved_bound.headroom > 0.0);
+    assert!(curved_bound.contains(true_flux));
+
+    // The order-independent fat-tube adversarial fixture still refuses the
+    // tight budget and is absorbed by the generous one.
+    let fat = fat_tube_span();
+    let refusal = bound_span(&fat, 1.0).expect_err("the fat tube must still refuse");
+    assert_eq!(refusal.code(), "tube_budget_exceeded");
+    let absorbed = bound_span(&fat, 1.0e9).expect("a generous budget absorbs the fat tube");
+    assert!(absorbed.headroom > 0.0);
+}
+
+#[test]
+fn k3_bounds_are_deterministic() {
+    let inputs = [line_span_k3().1, curved_span_k3().1, fat_tube_span()];
+    for input in &inputs {
+        let first = bound_span(input, 1.0e9).expect("first");
+        let second = bound_span(input, 1.0e9).expect("second");
+        assert_eq!(first, second, "k = 3 bounds must match bit for bit");
+
+        let first_json = serde_json::to_string(&first).expect("first serializes");
+        let second_json = serde_json::to_string(&second).expect("second serializes");
+        assert_eq!(
+            first_json, second_json,
+            "serialized k = 3 bounds must match"
+        );
+    }
+}
+
+/// The largest certified tube radius and flux bound of the `ORDER` chain when
+/// the fixture span `[0, 1]` is split into `subdivisions` equal sub-intervals.
+fn curved_bound_at<const ORDER: usize>(spline: &RationalSpline, subdivisions: usize) -> (f64, f64) {
+    let mut worst_radius = 0.0f64;
+    let mut worst_bound = 0.0f64;
+    for index in 0..subdivisions {
+        let lo = index as f64 / subdivisions as f64;
+        let hi = (index + 1) as f64 / subdivisions as f64;
+        let enclosures =
+            enclose_chart_derivatives::<ORDER>(spline, 0, [lo, hi]).expect("sub-interval encloses");
+        for enclosure in &enclosures {
+            let approximant =
+                approximate_span::<ORDER>(enclosure, 1.0e9).expect("sub-interval approximates");
+            let surface = surface_element(&approximant).expect("sub-interval surface element");
+            let input = TubeFluxSpan {
+                span: approximant.span,
+                radius: approximant.radius,
+                ambient_flux: point_vec([0.0, 0.0, 1.0]),
+                normal: NormalEnclosure::point([0.0, 0.0, 1.0]),
+                surface_element: surface,
+                selector_diameter: 2.0,
+            };
+            let bound = bound_span(&input, 1.0e12).expect("sub-interval bounds");
+            worst_radius = worst_radius.max(approximant.max_radius());
+            worst_bound = worst_bound.max(bound.upper());
+        }
+    }
+    (worst_radius, worst_bound)
+}
+
+#[test]
+fn k3_tube_radius_converges_as_fourth_order() {
+    let spline = curved_spline();
+    let (radius_k1_h, bound_k1_h) = curved_bound_at::<2>(&spline, 1);
+    let (radius_k1_half, bound_k1_half) = curved_bound_at::<2>(&spline, 2);
+    let (radius_k3_h, bound_k3_h) = curved_bound_at::<ENCLOSURE_ORDER>(&spline, 1);
+    let (radius_k3_half, bound_k3_half) = curved_bound_at::<ENCLOSURE_ORDER>(&spline, 2);
+    let radius_ratio_k1 = radius_k1_h / radius_k1_half;
+    let radius_ratio_k3 = radius_k3_h / radius_k3_half;
+    let bound_ratio_k3 = bound_k3_h / bound_k3_half;
+
+    assert!(
+        radius_ratio_k3 >= 8.0,
+        "the k = 3 tube radius must shrink at least 8x per halving (O(h^4)), got {radius_ratio_k3}"
+    );
+    assert!(
+        radius_ratio_k3 >= 2.0 * radius_ratio_k1,
+        "k = 3 ({radius_ratio_k3}) must be strictly tighter than k = 1 ({radius_ratio_k1})"
+    );
+    assert!(
+        radius_ratio_k1 >= 2.0,
+        "k = 1 must show a real O(h^2) reduction, got {radius_ratio_k1}"
+    );
+    assert!(
+        bound_ratio_k3 >= 8.0,
+        "the k = 3 tube bound must also shrink at least 8x per halving, got {bound_ratio_k3}"
+    );
+
+    let (k3_approximant, k3_input) = curved_span_k3();
+    let k3_bound = bound_span(&k3_input, 1.0e12).expect("the k = 3 full-span bound");
+    let k3_true_flux = 2.0
+        * true_tube_area(
+            nominal_arc_length(&k3_approximant),
+            k3_approximant.radius.max(),
+        );
+    let k3_bound_over_true = k3_bound.upper() / k3_true_flux;
+
+    let telemetry = serde_json::json!({
+        "fixture": "curved_rational_bezier_tube",
+        "k1": {
+            "order": 2,
+            "radius_h": radius_k1_h,
+            "radius_half": radius_k1_half,
+            "radius_ratio": radius_ratio_k1,
+            "bound_h": bound_k1_h,
+            "bound_half": bound_k1_half,
+        },
+        "k3": {
+            "order": ENCLOSURE_ORDER,
+            "radius_h": radius_k3_h,
+            "radius_half": radius_k3_half,
+            "radius_ratio": radius_ratio_k3,
+            "bound_h": bound_k3_h,
+            "bound_half": bound_k3_half,
+            "bound_ratio": bound_ratio_k3,
+            "full_span_true_flux": k3_true_flux,
+            "bound_over_true": k3_bound_over_true,
+        },
+    });
+    println!("TRACE_TUBE_K3_CONVERGENCE {telemetry}");
 }

@@ -56,9 +56,11 @@
 //!
 //! # Order as a const generic
 //!
-//! `k = 1` instantiates `ORDER = 2`; the CT-403d upgrade to `k = 3` flips the
-//! constant (`ORDER = 4`) with no change to the algorithm (pre-made judgement
-//! 3 of CT-403d).
+//! The chain is const-generic over `ORDER = k + 1`. CT-403b landed it at
+//! `k = 1` (`ORDER = 2`); CT-403d flips the single [`ENCLOSURE_ORDER`] constant
+//! to `k = 3` (`ORDER = 4`) with no change to the algorithm (pre-made judgement
+//! 3 of CT-403d). The curved fixtures then measure the tube radius at `h` and
+//! `h/2`: `k = 3` shrinks as `O(h^4)` against `k = 1`'s `O(h^2)`.
 //!
 //! # Module registration
 //!
@@ -79,6 +81,15 @@ pub type Interval = [f64; 2];
 
 /// An interval triple: one interval per contact coordinate.
 pub type Vec3 = [Interval; 3];
+
+/// The enclosure order constant of the landed tube chain: `ORDER = k + 1`.
+///
+/// CT-403b landed the chain at `k = 1` (`ORDER = 2`). CT-403d flips this single
+/// constant to `k = 3` (`ORDER = 4`); because the chain is const-generic this is
+/// a parameter change, not an algorithmic one — no type or function changes
+/// shape. The certified remainder radius then shrinks as `O(h^4)` against the
+/// `O(h^2)` of the `k = 1` chain.
+pub const ENCLOSURE_ORDER: usize = 4;
 
 /// Why an approximant could not be certified for a sub-interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,7 +262,8 @@ impl<const ORDER: usize> ChartApproximant<ORDER> {
 /// Builds the order-k Taylor approximant and certified radius field from one
 /// CT-403a derivative enclosure (one knot-free sub-interval).
 ///
-/// `ORDER = k + 1`; `k = 1` gives `ORDER = 2`. A chart box half-width that is
+/// `ORDER = k + 1`; the landed chain selects it through [`ENCLOSURE_ORDER`]
+/// (`k = 3` gives `ORDER = 4`). A chart box half-width that is
 /// not a positive finite length refuses [`ApproxRefusal::DegenerateChartBox`]; a
 /// certified radius exceeding it refuses
 /// [`ApproxRefusal::TubeRadiusExcessive`] (the caller subdivides). Nothing is

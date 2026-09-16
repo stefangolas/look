@@ -47,7 +47,9 @@ mod atlas {
     pub use crate::{contract, trace_approx, trace_deriv};
 }
 
-use atlas::trace_approx::{ApproxRefusal, ChartApproximant, approximate_chart, approximate_span};
+use atlas::trace_approx::{
+    ApproxRefusal, ChartApproximant, ENCLOSURE_ORDER, approximate_chart, approximate_span,
+};
 use atlas::trace_deriv::{DerivativeEnclosure, RationalSegment, RationalSpline};
 
 // ---------------------------------------------------------------------------
@@ -416,4 +418,231 @@ fn report_radius_ratios() {
     assert!(curved_ratio.is_finite());
 
     println!("TRACE_APPROX_TELEMETRY {telemetry}");
+}
+
+// ---------------------------------------------------------------------------
+// CT-403D: the k = 3 (ORDER = 4) exponent flip. The same four fixtures run on
+// the const-generic chain instantiated at the flipped ENCLOSURE_ORDER, plus the
+// h -> h/2 convergence measurement that is the exponent-change evidence.
+// ---------------------------------------------------------------------------
+
+/// The exact line enclosure at k = 3: the line position hull, the constant first
+/// derivative `d`, and derivatives two through four identically zero.
+fn exact_line_enclosure_k3() -> DerivativeEnclosure<ENCLOSURE_ORDER> {
+    let d = line_direction();
+    let position = [hull_of(0.0, d[0]), hull_of(0.0, d[1]), hull_of(0.0, d[2])];
+    let first = [[d[0], d[0]], [d[1], d[1]], [d[2], d[2]]];
+    let zero = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]];
+    DerivativeEnclosure {
+        marching: 2,
+        segment: 0,
+        span: [0.0, 1.0],
+        position,
+        derivatives: [first, zero, zero, zero],
+    }
+}
+
+#[test]
+fn k3_plane_plane_line_contact_is_exact() {
+    let enclosure = exact_line_enclosure_k3();
+    let approximant = approximate_span::<ENCLOSURE_ORDER>(&enclosure, 10.0)
+        .expect("the exact line must approximate");
+
+    assert!(
+        approximant.radius.is_exact_zero(),
+        "the exact remainder must stay [0, 0] at k = 3, got {:?}",
+        approximant.radius.interval
+    );
+    assert_eq!(approximant.radius.interval, [0.0, 0.0]);
+    assert_eq!(approximant.degree(), 3);
+
+    // The order-3 Taylor coefficients reduce to the line's anchor and direction.
+    assert_eq!(approximant.coefficients[0], [0.5, -0.5, 0.5]);
+    assert_eq!(approximant.coefficients[1], [1.0, -1.0, 1.0]);
+    assert_eq!(approximant.coefficients[2], [0.0, 0.0, 0.0]);
+    assert_eq!(approximant.coefficients[3], [0.0, 0.0, 0.0]);
+
+    let d = line_direction();
+    for step in 0..=8 {
+        let s = step as f64 / 8.0;
+        let expected = [s * d[0], s * d[1], s * d[2]];
+        assert!(
+            distance(approximant.evaluate(s), expected) < 1.0e-12,
+            "the k = 3 approximant is not the line at s = {s}"
+        );
+        assert_eq!(approximant.radius_at(s), 0.0);
+        assert!(approximant.contains_point(s, expected));
+    }
+    assert_eq!(approximant.max_radius(), 0.0);
+}
+
+#[test]
+fn k3_plane_plane_line_pipeline_is_at_the_rounding_floor() {
+    let spline = plane_line_spline();
+    let approximants = approximate_chart::<ENCLOSURE_ORDER>(&spline, 2, [0.0, 1.0], 10.0)
+        .expect("the line pipeline must approximate");
+    assert_eq!(approximants.len(), 1);
+    let approximant = &approximants[0];
+
+    let d = line_direction();
+    for step in 0..=8 {
+        let s = step as f64 / 8.0;
+        let expected = [s * d[0], s * d[1], s * d[2]];
+        assert!(
+            distance(approximant.evaluate(s), expected) < 1.0e-9,
+            "the k = 3 pipeline approximant is not the line at s = {s}"
+        );
+    }
+    assert!(
+        approximant.max_radius() < 1.0e-9,
+        "the k = 3 line radius must be at the rounding floor, got {}",
+        approximant.max_radius()
+    );
+}
+
+#[test]
+fn k3_curved_contact_remainder_contains_and_is_tight() {
+    let spline = curved_spline();
+    let approximants = approximate_chart::<ENCLOSURE_ORDER>(&spline, 0, [0.0, 1.0], 10.0)
+        .expect("the curve must approximate");
+    assert_eq!(approximants.len(), 1);
+    let approximant = &approximants[0];
+
+    let true_max = true_max_error(approximant, 0.0, 1.0);
+    assert!(true_max > 0.0, "the fixture must be genuinely curved");
+
+    assert!(
+        approximant.max_radius() + 1.0e-12 >= true_max,
+        "the k = 3 certified bound {} must contain the true max error {true_max}",
+        approximant.max_radius()
+    );
+    assert!(
+        approximant.max_radius() <= 10.0 * true_max,
+        "the k = 3 certified bound {} must be within 10x of the true max error {true_max}",
+        approximant.max_radius()
+    );
+    assert!(approximant.radius.contains(true_max));
+}
+
+#[test]
+fn k3_knot_crossing_chart_splits_and_no_radius_spans_a_knot() {
+    let spline = two_segment_spline();
+    let approximants = approximate_chart::<ENCLOSURE_ORDER>(&spline, 0, [0.0, 1.0], 100.0)
+        .expect("the knot-crossing chart must approximate");
+    assert_eq!(approximants.len(), 2, "one approximant per segment");
+    assert_eq!(approximants[0].span, [0.0, 0.5]);
+    assert_eq!(approximants[0].segment, 0);
+    assert_eq!(approximants[1].span, [0.5, 1.0]);
+    assert_eq!(approximants[1].segment, 1);
+
+    for approximant in &approximants {
+        assert_eq!(approximant.radius.span, approximant.span);
+        assert!(
+            !spans_a_knot(approximant.radius.span, &spline.knots),
+            "a k = 3 radius field spans the knot: {:?}",
+            approximant.radius.span
+        );
+    }
+
+    let partial = approximate_chart::<ENCLOSURE_ORDER>(&spline, 0, [0.25, 0.75], 100.0)
+        .expect("the partial k = 3 chart must approximate");
+    assert_eq!(partial.len(), 2);
+    assert_eq!(partial[0].span, [0.25, 0.5]);
+    assert_eq!(partial[1].span, [0.5, 0.75]);
+    for approximant in &partial {
+        assert!(!spans_a_knot(approximant.radius.span, &spline.knots));
+    }
+}
+
+#[test]
+fn k3_approximants_are_deterministic() {
+    let splines = [plane_line_spline(), two_segment_spline(), curved_spline()];
+
+    for spline in &splines {
+        let first =
+            approximate_chart::<ENCLOSURE_ORDER>(spline, 0, [0.0, 1.0], 100.0).expect("first");
+        let second =
+            approximate_chart::<ENCLOSURE_ORDER>(spline, 0, [0.0, 1.0], 100.0).expect("second");
+        assert_eq!(first, second, "k = 3 approximants must match bit for bit");
+
+        let first_json = serde_json::to_string(&first).expect("first serializes");
+        let second_json = serde_json::to_string(&second).expect("second serializes");
+        assert_eq!(
+            first_json, second_json,
+            "serialized k = 3 approximants must match"
+        );
+    }
+}
+
+#[test]
+fn k3_excessive_radius_is_refused() {
+    let spline = curved_spline();
+    let refusal = approximate_chart::<ENCLOSURE_ORDER>(&spline, 0, [0.4, 0.6], 1.0e-6)
+        .expect_err("a radius beyond the chart box must refuse at k = 3");
+    assert_eq!(refusal, ApproxRefusal::TubeRadiusExcessive);
+    assert_eq!(refusal.code(), "tube_radius_excessive");
+}
+
+/// The largest certified radius of the `ORDER` chart approximant when the
+/// fixture span `[0, 1]` is split into `subdivisions` equal sub-intervals.
+fn chart_max_radius<const ORDER: usize>(spline: &RationalSpline, subdivisions: usize) -> f64 {
+    let mut worst = 0.0f64;
+    for index in 0..subdivisions {
+        let lo = index as f64 / subdivisions as f64;
+        let hi = (index + 1) as f64 / subdivisions as f64;
+        let approximants = approximate_chart::<ORDER>(spline, 0, [lo, hi], 1.0e9)
+            .expect("the sub-interval must approximate");
+        for approximant in &approximants {
+            worst = worst.max(approximant.max_radius());
+        }
+    }
+    worst
+}
+
+#[test]
+fn k3_curved_radius_converges_as_fourth_order() {
+    let spline = curved_spline();
+    let k1_h = chart_max_radius::<2>(&spline, 1);
+    let k1_half = chart_max_radius::<2>(&spline, 2);
+    let k3_h = chart_max_radius::<ENCLOSURE_ORDER>(&spline, 1);
+    let k3_half = chart_max_radius::<ENCLOSURE_ORDER>(&spline, 2);
+    let ratio_k1 = k1_h / k1_half;
+    let ratio_k3 = k3_h / k3_half;
+
+    assert!(
+        ratio_k3 >= 8.0,
+        "k = 3 must shrink at least 8x per halving (O(h^4)), got {ratio_k3}"
+    );
+    assert!(
+        ratio_k3 >= 2.0 * ratio_k1,
+        "k = 3 ({ratio_k3}) must be strictly tighter than k = 1 ({ratio_k1})"
+    );
+    assert!(
+        ratio_k1 >= 2.0,
+        "k = 1 must show a real O(h^2) reduction, got {ratio_k1}"
+    );
+
+    let k3_span = approximate_chart::<ENCLOSURE_ORDER>(&spline, 0, [0.0, 1.0], 1.0e9)
+        .expect("the k = 3 span must approximate");
+    let k3_true_max = true_max_error(&k3_span[0], 0.0, 1.0);
+    let k3_tightness = k3_span[0].max_radius() / k3_true_max;
+
+    let telemetry = serde_json::json!({
+        "fixture": "curved_rational_bezier",
+        "k1": {
+            "order": 2,
+            "radius_h": k1_h,
+            "radius_half": k1_half,
+            "ratio": ratio_k1,
+        },
+        "k3": {
+            "order": ENCLOSURE_ORDER,
+            "radius_h": k3_h,
+            "radius_half": k3_half,
+            "ratio": ratio_k3,
+            "true_max_error": k3_true_max,
+            "bound_over_true": k3_tightness,
+        },
+    });
+    println!("TRACE_APPROX_K3_CONVERGENCE {telemetry}");
 }
