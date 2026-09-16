@@ -3847,3 +3847,16 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - WHY it matters now: the heartbeat has moved on and dispatched PROFILE-1 to slot 2; PROFILE-1's write_allow includes `truck123d/src/bd_bridge.rs`, so the whole bd_bridge.rs queue (LP-ADM-2A..2E, SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B) is serialized behind it. But LOFT-1 also writes bd_bridge.rs, now landed by LP-ADM-1B (9ca4e99d), so a landing needs a SEMANTIC hand-resolution against 1B - a geometry/semantics judgement the operator charter forbids. Nothing in the bd_bridge.rs chain can land until this is adjudicated.
 - WHAT I DID: escalated only; did NOT land, did NOT touch the LOFT-1 worktree or its claim (kept, to prevent a wasteful re-dispatch of a do-not-land packet).
 - START FROM: `loop/slots/3/wt/RESULT.json` (field `deviations`); packet `loop/packets/LOFT-1-CERTIFIED-MULTISTATION.md`; ledger attempt LOFT-1-CERTIFIED-MULTISTATION/0001; branch `packet/LOFT-1-CERTIFIED-MULTISTATION` at 7d6e70fb.
+
+
+
+## [operator 2026-09-16T20:25Z] PROFILE-1-GENERAL-PLANAR-BOOLEAN finished NON-DONE (premises stale) - not landable
+- WHAT: slot 2 FINISHED (branch 75ce7ad6, work committed). RESULT `status` is a prose paragraph, NOT "DONE": the closed-form planar cap flux is implemented and the new suite `planar_cap_flux` is 3/3 green, but the packet's measured premises for the two suspension rows are STALE at this HEAD - the admission (`non_canonical_carrier`) refusal is already GONE without this packet, and both rows now stop at LATER, unrelated stages (front: TRANSVERSALITY / extreme_slab_contaminated, 49.2 s; rear: contact-cover refinement over a 171x78 patch pair, >120 s). The new fast path is exercised only by the packet's own synthetic test.
+- WHY: AWAY_MODE permits landing only status DONE; any other status is escalate-only. Do NOT land. It also writes `truck123d/src/bd_bridge.rs`.
+- WHAT I DID: escalated only; did NOT land, did NOT touch the worktree or release its claim (a do-not-land packet should not be re-dispatched wastefully).
+- START FROM: `loop/slots/2/wt/RESULT.json` (field `honest_negatives`); packet `loop/packets/PROFILE-1-GENERAL-PLANAR-BOOLEAN.md`; branch `packet/PROFILE-1-GENERAL-PLANAR-BOOLEAN` at 75ce7ad6.
+
+## [operator 2026-09-16T20:25Z] Registry duplicate rows persist (PROFILE-1, LP-ADM-2-TOPOLOGY-FIRST) - operator did not edit PACKETS.jsonl
+- WHAT: `loop/PACKETS.jsonl` still carries duplicate rows for the same id: PROFILE-1-GENERAL-PLANAR-BOOLEAN has a stale `BOOKED` row (packet unauthored) plus the current `READY` row; LP-ADM-2-TOPOLOGY-FIRST has two `READY` rows plus the terminal `SUPERSEDED` row. A stale duplicate is the class that drove the 3x watchdog misfire (the MEM-3 READY duplicate).
+- WHY not fixed: the operator charter's hard limit is "exactly three files" (STATE / OPERATOR_LOG / OPERATOR_ESCALATIONS); registry dedup is a main-session action. Nothing mis-dispatched this cycle: `dispatch_ready` treats LP-ADM-2 as SUPERSEDED, and PROFILE-1 is held by the `bd_bridge.rs` clash with RUNNING SPLINE-TRIM.
+- START FROM: dedup `loop/PACKETS.jsonl` last-wins (the documented policy, commit 3589056f); verify with `python loop/dispatch_ready.py --dry-run --max-workers=4`.
