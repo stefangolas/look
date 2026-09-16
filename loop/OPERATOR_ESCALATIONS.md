@@ -3834,3 +3834,10 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - RISK: if the supersede was intended to discard the hypercar-only census (reading (a)), a stale R2 section now sits in the census docs. No code, tolerance, or registry authority is affected.
 - REVERT IF READING (a) WAS INTENDED: `git -C C:\Users\stefa\look revert -m 1 36c85521` (docs only), then flip the HYPERCAR-RECENSUS-R2 registry row back to READY/SUPERSEDED and delete loop/results/HYPERCAR-RECENSUS-R2.json.
 - START FROM: `git -C C:\Users\stefa\look show 36c85521`; loop/results/HYPERCAR-RECENSUS-R2.json; loop/OPERATOR_ESCALATIONS.md:3621 (the original supersede escalation).
+
+## [operator 2026-09-16T19:14Z] DISK BELOW THE 8 GB new_slot FLOOR - janitor cannot reclaim (live slot-3 pair + C:\Dumps outside its set)
+- WHAT: `Get-PSDrive C` = **4.85 GB free** at cycle start (below the 8 GB `new_slot` floor). `janitor.py ensure --need 15` reclaimed only ~2.0 GB -> **6.75 GB**, STILL below the floor. The remaining reclaimable targets are the protected live slot-3 pair (the RUNNING LOFT-1 worker) and `C:\Dumps` = **10.70 GB** of python crash dumps, which is outside the janitor's reclaim set.
+- WHY it is not the operator's to fix: deleting the live slot-3 target would kill the running worker's build; `C:\Dumps` is not in the janitor's priority set (repo-root target -> idle slots -> TEMP leaks -> worktree prune) and is not an operator-owned path.
+- IMPACT: dispatch is 0 this cycle (all READY rows clash with LOFT-1 on `bd_bridge.rs`), so no `new_slot` warm build is attempted and the loop is not blocked yet. If LOFT-1 finishes and LP-ADM-2A becomes dispatchable before disk recovers, `new_slot` will refuse on the 8 GB floor and the loop stalls.
+- ACTION (owner/orchestrator): free disk - the lever is `C:\Dumps` (~10.7 GB of crash dumps) and any idle slot targets. Verify no live worker is building there first (slot 3 LOFT-1 is live now). Then `python loop/janitor.py ensure --need 15`.
+- START FROM: `Get-PSDrive C`; `Get-ChildItem C:\Dumps -Recurse -File | Measure-Object Length -Sum`; `python loop/janitor.py status`.
