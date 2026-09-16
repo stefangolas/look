@@ -7994,12 +7994,28 @@ fn line_edge_matches(edge: &ProfileEdge, a: [f64; 3], b: [f64; 3], tol: f64) -> 
     forward || reverse
 }
 
+/// Whether the sample `p` is the start or end vertex of one recorded line edge
+/// (either orientation) within `tol`. These are exactly the vertices at which
+/// the recorded line edges meet the spline runs of the concatenated
+/// `trim_curve`; a break between two such vertices is a recorded segment
+/// boundary, not a smooth continuation of one spline run.
+fn line_vertex_matches(profile: &[ProfileEdge], p: [f64; 3], tol: f64) -> bool {
+    profile.iter().any(|edge| {
+        let ProfileEdge::Line { a, b } = edge else {
+            return false;
+        };
+        v3_norm(v3_sub(*a, p)) <= tol || v3_norm(v3_sub(*b, p)) <= tol
+    })
+}
+
 /// The mixed line+spline boundary ring: splits the concatenated spline samples
-/// at the segments that coincide with a recorded line edge, then joins the
-/// spline runs and the remaining line edges into one edge list. The result is
-/// oriented and closure-checked by [`spline_loop_spans`]; a genuine interior
-/// trim loop (disconnected from the base boundary) fails that closure and
-/// refuses.
+/// at the segments that coincide with a recorded line edge and at the breaks
+/// where two recorded line-edge vertices meet (the concatenation seam between
+/// two spline runs, e.g. the mirrored halves of the hypercar floor outline),
+/// then joins the spline runs and the remaining line edges into one edge list.
+/// The result is oriented and closure-checked by [`spline_loop_spans`]; a
+/// genuine interior trim loop (disconnected from the base boundary) fails that
+/// closure and refuses.
 fn mixed_trim_prism_ring(
     profile: &[ProfileEdge],
     trim_curve: &[[f64; 3]],
@@ -8049,17 +8065,29 @@ fn mixed_trim_prism_ring(
             .iter()
             .enumerate()
             .find(|(index, edge)| !matched[*index] && line_edge_matches(edge, a, b, tol));
-        let Some((index, _)) = hit else {
-            continue;
-        };
-        if i > run_start {
+        if let Some((index, _)) = hit {
+            if i > run_start {
+                ring.push(ProfileEdge::Spline {
+                    points: points[run_start..=i].to_vec(),
+                });
+            }
+            ring.push(profile[index].clone());
+            matched[index] = true;
+            run_start = i + 1;
+        } else if i > run_start
+            && line_vertex_matches(profile, a, tol)
+            && line_vertex_matches(profile, b, tol)
+        {
+            // Two recorded line-edge vertices meet across this sample pair but
+            // the pair is not itself a recorded line edge: the concatenated
+            // samples of one spline run end at `a` and the next run starts at
+            // `b`. Close the current run and begin the next; the following
+            // line edges are chained by `orient_profile_ring`.
             ring.push(ProfileEdge::Spline {
                 points: points[run_start..=i].to_vec(),
             });
+            run_start = i + 1;
         }
-        ring.push(profile[index].clone());
-        matched[index] = true;
-        run_start = i + 1;
     }
     if points.len() - 1 > run_start {
         ring.push(ProfileEdge::Spline {
