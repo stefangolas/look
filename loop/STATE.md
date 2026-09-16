@@ -9,7 +9,7 @@ you are picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-16, operator cycles (CT-403C landed; Wave-4 tube chain CT-403D -> CT-500).
+Updated 2026-09-16, operator cycles (CT-403C + CT-403D landed; Wave-4 tube chain complete; CT-500 integration is the only remaining packet).
 Read the operator blocks below first — the machine has been running autonomously.
 
 
@@ -74,6 +74,22 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    symbolic audit (retrodiction + deliberate-gap proofs) when A lands.
 
 ## Where we are
+
+> LATEST GROUND TRUTH [operator 2026-09-16T00:37Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed
+> this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
+> **CT-403D-TUBE-K3-UPGRADE** (slot 1, as-delivered commit **47775c5c**, merge **1c4ef506**). Scoped check at
+> merged HEAD 1c4ef506: `cargo test -p truck123d --test atlas_trace_approx --test atlas_trace_tube --locked` =
+> **26/26 green** (atlas_trace_approx 15/15, atlas_trace_tube 11/11; direct cargo with pythoncore-3.14-64 on
+> PATH; cargoq server env lacks the Python dir - deliberate bypass logged to fallback.log). RESULT filed to
+> `loop/results/`, worktree RESULT.json deleted, ledger row (verdict AWAY_MODE_AS_DELIVERED), PACKETS row 394
+> edited in place to DONE+LANDED (avoids the per-row `landed()` re-dispatch hazard), claim released.
+> **Wave-4 tube chain COMPLETE** - CT-403A/B/C/D all landed; **CT-500-INTEGRATION is now the only remaining
+> packet** (the one-verify acceptance battery; needs all 14 Wave-4/5 deps, all landed). Heartbeat owns live
+> dispatch (last cycle saw CT-500 blocked on CT-403D; next cycle should take it).
+> Board: 0 RUNNING; slot 1 just landed; slot 0 FHC-G16 DONE_WITH_SPEC_GAP (do-not-land, carried); slot 2 IDLE
+> CT-406 residue; slots 3/4/5/6/7 landed residue. cargoq UP idle; heartbeat 32432 (powershell); watchdog 1
+> logical (32436/19740); operator_runner 30716; disk 9.1 GB free (above 8 floor, below 15 goal); RAM 3.83 GB.
+> No baseline leaks. RG-23/RG-9 remain anchor-fail (packet files absent).
 
 > LATEST GROUND TRUTH [operator 2026-09-16T00:15Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed
 > this cycle** (skipped-commit class, AWAY_MODE commit-as-delivered + merge --no-ff + bookkept):
@@ -1626,6 +1642,24 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
    came back PROVEN in v2; check for its remaining answers.
 
 ## State of the machine, as left
+
+- [operator 2026-09-16T00:37Z] board: 0 RUNNING / 8 slots (0-7) / 1 landed-this-cycle (CT-403D-TUBE-K3-UPGRADE)
+  / 0 unblocked / 0 dispatched-live (heartbeat owns it); HEAD `1c4ef506` + bookkeeping commit.
+- [operator 2026-09-16T00:37Z] landed: CT-403D-TUBE-K3-UPGRADE (slot 1 skipped-commit, as-delivered 47775c5c ->
+  merge 1c4ef506); scoped check at 1c4ef506 atlas_trace_approx 15/15 + atlas_trace_tube 11/11 = 26/26 green.
+- [operator 2026-09-16T00:37Z] landable remaining: NONE (slot 0 FHC-G16 DONE_WITH_SPEC_GAP, do-not-land;
+  slots 2/3/4/5/6/7 landed residue).
+- [operator 2026-09-16T00:37Z] unblock: NONE (0 RUNNING; all pids `-`). Wave-4 tube chain complete -> CT-500
+  now the only remaining packet.
+- [operator 2026-09-16T00:37Z] registry: PACKETS row 394 edited in place READY -> DONE + LANDED note. No
+  mechanical BLOCKED->READY flip. NOT otherwise edited.
+- [operator 2026-09-16T00:37Z] dispatch: did NOT run live (heartbeat 32432 owns it). CT-500 unblocked by this
+  landing; RG-23/RG-9 anchor-fail (packet files absent).
+- [operator 2026-09-16T00:37Z] health: heartbeat exactly 1 (32432); watchdog 1 logical (32436/19740); cargoq
+  UP idle (ping ok, queued 0, running false); AWAY_MODE on; MAIN_SESSION_ACTIVE absent. Disk 9.1 GB free; RAM
+  3.83 GB free. No `%TEMP%/look-verify-baseline-*` leaks.
+- [operator 2026-09-16T00:37Z] DIRT carried: `D loop/MAIN_SESSION_ACTIVE`, `M loop/cargoq/server.log`;
+  untracked `benchmarks/*`, `loop/baselines/*`, `scratch/*`, `loop/target-shared/`, `loop/nightly_ops/*`.
 
 - [operator 2026-09-15T23:02Z] board: 3 RUNNING (slot 1 CT-403A WAITING_CARGO pid 3848; slot 3 CT-402C pid
   37452 = DUPLICATE of landed work; slot 4 CT-403A pid 30444 = DUPLICATE of slot 1) / 2 landed-this-cycle /

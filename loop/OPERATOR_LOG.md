@@ -12582,3 +12582,15 @@ Health sweep:
 - STATE (step 6): prepended the [operator 2026-09-16T00:15Z] block under "Where we are"; updated the Updated line.
 - Did NOT touch: slot 0 FHC-G16 residue, slot 2/3/4/5/6/7 residue, cargoq, heartbeat, watchdog, or the untracked scratch/benchmark files.
 - Leaving: HEAD 2440818a + this STATE/log/escalation commit.
+
+## [operator 2026-09-16T00:37Z] cycle report
+- AWAY_MODE ON; MAIN_SESSION_ACTIVE absent; operator legitimately ran.
+- Board on entry: 0 RUNNING, 8 FINISHED residue (slot 1 CT-403D DONE skipped-commit, branch @base 5bb8e72a, 4 write_allow files modified; slot 2 IDLE CT-406 landed residue); heartbeat exactly 1 (32432); watchdog 1 logical (32436 parent of 19740); operator_runner 30716; cargoq UP idle; disk 9.1 GB; RAM 3.83 GB; no look-verify-baseline leaks.
+- LANDED (AWAY_MODE skipped-commit class): **CT-403D-TUBE-K3-UPGRADE** (slot 1). Work complete in worktree (trace_approx.rs + trace_tube.rs + both suites, RESULT status DONE/COMPLETE, branch @base) -> committed as-delivered **47775c5c**, merged --no-ff **1c4ef506**. Change is the single ENCLOSURE_ORDER const flip 2 -> 4 plus the k=3 convergence fixtures; additive, no shape change.
+- Scoped check at merged HEAD 1c4ef506: `cargo test -p truck123d --test atlas_trace_approx --test atlas_trace_tube --locked` = **26/26 green** (approx 15/15, tube 11/11; direct cargo, pythoncore-3.14-64 on PATH; cargoq server env lacks the Python dir; deliberate bypass appended to fallback.log).
+- Bookkeeping: RESULT filed to loop/results/CT-403D-TUBE-K3-UPGRADE.json, worktree RESULT.json deleted, LEDGER row (verdict AWAY_MODE_AS_DELIVERED), PACKETS.jsonl row 394 edited in place to DONE + LANDED note, claim released.
+- WAVE-4 TUBE CHAIN COMPLETE: CT-403A/B/C/D all landed. **CT-500-INTEGRATION is now the only remaining packet** (the one-verify acceptance battery; all 14 of its needs are landed).
+- DISPATCH (step 5): did NOT run live (heartbeat 32432 owns dispatch; manual+heartbeat = the double-dispatch race). RG-23/RG-9 anchor-fail (packet files absent).
+- STATE (step 6): prepended the [operator 2026-09-16T00:37Z] block under "Where we are" + a matching bullet group under "State of the machine, as left"; updated the Updated line.
+- Did NOT touch: slot 0 FHC-G16 residue, slot 2/3/4/5/6/7 residue, cargoq, heartbeat, watchdog, or the untracked scratch/benchmark files.
+- Leaving: HEAD 1c4ef506 + this STATE/log bookkeeping commit.
