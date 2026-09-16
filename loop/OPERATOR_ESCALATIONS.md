@@ -3671,3 +3671,44 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - START FROM: `loop/slots/1/wt/RESULT.json`;
   `git -C C:\Users\stefa\look show a8912ff7:corpus/ttc/door.py`;
   `git -C C:\Users\stefa\look log --oneline -1 a8b4ffc7`.
+
+## [operator 2026-09-16T15:13Z] RDEF-M4-NUMERIC-TIER: dep landed but the packet is STALE (anchor on a nonexistent file)
+
+- WHAT: the RDEF-M3-WITNESS-TIER dep of the BLOCKED row RDEF-M4-NUMERIC-TIER is
+  now DONE (RDEF-M2/M3 + MONO-8 + BG-CK-P0-PREVALENCE landed in
+  `loop/PACKETS.jsonl`, mtime 14:26Z), so the mechanical BLOCKED->READY rule
+  would flip it. But the packet cannot dispatch: `python loop/gen_packet.py
+  --check loop/packets/RDEF-M4-NUMERIC-TIER.md` exits 1 with `MISMATCH A1: grep:
+  vendor/truck/truck-certified/src/tangency/classify.rs: No such file or
+  directory`. The write set names `.../tangency/classify.rs` (absent - the
+  tangency dir holds a2.rs, arrange.rs, ... but no classify.rs) and anchor A1
+  greps it. packet_lint is clean.
+- WHY HUMAN/ORCHESTRATOR: re-scoping a design-class kernel packet's write set /
+  anchor to a tree that has moved is packet-semantic authoring, not the
+  anchor-ritual count re-measure (the measured value is 0 against a missing
+  file; there is no count to update). The packet's own note also names a
+  TANGENCY-TSYSTEM-FROM-DEFLATED (M0) prerequisite - M0 is DONE, so that is
+  satisfied - but the stale path still blocks.
+- WHAT I DID: nothing. Left the row BLOCKED (did NOT flip READY). Re-derived by
+  command only.
+- RISK IF LEFT: RDEF-M5-CORPUS-PREVALENCE stays blocked behind M4; no dispatch
+  loop is wedged (the row is not READY, so the heartbeat ignores it).
+- START FROM: `python loop/gen_packet.py --check
+  loop/packets/RDEF-M4-NUMERIC-TIER.md`; `Get-ChildItem
+  vendor/truck/truck-certified/src/tangency`; `loop/packets/RDEF-M4-NUMERIC-TIER.md`
+  lines 15-25.
+
+## [operator 2026-09-16T15:13Z] MONO-10-CERTIFIED-BOUNDARY-MESH: dep landed but the row is owner-parked (no packet)
+
+- WHAT: the MONO-8-SWEPT-ADMISSION-WIRING dep of the BLOCKED row
+  MONO-10-CERTIFIED-BOUNDARY-MESH is now DONE, so the mechanical BLOCKED->READY
+  rule would flip it. The row has `packet: ""` and its note is an explicit owner
+  gate: "Do not author until the owner rules on the R3 mesh predicate."
+- WHY HUMAN/ORCHESTRATOR: an owner decision (does R3 green require only
+  mesh-EMITS or a faithful render?) gates authoring. The operator may not make
+  it, and there is no packet to dispatch even if flipped.
+- WHAT I DID: nothing. Left the row BLOCKED (did NOT flip READY).
+- RISK IF LEFT: none to the dispatch loop (not READY, so ignored). The R3 mesh
+  predicate stays unresolved.
+- START FROM: `grep -n 'MONO-10-CERTIFIED-BOUNDARY-MESH' loop/PACKETS.jsonl`;
+  the row's note in `loop/PACKETS.jsonl`.
