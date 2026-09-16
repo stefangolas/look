@@ -37,6 +37,25 @@ MEM-2/GATE-WIDEN HEAD; A3=1 facade.rs; A4=1). Re-measure at dispatch.
 
 ## Pre-made judgements (do not relitigate; deviations go in RESULT notes)
 
+0. **AUDIT REVISION (docs/LP_ADM_AUDIT.md, 2026-09-16): the admission
+   widening premise is superseded.** The MONO-8 extraction adapter
+   (bd_bridge.rs ~L6598) ALREADY extracts `SolidSpec::Loft` operands
+   (`spline_loft_volume_rows`) and the funnel already runs the pair —
+   the `E_UNSUPPORTED_ENVELOPE` the corpus rows see is a MISLABELED
+   funnel failure: `boolean_volume_refusal_to_refusal`
+   (bd_bridge.rs:5942) maps SEVEN distinct funnel failures
+   (MembershipIndeterminate, BudgetExceeded, ExtremeSlabContaminated,
+   MalformedPatch, RationalWeights, BooleanProductVolumeUnavailable,
+   RefinementBudgetExceeded) onto the ONE label `NonCanonicalCarrier`.
+   This packet's content is therefore: (a) **stage-honest refusal
+   mapping** — preserve the funnel refusal kind through the mapping
+   (~50 LOC, the highest diagnostic value in the program); (b)
+   re-run the corpus rows and RECORD which funnel stage actually
+   fails on monocoque/engine_cover/power_unit — that measurement
+   selects the stage-2 fix; (c) the canonical-equivalence tests; (d)
+   the interaction census (unchanged). The original sections 1-3
+   below remain as the architecture target but are NOT obligations
+   of this packet.
 1. **The admission sequence is LP-ADM-1 section 20's**, implemented on
    top of the landed MEM-3 ordering (do not duplicate MEM-3's
    budget/work-counter machinery — consume it): Preflight ->
