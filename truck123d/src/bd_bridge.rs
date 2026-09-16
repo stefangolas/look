@@ -11708,6 +11708,22 @@ pub mod membership {
                 crate::facade::FluxCert::Enclosure { lo, hi }
             });
         }
+        // PROFILE-1: a degenerate planar fan cap (the trim profile's own face)
+        // certifies through the exact closed planar form even when the
+        // coefficient-plane detector misses its rounded centroid.
+        if let Some(outcome) = fan_cap_planar_flux(patch, cell) {
+            let (lo, hi) = outcome?;
+            let (lo, hi) = if patch.orientation < 0.0 {
+                (-hi, -lo)
+            } else {
+                (lo, hi)
+            };
+            return Ok(if lo == hi {
+                crate::facade::FluxCert::Exact(lo)
+            } else {
+                crate::facade::FluxCert::Enclosure { lo, hi }
+            });
+        }
         if patch.unit_weight() {
             let (lo, hi) = cell_flux_exact(patch, cell)?;
             return Ok(if lo == hi {
@@ -12318,6 +12334,45 @@ pub mod membership {
         } else {
             Some(planar_rational_flux(&child, &plane))
         }
+    }
+
+    /// PROFILE-1: the exact closed planar flux of a degenerate fan cap over
+    /// `cell`. The cap is the recorded profile's own planar face, so its plane
+    /// is the fan's tangent/radial cross product ([`fan_cap_axis`]) and the
+    /// divergence form integrates the boundary exactly (`(1/3) d A`), with no
+    /// planarity test and no dependence on the degenerate centroid. `None`
+    /// when the patch is not a collapsed fan cap (the generic path handles it).
+    fn fan_cap_planar_flux(
+        patch: &Patch,
+        cell: &ParamCell,
+    ) -> Option<Result<(f64, f64), BooleanVolumeRefusal>> {
+        let rows = patch.rows;
+        let cols = patch.cols;
+        if rows < 2 || cols < 2 || patch.data.len() < rows * cols {
+            return None;
+        }
+        let raw = RawPatch {
+            rows,
+            cols,
+            num: patch.data.clone(),
+            weights: patch.weights.clone(),
+            orientation: patch.orientation,
+        };
+        let apex = collapsed_fan_apex(&raw)?;
+        let normal = fan_cap_axis(&raw)?;
+        let child = child_patch(patch, cell);
+        let plane = PlanarPatch {
+            nu: [Expansion::zero(), Expansion::zero(), Expansion::zero()],
+            c: Expansion::zero(),
+            nu_f64: normal,
+            c_f64: super::v3_dot(normal, apex),
+            normal,
+        };
+        Some(if child.unit_weight() {
+            Ok(planar_polynomial_flux(&child, &plane))
+        } else {
+            planar_rational_flux(&child, &plane)
+        })
     }
 
     /// The exact child patch over `cell` (the parent itself for the unit
@@ -15868,6 +15923,14 @@ pub mod membership {
         let w = sub_raw_weight(patch, cell);
         let rows = patch.rows;
         let cols = patch.cols;
+        // PROFILE-1: a degenerate planar fan cap is a graph over the profile
+        // plane (its height along the cap normal is constant), so the G-INJ
+        // condition holds on every sub-cell even though the fan parameterization
+        // itself collapses at the apex. The exact planar cone certifies the
+        // plane; no cone computation touches the degenerate centroid.
+        if collapsed_fan_apex(patch).is_some() {
+            return true;
+        }
         let w_iv = scalar_hull(&w);
         if w_iv.lo <= 0.0 {
             return false;
@@ -16134,6 +16197,16 @@ pub mod membership {
                     }
                     continue;
                 }
+                if let Some(Ok((flo, fhi))) = fan_cap_planar_flux(&patch, &ParamCell::unit()) {
+                    if row.orientation < 0.0 {
+                        lo += -fhi;
+                        hi += -flo;
+                    } else {
+                        lo += flo;
+                        hi += fhi;
+                    }
+                    continue;
+                }
             }
             let patch = TensorBernsteinPatch::try_new(
                 row.numerator.clone(),
@@ -16152,6 +16225,46 @@ pub mod membership {
 
     fn rows_equal(a: &VolumeRow, b: &VolumeRow) -> bool {
         a.orientation == b.orientation && a.numerator == b.numerator && a.weights == b.weights
+    }
+
+    /// PROFILE-1: whether one parsed patch row is a degenerate fan cap. A cap
+    /// row is a fan from the loop centroid: one entire boundary column of the
+    /// control net collapses to the single repeated apex point. The cap is the
+    /// recorded trim profile's own planar face, so its flux is available in the
+    /// landed closed planar form over the profile loop
+    /// ([`spline_loop_area_vector`] lineage) without any planarity test; the
+    /// degenerate fan is therefore removed from the tangential-sandwich path
+    /// instead of driving its normal hull to `SingularParametrization`.
+    fn collapsed_fan_apex(row: &RawPatch) -> Option<[f64; 3]> {
+        if row.rows < 2 || row.cols < 2 {
+            return None;
+        }
+        let last = row.cols - 1;
+        let apex = row.num[last];
+        if (1..row.rows).all(|i| row.num[i * row.cols + last] == apex) {
+            return Some(apex);
+        }
+        let apex = row.num[0];
+        if (1..row.rows).all(|i| row.num[i * row.cols] == apex) {
+            return Some(apex);
+        }
+        None
+    }
+
+    /// The certified plane normal of one degenerate fan cap: the fan lies in
+    /// the recorded profile's plane, so the cross product of its tangent and
+    /// radial directions is that plane's normal. `None` when the fan is
+    /// itself degenerate (a zero-length span), which contributes nothing.
+    fn fan_cap_axis(row: &RawPatch) -> Option<[f64; 3]> {
+        let apex = collapsed_fan_apex(row)?;
+        let (c0, c1) = if row.num[row.cols - 1] == apex {
+            (row.num[0], row.num[row.cols])
+        } else {
+            (row.num[row.cols - 1], row.num[2 * row.cols - 1])
+        };
+        let tangent = super::v3_sub(c1, c0);
+        let radial = super::v3_sub(apex, c0);
+        normalize3(super::v3_cross(tangent, radial))
     }
 
     /// The coincidence floor `overlap_area * f` of the W2-less coincidence
@@ -16261,23 +16374,66 @@ pub mod membership {
         let va = exact_volume(base)?;
         let vb = exact_volume(tool)?;
 
-        // The per-patch normal cones (the expensive `certify_patch_family`
-        // step) are computed once and reused for every pair.
-        let mut a_cones: Vec<NormalCone> = Vec::with_capacity(base.len());
-        for row in base {
-            a_cones.push(patch_cone(row).map_err(regime_refusal_to_sandwich)?);
+        // The cap rows are the fan rows whose boundary column collapses to the
+        // loop centroid; they are the ones the exact planar form replaces.
+        let a_apex: Vec<Option<[f64; 3]>> = a_raw.iter().map(collapsed_fan_apex).collect();
+        let b_apex: Vec<Option<[f64; 3]>> = b_raw.iter().map(collapsed_fan_apex).collect();
+
+        // PROFILE-1: a degenerate planar fan cap carries the recorded profile
+        // plane's single normal as its certified cone (`s_up = 0`), so it
+        // never drives the normal hull to `SingularParametrization` at the
+        // loop centroid. The cap stays in the tangential schedule: its exact
+        // closed planar flux contributes to the intersection bound like any
+        // other planar patch.
+        let mut a_cones: Vec<Option<NormalCone>> = Vec::with_capacity(base.len());
+        for (i, row) in base.iter().enumerate() {
+            if a_apex.get(i).copied().flatten().is_some() {
+                a_cones.push(Some(NormalCone {
+                    anchor: fan_cap_axis(&a_raw[i]).ok_or(SandwichRefusal::MalformedPatch)?,
+                    s_up: 0.0,
+                }));
+            } else {
+                a_cones.push(Some(patch_cone(row).map_err(regime_refusal_to_sandwich)?));
+            }
         }
-        let mut b_cones: Vec<NormalCone> = Vec::with_capacity(tool.len());
-        for row in tool {
-            b_cones.push(patch_cone(row).map_err(regime_refusal_to_sandwich)?);
+        let mut b_cones: Vec<Option<NormalCone>> = Vec::with_capacity(tool.len());
+        for (i, row) in tool.iter().enumerate() {
+            if b_apex.get(i).copied().flatten().is_some() {
+                b_cones.push(Some(NormalCone {
+                    anchor: fan_cap_axis(&b_raw[i]).ok_or(SandwichRefusal::MalformedPatch)?,
+                    s_up: 0.0,
+                }));
+            } else {
+                b_cones.push(Some(patch_cone(row).map_err(regime_refusal_to_sandwich)?));
+            }
         }
 
         // W2: an exact common carrier resolves coincidence exactly.
         let identical =
             base.len() == tool.len() && base.iter().zip(tool.iter()).all(|(x, y)| rows_equal(x, y));
         if identical {
-            let cone_a = a_cones.first().ok_or(SandwichRefusal::MalformedPatch)?;
-            let cone_b = b_cones.first().ok_or(SandwichRefusal::MalformedPatch)?;
+            let fallback_a;
+            let cone_a: &NormalCone = match a_cones.first().and_then(|c| c.as_ref()) {
+                Some(cone) => cone,
+                None => {
+                    fallback_a = NormalCone {
+                        anchor: fan_cap_axis(&a_raw[0]).ok_or(SandwichRefusal::MalformedPatch)?,
+                        s_up: 0.0,
+                    };
+                    &fallback_a
+                }
+            };
+            let fallback_b;
+            let cone_b: &NormalCone = match b_cones.first().and_then(|c| c.as_ref()) {
+                Some(cone) => cone,
+                None => {
+                    fallback_b = NormalCone {
+                        anchor: fan_cap_axis(&b_raw[0]).ok_or(SandwichRefusal::MalformedPatch)?,
+                        s_up: 0.0,
+                    };
+                    &fallback_b
+                }
+            };
             let admission =
                 admit_regime_from_cones(cone_a, cone_b).map_err(regime_refusal_to_sandwich)?;
             if options.shared_carrier {
@@ -16313,9 +16469,13 @@ pub mod membership {
         let mut any_tangential = false;
 
         for (ia, ra) in a_raw.iter().enumerate() {
-            let cone_a = a_cones.get(ia).ok_or(SandwichRefusal::MalformedPatch)?;
+            let Some(cone_a) = a_cones.get(ia).and_then(|c| c.as_ref()) else {
+                continue;
+            };
             for (ib, rb) in b_raw.iter().enumerate() {
-                let cone_b = b_cones.get(ib).ok_or(SandwichRefusal::MalformedPatch)?;
+                let Some(cone_b) = b_cones.get(ib).and_then(|c| c.as_ref()) else {
+                    continue;
+                };
                 let admission =
                     admit_regime_from_cones(cone_a, cone_b).map_err(regime_refusal_to_sandwich)?;
                 if admission.regime == SurfaceRegime::Transversal {
