@@ -3676,8 +3676,9 @@ def loft(*sections, ruled=False, mode=None, closed=False, **kwargs):
     approximated, never flattened.
 
     ``closed=True`` records the halo loop-closure request (the station list
-    returns exactly to its first section); a chain that does not close refuses
-    typed naming the seam, and ``closed=False`` behavior is unchanged."""
+    returns exactly to its first section); a chain that does not close is
+    handed to the kernel's own seam handling, which refuses typed, and
+    ``closed=False`` behavior is unchanged."""
     faces = []
     for item in sections:
         if isinstance(item, (list, tuple)):
@@ -3709,17 +3710,24 @@ def loft(*sections, ruled=False, mode=None, closed=False, **kwargs):
 def _loft_row(sections, closed):
     """One ``Loft`` row honoring the closed-loop request.
 
-    ``closed=True`` is answered only when the recorded section sequence is
-    loop-closing: the first recorded section must equal the section that
-    closes the chain (exact equality of the recorded profiles). A chain that
-    does not return to its start refuses typed naming the seam, never a
-    silently open row."""
-    if closed:
-        if len(sections) < 2:
-            _refuse("a closed loft chain needs at least two recorded sections")
-        if sections[0] != sections[-1]:
-            _refuse("a closed loft chain must return to its first section")
-    return _Part({"kind": "loft", "closed": bool(closed), "sections": sections})
+    A ``closed=True`` chain whose recorded first and last sections differ is no
+    longer pre-refused at the door: the recorded row is handed to the native
+    facts path (the landed loft-row machinery) and the kernel's own seam
+    handling decides, so ITS typed refusal (if any) is the row's answer, never
+    a silently open row. ``closed=False`` and a loop-closing chain are
+    recorded unchanged."""
+    if closed and len(sections) < 2:
+        _refuse("a closed loft chain needs at least two recorded sections")
+    part = _Part({"kind": "loft", "closed": bool(closed), "sections": sections})
+    if closed and _T123D is not None and sections[0] != sections[-1]:
+        _kernel_facts(
+            part._node(),
+            verb="loft",
+            carrier="spline_loft",
+            phase="admission",
+            via="loft",
+        )
+    return part
 
 
 class _FilletResult(_Shape):
