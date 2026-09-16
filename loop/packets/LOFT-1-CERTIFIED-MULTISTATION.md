@@ -128,6 +128,48 @@ here deliberately avoid that name. Re-measure EVERY anchor at dispatch.
    writing RESULT.json** (skipped-commit has cost two sessions this
    week).
 
+## R2 AMENDMENT (orchestrator, 2026-09-16 late) — r1 rejected at scoped re-verification; fix these before anything else
+
+Re-verification evidence (orchestrator, dev profile, clean rebuild at the
+r1 commit `d9523fd5`):
+
+- `uniform_stack_is_bit_identical` FAILS on dev: the 12x16 uniform fixture
+  records `volume 104.10165435077607, spans 3861` (the union-split path
+  ENGAGED) vs the pinned pre-packet `21.68739724822498`. The worker's
+  recorded run used `--profile quick` and passed 4/4.
+- A verdict that depends on the build profile is a determinism violation.
+  Find why dev and quick disagree before touching geometry: stale target
+  artifacts, a staging/hash path conditioned on the profile, or genuine
+  UB — name it in RESULT.
+
+Judgement corrections r2 must implement:
+
+1. **The packet's judgement 3 was wrong as written.** "Uniform" in the
+   landed law means EQUAL SPAN COUNTS; the landed span-index unification
+   never compared breakpoint POSITIONS, so an equal-span-count stack with
+   differing normalized breakpoints was silently paired positionally.
+   The union law is more nearly correct — but then it must engage
+   CONSISTENTLY (same profile, same process state) and the judgement-3
+   bit-identity promise must be re-scoped: bit-identity holds for stacks
+   whose normalized breakpoint sets are IDENTICAL (the true no-op case);
+   for equal-span/different-breakpoint stacks the unified surface
+   replaces the positionally-paired one. Record the measured volume
+   delta for the r1 fixture on both laws and justify which surface is
+   geometrically correct (an independent derivation, as test 1 does).
+2. **Re-derive the regression pin honestly.** Either (a) the fixture is
+   rebuilt so its breakpoints are identical across stations (true no-op
+   case, pin = landed value, bit-identical assert stands), or (b) the pin
+   is re-derived from the r1 base arm at base + the unified value is
+   asserted against an independent derivation with the measured delta
+   recorded (never a silent constant swap).
+3. **Determinism gate.** The full new suite must pass on BOTH `dev` and
+   `--profile quick` (and `--release` for test 4's wall numbers), recorded
+   separately in RESULT.
+4. Everything else in this packet (exactness judgements, door-probe
+   done-when, house rules) is unchanged. The r1 floor/diffuser/cockpit
+   door-probe results stand as evidence the core mechanism works on
+   mismatched stacks.
+
 ## House rules
 
 All cargo invocations go through the queue (the `cargo` on PATH IS the
