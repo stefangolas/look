@@ -3641,3 +3641,33 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - START FROM: `git -C C:\Users\stefa\look show 8c80c00b`;
   `loop/slots/2/wt/RESULT.json`; `loop/slots/2/wt/docs/TTC_CENSUS_FINAL.md`;
   `grep -n 'HYPERCAR-RECENSUS-R2' loop/PACKETS.jsonl`.
+
+## [operator 2026-09-16T14:24Z] DROP-IN-DATA-ROW-ATTRS: DONE RESULT with an EMPTY diff (stale packet premise) - not the documented skipped-commit class
+
+- WHAT: slot 1 FINISHED DROP-IN-DATA-ROW-ATTRS with RESULT status DONE but a
+  zero-byte delivery: branch `packet/DROP-IN-DATA-ROW-ATTRS` == base
+  `a8912ff7`, worktree clean (`changed=0`), and `a8912ff7` is an ancestor of
+  HEAD, so no merge is possible. The worker's finding: the packet's four
+  attribute probes are ALREADY answered at the base - `Plane.origin`
+  (door.py:545), `Edge.edge` (999), `Face.faces` (1629), face bounds
+  (`wrapped` 1726 / `bounding_box` 1738 / `_occ_face` 1893) - all landed by
+  FHC-G3 `a8b4ffc7`, which `git merge-base --is-ancestor a8b4ffc7 a8912ff7`
+  confirms is an ancestor of the packet base. The four corner rows never
+  reach a probe; they refuse first at the `casing - knife` boolean
+  (`corpus/ttc/trees/f1/src/lib/wheels.py:335`, `lathe*cylinder`,
+  E_UNSUPPORTED_ENVELOPE).
+- WHY HUMAN/ORCHESTRATOR: AWAY_MODE's skipped-commit extension says "commit
+  the worktree AS DELIVERED", which has no referent here (nothing was
+  written and there is no worker commit to merge). Closing a design-class
+  packet as "already satisfied" is a semantic/program decision, and the
+  owner directive that authored it (SURVEY-DOOR-ENVELOPE R3 finding F3,
+  "these are marshalling gaps") is falsified by the worker's evidence.
+- WHAT I DID: did NOT land, did NOT flip the registry row, did NOT touch the
+  slot. Independently re-ran the packet's scoped check:
+  `cargo check -p truck123d --tests --locked` = exit 0, Finished in 1m36s.
+- RISK IF LEFT: row stays READY; once slot 1 is re-forked the packet becomes
+  dispatchable and the no-op re-runs (~15 min, harmless). The worker's
+  RESULT is the only artifact and is destroyed on re-fork.
+- START FROM: `loop/slots/1/wt/RESULT.json`;
+  `git -C C:\Users\stefa\look show a8912ff7:corpus/ttc/door.py`;
+  `git -C C:\Users\stefa\look log --oneline -1 a8b4ffc7`.
