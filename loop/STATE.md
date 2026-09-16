@@ -75,6 +75,41 @@ corrected, annex C = ORACLE POLICY CHANGE), then docs/SOLVER_COVERAGE_SPEC.md
 
 ## Where we are
 
+> OVERNIGHT HANDOFF [main session, 2026-09-16 ~evening, owner away until morning]: **FULL
+> ADJUDICATION PRIVILEGES** — adjudicate, land (incl. commit-as-delivered), merge, dispatch, author
+> amendments, flip registry, re-scope stale anchors. Machinery ALL healthy: heartbeat/runner/watchdog
+> from the away-mode restart + cargoq. **RUNNING: slot 1 MEM-1-SUBDIVISION-HIERARCHY** (the certified
+> subdivision funnel for the membership classifier — fixes the five 120s-ceiling hang rows by BUILDING
+> them; packet `loop/packets/MEM-1-SUBDIVISION-HIERARCHY.md`, diagnosis
+> `docs/HANG_DIAGNOSIS_MEMBERSHIP_PROFILING.md`) **and slot 2 SURVEY-DOOR-ENVELOPE** (survey class:
+> per-row first-blocking-verb map behind `unsupported_envelope`, classifies STALE_GATE vs
+> LOFT_MULTISTATION vs PROFILE_BOOLEAN_GENERAL, proposes per-class packets — the input for authoring
+> the door-gate widening).
+> **CORRECTION TO THE PREVIOUS GAP MAP (paid by the main session, do not repeat):** the ENTIRE ADM
+> admission chain (FSSI-000, ADM-000, ADM-SHIM, ADM-L1..L5, ADM-001, ADM-002) is **LANDED** — every
+> note carries `landed <sha>` and all 10 SHAs are ancestors of HEAD. The registry `status: READY`
+> fields are stale; `landed()` in dispatch_ready is the truth (the session-51 doctrine). The
+> "dispatched 0 mystery" was this: dispatch_ready correctly skipped the landed chain. The ~20
+> `unsupported_envelope` rows are NOT waiting on the ADM chain — the swept-pair admission is done and
+> the facade consult admits funnel carriers; the refusals fire at the DOOR's row-level construction
+> envelope gate, upstream: those rows' CONSTRUCTIONS (multi-station lofts feeding booleans, general
+> planar-profile booleans) are not kernel-engine rows yet. Hence SURVEY-DOOR-ENVELOPE.
+> **BOOKED, PACKET UNAUTHORED (main-session design authoring required, in priority order):**
+> `LOFT-1-CERTIFIED-MULTISTATION` (certified n-station smooth loft construction; NO theory gap —
+> MONO-2 landed the convention, the construction itself is the work; unlocks floor/diffuser/cockpit)
+> and `PROFILE-1-GENERAL-PLANAR-BOOLEAN` (section-admission generalization, small; author after the
+> survey confirms the gate site). Both rows carry theory-status notes in PACKETS.jsonl.
+> **Row state (R3 census + 2026-09-16 delta):** 54 rows = 14 green / ~35 typed-refusal / 5
+> ceiling-hang (the 5 MEM-1 targets). Hypercar re-census stale after the door-vocabulary fixes —
+> several DNFs re-classify; cheap, bookkeeping-class.
+> **DISCIPLINE (recorded in the diagnosis doc, section 4 Fix 4):** any packet whose contract mentions
+> the 120 s ceiling MUST run `cargo test -p truck123d --test atlas_acceptance -- --ignored` at
+> acceptance — CT-500 landed with the corpus replay ignored and the hang shipped. Do not report
+> "1 passed / 1 ignored" as green for a ceiling contract.
+> **Watch items:** MEM-1's headline obligation is the five-row door probe (done-when 5) — verify the
+> walls, not just the tests. The `landed()`/status divergence across the whole registry is now wide
+> (304 DONE rows + landed-note-READY rows): a registry dedup/reconcile pass is worth booking soon.
+>
 > LATEST GROUND TRUTH [operator 2026-09-16T02:10Z]: AWAY_MODE ON, MAIN_SESSION_ACTIVE absent. **1 landed this
 > cycle: CT-500-INTEGRATION — the Wave 4 acceptance battery, the LAST packet of the Contact Atlas program.**
 > CT-500 FINISHED DONE with a real worker commit `500c28d0` (NOT skipped-commit: it adds
