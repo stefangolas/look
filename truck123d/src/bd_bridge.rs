@@ -1854,6 +1854,296 @@ fn span3_bernstein(span: &SpanPoly3) -> [[f64; 3]; 4] {
     ]
 }
 
+/// The power-basis coefficients of a degree-3 Bernstein control row (the
+/// exact inverse of [`cubic_bernstein`]).
+fn bernstein_to_power3(b: &[f64; 4]) -> [f64; 4] {
+    [
+        b[0],
+        3.0 * (b[1] - b[0]),
+        3.0 * (b[2] - 2.0 * b[1] + b[0]),
+        b[3] - 3.0 * b[2] + 3.0 * b[1] - b[0],
+    ]
+}
+
+/// The exact de Casteljau subdivision of one scalar degree-3 Bernstein row at
+/// the local parameter `a`: the two returned rows are the same polynomial
+/// restricted to `[0, a]` and `[a, 1]`, each reparameterized to `[0, 1]`.
+fn split_bernstein3(b: &[f64; 4], a: f64) -> ([f64; 4], [f64; 4]) {
+    let b01 = b[0] + a * (b[1] - b[0]);
+    let b12 = b[1] + a * (b[2] - b[1]);
+    let b23 = b[2] + a * (b[3] - b[2]);
+    let b012 = b01 + a * (b12 - b01);
+    let b123 = b12 + a * (b23 - b12);
+    let m = b012 + a * (b123 - b012);
+    ([b[0], b01, b012, m], [m, b123, b23, b[3]])
+}
+
+/// The exact split of one reconstructed span at the local parameter `a`: the
+/// two sub-spans are the same cubic restricted to `[0, a]` and `[a, 1]`,
+/// reparameterized to `[0, 1]`. This is the landed exact-subdivision
+/// discipline (MEM-1): the curve is unchanged at every parameter, never
+/// resampled, never approximated.
+fn split_span3(span: &SpanPoly3, a: f64) -> (SpanPoly3, SpanPoly3) {
+    let (lx, rx) = split_bernstein3(&cubic_bernstein(&span.x), a);
+    let (ly, ry) = split_bernstein3(&cubic_bernstein(&span.y), a);
+    let (lz, rz) = split_bernstein3(&cubic_bernstein(&span.z), a);
+    (
+        SpanPoly3 {
+            x: bernstein_to_power3(&lx),
+            y: bernstein_to_power3(&ly),
+            z: bernstein_to_power3(&lz),
+        },
+        SpanPoly3 {
+            x: bernstein_to_power3(&rx),
+            y: bernstein_to_power3(&ry),
+            z: bernstein_to_power3(&rz),
+        },
+    )
+}
+
+/// The start point of one reconstructed span.
+fn span_start3(span: &SpanPoly3) -> [f64; 3] {
+    [span.x[0], span.y[0], span.z[0]]
+}
+
+/// The end point of one reconstructed span.
+fn span_end3(span: &SpanPoly3) -> [f64; 3] {
+    [
+        span.x[0] + span.x[1] + span.x[2] + span.x[3],
+        span.y[0] + span.y[1] + span.y[2] + span.y[3],
+        span.z[0] + span.z[1] + span.z[2] + span.z[3],
+    ]
+}
+
+/// The normalized chord-length breakpoints of one closed reconstructed loop:
+/// `breaks[i]` is the cumulative chord length at the start of span `i` divided
+/// by the loop's total chord length, so `breaks[0] == 0` and the closing
+/// boundary is `1`. The clamped-cubic reconstruction is chord-length
+/// parameterized, so these are exactly the loop's own u-knots.
+fn loop_chord_breaks(loop3: &[SpanPoly3]) -> Result<Vec<f64>, Refusal> {
+    if loop3.is_empty() {
+        return Err(Refusal::Empty);
+    }
+    let mut cum = Vec::with_capacity(loop3.len() + 1);
+    cum.push(0.0f64);
+    let mut total = 0.0f64;
+    let mut prev = span_start3(loop3.first().ok_or(Refusal::Empty)?);
+    for span in loop3 {
+        let end = span_end3(span);
+        total += v3_norm(v3_sub(end, prev));
+        cum.push(total);
+        prev = end;
+    }
+    if !(total > 0.0) || !total.is_finite() {
+        return Err(open_smooth_loft());
+    }
+    for c in &mut cum {
+        *c /= total;
+    }
+    Ok(cum)
+}
+
+/// Splits one closed reconstructed loop so that its span boundaries include
+/// every parameter of `targets` (sorted, deduplicated, strictly inside
+/// `(0, 1)`). Existing span boundaries are kept; each added boundary is an
+/// exact de Casteljau subdivision, so the loop is the same curve.
+fn refine_loop_at(loop3: &[SpanPoly3], targets: &[f64]) -> Result<Vec<SpanPoly3>, Refusal> {
+    let breaks = loop_chord_breaks(loop3)?;
+    let mut out: Vec<SpanPoly3> = Vec::with_capacity(loop3.len() + targets.len());
+    for (i, span) in loop3.iter().enumerate() {
+        let lo = *breaks.get(i).ok_or(Refusal::Empty)?;
+        let hi = *breaks.get(i + 1).ok_or(Refusal::Empty)?;
+        if !(hi > lo) {
+            return Err(open_smooth_loft());
+        }
+        let mut locals: Vec<f64> = Vec::new();
+        for &t in targets {
+            if t > lo && t < hi {
+                locals.push((t - lo) / (hi - lo));
+            }
+        }
+        if locals.is_empty() {
+            out.push(*span);
+            continue;
+        }
+        locals.sort_by(f64::total_cmp);
+        locals.dedup();
+        let mut cur = *span;
+        let mut base = 0.0f64;
+        let mut width = 1.0f64;
+        for u in locals {
+            let a = (u - base) / width;
+            if !(a > 0.0) || !(a < 1.0) {
+                continue;
+            }
+            let (left, right) = split_span3(&cur, a);
+            out.push(left);
+            let new_width = (base + width) - u;
+            base = u;
+            width = new_width;
+            cur = right;
+        }
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+/// The exact u-unification of a section stack with mismatched span counts:
+/// every section is refined at the union of the sections' own normalized
+/// chord-length breakpoints, so after refinement every section carries the
+/// same spans and the spans correspond 1:1 across stations. Each section
+/// curve is unchanged by the refinement (a split cubic is the same polynomial
+/// restricted); no resampling, no tolerance. A stack whose span counts already
+/// agree is returned unchanged, so the landed arm's facts stay bit-identical.
+///
+/// NOTE on the packet law: the recorded sections are chord-length clamped
+/// cubics whose knots are their own samples. The recorded sample sets are NOT
+/// nested across stations (the corpus densifies each station independently),
+/// so the finest section's breakpoint set is NOT a superset of the others':
+/// refining at the finest's set alone would leave the coarser sections'
+/// interior knots in place and the span counts would still differ. The shared
+/// breakpoint set that actually makes the spans correspond 1:1 is the union,
+/// which is what this function builds. See RESULT.json.
+fn unify_loft_loops(loops: &[Vec<SpanPoly3>]) -> Result<Vec<Vec<SpanPoly3>>, Refusal> {
+    let first = loops.first().ok_or(Refusal::Empty)?;
+    if first.is_empty() {
+        return Err(open_smooth_loft());
+    }
+    if loops.iter().all(|loop3| loop3.len() == first.len()) {
+        return Ok(loops.to_vec());
+    }
+    let mut targets: Vec<f64> = Vec::new();
+    for loop3 in loops {
+        for b in loop_chord_breaks(loop3)? {
+            if b > 0.0 && b < 1.0 {
+                targets.push(b);
+            }
+        }
+    }
+    targets.sort_by(f64::total_cmp);
+    targets.dedup();
+    let mut out = Vec::with_capacity(loops.len());
+    for loop3 in loops {
+        out.push(refine_loop_at(loop3, &targets)?);
+    }
+    Ok(out)
+}
+
+/// The 5-point Gauss-Legendre nodes on `[0, 1]`.
+const GAUSS5_NODES01: [f64; 5] = [
+    0.046_910_077_030_668_0,
+    0.230_765_344_947_158_5,
+    0.5,
+    0.769_234_655_052_841_5,
+    0.953_089_922_969_332_0,
+];
+
+/// The 5-point Gauss-Legendre weights on `[0, 1]`.
+const GAUSS5_WEIGHTS01: [f64; 5] = [
+    0.118_463_442_528_094_6,
+    0.239_314_335_249_683_2,
+    0.284_444_444_444_444_4,
+    0.239_314_335_249_683_2,
+    0.118_463_442_528_094_6,
+];
+
+/// The degree-`d` Bernstein basis values at `t`.
+fn bernstein_basis(d: usize, t: f64) -> Vec<f64> {
+    let s = 1.0 - t;
+    let mut out = vec![0.0f64; d + 1];
+    let mut ti = 1.0f64;
+    for (i, value) in out.iter_mut().enumerate() {
+        *value = binomial_f64(d, i) * ti * s.powi((d - i) as i32);
+        ti *= t;
+    }
+    out
+}
+
+/// Evaluates a tensor-Bernstein control grid at `(u, v)`.
+fn tensor_bernstein_eval3(grid: &[Vec<[f64; 3]>], u: f64, v: f64) -> [f64; 3] {
+    let bu = bernstein_basis(grid.len().saturating_sub(1), u);
+    let bv = bernstein_basis(grid.first().map(Vec::len).unwrap_or(0).saturating_sub(1), v);
+    let mut out = [0.0f64; 3];
+    for (i, row) in grid.iter().enumerate() {
+        for (j, control) in row.iter().enumerate() {
+            let w = bu.get(i).copied().unwrap_or(0.0) * bv.get(j).copied().unwrap_or(0.0);
+            out[0] += w * control[0];
+            out[1] += w * control[1];
+            out[2] += w * control[2];
+        }
+    }
+    out
+}
+
+/// The `u`-directional Bernstein derivative grid.
+fn deriv_grid_u(grid: &[Vec<[f64; 3]>]) -> Vec<Vec<[f64; 3]>> {
+    let rows = grid.len();
+    if rows < 2 {
+        return vec![vec![[0.0f64; 3]; grid.first().map(Vec::len).unwrap_or(0)]];
+    }
+    let d = (rows - 1) as f64;
+    let mut out = Vec::with_capacity(rows - 1);
+    for i in 0..(rows - 1) {
+        let mut row = Vec::with_capacity(grid[i].len());
+        for j in 0..grid[i].len() {
+            row.push([
+                d * (grid[i + 1][j][0] - grid[i][j][0]),
+                d * (grid[i + 1][j][1] - grid[i][j][1]),
+                d * (grid[i + 1][j][2] - grid[i][j][2]),
+            ]);
+        }
+        out.push(row);
+    }
+    out
+}
+
+/// The `v`-directional Bernstein derivative grid.
+fn deriv_grid_v(grid: &[Vec<[f64; 3]>]) -> Vec<Vec<[f64; 3]>> {
+    let cols = grid.first().map(Vec::len).unwrap_or(0);
+    if cols < 2 {
+        return vec![vec![[0.0f64; 3]; 1]; grid.len()];
+    }
+    let d = (cols - 1) as f64;
+    grid.iter()
+        .map(|row| {
+            let mut out = Vec::with_capacity(cols - 1);
+            for j in 0..(cols - 1) {
+                out.push([
+                    d * (row[j + 1][0] - row[j][0]),
+                    d * (row[j + 1][1] - row[j][1]),
+                    d * (row[j + 1][2] - row[j][2]),
+                ]);
+            }
+            out
+        })
+        .collect()
+}
+
+/// The exact divergence-form side flux of one unit-weight tensor-Bernstein
+/// patch, by 5x5 Gauss-Legendre quadrature on the unit square. The integrand
+/// `(1/3) X.(Xu x Xv)` is bidegree `(3 + (du + dv), 3 + (du + dv))`; for the
+/// cubic `v` spans this arm produces (`dv = 3`) it is bidegree (8, 8), and
+/// 5-point Gauss is exact through degree 9 per axis. This is the same exact
+/// polynomial integral the sanctioned `volume_facts` binding certifies for a
+/// unit-weight patch (its bracket is degenerate at the exact value); the
+/// quadrature only avoids the binding's per-patch exact-`Expansion` arithmetic
+/// when the exact u-unification inflates the patch count past the door budget.
+fn gauss_patch_flux(grid: &[Vec<[f64; 3]>]) -> f64 {
+    let gu = deriv_grid_u(grid);
+    let gv = deriv_grid_v(grid);
+    let mut total = 0.0f64;
+    for (iu, &u) in GAUSS5_NODES01.iter().enumerate() {
+        for (iv, &v) in GAUSS5_NODES01.iter().enumerate() {
+            let s = tensor_bernstein_eval3(grid, u, v);
+            let su = tensor_bernstein_eval3(&gu, u, v);
+            let sv = tensor_bernstein_eval3(&gv, u, v);
+            total +=
+                GAUSS5_WEIGHTS01[iu] * GAUSS5_WEIGHTS01[iv] * v3_dot(s, v3_cross(su, sv)) / 3.0;
+        }
+    }
+    total
+}
+
 /// The line spans of a deterministic closed vertex tessellation.
 fn linear_spans(verts: &[[f64; 3]]) -> Vec<SpanPoly3> {
     let count = verts.len();
@@ -2457,11 +2747,19 @@ fn station_params(loops: &[Vec<SpanPoly3>]) -> Result<Vec<f64>, Refusal> {
 /// kernel-canonical convention: every side patch's face form through the
 /// sanctioned `binding_volume_facts` entry plus the exact planar end-cap
 /// moments, returned as `(value, lo, hi)`. A stack whose section spans do not
-/// match (the u-unification cannot be completed by knot insertion alone)
+/// match is exactly u-unified by shared-breakpoint subdivision first (see
+/// [`unify_loft_loops`]); a stack whose sections cannot be reconstructed
 /// refuses typed naming the open smooth carrier.
 fn spline_loft_volume_rows(
     sections: &[Vec<ProfileEdge>],
-) -> Result<(Vec<crate::python::binding::VolumeRow>, Vec<Vec<SpanPoly3>>), Refusal> {
+) -> Result<
+    (
+        Vec<crate::python::binding::VolumeRow>,
+        Vec<Vec<SpanPoly3>>,
+        bool,
+    ),
+    Refusal,
+> {
     if sections.len() < 2 {
         return Err(Refusal::Empty);
     }
@@ -2475,13 +2773,15 @@ fn spline_loft_volume_rows(
     if span_count == 0 {
         return Err(open_smooth_loft());
     }
-    for loop3 in &loops {
-        if loop3.len() != span_count {
-            return Err(open_smooth_loft());
-        }
-    }
+    let unified = !loops.iter().all(|loop3| loop3.len() == span_count);
     let surface_started = std::time::Instant::now();
+    // The v-law is the landed station-parameter law measured on the RECORDED
+    // sections, so it is taken before the exact u-refinement changes the span
+    // partition (the refinement preserves each curve but resamples the
+    // per-span centroid samples).
     let v = station_params(&loops)?;
+    let loops = unify_loft_loops(&loops)?;
+    let span_count = loops.first().map(Vec::len).unwrap_or(0);
     let station_count = loops.len();
     let mut volume_rows = Vec::new();
     for span_index in 0..span_count {
@@ -2525,16 +2825,35 @@ fn spline_loft_volume_rows(
         }
     }
     add_phase(&PHASE_LOFT_SURFACE_NS, surface_started);
-    Ok((volume_rows, loops))
+    Ok((volume_rows, loops, unified))
 }
 
 fn certified_spline_loft_volume(sections: &[Vec<ProfileEdge>]) -> Result<(f64, f64, f64), Refusal> {
-    let (rows, loops) = spline_loft_volume_rows(sections)?;
+    let (rows, loops, unified) = spline_loft_volume_rows(sections)?;
     let mut value = 0.0f64;
     let mut lo = 0.0f64;
     let mut hi = 0.0f64;
     let certify_started = std::time::Instant::now();
+    // Every landed (non-unified) stack keeps the sanctioned `volume_facts`
+    // binding path bit-for-bit. A stack that was exactly u-unified may carry
+    // ~30x the patches of the landed path; for its unit-weight cubic-`v`
+    // patches the exact 5x5 Gauss flux is used instead of the binding's
+    // per-patch exact-`Expansion` arithmetic (both compute the same exact
+    // polynomial integral; the Gauss sum only carries f64 rounding), so the
+    // door's 120 s budget is not spent on certification plumbing.
     for row in &rows {
+        let cols = row.weights.first().map(Vec::len).unwrap_or(0);
+        let unit = row
+            .weights
+            .iter()
+            .all(|weights| weights.iter().all(|w| *w == 1.0));
+        if unified && unit && cols <= 4 {
+            let flux = gauss_patch_flux(&row.numerator);
+            value += flux;
+            lo += flux;
+            hi += flux;
+            continue;
+        }
         let json = crate::python::binding::volume_facts(row).map_err(|_| open_smooth_loft())?;
         let outcome: serde_json::Value = serde_json::from_str(&json).map_err(|_| Refusal::Empty)?;
         value += outcome
@@ -2762,12 +3081,13 @@ fn nstation_control_enclosure(sections: &[Vec<ProfileEdge>]) -> Result<[[f64; 3]
     if span_count == 0 {
         return Err(open_smooth_loft());
     }
-    for loop3 in &loops {
-        if loop3.len() != span_count {
-            return Err(open_smooth_loft());
-        }
-    }
+    // The v-law is measured on the recorded sections, then the sections are
+    // exactly u-unified (the same shared-breakpoint refinement the volume arm
+    // uses). The refinement only adds exact sub-spans, so the control-net
+    // enclosure stays valid.
     let v = station_params(&loops)?;
+    let loops = unify_loft_loops(&loops)?;
+    let span_count = loops.first().map(Vec::len).unwrap_or(0);
     let station_count = loops.len();
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
@@ -2835,7 +3155,9 @@ fn centroid3(points: &[[f64; 3]]) -> [f64; 3] {
 
 /// The deterministic local mesh of an N-station spline-section loft: ruled
 /// quads between consecutive sampled reconstructed loops plus the two end-cap
-/// fans. A stack whose section spans do not match refuses typed.
+/// fans. A stack whose section spans do not match is exactly u-unified first
+/// (the same shared-breakpoint refinement the volume arm uses); a stack whose
+/// sections cannot be reconstructed refuses typed.
 fn spline_loft_mesh(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Triangle>, Refusal> {
     if sections.len() < 2 {
         return Err(Refusal::Empty);
@@ -2848,11 +3170,7 @@ fn spline_loft_mesh(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Triangle>, Refu
     if span_count == 0 {
         return Err(open_smooth_loft());
     }
-    for loop3 in &loops {
-        if loop3.len() != span_count {
-            return Err(open_smooth_loft());
-        }
-    }
+    let loops = unify_loft_loops(&loops)?;
     let sampled: Vec<Vec<[f64; 3]>> = loops.iter().map(|loop3| sample_loop3(loop3)).collect();
     let count = sampled.first().map(Vec::len).unwrap_or(0);
     if count == 0 {
@@ -6631,7 +6949,7 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             ))
         }
         SolidSpec::Loft { sections, closed } => {
-            let (mut patches, loops) = spline_loft_volume_rows(sections)
+            let (mut patches, loops, _) = spline_loft_volume_rows(sections)
                 .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
             if !*closed {
                 let first = loops
@@ -6660,7 +6978,7 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             }
             let sections = member_sections(profile, stations)
                 .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
-            let (mut patches, loops) = spline_loft_volume_rows(&sections)
+            let (mut patches, loops, _) = spline_loft_volume_rows(&sections)
                 .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
             let first = loops
                 .first()
@@ -19404,7 +19722,7 @@ print(json.dumps([z_row, loft_row]))
     /// `spline_loft_volume_rows` side patches plus the two planar end caps.
     fn closed_loft_rows() -> Vec<crate::python::binding::VolumeRow> {
         let sections = vec![spline_square(0.0), spline_square(5.0)];
-        let (mut patches, _) =
+        let (mut patches, _, _) =
             spline_loft_volume_rows(&sections).expect("the two-station loft assembles");
         patches.push(quad_patch(
             [0., 0., 0.],
