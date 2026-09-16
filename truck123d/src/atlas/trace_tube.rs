@@ -52,6 +52,16 @@
 //! Every product is outward-rounded, and an exact-zero factor keeps the whole
 //! bound exactly `[0, 0]` (outward rounding must not lift a zero bound).
 //!
+//! # Order
+//!
+//! The module is const-generic over the CT-403b approximant's `ORDER = k + 1`.
+//! CT-403c landed the bound on the `k = 1` (`ORDER = 2`) chain; CT-403d flips
+//! the chain's [`crate::atlas::trace_approx::ENCLOSURE_ORDER`] constant to
+//! `k = 3` (`ORDER = 4`). The eq.-12 bound inherits the radius field, so it
+//! shrinks with the `O(h^4)` of the `k = 3` remainder as the span is refined;
+//! at a fixed coarse span the larger `(k+1)`-th derivative constant can make the
+//! `k = 3` bound the wider of the two, which the curved fixture records.
+//!
 //! # Module registration
 //!
 //! The CT-000 spine (`truck123d/src/atlas/mod.rs`) is frozen and does not
