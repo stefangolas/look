@@ -3789,3 +3789,17 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - WHY: the duplicate MEM-3 row set in `loop/PACKETS.jsonl` keeps the packet nominally dispatchable, and the watchdog does not consult registry status before re-dispatching a slot whose worker exited. Each recurrence burns a worker + RAM/disk (RAM was near the 3 GB floor this cycle) and risks moving the `packet/MEM-3-FUNNEL-ORDERING` branch.
 - WHAT I DID: escalated only. Did NOT land slot 4 (charter forbids; RESULT is non-DONE prose and MEM-3 is already merged). Registry dedup is a carried escalation and is the actual fix; the operator may not edit `PACKETS.jsonl` (hard-limit: three files only).
 - START FROM: `python loop/slot_status.py`; `Get-Content loop/watchdog.log -Tail 30`; `Select-String -Path loop/PACKETS.jsonl -Pattern 'MEM-3-FUNNEL-ORDERING'`; the stale-pid heuristic in `loop/watchdog.py`.
+
+## [operator 2026-09-16T17:33Z] RESOLVED: MEM-3 duplicate-row registry root cause (watchdog misfire) — dedup pass landed at HEAD 3589056f
+
+- WHAT: HEAD now carries "loop: registry dedup pass - 418 rows -> 408, last-wins preserved (one row per id)". Re-derived by command: `loop/PACKETS.jsonl` has 408 unique rows, and MEM-3-FUNNEL-ORDERING resolves to exactly one row with status `DONE`. The stale READY duplicate that kept MEM-3 nominally dispatchable (the enabling condition for the 16:27 / 16:45 / 17:11 watchdog misfires) is gone.
+- WHY IT MATTERS: this supersedes the three prior watchdog-misfire escalations. It is NOT yet proven by observation that the misfire has stopped — the watchdog only re-fires on a stale-pid FINISHED slot, so the next such event is the confirmation. The other half of the root cause (the watchdog does not consult registry status before re-dispatching a slot whose worker exited) is unchanged.
+- WHAT I DID: none (the fix was main-session work already landed). Logged the confirmation; left slot 4's no-op residue untouched.
+- START FROM: `python loop/slot_status.py`; `Get-Content loop/watchdog.log -Tail 30`; the stale-pid heuristic in `loop/watchdog.py` (still worth teaching to consult registry status).
+
+## [operator 2026-09-16T17:33Z] disk below the 15 GB goal and RAM below the 3 GB floor while LOFT-1 builds
+
+- WHAT: at 17:33Z disk was 14.2 GB free and RAM 3.1 GB; `janitor.py ensure --need 15` reclaimed only ~0.3 GB -> 14.3 GB (STILL SHORT of the 15 GB goal, above the 8 GB floor), and RAM fell to 2.6 GB (BELOW the 3 GB floor). The only remaining large targets are the live slot 3 pair (`loop/slots/3/target` 2.6 GB + `loop/slots/3/wt/target` 3.3 GB), which the janitor correctly refuses to wipe while LOFT-1's worker (pid 25808) is live.
+- WHY: RAM below the 3 GB floor is the ENOMEM / `Thread failed to start` / 0xc0000409 zone; a second dispatch or a cold warm-build here is the documented crash class. Disk below the goal narrows the margin for the next verify/baseline worktree.
+- WHAT I DID: escalated only. Ran the janitor's documented reclaim (the first response); did NOT wipe any live target; did NOT dispatch (heartbeat owns dispatch and 0 rows were dispatchable anyway). No `%TEMP%/look-verify-baseline-*` leak was indicated by the janitor's reclaim pass.
+- START FROM: `Get-PSDrive C`; `python loop/janitor.py status`; `python loop/slot_status.py`. Reclaim slot 3's outer+in-wt targets only AFTER LOFT-1 FINISHED (a slot re-warms in 1-3 min). If RAM stays below 3 GB with a live build, do not raise `--max-workers`.

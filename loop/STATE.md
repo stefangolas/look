@@ -10,7 +10,7 @@ you are picking this up cold, read **this file, then
 `python loop/slot_status.py`** - nothing else.
 
 
-Updated 2026-09-16T17:11Z, operator cycle (HEAD 134f9de0). [operator 2026-09-16T17:11Z] **No landings this cycle.** Slot 4's spurious MEM-3 re-dispatch FINISHED with NO code changes (branch at base c122b035) — do NOT land; the watchdog misfire has now RECURRED (3rd time), root cause unchanged (duplicate MEM-3 rows). Slot 1's LP-ADM-1A is confirmed an ancestor of HEAD (landed 16:45Z). One live worker: LOFT-1 (slot 3, pid 25808, WAITING_CARGO, progressing). Disk reclaimed 12.5 -> 16.1 GB by the janitor (above the 15 GB goal); RAM 4.3 GB (above the 3 GB floor). The main-session handoff below is the authoritative program state; MEM-3 is SETTLED — do not re-open.
+Updated 2026-09-16T17:33Z, operator cycle (HEAD 3589056f). [operator 2026-09-16T17:33Z] **No landings this cycle.** The registry dedup pass is now LANDED at HEAD (3589056f: 408 rows, one row per id, verified by command) — this removes the duplicate MEM-3 row that was the root cause of the 3x watchdog misfire; slot 4's spurious re-dispatch is settled. LP-ADM-1A (49eeaa44, merge c31acd39) and MEM-3 (merge 4cac3166) re-confirmed ancestors of HEAD. One live worker: LOFT-1 (slot 3, pid 25808, WAITING_CARGO, events ~2 min old, progressing; cargoq running `build -p truck123d --release`). Disk 14.3 GB (janitor `ensure --need 15` reclaimed only 0.3 GB — BELOW the 15 GB goal, above the 8 GB floor; remainder is the protected live slot 3 targets); RAM 2.6 GB (BELOW the 3 GB floor — logged/escalated, no safe reclaim while LOFT-1 builds). The main-session handoff below is the authoritative program state; MEM-3 is SETTLED — do not re-open.
 
 ## Where we are
 
@@ -24,24 +24,24 @@ Updated 2026-09-16T17:11Z, operator cycle (HEAD 134f9de0). [operator 2026-09-16T
 - **HYPERCAR-RECENSUS-R2** (slot 2, DONE, SUPERSEDED) — do NOT land, carried.
 - **BOOKED/UNAUTHORED** (main-session authoring): PROFILE-1, the lighting-hang diagnostic, ALL-54-RECENSUS-R2 (last), RG-23/RG-9 packet files.
 
-**Board (re-derived by command, [operator 2026-09-16T17:11Z]).** 1 RUNNING / 7 finished / 8 slots:
+**Board (re-derived by command, [operator 2026-09-16T17:33Z]).** 1 RUNNING / 7 finished / 8 slots:
 
 - slot 3 RUNNING LOFT-1-CERTIFIED-MULTISTATION (pid 25808, WAITING_CARGO) — do not touch.
-- slot 4 FINISHED MEM-3-FUNNEL-ORDERING (spurious watchdog re-dispatch, NO code changes) — do NOT land.
-- slot 1 FINISHED LP-ADM-1A-BOUNDARY-EXTRACTOR — LANDED (ancestor of HEAD).
+- slot 4 FINISHED MEM-3-FUNNEL-ORDERING (spurious watchdog re-dispatch, NO code changes) — do NOT land; root cause (duplicate row) now fixed by the dedup pass at HEAD.
+- slot 1 FINISHED LP-ADM-1A-BOUNDARY-EXTRACTOR — LANDED (ancestor of HEAD, re-confirmed).
 - slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP — carried, do NOT land.
 - slot 2 FINISHED HYPERCAR-RECENSUS-R2 (SUPERSEDED) — do NOT land.
 - slots 5/6/7 FINISHED landed residue (ancestors of HEAD).
 
 **Landable: NONE.**
 
-**Dispatch [operator 2026-09-16T17:11Z].** Not run live (heartbeat 39096 owns dispatch — the double-dispatch race). `dispatch_ready --dry-run --max-workers=4` = 1 running/5 free, **dispatched 0**: RG-23/RG-9 and LP-ADM-1B/2 all clash with the RUNNING LOFT-1 on `bd_bridge.rs`. cargoq alive (`{"ok": true, "queued": 0, "running": true}`).
+**Dispatch [operator 2026-09-16T17:33Z].** Not run live (heartbeat 39096 owns dispatch — the double-dispatch race). `dispatch_ready --dry-run --max-workers=4` = 1 running/5 free, **dispatched 0**: RG-23/RG-9 and LP-ADM-1B/2 all clash with the RUNNING LOFT-1 on `bd_bridge.rs`. cargoq alive (`{"ok": true, "queued": 0, "running": true}`); the live `cargoq build -p truck123d --release` is LOFT-1's.
 
-**Health [operator 2026-09-16T17:11Z].** heartbeat exactly 1 (39096); watchdog alive (33964 + wrapper 34616); cargoq alive; disk 12.5 -> **16.1 GB** (janitor `ensure --need 15` reclaimed ~3.9 GB; live slot 3 target untouched, worker re-confirmed alive after); RAM 4.3 GB (above the 3 GB floor). AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
+**Health [operator 2026-09-16T17:33Z].** heartbeat exactly 1 (39096); watchdog alive (33964 + wrapper 34616); cargoq alive (server 31636 + wrapper 13276); disk **14.3 GB** (janitor `ensure --need 15` reclaimed only 0.3 GB — STILL SHORT of the 15 GB goal, above the 8 GB floor; remainder is the protected live slot 3 targets: 2.6 GB outer + 3.3 GB in-wt); RAM **2.6 GB — BELOW the 3 GB floor** (no safe reclaim while LOFT-1 builds; logged + escalated). AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
 
-**Next cycle.** Re-derive the board. Do NOT land slot 4 (MEM-3 already merged). On LOFT-1 FINISHED: adjudicate + land under AWAY_MODE (semantic bd_bridge.rs conflict with LP-ADM-1A — hand-resolve), then LP-ADM-1B/2 dispatch once the write set frees. Registry dedup pass still owed (the watchdog misfire's root cause).
+**Next cycle.** Re-derive the board. Do NOT land slot 4 (MEM-3 already merged). On LOFT-1 FINISHED: adjudicate + land under AWAY_MODE (semantic bd_bridge.rs conflict with LP-ADM-1A — hand-resolve), then LP-ADM-1B/2 dispatch once the write set frees. Watch disk/RAM — both are near/below their floors; reclaim slot 3's targets only AFTER LOFT-1 finishes. Registry dedup is now LANDED at HEAD (root cause removed — confirm the watchdog misfire does not recur).
 
-**Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP; HYPERCAR-RECENSUS-R2 supersede-vs-DONE discrepancy; RG-23/RG-9 packet files ABSENT; LOFT-1/PROFILE-1 authoring; registry dedup pass (the MEM-3 duplicate's concrete cost); RDEF-M4 stale packet; MONO-10 owner-parked; watchdog misfire re-dispatched a landed packet (RECURRED 3x, [operator 2026-09-16T17:11Z]).
+**Carried escalations.** FHC-G16 DONE_WITH_SPEC_GAP; HYPERCAR-RECENSUS-R2 supersede-vs-DONE discrepancy; RG-23/RG-9 packet files ABSENT; LOFT-1/PROFILE-1 authoring; RDEF-M4 stale packet; MONO-10 owner-parked; disk below the 15 GB goal + RAM below the 3 GB floor during LOFT-1's build; registry dedup pass LANDED at HEAD (watchdog misfire root cause removed — verify no recurrence); BG-CK-SPLINE-CENSUS BLOCKED with needs landed but left untouched (old-program row, ambiguous — see OPERATOR_LOG [operator 2026-09-16T17:33Z]).
 
 ## Where we are
 
@@ -94,9 +94,9 @@ Updated 2026-09-16T17:11Z, operator cycle (HEAD 134f9de0). [operator 2026-09-16T
 
 ## The parallelism picture
 
-One worker runs (LP-ADM-1A on `bd_bridge.rs` at last check - re-derive), and
+One worker runs (LOFT-1 on `bd_bridge.rs` [operator 2026-09-16T17:33Z]), and
 the heartbeat refills freed slots from whatever the driver ships. The queue on
-`bd_bridge.rs` is LP-ADM-1A -> 1B -> 2, then LOFT-1 (READY, authored, same
+`bd_bridge.rs` is LP-ADM-1A (LANDED) -> 1B -> 2, plus LOFT-1 (RUNNING, same
 write set). Beyond them, PROFILE-1, the lighting-hang diagnostic, ALL-54 (LAST,
 after the wave) and the RG-23/RG-9 packet files are blocked on authoring, not on
 machine capacity; idle slots sit behind the authoring frontier. The bottleneck
