@@ -144,9 +144,13 @@ budget:      {turns: 40, ctx_tokens: 130000}
 
 ## House rules
 
-cargoq shim; H-3 same-line opt-outs; no `vendor/truck/**` or
-`corpus/ttc/**` edits; adapt to the LANDED representation and record
-the adaptation. If a port's boundary type cannot be stated without
+cargoq shim; H-3 same-line opt-outs; no `corpus/ttc/**` edits. The new
+vendor module `truck-certified/src/megaport.rs` carries
+`#![deny(clippy::unwrap_used)]` (the H-1 rule for new vendor modules;
+module-level justified allows only where the landed convention already
+carries them). No `vendor/truck/**` edits outside the write-allowed
+`megaport.rs` + `lib.rs` registration line. Adapt to the LANDED
+representation and record the adaptation. If a port's boundary type cannot be stated without
 naming a truck123d or certified type, STOP and record — that is an F1
 admission-correspondence finding, an owner adjudication, not a worker
 workaround.
