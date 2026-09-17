@@ -141,6 +141,16 @@ Updated 2026-09-17T00:47Z, operator cycle (HEAD at entry **a77d20d5** = prior op
 >    refusals are NOT the floor/diffuser span-mismatch mechanism. Re-classify before authoring.
 >    (f) beam_wing_loft_identity last-ulp golden drift (~4.7e-9 relative) confirmed PRE-EXISTING at
 >    HEAD by the 2A worker (stash test); belongs to an earlier landing; needs honest re-derivation.
+> 12. **OVERNIGHT PLAN [owner away, ~09-17 early]:** 2G-GATE-LEMMA RUNNING (slot 5). Watchdog
+>    was actually ALIVE since 09-16 11:56 (STATE DOWN note was stale); heartbeat single (39096);
+>    AWAY_MODE armed; disk 20.3 GB. Sequence: 2G FINISHED -> main-session adjudication (suite
+>    green on dev AND quick AND release; door probes: monocoque/engine_cover past the gate) ->
+>    land -> 2B dispatches (depends_on gate now ENFORCED by the fixed dispatcher, commit
+>    649821f7) -> 2C -> 2D -> 2E, each adjudicated before the next. If any RESULT is non-DONE
+>    prose, it waits for main-session adjudication - the operator must NOT land it. The slot-2
+>    PROFILE-1 spurious re-dispatch (landed packet) will no-op out; do not land its result.
+>    Dispatcher depends_on fix regression test: loop/tests_loop_mach1.py::
+>    test_depends_on_unlanded_blocks_dispatch.
 > 11. **MACHINE: commit-exhaustion incident resolved** - 22.8/26.2 GB committed froze rustc (0-CPU
 >    stall) and even git malloc; root cause: pagefile FIXED at 6-12 GB + C:\Dumps holding 10.7 GB
 >    of worker crash dumps; dumps deleted (disk 8.3 -> 23.3 GB, pagefile grew to 27.4 GB ceiling).
