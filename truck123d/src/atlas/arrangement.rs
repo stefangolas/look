@@ -67,7 +67,7 @@
 //! registration edit is made (the CT-202 / CT-400 precedent); the suite
 //! compiles this file directly with `#[path]`.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -1127,6 +1127,442 @@ fn push_endpoint(bytes: &mut Vec<u8>, endpoint: &FragmentEndpoint) {
             push_u64(bytes, 0);
             push_u64(bytes, 0);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LP-ADM-2D — surface cut graph and flood-fill connected regions.
+//
+// Stages D+E of the LP-ADM-2 topology-first chain (addendum sections 23-25):
+// embed the stitched intersection graph `G_Gamma` (stage C) into each operand's
+// patch-adjacency graph, cut the crossed adjacency edges and patch interiors,
+// and flood-fill the connected components of each boundary minus `Gamma`.
+//
+// The representation is the addendum's section-23 object: whole patches plus
+// local cut subdomains plus adjacency. A patch crossed by `Gamma` is a disk cut
+// by certified, non-crossing chords into local cut subdomains; the patch
+// boundary is the cyclic list of certified seam arcs, each shared with exactly
+// one neighbour. Flood-filling the subdomains across the uncut seam arcs yields
+// the connected components of `dA \ Gamma` (Theorem TPC-1). The fill is
+// conservative: an adjacency is cut only where the certified intersection
+// evidence crosses it, never by proximity or tolerance. An ambiguous local cut
+// (crossing chords, or a stitched fragment whose certified seam incidence does
+// not name a unique patch) refuses typed and hands the region back to the
+// cellwise funnel (section 25's hybrid fallback). Determinism: the region ids
+// are canonical and content-derived, independent of any traversal order.
+// ---------------------------------------------------------------------------
+
+/// One patch of an operand boundary with `Gamma` embedded (section 23): the
+/// patch's cyclic certified seam-arc boundary (interior on the left) and the
+/// certified non-crossing `Gamma` chords across it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CutPatch {
+    /// The cyclic certified seam-arc identities bounding the patch, with the
+    /// patch interior on the left.
+    pub boundary: Vec<u64>,
+    /// The `Gamma` chords: each connects two boundary positions (indices into
+    /// `boundary`). Chords are pairwise non-crossing.
+    pub chords: Vec<(usize, usize)>,
+}
+
+impl CutPatch {
+    /// A whole (uncut) patch: a cyclic seam boundary with no `Gamma` chord.
+    pub fn whole(boundary: Vec<u64>) -> Self {
+        CutPatch {
+            boundary,
+            chords: Vec::new(),
+        }
+    }
+}
+
+/// One operand's surface cut complex (section 23): the patches with `Gamma`
+/// embedded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CutComplex {
+    /// The patches.
+    pub patches: Vec<CutPatch>,
+}
+
+/// One operand's patch-adjacency graph before `Gamma`: each patch's cyclic
+/// certified seam boundary (the landed `BoundaryRowProvenance` port order).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PatchAdjacency {
+    /// The per-patch cyclic seam boundaries.
+    pub patches: Vec<Vec<u64>>,
+}
+
+/// Why the surface cut graph could not be certified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutRefusal {
+    /// A patch boundary or chord set is malformed: fewer than three boundary
+    /// arcs, a chord index out of range or duplicating a boundary arc, or a
+    /// seam arc not shared by exactly two patches.
+    MalformedComplex,
+    /// A local cut is ambiguous: two `Gamma` chords cross, or a stitched
+    /// fragment's certified seam incidence does not name a unique patch. The
+    /// region hands back to the cellwise funnel (section 25).
+    AmbiguousCut,
+}
+
+impl CutRefusal {
+    /// The stable machine slug of this refusal.
+    pub fn code(self) -> &'static str {
+        match self {
+            CutRefusal::MalformedComplex => "malformed_complex",
+            CutRefusal::AmbiguousCut => "ambiguous_cut",
+        }
+    }
+
+    /// Whether this refusal hands the region back to the cellwise funnel
+    /// (addendum section 25's hybrid fallback).
+    pub fn falls_back_to_cellwise(self) -> bool {
+        matches!(self, CutRefusal::AmbiguousCut)
+    }
+}
+
+/// One connected component of an operand boundary minus `Gamma` (a region of
+/// the section-23 representation): the member cells `(patch, local subdomain)`,
+/// ascending.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoundaryRegion {
+    /// The stable region id: the canonical position, ordered by the region's
+    /// smallest cell.
+    pub id: usize,
+    /// The member cells `(patch index, local subdomain index)`, ascending.
+    pub cells: Vec<(usize, usize)>,
+}
+
+/// The flood-filled regions of one operand boundary minus `Gamma`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoundaryRegions {
+    /// The regions, ordered by smallest cell.
+    pub regions: Vec<BoundaryRegion>,
+    /// The number of local cut subdomains the fill visited (the fill cost).
+    pub cells: usize,
+    /// The number of `Gamma` chords (the cut-edge count).
+    pub cut_edges: usize,
+    /// The number of whole patches (the cellwise funnel's patch count).
+    pub patches: usize,
+}
+
+impl BoundaryRegions {
+    /// The connected-region count `r` (or `s`).
+    pub fn region_count(&self) -> usize {
+        self.regions.len()
+    }
+
+    /// Whether every region is monochromatic under the per-cell classifier
+    /// `class`: the TPC-1 membership-constancy shape.
+    pub fn is_monochromatic<F: Fn(usize, usize) -> u64>(&self, class: F) -> bool {
+        self.regions.iter().all(|region| {
+            let first = class(region.cells[0].0, region.cells[0].1);
+            region
+                .cells
+                .iter()
+                .all(|&(patch, cell)| class(patch, cell) == first)
+        })
+    }
+
+    /// A deterministic content fingerprint of the decomposition.
+    pub fn fingerprint(&self) -> u64 {
+        let mut bytes = Vec::new();
+        for region in &self.regions {
+            push_u64(&mut bytes, region.id as u64);
+            for &(patch, cell) in &region.cells {
+                push_u64(&mut bytes, patch as u64);
+                push_u64(&mut bytes, cell as u64);
+            }
+            push_u64(&mut bytes, u64::MAX);
+        }
+        fnv1a64(&bytes)
+    }
+}
+
+/// The `r + s` region decomposition of both operands (addendum sections 8/18):
+/// the R count the membership amortization rests on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegionDecomposition {
+    /// The regions of operand A's boundary minus `Gamma`.
+    pub a: BoundaryRegions,
+    /// The regions of operand B's boundary minus `Gamma`.
+    pub b: BoundaryRegions,
+    /// The component count `r` of `dA \ Gamma`.
+    pub r: usize,
+    /// The component count `s` of `dB \ Gamma`.
+    pub s: usize,
+    /// The measured `R = r + s`.
+    pub r_plus_s: usize,
+    /// The cellwise cell count the funnel would visit (the whole-patch count).
+    pub cellwise_cells: usize,
+}
+
+/// Flood-fills the connected components of one operand boundary minus `Gamma`
+/// (addendum stage E). The fill is conservative and refuses typed on an
+/// ambiguous cut; every returned component receives one membership witness
+/// later (stage F).
+pub fn cut_regions(complex: &CutComplex) -> Result<BoundaryRegions, CutRefusal> {
+    // The certified seam-arc multiplicity: every seam arc is shared by exactly
+    // two patch boundary occurrences.
+    let mut occurrences: BTreeMap<u64, Vec<(usize, usize)>> = BTreeMap::new();
+    for (patch_index, patch) in complex.patches.iter().enumerate() {
+        if patch.boundary.len() < 3 {
+            return Err(CutRefusal::MalformedComplex);
+        }
+        for (position, seam) in patch.boundary.iter().enumerate() {
+            occurrences
+                .entry(*seam)
+                .or_default()
+                .push((patch_index, position));
+        }
+    }
+    for positions in occurrences.values() {
+        if positions.len() != 2 {
+            return Err(CutRefusal::MalformedComplex);
+        }
+    }
+
+    // The local cut subdomains: the faces of each patch's chord subdivision.
+    // `boundary_faces[i]` is the subdomain touching the left of boundary arc
+    // `i`.
+    let mut boundary_faces: Vec<Vec<usize>> = Vec::with_capacity(complex.patches.len());
+    let mut subdomain_counts: Vec<usize> = Vec::with_capacity(complex.patches.len());
+    let mut offsets: Vec<usize> = Vec::with_capacity(complex.patches.len());
+    let mut node_count = 0usize;
+    for patch in &complex.patches {
+        let (faces, count) = patch_subdomains(patch)?;
+        offsets.push(node_count);
+        boundary_faces.push(faces);
+        subdomain_counts.push(count);
+        node_count += count;
+    }
+
+    // Flood fill: union the subdomains that meet across each shared seam arc.
+    let mut parent: Vec<usize> = (0..node_count).collect();
+    for positions in occurrences.values() {
+        let (patch_a, position_a) = positions[0];
+        let (patch_b, position_b) = positions[1];
+        let node_a = offsets[patch_a] + boundary_faces[patch_a][position_a];
+        let node_b = offsets[patch_b] + boundary_faces[patch_b][position_b];
+        uf_union(&mut parent, node_a, node_b);
+    }
+
+    // Canonical components: bucket the cells by root, then order the regions by
+    // their smallest `(patch, subdomain)` cell.
+    let mut buckets: Vec<Vec<(usize, usize)>> = vec![Vec::new(); node_count];
+    for patch_index in 0..complex.patches.len() {
+        for subdomain in 0..subdomain_counts[patch_index] {
+            let node = offsets[patch_index] + subdomain;
+            let root = uf_find(&mut parent, node);
+            buckets[root].push((patch_index, subdomain));
+        }
+    }
+    let mut components: Vec<Vec<(usize, usize)>> = buckets
+        .into_iter()
+        .filter(|cells| !cells.is_empty())
+        .collect();
+    components.sort_by(|left, right| left[0].cmp(&right[0]));
+    let regions: Vec<BoundaryRegion> = components
+        .into_iter()
+        .enumerate()
+        .map(|(id, cells)| BoundaryRegion { id, cells })
+        .collect();
+
+    let cut_edges = complex.patches.iter().map(|patch| patch.chords.len()).sum();
+    Ok(BoundaryRegions {
+        regions,
+        cells: node_count,
+        cut_edges,
+        patches: complex.patches.len(),
+    })
+}
+
+/// Flood-fills both operands and records the `R = r + s` decomposition
+/// (addendum sections 8/18).
+pub fn cut_region_decomposition(
+    a: &CutComplex,
+    b: &CutComplex,
+) -> Result<RegionDecomposition, CutRefusal> {
+    let regions_a = cut_regions(a)?;
+    let regions_b = cut_regions(b)?;
+    let r = regions_a.region_count();
+    let s = regions_b.region_count();
+    let cellwise_cells = regions_a.patches + regions_b.patches;
+    Ok(RegionDecomposition {
+        r,
+        s,
+        r_plus_s: r + s,
+        cellwise_cells,
+        a: regions_a,
+        b: regions_b,
+    })
+}
+
+/// Embeds the stitched intersection graph `G_Gamma` (stage C) into an operand's
+/// patch-adjacency graph, producing the surface cut complex (stage D). Each
+/// stitched fragment carries certified seam incidence at its two ports; the arc
+/// lies in the unique patch adjacent to both seams. A fragment with uncertified
+/// or non-unique incidence refuses typed.
+pub fn embed_intersection_graph(
+    adjacency: &PatchAdjacency,
+    gamma: &IntersectionGraph,
+) -> Result<CutComplex, CutRefusal> {
+    let mut patches: Vec<CutPatch> = adjacency
+        .patches
+        .iter()
+        .map(|boundary| CutPatch::whole(boundary.clone()))
+        .collect();
+    for fragment in &gamma.fragments {
+        let (Some(start_seam), Some(end_seam)) = (fragment.start.seam, fragment.end.seam) else {
+            return Err(CutRefusal::AmbiguousCut);
+        };
+        let mut patch_index: Option<usize> = None;
+        for (index, patch) in patches.iter().enumerate() {
+            if patch.boundary.contains(&start_seam) && patch.boundary.contains(&end_seam) {
+                if patch_index.is_some() {
+                    return Err(CutRefusal::AmbiguousCut);
+                }
+                patch_index = Some(index);
+            }
+        }
+        let Some(index) = patch_index else {
+            return Err(CutRefusal::AmbiguousCut);
+        };
+        let start_position = patches[index]
+            .boundary
+            .iter()
+            .position(|seam| *seam == start_seam)
+            .ok_or(CutRefusal::AmbiguousCut)?;
+        let end_position = patches[index]
+            .boundary
+            .iter()
+            .position(|seam| *seam == end_seam)
+            .ok_or(CutRefusal::AmbiguousCut)?;
+        if start_position == end_position {
+            return Err(CutRefusal::AmbiguousCut);
+        }
+        patches[index].chords.push((start_position, end_position));
+    }
+    Ok(CutComplex { patches })
+}
+
+/// The local cut subdomains of one patch: the faces of the disk cut by the
+/// certified non-crossing `Gamma` chords. Returns the subdomain touching the
+/// left of each boundary arc and the subdomain count (the exterior excluded).
+fn patch_subdomains(patch: &CutPatch) -> Result<(Vec<usize>, usize), CutRefusal> {
+    let count = patch.boundary.len();
+    if count < 3 {
+        return Err(CutRefusal::MalformedComplex);
+    }
+
+    // The undirected edges: the `count` boundary arcs plus the chords. A chord
+    // that duplicates a boundary arc or another chord is malformed.
+    let mut neighbors: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for position in 0..count {
+        let next = (position + 1) % count;
+        neighbors[position].push(next);
+        neighbors[next].push(position);
+    }
+    for &(a, b) in &patch.chords {
+        if a >= count || b >= count || a == b || neighbors[a].contains(&b) {
+            return Err(CutRefusal::MalformedComplex);
+        }
+        neighbors[a].push(b);
+        neighbors[b].push(a);
+    }
+
+    // Crossing chords are an ambiguous local cut (section 25 fallback).
+    for first in 0..patch.chords.len() {
+        for second in (first + 1)..patch.chords.len() {
+            let (a, b) = ordered_chord(patch.chords[first]);
+            let (c, d) = ordered_chord(patch.chords[second]);
+            if (a < c && c < b && b < d) || (c < a && a < d && d < b) {
+                return Err(CutRefusal::AmbiguousCut);
+            }
+        }
+    }
+
+    // The counter-clockwise neighbour order at each boundary vertex: `next`,
+    // then the chords by their counter-clockwise distance, then `prev`.
+    for vertex in 0..count {
+        let next = (vertex + 1) % count;
+        let prev = (vertex + count - 1) % count;
+        let mut chords: Vec<usize> = neighbors[vertex]
+            .iter()
+            .copied()
+            .filter(|&other| other != next && other != prev)
+            .collect();
+        chords.sort_by_key(|&other| (other + count - vertex - 1) % count);
+        let mut ordered = Vec::with_capacity(neighbors[vertex].len());
+        ordered.push(next);
+        ordered.extend(chords);
+        ordered.push(prev);
+        neighbors[vertex] = ordered;
+    }
+
+    // The directed half-edges and their left-face cycles.
+    let mut from: Vec<usize> = Vec::new();
+    let mut to: Vec<usize> = Vec::new();
+    let mut index_of: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for vertex in 0..count {
+        for &other in &neighbors[vertex] {
+            index_of.insert((vertex, other), from.len());
+            from.push(vertex);
+            to.push(other);
+        }
+    }
+    let mut face_of = vec![usize::MAX; from.len()];
+    let mut faces = 0usize;
+    for start in 0..from.len() {
+        if face_of[start] != usize::MAX {
+            continue;
+        }
+        let mut current = start;
+        loop {
+            face_of[current] = faces;
+            let tail = to[current];
+            let head = from[current];
+            let list = &neighbors[tail];
+            let position = list
+                .iter()
+                .position(|&other| other == head)
+                .ok_or(CutRefusal::MalformedComplex)?;
+            let predecessor = list[(position + list.len() - 1) % list.len()];
+            current = index_of[&(tail, predecessor)];
+            if current == start {
+                break;
+            }
+        }
+        faces += 1;
+    }
+
+    // The exterior face (the left of the reversed first boundary arc) is not a
+    // subdomain; the remaining faces are the local cut subdomains.
+    let exterior = face_of[index_of[&(1usize, 0usize)]];
+    let mut face_node = vec![usize::MAX; faces];
+    let mut subdomains = 0usize;
+    for face in 0..faces {
+        if face == exterior {
+            continue;
+        }
+        face_node[face] = subdomains;
+        subdomains += 1;
+    }
+    let mut boundary_faces = Vec::with_capacity(count);
+    for position in 0..count {
+        let next = (position + 1) % count;
+        let face = face_of[index_of[&(position, next)]];
+        boundary_faces.push(face_node[face]);
+    }
+    Ok((boundary_faces, subdomains))
+}
+
+/// The endpoints of one chord in ascending order.
+fn ordered_chord(chord: (usize, usize)) -> (usize, usize) {
+    if chord.0 < chord.1 {
+        chord
+    } else {
+        (chord.1, chord.0)
     }
 }
 
