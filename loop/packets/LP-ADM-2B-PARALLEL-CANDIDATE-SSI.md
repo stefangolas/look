@@ -35,6 +35,25 @@ budget:      {turns: 40, ctx_tokens: 130000}
 
 Anchors exist in the tree (arrangement.rs:160; re-measure at dispatch).
 
+## R2 AMENDMENT (orchestrator, 2026-09-17 overnight) — re-scope onto the post-2G HEAD
+
+2G-GATE-LEMMA has LANDED (1d5dfda6): the extremal-witness survival
+theorem replaced the bbox gate; the hull-exclusion machinery this
+packet's r1 self-containedly re-implemented now EXISTS under its landed
+names (extremes_survive_with_hull, the per-face BboxFaceLevel outcome).
+This r2 is a FRESH dispatch from current HEAD — do NOT continue the r1
+branch (05b07138, closed out-of-order; its duplicate vocabulary is dead).
+
+The post-gate reality this packet measures: monocoque and engine_cover
+now proceed PAST the gate and refuse uncertified_containment
+(MEMBERSHIP stage) — the per-candidate-pair SSI verdict histogram this
+packet produces is the sizing evidence for the witness machinery that
+resolves that stage (2E's region witnesses and RT-2's index). Everything
+else in the packet (per-pair independence, determinism, no new SSI
+theory, the CT-404 backend) is unchanged. Test (b) becomes: a pair the
+2G gate decides takes the identical path bit-identically (the gate-lemma
+suite pins this too — do not duplicate its fixtures, consume them).
+
 ## Pre-made judgements
 
 1. **No new SSI theory.** The CT-404 arrangement machinery
