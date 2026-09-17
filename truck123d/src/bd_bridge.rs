@@ -15426,6 +15426,10 @@ pub mod membership {
         pub leaves_projection_refused: usize,
         /// Leaves whose certified parametric endpoint interval could not form.
         pub leaves_endpoint_uncertified: usize,
+        /// The summed sub-leaf isolation sub-box visits (LP-ADM-2J).
+        pub isolation_nodes: usize,
+        /// The deepest sub-leaf isolation sub-box depth (LP-ADM-2J).
+        pub isolation_depth: u32,
         /// The summed per-pair march wall time in microseconds.
         pub march_micros: u64,
         /// The summed per-pair per-leaf seed-solve wall time in microseconds.
@@ -15566,6 +15570,8 @@ pub mod membership {
         census.leaves_seed_unavailable += leaf.seed_unavailable;
         census.leaves_projection_refused += leaf.projection_refused;
         census.leaves_endpoint_uncertified += leaf.endpoint_uncertified;
+        census.isolation_nodes += leaf.isolation_nodes;
+        census.isolation_depth = census.isolation_depth.max(leaf.isolation_depth);
     }
 
     /// The certified SSI verdict of one patch pair by the MEM-1 hull
@@ -16168,7 +16174,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} seed_us={} march_us={}",
+                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} isolation_nodes={} isolation_depth={} seed_us={} march_us={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.projected_traces,
@@ -16190,6 +16196,8 @@ pub mod membership {
                     census.leaves_seed_unavailable,
                     census.leaves_projection_refused,
                     census.leaves_endpoint_uncertified,
+                    census.isolation_nodes,
+                    census.isolation_depth,
                     census.seed_micros,
                     census.march_micros,
                 ));
