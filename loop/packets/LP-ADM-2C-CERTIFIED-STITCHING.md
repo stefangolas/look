@@ -31,6 +31,20 @@ anchors:
 budget:      {turns: 45, ctx_tokens: 140000}
 ```
 
+## R2 AMENDMENT (orchestrator, 2026-09-17 overnight) — re-scope onto the post-2B HEAD
+
+2G and 2B have LANDED. This r2 is a FRESH dispatch from current HEAD —
+do NOT continue the r1 branch (c5177de3, closed out-of-order; its
+self-contained SsiFragment vocabulary is dead). Consume the LANDED
+machinery: 2B's 
+un_candidate_ssi / candidate_ssi (per-pair verdicts
++ fragments over the CT-200 candidate set, arrangement::certify_pair as
+the backend) and 2G's per-face gate outcome. The stitching judgements
+(certified joins only, never proximity) are unchanged; the input is now
+2B's real candidate-fragment stream instead of a self-produced one.
+The negative test (proximity-only join REFUSES) is unchanged and
+load-bearing.
+
 ## Pre-made judgements
 
 1. **Certified joins only** (addendum section 6): a join requires
