@@ -555,7 +555,13 @@ def dispatchable(row, state, landed_ids, assigned, dead, running_writes):
         return False
     if row["id"] in assigned or row["id"] in dead:
         return False
+    # The dependency gate: BOTH the legacy marker list (`needs`) and the
+    # yaml `depends_on` chain must be fully landed. The depends_on check is
+    # the out-of-order-dispatch fix (the 2B/2C/2D incident: the chain
+    # dispatched pre-dep because only `needs` was consulted).
     if any(n not in landed_ids for n in row.get("needs", [])):
+        return False
+    if any(n not in landed_ids for n in row.get("depends_on", [])):
         return False
     writes = set(row.get("writes", []))
     if (writes - EXPECTED) & (running_writes - EXPECTED):

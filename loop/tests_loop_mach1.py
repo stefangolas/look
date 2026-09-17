@@ -208,6 +208,28 @@ class StateTestCase(unittest.TestCase):
                         f"JSONL {report['jsonl']} != SQLite {report['sqlite']}")
         self.assertEqual(report["jsonl"], ["B"])
 
+    def test_depends_on_unlanded_blocks_dispatch(self):
+        # The out-of-order-dispatch fix (the 2B/2C/2D incident): a READY row
+        # whose yaml depends_on is not fully landed must not dispatch, and
+        # the JSONL and SQLite decisions must agree on that.
+        rows = [
+            {"id": "A", "status": "DONE", "needs": [], "writes": ["x"]},
+            {"id": "B", "status": "READY", "needs": [], "writes": ["y"],
+             "depends_on": ["A"]},
+            {"id": "C", "status": "READY", "needs": [], "writes": ["z"],
+             "depends_on": ["A", "B"]},
+            {"id": "D", "status": "READY", "needs": [], "writes": ["w"],
+             "depends_on": []},
+        ]
+        report = dispatch_ready.shadow_compare(
+            rows, assigned=set(), dead=set(), running_writes=set(),
+            db_path=str(Path(self._tmp.name) / "dep.sqlite"))
+        self.assertTrue(report["equal"],
+                        f"JSONL {report['jsonl']} != SQLite {report['sqlite']}")
+        # A is landed (not READY); B's dep is landed; C's dep B is not;
+        # D has no deps. C is the out-of-order dispatch the fix prevents.
+        self.assertEqual(report["jsonl"], ["B", "D"])
+
 
 class LandingTestCase(unittest.TestCase):
     def setUp(self):
