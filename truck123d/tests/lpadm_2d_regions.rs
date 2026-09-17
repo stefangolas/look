@@ -330,11 +330,13 @@ fn empty_complex_floods_to_no_regions() {
 #[test]
 fn corpus_scale_latitude_fill_cost_is_recorded() {
     // The synthetic corpus-scale sizing evidence: one separating loop cuts a
-    // sphere of `2m + 2` patches into two regions, so the membership cost is
-    // `R = 2` against `2m + 2` cellwise patches. The landed production rows do
+    // sphere of `m + 2` patches into two regions, so the membership cost is
+    // `R = 2` against `m + 2` cellwise patches. The landed production rows do
     // not yet reach the cut graph (LP-ADM-2C's patch->chart projection gap), so
-    // the measurement is the sizing evidence stage E consumes.
-    for m in [512usize, 4096] {
+    // the measurement is the sizing evidence stage E consumes. The two sizes
+    // match the target rows' total patch counts (LP-ADM-2B RESULT: monocoque
+    // 2924+1092 = 4016, engine_cover 1620+1740 = 3360).
+    for m in [3358usize, 4014] {
         let complex = latitude_sphere(m);
         let started = std::time::Instant::now();
         let regions = cut_regions(&complex).expect("the latitude sphere cuts cleanly");
