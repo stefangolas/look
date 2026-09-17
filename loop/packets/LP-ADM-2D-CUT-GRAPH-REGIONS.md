@@ -30,6 +30,19 @@ anchors:
 budget:      {turns: 35, ctx_tokens: 120000}
 ```
 
+## R2 AMENDMENT (orchestrator, 2026-09-17 overnight) — re-scope onto the post-2B chain HEAD
+
+2G, 2B and 2C have (or will have) LANDED in order. This r2 is a FRESH
+dispatch from current HEAD — do NOT continue the r1 branch (closed
+out-of-order; its self-contained vocabulary is dead). Consume the
+LANDED machinery from the preceding chain stages under their landed
+names; the packet's own judgements (conservative cuts, typed refusals,
+determinism, TPC contracts) are unchanged. If the preceding stage's
+landed representation differs from what this packet's text assumes,
+adapt to the LANDED representation and record the adaptation — the
+chain's semantics (TPC-1/TPC-2 soundness) are the contract, not the
+prose shapes.
+
 ## Pre-made judgements
 
 1. **Regions are the section-23 representation**: whole patches + local
