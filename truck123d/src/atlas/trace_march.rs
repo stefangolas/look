@@ -236,6 +236,11 @@ pub struct MarchedTrace {
     pub start: FragmentEndpoint,
     /// The certified evidence at the trace's end port.
     pub end: FragmentEndpoint,
+    /// The marching coordinate axis (`0..3`) of the chart chain.
+    pub marching: usize,
+    /// The certified marching-coordinate interval the trace spans. This is the
+    /// parametric interval a cross-leaf join carries as its incidence evidence.
+    pub parameter: [f64; 2],
 }
 
 /// The certified projection of one contact system's coverage into the source
@@ -263,6 +268,9 @@ pub struct PairSsi {
     pub counts: CoverageCounts,
     /// The marched contact-trace count.
     pub traces: usize,
+    /// The marched traces (with their certified marching intervals), in
+    /// canonical trace order. `records[i]` and `marched[i]` correspond.
+    pub marched: Vec<MarchedTrace>,
 }
 
 /// Marches the certified C1 charts of a total projection coverage into
@@ -276,6 +284,26 @@ pub fn march_projection(
     system: &impl ContactSystem,
     seed: [f64; 3],
     root: ContactBox,
+    config: MarchConfig,
+    seams: &SeamTable,
+) -> Result<TraceProjection, MarchRefusal> {
+    march_projection_with_boundary(system, seed, root, root, config, seams)
+}
+
+/// Marches the certified C1 charts of a total projection coverage into
+/// [`ProjectedTrace`] polylines, with the endpoint seam provenance taken against
+/// an enclosing `provenance_root`.
+///
+/// The coverage is built over `root` (the working box). Endpoint provenance is
+/// resolved against `provenance_root`: a leaf of a larger pair box passes the
+/// enclosing pair root so only the pair's outer faces can be certified seams,
+/// while internal leaf faces stay bare for the pair-level parametric incidence
+/// (LP-ADM-2I r2). `march_projection` is the `provenance_root == root` case.
+pub fn march_projection_with_boundary(
+    system: &impl ContactSystem,
+    seed: [f64; 3],
+    root: ContactBox,
+    provenance_root: ContactBox,
     config: MarchConfig,
     seams: &SeamTable,
 ) -> Result<TraceProjection, MarchRefusal> {
@@ -338,7 +366,7 @@ pub fn march_projection(
             system,
             &bucket,
             &charts,
-            root,
+            provenance_root,
             marching,
             config.march_steps,
             seams,
@@ -397,6 +425,35 @@ pub fn project_pair(
 ) -> Result<PairSsi, MarchRefusal> {
     let projection = march_projection(system, seed, root, config, seams)?;
     let boundary = patch_boundary(root);
+    assemble_pair(projection, boundary)
+}
+
+/// Projects one leaf box of a candidate patch pair: the coverage is built over
+/// `leaf_root` and the boundary SSI runs against the leaf rectangle, while the
+/// endpoint seam provenance is resolved against the enclosing `pair_root` (so an
+/// internal leaf face stays `bare` and is available to the pair-level
+/// cross-leaf parametric incidence, LP-ADM-2I r2). The landed 2H
+/// [`project_pair`] is the `leaf_root == pair_root` case.
+pub fn project_leaf(
+    system: &impl ContactSystem,
+    seed: [f64; 3],
+    leaf_root: ContactBox,
+    pair_root: ContactBox,
+    config: MarchConfig,
+    seams: &SeamTable,
+) -> Result<PairSsi, MarchRefusal> {
+    let projection =
+        march_projection_with_boundary(system, seed, leaf_root, pair_root, config, seams)?;
+    let boundary = patch_boundary(leaf_root);
+    assemble_pair(projection, boundary)
+}
+
+/// Assembles the landed per-pair SSI over a marched projection and its boundary
+/// trace.
+fn assemble_pair(
+    projection: TraceProjection,
+    boundary: ProjectedTrace,
+) -> Result<PairSsi, MarchRefusal> {
     let mut pairs: Vec<(ProjectedTrace, ProjectedTrace)> =
         Vec::with_capacity(projection.traces.len());
     for marched in &projection.traces {
@@ -428,11 +485,13 @@ pub fn project_pair(
             }
         }
     }
+    let traces = projection.traces.len();
     Ok(PairSsi {
         records,
         fragments,
         counts: projection.counts,
-        traces: projection.traces.len(),
+        traces,
+        marched: projection.traces,
     })
 }
 
@@ -582,7 +641,13 @@ fn build_trace(
     }
     let id = charts[order[0]].id;
     let trace = ProjectedTrace::new(id, vertices, closed, half_width);
-    Ok(MarchedTrace { trace, start, end })
+    Ok(MarchedTrace {
+        trace,
+        start,
+        end,
+        marching,
+        parameter: [start_sample, end_sample],
+    })
 }
 
 /// The full 3-D nominal point of a chart sample: the marching coordinate is the
