@@ -1,31 +1,37 @@
-//! LP-ADM-2I-PAIR-CONTACT-SYSTEM required suite — the certified `R^4` pair
-//! contact system and its reduction to the landed chart machinery.
+//! LP-ADM-2I-PAIR-CONTACT-SYSTEM required suite (r2, per-leaf elimination) —
+//! the certified `R^4` pair contact system and its reduction to the landed
+//! chart machinery.
 //!
 //! The atlas Wave-4 leaves (`margin`, `chart_inclusion`, `chart_exclusion`,
 //! `cover`, `coverage`, `arrangement`), the LP-ADM-2H `trace_march` leaf, and
-//! the new `pair_system` leaf are compiled here directly with `#[path]` and
+//! the `pair_system` leaf are compiled here directly with `#[path]` and
 //! re-exported under an `atlas` module, so the modules' `crate::atlas::...`
 //! paths resolve exactly as they do in the crate once `atlas/mod.rs` declares
 //! them (the CT-404 / LP-ADM-1A / 2B / 2C / 2H precedent). The real
 //! `refusal.rs` re-exports a `bd_bridge` type this suite does not compile, so
 //! the frozen vocabulary is stood in minimally.
 //!
-//! Coverage (PACKET.md done-when 2):
+//! Coverage (PACKET.md done-when 2, r2 amendment):
 //!
 //! (a) `transversal_pair_reduces_certifies_covers_marches_and_stitches` — a
-//!     synthetic transversal patch pair reduces through the scalar elimination,
-//!     certifies a seed, covers, marches, and stitches end to end through the
-//!     LANDED 2H interface.
+//!     synthetic transversal patch pair reduces leaf by leaf through the scalar
+//!     elimination, certifies a seed, covers, marches, and stitches end to end
+//!     through the LANDED 2H interface.
 //! (b) `reduced_residual_and_jacobian_contain_the_point_evaluations` — the
 //!     reduced system's interval evaluations contain the point evaluations on
 //!     sampled roots.
 //! (c) `elimination_partial_containing_zero_is_skipped_or_refused` — the
 //!     canonical first admissible component is chosen; an all-zero partial
-//!     refuses typed.
+//!     refuses typed (per leaf, and the pair when every leaf refuses).
 //! (d) `pair_without_a_certified_seed_refuses_seed_unavailable` — no
 //!     approximate seed is ever consumed.
 //! (e) `pair_projection_is_deterministic_across_repeated_runs` — identical
 //!     input gives identical projection, fragments, census, and fingerprint.
+//! (f) `adjacent_leaves_join_through_certified_parametric_incidence` — two
+//!     adjacent leaf boxes' fragments join into ONE component through the landed
+//!     `on_curve` parametric incidence, never through proximity.
+//! (g) `non_adjacent_leaves_do_not_join_by_proximity` — two separated leaves
+//!     stay two components.
 
 #[path = "../src/atlas/contract.rs"]
 pub mod atlas_contract;
@@ -163,7 +169,7 @@ impl SurfacePatch for PlaneParallel {
 }
 
 /// `Q(s, t) = (s, 0, 0)`: independent of `t`, so every `dG_e/dt` contains
-/// zero and the elimination refuses.
+/// zero and the elimination refuses on every leaf.
 struct PlaneNoT;
 
 impl SurfacePatch for PlaneNoT {
@@ -193,6 +199,22 @@ fn contact_candidate() -> PairBox {
     PairBox::new([[0.0, 0.1], [0.2, 0.4]], [[0.45, 0.55], [0.4, 0.6]])
 }
 
+/// The two halves of [`contact_candidate`] split at `u = 0.05`.
+fn contact_halves() -> [PairBox; 2] {
+    [
+        PairBox::new([[0.0, 0.05], [0.2, 0.4]], [[0.45, 0.55], [0.4, 0.6]]),
+        PairBox::new([[0.05, 0.1], [0.2, 0.4]], [[0.45, 0.55], [0.4, 0.6]]),
+    ]
+}
+
+/// Two separated sub-boxes of [`contact_candidate`] with a gap at `u = 0.05`.
+fn contact_separated() -> [PairBox; 2] {
+    [
+        PairBox::new([[0.0, 0.02], [0.2, 0.4]], [[0.45, 0.55], [0.4, 0.6]]),
+        PairBox::new([[0.08, 0.1], [0.2, 0.4]], [[0.45, 0.55], [0.4, 0.6]]),
+    ]
+}
+
 // ---------------------------------------------------------------------------
 // (a) A transversal pair reduces, certifies, covers, marches, and stitches.
 // ---------------------------------------------------------------------------
@@ -200,12 +222,13 @@ fn contact_candidate() -> PairBox {
 #[test]
 fn transversal_pair_reduces_certifies_covers_marches_and_stitches() {
     let seams = SeamTable::new();
-    let candidates = [contact_candidate()];
+    let leaves = [contact_candidate()];
     let projection = project_candidate_pair(
         &PlaneZ,
         &PlaneYT,
+        0,
         PairBox::unit(),
-        &candidates,
+        &leaves,
         config(),
         &seams,
     )
@@ -214,6 +237,16 @@ fn transversal_pair_reduces_certifies_covers_marches_and_stitches() {
     // The canonical first admissible elimination is component 2 (only
     // `dG_2/dt` excludes zero).
     assert_eq!(projection.elimination, 2);
+
+    // Every leaf eliminated, certified a seed, and marched.
+    assert_eq!(projection.leaf_census.leaves, 1);
+    assert_eq!(projection.leaf_census.eliminated, 1);
+    assert_eq!(projection.leaf_census.seeds_certified, 1);
+    assert_eq!(projection.leaf_census.marched, 1);
+    assert_eq!(projection.leaf_census.no_elimination, 0);
+    assert_eq!(projection.leaf_census.seed_unavailable, 0);
+    assert_eq!(projection.leaf_census.projection_refused, 0);
+    assert_eq!(projection.leaf_census.endpoint_uncertified, 0);
 
     // The landed coverage charted the curve with no refusal leaf.
     assert!(projection.census.charted > 0, "the cover must chart");
@@ -226,10 +259,6 @@ fn transversal_pair_reduces_certifies_covers_marches_and_stitches() {
     assert!(
         !projection.pair.fragments.is_empty(),
         "a boundary crossing must yield a stitcher fragment"
-    );
-    assert!(
-        projection.census.components >= 1,
-        "at least one stitched component"
     );
     assert_eq!(projection.census.components, 1);
 }
@@ -298,6 +327,23 @@ fn elimination_partial_containing_zero_is_skipped_or_refused() {
         Some(PairRefusal::NoElimination)
     );
     assert_eq!(PairRefusal::NoElimination.code(), "no_elimination");
+
+    // Every leaf refuses: the pair refuses NoElimination (never a partial
+    // projection), and the leaf census is carried.
+    let report = project_candidate_pair(
+        &PlaneZ,
+        &PlaneNoT,
+        0,
+        PairBox::unit(),
+        &[contact_candidate()],
+        config(),
+        &SeamTable::new(),
+    )
+    .expect_err("an all-refused pair must refuse typed");
+    assert_eq!(report.refusal, PairRefusal::NoElimination);
+    assert_eq!(report.leaf_census.leaves, 1);
+    assert_eq!(report.leaf_census.eliminated, 0);
+    assert_eq!(report.leaf_census.no_elimination, 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -317,17 +363,21 @@ fn pair_without_a_certified_seed_refuses_seed_unavailable() {
         "no root exists, so no seed may be certified"
     );
 
-    let refusal = project_candidate_pair(
+    let report = project_candidate_pair(
         &PlaneZ,
         &PlaneParallel,
+        0,
         PairBox::unit(),
         &[candidate],
         config(),
         &SeamTable::new(),
     )
     .expect_err("a pair with no certified seed must refuse");
-    assert_eq!(refusal, PairRefusal::SeedUnavailable);
-    assert_eq!(refusal.code(), "seed_unavailable");
+    assert_eq!(report.refusal, PairRefusal::SeedUnavailable);
+    assert_eq!(report.refusal.code(), "seed_unavailable");
+    assert_eq!(report.leaf_census.eliminated, 1);
+    assert_eq!(report.leaf_census.seeds_certified, 0);
+    assert_eq!(report.leaf_census.seed_unavailable, 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -336,12 +386,13 @@ fn pair_without_a_certified_seed_refuses_seed_unavailable() {
 
 #[test]
 fn pair_projection_is_deterministic_across_repeated_runs() {
-    let candidates = [contact_candidate()];
+    let leaves = contact_halves();
     let first = project_candidate_pair(
         &PlaneZ,
         &PlaneYT,
+        7,
         PairBox::unit(),
-        &candidates,
+        &leaves,
         config(),
         &SeamTable::new(),
     )
@@ -349,8 +400,9 @@ fn pair_projection_is_deterministic_across_repeated_runs() {
     let second = project_candidate_pair(
         &PlaneZ,
         &PlaneYT,
+        7,
         PairBox::unit(),
-        &candidates,
+        &leaves,
         config(),
         &SeamTable::new(),
     )
@@ -358,6 +410,7 @@ fn pair_projection_is_deterministic_across_repeated_runs() {
 
     assert_eq!(first.seed, second.seed);
     assert_eq!(first.elimination, second.elimination);
+    assert_eq!(first.leaf_census, second.leaf_census);
     assert_eq!(first.pair.fragments, second.pair.fragments);
     assert_eq!(first.pair.traces, second.pair.traces);
     assert_eq!(first.census.charted, second.census.charted);
@@ -369,4 +422,72 @@ fn pair_projection_is_deterministic_across_repeated_runs() {
     assert_eq!(first.census.components, second.census.components);
     assert_eq!(first.census.closed_loops, second.census.closed_loops);
     assert_eq!(first.census.fingerprint, second.census.fingerprint);
+}
+
+// ---------------------------------------------------------------------------
+// (f) Adjacent leaves join through the certified parametric incidence.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn adjacent_leaves_join_through_certified_parametric_incidence() {
+    let leaves = contact_halves();
+    let projection = project_candidate_pair(
+        &PlaneZ,
+        &PlaneYT,
+        0,
+        PairBox::unit(),
+        &leaves,
+        config(),
+        &SeamTable::new(),
+    )
+    .expect("the adjacent leaves project");
+
+    assert_eq!(projection.leaf_census.marched, 2, "both leaves march");
+    assert!(
+        projection.leaf_census.fragments >= 2,
+        "each leaf yields a fragment"
+    );
+    assert_eq!(
+        projection.census.components, 1,
+        "the two adjacent leaves stitch into ONE component"
+    );
+
+    // The join is certified parametric incidence (shared curve + overlapping
+    // parameter intervals), not proximity: the two halves carry the same branch
+    // identity with touching intervals.
+    let curves: Vec<u64> = projection
+        .pair
+        .fragments
+        .iter()
+        .filter_map(|fragment| fragment.end.parametric.map(|p| p.curve))
+        .collect();
+    assert!(
+        curves.len() >= 2 && curves.iter().all(|curve| *curve == curves[0]),
+        "the joined halves carry one certified contact-branch identity"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// (g) Separated leaves do not join by proximity.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn non_adjacent_leaves_do_not_join_by_proximity() {
+    let leaves = contact_separated();
+    let projection = project_candidate_pair(
+        &PlaneZ,
+        &PlaneYT,
+        0,
+        PairBox::unit(),
+        &leaves,
+        config(),
+        &SeamTable::new(),
+    )
+    .expect("the separated leaves project");
+
+    assert_eq!(projection.leaf_census.marched, 2, "both leaves march");
+    assert_eq!(
+        projection.census.components, 2,
+        "separated leaves stay two components (no proximity join)"
+    );
 }

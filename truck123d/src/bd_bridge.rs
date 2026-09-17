@@ -15406,12 +15406,30 @@ pub mod membership {
         pub seeds_certified: usize,
         /// Transversal pairs with no certified seed (typed `SeedUnavailable`).
         pub seeds_unavailable: usize,
-        /// Transversal pairs whose elimination did not apply.
+        /// Transversal pairs whose elimination did not apply (every leaf).
         pub reduction_refused: usize,
-        /// Transversal pairs whose landed projection refused typed.
+        /// Transversal pairs whose landed projection refused typed (every leaf).
         pub projection_refused: usize,
+        /// The candidate leaf boxes considered over all transversal pairs.
+        pub leaves: usize,
+        /// Leaves whose elimination component certified over the leaf box.
+        pub leaves_eliminated: usize,
+        /// Leaves whose reduced system certified a Krawczyk seed.
+        pub leaves_seed_certified: usize,
+        /// Leaves whose projection marched and stitched.
+        pub leaves_marched: usize,
+        /// Leaves where no component's `t`-partial excluded zero.
+        pub leaves_no_elimination: usize,
+        /// Leaves with no certified seed.
+        pub leaves_seed_unavailable: usize,
+        /// Leaves whose landed projection refused typed.
+        pub leaves_projection_refused: usize,
+        /// Leaves whose certified parametric endpoint interval could not form.
+        pub leaves_endpoint_uncertified: usize,
         /// The summed per-pair march wall time in microseconds.
         pub march_micros: u64,
+        /// The summed per-pair per-leaf seed-solve wall time in microseconds.
+        pub seed_micros: u64,
     }
 
     /// The `SurfacePatch` adapter over one landed patch: the certified interval
@@ -15478,7 +15496,7 @@ pub mod membership {
 
         let config = crate::atlas::trace_march::MarchConfig::new(1.0e-2, 2);
         let seams = crate::atlas::trace_march::SeamTable::new();
-        for &(index_a, index_b) in &candidates {
+        for (pair_index, &(index_a, index_b)) in candidates.iter().enumerate() {
             let p = &a_parsed[index_a as usize];
             let q = &b_parsed[index_b as usize];
             let verdict =
@@ -15495,6 +15513,7 @@ pub mod membership {
             match crate::atlas::pair_system::project_candidate_pair(
                 &PatchSurface(p),
                 &PatchSurface(q),
+                pair_index as u64,
                 crate::atlas::pair_system::PairBox::unit(),
                 &seed_boxes,
                 config,
@@ -15510,19 +15529,43 @@ pub mod membership {
                     census.junction += projection.census.junction;
                     census.fragments += projection.census.fragments;
                     census.march_micros += projection.census.march_micros;
+                    census.seed_micros += projection.seed_micros;
+                    accumulate_leaf_census(&mut census, projection.leaf_census);
                 }
-                Err(crate::atlas::pair_system::PairRefusal::SeedUnavailable) => {
-                    census.seeds_unavailable += 1;
-                }
-                Err(crate::atlas::pair_system::PairRefusal::NoElimination) => {
-                    census.reduction_refused += 1;
-                }
-                Err(crate::atlas::pair_system::PairRefusal::Projection(_)) => {
-                    census.projection_refused += 1;
+                Err(report) => {
+                    accumulate_leaf_census(&mut census, report.leaf_census);
+                    census.seed_micros += report.seed_micros;
+                    match report.refusal {
+                        crate::atlas::pair_system::PairRefusal::SeedUnavailable => {
+                            census.seeds_unavailable += 1;
+                        }
+                        crate::atlas::pair_system::PairRefusal::NoElimination => {
+                            census.reduction_refused += 1;
+                        }
+                        crate::atlas::pair_system::PairRefusal::Projection(_) => {
+                            census.projection_refused += 1;
+                        }
+                    }
                 }
             }
         }
         census
+    }
+
+    /// Accumulates one candidate pair's per-leaf census into the row census.
+    #[cfg(not(test))]
+    fn accumulate_leaf_census(
+        census: &mut PairProjectionCensus,
+        leaf: crate::atlas::pair_system::LeafCensus,
+    ) {
+        census.leaves += leaf.leaves;
+        census.leaves_eliminated += leaf.eliminated;
+        census.leaves_seed_certified += leaf.seeds_certified;
+        census.leaves_marched += leaf.marched;
+        census.leaves_no_elimination += leaf.no_elimination;
+        census.leaves_seed_unavailable += leaf.seed_unavailable;
+        census.leaves_projection_refused += leaf.projection_refused;
+        census.leaves_endpoint_uncertified += leaf.endpoint_uncertified;
     }
 
     /// The certified SSI verdict of one patch pair by the MEM-1 hull
@@ -16125,7 +16168,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} march_us={}",
+                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} seed_us={} march_us={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.projected_traces,
@@ -16139,6 +16182,15 @@ pub mod membership {
                     census.seeds_unavailable,
                     census.reduction_refused,
                     census.projection_refused,
+                    census.leaves,
+                    census.leaves_eliminated,
+                    census.leaves_seed_certified,
+                    census.leaves_marched,
+                    census.leaves_no_elimination,
+                    census.leaves_seed_unavailable,
+                    census.leaves_projection_refused,
+                    census.leaves_endpoint_uncertified,
+                    census.seed_micros,
                     census.march_micros,
                 ));
             }
