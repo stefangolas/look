@@ -1491,6 +1491,33 @@ fn solid_local_bbox(solid: &SolidSpec) -> Result<[[f64; 3]; 2], Refusal> {
                 }
                 return Ok([min, max]);
             }
+            // WAVE-3-EXTRACTION-ARM: a rounded-section (line+arc) loft is
+            // outside the polynomial span vocabulary. The ruled side surface
+            // between two sections lies in the convex hull of their control
+            // nets, so the union of the sections' rational control-point AABBs
+            // is a sound enclosure of the extracted ruled carrier.
+            if sections.iter().flatten().any(|edge| {
+                matches!(
+                    edge,
+                    ProfileEdge::Circle { .. }
+                        | ProfileEdge::Ellipse { .. }
+                        | ProfileEdge::Arc { .. }
+                )
+            }) {
+                let mut min = [f64::INFINITY; 3];
+                let mut max = [f64::NEG_INFINITY; 3];
+                for section in sections {
+                    let box3 = conic_loop_enclosure(section)?;
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(box3[0][axis]);
+                        max[axis] = max[axis].max(box3[1][axis]);
+                    }
+                }
+                if !min[0].is_finite() || !max[0].is_finite() {
+                    return Err(Refusal::Empty);
+                }
+                return Ok([min, max]);
+            }
             // The ruled side surface is linear in the station axis, so the
             // exact AABB is the union of the section loops' exact AABBs; for
             // N > 2 the canonical v-interpolation can bulge past the sections,
@@ -6458,9 +6485,10 @@ fn placed_box_patches(
 }
 
 /// The patch rows of one boolean operand: a placed canonical box's six faces,
-/// a placed canonical z-cylinder's rational cycle, or the typed open-carrier
-/// refusal for any other node (a swept/lofted solid, a nested group, a nested
-/// boolean).
+/// a placed canonical z-cylinder's rational cycle, a placed revolved
+/// spline-profile lathe's rational cycle (WAVE-3-EXTRACTION-ARM), or the typed
+/// open-carrier refusal for any other node (a swept/lofted solid, a nested
+/// group, a nested boolean).
 fn node_box_patches(
     node: &TreeNode,
 ) -> Result<Vec<crate::python::binding::VolumeRow>, BooleanVolumeRefusal> {
@@ -6468,6 +6496,7 @@ fn node_box_patches(
         TreeNode::Part { part } => match &part.solid {
             SolidSpec::Box { .. } => placed_box_patches(part),
             SolidSpec::Cylinder { .. } => placed_cylinder_patches(part),
+            SolidSpec::Lathe { .. } => placed_lathe_patches(part),
             _ => Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable),
         },
         // A fillet as a boolean operand is the recorded open composition cell
@@ -6532,15 +6561,32 @@ fn placed_cylinder_patches(
     if axis != "z" {
         return Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable);
     }
-    let (r, h) = (*radius, *height);
-    if !(r.is_finite() && h.is_finite()) || r <= 0.0 || h <= 0.0 {
-        return Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable);
-    }
     let sign = if placement_det_sign(part) < 0 {
         -1.0
     } else {
         1.0
     };
+    let mut rows = cylinder_local_patch_rows(*radius, *height)?;
+    if sign < 0.0 {
+        for row in &mut rows {
+            row.orientation = -row.orientation;
+        }
+    }
+    Ok(rows.into_iter().map(|row| place_row(&row, part)).collect())
+}
+
+/// The local (unplaced) exact rational tensor-Bernstein cycle of one canonical
+/// z-axis cylinder: four 90-degree rational-quadratic side patches plus two
+/// four-sector planar caps. The intrinsic local orientation is `+1`; the
+/// placement sign is applied by the caller.
+fn cylinder_local_patch_rows(
+    r: f64,
+    h: f64,
+) -> Result<Vec<crate::python::binding::VolumeRow>, BooleanVolumeRefusal> {
+    if !(r.is_finite() && h.is_finite()) || r <= 0.0 || h <= 0.0 {
+        return Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable);
+    }
+    let sign = 1.0;
     let (z0, z1) = (-0.5 * h, 0.5 * h);
     let mut rows = Vec::with_capacity(12);
     for quarter in 0..4 {
@@ -6581,6 +6627,32 @@ fn placed_cylinder_patches(
         // normal -z, so its local orientation is -1; the -z cap is +1.
         rows.push(cylinder_cap_patch(&arc, &arc_weights, z1, -sign));
         rows.push(cylinder_cap_patch(&arc, &arc_weights, z0, sign));
+    }
+    Ok(rows)
+}
+
+/// The placed exact rational tensor-Bernstein cycle of one revolved
+/// spline-profile lathe (WAVE-3-EXTRACTION-ARM): the local lathe arm's rows
+/// with the placement applied and the orientation composed with the placement
+/// determinant sign. A profile or arc the arm cannot build refuses the open
+/// carrier typed.
+fn placed_lathe_patches(
+    part: &PartSpec,
+) -> Result<Vec<crate::python::binding::VolumeRow>, BooleanVolumeRefusal> {
+    let SolidSpec::Lathe {
+        profile,
+        arc_deg,
+        start_deg,
+    } = &part.solid
+    else {
+        return Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable);
+    };
+    let mut rows = lathe_patch_rows(profile, *arc_deg, *start_deg)
+        .map_err(|_| BooleanVolumeRefusal::BooleanProductVolumeUnavailable)?;
+    if placement_det_sign(part) < 0 {
+        for row in &mut rows {
+            row.orientation = -row.orientation;
+        }
     }
     Ok(rows.into_iter().map(|row| place_row(&row, part)).collect())
 }
@@ -7021,7 +7093,10 @@ fn swept_refusal_to_refusal(stage: SweptAdmissionRefusal) -> Refusal {
 /// extruded-section prism cell widened by FHC-B-PLANAR-REGION-BOOLEAN). The
 /// class-level consult admits a pair carrying any funnel carrier; the gate
 /// order is run when BOTH operands are funnel carriers, so the fine-grained
-/// verdict is decided at the geometry granularity.
+/// verdict is decided at the geometry granularity. A mixed `Revolved x
+/// Canonical` pair (the corner rows' `lathe * cylinder` cut) is not a
+/// both-funnel cell: it rides the canonical product path, whose extraction arm
+/// WAVE-3-EXTRACTION-ARM widened to the revolved lathe carrier.
 fn funnel_pair(boolean: &BooleanNode) -> Result<bool, Refusal> {
     let base = node_carrier_class(&boolean.a)?;
     let tool = node_carrier_class(&boolean.b)?;
@@ -7408,11 +7483,586 @@ fn spline_prism_sections(
     Some(vec![offset(t_lo)?, offset(t_hi)?])
 }
 
+// ---------------------------------------------------------------------------
+// WAVE-3-EXTRACTION-ARM -- the swept-cell extraction arm.
+//
+// The WAVE-3-DISCRIMINATOR verdict (H1) found the eight pre-census rows
+// refusing because the cell table admits their funnel-carrier pairs while the
+// extraction stage had no arm for two measured sweep classes:
+//
+//   * the Revolved (spline-profile `Lathe`) carrier -- a corner row's
+//     `lathe * cylinder` cut reached only the canonical Box/Cylinder product
+//     arm (`node_box_patches`) and refused `BooleanProductVolumeUnavailable`;
+//   * the rounded-section spline loft (the corpus `RectangleRounded` section:
+//     four line + four arc edges) -- `spline_loop_spans` refused the mixed
+//     conic loop as `NonCanonicalCarrier`.
+//
+// The arm builds the EXACT rational tensor-Bernstein patch 2-cycle for both
+// classes. A circular/elliptic arc is the standard rational quadratic, so the
+// revolved side surface and the ruled rounded-section loft are exact rational
+// tensor patches -- never a chord flattening (the 101-style approximation the
+// kernel refuses). Any class the arm cannot build still refuses
+// `ExtractionUnavailable` typed: a torus, a mixed conic/spline loop, a
+// non-z cylinder, a closed rounded loft.
+// ---------------------------------------------------------------------------
+
+/// One exact rational Bezier segment in homogeneous form: the numerator
+/// controls `w_i P_i` and the strictly positive weights `w_i`. The degree is
+/// `num.len() - 1`; a unit-weight segment is a polynomial Bezier.
+#[derive(Clone, Debug)]
+struct RationalSegment {
+    /// The homogeneous numerator controls `w_i P_i`.
+    num: Vec<[f64; 3]>,
+    /// The positive weights `w_i`.
+    w: Vec<f64>,
+}
+
+impl RationalSegment {
+    /// The Bezier degree of the segment.
+    fn degree(&self) -> usize {
+        self.num.len().saturating_sub(1)
+    }
+
+    /// Whether the segment is a finite, positive-weight Bezier of degree >= 1.
+    fn is_valid(&self) -> bool {
+        self.num.len() >= 2
+            && self.num.len() == self.w.len()
+            && self.w.iter().all(|w| w.is_finite() && *w > 0.0)
+            && self.num.iter().flatten().all(|c| c.is_finite())
+    }
+
+    /// The rational point of control `i`.
+    fn point(&self, i: usize) -> [f64; 3] {
+        let w = self.w[i];
+        [self.num[i][0] / w, self.num[i][1] / w, self.num[i][2] / w]
+    }
+}
+
+/// The exact single-step degree elevation of one homogeneous Bezier segment to
+/// degree `num.len()`, repeated until `degree` is reached. The weights elevate
+/// with the numerator, so the rational curve is unchanged.
+fn elevate_segment(seg: &RationalSegment, degree: usize) -> RationalSegment {
+    let mut num = seg.num.clone();
+    let mut w = seg.w.clone();
+    while num.len().saturating_sub(1) < degree {
+        let n = num.len();
+        let mut next_num = Vec::with_capacity(n + 1);
+        let mut next_w = Vec::with_capacity(n + 1);
+        for i in 0..=n {
+            let t = i as f64 / n as f64;
+            let (a_num, a_w) = if i == 0 {
+                ([0.0f64; 3], 0.0)
+            } else {
+                (num[i - 1], w[i - 1])
+            };
+            let (b_num, b_w) = if i == n {
+                ([0.0f64; 3], 0.0)
+            } else {
+                (num[i], w[i])
+            };
+            next_num.push([
+                (1.0 - t) * a_num[0] + t * b_num[0],
+                (1.0 - t) * a_num[1] + t * b_num[1],
+                (1.0 - t) * a_num[2] + t * b_num[2],
+            ]);
+            next_w.push((1.0 - t) * a_w + t * b_w);
+        }
+        num = next_num;
+        w = next_w;
+    }
+    RationalSegment { num, w }
+}
+
+/// The power-basis cubic `[c0, c1, c2, c3]` in Bernstein form over `u in [0, 1]`.
+fn power_cubic_to_bernstein(c: [f64; 4]) -> [f64; 4] {
+    [
+        c[0],
+        c[0] + c[1] / 3.0,
+        c[0] + 2.0 * c[1] / 3.0 + c[2] / 3.0,
+        c[0] + c[1] + c[2] + c[3],
+    ]
+}
+
+/// The point of one conic (ellipse) at angle `theta`.
+fn conic_point(
+    center: [f64; 3],
+    x_radius: f64,
+    y_radius: f64,
+    u: [f64; 3],
+    v: [f64; 3],
+    theta: f64,
+) -> [f64; 3] {
+    let c = theta.cos();
+    let s = theta.sin();
+    [
+        center[0] + x_radius * c * u[0] + y_radius * s * v[0],
+        center[1] + x_radius * c * u[1] + y_radius * s * v[1],
+        center[2] + x_radius * c * u[2] + y_radius * s * v[2],
+    ]
+}
+
+/// One exact rational quadratic segment of a conic arc over `[a, b]` with
+/// `0 < b - a <= pi/2`: control points `(P(a), P((a+b)/2)/cos((b-a)/2), P(b))`
+/// and weights `(1, cos((b-a)/2), 1)`.
+fn conic_segment(
+    center: [f64; 3],
+    x_radius: f64,
+    y_radius: f64,
+    u: [f64; 3],
+    v: [f64; 3],
+    a: f64,
+    b: f64,
+) -> RationalSegment {
+    let half = 0.5 * (b - a);
+    let w1 = half.cos();
+    let mid = 0.5 * (a + b);
+    let scale = 1.0 / half.cos();
+    let p0 = conic_point(center, x_radius, y_radius, u, v, a);
+    let p1 = conic_point(center, x_radius * scale, y_radius * scale, u, v, mid);
+    let p2 = conic_point(center, x_radius, y_radius, u, v, b);
+    RationalSegment {
+        num: vec![p0, [w1 * p1[0], w1 * p1[1], w1 * p1[2]], p2],
+        w: vec![1.0, w1, 1.0],
+    }
+}
+
+/// The exact rational quadratic segments of one conic arc over
+/// `[start_deg, end_deg]`, split into chunks of at most a quarter turn so every
+/// segment's tangent intersection is finite.
+fn conic_arc_segments(
+    center: [f64; 3],
+    x_radius: f64,
+    y_radius: f64,
+    normal: [f64; 3],
+    x_dir: [f64; 3],
+    start_deg: f64,
+    end_deg: f64,
+) -> Result<Vec<RationalSegment>, SweptAdmissionRefusal> {
+    let (u, v) =
+        conic_frame(normal, x_dir).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+    let a = start_deg.to_radians();
+    let b = arc_end_radians(start_deg, end_deg);
+    let span = b - a;
+    if !span.is_finite() || !(span > 0.0) {
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let count = (span / std::f64::consts::FRAC_PI_2).ceil().max(1.0) as usize;
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        let lo = a + span * i as f64 / count as f64;
+        let hi = a + span * (i + 1) as f64 / count as f64;
+        out.push(conic_segment(center, x_radius, y_radius, u, v, lo, hi));
+    }
+    Ok(out)
+}
+
+/// The exact rational quadratic segments of one recorded `ProfileEdge`. A line
+/// is degree 1, a spline edge is the reconstructed cubic in Bernstein form, a
+/// circle/ellipse is four quarter arcs, an arc is split at quarter turns.
+fn profile_edge_segments(
+    edge: &ProfileEdge,
+) -> Result<Vec<RationalSegment>, SweptAdmissionRefusal> {
+    match edge {
+        ProfileEdge::Line { a, b } => Ok(vec![RationalSegment {
+            num: vec![*a, *b],
+            w: vec![1.0, 1.0],
+        }]),
+        ProfileEdge::Spline { points } => {
+            let spans =
+                spline_spans3(points).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+            let mut out = Vec::with_capacity(spans.len());
+            for span in &spans {
+                out.push(RationalSegment {
+                    num: span3_bernstein(span).to_vec(),
+                    w: vec![1.0; 4],
+                });
+            }
+            Ok(out)
+        }
+        ProfileEdge::Circle {
+            center,
+            radius,
+            normal,
+        } => conic_arc_segments(
+            *center,
+            *radius,
+            *radius,
+            *normal,
+            perp_unit(*normal),
+            0.0,
+            360.0,
+        ),
+        ProfileEdge::Ellipse {
+            center,
+            x_radius,
+            y_radius,
+            normal,
+            x_dir,
+        } => conic_arc_segments(*center, *x_radius, *y_radius, *normal, *x_dir, 0.0, 360.0),
+        ProfileEdge::Arc {
+            center,
+            radius,
+            normal,
+            x_dir,
+            start_angle,
+            end_angle,
+        } => conic_arc_segments(
+            *center,
+            *radius,
+            *radius,
+            *normal,
+            *x_dir,
+            *start_angle,
+            *end_angle,
+        ),
+    }
+}
+
+/// The control-point AABB of one closed conic-bearing section: a sound
+/// enclosure of the section (the rational convex-hull property, positive
+/// weights), used by the loft bbox arm for the rounded-section class.
+fn conic_loop_enclosure(section: &[ProfileEdge]) -> Result<[[f64; 3]; 2], Refusal> {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for edge in section {
+        for seg in profile_edge_segments(edge)
+            .map_err(|_| Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier))?
+        {
+            for i in 0..seg.num.len() {
+                let point = seg.point(i);
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(point[axis]);
+                    max[axis] = max[axis].max(point[axis]);
+                }
+            }
+        }
+    }
+    if !min[0].is_finite() || !max[0].is_finite() {
+        return Err(Refusal::Empty);
+    }
+    Ok([min, max])
+}
+
+/// The exact rational Bezier segments of one recorded lathe profile edge, in
+/// the profile's `(x = radius, z)` plane carried in the first two channels.
+fn lathe_edge_segments(edge: &LatheEdge) -> Result<Vec<RationalSegment>, SweptAdmissionRefusal> {
+    match edge {
+        LatheEdge::Line { a, b } => Ok(vec![RationalSegment {
+            num: vec![[a[0], a[1], 0.0], [b[0], b[1], 0.0]],
+            w: vec![1.0, 1.0],
+        }]),
+        LatheEdge::Spline { points } => {
+            let spans =
+                spline_spans(points).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+            let mut out = Vec::with_capacity(spans.len());
+            for span in &spans {
+                let rx = power_cubic_to_bernstein(span.r);
+                let rz = power_cubic_to_bernstein(span.z);
+                let mut num = Vec::with_capacity(4);
+                for i in 0..4 {
+                    num.push([rx[i], rz[i], 0.0]);
+                }
+                out.push(RationalSegment {
+                    num,
+                    w: vec![1.0; 4],
+                });
+            }
+            Ok(out)
+        }
+    }
+}
+
+/// The signed `(x, z)`-plane area of a closed profile ring read from the
+/// segment endpoints (the winding sign of the recorded traversal).
+fn profile_signed_area(segments: &[RationalSegment]) -> f64 {
+    let mut area = 0.0f64;
+    let mut previous: Option<[f64; 2]> = None;
+    let mut first: Option<[f64; 2]> = None;
+    for seg in segments {
+        if !seg.is_valid() {
+            return 0.0;
+        }
+        let a = seg.point(0);
+        let last = seg.num.len() - 1;
+        let b = seg.point(last);
+        let (a2, b2) = ([a[0], a[1]], [b[0], b[1]]);
+        if first.is_none() {
+            first = Some(a2);
+        }
+        if let Some(p) = previous {
+            area += p[0] * b2[1] - b2[0] * p[1];
+        }
+        previous = Some(b2);
+    }
+    if let (Some(p), Some(f)) = (previous, first) {
+        area += p[0] * f[1] - f[0] * p[1];
+    }
+    0.5 * area
+}
+
+/// The signed 3-D area vector of a closed profile loop read from the segment
+/// endpoints (the winding of the recorded traversal).
+fn loop_area_vector(segments: &[RationalSegment]) -> [f64; 3] {
+    let mut area = [0.0f64; 3];
+    let mut previous: Option<[f64; 3]> = None;
+    let mut first: Option<[f64; 3]> = None;
+    for seg in segments {
+        if !seg.is_valid() {
+            return [0.0; 3];
+        }
+        let a = seg.point(0);
+        let last = seg.num.len() - 1;
+        let b = seg.point(last);
+        if first.is_none() {
+            first = Some(a);
+        }
+        if let Some(p) = previous {
+            let cross = v3_cross(p, b);
+            area = [area[0] + cross[0], area[1] + cross[1], area[2] + cross[2]];
+        }
+        previous = Some(b);
+    }
+    if let (Some(p), Some(f)) = (previous, first) {
+        let cross = v3_cross(p, f);
+        area = [area[0] + cross[0], area[1] + cross[1], area[2] + cross[2]];
+    }
+    [0.5 * area[0], 0.5 * area[1], 0.5 * area[2]]
+}
+
+/// The centroid of a closed rational loop's control points (a point in the
+/// loop's plane; the fan apex of a planar cap).
+fn loop_control_centroid(segments: &[RationalSegment]) -> [f64; 3] {
+    let mut sum = [0.0f64; 3];
+    let mut count = 0.0f64;
+    for seg in segments {
+        for i in 0..seg.num.len() {
+            let p = seg.point(i);
+            sum = [sum[0] + p[0], sum[1] + p[1], sum[2] + p[2]];
+            count += 1.0;
+        }
+    }
+    if count == 0.0 {
+        [0.0; 3]
+    } else {
+        [sum[0] / count, sum[1] / count, sum[2] / count]
+    }
+}
+
+/// The exact ruled tensor patch between two rational Bezier segments: the
+/// degree-elevated segment pair in homogeneous form, linear in the station
+/// direction. The `u` axis is the segment parameter, the `v` axis the station.
+fn ruled_patch(a: &RationalSegment, b: &RationalSegment) -> Patch {
+    let degree = a.degree().max(b.degree());
+    let a = elevate_segment(a, degree);
+    let b = elevate_segment(b, degree);
+    let mut numerator = Vec::with_capacity(degree + 1);
+    let mut weights = Vec::with_capacity(degree + 1);
+    for i in 0..=degree {
+        numerator.push(vec![a.num[i], b.num[i]]);
+        weights.push(vec![a.w[i], b.w[i]]);
+    }
+    Patch {
+        numerator,
+        weights,
+        orientation: 1.0,
+    }
+}
+
+/// One planar cap fan patch of a rational loop: `v = 0` the exact segment,
+/// `v = 1` the apex (the homogeneous apex controls carry the segment weights).
+/// `flip` swaps the columns so the fan normal reverses.
+fn rational_fan_patch(seg: &RationalSegment, apex: [f64; 3], flip: bool) -> Patch {
+    let mut numerator = Vec::with_capacity(seg.num.len());
+    let mut weights = Vec::with_capacity(seg.num.len());
+    for i in 0..seg.num.len() {
+        let w = seg.w[i];
+        let apex_h = [w * apex[0], w * apex[1], w * apex[2]];
+        let pair = if flip {
+            vec![apex_h, seg.num[i]]
+        } else {
+            vec![seg.num[i], apex_h]
+        };
+        numerator.push(pair);
+        weights.push(vec![w, w]);
+    }
+    Patch {
+        numerator,
+        weights,
+        orientation: 1.0,
+    }
+}
+
+/// The exact rational tensor-Bernstein 2-cycle of one revolved spline-profile
+/// `Lathe`. The side surface is the tensor product of the four (or fewer, for a
+/// partial arc) exact rational quadratic angular quarters with the exact
+/// profile segments; a partial arc closes with the two planar meridian caps as
+/// exact rational fans. The profile winding fixes the outward orientation. A
+/// non-positive radius, a degenerate profile or an unrepresentable arc refuses
+/// typed.
+fn lathe_patch_rows(
+    profile: &[LatheEdge],
+    arc_deg: f64,
+    start_deg: f64,
+) -> Result<Vec<Patch>, SweptAdmissionRefusal> {
+    let arc = validate_lathe_arc(arc_deg, start_deg)
+        .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+    check_profile_edges(profile).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+    let mut segments: Vec<RationalSegment> = Vec::new();
+    for edge in profile {
+        segments.extend(lathe_edge_segments(edge)?);
+    }
+    if segments.is_empty() || segments.iter().any(|s| !s.is_valid()) {
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let signed_area = profile_signed_area(&segments);
+    if !signed_area.is_finite() || signed_area == 0.0 {
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let side_orientation = if signed_area > 0.0 { 1.0 } else { -1.0 };
+    let a0 = start_deg.to_radians();
+    let span = arc.to_radians();
+    let quarters = (span / std::f64::consts::FRAC_PI_2).ceil().max(1.0) as usize;
+    let mut rows = Vec::new();
+    for quarter in 0..quarters {
+        let lo = a0 + span * quarter as f64 / quarters as f64;
+        let hi = a0 + span * (quarter + 1) as f64 / quarters as f64;
+        let half = 0.5 * (hi - lo);
+        let w1 = half.cos();
+        let mid = 0.5 * (lo + hi);
+        let ang_num = [
+            [lo.cos(), lo.sin(), 1.0],
+            [w1 * mid.cos(), w1 * mid.sin(), w1],
+            [hi.cos(), hi.sin(), 1.0],
+        ];
+        let ang_w = [1.0, w1, 1.0];
+        for seg in &segments {
+            let mut numerator = Vec::with_capacity(3);
+            let mut weights = Vec::with_capacity(3);
+            for i in 0..3 {
+                let mut row = Vec::with_capacity(seg.num.len());
+                let mut wrow = Vec::with_capacity(seg.num.len());
+                for j in 0..seg.num.len() {
+                    let radius = seg.num[j][0];
+                    let axial = seg.num[j][1];
+                    row.push([
+                        ang_num[i][0] * radius,
+                        ang_num[i][1] * radius,
+                        ang_num[i][2] * axial,
+                    ]);
+                    wrow.push(ang_w[i] * seg.w[j]);
+                }
+                numerator.push(row);
+                weights.push(wrow);
+            }
+            rows.push(Patch {
+                numerator,
+                weights,
+                orientation: side_orientation,
+            });
+        }
+    }
+    if arc < 360.0 - 1.0e-9 {
+        let a_end = a0 + span;
+        for (theta, flip) in [(a0, signed_area < 0.0), (a_end, signed_area > 0.0)] {
+            let (sin, cos) = theta.sin_cos();
+            let loop_segments: Vec<RationalSegment> = segments
+                .iter()
+                .map(|seg| RationalSegment {
+                    num: seg
+                        .num
+                        .iter()
+                        .map(|p| [p[0] * cos, p[0] * sin, p[1]])
+                        .collect(),
+                    w: seg.w.clone(),
+                })
+                .collect();
+            let apex = loop_control_centroid(&loop_segments);
+            for seg in &loop_segments {
+                rows.push(rational_fan_patch(seg, apex, flip));
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// The exact rational tensor-Bernstein 2-cycle of a ruled rounded-section loft.
+/// Every section must record the same number of matched line/arc edges; the
+/// side surface is the ruled patch between each matched pair of consecutive
+/// stations and the two end caps are exact rational fans. A closed (halo) row,
+/// a section with a mismatched edge count or a non-planar loop refuses typed.
+fn rational_loft_rows(
+    sections: &[Vec<ProfileEdge>],
+    closed: bool,
+) -> Result<Vec<Patch>, SweptAdmissionRefusal> {
+    if closed || sections.len() < 2 {
+        look_trace("rational_loft_rows: closed/too-few");
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let mut loops: Vec<Vec<RationalSegment>> = Vec::with_capacity(sections.len());
+    for section in sections {
+        let mut segments = Vec::new();
+        for edge in section {
+            segments.extend(profile_edge_segments(edge)?);
+        }
+        if segments.is_empty() || segments.iter().any(|s| !s.is_valid()) {
+            look_trace("rational_loft_rows: empty/invalid segment");
+            return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+        }
+        loops.push(segments);
+    }
+    let segment_count = loops[0].len();
+    if segment_count == 0 || loops.iter().any(|l| l.len() != segment_count) {
+        look_trace(&format!(
+            "rational_loft_rows: segment count mismatch {:?}",
+            loops.iter().map(|l| l.len()).collect::<Vec<_>>()
+        ));
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let centroids: Vec<[f64; 3]> = loops.iter().map(|l| loop_control_centroid(l)).collect();
+    let first = loops[0].as_slice();
+    let loft_dir = v3_sub(
+        *centroids
+            .last()
+            .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?,
+        centroids[0],
+    );
+    if v3_norm(loft_dir) <= 0.0 {
+        look_trace("rational_loft_rows: zero loft dir");
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let section_normal = loop_area_vector(first);
+    let normal_dot = v3_dot(section_normal, loft_dir);
+    if normal_dot == 0.0 || !normal_dot.is_finite() {
+        look_trace("rational_loft_rows: zero normal dot");
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let side_orientation = if normal_dot > 0.0 { 1.0 } else { -1.0 };
+    let mut rows = Vec::new();
+    for j in 0..loops.len() - 1 {
+        for i in 0..segment_count {
+            let mut row = ruled_patch(&loops[j][i], &loops[j + 1][i]);
+            row.orientation = side_orientation;
+            rows.push(row);
+        }
+    }
+    for (index, flip) in [
+        (0usize, normal_dot > 0.0),
+        (loops.len() - 1, normal_dot < 0.0),
+    ] {
+        let apex = centroids[index];
+        for seg in &loops[index] {
+            rows.push(rational_fan_patch(seg, apex, flip));
+        }
+    }
+    Ok(rows)
+}
+
 /// The local tensor-Bernstein patch 2-cycle of one landed solid carrier. The
-/// extracted vocabulary is the exact one: axis-aligned boxes and the
-/// loft/member carriers whose sections are planar loops (the exact planar
-/// quad cap, or the exact planar fan for a curved section boundary);
-/// everything else refuses typed.
+/// extracted vocabulary is the exact one: axis-aligned boxes, the canonical
+/// z-cylinder's rational cycle, the revolved spline-profile lathe, and the
+/// loft/member/prism carriers whose sections are planar loops (the exact planar
+/// quad cap, the exact planar fan, or the exact rational rounded-section ruled
+/// loft); everything else refuses typed.
 fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmissionRefusal> {
     match solid {
         SolidSpec::Box {
@@ -7427,17 +8077,58 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             ))
         }
         SolidSpec::Loft { sections, closed } => {
-            let boundary = spline_loft_boundary_rows(sections)
-                .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
-            let mut patches = boundary.rows;
-            if !*closed {
-                let caps = boundary
-                    .caps
-                    .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
-                patches.extend(caps.rows);
+            let has_conic = sections.iter().flatten().any(|edge| {
+                matches!(
+                    edge,
+                    ProfileEdge::Circle { .. }
+                        | ProfileEdge::Ellipse { .. }
+                        | ProfileEdge::Arc { .. }
+                )
+            });
+            match spline_loft_boundary_rows(sections) {
+                Ok(boundary) => {
+                    let mut patches = boundary.rows;
+                    if !*closed {
+                        let caps = boundary
+                            .caps
+                            .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
+                        patches.extend(caps.rows);
+                    }
+                    Ok(patches)
+                }
+                // WAVE-3-EXTRACTION-ARM: a rounded-section loft (the corpus
+                // `RectangleRounded` 4-line + 4-arc section) is outside the
+                // polynomial span vocabulary. It extracts as the exact rational
+                // ruled tensor 2-cycle; every other open failure keeps the
+                // landed typed refusal.
+                Err(_) if has_conic => {
+                    look_trace("extract_local_patches: loft conic fallback");
+                    rational_loft_rows(sections, *closed)
+                }
+                Err(_) => Err(SweptAdmissionRefusal::ExtractionUnavailable),
             }
-            Ok(patches)
         }
+        // WAVE-3-EXTRACTION-ARM: the canonical z-cylinder's exact rational
+        // cycle, so a `Revolved/Swept x Cylinder` pair extracts both operands.
+        SolidSpec::Cylinder {
+            radius,
+            height,
+            axis,
+        } => {
+            if axis != "z" {
+                return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+            }
+            cylinder_local_patch_rows(*radius, *height)
+                .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)
+        }
+        // WAVE-3-EXTRACTION-ARM: the revolved spline-profile lathe's exact
+        // rational tensor 2-cycle (the corner rows' `lathe * cylinder` cut).
+        SolidSpec::Lathe {
+            profile,
+            arc_deg,
+            start_deg,
+        } => lathe_patch_rows(profile, *arc_deg, *start_deg),
+
         SolidSpec::Member {
             profile,
             stations,
@@ -7693,7 +8384,17 @@ fn admit_swept_pair(
         Err(_) => {}
     }
     let options = funnel_pair_options(boolean);
-    match membership::certify_boolean_volume(&a_rows, &b_rows, &options) {
+    // WAVE-3-EXTRACTION-ARM: the lathe/cylinder/rounded-loft arm produces
+    // rational (non-unit weight) rows, so the pair enters the FHC-G1 rational
+    // solver entry; a unit-weight pair keeps the landed polynomial entry
+    // bit-for-bit (the rational entry takes the exact polynomial fast path).
+    let rational = rows_have_rational_weights(&a_rows) || rows_have_rational_weights(&b_rows);
+    let outcome = if rational {
+        membership::certify_boolean_volume_rational(&a_rows, &b_rows, &options)
+    } else {
+        membership::certify_boolean_volume(&a_rows, &b_rows, &options)
+    };
+    match outcome {
         Ok(certificate) => Ok(certificate),
         Err(membership::BooleanVolumeRefusal::TransversalityUncertified) => {
             // RDEF-M2: the regime split. The sandwich rule carries the bracket
