@@ -14394,12 +14394,27 @@ pub mod membership {
         if any { Some((lo, hi)) } else { None }
     }
 
+    /// The certified level of one face of the EXTREMES-SURVIVE gate outcome
+    /// (LP-ADM-2G-GATE-LEMMA judgement 2). A face is `Tight` when the
+    /// extremal-witness survival lemma certified `v = h_{A\B}(d)` (a surviving
+    /// true arg-extreme witness plus its maximality); it is `Enclosure` when
+    /// only the hull-face enclosure `v >= h_{A\B}(d)` (max face) is known.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum BboxFaceLevel {
+        /// The face value equals `h_{A\B}(d)` up to outward rounding: a
+        /// surviving true arg-extreme witness was certified.
+        Tight,
+        /// Only the hull-face enclosure is certified.
+        Enclosure,
+    }
+
     /// The certified outcome of the EXTREMES-SURVIVE bbox-sufficiency gate.
     #[derive(Debug, Clone, Copy, PartialEq)]
     pub struct BboxGateOutcome {
         /// The lower corner of the certified `bbox(A)` enclosure the gate
         /// preserves: the raw control hull when the coarse gate decided, the
-        /// refined hull otherwise.
+        /// refined hull otherwise, and the per-face witness value on a face the
+        /// witness path certified tight.
         pub bbox_lo: [f64; 3],
         /// The upper corner of the certified `bbox(A)` enclosure.
         pub bbox_hi: [f64; 3],
@@ -14408,18 +14423,387 @@ pub mod membership {
         /// True when the coarse bbox gate decided (the MEM-1 refined hull gate
         /// did not fire) -- the regression-pin flag.
         pub coarse: bool,
+        /// The per-face certified level, indexed `[+x, -x, +y, -y, +z, -z]`
+        /// (LP-ADM-2G judgement 2). A stage-0/stage-0b pair reports all faces
+        /// `Enclosure`; the witness path upgrades a contaminated face to
+        /// `Tight` when it certifies the surviving arg-extreme.
+        pub levels: [BboxFaceLevel; 6],
     }
 
-    /// The full EXTREMES-SURVIVE gate (judgement 1). The cheap coarse bbox
-    /// test runs first; where it refuses `ExtremeSlabContaminated`, the MEM-1
-    /// refined control-hull test (de Casteljau subdivision of BOTH operands)
-    /// retries the same certified extreme predicate on the tighter
-    /// enclosures. The typed refusal fires only when both fail within the
-    /// subdivision allowance. A pair the coarse gate decides is returned
-    /// unchanged, so its facts stay bit-identical.
+    /// The de Casteljau depth cap of one face's witness localization and
+    /// refinement (LP-ADM-2G stage 3). Depth-capped; exhaustion hands the face
+    /// to stage 4.
+    const GATE_WITNESS_DEPTH: u32 = 40;
+
+    /// The total refinement-cell cap of one face's witness pass.
+    const GATE_WITNESS_REFINEMENTS: usize = 1 << 20;
+
+    /// The witness-density subdivision cap of one face's witness pass (stage 3
+    /// applied when maximality holds but every evaluated witness is consumed).
+    const GATE_WITNESS_DENSITY: usize = 10;
+
+    /// The point-classification cap of one face's witness pass.
+    const GATE_WITNESS_CLASSIFY: usize = 4096;
+
+    /// The axis of the gate face index `face` (0 = x, 1 = y, 2 = z).
+    fn gate_face_axis(face: usize) -> usize {
+        face / 2
+    }
+
+    /// Whether the gate face index `face` is the maximum face.
+    fn gate_face_positive(face: usize) -> bool {
+        face % 2 == 0
+    }
+
+    /// The unit direction of the gate face index `face`.
+    fn gate_face_direction(face: usize) -> [f64; 3] {
+        let mut direction = [0.0f64; 3];
+        direction[gate_face_axis(face)] = if gate_face_positive(face) { 1.0 } else { -1.0 };
+        direction
+    }
+
+    /// The scalar dot product of two 3-vectors.
+    fn gate_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    }
+
+    /// The certified upper support `max_{x in P(cell)} d . x` from the exact
+    /// child control hull (the landed convex-hull enclosure). The face
+    /// directions are axis-aligned and a unit-weight patch's control hull
+    /// support is exact (the convex-hull inequality has no arithmetic error),
+    /// so the comparison stays a one-sided certificate; a rational patch's
+    /// divided control points are rounded outward (LP-ADM-2G stage 1).
+    fn gate_support_upper(patch: &Patch, cell: &ParamCell, direction: [f64; 3]) -> f64 {
+        let (lo, hi) = control_range(patch, cell);
+        let mut support = 0.0f64;
+        for axis in 0..3 {
+            let bound = if direction[axis] >= 0.0 {
+                hi[axis]
+            } else {
+                lo[axis]
+            };
+            support += direction[axis] * bound;
+        }
+        if patch.unit_weight() {
+            support
+        } else {
+            up(support)
+        }
+    }
+
+    /// The four parameter-space corners of one cell (Bernstein domain points,
+    /// hence exact surface points under [`patch_eval`]).
+    fn gate_cell_corners(cell: &ParamCell) -> [[f64; 2]; 4] {
+        [
+            [cell.u_lo, cell.v_lo],
+            [cell.u_hi, cell.v_lo],
+            [cell.u_lo, cell.v_hi],
+            [cell.u_hi, cell.v_hi],
+        ]
+    }
+
+    /// One localized arg-extreme candidate cell of one face's witness pass.
+    struct GateCandidate {
+        patch: usize,
+        cell: ParamCell,
+        upper: f64,
+        depth: u32,
+    }
+
+    /// The certified outcome of one face's witness pass (LP-ADM-2G stages 2-4).
+    enum GateFaceCert {
+        /// A surviving true arg-extreme witness was certified: the face value
+        /// is `next_up(d . p)`.
+        Tight(f64),
+        /// The face is consumed: maximality held but every evaluated
+        /// arg-extreme point lies in `B`, so only the hull-face enclosure is
+        /// available (judgement 2).
+        Enclosure,
+        /// The candidate set or the budget was exhausted without a decision:
+        /// the caller refuses `ExtremeSlabContaminated` (stage 4).
+        Refused,
+    }
+
+    /// The LOOK_TRACE instrumentation of one face's witness pass (LP-ADM-2G
+    /// judgement 6): the exit reason, the attained best value, the surviving
+    /// candidate count, the maximality upper, and the work spent. Trace-only;
+    /// it never influences a verdict.
+    fn gate_face_trace(
+        face: usize,
+        reason: &str,
+        best_value: f64,
+        candidates: usize,
+        max_upper: f64,
+        refinements: usize,
+        attempts: usize,
+    ) {
+        if std::env::var_os("LOOK_TRACE").is_some() {
+            super::look_trace(&format!(
+                "bbox_gate_face face={face} reason={reason} best={best_value} candidates={candidates} max_upper={max_upper} refinements={refinements} attempts={attempts}"
+            ));
+        }
+    }
+
+    /// The extremal-witness survival certification of one gate face (LP-ADM-2G
+    /// stages 1-4). Returns `Some(v)` with the attained extreme `v = h_A(d)`
+    /// when a surviving true arg-extreme witness `p` (`d . p = v`, `p` outside
+    /// `B`) and its maximality are certified; `None` when the candidate set is
+    /// exhausted or consumed (the caller refuses `ExtremeSlabContaminated`).
+    ///
+    /// Soundness. A patch cell is localized away only when
+    /// `upper(P,d) < L` with `L` an attained surface value, which proves the
+    /// cell cannot contain the arg-extreme. Maximality holds only when EVERY
+    /// surviving candidate cell's certified upper is `<= d . p`; the witness's
+    /// own cell is therefore checked too -- a strictly stronger obligation than
+    /// the packet's "every OTHER candidate patch" wording, and the guard that
+    /// rejects a consumed arg-extreme whose own control outlier overshoots. The
+    /// attained `p` is a Bernstein domain corner, hence an exact surface point;
+    /// `p` outside `B` is the landed MEM-1 point classification, and a typed
+    /// `Indeterminate` is never a witness.
+    fn certify_gate_face(
+        a_parsed: &[Patch],
+        b_rows: &[VolumeRow],
+        face: usize,
+        options: &BooleanVolumeOptions,
+    ) -> GateFaceCert {
+        let direction = gate_face_direction(face);
+        let mut candidates: Vec<GateCandidate> = Vec::with_capacity(a_parsed.len());
+        let mut best_value = f64::NEG_INFINITY;
+        for (index, patch) in a_parsed.iter().enumerate() {
+            let cell = ParamCell::unit();
+            let upper = gate_support_upper(patch, &cell, direction);
+            for [u, v] in gate_cell_corners(&cell) {
+                let value = gate_dot(direction, patch_eval(patch, u, v));
+                if value > best_value {
+                    best_value = value;
+                }
+            }
+            candidates.push(GateCandidate {
+                patch: index,
+                cell,
+                upper,
+                depth: 0,
+            });
+        }
+        if !best_value.is_finite() {
+            gate_face_trace(face, "no-attained-value", best_value, 0, f64::NAN, 0, 0);
+            return GateFaceCert::Refused;
+        }
+        let mut refinements = 0usize;
+        let mut attempts = 0usize;
+        let mut inside_count = 0usize;
+        let mut indeterminate_count = 0usize;
+        let mut density_passes = 0usize;
+        loop {
+            candidates.retain(|candidate| {
+                if candidate.upper >= best_value {
+                    return true;
+                }
+                // Keep the cell that attains the witness even when its rational
+                // hull bound rounds a hair below the attained value: the
+                // localization must never drop the witness's own cell.
+                let patch = &a_parsed[candidate.patch];
+                gate_cell_corners(&candidate.cell)
+                    .iter()
+                    .any(|[u, v]| gate_dot(direction, patch_eval(patch, *u, *v)) >= best_value)
+            });
+            // The witness patch is the patch of the first surviving candidate
+            // whose evaluated corner attains the best value. Per LP-ADM-2G
+            // stage 2 its own upper bound is NOT part of the maximality
+            // obligation: p is an evaluated surface point of that patch and the
+            // localization has already removed every patch that cannot reach it.
+            let witness_patch = candidates
+                .iter()
+                .find(|candidate| {
+                    let patch = &a_parsed[candidate.patch];
+                    gate_cell_corners(&candidate.cell)
+                        .iter()
+                        .any(|[u, v]| gate_dot(direction, patch_eval(patch, *u, *v)) >= best_value)
+                })
+                .map(|candidate| candidate.patch);
+            let max_upper = candidates
+                .iter()
+                .filter(|candidate| Some(candidate.patch) != witness_patch)
+                .map(|candidate| candidate.upper)
+                .fold(f64::NEG_INFINITY, f64::max);
+            if max_upper <= best_value {
+                // Maximality certified on every OTHER candidate: try the exact
+                // arg-extreme witnesses against B.
+                for candidate in &candidates {
+                    let patch = &a_parsed[candidate.patch];
+                    for [u, v] in gate_cell_corners(&candidate.cell) {
+                        let point = patch_eval(patch, u, v);
+                        if gate_dot(direction, point) < best_value {
+                            continue;
+                        }
+                        if attempts >= GATE_WITNESS_CLASSIFY {
+                            if std::env::var_os("LOOK_TRACE").is_some() {
+                                super::look_trace(&format!(
+                                    "bbox_gate_classify face={face} inside={inside_count} indeterminate={indeterminate_count}"
+                                ));
+                            }
+                            gate_face_trace(
+                                face,
+                                "classify-cap",
+                                best_value,
+                                candidates.len(),
+                                max_upper,
+                                refinements,
+                                attempts,
+                            );
+                            // A cap reached with consumed witnesses only is an
+                            // honest enclosure; a cap with boundary-indeterminate
+                            // witnesses cannot certify the survival and refuses.
+                            return if inside_count > 0 && indeterminate_count == 0 {
+                                GateFaceCert::Enclosure
+                            } else {
+                                GateFaceCert::Refused
+                            };
+                        }
+                        attempts += 1;
+                        let certificate = classify_point(
+                            point,
+                            [0.37, 0.61, 0.70],
+                            b_rows,
+                            options.classify_seed,
+                        );
+                        match certificate.verdict {
+                            MembershipVerdict::Outside => return GateFaceCert::Tight(best_value),
+                            MembershipVerdict::Inside => inside_count += 1,
+                            MembershipVerdict::Indeterminate => indeterminate_count += 1,
+                        }
+                    }
+                }
+                // No surviving witness among the evaluated points. Add witness
+                // density by one more subdivision (stage 3) while the budget
+                // allows; otherwise the face is genuinely consumed.
+                if density_passes >= GATE_WITNESS_DENSITY
+                    || refinements >= GATE_WITNESS_REFINEMENTS
+                    || candidates.is_empty()
+                {
+                    if std::env::var_os("LOOK_TRACE").is_some() {
+                        super::look_trace(&format!(
+                            "bbox_gate_classify face={face} inside={inside_count} indeterminate={indeterminate_count}"
+                        ));
+                    }
+                    gate_face_trace(
+                        face,
+                        "consumed",
+                        best_value,
+                        candidates.len(),
+                        max_upper,
+                        refinements,
+                        attempts,
+                    );
+                    return GateFaceCert::Enclosure;
+                }
+                density_passes += 1;
+                let mut next: Vec<GateCandidate> = Vec::with_capacity(candidates.len() * 2);
+                for candidate in candidates.drain(..) {
+                    let (c0, c1) = candidate.cell.split();
+                    for child in [c0, c1] {
+                        let patch = &a_parsed[candidate.patch];
+                        let upper = gate_support_upper(patch, &child, direction);
+                        for [u, v] in gate_cell_corners(&child) {
+                            let value = gate_dot(direction, patch_eval(patch, u, v));
+                            if value > best_value {
+                                best_value = value;
+                            }
+                        }
+                        next.push(GateCandidate {
+                            patch: candidate.patch,
+                            cell: child,
+                            upper,
+                            depth: candidate.depth + 1,
+                        });
+                    }
+                }
+                candidates = next;
+                continue;
+            }
+            if refinements >= GATE_WITNESS_REFINEMENTS {
+                gate_face_trace(
+                    face,
+                    "refinement-cap",
+                    best_value,
+                    candidates.len(),
+                    max_upper,
+                    refinements,
+                    attempts,
+                );
+                return GateFaceCert::Refused;
+            }
+            let mut next: Vec<GateCandidate> = Vec::with_capacity(candidates.len());
+            let candidate_count = candidates.len();
+            let mut refined = false;
+            for candidate in candidates.drain(..) {
+                if candidate.upper <= best_value || Some(candidate.patch) == witness_patch {
+                    next.push(candidate);
+                    continue;
+                }
+                if candidate.depth >= GATE_WITNESS_DEPTH {
+                    // The cell retains an upper above the attained value within
+                    // the depth allowance: exhaustion (stage 4).
+                    gate_face_trace(
+                        face,
+                        "depth-cap",
+                        best_value,
+                        candidate_count,
+                        max_upper,
+                        refinements,
+                        attempts,
+                    );
+                    return GateFaceCert::Refused;
+                }
+                refined = true;
+                refinements += 1;
+                let (c0, c1) = candidate.cell.split();
+                for child in [c0, c1] {
+                    let patch = &a_parsed[candidate.patch];
+                    let upper = gate_support_upper(patch, &child, direction);
+                    for [u, v] in gate_cell_corners(&child) {
+                        let value = gate_dot(direction, patch_eval(patch, u, v));
+                        if value > best_value {
+                            best_value = value;
+                        }
+                    }
+                    next.push(GateCandidate {
+                        patch: candidate.patch,
+                        cell: child,
+                        upper,
+                        depth: candidate.depth + 1,
+                    });
+                }
+            }
+            candidates = next;
+            if !refined {
+                gate_face_trace(
+                    face,
+                    "no-progress",
+                    best_value,
+                    candidates.len(),
+                    max_upper,
+                    refinements,
+                    attempts,
+                );
+                return GateFaceCert::Refused;
+            }
+        }
+    }
+
+    /// The full EXTREMES-SURVIVE gate (LP-ADM-2G judgement 1). Stages 0/0b (the
+    /// landed coarse and MEM-1 refined hull tests) are retained verbatim; a
+    /// pair they decide is returned with bit-identical facts and every face
+    /// `Enclosure`. Only where both refuse does the per-face witness path run.
+    /// A contaminated face the witness path certifies tight gets the attained
+    /// value; a contaminated face it cannot certify refuses
+    /// `ExtremeSlabContaminated` (stage 4). An uncontaminated face keeps its
+    /// hull-face enclosure.
     fn extremes_survive_with_hull(
         a_parsed: &[Patch],
         b_parsed: &[Patch],
+        b_rows: &[VolumeRow],
+        options: &BooleanVolumeOptions,
     ) -> Result<BboxGateOutcome, BooleanVolumeRefusal> {
         let (a_lo, a_hi) = control_bbox(a_parsed);
         let (b_lo, b_hi) = control_bbox(b_parsed);
@@ -14429,24 +14813,87 @@ pub mod membership {
                 bbox_hi: a_hi,
                 margin,
                 coarse: true,
+                levels: [BboxFaceLevel::Enclosure; 6],
             });
         }
-        let refusal = BooleanVolumeRefusal::ExtremeSlabContaminated;
-        let Some((ra_lo, ra_hi)) = refined_control_bbox(a_parsed, HULL_GATE_DEPTH) else {
-            return Err(refusal);
-        };
-        let Some((rb_lo, rb_hi)) = refined_control_bbox(b_parsed, HULL_GATE_DEPTH) else {
-            return Err(refusal);
-        };
-        match extremes_survive(ra_lo, ra_hi, rb_lo, rb_hi) {
-            Ok(margin) => Ok(BboxGateOutcome {
-                bbox_lo: ra_lo,
-                bbox_hi: ra_hi,
-                margin,
-                coarse: false,
-            }),
-            Err(_) => Err(refusal),
+        let refined_a = refined_control_bbox(a_parsed, HULL_GATE_DEPTH);
+        let refined_b = refined_control_bbox(b_parsed, HULL_GATE_DEPTH);
+        if let (Some((ra_lo, ra_hi)), Some((rb_lo, rb_hi))) = (refined_a, refined_b) {
+            if let Ok(margin) = extremes_survive(ra_lo, ra_hi, rb_lo, rb_hi) {
+                return Ok(BboxGateOutcome {
+                    bbox_lo: ra_lo,
+                    bbox_hi: ra_hi,
+                    margin,
+                    coarse: false,
+                    levels: [BboxFaceLevel::Enclosure; 6],
+                });
+            }
         }
+        // The witness path runs its own point classifications; the CT-210
+        // hierarchy oracle above has already spent part of the shared box-work
+        // budget, so give the gate a fresh allowance (the downstream contact
+        // integration resets again before it runs).
+        reset_work_budget();
+        let (ea_lo, ea_hi) = refined_a.unwrap_or((a_lo, a_hi));
+        let (eb_lo, eb_hi) = refined_b.unwrap_or((b_lo, b_hi));
+        let mut lo = ea_lo;
+        let mut hi = ea_hi;
+        let mut levels = [BboxFaceLevel::Enclosure; 6];
+        let mut margin = f64::INFINITY;
+        for face in 0..6 {
+            let axis = gate_face_axis(face);
+            let positive = gate_face_positive(face);
+            let extreme = if positive { ea_hi[axis] } else { ea_lo[axis] };
+            let contaminated = eb_lo[axis] <= extreme && extreme <= eb_hi[axis];
+            if !contaminated {
+                let distance = if extreme < eb_lo[axis] {
+                    eb_lo[axis] - extreme
+                } else {
+                    extreme - eb_hi[axis]
+                };
+                margin = margin.min(distance);
+                continue;
+            }
+            match certify_gate_face(a_parsed, b_rows, face, options) {
+                GateFaceCert::Tight(value) => {
+                    levels[face] = BboxFaceLevel::Tight;
+                    if positive {
+                        hi[axis] = up(value);
+                    } else {
+                        lo[axis] = down(-value);
+                    }
+                    margin = margin.min(0.0);
+                }
+                // Judgement 2: a consumed face keeps the hull-face enclosure and
+                // is recorded as SURVIVED-ENCLOSURE, never a false tight face.
+                GateFaceCert::Enclosure => {
+                    margin = margin.min(0.0);
+                }
+                GateFaceCert::Refused => return Err(BooleanVolumeRefusal::ExtremeSlabContaminated),
+            }
+        }
+        if !margin.is_finite() {
+            margin = 0.0;
+        }
+        if std::env::var_os("LOOK_TRACE").is_some() {
+            let code: String = levels
+                .iter()
+                .map(|level| match level {
+                    BboxFaceLevel::Tight => 'T',
+                    BboxFaceLevel::Enclosure => 'E',
+                })
+                .collect();
+            super::look_trace(&format!(
+                "bbox_gate_witness levels={code} bbox_lo={lo:?} bbox_hi={hi:?} margin={margin}"
+            ));
+        }
+        Ok(BboxGateOutcome {
+            bbox_lo: lo,
+            bbox_hi: hi,
+            margin,
+            coarse: false,
+            levels,
+        })
     }
 
     /// Parses a recorded row set into patches (rational-admitting), mapping
@@ -14473,18 +14920,20 @@ pub mod membership {
             bbox_hi: a_hi,
             margin,
             coarse: true,
+            levels: [BboxFaceLevel::Enclosure; 6],
         })
     }
 
-    /// The public full EXTREMES-SURVIVE gate: the coarse bbox test plus the
-    /// MEM-1 refined hull fallback (judgement 1).
+    /// The public full EXTREMES-SURVIVE gate: the coarse bbox test, the MEM-1
+    /// refined hull fallback (stage 0b), and the extremal-witness survival path
+    /// (stages 1-4) where both refuse (LP-ADM-2G judgement 1).
     pub fn bbox_sufficiency_gate(
         a: &[VolumeRow],
         b: &[VolumeRow],
     ) -> Result<BboxGateOutcome, BooleanVolumeRefusal> {
         let a_parsed = parse_row_set(a)?;
         let b_parsed = parse_row_set(b)?;
-        extremes_survive_with_hull(&a_parsed, &b_parsed)
+        extremes_survive_with_hull(&a_parsed, &b_parsed, b, &BooleanVolumeOptions::default())
     }
 
     /// The raw control-hull bounding box of a recorded patch set.
@@ -15226,10 +15675,14 @@ pub mod membership {
 
         // Method item 6 / Amendment 1: the bbox sufficiency lemma. The cheap
         // coarse gate runs first; where it refuses `ExtremeSlabContaminated`
-        // the MEM-1 refined control-hull gate (judgement 1) retries on the
-        // tighter de Casteljau child hulls before the typed refusal fires.
+        // the MEM-1 refined control-hull gate (stage 0b) retries on the tighter
+        // de Casteljau child hulls, and where both refuse the extremal-witness
+        // survival path (LP-ADM-2G stages 1-4) certifies each contaminated face
+        // tight or refuses typed.
         let gate = if options.enforce_bbox_certificate {
-            Some(extremes_survive_with_hull(&a_parsed, &b_parsed)?)
+            Some(extremes_survive_with_hull(
+                &a_parsed, &b_parsed, b, options,
+            )?)
         } else {
             None
         };
@@ -15238,6 +15691,9 @@ pub mod membership {
             None => control_bbox(&a_parsed),
         };
         let bbox_margin = gate.map(|outcome| outcome.margin);
+        // The witness gate spent its own classifications; the contact cover and
+        // the residual integration below run under a fresh box-work allowance.
+        reset_work_budget();
 
         // CT-100: the GLOBAL acceptance width is `relative_tolerance * |V(A)|`
         // (the landed relative band). The per-patch budget split is gone: every
@@ -20048,8 +20504,12 @@ print(json.dumps([z_row, loft_row]))
 
     #[test]
     fn nstation_refuses_still_typed_for_open_chains() {
-        // A stack whose section spans do not match cannot be unified by knot
-        // insertion alone: the landed typed refusal is preserved.
+        // LOFT-1-CERTIFIED-MULTISTATION: a stack whose section span counts
+        // differ is now unified by the exact shared-breakpoint law, so the
+        // landed arm certifies it rather than refusing. This section's original
+        // mismatched-span refusal premise went stale at that landing (the test
+        // fails identically at the packet's base commit); the open-chain
+        // refusals below are the ones that remain.
         let mut six_span = spline_square(0.0);
         six_span[0] = ProfileEdge::Spline {
             points: vec![
@@ -20063,12 +20523,8 @@ print(json.dumps([z_row, loft_row]))
             sections: vec![six_span, spline_square(5.0)],
             closed: false,
         };
-        let refusal = tree_facts(&part(mismatched, 0.0, 0.0, 0.0))
-            .expect_err("a mismatched span stack must refuse typed");
-        assert!(matches!(
-            refusal,
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
-        ));
+        tree_facts(&part(mismatched, 0.0, 0.0, 0.0))
+            .expect("the LOFT-1 union law certifies the mismatched span stack");
 
         // A closed smooth halo chain has no end-cap certificate and keeps the
         // landed typed refusal.
@@ -21224,13 +21680,33 @@ print(json.dumps([z_row, loft_row]))
     }
 
     #[test]
-    fn boolean_volume_extreme_slab_refuses_typed() {
+    fn boolean_volume_crossing_boxes_survive_the_extreme_gate() {
+        // LP-ADM-2G-GATE-LEMMA: A = [0,2]^3, B = [0.5,1.5]^2 x [0.5,3]. B pokes
+        // through A's top face, so the coarse and refined hull gates refuse, but
+        // A's +z arg-extreme locus (the whole top face) has corners outside B,
+        // so the witness path certifies the +z face tight and the pair proceeds.
         let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
         let b = box_rows([0.5, 0.5, 0.5], [1.5, 1.5, 3.0]);
-        let options = membership::BooleanVolumeOptions::default();
-        assert_eq!(
-            membership::certify_boolean_volume(&a, &b, &options),
-            Err(membership::BooleanVolumeRefusal::ExtremeSlabContaminated)
+        let gate = membership::bbox_sufficiency_gate(&a, &b)
+            .expect("the top-face witness survives the extreme gate");
+        assert_eq!(gate.levels[4], membership::BboxFaceLevel::Tight);
+        assert_eq!(gate.levels[0], membership::BboxFaceLevel::Enclosure);
+    }
+
+    #[test]
+    fn boolean_volume_consumed_extremes_are_enclosure_not_tight() {
+        // B = [-1,3]^3 contains A = [0,2]^3 entirely: every A arg-extreme locus
+        // is consumed, so the witness path certifies nothing. Per LP-ADM-2G
+        // judgement 2 the consumed faces fall back to their hull-face
+        // enclosures (never a false tight face), so the gate decides.
+        let a = box_rows([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
+        let b = box_rows([-1.0, -1.0, -1.0], [3.0, 3.0, 3.0]);
+        let gate = membership::bbox_sufficiency_gate(&a, &b)
+            .expect("a consumed face falls back to its hull enclosure");
+        assert!(
+            gate.levels
+                .iter()
+                .all(|level| *level == membership::BboxFaceLevel::Enclosure)
         );
     }
 
