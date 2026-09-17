@@ -12,15 +12,48 @@ the appliances (P4/P5 are separately booked and premise-gated).
 
 Scope guard: ~300-500 production LOC.
 
+The packet's front block is the R2 one below (the r1 front block named
+truck-evidence as the trait home and is superseded; see the R2
+amendment for the recorded SPEC_GAP that forced the move).
+
+## R2 AMENDMENT (orchestrator, 2026-09-17) — port traits live in truck-certified, not truck-evidence
+
+The r1 dispatch stopped SPEC_GAP with hard evidence (ledger, fault
+PACKET): truck123d names truck-evidence only TRANSITIVELY (through
+truck-certified), Rust cannot name a transitive dependency, and
+judgement 5 forbade the manifest amendment that would fix it — the
+packet was not implementable as written. The contradiction is resolved
+by moving the trait home:
+
+1. The four port traits live in a NEW module
+   `vendor/truck/truck-certified/src/megaport.rs` (registered in
+   truck-certified's lib.rs). truck123d already depends on
+   truck-certified (the CG-BINDING edge), so the funnel can name the
+   ports with NO manifest change; the future megastructure impls (CTE
+   tangency, ssi_trace, trimclip) implement them in the same crate —
+   which is also where they live, so the "traits near their impls"
+   property improves. The survey's "traits in truck-evidence" wording
+   is amended accordingly; the CG-BINDING evidence-trait convention
+   applies to evidence-algebra abstractions, not to funnel-stage
+   abstractions.
+2. Everything else stands: four ports, default impls = the landed
+   inline machinery wrapped (newtype adapters in truck123d), mode
+   selection, bit-identical corpus verdicts, no certified-side impls
+   shipped, no manifest amendment anywhere.
+3. Write set updated: the megaport module and truck-certified's lib.rs
+   registration replace the truck-evidence files. Kernel program law is
+   honored: the vendor edit happens through this packet's loop, not by
+   direct editing.
+
 ```yaml
 id:          MEGAPORT-1-PORT-PROTOCOL
 contract:    [MEGAPORT-1-PORT-PROTOCOL]
 class:       design
-crates:      [truck-evidence, truck123d]
+crates:      [truck-certified, truck123d]
 depends_on:  []
 write_allow:
-  - truck-evidence/src/megaport.rs
-  - truck-evidence/src/lib.rs
+  - vendor/truck/truck-certified/src/megaport.rs
+  - vendor/truck/truck-certified/src/lib.rs
   - truck123d/src/bd_bridge.rs
   - truck123d/src/atlas/mod.rs
   - truck123d/tests/megaport_protocol.rs
