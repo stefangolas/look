@@ -135,6 +135,52 @@ def reclaim(skip_slots, dry=False):
                 freed += s
             except OSError:
                 pass
+    # 3.5. WER crash dumps (C:\Dumps) + opencode staging (2026-09-17
+    #    incident: full dumps of multi-GB door processes (0xC0000409 on
+    #    a 19.9M-triangle emit) piled 13.5 GB in C:\Dumps while the
+    #    disk hit 0.0 GB - C:\Dumps is OUTSIDE the repo, so the repo
+    #    sweep never saw it. Keep the newest 2 dumps for diagnosis;
+    #    delete the rest. Also: %TEMP%\opencode\pyd-* staging dirs and
+    #    probe artifacts (*.stl, *.dump, *.trace, >50 MB) older than
+    #    6 h - all rebuildable by the 2B recipe in minutes.
+    dumps_dir = r"C:\Dumps"
+    if os.path.isdir(dumps_dir):
+        try:
+            dumps = sorted(
+                (p for p in os.listdir(dumps_dir)
+                 if os.path.isfile(os.path.join(dumps_dir, p))),
+                key=lambda p: os.path.getmtime(os.path.join(dumps_dir, p)),
+                reverse=True)
+            for p in dumps[2:]:
+                fp = os.path.join(dumps_dir, p)
+                s = os.path.getsize(fp) / (1024 * 1024 * 1024)
+                if not dry:
+                    os.remove(fp)
+                log(f"reclaim dump {p} {s:.1f} GB")
+                freed += s
+        except OSError:
+            pass
+    openc = os.path.join(tmp, "opencode")
+    if os.path.isdir(openc):
+        staging_cutoff = time.time() - 6 * 3600
+        for name in sorted(os.listdir(openc)):
+            if not (name.startswith("pyd-") or name.startswith("stage")
+                    or name.endswith(".stl") or name.endswith(".dump")):
+                continue
+            p = os.path.join(openc, name)
+            try:
+                if os.path.getmtime(p) > staging_cutoff:
+                    continue
+                s = dir_size_gb(p)
+                if not dry:
+                    if os.path.isdir(p):
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        os.remove(p)
+                log(f"reclaim opencode {name} {s:.1f} GB")
+                freed += s
+            except OSError:
+                pass
     # 4. worktree prune (metadata; frees little but is safe)
     if not dry:
         subprocess.run(["git", "worktree", "prune"], cwd=ROOT,
