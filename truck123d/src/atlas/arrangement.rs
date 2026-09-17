@@ -642,6 +642,495 @@ fn pair_projection(left: &ProjectedTrace, right: &ProjectedTrace) -> ChartProjec
 }
 
 // ---------------------------------------------------------------------------
+// LP-ADM-2C — certified intersection-segment joins (`G_Gamma`).
+//
+// Stage C of the LP-ADM-2 topology-first chain (addendum section 6): stitch the
+// per-pair SSI fragments of stage B (LP-ADM-2B) into certified intersection-
+// curve components. The input is 2B's real candidate-fragment stream: each
+// [`StitchFragment`] wraps a 2B [`PairFragment`] — the certified crossings and
+// split trace edges `certify_pair` / `run_candidate_ssi` produce — plus the
+// certified incidence evidence at its two endpoint ports.
+//
+// A join is admitted only on certified evidence (pre-made judgement 1):
+// construction provenance (a shared certified patch seam) or a certified
+// parametric identity (a shared curve with overlapping parameter intervals),
+// AND interval endpoint evidence (the two ports' certified position enclosures
+// overlap). Two ports whose enclosures overlap but which carry no shared
+// certified evidence are a proximity-only join candidate: the stitcher refuses
+// typed rather than guess. A port already joined refuses as a junction.
+//
+// `G_Gamma`'s vertices are the certified endpoints, patch-seam crossings, and
+// closed-loop stitching points; its edges are the certified intersection-curve
+// segments (the 2B fragment edges). This stage produces only the stitched graph
+// and its census (segment, component, closed-loop counts) — no cut graph,
+// regions, or flux (pre-made judgement 3). Determinism (judgement 4): the joins
+// are emitted in canonical port order, components are numbered by their smallest
+// fragment index, and the graph has a deterministic content fingerprint
+// independent of scheduling.
+// ---------------------------------------------------------------------------
+
+/// A certified endpoint enclosure in the chart's projection plane: one
+/// outward-rounded interval per axis. The true endpoint is certified to lie
+/// inside the box.
+pub type Enclosure = [[f64; 2]; 2];
+
+/// A certified parametric identity: a shared curve identity and the endpoint's
+/// certified parameter interval on it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ParametricIncidence {
+    /// The certified shared curve identity.
+    pub curve: u64,
+    /// The endpoint's certified parameter interval on that curve.
+    pub parameter: [f64; 2],
+}
+
+/// One end of a 2B fragment: its certified position enclosure and its certified
+/// incidence evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FragmentEndpoint {
+    /// The certified position enclosure of the endpoint.
+    pub enclosure: Enclosure,
+    /// The certified patch-seam identity the endpoint lies on, when known
+    /// (construction provenance).
+    pub seam: Option<u64>,
+    /// The certified parametric identity the endpoint carries, when known.
+    pub parametric: Option<ParametricIncidence>,
+}
+
+impl FragmentEndpoint {
+    /// An endpoint with only a certified position enclosure (no incidence
+    /// evidence): a proximity-only candidate when it meets another endpoint.
+    pub fn bare(enclosure: Enclosure) -> Self {
+        FragmentEndpoint {
+            enclosure,
+            seam: None,
+            parametric: None,
+        }
+    }
+
+    /// An endpoint certified to lie on patch seam `seam`.
+    pub fn on_seam(enclosure: Enclosure, seam: u64) -> Self {
+        FragmentEndpoint {
+            enclosure,
+            seam: Some(seam),
+            parametric: None,
+        }
+    }
+
+    /// An endpoint with a certified parametric identity `curve` on the
+    /// parameter interval `parameter`.
+    pub fn on_curve(enclosure: Enclosure, curve: u64, parameter: [f64; 2]) -> Self {
+        FragmentEndpoint {
+            enclosure,
+            seam: None,
+            parametric: Some(ParametricIncidence { curve, parameter }),
+        }
+    }
+}
+
+/// One certified stage-B fragment plus the certified incidence evidence at its
+/// two endpoint ports. The geometry is 2B's [`PairFragment`], consumed
+/// unchanged; the endpoint evidence is the certified construction provenance
+/// (seam) or parametric identity the caller supplies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StitchFragment {
+    /// The 2B certified fragment (crossings, split trace edges, vertices).
+    pub fragment: PairFragment,
+    /// The certified evidence at the start port.
+    pub start: FragmentEndpoint,
+    /// The certified evidence at the end port.
+    pub end: FragmentEndpoint,
+}
+
+impl StitchFragment {
+    /// Consumes one 2B [`CandidateSsiRecord`]: the certified fragment of a
+    /// `TransversalIntersection` record plus the caller's certified endpoint
+    /// evidence. A `Disjoint` or `Refused` record carries no fragment and yields
+    /// `None`.
+    pub fn from_record(
+        record: &CandidateSsiRecord,
+        start: FragmentEndpoint,
+        end: FragmentEndpoint,
+    ) -> Option<Self> {
+        match &record.verdict {
+            PairSsiVerdict::TransversalIntersection { fragment } => Some(StitchFragment {
+                fragment: fragment.clone(),
+                start,
+                end,
+            }),
+            PairSsiVerdict::Disjoint | PairSsiVerdict::Refused(_) => None,
+        }
+    }
+}
+
+/// Why the certified stitcher refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StitchRefusal {
+    /// A fragment is malformed: no certified edges, an edge endpoint outside the
+    /// vertex list, a non-finite coordinate, or an inverted or non-finite
+    /// enclosure or parameter interval.
+    MalformedFragment,
+    /// Two certified-coincident endpoints carry no shared certified parametric
+    /// or seam-incidence evidence: a proximity-only join candidate. The
+    /// stitcher refuses rather than guess.
+    ProximityOnlyJoin,
+    /// Three or more certified-incident endpoints meet at one point: a junction,
+    /// unsupported by the admitted transversal regime.
+    Junction,
+}
+
+impl StitchRefusal {
+    /// The stable machine slug of this refusal.
+    pub fn code(self) -> &'static str {
+        match self {
+            StitchRefusal::MalformedFragment => "malformed_fragment",
+            StitchRefusal::ProximityOnlyJoin => "proximity_only_join",
+            StitchRefusal::Junction => "junction",
+        }
+    }
+}
+
+/// One certified join between two fragment endpoint ports.
+///
+/// Fragment `i` owns port `2 * i` (its start) and port `2 * i + 1` (its end).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Join {
+    /// The lower port index.
+    pub a: usize,
+    /// The higher port index.
+    pub b: usize,
+}
+
+/// One stitched intersection-curve component of `G_Gamma`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StitchedComponent {
+    /// The stable component id: the canonical position, ordered by the
+    /// component's smallest fragment index.
+    pub id: usize,
+    /// The member fragment indices, ascending.
+    pub fragments: Vec<usize>,
+    /// Whether the component is a closed loop (no free endpoint).
+    pub closed: bool,
+}
+
+/// The stitched intersection graph `G_Gamma`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IntersectionGraph {
+    /// The input fragments, in canonical input order.
+    pub fragments: Vec<StitchFragment>,
+    /// The certified joins, in canonical port order.
+    pub joins: Vec<Join>,
+    /// The stitched components, ordered by smallest fragment index.
+    pub components: Vec<StitchedComponent>,
+}
+
+impl IntersectionGraph {
+    /// The certified intersection-segment count: the 2B fragment edges.
+    pub fn segment_count(&self) -> usize {
+        self.fragments
+            .iter()
+            .map(|fragment| fragment.fragment.edges.len())
+            .sum()
+    }
+
+    /// The stitched component count.
+    pub fn component_count(&self) -> usize {
+        self.components.len()
+    }
+
+    /// The closed-loop component count.
+    pub fn closed_loop_count(&self) -> usize {
+        self.components
+            .iter()
+            .filter(|component| component.closed)
+            .count()
+    }
+
+    /// The addendum section-18 second-block census.
+    pub fn census(&self) -> StitchCensus {
+        StitchCensus {
+            fragments: self.fragments.len(),
+            segments: self.segment_count(),
+            joins: self.joins.len(),
+            components: self.component_count(),
+            closed_loops: self.closed_loop_count(),
+            fingerprint: self.fingerprint(),
+        }
+    }
+
+    /// A deterministic content fingerprint of the stitched graph.
+    pub fn fingerprint(&self) -> u64 {
+        let mut bytes = Vec::new();
+        for fragment in &self.fragments {
+            for point in &fragment.fragment.crossings {
+                push_point(&mut bytes, *point);
+            }
+            push_u64(&mut bytes, u64::MAX);
+            for point in &fragment.fragment.vertices {
+                push_point(&mut bytes, *point);
+            }
+            push_u64(&mut bytes, u64::MAX);
+            for edge in &fragment.fragment.edges {
+                push_u64(&mut bytes, edge.from as u64);
+                push_u64(&mut bytes, edge.to as u64);
+                push_u64(&mut bytes, edge.trace);
+                push_u64(&mut bytes, edge.segment as u64);
+            }
+            push_endpoint(&mut bytes, &fragment.start);
+            push_endpoint(&mut bytes, &fragment.end);
+        }
+        for join in &self.joins {
+            push_u64(&mut bytes, join.a as u64);
+            push_u64(&mut bytes, join.b as u64);
+        }
+        for component in &self.components {
+            push_u64(&mut bytes, component.id as u64);
+            for &fragment in &component.fragments {
+                push_u64(&mut bytes, fragment as u64);
+            }
+            push_u64(&mut bytes, u64::from(component.closed));
+        }
+        fnv1a64(&bytes)
+    }
+}
+
+/// The addendum section-18 second-block census of the stitched graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StitchCensus {
+    /// The fragment count.
+    pub fragments: usize,
+    /// The certified intersection-segment count (2B fragment edges).
+    pub segments: usize,
+    /// The certified join count.
+    pub joins: usize,
+    /// The stitched component count.
+    pub components: usize,
+    /// The closed-loop component count.
+    pub closed_loops: usize,
+    /// The deterministic content fingerprint of the graph.
+    pub fingerprint: u64,
+}
+
+/// Stitches certified stage-B fragments into the intersection graph `G_Gamma`.
+///
+/// Deterministic: the joins are found by a first-axis sweep and emitted in
+/// canonical port order, the components are numbered by their smallest fragment
+/// index, and the output depends only on the input fragments (never on
+/// scheduling). A proximity-only join candidate refuses typed; a multi-way
+/// meeting refuses as a junction.
+pub fn stitch(fragments: &[StitchFragment]) -> Result<IntersectionGraph, StitchRefusal> {
+    validate_stitch_fragments(fragments)?;
+
+    let port_count = fragments.len() * 2;
+    let mut enclosures: Vec<Enclosure> = Vec::with_capacity(port_count);
+    let mut seams: Vec<Option<u64>> = Vec::with_capacity(port_count);
+    let mut curves: Vec<Option<ParametricIncidence>> = Vec::with_capacity(port_count);
+    for fragment in fragments {
+        enclosures.push(fragment.start.enclosure);
+        seams.push(fragment.start.seam);
+        curves.push(fragment.start.parametric);
+        enclosures.push(fragment.end.enclosure);
+        seams.push(fragment.end.seam);
+        curves.push(fragment.end.parametric);
+    }
+
+    // Deterministic sweep on the first axis: two enclosures can only overlap if
+    // their x-intervals overlap, so each port is compared only against the
+    // active set (ports whose x-enclosure has not yet passed). This is
+    // output-sensitive for sparse certified endpoints; the worst case stays
+    // quadratic. The pair is always formed with the lower port index first, and
+    // the join list is sorted canonically, so the output is independent of the
+    // sweep order.
+    let mut order: Vec<usize> = (0..port_count).collect();
+    order.sort_by(|&left, &right| {
+        enclosures[left][0][0]
+            .partial_cmp(&enclosures[right][0][0])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(left.cmp(&right))
+    });
+    let mut joined: Vec<Option<usize>> = vec![None; port_count];
+    let mut joins: Vec<Join> = Vec::new();
+    let mut active: Vec<usize> = Vec::new();
+    for &current in &order {
+        let current_lo = enclosures[current][0][0];
+        active.retain(|&other| enclosures[other][0][1] >= current_lo);
+        for &other in &active {
+            let (a, b) = if other < current {
+                (other, current)
+            } else {
+                (current, other)
+            };
+            if !enclosures_overlap(&enclosures[a], &enclosures[b]) {
+                continue;
+            }
+            if !certified_incidence(seams[a], curves[a], seams[b], curves[b]) {
+                return Err(StitchRefusal::ProximityOnlyJoin);
+            }
+            if joined[a].is_some() || joined[b].is_some() {
+                return Err(StitchRefusal::Junction);
+            }
+            joined[a] = Some(b);
+            joined[b] = Some(a);
+            joins.push(Join { a, b });
+        }
+        active.push(current);
+    }
+    joins.sort_unstable();
+
+    // Union the fragments across joins; union-by-min gives each component the
+    // smallest fragment index as its root.
+    let mut parent: Vec<usize> = (0..fragments.len()).collect();
+    for join in &joins {
+        uf_union(&mut parent, join.a / 2, join.b / 2);
+    }
+
+    // Bucket by root; iterating roots ascending orders the components by their
+    // smallest member and yields the stable component ids.
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); fragments.len()];
+    for index in 0..fragments.len() {
+        let root = uf_find(&mut parent, index);
+        buckets[root].push(index);
+    }
+    let mut components: Vec<StitchedComponent> = Vec::new();
+    for bucket in buckets.into_iter().filter(|bucket| !bucket.is_empty()) {
+        let closed = bucket
+            .iter()
+            .all(|&fragment| joined[2 * fragment].is_some() && joined[2 * fragment + 1].is_some());
+        components.push(StitchedComponent {
+            id: components.len(),
+            fragments: bucket,
+            closed,
+        });
+    }
+
+    Ok(IntersectionGraph {
+        fragments: fragments.to_vec(),
+        joins,
+        components,
+    })
+}
+
+fn validate_stitch_fragments(fragments: &[StitchFragment]) -> Result<(), StitchRefusal> {
+    for fragment in fragments {
+        let pair = &fragment.fragment;
+        if pair.edges.is_empty() {
+            return Err(StitchRefusal::MalformedFragment);
+        }
+        if pair
+            .vertices
+            .iter()
+            .chain(pair.crossings.iter())
+            .any(|point| !point[0].is_finite() || !point[1].is_finite())
+        {
+            return Err(StitchRefusal::MalformedFragment);
+        }
+        for edge in &pair.edges {
+            if edge.from >= pair.vertices.len() || edge.to >= pair.vertices.len() {
+                return Err(StitchRefusal::MalformedFragment);
+            }
+        }
+        for endpoint in [&fragment.start, &fragment.end] {
+            if !enclosure_finite(&endpoint.enclosure) {
+                return Err(StitchRefusal::MalformedFragment);
+            }
+            if let Some(parametric) = endpoint.parametric {
+                if !parametric.parameter[0].is_finite()
+                    || !parametric.parameter[1].is_finite()
+                    || parametric.parameter[0] > parametric.parameter[1]
+                {
+                    return Err(StitchRefusal::MalformedFragment);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The certified incidence test: a shared patch seam, or a shared curve with
+/// overlapping parameter intervals.
+fn certified_incidence(
+    seam_a: Option<u64>,
+    curve_a: Option<ParametricIncidence>,
+    seam_b: Option<u64>,
+    curve_b: Option<ParametricIncidence>,
+) -> bool {
+    if let (Some(a), Some(b)) = (seam_a, seam_b) {
+        if a == b {
+            return true;
+        }
+    }
+    if let (Some(a), Some(b)) = (curve_a, curve_b) {
+        if a.curve == b.curve && intervals_overlap(a.parameter, b.parameter) {
+            return true;
+        }
+    }
+    false
+}
+
+fn enclosures_overlap(a: &Enclosure, b: &Enclosure) -> bool {
+    (0..2).all(|axis| a[axis][0] <= b[axis][1] && b[axis][0] <= a[axis][1])
+}
+
+fn enclosure_finite(enclosure: &Enclosure) -> bool {
+    (0..2).all(|axis| {
+        enclosure[axis][0].is_finite()
+            && enclosure[axis][1].is_finite()
+            && enclosure[axis][0] <= enclosure[axis][1]
+    })
+}
+
+fn intervals_overlap(a: [f64; 2], b: [f64; 2]) -> bool {
+    a[0] <= b[1] && b[0] <= a[1]
+}
+
+fn uf_find(parent: &mut [usize], mut node: usize) -> usize {
+    let mut root = node;
+    while parent[root] != root {
+        root = parent[root];
+    }
+    while parent[node] != root {
+        let next = parent[node];
+        parent[node] = root;
+        node = next;
+    }
+    root
+}
+
+fn uf_union(parent: &mut [usize], a: usize, b: usize) {
+    let root_a = uf_find(parent, a);
+    let root_b = uf_find(parent, b);
+    if root_a == root_b {
+        return;
+    }
+    if root_a < root_b {
+        parent[root_b] = root_a;
+    } else {
+        parent[root_a] = root_b;
+    }
+}
+
+fn push_endpoint(bytes: &mut Vec<u8>, endpoint: &FragmentEndpoint) {
+    for axis in &endpoint.enclosure {
+        push_u64(bytes, axis[0].to_bits());
+        push_u64(bytes, axis[1].to_bits());
+    }
+    push_u64(bytes, endpoint.seam.unwrap_or(u64::MAX));
+    match endpoint.parametric {
+        Some(parametric) => {
+            push_u64(bytes, parametric.curve);
+            push_u64(bytes, parametric.parameter[0].to_bits());
+            push_u64(bytes, parametric.parameter[1].to_bits());
+        }
+        None => {
+            push_u64(bytes, u64::MAX);
+            push_u64(bytes, 0);
+            push_u64(bytes, 0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Validation and segment collection.
 // ---------------------------------------------------------------------------
 
