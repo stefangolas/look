@@ -59,12 +59,32 @@
 //! certified seed refuses [`PairRefusal::SeedUnavailable`] and no approximate
 //! seed is ever consumed.
 //!
+//! # Sub-leaf seed isolation (the r3 re-scope)
+//!
+//! The r2 witness falsified leaf-granularity seeding: a product leaf box
+//! (`pc x qc`) is far wider than the implicit-function certificate's radius of
+//! validity, so the landed `2 x 2` solve closed on zero of the 415 eliminated
+//! monocoque leaves. The r3 amendment fixes the GRANULARITY of the seed stage,
+//! not the theory: the seed box need not be the leaf box. [`isolate_seed`] runs
+//! a certified branch-and-bound over the eliminated leaf's sub-boxes. The queue
+//! is canonical (split the widest of the four axes at its midpoint, ties to the
+//! lowest axis index; children pushed low then high, FIFO). A sub-box is pruned
+//! when the landed pair residual excludes zero in ANY component (`0 ∉ G_i`,
+//! certified exclusion, no tolerance). A sub-box is accepted when the LANDED
+//! `2 x 2` Krawczyk solve closes on it, trying each of the three reduced
+//! coordinate slices in canonical order (fix `u` / fix `v` / fix `s` at the
+//! sub-box midpoint — the r2 single fixed-slice choice was the recorded
+//! defect). The depth cap, node budget and MIN_BOX floor bound the work; a leaf
+//! whose queue empties or bottoms out refuses [`PairRefusal::SeedUnavailable`]
+//! (unchanged vocabulary) and is counted in the census. No approximate seed is
+//! ever consumed — the accept test IS the landed Krawczyk certificate.
+//!
 //! # Determinism
 //!
 //! The elimination component is the canonical first admissible per leaf; leaf
 //! boxes are tried in their given (canonical) order; the fixed seed coordinate
-//! is sampled in canonical ascending order; the seed branch order is canonical.
-//! Identical input gives identical output.
+//! is sampled in canonical ascending order; the isolation queue order, split
+//! rule and slice order are canonical. Identical input gives identical output.
 //!
 //! # Scope
 //!
@@ -73,6 +93,7 @@
 //! and generalizing the chart machinery itself to `R^4` is explicitly out of
 //! scope (pre-made judgement 1).
 
+use std::collections::VecDeque;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -168,6 +189,70 @@ pub struct SeedCertificate {
     pub point: [f64; 3],
     /// The certified box containing a root.
     pub domain: ContactBox,
+}
+
+/// The bounded branch-and-bound configuration of the sub-leaf seed isolation
+/// (LP-ADM-2J): the depth cap, the node budget and the MIN_BOX floor. The
+/// depth cap and floor bound the pathological case; the node budget bounds the
+/// visited sub-box count so a leaf refuses typed rather than overrunning
+/// (pre-made judgement 3).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SeedIsolationConfig {
+    /// The maximum sub-box subdivision depth within one leaf.
+    pub max_depth: u32,
+    /// The maximum sub-boxes visited within one leaf.
+    pub max_nodes: usize,
+    /// The widest-axis floor below which a sub-box is not subdivided further.
+    pub min_width: f64,
+}
+
+impl SeedIsolationConfig {
+    /// Builds an isolation configuration.
+    pub fn new(max_depth: u32, max_nodes: usize, min_width: f64) -> Self {
+        SeedIsolationConfig {
+            max_depth,
+            max_nodes,
+            min_width,
+        }
+    }
+}
+
+impl Default for SeedIsolationConfig {
+    fn default() -> Self {
+        SeedIsolationConfig {
+            max_depth: 32,
+            max_nodes: 2048,
+            min_width: 1.0e-10,
+        }
+    }
+}
+
+/// The recorded outcome of the sub-leaf seed isolation over one eliminated
+/// leaf: the certified seed (if any), the accepted sub-box (or the leaf when
+/// refused), the sub-boxes visited in canonical pop order (the determinism
+/// trace), and the maximum depth reached.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeedIsolation {
+    /// The certified seed, or `None` when the isolation refused.
+    pub certificate: Option<SeedCertificate>,
+    /// The accepted sub-box, or the leaf when the isolation refused.
+    pub domain: PairBox,
+    /// The sub-boxes visited, in canonical pop order.
+    pub visited: Vec<PairBox>,
+    /// The maximum sub-box depth reached.
+    pub depth: u32,
+}
+
+impl SeedIsolation {
+    /// The number of sub-boxes visited.
+    pub fn nodes(&self) -> usize {
+        self.visited.len()
+    }
+
+    /// Whether the isolation certified a seed.
+    pub fn accepted(&self) -> bool {
+        self.certificate.is_some()
+    }
 }
 
 /// The reduced pair contact system: `F : R^3 -> R^2` over the reduced
@@ -313,30 +398,42 @@ impl<'a, P: SurfacePatch, Q: SurfacePatch> ReducedPair<'a, P, Q> {
         ))
     }
 
-    /// The point-Newton polish of the reduced system at the fixed first
-    /// coordinate: `t` is recovered through [`ReducedPair::phi_point`] and the
-    /// `2 x 2` point Jacobian `dF/d(v, s)` includes `phi`'s dependence. The
-    /// polish is a starting box only; it is never itself a certificate.
-    fn seed_polish(&self, fixed: f64, v0: f64, s0: f64) -> Option<[f64; 2]> {
-        let mut v = v0;
-        let mut s = s0;
+    /// The point-Newton polish of the reduced system at any fixed coordinate
+    /// `fixed_axis`: `t` is recovered through [`ReducedPair::phi_point`] and the
+    /// `2 x 2` point Jacobian in the two free coordinates includes `phi`'s
+    /// dependence. The polish is a starting box only; it is never itself a
+    /// certificate.
+    fn seed_polish_axis(
+        &self,
+        fixed_axis: usize,
+        fixed: f64,
+        a0: f64,
+        b0: f64,
+    ) -> Option<[f64; 2]> {
+        let free = free_axes(fixed_axis);
+        let mut x = [a0, b0];
         for _ in 0..64 {
-            let t = self.phi_point(fixed, v, s);
+            let mut point = [0.0_f64; 3];
+            point[fixed_axis] = fixed;
+            point[free[0]] = x[0];
+            point[free[1]] = x[1];
+            let t = self.phi_point(point[0], point[1], point[2]);
             if !t.is_finite() {
                 return None;
             }
-            let g = self.g_point(fixed, v, s, t);
+            let g = self.g_point(point[0], point[1], point[2], t);
             let f = [g[self.reduced[0]], g[self.reduced[1]]];
-            let ge_t = self.point_partial(self.elimination, 3, fixed, v, s, t);
+            let ge_t = self.point_partial(self.elimination, 3, point[0], point[1], point[2], t);
             if ge_t == 0.0 || !ge_t.is_finite() {
                 return None;
             }
             let mut jacobian = [[0.0_f64; 2]; 2];
             for (row, component) in self.reduced.iter().enumerate() {
-                for (col, w) in [1usize, 2usize].iter().enumerate() {
-                    let ga_w = self.point_partial(*component, *w, fixed, v, s, t);
-                    let ga_t = self.point_partial(*component, 3, fixed, v, s, t);
-                    let ge_w = self.point_partial(self.elimination, *w, fixed, v, s, t);
+                for (col, w) in free.iter().enumerate() {
+                    let ga_w = self.point_partial(*component, *w, point[0], point[1], point[2], t);
+                    let ga_t = self.point_partial(*component, 3, point[0], point[1], point[2], t);
+                    let ge_w =
+                        self.point_partial(self.elimination, *w, point[0], point[1], point[2], t);
                     jacobian[row][col] = ga_w - ga_t * ge_w / ge_t;
                 }
             }
@@ -344,18 +441,19 @@ impl<'a, P: SurfacePatch, Q: SurfacePatch> ReducedPair<'a, P, Q> {
             if determinant == 0.0 || !determinant.is_finite() {
                 return None;
             }
-            let dv = (-f[0] * jacobian[1][1] + f[1] * jacobian[0][1]) / determinant;
-            let ds = (jacobian[1][0] * f[0] - jacobian[0][0] * f[1]) / determinant;
-            if !dv.is_finite() || !ds.is_finite() {
+            let d0 = (-f[0] * jacobian[1][1] + f[1] * jacobian[0][1]) / determinant;
+            let d1 = (jacobian[1][0] * f[0] - jacobian[0][0] * f[1]) / determinant;
+            if !d0.is_finite() || !d1.is_finite() {
                 return None;
             }
-            v += dv;
-            s += ds;
-            if !v.is_finite() || !s.is_finite() {
+            x[0] += d0;
+            x[1] += d1;
+            if !x[0].is_finite() || !x[1].is_finite() {
                 return None;
             }
-            if dv.abs() <= 1.0e-14 * (1.0 + v.abs()) && ds.abs() <= 1.0e-14 * (1.0 + s.abs()) {
-                return Some([v, s]);
+            if d0.abs() <= 1.0e-14 * (1.0 + x[0].abs()) && d1.abs() <= 1.0e-14 * (1.0 + x[1].abs())
+            {
+                return Some(x);
             }
         }
         None
@@ -450,44 +548,63 @@ pub fn reduce_pair<'a, P: SurfacePatch, Q: SurfacePatch>(
     Err(PairRefusal::NoElimination)
 }
 
-/// Certifies a root of the reduced system inside `box_` by a `2 x 2`
-/// interval-Newton/Krawczyk solve at a fixed reduced coordinate.
+/// Certifies a root of the reduced system inside `box_` by the landed `2 x 2`
+/// interval-Newton/Krawczyk solve at the fixed FIRST reduced coordinate.
 ///
 /// The free coordinates are the two non-fixed axes; the Krawczyk operator
 /// `K(B) = m - Y F(m) + (I - Y J(B))(B - m)` proves a root when `K(B) ⊆ B`
-/// (Brouwer). The implicit-function certificate is local, and a real product
-/// leaf box is far wider than its radius of validity, and its canonical
-/// midpoint need not lie on the contact curve. The solve is therefore the
-/// certified interval-Newton branch-and-bound over the whole reduced box: a
-/// node is pruned when the pair residual cannot vanish over it, a node whose
-/// `2 x 2` Krawczyk image at its fixed-coordinate midpoint is contained is
-/// certified, and any other node is bisected. Every step is sound, so a
-/// returned box carries a certified root; a failed solve returns `None` and no
-/// approximate seed is ever produced.
+/// (Brouwer). This is the landed r1/r2 single-slice sampling solve: the fixed
+/// coordinate is sampled across the box (33 deterministic samples), a
+/// point-Newton polish supplies a starting box, and the Krawczyk containment is
+/// the certificate. It is retained for the landed 2I suite; the production
+/// per-leaf stage is [`isolate_seed`], which shrinks the box first and tries
+/// each of the three coordinate slices (pre-made judgement 2).
 pub fn certify_seed<P: SurfacePatch, Q: SurfacePatch>(
     system: &ReducedPair<'_, P, Q>,
     box_: ContactBox,
+) -> Option<SeedCertificate> {
+    certify_seed_axis(system, box_, 0)
+}
+
+/// The landed `2 x 2` Krawczyk seed solve at one fixed reduced coordinate.
+///
+/// The fixed coordinate `fixed_axis` is sampled across `box_` (33 deterministic
+/// samples); at each sample the two free coordinates are polished by point
+/// Newton (with `t` recovered through `phi`) and a `2 x 2` Krawczyk box of
+/// increasing radius around the polish is tried. The containment is the
+/// certificate, never the polish. `certify_seed` is the `fixed_axis == 0` case.
+fn certify_seed_axis<P: SurfacePatch, Q: SurfacePatch>(
+    system: &ReducedPair<'_, P, Q>,
+    box_: ContactBox,
+    fixed_axis: usize,
 ) -> Option<SeedCertificate> {
     for axis in &box_ {
         if !axis[0].is_finite() || !axis[1].is_finite() || axis[0] > axis[1] {
             return None;
         }
     }
-
-    // Fast path: sample the fixed coordinate across the leaf box, polish a
-    // point by point Newton from the free-box centre, and certify a `2 x 2`
-    // Krawczyk box around it. The curve need not cross the box centre, so the
-    // samples are deterministic and evenly spaced. The polish is a starting box
-    // only; the certificate is the Krawczyk containment, never the polish.
+    let free = free_axes(fixed_axis);
     const SAMPLES: usize = 33;
     for index in 0..SAMPLES {
         let fraction = index as f64 / (SAMPLES - 1) as f64;
-        let fixed = box_[0][0] + (box_[0][1] - box_[0][0]) * fraction;
-        if let Some([v, s]) = system.seed_polish(fixed, iv_mid(box_[1]), iv_mid(box_[2])) {
-            if v >= box_[1][0] && v <= box_[1][1] && s >= box_[2][0] && s <= box_[2][1] {
+        let fixed = box_[fixed_axis][0] + (box_[fixed_axis][1] - box_[fixed_axis][0]) * fraction;
+        if let Some(polished) = system.seed_polish_axis(
+            fixed_axis,
+            fixed,
+            iv_mid(box_[free[0]]),
+            iv_mid(box_[free[1]]),
+        ) {
+            if polished[0] >= box_[free[0]][0]
+                && polished[0] <= box_[free[0]][1]
+                && polished[1] >= box_[free[1]][0]
+                && polished[1] <= box_[free[1]][1]
+            {
                 for radius in [1.0e-9, 1.0e-7, 1.0e-5, 1.0e-3, 1.0e-2, 1.0e-1] {
-                    let b = [[v - radius, v + radius], [s - radius, s + radius]];
-                    if let Some(certificate) = certified_2x2(system, fixed, b) {
+                    let b = [
+                        [polished[0] - radius, polished[0] + radius],
+                        [polished[1] - radius, polished[1] + radius],
+                    ];
+                    if let Some(certificate) = certified_slice(system, fixed_axis, fixed, free, b) {
                         return Some(certificate);
                     }
                 }
@@ -497,42 +614,157 @@ pub fn certify_seed<P: SurfacePatch, Q: SurfacePatch>(
     None
 }
 
-/// The certified `2 x 2` Krawczyk box at the fixed first coordinate: the
-/// Krawczyk image `K(B)`, certified when it is contained in `b`.
-fn certified_2x2<P: SurfacePatch, Q: SurfacePatch>(
+/// Isolates a certified seed within one eliminated leaf by a bounded certified
+/// branch-and-bound over the leaf's sub-boxes (LP-ADM-2J, pre-made judgement 2).
+///
+/// The queue is canonical: split the widest of the leaf's four axes at its
+/// midpoint (ties to the lowest axis index), children pushed low then high,
+/// FIFO. A sub-box is pruned when the landed pair residual excludes zero in ANY
+/// component (`0 ∉ G_i`, certified exclusion, no tolerance). A sub-box is
+/// accepted when the landed `2 x 2` Krawczyk solve closes on it, trying each of
+/// the three reduced coordinate slices in canonical order. The depth cap, node
+/// budget and MIN_BOX floor bound the work; a leaf whose queue empties or
+/// bottoms out refuses with `certificate: None` (typed `SeedUnavailable` at the
+/// pair level) and no approximate seed is ever consumed.
+pub fn isolate_seed<P: SurfacePatch, Q: SurfacePatch>(
     system: &ReducedPair<'_, P, Q>,
+    leaf: PairBox,
+    config: SeedIsolationConfig,
+) -> SeedIsolation {
+    let mut visited: Vec<PairBox> = Vec::new();
+    let mut depth = 0u32;
+    let mut queue: VecDeque<(PairBox, u32)> = VecDeque::new();
+    if leaf.valid() {
+        queue.push_back((leaf, 0));
+    }
+    while visited.len() < config.max_nodes {
+        let Some((sub, sub_depth)) = queue.pop_front() else {
+            break;
+        };
+        visited.push(sub);
+        depth = depth.max(sub_depth);
+        if pair_excludes_zero(system, &sub) {
+            continue;
+        }
+        let sub_system = system.with_box(sub);
+        if let Some(certificate) = certify_sub_box(&sub_system, &sub) {
+            return SeedIsolation {
+                certificate: Some(certificate),
+                domain: sub,
+                visited,
+                depth,
+            };
+        }
+        if sub_depth >= config.max_depth || widest_width(&sub) <= config.min_width {
+            continue;
+        }
+        let (left, right) = split_pair_box(&sub);
+        queue.push_back((left, sub_depth + 1));
+        queue.push_back((right, sub_depth + 1));
+    }
+    SeedIsolation {
+        certificate: None,
+        domain: leaf,
+        visited,
+        depth,
+    }
+}
+
+/// Whether the landed pair residual `G = P - Q` excludes zero in any component
+/// over `box_`: the certified exclusion prune. Sound: a sub-box containing a
+/// root has every component's interval residual containing zero.
+pub fn pair_excludes_zero<P: SurfacePatch, Q: SurfacePatch>(
+    system: &ReducedPair<'_, P, Q>,
+    box_: &PairBox,
+) -> bool {
+    (0..3).any(|r| {
+        let g = system.g_component(r, box_.p[0], box_.p[1], box_.q[0], box_.q[1]);
+        !iv_contains_zero(g)
+    })
+}
+
+/// Tries the landed `2 x 2` Krawczyk seed solve on a sub-box, fixing each of the
+/// three reduced coordinates in canonical order and solving for the other two.
+/// The first certified slice wins. The fixed coordinate is sampled across the
+/// sub-box and the free coordinates are polished, so a sub-box whose curve
+/// misses the exact midpoint slice still certifies (the r2 defect).
+fn certify_sub_box<P: SurfacePatch, Q: SurfacePatch>(
+    system: &ReducedPair<'_, P, Q>,
+    sub: &PairBox,
+) -> Option<SeedCertificate> {
+    let reduced = [sub.p[0], sub.p[1], sub.q[0]];
+    // The reduced system is only defined where the scalar elimination
+    // certificate holds; without it every interval evaluation is universal and
+    // no Krawczyk containment can close. Checking it first keeps the accept
+    // attempt off the (many) sub-boxes whose `t`-range is still too wide.
+    system.phi_range(reduced[0], reduced[1], reduced[2])?;
+    for fixed_axis in 0..3 {
+        if let Some(certificate) = certify_seed_axis(system, reduced, fixed_axis) {
+            return Some(certificate);
+        }
+    }
+    None
+}
+
+/// The two free reduced-coordinate axes of a fixed axis, ascending.
+fn free_axes(fixed_axis: usize) -> [usize; 2] {
+    match fixed_axis {
+        0 => [1, 2],
+        1 => [0, 2],
+        _ => [0, 1],
+    }
+}
+
+/// The certified `2 x 2` Krawczyk box at one fixed reduced coordinate: the
+/// Krawczyk image `K(B)`, certified when it is contained in `b`.
+fn certified_slice(
+    system: &impl ContactSystem,
+    fixed_axis: usize,
     fixed: f64,
+    free: [usize; 2],
     b: [Interval; 2],
 ) -> Option<SeedCertificate> {
-    let image = krawczyk_2x2(system, fixed, [1usize, 2usize], b)?;
+    let image = krawczyk_slice(system, fixed_axis, fixed, free, b)?;
     let contained = (0..2).all(|axis| {
         image[axis][0] <= image[axis][1]
             && image[axis][0] >= b[axis][0]
             && image[axis][1] <= b[axis][1]
     });
-    if contained {
-        Some(SeedCertificate {
-            point: [fixed, iv_mid(image[0]), iv_mid(image[1])],
-            domain: [degenerate(fixed), image[0], image[1]],
-        })
-    } else {
-        None
+    if !contained {
+        return None;
     }
+    let mut point = [0.0_f64; 3];
+    point[fixed_axis] = fixed;
+    point[free[0]] = iv_mid(image[0]);
+    point[free[1]] = iv_mid(image[1]);
+    let mut domain = [degenerate(0.0); 3];
+    domain[fixed_axis] = degenerate(fixed);
+    domain[free[0]] = image[0];
+    domain[free[1]] = image[1];
+    Some(SeedCertificate { point, domain })
 }
 
-/// The `2 x 2` Krawczyk image `K(B)` with the first coordinate fixed at
-/// `fixed`: the midpoint-inverse preconditioner and the outward-rounded center
-/// term (the house point-center discipline, never a bare float). `None` when
-/// the midpoint Jacobian is singular.
-fn krawczyk_2x2(
+/// The `2 x 2` Krawczyk image `K(B)` with the reduced coordinate `fixed_axis`
+/// fixed at `fixed`: the midpoint-inverse preconditioner and the
+/// outward-rounded center term (the house point-center discipline, never a bare
+/// float). `None` when the midpoint Jacobian is singular.
+fn krawczyk_slice(
     system: &impl ContactSystem,
+    fixed_axis: usize,
     fixed: f64,
     free: [usize; 2],
     b: [Interval; 2],
 ) -> Option<[Interval; 2]> {
     let m = [iv_mid(b[0]), iv_mid(b[1])];
-    let domain = [degenerate(fixed), b[0], b[1]];
-    let center = system.residual_interval(&[degenerate(fixed), degenerate(m[0]), degenerate(m[1])]);
+    let mut domain = [degenerate(0.0); 3];
+    domain[fixed_axis] = degenerate(fixed);
+    domain[free[0]] = b[0];
+    domain[free[1]] = b[1];
+    let mut center_domain = [degenerate(0.0); 3];
+    center_domain[fixed_axis] = degenerate(fixed);
+    center_domain[free[0]] = degenerate(m[0]);
+    center_domain[free[1]] = degenerate(m[1]);
+    let center = system.residual_interval(&center_domain);
     let jacobian = system.jacobian(&domain);
 
     let a = iv_mid(jacobian[0][free[0]]);
@@ -573,6 +805,67 @@ fn krawczyk_2x2(
     Some(image)
 }
 
+/// The widest of the pair box's four axes (`0, 1` = source `u, v`; `2, 3` =
+/// other `s, t`), ties to the lowest axis index.
+fn widest_axis(box_: &PairBox) -> usize {
+    let widths = axis_widths(box_);
+    let mut axis = 0usize;
+    let mut best = widths[0];
+    for (index, width) in widths.iter().enumerate().skip(1) {
+        if *width > best {
+            best = *width;
+            axis = index;
+        }
+    }
+    axis
+}
+
+/// The widest axis width of the pair box.
+fn widest_width(box_: &PairBox) -> f64 {
+    axis_widths(box_).into_iter().fold(0.0_f64, f64::max)
+}
+
+/// The four axis widths of the pair box in canonical `(u, v, s, t)` order.
+fn axis_widths(box_: &PairBox) -> [f64; 4] {
+    [
+        box_.p[0][1] - box_.p[0][0],
+        box_.p[1][1] - box_.p[1][0],
+        box_.q[0][1] - box_.q[0][0],
+        box_.q[1][1] - box_.q[1][0],
+    ]
+}
+
+/// Splits the pair box on its widest axis at the midpoint into the low and high
+/// children (canonical order).
+fn split_pair_box(box_: &PairBox) -> (PairBox, PairBox) {
+    let axis = widest_axis(box_);
+    let mut low = *box_;
+    let mut high = *box_;
+    match axis {
+        0 => {
+            let mid = iv_mid(box_.p[0]);
+            low.p[0] = [box_.p[0][0], mid];
+            high.p[0] = [mid, box_.p[0][1]];
+        }
+        1 => {
+            let mid = iv_mid(box_.p[1]);
+            low.p[1] = [box_.p[1][0], mid];
+            high.p[1] = [mid, box_.p[1][1]];
+        }
+        2 => {
+            let mid = iv_mid(box_.q[0]);
+            low.q[0] = [box_.q[0][0], mid];
+            high.q[0] = [mid, box_.q[0][1]];
+        }
+        _ => {
+            let mid = iv_mid(box_.q[1]);
+            low.q[1] = [box_.q[1][0], mid];
+            high.q[1] = [mid, box_.q[1][1]];
+        }
+    }
+    (low, high)
+}
+
 /// The per-leaf projection census of one candidate pair (LP-ADM-2I r2): the
 /// leaf boxes eliminated, seed-certified, marched, and refused by typed class.
 /// Every leaf is accounted for; no leaf is silently dropped.
@@ -598,6 +891,12 @@ pub struct LeafCensus {
     /// Leaves whose certified parametric endpoint interval could not be formed:
     /// the leaf is skipped rather than joined by proximity.
     pub endpoint_uncertified: usize,
+    /// The summed sub-leaf isolation sub-box visits (LP-ADM-2J; measurement
+    /// only).
+    pub isolation_nodes: usize,
+    /// The deepest sub-leaf isolation sub-box depth over the leaves (LP-ADM-2J;
+    /// measurement only).
+    pub isolation_depth: u32,
 }
 
 /// The typed pair refusal together with the per-leaf census that produced it.
@@ -628,6 +927,9 @@ impl PairRefusalReport {
 pub struct LeafProjection {
     /// The leaf's common parameter box.
     pub leaf: PairBox,
+    /// The certified sub-box the isolation accepted within the leaf (equal to
+    /// `leaf` when the leaf itself certified; LP-ADM-2J).
+    pub isolated: PairBox,
     /// The leaf's elimination component `e`.
     pub elimination: usize,
     /// The certified seed `(u, v, s)`.
@@ -728,11 +1030,17 @@ pub fn project_candidate_pair<P: SurfacePatch, Q: SurfacePatch>(
             }
         };
         leaf_census.eliminated += 1;
-        let leaf_root: ContactBox = [leaf.p[0], leaf.p[1], leaf.q[0]];
         let seed_started = Instant::now();
-        let certified = certify_seed(&reduced, leaf_root);
+        let isolation = isolate_seed(&reduced, *leaf, SeedIsolationConfig::default());
         total_seed_micros += seed_started.elapsed().as_micros() as u64;
-        let Some(certificate) = certified else {
+        leaf_census.isolation_nodes += isolation.visited.len();
+        leaf_census.isolation_depth = leaf_census.isolation_depth.max(isolation.depth);
+        let SeedIsolation {
+            certificate,
+            domain: isolated_box,
+            ..
+        } = isolation;
+        let Some(certificate) = certificate else {
             leaf_census.seed_unavailable += 1;
             continue;
         };
@@ -742,9 +1050,17 @@ pub fn project_candidate_pair<P: SurfacePatch, Q: SurfacePatch>(
             first_elimination = Some(reduced.elimination());
         }
 
+        // The accepted sub-box is the seed stage's certified working box: it
+        // supplies the certified elimination `t`-range (`phi_range` over the
+        // leaf's full `t`-interval is what failed in r2) and the proven seed.
+        // The landed coverage -> chart -> march chain then runs exactly as r2
+        // wired it: over the leaf root, with the isolated reduction carrying
+        // the certified `t`-range (LP-ADM-2J judgement 4).
+        let leaf_root: ContactBox = [leaf.p[0], leaf.p[1], leaf.q[0]];
+        let isolated = reduced.with_box(isolated_box);
         let started = Instant::now();
         let mut projected = match project_leaf(
-            &reduced,
+            &isolated,
             certificate.point,
             leaf_root,
             pair_root,
@@ -802,6 +1118,7 @@ pub fn project_candidate_pair<P: SurfacePatch, Q: SurfacePatch>(
         all_marched.extend(projected.marched.iter().cloned());
         leaf_projections.push(LeafProjection {
             leaf: *leaf,
+            isolated: isolated_box,
             elimination: reduced.elimination(),
             seed: certificate.point,
             parameter,
