@@ -156,6 +156,7 @@ door.ENGINE = "truck"
 door.install_truck_alias()
 
 stages = {}
+stage_errors = {}
 
 
 def wrap(label, name):
@@ -165,6 +166,9 @@ def wrap(label, name):
         t0 = time.time()
         try:
             return orig(*a, **k)
+        except BaseException as e:  # noqa: BLE001
+            stage_errors[label] = "%s: %s" % (type(e).__name__, e)
+            raise
         finally:
             stages[label] = round(stages.get(label, 0.0) + time.time() - t0, 3)
 
@@ -188,6 +192,7 @@ except BaseException as e:  # noqa: BLE001
 sys.stdout = old
 print("MAIN_JSON_BEGIN")
 print(json.dumps({"rc": rc, "error": err, "stages": stages,
+                  "stage_errors": stage_errors,
                   "door_stdout": buf.getvalue()[:20000]}))
 '''
 
@@ -607,29 +612,50 @@ def floor_diagnosis(attempts, main_runs):
     for m in main_runs:
         inst = m.get("instrumented") or {}
         stages = inst.get("stages") or {}
+        stage_errors = inst.get("stage_errors") or {}
         door = None
         if inst.get("door_stdout"):
             try:
                 door = json.loads(inst["door_stdout"])
             except json.JSONDecodeError:
                 door = None
-        if (
-            door is not None
-            and not door.get("ok")
-            and (door.get("error") or {}).get("refusal_code") == "E_EMPTY"
-            and "run_entry" in stages
-            and "geometry_facts" in stages
-            and "_truck_export_stl" in stages
-        ):
+        if door is None or door.get("ok"):
+            continue
+        code = (door.get("error") or {}).get("refusal_code")
+        if code != "E_EMPTY":
+            continue
+        if "_truck_export_stl" in stage_errors:
             pinned_stage = "emit (door._truck_export_stl -> truck123d.bd_stl)"
             pinned_evidence = {
-                "run_entry_s": stages.get("run_entry"),
-                "geometry_facts_s": stages.get("geometry_facts"),
-                "_truck_export_stl_s": stages.get("_truck_export_stl"),
-                "door_refusal_code": (door.get("error") or {}).get("refusal_code"),
+                "hard": True,
+                "stage_errors": stage_errors,
+                "stages": stages,
+                "door_refusal_code": code,
                 "door_client_site_via": ((door.get("error") or {}).get("client_site") or {}).get("via"),
             }
             break
+        if "run_entry" in stages and "geometry_facts" in stages and "_truck_export_stl" in stages:
+            pinned_stage = "emit (door._truck_export_stl -> truck123d.bd_stl)"
+            pinned_evidence = {
+                "hard": False,
+                "stages": stages,
+                "door_refusal_code": code,
+                "door_client_site_via": ((door.get("error") or {}).get("client_site") or {}).get("via"),
+            }
+            break
+    if pinned_stage is None and any(attempt_mode(a) == "refusal:E_EMPTY" for a in attempts):
+        pinned_stage = (
+            "emit (door._truck_export_stl -> truck123d.bd_stl) [inferred]"
+        )
+        pinned_evidence = {
+            "hard": False,
+            "reason": (
+                "a plain attempt refused E_EMPTY with no verb/carrier and no "
+                "client_site.via (the door defaults via to the entry name); the "
+                "only kernel entry the door calls without _kernel_facts "
+                "augmentation is the STL export"
+            ),
+        }
 
     return {
         "ceiling_hypothesis": (
