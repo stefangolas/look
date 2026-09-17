@@ -17,7 +17,7 @@ id:          LP-ADM-2E-WITNESSES-REGION-FLUX
 contract:    [LP-ADM-2E-WITNESSES-REGION-FLUX]
 class:       design
 crates:      [truck123d]
-depends_on:  [LP-ADM-2D-CUT-GRAPH-REGIONS, LP-ADM-2H-TRACE-PROJECTION]
+depends_on:  [LP-ADM-2D-CUT-GRAPH-REGIONS, LP-ADM-2H-TRACE-PROJECTION, LP-ADM-2I-PAIR-CONTACT-SYSTEM]
 write_allow:
   - truck123d/src/bd_bridge.rs
   - truck123d/src/facade.rs
@@ -53,6 +53,15 @@ prose shapes.
 patch->ChartProjection projection lands, so this packet's corpus
 acceptance (done-when 4) is only meaningful on post-2H HEAD. Fresh
 dispatch from post-2H HEAD; every other judgement is unchanged.
+
+## R4 AMENDMENT (orchestrator, 2026-09-17) — depends_on extended with 2I
+
+`depends_on` gains `LP-ADM-2I-PAIR-CONTACT-SYSTEM`: 2H's honest corpus
+finding is one layer deeper than 2C's — the landed `ContactSystem` is
+R^3->R^2 while the pair contact system is R^4->R^3, so real fragments
+do not exist until the certified reduction lands. This packet's corpus
+acceptance (done-when 4) is only meaningful on post-2I HEAD. Fresh
+dispatch from post-2I HEAD; every other judgement is unchanged.
 
 ## Pre-made judgements
 
