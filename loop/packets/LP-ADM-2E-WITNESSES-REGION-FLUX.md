@@ -17,7 +17,7 @@ id:          LP-ADM-2E-WITNESSES-REGION-FLUX
 contract:    [LP-ADM-2E-WITNESSES-REGION-FLUX]
 class:       design
 crates:      [truck123d]
-depends_on:  [LP-ADM-2D-CUT-GRAPH-REGIONS]
+depends_on:  [LP-ADM-2D-CUT-GRAPH-REGIONS, LP-ADM-2H-TRACE-PROJECTION]
 write_allow:
   - truck123d/src/bd_bridge.rs
   - truck123d/src/facade.rs
@@ -45,6 +45,14 @@ landed representation differs from what this packet's text assumes,
 adapt to the LANDED representation and record the adaptation — the
 chain's semantics (TPC-1/TPC-2 soundness) are the contract, not the
 prose shapes.
+
+## R3 AMENDMENT (orchestrator, 2026-09-17 morning) — depends_on extended with 2H
+
+`depends_on` gains `LP-ADM-2H-TRACE-PROJECTION` (authored this day):
+2C's honest finding is that real rows stitch zero components until the
+patch->ChartProjection projection lands, so this packet's corpus
+acceptance (done-when 4) is only meaningful on post-2H HEAD. Fresh
+dispatch from post-2H HEAD; every other judgement is unchanged.
 
 ## Pre-made judgements
 
