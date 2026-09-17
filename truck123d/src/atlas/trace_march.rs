@@ -450,7 +450,7 @@ pub fn project_leaf(
 
 /// Assembles the landed per-pair SSI over a marched projection and its boundary
 /// trace.
-fn assemble_pair(
+pub(crate) fn assemble_pair(
     projection: TraceProjection,
     boundary: ProjectedTrace,
 ) -> Result<PairSsi, MarchRefusal> {
