@@ -43,6 +43,84 @@ anchors:
 budget:      {turns: 45, ctx_tokens: 140000}
 ```
 
+## R2 AMENDMENT (owner adjudication, 2026-09-17) — chart certification IS the discovery primitive
+
+Owner review of this packet's spec tightens it in three places. These
+are binding.
+
+**Framing correction.** The 2K failure explanation is CIRCULARITY, not
+"measure-zero locus": a boxwise certificate can certify a measure-zero
+zero set (Krawczyk/interval implicit-function methods do exactly that).
+The actual defect was that the elimination certificate was asked to
+LOCALIZE the contact locus before any localization existed — Bernstein
+tightening discards empty domain (0 -> 209,985 prunes prove it) but
+cannot manufacture the missing localization. Two progressively better
+localization attempts producing phi_hits=0 and seeds=0/415 is the
+evidence that the STAGING was wrong.
+
+**The trichotomy is the discovery primitive.** Chart certification
+classifies boxes DIRECTLY for `G : R^4 -> R^3`:
+
+    exclude  |  certified chart  |  subdivide / refuse
+
+No separate discovery of a point on the curve precedes it. For a
+surviving box, test a marching coordinate `t = x_k`; for the other
+three coordinates `y`, certify `G(t, y) = 0` using the 3x3 minor
+`D_y G` and a PARAMETRIC Krawczyk / implicit-function certificate.
+Under the transversal hypothesis `rank DG = 3`, at least one of the
+four possible 3x3 minors is nonsingular locally, so sufficiently fine
+subdivision plus AXIS SWITCHING is the theoretical route.
+
+**The packet's explicit new mathematical content (each a suite item):**
+1. the 3x3 minor-selection rule (which coordinate triple carries the
+   graph, chosen canonically, certified nonsingular over the box);
+2. the parametric Krawczyk inclusion for `G(t, y) = 0` over the box;
+3. axis handoff when the chosen minor deteriorates along the march
+   (certified rank/margin test on the next candidate minor; the handoff
+   is recorded in the chart evidence, never silent);
+4. overlapping-chart consistency: charts certified in adjacent boxes
+   agree on the shared face (the consistency test that makes the chart
+   chain one locus, not fragments);
+5. the termination statement: rank-3 transversality plus shrinking
+   boxes bound the subdivision — recorded as the packet's termination
+   argument, with the typed-refusal boundary explicit.
+
+**Singular and tangential points stay out of 2L**: they remain whatever
+typed refusal or separate machinery (the events/junction vocabulary,
+the CTE layer) already assigns them. 2L certifies the transversal
+class only; contaminating it with the degenerate classes would repeat
+the monolith mistake.
+
+**Runtime architecture — the binding constraint.** Do NOT implement
+this as blind 4-D subdivision; the combinatorics would discard the
+architectural win. The required shape:
+- the existing cheap hull/Bernstein exclusion (2K's tightening) and
+  carrier-cell narrowing stay as the FRONT END — only surviving boxes
+  see the 4-D chart test;
+- once a chart is found, CONTINUATION / NEIGHBOR ADMISSION is the
+  preferred coverage mechanism: march to adjacent boxes through
+  certified minor continuity rather than rediscovering the locus
+  independently across the whole 4-D box tree. Rediscovery is the
+  fallback, not the default.
+In that shape, the move from a smaller interval solve to the 3x3 one
+is cheap next to the stages being deleted.
+
+**Dispositions this adjudication fixes:**
+- 2K's elimination -> seed -> lift sequencing is ABANDONED as the
+  construction route; 2K's Bernstein tightening is PRESERVED and feeds
+  2L's exclusion stage (its value is demonstrated: 0 -> 209,985).
+- The R^3 elimination machinery remains a possible future accelerator
+  only — if a cheap reliable localization oracle ever exists it could
+  seed/direct the R^4 certifier. No work on it now.
+- The generic outcome is the point: 2L is a codimension-3 certified
+  intersection primitive, not a special-purpose mechanism for one
+  reduction.
+
+The front block below is AMENDED by this section: the write set gains
+nothing (the front-end exclusion and continuation live in the already
+allowed `pair_system.rs` / `trace_march.rs` / `bd_bridge.rs`), and
+done-when 2 is restated by the suite items listed above.
+
 ## Pre-made judgements
 
 1. **The R^4 certificate mirrors the landed R^3 one, dimension-up.**
@@ -91,19 +169,27 @@ budget:      {turns: 45, ctx_tokens: 140000}
 
 1. check/fmt green; the new suite green on BOTH dev and
    `--profile quick`.
-2. `truck123d/tests/lpadm_2l_chart4.rs` green (NEW FILE):
-   (a) a synthetic transversal patch pair: 3x3 Krawczyk seed -> chart4
-       certificate -> coverage4 -> marched 4-D locus -> projected
-       traces -> `run_candidate_ssi` fragments -> 2C stitch, end to
-       end;
-   (b) the R^4 interval residual/Jacobian contain the point
-       evaluations on sampled roots;
-   (c) a sub-box with no root refuses typed after bounded search (the
-       2K prune + slice loop terminate);
-   (d) a non-total coverage4 refuses typed without fabricating a
-       trace;
-   (e) determinism: identical input gives identical seeds, charts,
-       census, and fingerprints.
+2. `truck123d/tests/lpadm_2l_chart4.rs` green (NEW FILE) — restated
+   per the R2 amendment's five obligations:
+   (a) the trichotomy end to end: a synthetic transversal pair's boxes
+       classify exclude / certified-chart / subdivide-refuse directly
+       on `G : R^4 -> R^3`, and a charted box marches, projects, and
+       stitches through the LANDED 2H/2I interfaces;
+   (b) the 3x3 minor-selection rule certifies nonsingularity and the
+       AXIS HANDOFF fires (with recorded evidence) when the marching
+       minor deteriorates along the branch;
+   (c) overlapping-chart consistency: charts in adjacent boxes agree
+       on the shared face (one locus, not fragments);
+   (d) CONTINUATION-FIRST coverage: a curve segment is covered by
+       neighbor admission from one seed chart, with rediscovery only
+       at the fallback boundary — the rediscovery count is recorded
+       and asserted small;
+   (e) the front end is the 2K exclusion + carrier-cell narrowing:
+       a sub-box the Bernstein prune excludes never reaches the 4-D
+       chart test (asserted);
+   (f) the R^4 interval residual/Jacobian contain the point
+       evaluations on sampled roots; termination is bounded and the
+       refusal boundary is typed; determinism across repeated runs.
 3. Existing suites green unmodified (the landed R^3 machinery is
    untouched: `certify_chart`, `cover_projection`, and their suites
    pass verbatim — 2L ADDS the 4-D layer, it does not edit the 3-D

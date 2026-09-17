@@ -70,7 +70,11 @@ budget:      {turns: 40, ctx_tokens: 130000}
 4. **Corpus re-probe** (staged release pyd, serial, LOOK_TRACE): the
    eight rows' census status recorded — expected honest shape: the
    rows reach the instrumented stages (candidate_ssi lines appear) or
-   the typed refusal names the next blocker. `f1/cockpit`
+   the typed refusal names the next blocker. SCOPE CAVEAT (owner
+   wording): the arm covers the COMMON admission/extraction blocker of
+   the eight rows; it does not by itself prove all eight construct —
+   downstream blockers (membership class, carrier quirks) may remain
+   and are recorded per row, not explained away. `f1/cockpit`
    unregressed (bit-identical).
 5. `cargo clippy -p truck123d --lib --locked` clean on the diff.
 6. `RESULT.json` at the worktree root. **COMMIT BEFORE RESULT.**
