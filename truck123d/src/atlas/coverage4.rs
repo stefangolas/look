@@ -44,19 +44,17 @@ use serde::{Deserialize, Serialize};
 use crate::atlas::arrangement::{
     ChartProjection, Enclosure, FragmentEndpoint, Point2, ProjectedTrace,
 };
+use crate::atlas::chart_inclusion::Interval;
 use crate::atlas::chart4::{
     Chart4Refusal, ChartCertificate4, ContactBox4, ContactSystem4, certify_chart4, exclude4,
     valid_box4,
 };
-use crate::atlas::chart_inclusion::Interval;
 use crate::atlas::contract::{next_down, next_up};
 use crate::atlas::coverage::CoverageCounts;
-use crate::atlas::pair_system::{
-    PairBox, SEED_PRUNE_SUBDIVISION_DEPTH, SurfacePatch,
-};
+use crate::atlas::pair_system::{PairBox, SEED_PRUNE_SUBDIVISION_DEPTH, SurfacePatch};
 use crate::atlas::trace_march::{
-    BOUNDARY_TRACE_ID, BoundaryFace, MarchCensus, MarchConfig, MarchRefusal, MarchedTrace, PairSsi,
-    PROJECTION_AXES, SeamTable, TraceProjection, assemble_pair, stitch_pairs,
+    BOUNDARY_TRACE_ID, BoundaryFace, MarchCensus, MarchConfig, MarchRefusal, MarchedTrace,
+    PROJECTION_AXES, PairSsi, SeamTable, TraceProjection, assemble_pair, stitch_pairs,
 };
 
 /// A terminal coverage-box identifier. Deterministic and caller-visible.
@@ -660,6 +658,8 @@ pub struct Chart4Projection {
     pub census: MarchCensus,
     /// The 4-D chart coverage census.
     pub chart_census: Chart4Census,
+    /// The per-pair 4-D chart wall time in microseconds (measurement only).
+    pub chart4_micros: u64,
 }
 
 /// Why the 4-D chart projection refused.
@@ -681,6 +681,18 @@ impl PairRefusal4 {
     }
 }
 
+/// A typed 4-D chart refusal together with the coverage census that produced it,
+/// so a fully-refused pair still reports its leaf classes and wall honestly.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chart4Failure {
+    /// The typed refusal.
+    pub refusal: PairRefusal4,
+    /// The 4-D chart coverage census that produced it.
+    pub chart_census: Chart4Census,
+    /// The per-pair 4-D chart wall time in microseconds (measurement only).
+    pub chart4_micros: u64,
+}
+
 /// Runs the direct `R^4 -> R^3` chart4 path over one candidate patch pair: the
 /// carrier-cell-narrowed root is covered by the continuation-first 4-D chart
 /// engine, the certified charts are marched and projected onto the source
@@ -693,7 +705,8 @@ pub fn project_candidate_pair4<P: SurfacePatch, Q: SurfacePatch>(
     leaves: &[PairBox],
     config: MarchConfig,
     seams: &SeamTable,
-) -> Result<Chart4Projection, PairRefusal4> {
+) -> Result<Chart4Projection, Chart4Failure> {
+    let started = Instant::now();
     let system = PairSystem4 { p, q };
     let root = contact_root4(leaves);
     let seed = center4(&root);
@@ -705,12 +718,34 @@ pub fn project_candidate_pair4<P: SurfacePatch, Q: SurfacePatch>(
     );
     let chart_census = Chart4Census::of(&coverage);
     if let Some(refusal) = coverage.refusal() {
-        return Err(PairRefusal4::Projection(refusal));
+        return Err(Chart4Failure {
+            refusal: PairRefusal4::Projection(refusal),
+            chart_census,
+            chart4_micros: started.elapsed().as_micros() as u64,
+        });
     }
-    let pair = project_coverage4(&system, coverage, root, root, config, seams)
-        .map_err(PairRefusal4::March)?;
-    let graph = stitch_pairs(std::slice::from_ref(&pair)).map_err(PairRefusal4::March)?;
+    let pair = match project_coverage4(&system, coverage, root, root, config, seams) {
+        Ok(pair) => pair,
+        Err(refusal) => {
+            return Err(Chart4Failure {
+                refusal: PairRefusal4::March(refusal),
+                chart_census,
+                chart4_micros: started.elapsed().as_micros() as u64,
+            });
+        }
+    };
+    let graph = match stitch_pairs(std::slice::from_ref(&pair)) {
+        Ok(graph) => graph,
+        Err(refusal) => {
+            return Err(Chart4Failure {
+                refusal: PairRefusal4::March(refusal),
+                chart_census,
+                chart4_micros: started.elapsed().as_micros() as u64,
+            });
+        }
+    };
     let stitched = graph.census();
+    let chart4_micros = started.elapsed().as_micros() as u64;
     let census = MarchCensus {
         charted: pair.counts.chart,
         excluded: pair.counts.excluded,
@@ -728,6 +763,7 @@ pub fn project_candidate_pair4<P: SurfacePatch, Q: SurfacePatch>(
         pair,
         census,
         chart_census,
+        chart4_micros,
     })
 }
 

@@ -52,9 +52,9 @@ pub mod atlas_pair_system;
 
 mod atlas {
     pub use crate::atlas_arrangement as arrangement;
-    pub use crate::atlas_chart4 as chart4;
     pub use crate::atlas_chart_exclusion as chart_exclusion;
     pub use crate::atlas_chart_inclusion as chart_inclusion;
+    pub use crate::atlas_chart4 as chart4;
     pub use crate::atlas_contract as contract;
     pub use crate::atlas_cover as cover;
     pub use crate::atlas_coverage as coverage;
@@ -85,11 +85,11 @@ mod atlas {
     }
 }
 
+use atlas::chart_inclusion::Interval;
 use atlas::chart4::{
     ContactBox4, ContactJacobian4, ContactSystem4, certify_chart4, charts_agree_on_face,
     consistent_on_face, exclude4, select_marching,
 };
-use atlas::chart_inclusion::Interval;
 use atlas::contract::{next_down, next_up};
 use atlas::coverage4::{
     Coverage4Config, PairSystem4, project_candidate_pair4, projection_coverage4,
@@ -285,12 +285,7 @@ fn pair_box4(box4: ContactBox4) -> PairBox {
 /// The chart box of the linear fixture: the graph box strictly contains the
 /// graph range over the marching interval.
 fn chart_box() -> ContactBox4 {
-    [
-        [0.4, 0.6],
-        [0.35, 0.65],
-        [0.35, 0.65],
-        [0.35, 0.65],
-    ]
+    [[0.4, 0.6], [0.35, 0.65], [0.35, 0.65], [0.35, 0.65]]
 }
 
 // ---------------------------------------------------------------------------
@@ -305,12 +300,7 @@ fn trichotomy_classifies_exclude_chart_and_refuse_on_r4() {
     };
 
     // Exclude: an off-curve box whose residual excludes zero.
-    let excluded = [
-        [0.0, 0.1],
-        [0.0, 0.1],
-        [0.8, 0.9],
-        [0.8, 0.9],
-    ];
+    let excluded = [[0.0, 0.1], [0.0, 0.1], [0.8, 0.9], [0.8, 0.9]];
     assert!(
         exclude4(&system, &excluded),
         "the off-curve box must be certified excluded"
@@ -332,12 +322,7 @@ fn trichotomy_classifies_exclude_chart_and_refuse_on_r4() {
     // Refuse: the tight box where the graph box equals the graph range, so the
     // strict Krawczyk containment fails; at the MIN_BOX floor it is the typed
     // `ProjectionIncomplete`.
-    let tight = [
-        [0.4, 0.6],
-        [0.4, 0.6],
-        [0.4, 0.6],
-        [0.4, 0.6],
-    ];
+    let tight = [[0.4, 0.6], [0.4, 0.6], [0.4, 0.6], [0.4, 0.6]];
     assert!(
         certify_chart4(&system, [0.5, 0.5, 0.5, 0.5], tight).is_err(),
         "the tight box cannot certify a chart"
@@ -356,17 +341,14 @@ fn trichotomy_classifies_exclude_chart_and_refuse_on_r4() {
 fn charted_pair_marches_projects_and_stitches_through_the_landed_interface() {
     let leaf = pair_box4(chart_box());
     let config = MarchConfig::new(0.5, 2);
-    let projection = project_candidate_pair4(
-        &PlaneLin,
-        &PlaneZero,
-        0,
-        &[leaf],
-        config,
-        &SeamTable::new(),
-    )
-    .expect("the charted pair projects through the landed interface");
+    let projection =
+        project_candidate_pair4(&PlaneLin, &PlaneZero, 0, &[leaf], config, &SeamTable::new())
+            .expect("the charted pair projects through the landed interface");
 
-    assert!(projection.chart_census.charted > 0, "the coverage must chart");
+    assert!(
+        projection.chart_census.charted > 0,
+        "the coverage must chart"
+    );
     assert!(projection.census.traces >= 1, "one marched contact trace");
     assert!(
         !projection.pair.fragments.is_empty(),
@@ -395,8 +377,7 @@ fn minor_selection_certifies_nonsingular_and_records_axis_handoff() {
         p: &PlaneLin,
         q: &PlaneZero,
     };
-    let certificate =
-        certify_chart4(&system, [0.5, 0.5, 0.5, 0.5], chart_box()).expect("chart");
+    let certificate = certify_chart4(&system, [0.5, 0.5, 0.5, 0.5], chart_box()).expect("chart");
     assert!(certificate.handoff.is_none());
     assert!(certificate.minor_margin > 0.0);
 }
@@ -411,18 +392,8 @@ fn adjacent_charts_agree_on_the_shared_face() {
         p: &PlaneLin,
         q: &PlaneZero,
     };
-    let left = [
-        [0.4, 0.5],
-        [0.35, 0.65],
-        [0.35, 0.65],
-        [0.35, 0.65],
-    ];
-    let right = [
-        [0.5, 0.6],
-        [0.35, 0.65],
-        [0.35, 0.65],
-        [0.35, 0.65],
-    ];
+    let left = [[0.4, 0.5], [0.35, 0.65], [0.35, 0.65], [0.35, 0.65]];
+    let right = [[0.5, 0.6], [0.35, 0.65], [0.35, 0.65], [0.35, 0.65]];
     let a = certify_chart4(&system, [0.45, 0.5, 0.5, 0.5], left).expect("left chart");
     let b = certify_chart4(&system, [0.55, 0.5, 0.5, 0.5], right).expect("right chart");
 
@@ -445,13 +416,13 @@ fn coverage_is_continuation_first_with_rediscovery_as_the_fallback() {
     let system = MarchSystem;
     // The root's wide `u` interval makes the Krawczyk center term too wide; the
     // engine splits `u` (the longest axis) and adjacent narrow `u` boxes chart.
-    let root = [
-        [-20.0, 20.0],
-        [0.4, 0.6],
-        [0.4, 0.6],
-        [0.4, 0.6],
-    ];
-    let coverage = projection_coverage4(&system, [0.0, 0.5, 0.5, 0.5], root, Coverage4Config::new(0.6));
+    let root = [[-20.0, 20.0], [0.4, 0.6], [0.4, 0.6], [0.4, 0.6]];
+    let coverage = projection_coverage4(
+        &system,
+        [0.0, 0.5, 0.5, 0.5],
+        root,
+        Coverage4Config::new(0.6),
+    );
     assert!(
         coverage.continuation_admissions >= 1,
         "at least one chart is admitted by neighbour continuation"
@@ -465,7 +436,10 @@ fn coverage_is_continuation_first_with_rediscovery_as_the_fallback() {
         coverage.continuation_admissions >= coverage.rediscoveries,
         "continuation must dominate rediscovery"
     );
-    assert!(coverage.counts().chart >= 2, "the segment is covered by charts");
+    assert!(
+        coverage.counts().chart >= 2,
+        "the segment is covered by charts"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -484,7 +458,8 @@ fn tightened_front_end_excludes_before_the_chart_test() {
     // the untightened chart test would have to run.
     let raw = system.residual_interval(&witness);
     assert!(
-        raw.iter().any(|component| component[0] <= 0.0 && component[1] >= 0.0),
+        raw.iter()
+            .any(|component| component[0] <= 0.0 && component[1] >= 0.0),
         "the raw residual straddles zero on the witness box"
     );
     // The subdivision-tightened front-end exclusion fires.
@@ -537,12 +512,7 @@ fn interval_residual_and_jacobian_contain_the_point_evaluations() {
         }
         // The interval Jacobian contains the point Jacobian on the sampled root.
         let jacobian = system.jacobian(&sample_box);
-        let point_jacobian = system.jacobian(&[
-            [u, u],
-            [v, v],
-            [u, u],
-            [v, v],
-        ]);
+        let point_jacobian = system.jacobian(&[[u, u], [v, v], [u, u], [v, v]]);
         for row in 0..3 {
             for col in 0..4 {
                 assert!(
@@ -576,12 +546,7 @@ fn projection_is_bounded_typed_and_deterministic() {
     // The witness pair refuses typed `ProjectionIncomplete` only when the front
     // end cannot exclude; here it excludes, so use a genuinely chart-failing
     // box at the floor to observe the typed refusal.
-    let tight = [
-        [0.4, 0.6],
-        [0.4, 0.6],
-        [0.4, 0.6],
-        [0.4, 0.6],
-    ];
+    let tight = [[0.4, 0.6], [0.4, 0.6], [0.4, 0.6], [0.4, 0.6]];
     let refused = projection_coverage4(
         &system,
         [0.5, 0.5, 0.5, 0.5],
@@ -594,24 +559,12 @@ fn projection_is_bounded_typed_and_deterministic() {
     // Determinism: identical input gives identical coverage and projection.
     let leaf = pair_box4(chart_box());
     let config = MarchConfig::new(0.5, 2);
-    let first = project_candidate_pair4(
-        &PlaneLin,
-        &PlaneZero,
-        7,
-        &[leaf],
-        config,
-        &SeamTable::new(),
-    )
-    .expect("deterministic projection");
-    let second = project_candidate_pair4(
-        &PlaneLin,
-        &PlaneZero,
-        7,
-        &[leaf],
-        config,
-        &SeamTable::new(),
-    )
-    .expect("deterministic projection");
+    let first =
+        project_candidate_pair4(&PlaneLin, &PlaneZero, 7, &[leaf], config, &SeamTable::new())
+            .expect("deterministic projection");
+    let second =
+        project_candidate_pair4(&PlaneLin, &PlaneZero, 7, &[leaf], config, &SeamTable::new())
+            .expect("deterministic projection");
     assert_eq!(first.seed, second.seed);
     assert_eq!(first.chart_census, second.chart_census);
     assert_eq!(first.census, second.census);

@@ -214,10 +214,7 @@ pub struct FaceAgreement {
 /// not share a face exactly. The consistency test that makes a chart chain one
 /// locus rather than fragments: charts certified in adjacent boxes must agree
 /// on the shared face.
-pub fn charts_agree_on_face(
-    a: &ChartCertificate4,
-    b: &ChartCertificate4,
-) -> Option<FaceAgreement> {
+pub fn charts_agree_on_face(a: &ChartCertificate4, b: &ChartCertificate4) -> Option<FaceAgreement> {
     let axis = shared_face_axis(&a.domain, &b.domain)?;
     let coordinate = if a.domain[axis][1] == b.domain[axis][0] {
         a.domain[axis][1]
@@ -466,7 +463,10 @@ fn krawczyk_image3(
             }
             linear = interval_add(
                 linear,
-                interval_mul(inner, interval_sub(graph_box[col], degenerate(midpoint[col]))),
+                interval_mul(
+                    inner,
+                    interval_sub(graph_box[col], degenerate(midpoint[col])),
+                ),
             );
         }
         image[row] = interval_add(interval_sub(center_row, contraction), linear);
@@ -492,9 +492,27 @@ fn minor3(jacobian: &ContactJacobian4, axis: usize) -> [[Interval; 3]; 3] {
 
 /// The outward-rounded determinant of a 3x3 interval matrix.
 fn det3(m: &[[Interval; 3]; 3]) -> Interval {
-    let aei = interval_mul(m[0][0], interval_sub(interval_mul(m[1][1], m[2][2]), interval_mul(m[1][2], m[2][1])));
-    let bfh = interval_mul(m[0][1], interval_sub(interval_mul(m[1][0], m[2][2]), interval_mul(m[1][2], m[2][0])));
-    let cdg = interval_mul(m[0][2], interval_sub(interval_mul(m[1][0], m[2][1]), interval_mul(m[1][1], m[2][0])));
+    let aei = interval_mul(
+        m[0][0],
+        interval_sub(
+            interval_mul(m[1][1], m[2][2]),
+            interval_mul(m[1][2], m[2][1]),
+        ),
+    );
+    let bfh = interval_mul(
+        m[0][1],
+        interval_sub(
+            interval_mul(m[1][0], m[2][2]),
+            interval_mul(m[1][2], m[2][0]),
+        ),
+    );
+    let cdg = interval_mul(
+        m[0][2],
+        interval_sub(
+            interval_mul(m[1][0], m[2][1]),
+            interval_mul(m[1][1], m[2][0]),
+        ),
+    );
     interval_add(interval_sub(aei, bfh), cdg)
 }
 

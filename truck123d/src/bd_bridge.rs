@@ -15495,6 +15495,9 @@ pub mod membership {
         /// LP-ADM-2L: transversal pairs whose 4-D coverage was not total
         /// (`projection_incomplete`, typed).
         pub chart4_refused: usize,
+        /// LP-ADM-2L: the summed per-pair 4-D chart coverage wall time in
+        /// microseconds.
+        pub chart4_micros: u64,
         /// The summed per-pair march wall time in microseconds.
         pub march_micros: u64,
         /// The summed per-pair per-leaf seed-solve wall time in microseconds.
@@ -15601,17 +15604,16 @@ pub mod membership {
                     census.projected_traces += projection.census.traces;
                     census.stitched_components += projection.census.components;
                     census.closed_loops += projection.census.closed_loops;
-                    census.charted += projection.chart_census.charted;
-                    census.excluded += projection.chart_census.excluded;
-                    census.junction += projection.chart_census.junction;
                     census.fragments += projection.census.fragments;
-                    census.chart4_continuation += projection.chart_census.continuation_admissions;
-                    census.chart4_rediscoveries += projection.chart_census.rediscoveries;
+                    accumulate_chart4_census(&mut census, &projection.chart_census);
+                    census.chart4_micros += projection.chart4_micros;
                     census.march_micros += projection.census.march_micros;
                 }
-                Err(report) => {
+                Err(failure) => {
                     census.chart4_refused += 1;
-                    match report {
+                    accumulate_chart4_census(&mut census, &failure.chart_census);
+                    census.chart4_micros += failure.chart4_micros;
+                    match failure.refusal {
                         crate::atlas::coverage4::PairRefusal4::Projection(_) => {
                             census.projection_refused += 1;
                         }
@@ -15623,6 +15625,19 @@ pub mod membership {
             }
         }
         census
+    }
+
+    /// Accumulates one candidate pair's 4-D chart census into the row census.
+    #[cfg(not(test))]
+    fn accumulate_chart4_census(
+        census: &mut PairProjectionCensus,
+        chart: &crate::atlas::coverage4::Chart4Census,
+    ) {
+        census.charted += chart.charted;
+        census.excluded += chart.excluded;
+        census.junction += chart.junction;
+        census.chart4_continuation += chart.continuation_admissions;
+        census.chart4_rediscoveries += chart.rediscoveries;
     }
 
     /// The certified SSI verdict of one patch pair by the MEM-1 hull
@@ -16225,7 +16240,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} isolation_nodes={} isolation_depth={} isolation_pruned={} isolation_phi_hits={} chart4_continuation={} chart4_rediscoveries={} chart4_refused={} seed_us={} march_us={}",
+                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} isolation_nodes={} isolation_depth={} isolation_pruned={} isolation_phi_hits={} chart4_continuation={} chart4_rediscoveries={} chart4_refused={} chart4_us={} seed_us={} march_us={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.projected_traces,
@@ -16254,6 +16269,7 @@ pub mod membership {
                     census.chart4_continuation,
                     census.chart4_rediscoveries,
                     census.chart4_refused,
+                    census.chart4_micros,
                     census.seed_micros,
                     census.march_micros,
                 ));
