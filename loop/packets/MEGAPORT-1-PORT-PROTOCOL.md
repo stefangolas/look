@@ -71,6 +71,49 @@ anchors:
 budget:      {turns: 40, ctx_tokens: 130000}
 ```
 
+## R3 AMENDMENT (orchestrator, 2026-09-17) — scope split for parallel dispatch
+
+The r2 scope routes the funnel's call sites through the ports
+(`bd_bridge.rs` edits), which serializes MEGAPORT-1 behind every kernel
+packet on the rows-constructing critical path (2K holds bd_bridge.rs
+now). Owner directive: start MEGAPORT-1 now. The scope splits:
+
+- **THIS packet (r3) — the parallelizable core**: the four port traits
+  in `truck-certified/src/megaport.rs`, the lib.rs registration, and
+  the dispatch-resolution suite (a TEST-ONLY second impl proves the
+  ports dispatch). The default impls are exercised through the ports
+  directly at the unit level; the funnel's call sites are NOT yet
+  routed. bd_bridge.rs and atlas/mod.rs are REMOVED from the write
+  set. The corpus bit-identical requirement moves to MEGAPORT-1b.
+- **MEGAPORT-1b (booked, tiny)**: route the funnel's call sites
+  through the ports (the few-line diff), re-verify corpus
+  bit-identity, land after the LP-ADM-2 chain's current kernel packet.
+  Same contract, no re-litigation.
+
+```yaml
+id:          MEGAPORT-1-PORT-PROTOCOL
+contract:    [MEGAPORT-1-PORT-PROTOCOL, MEGAPORT-1B-ROUTE]
+class:       design
+crates:      [truck-certified, truck123d]
+depends_on:  []
+write_allow:
+  - vendor/truck/truck-certified/src/megaport.rs
+  - vendor/truck/truck-certified/src/lib.rs
+  - truck123d/tests/megaport_protocol.rs
+read_allow:
+  - docs/MEGASTRUCTURE_CONNECTION_SURVEY.md
+  - docs/CONTACT_ATLAS_SPEC.md
+  - docs/LP_ADM_1A_TOPOLOGY_ADDENDUM.md
+  - loop/results/LP-ADM-2I-CORPUS-CENSUS.json
+tests_required: [truck123d/tests/megaport_protocol.rs]
+anchors:
+  - {id: A1, min: 1, cmd: "grep -cE 'fn candidate_pair_verdict' truck123d/src/bd_bridge.rs"}
+  - {id: A2, min: 1, cmd: "grep -cE 'pub fn project_pair' truck123d/src/atlas/trace_march.rs"}
+  - {id: A3, min: 1, cmd: "grep -cE 'pub trait ContactSystem' truck123d/src/atlas/chart_inclusion.rs"}
+  - {id: A4, min: 1, cmd: "grep -cE 'pub fn contact_cover' truck123d/src/bd_bridge.rs"}
+budget:      {turns: 40, ctx_tokens: 130000}
+```
+
 ## Pre-made judgements
 
 1. **Trait home and type direction.** The ports live in
