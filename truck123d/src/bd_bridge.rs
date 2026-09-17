@@ -15947,6 +15947,18 @@ pub mod membership {
                 median,
                 max,
             ));
+            // LP-ADM-2H certified trace-projection census (LOOK_TRACE only).
+            // The landed patch-level stream carries a fragment-count proxy but
+            // no patch -> ChartProjection projection: the landed `ContactSystem`
+            // is `R^3 -> R^2`, while a patch pair's contact system is `R^4 -> R^3`
+            // and has no landed reduction. No geometric `PairFragment` reaches
+            // the 2C stitcher, so the stitched census is the honest zero with the
+            // blocking stage named; nothing runs without LOOK_TRACE.
+            super::look_trace(&format!(
+                "trace_projection candidate_pairs={} transversal={} projected_traces=0 stitched_components=0 closed_loops=0 charted=0 excluded=0 junction=0 march_us=0 blocking_stage=no_landed_pair_contact_system",
+                candidates.len(),
+                transversal,
+            ));
         }
         if sigma < TRANSVERSALITY_MIN {
             return Err(BooleanVolumeRefusal::TransversalityUncertified);

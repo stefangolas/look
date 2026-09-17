@@ -18,6 +18,31 @@ pub mod contract;
 pub mod refusal;
 pub mod scheduler;
 
+// CT-500 composition registration (LP-ADM-2H, additive): the Wave-4 leaves the
+// frozen CT-000 spine did not declare, plus the LP-ADM-2H marching leaf. These
+// lines add module paths only; no solver path changes and the wired census
+// stays inert outside LOOK_TRACE.
+//
+// `cfg(not(test))` keeps the production registration from colliding with the
+// established `#[path]` spine harnesses (e.g. `lpadm_2b_candidate_ssi`), which
+// compile this file under a partial `atlas` alias and compile the leaves they
+// consume separately. The leaves are exercised directly by their own `#[path]`
+// suites; the production crate sees them unconditionally.
+#[cfg(not(test))]
+pub mod arrangement;
+#[cfg(not(test))]
+pub mod chart_exclusion;
+#[cfg(not(test))]
+pub mod chart_inclusion;
+#[cfg(not(test))]
+pub mod cover;
+#[cfg(not(test))]
+pub mod coverage;
+#[cfg(not(test))]
+pub mod margin;
+#[cfg(not(test))]
+pub mod trace_march;
+
 pub use contract::{
     CandidatePair, CoSupportAnswer, CoSupportOracle, ConstructionIdentity, ConstructionSubtree,
     FallbackCell, FallbackCellResidual, Orientation, PlacedConstruction, PrecisionTag,
