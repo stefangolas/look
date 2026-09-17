@@ -17,7 +17,7 @@ id:          LP-ADM-2E-WITNESSES-REGION-FLUX
 contract:    [LP-ADM-2E-WITNESSES-REGION-FLUX]
 class:       design
 crates:      [truck123d]
-depends_on:  [LP-ADM-2D-CUT-GRAPH-REGIONS, LP-ADM-2H-TRACE-PROJECTION, LP-ADM-2I-PAIR-CONTACT-SYSTEM]
+depends_on:  [LP-ADM-2D-CUT-GRAPH-REGIONS, LP-ADM-2H-TRACE-PROJECTION, LP-ADM-2I-PAIR-CONTACT-SYSTEM, LP-ADM-2J-SEED-ISOLATION]
 write_allow:
   - truck123d/src/bd_bridge.rs
   - truck123d/src/facade.rs
@@ -62,6 +62,15 @@ R^3->R^2 while the pair contact system is R^4->R^3, so real fragments
 do not exist until the certified reduction lands. This packet's corpus
 acceptance (done-when 4) is only meaningful on post-2I HEAD. Fresh
 dispatch from post-2I HEAD; every other judgement is unchanged.
+
+## R5 AMENDMENT (orchestrator, 2026-09-17) — depends_on extended with 2J
+
+`depends_on` gains `LP-ADM-2J-SEED-ISOLATION`: the 2I r2 honest stop is
+SeedUnavailable on 0/415 real leaves (leaf boxes wider than the
+Krawczyk contraction radius), so real fragments need sub-leaf seed
+isolation first. This packet's corpus acceptance (done-when 4) is only
+meaningful on post-2J HEAD. Fresh dispatch from post-2J HEAD; every
+other judgement is unchanged.
 
 ## Pre-made judgements
 
