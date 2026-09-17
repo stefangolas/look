@@ -15486,6 +15486,15 @@ pub mod membership {
         /// The summed sub-boxes where the scalar elimination certificate held
         /// (LP-ADM-2K).
         pub isolation_phi_hits: usize,
+        /// LP-ADM-2L: the summed 4-D charts admitted as neighbours of an
+        /// already-charted box (continuation-first coverage).
+        pub chart4_continuation: usize,
+        /// LP-ADM-2L: the summed 4-D charts certified with no charted
+        /// neighbour (the fallback rediscovery count).
+        pub chart4_rediscoveries: usize,
+        /// LP-ADM-2L: transversal pairs whose 4-D coverage was not total
+        /// (`projection_incomplete`, typed).
+        pub chart4_refused: usize,
         /// The summed per-pair march wall time in microseconds.
         pub march_micros: u64,
         /// The summed per-pair per-leaf seed-solve wall time in microseconds.
@@ -15569,16 +15578,20 @@ pub mod membership {
                 continue;
             };
             census.transversal += 1;
+            // The LP-ADM-2K subdivision-tightened exclusion and the carrier-cell
+            // narrowing stay the FRONT END: the surviving leaf boxes are the
+            // carrier-cell-narrowed root the 4-D chart test runs over (LP-ADM-2L
+            // binding runtime architecture).
             let leaves = hull_contact_leaf_boxes(p, q, SSI_CENSUS_DEPTH);
             let seed_boxes: Vec<crate::atlas::pair_system::PairBox> = leaves
                 .iter()
                 .map(|(pc, qc)| cell_pair_box(pc, qc))
                 .collect();
-            match crate::atlas::pair_system::project_candidate_pair(
+            census.leaves += seed_boxes.len();
+            match crate::atlas::coverage4::project_candidate_pair4(
                 &PatchSurface(p),
                 &PatchSurface(q),
                 pair_index as u64,
-                crate::atlas::pair_system::PairBox::unit(),
                 &seed_boxes,
                 config,
                 &seams,
@@ -15588,25 +15601,21 @@ pub mod membership {
                     census.projected_traces += projection.census.traces;
                     census.stitched_components += projection.census.components;
                     census.closed_loops += projection.census.closed_loops;
-                    census.charted += projection.census.charted;
-                    census.excluded += projection.census.excluded;
-                    census.junction += projection.census.junction;
+                    census.charted += projection.chart_census.charted;
+                    census.excluded += projection.chart_census.excluded;
+                    census.junction += projection.chart_census.junction;
                     census.fragments += projection.census.fragments;
+                    census.chart4_continuation += projection.chart_census.continuation_admissions;
+                    census.chart4_rediscoveries += projection.chart_census.rediscoveries;
                     census.march_micros += projection.census.march_micros;
-                    census.seed_micros += projection.seed_micros;
-                    accumulate_leaf_census(&mut census, projection.leaf_census);
                 }
                 Err(report) => {
-                    accumulate_leaf_census(&mut census, report.leaf_census);
-                    census.seed_micros += report.seed_micros;
-                    match report.refusal {
-                        crate::atlas::pair_system::PairRefusal::SeedUnavailable => {
-                            census.seeds_unavailable += 1;
+                    census.chart4_refused += 1;
+                    match report {
+                        crate::atlas::coverage4::PairRefusal4::Projection(_) => {
+                            census.projection_refused += 1;
                         }
-                        crate::atlas::pair_system::PairRefusal::NoElimination => {
-                            census.reduction_refused += 1;
-                        }
-                        crate::atlas::pair_system::PairRefusal::Projection(_) => {
+                        crate::atlas::coverage4::PairRefusal4::March(_) => {
                             census.projection_refused += 1;
                         }
                     }
@@ -15614,26 +15623,6 @@ pub mod membership {
             }
         }
         census
-    }
-
-    /// Accumulates one candidate pair's per-leaf census into the row census.
-    #[cfg(not(test))]
-    fn accumulate_leaf_census(
-        census: &mut PairProjectionCensus,
-        leaf: crate::atlas::pair_system::LeafCensus,
-    ) {
-        census.leaves += leaf.leaves;
-        census.leaves_eliminated += leaf.eliminated;
-        census.leaves_seed_certified += leaf.seeds_certified;
-        census.leaves_marched += leaf.marched;
-        census.leaves_no_elimination += leaf.no_elimination;
-        census.leaves_seed_unavailable += leaf.seed_unavailable;
-        census.leaves_projection_refused += leaf.projection_refused;
-        census.leaves_endpoint_uncertified += leaf.endpoint_uncertified;
-        census.isolation_nodes += leaf.isolation_nodes;
-        census.isolation_depth = census.isolation_depth.max(leaf.isolation_depth);
-        census.isolation_pruned += leaf.isolation_pruned;
-        census.isolation_phi_hits += leaf.isolation_phi_hits;
     }
 
     /// The certified SSI verdict of one patch pair by the MEM-1 hull
@@ -16236,7 +16225,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} isolation_nodes={} isolation_depth={} isolation_pruned={} isolation_phi_hits={} seed_us={} march_us={}",
+                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} isolation_nodes={} isolation_depth={} isolation_pruned={} isolation_phi_hits={} chart4_continuation={} chart4_rediscoveries={} chart4_refused={} seed_us={} march_us={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.projected_traces,
@@ -16262,6 +16251,9 @@ pub mod membership {
                     census.isolation_depth,
                     census.isolation_pruned,
                     census.isolation_phi_hits,
+                    census.chart4_continuation,
+                    census.chart4_rediscoveries,
+                    census.chart4_refused,
                     census.seed_micros,
                     census.march_micros,
                 ));

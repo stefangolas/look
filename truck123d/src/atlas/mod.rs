@@ -31,6 +31,8 @@ pub mod scheduler;
 #[cfg(not(test))]
 pub mod arrangement;
 #[cfg(not(test))]
+pub mod chart4;
+#[cfg(not(test))]
 pub mod chart_exclusion;
 #[cfg(not(test))]
 pub mod chart_inclusion;
@@ -38,6 +40,10 @@ pub mod chart_inclusion;
 pub mod cover;
 #[cfg(not(test))]
 pub mod coverage;
+// LP-ADM-2L 4-D chart coverage (additive): the continuation-first `R^4`
+// trichotomy engine. Same `cfg(not(test))` adaptation as the rest.
+#[cfg(not(test))]
+pub mod coverage4;
 #[cfg(not(test))]
 pub mod margin;
 // LP-ADM-2I pair contact system (additive): the certified reduction of the
