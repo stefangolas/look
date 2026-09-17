@@ -486,6 +486,162 @@ pub fn build(projection: &ChartProjection) -> Result<Arrangement, ArrangementRef
 }
 
 // ---------------------------------------------------------------------------
+// LP-ADM-2B — independent certified SSI over the candidate pairs.
+//
+// `certify_pair` runs the certified CT-404 crossing/transversality machinery
+// over ONE candidate pair of projected traces and records the verdict and the
+// certified fragment. `run_candidate_ssi` runs it independently over an
+// ordered candidate set; each pair's verdict is a pure function of that pair,
+// so the output order is the candidate order regardless of any scheduling
+// (addendum section 12 P1 independence).
+// ---------------------------------------------------------------------------
+
+/// The certified verdict of one candidate pair's SSI (LP-ADM-2B judgement 2):
+/// a certified exclusion, a certified transversal fragment, or the typed
+/// refusal naming the unsupported degenerate regime. No pair is dropped.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PairSsiVerdict {
+    /// The pair is certified disjoint: no certified crossing exists.
+    Disjoint,
+    /// The pair meets transversally; the certified fragment is attached.
+    TransversalIntersection {
+        /// The certified intersection fragment.
+        fragment: PairFragment,
+    },
+    /// The pair is an unsupported degenerate regime (a tangency, a junction, a
+    /// face without a certified interior seed, or malformed input).
+    Refused(ArrangementRefusal),
+}
+
+/// The certified intersection fragment of one transversal candidate pair: the
+/// certified crossing points and the pair's trace edges split at them. This is
+/// the raw material LP-ADM-2C's stitcher consumes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairFragment {
+    /// The certified crossing points, in canonical order.
+    pub crossings: Vec<Point2>,
+    /// The pair's arrangement edges (both traces split at the crossings).
+    pub edges: Vec<ArrEdge>,
+    /// The canonical vertex points the edges index.
+    pub vertices: Vec<Point2>,
+    /// A deterministic content fingerprint of the fragment.
+    pub fingerprint: u64,
+}
+
+impl PairFragment {
+    /// The number of certified crossings.
+    pub fn crossing_count(&self) -> usize {
+        self.crossings.len()
+    }
+
+    /// Builds the fragment of a certified crossing set over the built
+    /// arrangement: the crossings, the arrangement edges, and the canonical
+    /// vertex points, with a deterministic content fingerprint.
+    fn from_arrangement(crossings: &[CrossingGroup], arrangement: &Arrangement) -> PairFragment {
+        let mut bytes = Vec::new();
+        for crossing in crossings {
+            push_point(&mut bytes, crossing.point);
+        }
+        for edge in &arrangement.edges {
+            push_u64(&mut bytes, edge.from as u64);
+            push_u64(&mut bytes, edge.to as u64);
+            push_u64(&mut bytes, edge.trace);
+            push_u64(&mut bytes, edge.segment as u64);
+        }
+        PairFragment {
+            crossings: crossings.iter().map(|crossing| crossing.point).collect(),
+            edges: arrangement.edges.clone(),
+            vertices: arrangement
+                .vertices
+                .iter()
+                .map(|vertex| vertex.point)
+                .collect(),
+            fingerprint: fnv1a64(&bytes),
+        }
+    }
+}
+
+/// One candidate pair's SSI record: the input order index (the stable id), the
+/// certified verdict, and the per-pair wall time in microseconds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CandidateSsiRecord {
+    /// The candidate's position in the input order (the stable id).
+    pub index: usize,
+    /// The certified verdict.
+    pub verdict: PairSsiVerdict,
+    /// The per-pair wall time in microseconds.
+    pub micros: u64,
+}
+
+/// Runs the certified SSI independently over each candidate pair, preserving
+/// the candidate order. The output ordering is deterministic; the per-pair
+/// wall times are measurement only and never enter a verdict.
+pub fn run_candidate_ssi(pairs: &[(ProjectedTrace, ProjectedTrace)]) -> Vec<CandidateSsiRecord> {
+    pairs
+        .iter()
+        .enumerate()
+        .map(|(index, (left, right))| {
+            let start = std::time::Instant::now();
+            let verdict = certify_pair(left, right);
+            let micros = start.elapsed().as_micros() as u64;
+            CandidateSsiRecord {
+                index,
+                verdict,
+                micros,
+            }
+        })
+        .collect()
+}
+
+/// The certified SSI of one candidate pair of projected traces (LP-ADM-2B).
+/// The certified crossing detection runs first: an empty crossing set is the
+/// certified `Disjoint` exclusion. A non-empty set is re-certified through the
+/// full arrangement, and the resulting edges are the certified fragment; a
+/// crossing set the arrangement cannot certify is a typed refusal.
+pub fn certify_pair(left: &ProjectedTrace, right: &ProjectedTrace) -> PairSsiVerdict {
+    let projection = pair_projection(left, right);
+    if validate(&projection).is_err() {
+        return PairSsiVerdict::Refused(ArrangementRefusal::ArrangementUncertified);
+    }
+    let segments = collect_segments(&projection);
+    if segments.is_empty() {
+        return PairSsiVerdict::Refused(ArrangementRefusal::ArrangementUncertified);
+    }
+    let crossings = match detect_crossings(&segments) {
+        Ok(crossings) => crossings,
+        Err(refusal) => return PairSsiVerdict::Refused(refusal),
+    };
+    if crossings.is_empty() {
+        return PairSsiVerdict::Disjoint;
+    }
+    match build(&projection) {
+        Ok(arrangement) => PairSsiVerdict::TransversalIntersection {
+            fragment: PairFragment::from_arrangement(&crossings, &arrangement),
+        },
+        Err(refusal) => PairSsiVerdict::Refused(refusal),
+    }
+}
+
+/// The projection rectangle of a trace pair: the hull of both traces' vertices.
+fn pair_projection(left: &ProjectedTrace, right: &ProjectedTrace) -> ChartProjection {
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    for trace in [left, right] {
+        for point in &trace.vertices {
+            for axis in 0..2 {
+                lo[axis] = lo[axis].min(point[axis]);
+                hi[axis] = hi[axis].max(point[axis]);
+            }
+        }
+    }
+    ChartProjection {
+        lo,
+        hi,
+        traces: vec![left.clone(), right.clone()],
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Validation and segment collection.
 // ---------------------------------------------------------------------------
 

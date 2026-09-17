@@ -15466,6 +15466,241 @@ pub mod membership {
         Ok(report)
     }
 
+    // -----------------------------------------------------------------------
+    // LP-ADM-2B -- independent certified SSI over the CT-200 candidate pairs.
+    //
+    // For every candidate pair the CT-200 broad phase admits, run the landed
+    // certified SSI independently: the coarse control-range exclusion, the
+    // landed 2A/2G hull-exclusion gate (the union of the exact de Casteljau
+    // child control hulls -- the same `refined_control_bbox` enclosure that
+    // LP-ADM-2G's `extremes_survive_with_hull` consumes at stage 0b), and the
+    // landed transversality floor. Each pair's verdict is a pure function of
+    // that pair (the addendum section 12 P1 independence); no pair is dropped.
+    // Stitching, regions and flux are out of scope.
+    // -----------------------------------------------------------------------
+
+    /// The certified per-pair SSI verdict (LP-ADM-2B judgement 2).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub enum CandidateSsiVerdict {
+        /// Certified exclusion: the pair's coarse control ranges separate, or
+        /// its refined control hulls are disjoint, or no leaf box pair survives
+        /// the contact refinement.
+        Disjoint,
+        /// The pair carries a certified transversal contact: `fragments` leaf
+        /// box pairs survive the refinement and `sigma` is the sampled normal
+        /// sine that clears the landed transversality floor.
+        TransversalIntersection {
+            /// The surviving contact leaf box-pair count (the certified
+            /// fragment upper-bound proxy).
+            fragments: usize,
+            /// The sampled normal sine.
+            sigma: f64,
+        },
+        /// The pair is a typed unsupported degenerate regime.
+        Refused(BooleanVolumeRefusal),
+    }
+
+    /// One candidate pair's independent SSI record.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct CandidatePairSsi {
+        /// The left patch index (operand A).
+        pub left: usize,
+        /// The right patch index (operand B).
+        pub right: usize,
+        /// The certified verdict.
+        pub verdict: CandidateSsiVerdict,
+        /// The per-pair wall time in microseconds.
+        pub micros: u64,
+    }
+
+    /// The per-row candidate-SSI report: the CT-200 broad-phase census plus the
+    /// ordered per-pair records and the per-pair wall distribution.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct CandidateSsiReport {
+        /// The compiled patch count of operand A.
+        pub patches_a: usize,
+        /// The compiled patch count of operand B.
+        pub patches_b: usize,
+        /// The naive patch-pair product.
+        pub naive_pairs: usize,
+        /// The CT-200 BVH candidate-pair count.
+        pub candidate_pairs: usize,
+        /// Candidate pairs certified `Disjoint`.
+        pub disjoint_pairs: usize,
+        /// Candidate pairs certified `TransversalIntersection`.
+        pub transversal_pairs: usize,
+        /// Candidate pairs refused with a named condition.
+        pub refused_pairs: usize,
+        /// The intersecting-pair count (the `TransversalIntersection` arm).
+        pub intersecting_pairs: usize,
+        /// The total surviving contact-fragment count over all pairs.
+        pub fragments: usize,
+        /// The per-candidate-pair records, in deterministic candidate order.
+        pub pairs: Vec<CandidatePairSsi>,
+        /// The per-candidate-pair wall times in microseconds, in candidate
+        /// order.
+        pub per_pair_micros: Vec<u64>,
+    }
+
+    impl CandidateSsiReport {
+        /// The verdict histogram `[disjoint, transversal, refused]`.
+        pub fn histogram(&self) -> [usize; 3] {
+            [
+                self.disjoint_pairs,
+                self.transversal_pairs,
+                self.refused_pairs,
+            ]
+        }
+
+        /// The per-pair wall distribution `(total, median, max)` in
+        /// microseconds. Measurement only; it never enters a verdict.
+        pub fn wall_distribution(&self) -> (u64, u64, u64) {
+            let mut sorted = self.per_pair_micros.clone();
+            sorted.sort_unstable();
+            let total: u64 = sorted.iter().sum();
+            let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0);
+            let max = sorted.last().copied().unwrap_or(0);
+            (total, median, max)
+        }
+    }
+
+    /// The refined control-hull enclosure of one patch at the landed gate depth
+    /// (`refined_control_bbox`, the MEM-1 de Casteljau child-hull union that
+    /// LP-ADM-2G's stage-0b `extremes_survive_with_hull` also consumes, so a
+    /// pair the gate decides takes the identical enclosure bit-identically).
+    /// `None` when no leaf hull is finite.
+    fn refined_patch_bbox(patch: &Patch) -> Option<([f64; 3], [f64; 3])> {
+        refined_control_bbox(std::slice::from_ref(patch), HULL_GATE_DEPTH)
+    }
+
+    /// The refined control-hull enclosures of the patches one operand actually
+    /// contributes to the candidate set, indexed by patch. Only referenced
+    /// patches are refined, so the pre-refinement exclusion stays proportional
+    /// to the candidate count rather than the compiled patch count.
+    fn refined_candidate_hulls(
+        patches: &[Patch],
+        candidates: &[(u64, u64)],
+        operand_a: bool,
+    ) -> Vec<Option<([f64; 3], [f64; 3])>> {
+        let mut refined: Vec<Option<([f64; 3], [f64; 3])>> = vec![None; patches.len()];
+        let mut done = vec![false; patches.len()];
+        for &(index_a, index_b) in candidates {
+            let index = (if operand_a { index_a } else { index_b }) as usize;
+            if !done[index] {
+                refined[index] = refined_patch_bbox(&patches[index]);
+                done[index] = true;
+            }
+        }
+        refined
+    }
+
+    /// The certified SSI verdict of one candidate patch pair (LP-ADM-2B
+    /// judgement 2): the coarse control-range exclusion, then the landed
+    /// 2A/2G refined-hull exclusion, then the landed transversality floor.
+    /// Independent of every other pair's result.
+    fn candidate_pair_verdict(
+        p: &Patch,
+        q: &Patch,
+        p_hull: Option<([f64; 3], [f64; 3])>,
+        q_hull: Option<([f64; 3], [f64; 3])>,
+    ) -> CandidateSsiVerdict {
+        if ranges_separate(p, &ParamCell::unit(), q, &ParamCell::unit()) {
+            return CandidateSsiVerdict::Disjoint;
+        }
+        if let (Some((plo, phi)), Some((qlo, qhi))) = (p_hull, q_hull) {
+            if (0..3).any(|axis| phi[axis] < qlo[axis] || qhi[axis] < plo[axis]) {
+                return CandidateSsiVerdict::Disjoint;
+            }
+        }
+        let fragments = hull_contact_fragments(p, q, SSI_CENSUS_DEPTH);
+        if fragments == 0 {
+            return CandidateSsiVerdict::Disjoint;
+        }
+        let sigma = sigma_min(p, q);
+        if sigma >= TRANSVERSALITY_MIN {
+            CandidateSsiVerdict::TransversalIntersection { fragments, sigma }
+        } else {
+            CandidateSsiVerdict::Refused(BooleanVolumeRefusal::TransversalityUncertified)
+        }
+    }
+
+    /// The public per-pair certified SSI entry: the verdict of one recorded
+    /// candidate patch pair. A malformed row is the typed refusal.
+    pub fn candidate_pair_ssi(a: &VolumeRow, b: &VolumeRow) -> CandidateSsiVerdict {
+        match (parse_rational_patch(a), parse_rational_patch(b)) {
+            (Ok(p), Ok(q)) => {
+                candidate_pair_verdict(&p, &q, refined_patch_bbox(&p), refined_patch_bbox(&q))
+            }
+            (Err(refusal), _) | (_, Err(refusal)) => {
+                CandidateSsiVerdict::Refused(BooleanVolumeRefusal::from(refusal))
+            }
+        }
+    }
+
+    /// The independent certified SSI over every CT-200 candidate pair of two
+    /// recorded row sets (LP-ADM-2B). The candidate order is the deterministic
+    /// CT-200 BVH traversal order; every candidate is answered, and each
+    /// verdict is computed without reference to any other pair's result.
+    pub fn candidate_ssi(
+        a: &[VolumeRow],
+        b: &[VolumeRow],
+    ) -> Result<CandidateSsiReport, BooleanVolumeRefusal> {
+        if a.is_empty() || b.is_empty() {
+            return Err(BooleanVolumeRefusal::MalformedPatch);
+        }
+        let a_parsed = parse_row_set(a)?;
+        let b_parsed = parse_row_set(b)?;
+        let a_hulls: Vec<super::atlas_bvh::HullBox> =
+            a_parsed.iter().map(patch_control_hull).collect();
+        let b_hulls: Vec<super::atlas_bvh::HullBox> =
+            b_parsed.iter().map(patch_control_hull).collect();
+        let a_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&a_hulls));
+        let b_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&b_hulls));
+        let (candidates, _) = candidate_pairs_visited(&a_bvh, &b_bvh);
+        let a_refined = refined_candidate_hulls(&a_parsed, &candidates, true);
+        let b_refined = refined_candidate_hulls(&b_parsed, &candidates, false);
+        let mut report = CandidateSsiReport {
+            patches_a: a_parsed.len(),
+            patches_b: b_parsed.len(),
+            naive_pairs: a_parsed.len().saturating_mul(b_parsed.len()),
+            candidate_pairs: candidates.len(),
+            disjoint_pairs: 0,
+            transversal_pairs: 0,
+            refused_pairs: 0,
+            intersecting_pairs: 0,
+            fragments: 0,
+            pairs: Vec::with_capacity(candidates.len()),
+            per_pair_micros: Vec::with_capacity(candidates.len()),
+        };
+        for &(index_a, index_b) in &candidates {
+            let start = std::time::Instant::now();
+            let verdict = candidate_pair_verdict(
+                &a_parsed[index_a as usize],
+                &b_parsed[index_b as usize],
+                a_refined[index_a as usize],
+                b_refined[index_b as usize],
+            );
+            let micros = start.elapsed().as_micros() as u64;
+            report.per_pair_micros.push(micros);
+            match verdict {
+                CandidateSsiVerdict::Disjoint => report.disjoint_pairs += 1,
+                CandidateSsiVerdict::TransversalIntersection { fragments, .. } => {
+                    report.transversal_pairs += 1;
+                    report.intersecting_pairs += 1;
+                    report.fragments += fragments;
+                }
+                CandidateSsiVerdict::Refused(_) => report.refused_pairs += 1,
+            }
+            report.pairs.push(CandidatePairSsi {
+                left: index_a as usize,
+                right: index_b as usize,
+                verdict,
+                micros,
+            });
+        }
+        Ok(report)
+    }
+
     fn certify_boolean_volume_impl(
         a: &[VolumeRow],
         b: &[VolumeRow],
@@ -15652,6 +15887,56 @@ pub mod membership {
             let max = micros.last().copied().unwrap_or(0);
             super::look_trace(&format!(
                 "ssi_census candidate_pairs={} disjoint={} transversal={} refused={} intersecting_pairs={} fragments={} per_pair_us_total={} per_pair_us_median={} per_pair_us_max={}",
+                candidates.len(),
+                disjoint,
+                transversal,
+                refused,
+                transversal,
+                fragments,
+                total,
+                median,
+                max,
+            ));
+        }
+        // LP-ADM-2B independent candidate SSI census: trace-only measurement of
+        // the per-candidate-pair certified verdict histogram and the per-pair
+        // wall distribution over the SAME CT-200 candidate pairs, with the
+        // landed 2A/2G refined-hull exclusion applied first. Each pair is
+        // answered independently; the trace never influences a verdict.
+        if std::env::var_os("LOOK_TRACE").is_some() {
+            let a_refined = refined_candidate_hulls(&a_parsed, &candidates, true);
+            let b_refined = refined_candidate_hulls(&b_parsed, &candidates, false);
+            let mut disjoint = 0usize;
+            let mut transversal = 0usize;
+            let mut refused = 0usize;
+            let mut fragments = 0usize;
+            let mut micros: Vec<u64> = Vec::with_capacity(candidates.len());
+            for &(index_a, index_b) in &candidates {
+                let start = std::time::Instant::now();
+                let verdict = candidate_pair_verdict(
+                    &a_parsed[index_a as usize],
+                    &b_parsed[index_b as usize],
+                    a_refined[index_a as usize],
+                    b_refined[index_b as usize],
+                );
+                micros.push(start.elapsed().as_micros() as u64);
+                match verdict {
+                    CandidateSsiVerdict::Disjoint => disjoint += 1,
+                    CandidateSsiVerdict::TransversalIntersection {
+                        fragments: count, ..
+                    } => {
+                        transversal += 1;
+                        fragments += count;
+                    }
+                    CandidateSsiVerdict::Refused(_) => refused += 1,
+                }
+            }
+            micros.sort_unstable();
+            let total: u64 = micros.iter().sum();
+            let median = micros.get(micros.len() / 2).copied().unwrap_or(0);
+            let max = micros.last().copied().unwrap_or(0);
+            super::look_trace(&format!(
+                "candidate_ssi candidate_pairs={} disjoint={} transversal={} refused={} intersecting_pairs={} fragments={} per_pair_us_total={} per_pair_us_median={} per_pair_us_max={}",
                 candidates.len(),
                 disjoint,
                 transversal,
