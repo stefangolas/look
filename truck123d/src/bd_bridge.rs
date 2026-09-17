@@ -10213,6 +10213,56 @@ pub mod membership {
         (lo, hi)
     }
 
+    /// The subdivision-tightened control-hull enclosure of `patch` over
+    /// `u x v` (LP-ADM-2K, pre-made judgement 1): `depth` canonical widest-axis
+    /// subdivision levels of the parameter box, unioning the exact de Casteljau
+    /// child control hulls ([`control_range`]) at the leaves.
+    ///
+    /// Each leaf hull encloses the patch image over that leaf by the Bernstein
+    /// convex-hull property, so the union encloses the image over the whole box;
+    /// as the leaves shrink the union contracts toward the true range, which is
+    /// what lets the pair-residual exclusion fire away from the contact curve.
+    /// This is the consumer-side Bernstein tightening over the landed control
+    /// nets: no new representation, just the landed de Casteljau split.
+    fn tightened_control_range(patch: &Patch, u: Iv, v: Iv, depth: u32) -> ([f64; 3], [f64; 3]) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut stack: Vec<(Iv, Iv, u32)> = vec![(u, v, depth)];
+        while let Some((cu, cv, d)) = stack.pop() {
+            let cell = ParamCell {
+                u_lo: cu.lo,
+                u_hi: cu.hi,
+                v_lo: cv.lo,
+                v_hi: cv.hi,
+            };
+            if d == 0 {
+                let (leaf_lo, leaf_hi) = control_range(patch, &cell);
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(leaf_lo[axis]);
+                    hi[axis] = hi[axis].max(leaf_hi[axis]);
+                }
+                continue;
+            }
+            let (u0, u1, v0, v1) = split_iv_interval(cu, cv);
+            stack.push((u0, v0, d - 1));
+            stack.push((u1, v1, d - 1));
+        }
+        (lo, hi)
+    }
+
+    /// Splits the wider of two parameter intervals at its midpoint (ties to
+    /// `u`), matching the canonical widest-axis rule of the landed subdivision
+    /// and the `pair_system` tightened enclosure.
+    fn split_iv_interval(u: Iv, v: Iv) -> (Iv, Iv, Iv, Iv) {
+        if (u.hi - u.lo) >= (v.hi - v.lo) {
+            let mid = 0.5 * (u.lo + u.hi);
+            (Iv { lo: u.lo, hi: mid }, Iv { lo: mid, hi: u.hi }, v, v)
+        } else {
+            let mid = 0.5 * (v.lo + v.hi);
+            (u, u, Iv { lo: v.lo, hi: mid }, Iv { lo: mid, hi: v.hi })
+        }
+    }
+
     /// The interval enclosure of the numerator `dA/du` over `u x v`.
     fn numerator_derivative_u(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
         let mut acc = [Iv::point(0.0); 3];
@@ -15430,6 +15480,12 @@ pub mod membership {
         pub isolation_nodes: usize,
         /// The deepest sub-leaf isolation sub-box depth (LP-ADM-2J).
         pub isolation_depth: u32,
+        /// The summed sub-boxes removed by the subdivision-tightened exclusion
+        /// prune (LP-ADM-2K).
+        pub isolation_pruned: usize,
+        /// The summed sub-boxes where the scalar elimination certificate held
+        /// (LP-ADM-2K).
+        pub isolation_phi_hits: usize,
         /// The summed per-pair march wall time in microseconds.
         pub march_micros: u64,
         /// The summed per-pair per-leaf seed-solve wall time in microseconds.
@@ -15455,6 +15511,10 @@ pub mod membership {
         }
         fn derivative_v(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
             iv_triple(patch_derivative_v(self.0, iv_box(u), iv_box(v)))
+        }
+        fn range_tightened(&self, u: [f64; 2], v: [f64; 2], depth: u32) -> [[f64; 2]; 3] {
+            let (lo, hi) = tightened_control_range(self.0, iv_box(u), iv_box(v), depth);
+            [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]
         }
     }
 
@@ -15572,6 +15632,8 @@ pub mod membership {
         census.leaves_endpoint_uncertified += leaf.endpoint_uncertified;
         census.isolation_nodes += leaf.isolation_nodes;
         census.isolation_depth = census.isolation_depth.max(leaf.isolation_depth);
+        census.isolation_pruned += leaf.isolation_pruned;
+        census.isolation_phi_hits += leaf.isolation_phi_hits;
     }
 
     /// The certified SSI verdict of one patch pair by the MEM-1 hull
@@ -16174,7 +16236,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} isolation_nodes={} isolation_depth={} seed_us={} march_us={}",
+                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} isolation_nodes={} isolation_depth={} isolation_pruned={} isolation_phi_hits={} seed_us={} march_us={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.projected_traces,
@@ -16198,6 +16260,8 @@ pub mod membership {
                     census.leaves_endpoint_uncertified,
                     census.isolation_nodes,
                     census.isolation_depth,
+                    census.isolation_pruned,
+                    census.isolation_phi_hits,
                     census.seed_micros,
                     census.march_micros,
                 ));

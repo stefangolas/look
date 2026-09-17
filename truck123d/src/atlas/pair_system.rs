@@ -79,6 +79,24 @@
 //! (unchanged vocabulary) and is counted in the census. No approximate seed is
 //! ever consumed — the accept test IS the landed Krawczyk certificate.
 //!
+//! # Subdivision-tightened prune (the r4 re-scope, LP-ADM-2K)
+//!
+//! The r3 corpus diagnostic measured an honest stop: the prune never fired
+//! (0/2,000,000 sub-boxes excluded) because a single coordinate control hull
+//! over a sub-box of a large spline patch is a hopelessly loose enclosure of
+//! the patch range. The r4 amendment fixes the PRUNE'S ENCLOSURE, not the
+//! search: [`SurfacePatch::range_tightened`] encloses each patch image over a
+//! sub-box by canonical widest-axis subdivision (the landed Bernstein adapter
+//! overrides it with the exact de Casteljau child control hull), and
+//! [`pair_excludes_zero_tightened`] runs `0 notin G_i` on the tightened ranges.
+//! The landed branch-and-bound loop, split rule, accept test and budget stand
+//! verbatim; only the exclusion test is upgraded. Each patch's tightened range
+//! is computed once per visited sub-box and reused across the residual
+//! components. Soundness is inherited: the tightened range still encloses the
+//! patch image, so a root-containing sub-box is never removed. `SeedIsolation`
+//! records the `pruned` and `phi_hits` counters so the census distinguishes a
+//! firing prune from a reachable elimination certificate.
+//!
 //! # Determinism
 //!
 //! The elimination component is the canonical first admissible per leaf; leaf
@@ -122,6 +140,39 @@ pub trait SurfacePatch {
     fn derivative_u(&self, u: Interval, v: Interval) -> [Interval; 3];
     /// The outward-rounded coordinate enclosure of `dP/dv` over `u x v`.
     fn derivative_v(&self, u: Interval, v: Interval) -> [Interval; 3];
+
+    /// The outward-rounded coordinate enclosure of `P` over `u x v`, tightened
+    /// by canonical subdivision (LP-ADM-2K, pre-made judgement 1).
+    ///
+    /// The parameter box is recursively split on its wider axis at the midpoint
+    /// (ties to `u`), `depth` levels deep, and [`range`](Self::range) is unioned
+    /// over the `2^depth` leaf cells. Because the Bernstein interval enclosure
+    /// contracts as the cell shrinks, the union is a strictly tighter certified
+    /// enclosure than a single `range(u, v)` call away from the patch's
+    /// control-net corners — the subdivision-tightening property. An adapter
+    /// backed by an exact Bernstein net overrides this with the de Casteljau
+    /// child control hull at each leaf (the tightest enclosure at that level);
+    /// the default is exact for the landed analytic adapters, so their tightened
+    /// enclosure is the plain range and no work is added.
+    fn range_tightened(&self, u: Interval, v: Interval, depth: u32) -> [Interval; 3] {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut stack: Vec<(Interval, Interval, u32)> = vec![(u, v, depth)];
+        while let Some((cu, cv, d)) = stack.pop() {
+            if d == 0 {
+                let r = self.range(cu, cv);
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(r[axis][0]);
+                    hi[axis] = hi[axis].max(r[axis][1]);
+                }
+                continue;
+            }
+            let (u0, u1, v0, v1) = split_widest_interval(cu, cv);
+            stack.push((u0, v0, d - 1));
+            stack.push((u1, v1, d - 1));
+        }
+        [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]
+    }
 }
 
 /// The pair's common parameter box: the source operand's `(u, v)` rectangle and
@@ -241,6 +292,18 @@ pub struct SeedIsolation {
     pub visited: Vec<PairBox>,
     /// The maximum sub-box depth reached.
     pub depth: u32,
+    /// The sub-boxes removed by the subdivision-tightened exclusion prune
+    /// (LP-ADM-2K; measurement only).
+    pub pruned: usize,
+    /// The sub-boxes where the scalar elimination certificate `phi_range` held
+    /// (LP-ADM-2K; measurement only). Zero means the accept gate was never
+    /// reachable, not that the seed solve failed.
+    pub phi_hits: usize,
+    /// Whether the node budget stopped the search with sub-boxes still queued
+    /// (LP-ADM-2K; measurement only). The typed `SeedUnavailable` refusal is
+    /// identical either way; this distinguishes budget exhaustion from a
+    /// queue that emptied (no root / fully pruned).
+    pub budget_exhausted: bool,
 }
 
 impl SeedIsolation {
@@ -633,6 +696,8 @@ pub fn isolate_seed<P: SurfacePatch, Q: SurfacePatch>(
 ) -> SeedIsolation {
     let mut visited: Vec<PairBox> = Vec::new();
     let mut depth = 0u32;
+    let mut pruned = 0usize;
+    let mut phi_hits = 0usize;
     let mut queue: VecDeque<(PairBox, u32)> = VecDeque::new();
     if leaf.valid() {
         queue.push_back((leaf, 0));
@@ -643,16 +708,29 @@ pub fn isolate_seed<P: SurfacePatch, Q: SurfacePatch>(
         };
         visited.push(sub);
         depth = depth.max(sub_depth);
-        if pair_excludes_zero(system, &sub) {
+        // The upgraded exclusion test (pre-made judgement 1): the landed
+        // control-hull residual is replaced by the subdivision-tightened
+        // residual. The search loop, split rule, accept test and budget are
+        // otherwise unchanged; the tightened enclosure is computed once per
+        // visited sub-box (the branch-and-bound is a tree, so no sub-box is
+        // revisited and no separate cache is needed).
+        if pair_excludes_zero_tightened(system, &sub, SEED_PRUNE_SUBDIVISION_DEPTH) {
+            pruned += 1;
             continue;
         }
         let sub_system = system.with_box(sub);
+        if sub_system.phi_range(sub.p[0], sub.p[1], sub.q[0]).is_some() {
+            phi_hits += 1;
+        }
         if let Some(certificate) = certify_sub_box(&sub_system, &sub) {
             return SeedIsolation {
                 certificate: Some(certificate),
                 domain: sub,
                 visited,
                 depth,
+                pruned,
+                phi_hits,
+                budget_exhausted: false,
             };
         }
         if sub_depth >= config.max_depth || widest_width(&sub) <= config.min_width {
@@ -662,11 +740,15 @@ pub fn isolate_seed<P: SurfacePatch, Q: SurfacePatch>(
         queue.push_back((left, sub_depth + 1));
         queue.push_back((right, sub_depth + 1));
     }
+    let budget_exhausted = visited.len() >= config.max_nodes && !queue.is_empty();
     SeedIsolation {
         certificate: None,
         domain: leaf,
         visited,
         depth,
+        pruned,
+        phi_hits,
+        budget_exhausted,
     }
 }
 
@@ -681,6 +763,36 @@ pub fn pair_excludes_zero<P: SurfacePatch, Q: SurfacePatch>(
         let g = system.g_component(r, box_.p[0], box_.p[1], box_.q[0], box_.q[1]);
         !iv_contains_zero(g)
     })
+}
+
+/// The canonical subdivision-tightening depth of the seed-isolation exclusion
+/// prune (LP-ADM-2K): each visited sub-box's patch ranges are enclosed by two
+/// canonical widest-axis subdivision levels (`2^2 = 4` leaf cells per patch).
+/// The depth is fixed so the prune work per sub-box is bounded and the trace is
+/// deterministic (pre-made judgements 1 and 5).
+pub const SEED_PRUNE_SUBDIVISION_DEPTH: u32 = 2;
+
+/// The subdivision-tightened certified exclusion prune (LP-ADM-2K): whether
+/// `G = P - Q` excludes zero in any component over `box_` when each patch's
+/// image range is enclosed by `depth` levels of subdivision tightening.
+///
+/// Soundness is inherited, not re-proven (pre-made judgement 2): the tightened
+/// range still encloses the patch image, so `0 notin G_r` is still a certified
+/// exclusion and a root-containing sub-box is never removed. The tightening
+/// only makes the exclusion fire away from the contact curve, where the landed
+/// single control-hull evaluation straddled zero.
+///
+/// Each patch's tightened range is computed once and reused across the three
+/// residual components (the patch enclosure does not depend on `r`), so the
+/// prune spends its budget on subdivision rather than redundant re-evaluation.
+pub fn pair_excludes_zero_tightened<P: SurfacePatch, Q: SurfacePatch>(
+    system: &ReducedPair<'_, P, Q>,
+    box_: &PairBox,
+    depth: u32,
+) -> bool {
+    let p = system.p.range_tightened(box_.p[0], box_.p[1], depth);
+    let q = system.q.range_tightened(box_.q[0], box_.q[1], depth);
+    (0..3).any(|r| !iv_contains_zero(iv_sub(p[r], q[r])))
 }
 
 /// Tries the landed `2 x 2` Krawczyk seed solve on a sub-box, fixing each of the
@@ -897,6 +1009,12 @@ pub struct LeafCensus {
     /// The deepest sub-leaf isolation sub-box depth over the leaves (LP-ADM-2J;
     /// measurement only).
     pub isolation_depth: u32,
+    /// The summed sub-boxes removed by the subdivision-tightened exclusion
+    /// prune (LP-ADM-2K; measurement only).
+    pub isolation_pruned: usize,
+    /// The summed sub-boxes where the scalar elimination certificate held
+    /// (LP-ADM-2K; measurement only).
+    pub isolation_phi_hits: usize,
 }
 
 /// The typed pair refusal together with the per-leaf census that produced it.
@@ -977,6 +1095,10 @@ pub struct PairProjection {
 /// when EVERY leaf refuses. A leaf whose certified parametric endpoint interval
 /// cannot be formed is skipped, never joined by proximity. No approximate seed
 /// is ever consumed.
+// H-3 same-line opt-out: the typed refusal report deliberately carries the full
+// per-leaf census (LP-ADM-2I r2 judgement 4) so a fully-refused pair reports its
+// leaf classes; boxing it would move the landed public shape for a size lint.
+#[allow(clippy::result_large_err)]
 pub fn project_candidate_pair<P: SurfacePatch, Q: SurfacePatch>(
     p: &P,
     q: &Q,
@@ -1035,6 +1157,8 @@ pub fn project_candidate_pair<P: SurfacePatch, Q: SurfacePatch>(
         total_seed_micros += seed_started.elapsed().as_micros() as u64;
         leaf_census.isolation_nodes += isolation.visited.len();
         leaf_census.isolation_depth = leaf_census.isolation_depth.max(isolation.depth);
+        leaf_census.isolation_pruned += isolation.pruned;
+        leaf_census.isolation_phi_hits += isolation.phi_hits;
         let SeedIsolation {
             certificate,
             domain: isolated_box,
@@ -1264,4 +1388,18 @@ fn degenerate(x: f64) -> Interval {
 
 fn iv_mid(a: Interval) -> f64 {
     0.5 * a[0] + 0.5 * a[1]
+}
+
+/// Splits the wider of two parameter intervals at its midpoint (ties to `u`),
+/// returning the low/high child of each axis. The canonical widest-axis rule is
+/// shared by [`SurfacePatch::range_tightened`] and the pair-box split so the
+/// tightened enclosure and the branch-and-bound search agree on order.
+fn split_widest_interval(u: Interval, v: Interval) -> (Interval, Interval, Interval, Interval) {
+    if (u[1] - u[0]) >= (v[1] - v[0]) {
+        let mid = iv_mid(u);
+        ([u[0], mid], [mid, u[1]], v, v)
+    } else {
+        let mid = iv_mid(v);
+        (u, u, [v[0], mid], [mid, v[1]])
+    }
 }
