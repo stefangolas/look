@@ -40,6 +40,12 @@ pub mod cover;
 pub mod coverage;
 #[cfg(not(test))]
 pub mod margin;
+// LP-ADM-2I pair contact system (additive): the certified reduction of the
+// `R^4 -> R^3` patch-pair contact system to the landed `R^3 -> R^2` chart
+// shape. Same `cfg(not(test))` adaptation as the rest of the CT-500
+// registration, so the established `#[path]` spine harnesses stay unmodified.
+#[cfg(not(test))]
+pub mod pair_system;
 #[cfg(not(test))]
 pub mod trace_march;
 

@@ -15329,20 +15329,21 @@ pub mod membership {
         pub per_pair_micros: Vec<u64>,
     }
 
-    /// The refined contact count of one patch pair: the number of leaf box
-    /// pairs of the depth-`depth` de Casteljau subdivision of both unit
-    /// squares whose exact child control hulls the landed interval machinery
-    /// cannot certify separated. Zero certifies the two images disjoint.
-    fn hull_contact_fragments(p: &Patch, q: &Patch, depth: u32) -> usize {
+    /// The surviving leaf box pairs of the depth-`depth` de Casteljau
+    /// subdivision of both unit squares whose exact child control hulls the
+    /// landed interval machinery cannot certify separated, in deterministic
+    /// pop order. LP-ADM-2I sources its certified seed candidates from these
+    /// boxes; the count is the landed LP-ADM-2B fragment-count proxy.
+    fn hull_contact_leaf_boxes(p: &Patch, q: &Patch, depth: u32) -> Vec<(ParamCell, ParamCell)> {
         let mut stack: Vec<(ParamCell, ParamCell, u32)> =
             vec![(ParamCell::unit(), ParamCell::unit(), 0)];
-        let mut fragments = 0usize;
+        let mut leaves: Vec<(ParamCell, ParamCell)> = Vec::new();
         while let Some((pc, qc, d)) = stack.pop() {
             if ranges_separate(p, &pc, q, &qc) {
                 continue;
             }
             if d >= depth {
-                fragments += 1;
+                leaves.push((pc, qc));
                 continue;
             }
             if pc.diameter() >= qc.diameter() {
@@ -15355,7 +15356,173 @@ pub mod membership {
                 stack.push((pc, c1, d + 1));
             }
         }
-        fragments
+        leaves
+    }
+
+    /// The refined contact count of one patch pair: the number of leaf box
+    /// pairs of the depth-`depth` de Casteljau subdivision of both unit
+    /// squares whose exact child control hulls the landed interval machinery
+    /// cannot certify separated. Zero certifies the two images disjoint.
+    fn hull_contact_fragments(p: &Patch, q: &Patch, depth: u32) -> usize {
+        hull_contact_leaf_boxes(p, q, depth).len()
+    }
+
+    // -----------------------------------------------------------------------
+    // LP-ADM-2I -- the certified `R^4` pair contact system census.
+    //
+    // The landed LP-ADM-2H projection consumes a `chart_inclusion::ContactSystem`
+    // (`F : R^3 -> R^2`), while a candidate patch pair's contact system is
+    // `G(u,v,s,t) = P_p(u,v) - P_q(s,t) : R^4 -> R^3`. This census supplies the
+    // missing reduction: for every transversal candidate pair it sources the
+    // certified seed candidates from the landed broad-phase leaf boxes, reduces
+    // the pair system by the certified scalar elimination, and runs the landed
+    // 2H projection over the reduced system. It is LOOK_TRACE only; the
+    // production boolean funnel is untouched.
+    // -----------------------------------------------------------------------
+
+    /// The row-wide LP-ADM-2I pair-contact projection census.
+    #[cfg(not(test))]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct PairProjectionCensus {
+        /// The CT-200 BVH candidate-pair count.
+        pub candidate_pairs: usize,
+        /// Candidate pairs certified transversal by the landed 2B verdict.
+        pub transversal: usize,
+        /// The summed marched contact-trace count over projected pairs.
+        pub projected_traces: usize,
+        /// The summed stitched component count.
+        pub stitched_components: usize,
+        /// The summed closed-loop component count.
+        pub closed_loops: usize,
+        /// The summed certified C1 chart leaves.
+        pub charted: usize,
+        /// The summed certified C0 exclusion leaves.
+        pub excluded: usize,
+        /// The summed isolated junction leaves.
+        pub junction: usize,
+        /// The summed certified stitcher fragment count.
+        pub fragments: usize,
+        /// Transversal pairs whose reduction certified a seed.
+        pub seeds_certified: usize,
+        /// Transversal pairs with no certified seed (typed `SeedUnavailable`).
+        pub seeds_unavailable: usize,
+        /// Transversal pairs whose elimination did not apply.
+        pub reduction_refused: usize,
+        /// Transversal pairs whose landed projection refused typed.
+        pub projection_refused: usize,
+        /// The summed per-pair march wall time in microseconds.
+        pub march_micros: u64,
+    }
+
+    /// The `SurfacePatch` adapter over one landed patch: the certified interval
+    /// evaluations the reduction consumes.
+    #[cfg(not(test))]
+    struct PatchSurface<'a>(&'a Patch);
+
+    #[cfg(not(test))]
+    impl crate::atlas::pair_system::SurfacePatch for PatchSurface<'_> {
+        fn point(&self, u: f64, v: f64) -> [f64; 3] {
+            patch_eval(self.0, u, v)
+        }
+        fn range(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
+            let (lo, hi) = patch_range(self.0, iv_box(u), iv_box(v));
+            [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]
+        }
+        fn derivative_u(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
+            iv_triple(patch_derivative_u(self.0, iv_box(u), iv_box(v)))
+        }
+        fn derivative_v(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
+            iv_triple(patch_derivative_v(self.0, iv_box(u), iv_box(v)))
+        }
+    }
+
+    /// The landed `Iv` as a plain outward interval.
+    #[cfg(not(test))]
+    fn iv_box(a: [f64; 2]) -> Iv {
+        Iv { lo: a[0], hi: a[1] }
+    }
+
+    /// A triple of landed `Iv` as plain outward intervals.
+    #[cfg(not(test))]
+    fn iv_triple(a: [Iv; 3]) -> [[f64; 2]; 3] {
+        [[a[0].lo, a[0].hi], [a[1].lo, a[1].hi], [a[2].lo, a[2].hi]]
+    }
+
+    /// A broad-phase leaf box pair as a pair parameter box.
+    #[cfg(not(test))]
+    fn cell_pair_box(pc: &ParamCell, qc: &ParamCell) -> crate::atlas::pair_system::PairBox {
+        crate::atlas::pair_system::PairBox::new(
+            [[pc.u_lo, pc.u_hi], [pc.v_lo, pc.v_hi]],
+            [[qc.u_lo, qc.u_hi], [qc.v_lo, qc.v_hi]],
+        )
+    }
+
+    /// Runs the certified LP-ADM-2I pair-contact reduction and the landed 2H
+    /// projection over every transversal candidate pair, recording the row-wide
+    /// stitched census. Every failure is counted by its typed class; no pair is
+    /// silently dropped.
+    #[cfg(not(test))]
+    pub fn pair_projection_census(a: &[VolumeRow], b: &[VolumeRow]) -> PairProjectionCensus {
+        let mut census = PairProjectionCensus::default();
+        let (Ok(a_parsed), Ok(b_parsed)) = (parse_row_set(a), parse_row_set(b)) else {
+            return census;
+        };
+        let a_hulls: Vec<super::atlas_bvh::HullBox> =
+            a_parsed.iter().map(patch_control_hull).collect();
+        let b_hulls: Vec<super::atlas_bvh::HullBox> =
+            b_parsed.iter().map(patch_control_hull).collect();
+        let a_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&a_hulls));
+        let b_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&b_hulls));
+        let (candidates, _) = candidate_pairs_visited(&a_bvh, &b_bvh);
+        census.candidate_pairs = candidates.len();
+
+        let config = crate::atlas::trace_march::MarchConfig::new(1.0e-2, 2);
+        let seams = crate::atlas::trace_march::SeamTable::new();
+        for &(index_a, index_b) in &candidates {
+            let p = &a_parsed[index_a as usize];
+            let q = &b_parsed[index_b as usize];
+            let verdict =
+                candidate_pair_verdict(p, q, refined_patch_bbox(p), refined_patch_bbox(q));
+            let CandidateSsiVerdict::TransversalIntersection { .. } = verdict else {
+                continue;
+            };
+            census.transversal += 1;
+            let leaves = hull_contact_leaf_boxes(p, q, SSI_CENSUS_DEPTH);
+            let seed_boxes: Vec<crate::atlas::pair_system::PairBox> = leaves
+                .iter()
+                .map(|(pc, qc)| cell_pair_box(pc, qc))
+                .collect();
+            match crate::atlas::pair_system::project_candidate_pair(
+                &PatchSurface(p),
+                &PatchSurface(q),
+                crate::atlas::pair_system::PairBox::unit(),
+                &seed_boxes,
+                config,
+                &seams,
+            ) {
+                Ok(projection) => {
+                    census.seeds_certified += 1;
+                    census.projected_traces += projection.census.traces;
+                    census.stitched_components += projection.census.components;
+                    census.closed_loops += projection.census.closed_loops;
+                    census.charted += projection.census.charted;
+                    census.excluded += projection.census.excluded;
+                    census.junction += projection.census.junction;
+                    census.fragments += projection.census.fragments;
+                    census.march_micros += projection.census.march_micros;
+                }
+                Err(crate::atlas::pair_system::PairRefusal::SeedUnavailable) => {
+                    census.seeds_unavailable += 1;
+                }
+                Err(crate::atlas::pair_system::PairRefusal::NoElimination) => {
+                    census.reduction_refused += 1;
+                }
+                Err(crate::atlas::pair_system::PairRefusal::Projection(_)) => {
+                    census.projection_refused += 1;
+                }
+            }
+        }
+        census
     }
 
     /// The certified SSI verdict of one patch pair by the MEM-1 hull
@@ -15947,18 +16114,34 @@ pub mod membership {
                 median,
                 max,
             ));
-            // LP-ADM-2H certified trace-projection census (LOOK_TRACE only).
-            // The landed patch-level stream carries a fragment-count proxy but
-            // no patch -> ChartProjection projection: the landed `ContactSystem`
-            // is `R^3 -> R^2`, while a patch pair's contact system is `R^4 -> R^3`
-            // and has no landed reduction. No geometric `PairFragment` reaches
-            // the 2C stitcher, so the stitched census is the honest zero with the
-            // blocking stage named; nothing runs without LOOK_TRACE.
-            super::look_trace(&format!(
-                "trace_projection candidate_pairs={} transversal={} projected_traces=0 stitched_components=0 closed_loops=0 charted=0 excluded=0 junction=0 march_us=0 blocking_stage=no_landed_pair_contact_system",
-                candidates.len(),
-                transversal,
-            ));
+            // LP-ADM-2I certified pair-contact projection census (LOOK_TRACE
+            // only). The landed 2H projection needs the `R^3 -> R^2` chart
+            // shape; this runs the certified scalar elimination of the pair's
+            // `R^4 -> R^3` contact system, sources certified seeds from the
+            // landed broad-phase leaf boxes, and records the row-wide stitched
+            // census. Every refusal is counted by its typed class; nothing runs
+            // without LOOK_TRACE and the production verdict is untouched.
+            #[cfg(not(test))]
+            {
+                let census = pair_projection_census(a, b);
+                super::look_trace(&format!(
+                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} march_us={}",
+                    census.candidate_pairs,
+                    census.transversal,
+                    census.projected_traces,
+                    census.stitched_components,
+                    census.closed_loops,
+                    census.charted,
+                    census.excluded,
+                    census.junction,
+                    census.fragments,
+                    census.seeds_certified,
+                    census.seeds_unavailable,
+                    census.reduction_refused,
+                    census.projection_refused,
+                    census.march_micros,
+                ));
+            }
         }
         if sigma < TRANSVERSALITY_MIN {
             return Err(BooleanVolumeRefusal::TransversalityUncertified);
