@@ -131,3 +131,53 @@ names. If the elimination route fails its derivation on the tested
 regime, STOP and record the derivation attempt; do not silently switch
 to generalizing the chart machinery (judgement 1's alternative is an
 owner adjudication, not a worker choice).
+
+## R2 AMENDMENT (orchestrator, 2026-09-17) — per-leaf elimination; the unit-box route is falsified by measurement
+
+Measured at merged HEAD 51aebfa1
+(`loop/results/LP-ADM-2I-CORPUS-CENSUS.json`): ALL 179 transversal
+monocoque pairs refuse `NoElimination` — over the pair's unit parameter
+box, every component's interval `dG_e/dt` contains zero (real spline
+patches' tangents span every axis across the full box), so the
+canonical elimination cannot certify at pair granularity.
+`seeds_certified=0`, `march_us=0`: seeds and marching are never
+reached. The landed r1 machinery is correct and stays; this r2
+re-scopes the WORKING GRANULARITY from the pair's unit box to the
+landed broad-phase leaf boxes.
+
+Fresh dispatch from current HEAD — do NOT continue the r1 branch.
+Consume the LANDED r1 machinery under its landed names; the r1
+elimination/seed/coverage components become per-leaf steps:
+
+1. **Per-leaf elimination.** For each leaf box from the landed
+   `hull_contact_leaf_boxes`, choose the elimination component
+   canonically over THAT leaf's box (first component whose interval
+   partial excludes zero over the leaf box — different leaves may
+   eliminate different components; the choice is per-leaf and recorded
+   in the fragment's evidence). A leaf where no component certifies is
+   a typed-refused leaf (`NoElimination`), counted in the census and
+   skipped — never a pair-level refusal unless EVERY leaf refuses.
+2. **Per-leaf seeds and coverage.** The 2x2 Krawczyk seed solve and the
+   projection coverage run over the leaf's reduced box (MIN_BOX
+   unchanged). Per-leaf walls are recorded; the judgement-5 budget rule
+   now applies to the summed per-leaf walls.
+3. **Cross-leaf joining is certified parametric incidence.** The leaf
+   boxes partition the pair box, so two adjacent leaves' fragments lie
+   on the same contact branch with OVERLAPPING parameter intervals of
+   the reduced coordinates: join them through 2C's `on_curve` incidence
+   with the leaf's parameter interval carried in the endpoint evidence
+   (the landed parametric-incidence rule) — never through proximity.
+   Cross-PAIR joining stays on the landed `SeamIdentity` seam path,
+   unchanged. A leaf whose fragments cannot certify their endpoint
+   intervals refuses typed and is skipped.
+4. **Census honesty.** The row census counts, per class: leaves
+   eliminated, leaves seed-certified, leaves marched, fragments,
+   leaves refused per typed class, pairs fully refused. A row whose
+   every pair fully refuses still reports honestly (zero components is
+   a report, never a loosened rule). The expected honest shape on
+   monocoque is now NON-ZERO: the 2x2-Krawczyk seed solve succeeded on
+   every synthetic fixture, and the leaf boxes are the granularity the
+   certified fragment-count proxy already resolves.
+5. **No other judgement changes.** The reduction derivation, the seed
+   law, the projection-plane convention, the LOOK_TRACE gating, and
+   the determinism discipline stand verbatim from r1.
