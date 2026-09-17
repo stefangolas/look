@@ -62,6 +62,12 @@ pub mod hull;
 /// certified range bounds over them (BIE-001-ARITHMETIC).
 pub mod interval;
 pub mod kernel;
+/// The stage-port protocol between the admission funnel and the certified
+/// megastructure (MEGAPORT-1-PORT-PROTOCOL): the four measured funnel stages as
+/// traits over evidence-level boundary contracts, with static mode selection
+/// and the landed funnel machinery as the default. Contract only — no
+/// megastructure implementation ships here.
+pub mod megaport;
 pub mod meshable;
 pub mod pair_dispatch;
 /// The spline-carrier admission layer (CL-000-SPLINE-ADMIT): the bridge from a
