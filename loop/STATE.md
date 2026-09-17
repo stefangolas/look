@@ -121,6 +121,31 @@ Updated 2026-09-17T00:47Z, operator cycle (HEAD at entry **a77d20d5** = prior op
 >    200-500 LOC with a scope guard; monolith SUPERSEDED (stays as the chain's shared theory
 >    source); stage H (hierarchical flux retirement) deferred until the chain is green. All
 >    anchors hold, lint clean.
+> 10. **OVERNIGHT ADJUDICATION COMPLETE (main session, early 09-17):**
+>    (a) **LOFT-1 r2 LANDED** (b9921bcc; ledger ACCEPTED): r2 fixed the pin + determinism (dev/quick
+>    disagreement was a test-harness scratch-file race); orchestrator semantic merge grafted the
+>    union law onto 2A architecture (SplineLoftBoundary.unified + Gauss fast path); door probes
+>    re-verified on merged HEAD: **f1/floor + f1/diffuser CONSTRUCT, cockpit bit-identical**.
+>    (b) **FHC-B LANDED** (cead77c1) + **PROFILE-1 LANDED** (fb1492a6; ledger fault=PACKET: 1B moved
+>    the suspension rows first blocker past the register-4b cap - the cap mechanism is synthetic-
+>    verified and ready when the rows arrive). (c) **2B/2C/2D CLOSED-OUT-OF-ORDER** (ledger
+>    fault=HARNESS: the depends_on-vs-needs defect dispatched them pre-dep; three parallel contract
+>    vocabularies - machinery preserved on branches 05b07138/c5177de3/2a399230 for rebase).
+>    (d) **Chain 2B-2E BLOCKED on new LP-ADM-2G-GATE-LEMMA (BOOKED, unauthored - the next authoring
+>    task)**: 2A proved the control-hull refinement does NOT resolve ExtremeSlabContaminated
+>    (refined child hulls still reach the base extremes - the lemma genuinely fails); candidates
+>    for the new certified exclusion: interval surface evaluation over sub-boxes, MEM-1 ray
+>    isolation as the per-pair exclusion engine, or slab-aware decomposition.
+>    (e) **Falsified prediction**: the hypercar swept-cell rows (body/chassis/glazing/wheels/
+>    powertrain/interior) STILL refuse E_UNSUPPORTED_ENVELOPE on the LOFT-1 pyd - their extraction
+>    refusals are NOT the floor/diffuser span-mismatch mechanism. Re-classify before authoring.
+>    (f) beam_wing_loft_identity last-ulp golden drift (~4.7e-9 relative) confirmed PRE-EXISTING at
+>    HEAD by the 2A worker (stash test); belongs to an earlier landing; needs honest re-derivation.
+> 11. **MACHINE: commit-exhaustion incident resolved** - 22.8/26.2 GB committed froze rustc (0-CPU
+>    stall) and even git malloc; root cause: pagefile FIXED at 6-12 GB + C:\Dumps holding 10.7 GB
+>    of worker crash dumps; dumps deleted (disk 8.3 -> 23.3 GB, pagefile grew to 27.4 GB ceiling).
+>    RECOMMEND: reboot before the next heavy verify (pagefile fragmentation), close chrome/steam
+>    for long runs.
 > 9. **AWAY PLAN (owner away ~few hours):** LOFT-1 r2 RUNNING (slot 3). Operator: adjudicate r2
 >    when FINISHED - the r2 amendment REQUIRES the new suite green on BOTH dev AND --profile
 >    quick (r1 was rejected for a 4.8x uniform-stack pin regression on dev that the worker's
