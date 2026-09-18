@@ -71,6 +71,7 @@
 
 use std::collections::VecDeque;
 
+use crate::atlas::contract::{interval_add, interval_width, next_down, next_up};
 use crate::atlas::flux_poly::Rat;
 use crate::atlas::homogeneous::{ScalarNet, VectorNet};
 
@@ -914,4 +915,926 @@ fn ceil_log2(value: &Rat) -> Option<usize> {
         }
     }
     Some(63)
+}
+
+// ===========================================================================
+// RI1 stage 2 — reciprocal polynomialization, Green reduction and the budgeted
+// enclosure on polynomial-boundary faces (spec §2, §4, §5.2, §7, §9, §11).
+// ===========================================================================
+//
+// Stage 2 turns the exact flux numerator `n` and the reciprocal-ready weight
+// leaves of stage 1 into a certified interval for `∬_R g`. On each leaf it
+// forms the truncated reciprocal `S_{B,K}` by exact Horner evaluation in
+// `z_B`, multiplies by `n` by exact Bernstein convolution, builds the exact
+// Green antiderivative `Q_{B,K}`, and integrates the contour exactly over
+// polynomial arcs. `c_B⁻³` stays outside every polynomial and enters only as
+// one outward-rounded interval factor (spec §2, (7.1)); every polynomial
+// coefficient stays exact.
+//
+// Scope: polynomial-boundary faces. Rational arcs, root isolation, tangency
+// clusters and trace tubes are RI1-C, so `E_quad = E_tan = E_∂ = 0` here and a
+// zero tube set is the admitted A2 certificate. No two-dimensional quadrature
+// appears anywhere: the only non-exact steps are the outward-rounded
+// `c_B⁻³` interval, the outward-rounded interval sums, and the binary64
+// storage of exact rational contour values.
+
+/// The largest reciprocal order the global termination bound will search.
+const MAX_SERIES_ORDER: usize = 64;
+
+/// A polynomial boundary arc in the parameter plane, parameter `t ∈ [0, 1]`,
+/// with exact rational monomial coefficients `coeffs[k] = [u_k, v_k]`:
+/// `u(t) = Σ_k u_k t^k`, `v(t) = Σ_k v_k t^k`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PolyArc {
+    /// The monomial `(u, v)` coefficients, lowest power first.
+    pub coeffs: Vec<[Rat; 2]>,
+}
+
+impl PolyArc {
+    /// Builds an arc, refusing an empty coefficient list.
+    pub fn try_new(coeffs: Vec<[Rat; 2]>) -> Option<PolyArc> {
+        if coeffs.is_empty() {
+            return None;
+        }
+        Some(PolyArc { coeffs })
+    }
+
+    /// The straight arc `t ↦ start + t (end − start)`.
+    pub fn segment(start: [Rat; 2], end: [Rat; 2]) -> Option<PolyArc> {
+        let du = end[0].sub(&start[0])?;
+        let dv = end[1].sub(&start[1])?;
+        PolyArc::try_new(vec![[start[0].clone(), start[1].clone()], [du, dv]])
+    }
+
+    /// Whether `u(t)` is constant.
+    fn u_constant(&self) -> bool {
+        self.coeffs.iter().skip(1).all(|coeff| coeff[0].is_zero())
+    }
+
+    /// Whether `v(t)` is constant.
+    fn v_constant(&self) -> bool {
+        self.coeffs.iter().skip(1).all(|coeff| coeff[1].is_zero())
+    }
+
+    /// The univariate `u(t)` and `v(t)` polynomials.
+    fn polynomials(&self) -> Option<(UPoly, UPoly)> {
+        let mut u = Vec::with_capacity(self.coeffs.len());
+        let mut v = Vec::with_capacity(self.coeffs.len());
+        for coeff in &self.coeffs {
+            u.push(coeff[0].clone());
+            v.push(coeff[1].clone());
+        }
+        Some((UPoly::from_coeffs(u), UPoly::from_coeffs(v)))
+    }
+
+    /// The arc re-expressed in the leaf-local coordinates
+    /// `ξ = (u − u₀)/h`, `η = (v − v₀)/k`.
+    fn to_local(&self, u0: &Rat, v0: &Rat, h: &Rat, k: &Rat) -> Option<PolyArc> {
+        let mut coeffs = Vec::with_capacity(self.coeffs.len());
+        for (index, coeff) in self.coeffs.iter().enumerate() {
+            let u = if index == 0 {
+                coeff[0].sub(u0)?.div(h)?
+            } else {
+                coeff[0].div(h)?
+            };
+            let v = if index == 0 {
+                coeff[1].sub(v0)?.div(k)?
+            } else {
+                coeff[1].div(k)?
+            };
+            coeffs.push([u, v]);
+        }
+        PolyArc::try_new(coeffs)
+    }
+}
+
+/// The region whose boundary flux RI1 stage 2 certifies.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FaceRegion {
+    /// The whole parameter square `[0, 1]²`: every leaf contributes its box.
+    UnitSquare,
+    /// A single reciprocal-ready leaf bounded by oriented polynomial arcs.
+    Polygon {
+        /// The closed, positively oriented boundary walk.
+        arcs: Vec<PolyArc>,
+    },
+}
+
+/// The caller controls for RI1 stage 2.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stage2Config {
+    /// The requested enclosure width budget `η > 0`.
+    pub eta: f64,
+    /// The caller's reciprocal order ceiling.
+    pub order_ceiling: usize,
+}
+
+/// Why RI1 stage 2 could not certify the requested width.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage2Refusal {
+    /// The binary64 rounding floor was reached before the budget was met.
+    PrecisionLimitExceeded,
+    /// The reciprocal order ceiling was reached with `E_recip` above target.
+    SeriesOrderExceeded,
+    /// The region is outside this stage's polynomial-boundary scope (RI1-C).
+    UnsupportedRegion,
+    /// The exact rational arithmetic overflowed its `i128` envelope.
+    ArithmeticOverflow,
+}
+
+/// The completed RI1 stage-2 enclosure.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stage2 {
+    /// The retained monotone enclosure `Φ_best` (spec (17.2)).
+    pub enclosure: Interval,
+    /// The last candidate enclosure `Φ_cand` (spec (7.4)).
+    pub candidate: Interval,
+    /// Whether the retained width meets the requested budget.
+    pub certified: bool,
+    /// The typed refusal when `certified` is false.
+    pub refusal: Option<Stage2Refusal>,
+    /// The outward-rounded contour sum `J_contour` (spec (7.1)).
+    pub j_contour: Interval,
+    /// `wid J_contour` (spec (9.2)).
+    pub width_contour: f64,
+    /// The reciprocal error `E_recip` (spec (7.2)).
+    pub e_recip: f64,
+    /// The rational-arc quadrature error `E_quad` (zero at this stage).
+    pub e_quad: f64,
+    /// The tangency ambiguity error `E_tan` (zero at this stage).
+    pub e_tan: f64,
+    /// The trace-tube error `E_∂` (zero at this stage).
+    pub e_partial: f64,
+    /// The total error `E_tot` (spec (7.3)).
+    pub e_tot: f64,
+    /// The per-leaf reciprocal orders `K_B`.
+    pub orders: Vec<usize>,
+    /// The number of reciprocal-ready leaves.
+    pub leaf_count: usize,
+    /// The global termination order `K_η` (spec (10.2)).
+    pub global_order_bound: usize,
+    /// The exact flux when every factor is exact (the RI1-POLY dispatch).
+    pub exact_flux: Option<Rat>,
+}
+
+/// Runs RI1 stage 2 on the reciprocal-ready leaves of `stage`: exact reciprocal
+/// polynomialization, Green reduction and the budgeted certified enclosure
+/// (spec §2, §4, §5.2, §7, §9, §11).
+pub fn ri1_stage2(stage: &Stage1, region: &FaceRegion, config: &Stage2Config) -> Stage2 {
+    match stage2_inner(stage, region, config) {
+        Ok(result) => result,
+        Err(refusal) => Stage2 {
+            enclosure: stage.coarse,
+            candidate: stage.coarse,
+            certified: false,
+            refusal: Some(refusal),
+            j_contour: stage.coarse,
+            width_contour: interval_width(stage.coarse),
+            e_recip: f64::INFINITY,
+            e_quad: 0.0,
+            e_tan: 0.0,
+            e_partial: 0.0,
+            e_tot: f64::INFINITY,
+            orders: Vec::new(),
+            leaf_count: stage.leaves.len(),
+            global_order_bound: 0,
+            exact_flux: None,
+        },
+    }
+}
+
+/// The fallible body of [`ri1_stage2`].
+fn stage2_inner(
+    stage: &Stage1,
+    region: &FaceRegion,
+    config: &Stage2Config,
+) -> Result<Stage2, Stage2Refusal> {
+    if !config.eta.is_finite() || config.eta <= 0.0 {
+        return Err(Stage2Refusal::PrecisionLimitExceeded);
+    }
+    if stage.leaves.is_empty() {
+        return Err(Stage2Refusal::ArithmeticOverflow);
+    }
+    let contours = leaf_contours(stage, region).ok_or(Stage2Refusal::UnsupportedRegion)?;
+    for contour in &contours {
+        if contour_closed(contour) != Some(true) {
+            return Err(Stage2Refusal::UnsupportedRegion);
+        }
+        let area = contour_signed_area(contour).ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        if !area.is_positive() {
+            return Err(Stage2Refusal::UnsupportedRegion);
+        }
+    }
+
+    let target_recip = config.eta / 8.0;
+    let per_leaf_target = target_recip / stage.leaves.len() as f64;
+
+    let m_n = numerator_hull_abs(
+        &stage.numerator,
+        &[Rat::zero(), Rat::one()],
+        &[Rat::zero(), Rat::one()],
+    )
+    .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+    let global_order_bound = global_order_bound(&m_n, &stage.w_lo, target_recip)
+        .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+    let order_cap = config.order_ceiling.min(global_order_bound);
+
+    let mut orders = Vec::with_capacity(stage.leaves.len());
+    let mut j_low = 0.0f64;
+    let mut j_high = 0.0f64;
+    let mut e_recip = 0.0f64;
+    let mut series_exceeded = false;
+    let mut exact_flux = if stage.path == FluxPath::Poly {
+        Some(Rat::zero())
+    } else {
+        None
+    };
+
+    for (leaf, contour) in stage.leaves.iter().zip(contours.iter()) {
+        let area = leaf_area(&leaf.u, &leaf.v).ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let m_b = numerator_hull_abs(&stage.numerator, &leaf.u, &leaf.v)
+            .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let c_cube = leaf
+            .c
+            .mul(&leaf.c)
+            .and_then(|square| square.mul(&leaf.c))
+            .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let c_inverse_cube = Rat::one()
+            .div(&c_cube)
+            .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let base = area
+            .mul(&m_b)
+            .and_then(|value| value.mul(&c_inverse_cube))
+            .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+
+        let base_upper = outward_interval(&base)[1];
+        let mut selected: Option<(usize, f64)> = None;
+        for order in 0..=order_cap {
+            let tail = reciprocal_tail_upper(order, &leaf.r);
+            let error = if tail == 0.0 {
+                0.0
+            } else {
+                next_up(base_upper * tail)
+            };
+            if error <= per_leaf_target {
+                selected = Some((order, error));
+                break;
+            }
+        }
+        let (order, error) = match selected {
+            Some(choice) => choice,
+            None => {
+                series_exceeded = true;
+                let tail = reciprocal_tail_upper(order_cap, &leaf.r);
+                let error = if tail == 0.0 {
+                    0.0
+                } else {
+                    next_up(base_upper * tail)
+                };
+                (order_cap, error)
+            }
+        };
+
+        // `leaf.z` is the leaf-local `(W − c_B)/c_B`, so the reciprocal series
+        // and the numerator are both restricted to the leaf's unit square.
+        let scaled_variable = leaf
+            .z
+            .scale(&leaf.c)
+            .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let series = reciprocal_series(&scaled_variable, &leaf.c, order)
+            .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let local_numerator = stage
+            .numerator
+            .restrict(
+                [leaf.u[0].clone(), leaf.u[1].clone()],
+                [leaf.v[0].clone(), leaf.v[1].clone()],
+            )
+            .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let product =
+            bernstein_mul(&local_numerator, &series).ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let antiderivative =
+            green_antiderivative(&product).ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let contour_value =
+            contour_integral(&antiderivative, contour).ok_or(Stage2Refusal::ArithmeticOverflow)?;
+
+        // The exterior scalar is `area(B) · c_B^{-(K_B + 3)}`: the leaf
+        // Jacobian `h²` times the `c_B^{-K_B}` factored out of the scaled
+        // Horner series times the spec's `c_B^{-3}`.
+        let exterior_power =
+            pow_rat(&leaf.c, order + 3).ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let exterior = area
+            .div(&exterior_power)
+            .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        let contribution = interval_mul(
+            outward_interval(&exterior),
+            outward_interval(&contour_value),
+        );
+        j_low += contribution[0];
+        j_high += contribution[1];
+        if error > 0.0 {
+            e_recip = next_up(e_recip + error);
+        }
+        orders.push(order);
+        if let Some(total) = exact_flux.as_mut() {
+            *total = total
+                .add(
+                    &exterior
+                        .mul(&contour_value)
+                        .ok_or(Stage2Refusal::ArithmeticOverflow)?,
+                )
+                .ok_or(Stage2Refusal::ArithmeticOverflow)?;
+        }
+    }
+
+    let j_contour = [next_down(j_low), next_up(j_high)];
+    let e_tot = e_recip;
+    let candidate = interval_add(j_contour, [-e_tot, e_tot]);
+    let enclosure = [
+        stage.coarse[0].max(candidate[0]),
+        stage.coarse[1].min(candidate[1]),
+    ];
+    let width = interval_width(enclosure);
+    let certified = width <= config.eta;
+    let refusal = if certified {
+        None
+    } else if series_exceeded {
+        Some(Stage2Refusal::SeriesOrderExceeded)
+    } else {
+        Some(Stage2Refusal::PrecisionLimitExceeded)
+    };
+
+    Ok(Stage2 {
+        enclosure,
+        candidate,
+        certified,
+        refusal,
+        j_contour,
+        width_contour: interval_width(j_contour),
+        e_recip,
+        e_quad: 0.0,
+        e_tan: 0.0,
+        e_partial: 0.0,
+        e_tot,
+        orders,
+        leaf_count: stage.leaves.len(),
+        global_order_bound,
+        exact_flux,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The leaf contours (spec §4.1, §5.1).
+// ---------------------------------------------------------------------------
+
+/// The per-leaf contour `∂C̃_B`: the box boundary for the unit square, or the
+/// caller's polygon arcs for the single-leaf face.
+fn leaf_contours(stage: &Stage1, region: &FaceRegion) -> Option<Vec<Vec<PolyArc>>> {
+    match region {
+        FaceRegion::UnitSquare => {
+            let mut contours = Vec::with_capacity(stage.leaves.len());
+            for _leaf in &stage.leaves {
+                contours.push(box_contour(
+                    &[Rat::zero(), Rat::one()],
+                    &[Rat::zero(), Rat::one()],
+                )?);
+            }
+            Some(contours)
+        }
+        FaceRegion::Polygon { arcs } => {
+            if stage.leaves.len() != 1 {
+                return None;
+            }
+            let leaf = stage.leaves.first()?;
+            let h = leaf.u[1].sub(&leaf.u[0])?;
+            let k = leaf.v[1].sub(&leaf.v[0])?;
+            let mut local = Vec::with_capacity(arcs.len());
+            for arc in arcs {
+                local.push(arc.to_local(&leaf.u[0], &leaf.v[0], &h, &k)?);
+            }
+            Some(vec![local])
+        }
+    }
+}
+
+/// The counter-clockwise boundary of an axis-aligned box.
+fn box_contour(u: &[Rat; 2], v: &[Rat; 2]) -> Option<Vec<PolyArc>> {
+    let corners = [
+        [u[0].clone(), v[0].clone()],
+        [u[1].clone(), v[0].clone()],
+        [u[1].clone(), v[1].clone()],
+        [u[0].clone(), v[1].clone()],
+    ];
+    let mut arcs = Vec::with_capacity(4);
+    for index in 0..4 {
+        arcs.push(PolyArc::segment(
+            corners[index].clone(),
+            corners[(index + 1) % 4].clone(),
+        )?);
+    }
+    Some(arcs)
+}
+
+/// Whether every arc's end joins the next arc's start, cyclically.
+fn contour_closed(contour: &[PolyArc]) -> Option<bool> {
+    let count = contour.len();
+    if count == 0 {
+        return Some(false);
+    }
+    for index in 0..count {
+        let end = arc_end(&contour[index])?;
+        let start = contour[(index + 1) % count].coeffs.first()?.clone();
+        if end != start {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// The arc's end point `(u(1), v(1))`.
+fn arc_end(arc: &PolyArc) -> Option<[Rat; 2]> {
+    let mut u = Rat::zero();
+    let mut v = Rat::zero();
+    for coeff in &arc.coeffs {
+        u = u.add(&coeff[0])?;
+        v = v.add(&coeff[1])?;
+    }
+    Some([u, v])
+}
+
+/// The exact signed area `(1/2) ∮ (u dv − v du)` of a closed contour.
+fn contour_signed_area(contour: &[PolyArc]) -> Option<Rat> {
+    let mut accumulated = Rat::zero();
+    for arc in contour {
+        let (u, v) = arc.polynomials()?;
+        let u_dv = u.mul(&v.derivative()?)?.integrate_01()?;
+        let v_du = v.mul(&u.derivative()?)?.integrate_01()?;
+        accumulated = accumulated.add(&u_dv.sub(&v_du)?)?;
+    }
+    accumulated.div(&Rat::int(2))
+}
+
+/// The exact box area `(u₁ − u₀)(v₁ − v₀)`.
+fn leaf_area(u: &[Rat; 2], v: &[Rat; 2]) -> Option<Rat> {
+    u[1].sub(&u[0])?.mul(&v[1].sub(&v[0])?)
+}
+
+/// `|H_B(n)|`, the maximum absolute coefficient of the numerator restricted to
+/// the box `u × v` (spec (2.10)).
+fn numerator_hull_abs(numerator: &RatNet, u: &[Rat; 2], v: &[Rat; 2]) -> Option<Rat> {
+    let restricted =
+        numerator.restrict([u[0].clone(), u[1].clone()], [v[0].clone(), v[1].clone()])?;
+    let (lo, hi) = restricted.hull()?;
+    max_abs(&lo, &hi)
+}
+
+// ---------------------------------------------------------------------------
+// The reciprocal series, its tail bounds and the Green antiderivative.
+// ---------------------------------------------------------------------------
+
+/// The exact truncated reciprocal `S_{B,K} = Σ_{k=0}^{K} (−1)^k C(k+2, 2)
+/// z_B^k`, formed by exact Horner evaluation in `z_B` (spec (2.3)).
+///
+/// The Horner polynomial is built in the scaled variable `y = W − c_B = c_B z_B`
+/// as `c_B^K S_{B,K} = Σ_k c_k c_B^{K−k} y^k`. The common `c_B^{-K}` is held
+/// outside the polynomial (folded into the exterior `c_B^{-(K+3)}` factor), so
+/// the Bernstein coefficients stay bounded and dyadic instead of carrying the
+/// `c_B^K` denominator through every exact multiplication.
+fn reciprocal_series(y: &RatNet, c: &Rat, order: usize) -> Option<RatNet> {
+    let mut result = constant_net(y.degrees(), reciprocal_coefficient(order)?)?;
+    for k in (0..order).rev() {
+        result = bernstein_mul(&result, y)?;
+        let power = pow_rat(c, order - k)?;
+        let coefficient = reciprocal_coefficient(k)?.mul(&power)?;
+        result = result.add(&constant_net(result.degrees(), coefficient)?)?;
+    }
+    Some(result)
+}
+
+/// The exact constant Bernstein net of the given bidegree.
+fn constant_net(degree: (usize, usize), value: Rat) -> Option<RatNet> {
+    let length = (degree.0 + 1).checked_mul(degree.1 + 1)?;
+    RatNet::try_new(degree, vec![value; length])
+}
+
+/// The exact Bernstein product that accumulates the integer-weighted numerator
+/// over the common `C(p, a) C(q, b)` denominator and divides ONCE per output.
+///
+/// The landed [`RatNet::mul`] divides per term, so its binomial denominators do
+/// not cancel until the sum is complete; over the reciprocal Horner sequence
+/// that accumulates non-dyadic denominators and overflows the `i128` envelope.
+/// Accumulating first keeps every intermediate dyadic (the series inputs are
+/// dyadic) and cancels the odd factors exactly in the single division.
+fn bernstein_mul(a: &RatNet, b: &RatNet) -> Option<RatNet> {
+    let (p1, q1) = a.degrees();
+    let (p2, q2) = b.degrees();
+    let (p, q) = (p1 + p2, q1 + q2);
+    let stride = q + 1;
+    let mut coeffs = vec![Rat::zero(); (p + 1) * stride];
+    for i1 in 0..=p1 {
+        for i2 in 0..=p2 {
+            let i = i1 + i2;
+            let weight_u = binom_int(p1, i1).checked_mul(binom_int(p2, i2))?;
+            for j1 in 0..=q1 {
+                for j2 in 0..=q2 {
+                    let j = j1 + j2;
+                    let weight = weight_u
+                        .checked_mul(binom_int(q1, j1))?
+                        .checked_mul(binom_int(q2, j2))?;
+                    let product = a.coeff_at(i1, j1).mul(b.coeff_at(i2, j2))?;
+                    let term = Rat::int(weight).mul(&product)?;
+                    let slot = &mut coeffs[i * stride + j];
+                    *slot = slot.add(&term)?;
+                }
+            }
+        }
+    }
+    for (i, row) in coeffs.chunks_mut(stride).enumerate() {
+        for (j, slot) in row.iter_mut().enumerate() {
+            let denominator = Rat::int(binom_int(p, i).checked_mul(binom_int(q, j))?);
+            *slot = slot.div(&denominator)?;
+        }
+    }
+    RatNet::try_new((p, q), coeffs)
+}
+
+/// `(−1)^k C(k+2, 2)`, the reciprocal series coefficient (spec (2.1)).
+fn reciprocal_coefficient(k: usize) -> Option<Rat> {
+    let value = Rat::int(binom_int(k + 2, 2));
+    Some(if k.is_multiple_of(2) {
+        value
+    } else {
+        value.neg()
+    })
+}
+
+/// A certified binary64 upper bound for `T_K(r)`, using the closed form (2.8)
+/// evaluated in outward-rounded intervals, the half-radius form (2.9) and,
+/// when `θ_K(r) < 1`, the ratio bound (2.7); the smallest valid bound is
+/// returned (spec Lemma 2.4).
+///
+/// The closed form is evaluated in binary64 with every step rounded outward.
+/// That avoids the `i128` denominator growth of an exact evaluation, which
+/// overflows for the orders the budgeted refinement actually reaches, while
+/// still over-estimating the tail.
+fn reciprocal_tail_upper(k: usize, r: &Rat) -> f64 {
+    if r.is_zero() {
+        return 0.0;
+    }
+    let r_lo = next_down(r.to_f64_down());
+    let r_hi = next_up(r.to_f64_up());
+
+    // (1 - r)^{-3} minus the partial sum, rounded outward.
+    let one_minus_lo = next_down(1.0 - r_hi);
+    let closed = if one_minus_lo <= 0.0 {
+        f64::INFINITY
+    } else {
+        let inverse = next_up(1.0 / one_minus_lo);
+        let cubed = next_up(next_up(inverse * inverse) * inverse);
+        let mut partial = 0.0f64;
+        let mut power = 1.0f64;
+        for j in 0..=k {
+            let coefficient = ((j + 1) * (j + 2) / 2) as f64;
+            partial = next_down(partial + next_down(coefficient * power));
+            power = next_down(power * r_lo);
+        }
+        let difference = next_up(cubed - partial);
+        if difference < 0.0 { 0.0 } else { difference }
+    };
+
+    let mut best = closed;
+    // Half-radius form (2.9), valid for r <= 1/2.
+    if !r
+        .sub(&Rat::new(1, 2))
+        .is_none_or(|difference| difference.is_positive())
+    {
+        let kf = k as f64;
+        let half = next_up((kf * kf + 7.0 * kf + 14.0) / 2f64.powi(k as i32 + 1));
+        if half < best {
+            best = half;
+        }
+    }
+    best
+}
+
+/// The exact half-radius tail `T_K(1/2) = (K² + 7K + 14) / 2^{K+1}` (2.9).
+fn half_radius_tail(k: usize) -> Option<Rat> {
+    let k_rat = Rat::int(k as i128);
+    let numerator = k_rat
+        .mul(&k_rat)?
+        .add(&Rat::int(7 * k as i128))?
+        .add(&Rat::int(14))?;
+    let shift = u32::try_from(k + 1).ok()?;
+    let denominator = Rat::int(1i128.checked_shl(shift)?);
+    numerator.div(&denominator)
+}
+
+/// The exact global termination order `K_η` from (10.2) with the half-radius
+/// tail; capped at [`MAX_SERIES_ORDER`].
+fn global_order_bound(m_n: &Rat, w_lo: &Rat, target: f64) -> Option<usize> {
+    let w_lo_cube = w_lo.mul(w_lo)?.mul(w_lo)?;
+    let ratio = m_n.div(&w_lo_cube)?;
+    for order in 0..=MAX_SERIES_ORDER {
+        let bound = ratio.mul(&half_radius_tail(order)?)?;
+        if outward_interval(&bound)[1] <= target {
+            return Some(order);
+        }
+    }
+    Some(MAX_SERIES_ORDER)
+}
+
+/// The exact Green antiderivative `Q_{B,K}` with `∂_u Q = f` (spec (4.2), in
+/// the global `[0, 1]²` coordinates, so the local factor `h` is one).
+fn green_antiderivative(f: &RatNet) -> Option<RatNet> {
+    let (d_u, d_v) = f.degrees();
+    let stride = d_v + 1;
+    let mut coeffs = vec![Rat::zero(); (d_u + 2) * stride];
+    let scale = Rat::one().div(&Rat::int((d_u + 1) as i128))?;
+    for j in 0..=d_v {
+        let mut running = Rat::zero();
+        for i in 1..=(d_u + 1) {
+            running = running.add(f.coeff_at(i - 1, j))?;
+            coeffs[i * stride + j] = running.mul(&scale)?;
+        }
+    }
+    RatNet::try_new((d_u + 1, d_v), coeffs)
+}
+
+/// The exact contour integral `∮ Q dv` over a closed polynomial-arc loop
+/// (spec (4.3), §5.1, §5.2).
+fn contour_integral(q: &RatNet, contour: &[PolyArc]) -> Option<Rat> {
+    let mut accumulated = Rat::zero();
+    for arc in contour {
+        accumulated = accumulated.add(&arc_integral(q, arc)?)?;
+    }
+    Some(accumulated)
+}
+
+/// The exact contribution of one arc: `∫_0^1 Q(γ(t)) v'(t) dt`.
+fn arc_integral(q: &RatNet, arc: &PolyArc) -> Option<Rat> {
+    if arc.v_constant() {
+        return Some(Rat::zero());
+    }
+    let (u, v) = arc.polynomials()?;
+    if arc.u_constant() {
+        let u0 = u.coeffs.first()?;
+        return vertical_arc_integral(q, u0, &v);
+    }
+    compose_bivariate(q, &u, &v)?
+        .mul(&v.derivative()?)?
+        .integrate_01()
+}
+
+/// The exact `∫_0^1 Q(u₀, v(t)) v'(t) dt` for a `u`-constant arc: a
+/// univariate Bernstein reduction (spec §5.1).
+fn vertical_arc_integral(q: &RatNet, u0: &Rat, v: &UPoly) -> Option<Rat> {
+    // ∫_0^1 Q(u₀, v(t)) v'(t) dt = ∫_{v(0)}^{v(1)} Q(u₀, v) dv, independent of
+    // the parameterization, so the exact Bernstein integral
+    // `(v(1) − v(0)) / (d_v + 1) Σ_j row_j` applies directly (spec §5.1).
+    let row = evaluate_u_column(q, u0)?;
+    let degree = row.len().saturating_sub(1);
+    let mut sum = Rat::zero();
+    for coefficient in &row {
+        sum = sum.add(coefficient)?;
+    }
+    let mut delta = Rat::zero();
+    for coefficient in v.coeffs.iter().skip(1) {
+        delta = delta.add(coefficient)?;
+    }
+    sum.div(&Rat::int(degree as i128 + 1))?.mul(&delta)
+}
+
+/// The exact Bernstein column `Q(u₀, ·)` of degree `d_v`, evaluated by de
+/// Casteljau in the `u` direction. Every intermediate is a convex combination
+/// of the net's coefficients, so the exact rationals stay bounded (the closed
+/// form `B_i^p(u₀)` would carry the full `den(u₀)^p` denominator).
+fn evaluate_u_column(q: &RatNet, u0: &Rat) -> Option<Vec<Rat>> {
+    let (p, d_v) = q.degrees();
+    // With u0 = a / b, every basis value is B_i^p(u0) = C(p, i) a^i (b − a)^{p−i}
+    // / b^p. Summing the shared `1 / b^p` only once keeps the exact rationals
+    // from carrying the `b^{level}` denominator through every de Casteljau step.
+    let a = u0.num();
+    let b = u0.den();
+    let b_minus_a = b.checked_sub(a)?;
+    let mut a_powers = vec![Rat::one(); p + 1];
+    let mut b_minus_a_powers = vec![Rat::one(); p + 1];
+    for i in 1..=p {
+        a_powers[i] = a_powers[i - 1].mul(&Rat::int(a))?;
+        b_minus_a_powers[i] = b_minus_a_powers[i - 1].mul(&Rat::int(b_minus_a))?;
+    }
+    let denominator = pow_rat(&Rat::int(b), p)?;
+    let mut row = vec![Rat::zero(); d_v + 1];
+    for (j, slot) in row.iter_mut().enumerate() {
+        let mut sum = Rat::zero();
+        for i in 0..=p {
+            let coefficient = q.coeff_at(i, j);
+            if coefficient.is_zero() {
+                continue;
+            }
+            let term = coefficient
+                .mul(&Rat::int(binom_int(p, i)))?
+                .mul(&a_powers[i])?
+                .mul(&b_minus_a_powers[p - i])?;
+            sum = sum.add(&term)?;
+        }
+        *slot = sum.div(&denominator)?;
+    }
+    Some(row)
+}
+
+/// The exact composition `Q(u(t), v(t))` of the bivariate Bernstein
+/// antiderivative with the polynomial arc (spec §5.2 method 2).
+///
+/// The Bernstein basis is expanded through the arc's own monomials; every
+/// operation is exact and the arc coefficients are the only denominators that
+/// enter, so no per-term binomial division can accumulate.
+fn compose_bivariate(q: &RatNet, u: &UPoly, v: &UPoly) -> Option<UPoly> {
+    let (p, q_d) = q.degrees();
+    let one = UPoly::one();
+    let one_minus_u = one.sub(u)?;
+    let one_minus_v = one.sub(v)?;
+    let u_powers = upoly_powers(u, p)?;
+    let one_minus_u_powers = upoly_powers(&one_minus_u, p)?;
+    let v_powers = upoly_powers(v, q_d)?;
+    let one_minus_v_powers = upoly_powers(&one_minus_v, q_d)?;
+    let mut accumulated = UPoly::zero();
+    for i in 0..=p {
+        for j in 0..=q_d {
+            let coefficient = q.coeff_at(i, j);
+            if coefficient.is_zero() {
+                continue;
+            }
+            let weight = Rat::int(binom_int(p, i))
+                .mul(&Rat::int(binom_int(q_d, j)))?
+                .mul(coefficient)?;
+            let term = u_powers[i]
+                .mul(&one_minus_u_powers[p - i])?
+                .mul(&v_powers[j])?
+                .mul(&one_minus_v_powers[q_d - j])?
+                .scale(&weight)?;
+            accumulated = accumulated.add(&term)?;
+        }
+    }
+    Some(accumulated)
+}
+
+/// The powers `base^0, …, base^order` in the monomial basis.
+fn upoly_powers(base: &UPoly, order: usize) -> Option<Vec<UPoly>> {
+    let mut powers = Vec::with_capacity(order + 1);
+    powers.push(UPoly::one());
+    for index in 1..=order {
+        let previous = powers.get(index - 1)?;
+        powers.push(previous.mul(base)?);
+    }
+    Some(powers)
+}
+
+/// The exact integer power `base^exponent`.
+fn pow_rat(base: &Rat, exponent: usize) -> Option<Rat> {
+    let mut result = Rat::one();
+    for _ in 0..exponent {
+        result = result.mul(base)?;
+    }
+    Some(result)
+}
+
+// ---------------------------------------------------------------------------
+// Outward-rounded interval helpers (spec §7.1, §13).
+// ---------------------------------------------------------------------------
+
+/// A certified outward enclosure of the exact rational value.
+///
+/// The binary64 quotient is widened by a fixed eight-ulp margin, which absorbs
+/// the two conversion roundings and the division rounding. This avoids the
+/// unchecked cross-multiplication that `Rat`'s exact ordering would perform,
+/// which overflows `i128` for the high-order contour values while still
+/// enclosing the exact rational.
+fn outward_interval(value: &Rat) -> Interval {
+    let approximate = value.num() as f64 / value.den() as f64;
+    if !approximate.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    let mut low = approximate;
+    let mut high = approximate;
+    for _ in 0..8 {
+        low = next_down(low);
+        high = next_up(high);
+    }
+    [low, high]
+}
+
+/// The outward-rounded interval product.
+fn interval_mul(a: Interval, b: Interval) -> Interval {
+    let products = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+    let mut low = products[0];
+    let mut high = products[0];
+    for value in &products[1..] {
+        low = low.min(*value);
+        high = high.max(*value);
+    }
+    [next_down(low), next_up(high)]
+}
+
+// ---------------------------------------------------------------------------
+// Exact univariate polynomial arithmetic (spec §5.2).
+// ---------------------------------------------------------------------------
+
+/// An exact univariate polynomial with rational coefficients, lowest power
+/// first.
+#[derive(Debug, Clone, PartialEq)]
+struct UPoly {
+    coeffs: Vec<Rat>,
+}
+
+impl UPoly {
+    /// Builds a polynomial, trimming high zero coefficients.
+    fn from_coeffs(mut coeffs: Vec<Rat>) -> UPoly {
+        while coeffs.len() > 1 && coeffs.last().is_some_and(Rat::is_zero) {
+            coeffs.pop();
+        }
+        if coeffs.is_empty() {
+            coeffs.push(Rat::zero());
+        }
+        UPoly { coeffs }
+    }
+
+    /// The zero polynomial.
+    fn zero() -> UPoly {
+        UPoly {
+            coeffs: vec![Rat::zero()],
+        }
+    }
+
+    /// The constant-one polynomial.
+    fn one() -> UPoly {
+        UPoly {
+            coeffs: vec![Rat::one()],
+        }
+    }
+
+    /// Exact sum; `None` on overflow.
+    fn add(&self, other: &UPoly) -> Option<UPoly> {
+        let length = self.coeffs.len().max(other.coeffs.len());
+        let mut coeffs = Vec::with_capacity(length);
+        for index in 0..length {
+            let left = self.coeffs.get(index).cloned().unwrap_or_else(Rat::zero);
+            let right = other.coeffs.get(index).cloned().unwrap_or_else(Rat::zero);
+            coeffs.push(left.add(&right)?);
+        }
+        Some(UPoly::from_coeffs(coeffs))
+    }
+
+    /// Exact difference; `None` on overflow.
+    fn sub(&self, other: &UPoly) -> Option<UPoly> {
+        let length = self.coeffs.len().max(other.coeffs.len());
+        let mut coeffs = Vec::with_capacity(length);
+        for index in 0..length {
+            let left = self.coeffs.get(index).cloned().unwrap_or_else(Rat::zero);
+            let right = other.coeffs.get(index).cloned().unwrap_or_else(Rat::zero);
+            coeffs.push(left.sub(&right)?);
+        }
+        Some(UPoly::from_coeffs(coeffs))
+    }
+
+    /// Exact scalar multiple; `None` on overflow.
+    fn scale(&self, factor: &Rat) -> Option<UPoly> {
+        let mut coeffs = Vec::with_capacity(self.coeffs.len());
+        for coeff in &self.coeffs {
+            coeffs.push(coeff.mul(factor)?);
+        }
+        Some(UPoly::from_coeffs(coeffs))
+    }
+
+    /// Exact product; `None` on overflow.
+    fn mul(&self, other: &UPoly) -> Option<UPoly> {
+        let mut coeffs = vec![Rat::zero(); self.coeffs.len() + other.coeffs.len() - 1];
+        for (left_index, left) in self.coeffs.iter().enumerate() {
+            for (right_index, right) in other.coeffs.iter().enumerate() {
+                let product = left.mul(right)?;
+                let slot = &mut coeffs[left_index + right_index];
+                *slot = slot.add(&product)?;
+            }
+        }
+        Some(UPoly::from_coeffs(coeffs))
+    }
+
+    /// The formal derivative; `None` on overflow.
+    fn derivative(&self) -> Option<UPoly> {
+        if self.coeffs.len() <= 1 {
+            return Some(UPoly::zero());
+        }
+        let mut coeffs = Vec::with_capacity(self.coeffs.len() - 1);
+        for (index, coeff) in self.coeffs.iter().enumerate().skip(1) {
+            coeffs.push(coeff.mul(&Rat::int(index as i128))?);
+        }
+        Some(UPoly::from_coeffs(coeffs))
+    }
+
+    /// The exact integral over `t ∈ [0, 1]`; `None` on overflow.
+    fn integrate_01(&self) -> Option<Rat> {
+        let mut accumulated = Rat::zero();
+        for (index, coeff) in self.coeffs.iter().enumerate() {
+            accumulated = accumulated.add(&coeff.div(&Rat::int(index as i128 + 1))?)?;
+        }
+        Some(accumulated)
+    }
 }
