@@ -66,7 +66,7 @@ mod atlas {
 
 use atlas::characteristic::{
     BoundaryOutcome, Box4, CharacteristicConfig, CharacteristicPair, CriticalOutcome, Point4,
-    SeedRefusal, boundary_seeds, interior_critical_seeds, seed_pair,
+    SeedRefusal, boundary_seeds, interior_critical_seeds, measure_psi_route_boxes, seed_pair,
 };
 use atlas::chart_inclusion::Interval;
 use atlas::contract::{next_down, next_up};
@@ -579,8 +579,18 @@ fn psi_route_box_counts_are_recorded() {
         outcome.boxes_expanded > 0,
         "the expanded route must be measured"
     );
+    // The production counters (first-success dovetail) and the reproducible
+    // full-dovetail measurement of both routes.
+    let measurement = CharacteristicConfig {
+        samples: 5,
+        direction_base_budget: 1,
+        ..CharacteristicConfig::default()
+    };
+    let (minors, expanded) = measure_psi_route_boxes(&bump(), &unit(), measurement);
+    assert!(minors > 0, "the minors route must be measured");
+    assert!(expanded > 0, "the expanded route must be measured");
     println!(
-        "PSI_ROUTE_BOXES minors={} expanded={} directions={}",
-        outcome.boxes_minors, outcome.boxes_expanded, outcome.directions_tried
+        "PSI_ROUTE_BOXES production_minors={} production_expanded={} directions={} full_minors={} full_expanded={}",
+        outcome.boxes_minors, outcome.boxes_expanded, outcome.directions_tried, minors, expanded
     );
 }

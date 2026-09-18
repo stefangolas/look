@@ -533,6 +533,27 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
     }
 }
 
+/// The §18.4 measurement harness: runs EVERY dovetail direction to exhaustion
+/// (no early-success stop) and returns the summed candidate-box counts of the
+/// two `psi_a` routes, `(minors, expanded)`. Measurement only; the seed stage
+/// never consumes it.
+pub fn measure_psi_route_boxes<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> (usize, usize) {
+    let mut minors = 0usize;
+    let mut expanded = 0usize;
+    for (index, direction) in dovetail_directions().iter().enumerate() {
+        let budget = (config.direction_base_budget << index.min(6)).max(1);
+        let (_, used_expanded, used_minors) =
+            solve_direction(pair, cell, *direction, budget, config);
+        expanded += used_expanded;
+        minors += used_minors;
+    }
+    (minors, expanded)
+}
+
 /// The full per-carrier-cell seed stage: boundary seeds first, then the
 /// loop-free early exit, then the interior critical solve, then the
 /// exhaustiveness accounting (spec §6, §16).
