@@ -38,12 +38,7 @@ def current_branch(wt):
 
 
 def is_fresh_dispatch(args):
-    """True when this dispatch starts a new context (not a resume path).
-
-    Defect-1 alignment is unconditional on a fresh dispatch, but a resume
-    deliberately continues the worker on the branch it already knows, so the
-    branch must not move under it.
-    """
+    """True when this dispatch starts a new context (not a resume path)."""
     return not (args.resume or args.resume_interrupted or args.session_id)
 
 
@@ -53,11 +48,9 @@ def align_fresh_dispatch(wt, slot):
     A reused slot's worktree is still on the branch its previous attempt
     committed to, so a fresh dispatch forked at that stale HEAD and silently
     carried work the branch already had (paid: 2B/2C self-recovered, 2J caught
-    it, 2N3 needed a manual `checkout -B`). Aligning the branch to integration
-    HEAD BEFORE `base_sha` is captured makes every fresh attempt fork at
-    current integration state by construction. Called only for a clean
-    worktree on a non-resume dispatch; uncommitted work still requires
-    `--reset`, so nothing is discarded here.
+    it, 2N3 needed a manual `checkout -B`). Aligning BEFORE `base_sha` is
+    captured makes every fresh attempt fork at current integration state.
+    Only called for a clean worktree on a non-resume dispatch.
     """
     head = git_lines(wt, 'rev-parse', '--verify', INTEGRATION_BRANCH)
     if not head:

@@ -120,12 +120,8 @@ def callers(name: str, defining: Path, crate_root: Path, limit=12):
     return hits
 
 
-# ---------------------------------------------------------------------------
-# READ_BRIEF (gen_context v2): a compressed, per-packet extraction computed at
-# dispatch time. All of it comes from the actual tree and ledger -- never
-# hand-written, never stored in the packet. It is advisory: the packet text and
-# the tree remain the obligations, and the brief prints that caveat.
-# ---------------------------------------------------------------------------
+# READ_BRIEF (gen_context v2): per-packet extraction from the actual tree and
+# ledger at dispatch time -- never hand-written, never stored in the packet.
 PY_TEST_RE = re.compile(r"^\s*(?:async\s+)?def\s+(test[A-Za-z0-9_]*)")
 
 
@@ -162,20 +158,15 @@ def read_packet_fields(packet: Path):
             flow_or_block('tests_required'), anchors)
 
 
-def anchor_pattern(cmd):
-    """(pattern, path) named by an anchor's grep one-liner, or (None, None)."""
-    m = re.search(r"grep\b[^'\"]*['\"]([^'\"]+)['\"]\s+(\S+)\s*$", cmd)
-    if not m:
-        return None, None
-    return m.group(1), m.group(2)
+ANCHOR_GREP_RE = re.compile(r"grep\b[^'\"]*['\"]([^'\"]+)['\"]\s+(\S+)\s*$")
 
 
 def anchor_symbols(cmd, limit=4):
     """Identifier tokens an anchor names (def/fn/... or underscored symbols)."""
-    pattern, _ = anchor_pattern(cmd)
-    if not pattern:
+    m = ANCHOR_GREP_RE.search(cmd)
+    if not m:
         return []
-    toks = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", pattern)
+    toks = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", m.group(1))
     kw = {'def', 'fn', 'struct', 'enum', 'trait', 'impl', 'type', 'const',
           'mod', 'pub', 'class'}
     out = []
@@ -189,14 +180,11 @@ def anchor_symbols(cmd, limit=4):
 
 
 def anchor_matches(cmd, root):
-    """(path, [(lineno, text)]) for an anchor's pattern, read from the tree.
-
-    Reuses the packet's own anchor grep: the pattern that proves the anchor
-    count also names the exact lines the worker should read.
-    """
-    pattern, rel = anchor_pattern(cmd)
-    if not pattern or not rel:
+    """(path, [(lineno, text)]) for an anchor's pattern, read from the tree."""
+    m = ANCHOR_GREP_RE.search(cmd)
+    if not m:
         return None, []
+    pattern, rel = m.group(1), m.group(2)
     rel = rel.replace('\\', '/')
     f = root / rel
     if not f.is_file():
@@ -282,12 +270,7 @@ def suite_test_names(path: Path):
 
 
 def ledger_traps(write_allow, root: Path, limit=BRIEF_TRAP_LIMIT):
-    """fault_note of the most recent prior packets whose writes overlap ours.
-
-    The ledger carries the fault note but not the write set; the registry
-    (PACKETS.jsonl) carries the write set. Joining the two by packet id yields
-    the traps a worker on this write set is most likely to repeat.
-    """
+    """fault_note of prior packets whose registry write set overlaps ours."""
     ours = set(write_allow)
     if not ours:
         return []
@@ -338,7 +321,6 @@ def build_brief(packet: Path, wt: Path):
         '',
     ]
 
-    # (a) named lines: anchor greps + yaml-named symbols, per write_allow file.
     lines.append('### A. NAMED LINES (anchor + yaml symbols, module header)')
     named_tests = [t for t in tests if not (wt / t).is_file()]
     for rel in write_allow:
@@ -375,7 +357,6 @@ def build_brief(packet: Path, wt: Path):
                     lines.append(f'caller {sym}  {cpath}:{cno}  {ctext}')
         lines.append('')
 
-    # (b) test inventory of every tests_required/named suite.
     lines.append('### B. TEST INVENTORY')
     suites = tests or [t for t in write_allow
                        if 'test' in Path(t).name.lower()]
@@ -391,7 +372,6 @@ def build_brief(packet: Path, wt: Path):
             lines.append(f'{entry}: (named test, no file at dispatch time)')
     lines.append('')
 
-    # (c) ledger trap mining: prior fault notes on an overlapping write set.
     lines.append('### C. PRIOR TRAPS (overlapping write sets, most recent)')
     traps = ledger_traps(write_allow, wt)
     if not traps:

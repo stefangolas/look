@@ -101,17 +101,11 @@ def rows():
 
 LANDED_RE = re.compile(r"landed [0-9a-f]{7,}")
 
-# ---------------------------------------------------------------------------
-# DEFECT-3: stop-class RESULTs on dead slots must be re-dispatched.
-#
-# A slot holding an honest stop (the worker stopped without landing) is
-# neither DONE nor dead-no-RESULT, so the dispatcher parked it unnoticed
-# (2N3). A FINISHED slot whose RESULT is stop-class, whose worker pid is dead
-# and whose events are stale is treated EXACTLY like the dead-dispatch class:
-# reset-only, drop the stale RESULT, re-dispatch fresh. Adjudication debt
-# (SPEC_GAP, LANDED-WITH-FINDINGS, REFUSAL) is deliberately NOT here -- those
-# route to escalation as before.
-# ---------------------------------------------------------------------------
+# DEFECT-3: an honest stop (the worker stopped without landing) parked the
+# slot unnoticed (2N3). A FINISHED slot whose RESULT is stop-class, whose
+# worker pid is dead and whose events are stale is re-dispatched EXACTLY like
+# the dead-dispatch class. Adjudication debt (SPEC_GAP etc.) is deliberately
+# NOT here -- those route to escalation as before.
 LANDABLE_STATUSES = {"done", "done_with_recorded_adaptation"}
 STOP_STATUSES = {
     "stopped", "stopped_unmet_dependency", "stopped_dependency_unlanded",
@@ -155,11 +149,7 @@ def events_age(slot_root):
 
 
 def stopped_slot(result, worker_owned, age):
-    """True iff a FINISHED slot is an auto-redispatchable honest stop.
-
-    Stop-class RESULT + dead worker + stale events. Anything else -- including
-    adjudication debt like SPEC_GAP -- is not a stop and stays escalation-only.
-    """
+    """True iff a FINISHED slot is an auto-redispatchable honest stop."""
     return (is_stop_result(result) and not worker_owned
             and (age is None or age > EVENTS_STALE_SECONDS))
 
