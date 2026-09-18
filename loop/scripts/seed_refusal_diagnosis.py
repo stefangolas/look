@@ -13,7 +13,7 @@ WHY each pair refused.  The LP-ADM-2P instrumentation adds the per-code
 
 Recipe (the 2B recipe the strays probe and census probe used): release build
 ``-p truck123d``, the cdylib staged as ``truck123d.pyd``, a serial door run
-from ``corpus/ttc`` with ``LOOK_TRACE=1`` at a 600 s diagnostic cap (the 120 s
+from ``corpus/ttc`` with ``LOOK_TRACE=1`` at a 1800 s diagnostic cap (the 120 s
 owner ceiling is not the question here), row ``f1/monocoque``.  The whole
 stdout (pretty-printed multi-line JSON) is parsed, the stderr ``[trace]``
 lines are captured, and the histogram + per-pair table are extracted.  The row
@@ -54,7 +54,13 @@ BASELINE = REPO / "loop" / "results" / "LP-ADM-2P-SEED-DIAGNOSIS.json"
 STAGE = Path(tempfile.gettempdir()) / "opencode" / "pyd-seed-diagnosis"
 
 ROW = "f1/monocoque"
-CEILING = 600.0
+# The 2P baseline refused every real pair at the boundary face solve, so its
+# diagnostic cap was never exercised.  The LP-ADM-2N2R2 tightening converts
+# those refusals into full seed-stage attempts (the 24-direction dovetail and,
+# for the certified pairs, the projection), which raises the row wall time to
+# ~1200 s.  The cap is a diagnostic timeout, not a certificate; it is raised so
+# the census can actually complete.
+CEILING = 1800.0
 OUTER_SLACK = 120.0
 
 # The LP-ADM-2N2R2 census keys: the seeds_certified target, the seed-code
@@ -524,7 +530,7 @@ def main() -> int:
         "method": (
             "2B recipe: release build -p truck123d, cdylib staged as "
             "truck123d.pyd (staging dir on PYTHONPATH/PATH), serial door run "
-            "from corpus/ttc with LOOK_TRACE=1, LOOK_DOOR_TIMEOUT=600 "
+            "from corpus/ttc with LOOK_TRACE=1, LOOK_DOOR_TIMEOUT=1800 "
             "(diagnostic cap; the 120 s owner ceiling is not the question), "
             f"row {ROW} run TWICE. The whole pretty-printed stdout JSON is "
             "parsed and the stderr [trace] lines are captured; the "
