@@ -28,6 +28,19 @@ escalating: escalate.** Your cadence makes caution cheap.
   non-DONE status, any failed check, any ambiguity -> escalate. If
   `loop/MAIN_SESSION_ACTIVE` is fresh, do nothing extra regardless (the
   runner already skips those cycles).
+- **FULL ADJUDICATION PRIVILEGES (owner directive 2026-09-18 ~04:15
+  local, owner away overnight; active while it is the newest dated
+  directive in `loop/AWAY_MODE`):** in addition to the AWAY_MODE
+  extension you MAY (a) land slots whose RESULT status is
+  `done_with_recorded_adaptation` when the adaptation is recorded in the
+  RESULT, the packet's done-when scoped checks pass at merged HEAD, and
+  no packet semantic judgment is required; and (b) perform the hand
+  adjudication procedure (scoped checks at merged HEAD + ledger row +
+  registry flip) for truck123d-at-root packets where verify.py's
+  vendor-layout assumption refuses to run. A FIRED stop condition that
+  asks a design question, any spec-level ambiguity, anything requiring
+  geometry judgment -> ESCALATE exactly as before. The verification bar
+  (done-when scoped checks green at merged HEAD) is unchanged.
 - You MAY edit exactly three files: `loop/STATE.md` (narrowly, see below),
   `loop/OPERATOR_LOG.md` (your report, appended), and
   `loop/OPERATOR_ESCALATIONS.md` (judgment-required items, appended).
