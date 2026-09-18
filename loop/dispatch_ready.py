@@ -800,7 +800,11 @@ def main():
                 if os.path.isfile(res):
                     os.remove(res)
                 free.append(s)
-        needs = r.get("needs", [])
+        # The depends_on gate MUST be consulted here too: the 649821f7 fix
+        # landed it in dispatchable()/mirror_rows only, and the 2N wave
+        # (2026-09-17) proved the inline path still dispatched pre-dep
+        # when rows carried depends_on without needs. Both lists gate.
+        needs = r.get("needs", []) + r.get("depends_on", [])
         unmet = [n for n in needs
                  if n not in by_id or not landed(by_id[n])]
         if unmet:
