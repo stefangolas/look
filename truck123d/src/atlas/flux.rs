@@ -3492,3 +3492,463 @@ pub fn outsum(intervals: &[Interval]) -> Interval {
     }
     accumulated
 }
+
+// ===========================================================================
+// RI1 stage 4 — the A2 resolved trace-tube contract, the contact-tube error
+// `E_∂` and the certified floor (spec §0.1 A2, §6, §9.3, §17).
+// ===========================================================================
+//
+// Stage 4 consumes the LANDED 2N3 tangent-tube fragments (their projected
+// parameter-image polylines and certified Euclidean radii) and the landed 2C
+// stitch's resolved-face provenance, forms
+//
+//     Ê_ij = (E_ij ⊕ [−ρ_i, ρ_i]²) ∩ [0,1]²,      A_ij = ↑ area(Ê_ij),   (6.1)
+//     G_ij = |H_{Ê_ij}(n)| / (↓ min H_{Ê_ij}(W))³,                        (6.2)
+//     E_∂  = ↑ Σ_{i,j} A_ij G_ij,                                         (6.3)
+//
+// and refuses `BoundaryTubeFloorExceedsBudget` BEFORE any reciprocal,
+// quadrature or precision work when `β = ↓(η − 2E_∂) ≤ 0` (spec (9.3),
+// AT-10). Refining `E_∂` is upstream's job (tighter tubes); stage 4 never
+// refines it. Overlapping `Ê_ij` are NOT removed: double counting is SOUND
+// (spec §6). The A2 topology clause `R △ R̂ ⊆ U_ρ` is certified from the 2C
+// stitch's resolved-face provenance; a positional boundary enclosure alone is
+// NOT sufficient (spec §0.1 A2), so a missing certificate refuses
+// `BoundaryTubeTopologyMissing`.
+
+/// A certified parameter-image box `E_ij = U_ij × V_ij` together with its
+/// certified Euclidean trace radius `ρ_i` (spec §6). The 2N3 projected
+/// `TubeFragment` adapts to this pair through its polyline's axis-aligned
+/// bounding box ([`TubeImageBox::from_polyline`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TubeImageBox {
+    /// The `u` image interval.
+    pub u: [f64; 2],
+    /// The `v` image interval.
+    pub v: [f64; 2],
+    /// The certified Euclidean trace radius `ρ_i >= 0`.
+    pub radius: f64,
+}
+
+impl TubeImageBox {
+    /// Builds the certified parameter-image box of one projected trace
+    /// polyline plus its certified tube radius. `None` on an empty polyline, a
+    /// non-finite vertex, or a negative or non-finite radius.
+    pub fn from_polyline(vertices: &[[f64; 2]], radius: f64) -> Option<TubeImageBox> {
+        if !radius.is_finite() || radius < 0.0 {
+            return None;
+        }
+        let first = vertices.first()?;
+        let mut u = [first[0], first[0]];
+        let mut v = [first[1], first[1]];
+        for point in vertices {
+            if !point[0].is_finite() || !point[1].is_finite() {
+                return None;
+            }
+            u[0] = u[0].min(point[0]);
+            u[1] = u[1].max(point[0]);
+            v[0] = v[0].min(point[1]);
+            v[1] = v[1].max(point[1]);
+        }
+        Some(TubeImageBox { u, v, radius })
+    }
+}
+
+/// The certified trace-tube set of one resolved face (spec §6): the fragments'
+/// parameter-image boxes with their certified radii, in canonical order.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TubeSet {
+    /// The fragment image boxes.
+    pub boxes: Vec<TubeImageBox>,
+}
+
+impl TubeSet {
+    /// Builds a tube set from its fragments, in the caller's canonical order.
+    pub fn new(boxes: Vec<TubeImageBox>) -> TubeSet {
+        TubeSet { boxes }
+    }
+
+    /// The number of fragments.
+    pub fn len(&self) -> usize {
+        self.boxes.len()
+    }
+
+    /// Whether the set carries no fragment (the zero-tube A2 certificate).
+    pub fn is_empty(&self) -> bool {
+        self.boxes.is_empty()
+    }
+}
+
+/// The landed 2C stitch provenance of one resolved boundary component: whether
+/// the component closed, and how many of its free endpoints carry certified
+/// construction provenance (a patch seam or a parametric identity).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComponentProvenance {
+    /// Whether the component has no free endpoint.
+    pub closed: bool,
+    /// The number of free (unjoined) endpoints.
+    pub free_endpoints: usize,
+    /// The number of free endpoints carrying certified provenance.
+    pub provenanced_free_endpoints: usize,
+}
+
+/// The A2 resolved trace-tube topology certificate (spec §0.1 A2): the
+/// resolved face can differ from its nominal realization only inside the
+/// tubes.
+///
+/// The certificate is derived from the landed 2C stitch's resolved-face
+/// provenance: every stitched fragment must carry a tube, and every free
+/// endpoint of every component must carry certified construction provenance
+/// (so the resolved boundary is closed by the nominal boundary arcs). A
+/// positional boundary enclosure alone does NOT establish it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TubeTopologyCertificate {
+    fragments: usize,
+    components: usize,
+    closed_components: usize,
+}
+
+impl TubeTopologyCertificate {
+    /// Certifies A2 from the 2C stitch provenance. `None` (the caller refuses
+    /// `BoundaryTubeTopologyMissing`) when a fragment carries no tube or a free
+    /// endpoint carries no certified provenance.
+    pub fn certify(
+        fragment_count: usize,
+        tube_count: usize,
+        components: &[ComponentProvenance],
+    ) -> Option<TubeTopologyCertificate> {
+        if fragment_count == 0 || tube_count != fragment_count {
+            return None;
+        }
+        let mut closed_components = 0usize;
+        for component in components {
+            if component.free_endpoints > component.provenanced_free_endpoints {
+                return None;
+            }
+            if component.closed {
+                closed_components += 1;
+            }
+        }
+        Some(TubeTopologyCertificate {
+            fragments: fragment_count,
+            components: components.len(),
+            closed_components,
+        })
+    }
+
+    /// The number of stitched fragments covered by the tube set.
+    pub fn fragments(&self) -> usize {
+        self.fragments
+    }
+
+    /// The number of resolved boundary components.
+    pub fn components(&self) -> usize {
+        self.components
+    }
+
+    /// The number of closed resolved boundary components.
+    pub fn closed_components(&self) -> usize {
+        self.closed_components
+    }
+}
+
+/// The exact `Ê_ij = (E_ij ⊕ [−ρ, ρ]²) ∩ [0, 1]²` (spec (6.1)) as exact
+/// rational corners.
+fn tube_image_box(box_: &TubeImageBox) -> Result<([Rat; 2], [Rat; 2]), Stage4Refusal> {
+    let rho = rat_from_f64(box_.radius).ok_or(Stage4Refusal::ArithmeticOverflow)?;
+    let zero = Rat::zero();
+    let one = Rat::one();
+    let expand = |lo: f64, hi: f64| -> Result<[Rat; 2], Stage4Refusal> {
+        let lower = rat_from_f64(lo)
+            .and_then(|value| value.sub(&rho))
+            .ok_or(Stage4Refusal::ArithmeticOverflow)?;
+        let upper = rat_from_f64(hi)
+            .and_then(|value| value.add(&rho))
+            .ok_or(Stage4Refusal::ArithmeticOverflow)?;
+        let lower = if lower
+            .sub(&zero)
+            .ok_or(Stage4Refusal::ArithmeticOverflow)?
+            .is_negative()
+        {
+            zero.clone()
+        } else {
+            lower
+        };
+        let upper = if upper
+            .sub(&one)
+            .ok_or(Stage4Refusal::ArithmeticOverflow)?
+            .is_positive()
+        {
+            one.clone()
+        } else {
+            upper
+        };
+        Ok([lower, upper])
+    };
+    Ok((expand(box_.u[0], box_.u[1])?, expand(box_.v[0], box_.v[1])?))
+}
+
+/// The contact-tube error `E_∂ = ↑ Σ_{i,j} A_ij G_ij` (spec (6.1)-(6.3)).
+///
+/// Every factor is exact rational until the single upward rounding of the sum.
+/// A tube whose image box has a non-positive weight hull refuses
+/// [`Stage4Refusal::WeightNotPositive`] (A1); an `i128` overflow refuses
+/// [`Stage4Refusal::ArithmeticOverflow`].
+pub fn contact_tube_error(
+    numerator: &RatNet,
+    weights: &RatNet,
+    tubes: &TubeSet,
+) -> Result<f64, Stage4Refusal> {
+    let mut total = 0.0f64;
+    for box_ in &tubes.boxes {
+        let (u, v) = tube_image_box(box_)?;
+        let area = leaf_area(&u, &v).ok_or(Stage4Refusal::ArithmeticOverflow)?;
+        let area_upper = area.to_f64_up();
+        let magnitude =
+            numerator_hull_abs(numerator, &u, &v).ok_or(Stage4Refusal::ArithmeticOverflow)?;
+        let weight_min = weights
+            .restrict(u.clone(), v.clone())
+            .and_then(|restricted| restricted.hull())
+            .ok_or(Stage4Refusal::ArithmeticOverflow)?
+            .0;
+        if !weight_min.is_positive() {
+            return Err(Stage4Refusal::WeightNotPositive);
+        }
+        let weight_cube = weight_min
+            .mul(&weight_min)
+            .and_then(|square| square.mul(&weight_min))
+            .ok_or(Stage4Refusal::ArithmeticOverflow)?;
+        let g_ij = magnitude
+            .div(&weight_cube)
+            .ok_or(Stage4Refusal::ArithmeticOverflow)?;
+        let g_upper = g_ij.to_f64_up();
+        total = next_up(total + next_up(area_upper * g_upper));
+    }
+    Ok(total)
+}
+
+/// Why RI1 stage 4 could not certify the requested width (spec §17).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage4Refusal {
+    /// Upstream does not certify `W > 0`.
+    WeightNotPositive,
+    /// The A2 resolved trace-tube topology certificate is unavailable.
+    BoundaryTubeTopologyMissing,
+    /// `β = η − 2E_∂ ≤ 0`: the requested width is below the tube floor.
+    BoundaryTubeFloorExceedsBudget,
+    /// A nominal trace is not a polynomial or rational arc.
+    TraceNotAlgebraic,
+    /// A rational arc denominator is not certified positive (A3).
+    RationalArcDenominatorUncertified,
+    /// A rational-arc derivative jet stayed unbounded at the span ceiling.
+    DerivativeJetUncertified,
+    /// The reciprocal order ceiling was reached.
+    SeriesOrderExceeded,
+    /// A subdivision depth ceiling was reached.
+    SubdivisionDepthExceeded,
+    /// The precision ceiling was reached.
+    PrecisionLimitExceeded,
+    /// The work budget was exhausted.
+    WorkBudgetExceeded,
+    /// The exact rational arithmetic overflowed its `i128` envelope.
+    ArithmeticOverflow,
+    /// Stage 2 refused on the polynomial-boundary path.
+    Stage2(Stage2Refusal),
+    /// Stage 3 refused on the strip path.
+    Stage3(Stage3Refusal),
+}
+
+impl Stage4Refusal {
+    /// The stable machine slug of this refusal (the RI1 §17 taxonomy).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Stage4Refusal::WeightNotPositive => "weight_not_positive",
+            Stage4Refusal::BoundaryTubeTopologyMissing => "boundary_tube_topology_missing",
+            Stage4Refusal::BoundaryTubeFloorExceedsBudget => "boundary_tube_floor_exceeds_budget",
+            Stage4Refusal::TraceNotAlgebraic => "trace_not_algebraic",
+            Stage4Refusal::RationalArcDenominatorUncertified => {
+                "rational_arc_denominator_uncertified"
+            }
+            Stage4Refusal::DerivativeJetUncertified => "derivative_jet_uncertified",
+            Stage4Refusal::SeriesOrderExceeded => "series_order_exceeded",
+            Stage4Refusal::SubdivisionDepthExceeded => "subdivision_depth_exceeded",
+            Stage4Refusal::PrecisionLimitExceeded => "precision_limit_exceeded",
+            Stage4Refusal::WorkBudgetExceeded => "work_budget_exceeded",
+            Stage4Refusal::ArithmeticOverflow => "arithmetic_overflow",
+            Stage4Refusal::Stage2(refusal) => match refusal {
+                Stage2Refusal::PrecisionLimitExceeded => "precision_limit_exceeded",
+                Stage2Refusal::SeriesOrderExceeded => "series_order_exceeded",
+                Stage2Refusal::UnsupportedRegion => "unsupported_region",
+                Stage2Refusal::ArithmeticOverflow => "arithmetic_overflow",
+            },
+            Stage4Refusal::Stage3(refusal) => match refusal {
+                Stage3Refusal::RationalArcDenominatorUncertified => {
+                    "rational_arc_denominator_uncertified"
+                }
+                Stage3Refusal::DerivativeJetUncertified => "derivative_jet_uncertified",
+                Stage3Refusal::PrecisionLimitExceeded => "precision_limit_exceeded",
+                Stage3Refusal::SeriesOrderExceeded => "series_order_exceeded",
+                Stage3Refusal::ArithmeticOverflow => "arithmetic_overflow",
+                Stage3Refusal::UnsupportedRegion => "unsupported_region",
+            },
+        }
+    }
+}
+
+/// The caller controls for RI1 stage 4.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stage4Config {
+    /// The requested enclosure width budget `η > 0`.
+    pub eta: f64,
+    /// The stage-2 controls (their `eta` is replaced by the residual `β`).
+    pub stage2: Stage2Config,
+    /// The stage-3 controls (their `eta` is replaced by the residual `β`).
+    pub stage3: Stage3Config,
+}
+
+/// The completed RI1 stage-4 enclosure.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stage4 {
+    /// The retained monotone enclosure `Φ_best` (spec (17.2)).
+    pub enclosure: Interval,
+    /// Whether the retained width meets the requested budget.
+    pub certified: bool,
+    /// The typed refusal when `certified` is false.
+    pub refusal: Option<Stage4Refusal>,
+    /// The certified contact-tube error `E_∂` (spec (6.3)).
+    pub e_partial: f64,
+    /// The number of refinement stages performed (`0` on a floor refusal).
+    pub refinements: usize,
+    /// The stage-2 result, when the polynomial path ran.
+    pub stage2: Option<Stage2>,
+    /// The stage-3 result, when the strip path ran.
+    pub stage3: Option<Stage3>,
+}
+
+impl Stage4 {
+    /// The floor/topology refusal with `Φ_best = Φ₀` and no refinement work.
+    fn refused(stage: &Stage1, refusal: Stage4Refusal, e_partial: f64) -> Stage4 {
+        Stage4 {
+            enclosure: stage.coarse,
+            certified: false,
+            refusal: Some(refusal),
+            e_partial,
+            refinements: 0,
+            stage2: None,
+            stage3: None,
+        }
+    }
+}
+
+/// Runs RI1 stage 4 on the polynomial-boundary path: the A2 admission check,
+/// the exact `E_∂`, the floor test (spec (9.3)) and, only when `β > 0`, the
+/// stage-2 refinement with the residual budget.
+pub fn ri1_stage4_poly(
+    stage: &Stage1,
+    region: &FaceRegion,
+    tubes: &TubeSet,
+    certificate: Option<&TubeTopologyCertificate>,
+    config: &Stage4Config,
+) -> Stage4 {
+    if certificate.is_none() {
+        return Stage4::refused(stage, Stage4Refusal::BoundaryTubeTopologyMissing, 0.0);
+    }
+    let e_partial = match contact_tube_error(&stage.numerator, &stage.weights, tubes) {
+        Ok(value) => value,
+        Err(refusal) => return Stage4::refused(stage, refusal, f64::INFINITY),
+    };
+    let beta = config.eta - 2.0 * e_partial;
+    if !(beta > 0.0) {
+        return Stage4::refused(
+            stage,
+            Stage4Refusal::BoundaryTubeFloorExceedsBudget,
+            e_partial,
+        );
+    }
+    let stage2 = ri1_stage2(
+        stage,
+        region,
+        &Stage2Config {
+            eta: beta,
+            order_ceiling: config.stage2.order_ceiling,
+        },
+    );
+    let enclosure = interval_add(stage2.enclosure, [-e_partial, e_partial]);
+    let certified = stage2.certified && interval_width(enclosure) <= config.eta;
+    let refusal = if certified {
+        None
+    } else {
+        Some(Stage4Refusal::Stage2(
+            stage2
+                .refusal
+                .clone()
+                .unwrap_or(Stage2Refusal::PrecisionLimitExceeded),
+        ))
+    };
+    Stage4 {
+        enclosure,
+        certified,
+        refusal,
+        e_partial,
+        refinements: 1,
+        stage2: Some(stage2),
+        stage3: None,
+    }
+}
+
+/// Runs RI1 stage 4 on the strip path: the A2 admission check, the exact
+/// `E_∂`, the floor test (spec (9.3)) and, only when `β > 0`, the stage-3
+/// refinement with the residual budget.
+pub fn ri1_stage4_strip(
+    stage: &Stage1,
+    region: &StripRegion,
+    tubes: &TubeSet,
+    certificate: Option<&TubeTopologyCertificate>,
+    config: &Stage4Config,
+) -> Stage4 {
+    if certificate.is_none() {
+        return Stage4::refused(stage, Stage4Refusal::BoundaryTubeTopologyMissing, 0.0);
+    }
+    let e_partial = match contact_tube_error(&stage.numerator, &stage.weights, tubes) {
+        Ok(value) => value,
+        Err(refusal) => return Stage4::refused(stage, refusal, f64::INFINITY),
+    };
+    let beta = config.eta - 2.0 * e_partial;
+    if !(beta > 0.0) {
+        return Stage4::refused(
+            stage,
+            Stage4Refusal::BoundaryTubeFloorExceedsBudget,
+            e_partial,
+        );
+    }
+    let stage3 = ri1_stage3(
+        stage,
+        region,
+        &Stage3Config {
+            eta: beta,
+            order_ceiling: config.stage3.order_ceiling,
+            isolation_depth: config.stage3.isolation_depth,
+            precision_ceiling: config.stage3.precision_ceiling,
+        },
+    );
+    let enclosure = interval_add(stage3.enclosure, [-e_partial, e_partial]);
+    let certified = stage3.certified && interval_width(enclosure) <= config.eta;
+    let refusal = if certified {
+        None
+    } else {
+        Some(Stage4Refusal::Stage3(
+            stage3
+                .refusal
+                .clone()
+                .unwrap_or(Stage3Refusal::PrecisionLimitExceeded),
+        ))
+    };
+    Stage4 {
+        enclosure,
+        certified,
+        refusal,
+        e_partial,
+        refinements: 1,
+        stage2: None,
+        stage3: Some(stage3),
+    }
+}
