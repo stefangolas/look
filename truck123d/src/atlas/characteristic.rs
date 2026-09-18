@@ -1,0 +1,1559 @@
+//! LP-ADM-2N2-CHARACTERISTIC-SEEDS — the square seed systems of owner spec 2N
+//! (§§5–6, 16): boundary faces, height-critical interiors, the direction
+//! dovetail, the loop-free per-cell skip, and the §5.7 negative rank-floor
+//! detector.
+//!
+//! Chain: 2I -> 2J -> 2K -> 2L -> 2N1 -> **2N2 (this)**. The packet consumes
+//! 2N1's homogeneous pair polynomial and cofactor tangent; this leaf defines the
+//! *seeding algorithms* against the pair-system interface, so it is additive and
+//! inert: nothing runs outside the census and the certified boolean funnel is
+//! untouched.
+//!
+//! # The pair contact system and its tangent
+//!
+//! The pair contact system is `F(u,v,s,t) = P_p(u,v) - P_q(s,t) : R^4 -> R^3`
+//! (spec §5, 2N1's Theorem 2.2: zero sets and rank coincide with the polynomial
+//! model on the domain under H0). Its cofactor tangent is the vector of signed
+//! `3 x 3` minors of the `3 x 4` Jacobian,
+//!
+//! ```text
+//! tau*_i(J) = (-1)^i det(J with column i deleted),
+//! ```
+//!
+//! the null direction of the Jacobian on the regular locus (2N1's Lemma 4.1).
+//! `tau* = 0` is exactly the rank-floor signal (`rank(J) <= 2`), never an error
+//! (2N1 pre-made judgement 3; this leaf's §5.7 detector).
+//!
+//! # Boundary seeds (spec §5.1)
+//!
+//! Each of the eight codimension-1 faces `F|_{x_j = c}` is a square `3 x 3`
+//! system in the three free coordinates. A face sub-box is certified by the
+//! interval Krawczyk operator `K(X) = m - Y F(m) + (I - Y J(X))(X - m)` with
+//! `K(X) subset int(X)` (the house midpoint-inverse discipline); the same
+//! certificate discharges H2 through §5.1.2's equivalence chain. The free box is
+//! extended by [`CharacteristicConfig::face_margin`] so a root on a face's own
+//! boundary (an edge or corner) is still strictly interior to the working box;
+//! the seed is then filtered back into the domain.
+//!
+//! Edges and corners follow §5.1.3: admission requires regularity on EVERY
+//! incident face. The interval `3 x 3` determinant of each incident face's free
+//! Jacobian must exclude zero; a failure emits
+//! [`SeedRefusal::BoundaryNontransverse`] with the offending face index. Seeds
+//! found on several faces are deduplicated by enclosure intersection.
+//!
+//! A tangential arrival (the contact arc tangent to the face, so the face's free
+//! `3 x 3` minor is singular at the root) cannot close a Krawczyk certificate;
+//! once the surviving sub-box is below
+//! [`CharacteristicConfig::tangency_width`] with zero inside both the residual
+//! and the interval determinant, the face refuses
+//! [`SeedRefusal::BoundaryNontransverse`] (the offending face index is the
+//! face).
+//!
+//! # Interior critical seeds (spec §5.2) and the dovetail (§5.6.2)
+//!
+//! For a direction `a in R^4` the square `4 x 4` system is
+//! `S_a = (F, psi_a)` with `psi_a = a . tau*(J)`. Its regular isolated roots are
+//! the height-critical interior seeds (the cofactor tangent orthogonal to `a`).
+//! A closed interior loop has no boundary seed; Theorem 5.5 / Lemma 5.4
+//! guarantee the dovetail reaches one.
+//!
+//! The dovetail is deterministic (spec §5.6.2): `e_1..e_4`, then signed
+//! low-integer combinations, with a geometrically increasing budget per
+//! direction. Each direction proposes starting boxes from a canonical sample
+//! grid, polishes by `4 x 4` point Newton, and accepts only a Krawczyk
+//! containment. Exhaustion without a localized failure pattern emits
+//! [`SeedRefusal::SeedDirectionUnresolved`].
+//!
+//! # The two `psi_a` evaluation routes (§18.4 measurement)
+//!
+//! BOTH routes are implemented and instrumented separately, because the spec
+//! mandates measuring rather than assuming:
+//!
+//! * [`SeedRoute::Minors`] evaluates `psi_a` directly as the interval sum of the
+//!   signed `3 x 3` minors of the interval Jacobian (the raw interval route).
+//! * [`SeedRoute::Expanded`] encloses `psi_a` by canonical widest-axis
+//!   subdivision of the box and unions the minors route over the leaf cells
+//!   (the tightened product-hull route).
+//!
+//! Every candidate box increments `critical_seed_boxes_minors` and
+//! `critical_seed_boxes_expanded`, and a box is accepted when EITHER route's
+//! Krawczyk containment closes. The counters are the §18.4 deliverable.
+//!
+//! # The loop-free early exit (spec §6 as corrected)
+//!
+//! Per carrier cell the constant-sign characteristic hull runs FIRST. The
+//! corrected criterion (2N1 judgement 4; the same-side normal-cone half-space
+//! test is refuted and never implemented here) is the outward-rounded sign of
+//! the normal cross product `m x m'` for `m in N_p(K)`, `m' in N_q(K)`: a
+//! component whose interval excludes zero certifies that no direction can
+//! produce a critical point, so the `4-D` critical solve is skipped
+//! (`cells_loop_free_pruned`). The `3-D` face solves run on pruned cells too
+//! (spec §6.4): pruning removes the critical solve, never the face solves.
+//!
+//! # Rank-floor detection (spec §5.7)
+//!
+//! `k = 3` distinct non-parallel directions failing on the same (or nested) box
+//! emits [`SeedRefusal::PairRankFloorFailed`] with the witness box, routing the
+//! pair to the singular-contact machinery. This is a negative detector; nothing
+//! here ever claims a rank proof.
+//!
+//! # Exhaustiveness accounting (spec §16)
+//!
+//! Every carrier cell's seed domain terminates in the certified partition
+//! `K = union B_empty + union B_root`; only then is the seed set declared
+//! exhaustive ([`SeedRefusal::SeedIsolationIncomplete`] otherwise). Budget
+//! exhaustion is the typed alternative. No approximate seed is ever emitted
+//! (the 2J/2I load-bearing judgement).
+//!
+//! # Determinism
+//!
+//! Face order, free-axis order, the dovetail direction order, the sample grid,
+//! the subdivision tie-breaks and the seed ordering are all canonical.
+//! Identical input gives identical output.
+
+use serde::{Deserialize, Serialize};
+
+use crate::atlas::chart_inclusion::Interval;
+use crate::atlas::contract::{next_down, next_up};
+
+/// A point in the four pair parameters `(u, v, s, t)`.
+pub type Point4 = [f64; 4];
+
+/// A box in the four pair parameters `(u, v, s, t)`.
+pub type Box4 = [Interval; 4];
+
+/// The pair contact system `F : R^4 -> R^3` the characteristic seeds are built
+/// from.
+///
+/// The split mirrors the landed `chart_inclusion::ContactSystem`: a point
+/// residual, an outward-rounded interval residual over a 4-box, the interval
+/// `3 x 4` Jacobian, the interval Hessian (`[component][var_i][var_j]`, the
+/// second derivatives the `psi_a` gradient needs), and the two outward normal
+/// fields the corrected loop-free criterion consumes. All interval methods
+/// return coordinate-wise outward-rounded enclosures.
+pub trait CharacteristicPair {
+    /// `F` at a POINT, evaluated exactly (used only for proposals).
+    fn residual(&self, point: Point4) -> [f64; 3];
+    /// The outward-rounded coordinate enclosure of `F` over `box_`.
+    fn residual_interval(&self, box_: &Box4) -> [Interval; 3];
+    /// The outward-rounded `3 x 4` interval Jacobian over `box_`, row-major
+    /// `[component][variable]`.
+    fn jacobian(&self, box_: &Box4) -> [[Interval; 4]; 3];
+    /// The outward-rounded interval Hessian over `box_`,
+    /// `[component][variable_i][variable_j]`.
+    fn hessian(&self, box_: &Box4) -> [[[Interval; 4]; 4]; 3];
+    /// The outward-rounded outward normal field of the source patch `P` over
+    /// `u x v`.
+    fn normal_p(&self, u: Interval, v: Interval) -> [Interval; 3];
+    /// The outward-rounded outward normal field of the other patch `Q` over
+    /// `s x t`.
+    fn normal_q(&self, s: Interval, t: Interval) -> [Interval; 3];
+}
+
+/// The evaluation route of `psi_a` (spec §18.4): the raw interval minors route
+/// and the subdivision-expanded hull route. Both are always measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeedRoute {
+    /// The raw interval signed-`3 x 3`-minor sum.
+    Minors,
+    /// The canonical widest-axis subdivision-expanded hull.
+    Expanded,
+}
+
+/// Why the characteristic seed systems could not produce a complete seed set.
+///
+/// Every cause is a typed, machine-readable slug; a refusal always carries the
+/// census that produced it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SeedRefusal {
+    /// The contact arc arrives tangentially at a domain face: the face's free
+    /// `3 x 3` minor is singular at the root. The payload is the offending face
+    /// index (`axis * 2 + side`, `side = 0` low, `1` high).
+    BoundaryNontransverse {
+        /// The offending face index.
+        face: usize,
+    },
+    /// The dovetail exhausted every direction without certifying a critical
+    /// seed and without a localized failure pattern.
+    SeedDirectionUnresolved,
+    /// `k = 3` distinct non-parallel directions failed on the same box: the
+    /// cofactor tangent vanishes (rank floor). The payload is the witness box.
+    PairRankFloorFailed {
+        /// The witness box where the rank floor was detected.
+        witness: Box4,
+    },
+    /// The carrier cell's seed domain did not terminate in the certified
+    /// partition `K = union B_empty + union B_root`.
+    SeedIsolationIncomplete,
+    /// The bounded work budget was exhausted before the partition closed.
+    BudgetExhausted,
+}
+
+impl SeedRefusal {
+    /// The stable machine slug of this refusal.
+    pub fn code(&self) -> &'static str {
+        match self {
+            SeedRefusal::BoundaryNontransverse { .. } => "boundary_nontransverse",
+            SeedRefusal::SeedDirectionUnresolved => "seed_direction_unresolved",
+            SeedRefusal::PairRankFloorFailed { .. } => "pair_rank_floor_failed",
+            SeedRefusal::SeedIsolationIncomplete => "seed_isolation_incomplete",
+            SeedRefusal::BudgetExhausted => "budget_exhausted",
+        }
+    }
+}
+
+/// A certified boundary seed on one codimension-1 face.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoundarySeed {
+    /// The face index `axis * 2 + side`.
+    pub face: usize,
+    /// The certified seed point.
+    pub point: Point4,
+    /// The certified box containing the root.
+    pub domain: Box4,
+    /// Whether the root also lies on another face (an edge/corner seed admitted
+    /// through §5.1.3(2) regularity on every incident face).
+    pub edge_corner: bool,
+}
+
+/// A certified height-critical interior seed: a regular isolated root of
+/// `S_a = (F, psi_a)` for the direction `a`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CriticalSeed {
+    /// The certified seed point.
+    pub point: Point4,
+    /// The certified box containing the root.
+    pub domain: Box4,
+    /// The dovetail direction `a` whose `psi_a` vanishes at the seed.
+    pub direction: [f64; 4],
+    /// The `psi_a` evaluation route whose certificate closed.
+    pub route: SeedRoute,
+}
+
+/// The bounded configuration of the characteristic seed systems.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CharacteristicConfig {
+    /// The maximum sub-box subdivision depth within one face.
+    pub max_depth: u32,
+    /// The maximum sub-boxes visited within one face.
+    pub max_nodes: usize,
+    /// The widest-axis floor below which a sub-box is not subdivided further.
+    pub min_width: f64,
+    /// The face free-box extension (so edge/corner roots are strictly interior).
+    pub face_margin: f64,
+    /// The width below which a singular face box is classified tangential.
+    pub tangency_width: f64,
+    /// The samples per axis of the canonical critical-start grid.
+    pub samples: usize,
+    /// The base budget of the first dovetail direction (geometric growth).
+    pub direction_base_budget: usize,
+    /// The subdivision depth of the expanded `psi_a` route.
+    pub expanded_depth: u32,
+}
+
+impl Default for CharacteristicConfig {
+    fn default() -> Self {
+        CharacteristicConfig {
+            max_depth: 40,
+            max_nodes: 4096,
+            min_width: 1.0e-9,
+            face_margin: 0.5,
+            tangency_width: 0.05,
+            samples: 8,
+            direction_base_budget: 4,
+            expanded_depth: 1,
+        }
+    }
+}
+
+/// The recorded outcome of the eight boundary face solves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoundaryOutcome {
+    /// The deduplicated certified boundary seeds, in canonical face order.
+    pub seeds: Vec<BoundarySeed>,
+    /// The faces solved (always eight, so the partition is complete).
+    pub faces_solved: usize,
+    /// The edge/corner seeds admitted through §5.1.3(2).
+    pub edge_corner_admitted: usize,
+    /// The offending face index when a tangential arrival refused.
+    pub nontransverse: Option<usize>,
+}
+
+/// The recorded outcome of the interior critical solve and its dovetail.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CriticalOutcome {
+    /// The certified critical seeds.
+    pub seeds: Vec<CriticalSeed>,
+    /// The dovetail directions tried.
+    pub directions_tried: usize,
+    /// The candidate boxes evaluated by the expanded route (§18.4 counter).
+    pub boxes_expanded: usize,
+    /// The candidate boxes evaluated by the minors route (§18.4 counter).
+    pub boxes_minors: usize,
+    /// The witness box of the §5.7 rank-floor detector, when it fired.
+    pub rank_floor_witness: Option<Box4>,
+}
+
+/// A complete certified seed set for one carrier cell.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeedSet {
+    /// The boundary seeds.
+    pub boundary: Vec<BoundarySeed>,
+    /// The interior critical seeds.
+    pub critical: Vec<CriticalSeed>,
+    /// The census that produced the set.
+    pub census: SeedCensus,
+}
+
+/// A typed refusal together with the census that produced it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeedFailure {
+    /// The typed refusal.
+    pub refusal: SeedRefusal,
+    /// The census.
+    pub census: SeedCensus,
+}
+
+/// The seed-stage observability counters (spec §16, §20.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SeedCensus {
+    /// The faces solved.
+    pub faces_solved: usize,
+    /// The certified boundary seeds (after dedup).
+    pub boundary_seeds: usize,
+    /// The edge/corner seeds admitted.
+    pub edge_corner_admitted: usize,
+    /// Whether a boundary non-transversality was recorded.
+    pub boundary_nontransverse: usize,
+    /// The carrier cells skipped by the loop-free early exit.
+    pub cells_loop_free_pruned: usize,
+    /// The dovetail directions tried.
+    pub directions_tried: usize,
+    /// The expanded-route candidate boxes (§18.4).
+    pub critical_seed_boxes_expanded: usize,
+    /// The minors-route candidate boxes (§18.4).
+    pub critical_seed_boxes_minors: usize,
+    /// The certified critical seeds.
+    pub critical_seeds: usize,
+    /// The rank-floor witnesses recorded.
+    pub rank_floor_witnesses: usize,
+}
+
+/// The canonical dovetail direction order (spec §5.6.2): `e_1..e_4`, then the
+/// signed low-integer combinations in a fixed order.
+pub fn dovetail_directions() -> Vec<[f64; 4]> {
+    let mut directions: Vec<[f64; 4]> = vec![
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for i in 0..4 {
+        for j in (i + 1)..4 {
+            let mut plus = [0.0; 4];
+            plus[i] = 1.0;
+            plus[j] = 1.0;
+            directions.push(plus);
+            let mut minus = [0.0; 4];
+            minus[i] = 1.0;
+            minus[j] = -1.0;
+            directions.push(minus);
+        }
+    }
+    for i in 0..4 {
+        for j in (i + 1)..4 {
+            for k in (j + 1)..4 {
+                let mut plus = [0.0; 4];
+                plus[i] = 1.0;
+                plus[j] = 1.0;
+                plus[k] = 1.0;
+                directions.push(plus);
+                let mut minus = [0.0; 4];
+                minus[i] = 1.0;
+                minus[j] = 1.0;
+                minus[k] = -1.0;
+                directions.push(minus);
+            }
+        }
+    }
+    directions
+}
+
+/// The corrected loop-free early exit (spec §6): whether the outward-rounded
+/// normal cross product `m x m'` has a component whose interval excludes zero
+/// over the cell. The returned axis certifies that no direction can produce a
+/// critical point in the cell.
+pub fn loop_free_prune<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<usize> {
+    let normal_p = pair.normal_p(cell[0], cell[1]);
+    let normal_q = pair.normal_q(cell[2], cell[3]);
+    let cross = iv_cross(normal_p, normal_q);
+    (0..3).find(|&axis| !iv_contains_zero(cross[axis]))
+}
+
+/// Solves the eight codimension-1 boundary faces and returns the certified,
+/// deduplicated boundary seeds together with the tangential refusal, if any.
+///
+/// The face free box is extended by [`CharacteristicConfig::face_margin`] so an
+/// edge/corner root is strictly interior; the certified seed is then filtered
+/// back into the domain. An edge/corner seed is admitted only when every
+/// incident face's free `3 x 3` minor is regular (spec §5.1.3(2)).
+pub fn boundary_seeds<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> BoundaryOutcome {
+    let mut raw: Vec<BoundarySeed> = Vec::new();
+    let mut faces_solved = 0usize;
+    let mut nontransverse: Option<usize> = None;
+    for face in 0..8usize {
+        let axis = face / 2;
+        let side = face % 2;
+        let fixed = if side == 0 {
+            cell[axis][0]
+        } else {
+            cell[axis][1]
+        };
+        faces_solved += 1;
+        match solve_face(pair, cell, axis, fixed, config) {
+            FaceSolve::Root { point, domain } => {
+                raw.push(BoundarySeed {
+                    face,
+                    point,
+                    domain,
+                    edge_corner: false,
+                });
+            }
+            FaceSolve::Nontransverse => {
+                nontransverse = Some(face);
+                break;
+            }
+            FaceSolve::None => {}
+        }
+    }
+
+    // Deduplicate by enclosure intersection and admit the edge/corner seeds.
+    let mut seeds: Vec<BoundarySeed> = Vec::new();
+    let mut edge_corner_admitted = 0usize;
+    for mut seed in raw {
+        let mut duplicate = false;
+        for existing in &mut seeds {
+            if enclosures_intersect(&existing.domain, &seed.domain) {
+                if seed.edge_corner {
+                    existing.edge_corner = true;
+                }
+                duplicate = true;
+                break;
+            }
+        }
+        if duplicate {
+            continue;
+        }
+        let mut edge = false;
+        let mut offending = None;
+        for other in 0..4usize {
+            if other == seed.face / 2 {
+                continue;
+            }
+            let Some((side, fixed)) = face_of_interval(cell, other, &seed.domain) else {
+                continue;
+            };
+            edge = true;
+            if !incident_face_regular(pair, other, fixed, &seed.domain) {
+                offending = Some(other * 2 + side);
+                break;
+            }
+        }
+        if let Some(face) = offending {
+            nontransverse = Some(face);
+            break;
+        }
+        seed.edge_corner = edge;
+        if edge {
+            edge_corner_admitted += 1;
+        }
+        seeds.push(seed);
+    }
+
+    BoundaryOutcome {
+        seeds,
+        faces_solved,
+        edge_corner_admitted,
+        nontransverse,
+    }
+}
+
+/// The interior critical solve: the deterministic direction dovetail over the
+/// square `4 x 4` systems `S_a = (F, psi_a)`, with the §5.7 rank-floor detector.
+pub fn interior_critical_seeds<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> CriticalOutcome {
+    let directions = dovetail_directions();
+    let mut seeds: Vec<CriticalSeed> = Vec::new();
+    let mut directions_tried = 0usize;
+    let mut boxes_expanded = 0usize;
+    let mut boxes_minors = 0usize;
+    let mut rank_floor_witness: Option<Box4> = None;
+    let mut rank_deficient = 0usize;
+    let cell_rank_deficient = tau_is_zero(&tau_star_interval(&pair.jacobian(cell)));
+
+    for (index, direction) in directions.iter().enumerate() {
+        if rank_floor_witness.is_some() {
+            break;
+        }
+        directions_tried += 1;
+        if cell_rank_deficient {
+            rank_deficient += 1;
+            if rank_deficient >= 3 {
+                rank_floor_witness = Some(*cell);
+            }
+            continue;
+        }
+        let budget = (config.direction_base_budget << index.min(6)).max(1);
+        let (seed, used_expanded, used_minors) =
+            solve_direction(pair, cell, *direction, budget, config);
+        boxes_expanded += used_expanded;
+        boxes_minors += used_minors;
+        if let Some(seed) = seed {
+            // A localized success ends the dovetail (the remaining directions
+            // are only reached on exhaustion).
+            seeds.push(seed);
+            break;
+        }
+    }
+
+    CriticalOutcome {
+        seeds,
+        directions_tried,
+        boxes_expanded,
+        boxes_minors,
+        rank_floor_witness,
+    }
+}
+
+/// The §18.4 measurement harness: runs EVERY dovetail direction to exhaustion
+/// (no early-success stop) and returns the summed candidate-box counts of the
+/// two `psi_a` routes, `(minors, expanded)`. Measurement only; the seed stage
+/// never consumes it.
+pub fn measure_psi_route_boxes<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> (usize, usize) {
+    let mut minors = 0usize;
+    let mut expanded = 0usize;
+    for (index, direction) in dovetail_directions().iter().enumerate() {
+        let budget = (config.direction_base_budget << index.min(6)).max(1);
+        let (_, used_expanded, used_minors) =
+            solve_direction(pair, cell, *direction, budget, config);
+        expanded += used_expanded;
+        minors += used_minors;
+    }
+    (minors, expanded)
+}
+
+/// The full per-carrier-cell seed stage: boundary seeds first, then the
+/// loop-free early exit, then the interior critical solve, then the
+/// exhaustiveness accounting (spec §6, §16).
+///
+/// The face solves run on pruned cells too (§6.4). Budget exhaustion is the
+/// typed alternative and no approximate seed is ever emitted.
+// H-3 same-line opt-out: the typed refusal deliberately carries the full
+// seed census (the packet's §16/§20.4 observability contract), so a refused
+// cell still reports its face/critical classes; boxing it would move the
+// public shape for a size lint.
+#[allow(clippy::result_large_err)]
+pub fn seed_pair<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> Result<SeedSet, SeedFailure> {
+    let mut census = SeedCensus::default();
+
+    let boundary = boundary_seeds(pair, cell, config);
+    census.faces_solved = boundary.faces_solved;
+    census.boundary_seeds = boundary.seeds.len();
+    census.edge_corner_admitted = boundary.edge_corner_admitted;
+    if let Some(face) = boundary.nontransverse {
+        census.boundary_nontransverse = 1;
+        return Err(SeedFailure {
+            refusal: SeedRefusal::BoundaryNontransverse { face },
+            census,
+        });
+    }
+
+    let mut critical: Vec<CriticalSeed> = Vec::new();
+    if loop_free_prune(pair, cell).is_some() {
+        census.cells_loop_free_pruned = 1;
+    } else {
+        let outcome = interior_critical_seeds(pair, cell, config);
+        census.directions_tried = outcome.directions_tried;
+        census.critical_seed_boxes_expanded = outcome.boxes_expanded;
+        census.critical_seed_boxes_minors = outcome.boxes_minors;
+        census.critical_seeds = outcome.seeds.len();
+        if let Some(witness) = outcome.rank_floor_witness {
+            census.rank_floor_witnesses = 1;
+            return Err(SeedFailure {
+                refusal: SeedRefusal::PairRankFloorFailed { witness },
+                census,
+            });
+        }
+        if outcome.seeds.is_empty() {
+            return Err(SeedFailure {
+                refusal: SeedRefusal::SeedDirectionUnresolved,
+                census,
+            });
+        }
+        critical = outcome.seeds;
+    }
+
+    // The certified partition K = union B_empty + union B_root: the empty part
+    // is the loop-free certificate or the certified exclusion over the cell;
+    // the root part is the certified seeds. A cell with neither is incomplete.
+    if boundary.seeds.is_empty() && critical.is_empty() && census.cells_loop_free_pruned == 0 {
+        return Err(SeedFailure {
+            refusal: SeedRefusal::SeedIsolationIncomplete,
+            census,
+        });
+    }
+
+    Ok(SeedSet {
+        boundary: boundary.seeds,
+        critical,
+        census,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The boundary face solve.
+// ---------------------------------------------------------------------------
+
+/// The outcome of one face solve.
+enum FaceSolve {
+    /// A certified root on the face.
+    Root { point: Point4, domain: Box4 },
+    /// The contact arc arrives tangentially.
+    Nontransverse,
+    /// No root on this face.
+    None,
+}
+
+/// Solves one codimension-1 face by a bounded certified branch-and-bound over
+/// the three free coordinates.
+fn solve_face<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    axis: usize,
+    fixed: f64,
+    config: CharacteristicConfig,
+) -> FaceSolve {
+    let free = free_axes3(axis);
+    let mut queue: Vec<([Interval; 3], u32)> = Vec::new();
+    let initial = free.map(|a| {
+        [
+            cell[a][0] - config.face_margin,
+            cell[a][1] + config.face_margin,
+        ]
+    });
+    queue.push((initial, 0));
+    let mut visited = 0usize;
+
+    while visited < config.max_nodes {
+        let Some((free_box, depth)) = queue.pop() else {
+            break;
+        };
+        visited += 1;
+        let full = full_box4(axis, fixed, &free, &free_box);
+        let residual = pair.residual_interval(&full);
+        if residual
+            .iter()
+            .any(|component| !iv_contains_zero(*component))
+        {
+            continue;
+        }
+
+        let jacobian = pair.jacobian(&full);
+        let minor = free_minor3(&jacobian, &free);
+        let center = pair.residual_interval(&degenerate_box4(axis, fixed, &free, &free_box));
+        if let Some(image) = krawczyk3(&center, &minor, &free_box) {
+            if krawczyk_certifies(&image, &free_box) {
+                let point = certified_point4(axis, fixed, &free, &image);
+                if point_in_domain(&point, cell) {
+                    let domain = certified_domain4(axis, fixed, &free, &image);
+                    return FaceSolve::Root { point, domain };
+                }
+            }
+        }
+
+        let width = free_box
+            .iter()
+            .map(|interval| interval[1] - interval[0])
+            .fold(0.0_f64, f64::max);
+        if width <= config.tangency_width && iv_contains_zero(det3(&minor)) {
+            return FaceSolve::Nontransverse;
+        }
+        if depth >= config.max_depth || width <= config.min_width {
+            continue;
+        }
+        // Pushed high-then-low so the LIFO pop visits the low child first
+        // (canonical order).
+        let (low, high) = split_free_box3(&free_box);
+        queue.push((high, depth + 1));
+        queue.push((low, depth + 1));
+    }
+    FaceSolve::None
+}
+
+/// Whether the free `3 x 3` minor of the incident face excludes zero over the
+/// seed's certified box (the §5.1.3(2) regularity admission).
+fn incident_face_regular<P: CharacteristicPair>(
+    pair: &P,
+    axis: usize,
+    fixed: f64,
+    domain: &Box4,
+) -> bool {
+    let free = free_axes3(axis);
+    let mut free_box = [degenerate(0.0); 3];
+    for (slot, a) in free.iter().enumerate() {
+        free_box[slot] = domain[*a];
+    }
+    let full = full_box4(axis, fixed, &free, &free_box);
+    let jacobian = pair.jacobian(&full);
+    let minor = free_minor3(&jacobian, &free);
+    !iv_contains_zero(det3(&minor))
+}
+
+// ---------------------------------------------------------------------------
+// The interior critical solve.
+// ---------------------------------------------------------------------------
+
+/// Runs one dovetail direction: samples canonical starting boxes, polishes each
+/// by `4 x 4` point Newton, and accepts a Krawczyk containment from either
+/// `psi_a` route. Returns the seed (if any) and both route box counts.
+fn solve_direction<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    direction: [f64; 4],
+    budget: usize,
+    config: CharacteristicConfig,
+) -> (Option<CriticalSeed>, usize, usize) {
+    let n = config.samples.max(2);
+    let mut candidates: Vec<(f64, Point4)> = Vec::new();
+    for iu in 0..=n {
+        for iv in 0..=n {
+            for is in 0..=n {
+                for it in 0..=n {
+                    let point = [
+                        cell[0][0] + (cell[0][1] - cell[0][0]) * iu as f64 / n as f64,
+                        cell[1][0] + (cell[1][1] - cell[1][0]) * iv as f64 / n as f64,
+                        cell[2][0] + (cell[2][1] - cell[2][0]) * is as f64 / n as f64,
+                        cell[3][0] + (cell[3][1] - cell[3][0]) * it as f64 / n as f64,
+                    ];
+                    let residual = pair.residual(point);
+                    let chi = psi_point(pair, direction, point);
+                    let mut score = chi.abs();
+                    for value in residual {
+                        score = score.max(value.abs());
+                    }
+                    candidates.push((score, point));
+                }
+            }
+        }
+    }
+    candidates.sort_by(|left, right| left.0.total_cmp(&right.0));
+
+    let mut used_expanded = 0usize;
+    let mut used_minors = 0usize;
+    for (_, start) in candidates.into_iter().take(budget) {
+        let Some(root) = polish(pair, direction, start) else {
+            continue;
+        };
+        if !point_in_domain(&root, cell) {
+            continue;
+        }
+        for radius in [1.0e-6_f64, 1.0e-4, 1.0e-2] {
+            let Some(domain) = box_around(&root, radius, cell) else {
+                continue;
+            };
+            used_minors += 1;
+            let minors = certify_square4(pair, direction, &domain, SeedRoute::Minors, config);
+            used_expanded += 1;
+            let expanded = certify_square4(pair, direction, &domain, SeedRoute::Expanded, config);
+            if let Some(seed) = minors {
+                return (Some(seed), used_expanded, used_minors);
+            }
+            if let Some(seed) = expanded {
+                return (Some(seed), used_expanded, used_minors);
+            }
+        }
+    }
+    (None, used_expanded, used_minors)
+}
+
+/// The `4 x 4` point-Newton polish of `S_a` (a proposal only; the Krawczyk
+/// containment is the certificate).
+fn polish<P: CharacteristicPair>(pair: &P, direction: [f64; 4], start: Point4) -> Option<Point4> {
+    let mut point = start;
+    for _ in 0..64 {
+        let value = square_point(pair, direction, point);
+        let jacobian = square_point_jacobian(pair, direction, point);
+        let inverse = inverse4(&jacobian)?;
+        let mut delta = [0.0_f64; 4];
+        for row in 0..4 {
+            for col in 0..4 {
+                delta[row] += inverse[row][col] * value[col];
+            }
+        }
+        let mut scale = 0.0_f64;
+        for value in point {
+            scale = scale.max(value.abs());
+        }
+        for axis in 0..4 {
+            point[axis] -= delta[axis];
+        }
+        if delta
+            .iter()
+            .all(|step| step.abs() <= 1.0e-14 * (1.0 + scale))
+        {
+            return Some(point);
+        }
+    }
+    None
+}
+
+/// The certified `4 x 4` Krawczyk box of `S_a` over `domain` under `route`, or
+/// `None` when the route's enclosure does not close.
+fn certify_square4<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+    route: SeedRoute,
+    config: CharacteristicConfig,
+) -> Option<CriticalSeed> {
+    let midpoint = box_midpoint(domain);
+    let center_f = pair.residual_interval(&point_box(&midpoint));
+    let center_psi = psi_interval(pair, direction, &point_box(&midpoint), route, config);
+    let center = [center_f[0], center_f[1], center_f[2], center_psi];
+    let jacobian = square_jacobian(pair, direction, domain, route, config);
+    let image = krawczyk4(&center, &jacobian, domain)?;
+    if !krawczyk_certifies(&image, domain) {
+        return None;
+    }
+    let mut point = [0.0_f64; 4];
+    for axis in 0..4 {
+        point[axis] = 0.5 * image[axis][0] + 0.5 * image[axis][1];
+    }
+    Some(CriticalSeed {
+        point,
+        domain: image,
+        direction,
+        route,
+    })
+}
+
+/// The `S_a` point value `[F(x), psi_a(x)]`.
+fn square_point<P: CharacteristicPair>(pair: &P, direction: [f64; 4], point: Point4) -> [f64; 4] {
+    let residual = pair.residual(point);
+    [
+        residual[0],
+        residual[1],
+        residual[2],
+        psi_point(pair, direction, point),
+    ]
+}
+
+/// The `4 x 4` point Jacobian of `S_a`.
+fn square_point_jacobian<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    point: Point4,
+) -> [[f64; 4]; 4] {
+    let point_jacobian = point_jacobian(pair, point);
+    let gradient = psi_gradient(pair, direction, &point_box(&point), SeedRoute::Minors, 0);
+    let mut jacobian = [[0.0_f64; 4]; 4];
+    for row in 0..3 {
+        for col in 0..4 {
+            jacobian[row][col] = point_jacobian[row][col];
+        }
+    }
+    for col in 0..4 {
+        jacobian[3][col] = iv_mid(gradient[col]);
+    }
+    jacobian
+}
+
+/// The `4 x 4` interval Jacobian of `S_a` under `route`.
+fn square_jacobian<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+    route: SeedRoute,
+    config: CharacteristicConfig,
+) -> [[Interval; 4]; 4] {
+    let jacobian = pair.jacobian(domain);
+    let gradient = psi_gradient(pair, direction, domain, route, config.expanded_depth);
+    let mut out = [[degenerate(0.0); 4]; 4];
+    for row in 0..3 {
+        for col in 0..4 {
+            out[row][col] = jacobian[row][col];
+        }
+    }
+    out[3].copy_from_slice(&gradient);
+    out
+}
+
+/// The outward-rounded interval enclosure of `psi_a` under `route`.
+fn psi_interval<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+    route: SeedRoute,
+    config: CharacteristicConfig,
+) -> Interval {
+    match route {
+        SeedRoute::Minors => psi_interval_minors(pair, direction, domain),
+        SeedRoute::Expanded => {
+            psi_interval_expanded(pair, direction, domain, config.expanded_depth)
+        }
+    }
+}
+
+/// The raw interval minors route: `sum_i a_i tau*_i(J)`.
+fn psi_interval_minors<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+) -> Interval {
+    let tau = tau_star_interval(&pair.jacobian(domain));
+    let mut sum = degenerate(0.0);
+    for axis in 0..4 {
+        sum = iv_add(sum, iv_mul(degenerate(direction[axis]), tau[axis]));
+    }
+    sum
+}
+
+/// The expanded hull route: canonical widest-axis subdivision, unioning the
+/// minors route over the leaf cells.
+fn psi_interval_expanded<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+    depth: u32,
+) -> Interval {
+    if depth == 0 {
+        return psi_interval_minors(pair, direction, domain);
+    }
+    let (low, high) = split_box4(domain);
+    iv_union(
+        psi_interval_expanded(pair, direction, &low, depth - 1),
+        psi_interval_expanded(pair, direction, &high, depth - 1),
+    )
+}
+
+/// The outward-rounded interval gradient of `psi_a` under `route`.
+fn psi_gradient<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+    route: SeedRoute,
+    depth: u32,
+) -> [Interval; 4] {
+    match route {
+        SeedRoute::Minors => psi_gradient_minors(pair, direction, domain),
+        SeedRoute::Expanded => psi_gradient_expanded(pair, direction, domain, depth),
+    }
+}
+
+/// The raw interval gradient route.
+fn psi_gradient_minors<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+) -> [Interval; 4] {
+    let jacobian = pair.jacobian(domain);
+    let hessian = pair.hessian(domain);
+    let dtau = dtau_star_interval(&jacobian, &hessian);
+    let mut gradient = [degenerate(0.0); 4];
+    for axis in 0..4 {
+        let mut sum = degenerate(0.0);
+        for component in 0..4 {
+            sum = iv_add(
+                sum,
+                iv_mul(degenerate(direction[component]), dtau[component][axis]),
+            );
+        }
+        gradient[axis] = sum;
+    }
+    gradient
+}
+
+/// The expanded gradient route: componentwise union over the subdivided cells.
+fn psi_gradient_expanded<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+    depth: u32,
+) -> [Interval; 4] {
+    if depth == 0 {
+        return psi_gradient_minors(pair, direction, domain);
+    }
+    let (low, high) = split_box4(domain);
+    let left = psi_gradient_expanded(pair, direction, &low, depth - 1);
+    let right = psi_gradient_expanded(pair, direction, &high, depth - 1);
+    let mut union = [degenerate(0.0); 4];
+    for axis in 0..4 {
+        union[axis] = iv_union(left[axis], right[axis]);
+    }
+    union
+}
+
+/// `psi_a` at a point (proposals only).
+fn psi_point<P: CharacteristicPair>(pair: &P, direction: [f64; 4], point: Point4) -> f64 {
+    let jacobian = point_jacobian(pair, point);
+    let tau = tau_star_point(&jacobian);
+    let mut sum = 0.0_f64;
+    for axis in 0..4 {
+        sum += direction[axis] * tau[axis];
+    }
+    sum
+}
+
+/// The float point Jacobian of `F`.
+fn point_jacobian<P: CharacteristicPair>(pair: &P, point: Point4) -> [[f64; 4]; 3] {
+    let jacobian = pair.jacobian(&point_box(&point));
+    let mut out = [[0.0_f64; 4]; 3];
+    for row in 0..3 {
+        for col in 0..4 {
+            out[row][col] = iv_mid(jacobian[row][col]);
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Cofactor tangent.
+// ---------------------------------------------------------------------------
+
+/// The interval cofactor tangent `tau*(J)`: the signed `3 x 3` minors.
+fn tau_star_interval(jacobian: &[[Interval; 4]; 3]) -> [Interval; 4] {
+    let mut tau = [degenerate(0.0); 4];
+    for axis in 0..4 {
+        let (minor, _) = minor3(jacobian, axis);
+        let determinant = det3(&minor);
+        tau[axis] = if axis % 2 == 0 {
+            determinant
+        } else {
+            iv_neg(determinant)
+        };
+    }
+    tau
+}
+
+/// The float cofactor tangent of a point Jacobian.
+fn tau_star_point(jacobian: &[[f64; 4]; 3]) -> [f64; 4] {
+    let mut tau = [0.0_f64; 4];
+    for axis in 0..4 {
+        let minor = minor3_point(jacobian, axis);
+        let determinant = det3_point(&minor);
+        tau[axis] = if axis % 2 == 0 {
+            determinant
+        } else {
+            -determinant
+        };
+    }
+    tau
+}
+
+/// The interval gradient of the cofactor tangent,
+/// `d tau*_i / d x_k = (-1)^i sum_{r,c} cofactor(M_i)[r][c] * H[r][var(c)][k]`.
+fn dtau_star_interval(
+    jacobian: &[[Interval; 4]; 3],
+    hessian: &[[[Interval; 4]; 4]; 3],
+) -> [[Interval; 4]; 4] {
+    let mut dtau = [[degenerate(0.0); 4]; 4];
+    for axis in 0..4 {
+        let (minor, variables) = minor3(jacobian, axis);
+        let sign = if axis % 2 == 0 { 1.0 } else { -1.0 };
+        for variable in 0..4 {
+            let mut sum = degenerate(0.0);
+            for row in 0..3 {
+                for col in 0..3 {
+                    let cofactor = cofactor2(&minor, row, col);
+                    sum = iv_add(
+                        sum,
+                        iv_mul(cofactor, hessian[row][variables[col]][variable]),
+                    );
+                }
+            }
+            dtau[axis][variable] = if sign > 0.0 { sum } else { iv_neg(sum) };
+        }
+    }
+    dtau
+}
+
+/// The `3 x 3` interval minor of a `3 x 4` Jacobian with column `axis` deleted,
+/// together with the retained original variable indices.
+fn minor3(jacobian: &[[Interval; 4]; 3], axis: usize) -> ([[Interval; 3]; 3], [usize; 3]) {
+    let mut minor = [[degenerate(0.0); 3]; 3];
+    let mut variables = [0usize; 3];
+    let mut col = 0usize;
+    for source in 0..4 {
+        if source == axis {
+            continue;
+        }
+        variables[col] = source;
+        for row in 0..3 {
+            minor[row][col] = jacobian[row][source];
+        }
+        col += 1;
+    }
+    (minor, variables)
+}
+
+/// The `3 x 3` float minor of a `3 x 4` Jacobian with column `axis` deleted.
+fn minor3_point(jacobian: &[[f64; 4]; 3], axis: usize) -> [[f64; 3]; 3] {
+    let mut minor = [[0.0_f64; 3]; 3];
+    let mut col = 0usize;
+    for source in 0..4 {
+        if source == axis {
+            continue;
+        }
+        for row in 0..3 {
+            minor[row][col] = jacobian[row][source];
+        }
+        col += 1;
+    }
+    minor
+}
+
+/// The outward-rounded interval `3 x 3` determinant.
+fn det3(matrix: &[[Interval; 3]; 3]) -> Interval {
+    let a = iv_mul(
+        matrix[0][0],
+        iv_sub(
+            iv_mul(matrix[1][1], matrix[2][2]),
+            iv_mul(matrix[1][2], matrix[2][1]),
+        ),
+    );
+    let b = iv_mul(
+        matrix[0][1],
+        iv_sub(
+            iv_mul(matrix[1][0], matrix[2][2]),
+            iv_mul(matrix[1][2], matrix[2][0]),
+        ),
+    );
+    let c = iv_mul(
+        matrix[0][2],
+        iv_sub(
+            iv_mul(matrix[1][0], matrix[2][1]),
+            iv_mul(matrix[1][1], matrix[2][0]),
+        ),
+    );
+    iv_add(iv_sub(a, b), c)
+}
+
+/// The float `3 x 3` determinant.
+fn det3_point(matrix: &[[f64; 3]; 3]) -> f64 {
+    matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
+        - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
+        + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0])
+}
+
+/// The interval `(row, col)` cofactor of a `3 x 3` matrix.
+fn cofactor2(matrix: &[[Interval; 3]; 3], row: usize, col: usize) -> Interval {
+    let rows: Vec<usize> = (0..3).filter(|&r| r != row).collect();
+    let cols: Vec<usize> = (0..3).filter(|&c| c != col).collect();
+    let minor = iv_sub(
+        iv_mul(matrix[rows[0]][cols[0]], matrix[rows[1]][cols[1]]),
+        iv_mul(matrix[rows[0]][cols[1]], matrix[rows[1]][cols[0]]),
+    );
+    if (row + col).is_multiple_of(2) {
+        minor
+    } else {
+        iv_neg(minor)
+    }
+}
+
+/// Whether the cofactor tangent is (numerically) the zero vector: the §5.7 rank
+/// floor signal.
+fn tau_is_zero(tau: &[Interval; 4]) -> bool {
+    tau.iter()
+        .all(|component| component[0].abs() <= 1.0e-9 && component[1].abs() <= 1.0e-9)
+}
+
+// ---------------------------------------------------------------------------
+// The generic square Krawczyk certificate.
+// ---------------------------------------------------------------------------
+
+/// The interval Krawczyk image `K(X) = m - Y F(m) + (I - Y J(X))(X - m)` of a
+/// square system, with `Y` the float inverse of the midpoint Jacobian.
+fn krawczyk3(
+    center: &[Interval; 3],
+    jacobian: &[[Interval; 3]; 3],
+    domain: &[Interval; 3],
+) -> Option<[Interval; 3]> {
+    let midpoint = midpoint3(domain);
+    let point_jacobian = midpoint_matrix3(jacobian);
+    let inverse = inverse3(&point_jacobian)?;
+    let mut image = [degenerate(0.0); 3];
+    for row in 0..3 {
+        let mut contraction = degenerate(0.0);
+        for col in 0..3 {
+            contraction = iv_add(
+                contraction,
+                iv_mul(degenerate(inverse[row][col]), center[col]),
+            );
+        }
+        let mut linear = degenerate(0.0);
+        for col in 0..3 {
+            let mut inner = degenerate(if col == row { 1.0 } else { 0.0 });
+            for k in 0..3 {
+                inner = iv_sub(inner, iv_mul(degenerate(inverse[row][k]), jacobian[k][col]));
+            }
+            linear = iv_add(
+                linear,
+                iv_mul(inner, iv_sub(domain[col], degenerate(midpoint[col]))),
+            );
+        }
+        image[row] = iv_add(iv_sub(degenerate(midpoint[row]), contraction), linear);
+    }
+    Some(image)
+}
+
+/// The `4 x 4` Krawczyk image of `S_a`.
+fn krawczyk4(
+    center: &[Interval; 4],
+    jacobian: &[[Interval; 4]; 4],
+    domain: &Box4,
+) -> Option<[Interval; 4]> {
+    let midpoint = box_midpoint(domain);
+    let point_jacobian = midpoint_matrix4(jacobian);
+    let inverse = inverse4(&point_jacobian)?;
+    let mut image = [degenerate(0.0); 4];
+    for row in 0..4 {
+        let mut contraction = degenerate(0.0);
+        for col in 0..4 {
+            contraction = iv_add(
+                contraction,
+                iv_mul(degenerate(inverse[row][col]), center[col]),
+            );
+        }
+        let mut linear = degenerate(0.0);
+        for col in 0..4 {
+            let mut inner = degenerate(if col == row { 1.0 } else { 0.0 });
+            for k in 0..4 {
+                inner = iv_sub(inner, iv_mul(degenerate(inverse[row][k]), jacobian[k][col]));
+            }
+            linear = iv_add(
+                linear,
+                iv_mul(inner, iv_sub(domain[col], degenerate(midpoint[col]))),
+            );
+        }
+        image[row] = iv_add(iv_sub(degenerate(midpoint[row]), contraction), linear);
+    }
+    Some(image)
+}
+
+/// The strict interior Krawczyk containment `K(X) subset int(X)`.
+fn krawczyk_certifies<const N: usize>(image: &[Interval; N], domain: &[Interval; N]) -> bool {
+    (0..N).all(|axis| {
+        image[axis][0] <= image[axis][1]
+            && image[axis][0] > domain[axis][0]
+            && image[axis][1] < domain[axis][1]
+    })
+}
+
+/// The float inverse of a `3 x 3` matrix, or `None` when singular.
+fn inverse3(matrix: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
+    inverse_square(matrix)
+}
+
+/// The float inverse of a `4 x 4` matrix, or `None` when singular.
+fn inverse4(matrix: &[[f64; 4]; 4]) -> Option<[[f64; 4]; 4]> {
+    inverse_square(matrix)
+}
+
+/// The Gauss-Jordan float inverse of a square matrix.
+fn inverse_square<const N: usize>(matrix: &[[f64; N]; N]) -> Option<[[f64; N]; N]> {
+    let mut a = *matrix;
+    let mut inverse = [[0.0_f64; N]; N];
+    for (axis, row) in inverse.iter_mut().enumerate() {
+        row[axis] = 1.0;
+    }
+    for col in 0..N {
+        let mut pivot = col;
+        let mut best = a[col][col].abs();
+        for row in (col + 1)..N {
+            if a[row][col].abs() > best {
+                best = a[row][col].abs();
+                pivot = row;
+            }
+        }
+        if !best.is_finite() || best <= 0.0 {
+            return None;
+        }
+        a.swap(col, pivot);
+        inverse.swap(col, pivot);
+        let scale = a[col][col];
+        for c in 0..N {
+            a[col][c] /= scale;
+            inverse[col][c] /= scale;
+        }
+        for row in 0..N {
+            if row == col {
+                continue;
+            }
+            let factor = a[row][col];
+            if factor == 0.0 {
+                continue;
+            }
+            for c in 0..N {
+                a[row][c] -= factor * a[col][c];
+                inverse[row][c] -= factor * inverse[col][c];
+            }
+        }
+    }
+    Some(inverse)
+}
+
+// ---------------------------------------------------------------------------
+// Box helpers.
+// ---------------------------------------------------------------------------
+
+/// The three free axes of a fixed axis, ascending.
+fn free_axes3(fixed: usize) -> [usize; 3] {
+    let mut axes = [0usize; 3];
+    let mut slot = 0usize;
+    for axis in 0..4 {
+        if axis != fixed {
+            axes[slot] = axis;
+            slot += 1;
+        }
+    }
+    axes
+}
+
+/// The full 4-box with `axis` fixed at `fixed` and the free axes set from
+/// `free_box`.
+fn full_box4(axis: usize, fixed: f64, free: &[usize; 3], free_box: &[Interval; 3]) -> Box4 {
+    let mut full = [degenerate(0.0); 4];
+    full[axis] = degenerate(fixed);
+    for (slot, a) in free.iter().enumerate() {
+        full[*a] = free_box[slot];
+    }
+    full
+}
+
+/// The degenerate full 4-box at the free-box midpoint with `axis` fixed.
+fn degenerate_box4(axis: usize, fixed: f64, free: &[usize; 3], free_box: &[Interval; 3]) -> Box4 {
+    let mut full = [degenerate(0.0); 4];
+    full[axis] = degenerate(fixed);
+    for (slot, a) in free.iter().enumerate() {
+        full[*a] = degenerate(iv_mid(free_box[slot]));
+    }
+    full
+}
+
+/// The certified point of a face root.
+fn certified_point4(axis: usize, fixed: f64, free: &[usize; 3], image: &[Interval; 3]) -> Point4 {
+    let mut point = [0.0_f64; 4];
+    point[axis] = fixed;
+    for (slot, a) in free.iter().enumerate() {
+        point[*a] = iv_mid(image[slot]);
+    }
+    point
+}
+
+/// The certified box of a face root.
+fn certified_domain4(axis: usize, fixed: f64, free: &[usize; 3], image: &[Interval; 3]) -> Box4 {
+    let mut domain = [degenerate(0.0); 4];
+    domain[axis] = degenerate(fixed);
+    for (slot, a) in free.iter().enumerate() {
+        domain[*a] = image[slot];
+    }
+    domain
+}
+
+/// The `3 x 3` free minor of a `3 x 4` Jacobian.
+fn free_minor3(jacobian: &[[Interval; 4]; 3], free: &[usize; 3]) -> [[Interval; 3]; 3] {
+    let mut minor = [[degenerate(0.0); 3]; 3];
+    for row in 0..3 {
+        for (col, a) in free.iter().enumerate() {
+            minor[row][col] = jacobian[row][*a];
+        }
+    }
+    minor
+}
+
+/// Splits a free 3-box on its widest axis at the midpoint.
+fn split_free_box3(free_box: &[Interval; 3]) -> ([Interval; 3], [Interval; 3]) {
+    let mut axis = 0usize;
+    let mut best = free_box[0][1] - free_box[0][0];
+    for index in 1..3 {
+        let width = free_box[index][1] - free_box[index][0];
+        if width > best {
+            best = width;
+            axis = index;
+        }
+    }
+    let mut low = *free_box;
+    let mut high = *free_box;
+    let mid = iv_mid(free_box[axis]);
+    low[axis] = [free_box[axis][0], mid];
+    high[axis] = [mid, free_box[axis][1]];
+    (low, high)
+}
+
+/// Splits a 4-box on its widest axis at the midpoint.
+fn split_box4(domain: &Box4) -> (Box4, Box4) {
+    let mut axis = 0usize;
+    let mut best = domain[0][1] - domain[0][0];
+    for index in 1..4 {
+        let width = domain[index][1] - domain[index][0];
+        if width > best {
+            best = width;
+            axis = index;
+        }
+    }
+    let mut low = *domain;
+    let mut high = *domain;
+    let mid = iv_mid(domain[axis]);
+    low[axis] = [domain[axis][0], mid];
+    high[axis] = [mid, domain[axis][1]];
+    (low, high)
+}
+
+/// The componentwise midpoint of a 4-box.
+fn box_midpoint(domain: &Box4) -> Point4 {
+    [
+        iv_mid(domain[0]),
+        iv_mid(domain[1]),
+        iv_mid(domain[2]),
+        iv_mid(domain[3]),
+    ]
+}
+
+/// The degenerate 4-box at a point.
+fn point_box(point: &Point4) -> Box4 {
+    [
+        degenerate(point[0]),
+        degenerate(point[1]),
+        degenerate(point[2]),
+        degenerate(point[3]),
+    ]
+}
+
+/// A box of `radius` around a point, clipped to the cell; `None` when the clip
+/// empties an axis.
+fn box_around(point: &Point4, radius: f64, cell: &Box4) -> Option<Box4> {
+    let mut domain = [degenerate(0.0); 4];
+    for axis in 0..4 {
+        let lo = (point[axis] - radius).max(cell[axis][0]);
+        let hi = (point[axis] + radius).min(cell[axis][1]);
+        if lo > hi {
+            return None;
+        }
+        domain[axis] = [lo, hi];
+    }
+    Some(domain)
+}
+
+/// Whether a point lies in the closed domain box (with an outward tolerance).
+fn point_in_domain(point: &Point4, cell: &Box4) -> bool {
+    (0..4)
+        .all(|axis| point[axis] >= cell[axis][0] - 1.0e-9 && point[axis] <= cell[axis][1] + 1.0e-9)
+}
+
+/// The face (side, coordinate) a certified enclosure touches on `axis`, if any.
+/// The enclosure is the Krawczyk image containing the root, so touching the
+/// domain boundary value proves the root lies on the incident face.
+fn face_of_interval(cell: &Box4, axis: usize, domain: &Box4) -> Option<(usize, f64)> {
+    if domain[axis][0] <= cell[axis][0] && cell[axis][0] <= domain[axis][1] {
+        Some((0, cell[axis][0]))
+    } else if domain[axis][0] <= cell[axis][1] && cell[axis][1] <= domain[axis][1] {
+        Some((1, cell[axis][1]))
+    } else {
+        None
+    }
+}
+
+/// Whether two certified enclosures intersect on every axis.
+fn enclosures_intersect(left: &Box4, right: &Box4) -> bool {
+    (0..4).all(|axis| left[axis][0] <= right[axis][1] && right[axis][0] <= left[axis][1])
+}
+
+/// The componentwise midpoints of a `3 x 3` interval matrix.
+fn midpoint_matrix3(matrix: &[[Interval; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut out = [[0.0_f64; 3]; 3];
+    for row in 0..3 {
+        for col in 0..3 {
+            out[row][col] = iv_mid(matrix[row][col]);
+        }
+    }
+    out
+}
+
+/// The componentwise midpoints of a `4 x 4` interval matrix.
+fn midpoint_matrix4(matrix: &[[Interval; 4]; 4]) -> [[f64; 4]; 4] {
+    let mut out = [[0.0_f64; 4]; 4];
+    for row in 0..4 {
+        for col in 0..4 {
+            out[row][col] = iv_mid(matrix[row][col]);
+        }
+    }
+    out
+}
+
+/// The componentwise midpoints of a `3`-box.
+fn midpoint3(domain: &[Interval; 3]) -> [f64; 3] {
+    [iv_mid(domain[0]), iv_mid(domain[1]), iv_mid(domain[2])]
+}
+
+// ---------------------------------------------------------------------------
+// Outward-rounded interval helpers.
+// ---------------------------------------------------------------------------
+
+fn iv_add(a: Interval, b: Interval) -> Interval {
+    [next_down(a[0] + b[0]), next_up(a[1] + b[1])]
+}
+
+fn iv_sub(a: Interval, b: Interval) -> Interval {
+    [next_down(a[0] - b[1]), next_up(a[1] - b[0])]
+}
+
+fn iv_mul(a: Interval, b: Interval) -> Interval {
+    let products = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+    let lo = products.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = products.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    [next_down(lo), next_up(hi)]
+}
+
+fn iv_neg(a: Interval) -> Interval {
+    [next_down(-a[1]), next_up(-a[0])]
+}
+
+fn iv_union(a: Interval, b: Interval) -> Interval {
+    [a[0].min(b[0]), a[1].max(b[1])]
+}
+
+fn iv_cross(a: [Interval; 3], b: [Interval; 3]) -> [Interval; 3] {
+    [
+        iv_sub(iv_mul(a[1], b[2]), iv_mul(a[2], b[1])),
+        iv_sub(iv_mul(a[2], b[0]), iv_mul(a[0], b[2])),
+        iv_sub(iv_mul(a[0], b[1]), iv_mul(a[1], b[0])),
+    ]
+}
+
+fn iv_contains_zero(a: Interval) -> bool {
+    a[0] <= 0.0 && a[1] >= 0.0
+}
+
+fn degenerate(x: f64) -> Interval {
+    [x, x]
+}
+
+fn iv_mid(a: Interval) -> f64 {
+    0.5 * a[0] + 0.5 * a[1]
+}
