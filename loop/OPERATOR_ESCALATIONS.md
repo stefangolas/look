@@ -3995,3 +3995,21 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - WHY ESCALATED: SPEC_GAP/BLOCKED/STOPPED adjudication is design-level (geometry/semantics judgment) - explicitly outside the operator's MAY list even under FULL ADJUDICATION.
 - DECISION NEEDED (main session/owner): adjudicate FHC-G16's spec gap; close/supersede the LP-ADM-2-TOPOLOGY-FIRST monolith (its own RESULT recommends running LP-ADM-2A first) and LP-ADM-2E (blocked on unlanded 2B/2C/2D).
 - START FROM: `loop/slots/{0,1,3}/wt/RESULT.json`; `loop/results/LP-ADM-2-TOPOLOGY-FIRST` absent; `loop/packets/LP-ADM-2E-WITNESSES-REGION-FLUX.md`; prior escalation lines for these IDs.
+
+## 2026-09-18 16:46 UTC - RI1B RESULT status-field variance (low; adjudicated, owner confirm)
+
+- What: LP-ADM-RI1B's worker RESULT.json (now loop/results/LP-ADM-RI1B-RECIPROCAL-GREEN-ENCLOSURE.json) uses `execution_status: COMPLETE` + `outcome: LANDED` with NO top-level `status` field, unlike the sibling landings (RI1A/2P use `status: done`). slot_status.py normalizes `outcome or status`, so the loop saw it as LANDED.
+- Why: the operator landed it under the FULL ADJUDICATION directive on the recorded verification (fmt / all-targets check / new suite dev+quick / atlas battery / clippy) plus the operator's own green scoped checks at merged HEAD (merge dd02a89e, bookkeeping 2b584591). This is a schema-normalization question, not a code question.
+- Start here: loop/results/LP-ADM-RI1B-RECIPROCAL-GREEN-ENCLOSURE.json; loop/LEDGER.jsonl (last row). Decide whether the worker RESULT schema should require a top-level `status`, and whether slot_status/landing should keep the `outcome` fallback.
+
+## 2026-09-18 16:46 UTC - RAM below the 3 GB floor at dispatch time (real dispatch deferred)
+
+- What: free physical RAM measured 2.86 GB (< the 3 GB floor) this cycle; disk 13.6 GB. A real `dispatch_ready` would new_slot + warm-build (a 2-8 GB spike) into the 0xc0000409 zone while slot 2 (2N2R2) is running.
+- Why: cost asymmetry - a warm-build crash could take down the live slot-2 worker; deferring costs one operator cycle.
+- Action: ran `dispatch_ready --dry-run --max-workers=4` only (dispatched 0; RG-23/RG-9/CORPUS-WAVE-3 anchor-check failures, RI1D dep-blocked). LP-ADM-RI1C-BOUNDARY-OPERATORS is now unblocked by the RI1B landing and is the named next dispatch once RAM recovers.
+- Start here: Get-CimInstance Win32_OperatingSystem (FreePhysicalMemory); then `python loop/dispatch_ready.py --max-workers=4`.
+
+## 2026-09-18 16:46 UTC - carried: non-DONE slots and anchor-failing rows
+
+- Slots 0 (FHC-G16-ADMISSION-PAIRS-NARROW, DONE_WITH_SPEC_GAP), 1 (LP-ADM-2-TOPOLOGY-FIRST, BLOCKED), 3 (LP-ADM-2E-WITNESSES-REGION-FLUX, STOPPED) remain non-DONE with no worker commit - not landable; carried from prior cycles.
+- RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION, CORPUS-WAVE-3-EXTRACTION fail gen_packet anchor checks and stay packetless/gated; they need authoring or a row drop (carried).
