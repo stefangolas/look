@@ -3989,3 +3989,9 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - WHY ESCALATED: freeing RAM means closing resident consumers (opencode/Dropbox/chrome/Discord/steamwebhelper) - outside the operator's MAY list; restarting cargoq is infrastructure the supervisor/heartbeat own (and the operator runner's GUARD-INFRA auto-restart races manual restarts).
 - DECISION NEEDED (owner/main session): free RAM/commit; if the cargoq queue does not self-clear, restart cargoq single-instance (verify by ping + port owner). Do not dispatch until RAM clears the 3 GB floor.
 - START FROM: `loop/cargoq/server.log` (tail); `Get-PSDrive C`; `Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 12`; `loop/cargoq/server.py:32` (`CARGOQ_MIN_FREE_GB`).
+
+## [operator 2026-09-18T16:17Z] Three FINISHED non-DONE slots remain unlanded (0/1/3) - no judgment available to the operator
+- WHAT: slot 0 FHC-G16-ADMISSION-PAIRS-NARROW (RESULT `DONE_WITH_SPEC_GAP`, worker branch at base `40c897bf` with no commit), slot 1 LP-ADM-2-TOPOLOGY-FIRST (RESULT `BLOCKED`, no commit), slot 3 LP-ADM-2E-WITNESSES-REGION-FLUX (RESULT `STOPPED`, no commit). All three predate this cycle (0: 3.0 d, 1: 1.9 d, 3: 1.65 d) and each already has prior escalation lines (9/2/1). Not landable under any privilege: the RESULT status is not DONE and there is no worker commit.
+- WHY ESCALATED: SPEC_GAP/BLOCKED/STOPPED adjudication is design-level (geometry/semantics judgment) - explicitly outside the operator's MAY list even under FULL ADJUDICATION.
+- DECISION NEEDED (main session/owner): adjudicate FHC-G16's spec gap; close/supersede the LP-ADM-2-TOPOLOGY-FIRST monolith (its own RESULT recommends running LP-ADM-2A first) and LP-ADM-2E (blocked on unlanded 2B/2C/2D).
+- START FROM: `loop/slots/{0,1,3}/wt/RESULT.json`; `loop/results/LP-ADM-2-TOPOLOGY-FIRST` absent; `loop/packets/LP-ADM-2E-WITNESSES-REGION-FLUX.md`; prior escalation lines for these IDs.
