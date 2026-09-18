@@ -10,194 +10,37 @@ you are picking this up cold, read **this file, then
 `python loop/slot_status.py`** - nothing else.
 
 
-Updated 2026-09-17T00:47Z, operator cycle (HEAD at entry **a77d20d5** = prior operator bookkeeping; last content landing b9921bcc = LOFT-1 r2). [operator 2026-09-17T09:00Z-10:00Z, main session] **THREE LANDINGS + a measurement + an r2.** 2D r2 LANDED (e9520a00; CutComplex, 7/7 dev+quick re-verified at merged HEAD), 2H LANDED (49bbf59a; trace_march composition, cfg(not(test)) CT-500 registration adaptation recorded, 6/6), 2I LANDED (93093f8d; pair contact reduction + census wiring, 5/5). **2I's corpus census measured by orchestrator probe** (fresh release pyd at 51aebfa1; loop/results/LP-ADM-2I-CORPUS-CENSUS.json): monocoque candidate_ssi unchanged (233/179/495) but **reduction_refused=179/179** - the unit-box elimination cannot certify on real spline patches (every component's t-partial contains zero over the full box); seeds/marching never reached. **2I r2 authored + READY (bb482d2d): per-leaf elimination** over the landed hull_contact_leaf_boxes, cross-leaf joins via 2C parametric incidence, cross-pair via landed SeamIdentity. **MONO-5-CERTIFIED-CONTAINMENT BOOKED** (premise re-confirmed: monocoque still refuses uncertified_containment at admission at this HEAD); MONO-5 is NOT upstream of the 2I census (2B precedent: pair-set diagnostics bypass the membership consult) but gates 2E's door probes - whether the single-point witness consult shares the blocker is UNMEASURED; probe before authoring. 2E depends_on now [2D,2H,2I] (R4 amendment). Machinery notes: verify.py assumes vendor/truck/<crate> layout - cannot run for truck123d-at-root packets, so land_packet is unused for corpus-era landings and hand adjudication (scoped checks at merged HEAD + ledger + registry) is the de-facto procedure (overnight operator precedent); worker envs lack maturin - release pyd = cargo build --release -p truck123d, dll staged as .pyd (2B recipe); pid reuse across a reboot makes run_packet's worker-liveness guard misfire (delete stale worker.pid then --reset). Heartbeat/watchdog/cargoq relaunched after the 02:38 reboot (heartbeat pid 14328, watchdog 25384); watchdog keeps finding the operator runner wedged (operator2.log stale) - harmless while MAIN_SESSION_ACTIVE gates agent cycles. 0 content landable beyond the above; RG-23/RG-9 still packetless.
+Updated 2026-09-17T~24:00 local, main session handoff (HEAD **6d624b79**; last content landing **d4fb6a49** = WAVE-3-EXTRACTION-ARM).
 
-[main session 2026-09-17 ~15:00-17:30 local, handoff state] **HEAD da6a4e40.** Today landed: 2D r2, 2H, 2I r1+r2, 2J, 2K, MONO-5-PREMISE-PROBE (**VERDICT WIRING** - single-point containment certifies on the all-enclosure class), WAVE-3-DISCRIMINATOR (**H1 both rows** - missing extraction arm). OWNER ADJUDICATION TAKEN: **R^4 chart generalization supersedes the elimination route** (2K proved the prune fires 0->209,985 but phi_range is structurally unreachable - uniform-in-box elimination vs measure-zero locus is CIRCULARITY; owner corrected the framing and specified the trichotomy exclude|certified-chart|subdivide on G:R^4->R^3, 3x3 minor selection + axis handoff + chart consistency + CONTINUATION-FIRST coverage, no blind 4-D subdivision). **RUNNING AT HANDOFF: 2L-R4-CHARTS resumed after a low-power shutdown (WIP committed 202a4be8, 2,516 lines: chart4.rs/coverage4.rs/suite exist) - same worker session, poll slot 4**; CORPUS-STRAYS-PROBE resumed likewise (slot 6); MEGAPORT-1 r3 (scope split: parallelizable core, routing deferred to MEGAPORT-1B) READY, dispatches next heartbeat. **Gated queue: 2E** (deps 2D/2H/2I/2J all DONE) after 2L lands + census probe; WAVE-3-EXTRACTION-ARM authored+READY behind 2L (bd_bridge); Wave 1 (8 monocoque-class rows incl. engine_cover) authored-after-2E; Wave 2 (5 rows) behind MEGAPORT-2 (justified by P2 census: ~5.5k non-transversal pairs, hypercar/aero 78%). **Corpus epistemics (measured 2026-09-17):** 23/54 rows CONSTRUCT; 22 refuse at admission with full pair-structure data; 8 pre-census (H1); strays: brakes=E_NOT_A_KERNEL_ROW, floor=empty-phase (wall-vs-regression: probe running). Machinery defects found+worked around today (harness-fix candidates): run_packet --reset forks at STALE slot base not integration HEAD (manual re-fork pattern: kill, checkout -B wt branch at integration HEAD, rewrite base_sha/worker.branch, dispatch without --reset); same-batch proposals skip the write-set clash check (2L+EXTRACTION-ARM would have raced on bd_bridge); killed worker's cargoq-wait lease blocks reset 50 min (delete if lease pid dead); verify.py assumes vendor/truck/<crate> layout (cannot run for truck123d-at-root; hand adjudication = scoped checks at merged HEAD + ledger + registry is the de-facto procedure); registry dedup needed after EVERY append batch (thrice today). Processes were deliberately shut down for low power (~15:30 local) and restarted ~17:45: workers resumed via WIP-commit + --resume-interrupted (the 402-recovery pattern); pre-shutdown cmd remnant survived a partial tree kill - verify worker pid death before reset. Watchdog/heartbeat/cargoq restarted detached; MAIN_SESSION_ACTIVE present (this session).
-
-[operator 2026-09-17T01:10Z] **NO OPERATOR LANDING** (nothing mechanically landable; re-derived). HEAD at entry/exit **df1bb0cb** (prior operator bookkeeping; last content landing b9921bcc = LOFT-1 r2). Ancestry re-checked: 75ce7ad6/2a399230/54f6a969/05b07138/c5177de3 are all NON-ancestors of HEAD (unlanded); 7d6e70fb (LOFT-1 r2) IS an ancestor (landed). **0 RUNNING / 8 FINISHED; 0 free slots -> loop STALLED** behind main-session adjudication. `dispatch_ready --dry-run --max-workers=4` = 0 running / 0 free; forecasts `LOFT-1-CERTIFIED-MULTISTATION -> slot 8` (stale READY duplicate, file-order row selection) and its `dispatched 1` is the documented dry-run report artifact (dispatch_ready.py:839-841 only increments a counter; no claim, no slot 8 created) - the live heartbeat cycle (01:09Z) refused the missing slot-8 worktree and dispatched 0. Registry hygiene (step 4): no safe mechanical flip (BLOCKED rows are correctly blocked on unlanded needs or are old-program/owner-parked rows with `needs: []`; flipping those would ADD re-dispatch hazards). RG-23/RG-9 remain packetless (authoring, not anchor re-measure). Disk **10.1 GB** (janitor `status`: 10.1 GB; above the 8 GB floor, below the 15 GB goal; slot-3 target already 0.0 GB, nothing to reclaim). RAM **3.1-3.9 GB** (above the 3 GB floor). Heartbeat exactly 1 (39096, cycling; last 01:09Z); watchdog alive (33964 + wrapper 34616, no ACTION lines); cargoq alive (`{"ok": true, "queued": 0, "running": false}`). No `%TEMP%/look-verify-baseline-*` leaks. AWAY_MODE on; MAIN_SESSION_ACTIVE absent. No new class; all carried escalations stand.
+[main session 2026-09-17 07:00-24:00 local - the full-day session] **TEN LANDINGS, two owner adjudications, the whole 54-row corpus mapped.** Landed: 2D r2 (e9520a00 CutComplex), 2H (49bbf59a trace_march), 2I r1 (93093f8d) + r2 (83cca0f3 per-leaf elimination), 2J (c9cce2b0 isolation), 2K (31def744 Bernstein prune - FIRES 0->209,985), 2L (31def744 R^4 charts), MEGAPORT-1 r3 (port layer), WAVE-3-EXTRACTION-ARM (d4fb6a49 exact rational conic extraction). Measurements: MONO-5-PREMISE-PROBE (**VERDICT WIRING** - single-point containment certifies on the all-enclosure class; the theory risk evaporated), WAVE-3-DISCRIMINATOR (**H1 both rows** - extraction arm), 2I corpus census (unit-box elimination falsified 179/179), TANGENCY-PREMISE-CENSUS (P2: ~5.5k non-transversal pairs, hypercar/aero 78%), CORPUS-STRAYS-PROBE (floor NON-DETERMINISTIC: construct/E_EMPTY/0xC0000409 alloc-abort in bd_stl emit on 19.9M triangles - escalated; brakes = door-side list-operand admission gap, trivial). **OWNER ADJUDICATIONS EXECUTED:** (1) R^4 chart generalization took over from the elimination route (2K proved the prune fires but phi_range is structurally unreachable - the uniform-in-box elimination certificate is CIRCULAR, asked to localize before localization exists); (2) 2L's honest stop (chart certificate fails at MIN_BOX=1e-2, charted=0) then produced the owner-authored **spec 2N: characteristic seeding + tangent-tube continuation** (supersedes 2M and 2L's axis-chart discovery; §6.2's same-side loop criterion REFUTED by the owner's own bump-pair counterexample and replaced by the determinant criterion det[d,m,m']!=0; the tangent frame's second-order predictor is why it beats per-box axis charts; the seed stage stays Theta(L/h_crit) - honestly unmitigated, §6 demoted to a cheap early exit). **The 2N implementation wave is authored + READY: 2N1-HOMOGENEOUS-NETS (RUNNING slot 2), 2N2-CHARACTERISTIC-SEEDS (gated), 2N3-TANGENT-TUBE-WIRING (gated, carries the dispositions: elimination/isolation/axis-chart machinery off the production path, R^3 machinery untouched as future accelerator); 2M SUPERSEDED; both 2N counterexamples are negative fixtures.**
 
 ## Where we are
 
-**Program (operator measurement [operator 2026-09-17T00:47Z]).** No content landing since b9921bcc (LOFT-1 r2). LP-ADM-2A is LANDED (fc7f64d9/cb0b55fd). The LP-ADM-2B/2C/2D chain remains FINISHED/done but out-of-order and ESCALATED (do NOT land; 2B conflicts in bd_bridge.rs; 2B/2C forked pre-2A); because 2D is unlanded, **LP-ADM-2E cannot run** - it stopped cleanly and is NOT landable. FHC-B FINISHED/DONE but NOT landable (by-design `multi_contour_sections` test failures + a widened carrier tolerance - semantic). PROFILE-1 FINISHED/NON-DONE; FHC-G16 DONE_WITH_SPEC_GAP; LP-ADM-2-TOPOLOGY-FIRST SUPERSEDED.
+**Board (re-derived by command at handoff).** 2N-1 RUNNING (slot 2, resumed once via WIP-commit + --resume-interrupted after a low-power shutdown AND again after a hung API step); everything else landed-and-filed or gated. Heartbeat/watchdog/cargoq/runner alive as single instances (verified by lock/port authority after a double-instance incident - see below). Disk **22.2 GB** (was 0.0 GB mid-session - see the incident below). RAM ok. MAIN_SESSION_ACTIVE LIFTED (operator loop privileges on, per owner directive); AWAY_MODE on.
 
-- **LOFT-1-CERTIFIED-MULTISTATION r2 LANDED and BOOKED** (merge b9921bcc; worker 7d6e70fb; ledger ACCEPTED, registry DONE). Resolved. A stale READY duplicate row remains and is now the dispatcher's top candidate -> ESCALATED.
-- **LP-ADM-2E STOPPED / BLOCKED_UNLANDED_DEPENDENCY** - slot 3, zero code, tree clean at base a77d20d5; hard dep LP-ADM-2D unlanded. NOT landable; ESCALATED.
-- **LP-ADM-2B/2C/2D FINISHED/done, NOT LANDED** - out-of-order self-contained; 2B merge-tree CONFLICTS in bd_bridge.rs. ESCALATED (do NOT land). 2E is blocked behind them.
-- **FHC-B FINISHED/DONE, NOT LANDED** - merge clean but by-design failing tests + widened tolerance (semantic). ESCALATED.
-- **PROFILE-1 NON-DONE** (slot 2, 75ce7ad6); **FHC-G16 DONE_WITH_SPEC_GAP** (slot 0); **LP-ADM-2-TOPOLOGY-FIRST SUPERSEDED/BLOCKED** (slot 1). Do not land.
+**The rows-constructing critical path:** 2N-1 lands -> 2N-2 (seeds) -> 2N-3 (tangent-tube + census switch) -> monocoque census probe -> 2E -> Wave 1. 2N-2/2N-3 are READY and correctly dependency-gated (after the harness fix below). MEGAPORT-1B (routing diff) and MEGAPORT-2 (tangency arm - P2-justified, ~5.5k non-transversal pairs) author when slots allow. Waves booked: Wave 1 = 8 monocoque-class rows (incl. monocoque + engine_cover), Wave 2 = 5 tangency rows, Wave 3 = 8 extraction rows (6 unblocked by the landed arm; hypercar/details+hinge need the Swept-x-Canonical mixed-cell arm - recorded), strays = 2 with booked fixes (FLOOR-EMIT-DETERMINISM, BRAKES-LIST-OPERAND-ADMISSION). Corpus: 23/54 CONSTRUCT; every refusing row sits in a measured wave with a named gate.
 
-**Board (re-derived by command, [operator 2026-09-17T00:47Z]).** 0 RUNNING / 8 FINISHED; 0 free slots:
+**Machinery defects found today (all worked around, all harness-fix candidates):**
+1. `run_packet --reset` forks at the SLOT'S STALE base, not integration HEAD (2B/2C workers self-recovered silently; caught on 2J). Workaround: kill, `checkout -B` the wt branch at integration HEAD, rewrite base_sha/worker.branch, dispatch WITHOUT --reset.
+2. Same-batch proposals skip the write-set clash check (2L + EXTRACTION-ARM would have raced bd_bridge).
+3. **The 649821f7 depends_on fix was INCOMPLETE**: the live dispatch path consulted only `needs`; rows carrying only `depends_on` dispatched pre-dep. FIXED in dispatch_ready.py's inline path this session (both lists gate); 2N2/2N3 rows also carry `needs`.
+4. A killed worker's cargoq-wait lease blocks slot reset for 50 min (delete it only after verifying the lease pid is dead).
+5. The watchdog can WEDGE ITSELF (alive, poll loop stopped 4h silently) - 2M's stall sat unrecovered until manual revival. Watchdog-liveness check in the heartbeat = the fix candidate.
+6. Registry dedup is required after EVERY batch of row appends (thrice today; lint-rule candidate).
+7. verify.py cannot run for truck123d-at-root packets (vendor-layout assumption); hand adjudication (scoped checks at merged HEAD + ledger + registry) is the de-facto procedure.
 
-- slot 0 FINISHED FHC-G16 DONE_WITH_SPEC_GAP - do NOT land.
-- slot 1 FINISHED LP-ADM-2-TOPOLOGY-FIRST (SUPERSEDED) BLOCKED, no work.
-- slot 2 FINISHED PROFILE-1 (75ce7ad6) NON-DONE - do NOT land.
-- slot 3 FINISHED LP-ADM-2E STOPPED/BLOCKED_UNLANDED_DEPENDENCY, no code - do NOT land. HELD (pending adjudication of its unlanded dep).
-- slot 4 FINISHED LP-ADM-2D (2a399230) done - out-of-order, do NOT land.
-- slot 5 FINISHED FHC-B (54f6a969) DONE - not landable, do NOT land.
-- slot 6 FINISHED LP-ADM-2B (05b07138) done - out-of-order + conflict, do NOT land.
-- slot 7 FINISHED LP-ADM-2C (c5177de3) done - out-of-order, do NOT land.
+**The 0.0-GB disk incident (RESOLVED, recurrence prevented):** disk hit 0.0 GB mid-adjudication; cause = 13.5 GB of WER full dumps in C:\Dumps (full dumps of multi-GB door crashes - OUTSIDE the janitor's repo scope) + 8.8 GB TEMP. Recovered to 22.2 GB; janitor scope extended (C:\Dumps keep-newest-2 + opencode staging 6h cutoff) and committed. PENDING: the WER DumpType->minidump registry change needs ONE admin command (Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps' -Name DumpType -Value 1); the janitor covers it meanwhile. Floor's 0xC0000409 aborts will keep feeding C:\Dumps until FLOOR-EMIT-DETERMINISM lands.
 
-**Landable now (operator step 2): NONE.**
+**Process management lessons paid today:** low-power shutdown + restart = WIP-commit + --resume-interrupted (both workers recovered with full session context; 2,516 lines preserved on 2L); taskkill /T can kill a parent whose child is the lock/port owner (verify by lock/port authority after every kill); the operator runner's GUARD-INFRA auto-restart races manual infra restarts - restart infra OR let the runner, never both.
 
-**Dispatch [operator 2026-09-17T00:47Z].** `dispatch_ready --dry-run --max-workers=4` = 0 running / 0 free; proposes `LOFT-1-CERTIFIED-MULTISTATION -> slot 8` (the stale READY duplicate - see the correction above), then the pre-dispatch reset REFUSES ("slot 8 has no worktree"), `dispatched 0`. Did NOT run live (heartbeat 39096 owns dispatch; manual+heartbeat = double-dispatch race). RG-23/RG-9 fail preflight only because their packet files are ABSENT (`packet: ''`) -> authoring, not a mechanical anchor re-measure.
+**Next session.** (1) Adjudicate 2N-1 when it lands; dispatch 2N-2 -> 2N-3 (both READY, gated). (2) Monocoque census probe after 2N-3: NON-ZERO charted boxes and stitched components is the expected shape; a typed refusal re-opens the owner adjudication. (3) 2E dispatches on a clean census -> Wave 1. (4) Author MEGAPORT-2 and the FLOOR/BRAKES packets on spare slots. (5) The harness-fix packet: items 1/2/5/6 above + verify.py's vendor-layout assumption. (6) STATE rewrite is this entry; the stable Traps section is unchanged below.
 
-**Health [operator 2026-09-17T00:47Z].** heartbeat exactly 1 (39096); watchdog alive (33964 + wrapper 34616); cargoq alive (`{"ok": true, "queued": 0, "running": false}`). Disk **10.2-10.9 GB** (janitor `status`: 10.2 GB; above the 8 GB floor, below the 15 GB goal). RAM **4.2 GB** (above the 3 GB floor). No `%TEMP%/look-verify-baseline-*` leaks. AWAY_MODE on; MAIN_SESSION_ACTIVE absent.
-
-**Next cycle.** Re-derive. TOP: (1) the stale READY LOFT-1 duplicate is now `dispatch_ready`'s top candidate - dedup it (last-wins) BEFORE any slot frees, or landed work gets re-dispatched; (2) LP-ADM-2E is STOPPED and cannot run until 2D lands - do NOT re-dispatch it; (3) adjudicate LP-ADM-2B/2C/2D landing-vs-re-scope (unblocks 2E); (4) FHC-B/PROFILE-1/FHC-G16 adjudication; (5) decide whether LOFT-1 r3 (cc38b2ff) is grafted onto r2; (6) RG-23/RG-9 authoring. Watch disk (below the 15 GB goal) and RAM.
-
-**Carried escalations.** Stale READY LOFT-1 duplicate is `dispatch_ready`'s top candidate (NEW correction); LP-ADM-2E STOPPED on unlanded dep (NEW); watchdog hard-death misfire re-dispatched a landed packet; LP-ADM-2B/2C/2D out-of-order self-contained; FHC-B DONE-not-landable (by-design tests + widened tolerance); PROFILE-1 NON-DONE; FHC-G16 SPEC_GAP; FINISHED-but-READY registry rows as re-dispatch hazards; dispatch_ready `depends_on`-vs-`needs` dead gating; RG-23/RG-9 packetless; `loop/results/HYPERCAR-RECENSUS-R2.json` untracked; BG-CK-SPLINE-CENSUS ambiguous BLOCKED.
-
-## Where we are
-
-> SESSION HANDOFF [main session, 2026-09-16 ~evening local, handing to a fresh session]: read this,
-> then re-derive by command. **MEM-3 IS SETTLED (diagnosed, landed, adjudicated) - do not re-open it:**
-> 1. **The "bizarre" MEM-3 partial had a mundane cause: the packet's causal theory was wrong.**
->    The worker implemented the spec faithfully (mechanism green, suites 7/7, cockpit
->    bit-identical) but the door rows CANNOT hit the <2 s target: they are class-ADMITTED at
->    the carrier consult (Swept x Swept per MONO-8), so the hoisted O(1) refusal never fires
->    for them; LOOK_TRACE shows the burn is the CT-210 retire-oracle `classify_point` over a
->    1620-patch loft 2-cycle, and the emitted E_UNSUPPORTED_ENVELOPE is a MISLABELED funnel
->    failure - independently confirming the LP-ADM audit. The judgement-2 early exit is
->    unreachable on real rows (de Casteljau hulls narrow ~2x/level) but proven on the
->    synthetic universal-enclosure class (test 6). Fix route: LP-ADM-1B (stage-honest
->    mapping) + LP-ADM-2 (topology-first), both already authored.
-> 2. **MEM-3 LANDED as delivered** (skipped-commit class, SECOND occurrence for this packet;
->    orchestrator commit 40b709d6, merge 4cac3166; scoped checks re-run at merged HEAD: fmt
->    clean, check green, membership_facts_runtime 7/7). Ledger ACCEPTED fault=PACKET; registry
->    DONE; claim released; slot 3 IDLE. HEAD moved to f818efa7 (then 28cb4307).
-> 3. **LOFT-1-CERTIFIED-MULTISTATION AUTHORED + READY (28cb4307) - premise re-measured FIRST**
->    (the DROP-IN lesson, applied): the booking's "construction is missing" was STALE - the
->    certified N-station facts arm IS landed (`spline_loft_volume_rows`). The real blocker
->    (measured through the door's own `_wire_profile_edges` recorder): f1/floor + f1/diffuser
->    refuse at **phase=facts** because the u-unification (by span index only) refuses
->    mismatched recorded sample counts (uniform single closed splines, 88..130 samples per
->    station). The packet = exact shared-breakpoint splitting law (de Casteljau, sections hit
->    exactly, no resampling), v-law untouched, already-uniform stacks bit-identical. `gen_packet
->    --check` + `packet_lint` clean at f818efa7 (anchors avoid the LP-ADM-1A rename target).
->    It writes bd_bridge.rs -> it serializes behind the LP-ADM chain by write-set clash.
-> **RUNNING AT HANDOFF:** LP-ADM-1A (slot 1, pid 21060 at last check) - re-derive. On FINISHED:
-> adjudicate (inert extractor; bit-identical-or-QUESTION tripwire); 1B/2 then dispatch in order
-> (1B/2 fail gen_packet --check on A1 until 1A lands - EXPECTED). MEM-3's landing moved HEAD, so
-> 1A's merge may carry a bd_bridge.rs conflict - semantic hand-resolution, never --theirs.
-> **AUTHORING QUEUE (ROI order):** PROFILE-1-GENERAL-PLANAR-BOOLEAN (1 row, suspension_front;
-> survey located the gate), the lighting-hang diagnostic (playbook on file), ALL-54-RECENSUS-R2
-> (LAST - one census after the wave), RG-23/RG-9 packet files (READY, no packet file).
-> **Instrument note:** a staged release pyd from HEAD sits at
-> `%TEMP%/opencode/pyd-mem3/truck123d.pyd` (PYTHONPATH overlay; the INSTALLED pyd was not
-> touched). Door probes with it: floor + diffuser refuse E_UNSUPPORTED_ENVELOPE phase=facts
-> carrier=spline_loft (the LOFT-1 target); machine wall noise this session is ~8x on
-> door build_seconds while native volume_ms stays stable - do not trust wall deltas.
-> **Carried:** FHC-G16 do-not-land; HYPERCAR-RECENSUS-R2 supersede-vs-DONE discrepancy (slot 2);
-> DROP-IN CLOSED-NOOP (do not re-litigate); RDEF-M4 re-scope; MONO-10 owner-parked; registry
-> dedup pass; watchdog DOWN (relaunch `python loop/watchdog.py` detached for long unattended runs).
-> **Discipline reminders that paid THIS session:** re-run rows before classifying them (the R4
-> floor/diffuser "non_canonical_carrier" record described the facts arm, not a boolean gate);
-> a packet's causal theory must name the MEASURED stage - MEM-3 shipped a mechanism for a stage
-> that never fires; commit-before-RESULT is now explicit in packet text (skipped-commit twice
-> **ADDENDUM [main session, 2026-09-16 ~late evening - the dispatch/author/book pass]:**
-> 1. **Registry DEDUPED** (418 -> 408 rows, last-wins preserved; commit 3589056f) - the stale
->    MEM-3 READY duplicate that drove the 3x watchdog misfire is GONE; the misfire class should
->    stop. Pre-dedup backup: %TEMP%/opencode/PACKETS.jsonl.bak.
-> 2. **Premise re-measurements (all with a fresh release pyd from HEAD, installed pyd untouched):**
->    (a) **hypercar/lighting HANG IS STALE** - the row now refuses typed E_NESTING_INVALID
->    (face_boolean, non-nested contours, door-side _profile_boolean, register 4b/FHC-B class)
->    in bounded wall. The booked lighting-hang diagnostic packet is NOT NEEDED. (b) **f1/
->    suspension_front** refuses typed 0.8s at phase=admission carrier=trim_prism*trim_prism
->    (the MEM-3 ordering hoist works); **f1/suspension_rear** (same _rocker cut) burns >300s
->    on the same refusal - register 4b's known ~200s slow-refusal class, not a new MEM-3-class
->    ordering bug.
-> 3. **PROFILE-1-GENERAL-PLANAR-BOOLEAN AUTHORED + READY** (commit 0107bf08): register 4b's
->    degenerate planar fan cap - closed-form planar cap flux (landed cap form), sandwich path
->    untouched for non-degenerate caps; 2 rows; gen_packet --check + lint clean at 3589056f.
-> 4. **PATCH-HIERARCHY-1-FUNNEL-INDEX BOOKED, CONDITIONAL** (do not author until 1B lands and
->    its door probe names the mode): P1 (per-classification O(m) cost) -> patch-level hierarchy,
->    soundness licensed by landed Lemma-3; P2 (cellwise convergence failure) -> packet is MOOT,
->    LP-ADM-2 is the route. NO new theory on either branch.
-> 5. **RG-23/RG-9 still packetless** (registered 2026-09-10 - premise-staleness risk, the
->    LOFT-1 lesson applies: re-measure their premises before authoring).
-> 8. **LP-ADM-2 SPLIT INTO A STAGED CHAIN** (023bc963, owner direction before stepping away):
->    2A (hull gate + SSI regime census, READY, gating) -> 2B (candidate SSI, stage B) -> 2C
->    (certified stitching - the audit's highest-risk primitive, isolated, with a refuse-dont-guess
->    negative test) -> 2D (cut graph + conservative flood-fill; the R/C ratio measurement) -> 2E
->    (witnesses + region flux + TPC-2 acceptance + monocoque/engine_cover corpus probes). Each
->    200-500 LOC with a scope guard; monolith SUPERSEDED (stays as the chain's shared theory
->    source); stage H (hierarchical flux retirement) deferred until the chain is green. All
->    anchors hold, lint clean.
-> 10. **OVERNIGHT ADJUDICATION COMPLETE (main session, early 09-17):**
->    (a) **LOFT-1 r2 LANDED** (b9921bcc; ledger ACCEPTED): r2 fixed the pin + determinism (dev/quick
->    disagreement was a test-harness scratch-file race); orchestrator semantic merge grafted the
->    union law onto 2A architecture (SplineLoftBoundary.unified + Gauss fast path); door probes
->    re-verified on merged HEAD: **f1/floor + f1/diffuser CONSTRUCT, cockpit bit-identical**.
->    (b) **FHC-B LANDED** (cead77c1) + **PROFILE-1 LANDED** (fb1492a6; ledger fault=PACKET: 1B moved
->    the suspension rows first blocker past the register-4b cap - the cap mechanism is synthetic-
->    verified and ready when the rows arrive). (c) **2B/2C/2D CLOSED-OUT-OF-ORDER** (ledger
->    fault=HARNESS: the depends_on-vs-needs defect dispatched them pre-dep; three parallel contract
->    vocabularies - machinery preserved on branches 05b07138/c5177de3/2a399230 for rebase).
->    (d) **Chain 2B-2E BLOCKED on new LP-ADM-2G-GATE-LEMMA (BOOKED, unauthored - the next authoring
->    task)**: 2A proved the control-hull refinement does NOT resolve ExtremeSlabContaminated
->    (refined child hulls still reach the base extremes - the lemma genuinely fails); candidates
->    for the new certified exclusion: interval surface evaluation over sub-boxes, MEM-1 ray
->    isolation as the per-pair exclusion engine, or slab-aware decomposition.
->    (e) **Falsified prediction**: the hypercar swept-cell rows (body/chassis/glazing/wheels/
->    powertrain/interior) STILL refuse E_UNSUPPORTED_ENVELOPE on the LOFT-1 pyd - their extraction
->    refusals are NOT the floor/diffuser span-mismatch mechanism. Re-classify before authoring.
->    (f) beam_wing_loft_identity last-ulp golden drift (~4.7e-9 relative) confirmed PRE-EXISTING at
->    HEAD by the 2A worker (stash test); belongs to an earlier landing; needs honest re-derivation.
-> 12. **OVERNIGHT PLAN [owner away, ~09-17 early]:** 2G-GATE-LEMMA RUNNING (slot 5). Watchdog
->    was actually ALIVE since 09-16 11:56 (STATE DOWN note was stale); heartbeat single (39096);
->    AWAY_MODE armed; disk 20.3 GB. Sequence: 2G FINISHED -> main-session adjudication (suite
->    green on dev AND quick AND release; door probes: monocoque/engine_cover past the gate) ->
->    land -> 2B dispatches (depends_on gate now ENFORCED by the fixed dispatcher, commit
->    649821f7) -> 2C -> 2D -> 2E, each adjudicated before the next. If any RESULT is non-DONE
->    prose, it waits for main-session adjudication - the operator must NOT land it. The slot-2
->    PROFILE-1 spurious re-dispatch (landed packet) will no-op out; do not land its result.
->    Dispatcher depends_on fix regression test: loop/tests_loop_mach1.py::
->    test_depends_on_unlanded_blocks_dispatch.
-> 11. **MACHINE: commit-exhaustion incident resolved** - 22.8/26.2 GB committed froze rustc (0-CPU
->    stall) and even git malloc; root cause: pagefile FIXED at 6-12 GB + C:\Dumps holding 10.7 GB
->    of worker crash dumps; dumps deleted (disk 8.3 -> 23.3 GB, pagefile grew to 27.4 GB ceiling).
->    RECOMMEND: reboot before the next heavy verify (pagefile fragmentation), close chrome/steam
->    for long runs.
-> 9. **AWAY PLAN (owner away ~few hours):** LOFT-1 r2 RUNNING (slot 3). Operator: adjudicate r2
->    when FINISHED - the r2 amendment REQUIRES the new suite green on BOTH dev AND --profile
->    quick (r1 was rejected for a 4.8x uniform-stack pin regression on dev that the worker's
->    quick-only run missed); if either profile fails, do NOT land - log to ESCALATIONS. After
->    r2 lands, the heartbeat ships in registry order: LP-ADM-2A -> 2B -> 2C -> 2D -> 2E (all
->    READY, all serialized on bd_bridge.rs via depends_on AND write-set), then PROFILE-1,
->    SPLINE-TRIM-EXTRUDE-ADMIT, FHC-B. Dispatch is the heartbeat's (exactly ONE instance).
-> 7. **BATCH RE-MEASURE + 2 MORE PACKETS (833d7ac6, ~23:00 local):** ran 15 hypercar/falcon
->    rows serially on the staged pyd (artifact: loop/results/HYPERCAR-FALCON-REMEASURE-2026-09-16.json).
->    FINDINGS: falcon second_stage/vehicle/cutaway CONSTRUCT now (Compound.moved already fixed -
->    the entire door-side API-gap packet class is MOOT); hypercar/wheels = spline_loft FACTS
->    refusal (LOFT-1 class); body/chassis/glazing/powertrain/suspension_rear/hinge/details =
->    swept-cell EXTRACTION-stage refusals (the cell table ADMITS them - facade.rs:216 admits every
->    funnel-carrier pair - so the refusal is ExtractionUnavailable, plausibly the SAME
->    section-mismatch mechanism LOFT-1 fixes; RE-PROBE all of them the moment LOFT-1 lands).
->    Authored+READY: SPLINE-TRIM-EXTRUDE-ADMIT (hypercar/interior), FHC-B-PLANAR-REGION-BOOLEAN
->    (lighting + hypercar/suspension_front; routes non-nested planar profile booleans through the
->    certified funnel as prism booleans; sentinel = hypercar/brakes section_prism*section_prism
->    must route). hypercar/aero reclassified: trim_prism*trim_prism admission (not the R3 empty
->    refusal). All queue behind LOFT-1 on bd_bridge.rs; dispatch is the heartbeat's.
-> 6. Board: LOFT-1 RUNNING (slot 3, holds bd_bridge.rs); behind it LP-ADM-1B (anchors GREEN
->    post-1A) -> LP-ADM-2 -> PROFILE-1 -> RG-23/RG-9, all by write-set clash; heartbeat refills.
->    5 slots idle behind the single-file serialization.
-> on one packet in one day).
+**Carried escalations (unchanged unless noted).** MEGAPORT-2 authoring (unblocked, demand measured); FLOOR-EMIT-DETERMINISM + BRAKES-LIST-OPERAND-ADMISSION (booked); hypercar/details+hinge mixed-cell arm (named); WER DumpType admin command (pending); RG-23/RG-9 packetless; beam_wing last-ulp golden drift (pre-existing, needs honest re-derivation); MEGAPORT-1B routing diff (booked, tiny). RESOLVED today: the stale-READY duplicate hazard (dedup discipline + the dispatch-path fix), MONO-5 theory risk (WIRING), the elimination route (superseded with proof), the LOFT-1 re-dispatch hazard class (registry dedup + the inline-path fix).
 
 ## The parallelism picture
 
-**0 RUNNING; all 8 slots FINISHED and none landable** [operator 2026-09-16T23:34Z]. The
-`bd_bridge.rs` queue: LP-ADM-1A (LANDED) -> MEM-3 (LANDED) -> LP-ADM-1B (LANDED
-9ca4e99d) -> **LOFT-1 (LANDED b9921bcc, owner 23:31Z; bookkeeping incomplete)** ->
-PROFILE-1 (FINISHED/NON-DONE) -> SPLINE-TRIM-EXTRUDE-ADMIT (LANDED ef598e52 /
-9e246842) -> FHC-B (FINISHED/DONE, NOT landed) -> LP-ADM-2A (LANDED cb0b55fd) ->
-2B (FINISHED/done, unlanded) -> 2C (FINISHED/done, unlanded) -> 2D
-(FINISHED/done, unlanded) -> 2E (READY, undispatched). Because every slot is
-FINISHED with an unlanded/do-not-land RESULT, `dispatch_ready` sees 0 free slots
-and the loop cannot dispatch - it is STALLED behind main-session adjudication,
-not machine capacity. PROFILE-1, FHC-B and the whole LP-ADM-2B/2C/2D set need a
-main-session verdict before any can land; LOFT-1 landed but still needs its
-bookkeeping finished. Beyond them, RG-23/RG-9 are packetless, BG-CK-SPLINE-CENSUS
-is an ambiguous BLOCKED old-program row, and ALL-54 is last.
+**1 RUNNING (2N-1, the rows-critical derivation); the rest landed-and-filed or dependency-gated.** The parallel structure that worked today: ONE kernel packet on bd_bridge at a time (2N-3 next), measurement/probe packets (script+results write sets) running BESIDE it freely, and the 2N wave's first two packets entirely off bd_bridge. MEGAPORT-1 r3's scope split (routing deferred to 1B) is the template: split the parallelizable core from the bd_bridge diff and they never contend. MEGAPORT-2 + Wave 2 author on spare slots. The extraction arm's 6 rows + Wave 1's 8 + Wave 2's 5 = 19 rows move as the 2N chain lands; the strays' 2 and Wave 3's remaining 2 have named unbuilt arms.
+
 
 ### Session 57 (2026-09-08 evening, ~21:30) - paid in full
 
