@@ -244,6 +244,10 @@ pub struct CharacteristicConfig {
     pub face_margin: f64,
     /// The width below which a singular face box is classified tangential.
     pub tangency_width: f64,
+    /// The bounded dyadic subdivision depth of the tightened tangency test
+    /// (LP-ADM-2N2R2): the centered-form determinant is re-tested on the
+    /// subdivision children before `boundary_nontransverse` is emitted.
+    pub tangency_test_depth: u32,
     /// The samples per axis of the canonical critical-start grid.
     pub samples: usize,
     /// The base budget of the first dovetail direction (geometric growth).
@@ -260,6 +264,7 @@ impl Default for CharacteristicConfig {
             min_width: 1.0e-9,
             face_margin: 0.5,
             tangency_width: 0.05,
+            tangency_test_depth: 2,
             samples: 8,
             direction_base_budget: 4,
             expanded_depth: 1,
@@ -631,7 +636,8 @@ pub fn seed_pair<P: CharacteristicPair>(
 // ---------------------------------------------------------------------------
 
 /// The outcome of one face solve.
-enum FaceSolve {
+#[derive(Debug, Clone, PartialEq)]
+pub enum FaceSolve {
     /// A certified root on the face.
     Root { point: Point4, domain: Box4 },
     /// The contact arc arrives tangentially.
@@ -641,8 +647,9 @@ enum FaceSolve {
 }
 
 /// Solves one codimension-1 face by a bounded certified branch-and-bound over
-/// the three free coordinates.
-fn solve_face<P: CharacteristicPair>(
+/// the three free coordinates. Exposed so the LP-ADM-2N2R2 suite can assert the
+/// tightened transversality decision on one face in isolation.
+pub fn solve_face<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
     axis: usize,
@@ -691,7 +698,9 @@ fn solve_face<P: CharacteristicPair>(
             .iter()
             .map(|interval| interval[1] - interval[0])
             .fold(0.0_f64, f64::max);
-        if width <= config.tangency_width && iv_contains_zero(det3(&minor)) {
+        if width <= config.tangency_width
+            && face_tangency_evidence(pair, &full, axis, config.tangency_test_depth)
+        {
             return FaceSolve::Nontransverse;
         }
         if depth >= config.max_depth || width <= config.min_width {
@@ -723,6 +732,59 @@ fn incident_face_regular<P: CharacteristicPair>(
     let jacobian = pair.jacobian(&full);
     let minor = free_minor3(&jacobian, &free);
     !iv_contains_zero(det3(&minor))
+}
+
+// ---------------------------------------------------------------------------
+// The tightened transversality test (LP-ADM-2N2R2).
+// ---------------------------------------------------------------------------
+
+/// The direct interval evaluation of the face's free `3 x 3` minor determinant
+/// over `full` (the raw interval route the landed test used).
+pub fn face_minor_direct<P: CharacteristicPair>(pair: &P, full: &Box4, axis: usize) -> Interval {
+    let jacobian = pair.jacobian(full);
+    let free = free_axes3(axis);
+    det3(&free_minor3(&jacobian, &free))
+}
+
+/// The centered (mean-value) evaluation of the face's free `3 x 3` minor
+/// determinant over `full`: `det(c) + D det(X) (x - c)` with the exact midpoint
+/// `c` and the 2N1 cofactor-tangent derivative hull `D det(X)`. This is the
+/// tightened test: it removes the interval dependency that inflates the direct
+/// hull on wide real-rational boxes.
+pub fn face_minor_centered<P: CharacteristicPair>(pair: &P, full: &Box4, axis: usize) -> Interval {
+    let jacobian = pair.jacobian(full);
+    let hessian = pair.hessian(full);
+    let center = box_midpoint(full);
+    let center_jacobian = point_jacobian(pair, center);
+    let center_tau = tau_star_point(&center_jacobian);
+    let dtau = dtau_star_interval(&jacobian, &hessian);
+    let mut enclosure = degenerate(center_tau[axis]);
+    for variable in 0..4 {
+        let offset = iv_sub(full[variable], degenerate(center[variable]));
+        enclosure = iv_add(enclosure, iv_mul(dtau[axis][variable], offset));
+    }
+    enclosure
+}
+
+/// Whether the tightened evidence for a possible singular free minor survives
+/// on `full` after at most `depth` dyadic subdivisions. `false` means some node
+/// of the subdivision tree has a centered form excluding zero (the face is
+/// regular there); `true` means every tested node still admits a zero.
+pub fn face_tangency_evidence<P: CharacteristicPair>(
+    pair: &P,
+    full: &Box4,
+    axis: usize,
+    depth: u32,
+) -> bool {
+    if !iv_contains_zero(face_minor_centered(pair, full, axis)) {
+        return false;
+    }
+    if depth == 0 {
+        return true;
+    }
+    let (low, high) = split_box4(full);
+    face_tangency_evidence(pair, &low, axis, depth - 1)
+        || face_tangency_evidence(pair, &high, axis, depth - 1)
 }
 
 // ---------------------------------------------------------------------------

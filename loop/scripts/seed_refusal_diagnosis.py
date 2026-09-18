@@ -19,11 +19,19 @@ stdout (pretty-printed multi-line JSON) is parsed, the stderr ``[trace]``
 lines are captured, and the histogram + per-pair table are extracted.  The row
 runs TWICE so the census probe's single-sample determinism caveat is closed.
 
+LP-ADM-2N2R2 reuse (transversality tightening census): the same recipe re-runs
+the row against the tightened boundary face transversality test and writes the
+``LP-ADM-2N2R2-CENSUS.json`` counter set with the deltas against the landed 2P
+baseline (``seeds_certified`` target > 0, the ``seed_codes`` histogram expected
+to collapse ``boundary_nontransverse``, ``projected_traces``, ``fragments``,
+``stitched_components``).  The 2P result file is read-only here.
+
 Run::
 
     python loop/scripts/seed_refusal_diagnosis.py [--skip-build]
+        [--out loop/results/LP-ADM-2N2R2-CENSUS.json] [--id LP-ADM-2N2R2-CENSUS]
 
-Writes ``loop/results/LP-ADM-2P-SEED-DIAGNOSIS.json``.
+Writes ``loop/results/LP-ADM-2N2R2-CENSUS.json`` by default.
 """
 
 from __future__ import annotations
@@ -41,12 +49,27 @@ REPO = Path(__file__).resolve().parents[2]
 DOOR = REPO / "corpus" / "ttc" / "door.py"
 CORPUS = REPO / "corpus" / "ttc"
 MANIFEST = CORPUS / "MANIFEST.json"
-RESULTS = REPO / "loop" / "results" / "LP-ADM-2P-SEED-DIAGNOSIS.json"
+RESULTS = REPO / "loop" / "results" / "LP-ADM-2N2R2-CENSUS.json"
+BASELINE = REPO / "loop" / "results" / "LP-ADM-2P-SEED-DIAGNOSIS.json"
 STAGE = Path(tempfile.gettempdir()) / "opencode" / "pyd-seed-diagnosis"
 
 ROW = "f1/monocoque"
 CEILING = 600.0
 OUTER_SLACK = 120.0
+
+# The LP-ADM-2N2R2 census keys: the seeds_certified target, the seed-code
+# histogram and the downstream projection counters.
+CENSUS_KEYS = [
+    "candidate_pairs",
+    "transversal",
+    "seeds_certified",
+    "seed_refused",
+    "boundary_seeds",
+    "critical_seeds",
+    "projected_traces",
+    "fragments",
+    "stitched_components",
+]
 
 # The 2N2 dovetail vocabulary size: e_1..e_4, then the signed low-integer
 # combinations (6 pairs x 2, 4 triples x 2) = 24 canonical directions.
@@ -375,8 +398,52 @@ def adjudicate(summary, histogram, seeds_certified):
     }
 
 
+def arg_value(flag, default):
+    """Return the value following ``flag`` in ``sys.argv`` or ``default``."""
+    if flag in sys.argv:
+        index = sys.argv.index(flag)
+        if index + 1 < len(sys.argv):
+            return sys.argv[index + 1]
+    return default
+
+
+def counter_deltas(counters, histogram):
+    """The LP-ADM-2N2R2 census block and its deltas against the 2P baseline."""
+    census = {key: (counters or {}).get(key) for key in CENSUS_KEYS}
+    census["seed_codes"] = histogram
+    deltas = {}
+    if BASELINE.is_file():
+        try:
+            baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            baseline = None
+        if isinstance(baseline, dict):
+            base_counters = baseline.get("counters") or {}
+            for key in CENSUS_KEYS:
+                before = base_counters.get(key)
+                after = (counters or {}).get(key)
+                if isinstance(before, (int, float)) and isinstance(after, (int, float)):
+                    deltas[key] = {
+                        "before": before,
+                        "after": after,
+                        "delta": after - before,
+                    }
+            base_hist = baseline.get("refusal_code_histogram") or {}
+            deltas["seed_codes"] = {
+                code: {
+                    "before": base_hist.get(code, 0),
+                    "after": histogram.get(code, 0),
+                    "delta": histogram.get(code, 0) - base_hist.get(code, 0),
+                }
+                for code in sorted(set(base_hist) | set(histogram))
+            }
+    return census, deltas
+
+
 def main() -> int:
     skip_build = "--skip-build" in sys.argv
+    out_path = Path(arg_value("--out", str(RESULTS)))
+    result_id = arg_value("--id", "LP-ADM-2N2R2-CENSUS")
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
 
@@ -431,7 +498,7 @@ def main() -> int:
         "histogram_identical": first.get("refusal_code_histogram")
         == second.get("refusal_code_histogram"),
         "per_pair_identical": first.get("per_pair_table") == second.get("per_pair_table"),
-        "tube_us": [r.get("counters", {}).get("tube_us") for r in runs],
+        "tube_us": [(r.get("counters") or {}).get("tube_us") for r in runs],
         "wall_s": [r["wall_s"] for r in runs],
         "hit_ceiling": [r["hit_ceiling"] for r in runs],
     }
@@ -442,9 +509,10 @@ def main() -> int:
             if first_stable.get(key) != second_stable.get(key)
         }
 
+    census, deltas = counter_deltas(counters, histogram)
     results = {
-        "id": "LP-ADM-2P-SEED-DIAGNOSIS",
-        "contract": ["LP-ADM-2P-SEED-DIAGNOSIS"],
+        "id": result_id,
+        "contract": [result_id],
         "class": "measurement",
         "date": time.strftime("%Y-%m-%d"),
         "head": subprocess.run(
@@ -470,16 +538,18 @@ def main() -> int:
         "wall_s": first["wall_s"],
         "counters": counters,
         "refusal_code_histogram": histogram,
+        "census": census,
+        "deltas": deltas,
         "per_pair_table": per_pair,
         "per_pair_summary": summary,
         "mechanisms": mechanisms,
         "determinism": determinism,
         "runs": runs,
     }
-    RESULTS.parent.mkdir(parents=True, exist_ok=True)
-    with open(RESULTS, "w", encoding="utf-8") as fh:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2)
-    print(f"wrote {RESULTS}", flush=True)
+    print(f"wrote {out_path}", flush=True)
     return 0
 
 
