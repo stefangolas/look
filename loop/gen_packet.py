@@ -48,6 +48,53 @@ def front_block(text):
     return m.group(1) if m else text
 
 
+def cited_paths(text):
+    """Every path named in the front block's write_allow/read_allow lists."""
+    yaml_text = front_block(text)
+    paths = []
+    for key in ('write_allow', 'read_allow'):
+        m = re.search(rf"(?m)^{key}:\s*\n((?:[ \t]+-[ \t]+\S.*(?:\n|$))+)",
+                      yaml_text)
+        if not m:
+            continue
+        for line in m.group(1).splitlines():
+            line = line.strip()
+            if line.startswith('-'):
+                rel = line[1:].strip().strip('"\'')
+                if rel:
+                    paths.append(rel)
+    return paths
+
+
+def path_at_head(rel, root=REPO_ROOT):
+    """True when `rel` exists in the tree at HEAD (git), else in the worktree.
+
+    "at HEAD" is the claim the packet makes about the repo; a cited file that
+    is not committed is the staleness this lint is for. A non-git root falls
+    back to plain file existence so the lint never crashes outside a checkout.
+    """
+    res = subprocess.run(
+        ['git', '-C', str(root), 'cat-file', '-e', f'HEAD:{rel}'],
+        capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if res.returncode == 0:
+        return True
+    if not (Path(root) / '.git').exists():
+        return (Path(root) / rel).is_file()
+    return False
+
+
+def staleness_warnings(packet_path, root=REPO_ROOT):
+    """WARN-only: a cited path that does not exist at HEAD.
+
+    Never a problem (never blocks a dispatch): the packet may be creating a
+    file, and blocking on that is a future decision after data. The warning
+    makes the stale citation visible to the author at --check time.
+    """
+    text = Path(packet_path).read_text(encoding='utf-8')
+    return [f"cites a path that does not exist at HEAD: {rel}"
+            for rel in cited_paths(text) if not path_at_head(rel, root)]
+
+
 def parse_anchors(yaml_text):
     """Anchors live in the front block as a list of {id, cmd, expect} so they can
     be RUN. The markdown table in the body is for a human reader; a table is not
@@ -310,6 +357,13 @@ def check(packet_path, quiet=False):
                 print(f"  budget {declared} <= census ceiling {measured}  ok{note}")
         elif not quiet:
             print("  no `census_fragment:` -- budget checked against the site table only")
+
+    # Staleness lint (WARN only, never a problem): a cited allow-list path that
+    # is not present at HEAD. A packet creating a new file is expected to warn;
+    # the point is to surface a stale citation without blocking dispatch.
+    for warning in staleness_warnings(packet_path):
+        if not quiet:
+            print(f"  WARN {warning}")
 
     return problems
 
