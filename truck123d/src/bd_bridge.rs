@@ -103,6 +103,17 @@ mod atlas_retire;
 #[path = "atlas/cosupport.rs"]
 mod atlas_cosupport;
 
+// LP-ADM-2N3-TANGENT-TUBE-WIRING: primitive E of owner spec 2N. The frozen
+// CT-000 spine does not declare the leaf, so the bridge includes it by path
+// (the `atlas_graph` / `atlas_cosupport` precedent). It names only the landed
+// `crate::atlas::contract` and `crate::atlas::chart_inclusion` (through the
+// `characteristic` submodule), which exist in this crate, and it is inert
+// outside the `LOOK_TRACE` census.
+#[cfg(not(test))]
+#[allow(dead_code)]
+#[path = "atlas/tangent_tube.rs"]
+mod atlas_tangent_tube;
+
 const TAU: f64 = std::f64::consts::TAU;
 
 /// The node count of the equal-spaced trigonometric rule used for the exact
@@ -16131,104 +16142,62 @@ pub mod membership {
     // production boolean funnel is untouched.
     // -----------------------------------------------------------------------
 
-    /// The row-wide LP-ADM-2I pair-contact projection census.
+    /// The row-wide LP-ADM-2N3 tangent-tube census.
     #[cfg(not(test))]
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
     pub struct PairProjectionCensus {
         /// The CT-200 BVH candidate-pair count.
         pub candidate_pairs: usize,
         /// Candidate pairs certified transversal by the landed 2B verdict.
         pub transversal: usize,
-        /// The summed marched contact-trace count over projected pairs.
-        pub projected_traces: usize,
-        /// The summed stitched component count.
-        pub stitched_components: usize,
-        /// The summed closed-loop component count.
-        pub closed_loops: usize,
-        /// The summed certified C1 chart leaves.
-        pub charted: usize,
-        /// The summed certified C0 exclusion leaves.
-        pub excluded: usize,
-        /// The summed isolated junction leaves.
-        pub junction: usize,
-        /// The summed certified stitcher fragment count.
-        pub fragments: usize,
-        /// Transversal pairs whose reduction certified a seed.
+        /// Transversal pairs whose 2N2 seed stage certified a complete set.
         pub seeds_certified: usize,
-        /// Transversal pairs with no certified seed (typed `SeedUnavailable`).
-        pub seeds_unavailable: usize,
-        /// Transversal pairs whose elimination did not apply (every leaf).
-        pub reduction_refused: usize,
-        /// Transversal pairs whose landed projection refused typed (every leaf).
+        /// Transversal pairs whose 2N2 seed stage refused typed.
+        pub seed_refused: usize,
+        /// The summed certified boundary seeds.
+        pub boundary_seeds: usize,
+        /// The summed certified interior critical seeds.
+        pub critical_seeds: usize,
+        /// The summed loop-free-pruned carrier cells (§20.4).
+        pub cells_loop_free_pruned: usize,
+        /// The smallest cofactor-tangent norm over all pairs.
+        pub rank_floor_minimum: f64,
+        /// The tightest §10.6 selection ratio over all pairs.
+        pub r_selected_over_r_minus: f64,
+        /// The summed uncovered certified seeds (a successful pair requires
+        /// zero).
+        pub uncovered_seed_count: usize,
+        /// The summed certified slabs.
+        pub slabs_certified: usize,
+        /// The slab rejections by the acceptance quadratic (`l0 >= 1`).
+        pub slab_rejected_contraction: usize,
+        /// The slab rejections by the acceptance quadratic (`Disc <= 0`).
+        pub slab_rejected_discriminant: usize,
+        /// The slab rejections by the componentwise C-TUBE verification.
+        pub slab_rejected_componentwise: usize,
+        /// The traced contact curves.
+        pub projected_traces: usize,
+        /// The closed contact curves.
+        pub closed_loops: usize,
+        /// The traces that emitted `incidence_ambiguous`.
+        pub ambiguous_traces: usize,
+        /// Transversal pairs whose tangent-tube projection refused typed.
         pub projection_refused: usize,
-        /// The candidate leaf boxes considered over all transversal pairs.
-        pub leaves: usize,
-        /// Leaves whose elimination component certified over the leaf box.
-        pub leaves_eliminated: usize,
-        /// Leaves whose reduced system certified a Krawczyk seed.
-        pub leaves_seed_certified: usize,
-        /// Leaves whose projection marched and stitched.
-        pub leaves_marched: usize,
-        /// Leaves where no component's `t`-partial excluded zero.
-        pub leaves_no_elimination: usize,
-        /// Leaves with no certified seed.
-        pub leaves_seed_unavailable: usize,
-        /// Leaves whose landed projection refused typed.
-        pub leaves_projection_refused: usize,
-        /// Leaves whose certified parametric endpoint interval could not form.
-        pub leaves_endpoint_uncertified: usize,
-        /// The summed sub-leaf isolation sub-box visits (LP-ADM-2J).
-        pub isolation_nodes: usize,
-        /// The deepest sub-leaf isolation sub-box depth (LP-ADM-2J).
-        pub isolation_depth: u32,
-        /// The summed sub-boxes removed by the subdivision-tightened exclusion
-        /// prune (LP-ADM-2K).
-        pub isolation_pruned: usize,
-        /// The summed sub-boxes where the scalar elimination certificate held
-        /// (LP-ADM-2K).
-        pub isolation_phi_hits: usize,
-        /// LP-ADM-2L: the summed 4-D charts admitted as neighbours of an
-        /// already-charted box (continuation-first coverage).
-        pub chart4_continuation: usize,
-        /// LP-ADM-2L: the summed 4-D charts certified with no charted
-        /// neighbour (the fallback rediscovery count).
-        pub chart4_rediscoveries: usize,
-        /// LP-ADM-2L: transversal pairs whose 4-D coverage was not total
-        /// (`projection_incomplete`, typed).
-        pub chart4_refused: usize,
-        /// LP-ADM-2L: the summed per-pair 4-D chart coverage wall time in
-        /// microseconds.
-        pub chart4_micros: u64,
-        /// The summed per-pair march wall time in microseconds.
-        pub march_micros: u64,
-        /// The summed per-pair per-leaf seed-solve wall time in microseconds.
-        pub seed_micros: u64,
+        /// The summed projected fragments (both planes).
+        pub fragments: usize,
+        /// The stitched component count over all projected fragments.
+        pub stitched_components: usize,
+        /// The summed per-pair tangent-tube wall time in microseconds.
+        pub tube_micros: u64,
     }
 
-    /// The `SurfacePatch` adapter over one landed patch: the certified interval
-    /// evaluations the reduction consumes.
+    /// The `CharacteristicPair` adapter over one landed patch pair: the exact
+    /// interval evaluations the 2N2 seed stage and the 2N3 slab certificate
+    /// consume. `p` is the source patch, `q` the opposing patch.
     #[cfg(not(test))]
-    struct PatchSurface<'a>(&'a Patch);
-
-    #[cfg(not(test))]
-    impl crate::atlas::pair_system::SurfacePatch for PatchSurface<'_> {
-        fn point(&self, u: f64, v: f64) -> [f64; 3] {
-            patch_eval(self.0, u, v)
-        }
-        fn range(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
-            let (lo, hi) = patch_range(self.0, iv_box(u), iv_box(v));
-            [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]
-        }
-        fn derivative_u(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
-            iv_triple(patch_derivative_u(self.0, iv_box(u), iv_box(v)))
-        }
-        fn derivative_v(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
-            iv_triple(patch_derivative_v(self.0, iv_box(u), iv_box(v)))
-        }
-        fn range_tightened(&self, u: [f64; 2], v: [f64; 2], depth: u32) -> [[f64; 2]; 3] {
-            let (lo, hi) = tightened_control_range(self.0, iv_box(u), iv_box(v), depth);
-            [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]
-        }
+    struct PatchCharPair<'a> {
+        p: &'a Patch,
+        q: &'a Patch,
     }
 
     /// The landed `Iv` as a plain outward interval.
@@ -16237,24 +16206,414 @@ pub mod membership {
         Iv { lo: a[0], hi: a[1] }
     }
 
-    /// A triple of landed `Iv` as plain outward intervals.
+    /// The landed `Iv` as a plain outward interval pair.
     #[cfg(not(test))]
-    fn iv_triple(a: [Iv; 3]) -> [[f64; 2]; 3] {
-        [[a[0].lo, a[0].hi], [a[1].lo, a[1].hi], [a[2].lo, a[2].hi]]
+    fn iv_pair(a: Iv) -> [f64; 2] {
+        [a.lo, a.hi]
     }
 
-    /// A broad-phase leaf box pair as a pair parameter box.
+    /// The interval enclosure of the numerator second derivative `d2A/du2`.
     #[cfg(not(test))]
-    fn cell_pair_box(pc: &ParamCell, qc: &ParamCell) -> crate::atlas::pair_system::PairBox {
-        crate::atlas::pair_system::PairBox::new(
-            [[pc.u_lo, pc.u_hi], [pc.v_lo, pc.v_hi]],
-            [[qc.u_lo, qc.u_hi], [qc.v_lo, qc.v_hi]],
-        )
+    fn numerator_second_uu(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+        let mut acc = [Iv::point(0.0); 3];
+        if patch.rows < 3 {
+            return acc;
+        }
+        let bu = bernstein_iv(patch.rows - 3, u);
+        let bv = bernstein_iv(patch.cols - 1, v);
+        let factor = ((patch.rows - 1) * (patch.rows - 2)) as f64;
+        for i in 0..(patch.rows - 2) {
+            let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
+            for j in 0..patch.cols {
+                let bvj = bv.get(j).copied().unwrap_or_else(|| Iv::point(0.0));
+                let coeff = Iv::point(factor).mul(bui).mul(bvj);
+                let a = patch
+                    .data
+                    .get(i * patch.cols + j)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                let b = patch
+                    .data
+                    .get((i + 1) * patch.cols + j)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                let c = patch
+                    .data
+                    .get((i + 2) * patch.cols + j)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                for (axis, slot) in acc.iter_mut().enumerate() {
+                    let second = c[axis] - 2.0 * b[axis] + a[axis];
+                    *slot = slot.add(coeff.scale(second));
+                }
+            }
+        }
+        acc
     }
 
-    /// Runs the certified LP-ADM-2I pair-contact reduction and the landed 2H
-    /// projection over every transversal candidate pair, recording the row-wide
-    /// stitched census. Every failure is counted by its typed class; no pair is
+    /// The interval enclosure of the numerator second derivative `d2A/dv2`.
+    #[cfg(not(test))]
+    fn numerator_second_vv(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+        let mut acc = [Iv::point(0.0); 3];
+        if patch.cols < 3 {
+            return acc;
+        }
+        let bu = bernstein_iv(patch.rows - 1, u);
+        let bv = bernstein_iv(patch.cols - 3, v);
+        let factor = ((patch.cols - 1) * (patch.cols - 2)) as f64;
+        for i in 0..patch.rows {
+            let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
+            for j in 0..(patch.cols - 2) {
+                let bvj = bv.get(j).copied().unwrap_or_else(|| Iv::point(0.0));
+                let coeff = Iv::point(factor).mul(bui).mul(bvj);
+                let a = patch
+                    .data
+                    .get(i * patch.cols + j)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                let b = patch
+                    .data
+                    .get(i * patch.cols + j + 1)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                let c = patch
+                    .data
+                    .get(i * patch.cols + j + 2)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                for (axis, slot) in acc.iter_mut().enumerate() {
+                    let second = c[axis] - 2.0 * b[axis] + a[axis];
+                    *slot = slot.add(coeff.scale(second));
+                }
+            }
+        }
+        acc
+    }
+
+    /// The interval enclosure of the numerator mixed second derivative
+    /// `d2A/du dv`.
+    #[cfg(not(test))]
+    fn numerator_second_uv(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+        let mut acc = [Iv::point(0.0); 3];
+        if patch.rows < 2 || patch.cols < 2 {
+            return acc;
+        }
+        let bu = bernstein_iv(patch.rows - 2, u);
+        let bv = bernstein_iv(patch.cols - 2, v);
+        let factor = ((patch.rows - 1) * (patch.cols - 1)) as f64;
+        for i in 0..(patch.rows - 1) {
+            let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
+            for j in 0..(patch.cols - 1) {
+                let bvj = bv.get(j).copied().unwrap_or_else(|| Iv::point(0.0));
+                let coeff = Iv::point(factor).mul(bui).mul(bvj);
+                let a = patch
+                    .data
+                    .get(i * patch.cols + j)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                let b = patch
+                    .data
+                    .get((i + 1) * patch.cols + j)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                let c = patch
+                    .data
+                    .get(i * patch.cols + j + 1)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                let d = patch
+                    .data
+                    .get((i + 1) * patch.cols + j + 1)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                for (axis, slot) in acc.iter_mut().enumerate() {
+                    let second = d[axis] - c[axis] - b[axis] + a[axis];
+                    *slot = slot.add(coeff.scale(second));
+                }
+            }
+        }
+        acc
+    }
+
+    /// The scalar interval enclosure of the weight second derivative
+    /// `d2W/du2`.
+    #[cfg(not(test))]
+    fn weight_second_uu(patch: &Patch, u: Iv, v: Iv) -> Iv {
+        let mut acc = Iv::point(0.0);
+        if patch.rows < 3 {
+            return acc;
+        }
+        let bu = bernstein_iv(patch.rows - 3, u);
+        let bv = bernstein_iv(patch.cols - 1, v);
+        let factor = ((patch.rows - 1) * (patch.rows - 2)) as f64;
+        for i in 0..(patch.rows - 2) {
+            let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
+            for j in 0..patch.cols {
+                let bvj = bv.get(j).copied().unwrap_or_else(|| Iv::point(0.0));
+                let coeff = Iv::point(factor).mul(bui).mul(bvj);
+                let a = patch
+                    .weights
+                    .get(i * patch.cols + j)
+                    .copied()
+                    .unwrap_or(0.0);
+                let b = patch
+                    .weights
+                    .get((i + 1) * patch.cols + j)
+                    .copied()
+                    .unwrap_or(0.0);
+                let c = patch
+                    .weights
+                    .get((i + 2) * patch.cols + j)
+                    .copied()
+                    .unwrap_or(0.0);
+                acc = acc.add(coeff.scale(c - 2.0 * b + a));
+            }
+        }
+        acc
+    }
+
+    /// The scalar interval enclosure of the weight second derivative
+    /// `d2W/dv2`.
+    #[cfg(not(test))]
+    fn weight_second_vv(patch: &Patch, u: Iv, v: Iv) -> Iv {
+        let mut acc = Iv::point(0.0);
+        if patch.cols < 3 {
+            return acc;
+        }
+        let bu = bernstein_iv(patch.rows - 1, u);
+        let bv = bernstein_iv(patch.cols - 3, v);
+        let factor = ((patch.cols - 1) * (patch.cols - 2)) as f64;
+        for i in 0..patch.rows {
+            let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
+            for j in 0..(patch.cols - 2) {
+                let bvj = bv.get(j).copied().unwrap_or_else(|| Iv::point(0.0));
+                let coeff = Iv::point(factor).mul(bui).mul(bvj);
+                let a = patch
+                    .weights
+                    .get(i * patch.cols + j)
+                    .copied()
+                    .unwrap_or(0.0);
+                let b = patch
+                    .weights
+                    .get(i * patch.cols + j + 1)
+                    .copied()
+                    .unwrap_or(0.0);
+                let c = patch
+                    .weights
+                    .get(i * patch.cols + j + 2)
+                    .copied()
+                    .unwrap_or(0.0);
+                acc = acc.add(coeff.scale(c - 2.0 * b + a));
+            }
+        }
+        acc
+    }
+
+    /// The scalar interval enclosure of the weight mixed second derivative
+    /// `d2W/du dv`.
+    #[cfg(not(test))]
+    fn weight_second_uv(patch: &Patch, u: Iv, v: Iv) -> Iv {
+        let mut acc = Iv::point(0.0);
+        if patch.rows < 2 || patch.cols < 2 {
+            return acc;
+        }
+        let bu = bernstein_iv(patch.rows - 2, u);
+        let bv = bernstein_iv(patch.cols - 2, v);
+        let factor = ((patch.rows - 1) * (patch.cols - 1)) as f64;
+        for i in 0..(patch.rows - 1) {
+            let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
+            for j in 0..(patch.cols - 1) {
+                let bvj = bv.get(j).copied().unwrap_or_else(|| Iv::point(0.0));
+                let coeff = Iv::point(factor).mul(bui).mul(bvj);
+                let a = patch
+                    .weights
+                    .get(i * patch.cols + j)
+                    .copied()
+                    .unwrap_or(0.0);
+                let b = patch
+                    .weights
+                    .get((i + 1) * patch.cols + j)
+                    .copied()
+                    .unwrap_or(0.0);
+                let c = patch
+                    .weights
+                    .get(i * patch.cols + j + 1)
+                    .copied()
+                    .unwrap_or(0.0);
+                let d = patch
+                    .weights
+                    .get((i + 1) * patch.cols + j + 1)
+                    .copied()
+                    .unwrap_or(0.0);
+                acc = acc.add(coeff.scale(d - c - b + a));
+            }
+        }
+        acc
+    }
+
+    /// The quotient-rule second derivative `(a2 - cross - p w2) / w`.
+    #[cfg(not(test))]
+    fn rational_second(a2: Iv, cross: Iv, p_w2: Iv, w: Iv) -> Iv {
+        a2.sub(cross).sub(p_w2).div(w).unwrap_or(Iv {
+            lo: f64::NEG_INFINITY,
+            hi: f64::INFINITY,
+        })
+    }
+
+    /// The interval enclosure of the patch second derivatives
+    /// `[[P_uu, P_uv], [P_uv, P_vv]]` per component over `u x v`.
+    #[cfg(not(test))]
+    fn patch_hessian(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {
+        let auu = numerator_second_uu(patch, u, v);
+        let auv = numerator_second_uv(patch, u, v);
+        let avv = numerator_second_vv(patch, u, v);
+        if patch.unit_weight() {
+            return std::array::from_fn(|axis| [[auu[axis], auv[axis]], [auv[axis], avv[axis]]]);
+        }
+        let p = patch_range(patch, u, v);
+        let w = weight_interval(patch, u, v);
+        let wu = weight_derivative_u(patch, u, v);
+        let wv = weight_derivative_v(patch, u, v);
+        let wuu = weight_second_uu(patch, u, v);
+        let wuv = weight_second_uv(patch, u, v);
+        let wvv = weight_second_vv(patch, u, v);
+        let pu = patch_derivative_u(patch, u, v);
+        let pv = patch_derivative_v(patch, u, v);
+        let mut out = [[[Iv::point(0.0); 2]; 2]; 3];
+        for axis in 0..3 {
+            let p_iv = Iv {
+                lo: p.0[axis],
+                hi: p.1[axis],
+            };
+            let uu = rational_second(auu[axis], pu[axis].scale(2.0).mul(wu), p_iv.mul(wuu), w);
+            let uv = rational_second(
+                auv[axis],
+                pu[axis].mul(wv).add(pv[axis].mul(wu)),
+                p_iv.mul(wuv),
+                w,
+            );
+            let vv = rational_second(avv[axis], pv[axis].scale(2.0).mul(wv), p_iv.mul(wvv), w);
+            out[axis] = [[uu, uv], [uv, vv]];
+        }
+        out
+    }
+
+    #[cfg(not(test))]
+    impl super::atlas_tangent_tube::characteristic::CharacteristicPair for PatchCharPair<'_> {
+        fn residual(&self, x: [f64; 4]) -> [f64; 3] {
+            let p = patch_eval(self.p, x[0], x[1]);
+            let q = patch_eval(self.q, x[2], x[3]);
+            [p[0] - q[0], p[1] - q[1], p[2] - q[2]]
+        }
+        fn residual_interval(&self, b: &[[f64; 2]; 4]) -> [[f64; 2]; 3] {
+            let (p_lo, p_hi) = patch_range(self.p, iv_box(b[0]), iv_box(b[1]));
+            let (q_lo, q_hi) = patch_range(self.q, iv_box(b[2]), iv_box(b[3]));
+            std::array::from_fn(|axis| [down(p_lo[axis] - q_hi[axis]), up(p_hi[axis] - q_lo[axis])])
+        }
+        fn jacobian(&self, b: &[[f64; 2]; 4]) -> [[[f64; 2]; 4]; 3] {
+            let pu = patch_derivative_u(self.p, iv_box(b[0]), iv_box(b[1]));
+            let pv = patch_derivative_v(self.p, iv_box(b[0]), iv_box(b[1]));
+            let qu = patch_derivative_u(self.q, iv_box(b[2]), iv_box(b[3]));
+            let qv = patch_derivative_v(self.q, iv_box(b[2]), iv_box(b[3]));
+            std::array::from_fn(|row| {
+                [
+                    iv_pair(pu[row]),
+                    iv_pair(pv[row]),
+                    iv_pair(Iv {
+                        lo: -qu[row].hi,
+                        hi: -qu[row].lo,
+                    }),
+                    iv_pair(Iv {
+                        lo: -qv[row].hi,
+                        hi: -qv[row].lo,
+                    }),
+                ]
+            })
+        }
+        fn hessian(&self, b: &[[f64; 2]; 4]) -> [[[[f64; 2]; 4]; 4]; 3] {
+            let p = patch_hessian(self.p, iv_box(b[0]), iv_box(b[1]));
+            let q = patch_hessian(self.q, iv_box(b[2]), iv_box(b[3]));
+            let negate = |entry: Iv| Iv {
+                lo: -entry.hi,
+                hi: -entry.lo,
+            };
+            std::array::from_fn(|row| {
+                let mut h = [[[0.0; 2]; 4]; 4];
+                h[0][0] = iv_pair(p[row][0][0]);
+                h[0][1] = iv_pair(p[row][0][1]);
+                h[1][0] = iv_pair(p[row][1][0]);
+                h[1][1] = iv_pair(p[row][1][1]);
+                h[2][2] = iv_pair(negate(q[row][0][0]));
+                h[2][3] = iv_pair(negate(q[row][0][1]));
+                h[3][2] = iv_pair(negate(q[row][1][0]));
+                h[3][3] = iv_pair(negate(q[row][1][1]));
+                h
+            })
+        }
+        fn normal_p(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
+            let normal = normal_interval(self.p, iv_box(u), iv_box(v));
+            std::array::from_fn(|axis| iv_pair(normal[axis]))
+        }
+        fn normal_q(&self, s: [f64; 2], t: [f64; 2]) -> [[f64; 2]; 3] {
+            let normal = normal_interval(self.q, iv_box(s), iv_box(t));
+            std::array::from_fn(|axis| iv_pair(normal[axis]))
+        }
+    }
+
+    /// The landed 2C stitched-component count over the projected fragments
+    /// (distinct certified construction provenance per fragment, so no join is
+    /// fabricated by proximity).
+    #[cfg(not(test))]
+    fn stitch_fragment_count(fragments: &[super::atlas_tangent_tube::TubeFragment]) -> usize {
+        use crate::atlas::arrangement::{ArrEdge, FragmentEndpoint, PairFragment, StitchFragment};
+        let records: Vec<StitchFragment> = fragments
+            .iter()
+            .enumerate()
+            .filter_map(|(index, fragment)| {
+                if fragment.vertices.len() < 2 {
+                    return None;
+                }
+                let edges: Vec<ArrEdge> = (0..fragment.vertices.len() - 1)
+                    .map(|segment| ArrEdge {
+                        from: segment,
+                        to: segment + 1,
+                        trace: index as u64,
+                        segment,
+                    })
+                    .collect();
+                let pair = PairFragment {
+                    crossings: Vec::new(),
+                    edges,
+                    vertices: fragment.vertices.clone(),
+                    fingerprint: 0,
+                };
+                let half = fragment.radius.max(1.0e-12);
+                let start = fragment.vertices.first().copied()?;
+                let end = fragment.vertices.last().copied()?;
+                let enclosure = |point: [f64; 2]| {
+                    [
+                        [point[0] - half, point[0] + half],
+                        [point[1] - half, point[1] + half],
+                    ]
+                };
+                Some(StitchFragment {
+                    fragment: pair,
+                    start: FragmentEndpoint::on_seam(enclosure(start), index as u64),
+                    end: FragmentEndpoint::on_seam(enclosure(end), index as u64),
+                })
+            })
+            .collect();
+        if records.is_empty() {
+            return 0;
+        }
+        crate::atlas::arrangement::stitch(&records)
+            .map(|graph| graph.component_count())
+            .unwrap_or(0)
+    }
+
+    /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
+    /// candidate pair, recording the row-wide §20.4 counter set and the landed
+    /// 2C stitch census. Every refusal is counted by its typed class; no pair is
     /// silently dropped.
     #[cfg(not(test))]
     pub fn pair_projection_census(a: &[VolumeRow], b: &[VolumeRow]) -> PairProjectionCensus {
@@ -16270,10 +16629,14 @@ pub mod membership {
         let b_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&b_hulls));
         let (candidates, _) = candidate_pairs_visited(&a_bvh, &b_bvh);
         census.candidate_pairs = candidates.len();
+        census.rank_floor_minimum = f64::INFINITY;
+        census.r_selected_over_r_minus = f64::INFINITY;
 
-        let config = crate::atlas::trace_march::MarchConfig::new(1.0e-2, 2);
-        let seams = crate::atlas::trace_march::SeamTable::new();
-        for (pair_index, &(index_a, index_b)) in candidates.iter().enumerate() {
+        let config = super::atlas_tangent_tube::PairTubeConfig::default();
+        let seed_config =
+            super::atlas_tangent_tube::characteristic::CharacteristicConfig::default();
+        let cell = [[0.0, 1.0]; 4];
+        for &(index_a, index_b) in &candidates {
             let p = &a_parsed[index_a as usize];
             let q = &b_parsed[index_b as usize];
             let verdict =
@@ -16282,63 +16645,55 @@ pub mod membership {
                 continue;
             };
             census.transversal += 1;
-            // The LP-ADM-2K subdivision-tightened exclusion and the carrier-cell
-            // narrowing stay the FRONT END: the surviving leaf boxes are the
-            // carrier-cell-narrowed root the 4-D chart test runs over (LP-ADM-2L
-            // binding runtime architecture).
-            let leaves = hull_contact_leaf_boxes(p, q, SSI_CENSUS_DEPTH);
-            let seed_boxes: Vec<crate::atlas::pair_system::PairBox> = leaves
-                .iter()
-                .map(|(pc, qc)| cell_pair_box(pc, qc))
-                .collect();
-            census.leaves += seed_boxes.len();
-            match crate::atlas::coverage4::project_candidate_pair4(
-                &PatchSurface(p),
-                &PatchSurface(q),
-                pair_index as u64,
-                &seed_boxes,
-                config,
-                &seams,
-            ) {
+            let start = std::time::Instant::now();
+            let adapter = PatchCharPair { p, q };
+            match super::atlas_tangent_tube::seed_and_project(&adapter, &cell, seed_config, &config)
+            {
                 Ok(projection) => {
                     census.seeds_certified += 1;
-                    census.projected_traces += projection.census.traces;
-                    census.stitched_components += projection.census.components;
-                    census.closed_loops += projection.census.closed_loops;
-                    census.fragments += projection.census.fragments;
-                    accumulate_chart4_census(&mut census, &projection.chart_census);
-                    census.chart4_micros += projection.chart4_micros;
-                    census.march_micros += projection.census.march_micros;
+                    census.boundary_seeds += projection.census.boundary_seeds;
+                    census.critical_seeds += projection.census.critical_seeds;
+                    census.cells_loop_free_pruned += projection.census.cells_loop_free_pruned;
+                    census.rank_floor_minimum = census
+                        .rank_floor_minimum
+                        .min(projection.census.rank_floor_minimum);
+                    census.r_selected_over_r_minus = census
+                        .r_selected_over_r_minus
+                        .min(projection.census.r_selected_over_r_minus);
+                    census.uncovered_seed_count += projection.census.uncovered_seed_count;
+                    census.slabs_certified += projection.census.slabs_certified;
+                    census.slab_rejected_contraction += projection.census.slab_rejected_contraction;
+                    census.slab_rejected_discriminant +=
+                        projection.census.slab_rejected_discriminant;
+                    census.slab_rejected_componentwise +=
+                        projection.census.slab_rejected_componentwise;
+                    census.projected_traces += projection.traces;
+                    census.closed_loops += projection.closed_loops;
+                    census.ambiguous_traces += projection.census.ambiguous_traces;
+                    census.fragments += projection.fragments.len();
+                    census.stitched_components += stitch_fragment_count(&projection.fragments);
                 }
                 Err(failure) => {
-                    census.chart4_refused += 1;
-                    accumulate_chart4_census(&mut census, &failure.chart_census);
-                    census.chart4_micros += failure.chart4_micros;
                     match failure.refusal {
-                        crate::atlas::coverage4::PairRefusal4::Projection(_) => {
-                            census.projection_refused += 1;
+                        super::atlas_tangent_tube::TubeRefusal::Seed(_) => {
+                            census.seed_refused += 1;
                         }
-                        crate::atlas::coverage4::PairRefusal4::March(_) => {
+                        _ => {
                             census.projection_refused += 1;
                         }
                     }
+                    census.cells_loop_free_pruned += failure.census.cells_loop_free_pruned;
                 }
             }
+            census.tube_micros += start.elapsed().as_micros() as u64;
+        }
+        if census.rank_floor_minimum.is_infinite() {
+            census.rank_floor_minimum = 0.0;
+        }
+        if census.r_selected_over_r_minus.is_infinite() {
+            census.r_selected_over_r_minus = 1.0;
         }
         census
-    }
-
-    /// Accumulates one candidate pair's 4-D chart census into the row census.
-    #[cfg(not(test))]
-    fn accumulate_chart4_census(
-        census: &mut PairProjectionCensus,
-        chart: &crate::atlas::coverage4::Chart4Census,
-    ) {
-        census.charted += chart.charted;
-        census.excluded += chart.excluded;
-        census.junction += chart.junction;
-        census.chart4_continuation += chart.continuation_admissions;
-        census.chart4_rediscoveries += chart.rediscoveries;
     }
 
     /// The certified SSI verdict of one patch pair by the MEM-1 hull
@@ -16930,49 +17285,38 @@ pub mod membership {
                 median,
                 max,
             ));
-            // LP-ADM-2I certified pair-contact projection census (LOOK_TRACE
-            // only). The landed 2H projection needs the `R^3 -> R^2` chart
-            // shape; this runs the certified scalar elimination of the pair's
-            // `R^4 -> R^3` contact system, sources certified seeds from the
-            // landed broad-phase leaf boxes, and records the row-wide stitched
-            // census. Every refusal is counted by its typed class; nothing runs
-            // without LOOK_TRACE and the production verdict is untouched.
+            // LP-ADM-2N3 tangent-tube census (LOOK_TRACE only). The 2N2
+            // characteristic seed stage feeds the 2N3 slab continuation and the
+            // dual-plane projection over every transversal candidate pair, and
+            // the row-wide §20.4 counter set plus the landed 2C stitch census is
+            // recorded. Every refusal is counted by its typed class; nothing
+            // runs without LOOK_TRACE and the production verdict is untouched.
             #[cfg(not(test))]
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} projected_traces={} stitched_components={} closed_loops={} charted={} excluded={} junction={} fragments={} seeds_certified={} seeds_unavailable={} reduction_refused={} projection_refused={} leaves={} leaves_eliminated={} leaves_seed_certified={} leaves_marched={} leaves_no_elimination={} leaves_seed_unavailable={} leaves_projection_refused={} leaves_endpoint_uncertified={} isolation_nodes={} isolation_depth={} isolation_pruned={} isolation_phi_hits={} chart4_continuation={} chart4_rediscoveries={} chart4_refused={} chart4_us={} seed_us={} march_us={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={}",
                     census.candidate_pairs,
                     census.transversal,
-                    census.projected_traces,
-                    census.stitched_components,
-                    census.closed_loops,
-                    census.charted,
-                    census.excluded,
-                    census.junction,
-                    census.fragments,
                     census.seeds_certified,
-                    census.seeds_unavailable,
-                    census.reduction_refused,
+                    census.seed_refused,
+                    census.boundary_seeds,
+                    census.critical_seeds,
+                    census.cells_loop_free_pruned,
+                    census.rank_floor_minimum,
+                    census.r_selected_over_r_minus,
+                    census.uncovered_seed_count,
+                    census.slabs_certified,
+                    census.slab_rejected_contraction,
+                    census.slab_rejected_discriminant,
+                    census.slab_rejected_componentwise,
+                    census.projected_traces,
+                    census.closed_loops,
+                    census.ambiguous_traces,
                     census.projection_refused,
-                    census.leaves,
-                    census.leaves_eliminated,
-                    census.leaves_seed_certified,
-                    census.leaves_marched,
-                    census.leaves_no_elimination,
-                    census.leaves_seed_unavailable,
-                    census.leaves_projection_refused,
-                    census.leaves_endpoint_uncertified,
-                    census.isolation_nodes,
-                    census.isolation_depth,
-                    census.isolation_pruned,
-                    census.isolation_phi_hits,
-                    census.chart4_continuation,
-                    census.chart4_rediscoveries,
-                    census.chart4_refused,
-                    census.chart4_micros,
-                    census.seed_micros,
-                    census.march_micros,
+                    census.fragments,
+                    census.stitched_components,
+                    census.tube_micros,
                 ));
             }
         }
