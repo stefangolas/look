@@ -54,6 +54,15 @@ pub mod margin;
 pub mod pair_system;
 #[cfg(not(test))]
 pub mod trace_march;
+// LP-ADM-2N1 homogeneous nets (additive): the exact homogeneous pair polynomial
+// (`F = N_p W_q - N_q W_p`), its derivative nets, the per-patch normal fields,
+// the corrected section 6 early exit, and the cofactor tangent. Same
+// `cfg(not(test))` adaptation as the rest of the CT-500 registration, so the
+// established `#[path]` spine harnesses stay unmodified.
+#[cfg(not(test))]
+pub mod homogeneous;
+#[cfg(not(test))]
+pub mod tangent;
 
 pub use contract::{
     CandidatePair, CoSupportAnswer, CoSupportOracle, ConstructionIdentity, ConstructionSubtree,
