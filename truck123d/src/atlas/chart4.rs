@@ -66,6 +66,15 @@ pub type GraphBox3 = [Interval; 3];
 /// The interval Jacobian `dG_r/dx_c`, row-major `[equation][variable]` (3x4).
 pub type ContactJacobian4 = [[Interval; 4]; 3];
 
+/// The canonical subdivision-tightening depth of the 4-D chart Jacobian
+/// enclosure (LP-ADM-2M): each chart test encloses `D_yG` over the chart box by
+/// `2^depth` canonical widest-axis subdivision leaves, unioning the interval
+/// Jacobian at the leaves. The union is a sound enclosure (inclusion-isotone
+/// interval extension) that contracts with the leaf diameter, which is what
+/// makes the Krawczyk contraction factor `|I - R D_yG(B)^[]|` drop below one at
+/// a computable box size. Depth zero is the landed control-hull enclosure.
+pub const CHART_JACOBIAN_SUBDIVISION_DEPTH: u32 = 4;
+
 /// The `R^4 -> R^3` contact system the 4-D chart certifies.
 ///
 /// The split mirrors the landed `chart_inclusion::ContactSystem`: a point
@@ -85,6 +94,53 @@ pub trait ContactSystem4 {
     /// The outward-rounded 3x4 interval Jacobian over a 4-box, row-major
     /// `jacobian(b)[equation][variable]`.
     fn jacobian(&self, domain: &ContactBox4) -> ContactJacobian4;
+
+    /// The subdivision-tightened 3x4 interval Jacobian over a 4-box
+    /// (LP-ADM-2M): `depth` levels of canonical widest-axis subdivision, the
+    /// union of [`jacobian`](Self::jacobian) over the `2^depth` leaves.
+    ///
+    /// The default is the generic 4-box tightening, sound for any system whose
+    /// `jacobian` is an inclusion-isotone interval extension: the union of the
+    /// leaf enclosures contains the Jacobian range over the whole box, and it
+    /// contracts toward the point Jacobian as the leaves shrink. An adapter
+    /// whose Jacobian factors over the patches (the pair system) overrides this
+    /// with the per-patch tightening, which is strictly tighter at the same
+    /// depth. Depth zero is the landed `jacobian`.
+    fn jacobian_tightened(&self, domain: &ContactBox4, depth: u32) -> ContactJacobian4 {
+        if depth == 0 {
+            return self.jacobian(domain);
+        }
+        let mut lo = [[f64::INFINITY; 4]; 3];
+        let mut hi = [[f64::NEG_INFINITY; 4]; 3];
+        let mut stack: Vec<(ContactBox4, u32)> = vec![(*domain, depth)];
+        while let Some((box_, level)) = stack.pop() {
+            if level == 0 {
+                let leaf = self.jacobian(&box_);
+                for row in 0..3 {
+                    for col in 0..4 {
+                        lo[row][col] = lo[row][col].min(leaf[row][col][0]);
+                        hi[row][col] = hi[row][col].max(leaf[row][col][1]);
+                    }
+                }
+                continue;
+            }
+            let axis = widest_axis4(&box_);
+            let mid = midpoint(box_[axis]);
+            let mut lower = box_;
+            lower[axis][1] = mid;
+            let mut upper = box_;
+            upper[axis][0] = mid;
+            stack.push((lower, level - 1));
+            stack.push((upper, level - 1));
+        }
+        let mut tightened = [[degenerate(0.0); 4]; 3];
+        for row in 0..3 {
+            for col in 0..4 {
+                tightened[row][col] = [lo[row][col], hi[row][col]];
+            }
+        }
+        tightened
+    }
 
     /// The certified C0 exclusion over the box: whether `0` is excluded from
     /// some residual component.
@@ -276,10 +332,25 @@ fn intervals_overlap(a: Interval, b: Interval) -> bool {
 /// Krawczyk containment certificate, or [`Chart4Refusal::NoChartCertificate`]
 /// when no candidate minor certifies, the midpoint inverse is singular, or the
 /// containment fails. No subdivision or retry happens here.
+///
+/// The Jacobian enclosure is the subdivision-tightened one at the canonical
+/// [`CHART_JACOBIAN_SUBDIVISION_DEPTH`] (LP-ADM-2M); the containment test itself
+/// is the landed Krawczyk discipline, unchanged.
 pub fn certify_chart4(
     system: &impl ContactSystem4,
     seed: [f64; 4],
     domain: ContactBox4,
+) -> Result<ChartCertificate4, Chart4Refusal> {
+    certify_chart4_with_depth(system, seed, domain, CHART_JACOBIAN_SUBDIVISION_DEPTH)
+}
+
+/// The chart certificate at an explicit Jacobian tightening depth (LP-ADM-2M).
+/// Depth zero is the pre-2M control-hull certificate.
+pub fn certify_chart4_with_depth(
+    system: &impl ContactSystem4,
+    seed: [f64; 4],
+    domain: ContactBox4,
+    depth: u32,
 ) -> Result<ChartCertificate4, Chart4Refusal> {
     if !valid_box4(&domain) {
         return Err(Chart4Refusal::NoChartCertificate);
@@ -287,10 +358,90 @@ pub fn certify_chart4(
     if !(0..4).all(|axis| seed[axis] >= domain[axis][0] && seed[axis] <= domain[axis][1]) {
         return Err(Chart4Refusal::NoChartCertificate);
     }
+    let attempt =
+        attempt_chart4(system, &domain, depth).ok_or(Chart4Refusal::NoChartCertificate)?;
+    if !attempt.contained() {
+        return Err(Chart4Refusal::NoChartCertificate);
+    }
+    Ok(ChartCertificate4 {
+        seed,
+        seed_residual: system.residual(seed),
+        domain,
+        marching: attempt.marching,
+        graph_axes: attempt.axes,
+        graph_box: attempt.graph_box,
+        krawczyk_box: attempt.krawczyk_box,
+        minor_margin: attempt.minor_margin,
+        handoff: attempt.handoff,
+    })
+}
 
-    let jacobian = system.jacobian(&domain);
-    let selection = select_marching(system, &domain).ok_or(Chart4Refusal::NoChartCertificate)?;
-    let (marching, minor_margin, handoff) = selection;
+/// The observed Krawczyk contraction of one box at the canonical tightening
+/// depth (LP-ADM-2M): the largest per-axis ratio of the Krawczyk image width to
+/// the graph-box width, or `None` when no minor certifies or the preconditioner
+/// is singular. A ratio at or below one is a containment certificate; a ratio
+/// just above one is the "close to closing" signal the graduated coverage
+/// spends subdivision on. Telemetry only — never a certificate.
+pub fn krawczyk_ratio4(system: &impl ContactSystem4, domain: &ContactBox4) -> Option<f64> {
+    if !valid_box4(domain) {
+        return None;
+    }
+    let attempt = attempt_chart4(system, domain, CHART_JACOBIAN_SUBDIVISION_DEPTH)?;
+    Some(attempt.contraction_ratio())
+}
+
+/// The intermediate state of one chart test: the selected marching axis, the
+/// graph box, the Krawczyk image, and the certified minor margin. Shared by
+/// [`certify_chart4_with_depth`] and [`krawczyk_ratio4`] so the tightened
+/// Jacobian and the preconditioner are computed exactly once.
+struct Chart4Attempt {
+    marching: usize,
+    axes: [usize; 3],
+    graph_box: GraphBox3,
+    krawczyk_box: GraphBox3,
+    minor_margin: f64,
+    handoff: Option<AxisHandoff>,
+}
+
+impl Chart4Attempt {
+    /// Strict interior containment on all three graph axes (non-strict proves
+    /// existence only; an empty image is not a certificate).
+    fn contained(&self) -> bool {
+        (0..3).all(|axis| {
+            self.krawczyk_box[axis][0] <= self.krawczyk_box[axis][1]
+                && self.krawczyk_box[axis][0] > self.graph_box[axis][0]
+                && self.krawczyk_box[axis][1] < self.graph_box[axis][1]
+        })
+    }
+
+    /// The largest per-axis Krawczyk-image-width to graph-box-width ratio over
+    /// the axes with a positive graph width.
+    fn contraction_ratio(&self) -> f64 {
+        let mut ratio = 0.0_f64;
+        for axis in 0..3 {
+            let graph_width = interval_width(self.graph_box[axis]);
+            if graph_width > 0.0 {
+                let image_width = interval_width(self.krawczyk_box[axis]);
+                ratio = ratio.max(image_width / graph_width);
+            }
+        }
+        ratio
+    }
+}
+
+/// The chart-test computation up to the Krawczyk image, at an explicit Jacobian
+/// tightening depth. `None` when no candidate minor certifies or the midpoint
+/// inverse is singular.
+fn attempt_chart4(
+    system: &impl ContactSystem4,
+    domain: &ContactBox4,
+    depth: u32,
+) -> Option<Chart4Attempt> {
+    // The interval 3x4 Jacobian over the whole chart box, tightened by
+    // canonical subdivision (LP-ADM-2M pre-made judgement 1). Computed once and
+    // reused for both the minor selection and the Krawczyk contraction term.
+    let jacobian = system.jacobian_tightened(domain, depth);
+    let (marching, minor_margin, handoff) = select_marching_from(&jacobian)?;
     let axes = graph_axes4(marching);
 
     // Preconditioner: the float inverse of the graph Jacobian at the domain
@@ -313,7 +464,7 @@ pub fn certify_chart4(
             point_minor[row][col] = midpoint(point_jacobian[row][*axis]);
         }
     }
-    let inverse = point_inverse3(&point_minor).ok_or(Chart4Refusal::NoChartCertificate)?;
+    let inverse = point_inverse3(&point_minor)?;
 
     // The center term `G(y0, T)`: the graph coordinates fixed at their box
     // midpoint, the marching coordinate left as its full interval.
@@ -342,24 +493,9 @@ pub fn certify_chart4(
         &center,
         &graph_jacobian,
     );
-
-    // Strict interior containment on all three graph axes (non-strict proves
-    // existence only; an empty image is not a certificate).
-    let contained = (0..3).all(|axis| {
-        krawczyk_box[axis][0] <= krawczyk_box[axis][1]
-            && krawczyk_box[axis][0] > graph_box[axis][0]
-            && krawczyk_box[axis][1] < graph_box[axis][1]
-    });
-    if !contained {
-        return Err(Chart4Refusal::NoChartCertificate);
-    }
-
-    Ok(ChartCertificate4 {
-        seed,
-        seed_residual: system.residual(seed),
-        domain,
+    Some(Chart4Attempt {
         marching,
-        graph_axes: axes,
+        axes,
         graph_box,
         krawczyk_box,
         minor_margin,
@@ -376,11 +512,31 @@ pub fn certify_chart4(
 /// whose interval minor determinant excludes zero (with a finite positive
 /// margin) is selected. A selection other than the dominant axis is a recorded
 /// [`AxisHandoff`].
+///
+/// The minor determinant is certified from the subdivision-tightened Jacobian
+/// (LP-ADM-2M), so a box whose landed control-hull minor straddles zero can
+/// still certify once the enclosure is tightened.
 pub fn select_marching(
     system: &impl ContactSystem4,
     domain: &ContactBox4,
 ) -> Option<(usize, f64, Option<AxisHandoff>)> {
-    let jacobian = system.jacobian(domain);
+    select_marching_with_depth(system, domain, CHART_JACOBIAN_SUBDIVISION_DEPTH)
+}
+
+/// The minor-selection rule at an explicit Jacobian tightening depth (LP-ADM-2M).
+pub fn select_marching_with_depth(
+    system: &impl ContactSystem4,
+    domain: &ContactBox4,
+    depth: u32,
+) -> Option<(usize, f64, Option<AxisHandoff>)> {
+    let jacobian = system.jacobian_tightened(domain, depth);
+    select_marching_from(&jacobian)
+}
+
+/// The minor-selection rule over an already-computed interval Jacobian. Shared
+/// by the public selection entry points and by [`certify_chart4_with_depth`] so
+/// the tightened Jacobian is computed exactly once per chart test.
+fn select_marching_from(jacobian: &ContactJacobian4) -> Option<(usize, f64, Option<AxisHandoff>)> {
     let mut point_rows = [[0.0_f64; 4]; 3];
     for row in 0..3 {
         for col in 0..4 {
@@ -397,7 +553,7 @@ pub fn select_marching(
             .then_with(|| left.cmp(&right))
     });
     for &axis in &order {
-        let minor = minor3(&jacobian, axis);
+        let minor = minor3(jacobian, axis);
         let determinant = det3(&minor);
         if !determinant[0].is_finite() || !determinant[1].is_finite() {
             continue;
@@ -623,6 +779,21 @@ pub fn valid_box4(domain: &ContactBox4) -> bool {
     domain
         .iter()
         .all(|axis| axis[0].is_finite() && axis[1].is_finite() && axis[0] <= axis[1])
+}
+
+/// The index of the widest axis of a 4-box, ties to the lowest index (the
+/// canonical subdivision axis of the tightened Jacobian enclosure).
+fn widest_axis4(domain: &ContactBox4) -> usize {
+    let mut axis = 0usize;
+    let mut best = f64::NEG_INFINITY;
+    for (index, interval) in domain.iter().enumerate() {
+        let width = interval[1] - interval[0];
+        if width > best {
+            best = width;
+            axis = index;
+        }
+    }
+    axis
 }
 
 // ---------------------------------------------------------------------------

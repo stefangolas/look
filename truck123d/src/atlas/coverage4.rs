@@ -46,8 +46,8 @@ use crate::atlas::arrangement::{
 };
 use crate::atlas::chart_inclusion::Interval;
 use crate::atlas::chart4::{
-    Chart4Refusal, ChartCertificate4, ContactBox4, ContactSystem4, certify_chart4, exclude4,
-    valid_box4,
+    Chart4Refusal, ChartCertificate4, ContactBox4, ContactJacobian4, ContactSystem4,
+    certify_chart4, exclude4, krawczyk_ratio4, valid_box4,
 };
 use crate::atlas::contract::{next_down, next_up};
 use crate::atlas::coverage::CoverageCounts;
@@ -64,36 +64,85 @@ pub type BoxId = u64;
 /// budget. The floor is the same largest-axis width the engine subdivides to;
 /// the node budget bounds the visited box count so a pair refuses typed rather
 /// than overrunning.
+///
+/// LP-ADM-2M adds the GRADUATED floor: the terminal floor is a per-depth
+/// schedule `min_width * floor_ratio^depth`, so a box that cannot chart at the
+/// base floor but is close to closing (the tightened Krawczyk contraction just
+/// above one) is allowed to subdivide below it, up to `max_depth`. The schedule
+/// is canonical and recorded; a box that bottoms out at the deepest floor
+/// refuses typed. `max_depth == 0` is the landed single-floor behaviour.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Coverage4Config {
-    /// MIN_BOX: the largest-axis width at or below which an unresolved box is
-    /// terminal.
+    /// MIN_BOX: the base largest-axis width at or below which an unresolved box
+    /// is terminal.
     pub min_width: f64,
     /// The maximum number of terminal boxes the engine will produce.
     pub max_nodes: usize,
+    /// The deepest graduated floor level (0 disables graduation).
+    pub max_depth: u32,
+    /// The per-level floor contraction factor in `(0, 1]`; `1.0` disables it.
+    pub floor_ratio: f64,
 }
 
 impl Coverage4Config {
     /// Builds a 4-D coverage configuration with the given MIN_BOX floor and the
-    /// default node budget.
+    /// default node budget, with graduation disabled (the landed behaviour).
     pub fn new(min_width: f64) -> Self {
         Coverage4Config {
             min_width,
             max_nodes: DEFAULT_COVERAGE4_MAX_NODES,
+            max_depth: 0,
+            floor_ratio: 1.0,
         }
     }
 
-    /// Builds a 4-D coverage configuration with an explicit node budget.
+    /// Builds a 4-D coverage configuration with an explicit node budget and
+    /// graduation disabled.
     pub fn with_budget(min_width: f64, max_nodes: usize) -> Self {
         Coverage4Config {
             min_width,
             max_nodes,
+            max_depth: 0,
+            floor_ratio: 1.0,
         }
+    }
+
+    /// Builds a graduated 4-D coverage configuration: the terminal floor
+    /// contracts by `floor_ratio` per subdivision level up to `max_depth`, so a
+    /// near-closing box subdivides below the base floor only as far as the
+    /// schedule allows (LP-ADM-2M pre-made judgement 2).
+    pub fn graduated(min_width: f64) -> Self {
+        Coverage4Config {
+            min_width,
+            max_nodes: DEFAULT_COVERAGE4_MAX_NODES,
+            max_depth: DEFAULT_GRADUATION_DEPTH,
+            floor_ratio: DEFAULT_GRADUATION_RATIO,
+        }
+    }
+
+    /// The terminal largest-axis floor at subdivision depth `depth`.
+    pub fn floor_at(&self, depth: u32) -> f64 {
+        let level = depth.min(self.max_depth);
+        self.min_width * self.floor_ratio.powi(level as i32)
     }
 }
 
 /// The default node budget of the 4-D coverage engine.
 pub const DEFAULT_COVERAGE4_MAX_NODES: usize = 65_536;
+
+/// The default deepest graduated floor level (LP-ADM-2M): six halvings of the
+/// base floor, i.e. a deepest floor of `min_width / 64`.
+pub const DEFAULT_GRADUATION_DEPTH: u32 = 6;
+
+/// The default per-level floor contraction factor (LP-ADM-2M).
+pub const DEFAULT_GRADUATION_RATIO: f64 = 0.5;
+
+/// The Krawczyk contraction ratio at or below which a terminal box is "close to
+/// closing" and is allowed to graduate below the base floor (LP-ADM-2M
+/// pre-made judgement 2). A ratio at or below one is already a certificate; the
+/// margin above one bounds the wasted subdivision on boxes that are not near
+/// the contact curve.
+pub const GRADUATION_NEAR_MISS_RATIO: f64 = 8.0;
 
 /// A certified junction: a rank-deficient box isolated to MIN_BOX. The 4-D
 /// mirror of the landed `coverage::JunctionBox`.
@@ -203,6 +252,14 @@ pub struct ProjectionCoverage4 {
     pub rediscoveries: usize,
     /// Whether the node budget stopped the engine with boxes still pending.
     pub budget_exhausted: bool,
+    /// The deepest subdivision level reached (LP-ADM-2M; measurement only).
+    pub max_depth: u32,
+    /// The subdivision events below the base floor admitted by the graduated
+    /// near-miss gate (LP-ADM-2M; measurement only).
+    pub graduated: usize,
+    /// The boxes refused after at least one graduation (LP-ADM-2M; measurement
+    /// only). These are the boxes that bottomed out at a graduated floor.
+    pub graduated_refusals: usize,
 }
 
 impl ProjectionCoverage4 {
@@ -281,6 +338,7 @@ pub fn projection_coverage4(
     pending.push(WorkBox4 {
         id: 0,
         serial: 0,
+        depth: 0,
         domain: root,
     });
 
@@ -290,6 +348,9 @@ pub fn projection_coverage4(
     let mut continuation_admissions = 0usize;
     let mut rediscoveries = 0usize;
     let mut budget_exhausted = false;
+    let mut max_depth = 0u32;
+    let mut graduated = 0usize;
+    let mut graduated_refusals = 0usize;
 
     while let Some(work) = pending.pop() {
         if leaves.len() >= config.max_nodes {
@@ -297,6 +358,7 @@ pub fn projection_coverage4(
             break;
         }
         let domain = work.domain;
+        max_depth = max_depth.max(work.depth);
         if !valid_box4(&domain) {
             leaves.push(CoverageBox4 {
                 id: work.id,
@@ -329,8 +391,20 @@ pub fn projection_coverage4(
             });
             continue;
         }
-        // MIN_BOX: cannot split below the floor.
-        if max_width4(&domain) <= config.min_width || !splittable4(&domain) {
+        // The terminal floor at this subdivision depth: the base MIN_BOX,
+        // contracted by the canonical graduated schedule. A box at or below the
+        // floor is terminal unless the tightened Krawczyk is close to closing
+        // and the schedule still has a level left to spend (LP-ADM-2M
+        // pre-made judgement 2).
+        let at_floor = max_width4(&domain) <= config.floor_at(work.depth);
+        let can_graduate = at_floor
+            && work.depth < config.max_depth
+            && splittable4(&domain)
+            && krawczyk_near_miss4(system, &domain);
+        if (at_floor && !can_graduate) || !splittable4(&domain) {
+            if work.depth > 0 {
+                graduated_refusals += 1;
+            }
             if minor_uncertified4(system, &domain) {
                 junction_candidates.push(leaves.len());
             }
@@ -340,6 +414,9 @@ pub fn projection_coverage4(
                 class: LeafClass4::Refused,
             });
             continue;
+        }
+        if can_graduate {
+            graduated += 1;
         }
         // Bisect the longest axis (ties to the lowest coordinate index).
         let axis = longest_axis4(&domain);
@@ -353,6 +430,7 @@ pub fn projection_coverage4(
         pending.push(WorkBox4 {
             id: next_id,
             serial: next_serial,
+            depth: work.depth + 1,
             domain: lower,
         });
         next_id += 1;
@@ -360,6 +438,7 @@ pub fn projection_coverage4(
         pending.push(WorkBox4 {
             id: next_id,
             serial: next_serial,
+            depth: work.depth + 1,
             domain: upper,
         });
         next_id += 1;
@@ -387,6 +466,21 @@ pub fn projection_coverage4(
         continuation_admissions,
         rediscoveries,
         budget_exhausted,
+        max_depth,
+        graduated,
+        graduated_refusals,
+    }
+}
+
+/// Whether the tightened Krawczyk of a terminal box is close enough to
+/// containment to be worth a graduated subdivision below the base floor
+/// (LP-ADM-2M pre-made judgement 2). A box whose contraction ratio is `None`
+/// (no certified minor or singular preconditioner) is not a near miss: it
+/// refuses at the floor rather than spending the budget.
+fn krawczyk_near_miss4(system: &impl ContactSystem4, domain: &ContactBox4) -> bool {
+    match krawczyk_ratio4(system, domain) {
+        Some(ratio) => ratio.is_finite() && ratio <= GRADUATION_NEAR_MISS_RATIO,
+        None => false,
     }
 }
 
@@ -425,6 +519,8 @@ fn minor_uncertified4(system: &impl ContactSystem4, domain: &ContactBox4) -> boo
 struct WorkBox4 {
     id: BoxId,
     serial: u64,
+    /// The subdivision depth from the root (the graduated-floor schedule key).
+    depth: u32,
     domain: ContactBox4,
 }
 
@@ -544,11 +640,30 @@ impl<P: SurfacePatch, Q: SurfacePatch> ContactSystem4 for PairSystem4<'_, P, Q> 
         [iv_sub(a[0], b[0]), iv_sub(a[1], b[1]), iv_sub(a[2], b[2])]
     }
 
-    fn jacobian(&self, domain: &ContactBox4) -> crate::atlas::chart4::ContactJacobian4 {
+    fn jacobian(&self, domain: &ContactBox4) -> ContactJacobian4 {
         let du = self.p.derivative_u(domain[0], domain[1]);
         let dv = self.p.derivative_v(domain[0], domain[1]);
         let ds = self.q.derivative_u(domain[2], domain[3]);
         let dt = self.q.derivative_v(domain[2], domain[3]);
+        let mut jacobian = [[degenerate(0.0); 4]; 3];
+        for r in 0..3 {
+            jacobian[r][0] = du[r];
+            jacobian[r][1] = dv[r];
+            jacobian[r][2] = iv_neg(ds[r]);
+            jacobian[r][3] = iv_neg(dt[r]);
+        }
+        jacobian
+    }
+
+    /// The subdivision-tightened Jacobian (LP-ADM-2M): each patch's parameter
+    /// box is split canonically to `depth` levels and the derivative enclosure
+    /// is the union over the leaves. The pair factors over its patches, so this
+    /// is strictly tighter than the generic 4-box default at the same depth.
+    fn jacobian_tightened(&self, domain: &ContactBox4, depth: u32) -> ContactJacobian4 {
+        let du = tighten_patch_derivative(self.p, domain[0], domain[1], depth, DerivativeAxis::U);
+        let dv = tighten_patch_derivative(self.p, domain[0], domain[1], depth, DerivativeAxis::V);
+        let ds = tighten_patch_derivative(self.q, domain[2], domain[3], depth, DerivativeAxis::U);
+        let dt = tighten_patch_derivative(self.q, domain[2], domain[3], depth, DerivativeAxis::V);
         let mut jacobian = [[degenerate(0.0); 4]; 3];
         for r in 0..3 {
             jacobian[r][0] = du[r];
@@ -570,6 +685,69 @@ impl<P: SurfacePatch, Q: SurfacePatch> ContactSystem4 for PairSystem4<'_, P, Q> 
             .q
             .range_tightened(domain[2], domain[3], SEED_PRUNE_SUBDIVISION_DEPTH);
         (0..3).any(|r| !iv_contains_zero(iv_sub(p[r], q[r])))
+    }
+}
+
+/// The patch derivative channel tightened by [`PairSystem4::jacobian_tightened`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DerivativeAxis {
+    /// `dP/du`.
+    U,
+    /// `dP/dv`.
+    V,
+}
+
+/// The subdivision-tightened derivative enclosure of one patch over `u x v`
+/// (LP-ADM-2M pre-made judgement 1): `depth` canonical widest-axis subdivision
+/// levels, the union of the landed interval derivative at the `2^depth` leaves.
+///
+/// The union is a sound enclosure (inclusion-isotone interval extension) that
+/// contracts with the leaf diameter, which is the derivative-level tightening
+/// the chart certificate needs. Depth zero is the landed single evaluation.
+fn tighten_patch_derivative<P: SurfacePatch>(
+    patch: &P,
+    u: Interval,
+    v: Interval,
+    depth: u32,
+    axis: DerivativeAxis,
+) -> [Interval; 3] {
+    if depth == 0 {
+        return match axis {
+            DerivativeAxis::U => patch.derivative_u(u, v),
+            DerivativeAxis::V => patch.derivative_v(u, v),
+        };
+    }
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let mut stack: Vec<(Interval, Interval, u32)> = vec![(u, v, depth)];
+    while let Some((cu, cv, level)) = stack.pop() {
+        if level == 0 {
+            let leaf = match axis {
+                DerivativeAxis::U => patch.derivative_u(cu, cv),
+                DerivativeAxis::V => patch.derivative_v(cu, cv),
+            };
+            for k in 0..3 {
+                lo[k] = lo[k].min(leaf[k][0]);
+                hi[k] = hi[k].max(leaf[k][1]);
+            }
+            continue;
+        }
+        let (u0, u1, v0, v1) = split_widest_interval4(cu, cv);
+        stack.push((u0, v0, level - 1));
+        stack.push((u1, v1, level - 1));
+    }
+    [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]
+}
+
+/// Splits the wider of two parameter intervals at its midpoint (ties to `u`),
+/// the canonical widest-axis rule of the tightened derivative enclosure.
+fn split_widest_interval4(u: Interval, v: Interval) -> (Interval, Interval, Interval, Interval) {
+    if (u[1] - u[0]) >= (v[1] - v[0]) {
+        let mid = 0.5 * (u[0] + u[1]);
+        ([u[0], mid], [mid, u[1]], v, v)
+    } else {
+        let mid = 0.5 * (v[0] + v[1]);
+        (u, u, [v[0], mid], [mid, v[1]])
     }
 }
 
@@ -626,6 +804,13 @@ pub struct Chart4Census {
     pub rediscoveries: usize,
     /// Whether the coverage node budget was exhausted.
     pub budget_exhausted: bool,
+    /// The deepest subdivision level reached (LP-ADM-2M).
+    pub max_depth: u32,
+    /// The subdivision events below the base floor admitted by the graduated
+    /// near-miss gate (LP-ADM-2M).
+    pub graduated: usize,
+    /// The boxes refused after at least one graduation (LP-ADM-2M).
+    pub graduated_refusals: usize,
 }
 
 impl Chart4Census {
@@ -641,6 +826,9 @@ impl Chart4Census {
             continuation_admissions: coverage.continuation_admissions,
             rediscoveries: coverage.rediscoveries,
             budget_exhausted: coverage.budget_exhausted,
+            max_depth: coverage.max_depth,
+            graduated: coverage.graduated,
+            graduated_refusals: coverage.graduated_refusals,
         }
     }
 }
@@ -714,7 +902,7 @@ pub fn project_candidate_pair4<P: SurfacePatch, Q: SurfacePatch>(
         &system,
         seed,
         root,
-        Coverage4Config::new(config.coverage.min_width),
+        Coverage4Config::graduated(config.coverage.min_width),
     );
     let chart_census = Chart4Census::of(&coverage);
     if let Some(refusal) = coverage.refusal() {
@@ -800,7 +988,7 @@ pub fn march_projection4_with_boundary(
         system,
         seed,
         root,
-        Coverage4Config::new(config.coverage.min_width),
+        Coverage4Config::graduated(config.coverage.min_width),
     );
     march_coverage4(system, coverage, provenance_root, config, seams)
 }
