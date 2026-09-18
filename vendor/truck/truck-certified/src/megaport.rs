@@ -7,12 +7,14 @@
 //! certified megastructure (`truck-certified`: `formal/`, `tangency/`,
 //! `kernel/`, `construct/`, `domain/`, `cfp/`) grew side by side with no shared
 //! contract. This module is the CONTRACT layer only — the wall-socket, not the
-//! appliances. It declares the four measured funnel stages as ports (traits)
-//! over evidence-level boundary contracts; the landed funnel machinery is the
+//! appliances. It declares the measured funnel stages as ports (traits) over
+//! evidence-level boundary contracts; the landed funnel machinery is the
 //! default implementation and the future megastructure arms (CTE tangency,
 //! `ssi_trace`, `trimclip`) are the booked second implementations
 //! (`docs/MEGASTRUCTURE_CONNECTION_SURVEY.md` §4 P1/P4/P5). No megastructure
-//! implementation ships here.
+//! implementation ships here. The four r3 ports (PairSsiPort, ProjectionPort,
+//! MembershipWitnessPort, TrimClassPort) are joined by the fifth RI1 stage port
+//! ([`FluxIntegrationPort`], LP-ADM-RI1D), which closes the port set.
 //!
 //! # Trait home (the R2 amendment)
 //!
@@ -85,6 +87,11 @@ impl Enclosure {
     /// The exact (degenerate) enclosure of one finite value.
     pub fn exact(value: f64) -> Option<Self> {
         Self::new(value, value)
+    }
+
+    /// The degenerate zero enclosure `[0, 0]`.
+    pub fn zero() -> Self {
+        Enclosure { lo: 0.0, hi: 0.0 }
     }
 
     /// The lower bound.
@@ -271,10 +278,31 @@ pub enum PortRefusal {
     CoincidentSupportUncertified,
     /// A multi-way junction could not be certified.
     JunctionUncertified,
+    /// RI1 §17: upstream does not certify `W > 0`.
+    WeightNotPositive,
+    /// RI1 §17: the A2 resolved trace-tube topology certificate is unavailable.
+    BoundaryTubeTopologyMissing,
+    /// RI1 §17: the requested width is below the certified trace-tube floor.
+    BoundaryTubeFloorExceedsBudget,
+    /// RI1 §17: a nominal trace is not a polynomial or rational arc.
+    TraceNotAlgebraic,
+    /// RI1 §17: a rational arc denominator is not certified positive.
+    RationalArcDenominatorUncertified,
+    /// RI1 §17: a rational-arc derivative jet stayed unbounded.
+    DerivativeJetUncertified,
+    /// RI1 §17: the reciprocal order ceiling was reached.
+    SeriesOrderExceeded,
+    /// RI1 §17: a subdivision depth ceiling was reached.
+    SubdivisionDepthExceeded,
+    /// RI1 §17: the precision ceiling was reached.
+    PrecisionLimitExceeded,
+    /// RI1 §17: the work budget was exhausted.
+    WorkBudgetExceeded,
 }
 
 impl PortRefusal {
-    /// Every variant, in declaration order.
+    /// The landed four-port funnel vocabulary, in declaration order (the
+    /// MEGAPORT-1 r3 set). The RI1 §17 flux codes follow in [`FLUX_ALL`].
     pub const ALL: [PortRefusal; 11] = [
         PortRefusal::TransversalityUncertified,
         PortRefusal::NoElimination,
@@ -287,6 +315,20 @@ impl PortRefusal {
         PortRefusal::StitchRefused,
         PortRefusal::CoincidentSupportUncertified,
         PortRefusal::JunctionUncertified,
+    ];
+
+    /// The RI1 §17 flux-integration refusal codes, in declaration order.
+    pub const FLUX_ALL: [PortRefusal; 10] = [
+        PortRefusal::WeightNotPositive,
+        PortRefusal::BoundaryTubeTopologyMissing,
+        PortRefusal::BoundaryTubeFloorExceedsBudget,
+        PortRefusal::TraceNotAlgebraic,
+        PortRefusal::RationalArcDenominatorUncertified,
+        PortRefusal::DerivativeJetUncertified,
+        PortRefusal::SeriesOrderExceeded,
+        PortRefusal::SubdivisionDepthExceeded,
+        PortRefusal::PrecisionLimitExceeded,
+        PortRefusal::WorkBudgetExceeded,
     ];
 
     /// The stable machine slug (the funnel's recorded refusal code).
@@ -303,17 +345,35 @@ impl PortRefusal {
             PortRefusal::StitchRefused => "stitch_refused",
             PortRefusal::CoincidentSupportUncertified => "coincident_support_uncertified",
             PortRefusal::JunctionUncertified => "junction_uncertified",
+            PortRefusal::WeightNotPositive => "weight_not_positive",
+            PortRefusal::BoundaryTubeTopologyMissing => "boundary_tube_topology_missing",
+            PortRefusal::BoundaryTubeFloorExceedsBudget => "boundary_tube_floor_exceeds_budget",
+            PortRefusal::TraceNotAlgebraic => "trace_not_algebraic",
+            PortRefusal::RationalArcDenominatorUncertified => {
+                "rational_arc_denominator_uncertified"
+            }
+            PortRefusal::DerivativeJetUncertified => "derivative_jet_uncertified",
+            PortRefusal::SeriesOrderExceeded => "series_order_exceeded",
+            PortRefusal::SubdivisionDepthExceeded => "subdivision_depth_exceeded",
+            PortRefusal::PrecisionLimitExceeded => "precision_limit_exceeded",
+            PortRefusal::WorkBudgetExceeded => "work_budget_exceeded",
         }
     }
 
     /// The inverse of [`code`](Self::code): the variant carrying `code`, if any.
+    ///
+    /// Searches the landed four-port vocabulary ([`ALL`](Self::ALL)) and the
+    /// RI1 §17 flux codes ([`FLUX_ALL`](Self::FLUX_ALL)).
     pub fn from_code(code: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|refusal| refusal.code() == code)
+        Self::ALL
+            .into_iter()
+            .chain(Self::FLUX_ALL)
+            .find(|refusal| refusal.code() == code)
     }
 }
 
 // ---------------------------------------------------------------------------
-// The four stage ports.
+// The five stage ports.
 // ---------------------------------------------------------------------------
 
 /// The certified verdict of one candidate pair's SSI, with fragment evidence.
@@ -459,6 +519,81 @@ pub trait TrimClassPort {
 
     /// Classifies `arc` against `trim`.
     fn classify(&self, arc: &Self::Arc, trim: &Self::TrimLoop) -> TrimClass;
+}
+
+/// The certified flux of one resolved face.
+///
+/// The port-shaped projection of RI1's `CertifiedFlux`: the outward-rounded
+/// enclosure `[φ⁻, φ⁺]` whose width meets the requested budget.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CertifiedFlux {
+    enclosure: Enclosure,
+}
+
+impl CertifiedFlux {
+    /// Builds the certified flux enclosure.
+    pub fn new(enclosure: Enclosure) -> Self {
+        CertifiedFlux { enclosure }
+    }
+
+    /// The certified enclosure.
+    pub fn enclosure(self) -> Enclosure {
+        self.enclosure
+    }
+}
+
+/// RI1's `ResolvedFluxUncertified(Φ_best, reason)`: the narrowest complete
+/// certified enclosure reached before refusal, plus the typed reason.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResolvedFluxUncertified {
+    enclosure: Enclosure,
+    reason: PortRefusal,
+}
+
+impl ResolvedFluxUncertified {
+    /// Builds the refusal with its best certified enclosure and typed reason.
+    pub fn new(enclosure: Enclosure, reason: PortRefusal) -> Self {
+        ResolvedFluxUncertified { enclosure, reason }
+    }
+
+    /// The best certified enclosure reached (`Φ_best`).
+    pub fn enclosure(self) -> Enclosure {
+        self.enclosure
+    }
+
+    /// The typed refusal reason.
+    pub fn reason(self) -> PortRefusal {
+        self.reason
+    }
+}
+
+/// Port (e): certified flux integration over one resolved rational face.
+///
+/// The RI1 stage. The face is the certified resolved rational face, `weights`
+/// its weight certificate, `tubes` the certified trace-tube set, and `eta` the
+/// requested width budget. The method returns RI1's `CertifiedFlux` or
+/// `ResolvedFluxUncertified(Φ_best, reason)`, with the reason drawn from the
+/// RI1 §17 codes registered in [`PortRefusal::from_code`]. The port types
+/// reuse [`Enclosure`] and [`ParamRect`]; no new interval primitive is
+/// introduced. The geometry runs in the funnel (truck123d) with this port as
+/// the mirror (the MEGAPORT-1 r3 precedent); the trait names no funnel carrier
+/// type and no certified carrier type.
+pub trait FluxIntegrationPort {
+    /// The certified resolved face (opaque to the port).
+    type Face;
+    /// The weight certificate (opaque to the port).
+    type Weights;
+    /// The certified trace-tube set (opaque to the port).
+    type Tubes;
+
+    /// Integrates the oriented flux over the resolved face within `eta`.
+    fn integrate_face(
+        &self,
+        face: &Self::Face,
+        weights: &Self::Weights,
+        tubes: &Self::Tubes,
+        eta: Enclosure,
+    ) -> Result<CertifiedFlux, ResolvedFluxUncertified>;
 }
 
 // ---------------------------------------------------------------------------

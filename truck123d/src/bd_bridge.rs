@@ -6786,6 +6786,16 @@ pub fn boolean_volume_refusal_stage(refusal: BooleanVolumeRefusal) -> (&'static 
     }
 }
 
+/// LP-ADM-RI1D (judgement 4): the RI1 stage and kind of one fifth-port flux
+/// refusal. The funnel's refusal staging names the RI1 stage explicitly, so an
+/// agent can read which stage refused without re-instrumenting (the
+/// [`boolean_volume_refusal_stage`] precedent).
+pub fn resolved_face_flux_refusal_stage(
+    reason: truck_certified::megaport::PortRefusal,
+) -> (&'static str, &'static str) {
+    ("RI1", reason.code())
+}
+
 /// Maps the certified boolean-volume refusal onto the executor's frozen typed
 /// kernel refusal vocabulary, stage-honestly (LP-ADM-1B judgement 4). The
 /// contact/transversality failures name the deferred contact reduction; the
@@ -14382,6 +14392,158 @@ pub mod membership {
         Ok([lo.min(hi), lo.max(hi)])
     }
 
+    /// The funnel's fifth-port adapter (the MEGAPORT-1 r3 precedent): the
+    /// resolved-face flux route through
+    /// [`truck_certified::megaport::FluxIntegrationPort`]. The geometry is the
+    /// landed FHC-G9 Green-trim machinery; the port is the mirror.
+    pub struct ResolvedFaceFluxPort<'a> {
+        _marker: core::marker::PhantomData<&'a ()>,
+    }
+
+    impl<'a> Default for ResolvedFaceFluxPort<'a> {
+        fn default() -> Self {
+            ResolvedFaceFluxPort {
+                _marker: core::marker::PhantomData,
+            }
+        }
+    }
+
+    /// The certified resolved face the fifth port consumes: the landed surface
+    /// row plus its oriented parameter trim.
+    pub struct ResolvedFaceFluxInput<'a> {
+        /// The surface row.
+        pub surface: &'a VolumeRow,
+        /// The parameter-space trim carriers.
+        pub segments: &'a [crate::facade::SandwichPatchRow],
+        /// The `[start, end, sign, _]` loop descriptors.
+        pub loops: &'a [[f64; 4]],
+    }
+
+    /// The port's weight certificate: the requested reciprocal order.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct FluxWeightCertificate {
+        /// The reciprocal order.
+        pub order: usize,
+    }
+
+    /// The port's certified trace-tube set: the contact-tube charge `2 E_∂`
+    /// the resolved face carries (zero for a face with no contact arcs).
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    pub struct FluxTubeSet {
+        /// The certified tube charge `2 E_∂`.
+        pub charge: f64,
+    }
+
+    /// Maps the landed Green-trim tag onto the evidence-level vocabulary.
+    fn resolved_face_flux_reason(tag: &str) -> truck_certified::megaport::PortRefusal {
+        use truck_certified::megaport::PortRefusal;
+        match tag {
+            "malformed_patch" => PortRefusal::MalformedInput,
+            "unrepresented_trim" => PortRefusal::TrimUncertified,
+            "loop_orientation" => PortRefusal::ArrangementUncertified,
+            _ => PortRefusal::RationalArcDenominatorUncertified,
+        }
+    }
+
+    /// The inverse map, so the routed call site preserves the landed tag.
+    pub fn resolved_face_flux_tag(reason: truck_certified::megaport::PortRefusal) -> &'static str {
+        use truck_certified::megaport::PortRefusal;
+        match reason {
+            PortRefusal::MalformedInput => "malformed_patch",
+            PortRefusal::TrimUncertified => "unrepresented_trim",
+            PortRefusal::ArrangementUncertified => "loop_orientation",
+            _ => "rational_flux_inconclusive",
+        }
+    }
+
+    impl<'a> truck_certified::megaport::FluxIntegrationPort for ResolvedFaceFluxPort<'a> {
+        type Face = ResolvedFaceFluxInput<'a>;
+        type Weights = FluxWeightCertificate;
+        type Tubes = FluxTubeSet;
+
+        fn integrate_face(
+            &self,
+            face: &Self::Face,
+            weights: &Self::Weights,
+            tubes: &Self::Tubes,
+            eta: truck_certified::megaport::Enclosure,
+        ) -> Result<
+            truck_certified::megaport::CertifiedFlux,
+            truck_certified::megaport::ResolvedFluxUncertified,
+        > {
+            use truck_certified::megaport::{
+                CertifiedFlux, Enclosure, PortRefusal, ResolvedFluxUncertified,
+            };
+            match green_trim_flux(face.surface, face.segments, face.loops, weights.order) {
+                Ok([lo, hi]) => {
+                    let Some(base) = Enclosure::new(lo, hi) else {
+                        return Err(ResolvedFluxUncertified::new(
+                            Enclosure::zero(),
+                            PortRefusal::MalformedInput,
+                        ));
+                    };
+                    let charge = if tubes.charge.is_finite() && tubes.charge >= 0.0 {
+                        tubes.charge
+                    } else {
+                        f64::INFINITY
+                    };
+                    let Some(charged) = Enclosure::new(base.lo() - charge, base.hi() + charge)
+                    else {
+                        return Err(ResolvedFluxUncertified::new(
+                            Enclosure::zero(),
+                            PortRefusal::PrecisionLimitExceeded,
+                        ));
+                    };
+                    if charged.width() <= eta.hi() {
+                        Ok(CertifiedFlux::new(charged))
+                    } else {
+                        Err(ResolvedFluxUncertified::new(
+                            charged,
+                            PortRefusal::BoundaryTubeFloorExceedsBudget,
+                        ))
+                    }
+                }
+                Err(tag) => Err(ResolvedFluxUncertified::new(
+                    Enclosure::zero(),
+                    resolved_face_flux_reason(tag),
+                )),
+            }
+        }
+    }
+
+    /// The routed resolved-face flux call site: the landed `[lo, hi]` bracket
+    /// or the landed refusal tag, unchanged through the fifth port.
+    pub fn green_trim_flux_routed(
+        surface: &VolumeRow,
+        segments: &[crate::facade::SandwichPatchRow],
+        loops: &[[f64; 4]],
+        order: usize,
+    ) -> Result<[f64; 2], &'static str> {
+        use truck_certified::megaport::{Enclosure, FluxIntegrationPort};
+        let port: ResolvedFaceFluxPort<'_> = ResolvedFaceFluxPort::default();
+        let input = ResolvedFaceFluxInput {
+            surface,
+            segments,
+            loops,
+        };
+        let weights = FluxWeightCertificate { order };
+        let tubes = FluxTubeSet::default();
+        let Some(eta) = Enclosure::new(0.0, f64::MAX) else {
+            return Err("malformed_patch");
+        };
+        match port.integrate_face(&input, &weights, &tubes, eta) {
+            Ok(flux) => {
+                let enclosure = flux.enclosure();
+                Ok([enclosure.lo(), enclosure.hi()])
+            }
+            Err(refusal) => {
+                let (stage, kind) = super::resolved_face_flux_refusal_stage(refusal.reason());
+                super::set_refusal_detail(format!("funnel_stage={stage} kind={kind}"));
+                Err(resolved_face_flux_tag(refusal.reason()))
+            }
+        }
+    }
+
     /// The certified rational membership of one point: the same retry contract
     /// as [`classify_point`], but the patch set admits the certified positive
     /// rational weight channel (FHC-G1).
@@ -20022,7 +20184,9 @@ pub fn certify_rational_flux_probe(
                 let rows = to_rows(&row.patches);
                 let mut brackets = Vec::new();
                 for patch in &rows {
-                    match membership::green_trim_flux(patch, &row.tool, &row.cells, row.order) {
+                    match membership::green_trim_flux_routed(
+                        patch, &row.tool, &row.cells, row.order,
+                    ) {
                         Ok(bracket) => brackets.push(bracket),
                         Err(tag) => return refusal(tag.to_string()),
                     }
