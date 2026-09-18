@@ -4013,3 +4013,12 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 
 - Slots 0 (FHC-G16-ADMISSION-PAIRS-NARROW, DONE_WITH_SPEC_GAP), 1 (LP-ADM-2-TOPOLOGY-FIRST, BLOCKED), 3 (LP-ADM-2E-WITNESSES-REGION-FLUX, STOPPED) remain non-DONE with no worker commit - not landable; carried from prior cycles.
 - RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION, CORPUS-WAVE-3-EXTRACTION fail gen_packet anchor checks and stay packetless/gated; they need authoring or a row drop (carried).
+
+## [operator 2026-09-18T17:12Z] RAM below the 3 GB floor + cargoq HOLD (dispatch deferred again) - refreshed
+- WHAT: free RAM **2.11 GB** (< the 3 GB floor) with 2 workers already building (slot 2 LP-ADM-2N2R2 pid 10788, slot 4 LP-ADM-RI1C pid 32472); `loop/cargoq/server.log` last line `13:07:53 HOLD free RAM 1.74 GB, commit headroom 8.6%: holding 'cargo clippy ...'`; ping `{"ok":true,"queued":1,"running":true}`. Disk C: **10.3 GB** (above the 8 GB floor, below the 15 GB goal).
+- WHY DEFERRED: a real dispatch warm-build (2-8 GB spike) into the 0xc0000409 RAM zone could take down a live worker; the eligible dispatch set is empty anyway (RG-23/RG-9/CORPUS-WAVE-3 packetless; RI1D dep-blocked on RI1C). Cost asymmetry: deferring costs one operator cycle.
+- DECISION NEEDED (owner/main session): free RAM/commit - resident consumers (opencode/Dropbox/browser/etc.) are outside the operator MAY list. No live dispatch until RAM clears the 3 GB floor.
+- START FROM: `Get-CimInstance Win32_OperatingSystem` (FreePhysicalMemory); `loop/cargoq/server.log` (tail); `python loop/dispatch_ready.py --max-workers=4`.
+
+## [operator 2026-09-18T17:12Z] RESOLVED - the 2N3 escalation earlier in this file is stale
+- LP-ADM-2N3-TANGENT-TUBE-WIRING is **LANDED** (worker `aabfd067` -> merge `741d517d`; both are ancestors of HEAD; ledger row ACCEPTED at 2026-09-18T12:38Z). Any earlier "slot 6 LP-ADM-2N3 ... FINISHED/UNLANDED" block in this file is superseded - do not act on it. Verified this cycle: `git merge-base --is-ancestor aabfd067 HEAD` and `741d517d HEAD` both exit 0.
