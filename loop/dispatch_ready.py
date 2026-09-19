@@ -852,6 +852,24 @@ def main():
         shared_target = os.environ.get(
             "LOOK_SHARED_TARGET",
             os.path.join(ROOT, "loop", "target-shared"))
+        slot_wt = os.path.join(ROOT, "loop", "slots", str(slot), "wt")
+        # A NEW slot (past the adjudicated-slot pool) has no worktree yet:
+        # reset-only refuses missing worktrees, so new_slot must run FIRST
+        # for fresh slots or they deadlock forever (watched failing
+        # 2026-09-19: TRACER-EXIT/E5 refused "no worktree at slots\8\wt"
+        # on every heartbeat cycle, never dispatching). For an existing
+        # slot the original order stands: reset-only guards liveness,
+        # then new_slot re-forks the branch.
+        fresh_slot = not os.path.isdir(slot_wt)
+        if fresh_slot:
+            ns = sh([sys.executable, os.path.join(ROOT, "loop", "new_slot.py"),
+                     "--slot", str(slot), "--branch", branch],
+                    env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
+            if ns.returncode != 0:
+                print(f"  {r['id']}: new_slot FAILED (fresh slot {slot}):\n"
+                      f"{ns.stderr[-300:]}")
+                release_claim(r["id"])
+                continue
         pre = sh([sys.executable, os.path.join(ROOT, "loop", "run_packet.py"),
                   "--slot", slot, "--reset-only", "--packet", pk],
                  env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
@@ -862,13 +880,14 @@ def main():
                   f"{slot}: {(pre.stderr or pre.stdout or '').strip()[-200:]}")
             release_claim(r["id"])
             continue
-        ns = sh([sys.executable, os.path.join(ROOT, "loop", "new_slot.py"),
-                 "--slot", slot, "--branch", branch],
-                env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
-        if ns.returncode != 0:
-            print(f"  {r['id']}: new_slot FAILED:\n{ns.stderr[-300:]}")
-            release_claim(r["id"])
-            continue
+        if not fresh_slot:
+            ns = sh([sys.executable, os.path.join(ROOT, "loop", "new_slot.py"),
+                     "--slot", slot, "--branch", branch],
+                    env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
+            if ns.returncode != 0:
+                print(f"  {r['id']}: new_slot FAILED:\n{ns.stderr[-300:]}")
+                release_claim(r["id"])
+                continue
         env_path = QUEUE + os.pathsep + os.environ.get("PATH", "")
         # LOOK_SHARED_TARGET (session-50 machinery, switched on 2026-09-13):
         # workers share ONE warm target tree - cargoq serializes invocations
