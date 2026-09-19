@@ -16362,6 +16362,88 @@ pub mod membership {
         )
     }
 
+    /// LP-DIAG-1: a per-pair seed diagnostic together with the measured
+    /// seed-stage wall elapsed. Certified pairs carry `code = "certified"`;
+    /// refused pairs carry their landed `SeedRefusal::code`. The elapsed is
+    /// carried alongside (rather than inside) [`SeedDiag`] so the landed
+    /// per-pair shape and its renderer stay byte-identical.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct TimedSeedDiag {
+        /// The landed per-pair diagnostic.
+        pub diag: SeedDiag,
+        /// The measured seed-stage wall elapsed of this pair, in microseconds.
+        pub elapsed_us: u64,
+    }
+
+    /// LP-DIAG-1: renders a [`TimedSeedDiag`] as the `seed_diag ...` trace body
+    /// with the trailing `elapsed_us` field. Every emitted seed diag (certified
+    /// or refused) carries the elapsed.
+    pub fn format_seed_diag_with_elapsed(timed: &TimedSeedDiag) -> String {
+        format!(
+            "{} elapsed_us={}",
+            format_seed_diag(&timed.diag),
+            timed.elapsed_us
+        )
+    }
+
+    /// LP-DIAG-1: one `stage_*` wall-clock boundary of the pair census.
+    /// `begin_us` and `end_us` are microseconds since the census started, so
+    /// the emitted sequence is monotonic. A stage that does not run is recorded
+    /// with identical begin/end stamps (elapsed 0); a stage interrupted by
+    /// process death simply never emits its end.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct StageTiming {
+        /// The stage boundary name, e.g. `stage_seed_end`.
+        pub name: &'static str,
+        /// The microsecond wall stamp at which the stage began.
+        pub begin_us: u64,
+        /// The microsecond wall stamp at which the stage ended.
+        pub end_us: u64,
+    }
+
+    impl StageTiming {
+        /// The saturating wall elapsed of this stage boundary.
+        pub fn elapsed_us(&self) -> u64 {
+            self.end_us.saturating_sub(self.begin_us)
+        }
+    }
+
+    /// LP-DIAG-1: the canonical stage order of `pair_projection_census`. The
+    /// SSI stage records only its end boundary (the census start is its begin);
+    /// every later stage records a begin/end pair.
+    pub const STAGE_ORDER: [&str; 9] = [
+        "stage_ssi_end",
+        "stage_seed_begin",
+        "stage_seed_end",
+        "stage_tube_begin",
+        "stage_tube_end",
+        "stage_projection_begin",
+        "stage_projection_end",
+        "stage_stitch_begin",
+        "stage_stitch_end",
+    ];
+
+    /// LP-DIAG-1: renders one stage boundary as the `stage_* ...` trace body.
+    pub fn format_stage_timing(timing: &StageTiming) -> String {
+        format!(
+            "{} begin_us={} end_us={} elapsed_us={}",
+            timing.name,
+            timing.begin_us,
+            timing.end_us,
+            timing.elapsed_us()
+        )
+    }
+
+    /// LP-DIAG-1: emits one stage boundary to the LOOK_TRACE stderr stream.
+    #[cfg(not(test))]
+    fn emit_stage(name: &'static str, begin_us: u64, end_us: u64) {
+        super::look_trace(&format_stage_timing(&StageTiming {
+            name,
+            begin_us,
+            end_us,
+        }));
+    }
+
     /// The row-wide LP-ADM-2N3 tangent-tube census.
     #[cfg(not(test))]
     #[derive(Debug, Clone, PartialEq, Default)]
@@ -16407,14 +16489,36 @@ pub mod membership {
         pub fragments: usize,
         /// The stitched component count over all projected fragments.
         pub stitched_components: usize,
-        /// The summed per-pair tangent-tube wall time in microseconds.
+        /// The summed per-pair tangent-tube (continuation) wall time in
+        /// microseconds. LP-DIAG-1 decomposes the landed whole-pair wall into
+        /// `seed_micros + tube_micros + projection_micros + stitch_micros`.
         pub tube_micros: u64,
+        /// LP-DIAG-1: the summed seed-stage wall time in microseconds.
+        pub seed_micros: u64,
+        /// LP-DIAG-1: the summed dual-plane projection wall time in
+        /// microseconds.
+        pub projection_micros: u64,
+        /// LP-DIAG-1: the summed stitch wall time in microseconds.
+        pub stitch_micros: u64,
+        /// LP-DIAG-1: the seed-stage pairs that certified (judgement 2).
+        pub seed_certified_pairs: usize,
+        /// LP-DIAG-1: the seed-stage pairs that refused typed (judgement 2).
+        pub seed_refused_pairs: usize,
+        /// LP-DIAG-1: the summed seed-stage wall over the certified pairs.
+        pub seed_elapsed_us_certified_total: u64,
+        /// LP-DIAG-1: the summed seed-stage wall over the refused pairs.
+        pub seed_elapsed_us_refused_total: u64,
+        /// LP-DIAG-1: the runtime seed-prune consultations: the seed-stage
+        /// pairs that reached the loop-free early exit. A pair refused
+        /// `boundary_nontransverse` never consults the prune and is not
+        /// counted.
+        pub seed_prune_consults: usize,
         /// The per-code seed-refusal histogram (LP-ADM-2P judgement 1),
         /// order-stable so the trace rendering is deterministic.
         pub seed_codes: std::collections::BTreeMap<&'static str, usize>,
-        /// The per-refused-pair seed budget diagnostics (LP-ADM-2P judgement 2),
-        /// in candidate order.
-        pub seed_diags: Vec<SeedDiag>,
+        /// The per-pair seed diagnostics with elapsed (LP-DIAG-1), covering
+        /// both certified and refused pairs, in candidate order.
+        pub seed_diags: Vec<TimedSeedDiag>,
         /// LP-M2-TANGENCY-ARM: the tangency-suspect pairs certified separated
         /// (routed transversal) by the new leaf.
         pub tangency_separated: usize,
@@ -16877,20 +16981,199 @@ pub mod membership {
             .unwrap_or(0)
     }
 
+    /// LP-DIAG-1: the microseconds since the census start.
+    #[cfg(not(test))]
+    fn micros_since(started: std::time::Instant, instant: std::time::Instant) -> u64 {
+        instant.duration_since(started).as_micros() as u64
+    }
+
+    /// LP-DIAG-1: the `contains_point` mirror the staged chain needs (the
+    /// tangent-tube leaf's own helper is private). The predicate is the landed
+    /// componentwise domain test.
+    #[cfg(not(test))]
+    fn stage_diag_contains_point(box_: &[[f64; 2]; 4], point: &[f64; 4], margin: f64) -> bool {
+        (0..4).all(|k| point[k] >= box_[k][0] - margin && point[k] <= box_[k][1] + margin)
+    }
+
+    /// LP-DIAG-1: the staged mirror of `atlas_tangent_tube::project_pair_tubes`
+    /// that additionally records the tube (continuation) and dual-plane
+    /// projection wall times and emits their `stage_*` boundaries. The returned
+    /// census, fragments and typed refusal are bit-identical to the landed
+    /// composition; the split exists only to time the census and is asserted
+    /// equal by the stage-counter suite.
+    #[cfg(not(test))]
+    fn project_pair_tubes_staged<P>(
+        pair: &P,
+        seeds: &super::atlas_tangent_tube::characteristic::SeedSet,
+        config: &super::atlas_tangent_tube::PairTubeConfig,
+        started: std::time::Instant,
+        tube_begin_us: u64,
+    ) -> (
+        Result<
+            super::atlas_tangent_tube::PairTubeProjection,
+            super::atlas_tangent_tube::PairTubeFailure,
+        >,
+        u64,
+        u64,
+    )
+    where
+        P: super::atlas_tangent_tube::characteristic::CharacteristicPair,
+    {
+        use super::atlas_tangent_tube::{
+            PairTubeCensus, PairTubeFailure, PairTubeProjection, ProjectionPlane, SeedKind,
+            TraceOutcome, TubeFragment, TubeRefusal, continue_trace, project_trace,
+        };
+        let mut census = PairTubeCensus {
+            seeds_certified: seeds.boundary.len() + seeds.critical.len(),
+            boundary_seeds: seeds.boundary.len(),
+            critical_seeds: seeds.critical.len(),
+            cells_loop_free_pruned: seeds.census.cells_loop_free_pruned,
+            rank_floor_minimum: f64::INFINITY,
+            r_selected_over_r_minus: f64::INFINITY,
+            ..PairTubeCensus::default()
+        };
+        let mut fragments: Vec<TubeFragment> = Vec::new();
+        let mut traces: Vec<TraceOutcome> = Vec::new();
+
+        let tube_clock = std::time::Instant::now();
+        for boundary in &seeds.boundary {
+            traces.push(continue_trace(
+                pair,
+                boundary.point,
+                SeedKind::Boundary {
+                    axis: boundary.face / 2,
+                    side: boundary.face % 2,
+                },
+                &config.continuation,
+            ));
+        }
+        for critical in &seeds.critical {
+            traces.push(continue_trace(
+                pair,
+                critical.point,
+                SeedKind::Interior,
+                &config.continuation,
+            ));
+        }
+        let tube_us = tube_clock.elapsed().as_micros() as u64;
+        let tube_end = micros_since(started, std::time::Instant::now());
+        emit_stage("stage_tube_end", tube_begin_us, tube_end);
+
+        let projection_begin = tube_end;
+        emit_stage("stage_projection_begin", projection_begin, projection_begin);
+        let projection_clock = std::time::Instant::now();
+        for trace in &traces {
+            census.steps += trace.steps;
+            census.slabs_certified += trace.slabs.len();
+            census.rank_floor_minimum = census.rank_floor_minimum.min(trace.rank_floor_minimum);
+            census.r_selected_over_r_minus = census
+                .r_selected_over_r_minus
+                .min(trace.r_selected_over_r_minus);
+            census.slab_rejected_contraction += trace.rejections[0];
+            census.slab_rejected_discriminant += trace.rejections[1];
+            census.slab_rejected_componentwise += trace.rejections[2];
+            census.slab_rejected_other += trace.rejections[3];
+            if trace.ambiguous {
+                census.ambiguous_traces += 1;
+            }
+            if !trace.slabs.is_empty() {
+                census.traces += 1;
+                if trace.closed {
+                    census.closed_loops += 1;
+                }
+                fragments.push(project_trace(
+                    trace,
+                    ProjectionPlane::Uv,
+                    &config.projection,
+                ));
+                fragments.push(project_trace(
+                    trace,
+                    ProjectionPlane::St,
+                    &config.projection,
+                ));
+            }
+        }
+
+        let mut uncovered = 0usize;
+        for seed in seeds
+            .boundary
+            .iter()
+            .map(|seed| seed.point)
+            .chain(seeds.critical.iter().map(|seed| seed.point))
+        {
+            let covered = traces
+                .iter()
+                .flat_map(|trace| trace.slabs.iter())
+                .any(|slab| {
+                    stage_diag_contains_point(
+                        &slab.reach,
+                        &seed,
+                        config.continuation.slab.domain_margin,
+                    )
+                });
+            if !covered {
+                uncovered += 1;
+            }
+        }
+        census.uncovered_seed_count = uncovered;
+        if census.rank_floor_minimum.is_infinite() {
+            census.rank_floor_minimum = 0.0;
+        }
+        if census.r_selected_over_r_minus.is_infinite() {
+            census.r_selected_over_r_minus = 1.0;
+        }
+        let projection_us = projection_clock.elapsed().as_micros() as u64;
+        let projection_end = micros_since(started, std::time::Instant::now());
+        emit_stage("stage_projection_end", projection_begin, projection_end);
+
+        if census.traces == 0 {
+            return (
+                Err(PairTubeFailure {
+                    refusal: TubeRefusal::NoTrace,
+                    census,
+                }),
+                tube_us,
+                projection_us,
+            );
+        }
+        if uncovered > 0 {
+            return (
+                Err(PairTubeFailure {
+                    refusal: TubeRefusal::UncoveredSeed { count: uncovered },
+                    census,
+                }),
+                tube_us,
+                projection_us,
+            );
+        }
+        (
+            Ok(PairTubeProjection {
+                fragments,
+                traces: census.traces,
+                closed_loops: census.closed_loops,
+                census,
+            }),
+            tube_us,
+            projection_us,
+        )
+    }
+
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
     /// candidate pair, recording the row-wide §20.4 counter set and the landed
     /// 2C stitch census. Every refusal is counted by its typed class; no pair is
     /// silently dropped.
     ///
     /// The 2N3 `seed_and_project` convenience chain is decomposed here into its
-    /// two public stages (`characteristic::seed_pair` then
-    /// `project_pair_tubes`) so the 2N2 seed census survives a seed-stage
-    /// refusal; the composition is otherwise bit-identical. This is LP-ADM-2P
-    /// instrumentation only: thresholds, certificate semantics and the refusal
-    /// vocabulary are untouched.
+    /// two public stages (`characteristic::seed_pair` then the LP-DIAG-1 staged
+    /// `project_pair_tubes_staged`) so the 2N2 seed census survives a seed-stage
+    /// refusal and the stage boundaries can be timed; the composition is
+    /// otherwise bit-identical. This is LP-ADM-2P / LP-DIAG-1 instrumentation
+    /// only: thresholds, certificate semantics and the refusal vocabulary are
+    /// untouched.
     #[cfg(not(test))]
     pub fn pair_projection_census(a: &[VolumeRow], b: &[VolumeRow]) -> PairProjectionCensus {
         let mut census = PairProjectionCensus::default();
+        let started = std::time::Instant::now();
         let (Ok(a_parsed), Ok(b_parsed)) = (parse_row_set(a), parse_row_set(b)) else {
             return census;
         };
@@ -16912,75 +17195,85 @@ pub mod membership {
         for (candidate_index, &(index_a, index_b)) in candidates.iter().enumerate() {
             let p = &a_parsed[index_a as usize];
             let q = &b_parsed[index_b as usize];
+            // LP-DIAG-1 stage SSI: the transversal verdict.
+            let ssi_begin = micros_since(started, std::time::Instant::now());
             let verdict =
                 candidate_pair_verdict(p, q, refined_patch_bbox(p), refined_patch_bbox(q));
+            let ssi_end = micros_since(started, std::time::Instant::now());
+            emit_stage("stage_ssi_end", ssi_begin, ssi_end);
             let CandidateSsiVerdict::TransversalIntersection { .. } = verdict else {
+                // The later stages do not run for a non-transversal pair: the
+                // canonical begin/end pair is emitted with elapsed 0 so the
+                // stage sequence stays complete.
+                for name in STAGE_ORDER.iter().skip(1) {
+                    emit_stage(name, ssi_end, ssi_end);
+                }
                 continue;
             };
             census.transversal += 1;
-            let start = std::time::Instant::now();
             let adapter = PatchCharPair { p, q };
+
+            // LP-DIAG-1 stage seed.
+            let seed_begin = micros_since(started, std::time::Instant::now());
+            emit_stage("stage_seed_begin", seed_begin, seed_begin);
+            let seed_clock = std::time::Instant::now();
             let seeded =
                 super::atlas_tangent_tube::characteristic::seed_pair(&adapter, &cell, seed_config);
-            match seeded {
+            let seed_elapsed = seed_clock.elapsed().as_micros() as u64;
+            let seed_end = micros_since(started, std::time::Instant::now());
+            emit_stage("stage_seed_end", seed_begin, seed_end);
+            census.seed_micros += seed_elapsed;
+            let seed = match seeded {
                 Ok(seeds) => {
-                    match super::atlas_tangent_tube::project_pair_tubes(&adapter, &seeds, &config) {
-                        Ok(projection) => {
-                            census.seeds_certified += 1;
-                            census.boundary_seeds += projection.census.boundary_seeds;
-                            census.critical_seeds += projection.census.critical_seeds;
-                            census.cells_loop_free_pruned +=
-                                projection.census.cells_loop_free_pruned;
-                            census.rank_floor_minimum = census
-                                .rank_floor_minimum
-                                .min(projection.census.rank_floor_minimum);
-                            census.r_selected_over_r_minus = census
-                                .r_selected_over_r_minus
-                                .min(projection.census.r_selected_over_r_minus);
-                            census.uncovered_seed_count += projection.census.uncovered_seed_count;
-                            census.slabs_certified += projection.census.slabs_certified;
-                            census.slab_rejected_contraction +=
-                                projection.census.slab_rejected_contraction;
-                            census.slab_rejected_discriminant +=
-                                projection.census.slab_rejected_discriminant;
-                            census.slab_rejected_componentwise +=
-                                projection.census.slab_rejected_componentwise;
-                            census.projected_traces += projection.traces;
-                            census.closed_loops += projection.closed_loops;
-                            census.ambiguous_traces += projection.census.ambiguous_traces;
-                            census.fragments += projection.fragments.len();
-                            census.stitched_components +=
-                                stitch_fragment_count(&projection.fragments);
-                        }
-                        Err(failure) => {
-                            match failure.refusal {
-                                super::atlas_tangent_tube::TubeRefusal::Seed(_) => {
-                                    census.seed_refused += 1;
-                                }
-                                _ => {
-                                    census.projection_refused += 1;
-                                }
-                            }
-                            census.cells_loop_free_pruned += failure.census.cells_loop_free_pruned;
-                        }
-                    }
+                    census.seed_certified_pairs += 1;
+                    census.seed_elapsed_us_certified_total += seed_elapsed;
+                    // A certified seed set reached the loop-free early exit.
+                    census.seed_prune_consults += 1;
+                    census.seed_diags.push(TimedSeedDiag {
+                        diag: SeedDiag {
+                            candidate: candidate_index,
+                            code: "certified",
+                            directions: seeds.census.directions_tried,
+                            proposals: seeds
+                                .census
+                                .critical_seed_boxes_minors
+                                .max(seeds.census.critical_seed_boxes_expanded),
+                            accepts: seeds.census.critical_seed_boxes_minors
+                                + seeds.census.critical_seed_boxes_expanded,
+                        },
+                        elapsed_us: seed_elapsed,
+                    });
+                    Ok(seeds)
                 }
                 Err(failure) => {
                     census.seed_refused += 1;
+                    census.seed_refused_pairs += 1;
+                    census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();
                     *census.seed_codes.entry(code).or_insert(0) += 1;
-                    census.seed_diags.push(SeedDiag {
-                        candidate: candidate_index,
-                        code,
-                        directions: failure.census.directions_tried,
-                        proposals: failure
-                            .census
-                            .critical_seed_boxes_minors
-                            .max(failure.census.critical_seed_boxes_expanded),
-                        accepts: failure.census.critical_seed_boxes_minors
-                            + failure.census.critical_seed_boxes_expanded,
-                    });
                     census.cells_loop_free_pruned += failure.census.cells_loop_free_pruned;
+                    if !matches!(
+                        &failure.refusal,
+                        super::atlas_tangent_tube::characteristic::SeedRefusal::BoundaryNontransverse { .. }
+                    ) {
+                        // The boundary stage passed, so the loop-free early exit
+                        // was consulted before the interior solve refused.
+                        census.seed_prune_consults += 1;
+                    }
+                    census.seed_diags.push(TimedSeedDiag {
+                        diag: SeedDiag {
+                            candidate: candidate_index,
+                            code,
+                            directions: failure.census.directions_tried,
+                            proposals: failure
+                                .census
+                                .critical_seed_boxes_minors
+                                .max(failure.census.critical_seed_boxes_expanded),
+                            accepts: failure.census.critical_seed_boxes_minors
+                                + failure.census.critical_seed_boxes_expanded,
+                        },
+                        elapsed_us: seed_elapsed,
+                    });
                     // LP-M2-TANGENCY-ARM: the tightened transversality test
                     // refused `boundary_nontransverse` (the ambiguous outcome),
                     // so the tangency leaf is consulted. The leaf is additive
@@ -17021,9 +17314,78 @@ pub mod membership {
                             super::atlas_tangency::TangencyOutcome::CoincidentSupportUncertified => {}
                         }
                     }
+                    Err(failure)
                 }
+            };
+
+            // LP-DIAG-1 stages tube + projection.
+            let tube_begin = micros_since(started, std::time::Instant::now());
+            emit_stage("stage_tube_begin", tube_begin, tube_begin);
+            let mut tube_us = 0u64;
+            let mut projection_us = 0u64;
+            let projection = match seed {
+                Ok(seeds) => {
+                    let (result, tube, projection) =
+                        project_pair_tubes_staged(&adapter, &seeds, &config, started, tube_begin);
+                    tube_us = tube;
+                    projection_us = projection;
+                    Some(result)
+                }
+                Err(_) => {
+                    emit_stage("stage_tube_end", tube_begin, tube_begin);
+                    emit_stage("stage_projection_begin", tube_begin, tube_begin);
+                    emit_stage("stage_projection_end", tube_begin, tube_begin);
+                    None
+                }
+            };
+            census.tube_micros += tube_us;
+            census.projection_micros += projection_us;
+
+            // LP-DIAG-1 stage stitch.
+            let stitch_begin = micros_since(started, std::time::Instant::now());
+            emit_stage("stage_stitch_begin", stitch_begin, stitch_begin);
+            match projection {
+                Some(Ok(projection)) => {
+                    census.seeds_certified += 1;
+                    census.boundary_seeds += projection.census.boundary_seeds;
+                    census.critical_seeds += projection.census.critical_seeds;
+                    census.cells_loop_free_pruned += projection.census.cells_loop_free_pruned;
+                    census.rank_floor_minimum = census
+                        .rank_floor_minimum
+                        .min(projection.census.rank_floor_minimum);
+                    census.r_selected_over_r_minus = census
+                        .r_selected_over_r_minus
+                        .min(projection.census.r_selected_over_r_minus);
+                    census.uncovered_seed_count += projection.census.uncovered_seed_count;
+                    census.slabs_certified += projection.census.slabs_certified;
+                    census.slab_rejected_contraction += projection.census.slab_rejected_contraction;
+                    census.slab_rejected_discriminant +=
+                        projection.census.slab_rejected_discriminant;
+                    census.slab_rejected_componentwise +=
+                        projection.census.slab_rejected_componentwise;
+                    census.projected_traces += projection.traces;
+                    census.closed_loops += projection.closed_loops;
+                    census.ambiguous_traces += projection.census.ambiguous_traces;
+                    census.fragments += projection.fragments.len();
+                    let stitch_clock = std::time::Instant::now();
+                    census.stitched_components += stitch_fragment_count(&projection.fragments);
+                    census.stitch_micros += stitch_clock.elapsed().as_micros() as u64;
+                }
+                Some(Err(failure)) => {
+                    match failure.refusal {
+                        super::atlas_tangent_tube::TubeRefusal::Seed(_) => {
+                            census.seed_refused += 1;
+                        }
+                        _ => {
+                            census.projection_refused += 1;
+                        }
+                    }
+                    census.cells_loop_free_pruned += failure.census.cells_loop_free_pruned;
+                }
+                None => {}
             }
-            census.tube_micros += start.elapsed().as_micros() as u64;
+            let stitch_end = micros_since(started, std::time::Instant::now());
+            emit_stage("stage_stitch_end", stitch_begin, stitch_end);
         }
         if census.rank_floor_minimum.is_infinite() {
             census.rank_floor_minimum = 0.0;
@@ -17633,7 +17995,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -17655,6 +18017,14 @@ pub mod membership {
                     census.fragments,
                     census.stitched_components,
                     census.tube_micros,
+                    census.seed_micros,
+                    census.projection_micros,
+                    census.stitch_micros,
+                    census.seed_certified_pairs,
+                    census.seed_refused_pairs,
+                    census.seed_elapsed_us_certified_total,
+                    census.seed_elapsed_us_refused_total,
+                    census.seed_prune_consults,
                     format_seed_codes(&census.seed_codes),
                     census.tangency_separated,
                     census.tangency_certified,
@@ -17662,7 +18032,7 @@ pub mod membership {
                     census.tangency_conditioning_cells,
                 ));
                 for diag in &census.seed_diags {
-                    super::look_trace(&format_seed_diag(diag));
+                    super::look_trace(&format_seed_diag_with_elapsed(diag));
                 }
             }
         }
