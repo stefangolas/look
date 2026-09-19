@@ -84,7 +84,16 @@ while ($true) {
         # overnight cycle died with "The command line is too long" before
         # the agent started). NOTE: glm-5.3-flash's zai route 500s
         # ("Unexpected server error") - deepseek is the operator model.
-        $childCmd = "opencode.cmd run -m deepseek/deepseek-v4-flash 'Read C:\Users\stefa\look\loop\OPERATOR_CHARTER.md and EXECUTE it now. One pass: run the procedure steps 1-7 in order, act strictly within the MAY list, log everything, then exit.' *>> 'C:\Users\stefa\look\loop\operator2.log'"
+        # 2026-09-19 FIX (the wedge): the child's `*>>` redirect writes
+        # UTF-16LE while the runner's Add-Content writes ASCII - sharing
+        # one log file mixed encodings and (a) broke the banner the
+        # watchdog's staleness check depends on, (b) wedged Add-Content.
+        # Each agent child now writes its OWN per-cycle log; the runner's
+        # operator2.log stays single-encoding ASCII. The watchdog's
+        # newest-operator*.log freshness check still works (a fresh agent
+        # log lands every cycle).
+        $agentLog = "C:\Users\stefa\look\loop\operator_agent_{0}.log" -f (Get-Date -Format 'yyyyMMdd_HHmmss')
+        $childCmd = "opencode.cmd run -m deepseek/deepseek-v4-flash 'Read C:\Users\stefa\look\loop\OPERATOR_CHARTER.md and EXECUTE it now. One pass: run the procedure steps 1-7 in order, act strictly within the MAY list, log everything, then exit.' *>> '$agentLog'"
         $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCmd))
         $child = Start-Process -FilePath "powershell.exe" `
             -ArgumentList @('-NoProfile', '-EncodedCommand', $b64) `
