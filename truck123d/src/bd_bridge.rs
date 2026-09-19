@@ -5763,6 +5763,7 @@ fn reset_cache_counters() {
     BRACKET_CACHE_HITS.with(|cell| cell.set(0));
     COUNT_CACHE_HITS.with(|cell| cell.set(0));
     self::membership::reset_cache_stats();
+    self::membership::reset_membership_emit_counters();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
     FOLD_MEMO_HITS.with(|cell| cell.set(0));
@@ -16159,7 +16160,37 @@ pub mod membership {
         b: &[VolumeRow],
         options: &BooleanVolumeOptions,
     ) -> Result<BooleanVolumeCertificate, BooleanVolumeRefusal> {
-        certify_boolean_volume_impl(a, b, options, false)
+        certify_boolean_volume_staged(a, b, options, false)
+    }
+
+    /// LP-DIAG-4: the DIAG-1-style staged wrapper around the boolean-volume
+    /// membership funnel. With `LOOK_TRACE` armed it emits the
+    /// `stage_membership_begin/end` pair around one funnel invocation and folds
+    /// the invocation into the run-level counters; with it off it forwards to
+    /// [`certify_boolean_volume_impl`] directly, so the production path is
+    /// byte-identical and adds no stage work.
+    fn certify_boolean_volume_staged(
+        a: &[VolumeRow],
+        b: &[VolumeRow],
+        options: &BooleanVolumeOptions,
+        admit_rational: bool,
+    ) -> Result<BooleanVolumeCertificate, BooleanVolumeRefusal> {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return certify_boolean_volume_impl(a, b, options, admit_rational);
+        }
+        let begin = membership_emit_now_us();
+        emit_membership_emit_stage("stage_membership_begin", begin, begin);
+        let started = std::time::Instant::now();
+        let outcome = certify_boolean_volume_impl(a, b, options, admit_rational);
+        let elapsed_us = started.elapsed().as_micros() as u64;
+        let end = membership_emit_now_us();
+        emit_membership_emit_stage("stage_membership_end", begin, end);
+        let cells_certified = match &outcome {
+            Ok(certificate) => certificate.clear_cells as u64,
+            Err(_) => 0,
+        };
+        record_membership_stage(elapsed_us, cells_certified);
+        outcome
     }
 
     /// The FHC-G1 rational entry: the same certified contact-cover solver, but
@@ -16172,7 +16203,7 @@ pub mod membership {
         b: &[VolumeRow],
         options: &BooleanVolumeOptions,
     ) -> Result<BooleanVolumeCertificate, BooleanVolumeRefusal> {
-        certify_boolean_volume_impl(a, b, options, true)
+        certify_boolean_volume_staged(a, b, options, true)
     }
 
     /// LP-ADM-1B interaction census (judgement 6 / LP-ADM-1A addendum section
@@ -16788,6 +16819,130 @@ pub mod membership {
             begin_us,
             end_us,
         }));
+    }
+
+    /// LP-DIAG-4: the canonical emission order of the two stages downstream of
+    /// the pair census: the boolean membership certification (once per boolean
+    /// node) and the tessellation/mesh emit (`bd_stl`).
+    pub const MEMBERSHIP_EMIT_STAGE_ORDER: [&str; 4] = [
+        "stage_membership_begin",
+        "stage_membership_end",
+        "stage_emit_begin",
+        "stage_emit_end",
+    ];
+
+    /// LP-DIAG-4: the run-level membership/emit aggregate counters. The
+    /// membership stage wraps the boolean-volume funnel entry
+    /// (`certify_boolean_volume*`, once per boolean node); the emit stage wraps
+    /// the tessellation/mesh write (`bd_stl`). The per-invocation
+    /// `stage_membership_*` / `stage_emit_*` boundaries follow
+    /// [`MEMBERSHIP_EMIT_STAGE_ORDER`]; these counters fold them for the run.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct MembershipEmitCounters {
+        /// The summed membership-stage wall time, microseconds.
+        pub membership_us_total: u64,
+        /// The membership-stage invocations (boolean nodes certified).
+        pub membership_invocations: u64,
+        /// The summed emit-stage wall time, microseconds.
+        pub emit_us_total: u64,
+        /// The membership cells certified: the funnel certificate's exact
+        /// clear-witness cell count, reused verbatim (never a new semantic).
+        pub membership_cells_certified: u64,
+    }
+
+    impl MembershipEmitCounters {
+        /// Renders the run-level counters as the `membership_emit_diag ...`
+        /// trace body.
+        pub fn format(&self) -> String {
+            format!(
+                "membership_emit_diag membership_us_total={} membership_invocations={} emit_us_total={} membership_cells_certified={}",
+                self.membership_us_total,
+                self.membership_invocations,
+                self.emit_us_total,
+                self.membership_cells_certified
+            )
+        }
+    }
+
+    thread_local! {
+        /// LP-DIAG-4: the run-level membership/emit accumulators. Thread-local
+        /// because the kernel closure runs on the calling thread.
+        static MEMBERSHIP_EMIT: Cell<MembershipEmitCounters> =
+            const { Cell::new(MembershipEmitCounters {
+                membership_us_total: 0,
+                membership_invocations: 0,
+                emit_us_total: 0,
+                membership_cells_certified: 0,
+            }) };
+        /// LP-DIAG-4: the microsecond clock the stage boundaries are stamped
+        /// against. It is set on the run's first boundary, so the emitted
+        /// sequence is monotonic across every invocation in the run.
+        static MEMBERSHIP_EMIT_STARTED: Cell<Option<std::time::Instant>> =
+            const { Cell::new(None) };
+    }
+
+    /// LP-DIAG-4: resets the run-level membership/emit counters and clock.
+    pub fn reset_membership_emit_counters() {
+        MEMBERSHIP_EMIT.with(|cell| cell.set(MembershipEmitCounters::default()));
+        MEMBERSHIP_EMIT_STARTED.with(|cell| cell.set(None));
+    }
+
+    /// LP-DIAG-4: the current run's accumulated membership/emit counters.
+    pub fn membership_emit_counters() -> MembershipEmitCounters {
+        MEMBERSHIP_EMIT.with(Cell::get)
+    }
+
+    /// LP-DIAG-4: the microsecond stamp of the run clock (set on first use).
+    pub fn membership_emit_now_us() -> u64 {
+        MEMBERSHIP_EMIT_STARTED.with(|cell| match cell.get() {
+            Some(started) => started.elapsed().as_micros() as u64,
+            None => {
+                cell.set(Some(std::time::Instant::now()));
+                0
+            }
+        })
+    }
+
+    /// LP-DIAG-4: emits one stage boundary through the DIAG-1 renderer
+    /// (`LOOK_TRACE` stderr only).
+    pub fn emit_membership_emit_stage(name: &'static str, begin_us: u64, end_us: u64) {
+        super::look_trace(&format_stage_timing(&StageTiming {
+            name,
+            begin_us,
+            end_us,
+        }));
+    }
+
+    /// LP-DIAG-4: records one membership-stage invocation: its wall time and
+    /// the certificate's reused clear-witness cell count.
+    pub fn record_membership_stage(elapsed_us: u64, cells_certified: u64) {
+        MEMBERSHIP_EMIT.with(|cell| {
+            let mut counters = cell.get();
+            counters.membership_us_total = counters.membership_us_total.saturating_add(elapsed_us);
+            counters.membership_invocations = counters.membership_invocations.saturating_add(1);
+            counters.membership_cells_certified = counters
+                .membership_cells_certified
+                .saturating_add(cells_certified);
+            cell.set(counters);
+        });
+    }
+
+    /// LP-DIAG-4: records one emit-stage invocation's wall time.
+    pub fn record_emit_stage(elapsed_us: u64) {
+        MEMBERSHIP_EMIT.with(|cell| {
+            let mut counters = cell.get();
+            counters.emit_us_total = counters.emit_us_total.saturating_add(elapsed_us);
+            cell.set(counters);
+        });
+    }
+
+    /// LP-DIAG-4: emits the run-level aggregate counters (a no-op with the
+    /// trace off, so the production path allocates nothing).
+    pub fn emit_membership_emit_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&membership_emit_counters().format());
     }
 
     /// The row-wide LP-ADM-2N3 tangent-tube census.
@@ -21558,6 +21713,9 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     let facts_started = std::time::Instant::now();
     let outcome = crate::gil::with_kernel_gil_released(py, move || tree_facts(&tree));
     let facts_ms = facts_started.elapsed().as_secs_f64() * 1000.0;
+    // LP-DIAG-4: the run-level membership/emit aggregate (LOOK_TRACE only; a
+    // no-op with the trace off). The membership stage runs inside `tree_facts`.
+    self::membership::emit_membership_emit_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
@@ -21715,9 +21873,28 @@ pub fn bd_stl(
     let owned_path = path.to_string();
     reset_phase_timers();
     let mesh_started = std::time::Instant::now();
+    // LP-DIAG-4: the emit stage boundary around the tessellation/mesh write.
+    // LOOK_TRACE-gated: with the trace off no boundary is emitted and no
+    // counter is touched, so the production path is byte-identical.
+    let emit_armed = std::env::var_os("LOOK_TRACE").is_some();
+    let emit_begin = if emit_armed {
+        self::membership::membership_emit_now_us()
+    } else {
+        0
+    };
+    if emit_armed {
+        self::membership::emit_membership_emit_stage("stage_emit_begin", emit_begin, emit_begin);
+    }
     let outcome = crate::gil::with_kernel_gil_released(py, move || {
         write_tree_stl(&tree, &owned_path, deflection)
     });
+    let emit_us = mesh_started.elapsed().as_micros() as u64;
+    if emit_armed {
+        let emit_end = self::membership::membership_emit_now_us();
+        self::membership::emit_membership_emit_stage("stage_emit_end", emit_begin, emit_end);
+        self::membership::record_emit_stage(emit_us);
+        self::membership::emit_membership_emit_summary();
+    }
     let mesh_ms = mesh_started.elapsed().as_secs_f64() * 1000.0;
     let mesh_build_ms = phase_ms(&PHASE_MESH_NS);
     let stl_write_ms = phase_ms(&PHASE_STL_WRITE_NS);
