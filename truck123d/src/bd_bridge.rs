@@ -114,6 +114,16 @@ mod atlas_cosupport;
 #[path = "atlas/tangent_tube.rs"]
 mod atlas_tangent_tube;
 
+// LP-M2-TANGENCY-ARM: the certified tangent / near-coincident pair leaf. The
+// frozen CT-000 spine does not declare it, so the bridge includes it by path
+// (the `atlas_graph` / `atlas_tangent_tube` precedent). It names no atlas type
+// (its `TangencySystem` trait is self-contained), is inert outside the
+// `LOOK_TRACE` census, and emits no seed, trace or stitch.
+#[cfg(not(test))]
+#[allow(dead_code)]
+#[path = "atlas/tangency.rs"]
+mod atlas_tangency;
+
 const TAU: f64 = std::f64::consts::TAU;
 
 /// The node count of the equal-spaced trigonometric rule used for the exact
@@ -16405,6 +16415,17 @@ pub mod membership {
         /// The per-refused-pair seed budget diagnostics (LP-ADM-2P judgement 2),
         /// in candidate order.
         pub seed_diags: Vec<SeedDiag>,
+        /// LP-M2-TANGENCY-ARM: the tangency-suspect pairs certified separated
+        /// (routed transversal) by the new leaf.
+        pub tangency_separated: usize,
+        /// LP-M2-TANGENCY-ARM: the true tangency contact points certified.
+        pub tangency_certified: usize,
+        /// LP-M2-TANGENCY-ARM: the tangency-suspect pairs that refused typed
+        /// `tangency_ambiguous`.
+        pub tangency_ambiguous: usize,
+        /// LP-M2-TANGENCY-ARM: the summed conditioning cells over the consulted
+        /// pairs (the Theorem-22 cost counter).
+        pub tangency_conditioning_cells: usize,
     }
 
     /// The `CharacteristicPair` adapter over one landed patch pair: the exact
@@ -16776,6 +16797,35 @@ pub mod membership {
         }
     }
 
+    /// LP-M2-TANGENCY-ARM: the tangency leaf's self-contained `TangencySystem`
+    /// adapter over the same landed patch pair. The leaf consumes only the
+    /// residual, its interval hull, the interval Jacobian and the interval
+    /// Hessian, all of which the landed `CharacteristicPair` adapter already
+    /// computes; the forwarding is therefore exact and adds no geometry.
+    #[cfg(not(test))]
+    impl super::atlas_tangency::TangencySystem for PatchCharPair<'_> {
+        fn residual(&self, point: [f64; 4]) -> [f64; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::residual(
+                self, point,
+            )
+        }
+        fn residual_interval(&self, box_: &[[f64; 2]; 4]) -> [[f64; 2]; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::residual_interval(
+                self, box_,
+            )
+        }
+        fn jacobian(&self, box_: &[[f64; 2]; 4]) -> [[[f64; 2]; 4]; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::jacobian(
+                self, box_,
+            )
+        }
+        fn hessian(&self, box_: &[[f64; 2]; 4]) -> [[[[f64; 2]; 4]; 4]; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::hessian(
+                self, box_,
+            )
+        }
+    }
+
     /// The landed 2C stitched-component count over the projected fragments
     /// (distinct certified construction provenance per fragment, so no join is
     /// fabricated by proximity).
@@ -16931,6 +16981,46 @@ pub mod membership {
                             + failure.census.critical_seed_boxes_expanded,
                     });
                     census.cells_loop_free_pruned += failure.census.cells_loop_free_pruned;
+                    // LP-M2-TANGENCY-ARM: the tightened transversality test
+                    // refused `boundary_nontransverse` (the ambiguous outcome),
+                    // so the tangency leaf is consulted. The leaf is additive
+                    // and inert: it emits no seed, trace or stitch, and the
+                    // certified transversal pairs never reach this branch, so
+                    // their path is byte-identical.
+                    if matches!(
+                        &failure.refusal,
+                        super::atlas_tangent_tube::characteristic::SeedRefusal::BoundaryNontransverse { .. }
+                    ) {
+                        let tangency_config = super::atlas_tangency::TangencyConfig {
+                            separation_ceiling: 3,
+                            tangency_ceiling: 1,
+                            lambda_bound: 1.0e6,
+                            ..Default::default()
+                        };
+                        let report = super::atlas_tangency::certify_tangency(
+                            &adapter,
+                            &cell,
+                            tangency_config,
+                        );
+                        census.tangency_conditioning_cells +=
+                            report.census.tangency_conditioning_cells;
+                        match report.outcome {
+                            super::atlas_tangency::TangencyOutcome::Separated { .. } => {
+                                census.tangency_separated += 1;
+                            }
+                            super::atlas_tangency::TangencyOutcome::TangencyCertified {
+                                ..
+                            } => {
+                                census.tangency_certified += 1;
+                            }
+                            super::atlas_tangency::TangencyOutcome::TangencyAmbiguous {
+                                ..
+                            } => {
+                                census.tangency_ambiguous += 1;
+                            }
+                            super::atlas_tangency::TangencyOutcome::CoincidentSupportUncertified => {}
+                        }
+                    }
                 }
             }
             census.tube_micros += start.elapsed().as_micros() as u64;
@@ -17543,7 +17633,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_codes={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -17566,6 +17656,10 @@ pub mod membership {
                     census.stitched_components,
                     census.tube_micros,
                     format_seed_codes(&census.seed_codes),
+                    census.tangency_separated,
+                    census.tangency_certified,
+                    census.tangency_ambiguous,
+                    census.tangency_conditioning_cells,
                 ));
                 for diag in &census.seed_diags {
                     super::look_trace(&format_seed_diag(diag));
