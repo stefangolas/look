@@ -107,6 +107,29 @@ fn outside_domain(box_: &[Interval; 4], margin: f64) -> bool {
     (0..4).any(|k| box_[k][1] < -margin || box_[k][0] > 1.0 + margin)
 }
 
+/// Whether a reach stays inside the margin-expanded `[0,1]^4` domain. This is
+/// the sealed-exit condition of the domain-exit bisection: a truncated slab is
+/// certified only when its whole reach no longer crosses the exit face.
+fn reach_within(reach: &[Interval; 4], margin: f64) -> bool {
+    (0..4).all(|k| reach[k][0] >= -margin && reach[k][1] <= 1.0 + margin)
+}
+
+/// The `[0,1]^4` domain face a reach crosses, if any: the first axis whose
+/// interval reaches beyond the domain margin, encoded `axis * 2 + side`
+/// (`side` 0 low, 1 high). The ported `endpoint_face4` logic: a face is touched
+/// exactly when the certified reach reaches the face.
+fn exit_face(reach: &[Interval; 4], margin: f64) -> Option<u8> {
+    for axis in 0..4 {
+        if reach[axis][1] > 1.0 + margin {
+            return Some((axis * 2 + 1) as u8);
+        }
+        if reach[axis][0] < -margin {
+            return Some((axis * 2) as u8);
+        }
+    }
+    None
+}
+
 // ---------------------------------------------------------------------------
 // Linear algebra over the 3-D complement coordinates.
 // ---------------------------------------------------------------------------
@@ -659,6 +682,10 @@ pub struct ContinuationConfig {
     pub max_halvings: usize,
     /// The minimum slab count before a loop-closure test may fire.
     pub closure_min_slabs: usize,
+    /// The step floor of the domain-exit bisection. A truncated slab below this
+    /// step is not attempted, so an exit whose face lies within the floor of the
+    /// last certified anchor is reported unsealed (`exit_certified = false`).
+    pub exit_bisection_floor: f64,
 }
 
 impl Default for ContinuationConfig {
@@ -667,6 +694,7 @@ impl Default for ContinuationConfig {
             slab: SlabConfig::default(),
             max_halvings: 24,
             closure_min_slabs: 6,
+            exit_bisection_floor: 1.0e-9,
         }
     }
 }
@@ -692,6 +720,19 @@ pub struct TraceOutcome {
     /// The slab-rejection histogram `[contraction, discriminant,
     /// componentwise, other]`.
     pub rejections: [usize; 4],
+    /// The `[0,1]^4` domain face the trace exited through, if the trace reached
+    /// the domain edge: encoded `axis * 2 + side` (`side` 0 low, 1 high), the
+    /// landed [`SeedKind::Boundary`] encoding. `None` for a closed loop, a
+    /// budget or rank termination, or a trace that never reached the edge.
+    pub exit_face: Option<u8>,
+    /// The certified anchor nearest the exit face, absolute `(u, v, s, t)`.
+    pub exit_anchor: Option<Point4>,
+    /// The slab tangent at the exit anchor: the future handoff's gauge.
+    pub exit_tangent: Option<Point4>,
+    /// Whether the final truncated slab passed the componentwise C-TUBE
+    /// verification and stayed inside the domain. `false` is an HONEST unsealed
+    /// exit: the march exhausted the bisection floor short of the face.
+    pub exit_certified: bool,
 }
 
 fn grow_step(used: f64, slab: &Slab, config: &SlabConfig) -> f64 {
@@ -713,6 +754,51 @@ fn record_rejection(histogram: &mut [usize; 4], rejection: SlabRejection) {
     histogram[slot] += 1;
 }
 
+/// The step length of a certified slab: `|predictor - start|` along the unit
+/// tangent (the accepted step is not stored on the slab).
+fn slab_step(slab: &Slab) -> f64 {
+    let delta = [
+        slab.predictor[0] - slab.start[0],
+        slab.predictor[1] - slab.start[1],
+        slab.predictor[2] - slab.start[2],
+        slab.predictor[3] - slab.start[3],
+    ];
+    dot4(delta, slab.tangent).abs()
+}
+
+/// Bisects the boundary-straddling slab from its certified start anchor toward
+/// the exit face. The step halves from the accepted step until a truncated slab
+/// stays inside the domain margin (a sealed exit) or the step reaches the
+/// bisection floor (an honest unsealed exit). Returns the certified anchor
+/// nearest the face, the slab tangent there, and whether the exit sealed.
+fn bisect_exit<P: CharacteristicPair>(
+    pair: &P,
+    anchor: Point4,
+    tangent: [f64; 4],
+    step: f64,
+    config: &ContinuationConfig,
+) -> (Point4, [f64; 4], bool) {
+    let mut try_step = step;
+    let mut exit_anchor = anchor;
+    let mut exit_tangent = tangent;
+    let mut sealed = false;
+    for _ in 0..config.max_halvings {
+        try_step *= config.slab.h_shrink;
+        if !try_step.is_finite() || try_step < config.exit_bisection_floor {
+            break;
+        }
+        if let Ok(sub) = certify_slab(pair, anchor, tangent, try_step, &config.slab) {
+            exit_anchor = sub.anchor;
+            exit_tangent = sub.tangent;
+            if reach_within(&sub.reach, config.slab.domain_margin) {
+                sealed = true;
+                break;
+            }
+        }
+    }
+    (exit_anchor, exit_tangent, sealed)
+}
+
 /// Continues one certified seed along the contact one-manifold.
 pub fn continue_trace<P: CharacteristicPair>(
     pair: &P,
@@ -729,6 +815,10 @@ pub fn continue_trace<P: CharacteristicPair>(
         rank_floor_minimum: f64::INFINITY,
         r_selected_over_r_minus: f64::INFINITY,
         rejections: [0; 4],
+        exit_face: None,
+        exit_anchor: None,
+        exit_tangent: None,
+        exit_certified: false,
     };
     let Some(tau0) = cofactor_tangent(pair, seed) else {
         outcome.ambiguous = true;
@@ -793,6 +883,22 @@ pub fn continue_trace<P: CharacteristicPair>(
                 break;
             };
             if outside_domain(&slab.reach, config.slab.domain_margin) {
+                if outcome.exit_face.is_none() {
+                    let straddle = outcome
+                        .slabs
+                        .last()
+                        .map(|last| (last.start, last.tangent, last.reach, slab_step(last)));
+                    if let Some((start, tangent, reach, straddle_step)) = straddle {
+                        if let Some(face) = exit_face(&reach, config.slab.domain_margin) {
+                            let (exit_anchor, exit_tangent, sealed) =
+                                bisect_exit(pair, start, tangent, straddle_step, config);
+                            outcome.exit_face = Some(face);
+                            outcome.exit_anchor = Some(exit_anchor);
+                            outcome.exit_tangent = Some(exit_tangent);
+                            outcome.exit_certified = sealed;
+                        }
+                    }
+                }
                 break;
             }
             outcome.steps += 1;
