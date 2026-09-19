@@ -98,16 +98,18 @@ def stage_pyd(dll, stage_dir):
     return pyd, sha
 
 
-def door_env(ceiling, stage_dir):
+def door_env(ceiling, stage_dir, stackdump):
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["LOOK_TRACE"] = "1"
     env["LOOK_DOOR_TIMEOUT"] = str(ceiling)
+    # Owner directive 2026-09-14 (door.py): a ceiling kill must leave a
+    # call-stack dump behind so the slow path is diagnosable, not silent.
+    env["LOOK_DOOR_STACKDUMP"] = str(stackdump)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(stage_dir)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
     )
     env["PATH"] = os.pathsep.join([str(stage_dir), env.get("PATH", "")])
-    env.pop("LOOK_DOOR_STACKDUMP", None)
     return env
 
 
@@ -162,12 +164,13 @@ def parse_door_stdout(stdout):
 
 def probe_row(row, row_id, ceiling, stage_dir, tag):
     stl = stage_dir / (row_id.replace("/", "__") + "_" + tag + ".stl")
+    stackdump = stage_dir / f"stack_{row_id.replace('/', '__')}_{tag}.txt"
     cmd = [
         sys.executable, str(DOOR), "--engine", "truck",
         row["tree"], row["module"], row["entry"],
         json.dumps(row.get("args", [])), str(stl),
     ]
-    env = door_env(ceiling, stage_dir)
+    env = door_env(ceiling, stage_dir, stackdump)
     try:
         proc, wall = run(cmd, cwd=CORPUS, env=env, timeout=ceiling + 120.0)
         timed_out = False
@@ -184,6 +187,9 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
     if projection is not None:
         counters = {k: v for k, v in projection.items() if k != "seed_codes"}
     refusal = (door_record or {}).get("error") or {}
+    stack_text = None
+    if stackdump.is_file():
+        stack_text = stackdump.read_text(encoding="utf-8", errors="replace")[-4000:]
     return {
         "row": row_id,
         "tag": tag,
@@ -199,6 +205,8 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
         "trace_projection": projection,
         "counters": counters,
         "facts": (door_record or {}).get("facts"),
+        "stackdump_path": str(stackdump) if stackdump.is_file() else None,
+        "stackdump_tail": stack_text,
         "stderr_tail": (stderr or "")[-1200:],
     }
 
@@ -303,8 +311,22 @@ def main() -> int:
     first = runs[0]
     others = runs[1:]
 
+    # Ceiling kill (owner directive 2026-09-14: a ceiling hit is a CEILING
+    # verdict booking a faster solver, never a silent retry): the run died
+    # at the cap with no door record. The stackdump is the evidence.
+    if first["door_ok"] is None and first["hit_ceiling"]:
+        print("CEILING VERDICT: the run hit the timeout cap with no door record.", flush=True)
+        for r in runs:
+            print(
+                f"  run {r['tag']}: wall={r['wall_s']}s stackdump={r['stackdump_path']}",
+                flush=True,
+            )
+            if r["stackdump_tail"]:
+                print(r["stackdump_tail"], flush=True)
+        verdict = "ceiling"
+
     # Typed refusal / non-ok door record: report and STOP (exit 2). No retry.
-    if first["door_ok"] is not True:
+    elif first["door_ok"] is not True:
         print("TYPED REFUSAL / non-ok door record; full payload:", flush=True)
         print(json.dumps({
             "row": row_id,
@@ -377,6 +399,8 @@ def main() -> int:
         "refused": 2,
         "nondeterministic": 3,
         "facts_mismatch": 4,
+        "harness_error": 5,
+        "ceiling": 6,
     }[verdict]
 
 
