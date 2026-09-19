@@ -186,6 +186,8 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
     counters = None
     if projection is not None:
         counters = {k: v for k, v in projection.items() if k != "seed_codes"}
+    if projection is not None:
+        counters = {k: v for k, v in projection.items() if k != "seed_codes"}
     refusal = (door_record or {}).get("error") or {}
     stack_text = None
     if stackdump.is_file():
@@ -208,6 +210,7 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
         "stackdump_path": str(stackdump) if stackdump.is_file() else None,
         "stackdump_tail": stack_text,
         "stderr_tail": (stderr or "")[-1200:],
+        "stderr_full": stderr,
     }
 
 
@@ -392,6 +395,13 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2)
+    # Archive the FULL stderr per run: the [trace] stage lines are the
+    # per-pair evidence; the 1200-char tails are not enough for M0-class
+    # analysis.
+    for run in runs:
+        run["stderr_path"] = str(stage_dir / f"stderr_{row_id.replace('/', '__')}_{run['tag']}.txt")
+        with open(run["stderr_path"], "w", encoding="utf-8") as fh:
+            fh.write(run.get("stderr_full") or "")
     print(f"wrote {out_path} (verdict={verdict})", flush=True)
 
     return {
