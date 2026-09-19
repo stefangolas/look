@@ -16301,6 +16301,25 @@ pub mod membership {
         hull_contact_leaf_boxes(p, q, depth).len()
     }
 
+    /// LP-SEED-DOMAIN-WIRING: the broad-phase leaf cell pairs as absolute
+    /// `[u, v, s, t]` interval boxes. `ParamCell`'s intervals are already
+    /// absolute pair parameters (sub-boxes of the unit square), so the seed
+    /// stage receives and returns absolute coordinates with no affine map.
+    #[cfg(not(test))]
+    fn leaf_boxes4(leaves: &[(ParamCell, ParamCell)]) -> Vec<[[f64; 2]; 4]> {
+        leaves
+            .iter()
+            .map(|(p_cell, q_cell)| {
+                [
+                    [p_cell.u_lo, p_cell.u_hi],
+                    [p_cell.v_lo, p_cell.v_hi],
+                    [q_cell.u_lo, q_cell.u_hi],
+                    [q_cell.v_lo, q_cell.v_hi],
+                ]
+            })
+            .collect()
+    }
+
     // -----------------------------------------------------------------------
     // LP-ADM-2I -- the certified `R^4` pair contact system census.
     //
@@ -16508,6 +16527,14 @@ pub mod membership {
         pub seed_elapsed_us_certified_total: u64,
         /// LP-DIAG-1: the summed seed-stage wall over the refused pairs.
         pub seed_elapsed_us_refused_total: u64,
+        /// LP-SEED-DOMAIN-WIRING: the contact leaf boxes consumed by the seed
+        /// stage over all pairs (the broad-phase's certified boxes; the seed
+        /// stage now runs per leaf instead of on the full `[0,1]^4`).
+        pub seed_leaf_boxes: usize,
+        /// LP-SEED-DOMAIN-WIRING: the leaves the seed stage's own
+        /// exclusion/prune rejected before the directions ran (a leaf box the
+        /// contact curve does not cross is provably empty at leaf scale).
+        pub seed_leaf_excluded: usize,
         /// LP-DIAG-1: the runtime seed-prune consultations: the seed-stage
         /// pairs that reached the loop-free early exit. A pair refused
         /// `boundary_nontransverse` never consults the prune and is not
@@ -17170,7 +17197,12 @@ pub mod membership {
     /// otherwise bit-identical. This is LP-ADM-2P / LP-DIAG-1 instrumentation
     /// only: thresholds, certificate semantics and the refusal vocabulary are
     /// untouched.
+    // H-3 same-line opt-out: the per-leaf seed closure forwards the landed 2N2
+    // `seed_pair` result, whose typed refusal deliberately carries the full seed
+    // census; boxing it at the closure boundary would move the public shape for
+    // a size lint.
     #[cfg(not(test))]
+    #[allow(clippy::result_large_err)]
     pub fn pair_projection_census(a: &[VolumeRow], b: &[VolumeRow]) -> PairProjectionCensus {
         let mut census = PairProjectionCensus::default();
         let started = std::time::Instant::now();
@@ -17197,8 +17229,21 @@ pub mod membership {
             let q = &b_parsed[index_b as usize];
             // LP-DIAG-1 stage SSI: the transversal verdict.
             let ssi_begin = micros_since(started, std::time::Instant::now());
-            let verdict =
-                candidate_pair_verdict(p, q, refined_patch_bbox(p), refined_patch_bbox(q));
+            let p_hull = refined_patch_bbox(p);
+            let q_hull = refined_patch_bbox(q);
+            // LP-SEED-DOMAIN-WIRING: the broad-phase subdivision runs ONCE per
+            // pair and its leaves are reused by both the verdict and the seed
+            // stage (never recomputed).
+            let leaves = if pair_hull_disjoint(p, q, p_hull, q_hull) {
+                Vec::new()
+            } else {
+                hull_contact_leaf_boxes(p, q, SSI_CENSUS_DEPTH)
+            };
+            let verdict = if leaves.is_empty() {
+                CandidateSsiVerdict::Disjoint
+            } else {
+                candidate_pair_verdict_from_leaves(p, q, &leaves)
+            };
             let ssi_end = micros_since(started, std::time::Instant::now());
             emit_stage("stage_ssi_end", ssi_begin, ssi_end);
             let CandidateSsiVerdict::TransversalIntersection { .. } = verdict else {
@@ -17217,14 +17262,28 @@ pub mod membership {
             let seed_begin = micros_since(started, std::time::Instant::now());
             emit_stage("stage_seed_begin", seed_begin, seed_begin);
             let seed_clock = std::time::Instant::now();
-            let seeded =
-                super::atlas_tangent_tube::characteristic::seed_pair(&adapter, &cell, seed_config);
+            // LP-SEED-DOMAIN-WIRING: the seed attempt runs per certified
+            // broad-phase leaf box (absolute pair parameters) instead of once on
+            // the full `[0,1]^4`; the first leaf that certifies wins.
+            let leaves4 = leaf_boxes4(&leaves);
+            let seeded = super::atlas_tangent_tube::characteristic::seed_pair_over_leaves(
+                &leaves4,
+                |leaf| {
+                    super::atlas_tangent_tube::characteristic::seed_pair(
+                        &adapter,
+                        leaf,
+                        seed_config,
+                    )
+                },
+            );
             let seed_elapsed = seed_clock.elapsed().as_micros() as u64;
             let seed_end = micros_since(started, std::time::Instant::now());
             emit_stage("stage_seed_end", seed_begin, seed_end);
             census.seed_micros += seed_elapsed;
             let seed = match seeded {
-                Ok(seeds) => {
+                Ok((seeds, leaf_census)) => {
+                    census.seed_leaf_boxes += leaf_census.seed_leaf_boxes;
+                    census.seed_leaf_excluded += leaf_census.seed_leaf_excluded;
                     census.seed_certified_pairs += 1;
                     census.seed_elapsed_us_certified_total += seed_elapsed;
                     // A certified seed set reached the loop-free early exit.
@@ -17233,25 +17292,27 @@ pub mod membership {
                         diag: SeedDiag {
                             candidate: candidate_index,
                             code: "certified",
-                            directions: seeds.census.directions_tried,
-                            proposals: seeds
-                                .census
+                            directions: leaf_census.seeds.directions_tried,
+                            proposals: leaf_census
+                                .seeds
                                 .critical_seed_boxes_minors
-                                .max(seeds.census.critical_seed_boxes_expanded),
-                            accepts: seeds.census.critical_seed_boxes_minors
-                                + seeds.census.critical_seed_boxes_expanded,
+                                .max(leaf_census.seeds.critical_seed_boxes_expanded),
+                            accepts: leaf_census.seeds.critical_seed_boxes_minors
+                                + leaf_census.seeds.critical_seed_boxes_expanded,
                         },
                         elapsed_us: seed_elapsed,
                     });
                     Ok(seeds)
                 }
                 Err(failure) => {
+                    census.seed_leaf_boxes += failure.census.seed_leaf_boxes;
+                    census.seed_leaf_excluded += failure.census.seed_leaf_excluded;
                     census.seed_refused += 1;
                     census.seed_refused_pairs += 1;
                     census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();
                     *census.seed_codes.entry(code).or_insert(0) += 1;
-                    census.cells_loop_free_pruned += failure.census.cells_loop_free_pruned;
+                    census.cells_loop_free_pruned += failure.census.seeds.cells_loop_free_pruned;
                     if !matches!(
                         &failure.refusal,
                         super::atlas_tangent_tube::characteristic::SeedRefusal::BoundaryNontransverse { .. }
@@ -17264,13 +17325,14 @@ pub mod membership {
                         diag: SeedDiag {
                             candidate: candidate_index,
                             code,
-                            directions: failure.census.directions_tried,
+                            directions: failure.census.seeds.directions_tried,
                             proposals: failure
                                 .census
+                                .seeds
                                 .critical_seed_boxes_minors
-                                .max(failure.census.critical_seed_boxes_expanded),
-                            accepts: failure.census.critical_seed_boxes_minors
-                                + failure.census.critical_seed_boxes_expanded,
+                                .max(failure.census.seeds.critical_seed_boxes_expanded),
+                            accepts: failure.census.seeds.critical_seed_boxes_minors
+                                + failure.census.seeds.critical_seed_boxes_expanded,
                         },
                         elapsed_us: seed_elapsed,
                     });
@@ -17642,15 +17704,44 @@ pub mod membership {
         p_hull: Option<([f64; 3], [f64; 3])>,
         q_hull: Option<([f64; 3], [f64; 3])>,
     ) -> CandidateSsiVerdict {
-        if ranges_separate(p, &ParamCell::unit(), q, &ParamCell::unit()) {
+        if pair_hull_disjoint(p, q, p_hull, q_hull) {
             return CandidateSsiVerdict::Disjoint;
+        }
+        candidate_pair_verdict_from_leaves(p, q, &hull_contact_leaf_boxes(p, q, SSI_CENSUS_DEPTH))
+    }
+
+    /// LP-SEED-DOMAIN-WIRING: the coarse control-range exclusion and the landed
+    /// 2A/2G refined-hull exclusion alone, the two gates that precede the
+    /// contact-leaf subdivision. Split out so `pair_projection_census` can run
+    /// the broad-phase subdivision exactly once and reuse its leaves for both
+    /// the verdict and the seed stage.
+    fn pair_hull_disjoint(
+        p: &Patch,
+        q: &Patch,
+        p_hull: Option<([f64; 3], [f64; 3])>,
+        q_hull: Option<([f64; 3], [f64; 3])>,
+    ) -> bool {
+        if ranges_separate(p, &ParamCell::unit(), q, &ParamCell::unit()) {
+            return true;
         }
         if let (Some((plo, phi)), Some((qlo, qhi))) = (p_hull, q_hull) {
             if (0..3).any(|axis| phi[axis] < qlo[axis] || qhi[axis] < plo[axis]) {
-                return CandidateSsiVerdict::Disjoint;
+                return true;
             }
         }
-        let fragments = hull_contact_fragments(p, q, SSI_CENSUS_DEPTH);
+        false
+    }
+
+    /// LP-SEED-DOMAIN-WIRING: the SSI verdict from the already-computed contact
+    /// leaf boxes. Zero leaves certify `Disjoint`; otherwise the landed
+    /// transversality floor decides. Running the broad-phase subdivision once
+    /// (here) keeps the seed stage's leaf consumption free of a second pass.
+    fn candidate_pair_verdict_from_leaves(
+        p: &Patch,
+        q: &Patch,
+        leaves: &[(ParamCell, ParamCell)],
+    ) -> CandidateSsiVerdict {
+        let fragments = leaves.len();
         if fragments == 0 {
             return CandidateSsiVerdict::Disjoint;
         }
