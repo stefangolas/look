@@ -1,4 +1,4 @@
-# SURVEY PACKET 2N-RUNTIME-AUDIT — formal cost model of the landed 2N census chain
+# SURVEY PACKET 2N-RUNTIME-AUDIT â€” formal cost model of the landed 2N census chain
 
 Rung 3 of the diagnostics ladder (docs/DIAGNOSTICS.md). The measured fact
 this audit explains: f1/engine_cover (9,444 candidate pairs, 6,481
@@ -24,6 +24,7 @@ depends_on:  []
 write_allow:
   - loop/surveys/2n_runtime_audit.json
 read_allow:
+  - docs/MEGASTRUCTURE_CONNECTION_SURVEY.md
   - truck123d/src/bd_bridge.rs
   - truck123d/src/atlas
   - loop/results/LP-CW1-F1-ENGINE-COVER.json
@@ -35,7 +36,7 @@ anchors:
   - {id: A2, min: 1, cmd: "grep -cE 'seed_and_project' truck123d/src/bd_bridge.rs"}
   - {id: A3, min: 2, cmd: "grep -cE 'pub fn certify_slab' truck123d/src/atlas/tangent_tube.rs"}
   - {id: A4, min: 6, cmd: "grep -cE 'cells_loop_free_pruned' truck123d/src/bd_bridge.rs"}
-budget:      {turns: 30, ctx_tokens: 110000}
+budget:      {turns: 40, ctx_tokens: 130000}
 ```
 
 ## Judgements
@@ -70,6 +71,23 @@ budget:      {turns: 30, ctx_tokens: 110000}
     counter or probe that would confirm it, (c) the mitigation class
     (early-exit / caching / algorithmic). Explicitly out of scope:
     implementing any mitigation.
+6.  **Megastructure reuse map (the ROI survey, per
+    `docs/CENSUS_RUNTIME_RECOVERY_SPEC.md` section 8)**: for EVERY row of
+    that spec's component-to-module table â€” near-tangency routing /
+    `tangency/` cascade, Source C continuation / `ssi_trace.rs`, Source B
+    trim filter / `kernel/trimclip`, E2 caches / `cfp/hull` +
+    `cfp/certified_map`, ALG subset / `formal/intersection` +
+    `xmonotone`, seam events / `domain/` â€” produce the file:line evidence
+    that the dark module is or is not fit for the funnel's wiring, the
+    vocabulary gaps (F1-F4, M1-M5 of the connection survey) each wiring
+    crosses, and a wire/extend/new verdict. This map re-prices the whole
+    efficiency program: a lever whose dark module is fit costs a
+    port-adapter, not an implementation.
+7.  **X2 + trim-ratio data**: the surface count S and pairs-per-surface
+    distribution for engine_cover (sizes E2's multiplier), and per-patch
+    trim-domain area vs carrier area (sizes the lazy spec's Source B).
+    Both are queries over the B-rep/census structures, no intersection
+    work.
 
 ## Done-when
 

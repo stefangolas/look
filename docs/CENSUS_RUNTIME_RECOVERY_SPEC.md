@@ -107,7 +107,79 @@ cones) — never heuristics or distance thresholds.
 - E5 PAR: accepted, last; Amdahl ceiling measured by X4 (stitch share).
 - E6: off (batch). Revisit on an interactive product case.
 
-## 7. Open questions for the owner
+## 7. Selectivity and tangency layer (theory spec adopted 2026-09-19)
+
+The Lazy Localized Boolean theory spec is adopted as ANALYSIS (its proofs
+check; Prop 2's monotonicity wording needs one fix) and its architecture is
+DEFERRED. Key results folded into this program:
+
+1. **Theorem 1 / Prop 6**: for a single binary operation every transversal
+   intersecting pair contributes (sigma = 1), and lazy evaluation is
+   strictly slower there. Lazy changes the asymptotics only through three
+   sources: (A) tree-killed curves, (B) untrimmed-carrier overlap,
+   (C) partial arc survival.
+2. **D2 operation census (done 2026-09-19)**: engine_cover's tree is a
+   depth-~5 chain of LOCALIZED cutters against one base shell
+   (engine_cover.py: cut cavity -> sill -> airbox envelope -> 12-slot
+   compound -> fuse). Source A survival ~ (1-rho)^4 with small rho:
+   Source A is modest on this corpus; the lazy architecture's main prize
+   is absent here.
+3. **Source B** (carrier-vs-trim domain): real in this codebase —
+   seed_pair searches full carriers, trim domains are never consulted.
+   Trim-ratio probe booked (needs pyd facts, post-wiring); filter packet
+   gated on it.
+4. **Prop 8 (near-tangency, g^-4 cost) is the competing explanation for
+   the seed wall** and is tested by LP-DIAG-3-NEWTON-PROBE's conditioning
+   reports: found zeros with moderate conditioning confirm the
+   domain-wiring branch; found zeros with divergent conditioning implicate
+   near-tangency routing (solve G=0 AND det J=0 at the degenerate locus)
+   before any 2N2R3 depth budget is calibrated. Normal cones (E1a) give
+   the direct correlation later.
+5. **Lazy architecture preconditions** (all must hold before it is even
+   authored): refusal rate materially zero (Runtime Recovery landed);
+   sigma <= 0.3 established by the D1 reachability bound; D2 shows a deep
+   tree (it does not, today); halt-on-refusal semantics implemented.
+   Assumption A3 (cheap certified point-membership oracle) is UNPROVEN in
+   this codebase — the current membership machinery is the boolean output
+   itself; c_cl is expected to be large, which weakens the lazy floor.
+
+## 8. Megastructure ROI: the dark code is pre-paid implementation
+
+The megastructure connection survey
+(`docs/MEGASTRUCTURE_CONNECTION_SURVEY.md`) lands the central ROI fact for
+every lever in sections 3, 6 and 7: the truck-certified megastructure
+holds ~60k LOC of certified machinery for exactly the capabilities the
+efficiency and lazy levers need, and most of it is DARK (zero consumer
+calls). Wiring dark code through the landed MEGAPORT-1 stage-port
+protocol is a survey-plus-adapter job (days), not an implementation job
+(weeks). The levers re-price as follows:
+
+| Lever | Was priced as | Actually is | Dark module(s) |
+|---|---|---|---|
+| Near-tangency routing (Prop 8) | weeks of new degenerate-contact numerics | adapter from a refused pair to the CTE T-system; the five-way cascade already classifies transversal/tangential/isolated/coincident/singular contact | `tangency/` cascade, tsystem, chart (~10k LOC, dark) |
+| Source C / certified-path internals (E3) | weeks of continuation-code surgery | state F4 (atlas leaf fragments = `ssi_trace` branch traces under the same Krawczyk discipline) and reuse the mature continuation loop | `ssi_trace.rs` (~4k LOC, dark) |
+| Source B trim filter + lazy trim step | days-weeks | `trimclip` already does certified arc-vs-closed-trim-loop crossings with inside/outside classification | `kernel/trimclip` (dark) |
+| E2 per-surface caches | days | key design against the existing bridge | `cfp/hull`, `cfp/certified_map` (LIVE) |
+| ALG analytic subset (M4-gated) | medium | certified pair intersection of x-monotone developed pieces | `formal/intersection`, `xmonotone` (dark) |
+| Seam events (wrapped surfaces) | unbooked | deck lattices, canonical region keys | `domain/` (dark, lattice partial) |
+
+Two structural consequences:
+
+1. **The survey is the multiplier.** Every lever's true cost is dominated
+   by the port-adapter survey (which landed module, which port, which
+   vocabulary mapping — gaps F1-F4 and M1-M5 in the connection survey),
+   so the survey packet dispatches BEFORE any E-layer or Source-B/C
+   implementation packet. Its deliverable is the component-to-module map
+   with file:line evidence and a wire/extend/new verdict per row, plus X2
+   (surface multiplicity) and the trim-ratio probe data.
+2. **MEGAPORT-1B is the vehicle.** The landed stage-port protocol (SSI
+   verdict, projection, witness, trim-classification ports) is the
+   sanctioned wiring path; reactivating a dark module through a port keeps
+   the dependency law intact and the vocabularies mapped (gaps M2/M4).
+   New-code proposals that duplicate a dark module are lint-failures by
+   the disposition rule.
+
+## 9. Open questions for the owner
 
 1. Completeness doctrine is assumed per §4.4: procedural refusals cap the
    pass verdict. Confirm or amend.
