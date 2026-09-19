@@ -16979,6 +16979,133 @@ pub mod membership {
             let normal = normal_interval(self.q, iv_box(s), iv_box(t));
             std::array::from_fn(|axis| iv_pair(normal[axis]))
         }
+
+        /// LP-RES-POLY-SEED-REFORMULATION: whether both patches are exactly
+        /// unit weight. At unit weight every cleared evaluation is delegated to
+        /// the landed quotient evaluation, so the reformulated path is
+        /// byte-identical to the pre-reform one.
+        fn unit_weight(&self) -> bool {
+            self.p.unit_weight() && self.q.unit_weight()
+        }
+
+        /// The interval enclosures of the two patch weights `(W_p, W_q)`.
+        fn weights_interval(&self, b: &[[f64; 2]; 4]) -> ([f64; 2], [f64; 2]) {
+            let wp = weight_interval(self.p, iv_box(b[0]), iv_box(b[1]));
+            let wq = weight_interval(self.q, iv_box(b[2]), iv_box(b[3]));
+            (iv_pair(wp), iv_pair(wq))
+        }
+
+        /// The cleared polynomial residual `W_q A_p - W_p A_q` at a point.
+        fn cleared_residual(&self, x: [f64; 4]) -> [f64; 3] {
+            if self.unit_weight() {
+                return <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::residual(self, x);
+            }
+            let ap = patch_numerator_eval(self.p, x[0], x[1]);
+            let wp = patch_weight_eval(self.p, x[0], x[1]);
+            let aq = patch_numerator_eval(self.q, x[2], x[3]);
+            let wq = patch_weight_eval(self.q, x[2], x[3]);
+            [
+                wq * ap[0] - wp * aq[0],
+                wq * ap[1] - wp * aq[1],
+                wq * ap[2] - wp * aq[2],
+            ]
+        }
+
+        /// The interval enclosure of the cleared residual `W_q A_p - W_p A_q`
+        /// over `b`. Two multiplies and a subtract replace the two outward
+        /// divisions of the quotient form.
+        fn cleared_residual_interval(&self, b: &[[f64; 2]; 4]) -> [[f64; 2]; 3] {
+            if self.unit_weight() {
+                return <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::residual_interval(self, b);
+            }
+            let ap = numerator_range(self.p, iv_box(b[0]), iv_box(b[1]));
+            let wp = weight_interval(self.p, iv_box(b[0]), iv_box(b[1]));
+            let aq = numerator_range(self.q, iv_box(b[2]), iv_box(b[3]));
+            let wq = weight_interval(self.q, iv_box(b[2]), iv_box(b[3]));
+            std::array::from_fn(|axis| iv_pair(wq.mul(ap[axis]).sub(wp.mul(aq[axis]))))
+        }
+
+        /// The interval Jacobian of the cleared residual.
+        fn cleared_jacobian(&self, b: &[[f64; 2]; 4]) -> [[[f64; 2]; 4]; 3] {
+            if self.unit_weight() {
+                return <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::jacobian(self, b);
+            }
+            let (u, v) = (iv_box(b[0]), iv_box(b[1]));
+            let (s, t) = (iv_box(b[2]), iv_box(b[3]));
+            let ap = numerator_range(self.p, u, v);
+            let ap_u = numerator_derivative_u(self.p, u, v);
+            let ap_v = numerator_derivative_v(self.p, u, v);
+            let wp = weight_interval(self.p, u, v);
+            let wp_u = weight_derivative_u(self.p, u, v);
+            let wp_v = weight_derivative_v(self.p, u, v);
+            let aq = numerator_range(self.q, s, t);
+            let aq_s = numerator_derivative_u(self.q, s, t);
+            let aq_t = numerator_derivative_v(self.q, s, t);
+            let wq = weight_interval(self.q, s, t);
+            let wq_s = weight_derivative_u(self.q, s, t);
+            let wq_t = weight_derivative_v(self.q, s, t);
+            std::array::from_fn(|row| {
+                [
+                    iv_pair(wq.mul(ap_u[row]).sub(wp_u.mul(aq[row]))),
+                    iv_pair(wq.mul(ap_v[row]).sub(wp_v.mul(aq[row]))),
+                    iv_pair(wq_s.mul(ap[row]).sub(wp.mul(aq_s[row]))),
+                    iv_pair(wq_t.mul(ap[row]).sub(wp.mul(aq_t[row]))),
+                ]
+            })
+        }
+
+        /// The interval Hessian of the cleared residual.
+        fn cleared_hessian(&self, b: &[[f64; 2]; 4]) -> [[[[f64; 2]; 4]; 4]; 3] {
+            if self.unit_weight() {
+                return <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::hessian(self, b);
+            }
+            let (u, v) = (iv_box(b[0]), iv_box(b[1]));
+            let (s, t) = (iv_box(b[2]), iv_box(b[3]));
+            let ap = numerator_range(self.p, u, v);
+            let ap_u = numerator_derivative_u(self.p, u, v);
+            let ap_v = numerator_derivative_v(self.p, u, v);
+            let ap_uu = numerator_second_uu(self.p, u, v);
+            let ap_uv = numerator_second_uv(self.p, u, v);
+            let ap_vv = numerator_second_vv(self.p, u, v);
+            let wp = weight_interval(self.p, u, v);
+            let wp_u = weight_derivative_u(self.p, u, v);
+            let wp_v = weight_derivative_v(self.p, u, v);
+            let wp_uu = weight_second_uu(self.p, u, v);
+            let wp_uv = weight_second_uv(self.p, u, v);
+            let wp_vv = weight_second_vv(self.p, u, v);
+            let aq = numerator_range(self.q, s, t);
+            let aq_s = numerator_derivative_u(self.q, s, t);
+            let aq_t = numerator_derivative_v(self.q, s, t);
+            let aq_ss = numerator_second_uu(self.q, s, t);
+            let aq_st = numerator_second_uv(self.q, s, t);
+            let aq_tt = numerator_second_vv(self.q, s, t);
+            let wq = weight_interval(self.q, s, t);
+            let wq_s = weight_derivative_u(self.q, s, t);
+            let wq_t = weight_derivative_v(self.q, s, t);
+            let wq_ss = weight_second_uu(self.q, s, t);
+            let wq_st = weight_second_uv(self.q, s, t);
+            let wq_tt = weight_second_vv(self.q, s, t);
+            std::array::from_fn(|row| {
+                let mut h = [[[0.0; 2]; 4]; 4];
+                h[0][0] = iv_pair(wq.mul(ap_uu[row]).sub(wp_uu.mul(aq[row])));
+                h[0][1] = iv_pair(wq.mul(ap_uv[row]).sub(wp_uv.mul(aq[row])));
+                h[1][0] = h[0][1];
+                h[1][1] = iv_pair(wq.mul(ap_vv[row]).sub(wp_vv.mul(aq[row])));
+                h[2][2] = iv_pair(wq_ss.mul(ap[row]).sub(wp.mul(aq_ss[row])));
+                h[2][3] = iv_pair(wq_st.mul(ap[row]).sub(wp.mul(aq_st[row])));
+                h[3][2] = h[2][3];
+                h[3][3] = iv_pair(wq_tt.mul(ap[row]).sub(wp.mul(aq_tt[row])));
+                h[0][2] = iv_pair(wq_s.mul(ap_u[row]).sub(wp_u.mul(aq_s[row])));
+                h[2][0] = h[0][2];
+                h[0][3] = iv_pair(wq_t.mul(ap_u[row]).sub(wp_u.mul(aq_t[row])));
+                h[3][0] = h[0][3];
+                h[1][2] = iv_pair(wq_s.mul(ap_v[row]).sub(wp_v.mul(aq_s[row])));
+                h[2][1] = h[1][2];
+                h[1][3] = iv_pair(wq_t.mul(ap_v[row]).sub(wp_v.mul(aq_t[row])));
+                h[3][1] = h[1][3];
+                h
+            })
+        }
     }
 
     /// LP-M2-TANGENCY-ARM: the tangency leaf's self-contained `TangencySystem`

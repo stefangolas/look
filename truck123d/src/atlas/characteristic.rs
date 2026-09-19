@@ -148,6 +148,45 @@ pub trait CharacteristicPair {
     /// The outward-rounded outward normal field of the other patch `Q` over
     /// `s x t`.
     fn normal_q(&self, s: Interval, t: Interval) -> [Interval; 3];
+    /// LP-RES-POLY-SEED-REFORMULATION: the point value of the denominator-cleared
+    /// polynomial contact residual `G_poly_i = w2 P1_i - w1 P2_i`, with `w1, w2`
+    /// the two patches' own rational weights and `P1, P2` their homogeneous
+    /// numerators. The zero set coincides with [`Self::residual`] wherever both
+    /// weights are positive. The default is the quotient residual, exact at unit
+    /// weight.
+    fn cleared_residual(&self, point: Point4) -> [f64; 3] {
+        self.residual(point)
+    }
+    /// The outward-rounded coordinate enclosure of `G_poly` over `box_`
+    /// (default: [`Self::residual_interval`], exact at unit weight).
+    fn cleared_residual_interval(&self, box_: &Box4) -> [Interval; 3] {
+        self.residual_interval(box_)
+    }
+    /// The outward-rounded interval Jacobian of `G_poly` over `box_` (default:
+    /// [`Self::jacobian`]). With `mu = w1 w2` this is
+    /// `J_poly = mu J + G grad(mu)`; the second term vanishes at `G = 0`, so the
+    /// midpoint-preconditioned Krawczyk operator is unchanged at the zeros.
+    fn cleared_jacobian(&self, box_: &Box4) -> [[Interval; 4]; 3] {
+        self.jacobian(box_)
+    }
+    /// The outward-rounded interval Hessian of `G_poly` over `box_` (default:
+    /// [`Self::hessian`]).
+    fn cleared_hessian(&self, box_: &Box4) -> [[[Interval; 4]; 4]; 3] {
+        self.hessian(box_)
+    }
+    /// The outward-rounded interval enclosures of the two patch weights
+    /// `(w1, w2)` over `box_`. The default is the degenerate unit weight, so a
+    /// polynomial pair is always certified strictly positive.
+    fn weights_interval(&self, _box_: &Box4) -> (Interval, Interval) {
+        (degenerate(1.0), degenerate(1.0))
+    }
+    /// Whether every control weight of both patches is exactly one (the
+    /// polynomial fast path). Defaults to `true`; a rational adapter overrides
+    /// it. At unit weight the cleared form IS the quotient form, so the
+    /// reformulated path is byte-identical to the pre-reform one.
+    fn unit_weight(&self) -> bool {
+        true
+    }
 }
 
 /// The evaluation route of `psi_a` (spec §18.4): the raw interval minors route
@@ -191,6 +230,21 @@ pub enum SeedRefusal {
     /// pair is a no-curve pair rather than an unresolved one. This is a typed
     /// negative outcome, not a failure of the seed machinery.
     NoContactCurve,
+    /// LP-RES-POLY-SEED-REFORMULATION: the denominator-cleared inclusion
+    /// certifies that some component of `G_poly` excludes zero over the probed
+    /// box, so the box is certified zero-free. The payload is the offending
+    /// component index. This is counted alongside (never replacing)
+    /// [`SeedRefusal::SeedDirectionUnresolved`]: it is the positive certificate
+    /// the reformulated inclusion makes reachable at leaf scale.
+    NoZeroInCell {
+        /// The component of `G_poly` that excludes zero.
+        component: usize,
+    },
+    /// LP-RES-POLY-SEED-REFORMULATION: a patch weight hull over the probed box
+    /// is not certified strictly positive, so the denominator-cleared form is
+    /// not equivalent to the quotient form there. A typed refusal at the
+    /// boundary, never a runtime condition.
+    NonpositiveWeight,
     /// The bounded work budget was exhausted before the partition closed.
     BudgetExhausted,
 }
@@ -204,6 +258,8 @@ impl SeedRefusal {
             SeedRefusal::PairRankFloorFailed { .. } => "pair_rank_floor_failed",
             SeedRefusal::SeedIsolationIncomplete => "seed_isolation_incomplete",
             SeedRefusal::NoContactCurve => "no_contact_curve",
+            SeedRefusal::NoZeroInCell { .. } => "no_zero_in_cell",
+            SeedRefusal::NonpositiveWeight => "nonpositive_weight",
             SeedRefusal::BudgetExhausted => "budget_exhausted",
         }
     }
@@ -572,18 +628,112 @@ pub fn measure_psi_route_boxes<P: CharacteristicPair>(
     (minors, expanded)
 }
 
-/// The full per-carrier-cell seed stage: boundary seeds first, then the
-/// loop-free early exit, then the interior critical solve, then the
-/// exhaustiveness accounting (spec §6, §16).
+/// The denominator-cleared view of a contact pair (LP-RES-POLY-SEED-REFORMULATION):
+/// every interval evaluation is the polynomial form `G_poly = w2 P1 - w1 P2`
+/// rather than the quotient `P1/w1 - P2/w2`. The two systems share their zero
+/// set wherever the weights are positive; the cleared Jacobian is
+/// `J_poly = mu J + G grad(mu)` with `mu = w1 w2`, so the midpoint-preconditioned
+/// Krawczyk operator is identical at the zeros (the `G` term vanishes there).
+/// This is the preconditioned localization predicate: the tested system is
+/// scaled to a near-identity form without changing its roots.
+struct ClearedPair<'a, P: CharacteristicPair>(&'a P);
+
+impl<P: CharacteristicPair> CharacteristicPair for ClearedPair<'_, P> {
+    fn residual(&self, point: Point4) -> [f64; 3] {
+        self.0.cleared_residual(point)
+    }
+    fn residual_interval(&self, box_: &Box4) -> [Interval; 3] {
+        self.0.cleared_residual_interval(box_)
+    }
+    fn jacobian(&self, box_: &Box4) -> [[Interval; 4]; 3] {
+        self.0.cleared_jacobian(box_)
+    }
+    fn hessian(&self, box_: &Box4) -> [[[Interval; 4]; 4]; 3] {
+        self.0.cleared_hessian(box_)
+    }
+    fn normal_p(&self, u: Interval, v: Interval) -> [Interval; 3] {
+        self.0.normal_p(u, v)
+    }
+    fn normal_q(&self, s: Interval, t: Interval) -> [Interval; 3] {
+        self.0.normal_q(s, t)
+    }
+    fn unit_weight(&self) -> bool {
+        false
+    }
+}
+
+/// Whether the interval is certified strictly positive everywhere.
+fn weight_certified_positive(interval: Interval) -> bool {
+    interval[0] > 0.0
+}
+
+/// The first component of `residual` that excludes zero, if any: the
+/// denominator-cleared inclusion certificate `0 not-in G_poly(box)`.
+fn zero_free_component(residual: &[Interval; 3]) -> Option<usize> {
+    (0..3).find(|&component| !iv_contains_zero(residual[component]))
+}
+
+/// The full per-carrier-cell seed stage (LP-RES-POLY-SEED-REFORMULATION).
 ///
-/// The face solves run on pruned cells too (§6.4). Budget exhaustion is the
-/// typed alternative and no approximate seed is ever emitted.
+/// A unit-weight pair runs the unchanged pre-packet path (`seed_pair_inner`)
+/// because at `w = 1` the cleared polynomial form IS the quotient form. A
+/// rational pair first certifies its two weight hulls strictly positive, then
+/// runs the leaf-scale exclusion predicate on the cleared inclusion, and only
+/// then descends into the reformed (preconditioned) seed attempt. The cleared
+/// inclusion excludes zero over a zero-free cell, so such a cell refuses
+/// [`SeedRefusal::NoZeroInCell`] in microseconds instead of paying the full
+/// dovetail budget.
 // H-3 same-line opt-out: the typed refusal deliberately carries the full
 // seed census (the packet's §16/§20.4 observability contract), so a refused
 // cell still reports its face/critical classes; boxing it would move the
 // public shape for a size lint.
 #[allow(clippy::result_large_err)]
 pub fn seed_pair<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> Result<SeedSet, SeedFailure> {
+    if pair.unit_weight() {
+        return seed_pair_inner(pair, cell, config);
+    }
+    let (w1, w2) = pair.weights_interval(cell);
+    if !weight_certified_positive(w1) || !weight_certified_positive(w2) {
+        return Err(SeedFailure {
+            refusal: SeedRefusal::NonpositiveWeight,
+            census: SeedCensus::default(),
+        });
+    }
+    if let Some(component) = zero_free_component(&pair.cleared_residual_interval(cell)) {
+        return Err(SeedFailure {
+            refusal: SeedRefusal::NoZeroInCell { component },
+            census: SeedCensus::default(),
+        });
+    }
+    seed_pair_cleared(pair, cell, config)
+}
+
+/// LP-RES-POLY-SEED-REFORMULATION: the denominator-cleared seed attempt. It
+/// always evaluates the polynomial form, even at unit weight (where it
+/// coincides exactly with the quotient form, which is the F1-boundary
+/// control). The returned seed set is the certified union of the boundary and
+/// critical seeds of `G_poly`, whose zero set is the contact curve.
+#[allow(clippy::result_large_err)]
+pub fn seed_pair_cleared<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> Result<SeedSet, SeedFailure> {
+    seed_pair_inner(&ClearedPair(pair), cell, config)
+}
+
+/// The full per-carrier-cell seed stage: boundary seeds first, then the
+/// loop-free early exit, then the interior critical solve, then the
+/// exhaustiveness accounting (spec §6, §16).
+///
+/// The face solves run on pruned cells too (§6.4). Budget exhaustion is the
+/// typed alternative and no approximate seed is ever emitted.
+#[allow(clippy::result_large_err)]
+fn seed_pair_inner<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
     config: CharacteristicConfig,
@@ -707,7 +857,20 @@ pub struct LeafSeedFailure {
 /// evaluation and runs BEFORE the leaf's face solve, so a leaf the contact
 /// curve does not cross never pays one.
 pub fn leaf_exclusion<P: CharacteristicPair>(pair: &P, leaf: &Box4) -> Option<SeedSet> {
-    let residual = pair.residual_interval(leaf);
+    // LP-RES-POLY-SEED-REFORMULATION: the denominator-cleared inclusion is the
+    // predicate. At unit weight it IS the quotient residual; on a rational pair
+    // it is used only when both weight hulls are certified strictly positive
+    // (otherwise the cleared zero set is not equivalent, so the quotient
+    // residual is the sound fallback).
+    let cleared = !pair.unit_weight() && {
+        let (w1, w2) = pair.weights_interval(leaf);
+        weight_certified_positive(w1) && weight_certified_positive(w2)
+    };
+    let residual = if cleared {
+        pair.cleared_residual_interval(leaf)
+    } else {
+        pair.residual_interval(leaf)
+    };
     if residual
         .iter()
         .any(|component| !iv_contains_zero(*component))
