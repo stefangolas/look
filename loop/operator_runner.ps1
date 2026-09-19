@@ -20,6 +20,14 @@ function Log([string]$msg) {
 # Startup banner proves the runner is alive and writable
 Log "RUNNER STARTED (pid $PID) - cycle every 20 min, agent timeout 15 min"
 
+# Owner directive 2026-09-19: the runner is disabled while the wedge
+# (revived instances never log a banner) is diagnosed. Remove the
+# sentinel file to re-enable.
+if (Test-Path "C:\Users\stefa\look\loop\OPERATOR_DISABLED") {
+    Log "RUNNER DISABLED (OPERATOR_DISABLED present) - exiting"
+    exit 0
+}
+
 $PIDFILE = "C:\Users\stefa\look\loop\operator_runner.pid"
 
 while ($true) {
@@ -70,10 +78,13 @@ while ($true) {
         Log "CYCLE START - spawning operator agent (deepseek-v4-flash, timeout 15 min)"
 
         # Spawn the agent via -EncodedCommand (no quoting issues): the child
-        # reads the charter from file itself, appends the execute directive,
-        # and tees all output to the log. NOTE: glm-5.3-flash's zai route
-        # 500s ("Unexpected server error") - deepseek is the operator model.
-        $childCmd = "opencode.cmd run -m deepseek/deepseek-v4-flash ((Get-Content 'C:\Users\stefa\look\loop\OPERATOR_CHARTER.md' -Raw) + [char]10 + 'EXECUTE THIS CHARTER NOW. One pass: run the procedure steps 1-7 in order, act strictly within the MAY list, log everything, then exit.') *>> 'C:\Users\stefa\look\loop\operator2.log'"
+        # reads the charter FROM FILE (the S2 packet-copy precedent - the
+        # 2026-09-18 incident: inlining the charter text here hit the
+        # 8191-char cmd-shim limit after the charter grew, and every
+        # overnight cycle died with "The command line is too long" before
+        # the agent started). NOTE: glm-5.3-flash's zai route 500s
+        # ("Unexpected server error") - deepseek is the operator model.
+        $childCmd = "opencode.cmd run -m deepseek/deepseek-v4-flash 'Read C:\Users\stefa\look\loop\OPERATOR_CHARTER.md and EXECUTE it now. One pass: run the procedure steps 1-7 in order, act strictly within the MAY list, log everything, then exit.' *>> 'C:\Users\stefa\look\loop\operator2.log'"
         $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCmd))
         $child = Start-Process -FilePath "powershell.exe" `
             -ArgumentList @('-NoProfile', '-EncodedCommand', $b64) `

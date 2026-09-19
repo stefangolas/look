@@ -376,6 +376,13 @@ def revive_operator_runner():
     # (killed 24220 at 17:46:59 "stale 189 min" seconds before its
     # first cycle could land). Check the file the runner actually
     # writes: the newest operator*.log by mtime.
+    # 2026-09-19: the runner is DISABLED by owner directive - revived
+    # runners never logged a banner (suspected mixed UTF-16/ASCII
+    # operator2.log breaking Add-Content), so this revive loop killed
+    # and respawned a runner every poll indefinitely. The sentinel file
+    # stops the churn; removing it re-enables the runner.
+    if (ROOT / "loop" / "OPERATOR_DISABLED").exists():
+        return
     import glob as _glob
     _cands = [Path(p) for p in _glob.glob(str(ROOT / "loop" / "operator*.log"))]
     if not _cands:
