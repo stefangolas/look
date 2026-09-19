@@ -45,15 +45,21 @@ budget:      {turns: 18, ctx_tokens: 90000}
     are diagnostic). Gated on `LOOK_NEWTON_PROBE=1`; the probe-off path is
     one atomic load and changes NOTHING (counters byte-identical).
 2.  **The probe**: multistart damped least-squares (Levenberg-Marquardt,
-    fixed damping schedule) on `||F||^2` where `F` is the pair's contact
-    system (R^4 -> R^3, the same residual the seed stage evaluates - reuse
-    the adapter; do NOT re-derive a second residual). **256 starts on a
+    fixed damping schedule) on `||F~||^2` where `F~` is the pair's contact
+    system in CLEARED POLYNOMIAL form - `G~ = N_p*w_q - N_q*w_p`
+    componentwise (owner review round 4: the rational quotient form is
+    the wrong system for interval/conditioning work, and conditioning
+    numbers measured on it do not transfer to the cleared world that
+    RES-POLY will create). Reuse the SAME polynomial coefficients the
+    seed stage evaluates - do NOT re-derive a second formulation. Plain
+    f64 evaluation of the cleared polynomials; `// DIAGNOSTIC-FLOAT`
+    same-line markers where the H-3 gate demands them. **256 starts on a
     fixed Sobol/stratified grid over the full [0,1]^4 box** (64 starts is
     2.8 per axis in 4D and produces false negatives that read as "no
     zeros exist"; 256 is the minimum honest density), <= 50 iterations
-    each, plain f64. Success: `||F||_inf < 1.0e-9` at an interior point.
-    Mark float literals with the `// DIAGNOSTIC-FLOAT` same-line comment
-    where the H-3 gate demands it.
+    each. Success: `||F~||_inf < 1.0e-9 * scale(w)` at an interior point
+    (the cleared system's residual scales with the weights - record the
+    scale used).
 3.  **Emission**: one `[trace] newton_probe candidate=N found=0|1
     residual=<e> point=<u>,<v>,<s>,<t> cond=<c> bdist=<d>` line per probed
     pair - per FOUND zero, report the conditioning estimate
@@ -73,22 +79,29 @@ budget:      {turns: 18, ctx_tokens: 90000}
     polynomial coefficients (plain f64 evaluation of the same polynomials)
     and record that mapping in RESULT notes - never approximate by another
     formulation, or the probe answers about the wrong function.
-5.  **Interpretation contract (pre-registered; amended for leaf
-    accounting)**: found zeros under proposals=0 confirms the
-    domain-wiring branch (zeros exist; the full-box search is the defect
-    - see LP-SEED-DOMAIN-WIRING); no zeros found at 256 starts on a pair
-    the SSI classified transversal is an UPSTREAM contradiction (SSI
-    verdict vs reality) and must be reported per pair, not averaged away;
-    boundary-distance near zero on found zeros implicates the search
-    domain, not the predicate. GATE (owner review round 3): the
-    near-tangency branch may only be selected after LP-SEED-LEAF-ACCOUNTING
-    lands - hull contact is conservative, so a refusing pair may carry no
-    curve at all; "no zero found" on a pair whose leaves are all
-    certified-empty is EXPECTED and is evidence for X1 (no-curve
-    population), not for near-tangency. The probe reports per pair
-    against the leaf-accounting outcome (certified / excluded /
-    refused), so the three-way split (conditioning vs tangency vs
-    no-curve) is decided on the right denominator.
+5.  **Interpretation contract (pre-registered; amended rounds 3-4)**:
+    FOUR branches, decided per pair against the leaf-accounting outcome
+    once LP-SEED-LEAF-ACCOUNTING lands (until then the accounting is
+    unavailable and every probe result is provisional):
+    (i) **method defect** (LEADING candidate, pre-registered): zeros are
+    found where the landed polish found none - the landed polish is
+    square-system Newton on a 3x4 underdetermined system, which fails on
+    every start BY CONSTRUCTION; the fix is a gauge-fixed polish or
+    damped least squares, not conditioning work;
+    (ii) **no-curve**: the pair's leaves are all certified-empty and no
+    zero is found - expected, answers X1, evidence against both
+    conditioning and tangency;
+    (iii) **conditioning**: zeros found with moderate conditioning
+    numbers on pairs that refused - supports RES-POLY;
+    (iv) **near-tangency**: zeros found with divergent conditioning
+    numbers - supports CTE routing; gated until exclusion lands, since
+    no-curve pairs would otherwise misread as tangency.
+    Boundary-distance near zero on found zeros implicates the search
+    domain, not the predicate. Aggregates fold into the final
+    `trace_projection` line: `newton_probe_pairs=...,
+    newton_probe_found=...`, plus the pair's broad-phase contact leaf
+    count (`leaf_boxes=N`). LOOK_TRACE stderr only; the door stdout
+    record is untouched.
 5.  **Soundness invariants**: probe results feed NOTHING (no seed, trace,
     stitch, counter used by any certificate path); a found point is never
     emitted as geometry; the existing 20.4 + DIAG-1 counter sets are
