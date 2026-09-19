@@ -25,10 +25,10 @@ crates:      [truck123d]
 needs:       [LP-ADM-2N2R2-TRANSVERSALITY-TIGHTENING]
 depends_on:  [LP-ADM-2N2R2-TRANSVERSALITY-TIGHTENING]
 write_allow:
-  - loop/scripts/w3_powertrain.py
   - loop/results/LP-W3-POWERTRAIN.json
   - corpus/ttc/MANIFEST.json
 read_allow:
+  - loop/scripts/census_row_driver.py
   - loop/results/WAVE-3-EXTRACTION-ARM.json
   - loop/results/LP-ADM-2N2R2-CENSUS.json
   - corpus/ttc/reference/powertrain.json
@@ -37,21 +37,22 @@ anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'seed_and_project' truck123d/src/bd_bridge.rs"}
   - {id: A2, min: 1, cmd: "grep -cE 'build' corpus/ttc/trees/hypercar/src/lib/powertrain.py"}
   - {id: A3, min: 1, cmd: "grep -cE 'hypercar/powertrain' corpus/ttc/MANIFEST.json"}
-budget:      {turns: 30, ctx_tokens: 100000}
+budget:      {turns: 14, ctx_tokens: 60000}
 ```
 
 ## Judgements
 
-1.  **Harness**: the 2B recipe exactly - release build -p truck123d --locked,
-    cdylib staged as truck123d.pyd (hash recorded against the base commit),
-    serial door runs from corpus/ttc, LOOK_TRACE=1, LOOK_DOOR_TIMEOUT=600,
-    stackdump armed, ONE fresh python per run, TWO runs for the determinism
-    bookkeeping. The row script `loop/scripts/w3_powertrain.py` is written
-    fresh in this packet (per-row write set: zero contention across the
-    wave). The row's door invocation is the MANIFEST row verbatim: module
-    `lib.powertrain`, entry `build`, args `[]`. The re-probe's 10.21 s wall
-    and the 600 s cap leave headroom, but the row is the slowest of the six -
-    record walls honestly, never truncate silently.
+1.  **Harness**: the committed driver - `python loop/scripts/census_row_driver.py --row hypercar/powertrain
+    --out loop/results/LP-W3-POWERTRAIN.json --id LP-W3-POWERTRAIN` runs the 2B recipe itself (release build via the
+    cargoq shim on PATH, staged pyd sha256 + HEAD recorded, TWO serial door
+    runs, LOOK_TRACE=1, LOOK_DOOR_TIMEOUT=600, ONE fresh python per run) and
+    hard-fails the two-run determinism bar in code (counters bit-identical
+    excluding wall-clock keys). The row's door invocation is the MANIFEST row
+    verbatim: module `lib.powertrain`, entry `build`, args `[]`. The driver
+    REPORTS; the worker ADJUDICATES: counters vs the acceptance rules below,
+    facts vs reference under the reference's recorded tolerances, the
+    MANIFEST flip with evidence, RESULT. The driver exits nonzero on a typed
+    refusal and prints the full payload - never retry a refusal.
 2.  **Construct acceptance**: the door run's stdout record has ok=true, the
     recorded facts (solid count, volume, bbox) reproduce
     `corpus/ttc/reference/powertrain.json` within its recorded invariants,
@@ -77,7 +78,7 @@ budget:      {turns: 30, ctx_tokens: 100000}
 
 ## Done-when
 
-1. `loop/scripts/w3_powertrain.py` committed and re-runnable by command.
+1. `loop/results/LP-W3-POWERTRAIN.json` committed (the driver's own output; the driver itself is committed harness - run it, never edit it).
 2. `loop/results/LP-W3-POWERTRAIN.json` records: wall time per run, the full
    counter set x2 (identical), the ok/facts verdict vs reference facts, the
    refusal accounting, and the MANIFEST flip evidence.

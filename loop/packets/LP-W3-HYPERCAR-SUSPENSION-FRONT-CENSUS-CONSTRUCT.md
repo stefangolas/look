@@ -33,10 +33,10 @@ crates:      [truck123d]
 needs:       [LP-ADM-2N2R2-TRANSVERSALITY-TIGHTENING]
 depends_on:  [LP-ADM-2N2R2-TRANSVERSALITY-TIGHTENING]
 write_allow:
-  - loop/scripts/w3_suspension_front.py
   - loop/results/LP-W3-SUSPENSION-FRONT.json
   - corpus/ttc/MANIFEST.json
 read_allow:
+  - loop/scripts/census_row_driver.py
   - loop/results/WAVE-3-EXTRACTION-ARM.json
   - loop/results/PROFILE-1-GENERAL-PLANAR-BOOLEAN.json
   - loop/results/LP-ADM-2N2R2-CENSUS.json
@@ -46,21 +46,22 @@ anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'seed_and_project' truck123d/src/bd_bridge.rs"}
   - {id: A2, min: 1, cmd: "grep -cE 'build' corpus/ttc/trees/hypercar/src/lib/suspension_front.py"}
   - {id: A3, min: 1, cmd: "grep -cE 'hypercar/suspension_front' corpus/ttc/MANIFEST.json"}
-budget:      {turns: 30, ctx_tokens: 100000}
+budget:      {turns: 14, ctx_tokens: 60000}
 ```
 
 ## Judgements
 
-1.  **Harness**: the 2B recipe exactly - release build -p truck123d --locked,
-    cdylib staged as truck123d.pyd (hash recorded against the base commit),
-    serial door runs from corpus/ttc, LOOK_TRACE=1, LOOK_DOOR_TIMEOUT=600,
-    stackdump armed, ONE fresh python per run, TWO runs for the determinism
-    bookkeeping. The row script `loop/scripts/w3_suspension_front.py` is
-    written fresh in this packet (per-row write set: zero contention across
-    the wave). The row's door invocation is the MANIFEST row verbatim:
-    module `lib.suspension_front`, entry `build`, args `[]`. The PROFILE-1
-    precedent (49.2 s inside the funnel) is why the cap is 600 s, not the
-    re-probe's 120 s.
+1.  **Harness**: the committed driver - `python loop/scripts/census_row_driver.py --row hypercar/suspension_front
+    --out loop/results/LP-W3-SUSPENSION-FRONT.json --id LP-W3-SUSPENSION-FRONT` runs the 2B recipe itself (release build via the
+    cargoq shim on PATH, staged pyd sha256 + HEAD recorded, TWO serial door
+    runs, LOOK_TRACE=1, LOOK_DOOR_TIMEOUT=600, ONE fresh python per run) and
+    hard-fails the two-run determinism bar in code (counters bit-identical
+    excluding wall-clock keys). The row's door invocation is the MANIFEST row
+    verbatim: module `lib.suspension_front`, entry `build`, args `[]`. The driver
+    REPORTS; the worker ADJUDICATES: counters vs the acceptance rules below,
+    facts vs reference under the reference's recorded tolerances, the
+    MANIFEST flip with evidence, RESULT. The driver exits nonzero on a typed
+    refusal and prints the full payload - never retry a refusal.
 2.  **Construct acceptance**: the door run's stdout record has ok=true, the
     recorded facts (solid count, volume, bbox) reproduce
     `corpus/ttc/reference/suspension_front.json` within its recorded
@@ -86,7 +87,7 @@ budget:      {turns: 30, ctx_tokens: 100000}
 
 ## Done-when
 
-1. `loop/scripts/w3_suspension_front.py` committed and re-runnable by command.
+1. `loop/results/LP-W3-SUSPENSION-FRONT.json` committed (the driver's own output; the driver itself is committed harness - run it, never edit it).
 2. `loop/results/LP-W3-SUSPENSION-FRONT.json` records: wall time per run, the
    full counter set x2 (identical), the ok/facts verdict vs reference facts,
    the refusal accounting, WHICH measured shape held (mixed-mode region vs
