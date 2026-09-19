@@ -186,6 +186,11 @@ pub enum SeedRefusal {
     /// The carrier cell's seed domain did not terminate in the certified
     /// partition `K = union B_empty + union B_root`.
     SeedIsolationIncomplete,
+    /// LP-SEED-LEAF-ACCOUNTING: every leaf of the pair certified an empty
+    /// intersection (a certified no-intersection verdict at leaf scale), so the
+    /// pair is a no-curve pair rather than an unresolved one. This is a typed
+    /// negative outcome, not a failure of the seed machinery.
+    NoContactCurve,
     /// The bounded work budget was exhausted before the partition closed.
     BudgetExhausted,
 }
@@ -198,6 +203,7 @@ impl SeedRefusal {
             SeedRefusal::SeedDirectionUnresolved => "seed_direction_unresolved",
             SeedRefusal::PairRankFloorFailed { .. } => "pair_rank_floor_failed",
             SeedRefusal::SeedIsolationIncomplete => "seed_isolation_incomplete",
+            SeedRefusal::NoContactCurve => "no_contact_curve",
             SeedRefusal::BudgetExhausted => "budget_exhausted",
         }
     }
@@ -343,6 +349,13 @@ pub struct SeedCensus {
     pub critical_seeds: usize,
     /// The rank-floor witnesses recorded.
     pub rank_floor_witnesses: usize,
+    /// LP-SEED-LEAF-ACCOUNTING: this cell's certified leaf-scale exclusion. Set
+    /// to one on the certified-empty [`SeedSet`] that [`leaf_exclusion`] returns
+    /// when the inclusion function certifies `0 not-in F(cell)`; zero otherwise.
+    /// It is the per-leaf signal the pair accounting promotes to
+    /// [`LeafSeedCensus::seed_leaf_excluded_certified`].
+    #[serde(default)]
+    pub leaf_excluded_certified: usize,
 }
 
 /// The canonical dovetail direction order (spec §5.6.2): `e_1..e_4`, then the
@@ -645,10 +658,30 @@ pub struct LeafSeedCensus {
     pub seed_leaf_boxes: usize,
     /// The leaves the seed stage's own exclusion/prune rejected before the
     /// directions ran: at leaf scale a box the contact curve does not cross is
-    /// provably empty where the full box never was.
+    /// provably empty where the full box never was. This is the total of the
+    /// certified and the counted-but-uncertified exclusions.
     pub seed_leaf_excluded: usize,
+    /// LP-SEED-LEAF-ACCOUNTING: the exclusions that produced a CERTIFICATE.
+    /// The leaf's inclusion function certified `0 not-in F(leaf)` (an
+    /// outward-rounded interval residual component excludes zero), so the
+    /// no-intersection verdict is a positive certificate rather than a silent
+    /// skip. When every consumed leaf is certified-empty the pair resolves as
+    /// [`SeedRefusal::NoContactCurve`], which is what makes the
+    /// certification-rate denominator honest (X1).
+    ///
+    /// The landed loop-free prune is the counted-but-uncertified exclusion (the
+    /// `exclusion_unsound` stop-condition taxonomy): it certifies that no
+    /// critical point exists in the cell, not that the cell is empty, and its
+    /// emptiness argument does not extend to arbitrary leaf boxes. Such a leaf
+    /// increments [`LeafSeedCensus::seed_leaf_excluded`] but not this counter.
+    pub seed_leaf_excluded_certified: usize,
     /// The leaves that yielded a certified seed.
     pub seed_leaf_certified: usize,
+    /// LP-SEED-LEAF-ACCOUNTING: the leaves whose seed attempt refused typed
+    /// without a certificate. Every consumed leaf ends in exactly one of the
+    /// three counted states, so
+    /// `seed_leaf_boxes == seed_leaf_certified + seed_leaf_excluded + seed_leaf_refused`.
+    pub seed_leaf_refused: usize,
     /// The 2N2 seed census summed over the consumed leaves.
     pub seeds: SeedCensus,
 }
@@ -663,18 +696,62 @@ pub struct LeafSeedFailure {
     pub census: LeafSeedCensus,
 }
 
-/// LP-SEED-DOMAIN-WIRING: seeds one pair over the broad-phase's certified
-/// contact leaf boxes.
+/// LP-SEED-LEAF-ACCOUNTING: the certified leaf-scale exclusion certificate.
 ///
-/// Runs the unchanged 2N2 seed attempt on each leaf box (the `ParamCell`
+/// Returns a certified-empty [`SeedSet`] when the leaf's inclusion function
+/// certifies `0 not-in F(leaf)` -- some component of the outward-rounded
+/// interval residual over the leaf excludes zero -- else `None`. The returned
+/// set is empty with `census.leaf_excluded_certified == 1`, so the pair
+/// accounting can distinguish a CERTIFIED no-intersection leaf from a leaf that
+/// merely failed to produce a seed. The test is a single interval residual
+/// evaluation and runs BEFORE the leaf's face solve, so a leaf the contact
+/// curve does not cross never pays one.
+pub fn leaf_exclusion<P: CharacteristicPair>(pair: &P, leaf: &Box4) -> Option<SeedSet> {
+    let residual = pair.residual_interval(leaf);
+    if residual
+        .iter()
+        .any(|component| !iv_contains_zero(*component))
+    {
+        Some(SeedSet {
+            boundary: Vec::new(),
+            critical: Vec::new(),
+            census: SeedCensus {
+                leaf_excluded_certified: 1,
+                ..SeedCensus::default()
+            },
+        })
+    } else {
+        None
+    }
+}
+
+/// LP-SEED-DOMAIN-WIRING / LP-SEED-LEAF-ACCOUNTING: seeds one pair over the
+/// broad-phase's certified contact leaf boxes with FULL LEAF ACCOUNTING.
+///
+/// Runs the unchanged 2N2 seed attempt on every leaf box (the `ParamCell`
 /// intervals are absolute pair parameters, so `seed_one` both receives and
-/// returns ABSOLUTE `(u, v, s, t)` coordinates -- no affine map is applied)
-/// until a seed certifies. A leaf whose attempt certifies an empty set (the
-/// loop-free prune rejected it before the directions ran) increments
-/// [`LeafSeedCensus::seed_leaf_excluded`]. If no leaf certifies, the pair
-/// refuses [`SeedRefusal::SeedDirectionUnresolved`] (all leaves exhausted
-/// without a certificate). An empty leaf slice therefore refuses without
-/// calling `seed_one` at all -- no direction runs.
+/// returns ABSOLUTE `(u, v, s, t)` coordinates -- no affine map is applied).
+/// There is NO early return: every consumed leaf ends in exactly one of the
+/// three counted states
+///
+/// * `certified` -- the attempt produced a non-empty seed set
+///   ([`LeafSeedCensus::seed_leaf_certified`]);
+/// * `excluded` -- the attempt certified the leaf empty
+///   ([`LeafSeedCensus::seed_leaf_excluded`], and
+///   [`LeafSeedCensus::seed_leaf_excluded_certified`] when the empty verdict
+///   carries the inclusion certificate);
+/// * `refused` -- the attempt refused typed ([`LeafSeedCensus::seed_leaf_refused`]).
+///
+/// The pair is certified iff at least one leaf certified, and its seed set is
+/// the UNION of the certified leaves' seed sets. This is the completeness fix
+/// over "first certifying leaf wins": a pair whose contact curve has two
+/// disjoint branches in two leaves must report BOTH branches, not whichever
+/// leaf happens to be visited first.
+///
+/// When no leaf certifies and EVERY leaf was certified-empty, the pair is a
+/// typed no-curve pair ([`SeedRefusal::NoContactCurve`]); otherwise it refuses
+/// [`SeedRefusal::SeedDirectionUnresolved`]. An empty leaf slice refuses
+/// without calling `seed_one` at all -- no direction runs.
 ///
 /// The certificate is unchanged: Krawczyk remains the sole admission
 /// certificate and the leaf boxes are the same certified de Casteljau boxes the
@@ -691,29 +768,46 @@ pub fn seed_pair_over_leaves(
     mut seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
 ) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
     let mut census = LeafSeedCensus::default();
+    let mut boundary: Vec<BoundarySeed> = Vec::new();
+    let mut critical: Vec<CriticalSeed> = Vec::new();
     for leaf in leaves {
         census.seed_leaf_boxes += 1;
         match seed_one(leaf) {
             Ok(set) => {
                 accumulate_seed_census(&mut census.seeds, &set.census);
                 if set.boundary.is_empty() && set.critical.is_empty() {
-                    // The loop-free prune certified the leaf empty before any
-                    // direction ran: a leaf-scale exclusion.
                     census.seed_leaf_excluded += 1;
+                    if set.census.leaf_excluded_certified > 0 {
+                        census.seed_leaf_excluded_certified += 1;
+                    }
                     continue;
                 }
                 census.seed_leaf_certified += 1;
-                return Ok((set, census));
+                boundary.extend(set.boundary);
+                critical.extend(set.critical);
             }
             Err(failure) => {
                 accumulate_seed_census(&mut census.seeds, &failure.census);
+                census.seed_leaf_refused += 1;
             }
         }
     }
-    Err(LeafSeedFailure {
-        refusal: SeedRefusal::SeedDirectionUnresolved,
-        census,
-    })
+    if census.seed_leaf_certified > 0 {
+        let union = SeedSet {
+            boundary,
+            critical,
+            census: census.seeds,
+        };
+        return Ok((union, census));
+    }
+    let refusal = if census.seed_leaf_boxes > 0
+        && census.seed_leaf_excluded_certified == census.seed_leaf_boxes
+    {
+        SeedRefusal::NoContactCurve
+    } else {
+        SeedRefusal::SeedDirectionUnresolved
+    };
+    Err(LeafSeedFailure { refusal, census })
 }
 
 /// Adds the fields of `source` into `target` componentwise.
@@ -728,6 +822,7 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.critical_seed_boxes_minors += source.critical_seed_boxes_minors;
     target.critical_seeds += source.critical_seeds;
     target.rank_floor_witnesses += source.rank_floor_witnesses;
+    target.leaf_excluded_certified += source.leaf_excluded_certified;
 }
 
 // ---------------------------------------------------------------------------
@@ -748,6 +843,19 @@ pub enum FaceSolve {
 /// Solves one codimension-1 face by a bounded certified branch-and-bound over
 /// the three free coordinates. Exposed so the LP-ADM-2N2R2 suite can assert the
 /// tightened transversality decision on one face in isolation.
+///
+/// LP-SEED-LEAF-ACCOUNTING judgement 3 finding (`setup_not_separable`): this
+/// face solve is MONOLITHIC over the box, so there is no pair-invariant setup
+/// to hoist across leaves. Its only per-pair inputs are the pair adapter, the
+/// fixed axis/side and the free box, and every certificate quantity -- the
+/// interval residual, the free `3 x 3` minor, the midpoint inverse, the
+/// Krawczyk image -- is evaluated directly from the pair over the current
+/// sub-box. There is no cleared-denominator/polynomial form, no preconditioner
+/// basis and no resultant construction to compute once per pair; the per-leaf
+/// solves solve different leaf-local problems (mostly interior to the leaf) and
+/// sharing a pair-level verdict restricted to a leaf would be unsound. Nothing
+/// is hoisted; leaf-scale exclusion (above) is the only saving, exactly as the
+/// stop condition prescribes.
 pub fn solve_face<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
