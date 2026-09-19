@@ -1,0 +1,307 @@
+{
+  "id": "2N-RUNTIME-AUDIT",
+  "contract": ["2N-RUNTIME-AUDIT"],
+  "class": "survey",
+  "status": "done",
+  "head": "7a1295c480ed0aafc97b6381980649588982bc77",
+  "scope": "Rung-3 formal cost model of the landed 2N census chain: pair_projection_census -> 2N2 characteristic seeds -> 2N3 tangent-tube / dual-plane projection / stitch. Measured against LP-ADM-2N2R2-CENSUS (monocoque) and LP-CW1-F1-ENGINE-COVER (engine_cover). Survey class: no kernel or vendor writes; every cited site resolves against the tree.",
+  "headline": {
+    "question": "For a transversal pair that ultimately refuses at the seed stage, does the dovetail exhaust its full 24-direction budget before refusing, and is any early-exit pruning consulted before a direction's Krawczyk attempt?",
+    "answer": "Split by refusal class. (1) 86 of the 153 refused monocoque pairs exhaust ALL 24 dovetail directions (directions_total=2064=86*24; directions_exhausted_pairs=86) and make ZERO Krawczyk attempts (proposals_total=0, accepts_total=0): the point-Newton polish at characteristic.rs:859 fails on every sampled start, so solve_direction never reaches certify_square4/krawczyk4. (2) The other 67 refuse boundary_nontransverse at the face stage with directions=0: seed_pair returns at characteristic.rs:584-590 BEFORE the dovetail. (3) The only early-exit pruning on the seed path is loop_free_prune (characteristic.rs:392), consulted ONCE per pair at characteristic.rs:593, before the whole dovetail - NOT before each direction, and not at all on the boundary_nontransverse branch. It returned None for every monocoque pair (cells_loop_free_pruned=0). The rank-floor break (characteristic.rs:508) is the only in-dovetail early exit and requires cell_rank_deficient, which is false on these pairs (rank_floor_minimum=1). So: yes for the 86, no Krawczyk was ever attempted, and the only pre-Krawczyk prune is a single per-pair loop-free test that fired zero times.",
+    "call_chain": "bd_bridge.rs:17174 pair_projection_census -> bd_bridge.rs:17221 characteristic::seed_pair -> characteristic.rs:573 seed_pair -> characteristic.rs:580 boundary_seeds (early return 584) -> characteristic.rs:593 loop_free_prune -> characteristic.rs:596 interior_critical_seeds -> characteristic.rs:507 24-direction loop -> characteristic.rs:797 solve_direction -> characteristic.rs:831 budget proposal loop -> characteristic.rs:859 polish -> characteristic.rs:890 certify_square4 -> characteristic.rs:1288 krawczyk4.",
+    "evidence": [
+      "truck123d/src/bd_bridge.rs:17221",
+      "truck123d/src/atlas/characteristic.rs:507",
+      "truck123d/src/atlas/characteristic.rs:593",
+      "truck123d/src/atlas/characteristic.rs:831",
+      "truck123d/src/atlas/characteristic.rs:859",
+      "loop/results/LP-ADM-2N2R2-CENSUS.json:1201",
+      "loop/results/LP-ADM-2N2R2-CENSUS.json:1204",
+      "loop/results/LP-ADM-2N2R2-CENSUS.json:1205",
+      "loop/results/LP-ADM-2N2R2-CENSUS.json:28"
+    ]
+  },
+  "prune_matrix": [
+    {
+      "mechanism": "CT-200 BVH broad-phase prune",
+      "site": "truck123d/src/atlas/bvh.rs:427",
+      "guards": "candidate-pair enumeration (bd_bridge.rs:16111 candidate_pairs_visited)",
+      "real_path_reached": "yes",
+      "verdict": "live_on_this_path",
+      "evidence": "candidate_pairs_visited calls prune at bd_bridge.rs:16126; engine_cover naive_pairs 2818800 -> candidate_pairs 9444 (loop/results/LP-ADM-2A-SSI-REGIME-CENSUS.json:66 and :67)."
+    },
+    {
+      "mechanism": "2K subdivision-tightened Bernstein/control-hull prune",
+      "site": "truck123d/src/atlas/pair_system.rs:788 (depth const at :773)",
+      "guards": "isolate_seed (pair_system.rs:692) inside project_candidate_pair (pair_system.rs:1102) on the 2I/2J/2K path",
+      "real_path_reached": "no",
+      "verdict": "dead_on_this_path",
+      "evidence": "pair_projection_census (bd_bridge.rs:17174) never calls project_candidate_pair; that symbol has no production caller (tests only: lpadm_2i/2j/2k, megaport_protocol), and pair_system is reached only through coverage4/trace_march, which the 2N census does not call. Its measured firing (209985 sub-boxes, loop/results/LP-ADM-2K-BERNSTEIN-PRUNE.json:64) is on the other census."
+    },
+    {
+      "mechanism": "2N1 homogeneous nets + corrected section-6 early exit",
+      "site": "truck123d/src/atlas/homogeneous.rs:944 (early_exit), :765 (HomogeneousPair)",
+      "guards": "would guard the interior critical solve by a normal cross-product sign test",
+      "real_path_reached": "no",
+      "verdict": "dead_on_this_path",
+      "evidence": "seed_pair (characteristic.rs:573) consults only loop_free_prune (characteristic.rs:392); early_exit and centered_intersection have no callers; the 2N2 adapter PatchCharPair (bd_bridge.rs:16539) evaluates derivatives directly and never constructs HomogeneousPair."
+    },
+    {
+      "mechanism": "2N3 tangent-tube continuation short-circuits (loop closure / domain exit / step floor)",
+      "site": "truck123d/src/atlas/tangent_tube.rs:758 (loop), :795 (domain exit), :802 (closure), :768 (certify_slab)",
+      "guards": "the continuation loop after a certified seed",
+      "real_path_reached": "partial",
+      "verdict": "reached_only_for_certified_seeds",
+      "evidence": "project_pair_tubes_staged (bd_bridge.rs:17329) runs continue_trace (tangent_tube.rs:717) only for Ok(seeds); a seed refusal takes the None branch (bd_bridge.rs:17334) and emits no tube work. Monocoque: 26 certified pairs consumed 1177.14 s of tube (loop/results/LP-ADM-2N2R2-CENSUS.json:42); the 153 refused pairs consumed zero tube."
+    },
+    {
+      "mechanism": "LP-M2-TANGENCY-ARM augmented Krawczyk leaf with bounded ceilings",
+      "site": "truck123d/src/atlas/tangency.rs:222 (certify_tangency), :255 separation_phase, :367 tangency_phase; ceilings in TangencyConfig at :110",
+      "guards": "the boundary_nontransverse refusal branch (bd_bridge.rs:17283-17316)",
+      "real_path_reached": "partial",
+      "verdict": "consulted_but_inert",
+      "evidence": "bd_bridge.rs:17285 gates on SeedRefusal::BoundaryNontransverse and bd_bridge.rs:17293 calls certify_tangency with ceilings overridden at bd_bridge.rs:17287 (separation_ceiling=3, tangency_ceiling=1, lambda_bound=1e6). The leaf emits no seed, trace or stitch (tangency.rs:1-8), so it never changes the 67 boundary_nontransverse refusals or the path."
+    },
+    {
+      "mechanism": "2N2 loop-free per-cell early exit (cells_loop_free_pruned)",
+      "site": "truck123d/src/atlas/characteristic.rs:392 (loop_free_prune), consulted at :593",
+      "guards": "the interior critical dovetail (skips it when the normal cross product excludes zero)",
+      "real_path_reached": "yes",
+      "verdict": "consulted_but_fires_zero",
+      "evidence": "consulted once per pair that passes the boundary stage (characteristic.rs:593); monocoque cells_loop_free_pruned=0 (loop/results/LP-ADM-2N2R2-CENSUS.json:28), so no pair skipped the dovetail. Not consulted on the boundary_nontransverse branch, which returns at characteristic.rs:584 first."
+    }
+  ],
+  "cost_table": [
+    {
+      "stage": "SSI verdict",
+      "site": "truck123d/src/bd_bridge.rs:17639",
+      "loop_structure": "one call per candidate pair, twice per LOOK_TRACE run (pair_projection_census at bd_bridge.rs:17195 and candidate_ssi at bd_bridge.rs:17713)",
+      "cost_drivers": "ranges_separate; refined control hull (only when the coarse test passes); hull_contact_fragments at SSI_CENSUS_DEPTH=5 (bd_bridge.rs:16205); sigma_min",
+      "model": "O(P * (coarse + 2^5 * surviving_leaf_boxes + samples))",
+      "measured": "monocoque 233 pairs 33594 us total (~0.14 ms/pair, LP-ADM-2B); engine_cover 9444 pairs 1665438 us (~0.18 ms/pair, LP-ADM-2B); matches the packet's ~0.2 ms/pair SSI anchor."
+    },
+    {
+      "stage": "2N2 seed",
+      "site": "truck123d/src/atlas/characteristic.rs:573",
+      "loop_structure": "8 boundary faces each a bounded B&B (max_nodes 4096, characteristic.rs:262); then one loop_free_prune; then a 24-direction dovetail (characteristic.rs:507), each direction a 9^4=6561-point sample grid (samples=8 at characteristic.rs:268 and :805) followed by up to budget=4<<min(index,6) Newton polishes (characteristic.rs:519, :831)",
+      "cost_drivers": "faces 8; directions 24; samples 6561; summed budget 4860 polish attempts per pair; Newton iterations <=64 (characteristic.rs:861)",
+      "model": "refused pair ~ 24*6561 point residual+psi_point evaluations + sum(budget) polishes; certified pair stops at the first successful direction",
+      "measured": "monocoque 179 transversal: 153 refused (86 exhausted 24 directions = 2064 direction-runs, 0 Krawczyk attempts), 26 certified; seed+projection+stitch is bounded by wall 1215.08 s - tube 1177.14 s = 37.9 s over all 179 (LP-ADM-2N2R2-CENSUS)."
+    },
+    {
+      "stage": "2N3 tangent-tube continuation",
+      "site": "truck123d/src/atlas/tangent_tube.rs:717 (continue_trace), :524 (certify_slab)",
+      "loop_structure": "per seed and orientation, up to max_steps=8192 / max_slabs=4096 (SlabConfig :357), up to max_halvings=24 per step (tangent_tube.rs:768)",
+      "cost_drivers": "steps; slabs; interval Hessian per step (certify_slab :584); componentwise C-TUBE verification (verify_c_tube :444)",
+      "model": "certified pairs only: cost = seeds * steps * (hessian + C-TUBE)",
+      "measured": "monocoque tube_us=1177143078 = 1177.14 s for 26 certified pairs = 45.3 s/certified pair = 96.9% of the 1215.08 s wall (LP-ADM-2N2R2-CENSUS.json:42)."
+    },
+    {
+      "stage": "2N3 dual-plane projection",
+      "site": "truck123d/src/atlas/tangent_tube.rs:983",
+      "loop_structure": "per trace, two planes; polyline self-intersection is O(n^2) per fragment (tangent_tube.rs:958)",
+      "cost_drivers": "anchors per trace; slab count; radius min(15.1,15.3)",
+      "model": "O(traces * anchors^2)",
+      "measured": "bounded by the 37.9 s non-tube residual on monocoque; not separately extracted in LP-ADM-2N2R2 (projection_us is emitted by the trace but not parsed)."
+    },
+    {
+      "stage": "2C stitch",
+      "site": "truck123d/src/bd_bridge.rs:16937",
+      "loop_structure": "per projected fragment, one arrangement::stitch call",
+      "cost_drivers": "fragments; edges per fragment",
+      "model": "O(fragments)",
+      "measured": "monocoque 52 fragments -> 52 stitched components (LP-ADM-2N2R2-CENSUS.json:41); stitch_micros negligible."
+    }
+  ],
+  "consistency_check": {
+    "monocoque": "Model: wall = SSI + seed + tube + projection + stitch. Measured wall 1215.08 s; tube 1177.14 s (96.9%); remainder 37.9 s covers SSI (~0.03 s), the 179-pair seed stage, projection and stitch. Consistent with a tube-dominated certified path (26 pairs) plus a bounded seed-refusal term (86 pairs x 24 direction-runs, 0 Krawczyk).",
+    "engine_cover": "6481 transversal pairs = ~36x monocoque. At monocoque's 26/179 certification rate the tube term is ~940 certified pairs * 45.3 s ~= 11.8 h; the seed-refusal term is ~5540 pairs x 24 directions x 6561 samples. LP-CW1-F1-ENGINE-COVER measured a DNF at the 1440 s wall and independently extrapolated ~12 h (loop/results/LP-CW1-F1-ENGINE-COVER.json:59). Consistent.",
+    "ssi": "0.14-0.18 ms/pair measured vs the ~0.2 ms/pair anchor; the whole 9444-pair SSI stage is ~1.7 s, matching the packet's ~2 s SSI observation."
+  },
+  "hotspots": [
+    {
+      "rank": 1,
+      "site": "truck123d/src/atlas/tangent_tube.rs:758 (continue_trace slab loop) and :524 (certify_slab)",
+      "evidence": "tube_us = 1177.14 s for 26 certified monocoque pairs = 96.9% of wall (LP-ADM-2N2R2-CENSUS.json:42); each slab step pays an interval Hessian plus the componentwise C-TUBE check.",
+      "cheapest_probe": "read the per-pair stage_tube_us already emitted by LP-DIAG-1 (bd_bridge.rs:17058); if intra-pair resolution is needed, rung-2 LOOK_STACK_SAMPLE on one certified pair.",
+      "mitigation_class": "algorithmic (cheaper Hessian operator bound / step growth) or caching (E2 per-surface hull/cone cache)."
+    },
+    {
+      "rank": 2,
+      "site": "truck123d/src/atlas/characteristic.rs:804 (9^4 sample grid) inside solve_direction :797",
+      "evidence": "24 directions x 6561 point evaluations per refused pair, with proposals_total=0 and accepts_total=0 (LP-ADM-2N2R2-CENSUS.json:1205); this term scales with the transversal count and is the engine_cover seed multiplier.",
+      "cheapest_probe": "the seed_us field already emitted by the trace_projection line (bd_bridge.rs:17998); rung-2 leaf histogram to confirm the residual/psi_point eval dominance.",
+      "mitigation_class": "early-exit (coarse-to-fine sample grid; per-direction prune before the full grid)."
+    },
+    {
+      "rank": 3,
+      "site": "truck123d/src/atlas/characteristic.rs:652 (solve_face B&B)",
+      "evidence": "up to 8 faces x 4096 nodes each; 67 monocoque pairs refuse boundary_nontransverse at the first tangential face (LP-ADM-2N2R2-CENSUS.json:45).",
+      "cheapest_probe": "seed_diag code split already emitted (bd_bridge.rs:18035); the LP-ADM-2N2R2 histogram already separates the 67 from the 86.",
+      "mitigation_class": "early-exit."
+    },
+    {
+      "rank": 4,
+      "site": "truck123d/src/atlas/tangent_tube.rs:444 (verify_c_tube) and :284 (hessian_operator_bound)",
+      "evidence": "called once per slab step; slab_rejected_componentwise=17 on monocoque (LP-ADM-2N2R2-CENSUS.json:35).",
+      "cheapest_probe": "the slab rejection counters are already recorded (LP-ADM-2N2R2-CENSUS.json:33-35).",
+      "mitigation_class": "caching."
+    },
+    {
+      "rank": 5,
+      "site": "truck123d/src/bd_bridge.rs:16271 (hull_contact_leaf_boxes, depth 5)",
+      "evidence": "30265 contact fragments on engine_cover at ~0.18 ms/pair (LP-ADM-2A-SSI-REGIME-CENSUS.json:72).",
+      "cheapest_probe": "per_pair_us already recorded by the SSI census (bd_bridge.rs:17721).",
+      "mitigation_class": "caching / algorithmic."
+    }
+  ],
+  "megastructure_reuse": [
+    {
+      "row": "near-tangency routing / tangency cascade",
+      "module": "vendor/truck/truck-certified/src/tangency/cascade.rs:703 (classify_box); tsystem.rs:82 (from_deflated); mod.rs:107",
+      "fit": "The 5-way contact-classifier cascade is the general engine for the tangential/junction/coincident classes the funnel refuses. The funnel-side M2 leaf (truck123d/src/atlas/tangency.rs:222) is a self-contained 821-line subset with its own TangencySystem trait; the CTE cascade expects its own TSystem/chart vocabulary.",
+      "vocabulary_gaps": "F1 (no shared admitted-carrier type), M2 (carrier adapter), M3 (refused-pair -> TSystem adapter), M5 (per-class census instrumentation)",
+      "verdict": "extend",
+      "reason": "Fit for the funnel behind a port adapter; costs an adapter, not new theory."
+    },
+    {
+      "row": "Source C continuation / certified branch tracing",
+      "module": "vendor/truck/truck-certified/src/ssi_trace.rs:838 (certified_pair_trace); :996 (stitch_fragments)",
+      "fit": "The mature Krawczyk-disciplined continuation loop with chart transitions; the atlas chain re-implements continuation per leaf in tangent_tube.rs:717 and joins in bd_bridge.rs:16937.",
+      "vocabulary_gaps": "F4 (atlas leaf fragments = ssi_trace branch traces under the same Krawczyk discipline is unstated), M2",
+      "verdict": "wire",
+      "reason": "Reuse behind the projection port once F4 is stated; otherwise duplicate machinery."
+    },
+    {
+      "row": "Source B trim filter",
+      "module": "vendor/truck/truck-certified/src/kernel/trimclip.rs:341 (certify_crossings); :528 (winding_number); :777 (trim_clip)",
+      "fit": "Certified crossings of arcs against a closed trim loop plus inside/outside classification, exactly the membership/classification the funnel's trim step needs. The 2N census never consults it.",
+      "vocabulary_gaps": "F1, M2 (row patch -> BezierLeaf1/TrimLoop)",
+      "verdict": "wire",
+      "reason": "Closest landed analog to the trim classification; port adapter only."
+    },
+    {
+      "row": "E2 per-surface caches",
+      "module": "vendor/truck/truck-certified/src/hull.rs:126 (hull_bernstein_2d); certified_map.rs:253 (admit_surface); :363 (enclosure)",
+      "fit": "LIVE per the connection survey; the funnel already computes per-patch control hulls (bd_bridge.rs:15908) and refined hulls (bd_bridge.rs:17610). This is the existing funnel-side bridge.",
+      "vocabulary_gaps": "F1",
+      "verdict": "wire",
+      "reason": "Key the per-patch hull/coefficient cache against these; multiplier sized by X2 below (naive/candidate ~= 298x on engine_cover)."
+    },
+    {
+      "row": "ALG analytic subset",
+      "module": "vendor/truck/truck-certified/src/formal/intersection.rs:410 (intersect_x_monotone); formal/xmonotone.rs:478 (make_x_monotone)",
+      "fit": "Certified pair intersection of x-monotone developed pieces; the analytic arm only, M4-gated.",
+      "vocabulary_gaps": "M2, M4 (curve/junction vocabulary)",
+      "verdict": "new",
+      "reason": "Not fit for the recorded spline/sweep patch class without an analytic-subset router."
+    },
+    {
+      "row": "Seam events (wrapped surfaces)",
+      "module": "vendor/truck/truck-certified/src/domain/lattice.rs:169 (CertifiedLattice::revolution); deck.rs:26 (DeckPotentialUnionFind); projection.rs:184 (project_boundary_curve)",
+      "fit": "Deck lattices, singular strata, canonical region keys, projection/lifting; the funnel's seam path is the landed SeamIdentity/on_curve in atlas/arrangement.rs and trace_march.rs, with no domain/ consumer.",
+      "vocabulary_gaps": "periodic seam events are unmeasured; no domain/ wiring exists",
+      "verdict": "new",
+      "reason": "Parked corpus-shape bet; revisit when a corpus row names a wrapped-surface seam event."
+    }
+  ],
+  "x2_trim_data": {
+    "engine_cover_surfaces": {
+      "patches_a": 1620,
+      "patches_b": 1740,
+      "S_total": 3360,
+      "naive_pairs": 2818800,
+      "candidate_pairs": 9444,
+      "transversal": 6481,
+      "source": ["loop/results/LP-ADM-2A-SSI-REGIME-CENSUS.json:64", "loop/results/LP-ADM-2A-SSI-REGIME-CENSUS.json:67"]
+    },
+    "pairs_per_surface": {
+      "naive_pairs_per_surface": 839.0,
+      "candidate_pairs_per_a_patch": 5.83,
+      "candidate_pairs_per_b_patch": 5.43,
+      "e2_multiplier_naive_over_candidate": 298.4,
+      "note": "Only totals are recorded in the landed artifacts; the per-patch distribution is not in any result file. E2's per-surface cache multiplier is bounded by the 2818800 naive pairs and the 9444 candidates."
+    },
+    "trim_ratio": {
+      "status": "data_gap",
+      "evidence": "The 2N census rows are VolumeRow { numerator, weights, orientation } over the unit square (truck123d/src/binding.rs:202; parsed at truck123d/src/bd_bridge.rs:10836). No trim loop or per-patch area is recorded, so the per-patch trim-domain/carrier-area ratio is not derivable from the landed census artifacts.",
+      "probe": "integrate |dP/du x dP/dv| over each Patch (bd_bridge.rs:10759) for the carrier area; the trim domain is the full unit square (area 1) for every 2N row, so the recorded Source-B filter has no partial-trim area to remove on this class."
+    }
+  },
+  "rows": [
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17174, "symbol": "pair_projection_census", "expression": "pub fn pair_projection_census(a: &[VolumeRow], b: &[VolumeRow]) -> PairProjectionCensus", "stage": "entry", "loop_structure": "one pass over the CT-200 candidate pairs (bd_bridge.rs:17195)", "cost_drivers": "candidate pairs; per-pair SSI + seed + tube + projection + stitch", "prune_consult": "broad-phase BVH prune", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17201, "symbol": "candidate_pair_verdict", "expression": "candidate_pair_verdict(p, q, refined_patch_bbox(p), refined_patch_bbox(q))", "stage": "SSI", "loop_structure": "per candidate pair", "cost_drivers": "coarse ranges, refined hull, depth-5 fragments, sigma_min", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17221, "symbol": "seed_pair", "expression": "super::atlas_tangent_tube::characteristic::seed_pair(&adapter, &cell, seed_config)", "stage": "seed", "loop_structure": "one call per transversal pair", "cost_drivers": "faces/directions/samples/polish", "prune_consult": "loop-free prune is inside seed_pair", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17261, "symbol": "seed_prune_consults", "expression": "census.seed_prune_consults += 1;", "stage": "seed", "loop_structure": "after the boundary stage on the non-boundary_nontransverse branch", "cost_drivers": "one consult per pair that passes the boundary stage", "prune_consult": "loop_free_prune (characteristic.rs:593)", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17267, "symbol": "directions_tried", "expression": "directions: failure.census.directions_tried,", "stage": "seed", "loop_structure": "recorded into SeedDiag", "cost_drivers": "24 on exhaustion, 0 on boundary_nontransverse", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17285, "symbol": "BoundaryNontransverse", "expression": "super::atlas_tangent_tube::characteristic::SeedRefusal::BoundaryNontransverse { .. }", "stage": "M2 tangency consult", "loop_structure": "only on the boundary_nontransverse refusal", "cost_drivers": "certify_tangency separation/tangency ceilings", "prune_consult": "M2 leaf, inert", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17293, "symbol": "certify_tangency", "expression": "let report = super::atlas_tangency::certify_tangency(&adapter, &cell, tangency_config);", "stage": "M2 tangency consult", "loop_structure": "per boundary_nontransverse pair", "cost_drivers": "separation_ceiling=3, tangency_ceiling=1, lambda_bound=1e6", "prune_consult": "M2 leaf, emits no seed/trace/stitch", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17329, "symbol": "project_pair_tubes_staged", "expression": "project_pair_tubes_staged(&adapter, &seeds, &config, started, tube_begin)", "stage": "tube", "loop_structure": "per certified seed set", "cost_drivers": "steps, slabs, Hessian, C-TUBE", "prune_consult": "2N3 continuation short-circuits", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17371, "symbol": "stitch_fragment_count", "expression": "census.stitched_components += stitch_fragment_count(&projection.fragments);", "stage": "stitch", "loop_structure": "per projected fragment", "cost_drivers": "fragments, edges", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17639, "symbol": "candidate_pair_verdict", "expression": "fn candidate_pair_verdict(p: &Patch, q: &Patch, p_hull: Option<([f64; 3], [f64; 3])>, q_hull: Option<([f64; 3], [f64; 3])>) -> CandidateSsiVerdict", "stage": "SSI", "loop_structure": "per candidate pair", "cost_drivers": "ranges_separate, refined hull, fragments, sigma_min", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 17406, "symbol": "ssi_patch_pair_census", "expression": "fn ssi_patch_pair_census(p: &Patch, q: &Patch, depth: u32) -> SsiPairCensus", "stage": "SSI", "loop_structure": "per candidate pair", "cost_drivers": "de Casteljau depth 5 contact fragments, sigma_min", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 16271, "symbol": "hull_contact_leaf_boxes", "expression": "fn hull_contact_leaf_boxes(p: &Patch, q: &Patch, depth: u32) -> Vec<(ParamCell, ParamCell)>", "stage": "SSI", "loop_structure": "iterative de Casteljau subdivision stack", "cost_drivers": "depth, surviving leaf box pairs", "prune_consult": "ranges_separate", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 16205, "symbol": "SSI_CENSUS_DEPTH", "expression": "const SSI_CENSUS_DEPTH: u32 = 5;", "stage": "SSI", "loop_structure": "depth constant", "cost_drivers": "2^5 leaf cells per axis per patch", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 16937, "symbol": "stitch_fragment_count", "expression": "fn stitch_fragment_count(fragments: &[super::atlas_tangent_tube::TubeFragment]) -> usize", "stage": "stitch", "loop_structure": "per fragment -> arrangement::stitch", "cost_drivers": "fragments, vertices", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/bd_bridge.rs", "line": 16111, "symbol": "candidate_pairs_visited", "expression": "fn candidate_pairs_visited(a: &super::atlas_bvh::Bvh, b: &super::atlas_bvh::Bvh) -> (Vec<(u64, u64)>, u64)", "stage": "broad phase", "loop_structure": "BVH descent stack", "cost_drivers": "visited node pairs", "prune_consult": "BVH prune at bd_bridge.rs:16126", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 573, "symbol": "seed_pair", "expression": "pub fn seed_pair<P: CharacteristicPair>(pair: &P, cell: &Box4, config: CharacteristicConfig) -> Result<SeedSet, SeedFailure>", "stage": "seed", "loop_structure": "boundary -> loop-free -> critical dovetail", "cost_drivers": "8 faces, 24 directions, 6561 samples, budget 4860", "prune_consult": "loop_free_prune at :593", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 584, "symbol": "nontransverse", "expression": "if let Some(face) = boundary.nontransverse {", "stage": "seed", "loop_structure": "early return before the dovetail", "cost_drivers": "0 directions on this branch", "prune_consult": "loop-free prune NOT consulted", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 593, "symbol": "loop_free_prune", "expression": "if loop_free_prune(pair, cell).is_some() {", "stage": "seed", "loop_structure": "once per pair, before the whole dovetail", "cost_drivers": "normal cross product sign test", "prune_consult": "yes; fires 0 on monocoque", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 350, "symbol": "dovetail_directions", "expression": "pub fn dovetail_directions() -> Vec<[f64; 4]>", "stage": "seed", "loop_structure": "4 axis + 12 pair + 8 triple = 24 directions", "cost_drivers": "24 directions", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 493, "symbol": "interior_critical_seeds", "expression": "pub fn interior_critical_seeds<P: CharacteristicPair>(pair: &P, cell: &Box4, config: CharacteristicConfig) -> CriticalOutcome", "stage": "seed", "loop_structure": "direction dovetail loop", "cost_drivers": "directions tried, budget, rank floor", "prune_consult": "rank-floor break only", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 507, "symbol": "directions", "expression": "for (index, direction) in directions.iter().enumerate() {", "stage": "seed", "loop_structure": "24 iterations, breaks on first certified seed or rank floor", "cost_drivers": "directions_tried", "prune_consult": "none per direction", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 519, "symbol": "direction_base_budget", "expression": "let budget = (config.direction_base_budget << index.min(6)).max(1);", "stage": "seed", "loop_structure": "geometric budget per direction", "cost_drivers": "budget sum 4+8+16+32+64+128+256 + 17*256 = 4860", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 797, "symbol": "solve_direction", "expression": "fn solve_direction<P: CharacteristicPair>(pair: &P, cell: &Box4, direction: [f64; 4], budget: usize, config: CharacteristicConfig) -> (Option<CriticalSeed>, usize, usize)", "stage": "seed", "loop_structure": "sample grid, sort, take budget, polish, certify", "cost_drivers": "grid, budget, Newton, Krawczyk", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 805, "symbol": "candidates", "expression": "let mut candidates: Vec<(f64, Point4)> = Vec::new();", "stage": "seed", "loop_structure": "9^4 sample grid built here", "cost_drivers": "6561 residual + psi_point evaluations per direction", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 831, "symbol": "budget", "expression": "for (_, start) in candidates.into_iter().take(budget) {", "stage": "seed", "loop_structure": "up to budget proposals", "cost_drivers": "polish attempts", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 859, "symbol": "polish", "expression": "fn polish<P: CharacteristicPair>(pair: &P, direction: [f64; 4], start: Point4) -> Option<Point4>", "stage": "seed", "loop_structure": "<=64 Newton iterations", "cost_drivers": "4x4 point solve, inverse4", "prune_consult": "the pre-Krawczyk gate; fails on all refused pairs", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 890, "symbol": "certify_square4", "expression": "fn certify_square4<P: CharacteristicPair>(pair: &P, direction: [f64; 4], domain: &Box4, route: SeedRoute, config: CharacteristicConfig) -> Option<CriticalSeed>", "stage": "seed", "loop_structure": "two routes per box (Minors, Expanded)", "cost_drivers": "interval psi, Jacobian, Krawczyk", "prune_consult": "reached only after polish succeeds", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 392, "symbol": "loop_free_prune", "expression": "pub fn loop_free_prune<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<usize>", "stage": "seed prune", "loop_structure": "3-axis normal cross product sign test", "cost_drivers": "two normal interval evaluations", "prune_consult": "the only seed early exit", "confidence": "high"},
+    {"file": "truck123d/src/atlas/characteristic.rs", "line": 652, "symbol": "solve_face", "expression": "pub fn solve_face<P: CharacteristicPair>(pair: &P, cell: &Box4, axis: usize, fixed: f64, config: CharacteristicConfig) -> FaceSolve", "stage": "seed boundary", "loop_structure": "bounded B&B up to max_nodes 4096", "cost_drivers": "nodes, Krawczyk3, tangency test", "prune_consult": "residual interval exclusion", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangent_tube.rs", "line": 717, "symbol": "continue_trace", "expression": "pub fn continue_trace<P: CharacteristicPair>(pair: &P, seed: Point4, kind: SeedKind, config: &ContinuationConfig) -> TraceOutcome", "stage": "tube", "loop_structure": "forward/backward slab loop", "cost_drivers": "steps, slabs, halvings", "prune_consult": "closure/domain short-circuits", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangent_tube.rs", "line": 768, "symbol": "certify_slab", "expression": "match certify_slab(pair, current, tau, attempt, &config.slab) {", "stage": "tube", "loop_structure": "up to max_halvings=24 attempts per step", "cost_drivers": "interval Hessian, C-TUBE", "prune_consult": "rank-deficient / step-floor breaks", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangent_tube.rs", "line": 524, "symbol": "certify_slab", "expression": "pub fn certify_slab<P: CharacteristicPair>(pair: &P, anchor: Point4, tangent: [f64; 4], step: f64, config: &SlabConfig) -> Result<Slab, SlabRejection>", "stage": "tube", "loop_structure": "one slab certificate", "cost_drivers": "point Jacobian, Hessian operator bound, C-TUBE", "prune_consult": "acceptance quadratic", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangent_tube.rs", "line": 444, "symbol": "verify_c_tube", "expression": "pub fn verify_c_tube<P: CharacteristicPair>(pair: &P, predictor: Point4, q: &[[f64; 3]; 4], r_inv: &[[f64; 3]; 3], y_n: [f64; 3], radius: f64) -> Result<[Interval; 3], SlabRejection>", "stage": "tube", "loop_structure": "3 complement coordinates", "cost_drivers": "interval Jacobian, 3x3 products", "prune_consult": "componentwise rejection", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangent_tube.rs", "line": 983, "symbol": "project_trace", "expression": "pub fn project_trace(trace: &TraceOutcome, plane: ProjectionPlane, config: &ProjectionConfig) -> TubeFragment", "stage": "projection", "loop_structure": "two planes per trace", "cost_drivers": "anchors, self-intersection O(n^2)", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangent_tube.rs", "line": 958, "symbol": "polyline_self_intersects", "expression": "fn polyline_self_intersects(vertices: &[Point2], closed: bool, tol: f64) -> bool", "stage": "projection", "loop_structure": "O(n^2) segment pairs", "cost_drivers": "anchor count", "prune_consult": "none", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangent_tube.rs", "line": 1234, "symbol": "seed_and_project", "expression": "pub fn seed_and_project<P: CharacteristicPair>(pair: &P, cell: &[Interval; 4], seed_config: characteristic::CharacteristicConfig, config: &PairTubeConfig) -> Result<PairTubeProjection, PairTubeFailure>", "stage": "convenience", "loop_structure": "seed_pair then project_pair_tubes", "cost_drivers": "both stages", "prune_consult": "decomposed by the census for timing", "confidence": "high"},
+    {"file": "truck123d/src/atlas/bvh.rs", "line": 427, "symbol": "prune", "expression": "pub fn prune(u: &Node, w: &Node) -> bool", "stage": "broad phase", "loop_structure": "per BVH node pair", "cost_drivers": "6-axis gap test", "prune_consult": "the live broad-phase prune", "confidence": "high"},
+    {"file": "truck123d/src/atlas/homogeneous.rs", "line": 944, "symbol": "early_exit", "expression": "pub fn early_exit(p: &RationalPatch, q: &RationalPatch, cell: &[Interval; 4]) -> EarlyExit", "stage": "2N1 prune", "loop_structure": "4 candidate directions", "cost_drivers": "sign-definite Bernstein hull", "prune_consult": "no caller on the 2N path", "confidence": "high"},
+    {"file": "truck123d/src/atlas/homogeneous.rs", "line": 765, "symbol": "HomogeneousPair", "expression": "pub struct HomogeneousPair {", "stage": "2N1", "loop_structure": "exact homogeneous pair polynomial nets", "cost_drivers": "net construction", "prune_consult": "not constructed by PatchCharPair", "confidence": "high"},
+    {"file": "truck123d/src/atlas/pair_system.rs", "line": 788, "symbol": "pair_excludes_zero_tightened", "expression": "pub fn pair_excludes_zero_tightened<P: SurfacePatch, Q: SurfacePatch>(system: &ReducedPair<'_, P, Q>, box_: &PairBox, depth: u32) -> bool", "stage": "2K prune", "loop_structure": "per B&B sub-box", "cost_drivers": "range_tightened, 3 residual components", "prune_consult": "dead on the 2N path", "confidence": "high"},
+    {"file": "truck123d/src/atlas/pair_system.rs", "line": 773, "symbol": "SEED_PRUNE_SUBDIVISION_DEPTH", "expression": "pub const SEED_PRUNE_SUBDIVISION_DEPTH: u32 = 2;", "stage": "2K prune", "loop_structure": "fixed depth 2", "cost_drivers": "4 leaf cells per patch", "prune_consult": "dead on the 2N path", "confidence": "high"},
+    {"file": "truck123d/src/atlas/pair_system.rs", "line": 692, "symbol": "isolate_seed", "expression": "pub fn isolate_seed<P: SurfacePatch, Q: SurfacePatch>(system: &ReducedPair<'_, P, Q>, leaf: PairBox, config: SeedIsolationConfig) -> SeedIsolation", "stage": "2K prune host", "loop_structure": "B&B queue with tightened prune", "cost_drivers": "nodes, pruned, phi_hits", "prune_consult": "no production caller at this HEAD", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangency.rs", "line": 222, "symbol": "certify_tangency", "expression": "pub fn certify_tangency<S: TangencySystem>(system: &S, cell: &Box4, config: TangencyConfig) -> TangencyReport", "stage": "M2 leaf", "loop_structure": "separation then augmented tangency", "cost_drivers": "separation/tangency ceilings", "prune_consult": "inert; no seed/trace/stitch", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangency.rs", "line": 255, "symbol": "separation_phase", "expression": "fn separation_phase<S: TangencySystem>(system: &S, cell: &Box4, config: TangencyConfig) -> Option<(u32, f64, usize)>", "stage": "M2 leaf", "loop_structure": "uniform 16-way subdivision", "cost_drivers": "16^depth cells, ceiling 3", "prune_consult": "residual separation", "confidence": "high"},
+    {"file": "truck123d/src/atlas/tangency.rs", "line": 367, "symbol": "tangency_phase", "expression": "fn tangency_phase<S: TangencySystem>(system: &S, cell: &Box4, config: TangencyConfig) -> (TangencyOutcome, usize)", "stage": "M2 leaf", "loop_structure": "augmented Krawczyk BFS", "cost_drivers": "16^depth nodes, ceiling 1", "prune_consult": "coincident-support short-circuit", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2N2R2-CENSUS.json", "line": 24, "symbol": "seeds_certified", "expression": "\"seeds_certified\": 26,", "stage": "measured", "loop_structure": "monocoque 2N census", "cost_drivers": "26/179 certified", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2N2R2-CENSUS.json", "line": 42, "symbol": "tube_us", "expression": "\"tube_us\": 1177143078", "stage": "measured", "loop_structure": "tube wall", "cost_drivers": "1177.14 s = 96.9% of 1215.08 s wall", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2N2R2-CENSUS.json", "line": 1201, "symbol": "directions_total", "expression": "\"directions_total\": 2064,", "stage": "measured", "loop_structure": "dovetail directions summed over refused pairs", "cost_drivers": "2064 = 86*24", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2N2R2-CENSUS.json", "line": 1204, "symbol": "directions_exhausted_pairs", "expression": "\"directions_exhausted_pairs\": 86,", "stage": "measured", "loop_structure": "pairs that ran all 24 directions", "cost_drivers": "86/153", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2N2R2-CENSUS.json", "line": 1205, "symbol": "proposals_total", "expression": "\"proposals_total\": 0,", "stage": "measured", "loop_structure": "Krawczyk box evaluations over refused pairs", "cost_drivers": "zero; polish never succeeded", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2N2R2-CENSUS.json", "line": 28, "symbol": "cells_loop_free_pruned", "expression": "\"cells_loop_free_pruned\": 0,", "stage": "measured", "loop_structure": "loop-free prune firing", "cost_drivers": "zero on monocoque", "prune_consult": "consulted, fires zero", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2N2R2-CENSUS.json", "line": 1214, "symbol": "dovetail", "expression": "the dovetail ran (directions total=2064) but generated zero Krawczyk attempts", "stage": "measured", "loop_structure": "mechanism a_coarse_proposals", "cost_drivers": "canonical proposal grid never localized a box", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-CW1-F1-ENGINE-COVER.json", "line": 36, "symbol": "candidate_pairs", "expression": "\"candidate_pairs\": 9444, \"ssi_census\": {\"disjoint\": 2963, \"transversal\": 6481, \"fragments\": 30265}", "stage": "measured", "loop_structure": "engine_cover pre-2N SSI", "cost_drivers": "9444 candidates, 6481 transversal", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-CW1-F1-ENGINE-COVER.json", "line": 59, "symbol": "engine_cover", "expression": "engine_cover has 6479 transversal pairs (candidate_pairs=9444), ~36x monocoque, so the 2N chain cannot finish inside 600 s", "stage": "measured", "loop_structure": "engine_cover DNF at 1440 s wall", "cost_drivers": "~12 h extrapolation", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2A-SSI-REGIME-CENSUS.json", "line": 64, "symbol": "patches_a", "expression": "\"patches_a\": 1620,", "stage": "measured", "loop_structure": "engine_cover operand A patch count", "cost_drivers": "X2 surface count", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2A-SSI-REGIME-CENSUS.json", "line": 67, "symbol": "candidate_pairs", "expression": "\"candidate_pairs\": 9444,", "stage": "measured", "loop_structure": "engine_cover CT-200 candidates", "cost_drivers": "naive 2818800 -> 9444", "prune_consult": "BVH prune", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2K-BERNSTEIN-PRUNE.json", "line": 64, "symbol": "isolation_pruned", "expression": "\"isolation_pruned\": 209985,", "stage": "measured", "loop_structure": "2K prune firing on the 2I/2J/2K census", "cost_drivers": "209985 vs 0 in 2J", "prune_consult": "not on the 2N path", "confidence": "high"},
+    {"file": "loop/results/LP-ADM-2K-BERNSTEIN-PRUNE.json", "line": 65, "symbol": "isolation_phi_hits", "expression": "\"isolation_phi_hits\": 0,", "stage": "measured", "loop_structure": "elimination certificate reachability", "cost_drivers": "prune fires but no seed certifies", "prune_consult": "not on the 2N path", "confidence": "high"},
+    {"file": "docs/DIAGNOSTICS.md", "line": 63, "symbol": "2N-RUNTIME-AUDIT", "expression": "- Packet: 2N-RUNTIME-AUDIT (survey class, no kernel writes). Produces", "stage": "context", "loop_structure": "rung 3", "cost_drivers": "the audit's contract", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "docs/MEGASTRUCTURE_CONNECTION_SURVEY.md", "line": 98, "symbol": "F1", "expression": "No shared admitted-carrier type: the funnel's Patch/rows and the megastructure's CFP-admitted carriers and chart types are different vocabularies", "stage": "vocabulary gap", "loop_structure": "formal-theoretic gap", "cost_drivers": "adapter requirement", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "docs/MEGASTRUCTURE_CONNECTION_SURVEY.md", "line": 129, "symbol": "TSystem", "expression": "M3. Tangency arm: candidate_pair_verdict refuses the tangential class; the adapter from a refused pair to a CTE TSystem instance", "stage": "vocabulary gap", "loop_structure": "machinery-algorithm gap", "cost_drivers": "missing adapter", "prune_consult": "n/a", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/tangency/cascade.rs", "line": 703, "symbol": "classify_box", "expression": "pub fn classify_box(", "stage": "megastructure", "loop_structure": "five-way contact-classifier cascade", "cost_drivers": "stages 0-7 over a box", "prune_consult": "dark; no funnel consumer", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/tangency/tsystem.rs", "line": 82, "symbol": "from_deflated", "expression": "pub fn from_deflated(", "stage": "megastructure", "loop_structure": "deflated square system T=(G1,G2,M1,M2)", "cost_drivers": "carrier conversion", "prune_consult": "dark; needs a carrier adapter", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/ssi_trace.rs", "line": 838, "symbol": "certified_pair_trace", "expression": "pub fn certified_pair_trace(", "stage": "megastructure", "loop_structure": "branch-tracing continuation with chart transitions", "cost_drivers": "continuation steps", "prune_consult": "dark; the funnel re-implements it", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/ssi_trace.rs", "line": 996, "symbol": "stitch_fragments", "expression": "pub fn stitch_fragments(fragments: &[StitchFragment]) -> StitchOutcome {", "stage": "megastructure", "loop_structure": "fragment stitching", "cost_drivers": "shared-edge witnesses", "prune_consult": "dark; funnel uses arrangement::stitch", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/kernel/trimclip.rs", "line": 341, "symbol": "certify_crossings", "expression": "pub fn certify_crossings(a: &BezierLeaf1, b: &BezierLeaf1) -> Construction<Vec<CertifiedCrossing>> {", "stage": "megastructure", "loop_structure": "certified arc-vs-trim crossings", "cost_drivers": "subdivision", "prune_consult": "dark; Source B filter", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/kernel/trimclip.rs", "line": 777, "symbol": "trim_clip", "expression": "pub fn trim_clip(graph: &CertifiedGraph, trims: &[TrimLoop]) -> Construction<CertifiedGraph> {", "stage": "megastructure", "loop_structure": "trim-loop clipping", "cost_drivers": "graph x trim loops", "prune_consult": "dark; Source B filter", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/hull.rs", "line": 126, "symbol": "hull_bernstein_2d", "expression": "pub fn hull_bernstein_2d(", "stage": "megastructure", "loop_structure": "exact Bernstein 2-D hull", "cost_drivers": "coefficient count", "prune_consult": "E2 cache substrate; partially live", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/certified_map.rs", "line": 253, "symbol": "admit_surface", "expression": "pub fn admit_surface(", "stage": "megastructure", "loop_structure": "CFP admitted carrier map", "cost_drivers": "map admission", "prune_consult": "E2 cache substrate; partially live", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/formal/intersection.rs", "line": 410, "symbol": "intersect_x_monotone", "expression": "pub fn intersect_x_monotone(", "stage": "megastructure", "loop_structure": "certified x-monotone pair intersection", "cost_drivers": "piece pair count", "prune_consult": "dark; ALG analytic subset", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/formal/xmonotone.rs", "line": 478, "symbol": "make_x_monotone", "expression": "pub fn make_x_monotone(", "stage": "megastructure", "loop_structure": "x-monotone decomposition", "cost_drivers": "critical points", "prune_consult": "dark; ALG analytic subset", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/domain/lattice.rs", "line": 169, "symbol": "revolution", "expression": "pub fn revolution(angular: Axis, generatrix: AxisPeriodStatus) -> Self {", "stage": "megastructure", "loop_structure": "deck lattice / periodicity", "cost_drivers": "lattice generators", "prune_consult": "dark; seam events", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/domain/deck.rs", "line": 26, "symbol": "DeckPotentialUnionFind", "expression": "pub struct DeckPotentialUnionFind {", "stage": "megastructure", "loop_structure": "deck potential union-find", "cost_drivers": "union/find", "prune_consult": "dark; seam events", "confidence": "high"},
+    {"file": "vendor/truck/truck-certified/src/domain/projection.rs", "line": 184, "symbol": "project_boundary_curve", "expression": "pub fn project_boundary_curve<S, C>(", "stage": "megastructure", "loop_structure": "boundary projection/lifting", "cost_drivers": "curve samples", "prune_consult": "dark; seam events", "confidence": "high"}
+  ]
+}
