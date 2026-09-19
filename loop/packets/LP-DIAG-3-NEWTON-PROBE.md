@@ -73,13 +73,22 @@ budget:      {turns: 18, ctx_tokens: 90000}
     polynomial coefficients (plain f64 evaluation of the same polynomials)
     and record that mapping in RESULT notes - never approximate by another
     formulation, or the probe answers about the wrong function.
-5.  **Interpretation contract (pre-registered)**: found zeros under
-    proposals=0 confirms the domain-wiring branch (zeros exist; the
-    full-box search is the defect - see LP-SEED-DOMAIN-WIRING); no zeros
-    found at 256 starts on a pair the SSI classified transversal is an
-    UPSTREAM contradiction (SSI verdict vs reality) and must be reported
-    per pair, not averaged away; boundary-distance near zero on found
-    zeros implicates the search domain, not the predicate.
+5.  **Interpretation contract (pre-registered; amended for leaf
+    accounting)**: found zeros under proposals=0 confirms the
+    domain-wiring branch (zeros exist; the full-box search is the defect
+    - see LP-SEED-DOMAIN-WIRING); no zeros found at 256 starts on a pair
+    the SSI classified transversal is an UPSTREAM contradiction (SSI
+    verdict vs reality) and must be reported per pair, not averaged away;
+    boundary-distance near zero on found zeros implicates the search
+    domain, not the predicate. GATE (owner review round 3): the
+    near-tangency branch may only be selected after LP-SEED-LEAF-ACCOUNTING
+    lands - hull contact is conservative, so a refusing pair may carry no
+    curve at all; "no zero found" on a pair whose leaves are all
+    certified-empty is EXPECTED and is evidence for X1 (no-curve
+    population), not for near-tangency. The probe reports per pair
+    against the leaf-accounting outcome (certified / excluded /
+    refused), so the three-way split (conditioning vs tangency vs
+    no-curve) is decided on the right denominator.
 5.  **Soundness invariants**: probe results feed NOTHING (no seed, trace,
     stitch, counter used by any certificate path); a found point is never
     emitted as geometry; the existing 20.4 + DIAG-1 counter sets are

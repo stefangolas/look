@@ -162,3 +162,50 @@ for the E-layer gate per the owner doctrine.
 3. Is the certification-rate residue conditioning or tangency (R2/R6)?
 4. Is the boundary face solve's ~10.5 s/pair fit real, and does it share
    the rational residual (R1's measurement + RES-POLY judgement 0)?
+
+
+## 8. Addendum — owner review round 3 (2026-09-19, post-M0)
+
+Five amendments accepted against the landed WIRING packet and this
+report; the corrective packet LP-SEED-LEAF-ACCOUNTING is dispatched.
+
+1. **The wiring packet carries a completeness bug: first-certifying-leaf
+   wins.** Confirmed in the landed code (characteristic.rs:703, return
+   Ok on the first certifying leaf). A pair with disjoint curve branches
+   in different leaves certifies one branch and silently drops the rest
+   - a certified exit, no refusal, no runtime signal. The M0 wall
+   attribution stands, but the certified counts are per-first-branch and
+   the fixture coverage missed it. The corrective packet replaces
+   early-win with full leaf accounting (certified / excluded-with-
+   certificate / refused per leaf; pair aggregates the union) and adds
+   the two-branch regression fixture.
+2. **R1 hoisting re-scoped.** The per-leaf face solves solve DIFFERENT
+   problems (leaf-boundary crossings, mostly interior to [0,1]^4 - the
+   seeds for curves never touching the domain boundary); a pair-level
+   solve restricted to a leaf is not a substitute and is generally empty.
+   What is pair-invariant is the SETUP (cleared-denominator forms,
+   preconditioner bases) - that is hoistable; the solves stay per leaf.
+3. **R1 target corrected; exclusion is load-bearing.** ~20 s/pair over
+   ~3.2 leaves is ~6 s/leaf - far too large for a local solve on a
+   leaf-sized domain, implying the face solve is a global-subdivision
+   search whose cost does not shrink with the box. Deduplication alone
+   buys 3.2x (~1,080 s/row), nowhere near sub-second/pair. The
+   load-bearing mechanism is leaf-scale exclusion BEFORE the face solve,
+   and its acceptance criterion is the face-solve elimination fraction.
+4. **R6 gains a third branch: no curve at all.** Hull contact is
+   conservative; a refusing pair may carry no curve. X1 is the
+   denominator question for the 16%, not a funnel question - and 4/25 vs
+   26/179 cannot distinguish the hypotheses (the interval on 4/25 spans
+   roughly 5-36%). If leaf-scale exclusion emits a CERTIFICATE, one
+   mechanism simultaneously cuts face-solve count, fixes the
+   certification-rate denominator, and answers X1. DIAG-3's
+   near-tangency branch is gated until exclusion lands: 256-start probes
+   on no-curve pairs would misread as tangency evidence.
+5. **R4 demotion is premature.** The tube collapse was measured on 4
+   certified curves - the easy ones. Newly-certifying curves (after
+   conditioning work) are by construction the ill-conditioned and
+   near-tangent cases where step control degrades; the ssi_trace wiring
+   re-evaluation trigger is rate-based (after R3 moves the rate), not
+   scale-based. R5 addition accepted: the 3,600 s figure is a LOWER
+   BOUND on the row wall (membership/emit unmeasured); the trajectory
+   table reads as a lower bound from here on.
