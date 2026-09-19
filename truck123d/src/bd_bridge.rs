@@ -16321,6 +16321,308 @@ pub mod membership {
     }
 
     // -----------------------------------------------------------------------
+    // LP-DIAG-3-NEWTON-PROBE -- the float Newton existence probe.
+    //
+    // DIAGNOSTIC ONLY. The seed stage refuses a pair when its interval
+    // predicate cannot localize a zero; this probe asks the independent
+    // question "does a zero of the pair's contact system exist in the searched
+    // box at all?" by multistart damped least squares in plain f64. A found
+    // point certifies NOTHING, feeds no certificate path and is never emitted
+    // as geometry. The probe runs only under `LOOK_NEWTON_PROBE=1`; the off
+    // path is one cached atomic load and leaves every counter untouched.
+    //
+    // The evaluated function is the pair's contact system in CLEARED POLYNOMIAL
+    // form `G~ = N_p * w_q - N_q * w_p` componentwise, built from the SAME
+    // numerator/weight control coefficients the seed stage's interval
+    // `residual_interval` (via `patch_range`) consumes. For a unit-weight pair
+    // this is exactly the adapter's rational residual `P - Q`; for positive
+    // rational weights it is the denominator-cleared form with the same zero
+    // set (judgement 4). FLOAT BY DESIGN: no interval arithmetic on this path.
+    // -----------------------------------------------------------------------
+
+    /// The cached `LOOK_NEWTON_PROBE` gate. The probe-off path is a single
+    /// relaxed atomic load; the environment is consulted once per process.
+    fn newton_probe_armed() -> bool {
+        static ARMED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ARMED.get_or_init(|| std::env::var_os("LOOK_NEWTON_PROBE").is_some())
+    }
+
+    /// LP-DIAG-3 judgement 1: the gated, class-filtered probe decision. Only the
+    /// two diagnostic refusal classes are probed; a certified, no-curve or
+    /// budget pair is never touched.
+    pub fn newton_probe_should_probe(armed: bool, code: &str) -> bool {
+        armed && matches!(code, "boundary_nontransverse" | "seed_direction_unresolved")
+    }
+
+    /// One pair's float probe outcome (judgement 3). Diagnostic only.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct NewtonProbe {
+        /// The deterministic candidate-pair ordinal.
+        pub candidate: usize,
+        /// Whether a zero was found at an interior point.
+        pub found: bool,
+        /// The best `||G~||_inf` seen (at the found point when `found`).
+        pub residual: f64,
+        /// The point achieving `residual`.
+        pub point: [f64; 4],
+        /// The Frobenius conditioning estimate `||J|| * ||J^+||` at a found
+        /// point; zero when no zero was found.
+        pub cond: f64,
+        /// The distance of a found point to the searched box's boundary; zero
+        /// when no zero was found.
+        pub bdist: f64,
+        /// The pair's broad-phase contact leaf count.
+        pub leaf_boxes: usize,
+    }
+
+    impl NewtonProbe {
+        /// The `newton_probe ...` trace body (judgement 3).
+        pub fn format(&self) -> String {
+            format!(
+                "newton_probe candidate={} found={} residual={:.6e} point={:.9},{:.9},{:.9},{:.9} cond={:.6e} bdist={:.6e}",
+                self.candidate,
+                if self.found { 1 } else { 0 },
+                self.residual,
+                self.point[0],
+                self.point[1],
+                self.point[2],
+                self.point[3],
+                self.cond,
+                self.bdist,
+            )
+        }
+    }
+
+    /// The scalar `max |w|` of one patch's weight net (at least one).
+    fn patch_weight_max(patch: &Patch) -> f64 {
+        patch
+            .weights
+            .iter()
+            .map(|w| w.abs())
+            .fold(1.0_f64, f64::max)
+    }
+
+    // DIAGNOSTIC-FLOAT: the cleared polynomial contact residual, plain f64.
+    fn cleared_residual(p: &Patch, q: &Patch, x: [f64; 4]) -> [f64; 3] {
+        let (np, wp) = (
+            patch_numerator_eval(p, x[0], x[1]),
+            patch_weight_eval(p, x[0], x[1]),
+        );
+        let (nq, wq) = (
+            patch_numerator_eval(q, x[2], x[3]),
+            patch_weight_eval(q, x[2], x[3]),
+        );
+        [
+            np[0] * wq - nq[0] * wp,
+            np[1] * wq - nq[1] * wp,
+            np[2] * wq - nq[2] * wp,
+        ]
+    }
+
+    // DIAGNOSTIC-FLOAT: the plain-f64 central-difference Jacobian.
+    fn cleared_jacobian(p: &Patch, q: &Patch, x: [f64; 4]) -> [[f64; 4]; 3] {
+        let h = 1.0e-6_f64;
+        let mut jac = [[0.0_f64; 4]; 3];
+        for axis in 0..4 {
+            let (mut lo, mut hi) = (x, x);
+            lo[axis] -= h;
+            hi[axis] += h;
+            let (fl, fh) = (cleared_residual(p, q, lo), cleared_residual(p, q, hi));
+            for row in 0..3 {
+                jac[row][axis] = (fh[row] - fl[row]) / (2.0 * h);
+            }
+        }
+        jac
+    }
+
+    /// The dense `N x N` solve (Gaussian elimination, partial pivoting).
+    /// `None` at a singular system.
+    fn solve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
+        for col in 0..N {
+            let mut pivot = col;
+            for row in (col + 1)..N {
+                if a[row][col].abs() > a[pivot][col].abs() {
+                    pivot = row;
+                }
+            }
+            if !a[pivot][col].is_finite() || a[pivot][col].abs() <= 0.0 {
+                return None;
+            }
+            a.swap(col, pivot);
+            b.swap(col, pivot);
+            for row in (col + 1)..N {
+                let factor = a[row][col] / a[col][col];
+                for k in col..N {
+                    a[row][k] -= factor * a[col][k];
+                }
+                b[row] -= factor * b[col];
+            }
+        }
+        let mut x = [0.0_f64; N];
+        for row in (0..N).rev() {
+            let mut sum = b[row];
+            for k in (row + 1)..N {
+                sum -= a[row][k] * x[k];
+            }
+            x[row] = sum / a[row][row];
+        }
+        Some(x)
+    }
+
+    /// The Frobenius conditioning estimate `||J|| * ||J^+||` of the 3x4 cleared
+    /// Jacobian at a point (judgement 3). `inf` at a rank-deficient Jacobian.
+    fn cleared_conditioning(jac: &[[f64; 4]; 3]) -> f64 {
+        let mut gram = [[0.0_f64; 3]; 3];
+        for r in 0..3 {
+            for c in 0..3 {
+                gram[r][c] = (0..4).map(|k| jac[r][k] * jac[c][k]).sum();
+            }
+        }
+        let mut inv = [[0.0_f64; 3]; 3];
+        for r in 0..3 {
+            let mut unit = [0.0_f64; 3];
+            unit[r] = 1.0;
+            let Some(col) = solve::<3>(gram, unit) else {
+                return f64::INFINITY;
+            };
+            for k in 0..3 {
+                inv[k][r] = col[k];
+            }
+        }
+        let norm_j: f64 = jac
+            .iter()
+            .flat_map(|row| row.iter())
+            .map(|v| v * v)
+            .sum::<f64>()
+            .sqrt();
+        let mut norm_p = 0.0_f64;
+        for axis in 0..4 {
+            for r in 0..3 {
+                let entry: f64 = (0..3).map(|k| jac[k][axis] * inv[k][r]).sum();
+                norm_p += entry * entry;
+            }
+        }
+        norm_j * norm_p.sqrt()
+    }
+
+    /// One start's damped-least-squares minimization of `||G~||^2` (fixed
+    /// damping schedule, at most 50 iterations, box-clamped). Deterministic.
+    fn lm_minimize(p: &Patch, q: &Patch, start: [f64; 4]) -> ([f64; 4], [f64; 3]) {
+        let mut x = start;
+        let mut f = cleared_residual(p, q, x);
+        let mut cost = f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
+        let mut lambda = 1.0e-3_f64;
+        for _ in 0..50 {
+            let jac = cleared_jacobian(p, q, x);
+            let mut normal = [[0.0_f64; 4]; 4];
+            let mut gradient = [0.0_f64; 4];
+            for r in 0..4 {
+                for c in 0..4 {
+                    let sum: f64 = (0..3).map(|k| jac[k][r] * jac[k][c]).sum();
+                    normal[r][c] = sum + if r == c { lambda } else { 0.0 };
+                }
+                gradient[r] = -(0..3).map(|k| jac[k][r] * f[k]).sum::<f64>();
+            }
+            let Some(step) = solve::<4>(normal, gradient) else {
+                lambda = (lambda * 10.0).min(1.0e10);
+                continue;
+            };
+            let mut next = x;
+            let mut moved = 0.0_f64;
+            for k in 0..4 {
+                next[k] = (x[k] + step[k]).clamp(0.0, 1.0);
+                moved = moved.max((next[k] - x[k]).abs());
+            }
+            let next_f = cleared_residual(p, q, next);
+            let next_cost = next_f[0] * next_f[0] + next_f[1] * next_f[1] + next_f[2] * next_f[2];
+            if next_cost < cost {
+                x = next;
+                f = next_f;
+                cost = next_cost;
+                lambda = (lambda * 0.1).max(1.0e-12);
+            } else {
+                lambda = (lambda * 10.0).min(1.0e10);
+            }
+            if moved <= 1.0e-14 {
+                break;
+            }
+        }
+        (x, f)
+    }
+
+    /// The multistart damped-least-squares probe of one parsed pair
+    /// (judgement 2): 256 fixed stratified starts over `[0,1]^4`, at most 50
+    /// Levenberg-Marquardt iterations each with a fixed damping schedule.
+    /// Deterministic: identical input gives identical output.
+    fn newton_probe_patches(
+        p: &Patch,
+        q: &Patch,
+        candidate: usize,
+        leaf_boxes: usize,
+    ) -> NewtonProbe {
+        let tol = 1.0e-9_f64 * patch_weight_max(p) * patch_weight_max(q);
+        let mut best = f64::INFINITY;
+        let mut best_point = [0.5_f64; 4];
+        let mut found: Option<[f64; 4]> = None;
+        for start_index in 0..256usize {
+            let mut start = [0.0_f64; 4];
+            let mut rem = start_index;
+            for axis in 0..4 {
+                start[axis] = (rem % 4) as f64 / 4.0 + 0.125;
+                rem /= 4;
+            }
+            let (x, f) = lm_minimize(p, q, start);
+            let residual_inf = f[0].abs().max(f[1].abs()).max(f[2].abs());
+            if residual_inf < best {
+                best = residual_inf;
+                best_point = x;
+            }
+            if residual_inf < tol && x.iter().all(|v| *v > 0.0 && *v < 1.0) {
+                best = residual_inf;
+                best_point = x;
+                found = Some(x);
+                break;
+            }
+        }
+        match found {
+            Some(point) => {
+                let cond = cleared_conditioning(&cleared_jacobian(p, q, point));
+                let bdist = point
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, |m, v| m.min(v.min(1.0 - v)));
+                NewtonProbe {
+                    candidate,
+                    found: true,
+                    residual: best,
+                    point,
+                    cond,
+                    bdist,
+                    leaf_boxes,
+                }
+            }
+            None => NewtonProbe {
+                candidate,
+                found: false,
+                residual: best,
+                point: best_point,
+                cond: 0.0,
+                bdist: 0.0,
+                leaf_boxes,
+            },
+        }
+    }
+
+    /// LP-DIAG-3: the public float probe entry over two recorded row sets. Used
+    /// by the required suite; the census calls the parsed-patch core directly so
+    /// it reuses the SAME parsed pair the seed stage consumed.
+    pub fn newton_probe_rows(a: &[VolumeRow], b: &[VolumeRow]) -> Option<NewtonProbe> {
+        let p = parse_rational_patch(a.first()?).ok()?;
+        let q = parse_rational_patch(b.first()?).ok()?;
+        Some(newton_probe_patches(&p, &q, 0, 0))
+    }
+
+    // -----------------------------------------------------------------------
     // LP-ADM-2I -- the certified `R^4` pair contact system census.
     //
     // The landed LP-ADM-2H projection consumes a `chart_inclusion::ContactSystem`
@@ -16610,6 +16912,15 @@ pub mod membership {
         /// LP-M2-TANGENCY-ARM: the summed conditioning cells over the consulted
         /// pairs (the Theorem-22 cost counter).
         pub tangency_conditioning_cells: usize,
+        /// LP-DIAG-3-NEWTON-PROBE: the refused pairs the float existence probe
+        /// was armed for.
+        pub newton_probe_pairs: usize,
+        /// LP-DIAG-3-NEWTON-PROBE: the probed pairs where a float zero was
+        /// found (diagnostic only, never a certificate).
+        pub newton_probe_found: usize,
+        /// LP-DIAG-3-NEWTON-PROBE: the summed broad-phase contact leaf count
+        /// over the probed pairs (the `leaf_boxes` aggregate).
+        pub newton_probe_leaf_boxes: usize,
     }
 
     /// The `CharacteristicPair` adapter over one landed patch pair: the exact
@@ -17479,6 +17790,20 @@ pub mod membership {
                             super::atlas_tangency::TangencyOutcome::CoincidentSupportUncertified => {}
                         }
                     }
+                    // LP-DIAG-3-NEWTON-PROBE: the float existence probe on the
+                    // refused pair (judgement 1). Gated on LOOK_NEWTON_PROBE=1
+                    // through one cached atomic load; when off, this branch adds
+                    // nothing to any counter. A found point is never a
+                    // certificate and is never emitted as geometry.
+                    if newton_probe_should_probe(newton_probe_armed(), code) {
+                        census.newton_probe_pairs += 1;
+                        census.newton_probe_leaf_boxes += leaves.len();
+                        let probe = newton_probe_patches(p, q, candidate_index, leaves.len());
+                        if probe.found {
+                            census.newton_probe_found += 1;
+                        }
+                        super::look_trace(&probe.format());
+                    }
                     Err(failure)
                 }
             };
@@ -18189,7 +18514,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -18229,6 +18554,9 @@ pub mod membership {
                     census.tangency_certified,
                     census.tangency_ambiguous,
                     census.tangency_conditioning_cells,
+                    census.newton_probe_pairs,
+                    census.newton_probe_found,
+                    census.newton_probe_leaf_boxes,
                 ));
             }
         }
