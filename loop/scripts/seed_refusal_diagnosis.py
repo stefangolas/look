@@ -467,7 +467,7 @@ def main() -> int:
 
     runs = []
     for index in (1, 2):
-        print(f"door run {index}/2: {ROW} (600 s cap) ...", flush=True)
+        print(f"door run {index}/2: {ROW} ({int(CEILING)} s cap) ...", flush=True)
         record = probe_row(ROW, CEILING, f"run{index}")
         runs.append(record)
         print(
