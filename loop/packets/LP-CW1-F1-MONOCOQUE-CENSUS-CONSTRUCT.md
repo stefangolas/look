@@ -18,10 +18,10 @@ crates:      [truck123d]
 needs:       [LP-ADM-2N2R2-TRANSVERSALITY-TIGHTENING]
 depends_on:  [LP-ADM-2N2R2-TRANSVERSALITY-TIGHTENING]
 write_allow:
-  - loop/scripts/cw1_f1-monocoque.py
   - loop/results/LP-CW1-F1-MONOCOQUE.json
   - corpus/ttc/MANIFEST.json
 read_allow:
+  - loop/scripts/census_row_driver.py
   - loop/results/LP-ADM-2N2R2-CENSUS.json
   - loop/results/MONOCOQUE-CENSUS-PROBE.json
   - corpus/ttc/reference/monocoque.json
@@ -30,19 +30,23 @@ anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'seed_and_project' truck123d/src/bd_bridge.rs"}
   - {id: A2, min: 1, cmd: "grep -cE 'build_monocoque' corpus/ttc/trees/f1/src/lib/monocoque.py"}
   - {id: A3, min: 1, cmd: "grep -cE 'f1/monocoque' corpus/ttc/MANIFEST.json"}
-budget:      {turns: 30, ctx_tokens: 100000}
+budget:      {turns: 14, ctx_tokens: 60000}
 ```
 
 ## Judgements
 
-1. **Harness**: the 2B recipe exactly - release build -p truck123d --locked,
-   cdylib staged as truck123d.pyd (hash recorded against the base commit),
-   serial door runs from corpus/ttc, LOOK_TRACE=1, LOOK_DOOR_TIMEOUT=600,
-   stackdump armed, ONE fresh python per run, TWO runs for the determinism
-   bookkeeping. The row script `loop/scripts/cw1_f1-monocoque.py` is the
-   landed `seed_refusal_diagnosis.py` pattern parameterized to this row -
-   write it fresh in this packet (write set is per-row: zero contention
-   across the wave).
+1. **Harness**: the committed driver - `python loop/scripts/census_row_driver.py --row f1/monocoque
+   --out loop/results/LP-CW1-F1-MONOCOQUE.json --id LP-CW1-F1-MONOCOQUE` runs the 2B recipe itself (release build via the
+   cargoq shim on PATH, cdylib staged as truck123d.pyd with sha256 + HEAD
+   recorded, serial door runs from corpus/ttc, LOOK_TRACE=1,
+   LOOK_DOOR_TIMEOUT=600, ONE fresh python per run, TWO runs) and hard-fails
+   the two-run determinism bar in code (counters bit-identical excluding
+   wall-clock keys). The driver REPORTS; the worker ADJUDICATES: counters vs
+   the acceptance rules below, facts vs reference under the reference's
+   recorded tolerances, the MANIFEST flip with evidence, RESULT. The driver
+   exits nonzero on a typed refusal and prints the full payload - never
+   retry a refusal. The driver itself is committed harness: run it, never
+   edit it.
 2. **Construct acceptance**: the door run's stdout record has ok=true, the
    recorded facts (solid count, volume, bbox) reproduce the row's reference
    facts within their recorded invariants, and NO typed refusal is present.
@@ -64,7 +68,7 @@ budget:      {turns: 30, ctx_tokens: 100000}
 
 ## Done-when
 
-1. `loop/scripts/cw1_f1-monocoque.py` committed and re-runnable by command.
+1. `loop/results/LP-CW1-F1-MONOCOQUE.json` committed (the driver's own output; the driver itself is committed harness - run it, never edit it).
 2. `loop/results/LP-CW1-F1-MONOCOQUE.json` records: wall time per run, the full
    counter set x2, the ok/facts verdict vs reference facts, the refusal
    accounting (expected: zero), and the MANIFEST flip evidence.
