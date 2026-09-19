@@ -16470,7 +16470,8 @@ pub mod membership {
     }
 
     /// The Frobenius conditioning estimate `||J|| * ||J^+||` of the 3x4 cleared
-    /// Jacobian at a point (judgement 3). `inf` at a rank-deficient Jacobian.
+    /// Jacobian at a point (judgement 3). `||J^+||_F^2 = trace((J J^T)^-1)`, so
+    /// only the Gram inverse's diagonal is needed. `inf` at rank deficiency.
     fn cleared_conditioning(jac: &[[f64; 4]; 3]) -> f64 {
         let mut gram = [[0.0_f64; 3]; 3];
         for r in 0..3 {
@@ -16478,31 +16479,17 @@ pub mod membership {
                 gram[r][c] = (0..4).map(|k| jac[r][k] * jac[c][k]).sum();
             }
         }
-        let mut inv = [[0.0_f64; 3]; 3];
+        let mut trace = 0.0_f64;
         for r in 0..3 {
             let mut unit = [0.0_f64; 3];
             unit[r] = 1.0;
             let Some(col) = solve::<3>(gram, unit) else {
                 return f64::INFINITY;
             };
-            for k in 0..3 {
-                inv[k][r] = col[k];
-            }
+            trace += col[r];
         }
-        let norm_j: f64 = jac
-            .iter()
-            .flat_map(|row| row.iter())
-            .map(|v| v * v)
-            .sum::<f64>()
-            .sqrt();
-        let mut norm_p = 0.0_f64;
-        for axis in 0..4 {
-            for r in 0..3 {
-                let entry: f64 = (0..3).map(|k| jac[k][axis] * inv[k][r]).sum();
-                norm_p += entry * entry;
-            }
-        }
-        norm_j * norm_p.sqrt()
+        let norm_j = jac.iter().flatten().map(|v| v * v).sum::<f64>().sqrt();
+        norm_j * trace.sqrt()
     }
 
     /// One start's damped-least-squares minimization of `||G~||^2` (fixed
@@ -16518,8 +16505,8 @@ pub mod membership {
             let mut gradient = [0.0_f64; 4];
             for r in 0..4 {
                 for c in 0..4 {
-                    let sum: f64 = (0..3).map(|k| jac[k][r] * jac[k][c]).sum();
-                    normal[r][c] = sum + if r == c { lambda } else { 0.0 };
+                    normal[r][c] = (0..3).map(|k| jac[k][r] * jac[k][c]).sum::<f64>()
+                        + if r == c { lambda } else { 0.0 };
                 }
                 gradient[r] = -(0..3).map(|k| jac[k][r] * f[k]).sum::<f64>();
             }
@@ -16528,10 +16515,8 @@ pub mod membership {
                 continue;
             };
             let mut next = x;
-            let mut moved = 0.0_f64;
             for k in 0..4 {
                 next[k] = (x[k] + step[k]).clamp(0.0, 1.0);
-                moved = moved.max((next[k] - x[k]).abs());
             }
             let next_f = cleared_residual(p, q, next);
             let next_cost = next_f[0] * next_f[0] + next_f[1] * next_f[1] + next_f[2] * next_f[2];
@@ -16542,9 +16527,6 @@ pub mod membership {
                 lambda = (lambda * 0.1).max(1.0e-12);
             } else {
                 lambda = (lambda * 10.0).min(1.0e10);
-            }
-            if moved <= 1.0e-14 {
-                break;
             }
         }
         (x, f)
@@ -16586,6 +16568,8 @@ pub mod membership {
         }
         match found {
             Some(point) => {
+                let f = cleared_residual(p, q, point);
+                best = f[0].abs().max(f[1].abs()).max(f[2].abs());
                 let cond = cleared_conditioning(&cleared_jacobian(p, q, point));
                 let bdist = point
                     .iter()
