@@ -139,9 +139,23 @@ DEFERRED. Key results folded into this program:
    authored): refusal rate materially zero (Runtime Recovery landed);
    sigma <= 0.3 established by the D1 reachability bound; D2 shows a deep
    tree (it does not, today); halt-on-refusal semantics implemented.
-   Assumption A3 (cheap certified point-membership oracle) is UNPROVEN in
-   this codebase — the current membership machinery is the boolean output
-   itself; c_cl is expected to be large, which weakens the lazy floor.
+   Assumption A3 is now RESOLVED by the LAZY-MACHINERY-INVENTORY survey
+   (landed a55918a9, 212 rows): a certified point classifier EXISTS
+   (MONO-5-RAY-CLASSIFY, bd_bridge.rs:10511 - ray x Bernstein root
+   isolation with outward rounding) but is allow(dead_code), never wired
+   to a boolean consumer, and heavy (worst case ~9 casts x P patches x
+   4096 leaves; P is in the thousands on engine_cover). c_cl is real
+   work, not a constant - the lazy floor is correspondingly honest, and
+   per-surface batched classification is the mitigation if lazy is ever
+   built.
+   AND the representation question is ANSWERED: trimmed-patch structure
+   EXISTS in five landed type families (TrimRow, TrimLoop/trim_clip,
+   FaceConsumption/TrimCell/RetainedCell, CarrierTrimDomain/Atom/
+   emit_kept, SurfaceRegion/TrimClassPort) - the only gap is the census
+   VolumeRow itself. The lazy architecture re-prices from
+   representation-first to a REPRESENTATION-BRIDGING step (census rows ->
+   trim-carrying types) plus seven extends with named fragments; zero
+   components require new theory.
 
 ## 8. Megastructure ROI: the dark code is pre-paid implementation
 
