@@ -209,3 +209,59 @@ report; the corrective packet LP-SEED-LEAF-ACCOUNTING is dispatched.
    scale-based. R5 addition accepted: the 3,600 s figure is a LOWER
    BOUND on the row wall (membership/emit unmeasured); the trajectory
    table reads as a lower bound from here on.
+
+
+## 9. Addendum — owner review round 4 (theory corrections; the formal statement rebuilt)
+
+1. **D4 typecheck failure accepted.** G is 3 equations in 4 unknowns;
+   Krawczyk certifies existence/uniqueness only for SQUARE systems. A
+   seed is redefined as (box, slicing constraint): the gauge fixes the
+   underdetermination, the sliced 3x3 system is what the regularity
+   condition and preconditioner apply to, and the dovetail's canonical
+   direction is the gauge selector. The definition, the packets, and the
+   report now say so.
+2. **The polish failure is a METHOD DEFECT, pre-registered as the fourth
+   and leading branch.** Plain point-Newton on a 3x4 system either
+   inverts a rank-deficient minor or diverges - failing on every sampled
+   start is the expected behavior of the wrong algorithm, not evidence
+   about conditioning or tangency. DIAG-3's damped least-squares will
+   likely find zeros where the polish found none, and that result must
+   NOT be read as 'conditioning is fine, so tangency'. Four branches
+   now: method defect (cheapest fix), conditioning, near-tangency,
+   no-curve.
+3. **The dovetail grid is redundant post-wiring and is the deletion R1
+   should have centered.** The face solve certifies boundary crossings -
+   those crossings ARE curve points, i.e. proposals by construction.
+   Brute-force re-deriving them with 24 x 9^4 = 157k evaluations per
+   leaf is the full-box-seeding mistake one level down. The centered
+   fix: crossings -> gauge-fixed polish/Krawczyk directly; grid deleted.
+   The 20 s/pair splits between face solve and grid in an unknown ratio;
+   only the measured split (DIAG-1 counters at leaf granularity) sizes
+   the two deletions.
+4. **The certificate is about a different system than the one being
+   probed.** G is rational; interval Newton and conditioning numbers
+   belong to the cleared polynomial form G~ = N_p*w_q - N_q*w_p (same
+   zero set, w > 0). RES-POLY's clearing is a PREREQUISITE for
+   meaningful conditioning measurement, not a tuning knob: DIAG-3 is
+   amended to probe G~ (or its results are explicitly marked
+   non-transferable to the cleared world).
+5. **The completeness claim has no live mechanism.** Face-crossing seeds
+   cover only components crossing a leaf boundary; a component interior
+   to a leaf is invisible to the face solve (the loop problem), and the
+   loop-free prune has zero real-geometry hits - it has never certified
+   loop-freeness. The honest completeness target: certified seeds for
+   every component crossing d(B), PLUS a certified loop-freeness
+   statement per leaf - the latter is MISSING machinery, booked as the
+   deepest gap.
+6. **Smaller corrections adopted:** the pair-level disjunct is a genuine
+   dichotomy (certified seeds for every component, or certified
+   emptiness of the WHOLE cover - per-leaf emptiness alone certifies
+   nothing pair-level); exclusion-as-implemented is the loop-free prune
+   and its zero hit rate makes R1's load-bearing bullet a conjecture
+   until measured on leaf boxes; the transversality floor's status
+   (certified sigma_min bound vs sampled estimate) must be checked -
+   it determines whether the near-tangency branch is already dead by
+   construction among transversal pairs; N_cells was undefined and the
+   leaf-decomposition cost (per candidate pair, not per transversal
+   pair) was missing from T_row - both added to the unmeasured-term
+   list with membership/emit.
