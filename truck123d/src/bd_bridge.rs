@@ -16405,6 +16405,47 @@ pub mod membership {
         )
     }
 
+    /// LP-SEED-LEAF-ACCOUNTING: the per-pair leaf-accounting diagnostic. The
+    /// landed [`SeedDiag`] shape and its renderers stay byte-identical (the
+    /// LP-ADM-2P / LP-DIAG-1 contract), so the leaf counts ride alongside as
+    /// their own line: every pair's outcome plus how its consumed leaves ended
+    /// (`certified` / `excluded_certified` / `refused`), emitted immediately as
+    /// the pair completes so a killed run keeps every line.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct LeafDiag {
+        /// The deterministic candidate-pair ordinal in the CT-200 traversal.
+        pub candidate: usize,
+        /// The stable pair-outcome code: `certified` or the typed
+        /// `SeedRefusal::code` (`no_contact_curve` for an all-certified-empty
+        /// pair).
+        pub code: &'static str,
+        /// The contact leaf boxes consumed.
+        pub leaves: usize,
+        /// The leaves that produced a certified seed.
+        pub certified: usize,
+        /// The leaves certified empty (a certificate, not a skip).
+        pub excluded_certified: usize,
+        /// The leaves that refused typed.
+        pub refused: usize,
+        /// The measured seed-stage wall elapsed of this pair, in microseconds.
+        pub elapsed_us: u64,
+    }
+
+    /// LP-SEED-LEAF-ACCOUNTING: renders a [`LeafDiag`] as the
+    /// `seed_leaf_diag ...` trace body.
+    pub fn format_leaf_diag(diag: &LeafDiag) -> String {
+        format!(
+            "seed_leaf_diag candidate={} code={} leaves={} certified={} excluded_certified={} refused={} elapsed_us={}",
+            diag.candidate,
+            diag.code,
+            diag.leaves,
+            diag.certified,
+            diag.excluded_certified,
+            diag.refused,
+            diag.elapsed_us
+        )
+    }
+
     /// LP-DIAG-1: one `stage_*` wall-clock boundary of the pair census.
     /// `begin_us` and `end_us` are microseconds since the census started, so
     /// the emitted sequence is monotonic. A stage that does not run is recorded
@@ -16535,6 +16576,18 @@ pub mod membership {
         /// exclusion/prune rejected before the directions ran (a leaf box the
         /// contact curve does not cross is provably empty at leaf scale).
         pub seed_leaf_excluded: usize,
+        /// LP-SEED-LEAF-ACCOUNTING: the leaves whose empty verdict carried the
+        /// inclusion-function certificate (`0 not-in F(leaf)`), the honest
+        /// numerator of the leaf-scale exclusion fraction.
+        pub seed_leaf_excluded_certified: usize,
+        /// LP-SEED-LEAF-ACCOUNTING: the leaves whose seed attempt refused typed
+        /// without a certificate.
+        pub seed_leaf_refused: usize,
+        /// LP-SEED-LEAF-ACCOUNTING: the pairs whose every leaf certified empty,
+        /// resolved typed as `no_contact_curve` (X1). These are NOT seed
+        /// refusals, so they are counted separately from `seed_refused` and the
+        /// certification-rate denominator stays honest.
+        pub seed_no_curve_pairs: usize,
         /// LP-DIAG-1: the runtime seed-prune consultations: the seed-stage
         /// pairs that reached the loop-free early exit. A pair refused
         /// `boundary_nontransverse` never consults the prune and is not
@@ -17262,13 +17315,20 @@ pub mod membership {
             let seed_begin = micros_since(started, std::time::Instant::now());
             emit_stage("stage_seed_begin", seed_begin, seed_begin);
             let seed_clock = std::time::Instant::now();
-            // LP-SEED-DOMAIN-WIRING: the seed attempt runs per certified
-            // broad-phase leaf box (absolute pair parameters) instead of once on
-            // the full `[0,1]^4`; the first leaf that certifies wins.
+            // LP-SEED-DOMAIN-WIRING / LP-SEED-LEAF-ACCOUNTING: the seed attempt
+            // runs per certified broad-phase leaf box (absolute pair
+            // parameters) with FULL LEAF ACCOUNTING -- no early win. The
+            // leaf-scale exclusion certificate runs BEFORE the leaf's face
+            // solve, so most contact-candidate leaves never pay one.
             let leaves4 = leaf_boxes4(&leaves);
             let seeded = super::atlas_tangent_tube::characteristic::seed_pair_over_leaves(
                 &leaves4,
                 |leaf| {
+                    if let Some(empty) =
+                        super::atlas_tangent_tube::characteristic::leaf_exclusion(&adapter, leaf)
+                    {
+                        return Ok(empty);
+                    }
                     super::atlas_tangent_tube::characteristic::seed_pair(
                         &adapter,
                         leaf,
@@ -17284,11 +17344,13 @@ pub mod membership {
                 Ok((seeds, leaf_census)) => {
                     census.seed_leaf_boxes += leaf_census.seed_leaf_boxes;
                     census.seed_leaf_excluded += leaf_census.seed_leaf_excluded;
+                    census.seed_leaf_excluded_certified += leaf_census.seed_leaf_excluded_certified;
+                    census.seed_leaf_refused += leaf_census.seed_leaf_refused;
                     census.seed_certified_pairs += 1;
                     census.seed_elapsed_us_certified_total += seed_elapsed;
                     // A certified seed set reached the loop-free early exit.
                     census.seed_prune_consults += 1;
-                    census.seed_diags.push(TimedSeedDiag {
+                    let timed = TimedSeedDiag {
                         diag: SeedDiag {
                             candidate: candidate_index,
                             code: "certified",
@@ -17301,17 +17363,45 @@ pub mod membership {
                                 + leaf_census.seeds.critical_seed_boxes_expanded,
                         },
                         elapsed_us: seed_elapsed,
-                    });
+                    };
+                    // LP-SEED-LEAF-ACCOUNTING judgement 5: emit the pair's diag
+                    // lines IMMEDIATELY as the pair completes (the census-end
+                    // emission lost every diag on a killed run).
+                    super::look_trace(&format_seed_diag_with_elapsed(&timed));
+                    super::look_trace(&format_leaf_diag(&LeafDiag {
+                        candidate: candidate_index,
+                        code: "certified",
+                        leaves: leaf_census.seed_leaf_boxes,
+                        certified: leaf_census.seed_leaf_certified,
+                        excluded_certified: leaf_census.seed_leaf_excluded_certified,
+                        refused: leaf_census.seed_leaf_refused,
+                        elapsed_us: seed_elapsed,
+                    }));
+                    census.seed_diags.push(timed);
                     Ok(seeds)
                 }
                 Err(failure) => {
                     census.seed_leaf_boxes += failure.census.seed_leaf_boxes;
                     census.seed_leaf_excluded += failure.census.seed_leaf_excluded;
-                    census.seed_refused += 1;
-                    census.seed_refused_pairs += 1;
+                    census.seed_leaf_excluded_certified +=
+                        failure.census.seed_leaf_excluded_certified;
+                    census.seed_leaf_refused += failure.census.seed_leaf_refused;
                     census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();
-                    *census.seed_codes.entry(code).or_insert(0) += 1;
+                    // LP-SEED-LEAF-ACCOUNTING judgement 1/2: an all-certified-
+                    // empty pair is a typed NO-CURVE pair, not a seed refusal,
+                    // so it stays out of the refusal counters and the
+                    // certification-rate denominator (X1).
+                    if matches!(
+                        &failure.refusal,
+                        super::atlas_tangent_tube::characteristic::SeedRefusal::NoContactCurve
+                    ) {
+                        census.seed_no_curve_pairs += 1;
+                    } else {
+                        census.seed_refused += 1;
+                        census.seed_refused_pairs += 1;
+                        *census.seed_codes.entry(code).or_insert(0) += 1;
+                    }
                     census.cells_loop_free_pruned += failure.census.seeds.cells_loop_free_pruned;
                     if !matches!(
                         &failure.refusal,
@@ -17321,7 +17411,7 @@ pub mod membership {
                         // was consulted before the interior solve refused.
                         census.seed_prune_consults += 1;
                     }
-                    census.seed_diags.push(TimedSeedDiag {
+                    let timed = TimedSeedDiag {
                         diag: SeedDiag {
                             candidate: candidate_index,
                             code,
@@ -17335,7 +17425,20 @@ pub mod membership {
                                 + failure.census.seeds.critical_seed_boxes_expanded,
                         },
                         elapsed_us: seed_elapsed,
-                    });
+                    };
+                    // LP-SEED-LEAF-ACCOUNTING judgement 5: per-pair-immediate
+                    // emission, so a killed run keeps every diag.
+                    super::look_trace(&format_seed_diag_with_elapsed(&timed));
+                    super::look_trace(&format_leaf_diag(&LeafDiag {
+                        candidate: candidate_index,
+                        code,
+                        leaves: failure.census.seed_leaf_boxes,
+                        certified: failure.census.seed_leaf_certified,
+                        excluded_certified: failure.census.seed_leaf_excluded_certified,
+                        refused: failure.census.seed_leaf_refused,
+                        elapsed_us: seed_elapsed,
+                    }));
+                    census.seed_diags.push(timed);
                     // LP-M2-TANGENCY-ARM: the tightened transversality test
                     // refused `boundary_nontransverse` (the ambiguous outcome),
                     // so the tangency leaf is consulted. The leaf is additive
@@ -18086,7 +18189,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -18115,6 +18218,11 @@ pub mod membership {
                     census.seed_refused_pairs,
                     census.seed_elapsed_us_certified_total,
                     census.seed_elapsed_us_refused_total,
+                    census.seed_leaf_boxes,
+                    census.seed_leaf_excluded,
+                    census.seed_leaf_excluded_certified,
+                    census.seed_leaf_refused,
+                    census.seed_no_curve_pairs,
                     census.seed_prune_consults,
                     format_seed_codes(&census.seed_codes),
                     census.tangency_separated,
@@ -18122,9 +18230,6 @@ pub mod membership {
                     census.tangency_ambiguous,
                     census.tangency_conditioning_cells,
                 ));
-                for diag in &census.seed_diags {
-                    super::look_trace(&format_seed_diag_with_elapsed(diag));
-                }
             }
         }
         if sigma < TRANSVERSALITY_MIN {
