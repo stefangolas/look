@@ -632,6 +632,105 @@ pub fn seed_pair<P: CharacteristicPair>(
 }
 
 // ---------------------------------------------------------------------------
+// LP-SEED-DOMAIN-WIRING -- seeding over the broad-phase contact leaf boxes.
+// ---------------------------------------------------------------------------
+
+/// LP-SEED-DOMAIN-WIRING: the per-pair leaf-domain seed census. The broad-phase
+/// already localizes each candidate pair's contact curve to a handful of
+/// certified de Casteljau leaf boxes (`bd_bridge::hull_contact_leaf_boxes`);
+/// this counts how the seed stage consumed them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LeafSeedCensus {
+    /// The contact leaf boxes consumed by the seed stage.
+    pub seed_leaf_boxes: usize,
+    /// The leaves the seed stage's own exclusion/prune rejected before the
+    /// directions ran: at leaf scale a box the contact curve does not cross is
+    /// provably empty where the full box never was.
+    pub seed_leaf_excluded: usize,
+    /// The leaves that yielded a certified seed.
+    pub seed_leaf_certified: usize,
+    /// The 2N2 seed census summed over the consumed leaves.
+    pub seeds: SeedCensus,
+}
+
+/// LP-SEED-DOMAIN-WIRING: the pair-level refusal of the leaf-domain seed stage
+/// together with the leaf census that produced it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeafSeedFailure {
+    /// The typed pair-level refusal.
+    pub refusal: SeedRefusal,
+    /// The leaf census.
+    pub census: LeafSeedCensus,
+}
+
+/// LP-SEED-DOMAIN-WIRING: seeds one pair over the broad-phase's certified
+/// contact leaf boxes.
+///
+/// Runs the unchanged 2N2 seed attempt on each leaf box (the `ParamCell`
+/// intervals are absolute pair parameters, so `seed_one` both receives and
+/// returns ABSOLUTE `(u, v, s, t)` coordinates -- no affine map is applied)
+/// until a seed certifies. A leaf whose attempt certifies an empty set (the
+/// loop-free prune rejected it before the directions ran) increments
+/// [`LeafSeedCensus::seed_leaf_excluded`]. If no leaf certifies, the pair
+/// refuses [`SeedRefusal::SeedDirectionUnresolved`] (all leaves exhausted
+/// without a certificate). An empty leaf slice therefore refuses without
+/// calling `seed_one` at all -- no direction runs.
+///
+/// The certificate is unchanged: Krawczyk remains the sole admission
+/// certificate and the leaf boxes are the same certified de Casteljau boxes the
+/// broad-phase already uses, so seeding on a sub-box is the same certificate
+/// over a smaller domain. A pair the full-box search certified is re-certified
+/// by at least one leaf containing its zero.
+// H-3 same-line opt-out: the typed refusal deliberately carries the leaf census
+// (the packet's observability contract), so a refused pair still reports its
+// consumed/excluded leaf classes; boxing it would move the public shape for a
+// size lint.
+#[allow(clippy::result_large_err)]
+pub fn seed_pair_over_leaves(
+    leaves: &[Box4],
+    mut seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
+) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
+    let mut census = LeafSeedCensus::default();
+    for leaf in leaves {
+        census.seed_leaf_boxes += 1;
+        match seed_one(leaf) {
+            Ok(set) => {
+                accumulate_seed_census(&mut census.seeds, &set.census);
+                if set.boundary.is_empty() && set.critical.is_empty() {
+                    // The loop-free prune certified the leaf empty before any
+                    // direction ran: a leaf-scale exclusion.
+                    census.seed_leaf_excluded += 1;
+                    continue;
+                }
+                census.seed_leaf_certified += 1;
+                return Ok((set, census));
+            }
+            Err(failure) => {
+                accumulate_seed_census(&mut census.seeds, &failure.census);
+            }
+        }
+    }
+    Err(LeafSeedFailure {
+        refusal: SeedRefusal::SeedDirectionUnresolved,
+        census,
+    })
+}
+
+/// Adds the fields of `source` into `target` componentwise.
+fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
+    target.faces_solved += source.faces_solved;
+    target.boundary_seeds += source.boundary_seeds;
+    target.edge_corner_admitted += source.edge_corner_admitted;
+    target.boundary_nontransverse += source.boundary_nontransverse;
+    target.cells_loop_free_pruned += source.cells_loop_free_pruned;
+    target.directions_tried += source.directions_tried;
+    target.critical_seed_boxes_expanded += source.critical_seed_boxes_expanded;
+    target.critical_seed_boxes_minors += source.critical_seed_boxes_minors;
+    target.critical_seeds += source.critical_seeds;
+    target.rank_floor_witnesses += source.rank_floor_witnesses;
+}
+
+// ---------------------------------------------------------------------------
 // The boundary face solve.
 // ---------------------------------------------------------------------------
 
