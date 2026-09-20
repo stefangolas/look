@@ -4046,3 +4046,10 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - Disk C: 12.1 GB this cycle (above the 8 GB floor, below the 15 GB goal); RAM 3.7 GB (above the floor).
 - RG-23-CERTIFIED-ENTRY-WIRING / RG-9-REFLECT-SOLID-PRODUCTION / CORPUS-WAVE-3-EXTRACTION remain packetless (authoring or a row drop).
 - The 17 needs-satisfied BLOCKED rows (5 CW1 + 5 W2 + 6 W3) are owner-HELD pending cap re-scale from measured stage walls + the dispatcher fix; do NOT flip READY. BG-CK-SPLINE-CENSUS is CANCELLED BY OWNER.
+
+## [operator 2026-09-20T01:41Z] carried (measurement refresh)
+- Machine health below the charter floors this cycle: free RAM **2.66 GB** (< 3 GB floor - cargoq holds jobs below 3 GB) and disk C: **11.2 GB** (< 15 GB goal, > 8 GB floor). START FROM: `python loop/slot_status.py`; `Get-PSDrive C`; `loop/cargoq/server.log`. Owner action: trim resident apps / run the janitor.
+- FHC-G16-ADMISSION-PAIRS-NARROW still `DONE_WITH_SPEC_GAP` (slot 0, RESULT at `loop/slots/0/wt/RESULT.json`, no worker commit) -> not landable under any privilege; adjudication owed (prior escalation 2026-09-16T18:26Z).
+- RG-23-CERTIFIED-ENTRY-WIRING / RG-9-REFLECT-SOLID-PRODUCTION / CORPUS-WAVE-3-EXTRACTION remain packetless (registry `packet: ""`; no `loop/packets/*.md`) -> authoring or a row drop. START FROM: `loop/PACKETS.jsonl` (grep the three ids).
+- The 17 needs-satisfied BLOCKED rows (5 CW1 + 5 W2 + 6 W3) remain owner-HELD pending cap re-scale + the dispatcher fix; do NOT flip READY. BG-CK-SPLINE-CENSUS is CANCELLED BY OWNER.
+- RESOLVED since the prior cycle: LP-HARN-3-DISPATCH-BRIEF (landed ad681b38) and slot 7's LP-DIAG-2 api_unavailable STOP (packet amended at 6e40edf3, re-dispatched to slot 10).
