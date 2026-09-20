@@ -213,6 +213,14 @@ one full verify per wave at composed HEAD.
 3. Author + dispatch W1 ∥ W2 on the S1 base.
 4. Read G2′ histogram + G5 yield → author Wave II packets that the numbers
    justify; G4 (LOOK_NEWTON_PROBE, already landed) picks gates-vs-SCT.
+   **AMENDED 2026-09-20, owner directive: Wave II ships without readout
+   gating.** All four Wave II packets are authored pre-readout (the ~300-550
+   LOC per packet with every device landed makes full authoring cheaper than
+   the calendar time of gated census runs; the census readout steps in §6.2
+   become optional evidence, not dispatch prerequisites). The sequencing that
+   survives is write-set arithmetic only: II.1 after W2 lands (its
+   hull_gate.rs substrate), II.3 → II.4 (shared characteristic.rs leaf
+   pipeline), II.2 free-running.
 5. Wave III per §2; re-run monocoque, then engine_cover once, against the
    model's prediction (analysis-first: the prediction precedes the run).
 

@@ -748,7 +748,11 @@ def main():
     # only used to catch a typo'd package name before we spend a build on it.
     for c in pkt['crates']:
         probe = v.wt / 'vendor' / 'truck' / c / 'Cargo.toml'
-        if c != 'look' and not probe.is_file():
+        # Top-level crates (e.g. truck123d) live at the workspace root, not
+        # under vendor/truck - the LP-wave packets landed through scoped
+        # checks only, so this probe never met one until 2026-09-20.
+        top = v.wt / c / 'Cargo.toml'
+        if c != 'look' and not probe.is_file() and not top.is_file():
             sys.exit(f"packet names crate '{c}' but {probe} does not exist")
     crate_names = list(pkt['crates'])
     # Repeated as -p a -p b ... in every cargo invocation below.
