@@ -345,6 +345,20 @@ pub struct BoundaryOutcome {
     pub edge_corner_admitted: usize,
     /// The offending face index when a tangential arrival refused.
     pub nontransverse: Option<usize>,
+    /// LP-L2-FLOAT-PROPOSERS: the float `3 x 3` Newton proposals attempted over
+    /// the eight faces (the float-proposal arm's work).
+    pub face_newton_proposals: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the proposals that converged in f64.
+    pub face_newton_converged: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the converged proposals whose Krawczyk
+    /// containment did not close (a wrong proposal costs only this count).
+    pub face_newton_containment_failed: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the interval B&B nodes visited over the eight
+    /// faces (the retained fallback arm's work).
+    pub face_interval_nodes: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the faces whose fallback B&B hit
+    /// [`CharacteristicConfig::max_nodes`] before exhausting.
+    pub face_interval_capped: usize,
 }
 
 /// The recorded outcome of the interior critical solve and its dovetail.
@@ -412,6 +426,24 @@ pub struct SeedCensus {
     /// [`LeafSeedCensus::seed_leaf_excluded_certified`].
     #[serde(default)]
     pub leaf_excluded_certified: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the float `3 x 3` Newton proposals attempted over
+    /// the face solves (the float arm's work).
+    #[serde(default)]
+    pub face_newton_proposals: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the proposals that converged in f64.
+    #[serde(default)]
+    pub face_newton_converged: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the converged proposals whose Krawczyk
+    /// containment did not close.
+    #[serde(default)]
+    pub face_newton_containment_failed: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the interval B&B nodes visited by the face solves
+    /// (the fallback arm's work).
+    #[serde(default)]
+    pub face_interval_nodes: usize,
+    /// LP-L2-FLOAT-PROPOSERS: the faces whose fallback B&B hit the node cap.
+    #[serde(default)]
+    pub face_interval_capped: usize,
 }
 
 /// The canonical dovetail direction order (spec §5.6.2): `e_1..e_4`, then the
@@ -480,6 +512,11 @@ pub fn boundary_seeds<P: CharacteristicPair>(
     let mut raw: Vec<BoundarySeed> = Vec::new();
     let mut faces_solved = 0usize;
     let mut nontransverse: Option<usize> = None;
+    let mut face_newton_proposals = 0usize;
+    let mut face_newton_converged = 0usize;
+    let mut face_newton_containment_failed = 0usize;
+    let mut face_interval_nodes = 0usize;
+    let mut face_interval_capped = 0usize;
     for face in 0..8usize {
         let axis = face / 2;
         let side = face % 2;
@@ -489,7 +526,13 @@ pub fn boundary_seeds<P: CharacteristicPair>(
             cell[axis][1]
         };
         faces_solved += 1;
-        match solve_face(pair, cell, axis, fixed, config) {
+        let (solved, face_census) = solve_face_counted(pair, cell, axis, fixed, config);
+        face_newton_proposals += face_census.newton_proposals;
+        face_newton_converged += face_census.newton_converged;
+        face_newton_containment_failed += face_census.newton_containment_failed;
+        face_interval_nodes += face_census.interval_nodes;
+        face_interval_capped += face_census.interval_capped;
+        match solved {
             FaceSolve::Root { point, domain } => {
                 raw.push(BoundarySeed {
                     face,
@@ -554,6 +597,11 @@ pub fn boundary_seeds<P: CharacteristicPair>(
         faces_solved,
         edge_corner_admitted,
         nontransverse,
+        face_newton_proposals,
+        face_newton_converged,
+        face_newton_containment_failed,
+        face_interval_nodes,
+        face_interval_capped,
     }
 }
 
@@ -744,6 +792,11 @@ fn seed_pair_inner<P: CharacteristicPair>(
     census.faces_solved = boundary.faces_solved;
     census.boundary_seeds = boundary.seeds.len();
     census.edge_corner_admitted = boundary.edge_corner_admitted;
+    census.face_newton_proposals = boundary.face_newton_proposals;
+    census.face_newton_converged = boundary.face_newton_converged;
+    census.face_newton_containment_failed = boundary.face_newton_containment_failed;
+    census.face_interval_nodes = boundary.face_interval_nodes;
+    census.face_interval_capped = boundary.face_interval_capped;
     if let Some(face) = boundary.nontransverse {
         census.boundary_nontransverse = 1;
         return Err(SeedFailure {
@@ -986,6 +1039,11 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.critical_seeds += source.critical_seeds;
     target.rank_floor_witnesses += source.rank_floor_witnesses;
     target.leaf_excluded_certified += source.leaf_excluded_certified;
+    target.face_newton_proposals += source.face_newton_proposals;
+    target.face_newton_converged += source.face_newton_converged;
+    target.face_newton_containment_failed += source.face_newton_containment_failed;
+    target.face_interval_nodes += source.face_interval_nodes;
+    target.face_interval_capped += source.face_interval_capped;
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,6 +1059,121 @@ pub enum FaceSolve {
     Nontransverse,
     /// No root on this face.
     None,
+}
+
+/// LP-L2-FLOAT-PROPOSERS: the per-face float-proposal / interval-decision split
+/// census. The float Newton only ever proposes a box; `krawczyk3` +
+/// `krawczyk_certifies` decides. A wrong proposal costs one failed containment
+/// check and can never produce a false certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FaceSolveCensus {
+    /// The float `3 x 3` Newton proposals attempted.
+    pub newton_proposals: usize,
+    /// The proposals that converged in f64.
+    pub newton_converged: usize,
+    /// The converged proposals whose Krawczyk containment did not close.
+    pub newton_containment_failed: usize,
+    /// The interval B&B nodes visited by the fallback arm.
+    pub interval_nodes: usize,
+    /// Whether the fallback arm hit the node cap before exhausting.
+    pub interval_capped: usize,
+    /// The wall time of the float-proposal arm, microseconds.
+    pub newton_us: u64,
+    /// The wall time of the interval fallback arm, microseconds.
+    pub interval_us: u64,
+}
+
+/// Solves one codimension-1 face with the "float proposes, interval decides"
+/// split (LP-L2-FLOAT-PROPOSERS): a `3 x 3` plain-f64 Newton proposes from
+/// canonical free-box seeds, and the landed interval Krawczyk certificate
+/// decides. Exposed so the LP-L2 suite can assert the split on one face in
+/// isolation; the certified result is bit-identical to [`solve_face_interval`].
+pub fn solve_face<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    axis: usize,
+    fixed: f64,
+    config: CharacteristicConfig,
+) -> FaceSolve {
+    solve_face_counted(pair, cell, axis, fixed, config).0
+}
+
+/// LP-L2-FLOAT-PROPOSERS: [`solve_face`] with the split census. The float arm
+/// runs first; if no proposal certifies, the unchanged interval B&B
+/// ([`solve_face_interval`]) runs as the exhaustion-completeness fallback and
+/// the host of the tangency classifier.
+pub fn solve_face_counted<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    axis: usize,
+    fixed: f64,
+    config: CharacteristicConfig,
+) -> (FaceSolve, FaceSolveCensus) {
+    let free = free_axes3(axis);
+    let initial = free.map(|a| {
+        [
+            cell[a][0] - config.face_margin,
+            cell[a][1] + config.face_margin,
+        ]
+    });
+    let mut census = FaceSolveCensus::default();
+
+    let newton_clock = std::time::Instant::now();
+    let mut whole_box_tried = false;
+    for start in face_seed_starts(&initial) {
+        census.newton_proposals += 1;
+        let Some(proposal) = face_polish(pair, axis, fixed, &free, start) else {
+            continue;
+        };
+        census.newton_converged += 1;
+        let root = point4_free(axis, fixed, &free, &proposal);
+        if !point_in_domain(&root, cell) {
+            continue;
+        }
+        // The certificate decides. The whole free box is tried first: it is the
+        // depth-0 node the interval arm would test, so a fixture the interval
+        // arm certifies at depth 0 keeps a bit-identical enclosure. The landed
+        // radius ladder (the `polish` / `box_around` pattern) follows.
+        let mut candidates: Vec<[Interval; 3]> = Vec::with_capacity(4);
+        if !whole_box_tried {
+            whole_box_tried = true;
+            candidates.push(initial);
+        }
+        for radius in [1.0e-6_f64, 1.0e-4, 1.0e-2] {
+            if let Some(domain) = box_around(&root, radius, cell) {
+                candidates.push(free_box3(&domain, &free));
+            }
+        }
+        for free_box in candidates {
+            let full = full_box4(axis, fixed, &free, &free_box);
+            let jacobian = pair.jacobian(&full);
+            let minor = free_minor3(&jacobian, &free);
+            let center = pair.residual_interval(&degenerate_box4(axis, fixed, &free, &free_box));
+            let certified = krawczyk3(&center, &minor, &free_box)
+                .filter(|image| krawczyk_certifies(image, &free_box))
+                .and_then(|image| {
+                    let point = certified_point4(axis, fixed, &free, &image);
+                    if point_in_domain(&point, cell) {
+                        let domain = certified_domain4(axis, fixed, &free, &image);
+                        Some(FaceSolve::Root { point, domain })
+                    } else {
+                        None
+                    }
+                });
+            if let Some(solved) = certified {
+                census.newton_us = newton_clock.elapsed().as_micros() as u64;
+                return (solved, census);
+            }
+            census.newton_containment_failed += 1;
+        }
+    }
+    census.newton_us = newton_clock.elapsed().as_micros() as u64;
+
+    let (solved, interval) = solve_face_interval(pair, cell, axis, fixed, config);
+    census.interval_nodes = interval.interval_nodes;
+    census.interval_capped = interval.interval_capped;
+    census.interval_us = interval.interval_us;
+    (solved, census)
 }
 
 /// Solves one codimension-1 face by a bounded certified branch-and-bound over
@@ -1019,13 +1192,13 @@ pub enum FaceSolve {
 /// sharing a pair-level verdict restricted to a leaf would be unsound. Nothing
 /// is hoisted; leaf-scale exclusion (above) is the only saving, exactly as the
 /// stop condition prescribes.
-pub fn solve_face<P: CharacteristicPair>(
+pub fn solve_face_interval<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
     axis: usize,
     fixed: f64,
     config: CharacteristicConfig,
-) -> FaceSolve {
+) -> (FaceSolve, FaceSolveCensus) {
     let free = free_axes3(axis);
     let mut queue: Vec<([Interval; 3], u32)> = Vec::new();
     let initial = free.map(|a| {
@@ -1036,8 +1209,10 @@ pub fn solve_face<P: CharacteristicPair>(
     });
     queue.push((initial, 0));
     let mut visited = 0usize;
+    let clock = std::time::Instant::now();
+    let mut outcome = FaceSolve::None;
 
-    while visited < config.max_nodes {
+    'branch_and_bound: while visited < config.max_nodes {
         let Some((free_box, depth)) = queue.pop() else {
             break;
         };
@@ -1059,7 +1234,8 @@ pub fn solve_face<P: CharacteristicPair>(
                 let point = certified_point4(axis, fixed, &free, &image);
                 if point_in_domain(&point, cell) {
                     let domain = certified_domain4(axis, fixed, &free, &image);
-                    return FaceSolve::Root { point, domain };
+                    outcome = FaceSolve::Root { point, domain };
+                    break 'branch_and_bound;
                 }
             }
         }
@@ -1071,7 +1247,8 @@ pub fn solve_face<P: CharacteristicPair>(
         if width <= config.tangency_width
             && face_tangency_evidence(pair, &full, axis, config.tangency_test_depth)
         {
-            return FaceSolve::Nontransverse;
+            outcome = FaceSolve::Nontransverse;
+            break 'branch_and_bound;
         }
         if depth >= config.max_depth || width <= config.min_width {
             continue;
@@ -1082,7 +1259,78 @@ pub fn solve_face<P: CharacteristicPair>(
         queue.push((high, depth + 1));
         queue.push((low, depth + 1));
     }
-    FaceSolve::None
+
+    let mut census = FaceSolveCensus::default();
+    census.interval_nodes = visited;
+    census.interval_capped = usize::from(visited >= config.max_nodes && !queue.is_empty());
+    census.interval_us = clock.elapsed().as_micros() as u64;
+    (outcome, census)
+}
+
+/// LP-L2-FLOAT-PROPOSERS: the `3 x 3` plain-f64 Newton polish of the face
+/// system at a fixed coordinate. It mirrors the landed `polish` (`4 x 4`,
+/// interior): f64 residual from the pair's point evaluator, the f64 free
+/// `3 x 3` minor of the point Jacobian, the generic float inverse, at most 64
+/// iterations. The result is a PROPOSAL only.
+fn face_polish<P: CharacteristicPair>(
+    pair: &P,
+    axis: usize,
+    fixed: f64,
+    free: &[usize; 3],
+    start: [f64; 3],
+) -> Option<[f64; 3]> {
+    let mut point = start;
+    for _ in 0..64 {
+        let full = point4_free(axis, fixed, free, &point);
+        let value = pair.residual(full);
+        let jacobian = point_jacobian(pair, full);
+        let minor = free_minor3_point(&jacobian, free);
+        let inverse = inverse3(&minor)?;
+        let mut delta = [0.0_f64; 3];
+        for row in 0..3 {
+            for col in 0..3 {
+                delta[row] += inverse[row][col] * value[col];
+            }
+        }
+        let mut scale = 0.0_f64;
+        for coordinate in point {
+            scale = scale.max(coordinate.abs());
+        }
+        for slot in 0..3 {
+            point[slot] -= delta[slot];
+        }
+        if delta
+            .iter()
+            .all(|step| step.abs() <= 1.0e-14 * (1.0 + scale))
+        {
+            return Some(point);
+        }
+    }
+    None
+}
+
+/// LP-L2-FLOAT-PROPOSERS: the canonical float-Newton start seeds of a face free
+/// box: the free-box midpoint first, then the eight free-box corners (the
+/// analogue of the interior sample grid).
+fn face_seed_starts(free_box: &[Interval; 3]) -> Vec<[f64; 3]> {
+    let midpoint = [
+        iv_mid(free_box[0]),
+        iv_mid(free_box[1]),
+        iv_mid(free_box[2]),
+    ];
+    let mut starts = vec![midpoint];
+    for corner in 0..8usize {
+        let mut point = [0.0_f64; 3];
+        for (slot, interval) in free_box.iter().enumerate() {
+            point[slot] = if (corner >> slot) & 1 == 0 {
+                interval[0]
+            } else {
+                interval[1]
+            };
+        }
+        starts.push(point);
+    }
+    starts
 }
 
 /// Whether the free `3 x 3` minor of the incident face excludes zero over the
@@ -1788,6 +2036,26 @@ fn degenerate_box4(axis: usize, fixed: f64, free: &[usize; 3], free_box: &[Inter
     full
 }
 
+/// LP-L2-FLOAT-PROPOSERS: the free `3`-box of a full 4-box on `free` axes.
+fn free_box3(domain: &Box4, free: &[usize; 3]) -> [Interval; 3] {
+    let mut out = [degenerate(0.0); 3];
+    for (slot, axis) in free.iter().enumerate() {
+        out[slot] = domain[*axis];
+    }
+    out
+}
+
+/// LP-L2-FLOAT-PROPOSERS: the full point with `axis` fixed and the free axes
+/// taken from the free point.
+fn point4_free(axis: usize, fixed: f64, free: &[usize; 3], point: &[f64; 3]) -> Point4 {
+    let mut full = [0.0_f64; 4];
+    full[axis] = fixed;
+    for (slot, a) in free.iter().enumerate() {
+        full[*a] = point[slot];
+    }
+    full
+}
+
 /// The certified point of a face root.
 fn certified_point4(axis: usize, fixed: f64, free: &[usize; 3], image: &[Interval; 3]) -> Point4 {
     let mut point = [0.0_f64; 4];
@@ -1811,6 +2079,18 @@ fn certified_domain4(axis: usize, fixed: f64, free: &[usize; 3], image: &[Interv
 /// The `3 x 3` free minor of a `3 x 4` Jacobian.
 fn free_minor3(jacobian: &[[Interval; 4]; 3], free: &[usize; 3]) -> [[Interval; 3]; 3] {
     let mut minor = [[degenerate(0.0); 3]; 3];
+    for row in 0..3 {
+        for (col, a) in free.iter().enumerate() {
+            minor[row][col] = jacobian[row][*a];
+        }
+    }
+    minor
+}
+
+/// LP-L2-FLOAT-PROPOSERS: the `3 x 3` float free minor of a `3 x 4` float
+/// Jacobian (the `free_minor3` mirror for the float Newton).
+fn free_minor3_point(jacobian: &[[f64; 4]; 3], free: &[usize; 3]) -> [[f64; 3]; 3] {
+    let mut minor = [[0.0_f64; 3]; 3];
     for row in 0..3 {
         for (col, a) in free.iter().enumerate() {
             minor[row][col] = jacobian[row][*a];
