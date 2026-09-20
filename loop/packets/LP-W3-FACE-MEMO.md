@@ -23,6 +23,7 @@ read_allow:
   - docs/EXCLUSION_FIRST_BUILD_SPEC.md
   - truck123d/tests/lp_s1_measurement_shim.rs
   - truck123d/tests/lp_seed_leaf_accounting.rs
+  - truck123d/src/atlas/tangent_tube.rs
 tests_required: [truck123d/tests/lp_w3_face_memo.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'fn seed_pair_over_leaves' truck123d/src/atlas/characteristic.rs"}
@@ -52,6 +53,15 @@ budget:      {turns: 26, ctx_tokens: 80000}
     certified sets are identical to the pre-packet path on every
     fixture; only wall time and the memo counters differ. The dovetail,
     contraction, and absence exits are untouched.
+5.  **Obligation-12 stitch interplay (audited 2026-09-20)**: the stitcher
+    matches fragment endpoints by certified interval enclosure
+    (`FragmentEndpoint::on_seam`, bd_bridge.rs:17813+) and carries
+    orientation in fragment-local vertex ordering - it does NOT consume
+    seed-stage face solves structurally. The memo therefore cannot
+    change what the stitcher matches (it changes only which side of a
+    shared face computes the solve). The suite asserts this: with the
+    memo on, the stitched-component counts and fragment endpoint
+    enclosures are identical to the memo-off run on the fixtures.
 5.  No new dependencies; no unsafe; no unwrap/expect outside tests;
     `vendor/truck/**` untouched.
 
