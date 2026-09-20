@@ -101,6 +101,58 @@ def rows():
 
 LANDED_RE = re.compile(r"landed [0-9a-f]{7,}")
 
+# DEFECT-3: an honest stop (the worker stopped without landing) parked the
+# slot unnoticed (2N3). A FINISHED slot whose RESULT is stop-class, whose
+# worker pid is dead and whose events are stale is re-dispatched EXACTLY like
+# the dead-dispatch class. Adjudication debt (SPEC_GAP etc.) is deliberately
+# NOT here -- those route to escalation as before.
+LANDABLE_STATUSES = {"done", "done_with_recorded_adaptation"}
+STOP_STATUSES = {
+    "stopped", "stopped_unmet_dependency", "stopped_dependency_unlanded",
+    "stopped_anchor_mismatch", "stopped_scope_guard",
+    "stopped_machinery_ambiguity", "stopped_test_fixture_wall",
+    "dependency_unlanded", "anchor_mismatch", "blocked", "owner_blocked",
+    "done_with_honest_stop", "done_with_honest_corpus_blocker",
+}
+EVENTS_STALE_SECONDS = 30 * 60
+
+
+def result_status(result):
+    """The RESULT's status token, lowercase (outcome/execution_status fallback)."""
+    if not isinstance(result, dict):
+        return None
+    for key in ("status", "outcome", "execution_status"):
+        value = result.get(key)
+        if value:
+            return str(value).strip().lower()
+    return None
+
+
+def is_landable_result(result):
+    return result_status(result) in LANDABLE_STATUSES
+
+
+def is_stop_result(result):
+    status = result_status(result)
+    if not status:
+        return False
+    return status in STOP_STATUSES or status.startswith("stopped")
+
+
+def events_age(slot_root):
+    """Seconds since the slot's events log last grew, or None when absent."""
+    try:
+        return time.time() - os.path.getmtime(
+            os.path.join(str(slot_root), "events.jsonl"))
+    except OSError:
+        return None
+
+
+def stopped_slot(result, worker_owned, age):
+    """True iff a FINISHED slot is an auto-redispatchable honest stop."""
+    return (is_stop_result(result) and not worker_owned
+            and (age is None or age > EVENTS_STALE_SECONDS))
+
 
 # ---------------------------------------------------------------------------
 # Per-packet dispatch claims (file-based, atomic via O_CREAT|O_EXCL).
@@ -198,6 +250,14 @@ def claim_live(claim):
                     rid = None
                 # Unreadable RESULT: assume it is this attempt's (hold).
                 if rid is None or rid == packet:
+                    # An honest stop is not a terminal-pending attempt: the
+                    # dispatcher re-dispatches it (DEFECT-3), so it must not
+                    # hold the claim. Every other RESULT for this packet is
+                    # pending adjudication and does.
+                    if (rid == packet and stopped_slot(
+                            rj, slot_guard.slot_owned(slot_root),
+                            events_age(slot_root))):
+                        continue
                     return True
                 # Residue from another packet: not ours, does not hold.
     pid = claim.get("pid")
@@ -642,6 +702,9 @@ def slot_states():
                    # original CT-000 sin: a heartbeat re-fork destroyed a
                    # finished, green implementation; paid again with
                    # CT-300's pending landing on 2026-09-15 00:34)
+    stopped = {}   # slot -> packet id: FINISHED, matched stop-class RESULT,
+                   # dead worker, stale events - re-dispatched like a dead
+                   # dispatch (DEFECT-3). SPEC_GAP stays in `pending`.
     for line in out.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[0] == "slot" and parts[1].isdigit():
@@ -671,17 +734,27 @@ def slot_states():
                 res = os.path.join(ROOT, "loop", "slots", parts[1],
                                    "wt", "RESULT.json")
                 res_id = None
+                rj = None
                 if os.path.isfile(res):
                     try:
                         with open(res, encoding="utf-8-sig") as f:
                             rj = json.load(f)
                         res_id = (rj.get("packet") or rj.get("id") or "")
                     except Exception:
+                        rj = None
                         res_id = "?unreadable"
                 if parts[2] == "RUNNING" or res_id == pkt:
-                    assigned.add(pkt)
-                    if parts[2] == "FINISHED" and res_id == pkt:
-                        pending[parts[1]] = pkt
+                    if (parts[2] == "FINISHED" and res_id == pkt
+                            and stopped_slot(rj, slot_guard.slot_owned(
+                                os.path.join(ROOT, "loop", "slots", parts[1])),
+                                ev_age)):
+                        # DEFECT-3: an honest stop on a dead, stale slot is
+                        # not pending adjudication - it is re-dispatched.
+                        stopped[parts[1]] = pkt
+                    else:
+                        assigned.add(pkt)
+                        if parts[2] == "FINISHED" and res_id == pkt:
+                            pending[parts[1]] = pkt
                 elif slot_guard.slot_owned(
                         os.path.join(ROOT, "loop", "slots", parts[1])):
                     # Alive worker pid or fresh cargoq wait lease: the
@@ -697,7 +770,7 @@ def slot_states():
                     # filed copy lives in loop/results/. The slot is free
                     # for THIS packet after the stale file goes.
                     dead.add(pkt)
-    return states, assigned, dead, slot_of, pending
+    return states, assigned, dead, slot_of, pending, stopped
 
 
 def main():
@@ -713,7 +786,8 @@ def main():
             max_workers = int(a.split("=")[1])
     rs = rows()
     by_id = {r["id"]: r for r in rs}
-    states, assigned, dead, slot_of, pending = slot_states()
+    states, assigned, dead, slot_of, pending, stopped = slot_states()
+    stopped_pkts = set(stopped.values())
     # Session-54 fix (paid by CFP-001 x BREP-002): the running write-set
     # came from rows with status == "RUNNING", but this program's rows stay
     # READY with the LANDED-marker-in-note convention, so every in-flight
@@ -771,16 +845,20 @@ def main():
             continue
         if r["id"] in assigned:
             continue  # already in a slot (ground truth beats row status)
-        if r["id"] in dead:
-            # A dead dispatch holds nothing (no RESULT, no code): reset is
-            # safe and the re-dispatch proceeds through the normal path.
-            # BUT reset-only RESTORES the filed RESULT.json (its semantics),
-            # so the stale file is removed AFTER the reset - otherwise the
-            # machinery resurrects the very file that marks the slot dead.
+        if r["id"] in dead or r["id"] in stopped_pkts:
+            # A dead dispatch holds nothing (no RESULT, no code); a stopped
+            # dispatch holds a stop-class RESULT. Both are reset and
+            # re-dispatched the same way (DEFECT-3). BUT reset-only RESTORES
+            # the filed RESULT.json (its semantics), so the stale file is
+            # removed AFTER the reset - otherwise the machinery resurrects
+            # the very file that marks the slot dead.
             s = slot_of.get(r["id"])
+            why = ("STOPPED (stop-class RESULT, dead worker, stale events)"
+                   if r["id"] in stopped_pkts
+                   else "DEAD dispatch (slot holds no matching RESULT)")
             if s and dry:
-                print(f"  {r['id']}: DEAD dispatch (slot {s} holds no "
-                      f"matching RESULT) - would reset + delete + redispatch")
+                print(f"  {r['id']}: {why} (slot {s}) - would reset + delete "
+                      f"+ redispatch")
                 continue
             if s:
                 reset = sh([sys.executable, os.path.join(ROOT, "loop",

@@ -29,6 +29,48 @@ def git_lines(wt, *args):
     return [l for l in res.stdout.splitlines() if l != '']
 
 
+INTEGRATION_BRANCH = 'integration/kernel-bg'
+
+
+def current_branch(wt):
+    branch = git_lines(wt, 'rev-parse', '--abbrev-ref', 'HEAD')
+    return branch[0] if branch else None
+
+
+def is_fresh_dispatch(args):
+    """True when this dispatch starts a new context (not a resume path)."""
+    return not (args.resume or args.resume_interrupted or args.session_id)
+
+
+def align_fresh_dispatch(wt, slot):
+    """Fork a fresh attempt at current integration HEAD (DEFECT-1).
+
+    A reused slot's worktree is still on the branch its previous attempt
+    committed to, so a fresh dispatch forked at that stale HEAD and silently
+    carried work the branch already had (paid: 2B/2C self-recovered, 2J caught
+    it, 2N3 needed a manual `checkout -B`). Aligning BEFORE `base_sha` is
+    captured makes every fresh attempt fork at current integration state.
+    Only called for a clean worktree on a non-resume dispatch.
+    """
+    head = git_lines(wt, 'rev-parse', '--verify', INTEGRATION_BRANCH)
+    if not head:
+        sys.exit(f"cannot align slot {slot}: {INTEGRATION_BRANCH} does not exist "
+                 "in this worktree; the integration branch must be present "
+                 "before a fresh dispatch")
+    branch = current_branch(wt)
+    if not branch or branch == 'HEAD':
+        sys.exit(f"cannot align slot {slot}: the worktree is in detached HEAD; "
+                 "new_slot.py must put it on a packet branch first")
+    res = subprocess.run(
+        ['git', '-C', str(wt), 'checkout', '-B', branch, head[0]],
+        capture_output=True, text=True, encoding='utf-8', errors='replace')
+    if res.returncode != 0:
+        sys.exit(f"cannot align slot {slot} to {INTEGRATION_BRANCH}: "
+                 f"{res.stderr.strip()}")
+    print(f"slot {slot}: {branch} aligned to {INTEGRATION_BRANCH}@{head[0][:7]} "
+          "before fork")
+
+
 def find_opencode_launcher():
     # `opencode` on this machine is an npm shim (opencode.ps1 / opencode.cmd),
     # not an exe. A .ps1 shim needs a PowerShell host to run at all, and this
@@ -426,6 +468,13 @@ def main():
     # how the 2026-09-14 CT-102 duplicate happened (worker blocked on
     # cargoq, no edits yet, looked free).
     slot_guard.refuse_if_worker_alive(slot_root, "dispatch onto")
+
+    # DEFECT-1 (stale-base fork): a reused slot's worktree still points at the
+    # branch HEAD from its last dispatch. Align it to current integration HEAD
+    # before base_sha is captured so every fresh attempt forks at current
+    # integration state by construction. Resume paths keep the branch as-is.
+    if is_fresh_dispatch(args):
+        align_fresh_dispatch(wt, args.slot)
 
     # The packet is copied into the worktree and the prompt points at it,
     # rather than being passed as the prompt itself (S2). A packet is ~9 KB
