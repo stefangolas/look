@@ -422,7 +422,8 @@ def flip_manifest(row_id):
     Shared-file discipline: the edit must change exactly that row. Any drift
     reverts the write and reports failure.
     """
-    before_text = MANIFEST.read_text(encoding="utf-8")
+    with open(MANIFEST, encoding="utf-8", newline="") as fh:
+        before_text = fh.read()
     before = json.loads(before_text)
     lines = before_text.splitlines(keepends=True)
     target = None
@@ -442,7 +443,8 @@ def flip_manifest(row_id):
     lines[target] = old_line.replace('"stage": "skipped"', '"stage": "construct"', 1)
     MANIFEST.write_text("".join(lines), encoding="utf-8", newline="")
 
-    after_text = MANIFEST.read_text(encoding="utf-8")
+    with open(MANIFEST, encoding="utf-8", newline="") as fh:
+        after_text = fh.read()
     after = json.loads(after_text)
     changed = [
         a.get("id")
