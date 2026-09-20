@@ -6882,9 +6882,32 @@ fn fold_collect<'a>(
 /// depth-1 pair keeps the landed pairwise product path bit-for-bit, and only
 /// the chained composition dispatches through the MONO-9 fold evaluator.
 fn look_trace(msg: &str) {
+    // LP-E5-PAIR-CENSUS-PAR: while a candidate pair body runs, its thread owns a
+    // capture buffer and every trace line is appended there instead of the
+    // process stream. The census flushes the per-pair buffers in candidate
+    // order after the parallel collect, which reproduces the serial byte order.
+    if PAIR_TRACE.with(|slot| {
+        if let Some(buffer) = slot.borrow_mut().as_mut() {
+            buffer.push(msg.to_string());
+            true
+        } else {
+            false
+        }
+    }) {
+        return;
+    }
     if std::env::var_os("LOOK_TRACE").is_some() {
         eprintln!("[trace] {msg}");
     }
+}
+
+thread_local! {
+    /// LP-E5-PAIR-CENSUS-PAR: the active per-pair `LOOK_TRACE` capture buffer.
+    /// `Some` only for the duration of one candidate pair body on its rayon
+    /// worker thread; `emit_stage` and `look_trace` append to it. The census
+    /// takes it after the body and flushes the lines in candidate order.
+    static PAIR_TRACE: std::cell::RefCell<Option<Vec<String>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 static CLASSIFY_TRACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -16966,7 +16989,12 @@ pub mod membership {
     }
 
     /// The row-wide LP-ADM-2N3 tangent-tube census.
-    #[cfg(not(test))]
+    ///
+    /// LP-E5-PAIR-CENSUS-PAR: not `cfg(not(test))` any more. The struct and the
+    /// parallel merge that consumes it carry no atlas leaf dependency, so the
+    /// per-field merge contract is exercised directly by
+    /// `truck123d/tests/lp_e5_pair_census_par.rs` (which compiles this module
+    /// tree under `cfg(test)`).
     #[derive(Debug, Clone, PartialEq, Default)]
     pub struct PairProjectionCensus {
         /// The CT-200 BVH candidate-pair count.
@@ -17089,6 +17117,120 @@ pub mod membership {
         /// LP-DIAG-3-NEWTON-PROBE: the summed broad-phase contact leaf count
         /// over the probed pairs (the `leaf_boxes` aggregate).
         pub newton_probe_leaf_boxes: usize,
+    }
+
+    /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
+    /// census DELTA the pair body produced and the pair's `LOOK_TRACE` lines in
+    /// their produced order. [`merge_pair_census`] folds the deltas per field
+    /// class; the caller concatenates `trace` in candidate order.
+    #[derive(Debug, Clone, PartialEq, Default)]
+    pub struct PairCensusWork {
+        /// The per-pair census delta.
+        pub census: PairProjectionCensus,
+        /// The pair's `LOOK_TRACE` lines, in produced order.
+        pub trace: Vec<String>,
+    }
+
+    /// LP-E5-PAIR-CENSUS-PAR: the per-field-class merge of one pair's census
+    /// DELTA into the accumulator. The rules are non-negotiable:
+    ///
+    /// * every counter class is additive (`+=`);
+    /// * `seed_codes` is a per-key histogram (`BTreeMap::extend` semantics);
+    /// * `seed_diags` is concatenated in candidate order (the caller feeds
+    ///   deltas in candidate order; each record carries its `candidate` index,
+    ///   which is the order key, not completion order);
+    /// * `rank_floor_minimum` / `r_selected_over_r_minus` MIN-accumulate with
+    ///   the `f64::INFINITY` sentinel preserved (they are NOT additive).
+    ///
+    /// `candidate_pairs` is a row-wide fact set once by [`run_pair_census`], so
+    /// it is deliberately absent here.
+    pub fn merge_pair_census(acc: &mut PairProjectionCensus, delta: PairProjectionCensus) {
+        acc.transversal += delta.transversal;
+        acc.seeds_certified += delta.seeds_certified;
+        acc.seed_refused += delta.seed_refused;
+        acc.boundary_seeds += delta.boundary_seeds;
+        acc.critical_seeds += delta.critical_seeds;
+        acc.cells_loop_free_pruned += delta.cells_loop_free_pruned;
+        acc.rank_floor_minimum = acc.rank_floor_minimum.min(delta.rank_floor_minimum);
+        acc.r_selected_over_r_minus = acc
+            .r_selected_over_r_minus
+            .min(delta.r_selected_over_r_minus);
+        acc.uncovered_seed_count += delta.uncovered_seed_count;
+        acc.slabs_certified += delta.slabs_certified;
+        acc.slab_rejected_contraction += delta.slab_rejected_contraction;
+        acc.slab_rejected_discriminant += delta.slab_rejected_discriminant;
+        acc.slab_rejected_componentwise += delta.slab_rejected_componentwise;
+        acc.projected_traces += delta.projected_traces;
+        acc.closed_loops += delta.closed_loops;
+        acc.ambiguous_traces += delta.ambiguous_traces;
+        acc.projection_refused += delta.projection_refused;
+        acc.fragments += delta.fragments;
+        acc.stitched_components += delta.stitched_components;
+        acc.tube_micros += delta.tube_micros;
+        acc.seed_micros += delta.seed_micros;
+        acc.projection_micros += delta.projection_micros;
+        acc.stitch_micros += delta.stitch_micros;
+        acc.seed_certified_pairs += delta.seed_certified_pairs;
+        acc.seed_refused_pairs += delta.seed_refused_pairs;
+        acc.seed_elapsed_us_certified_total += delta.seed_elapsed_us_certified_total;
+        acc.seed_elapsed_us_refused_total += delta.seed_elapsed_us_refused_total;
+        acc.seed_leaf_boxes += delta.seed_leaf_boxes;
+        acc.seed_leaf_excluded += delta.seed_leaf_excluded;
+        acc.seed_leaf_excluded_certified += delta.seed_leaf_excluded_certified;
+        acc.seed_leaf_refused += delta.seed_leaf_refused;
+        acc.seed_no_curve_pairs += delta.seed_no_curve_pairs;
+        acc.seed_prune_consults += delta.seed_prune_consults;
+        for (code, count) in delta.seed_codes {
+            *acc.seed_codes.entry(code).or_insert(0) += count;
+        }
+        acc.seed_diags.extend(delta.seed_diags);
+        acc.tangency_separated += delta.tangency_separated;
+        acc.tangency_certified += delta.tangency_certified;
+        acc.tangency_ambiguous += delta.tangency_ambiguous;
+        acc.tangency_conditioning_cells += delta.tangency_conditioning_cells;
+        acc.newton_probe_pairs += delta.newton_probe_pairs;
+        acc.newton_probe_found += delta.newton_probe_found;
+        acc.newton_probe_leaf_boxes += delta.newton_probe_leaf_boxes;
+    }
+
+    /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
+    /// pool and fold the results back in CANDIDATE ORDER. `body(index)` returns
+    /// the pair's census delta plus its `LOOK_TRACE` lines; the returned trace
+    /// is the candidate-ordered concatenation of every pair's lines (the
+    /// byte-exact order contract) and the returned census is the field-class
+    /// merge of [`merge_pair_census`].
+    ///
+    /// The final sentinel normalization matches the serial census exactly: an
+    /// untouched `rank_floor_minimum` becomes `0.0`, an untouched
+    /// `r_selected_over_r_minus` becomes `1.0`.
+    ///
+    /// Determinism: each pair's arithmetic is unchanged (per-pair sums, never a
+    /// cross-pair reduction); rayon's indexed `collect` preserves the input
+    /// order, so the trace and `seed_diags` are thread-count-independent.
+    pub fn run_pair_census<F>(count: usize, body: F) -> (PairProjectionCensus, Vec<String>)
+    where
+        F: Fn(usize) -> PairCensusWork + Sync + Send,
+    {
+        use rayon::prelude::*;
+        let works: Vec<PairCensusWork> = (0..count).into_par_iter().map(body).collect();
+        let mut census = PairProjectionCensus {
+            candidate_pairs: count,
+            rank_floor_minimum: f64::INFINITY,
+            r_selected_over_r_minus: f64::INFINITY,
+            ..PairProjectionCensus::default()
+        };
+        let mut trace: Vec<String> = Vec::new();
+        for work in works {
+            merge_pair_census(&mut census, work.census);
+            trace.extend(work.trace);
+        }
+        if census.rank_floor_minimum.is_infinite() {
+            census.rank_floor_minimum = 0.0;
+        }
+        if census.r_selected_over_r_minus.is_infinite() {
+            census.r_selected_over_r_minus = 1.0;
+        }
+        (census, trace)
     }
 
     /// The `CharacteristicPair` adapter over one landed patch pair: the exact
@@ -17877,6 +18019,22 @@ pub mod membership {
             .map(|(component, sign, margin)| (component, sign * margin))
     }
 
+    /// LP-E5-PAIR-CENSUS-PAR: runs `f` with the calling thread's `LOOK_TRACE`
+    /// capture buffer armed and returns `f`'s result plus the captured lines in
+    /// produced order. Thread-local by construction, so concurrent pair bodies
+    /// on rayon workers never share a buffer.
+    #[cfg(not(test))]
+    fn with_pair_trace<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
+        super::PAIR_TRACE.with(|slot| {
+            *slot.borrow_mut() = Some(Vec::new());
+        });
+        let result = f();
+        let lines = super::PAIR_TRACE
+            .with(|slot| slot.borrow_mut().take())
+            .unwrap_or_default();
+        (result, lines)
+    }
+
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
     /// candidate pair, recording the row-wide §20.4 counter set and the landed
     /// 2C stitch census. Every refusal is counted by its typed class; no pair is
@@ -17894,29 +18052,24 @@ pub mod membership {
     // census; boxing it at the closure boundary would move the public shape for
     // a size lint.
     #[cfg(not(test))]
-    #[allow(clippy::result_large_err)]
-    pub fn pair_projection_census(a: &[VolumeRow], b: &[VolumeRow]) -> PairProjectionCensus {
-        let mut census = PairProjectionCensus::default();
-        let started = std::time::Instant::now();
-        let (Ok(a_parsed), Ok(b_parsed)) = (parse_row_set(a), parse_row_set(b)) else {
-            return census;
+    #[allow(clippy::result_large_err, clippy::too_many_arguments)]
+    fn pair_projection_census_body(
+        candidate_index: usize,
+        index_a: u64,
+        index_b: u64,
+        a_parsed: &[Patch],
+        b_parsed: &[Patch],
+        config: &super::atlas_tangent_tube::PairTubeConfig,
+        seed_config: super::atlas_tangent_tube::characteristic::CharacteristicConfig,
+        cell: &[[f64; 2]; 4],
+        started: std::time::Instant,
+    ) -> PairCensusWork {
+        let mut census = PairProjectionCensus {
+            rank_floor_minimum: f64::INFINITY,
+            r_selected_over_r_minus: f64::INFINITY,
+            ..PairProjectionCensus::default()
         };
-        let a_hulls: Vec<super::atlas_bvh::HullBox> =
-            a_parsed.iter().map(patch_control_hull).collect();
-        let b_hulls: Vec<super::atlas_bvh::HullBox> =
-            b_parsed.iter().map(patch_control_hull).collect();
-        let a_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&a_hulls));
-        let b_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&b_hulls));
-        let (candidates, _) = candidate_pairs_visited(&a_bvh, &b_bvh);
-        census.candidate_pairs = candidates.len();
-        census.rank_floor_minimum = f64::INFINITY;
-        census.r_selected_over_r_minus = f64::INFINITY;
-
-        let config = super::atlas_tangent_tube::PairTubeConfig::default();
-        let seed_config =
-            super::atlas_tangent_tube::characteristic::CharacteristicConfig::default();
-        let cell = [[0.0, 1.0]; 4];
-        for (candidate_index, &(index_a, index_b)) in candidates.iter().enumerate() {
+        let ((), trace) = with_pair_trace(|| {
             let p = &a_parsed[index_a as usize];
             let q = &b_parsed[index_b as usize];
             // LP-DIAG-1 stage SSI: the transversal verdict.
@@ -17973,7 +18126,7 @@ pub mod membership {
                 for name in STAGE_ORDER.iter().skip(1) {
                     emit_stage(name, ssi_end, ssi_end);
                 }
-                continue;
+                return;
             };
             census.transversal += 1;
             let adapter = PatchCharPair { p, q };
@@ -18258,12 +18411,54 @@ pub mod membership {
             }
             let stitch_end = micros_since(started, std::time::Instant::now());
             emit_stage("stage_stitch_end", stitch_begin, stitch_end);
-        }
-        if census.rank_floor_minimum.is_infinite() {
-            census.rank_floor_minimum = 0.0;
-        }
-        if census.r_selected_over_r_minus.is_infinite() {
-            census.r_selected_over_r_minus = 1.0;
+        });
+        PairCensusWork { census, trace }
+    }
+
+    /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
+    /// candidate pair, recording the row-wide §20.4 counter set and the landed
+    /// 2C stitch census. Every refusal is counted by its typed class; no pair is
+    /// silently dropped.
+    ///
+    /// LP-E5-PAIR-CENSUS-PAR: the per-pair body runs through `rayon` over the
+    /// candidate set and the per-pair records are folded back in candidate
+    /// order. The flushed `LOOK_TRACE` stream is byte-identical to the serial
+    /// one modulo wall-clock fields, because each pair's lines are captured in
+    /// produced order and replayed in candidate order.
+    #[cfg(not(test))]
+    #[allow(clippy::result_large_err)]
+    pub fn pair_projection_census(a: &[VolumeRow], b: &[VolumeRow]) -> PairProjectionCensus {
+        let started = std::time::Instant::now();
+        let (Ok(a_parsed), Ok(b_parsed)) = (parse_row_set(a), parse_row_set(b)) else {
+            return PairProjectionCensus::default();
+        };
+        let a_hulls: Vec<super::atlas_bvh::HullBox> =
+            a_parsed.iter().map(patch_control_hull).collect();
+        let b_hulls: Vec<super::atlas_bvh::HullBox> =
+            b_parsed.iter().map(patch_control_hull).collect();
+        let a_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&a_hulls));
+        let b_bvh = super::atlas_bvh::Bvh::build(&leaf_hulls(&b_hulls));
+        let (candidates, _) = candidate_pairs_visited(&a_bvh, &b_bvh);
+        let config = super::atlas_tangent_tube::PairTubeConfig::default();
+        let seed_config =
+            super::atlas_tangent_tube::characteristic::CharacteristicConfig::default();
+        let cell = [[0.0, 1.0]; 4];
+        let (census, trace) = run_pair_census(candidates.len(), |candidate_index| {
+            let (index_a, index_b) = candidates[candidate_index];
+            pair_projection_census_body(
+                candidate_index,
+                index_a,
+                index_b,
+                &a_parsed,
+                &b_parsed,
+                &config,
+                seed_config,
+                &cell,
+                started,
+            )
+        });
+        for line in &trace {
+            super::look_trace(line);
         }
         census
     }
