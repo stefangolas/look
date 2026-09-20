@@ -52,9 +52,13 @@ budget:      {turns: 35, ctx_tokens: 110000}
     busy thread; the crate is not added. `windows-sys` is already in
     Cargo.lock transitively - declare it as a direct truck123d dependency
     with only the needed features (`Win32_System_Threading`,
-    `Win32_System_Diagnostics_Debug`, `Win32_Foundation`). No other new
-    dependency is permitted; if a needed API is unavailable behind those
-    features, STOP and record.
+    `Win32_System_Diagnostics_Debug`, `Win32_Foundation`,
+    `Win32_System_Kernel`). AMENDED 2026-09-19 (orchestrator, per the
+    slot-7 r1 STOP): the suspend-walk-resume design requires
+    `GetThreadContext` and the x86_64 `CONTEXT` type, which are gated
+    behind `Win32_System_Kernel` - the r1 run stopped `api_unavailable`
+    on exactly that omission. No other new dependency is permitted; if a
+    needed API is unavailable behind those features, STOP and record.
 2.  **Sampler thread is lazily started and always joined.** The guard is
     RAII on the door-facing entry; without the env var the cost is one
     atomic load (zero behavioral surface). The sampler NEVER suspends a
