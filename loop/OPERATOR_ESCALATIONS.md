@@ -4100,3 +4100,26 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - **disk C: 4.2 GB free (< 8 GB floor)** while the cargo+door verify is live; RAM 4.4 GB (> 3 GB floor). Do not run the janitor while the verify's cargo/door jobs are live. DECISION NEEDED (owner): reclaim disk before the next warm-build dispatch. START FROM: `Get-PSDrive C`; `loop/janitor.log`; `Get-Content loop/slots/4/verify.pid`.
 - Carried (unchanged): slots stranded/unlandable (LP-ADM-2E `ab022f68` privilege (a) fails - corpus done-when UNRUN + dispatch not rewired; LP-DIAG-2 `ee90d069` reserved for S1's sweep; LP-SEED-COST-PROBE `8fc5a83e` keep-BLOCKED; FHC-G16 `DONE_WITH_SPEC_GAP` no worker commit); RG-23/RG-9/CORPUS-WAVE-3 packetless (`packet: ""`); needs-satisfied CW1/W2/W3 BLOCKED rows owner-HELD + BG-CK-SPLINE-CENSUS CANCELLED BY OWNER.
 - Noted (no action, no human needed): lint severity-FAIL `BREP-001A-PIPELINE-CORRECTNESS` (`CRATES_COVER_WRITE_SET`) is on an already-LANDED (`c7c9b41`) dispatcher-skipped row, so it is inert; left untouched to avoid a semantics edit.
+
+## [operator 2026-09-20T22:20Z] NEW: LP-S1-MEASUREMENT-SHIM verify FINALIZED REJECTED (2nd run, 8 V5 failures + 5400 s timeout) - the whole exclusion-first wave is stuck
+- WHAT: `loop/slots/4/VERDICT.json` ts **2026-09-20T22:05:29Z** = **REJECTED**. V5 `cargo test -p truck123d --lib --tests --no-fail-fast` FAIL, newly failing: beam_wing_loft_identity, crossing_contours_refuse_typed_nesting, curved_section_loft_boolean_refuses_typed_at_the_solver, depth_two_operand_with_uncertifiable_sub_result_refuses_typed, difference_transversal_overlap_refuses_extremes_gate, helix_fillet_polyline_and_make_hull_refuse_typed, intersect_transversal_overlap_refuses_extremes_gate, nested_group_is_one_row_with_its_aggregate. Journal shows the V5 step started 20:35:29Z and hit `native_timeout` (5400 s) at 22:05:29Z -> the failing list is from a TIMED-OUT partial run (V6/V8/V9 SKIP). Worker commit `e94b5563` NOT an ancestor of HEAD; no `loop/results` file; no ledger row; registry row stale RUNNING.
+- WHY ESCALATED: the worker RESULT claims LANDED/COMPLETE while verify.py REJECTED it twice; whether the 8 failures are a real S1 regression, a timeout-partial artifact, or the known pre-existing beam_wing golden drift (DIAG-2's RESULT records beam_wing_loft_identity as PRE-EXISTING) is exactly the verification adjudication reserved to the main session/owner. The operator may not resolve a claim-vs-gate contradiction, and S1 gates every Wave I/II/III/IV packet.
+- DECISION NEEDED: read the final VERDICT + verify_journal + out.txt; distinguish timeout-truncated failures from real regressions; then either re-open S1 or record the failures and unblock the wave.
+- START FROM: `loop/slots/4/VERDICT.json`; `loop/slots/4/verify_journal.jsonl`; `loop/slots/4/out.txt`; `git merge-base --is-ancestor e94b5563 HEAD`.
+
+## [operator 2026-09-20T22:20Z] refresh: LP-DIAG-2's landing plan is now unreachable (S1 sweep dead) - decide standalone landing
+- WHAT: registry row LP-DIAG-2-STACK-SAMPLER is BLOCKED with "merge is scheduled inside LP-S1-MEASUREMENT-SHIM's integration sweep - do NOT redispatch"; slot 10 RESULT is DONE (`ee90d069`), slot 7 `8f32af04` is the superseded duplicate (its branch is gone). S1 is now REJECTED, so the planned sweep cannot run and DIAG-2 has no landing path.
+- WHY ESCALATED: landing DIAG-2 standalone requires an integration rebase onto current HEAD (it adds windows-sys 0.61 + lib.rs entry wiring) - an orchestrator integration decision, not a mechanical operator merge; the operator will not unilaterally rebuild/batch it.
+- DECISION NEEDED: either land DIAG-2 standalone (rebase + scoped checks + supersede slot 7) or re-plan it behind the S1 resolution.
+- START FROM: `loop/slots/10/wt/RESULT.json`; `loop/packets/LP-DIAG-2-STACK-SAMPLER.md`; `loop/PACKETS.jsonl` grep LP-DIAG-2-STACK-SAMPLER.
+
+## [operator 2026-09-20T22:20Z] refresh: disk C: 11.29 GB free (< 15 GB charter goal; above the 8 GB prior floor)
+- WHAT: `Get-PSDrive C` free = 11.29 GB; RAM 4.81 GB free. No live verify/cargo/door this cycle, so a janitor reclaim is now safe but is outside the operator MAY list.
+- DECISION NEEDED (owner): reclaim disk before the next warm-build dispatch.
+- START FROM: `Get-PSDrive C`; `loop/janitor.log`.
+
+## [operator 2026-09-20T22:20Z] carried (unchanged)
+- Slots stranded/unlandable: LP-ADM-2E `ab022f68` (done_with_recorded_adaptation; privilege (a) fails - corpus done-when UNRUN + dispatch not rewired), LP-SEED-COST-PROBE `8fc5a83e` (keep-BLOCKED, demoted), FHC-G16-ADMISSION-PAIRS-NARROW (`DONE_WITH_SPEC_GAP`, no worker commit).
+- RG-23-CERTIFIED-ENTRY-WIRING / RG-9-REFLECT-SOLID-PRODUCTION / CORPUS-WAVE-3-EXTRACTION remain packetless (`packet: ""`) -> authoring or a row drop.
+- The needs-satisfied CW1/W2/W3 BLOCKED rows remain owner-HELD; do NOT flip READY. BG-CK-SPLINE-CENSUS CANCELLED BY OWNER.
+- Slot 6 dead LP-DIAG-2 residue left as-is (reset+redispatch would create a third DIAG-2).
