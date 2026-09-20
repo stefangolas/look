@@ -10522,6 +10522,17 @@ pub mod membership {
     use crate::facade::ModeValue;
     use crate::python::binding::VolumeRow;
 
+    // LP-L3-SIGN-TEST: the landed cleared pair polynomial and the 4-D
+    // restriction / sign scan it exposes. Only the `#[cfg(not(test))]` census
+    // path consumes it, so the import is gated with that path (the module-tree
+    // test harnesses compile `bd_bridge` under `cfg(test)` and supply only the
+    // `atlas` submodules the non-gated paths need).
+    #[cfg(not(test))]
+    use crate::atlas::homogeneous::{
+        HomogeneousPair, RationalPatch, ScalarNet as HomogeneousScalarNet,
+        VectorNet as HomogeneousVectorNet,
+    };
+
     /// The number of fresh recorded directions attempted after the caller's
     /// first direction before the typed indeterminate is returned.
     pub const RETRY_BOUND: usize = 8;
@@ -16763,6 +16774,15 @@ pub mod membership {
         )
     }
 
+    /// LP-L3-SIGN-TEST: renders one sign-definite certificate as the
+    /// `sign_diag` trace body. `depth` is `0` for the depth-0 pair scan or
+    /// `leaf` for a leaf-scale scan; `component` is the witnessing component
+    /// index and `bound` the signed, outward-rounded witnessing bound of the
+    /// coefficient hull.
+    pub fn format_sign_diag(pair: usize, depth: &str, component: usize, bound: f64) -> String {
+        format!("sign_diag pair={pair} depth={depth} component={component} bound={bound:.17e}")
+    }
+
     /// LP-DIAG-1: one `stage_*` wall-clock boundary of the pair census.
     /// `begin_us` and `end_us` are microseconds since the census started, so
     /// the emitted sequence is monotonic. A stage that does not run is recorded
@@ -17024,6 +17044,15 @@ pub mod membership {
         /// LP-SEED-LEAF-ACCOUNTING: the leaves whose seed attempt refused typed
         /// without a certificate.
         pub seed_leaf_refused: usize,
+        /// LP-L3-SIGN-TEST: the candidate pairs closed at depth 0 by a
+        /// sign-definite component of the cleared pair polynomial -- a
+        /// certificate that the pair carries no contact curve.
+        pub seed_sign_pairs_closed: usize,
+        /// LP-L3-SIGN-TEST: the contact leaves excluded by the leaf-scale sign
+        /// certificate. This is the sign route's own counter and is NOT the
+        /// landed inclusion-residual `seed_leaf_excluded_certified`; both
+        /// routes still increment `seed_leaf_excluded`.
+        pub seed_sign_leaf_excluded: usize,
         /// LP-SEED-LEAF-ACCOUNTING: the pairs whose every leaf certified empty,
         /// resolved typed as `no_contact_curve` (X1). These are NOT seed
         /// refusals, so they are counted separately from `seed_refused` and the
@@ -17815,6 +17844,39 @@ pub mod membership {
         )
     }
 
+    /// LP-L3-SIGN-TEST: the admitted rational patch of one parsed bridge patch
+    /// in the landed homogeneous-net form. `None` when the net is malformed or
+    /// its weight hull is not certified strictly positive (the landed
+    /// [`RationalPatch`] admission).
+    #[cfg(not(test))]
+    fn rational_patch_of(patch: &Patch) -> Option<RationalPatch> {
+        let degree = (patch.rows.checked_sub(1)?, patch.cols.checked_sub(1)?);
+        let numerator = HomogeneousVectorNet::try_new(degree, patch.data.clone())?;
+        let weights = HomogeneousScalarNet::try_new(degree, patch.weights.clone())?;
+        RationalPatch::try_new(numerator, weights)
+    }
+
+    /// LP-L3-SIGN-TEST: the exact cleared pair polynomial of one parsed bridge
+    /// patch pair, built once and reused for the depth-0 and per-leaf sign
+    /// scans (judgement 4). `None` when either patch is not admitted.
+    #[cfg(not(test))]
+    fn homogeneous_pair_of(p: &Patch, q: &Patch) -> Option<HomogeneousPair> {
+        Some(HomogeneousPair::new(
+            &rational_patch_of(p)?,
+            &rational_patch_of(q)?,
+        ))
+    }
+
+    /// LP-L3-SIGN-TEST: the sign-definite certificate of one pair over a
+    /// parameter box, as `(component, signed witnessing bound)`. The signed
+    /// bound is the outward-rounded one-signed hull endpoint (`> 0` for a
+    /// positive component, `< 0` for a negative one).
+    #[cfg(not(test))]
+    fn sign_certificate_of(pair: &HomogeneousPair, cell: &[[f64; 2]; 4]) -> Option<(usize, f64)> {
+        pair.sign_certificate(cell)
+            .map(|(component, sign, margin)| (component, sign * margin))
+    }
+
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
     /// candidate pair, recording the row-wide §20.4 counter set and the landed
     /// 2C stitch census. Every refusal is counted by its typed class; no pair is
@@ -17864,10 +17926,25 @@ pub mod membership {
             // LP-SEED-DOMAIN-WIRING: the broad-phase subdivision runs ONCE per
             // pair and its leaves are reused by both the verdict and the seed
             // stage (never recomputed).
+            // LP-L3-SIGN-TEST: the cleared pair polynomial is built once per
+            // surviving pair and reused by the depth-0 and per-leaf sign scans
+            // (judgement 4). A depth-0 sign-definite component closes the pair.
+            let mut homogeneous: Option<HomogeneousPair> = None;
+            let mut sign_closed: Option<(usize, f64)> = None;
             let leaves = if pair_hull_disjoint(p, q, p_hull, q_hull) {
                 Vec::new()
             } else {
-                hull_contact_leaf_boxes(p, q, SSI_CENSUS_DEPTH)
+                let pair = homogeneous_pair_of(p, q);
+                let certificate = pair
+                    .as_ref()
+                    .and_then(|pair| sign_certificate_of(pair, &cell));
+                if let Some((component, bound)) = certificate {
+                    sign_closed = Some((component, bound));
+                    Vec::new()
+                } else {
+                    homogeneous = pair;
+                    hull_contact_leaf_boxes(p, q, SSI_CENSUS_DEPTH)
+                }
             };
             let verdict = if leaves.is_empty() {
                 CandidateSsiVerdict::Disjoint
@@ -17876,6 +17953,19 @@ pub mod membership {
             };
             let ssi_end = micros_since(started, std::time::Instant::now());
             emit_stage("stage_ssi_end", ssi_begin, ssi_end);
+            // LP-L3-SIGN-TEST: a depth-0 sign-definite component certifies the
+            // pair carries no contact curve. Leaf decomposition, seeding,
+            // tracing and projection are skipped, and the canonical stage
+            // sequence completes with zero elapsed (the non-transversal
+            // convention).
+            if let Some((component, bound)) = sign_closed {
+                census.seed_sign_pairs_closed += 1;
+                super::look_trace(&format_sign_diag(candidate_index, "0", component, bound));
+                for name in STAGE_ORDER.iter().skip(1) {
+                    emit_stage(name, ssi_end, ssi_end);
+                }
+                continue;
+            }
             let CandidateSsiVerdict::TransversalIntersection { .. } = verdict else {
                 // The later stages do not run for a non-transversal pair: the
                 // canonical begin/end pair is emitted with elapsed 0 so the
@@ -17898,9 +17988,34 @@ pub mod membership {
             // leaf-scale exclusion certificate runs BEFORE the leaf's face
             // solve, so most contact-candidate leaves never pay one.
             let leaves4 = leaf_boxes4(&leaves);
+            let mut sign_leaf_excluded = 0usize;
             let seeded = super::atlas_tangent_tube::characteristic::seed_pair_over_leaves(
                 &leaves4,
                 |leaf| {
+                    // LP-L3-SIGN-TEST: the pair's cleared polynomial, restricted
+                    // to the leaf, is scanned BEFORE the inclusion-residual
+                    // exclusion and the face solve. A sign-definite component is
+                    // a certificate the leaf carries no contact, so both are
+                    // skipped. The leaf counts as excluded but NOT as
+                    // `excluded_certified`: that counter is the landed
+                    // inclusion-residual route.
+                    if let Some(pair) = homogeneous.as_ref() {
+                        if let Some((component, bound)) = sign_certificate_of(pair, leaf) {
+                            sign_leaf_excluded += 1;
+                            super::look_trace(&format_sign_diag(
+                                candidate_index,
+                                "leaf",
+                                component,
+                                bound,
+                            ));
+                            return Ok(super::atlas_tangent_tube::characteristic::SeedSet {
+                                boundary: Vec::new(),
+                                critical: Vec::new(),
+                                census:
+                                    super::atlas_tangent_tube::characteristic::SeedCensus::default(),
+                            });
+                        }
+                    }
                     if let Some(empty) =
                         super::atlas_tangent_tube::characteristic::leaf_exclusion(&adapter, leaf)
                     {
@@ -17917,6 +18032,7 @@ pub mod membership {
             let seed_end = micros_since(started, std::time::Instant::now());
             emit_stage("stage_seed_end", seed_begin, seed_end);
             census.seed_micros += seed_elapsed;
+            census.seed_sign_leaf_excluded += sign_leaf_excluded;
             let seed = match seeded {
                 Ok((seeds, leaf_census)) => {
                     census.seed_leaf_boxes += leaf_census.seed_leaf_boxes;
@@ -18780,7 +18896,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -18814,6 +18930,8 @@ pub mod membership {
                     census.seed_leaf_excluded_certified,
                     census.seed_leaf_refused,
                     census.seed_no_curve_pairs,
+                    census.seed_sign_pairs_closed,
+                    census.seed_sign_leaf_excluded,
                     census.seed_prune_consults,
                     format_seed_codes(&census.seed_codes),
                     census.tangency_separated,

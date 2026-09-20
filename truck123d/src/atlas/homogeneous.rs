@@ -722,6 +722,70 @@ impl TensorNet3 {
         [lo, hi]
     }
 
+    /// The exact restriction to the parameter box `cell = [u, v, s, t]`, same
+    /// multidegree. The exact 1-D de Casteljau restriction ([`restrict_1d`]) is
+    /// applied successively along each of the four axes, so the result is the
+    /// coefficient tensor of the polynomial restricted to `cell` (the exact
+    /// Bernstein coefficients up to the `f64` rounding of the split
+    /// arithmetic).
+    pub fn restrict(&self, cell: &[Interval; 4]) -> TensorNet3 {
+        let mut current = self.clone();
+        for axis in 0..4 {
+            let degrees = current.degrees;
+            let length = degrees[axis] + 1;
+            let mut next = current.coeffs.clone();
+            for a in 0..=degrees[0] {
+                for b in 0..=degrees[1] {
+                    for c in 0..=degrees[2] {
+                        for d in 0..=degrees[3] {
+                            let mut index = [a, b, c, d];
+                            if index[axis] != 0 {
+                                continue;
+                            }
+                            let line: Vec<[f64; 3]> = (0..length)
+                                .map(|i| {
+                                    index[axis] = i;
+                                    current.coeff(index)
+                                })
+                                .collect();
+                            for component in 0..3 {
+                                let values: Vec<f64> =
+                                    line.iter().map(|value| value[component]).collect();
+                                let restricted = restrict_1d(&values, cell[axis][0], cell[axis][1]);
+                                for i in 0..length {
+                                    index[axis] = i;
+                                    next[tensor_index(degrees, index)][component] = restricted[i];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            current.coeffs = next;
+        }
+        current
+    }
+
+    /// The outward-rounded sign-definite certificate of component `axis` over
+    /// the net's parameter box: `Some((sign, margin))` when the coefficient
+    /// hull widened by [`HULL_PAD`] is strictly one-signed, where `sign` is
+    /// `+1`/`-1` and `margin` is the distance of the widened bound from zero.
+    /// The convex-hull property makes a one-signed coefficient hull a
+    /// certificate that the component has no zero in the box; `None` proves
+    /// nothing.
+    pub fn sign_definite_component(&self, axis: usize) -> Option<(f64, f64)> {
+        let [lo, hi] = self.hull_component(axis);
+        let pad_lo = lo - HULL_PAD * (1.0 + lo.abs());
+        let pad_hi = hi + HULL_PAD * (1.0 + hi.abs());
+        if pad_lo > 0.0 {
+            Some((1.0, pad_lo))
+        } else if pad_hi < 0.0 {
+            Some((-1.0, -pad_hi))
+        } else {
+            None
+        }
+    }
+
     /// The exact first partial `d/dx_axis` by forward differences. A net that is
     /// constant on the axis returns the all-zero net of the same multidegree.
     pub fn partial(&self, axis: usize) -> TensorNet3 {
@@ -831,6 +895,22 @@ impl HomogeneousPair {
             self.first[axis].hull_component(1),
             self.first[axis].hull_component(2),
         ]
+    }
+
+    /// The sign-definite certificate of the pair polynomial over the parameter
+    /// box `cell`: restricts `F` to the box and scans its three components. A
+    /// `Some((axis, sign, margin))` certifies that component `axis` is strictly
+    /// one-signed (`sign`) on `cell`, so `F` has no zero there (the convex-hull
+    /// property); `margin` is the outward-rounded distance of the witnessing
+    /// bound from zero. `None` proves nothing.
+    pub fn sign_certificate(&self, cell: &[Interval; 4]) -> Option<(usize, f64, f64)> {
+        let restricted = self.f.restrict(cell);
+        for axis in 0..3 {
+            if let Some((sign, margin)) = restricted.sign_definite_component(axis) {
+                return Some((axis, sign, margin));
+            }
+        }
+        None
     }
 
     /// The section 3.3 centered form intersected with the direct Bernstein hull:
