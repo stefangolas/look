@@ -4067,7 +4067,7 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - START FROM: `Get-PSDrive C`; `Get-CimInstance Win32_OperatingSystem`; `loop/janitor.log`; `python loop/dispatch_ready.py --max-workers=4`.
 
 ## [operator 2026-09-20T02:03Z] NEW: uncommitted orchestrator work in the MAIN worktree with MAIN_SESSION_ACTIVE absent
-- WHAT: the root worktree is dirty on `integration/kernel-bg` at HEAD c755fc2b: `truck123d/src/bd_bridge.rs` (+76/-14; an "Orchestrator amendment 2026-09-19 (kill-blindness fix) - STREAMING ORDERED FLUSH" over the E5 pair census), `truck123d/tests/lp_e5_pair_census_par.rs`, `Cargo.lock` (mtime ~21:55 local, ~8 min before this cycle), plus untracked `loop/baselines/*` and benchmark scripts. `loop/MAIN_SESSION_ACTIVE` does NOT exist.
+- WHAT: the root worktree is dirty on `integration/kernel-bg` at HEAD c755fc2b: `truck123d/src/bd_bridge.rs` (+76/-14; an "Orchestrator amendment 2026-09-19 (kill-blindness fix) - STREAMING ORDERED FLUSH" over the E5 pair census, mtime ~21:55 local, ~8 min before this cycle) and `truck123d/tests/lp_e5_pair_census_par.rs`, plus untracked `loop/baselines/*` and benchmark scripts. `loop/MAIN_SESSION_ACTIVE` does NOT exist.
 - WHY ESCALATED: this is either a live main/orchestrator session that forgot the sentinel or a crashed session's in-flight edit; it is production source on the integration branch, outside every operator MAY item. The operator did not touch it.
 - DECISION NEEDED (main session/owner): commit (or discard) the streaming-flush amendment, and restore/refresh the MAIN_SESSION_ACTIVE sentinel so the runner stops spawning operators during live main-session edits.
 - START FROM: `git status`; `git diff -- truck123d/src/bd_bridge.rs`; `loop/MAIN_SESSION_ACTIVE`.
