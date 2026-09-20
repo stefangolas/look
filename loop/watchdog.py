@@ -381,6 +381,13 @@ def revive_operator_runner():
     # operator2.log breaking Add-Content), so this revive loop killed
     # and respawned a runner every poll indefinitely. The sentinel file
     # stops the churn; removing it re-enables the runner.
+    # 2026-09-20: OPERATOR_DISABLED was dual-purpose (loop dispatch gate
+    # AND runner kill switch) - restarting the loop deleted it and
+    # re-armed this revive against the owner-disabled, still-broken
+    # runner (watchdog.log 09:24:51 + 09:29:52 runner-revive ACTIONs).
+    # The runner now has its own sentinel: loop/RUNNER_DISABLED.
+    if (ROOT / "loop" / "RUNNER_DISABLED").exists():
+        return
     if (ROOT / "loop" / "OPERATOR_DISABLED").exists():
         return
     import glob as _glob

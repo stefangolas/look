@@ -10,46 +10,39 @@ you are picking this up cold, read **this file, then
 `python loop/slot_status.py`** - nothing else.
 
 
-Updated 2026-09-20 ~late local, session handoff (HEAD 680e6fe5 + this commit).
+Updated 2026-09-20 ~09:45 local, session restart (loop RESTARTED and RUNNING; HEAD da6ed400).
 
-**Read `docs/EXCLUSION_FIRST_BUILD_SPEC.md` FIRST (the spine, committed 680e6fe5), then `docs/SEED_STAGE_THREE_LEVER_SPEC.md` + the A1-A7 addendum (in-chat owner spec, key theorems restated in the build spec), then this file's traps. The loop is STOPPED (OPERATOR_DISABLED armed) - restart procedure below.**
+**Read `docs/EXCLUSION_FIRST_BUILD_SPEC.md` FIRST (the spine, committed 680e6fe5), then `docs/SEED_STAGE_THREE_LEVER_SPEC.md` + the A1-A7 addendum, then this file's traps. The loop is RUNNING - no OPERATOR_DISABLED. A new `loop/RUNNER_DISABLED` sentinel exists (see traps).**
 
-## What landed this session (all verified at merged HEAD)
+## What happened this session (substrate restart + S1 dispatched)
 
-THE LEVER WAVE, in one day: LP-SEED-LEAF-ACCOUNTING (361e5f2a, full leaf accounting; setup_not_separable FINDING: solve_face monolithic), LP-DIAG-1 landing-drift repair (worker 75709686 had been merged eaa8cc98 with zero bookkeeping - stranded it behind DIAG-3/DIAG-4 for a day), LP-DIAG-3 + LP-RES-POLY (clearing; precondition 1 of the lever spec satisfied), then the authored-in-one-day lever wave: LP-L3-SIGN-TEST + LP-L2-FLOAT-PROPOSERS + LP-E5-PAIR-CENSUS-PAR + LP-L1-TRACER-EXIT + LP-DIAG-4 (composed HEAD e74711d9; merged-HEAD battery green, 482 tests/10 suites). Also: LP-HARN-3 (dispatcher DEFECT-3 machinery, adjudicated from the operator escalation), streaming-flush amendment to E5 (1cb342a4 - the post-collect flush lost the ENTIRE per-pair trace on killed runs; reorder buffer now prints in candidate order), rayon cap in census_row_driver (5df3b08e - 16-wide thrash, paid twice), dispatch_ready fresh-slot deadlock fix (e39ede42 - new_slot before reset-only), operator runner re-enabled + wedge root-caused (UTF-16 child redirect vs ASCII log; per-cycle agent logs). SEED_STAGE_THREE_LEVER_SPEC.md + SEED_STAGE_LEVER_REUSE_MAP.md committed. ANALYSIS-FIRST DOCTRINE recorded in traps (9123f6f2).
+The 2026-09-20 late-night session died right after restarting cargoq; 8 idle hours followed. This session completed the restart:
 
-## The runtime analysis conclusions (the session's real product - READ BEFORE PROBING)
-
-- M0-2 runs: monocoque ceiling at 600s both pre- and post-lever. Pre-lever 25 pairs/600s; post-lever single-threaded 10 pairs/600s; 16-thread run thrashed (1253-1330s heavy pairs vs 26-174s single-threaded).
-- THE WALL (from source, not probes): interior_critical_seeds' direction dovetail - 24 directions, budget 4<<min(i,6) capped 256, full run on every refusing leaf (directions_tried = 24 x leaves; no early break except success/rank-floor), per converged candidate 3 radii x 2 routes x ~290 net evals of cleared jacobian+hessian. Per-leaf ~12s closes the observed pair-wall spread via leaf-count variance (2-6 leaves). The face B&B is the MINOR term. The closure model does NOT reach 174s pairs without leaf-count variance - the expression is per-leaf.
-- A1 identity (owner, verified): cleared coefficients = w_i*wbar_j*(p_i - q_j) - linear-blend absence = 3D control-hull separation, nothing stronger in the linear family. E2/E3 collapse to GJK on 16-49 points.
-- A2 RETRACTION (owner counterexample): Krawczyk containment is NOT monotone in box width (f(x)=x-0.2, centre off-root). The radius-ladder break is DEAD - condemn nothing from another radius's failure.
-- A3 THEOREM (owner, verified): regularity + transverse boundary + NLT + empty certified boundary => ABSENCE. Converts the topology gate into a no-curve certificate - the largest lever. Blockers: sigma_min regularity certificate (margin.rs:333 certify_rank_margin EXISTS, consumed only at 2x3 - adapter build), boundary exhaustiveness flag (S1 shim), NLT strengthening (criterion T2-correct in-tree, evaluation weak - naive interval cross at bd_bridge.rs:11215).
-- MACHINERY SURVEY (3 explore reads, 2026-09-20): separation_certificate ALREADY EXISTS (vendor truck-certified/src/bvh.rs:532 - float search + exact Expansion margin, heredity tests); certify_rank_margin exists (margin.rs:333, adapter); loop-free criterion is T2-correct, evaluation weak; krawczyk never iterated anywhere (true clipping = build); face counters computed but never emitted (dead-end in SeedCensus). Details in the build spec + survey task logs.
-
-## The build spec (EXCLUSION_FIRST_BUILD_SPEC.md) - wave structure
-
-S1 measurement shim (G1 weight/degree histogram + A3 exhaustiveness flag + G5 yield counters + face-counter emission; the frozen contract) -> Wave I: W1 mechanical eval path (psi dedup 2x, basis reuse, grid hoist 75%, route reorder - NO ladder break) || W2 G2' hull-separation depth histogram (counter-only, reuses separation_certificate) -> Wave II gated on the readout (hull gate as control flow, T2 strengthen, sigma_min wiring, E5 transplant) -> Wave III boundary restructure (clipping = the one real build, shared-face memo, A3 application). Write-set pre-matrix + frozen contracts (incl. absence_certificate predicate) in the spec. LOC ~1.5-2.6k production.
+- Substrate UP: cargoq (single logical server - PyManager python is a LAUNCHER whose child is the real interpreter), watchdog (pid in loop/watchdog.log, restarted 09:39 with the RUNNER_DISABLED check), dispatch_heartbeat.ps1. Guard files OPERATOR_DISABLED + MAIN_SESSION_ACTIVE removed.
+- Disk reclaimed: 6.5 GB -> 24 GB (janitor ensure --need 20); slots 2/3/4 dirty killed-worker worktrees reset-archived per the handoff (abandoned-20260920-0920*.patch).
+- **LP-S1-MEASUREMENT-SHIM authored, registered, lint+anchor preflight green, DISPATCHED to slot 4 (worker spawned 09:32:35 by the heartbeat, actively editing - WAITING_CARGO with changed=2 by 09:44).** The packet freezes the wave contract: FaceSolveCensus += nodes_pruned_certified/nodes_dropped_at_floor/exhaustive(); SeedCensus += face_nodes_pruned_certified/face_nodes_dropped_at_floor/nlt_consults/nlt_passed/boundary_roots_certified + free fn absence_certificate(&SeedCensus) -> bool (nlt_consults>0 required); PairProjectionCensus mirrors + dead-end face_* surfacing through merge_pair_census; trace_projection keys APPEND-ONLY at end (frozen order); per-pair face_census_diag line streaming-flush; G1 one-shot trace_g1 lines + trace_g1_summary. Anchors measured at da6ed400 via gen_packet BASH.
+- Sampler decision CONFIRMED (spec section 6.1): slot 10 ee90d069 primary (windows-sys 0.61 + Win32_System_Kernel - the slot-7 r1 STOP fix), slot 7 8f32af04 superseded; slot 1 ADM-2E ab022f68 lands as done_with_recorded_adaptation. All three batch into S1's integration sweep, not before.
+- LP-SEED-COST-PROBE row flipped BLOCKED (DEMOTED per handoff) - after the heartbeat had already raced the flip and dispatched it; worker killed, slot 3 reset clean, lease litter cleared.
 
 ## HANDLE FIRST next session
 
-1. Restart the loop substrate: remove loop/OPERATOR_DISABLED + MAIN_SESSION_ACTIVE, relaunch dispatch_heartbeat.ps1, watchdog.py, cargoq/server.py (heartbeat health checks restart the substrate).
-2. Author + dispatch S1 (the spec's section 2 - all sites cited to the line). It is the frozen contract for the wave.
-3. Land the stranded deliveries batched into S1's integration sweep: slot 10 LP-DIAG-2-STACK-SAMPLER ee90d069 (DONE, complete - the sampler instrument), slot 7 second sampler 8f32af04 (compare, supersede one), slot 1 LP-ADM-2E ab022f68 (done_with_recorded_adaptation).
-4. Reset-archive the dirty killed-worker worktrees: slots 2 (sidepod-right re-run), 3 (cost probe scaffolding), 4 (probe residue) - run_packet --reset-only per protocol. The cost probe (LP-SEED-COST-PROBE) is DEMOTED: analysis-first made it redundant; keep the row BLOCKED.
-5. After S1's run reads out (G1 + G5 + exhaustiveness in one stderr): author Wave I.
+1. Poll slot 4. When S1 FINISHes: full verify (contract packet = normal loop): `python loop/verify.py --slot 4 --packet loop/packets/LP-S1-MEASUREMENT-SHIM.md --base da6ed400`. Adjudicate per ORCHESTRATOR.
+2. At S1's landing sweep, batch-merge: slot 10 branch packet/LP-DIAG-2-STACK-SAMPLER (ee90d069) - rebase onto current HEAD first; SUPERSede slot 7's 8f32af04 (record in ledger); slot 1 packet/LP-ADM-2E-WITNESSES-REGION-FLUX (ab022f68). One `cargo check -p truck123d` between merges.
+3. Author W1 (mechanical eval path) + W2 (G2' hull-separation histogram) per spec section 2 Wave I; both on the S1 base; bd_bridge.rs textual conflict expected (mod.rs-class). Dispatch cap 2-3 workers.
+4. After the S1 census READOUT (G1+G5+exhaustiveness in one stderr): author Wave II per the numbers.
+5. loop/RUNNER_DISABLED exists - the operator runner stays owner-disabled. Removing it re-enables a BROKEN runner (UTF-16 log bug, 2026-09-19). Do not remove it casually.
 
-## Traps paid THIS session (in addition to the doctrine above)
+## Traps paid THIS session
 
-- Owner KILLED the loop mid-session (RAM destruction: opencode agents + census runs + operator pileup). Loop-scoped kills must go in dependency order (runner -> watchdog -> heartbeat -> agents -> cargoq) AFTER arming OPERATOR_DISABLED, or the GUARD-INFRA paths revive each other. The worker-cmd.bat cmd shims outlive their opencode children - kill them too.
-- An INTERRUPTED tool call means the kills never executed - the next survey showed heartbeat/watchdog/workers still alive after the "stop". Verify kills took effect; never assume.
-- The single-threaded re-run's stderr contained elapsed_us values FAR beyond the 600s wall - orphaned door children keep writing after the parent dies (the known door-python orphan class). elapsed > wall means orphan, not instrumentation bug.
-- Killed-mid-run workers leave dirty uncommitted worktrees (slots 2/3/4). Reset-archive them; commit-as-delivered only for COMPLETED work.
-- The 174s pair walls are leaf-count variance (6 leaves x 12s), not a heavier constant - check leaf counts before attributing per-pair spread to per-pair cost.
-- E5's post-collect trace flush = kill-blindness (paid twice). Any new census bookkeeping must be per-pair-immediate in the streaming-flush pattern.
-- Two sampler deliveries exist (slots 7 + 10) from the dead-dispatch reset+redispatch dance - compare before landing, supersede one.
+- **OPERATOR_DISABLED was dual-purpose** (loop dispatch gate AND the runner-revive kill switch). Removing it to restart the loop re-armed the revive: watchdog.log runner-revive ACTIONs 09:24:51/09:29:52/09:34:53, each respawning a runner that dies instantly (the runner is broken - 2026-09-19 UTF-16 log bug). Fix: dedicated `loop/RUNNER_DISABLED` sentinel checked first in revive_operator_runner (watchdog.py, committed); verified the 09:43:14 HEARTBEAT poll logged WITHOUT an ACTION. Sentinel files must be single-purpose.
+- **The heartbeat races registry edits.** It dispatched LP-SEED-COST-PROBE at 09:29:52 (row READY); the BLOCKED flip landed ~09:31. Flip rows BEFORE starting the heartbeat, or accept the race and kill the worker after.
+- **slot_status read IDLE while the worker was alive** (spawn 09:32:35, first events 09:35:53 - my 09:36 poll showed stale events + no pid line). run_packet's worker-alive guard is ground truth; a single stale slot_status reading is not evidence of a dead dispatch.
+- **A cargoq-wait lease outlives its killed holder** (LEASE_MAX_AGE_S = 50 min). The guard refused reset with the holder pid 25268 already dead. The lease is "a crashed client's litter" by the guard's own comment - delete it (after confirming the pid is dead) instead of waiting out the age.
+- **PyManager python.exe is a launcher**; the real interpreter runs as its CHILD. One logical cargoq server shows as TWO processes; `taskkill /T` on the launcher takes the port listener down. Killed the pair, restarted one server, ping-verified.
+- An orphaned cargo job survives its worker's taskkill /T as the queue server's own child (server holds it "running"); kill the cargo.exe tree (the server records the nonzero exit and frees the FIFO - same path as its timeout-kill).
+- grep is not on PATH; gen_packet.py BASH constant (Git bash) is the anchor authority - script files, not inline (PS quoting mangles $var:).
 
-Unfinished authoring: S1 packet (spec section 2 - next action); Wave I packets after the S1 readout; Wave II/III gated per spec. The cost probe + adaptive-budget experiment stay DEMOTED (analysis superseded them). Sampler landings pending (above).
+Resources: disk ~20.8 GB free (slot targets warming); 2 workers live (sidepod census slot 2 + S1 slot 4), cap 2-3; cargoq/watchdog/heartbeat up; LP-SEED-COST-PROBE BLOCKED; slots 0/1/5/7/8/9/10 FINISHED awaiting the S1 sweep landings.
 
 Resources: RAM 7.2 GB free at handoff (loop stopped, all agents dead); disk ~12 GB; 10 physical/16 logical cores; cargoq MUST be restarted before any dispatch (it is down); 2-3 worker cap per the spec's machine facts. Loop restart = the HANDLE FIRST list.
 
