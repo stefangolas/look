@@ -4123,3 +4123,9 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - RG-23-CERTIFIED-ENTRY-WIRING / RG-9-REFLECT-SOLID-PRODUCTION / CORPUS-WAVE-3-EXTRACTION remain packetless (`packet: ""`) -> authoring or a row drop.
 - The needs-satisfied CW1/W2/W3 BLOCKED rows remain owner-HELD; do NOT flip READY. BG-CK-SPLINE-CENSUS CANCELLED BY OWNER.
 - Slot 6 dead LP-DIAG-2 residue left as-is (reset+redispatch would create a third DIAG-2).
+
+## [operator 2026-09-20T22:42Z] carried (no NEW judgment items)
+- LP-S1-MEASUREMENT-SHIM VERDICT **REJECTED** (V5 8 newly-failing + 5400 s native_timeout; `e94b5563` not an ancestor) while the RESULT claims LANDED/COMPLETE -> adjudicate claim-vs-gate. START FROM: `loop/slots/4/VERDICT.json`; `loop/slots/4/verify_journal.jsonl`; `loop/slots/4/out.txt`.
+- LP-DIAG-2 `ee90d069` DONE but no landing path (S1 sweep dead); standalone landing needs an integration rebase = orchestrator decision. START FROM: `loop/slots/10/wt/RESULT.json`; `loop/packets/LP-DIAG-2-STACK-SAMPLER.md`.
+- disk C: 12.01 GB free (< 15 GB charter goal; > 8 GB floor); no live cargo/door -> janitor reclaim is safe but outside the operator MAY list. START FROM: `Get-PSDrive C`; `loop/janitor.log`.
+- Carried (unchanged): LP-ADM-2E `ab022f68` privilege (a) fails (corpus UNRUN + dispatch not rewired); LP-SEED-COST-PROBE `8fc5a83e` keep-BLOCKED; FHC-G16 `DONE_WITH_SPEC_GAP` no commit; RG-23/RG-9/CORPUS-WAVE-3 packetless; needs-satisfied CW1/W2/W3 BLOCKED rows owner-HELD; BG-CK-SPLINE-CENSUS CANCELLED BY OWNER; slot 6 dead residue.
