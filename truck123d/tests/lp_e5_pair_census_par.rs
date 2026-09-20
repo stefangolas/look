@@ -481,7 +481,13 @@ fn census_uses_the_parallel_driver() {
     for present in [
         "pub fn run_pair_census",
         "pub fn merge_pair_census",
-        "into_par_iter().map(body).collect()",
+        // Orchestrator amendment 2026-09-19 (streaming ordered flush): the
+        // post-collect `map(body).collect()` fold became a reorder-buffer
+        // `for_each` that prints each pair's lines as its in-order
+        // predecessor completes; the parallel-driver + candidate-order
+        // property is unchanged, the kill-blindness is gone.
+        "into_par_iter().for_each(|index|",
+        "guard.complete(index, (work.census, work.trace))",
         "acc.seed_diags.extend(delta.seed_diags)",
         "run_pair_census(candidates.len()",
         "pair_projection_census_body",

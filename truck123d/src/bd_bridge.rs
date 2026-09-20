@@ -17212,18 +17212,66 @@ pub mod membership {
         F: Fn(usize) -> PairCensusWork + Sync + Send,
     {
         use rayon::prelude::*;
-        let works: Vec<PairCensusWork> = (0..count).into_par_iter().map(body).collect();
-        let mut census = PairProjectionCensus {
-            candidate_pairs: count,
-            rank_floor_minimum: f64::INFINITY,
-            r_selected_over_r_minus: f64::INFINITY,
-            ..PairProjectionCensus::default()
-        };
-        let mut trace: Vec<String> = Vec::new();
-        for work in works {
-            merge_pair_census(&mut census, work.census);
-            trace.extend(work.trace);
+        // Orchestrator amendment 2026-09-19 (kill-blindness fix, paid twice:
+        // the M0-2 ceiling run lost the ENTIRE per-pair trace because the
+        // flush ran after the collect): STREAMING ORDERED FLUSH. Pairs
+        // complete out of order; each completed work is parked in a reorder
+        // buffer and everything up to the next uncompleted index is printed
+        // and merged immediately. The byte-exact order contract is unchanged
+        // (printing happens strictly in candidate index order); the wall
+        // between "a pair finished" and "its diagnostics are on stderr"
+        // shrinks from the whole census to one in-order predecessor.
+        struct Flusher {
+            next: usize,
+            parked: Vec<Option<(PairProjectionCensus, Vec<String>)>>,
+            merged: PairProjectionCensus,
+            trace: Vec<String>,
         }
+        impl Flusher {
+            fn complete(&mut self, index: usize, work: (PairProjectionCensus, Vec<String>)) {
+                let slot = &mut self.parked[index];
+                debug_assert!(slot.is_none(), "duplicate pair index {}", index);
+                *slot = Some(work);
+                while let Some((census, trace)) = self.parked[self.next].take() {
+                    // MIN-accumulated fields are handled inside
+                    // merge_pair_census (min into acc), so the in-order fold
+                    // matches the post-collect fold exactly.
+                    merge_pair_census(&mut self.merged, census);
+                    for line in &trace {
+                        super::look_trace(line);
+                    }
+                    self.trace.extend(trace);
+                    self.next += 1;
+                    if self.next == self.parked.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        let mut flusher = Flusher {
+            next: 0,
+            parked: (0..count).map(|_| None).collect(),
+            merged: PairProjectionCensus {
+                rank_floor_minimum: f64::INFINITY,
+                r_selected_over_r_minus: f64::INFINITY,
+                ..PairProjectionCensus::default()
+            },
+            trace: Vec::new(),
+        };
+        {
+            let flusher = std::sync::Mutex::new(&mut flusher);
+            (0..count).into_par_iter().for_each(|index| {
+                let work = body(index);
+                let mut guard = flusher.lock().expect("census flusher poisoned");
+                guard.complete(index, (work.census, work.trace));
+            });
+        }
+        let Flusher {
+            merged: mut census,
+            trace,
+            ..
+        } = flusher;
+        census.candidate_pairs = count;
         if census.rank_floor_minimum.is_infinite() {
             census.rank_floor_minimum = 0.0;
         }
@@ -18461,9 +18509,11 @@ pub mod membership {
                 started,
             )
         });
-        for line in &trace {
-            super::look_trace(line);
-        }
+        // Streaming ordered flush: the trace lines were already printed in
+        // candidate order as each pair's in-order predecessor completed
+        // (run_pair_census). The returned Vec is retained for the
+        // byte-exact-order assertion surface, not re-printed here.
+        let _ = &trace;
         census
     }
 
