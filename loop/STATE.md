@@ -34,6 +34,24 @@ The 2026-09-20 late-night session died right after restarting cargoq; 8 idle hou
 
 ## Traps paid THIS session
 
+- **OWNER-INTERRUPT DISCIPLINE (owner clarification, 2026-09-20, paid as
+  ~3 dead verify runs):** the owner cancels orchestrator tool calls with
+  ESCAPE - there is no process-kill mechanism on their side. An Escape
+  kills the tool call AND its whole spawned process tree, including
+  plain `Start-Process` "detached" children (job-object semantics). Two
+  healthy verify runs died this way and were misdiagnosed as wedges from
+  process archaeology. Rules: (1) NEVER run long-blocking foreground
+  calls in the main session (a Start-Sleep poll also blocks the owner's
+  messages from being answered); snapshot polls only. (2) Any long
+  runner that must survive interrupts is spawned via WMI
+  (`Invoke-CimMethod Win32_Process Create`), which escapes the job
+  object; plain Start-Process is for runts only. (3) Liveness reads
+  cover the WHOLE tree (cargo's own CPU sits frozen while its test-bin
+  grandchildren burn - checking only the named process caused two
+  kill-healthy-run mistakes). (4) The verify journal
+  (`verify_journal.jsonl`, fsync'd per step, added 2026-09-20) is the
+  observation surface; process archaeology is a last resort.
+
 - **OPERATOR_DISABLED was dual-purpose** (loop dispatch gate AND the runner-revive kill switch). Removing it to restart the loop re-armed the revive: watchdog.log runner-revive ACTIONs 09:24:51/09:29:52/09:34:53, each respawning a runner that dies instantly (the runner is broken - 2026-09-19 UTF-16 log bug). Fix: dedicated `loop/RUNNER_DISABLED` sentinel checked first in revive_operator_runner (watchdog.py, committed); verified the 09:43:14 HEARTBEAT poll logged WITHOUT an ACTION. Sentinel files must be single-purpose.
 - **The heartbeat races registry edits.** It dispatched LP-SEED-COST-PROBE at 09:29:52 (row READY); the BLOCKED flip landed ~09:31. Flip rows BEFORE starting the heartbeat, or accept the race and kill the worker after.
 - **slot_status read IDLE while the worker was alive** (spawn 09:32:35, first events 09:35:53 - my 09:36 poll showed stale events + no pid line). run_packet's worker-alive guard is ground truth; a single stale slot_status reading is not evidence of a dead dispatch.

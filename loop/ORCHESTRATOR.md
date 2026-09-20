@@ -6,6 +6,30 @@ this, then run `python loop/slot_status.py`.
 
 You may not be the agent that wrote these. Nothing here depends on that.
 
+## Session interaction discipline (2026-09-20, owner-directed)
+
+The owner talks to you while you work. Getting this wrong costs whole
+runs.
+
+- **Never run a long-blocking call in the main session.** No
+  `Start-Sleep` polls, no foreground waits on workers or verifies - a
+  blocked call also blocks the owner's messages from being answered, and
+  they experience the session as hung. Every observation is an instant
+  snapshot: read the journal, the verdict file, or the queue stats and
+  end the turn.
+- **Escape kills trees.** When the owner cancels a call, everything
+  spawned inside it dies - including `Start-Process` children. Anything
+  that must survive interrupts (verify, watchdog-class runners) is
+  created via WMI: `Invoke-CimMethod -ClassName Win32_Process
+  -MethodName Create -Arguments @{CommandLine='...'}` - WMI processes
+  are outside the call's job object.
+- **Judge liveness on the whole process tree, and prefer the journal.**
+  A parent's frozen CPU is normal while grandchildren compute. verify.py
+  (since 2026-09-20) journals every gate and native step to
+  `loop/slots/<N>/verify_journal.jsonl` (fsync'd, append-only, timeout
+  per step, atomic VERDICT) - read it before concluding anything about
+  a run's health.
+
 ## The current program
 
 The program in flight is the **kernel v2 swarm** per

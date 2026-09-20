@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -535,6 +536,15 @@ class Verifier:
         self.base = base
         self.gates = []
         self.failed_early = False
+        # Owner directive 2026-09-20: no long harness run may fail or wedge
+        # without leaving durable, incremental information behind (the E5
+        # streaming-flush doctrine applied to the harness itself). Every gate
+        # outcome and every native invocation is journaled here, fsync'd per
+        # line, so a killed or wedged run leaves a partial record naming the
+        # exact step it died in.
+        self.journal_file = self.slot_root / 'verify_journal.jsonl'
+        self.journal('run_start', packet=str(packet), base=base,
+                     pid=os.getpid())
 
     # -- liveness ------------------------------------------------------------
 
@@ -564,17 +574,56 @@ class Verifier:
         except OSError:
             pass
 
+    # -- run journal ---------------------------------------------------------
+
+    def journal(self, event, **fields):
+        """Append one fsync'd JSON line to verify_journal.jsonl.
+
+        Survival property: any prefix of this file is a valid record of
+        everything the run completed before it died. A wedge (2026-09-20:
+        V5's un-timeouted cargo sat at 0 CPU for 2h15m) or a kill loses
+        nothing already journaled, and a `native_start` line without a
+        matching `native_end` names the exact wedged command.
+        """
+        row = {'ts': datetime.datetime.now(datetime.timezone.utc).isoformat()
+               .replace('+00:00', 'Z'), 'event': event}
+        row.update(fields)
+        try:
+            with self.journal_file.open('a', encoding='utf-8', newline='\n') as f:
+                f.write(json.dumps(row, ensure_ascii=False) + '\n')
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            pass  # journaling must never itself break the run
+
+    def write_verdict_atomic(self, verdict):
+        """Write VERDICT.json via temp-file + rename so a reader never sees a
+        half-written verdict and a crash never corrupts the previous one."""
+        tmp = self.verdict_file.with_name('VERDICT.json.tmp')
+        tmp.write_text(json.dumps(verdict, indent=4), encoding='utf-8')
+        os.replace(tmp, self.verdict_file)
+        self.journal('verdict', verdict=verdict.get('verdict'))
+
     # -- output capture -----------------------------------------------------
 
     def write_out_section(self, header):
         with self.out_file.open('a', encoding='utf-8', newline='\n') as f:
             f.write(f"\n===== {header} =====\n")
 
-    def invoke_native(self, args, cwd):
+    def invoke_native(self, args, cwd, timeout=None):
         """Run a native command, appending its output to out.txt, and return
         its exit code. subprocess.run's own stdout/stderr capture (rather than
         PowerShell's stream redirection) has none of the ErrorRecord-wrapping
         hazard the PS1 comment describes, so this is a plain run-and-append.
+
+        Every invocation is journaled (native_start / native_end) and carries
+        a hard timeout (VERIFY_STEP_TIMEOUT_S, default 5400s = 90 min - the
+        heaviest legitimate single build is the cold all-targets V5 compile;
+        the cargoq per-job timeout is 40 min for comparison). A timeout is
+        recorded as exit 124 with the command named in the journal and
+        out.txt, so a wedge is a visible failed step, never a silent hang.
+        The 2026-09-20 wedge (cargo at 0 CPU for 2h15m, run blocked with no
+        information) is the case this kills.
 
         The two streams are captured SEPARATELY and kept that way in
         `last_stdout` / `last_stderr`, because callers need two properties and
@@ -596,8 +645,34 @@ class Verifier:
         So both are kept, and `attribute_tests` lines them up by position
         rather than by interleaving.
         """
-        res = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True,
-                             encoding='utf-8', errors='replace')
+        args = [str(a) for a in args]
+        if timeout is None:
+            timeout = int(os.environ.get('VERIFY_STEP_TIMEOUT_S', '5400'))
+        self.journal('native_start', args=' '.join(args), cwd=str(cwd),
+                     timeout_s=timeout)
+        t0 = time.time()
+        try:
+            res = subprocess.run(args, cwd=str(cwd), capture_output=True,
+                                 text=True, encoding='utf-8', errors='replace',
+                                 timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            out, err = exc.stdout, exc.stderr
+            if isinstance(out, bytes):
+                out = out.decode('utf-8', errors='replace')
+            if isinstance(err, bytes):
+                err = err.decode('utf-8', errors='replace')
+            self.last_stdout = out or ''
+            self.last_stderr = err or ''
+            with self.out_file.open('a', encoding='utf-8', newline='\n') as f:
+                f.write(f"\n[verify] TIMEOUT after {timeout}s: "
+                        f"{' '.join(args)}\n")
+                f.write(self.last_stdout)
+                f.write(self.last_stderr)
+            self.journal('native_timeout', args=' '.join(args),
+                         timeout_s=timeout)
+            return 124
+        self.journal('native_end', args=' '.join(args), exit=res.returncode,
+                     seconds=round(time.time() - t0, 1))
         self.last_stdout, self.last_stderr = res.stdout, res.stderr
         with self.out_file.open('a', encoding='utf-8', newline='\n') as f:
             f.write(res.stdout)
@@ -624,6 +699,8 @@ class Verifier:
         if code:
             row['code'] = code
         self.gates.append(row)
+        self.journal('gate', name=name, status=status, code=code,
+                     detail=detail)
         print(f"{name} ... {status}" + (f"  [{code}]" if code else ''))
 
 
@@ -894,7 +971,7 @@ def main():
             'verdict': 'BLOCKED', 'gates': v.gates,
             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
         }
-        v.verdict_file.write_text(json.dumps(verdict, indent=4), encoding='utf-8')
+        v.write_verdict_atomic(verdict)
         sys.exit(2)
 
     v.add_gate('V0 preflight', 'PASS',
@@ -1040,7 +1117,7 @@ def main():
             'class': 'survey', 'verdict': verdict_name, 'gates': v.gates,
             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
         }
-        v.verdict_file.write_text(json.dumps(verdict, indent=4), encoding='utf-8')
+        v.write_verdict_atomic(verdict)
         sys.exit(0 if verdict_name == 'ACCEPTED' else 1)
 
     env_extra = {'CARGO_INCREMENTAL': '0', 'CARGO_TARGET_DIR': str(v.target_dir)}
@@ -1638,7 +1715,7 @@ def main():
                             'timestamp': datetime.datetime.now(datetime.timezone.utc)
                                 .isoformat().replace('+00:00', 'Z'),
                         }
-                        v.verdict_file.write_text(json.dumps(verdict, indent=4), encoding='utf-8')
+                        v.write_verdict_atomic(verdict)
                         sys.exit(2)
 
                     newly_failing, still_failing, newly_ignored = [], [], []
@@ -1777,7 +1854,7 @@ def main():
             'gates': v.gates,
             'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
         }
-        v.verdict_file.write_text(json.dumps(verdict, indent=4), encoding='utf-8')
+        v.write_verdict_atomic(verdict)
         sys.exit(3)
 
     accepted = not any(g['status'] == 'FAIL' for g in v.gates)
@@ -1798,7 +1875,7 @@ def main():
         'gates': v.gates,
         'timestamp': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
     }
-    v.verdict_file.write_text(json.dumps(verdict, indent=4), encoding='utf-8')
+    v.write_verdict_atomic(verdict)
 
     sys.exit(0 if accepted else 1)
 
