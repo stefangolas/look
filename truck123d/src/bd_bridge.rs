@@ -18117,7 +18117,11 @@ pub mod membership {
                 for name in STAGE_ORDER.iter().skip(1) {
                     emit_stage(name, ssi_end, ssi_end);
                 }
-                continue;
+                // E5 integration: inside the with_pair_trace closure the
+                // loop-body skip is a return (the non-transversal arm below
+                // does the same); the captured trace lines and the census
+                // delta made so far are returned to the merge.
+                return;
             }
             let CandidateSsiVerdict::TransversalIntersection { .. } = verdict else {
                 // The later stages do not run for a non-transversal pair: the
