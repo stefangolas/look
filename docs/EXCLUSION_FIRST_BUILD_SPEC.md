@@ -143,6 +143,21 @@ Authored against the W1 base with the S1 counter contract.
 - Backstop: the dovetail stays reachable, unchanged, as the completeness arm.
   T4/SCT full rewrite only if G4 says near-tangency (φ→0).
 
+## 2b. LOC budget (survey-grounded, 2026-09-20)
+
+| Packet | Production LOC | Basis |
+|---|---|---|
+| S1 measurement shim | ~250–400 | Counters at known sites; census fields + merge; emission plumbing. Test surface (byte-exact trace) outweighs LOC. |
+| W1 mechanical | ~200–350 | Private refactors: psi dedup (~40–80), basis hoist (~80–150), grid hoist (~40–80), route reorder (~5–15). No trait changes. |
+| W2 G2′ counter | ~250–400 | Glue: Patch → Euclidean net → `separation_certificate` (exists, tested) + adaptive retest loop + histogram emission. |
+| Wave II (4 packets) | ~300–550 | All devices exist: T2 promotion (~80–150), σ_min adapter (~60–120), E5 transplant (~60–120), gate flip (~80–150). |
+| Wave III boundary | ~500–900 | The one genuine algorithm build: Bernstein clipping / K-iteration (~300–600, zero in-tree precedent) + memo (~100–200) + absence application (~40–80). |
+| **Total** | **~1,500–2,600 production** | + ~1,000–1,500 test LOC across ~8 suites |
+
+Every mathematical device already exists and is tested; the work is
+sequencing, wiring, counters, and one new algorithm (clipping). The critical
+path is the two instrumented census runs (S1 readout, then G2′/G5), not LOC.
+
 ## 3. Write-set pre-matrix
 
 | Packet | characteristic.rs | bd_bridge.rs | homogeneous.rs | margin.rs | pair_system.rs | hull_gate.rs (new) | tests (new) |
