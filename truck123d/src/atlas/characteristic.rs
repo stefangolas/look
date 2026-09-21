@@ -372,6 +372,15 @@ pub struct BoundaryOutcome {
     /// LP-L2-FLOAT-PROPOSERS: the faces whose fallback B&B hit
     /// [`CharacteristicConfig::max_nodes`] before exhausting.
     pub face_interval_capped: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the fallback B&B nodes closed by a
+    /// certified-empty / certified-pruned verdict over the eight faces.
+    pub face_nodes_pruned_certified: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the fallback B&B nodes dropped at the
+    /// resolution floor (neither root nor certified-empty) over the eight faces.
+    pub face_nodes_dropped_at_floor: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the certified boundary roots admitted by the
+    /// face solves (the G5 boundary-root count).
+    pub boundary_roots_certified: usize,
 }
 
 /// The recorded outcome of the interior critical solve and its dovetail.
@@ -468,6 +477,69 @@ pub struct SeedCensus {
     /// Wave III absence theorem consumes; it is recorded, never gated.
     #[serde(default)]
     pub regularity_certified: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the face B&B nodes closed by a certified-empty /
+    /// certified-pruned verdict. Together with `face_interval_capped` and
+    /// `face_nodes_dropped_at_floor` this is the per-cell exhaustiveness input.
+    #[serde(default)]
+    pub face_nodes_pruned_certified: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the face B&B nodes dropped at the resolution
+    /// floor (the `max_depth` / `min_width` `continue`), neither a root nor a
+    /// certified-empty. The A3(iii) uncountered soundness hole made visible.
+    #[serde(default)]
+    pub face_nodes_dropped_at_floor: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the loop-free-prune (NLT/T2) consultations of
+    /// this cell. Counted alongside the pair-level `seed_prune_consults`.
+    #[serde(default)]
+    pub nlt_consults: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the consultations whose current criterion passed
+    /// (the loop-free prune certified). No strengthening here (Wave II.2).
+    #[serde(default)]
+    pub nlt_passed: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the certified boundary roots admitted by the
+    /// face solves of this cell (the G5 boundary-root count).
+    #[serde(default)]
+    pub boundary_roots_certified: usize,
+    /// LP-W3-A3-ABSENCE: the cells this packet completed as CERTIFIED NO-CURVE
+    /// through the applied absence certificate ([`absence_certificate_applies`])
+    /// instead of entering the direction dovetail. Appended after the landed
+    /// keys (append-only key order); the 4x claim's measurable counter.
+    #[serde(default)]
+    pub a3_absence_exits: usize,
+}
+
+/// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
+/// every face's B&B exhausted without a cap or a resolution-floor drop AND no
+/// boundary non-transversality was recorded.
+pub fn seed_census_exhaustive(census: &SeedCensus) -> bool {
+    census.face_interval_capped == 0
+        && census.face_nodes_dropped_at_floor == 0
+        && census.boundary_nontransverse == 0
+}
+
+/// LP-S1-MEASUREMENT-SHIM: the absence-theorem predicate (spec section 4,
+/// contract 4), implemented as a counter-derived boolean BEFORE anything gates
+/// on it. `absence_certificate(census)` is the census-level exhaustive
+/// conjunction, no certified boundary root, and a loop-free-prune gate that was
+/// actually consulted (`nlt_consults > 0`) and passed every time. The
+/// `nlt_consults > 0` conjunct is deliberate: a leaf that never consulted the
+/// gate cannot claim its premise.
+pub fn absence_certificate(census: &SeedCensus) -> bool {
+    seed_census_exhaustive(census)
+        && census.boundary_roots_certified == 0
+        && census.nlt_consults > 0
+        && census.nlt_consults == census.nlt_passed
+}
+
+/// LP-W3-A3-ABSENCE: the APPLIED absence predicate. The S1 predicate's
+/// semantics are not rederived; the regularity conjunct is the A3(i) premise
+/// (LP-WAVE2-SIGMA-MIN's census records), added at application time because the
+/// frozen S1 signature predates the regularity wiring. A leaf for which this
+/// holds is a certified no-curve leaf: every face's census is exhaustive,
+/// nothing was dropped at the resolution floor, the boundary is transverse with
+/// zero certified roots, the NLT gate was consulted and passed, and the
+/// characteristic Jacobian is regular.
+pub fn absence_certificate_applies(census: &SeedCensus, regularity: bool) -> bool {
+    absence_certificate(census) && regularity
 }
 
 /// The canonical dovetail direction order (spec §5.6.2): `e_1..e_4`, then the
@@ -566,6 +638,9 @@ pub fn boundary_seeds<P: CharacteristicPair>(
     let mut face_newton_containment_failed = 0usize;
     let mut face_interval_nodes = 0usize;
     let mut face_interval_capped = 0usize;
+    let mut face_nodes_pruned_certified = 0usize;
+    let mut face_nodes_dropped_at_floor = 0usize;
+    let mut boundary_roots_certified = 0usize;
     for face in 0..8usize {
         let axis = face / 2;
         let side = face % 2;
@@ -581,8 +656,11 @@ pub fn boundary_seeds<P: CharacteristicPair>(
         face_newton_containment_failed += face_census.newton_containment_failed;
         face_interval_nodes += face_census.interval_nodes;
         face_interval_capped += face_census.interval_capped;
+        face_nodes_pruned_certified += face_census.nodes_pruned_certified;
+        face_nodes_dropped_at_floor += face_census.nodes_dropped_at_floor;
         match solved {
             FaceSolve::Root { point, domain } => {
+                boundary_roots_certified += 1;
                 raw.push(BoundarySeed {
                     face,
                     point,
@@ -651,6 +729,9 @@ pub fn boundary_seeds<P: CharacteristicPair>(
         face_newton_containment_failed,
         face_interval_nodes,
         face_interval_capped,
+        face_nodes_pruned_certified,
+        face_nodes_dropped_at_floor,
+        boundary_roots_certified,
     }
 }
 
@@ -866,6 +947,9 @@ fn seed_pair_inner<P: CharacteristicPair>(
     census.face_newton_containment_failed = boundary.face_newton_containment_failed;
     census.face_interval_nodes = boundary.face_interval_nodes;
     census.face_interval_capped = boundary.face_interval_capped;
+    census.face_nodes_pruned_certified = boundary.face_nodes_pruned_certified;
+    census.face_nodes_dropped_at_floor = boundary.face_nodes_dropped_at_floor;
+    census.boundary_roots_certified = boundary.boundary_roots_certified;
     if let Some(face) = boundary.nontransverse {
         census.boundary_nontransverse = 1;
         return Err(SeedFailure {
@@ -875,7 +959,33 @@ fn seed_pair_inner<P: CharacteristicPair>(
     }
 
     let mut critical: Vec<CriticalSeed> = Vec::new();
-    if loop_free_prune(pair, cell).is_some() {
+    let loop_free = loop_free_prune(pair, cell);
+    census.nlt_consults += 1;
+    if loop_free.is_some() {
+        census.nlt_passed += 1;
+    }
+    // LP-W3-A3-ABSENCE: the applied absence certificate. AFTER the cheap devices
+    // (leaf exclusion, zero-free component, NLT/loop-free prune) and BEFORE the
+    // direction dovetail. A leaf whose census satisfies every premise (faces
+    // exhaustive, transverse boundary, zero certified boundary roots, NLT
+    // consulted and passed, regular characteristic Jacobian) is a CERTIFIED
+    // NO-CURVE leaf: it completes here without ever entering the dovetail. Every
+    // other leaf proceeds exactly as before (the dovetail stays reachable,
+    // unchanged, as the completeness backstop).
+    let regularity = census.regularity_certified > 0;
+    if absence_certificate_applies(&census, regularity) {
+        census.a3_absence_exits += 1;
+        // The A3 certificate is a leaf-scale no-curve certificate, so it rides
+        // the landed certified-empty leaf channel (the pair accounting resolves
+        // an all-certified-empty pair as `NoContactCurve`, not a refusal).
+        census.leaf_excluded_certified = 1;
+        return Ok(SeedSet {
+            boundary: Vec::new(),
+            critical: Vec::new(),
+            census,
+        });
+    }
+    if loop_free.is_some() {
         census.cells_loop_free_pruned = 1;
     } else {
         let outcome = interior_critical_seeds(pair, cell, config);
@@ -1152,6 +1262,12 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.face_interval_capped += source.face_interval_capped;
     target.regularity_consults += source.regularity_consults;
     target.regularity_certified += source.regularity_certified;
+    target.face_nodes_pruned_certified += source.face_nodes_pruned_certified;
+    target.face_nodes_dropped_at_floor += source.face_nodes_dropped_at_floor;
+    target.nlt_consults += source.nlt_consults;
+    target.nlt_passed += source.nlt_passed;
+    target.boundary_roots_certified += source.boundary_roots_certified;
+    target.a3_absence_exits += source.a3_absence_exits;
 }
 
 // ---------------------------------------------------------------------------
@@ -1189,6 +1305,23 @@ pub struct FaceSolveCensus {
     pub newton_us: u64,
     /// The wall time of the interval fallback arm, microseconds.
     pub interval_us: u64,
+    /// LP-S1-MEASUREMENT-SHIM: the B&B nodes closed by a certified-empty /
+    /// certified-pruned verdict.
+    pub nodes_pruned_certified: usize,
+    /// LP-S1-MEASUREMENT-SHIM: the B&B nodes dropped at the resolution floor
+    /// (the `max_depth` / `min_width` `continue`), neither root nor
+    /// certified-empty.
+    pub nodes_dropped_at_floor: usize,
+}
+
+impl FaceSolveCensus {
+    /// LP-S1-MEASUREMENT-SHIM: whether this face's B&B exhausted the domain
+    /// without hitting the node cap and without dropping a node at the
+    /// resolution floor. The derived exhaustiveness flag the absence theorem
+    /// consumes.
+    pub fn exhaustive(&self) -> bool {
+        self.interval_capped == 0 && self.nodes_dropped_at_floor == 0
+    }
 }
 
 /// Solves one codimension-1 face with the "float proposes, interval decides"
@@ -1281,6 +1414,8 @@ pub fn solve_face_counted<P: CharacteristicPair>(
     census.interval_nodes = interval.interval_nodes;
     census.interval_capped = interval.interval_capped;
     census.interval_us = interval.interval_us;
+    census.nodes_pruned_certified = interval.nodes_pruned_certified;
+    census.nodes_dropped_at_floor = interval.nodes_dropped_at_floor;
     (solved, census)
 }
 
@@ -1319,6 +1454,7 @@ pub fn solve_face_interval<P: CharacteristicPair>(
     let mut visited = 0usize;
     let clock = std::time::Instant::now();
     let mut outcome = FaceSolve::None;
+    let mut census = FaceSolveCensus::default();
 
     'branch_and_bound: while visited < config.max_nodes {
         let Some((free_box, depth)) = queue.pop() else {
@@ -1331,6 +1467,8 @@ pub fn solve_face_interval<P: CharacteristicPair>(
             .iter()
             .any(|component| !iv_contains_zero(*component))
         {
+            // LP-S1-MEASUREMENT-SHIM: a certified-empty prune, counted.
+            census.nodes_pruned_certified += 1;
             continue;
         }
 
@@ -1359,6 +1497,9 @@ pub fn solve_face_interval<P: CharacteristicPair>(
             break 'branch_and_bound;
         }
         if depth >= config.max_depth || width <= config.min_width {
+            // LP-S1-MEASUREMENT-SHIM: the resolution-floor drop, neither a
+            // root nor a certified-empty; the A3(iii) soundness hole counted.
+            census.nodes_dropped_at_floor += 1;
             continue;
         }
         // Pushed high-then-low so the LIFO pop visits the low child first
@@ -1368,7 +1509,6 @@ pub fn solve_face_interval<P: CharacteristicPair>(
         queue.push((low, depth + 1));
     }
 
-    let mut census = FaceSolveCensus::default();
     census.interval_nodes = visited;
     census.interval_capped = usize::from(visited >= config.max_nodes && !queue.is_empty());
     census.interval_us = clock.elapsed().as_micros() as u64;
