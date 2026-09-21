@@ -795,6 +795,55 @@ pub fn pair_excludes_zero_tightened<P: SurfacePatch, Q: SurfacePatch>(
     (0..3).any(|r| !iv_contains_zero(iv_sub(p[r], q[r])))
 }
 
+/// The subdivision-tightened residual enclosure over a pair box (LP-WAVE2-E5):
+/// the residual-level form of [`pair_excludes_zero_tightened`] used by the
+/// characteristic leaf-exclusion transplant, where the pair is available only
+/// as a residual enclosure closure rather than as two [`SurfacePatch`]es.
+///
+/// The pair box is split by the same canonical widest-axis rule as
+/// [`split_pair_box`] `depth` levels deep, and the residual enclosure is
+/// unioned over the `2^depth` leaf cells. Because a natural interval extension
+/// is inclusion-isotonic, the union encloses the residual image over the whole
+/// box and is contained in the landed single-shot enclosure, so `0 notin R_r`
+/// on the union is still a certified exclusion and depth zero reproduces the
+/// single-shot enclosure.
+pub fn residual_interval_tightened<R>(mut residual: R, box_: &PairBox, depth: u32) -> [Interval; 3]
+where
+    R: FnMut(&PairBox) -> [Interval; 3],
+{
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let mut stack: Vec<(PairBox, u32)> = vec![(*box_, depth)];
+    while let Some((cell, level)) = stack.pop() {
+        if level == 0 {
+            let enclosed = residual(&cell);
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(enclosed[axis][0]);
+                hi[axis] = hi[axis].max(enclosed[axis][1]);
+            }
+            continue;
+        }
+        let (low, high) = split_pair_box(&cell);
+        stack.push((low, level - 1));
+        stack.push((high, level - 1));
+    }
+    [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]
+}
+
+/// The subdivision-tightened certified residual exclusion (LP-WAVE2-E5): the
+/// residual-level call of the landed [`pair_excludes_zero_tightened`] device.
+/// Sound by the same argument: the tightened enclosure still contains the
+/// residual image, so a component excluding zero certifies no root over the
+/// whole box, and a root-containing box is never removed.
+pub fn pair_excludes_zero_tightened_residual<R>(residual: R, box_: &PairBox, depth: u32) -> bool
+where
+    R: FnMut(&PairBox) -> [Interval; 3],
+{
+    residual_interval_tightened(residual, box_, depth)
+        .iter()
+        .any(|component| !iv_contains_zero(*component))
+}
+
 /// Tries the landed `2 x 2` Krawczyk seed solve on a sub-box, fixing each of the
 /// three reduced coordinates in canonical order and solving for the other two.
 /// The first certified slice wins. The fixed coordinate is sampled across the

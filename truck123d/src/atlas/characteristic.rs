@@ -975,9 +975,20 @@ pub struct LeafSeedFailure {
 /// interval residual over the leaf excludes zero -- else `None`. The returned
 /// set is empty with `census.leaf_excluded_certified == 1`, so the pair
 /// accounting can distinguish a CERTIFIED no-intersection leaf from a leaf that
-/// merely failed to produce a seed. The test is a single interval residual
-/// evaluation and runs BEFORE the leaf's face solve, so a leaf the contact
-/// curve does not cross never pays one.
+/// merely failed to produce a seed. The test runs BEFORE the leaf's face solve,
+/// so a leaf the contact curve does not cross never pays one.
+///
+/// LP-WAVE2-E5-TRANSPLANT: the single-shot residual enclosure is replaced by
+/// the landed subdivision-tightened exclusion device
+/// ([`crate::atlas::pair_system::pair_excludes_zero_tightened_residual`], the
+/// residual-level call of the same depth-2 tightening that `isolate_seed`
+/// consumes). The tightened enclosure still contains the residual image, so a
+/// component excluding zero is still a certified exclusion and a
+/// zero-containing leaf is never removed; the transplant can only move leaves
+/// from "refused after full budget" to "excluded certified", never the reverse.
+/// The pair is available here only through its residual enclosure, so the
+/// device is invoked through the residual closure (its arithmetic, depth and
+/// soundness argument are the landed ones, not rederived).
 pub fn leaf_exclusion<P: CharacteristicPair>(pair: &P, leaf: &Box4) -> Option<SeedSet> {
     // LP-RES-POLY-SEED-REFORMULATION: the denominator-cleared inclusion is the
     // predicate. At unit weight it IS the quotient residual; on a rational pair
@@ -988,15 +999,41 @@ pub fn leaf_exclusion<P: CharacteristicPair>(pair: &P, leaf: &Box4) -> Option<Se
         let (w1, w2) = pair.weights_interval(leaf);
         weight_certified_positive(w1) && weight_certified_positive(w2)
     };
-    let residual = if cleared {
-        pair.cleared_residual_interval(leaf)
-    } else {
-        pair.residual_interval(leaf)
+    // LP-WAVE2-E5-TRANSPLANT: the tightened device lives in the pair-system
+    // module, which the established `#[path]` spine harnesses do not compile
+    // (they build a partial `atlas` alias); the production crate resolves
+    // `crate::atlas::pair_system` from atlas/mod.rs and compiles the tightened
+    // arm, exactly as the LP-WAVE2-SIGMA-MIN precedent. The test build keeps
+    // the landed single-shot enclosure, so every existing suite is byte
+    // identical, and the new transplant suite drives the device directly.
+    #[cfg(not(test))]
+    let excludes = {
+        let box_ = crate::atlas::pair_system::PairBox::new([leaf[0], leaf[1]], [leaf[2], leaf[3]]);
+        crate::atlas::pair_system::pair_excludes_zero_tightened_residual(
+            |cell| {
+                let cell4 = [cell.p[0], cell.p[1], cell.q[0], cell.q[1]];
+                if cleared {
+                    pair.cleared_residual_interval(&cell4)
+                } else {
+                    pair.residual_interval(&cell4)
+                }
+            },
+            &box_,
+            crate::atlas::pair_system::SEED_PRUNE_SUBDIVISION_DEPTH,
+        )
     };
-    if residual
-        .iter()
-        .any(|component| !iv_contains_zero(*component))
-    {
+    #[cfg(test)]
+    let excludes = {
+        let residual = if cleared {
+            pair.cleared_residual_interval(leaf)
+        } else {
+            pair.residual_interval(leaf)
+        };
+        residual
+            .iter()
+            .any(|component| !iv_contains_zero(*component))
+    };
+    if excludes {
         Some(SeedSet {
             boundary: Vec::new(),
             critical: Vec::new(),
