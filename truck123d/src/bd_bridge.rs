@@ -10920,6 +10920,13 @@ pub mod membership {
     fn numerator_range(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
         let bu = bernstein_iv(patch.rows - 1, u);
         let bv = bernstein_iv(patch.cols - 1, v);
+        numerator_range_with(patch, &bu, &bv)
+    }
+
+    /// [`numerator_range`] over an already-computed Bernstein basis (the W1
+    /// mechanical-eval basis hoist): a node that evaluates several cleared
+    /// helpers over one box computes the basis once.
+    fn numerator_range_with(patch: &Patch, bu: &[Iv], bv: &[Iv]) -> [Iv; 3] {
         let mut sum = [Iv::point(0.0); 3];
         for i in 0..patch.rows {
             let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
@@ -10944,6 +10951,11 @@ pub mod membership {
     fn weight_interval(patch: &Patch, u: Iv, v: Iv) -> Iv {
         let bu = bernstein_iv(patch.rows - 1, u);
         let bv = bernstein_iv(patch.cols - 1, v);
+        weight_interval_with(patch, &bu, &bv)
+    }
+
+    /// [`weight_interval`] over an already-computed Bernstein basis.
+    fn weight_interval_with(patch: &Patch, bu: &[Iv], bv: &[Iv]) -> Iv {
         let mut sum = Iv::point(0.0);
         for i in 0..patch.rows {
             let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
@@ -11032,12 +11044,17 @@ pub mod membership {
 
     /// The interval enclosure of the numerator `dA/du` over `u x v`.
     fn numerator_derivative_u(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+        let bu = bernstein_iv(patch.rows.saturating_sub(2), u);
+        let bv = bernstein_iv(patch.cols - 1, v);
+        numerator_derivative_u_with(patch, &bu, &bv)
+    }
+
+    /// [`numerator_derivative_u`] over an already-computed Bernstein basis.
+    fn numerator_derivative_u_with(patch: &Patch, bu: &[Iv], bv: &[Iv]) -> [Iv; 3] {
         let mut acc = [Iv::point(0.0); 3];
         if patch.rows < 2 {
             return acc;
         }
-        let bu = bernstein_iv(patch.rows - 2, u);
-        let bv = bernstein_iv(patch.cols - 1, v);
         let factor = (patch.rows - 1) as f64;
         for i in 0..(patch.rows - 1) {
             let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
@@ -11067,12 +11084,17 @@ pub mod membership {
 
     /// The scalar interval enclosure of `dW/du` over `u x v`.
     fn weight_derivative_u(patch: &Patch, u: Iv, v: Iv) -> Iv {
+        let bu = bernstein_iv(patch.rows.saturating_sub(2), u);
+        let bv = bernstein_iv(patch.cols - 1, v);
+        weight_derivative_u_with(patch, &bu, &bv)
+    }
+
+    /// [`weight_derivative_u`] over an already-computed Bernstein basis.
+    fn weight_derivative_u_with(patch: &Patch, bu: &[Iv], bv: &[Iv]) -> Iv {
         let mut acc = Iv::point(0.0);
         if patch.rows < 2 {
             return acc;
         }
-        let bu = bernstein_iv(patch.rows - 2, u);
-        let bv = bernstein_iv(patch.cols - 1, v);
         let factor = (patch.rows - 1) as f64;
         for i in 0..(patch.rows - 1) {
             let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
@@ -11123,12 +11145,17 @@ pub mod membership {
 
     /// The interval enclosure of the numerator `dA/dv` over `u x v`.
     fn numerator_derivative_v(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+        let bu = bernstein_iv(patch.rows - 1, u);
+        let bv = bernstein_iv(patch.cols.saturating_sub(2), v);
+        numerator_derivative_v_with(patch, &bu, &bv)
+    }
+
+    /// [`numerator_derivative_v`] over an already-computed Bernstein basis.
+    fn numerator_derivative_v_with(patch: &Patch, bu: &[Iv], bv: &[Iv]) -> [Iv; 3] {
         let mut acc = [Iv::point(0.0); 3];
         if patch.cols < 2 {
             return acc;
         }
-        let bu = bernstein_iv(patch.rows - 1, u);
-        let bv = bernstein_iv(patch.cols - 2, v);
         let factor = (patch.cols - 1) as f64;
         for i in 0..patch.rows {
             let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
@@ -11158,12 +11185,17 @@ pub mod membership {
 
     /// The scalar interval enclosure of `dW/dv` over `u x v`.
     fn weight_derivative_v(patch: &Patch, u: Iv, v: Iv) -> Iv {
+        let bu = bernstein_iv(patch.rows - 1, u);
+        let bv = bernstein_iv(patch.cols.saturating_sub(2), v);
+        weight_derivative_v_with(patch, &bu, &bv)
+    }
+
+    /// [`weight_derivative_v`] over an already-computed Bernstein basis.
+    fn weight_derivative_v_with(patch: &Patch, bu: &[Iv], bv: &[Iv]) -> Iv {
         let mut acc = Iv::point(0.0);
         if patch.cols < 2 {
             return acc;
         }
-        let bu = bernstein_iv(patch.rows - 1, u);
-        let bv = bernstein_iv(patch.cols - 2, v);
         let factor = (patch.cols - 1) as f64;
         for i in 0..patch.rows {
             let bui = bu.get(i).copied().unwrap_or_else(|| Iv::point(0.0));
@@ -17701,18 +17733,28 @@ pub mod membership {
             }
             let (u, v) = (iv_box(b[0]), iv_box(b[1]));
             let (s, t) = (iv_box(b[2]), iv_box(b[3]));
-            let ap = numerator_range(self.p, u, v);
-            let ap_u = numerator_derivative_u(self.p, u, v);
-            let ap_v = numerator_derivative_v(self.p, u, v);
-            let wp = weight_interval(self.p, u, v);
-            let wp_u = weight_derivative_u(self.p, u, v);
-            let wp_v = weight_derivative_v(self.p, u, v);
-            let aq = numerator_range(self.q, s, t);
-            let aq_s = numerator_derivative_u(self.q, s, t);
-            let aq_t = numerator_derivative_v(self.q, s, t);
-            let wq = weight_interval(self.q, s, t);
-            let wq_s = weight_derivative_u(self.q, s, t);
-            let wq_t = weight_derivative_v(self.q, s, t);
+            // W1 mechanical-eval basis hoist: all six cleared evals per patch
+            // share the box, so the four Bernstein bases are computed once.
+            let bu_p = bernstein_iv(self.p.rows - 1, u);
+            let bu_p_deriv = bernstein_iv(self.p.rows.saturating_sub(2), u);
+            let bv_p = bernstein_iv(self.p.cols - 1, v);
+            let bv_p_deriv = bernstein_iv(self.p.cols.saturating_sub(2), v);
+            let ap = numerator_range_with(self.p, &bu_p, &bv_p);
+            let ap_u = numerator_derivative_u_with(self.p, &bu_p_deriv, &bv_p);
+            let ap_v = numerator_derivative_v_with(self.p, &bu_p, &bv_p_deriv);
+            let wp = weight_interval_with(self.p, &bu_p, &bv_p);
+            let wp_u = weight_derivative_u_with(self.p, &bu_p_deriv, &bv_p);
+            let wp_v = weight_derivative_v_with(self.p, &bu_p, &bv_p_deriv);
+            let bu_q = bernstein_iv(self.q.rows - 1, s);
+            let bu_q_deriv = bernstein_iv(self.q.rows.saturating_sub(2), s);
+            let bv_q = bernstein_iv(self.q.cols - 1, t);
+            let bv_q_deriv = bernstein_iv(self.q.cols.saturating_sub(2), t);
+            let aq = numerator_range_with(self.q, &bu_q, &bv_q);
+            let aq_s = numerator_derivative_u_with(self.q, &bu_q_deriv, &bv_q);
+            let aq_t = numerator_derivative_v_with(self.q, &bu_q, &bv_q_deriv);
+            let wq = weight_interval_with(self.q, &bu_q, &bv_q);
+            let wq_s = weight_derivative_u_with(self.q, &bu_q_deriv, &bv_q);
+            let wq_t = weight_derivative_v_with(self.q, &bu_q, &bv_q_deriv);
             std::array::from_fn(|row| {
                 [
                     iv_pair(wq.mul(ap_u[row]).sub(wp_u.mul(aq[row]))),

@@ -620,6 +620,7 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
     let mut rank_floor_witness: Option<Box4> = None;
     let mut rank_deficient = 0usize;
     let cell_rank_deficient = tau_is_zero(&tau_star_interval(&pair.jacobian(cell)));
+    let grid = start_grid(pair, cell, config.samples);
 
     for (index, direction) in directions.iter().enumerate() {
         if rank_floor_witness.is_some() {
@@ -635,7 +636,7 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
         }
         let budget = (config.direction_base_budget << index.min(6)).max(1);
         let (seed, used_expanded, used_minors) =
-            solve_direction(pair, cell, *direction, budget, config);
+            solve_direction(pair, cell, *direction, budget, config, &grid);
         boxes_expanded += used_expanded;
         boxes_minors += used_minors;
         if let Some(seed) = seed {
@@ -666,10 +667,11 @@ pub fn measure_psi_route_boxes<P: CharacteristicPair>(
 ) -> (usize, usize) {
     let mut minors = 0usize;
     let mut expanded = 0usize;
+    let grid = start_grid(pair, cell, config.samples);
     for (index, direction) in dovetail_directions().iter().enumerate() {
         let budget = (config.direction_base_budget << index.min(6)).max(1);
         let (_, used_expanded, used_minors) =
-            solve_direction(pair, cell, *direction, budget, config);
+            solve_direction(pair, cell, *direction, budget, config, &grid);
         expanded += used_expanded;
         minors += used_minors;
     }
@@ -1409,18 +1411,14 @@ pub fn face_tangency_evidence<P: CharacteristicPair>(
 // The interior critical solve.
 // ---------------------------------------------------------------------------
 
-/// Runs one dovetail direction: samples canonical starting boxes, polishes each
-/// by `4 x 4` point Newton, and accepts a Krawczyk containment from either
-/// `psi_a` route. Returns the seed (if any) and both route box counts.
-fn solve_direction<P: CharacteristicPair>(
-    pair: &P,
-    cell: &Box4,
-    direction: [f64; 4],
-    budget: usize,
-    config: CharacteristicConfig,
-) -> (Option<CriticalSeed>, usize, usize) {
-    let n = config.samples.max(2);
-    let mut candidates: Vec<(f64, Point4)> = Vec::new();
+/// The direction-invariant canonical start grid of one cell: every sample
+/// point together with the `max` absolute component of its point residual,
+/// which is the direction-independent part of the candidate score. Hoisting
+/// this out of the per-direction loop is the W1 mechanical-eval reduction: the
+/// grid and its residual term are computed once per cell.
+fn start_grid<P: CharacteristicPair>(pair: &P, cell: &Box4, samples: usize) -> Vec<(Point4, f64)> {
+    let n = samples.max(2);
+    let mut grid: Vec<(Point4, f64)> = Vec::with_capacity((n + 1).saturating_pow(4));
     for iu in 0..=n {
         for iv in 0..=n {
             for is in 0..=n {
@@ -1432,15 +1430,38 @@ fn solve_direction<P: CharacteristicPair>(
                         cell[3][0] + (cell[3][1] - cell[3][0]) * it as f64 / n as f64,
                     ];
                     let residual = pair.residual(point);
-                    let chi = psi_point(pair, direction, point);
-                    let mut score = chi.abs();
+                    let mut residual_max = 0.0_f64;
                     for value in residual {
-                        score = score.max(value.abs());
+                        residual_max = residual_max.max(value.abs());
                     }
-                    candidates.push((score, point));
+                    grid.push((point, residual_max));
                 }
             }
         }
+    }
+    grid
+}
+
+/// Runs one dovetail direction over the precomputed start grid: scores each
+/// grid point by `max(|psi_a|, |F|_inf)`, polishes the best `budget` starts by
+/// `4 x 4` point Newton, and accepts a Krawczyk containment from either `psi_a`
+/// route. Returns the seed (if any) and both route box counts.
+///
+/// The Minors route is checked FIRST and the Expanded route is computed only
+/// when Minors produced nothing, so `used_expanded` / `used_minors` count the
+/// routes actually computed.
+fn solve_direction<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    direction: [f64; 4],
+    budget: usize,
+    config: CharacteristicConfig,
+    grid: &[(Point4, f64)],
+) -> (Option<CriticalSeed>, usize, usize) {
+    let mut candidates: Vec<(f64, Point4)> = Vec::with_capacity(grid.len());
+    for (point, residual_max) in grid {
+        let chi = psi_point(pair, direction, *point);
+        candidates.push((chi.abs().max(*residual_max), *point));
     }
     candidates.sort_by(|left, right| left.0.total_cmp(&right.0));
 
@@ -1459,11 +1480,11 @@ fn solve_direction<P: CharacteristicPair>(
             };
             used_minors += 1;
             let minors = certify_square4(pair, direction, &domain, SeedRoute::Minors, config);
-            used_expanded += 1;
-            let expanded = certify_square4(pair, direction, &domain, SeedRoute::Expanded, config);
             if let Some(seed) = minors {
                 return (Some(seed), used_expanded, used_minors);
             }
+            used_expanded += 1;
+            let expanded = certify_square4(pair, direction, &domain, SeedRoute::Expanded, config);
             if let Some(seed) = expanded {
                 return (Some(seed), used_expanded, used_minors);
             }
@@ -1573,7 +1594,15 @@ fn square_jacobian<P: CharacteristicPair>(
     config: CharacteristicConfig,
 ) -> [[Interval; 4]; 4] {
     let jacobian = pair.jacobian(domain);
-    let gradient = psi_gradient(pair, direction, domain, route, config.expanded_depth);
+    let gradient = match route {
+        SeedRoute::Minors => {
+            let hessian = pair.hessian(domain);
+            psi_gradient_minors_from(direction, &jacobian, &hessian)
+        }
+        SeedRoute::Expanded => {
+            psi_gradient_expanded(pair, direction, domain, config.expanded_depth)
+        }
+    };
     let mut out = [[degenerate(0.0); 4]; 4];
     for row in 0..3 {
         for col in 0..4 {
@@ -1654,7 +1683,20 @@ fn psi_gradient_minors<P: CharacteristicPair>(
 ) -> [Interval; 4] {
     let jacobian = pair.jacobian(domain);
     let hessian = pair.hessian(domain);
-    let dtau = dtau_star_interval(&jacobian, &hessian);
+    psi_gradient_minors_from(direction, &jacobian, &hessian)
+}
+
+/// The raw interval gradient of the minors route from already-evaluated
+/// enclosures: `sum_c a_c dtau*_c/dx`. This is the W1 mechanical-eval dedup:
+/// the interval Jacobian and Hessian are evaluated once and shared with the
+/// caller instead of recomputed by both `psi_interval_minors` and
+/// `psi_gradient_minors`.
+fn psi_gradient_minors_from(
+    direction: [f64; 4],
+    jacobian: &[[Interval; 4]; 3],
+    hessian: &[[[Interval; 4]; 4]; 3],
+) -> [Interval; 4] {
+    let dtau = dtau_star_interval(jacobian, hessian);
     let mut gradient = [degenerate(0.0); 4];
     for axis in 0..4 {
         let mut sum = degenerate(0.0);
