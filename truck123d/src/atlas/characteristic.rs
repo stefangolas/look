@@ -389,6 +389,11 @@ pub struct BoundaryOutcome {
     /// LP-W3-CONTRACTION: the faces whose contraction strictly shrank the free
     /// box before the B&B.
     pub contraction_tightened: usize,
+    /// LP-W4-RADIUS-SELECT: the derived-radius first hits over the eight faces.
+    pub face_radius_selected_hits: usize,
+    /// LP-W4-RADIUS-SELECT: the derived-radius attempts that missed over the
+    /// eight faces and so spun the landed face ladder unchanged.
+    pub face_radius_ladder_spins: usize,
 }
 
 /// The recorded outcome of the interior critical solve and its dovetail.
@@ -413,6 +418,12 @@ pub struct CriticalOutcome {
     /// LP-W3-CONTRACTION: the directions whose contraction strictly shrank the
     /// leaf before the dovetail.
     pub contraction_tightened: usize,
+    /// LP-W4-RADIUS-SELECT: the derived-radius first hits over the dovetail
+    /// directions. Appended after the landed keys (append-only key order).
+    pub radius_selected_hits: usize,
+    /// LP-W4-RADIUS-SELECT: the derived-radius attempts that missed and so spun
+    /// the landed ladder unchanged.
+    pub radius_ladder_spins: usize,
 }
 
 /// A complete certified seed set for one carrier cell.
@@ -536,6 +547,15 @@ pub struct SeedCensus {
     /// the box before the B&B/dovetail.
     #[serde(default)]
     pub contraction_tightened: usize,
+    /// LP-W4-RADIUS-SELECT: the derived-radius first hits (face ladders and the
+    /// interior direction dovetail). Appended after the landed keys
+    /// (append-only key order); the selection's success-path counter.
+    #[serde(default)]
+    pub radius_selected_hits: usize,
+    /// LP-W4-RADIUS-SELECT: the derived-radius attempts that missed and so spun
+    /// the landed ladder unchanged (never shortened, A2's retraction).
+    #[serde(default)]
+    pub radius_ladder_spins: usize,
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -675,6 +695,8 @@ pub fn boundary_seeds<P: CharacteristicPair>(
     let mut contraction_steps = 0usize;
     let mut contraction_excluded = 0usize;
     let mut contraction_tightened = 0usize;
+    let mut face_radius_selected_hits = 0usize;
+    let mut face_radius_ladder_spins = 0usize;
     for face in 0..8usize {
         let axis = face / 2;
         let side = face % 2;
@@ -695,6 +717,8 @@ pub fn boundary_seeds<P: CharacteristicPair>(
         contraction_steps += face_census.contraction_steps;
         contraction_excluded += face_census.contraction_excluded;
         contraction_tightened += face_census.contraction_tightened;
+        face_radius_selected_hits += face_census.radius_selected_hits;
+        face_radius_ladder_spins += face_census.radius_ladder_spins;
         match solved {
             FaceSolve::Root { point, domain } => {
                 boundary_roots_certified += 1;
@@ -772,6 +796,8 @@ pub fn boundary_seeds<P: CharacteristicPair>(
         contraction_steps,
         contraction_excluded,
         contraction_tightened,
+        face_radius_selected_hits,
+        face_radius_ladder_spins,
     }
 }
 
@@ -782,11 +808,35 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
     cell: &Box4,
     config: CharacteristicConfig,
 ) -> CriticalOutcome {
+    interior_critical_seeds_inner(pair, cell, config, true)
+}
+
+/// LP-W4-RADIUS-SELECT: the selection-free interior reference (the landed
+/// direction dovetail without the derived-radius candidate). Test-only; the
+/// required suite compares the certified set with and without selection.
+#[cfg(test)]
+#[doc(hidden)]
+pub fn interior_critical_seeds_unselected<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> CriticalOutcome {
+    interior_critical_seeds_inner(pair, cell, config, false)
+}
+
+fn interior_critical_seeds_inner<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+    select: bool,
+) -> CriticalOutcome {
     let directions = dovetail_directions();
     let mut seeds: Vec<CriticalSeed> = Vec::new();
     let mut directions_tried = 0usize;
     let mut boxes_expanded = 0usize;
     let mut boxes_minors = 0usize;
+    let mut radius_selected_hits = 0usize;
+    let mut radius_ladder_spins = 0usize;
     let mut rank_floor_witness: Option<Box4> = None;
     let mut rank_deficient = 0usize;
     let mut contraction_steps = 0usize;
@@ -830,11 +880,12 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
         } else {
             cell
         };
-        let (seed, used_expanded, used_minors) =
-            solve_direction(pair, search_cell, *direction, budget, config, &grid);
-        boxes_expanded += used_expanded;
-        boxes_minors += used_minors;
-        if let Some(seed) = seed {
+        let solve = solve_direction_inner(pair, search_cell, *direction, budget, config, &grid, select);
+        boxes_expanded += solve.used_expanded;
+        boxes_minors += solve.used_minors;
+        radius_selected_hits += solve.radius_selected_hits;
+        radius_ladder_spins += solve.radius_ladder_spins;
+        if let Some(seed) = solve.seed {
             // A localized success ends the dovetail (the remaining directions
             // are only reached on exhaustion).
             seeds.push(seed);
@@ -851,6 +902,8 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
         contraction_steps,
         contraction_excluded,
         contraction_tightened,
+        radius_selected_hits,
+        radius_ladder_spins,
     }
 }
 
@@ -868,10 +921,9 @@ pub fn measure_psi_route_boxes<P: CharacteristicPair>(
     let grid = start_grid(pair, cell, config.samples);
     for (index, direction) in dovetail_directions().iter().enumerate() {
         let budget = (config.direction_base_budget << index.min(6)).max(1);
-        let (_, used_expanded, used_minors) =
-            solve_direction(pair, cell, *direction, budget, config, &grid);
-        expanded += used_expanded;
-        minors += used_minors;
+        let solve = solve_direction_inner(pair, cell, *direction, budget, config, &grid, true);
+        expanded += solve.used_expanded;
+        minors += solve.used_minors;
     }
     (minors, expanded)
 }
@@ -1021,6 +1073,8 @@ fn seed_pair_inner<P: CharacteristicPair>(
     census.contraction_steps = boundary.contraction_steps;
     census.contraction_excluded = boundary.contraction_excluded;
     census.contraction_tightened = boundary.contraction_tightened;
+    census.radius_selected_hits = boundary.face_radius_selected_hits;
+    census.radius_ladder_spins = boundary.face_radius_ladder_spins;
     if let Some(face) = boundary.nontransverse {
         census.boundary_nontransverse = 1;
         return Err(SeedFailure {
@@ -1067,6 +1121,8 @@ fn seed_pair_inner<P: CharacteristicPair>(
         census.contraction_steps += outcome.contraction_steps;
         census.contraction_excluded += outcome.contraction_excluded;
         census.contraction_tightened += outcome.contraction_tightened;
+        census.radius_selected_hits += outcome.radius_selected_hits;
+        census.radius_ladder_spins += outcome.radius_ladder_spins;
         if let Some(witness) = outcome.rank_floor_witness {
             census.rank_floor_witnesses = 1;
             return Err(SeedFailure {
@@ -1345,6 +1401,8 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.contraction_steps += source.contraction_steps;
     target.contraction_excluded += source.contraction_excluded;
     target.contraction_tightened += source.contraction_tightened;
+    target.radius_selected_hits += source.radius_selected_hits;
+    target.radius_ladder_spins += source.radius_ladder_spins;
 }
 
 // ---------------------------------------------------------------------------
@@ -1398,6 +1456,11 @@ pub struct FaceSolveCensus {
     /// LP-W3-CONTRACTION: whether the contraction strictly shrank the free box
     /// before the B&B.
     pub contraction_tightened: usize,
+    /// LP-W4-RADIUS-SELECT: the derived-radius first hits on this face.
+    pub radius_selected_hits: usize,
+    /// LP-W4-RADIUS-SELECT: the derived-radius attempts on this face that
+    /// missed and so spun the landed ladder unchanged.
+    pub radius_ladder_spins: usize,
 }
 
 impl FaceSolveCensus {
@@ -1449,7 +1512,7 @@ pub fn solve_face_counted<P: CharacteristicPair>(
     let mut whole_box_tried = false;
     for start in face_seed_starts(&initial) {
         census.newton_proposals += 1;
-        let Some(proposal) = face_polish(pair, axis, fixed, &free, start) else {
+        let Some((proposal, correction)) = face_polish(pair, axis, fixed, &free, start) else {
             continue;
         };
         census.newton_converged += 1;
@@ -1461,17 +1524,24 @@ pub fn solve_face_counted<P: CharacteristicPair>(
         // depth-0 node the interval arm would test, so a fixture the interval
         // arm certifies at depth 0 keeps a bit-identical enclosure. The landed
         // radius ladder (the `polish` / `box_around` pattern) follows.
-        let mut candidates: Vec<[Interval; 3]> = Vec::with_capacity(4);
+        let mut candidates: Vec<[Interval; 3]> = Vec::with_capacity(5);
+        let mut derived_index: Option<usize> = None;
         if !whole_box_tried {
             whole_box_tried = true;
             candidates.push(initial);
+        }
+        // LP-W4-RADIUS-SELECT: the derived radius, tested before the ladder. A
+        // miss falls through to the ladder unchanged (A2's retraction).
+        if let Some(domain) = box_around(&root, derived_radius(correction), cell) {
+            derived_index = Some(candidates.len());
+            candidates.push(free_box3(&domain, &free));
         }
         for radius in [1.0e-6_f64, 1.0e-4, 1.0e-2] {
             if let Some(domain) = box_around(&root, radius, cell) {
                 candidates.push(free_box3(&domain, &free));
             }
         }
-        for free_box in candidates {
+        for (index, free_box) in candidates.into_iter().enumerate() {
             let full = full_box4(axis, fixed, &free, &free_box);
             let jacobian = pair.jacobian(&full);
             let minor = free_minor3(&jacobian, &free);
@@ -1488,8 +1558,14 @@ pub fn solve_face_counted<P: CharacteristicPair>(
                     }
                 });
             if let Some(solved) = certified {
+                if derived_index == Some(index) {
+                    census.radius_selected_hits += 1;
+                }
                 census.newton_us = newton_clock.elapsed().as_micros() as u64;
                 return (solved, census);
+            }
+            if derived_index == Some(index) {
+                census.radius_ladder_spins += 1;
             }
             census.newton_containment_failed += 1;
         }
@@ -1842,14 +1918,15 @@ pub fn solve_face_interval<P: CharacteristicPair>(
 /// system at a fixed coordinate. It mirrors the landed `polish` (`4 x 4`,
 /// interior): f64 residual from the pair's point evaluator, the f64 free
 /// `3 x 3` minor of the point Jacobian, the generic float inverse, at most 64
-/// iterations. The result is a PROPOSAL only.
+/// iterations. The result is a PROPOSAL only, paired with the magnitude of the
+/// final Newton correction (the LP-W4-RADIUS-SELECT radius input).
 fn face_polish<P: CharacteristicPair>(
     pair: &P,
     axis: usize,
     fixed: f64,
     free: &[usize; 3],
     start: [f64; 3],
-) -> Option<[f64; 3]> {
+) -> Option<([f64; 3], f64)> {
     let mut point = start;
     for _ in 0..64 {
         let full = point4_free(axis, fixed, free, &point);
@@ -1870,11 +1947,12 @@ fn face_polish<P: CharacteristicPair>(
         for slot in 0..3 {
             point[slot] -= delta[slot];
         }
+        let correction = delta.iter().fold(0.0_f64, |acc, step| acc.max(step.abs()));
         if delta
             .iter()
             .all(|step| step.abs() <= 1.0e-14 * (1.0 + scale))
         {
-            return Some(point);
+            return Some((point, correction));
         }
     }
     None
@@ -2011,6 +2089,17 @@ fn start_grid<P: CharacteristicPair>(pair: &P, cell: &Box4, samples: usize) -> V
     grid
 }
 
+/// LP-W4-RADIUS-SELECT: the result of one dovetail direction's solve: the seed
+/// (if any), the two route box counts actually computed, and the derived-radius
+/// selection counters.
+struct DirectionSolve {
+    seed: Option<CriticalSeed>,
+    used_expanded: usize,
+    used_minors: usize,
+    radius_selected_hits: usize,
+    radius_ladder_spins: usize,
+}
+
 /// Runs one dovetail direction over the precomputed start grid: scores each
 /// grid point by `max(|psi_a|, |F|_inf)`, polishes the best `budget` starts by
 /// `4 x 4` point Newton, and accepts a Krawczyk containment from either `psi_a`
@@ -2019,14 +2108,23 @@ fn start_grid<P: CharacteristicPair>(pair: &P, cell: &Box4, samples: usize) -> V
 /// The Minors route is checked FIRST and the Expanded route is computed only
 /// when Minors produced nothing, so `used_expanded` / `used_minors` count the
 /// routes actually computed.
-fn solve_direction<P: CharacteristicPair>(
+///
+/// LP-W4-RADIUS-SELECT: the radius derived from the Newton correction is tested
+/// FIRST (Minors then Expanded). A miss falls through to the landed
+/// `[1.0e-6, 1.0e-4, 1.0e-2]` ladder in its existing order, unchanged.
+///
+/// `select` is the packet's only switch: production passes `true`; the
+/// `#[cfg(test)]` reference below passes `false` so the required suite can
+/// compare the certified set with and without selection.
+fn solve_direction_inner<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
     direction: [f64; 4],
     budget: usize,
     config: CharacteristicConfig,
     grid: &[(Point4, f64)],
-) -> (Option<CriticalSeed>, usize, usize) {
+    select: bool,
+) -> DirectionSolve {
     let mut candidates: Vec<(f64, Point4)> = Vec::with_capacity(grid.len());
     for (point, residual_max) in grid {
         let chi = psi_point(pair, direction, *point);
@@ -2036,35 +2134,76 @@ fn solve_direction<P: CharacteristicPair>(
 
     let mut used_expanded = 0usize;
     let mut used_minors = 0usize;
-    for (_, start) in candidates.into_iter().take(budget) {
-        let Some(root) = polish(pair, direction, start) else {
+    let mut radius_selected_hits = 0usize;
+    let mut radius_ladder_spins = 0usize;
+    let mut seed: Option<CriticalSeed> = None;
+    'search: for (_, start) in candidates.into_iter().take(budget) {
+        let Some((root, correction)) = polish(pair, direction, start) else {
             continue;
         };
         if !point_in_domain(&root, cell) {
             continue;
         }
-        for radius in [1.0e-6_f64, 1.0e-4, 1.0e-2] {
-            let Some(domain) = box_around(&root, radius, cell) else {
-                continue;
-            };
-            used_minors += 1;
-            let minors = certify_square4(pair, direction, &domain, SeedRoute::Minors, config);
-            if let Some(seed) = minors {
-                return (Some(seed), used_expanded, used_minors);
-            }
-            used_expanded += 1;
-            let expanded = certify_square4(pair, direction, &domain, SeedRoute::Expanded, config);
-            if let Some(seed) = expanded {
-                return (Some(seed), used_expanded, used_minors);
+        let mut from_derived = false;
+        let mut certified: Option<CriticalSeed> = None;
+        if select {
+            if let Some(domain) = box_around(&root, derived_radius(correction), cell) {
+                used_minors += 1;
+                certified = certify_square4(pair, direction, &domain, SeedRoute::Minors, config);
+                if certified.is_none() {
+                    used_expanded += 1;
+                    certified =
+                        certify_square4(pair, direction, &domain, SeedRoute::Expanded, config);
+                }
+                if certified.is_some() {
+                    from_derived = true;
+                } else {
+                    radius_ladder_spins += 1;
+                }
             }
         }
+        if certified.is_none() {
+            for radius in [1.0e-6_f64, 1.0e-4, 1.0e-2] {
+                let Some(domain) = box_around(&root, radius, cell) else {
+                    continue;
+                };
+                used_minors += 1;
+                certified = certify_square4(pair, direction, &domain, SeedRoute::Minors, config);
+                if certified.is_none() {
+                    used_expanded += 1;
+                    certified =
+                        certify_square4(pair, direction, &domain, SeedRoute::Expanded, config);
+                }
+                if certified.is_some() {
+                    break;
+                }
+            }
+        }
+        if let Some(found) = certified {
+            if from_derived {
+                radius_selected_hits += 1;
+            }
+            seed = Some(found);
+            break 'search;
+        }
     }
-    (None, used_expanded, used_minors)
+    DirectionSolve {
+        seed,
+        used_expanded,
+        used_minors,
+        radius_selected_hits,
+        radius_ladder_spins,
+    }
 }
 
 /// The `4 x 4` point-Newton polish of `S_a` (a proposal only; the Krawczyk
-/// containment is the certificate).
-fn polish<P: CharacteristicPair>(pair: &P, direction: [f64; 4], start: Point4) -> Option<Point4> {
+/// containment is the certificate), paired with the magnitude of the final
+/// Newton correction (the LP-W4-RADIUS-SELECT radius input).
+fn polish<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    start: Point4,
+) -> Option<(Point4, f64)> {
     let mut point = start;
     for _ in 0..64 {
         let value = square_point(pair, direction, point);
@@ -2083,11 +2222,12 @@ fn polish<P: CharacteristicPair>(pair: &P, direction: [f64; 4], start: Point4) -
         for axis in 0..4 {
             point[axis] -= delta[axis];
         }
+        let correction = delta.iter().fold(0.0_f64, |acc, step| acc.max(step.abs()));
         if delta
             .iter()
             .all(|step| step.abs() <= 1.0e-14 * (1.0 + scale))
         {
-            return Some(point);
+            return Some((point, correction));
         }
     }
     None
@@ -2554,6 +2694,20 @@ fn krawczyk_certifies<const N: usize>(image: &[Interval; N], domain: &[Interval;
             && image[axis][0] > domain[axis][0]
             && image[axis][1] < domain[axis][1]
     })
+}
+
+/// LP-W4-RADIUS-SELECT: the pre-decided floor of the derived certification
+/// radius. A converged Newton correction below it still gets a non-degenerate
+/// box, so the derived candidate is never the degenerate point box.
+const DERIVED_RADIUS_FLOOR: f64 = 1.0e-9;
+
+/// LP-W4-RADIUS-SELECT: the candidate radius derived from the Newton correction
+/// magnitude at the polished point: `r* = max(|dp|, floor)`. The correction is
+/// the information the pipeline already has; testing this box first is strictly
+/// non-worse than the blind ladder because a miss falls through to the ladder
+/// unchanged (A2's retraction: a failed radius condemns nothing).
+fn derived_radius(correction: f64) -> f64 {
+    correction.abs().max(DERIVED_RADIUS_FLOOR)
 }
 
 /// The float inverse of a `3 x 3` matrix, or `None` when singular.
