@@ -124,6 +124,16 @@ mod atlas_tangent_tube;
 #[path = "atlas/tangency.rs"]
 mod atlas_tangency;
 
+// LP-W2-G2-HULL-HISTOGRAM: the G2' hull-separation depth histogram. The frozen
+// CT-000 spine does not declare the leaf, so the bridge includes it by path
+// (the `atlas_tangent_tube` / `atlas_tangency` precedent). It names only the
+// landed `truck_certified::bvh::separation_certificate`, is inert outside the
+// `LOOK_TRACE` census, and changes no verdict.
+#[cfg(not(test))]
+#[allow(dead_code)]
+#[path = "atlas/hull_gate.rs"]
+mod atlas_hull_gate;
+
 const TAU: f64 = std::f64::consts::TAU;
 
 /// The node count of the equal-spaced trigonometric rule used for the exact
@@ -17149,6 +17159,17 @@ pub mod membership {
         /// LP-DIAG-3-NEWTON-PROBE: the summed broad-phase contact leaf count
         /// over the probed pairs (the `leaf_boxes` aggregate).
         pub newton_probe_leaf_boxes: usize,
+        /// LP-W2-G2-HULL-HISTOGRAM: the per-depth histogram of candidate pairs
+        /// whose adaptive control-hull separation first certified at that
+        /// depth (counter-only; changes no verdict).
+        pub hull_sep_depths: std::collections::BTreeMap<u32, usize>,
+        /// LP-W2-G2-HULL-HISTOGRAM: the candidate pairs that never certified a
+        /// complete control-hull cover within the depth ceiling.
+        pub hull_sep_never: usize,
+        /// LP-W2-G2-HULL-HISTOGRAM: the summed adaptive node-pair tests.
+        pub hull_sep_nodes: usize,
+        /// LP-W2-G2-HULL-HISTOGRAM: the candidate pairs the counter ran over.
+        pub hull_sep_pairs: usize,
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
@@ -17223,6 +17244,12 @@ pub mod membership {
         acc.newton_probe_pairs += delta.newton_probe_pairs;
         acc.newton_probe_found += delta.newton_probe_found;
         acc.newton_probe_leaf_boxes += delta.newton_probe_leaf_boxes;
+        for (depth, count) in delta.hull_sep_depths {
+            *acc.hull_sep_depths.entry(depth).or_insert(0) += count;
+        }
+        acc.hull_sep_never += delta.hull_sep_never;
+        acc.hull_sep_nodes += delta.hull_sep_nodes;
+        acc.hull_sep_pairs += delta.hull_sep_pairs;
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -18099,6 +18126,55 @@ pub mod membership {
         ))
     }
 
+    /// LP-W2-G2-HULL-HISTOGRAM: the Euclidean control net of one parsed patch
+    /// in the G2' glue form. Each control point is the landed exact
+    /// [`Patch::rational_point`] (`A_ij / W_ij`); the admission is the
+    /// strictly-positive weight bracket, so a non-positive or non-finite weight
+    /// refuses the net and the pair is not counted.
+    #[cfg(not(test))]
+    fn hull_control_net_of(patch: &Patch) -> Option<super::atlas_hull_gate::HullControlNet> {
+        let count = patch.rows.checked_mul(patch.cols)?;
+        let mut points = Vec::with_capacity(count);
+        for index in 0..count {
+            let weight = patch.weights.get(index)?;
+            if !weight.is_finite() || *weight <= 0.0 {
+                return None;
+            }
+            points.push(patch.rational_point(index)?);
+        }
+        super::atlas_hull_gate::HullControlNet::new(patch.rows, patch.cols, points)
+    }
+
+    /// LP-W2-G2-HULL-HISTOGRAM: runs the G2' hull-separation counter on one
+    /// candidate pair, emits its per-pair-immediate `hull_sep_diag` line, and
+    /// folds the depth histogram into the row-wide census. Counter-only: the
+    /// verdict is untouched.
+    #[cfg(not(test))]
+    fn record_hull_separation(
+        census: &mut PairProjectionCensus,
+        candidate: usize,
+        p: &Patch,
+        q: &Patch,
+    ) {
+        let (Some(net_a), Some(net_b)) = (hull_control_net_of(p), hull_control_net_of(q)) else {
+            return;
+        };
+        let pair = super::atlas_hull_gate::HullControlPair::new(net_a, net_b);
+        let delta = super::atlas_hull_gate::separation_depth_histogram(&pair);
+        let depth = delta.depths.keys().next().copied();
+        super::look_trace(&super::atlas_hull_gate::format_hull_sep_diag(
+            candidate,
+            depth,
+            delta.nodes,
+        ));
+        census.hull_sep_pairs += delta.pairs;
+        census.hull_sep_never += delta.never;
+        census.hull_sep_nodes += delta.nodes;
+        for (depth, count) in &delta.depths {
+            *census.hull_sep_depths.entry(*depth).or_insert(0) += count;
+        }
+    }
+
     /// LP-L3-SIGN-TEST: the sign-definite certificate of one pair over a
     /// parameter box, as `(component, signed witnessing bound)`. The signed
     /// bound is the outward-rounded one-signed hull endpoint (`> 0` for a
@@ -18162,6 +18238,10 @@ pub mod membership {
         let ((), trace) = with_pair_trace(|| {
             let p = &a_parsed[index_a as usize];
             let q = &b_parsed[index_b as usize];
+            // LP-W2-G2-HULL-HISTOGRAM: the counter-only hull-separation depth
+            // histogram, on its own per-pair-immediate trace line. It reads the
+            // control nets and changes no verdict.
+            record_hull_separation(&mut census, candidate_index, p, q);
             // LP-DIAG-1 stage SSI: the transversal verdict.
             let ssi_begin = micros_since(started, std::time::Instant::now());
             let p_hull = refined_patch_bbox(p);
@@ -19187,7 +19267,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -19232,6 +19312,8 @@ pub mod membership {
                     census.newton_probe_pairs,
                     census.newton_probe_found,
                     census.newton_probe_leaf_boxes,
+                    super::atlas_hull_gate::format_hull_sep_hist(&census.hull_sep_depths),
+                    census.hull_sep_never,
                 ));
             }
         }
