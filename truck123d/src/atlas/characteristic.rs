@@ -457,6 +457,17 @@ pub struct SeedCensus {
     /// LP-L2-FLOAT-PROPOSERS: the faces whose fallback B&B hit the node cap.
     #[serde(default)]
     pub face_interval_capped: usize,
+    /// LP-WAVE2-SIGMA-MIN: the leaves whose characteristic `3 x 4` Jacobian
+    /// enclosure was consulted for the certified `sigma_min` floor. Appended
+    /// after the pre-packet keys (append-only key order).
+    #[serde(default)]
+    pub regularity_consults: usize,
+    /// LP-WAVE2-SIGMA-MIN: the leaves whose characteristic `3 x 4` Jacobian
+    /// enclosure certified strict transversality (a strictly positive
+    /// `sigma_min` floor). This is the counter-derived regularity premise the
+    /// Wave III absence theorem consumes; it is recorded, never gated.
+    #[serde(default)]
+    pub regularity_certified: usize,
 }
 
 /// The canonical dovetail direction order (spec §5.6.2): `e_1..e_4`, then the
@@ -828,6 +839,24 @@ fn seed_pair_inner<P: CharacteristicPair>(
 ) -> Result<SeedSet, SeedFailure> {
     let mut census = SeedCensus::default();
 
+    // LP-WAVE2-SIGMA-MIN: the per-leaf regularity check. The leaf's
+    // characteristic `3 x 4` Jacobian enclosure is certified ONCE per leaf and
+    // the resulting `sigma_min` floor recorded as a COUNTER-DERIVED fact. This
+    // is the regularity premise the Wave III absence theorem consumes; it is
+    // recorded, never gated, so a leaf whose regularity is uncertified proceeds
+    // exactly as before. The production-only gate mirrors the CT-500 leaf
+    // registration (`atlas/mod.rs`): the established `#[path]` spine harnesses
+    // compile this leaf without the `atlas::margin` module, so the adapter is
+    // reached only in the production crate.
+    #[cfg(not(test))]
+    {
+        let jacobian = pair.jacobian(cell);
+        census.regularity_consults = 1;
+        if crate::atlas::margin::certify_characteristic_regularity(&jacobian).is_transversal() {
+            census.regularity_certified = 1;
+        }
+    }
+
     let boundary = boundary_seeds(pair, cell, config);
     census.faces_solved = boundary.faces_solved;
     census.boundary_seeds = boundary.seeds.len();
@@ -1084,6 +1113,8 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.face_newton_containment_failed += source.face_newton_containment_failed;
     target.face_interval_nodes += source.face_interval_nodes;
     target.face_interval_capped += source.face_interval_capped;
+    target.regularity_consults += source.regularity_consults;
+    target.regularity_certified += source.regularity_certified;
 }
 
 // ---------------------------------------------------------------------------
