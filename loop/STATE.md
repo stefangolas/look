@@ -10,55 +10,45 @@ you are picking this up cold, read **this file, then
 `python loop/slot_status.py`** - nothing else.
 
 
-Updated 2026-09-20 ~09:45 local, session restart (loop RESTARTED and RUNNING; HEAD da6ed400).
+Updated 2026-09-21 morning, session handoff (HEAD ~aae98fc3 + E5 in flight; operator RUNNING with full privileges).
 
-**Read `docs/EXCLUSION_FIRST_BUILD_SPEC.md` FIRST (the spine, committed 680e6fe5), then `docs/SEED_STAGE_THREE_LEVER_SPEC.md` + the A1-A7 addendum, then this file's traps. The loop is RUNNING - no OPERATOR_DISABLED. A new `loop/RUNNER_DISABLED` sentinel exists (see traps).**
+**Read `docs/EXCLUSION_FIRST_BUILD_SPEC.md` FIRST (spine; section 6.4 amended - Wave II/III/IV ship WITHOUT readout gating, owner directive), then the SSI theorem spec (owner, 2026-09-20 - the theory spine; addendum B obligations audit-reconciled), then this file's traps. The operator is ADJUDICATING (full charter) - pause it with loop/RUNNER_DISABLED, not OPERATOR_DISABLED (dual-purpose sentinel trap, see traps).**
 
-## What happened this session (substrate restart + S1 dispatched)
+## Wave board (exclusion-first program, 15 packets)
 
-The 2026-09-20 late-night session died right after restarting cargoq; 8 idle hours followed. This session completed the restart:
-
-- Substrate UP: cargoq (single logical server - PyManager python is a LAUNCHER whose child is the real interpreter), watchdog (pid in loop/watchdog.log, restarted 09:39 with the RUNNER_DISABLED check), dispatch_heartbeat.ps1. Guard files OPERATOR_DISABLED + MAIN_SESSION_ACTIVE removed.
-- Disk reclaimed: 6.5 GB -> 24 GB (janitor ensure --need 20); slots 2/3/4 dirty killed-worker worktrees reset-archived per the handoff (abandoned-20260920-0920*.patch).
-- **LP-S1-MEASUREMENT-SHIM authored, registered, lint+anchor preflight green, DISPATCHED to slot 4 (worker spawned 09:32:35 by the heartbeat, actively editing - WAITING_CARGO with changed=2 by 09:44).** The packet freezes the wave contract: FaceSolveCensus += nodes_pruned_certified/nodes_dropped_at_floor/exhaustive(); SeedCensus += face_nodes_pruned_certified/face_nodes_dropped_at_floor/nlt_consults/nlt_passed/boundary_roots_certified + free fn absence_certificate(&SeedCensus) -> bool (nlt_consults>0 required); PairProjectionCensus mirrors + dead-end face_* surfacing through merge_pair_census; trace_projection keys APPEND-ONLY at end (frozen order); per-pair face_census_diag line streaming-flush; G1 one-shot trace_g1 lines + trace_g1_summary. Anchors measured at da6ed400 via gen_packet BASH.
-- Sampler decision CONFIRMED (spec section 6.1): slot 10 ee90d069 primary (windows-sys 0.61 + Win32_System_Kernel - the slot-7 r1 STOP fix), slot 7 8f32af04 superseded; slot 1 ADM-2E ab022f68 lands as done_with_recorded_adaptation. All three batch into S1's integration sweep, not before.
-- LP-SEED-COST-PROBE row flipped BLOCKED (DEMOTED per handoff) - after the heartbeat had already raced the flip and dispatched it; worker killed, slot 3 reset clean, lease litter cleared.
+- **LANDED (5):** W1 mechanical eval (7efa06b6 - psi dedup/basis reuse/grid hoist/route reorder, byte-identical verdict battery), W2 G2' histogram (2f3ad961 - separation_certificate finally wired; adaptive complete-cover depth), T2-STRENGTHEN (cdd97284 - the strong Bernstein-hull NLT evaluation live in loop_free_prune via the hull_prune SEAM, forced by the #[path] harness architecture), HULL-GATE (a6737470 - **the certified front gate is LIVE**: pairs exit before the 4D system/leaf cover/seed/dovetail), SIGMA-MIN (adcd74e0 - **LANDED BY THE OPERATOR** with full merged-HEAD evidence in the merge message; the 3x4 rank-margin adapter).
+- **IN FLIGHT:** E5-TRANSPLANT (slot 2 - depth-2 tightened exclusion into the leaf arm).
+- **QUEUED (all authored, lint clean):** W3-A3-ABSENCE (ABSORBED S1's frozen counter contract - implement nodes_pruned_certified/nodes_dropped_at_floor/exhaustive()/nlt counters/absence_certificate per the original S1 packet text; soundness obligation: exhaustiveness exists before absence gates anything) -> W3-CONTRACTION (the one genuine build - iterated interval-Newton domain contraction, containment property-tested, radius ladder stays DEAD per A2) -> W3-FACE-MEMO -> Wave IV: SCT-CONE (projective form - the cone IS the interval box of the four alternating 3x3 minors, NO normalization, scale-invariant sign test), RADIUS-SELECT, CERT-ATLAS.
+- **DEFERRED:** LP-W4-BASELINE-REANCHOR (BLOCKED until the last landing - see traps for the three defects it owns).
+- **SUPERSEDED:** S1 (owner directive - dropped as a gate; behavior-neutral diff proven by base-revert; contract absorbed).
 
 ## HANDLE FIRST next session
 
-1. Poll slot 4. When S1 FINISHes: full verify (contract packet = normal loop): `python loop/verify.py --slot 4 --packet loop/packets/LP-S1-MEASUREMENT-SHIM.md --base da6ed400`. Adjudicate per ORCHESTRATOR.
-2. At S1's landing sweep, batch-merge: slot 10 branch packet/LP-DIAG-2-STACK-SAMPLER (ee90d069) - rebase onto current HEAD first; SUPERSede slot 7's 8f32af04 (record in ledger); slot 1 packet/LP-ADM-2E-WITNESSES-REGION-FLUX (ab022f68). One `cargo check -p truck123d` between merges.
-3. Author W1 (mechanical eval path) + W2 (G2' hull-separation histogram) per spec section 2 Wave I; both on the S1 base; bd_bridge.rs textual conflict expected (mod.rs-class). Dispatch cap 2-3 workers.
-4. After the S1 census READOUT (G1+G5+exhaustiveness in one stderr): author Wave II per the numbers.
-5. loop/RUNNER_DISABLED exists - the operator runner stays owner-disabled. Removing it re-enables a BROKEN runner (UTF-16 log bug, 2026-09-19). Do not remove it casually.
+1. **Adjudicate E5 when it finishes** (slot 2): RESULT, merged-HEAD scoped check (check -p truck123d --all-targets + its suite), merge --no-ff, row DONE. Then A3 dispatches (the 4x lever).
+2. The chain runs through the OPERATOR (running, full privileges, 20-min cycles). Spot-check its landings: the merge messages carry the evidence set; OPERATOR_ESCALATIONS holds anything it parked. Pause = touch loop/RUNNER_DISABLED (the watchdog revive honors it; the runner must also be killed - it loops regardless of the sentinel).
+3. **CONTRACTION and SCT-CONE are the two hard packets** (novel algorithms): stop-condition round trips there are NORMAL (instrumented, revert, tree green), not failures. SCT-CONE's hardest sub-problem is already deleted (projective form - no normalization step).
+4. **After the last landing: LP-W4-BASELINE-REANCHOR** (the three defects below) + the wave-end composed battery + the phi/G5 readout on one corpus census (hull_sep histogram is live; A3's counters land with A3). Owner directive: the readout does NOT gate shipping - it prices the deferred decisions and validates the cost model.
+5. **Threading: physical-cores default is LIVE** (census_row_driver derives 10 via psutil, caller override wins). The wave-end census at the composed HEAD is the validation of the 16-logical thrash question - if heavy pairs regress, drop the default and root-cause; the mechanism was never identified.
+6. nextest v0.9.145 installed. NOT yet wired: V5's parsers are cargo-test-coupled (stream-position pairing); a nextest switch is a booked harness task with the watch-it-fail ritual. nextest.toml not yet written.
 
-## Traps paid THIS session
+## The S1 saga - what it taught (the session's real product)
 
-- **OWNER-INTERRUPT DISCIPLINE (owner clarification, 2026-09-20, paid as
-  ~3 dead verify runs):** the owner cancels orchestrator tool calls with
-  ESCAPE - there is no process-kill mechanism on their side. An Escape
-  kills the tool call AND its whole spawned process tree, including
-  plain `Start-Process` "detached" children (job-object semantics). Two
-  healthy verify runs died this way and were misdiagnosed as wedges from
-  process archaeology. Rules: (1) NEVER run long-blocking foreground
-  calls in the main session (a Start-Sleep poll also blocks the owner's
-  messages from being answered); snapshot polls only. (2) Any long
-  runner that must survive interrupts is spawned via WMI
-  (`Invoke-CimMethod Win32_Process Create`), which escapes the job
-  object; plain Start-Process is for runts only. (3) Liveness reads
-  cover the WHOLE tree (cargo's own CPU sits frozen while its test-bin
-  grandchildren burn - checking only the named process caused two
-  kill-healthy-run mistakes). (4) The verify journal
-  (`verify_journal.jsonl`, fsync'd per step, added 2026-09-20) is the
-  observation surface; process archaeology is a last resort.
+The verify failed 7 times: machine OOM, owner Escapes (2), a 90-min fuse mid-execution, a false REJECT from a poisoned baseline cache, one silent death. S1's diff was proven INNOCENT by the base-revert experiment (revert the packet's two production files at the slot wt, cdylib byte-size proves the rebuild, fresh-process isolation, identical failures at base). The 8 corpus-volume failures are PRE-EXISTING at base: stale recorded constants (2026-09-13/14) + **cross-process volume NONDETERMINISM** (~2 ULP spread at identical code; two runs agree with each other and disagree with a 2 AM baseline cache of unknown provenance - prime suspect: HashMap iteration order in the volume sum) + multi_contour_sections NEVER completing (a corpus-row 2N census inside a unit test with NO ceiling - the program's own disease in miniature; the levers fix it as a side effect, or a typed envelope amendment does).
 
-- **OPERATOR_DISABLED was dual-purpose** (loop dispatch gate AND the runner-revive kill switch). Removing it to restart the loop re-armed the revive: watchdog.log runner-revive ACTIONs 09:24:51/09:29:52/09:34:53, each respawning a runner that dies instantly (the runner is broken - 2026-09-19 UTF-16 log bug). Fix: dedicated `loop/RUNNER_DISABLED` sentinel checked first in revive_operator_runner (watchdog.py, committed); verified the 09:43:14 HEARTBEAT poll logged WITHOUT an ACTION. Sentinel files must be single-purpose.
-- **The heartbeat races registry edits.** It dispatched LP-SEED-COST-PROBE at 09:29:52 (row READY); the BLOCKED flip landed ~09:31. Flip rows BEFORE starting the heartbeat, or accept the race and kill the worker after.
-- **slot_status read IDLE while the worker was alive** (spawn 09:32:35, first events 09:35:53 - my 09:36 poll showed stale events + no pid line). run_packet's worker-alive guard is ground truth; a single stale slot_status reading is not evidence of a dead dispatch.
-- **A cargoq-wait lease outlives its killed holder** (LEASE_MAX_AGE_S = 50 min). The guard refused reset with the holder pid 25268 already dead. The lease is "a crashed client's litter" by the guard's own comment - delete it (after confirming the pid is dead) instead of waiting out the age.
-- **PyManager python.exe is a launcher**; the real interpreter runs as its CHILD. One logical cargoq server shows as TWO processes; `taskkill /T` on the launcher takes the port listener down. Killed the pair, restarted one server, ping-verified.
-- An orphaned cargo job survives its worker's taskkill /T as the queue server's own child (server holds it "running"); kill the cargo.exe tree (the server records the nonzero exit and frees the FIFO - same path as its timeout-kill).
-- grep is not on PATH; gen_packet.py BASH constant (Git bash) is the anchor authority - script files, not inline (PS quoting mangles $var:).
+## Traps paid THIS session (in addition to the doctrine above)
+
+- **OPERATOR_DISABLED was dual-purpose** (loop gate AND runner-revive kill switch): restarting the loop re-armed a broken runner 3x. Fixed: dedicated loop/RUNNER_DISABLED sentinel (watchdog checks it first). Sentinel files must be single-purpose.
+- **The heartbeat races registry edits** (dispatched a DEMOTED packet before the BLOCKED flip landed). Flip rows BEFORE starting the substrate.
+- **A cargoq-wait lease outlives its killed holder** (50 min age-out): delete the litter after confirming the pid is dead, don't wait.
+- **PyManager python.exe is a LAUNCHER**; the real interpreter is its CHILD (one logical cargoq server = two processes; taskkill /T on the launcher kills the port listener).
+- **Escape kills trees**: the owner cancels calls with Escape - plain Start-Process children die with the call. Long runners spawn via WMI (Invoke-CimMethod Win32_Process Create). No blocking calls in the main session (a blocked call blocks the owner's messages); snapshot polls only.
+- **Judge liveness on the whole process tree, and prefer the journal**: cargo's CPU sits frozen while its test-binary grandchildren burn - checking only the named process caused 2-3 kill-healthy-run mistakes. verify.py now journals every gate + native step (fsync, loop/slots/N/verify_journal.jsonl) with a 10800s step fuse and atomic VERDICT.
+- **out.txt is stream-blocked, not interleaved**: cargo test writes ALL stdout (results) then ALL stderr (Running banners) - pair by POSITION (banner[i] <-> result[i]), never by adjacency. Cost: three failed profiling attempts.
+- **A V5 baseline cache that caught a lucky pass is evidence of nothing**: da6ed400__truck123d.json (2:04 AM, unknown provenance) recorded PASSes that today's base contradicts. When recorded constants drift (legitimate ULP shifts per landing), the cache and the constants go stale TOGETHER. The base-revert experiment is the decisive adjudication tool.
+- **Sanctioned counter-semantics changes must update landed test expectations in the same landing flow**: W1's route reorder changed what boxes_minors/boxes_expanded count; lpadm_2n2_seeds asserted the old values (orchestrator amendment, 8/8 green, justification inline).
+- **S1's SPEC_GAP was the loop working**: the worker refused to fabricate a fix, proved the premise false by experiment, cited doctrine. The amendment's own premise was the defect.
+
+Resources: disk ~11 GB free (watch it: baseline worktrees ~2.5 GB each); RAM ~4-5 GB free with workers up (2-worker cap while the queue is deep); operator cycles every 20 min; cargoq FIFO is the serialization point (a long install/battery starves worker inner loops - nextest install did exactly this); registry 498 rows; nextest installed but unwired; physical cores = 10 via psutil.
 
 Resources: disk ~20.8 GB free (slot targets warming); 2 workers live (sidepod census slot 2 + S1 slot 4), cap 2-3; cargoq/watchdog/heartbeat up; LP-SEED-COST-PROBE BLOCKED; slots 0/1/5/7/8/9/10 FINISHED awaiting the S1 sweep landings.
 
@@ -67,6 +57,62 @@ Resources: RAM 7.2 GB free at handoff (loop stopped, all agents dead); disk ~12 
 [operator 2026-09-21T12:07Z] volatile refresh (measured this cycle; MAIN_SESSION_ACTIVE ABSENT; AWAY_MODE ON, newest directive 2026-09-19 ~19:20, FULL ADJUDICATION PRIVILEGES). HEAD 3f3ce6af at entry (the 11:12Z operator bookkeeping, committed); branch integration/kernel-bg; the working tree still carried the killed 11:36Z cycle's uncommitted STATE/LOG/ESCALATIONS deltas (committed by this cycle) plus a pre-existing uncommitted orchestrator AMENDMENT to loop/packets/LP-S1-MEASUREMENT-SHIM.md (left untouched) and cargoq logs. **Board: 0 live workers (3 free); NOTHING landed this cycle.** Unlanded set UNCHANGED (ancestry re-verified at 3f3ce6af: only 40c897bf/dd31c36f/17124503 merged): bdd76dd7 (LP-W1-MECHANICAL-EVAL DONE, NOT landable - the sanctioned judgement-4 counter change leaves truck123d/tests/lpadm_2n2_seeds.rs:484,578 (boxes_expanded>0) RED -> done-when 3 unmet; ESCALATION carried), d728dea3 (LP-W2-G2-HULL-HISTOGRAM DONE, recorded adaptations + merged-HEAD done-when lib suite ~1888s > operator budget; carried), e94b5563 (S1 outcome SPEC_GAP; RESULT status "done" but its deviations refuse the 2026-09-20 orchestrator amendment - a worker/orchestrator factual conflict, ESCALATION carried), ab022f68 (ADM-2E done_with_recorded_adaptation, privilege-a FAILS - corpus_door_probe NOT RUN, facade.rs NOT MODIFIED; merge-tree CONFLICTS), ee90d069 (DIAG-2 DONE, registry BLOCKED - merge booked into the dead S1 sweep per EXCLUSION_FIRST_BUILD_SPEC section 6.1; do NOT redispatch), 8fc5a83e (SEED-COST-PROBE keep-BLOCKED, DEMOTED), 8f32af04 (DIAG-2 dup superseded). Already-merged: 40c897bf (FHC-G16 = base, DONE_WITH_SPEC_GAP), dd31c36f (L1), 17124503 (L3). Health: heartbeat exactly 1 (pid 24820); watchdog 2 processes (launcher 5920 + child 33224, same 09/20 09:39:13 start) = 1 logical; cargoq ping {ok:true,queued:0,running:false}; RAM 4.1 GB free (>3 GB floor); disk C: 10.7 GB free (>8 GB floor, <15 GB goal). Registry: 498 rows (360 DONE / 91 READY / 33 BLOCKED / 9 BOOKED / 4 SUPERSEDED / 1 stale RUNNING LP-S1); 29 BLOCKED rows have all needs satisfied but every one carries an explicit owner/doctrine hold -> no safe flip; dispatch_ready blocked-on lists all point at unlanded S1/W1/W2; anchor-failers RG-23/RG-9/CORPUS-WAVE-3 are packetless. gen_packet --check-all exceeded the operator budget this cycle (terminated at 420s) - the 24-rotted-anchor re-measurement is INCOMPLETE; carried (re-anchor vs retire is a scoping decision -> ESCALATION). Slot 6 IDLE dead residue (watchdog restart budget exhausted 3, do NOT redispatch). Dispatch: python loop/dispatch_ready.py --max-workers=4 -> dispatched 0; workers ~0/4. No warm-build failure.
 
 [operator 2026-09-21T14:37Z] volatile refresh (measured this cycle; MAIN_SESSION_ACTIVE ABSENT; AWAY_MODE ON, newest directive 2026-09-19 ~19:20, FULL ADJUDICATION PRIVILEGES). HEAD df59693f at exit; branch integration/kernel-bg. **Board: 1 live worker (slot 2 LP-WAVE2-E5-TRANSPLANT, pid 17344, dispatched this cycle); 1 LANDED this cycle.** LANDED: LP-WAVE2-SIGMA-MIN (worker 8218034c, merge adcd74e0, bookkeeping df59693f) - full-adjudication landing, RESULT status DONE, no semantic judgment; merged-HEAD checks green (fmt; cargo check -p truck123d --locked --all-targets; new suite lp_wave2_sigma_min 9/9; seven #[path]-spine suites 127/127; clippy exit 0, only the pre-existing bd_bridge dead-code warning). Recorded adaptations accepted: per-leaf call is #[cfg(not(test))]; the bd_bridge PairProjectionCensus mirror + appended trace keys are outside write_allow and deferred to LP-W3-A3-ABSENCE. Registry row flipped DONE + LANDED note; ledger row appended; dispatch claim released. **Dispatch: E5-TRANSPLANT started in slot 2 (SIGMA-MIN unblocked it); A3-ABSENCE now blocked only on E5.** Unlanded set otherwise UNCHANGED (bdd76dd7 W1 not landable - lpadm_2n2_seeds:484,578 RED; d728dea3 W2 carried; e94b5563 S1 SPEC_GAP; ab022f68 ADM-2E privilege-a fails + merge conflicts; ee90d069 DIAG-2 registry-BLOCKED/dead S1 sweep; 8fc5a83e SEED-COST-PROBE keep-BLOCKED; 8f32af04 DIAG-2 dup). Health: heartbeat exactly 1 (pid 24820); watchdog 2 processes (launcher 5920 + child 33224) = 1 logical; cargoq ping {ok:true,queued:0,running:false}; **RAM 2.71 GB free - BELOW the 3 GB floor this reading (E5 worker + cargo warm); disk C: 8.93 GB free (above 8 GB floor, below the 15 GB goal; fell from 10.7 GB as the build warmed)**. Registry: 498 rows.
+
+### Session 58 (2026-09-20/21, the S1 saga + the wave integration) - paid in full
+
+- **The owner cancels calls with ESCAPE; there is no process-kill on their
+  side.** An Escape kills the tool call AND its whole spawned tree, including
+  plain Start-Process children (job objects). Two healthy verify runs died
+  this way and were misdiagnosed as wedges from process archaeology. Long
+  runners spawn via WMI (Invoke-CimMethod Win32_Process Create - escapes the
+  job); the main session runs snapshot polls only (a blocked call also blocks
+  the owner's messages); liveness reads cover the WHOLE tree (cargo's CPU
+  freezes while its test-bin grandchildren burn - two kill-healthy-run
+  mistakes came from checking one process).
+- **out.txt is stream-blocked, not interleaved** (cargo splits stdout/stderr;
+  verify.py writes stdout block then stderr block): pair Running banners to
+  results by POSITION, never adjacency. Cost: three failed battery-profile
+  attempts before the position-pairing worked.
+- **The full battery profile: ~73 min link farm / ~17 min execution.** ~109
+  test binaries each re-compile the 19k-line bd_bridge via #[path]; full
+  debug info made per-binary LINK the dominant term. Fix: [profile.test]
+  debug = "line-tables-only" (root Cargo.toml, 2026-09-21). The battery's
+  true execution is ~25 min; it had NEVER completed in program history.
+- **A V5 baseline cache that caught a lucky pass is evidence of nothing.**
+  da6ed400__truck123d.json (written 2:04 AM by unknown provenance) recorded
+  PASSes that the base contradicted the same day, manufacturing a false
+  "newly failing" REJECT. When recorded constants drift (legitimate ULP
+  shifts per landing), the cache and the constants go stale TOGETHER.
+  Invalidating the cache + the base-revert experiment (revert the packet's
+  production files at the slot wt; cdylib byte-size proves the rebuild;
+  fresh-process isolation) is the decisive adjudication pair.
+- **The certified volume path is NOT cross-process deterministic** (~2 ULP
+  spread at identical code; prime suspect HashMap iteration order in the
+  volume sum). Exact-equality corpus tests are unsound until fixed or
+  narrowed - booked as LP-W4-BASELINE-REANCHOR with the stale constants
+  (cert_cost_scale 2026-09-13, atlas_selector_semantics 2026-09-14) and the
+  multi_contour_sections never-completes question (a corpus-row 2N census
+  inside a unit test with NO ceiling).
+- **S1 was superseded, not lost**: its diff was proven behavior-neutral by
+  the base-revert experiment (the worker's SPEC_GAP refused to fabricate a
+  purity fix - the loop working as designed); the frozen counter contract
+  was ABSORBED into LP-W3-A3-ABSENCE; Wave II dispatched under
+  frozen-contract substitution (W1/W2/T2/HULL-GATE/SIGMA all landed on
+  S1-absent bases cleanly). The spec's instrument-layer-as-gate sequencing
+  was the wrong bet ONLY because the verify infrastructure kept dying - the
+  substitution pattern is now the proven default for contract-frozen deps.
+- **Sanctioned counter-semantics changes update landed test expectations in
+  the same landing flow**: W1's Minors-first reorder changed what
+  boxes_minors/boxes_expanded count; lpadm_2n2_seeds asserted the old
+  values (orchestrator amendment, justification inline, 8/8 green).
+- **PyManager python.exe is a launcher** (the real interpreter is its
+  child): one logical server shows as two processes; taskkill /T on the
+  launcher kills the port listener. Also: a cargoq-wait lease outlives its
+  killed holder (50 min) - delete the litter once the pid is confirmed dead.
+- **The heartbeat races registry edits and the operator re-dispatches on
+  rebased bases**: flip rows BEFORE starting the substrate; the operator
+  re-based SIGMA onto the T2-landed tree mid-flight (upgrade, but it redid
+  worker work - watch for it when slots hold stale fork points).
 
 ### Session 57 (2026-09-08 evening, ~21:30) - paid in full
 

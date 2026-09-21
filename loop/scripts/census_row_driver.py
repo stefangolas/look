@@ -103,13 +103,23 @@ def door_env(ceiling, stage_dir, stackdump):
     env["PYTHONIOENCODING"] = "utf-8"
     env["LOOK_TRACE"] = "1"
     env["LOOK_DOOR_TIMEOUT"] = str(ceiling)
-    # 2026-09-19 (M0-2 anomaly, paid twice): rayon defaults to one worker
-    # per logical core (16 here) - 16 concurrent interval-B&B pair bodies
-    # into ~3.5 GB free thrashed the pagefile and inflated heavy pairs
-    # 15-30x (1253-1330s vs 26-174s single-threaded). Cap the census pool
-    # at 4, the machine's validated concurrency arithmetic; an explicit
-    # RAYON_NUM_THREADS in the caller's environment still wins.
-    env.setdefault("RAYON_NUM_THREADS", "4")
+    # Threading history: rayon defaults to one worker per LOGICAL core (16
+    # here) - 16 concurrent interval-B&B pair bodies into ~3.5 GB free
+    # thrashed the pagefile and inflated heavy pairs 15-30x (1253-1330s vs
+    # 26-174s single-threaded), paid twice (2026-09-19). The first response
+    # capped the pool at 4. 2026-09-21 owner directive: default to PHYSICAL
+    # cores - rayon keeps work-stealing (the cap only sizes the pool), the
+    # per-eval working set is small (16-49 cache-resident coefficients), and
+    # the thrash mechanism was never root-caused (the theorem spec's finding
+    # #1 challenges the memory reading). The wave-end instrumented census at
+    # the composed HEAD is the validation run; an explicit RAYON_NUM_THREADS
+    # in the caller's environment still wins.
+    try:
+        import psutil
+        _phys = psutil.cpu_count(logical=False) or os.cpu_count() or 4
+    except ImportError:
+        _phys = 10  # this machine's physical core count, measured 2026-09-20
+    env.setdefault("RAYON_NUM_THREADS", str(_phys))
     # Owner directive 2026-09-14 (door.py): a ceiling kill must leave a
     # call-stack dump behind so the slow path is diagnosable, not silent.
     env["LOOK_DOOR_STACKDUMP"] = str(stackdump)
