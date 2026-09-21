@@ -159,3 +159,54 @@ queue shim). Do not invoke cargo by absolute path; do not unset the shim.
 H-3 float-comparison opt-outs are SAME-LINE (`// H-3`), never the line
 above. `vendor/truck/**` and `corpus/ttc/**` untouched. RESULT.json at the
 worktree root, committed before writing it.
+
+## AMENDMENT 2026-09-20 (orchestrator, per V5 REJECT at the full battery)
+
+The full `cargo test -p truck123d --lib --tests --no-fail-fast` battery
+(the authoritative gate, ~109 targets) REJECTED the branch on ONE root
+cause, 8 test names, all corpus-volume exactness tests:
+
+- `beam_wing_loft_identity` (tests/cert_cost_scale.rs:361) asserts the
+  beam_wing certified volume is UNCHANGED (exact f64 equality against
+  the recorded value). Observed: `2366637.6965246247` vs recorded
+  `2366637.6965246294` - a ~2-ULP difference (~2e-15 relative). The
+  volume bracket in the failing run is `[x, x]` (within-run
+  deterministic). Seven sibling tests failed identically
+  (crossing_contours_refuse_typed_nesting,
+  curved_section_loft_boolean_refuses_typed_at_the_solver,
+  depth_two_operand_with_uncertifiable_sub_result_refuses_typed,
+  difference_transversal_overlap_refuses_extremes_gate,
+  helix_fillet_polyline_and_make_hull_refuse_typed,
+  intersect_transversal_overlap_refuses_extremes_gate,
+  nested_group_is_one_row_with_its_aggregate).
+- V5's baseline comparison says these PASSED at base (da6ed400) and fail
+  on this branch: the delta is REAL and caused by this packet's diff.
+- Your own contract says "instruments change no verdicts" and the
+  trace/verdict shapes stay byte-identical. A ~2-ULP volume shift means
+  something in the diff altered FLOAT ARITHMETIC or its ORDER, not just
+  counting.
+
+Required correction (analysis-first: identify the mechanism BEFORE
+touching anything):
+
+1. Read your own diff (characteristic.rs +102, bd_bridge.rs +254) and
+   find every site where the new code can change float evaluation,
+   evaluation ORDER, or control flow on the volume-computation path
+   (certified region -> volume). Prime suspects: any counter increment
+   placed inside a float-producing expression; any branch that now
+   evaluates a subexpression that was previously short-circuited (or
+   vice versa); any changed order of merge/accumulation reachable from
+   the volume path; the G1 histogram's evaluation touching patch
+   weights through a path that perturbs cached intervals.
+2. Fix the mechanism so the counters are PURE observations (usize adds
+   outside the float pipeline, or behind a cfg/flag the volume path
+   never touches). Do NOT touch the test file cert_cost_scale.rs; do
+   NOT loosen any assertion.
+3. Re-run the 8 named tests scoped (`cargo test -p truck123d --locked
+   --test cert_cost_scale -- beam_wing_loft_identity` etc. as needed)
+   until exact-equality holds again, then the 14 landed lp_* suites.
+4. Commit BEFORE RESULT.json as usual. Note the identified mechanism in
+   RESULT notes - it is load-bearing for every future instrument packet.
+
+House rules unchanged. Do not re-litigate the frozen field names or the
+append-only trace contract - only the purity fix.

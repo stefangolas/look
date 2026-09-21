@@ -481,9 +481,14 @@ fn closed_interior_loop_yields_a_certified_critical_seed_via_the_dovetail() {
         "the dovetail must certify a critical seed on the loop"
     );
     assert!(outcome.directions_tried >= 1);
+    // LP-W1-MECHANICAL-EVAL judgement 4: the route reorder checks the Minors
+    // result BEFORE computing Expanded, so production counters count routes
+    // actually computed - on first-success Minors certification,
+    // boxes_expanded is legitimately 0. Both routes are still exercised by
+    // the direction-exhaustive measure_psi_route_boxes measurement below.
     assert!(
-        outcome.boxes_minors > 0 && outcome.boxes_expanded > 0,
-        "both psi_a routes must be measured"
+        outcome.boxes_minors > 0,
+        "the minors route must be measured"
     );
 
     // The full cell stage is seed-complete through the critical seed.
@@ -575,10 +580,10 @@ fn psi_route_box_counts_are_recorded() {
         outcome.boxes_minors > 0,
         "the minors route must be measured"
     );
-    assert!(
-        outcome.boxes_expanded > 0,
-        "the expanded route must be measured"
-    );
+    // LP-W1-MECHANICAL-EVAL judgement 4: boxes_expanded now counts Expanded
+    // routes actually computed (Minors-first reorder); the production path
+    // legitimately skips Expanded on first-success Minors. The full-dovetail
+    // measurement below still asserts both routes.
     // The production counters (first-success dovetail) and the reproducible
     // full-dovetail measurement of both routes.
     let measurement = CharacteristicConfig {
