@@ -1,0 +1,118 @@
+{
+ "files": [
+  "atlas_scheduler_wrap.rs",
+  "door_partial_arc_flip.rs",
+  "gate_lemma.rs",
+  "lp_diag_1_stage_counters.rs",
+  "lp_diag_3_newton_probe.rs",
+  "lp_diag_4_membership_counters.rs",
+  "lp_e5_pair_census_par.rs",
+  "lp_l3_sign_test.rs",
+  "lp_res_poly_seed.rs",
+  "lp_seed_domain_wiring.rs",
+  "lp_seed_leaf_accounting.rs",
+  "lp_w2_g2_hull_histogram.rs",
+  "lp_wave2_hull_gate.rs",
+  "lpadm_2b_candidate_ssi.rs",
+  "lpadm_2h_trace_march.rs",
+  "lpadm_2i_pair_system.rs",
+  "lpadm_2j_seed_isolation.rs",
+  "lpadm_2k_bernstein_prune.rs",
+  "lpadm_2n1_homogeneous.rs",
+  "lpadm_2n3_tangent_tube.rs",
+  "lpadm_2p_seed_diagnosis.rs",
+  "lpadm_boundary_extractor.rs",
+  "lpadm_loft_admission.rs",
+  "lpadm_m2_tangency.rs",
+  "lpadm_ri1d_tube_port.rs",
+  "megaport_protocol.rs",
+  "membership_subdivision.rs",
+  "mono5_premise_probe.rs",
+  "ssi_regime_census.rs",
+  "swept_admission_wiring.rs",
+  "wave3_extraction_arm.rs"
+ ],
+ "detail": {
+  "atlas_scheduler_wrap.rs": [
+   "tests"
+  ],
+  "door_partial_arc_flip.rs": [],
+  "gate_lemma.rs": [
+   "membership"
+  ],
+  "lp_diag_1_stage_counters.rs": [
+   "membership"
+  ],
+  "lp_diag_3_newton_probe.rs": [
+   "membership"
+  ],
+  "lp_diag_4_membership_counters.rs": [
+   "membership"
+  ],
+  "lp_e5_pair_census_par.rs": [
+   "membership"
+  ],
+  "lp_l3_sign_test.rs": [
+   "membership"
+  ],
+  "lp_res_poly_seed.rs": [],
+  "lp_seed_domain_wiring.rs": [],
+  "lp_seed_leaf_accounting.rs": [],
+  "lp_w2_g2_hull_histogram.rs": [],
+  "lp_wave2_hull_gate.rs": [],
+  "lpadm_2b_candidate_ssi.rs": [
+   "membership"
+  ],
+  "lpadm_2h_trace_march.rs": [],
+  "lpadm_2i_pair_system.rs": [],
+  "lpadm_2j_seed_isolation.rs": [],
+  "lpadm_2k_bernstein_prune.rs": [],
+  "lpadm_2n1_homogeneous.rs": [],
+  "lpadm_2n3_tangent_tube.rs": [],
+  "lpadm_2p_seed_diagnosis.rs": [
+   "membership"
+  ],
+  "lpadm_boundary_extractor.rs": [
+   "BoundaryAxis",
+   "BoundaryEdgeId",
+   "BoundaryRole",
+   "BoundaryRowProvenance",
+   "ProfileEdge",
+   "SolidSpec",
+   "certified_spline_loft_volume",
+   "certify_boundary_row",
+   "solid_volume",
+   "spline_loft_boundary_rows",
+   "spline_loft_scalar_cap",
+   "spline_loft_volume_rows"
+  ],
+  "lpadm_loft_admission.rs": [
+   "BooleanNode",
+   "PartSpec",
+   "ProfileEdge",
+   "SolidSpec",
+   "TreeNode",
+   "boolean_volume_refusal_stage",
+   "boolean_volume_refusal_to_refusal",
+   "membership",
+   "spline_loft_boundary_rows",
+   "tree_facts"
+  ],
+  "lpadm_m2_tangency.rs": [],
+  "lpadm_ri1d_tube_port.rs": [],
+  "megaport_protocol.rs": [],
+  "membership_subdivision.rs": [
+   "membership"
+  ],
+  "mono5_premise_probe.rs": [
+   "ProfileEdge",
+   "membership",
+   "spline_loft_boundary_rows"
+  ],
+  "ssi_regime_census.rs": [
+   "membership"
+  ],
+  "swept_admission_wiring.rs": [],
+  "wave3_extraction_arm.rs": []
+ }
+}
