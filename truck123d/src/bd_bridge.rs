@@ -17173,6 +17173,37 @@ pub mod membership {
         /// LP-WAVE2-HULL-GATE: the candidate pairs the certified control-hull
         /// gate exited as no-curve before the leaf cover and the dovetail.
         pub hull_gate_exits: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed face B&B nodes closed by a
+        /// certified-empty / certified-pruned verdict (mirror of the leaf
+        /// census).
+        pub face_nodes_pruned_certified: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed face B&B nodes dropped at the
+        /// resolution floor (the A3(iii) soundness hole, made visible).
+        pub face_nodes_dropped_at_floor: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed loop-free-prune (NLT) consults.
+        pub nlt_consults: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed NLT consults whose criterion
+        /// passed.
+        pub nlt_passed: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed certified boundary roots (the G5
+        /// boundary-root count).
+        pub boundary_roots_certified: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed face interval B&B nodes (the
+        /// previously dead-end `SeedCensus` counter, now surfaced).
+        pub face_interval_nodes: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed face B&B node-cap hits.
+        pub face_interval_capped: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed float Newton proposals.
+        pub face_newton_proposals: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed float Newton converged proposals.
+        pub face_newton_converged: usize,
+        /// LP-S1-MEASUREMENT-SHIM: the summed converged proposals whose
+        /// Krawczyk containment did not close.
+        pub face_newton_containment_failed: usize,
+        /// LP-W3-A3-ABSENCE: the summed applied-absence-certificate exits
+        /// ([`super::atlas_tangent_tube::characteristic::absence_certificate_applies`]):
+        /// leaves completed as CERTIFIED NO-CURVE before the direction dovetail.
+        pub a3_absence_exits: usize,
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
@@ -17254,6 +17285,17 @@ pub mod membership {
         acc.hull_sep_nodes += delta.hull_sep_nodes;
         acc.hull_sep_pairs += delta.hull_sep_pairs;
         acc.hull_gate_exits += delta.hull_gate_exits;
+        acc.face_nodes_pruned_certified += delta.face_nodes_pruned_certified;
+        acc.face_nodes_dropped_at_floor += delta.face_nodes_dropped_at_floor;
+        acc.nlt_consults += delta.nlt_consults;
+        acc.nlt_passed += delta.nlt_passed;
+        acc.boundary_roots_certified += delta.boundary_roots_certified;
+        acc.face_interval_nodes += delta.face_interval_nodes;
+        acc.face_interval_capped += delta.face_interval_capped;
+        acc.face_newton_proposals += delta.face_newton_proposals;
+        acc.face_newton_converged += delta.face_newton_converged;
+        acc.face_newton_containment_failed += delta.face_newton_containment_failed;
+        acc.a3_absence_exits += delta.a3_absence_exits;
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -18212,6 +18254,28 @@ pub mod membership {
         (result, lines)
     }
 
+    /// LP-S1-MEASUREMENT-SHIM / LP-W3-A3-ABSENCE: mirrors one leaf-domain seed
+    /// census into the row-wide pair census, componentwise and additively. The
+    /// face/NLT counters previously dead-ended in `SeedCensus`; this is their
+    /// surfacing, and it carries the A3 applied-absence-exit counter.
+    #[cfg(not(test))]
+    fn mirror_seed_census(
+        target: &mut PairProjectionCensus,
+        source: &super::atlas_tangent_tube::characteristic::SeedCensus,
+    ) {
+        target.face_nodes_pruned_certified += source.face_nodes_pruned_certified;
+        target.face_nodes_dropped_at_floor += source.face_nodes_dropped_at_floor;
+        target.nlt_consults += source.nlt_consults;
+        target.nlt_passed += source.nlt_passed;
+        target.boundary_roots_certified += source.boundary_roots_certified;
+        target.face_interval_nodes += source.face_interval_nodes;
+        target.face_interval_capped += source.face_interval_capped;
+        target.face_newton_proposals += source.face_newton_proposals;
+        target.face_newton_converged += source.face_newton_converged;
+        target.face_newton_containment_failed += source.face_newton_containment_failed;
+        target.a3_absence_exits += source.a3_absence_exits;
+    }
+
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
     /// candidate pair, recording the row-wide §20.4 counter set and the landed
     /// 2C stitch census. Every refusal is counted by its typed class; no pair is
@@ -18391,6 +18455,7 @@ pub mod membership {
                     census.seed_leaf_excluded += leaf_census.seed_leaf_excluded;
                     census.seed_leaf_excluded_certified += leaf_census.seed_leaf_excluded_certified;
                     census.seed_leaf_refused += leaf_census.seed_leaf_refused;
+                    mirror_seed_census(&mut census, &leaf_census.seeds);
                     census.seed_certified_pairs += 1;
                     census.seed_elapsed_us_certified_total += seed_elapsed;
                     // A certified seed set reached the loop-free early exit.
@@ -18431,6 +18496,7 @@ pub mod membership {
                     census.seed_leaf_excluded_certified +=
                         failure.census.seed_leaf_excluded_certified;
                     census.seed_leaf_refused += failure.census.seed_leaf_refused;
+                    mirror_seed_census(&mut census, &failure.census.seeds);
                     census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();
                     // LP-SEED-LEAF-ACCOUNTING judgement 1/2: an all-certified-
@@ -19292,7 +19358,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} nlt_consults={} nlt_passed={} boundary_roots_certified={} a3_absence_exits={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -19340,6 +19406,15 @@ pub mod membership {
                     super::atlas_hull_gate::format_hull_sep_hist(&census.hull_sep_depths),
                     census.hull_sep_never,
                     census.hull_gate_exits,
+                    census.face_interval_nodes,
+                    census.face_interval_capped,
+                    census.face_newton_proposals,
+                    census.face_newton_converged,
+                    census.face_newton_containment_failed,
+                    census.nlt_consults,
+                    census.nlt_passed,
+                    census.boundary_roots_certified,
+                    census.a3_absence_exits,
                 ));
             }
         }
