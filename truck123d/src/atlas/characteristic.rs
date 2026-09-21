@@ -880,7 +880,8 @@ fn interior_critical_seeds_inner<P: CharacteristicPair>(
         } else {
             cell
         };
-        let solve = solve_direction_inner(pair, search_cell, *direction, budget, config, &grid, select);
+        let solve =
+            solve_direction_inner(pair, search_cell, *direction, budget, config, &grid, select);
         boxes_expanded += solve.used_expanded;
         boxes_minors += solve.used_minors;
         radius_selected_hits += solve.radius_selected_hits;
