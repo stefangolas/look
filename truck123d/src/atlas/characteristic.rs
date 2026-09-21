@@ -112,6 +112,7 @@
 //! Identical input gives identical output.
 
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 
 use crate::atlas::chart_inclusion::Interval;
 use crate::atlas::contract::{next_down, next_up};
@@ -389,6 +390,12 @@ pub struct BoundaryOutcome {
     /// LP-W3-CONTRACTION: the faces whose contraction strictly shrank the free
     /// box before the B&B.
     pub contraction_tightened: usize,
+    /// LP-W3-FACE-MEMO: the face solves replayed from the per-pair shared-face
+    /// memo (each hit counts once for the consuming leaf).
+    pub face_memo_hits: usize,
+    /// LP-W3-FACE-MEMO: the face solves computed and stored in the per-pair
+    /// shared-face memo.
+    pub face_memo_misses: usize,
 }
 
 /// The recorded outcome of the interior critical solve and its dovetail.
@@ -536,6 +543,17 @@ pub struct SeedCensus {
     /// the box before the B&B/dovetail.
     #[serde(default)]
     pub contraction_tightened: usize,
+    /// LP-W3-FACE-MEMO: the face solves replayed from the per-pair shared-face
+    /// memo. A replayed face counts once per consuming leaf (the leaf
+    /// accountancy stays exact) and the underlying solve is never double
+    /// counted. Appended after the landed keys (append-only key order).
+    #[serde(default)]
+    pub face_memo_hits: usize,
+    /// LP-W3-FACE-MEMO: the face solves computed and stored in the per-pair
+    /// shared-face memo (the misses; `face_memo_hits + face_memo_misses` is the
+    /// number of face solves attempted).
+    #[serde(default)]
+    pub face_memo_misses: usize,
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -649,6 +667,155 @@ pub fn loop_free_prune_interval<P: CharacteristicPair>(pair: &P, cell: &Box4) ->
         })
 }
 
+// ---------------------------------------------------------------------------
+// LP-W3-FACE-MEMO -- the per-pair shared-face memo.
+// ---------------------------------------------------------------------------
+
+/// LP-W3-FACE-MEMO: the per-pair shared-face memo handle.
+///
+/// Adjacent broad-phase leaves of one candidate pair share codimension-1
+/// hyperfaces: when two leaves meet along a coordinate hyperplane, the same
+/// face system is solved once per leaf even though its inputs -- the pair, the
+/// fixed axis, the fixed coordinate and the free box -- are bitwise identical.
+/// This handle stores each face solve keyed by exactly those inputs so the
+/// second consumer replays the first consumer's outcome.
+///
+/// Purity is what makes the reuse sound: [`solve_face_counted`] is a pure
+/// function of `(pair, axis, fixed, free box, config)` -- it reads no mutable
+/// state and no per-leaf context -- so two leaves that agree on the key agree
+/// on the outcome. The memo is installed by [`seed_pair_over_leaves`] for
+/// exactly one candidate pair (different pairs have different jacobians and
+/// never share it) and consulted only while that call is on the stack.
+///
+/// A HIT replays the stored census into the consuming leaf's counters (the
+/// leaf accountancy stays exact: every face is counted once per consuming
+/// leaf) and is recorded as `face_memo_hits`; a MISS solves, stores and is
+/// recorded as `face_memo_misses`.
+#[derive(Debug, Default, Clone)]
+pub struct FaceMemo {
+    entries: Vec<FaceMemoEntry>,
+}
+
+/// LP-W3-FACE-MEMO: one memoized face solve.
+#[derive(Debug, Clone)]
+struct FaceMemoEntry {
+    key: FaceKey,
+    outcome: FaceSolve,
+    census: FaceSolveCensus,
+}
+
+/// LP-W3-FACE-MEMO: the exact key of one codimension-1 face solve: the fixed
+/// axis, the bitwise fixed coordinate and the bitwise free box. The free box is
+/// what distinguishes the face systems of two leaves; two adjacent leaves that
+/// meet along `axis = fixed` share it exactly.
+#[derive(Debug, Clone, Copy)]
+struct FaceKey {
+    axis: usize,
+    fixed: f64,
+    free: [Interval; 3],
+}
+
+impl FaceKey {
+    /// The key of the face of `cell` with `axis` fixed at `fixed`.
+    fn of(axis: usize, cell: &Box4, fixed: f64) -> FaceKey {
+        let free = free_axes3(axis);
+        FaceKey {
+            axis,
+            fixed,
+            free: [cell[free[0]], cell[free[1]], cell[free[2]]],
+        }
+    }
+
+    /// Bitwise equality (the memo key contract: identical inputs, identical
+    /// solve).
+    fn matches(&self, other: &FaceKey) -> bool {
+        self.axis == other.axis
+            && self.fixed.to_bits() == other.fixed.to_bits()
+            && (0..3).all(|slot| {
+                self.free[slot][0].to_bits() == other.free[slot][0].to_bits()
+                    && self.free[slot][1].to_bits() == other.free[slot][1].to_bits()
+            })
+    }
+}
+
+impl FaceMemo {
+    /// The stored `(outcome, census)` of `key`, if this pair already solved it.
+    fn lookup(&self, key: &FaceKey) -> Option<(FaceSolve, FaceSolveCensus)> {
+        self.entries
+            .iter()
+            .find(|entry| entry.key.matches(key))
+            .map(|entry| (entry.outcome.clone(), entry.census))
+    }
+
+    /// Stores one solved face.
+    fn store(&mut self, key: FaceKey, outcome: FaceSolve, census: FaceSolveCensus) {
+        self.entries.push(FaceMemoEntry {
+            key,
+            outcome,
+            census,
+        });
+    }
+}
+
+thread_local! {
+    /// LP-W3-FACE-MEMO: the shared-face memo active for the current
+    /// [`seed_pair_over_leaves`] call on this thread. `None` outside such a
+    /// call, so a bare [`seed_pair`] / [`boundary_seeds`] is byte-identical to
+    /// the pre-packet path (zero memo counters).
+    static ACTIVE_FACE_MEMO: RefCell<Option<FaceMemo>> = const { RefCell::new(None) };
+}
+
+/// LP-W3-FACE-MEMO: restores the active memo when the scoping call leaves
+/// (including on unwind).
+struct FaceMemoGuard(Option<FaceMemo>);
+
+impl Drop for FaceMemoGuard {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        ACTIVE_FACE_MEMO.with(|slot| {
+            *slot.borrow_mut() = previous;
+        });
+    }
+}
+
+/// LP-W3-FACE-MEMO: installs a fresh per-pair memo, saving (and later
+/// restoring) any enclosing one so nested scopes stay correct.
+fn install_face_memo() -> FaceMemoGuard {
+    let previous = ACTIVE_FACE_MEMO.with(|slot| slot.borrow_mut().replace(FaceMemo::default()));
+    FaceMemoGuard(previous)
+}
+
+/// LP-W3-FACE-MEMO: [`solve_face_counted`] through the active per-pair memo.
+/// Returns the solve, whether it was a memo HIT, and whether a memo was active
+/// at all.
+fn solve_face_active<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    axis: usize,
+    fixed: f64,
+    config: CharacteristicConfig,
+) -> (FaceSolve, FaceSolveCensus, bool, bool) {
+    let key = FaceKey::of(axis, cell, fixed);
+    ACTIVE_FACE_MEMO.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        match borrow.as_mut() {
+            Some(memo) => {
+                if let Some((outcome, census)) = memo.lookup(&key) {
+                    (outcome, census, true, true)
+                } else {
+                    let (outcome, census) = solve_face_counted(pair, cell, axis, fixed, config);
+                    memo.store(key, outcome.clone(), census);
+                    (outcome, census, false, true)
+                }
+            }
+            None => {
+                let (outcome, census) = solve_face_counted(pair, cell, axis, fixed, config);
+                (outcome, census, false, false)
+            }
+        }
+    })
+}
+
 /// Solves the eight codimension-1 boundary faces and returns the certified,
 /// deduplicated boundary seeds together with the tangential refusal, if any.
 ///
@@ -657,6 +824,17 @@ pub fn loop_free_prune_interval<P: CharacteristicPair>(pair: &P, cell: &Box4) ->
 /// back into the domain. An edge/corner seed is admitted only when every
 /// incident face's free `3 x 3` minor is regular (spec §5.1.3(2)).
 pub fn boundary_seeds<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> BoundaryOutcome {
+    boundary_seeds_inner(pair, cell, config)
+}
+
+/// LP-W3-FACE-MEMO: [`boundary_seeds`] consulting the active per-pair memo. A
+/// HIT replays the stored `(FaceSolve, FaceSolveCensus)` and is counted
+/// `face_memo_hits`, a MISS solves, stores and is counted `face_memo_misses`.
+fn boundary_seeds_inner<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
     config: CharacteristicConfig,
@@ -675,6 +853,8 @@ pub fn boundary_seeds<P: CharacteristicPair>(
     let mut contraction_steps = 0usize;
     let mut contraction_excluded = 0usize;
     let mut contraction_tightened = 0usize;
+    let mut face_memo_hits = 0usize;
+    let mut face_memo_misses = 0usize;
     for face in 0..8usize {
         let axis = face / 2;
         let side = face % 2;
@@ -684,7 +864,15 @@ pub fn boundary_seeds<P: CharacteristicPair>(
             cell[axis][1]
         };
         faces_solved += 1;
-        let (solved, face_census) = solve_face_counted(pair, cell, axis, fixed, config);
+        let (solved, face_census, memo_hit, memo_active) =
+            solve_face_active(pair, cell, axis, fixed, config);
+        if memo_active {
+            if memo_hit {
+                face_memo_hits += 1;
+            } else {
+                face_memo_misses += 1;
+            }
+        }
         face_newton_proposals += face_census.newton_proposals;
         face_newton_converged += face_census.newton_converged;
         face_newton_containment_failed += face_census.newton_containment_failed;
@@ -772,6 +960,8 @@ pub fn boundary_seeds<P: CharacteristicPair>(
         contraction_steps,
         contraction_excluded,
         contraction_tightened,
+        face_memo_hits,
+        face_memo_misses,
     }
 }
 
@@ -1006,7 +1196,7 @@ fn seed_pair_inner<P: CharacteristicPair>(
         }
     }
 
-    let boundary = boundary_seeds(pair, cell, config);
+    let boundary = boundary_seeds_inner(pair, cell, config);
     census.faces_solved = boundary.faces_solved;
     census.boundary_seeds = boundary.seeds.len();
     census.edge_corner_admitted = boundary.edge_corner_admitted;
@@ -1021,6 +1211,8 @@ fn seed_pair_inner<P: CharacteristicPair>(
     census.contraction_steps = boundary.contraction_steps;
     census.contraction_excluded = boundary.contraction_excluded;
     census.contraction_tightened = boundary.contraction_tightened;
+    census.face_memo_hits = boundary.face_memo_hits;
+    census.face_memo_misses = boundary.face_memo_misses;
     if let Some(face) = boundary.nontransverse {
         census.boundary_nontransverse = 1;
         return Err(SeedFailure {
@@ -1264,6 +1456,12 @@ pub fn leaf_exclusion<P: CharacteristicPair>(pair: &P, leaf: &Box4) -> Option<Se
 /// broad-phase already uses, so seeding on a sub-box is the same certificate
 /// over a smaller domain. A pair the full-box search certified is re-certified
 /// by at least one leaf containing its zero.
+///
+/// LP-W3-FACE-MEMO: the call installs one per-pair [`FaceMemo`] for its whole
+/// duration, so adjacent leaves that meet along a codimension-1 hyperface
+/// replay the identical face solve instead of recomputing it. The replayed
+/// census is counted once per consuming leaf (`face_memo_hits`), the verdicts
+/// are unchanged, and the memo is never shared across pairs.
 // H-3 same-line opt-out: the typed refusal deliberately carries the leaf census
 // (the packet's observability contract), so a refused pair still reports its
 // consumed/excluded leaf classes; boxing it would move the public shape for a
@@ -1273,6 +1471,13 @@ pub fn seed_pair_over_leaves(
     leaves: &[Box4],
     mut seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
 ) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
+    // LP-W3-FACE-MEMO: install the per-pair shared-face memo for the duration
+    // of this candidate pair. Adjacent leaves that meet along a hyperface then
+    // replay the stored face solve (the leaf attempt reaches the memo through
+    // `seed_pair`, which is the only seed entry point the broad-phase wiring
+    // calls). The guard restores any enclosing memo, so nested scopes and the
+    // panic path stay correct.
+    let _memo = install_face_memo();
     let mut census = LeafSeedCensus::default();
     let mut boundary: Vec<BoundarySeed> = Vec::new();
     let mut critical: Vec<CriticalSeed> = Vec::new();
@@ -1345,6 +1550,8 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.contraction_steps += source.contraction_steps;
     target.contraction_excluded += source.contraction_excluded;
     target.contraction_tightened += source.contraction_tightened;
+    target.face_memo_hits += source.face_memo_hits;
+    target.face_memo_misses += source.face_memo_misses;
 }
 
 // ---------------------------------------------------------------------------
