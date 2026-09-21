@@ -148,6 +148,19 @@ pub trait CharacteristicPair {
     /// The outward-rounded outward normal field of the other patch `Q` over
     /// `s x t`.
     fn normal_q(&self, s: Interval, t: Interval) -> [Interval; 3];
+    /// LP-WAVE2-T2-STRENGTHEN: the strong Bernstein-hull loop-free evaluation.
+    ///
+    /// A pair whose two normal fields are available as Bernstein coefficient
+    /// nets (the landed `atlas::homogeneous` representation) overrides this with
+    /// the landed sign-definite coefficient-hull candidate loop
+    /// (`homogeneous::sign_definite_direction`) and returns the certifying
+    /// direction `d` with `det[d, m, m'] != 0` for every pair of patch normals
+    /// over `cell`. The default returns `None`, so [`loop_free_prune`] falls
+    /// back to the landed interval evaluation ([`loop_free_prune_interval`]).
+    /// A `None` result is never a prune.
+    fn hull_prune(&self, _cell: &Box4) -> Option<[f64; 3]> {
+        None
+    }
     /// LP-RES-POLY-SEED-REFORMULATION: the point value of the denominator-cleared
     /// polynomial contact residual `G_poly_i = w2 P1_i - w1 P2_i`, with `w1, w2`
     /// the two patches' own rational weights and `P1, P2` their homogeneous
@@ -486,15 +499,40 @@ pub fn dovetail_directions() -> Vec<[f64; 4]> {
     directions
 }
 
-/// The corrected loop-free early exit (spec §6): whether the outward-rounded
-/// normal cross product `m x m'` has a component whose interval excludes zero
-/// over the cell. The returned axis certifies that no direction can produce a
-/// critical point in the cell.
-pub fn loop_free_prune<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<usize> {
+/// The corrected loop-free early exit (spec §6): whether a direction `d` exists
+/// with `det[d, m, m'] != 0` for every pair of patch normals over the cell, so
+/// that no critical point can lie in the cell.
+///
+/// LP-WAVE2-T2-STRENGTHEN: the strong Bernstein coefficient-hull evaluation is
+/// consulted first ([`CharacteristicPair::hull_prune`], the landed
+/// `sign_definite_hull` / `early_exit` device); when the pair does not expose
+/// its normal coefficient nets (the default) the landed interval cross
+/// evaluation ([`loop_free_prune_interval`]) is retained as the fallback. The
+/// returned direction is the certifying one.
+pub fn loop_free_prune<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<[f64; 3]> {
+    if let Some(direction) = pair.hull_prune(cell) {
+        return Some(direction);
+    }
+    loop_free_prune_interval(pair, cell)
+}
+
+/// The landed interval loop-free evaluation (spec §6): whether the
+/// outward-rounded normal cross product `m x m'` has a component whose interval
+/// excludes zero over the cell. The returned direction is the witnessing
+/// coordinate axis; it certifies that no direction can produce a critical point
+/// in the cell. Retained as the fallback of [`loop_free_prune`] when the pair
+/// cannot supply its normal coefficient nets.
+pub fn loop_free_prune_interval<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<[f64; 3]> {
     let normal_p = pair.normal_p(cell[0], cell[1]);
     let normal_q = pair.normal_q(cell[2], cell[3]);
     let cross = iv_cross(normal_p, normal_q);
-    (0..3).find(|&axis| !iv_contains_zero(cross[axis]))
+    (0..3)
+        .find(|&axis| !iv_contains_zero(cross[axis]))
+        .map(|axis| {
+            let mut direction = [0.0; 3];
+            direction[axis] = 1.0;
+            direction
+        })
 }
 
 /// Solves the eight codimension-1 boundary faces and returns the certified,
