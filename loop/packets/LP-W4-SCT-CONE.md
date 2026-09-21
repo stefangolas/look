@@ -34,14 +34,19 @@ budget:      {turns: 34, ctx_tokens: 110000}
 
 ## Pre-made judgements
 
-1.  **The tangent cone (H3)**: under certified regularity (the rank-margin
-    device), the null direction of the 3x4 interval Jacobian has
-    components equal to the four 3x3 minors with alternating signs.
-    Enclose the four minors as intervals (outward-rounded), normalize to
-    a cone on S^3: `tangent_cone.rs` exposes
+1.  **The tangent cone (H3), in projective form**: under certified
+    regularity (the rank-margin device), the null direction of the 3x4
+    interval Jacobian has components equal to the four 3x3 minors with
+    alternating signs. A tangent direction's minor-quadruple
+    representation is defined only up to POSITIVE scaling, and the NLT
+    sign test is scale-invariant - so there is NO normalization step:
+    the cone IS the outward-rounded interval box of the four minors
+    (enclose each minor as an interval), and
     `pub fn certified_tangent_cone(jacobian: &[[Iv; 4]; 3]) ->
-    Option<TangentCone>`. None = the minors straddle zero (cone not
-    bounded) = SUBDIVIDE signal, never a verdict.
+    Option<TangentCone>` returns that box. None = any minor straddles
+    zero (the cone is not strictly one-sided) = SUBDIVIDE signal, never
+    a verdict. Validity requires the rank margin to certify first
+    (H1) - the cone routine asserts its precondition.
 2.  **NLT**: `pub fn no_loop_certificate(cone: &TangentCone) ->
     Option<NoLoopWitness>` - a witness direction d with the
     outward-rounded inequality d.tau > 0 for every cone generator (the
