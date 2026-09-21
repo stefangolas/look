@@ -14,10 +14,13 @@
 //! distinguished never-separates marker. The histogram of those depths is the
 //! G2' `phi` readout.
 //!
-//! **Counter-ONLY.** This module changes no verdict, gates nothing and prunes
-//! nothing: it is called from the `LOOK_TRACE` census and its output is a trace
-//! instrument. Every recorded separation is one the exact certificate returned;
-//! the counter never records a separation the certificate did not certify.
+//! **Counter plus gate.** The census stays a `LOOK_TRACE` instrument: every
+//! recorded separation is one the exact certificate returned, and the counter
+//! never records a separation the certificate did not certify. LP-WAVE2-HULL-GATE
+//! promotes the same device to control flow through [`hull_gate_exit`]: a pair
+//! whose adaptive complete cover certifies separation carries no characteristic
+//! curve, so its seed stage exits before the leaf cover and the dovetail. The
+//! exit is a certified-excluded pair, not a typed refusal.
 //!
 //! The subdivision is a de Casteljau split of the Euclidean control net at its
 //! parameter midpoint (exact for the unit-weight polynomial carrier; a valid
@@ -256,6 +259,21 @@ pub fn format_hull_sep_diag(candidate: usize, depth: Option<u32>, nodes: usize) 
     }
 }
 
+/// LP-WAVE2-HULL-GATE: the per-pair `hull_sep_diag ... gate=...` trace body.
+/// The landed [`format_hull_sep_diag`] shape with the gate verdict appended
+/// LAST, per the frozen append-only trace rule.
+pub fn format_hull_sep_diag_gate(
+    candidate: usize,
+    depth: Option<u32>,
+    nodes: usize,
+    gate: bool,
+) -> String {
+    format!(
+        "{} gate={gate}",
+        format_hull_sep_diag(candidate, depth, nodes)
+    )
+}
+
 /// The G2' hull-separation depth histogram of one candidate pair.
 ///
 /// The adaptive complete-cover proof: at each node pair the exact
@@ -280,6 +298,27 @@ pub fn separation_depth_histogram(pair: &HullControlPair) -> HullSeparationCensu
         None => census.never = 1,
     }
     census
+}
+
+/// LP-WAVE2-HULL-GATE: the certified no-curve exit of one candidate pair.
+///
+/// A pair whose adaptive complete cover certifies separation (`never == 0`)
+/// carries no characteristic curve, so its seed stage exits before the leaf
+/// cover and the dovetail. The verdict is the exact `Expansion` sign row inside
+/// [`separation_certificate`]; the float direction search only proposes
+/// candidate directions. This is control flow, not a refusal: an exited pair is
+/// a certified-excluded pair, the same class as an excluded leaf.
+pub fn hull_gate_exit(pair: &HullControlPair) -> bool {
+    hull_gate_exit_from_census(&separation_depth_histogram(pair))
+}
+
+/// LP-WAVE2-HULL-GATE: the gate verdict of an already-computed separation
+/// census, so a caller that also records the histogram evaluates the device
+/// exactly once. A complete cover (`never == 0`) is the certified exit; any
+/// other outcome (the never-separates marker) falls through to the landed
+/// pipeline unchanged.
+pub fn hull_gate_exit_from_census(census: &HullSeparationCensus) -> bool {
+    census.never == 0
 }
 
 /// The recursive complete-cover proof of one net pair. Returns the maximum
