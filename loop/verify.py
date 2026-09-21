@@ -647,7 +647,13 @@ class Verifier:
         """
         args = [str(a) for a in args]
         if timeout is None:
-            timeout = int(os.environ.get('VERIFY_STEP_TIMEOUT_S', '5400'))
+            # 2026-09-20 calibration: the truck123d full battery (~100 test
+            # binaries, corpus-door fixtures at minutes each) measurably
+            # exceeds 90 min - the 5400s fuse fired mid-execution on a
+            # healthy run (journal: native_start 20:35:29Z, timeout
+            # 22:05:29Z). 3h covers the battery; a genuine wedge still
+            # surfaces well inside it.
+            timeout = int(os.environ.get('VERIFY_STEP_TIMEOUT_S', '10800'))
         self.journal('native_start', args=' '.join(args), cwd=str(cwd),
                      timeout_s=timeout)
         t0 = time.time()
