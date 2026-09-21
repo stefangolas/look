@@ -984,7 +984,7 @@ fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// `(a, b, c, d)` of the product net is exactly
 /// `d . (m_p[a, b] x m_q[c, d])`, because the two normal fields live on disjoint
 /// parameter pairs, so no convolution is needed.
-fn sign_definite_hull(mp: &VectorNet, mq: &VectorNet, d: [f64; 3]) -> Option<(f64, f64)> {
+pub fn sign_definite_hull(mp: &VectorNet, mq: &VectorNet, d: [f64; 3]) -> Option<(f64, f64)> {
     let (pu, pv) = mp.degrees();
     let (qu, qv) = mq.degrees();
     let mut lo = f64::INFINITY;
@@ -1013,6 +1013,39 @@ fn sign_definite_hull(mp: &VectorNet, mq: &VectorNet, d: [f64; 3]) -> Option<(f6
     }
 }
 
+/// The corrected section 6 candidate loop over two normal coefficient nets
+/// `mp`, `mq` (already restricted to the cell): the first direction whose
+/// coefficient hull of `d . (m x m')` is sign-definite is returned as
+/// `(direction, sign, margin)`; `None` proves nothing.
+///
+/// `natural` is the caller's preferred first candidate, the midpoint normal
+/// cross product `m_p(c) x m_q(c)` (the natural transversality direction); a
+/// degenerate (zero) or absent `natural` is skipped. The three coordinate axes
+/// follow as deterministic fallbacks. LP-WAVE2-T2-STRENGTHEN exposes this
+/// candidate loop so the characteristic loop-free prune can reuse the landed
+/// evaluation over a pair's own normal nets; the arithmetic is unchanged.
+pub fn sign_definite_direction(
+    mp: &VectorNet,
+    mq: &VectorNet,
+    natural: Option<[f64; 3]>,
+) -> Option<([f64; 3], f64, f64)> {
+    let mut candidates: Vec<[f64; 3]> = Vec::new();
+    if let Some(natural) = natural {
+        if dot3(natural, natural) > 0.0 {
+            candidates.push(natural);
+        }
+    }
+    candidates.push([1.0, 0.0, 0.0]);
+    candidates.push([0.0, 1.0, 0.0]);
+    candidates.push([0.0, 0.0, 1.0]);
+    for d in candidates {
+        if let Some((sign, margin)) = sign_definite_hull(mp, mq, d) {
+            return Some((d, sign, margin));
+        }
+    }
+    None
+}
+
 /// The corrected section 6 early exit on the cell `[u, v, s, t]`.
 ///
 /// The candidate direction is the midpoint normal cross product
@@ -1028,22 +1061,13 @@ pub fn early_exit(p: &RationalPatch, q: &RationalPatch, cell: &[Interval; 4]) ->
     let mq = q_normal.restrict(cell[2], cell[3]);
     let mp_mid = p_normal.eval(iv_mid(cell[0]), iv_mid(cell[1]));
     let mq_mid = q_normal.eval(iv_mid(cell[2]), iv_mid(cell[3]));
-    let mut candidates: Vec<[f64; 3]> = Vec::new();
     let natural = cross3(mp_mid, mq_mid);
-    if dot3(natural, natural) > 0.0 {
-        candidates.push(natural);
+    match sign_definite_direction(&mp, &mq, Some(natural)) {
+        Some((direction, sign, margin)) => EarlyExit::Pruned {
+            direction,
+            sign,
+            margin,
+        },
+        None => EarlyExit::Indeterminate,
     }
-    candidates.push([1.0, 0.0, 0.0]);
-    candidates.push([0.0, 1.0, 0.0]);
-    candidates.push([0.0, 0.0, 1.0]);
-    for d in candidates {
-        if let Some((sign, margin)) = sign_definite_hull(&mp, &mq, d) {
-            return EarlyExit::Pruned {
-                direction: d,
-                sign,
-                margin,
-            };
-        }
-    }
-    EarlyExit::Indeterminate
 }
