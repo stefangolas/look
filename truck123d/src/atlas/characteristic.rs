@@ -117,6 +117,14 @@ use std::cell::RefCell;
 use crate::atlas::chart_inclusion::Interval;
 use crate::atlas::contract::{next_down, next_up};
 
+// LP-W4-CERT-ATLAS: the per-pair certificate atlas. Declared by `#[path]` so
+// the established `#[path]` spine harnesses (which compile this leaf under a
+// partial `atlas` alias) carry it without touching the CT-500 registration.
+#[path = "patch_atlas.rs"]
+pub mod patch_atlas;
+
+use self::patch_atlas::{AtlasCounters, FactKind, PatchAtlas};
+
 /// A point in the four pair parameters `(u, v, s, t)`.
 pub type Point4 = [f64; 4];
 
@@ -675,9 +683,20 @@ pub fn loop_free_prune<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<[
 /// in the cell. Retained as the fallback of [`loop_free_prune`] when the pair
 /// cannot supply its normal coefficient nets.
 pub fn loop_free_prune_interval<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<[f64; 3]> {
-    let normal_p = pair.normal_p(cell[0], cell[1]);
-    let normal_q = pair.normal_q(cell[2], cell[3]);
-    let cross = iv_cross(normal_p, normal_q);
+    // LP-W4-CERT-ATLAS: the normal-cone cross is a shrinking-monotone unary
+    // fact, so a node whose cross already excludes zero certifies the whole
+    // subtree and is inherited rather than recomputed below.
+    let cross = atlas_query(
+        FactKind::NormalCone,
+        cell,
+        || {
+            let normal_p = pair.normal_p(cell[0], cell[1]);
+            let normal_q = pair.normal_q(cell[2], cell[3]);
+            let cross = iv_cross(normal_p, normal_q);
+            vec![cross[0], cross[1], cross[2]]
+        },
+        |fact| fact.iter().any(|component| !iv_contains_zero(*component)),
+    );
     (0..3)
         .find(|&axis| !iv_contains_zero(cross[axis]))
         .map(|axis| {
@@ -685,6 +704,67 @@ pub fn loop_free_prune_interval<P: CharacteristicPair>(pair: &P, cell: &Box4) ->
             direction[axis] = 1.0;
             direction
         })
+}
+
+// ---------------------------------------------------------------------------
+// LP-W4-CERT-ATLAS -- the per-pair unary-fact certificate atlas.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// LP-W4-CERT-ATLAS: the atlas active for the current
+    /// [`seed_pair_over_leaves`] call on this thread. `None` outside such a
+    /// call, so a bare [`seed_pair`] / [`leaf_exclusion`] is byte-identical to
+    /// the pre-packet path (no fact reuse).
+    static ACTIVE_PATCH_ATLAS: RefCell<Option<PatchAtlas>> = const { RefCell::new(None) };
+}
+
+/// LP-W4-CERT-ATLAS: restores the active atlas when the scoping call leaves
+/// (including on unwind).
+struct PatchAtlasGuard(Option<PatchAtlas>);
+
+impl Drop for PatchAtlasGuard {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        ACTIVE_PATCH_ATLAS.with(|slot| {
+            *slot.borrow_mut() = previous;
+        });
+    }
+}
+
+/// LP-W4-CERT-ATLAS: installs a fresh per-pair atlas (reuse enabled or disabled
+/// for the cache-on/off reference comparison), saving and later restoring any
+/// enclosing one so nested scopes stay correct.
+fn install_patch_atlas(enabled: bool) -> PatchAtlasGuard {
+    let previous =
+        ACTIVE_PATCH_ATLAS.with(|slot| slot.borrow_mut().replace(PatchAtlas::new(enabled)));
+    PatchAtlasGuard(previous)
+}
+
+/// LP-W4-CERT-ATLAS: a unary fact through the active per-pair atlas. With no
+/// active atlas (or a disabled one) this is the direct computation.
+fn atlas_query(
+    kind: FactKind,
+    node: &Box4,
+    compute: impl FnOnce() -> Vec<Interval>,
+    decisive: impl Fn(&[Interval]) -> bool,
+) -> Vec<Interval> {
+    ACTIVE_PATCH_ATLAS.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        match borrow.as_mut() {
+            Some(atlas) => atlas.query(kind, node, compute, decisive),
+            None => compute(),
+        }
+    })
+}
+
+/// LP-W4-CERT-ATLAS: the counters of the active atlas, if any.
+fn patch_atlas_counters() -> AtlasCounters {
+    ACTIVE_PATCH_ATLAS.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|atlas| atlas.counters())
+            .unwrap_or_default()
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -1187,8 +1267,19 @@ pub fn seed_pair<P: CharacteristicPair>(
     if pair.unit_weight() {
         return seed_pair_inner(pair, cell, config);
     }
-    let (w1, w2) = pair.weights_interval(cell);
-    if !weight_certified_positive(w1) || !weight_certified_positive(w2) {
+    // LP-W4-CERT-ATLAS: the two weight ranges are unary patch facts. A leaf
+    // whose weight ranges are already certified strictly positive certifies
+    // every sub-box, so the fact is inherited rather than recomputed.
+    let weights = atlas_query(
+        FactKind::WeightRange,
+        cell,
+        || {
+            let (w1, w2) = pair.weights_interval(cell);
+            vec![w1, w2]
+        },
+        |fact| weight_certified_positive(fact[0]) && weight_certified_positive(fact[1]),
+    );
+    if !weight_certified_positive(weights[0]) || !weight_certified_positive(weights[1]) {
         return Err(SeedFailure {
             refusal: SeedRefusal::NonpositiveWeight,
             census: SeedCensus::default(),
@@ -1389,6 +1480,15 @@ pub struct LeafSeedCensus {
     pub seed_leaf_refused: usize,
     /// The 2N2 seed census summed over the consumed leaves.
     pub seeds: SeedCensus,
+    /// LP-W4-CERT-ATLAS: the unary patch facts replayed from the per-pair
+    /// certificate atlas (exact-node replays plus decisive-ancestor
+    /// inheritances). Appended after the landed keys (append-only key order).
+    pub atlas_hits: usize,
+    /// LP-W4-CERT-ATLAS: the unary facts computed and stored (misses).
+    pub atlas_misses: usize,
+    /// LP-W4-CERT-ATLAS: the subset of `atlas_hits` served by inheriting a
+    /// decisive ancestor's fact rather than an exact-node replay.
+    pub atlas_inherits: usize,
 }
 
 /// LP-SEED-DOMAIN-WIRING: the pair-level refusal of the leaf-domain seed stage
@@ -1428,9 +1528,20 @@ pub fn leaf_exclusion<P: CharacteristicPair>(pair: &P, leaf: &Box4) -> Option<Se
     // it is used only when both weight hulls are certified strictly positive
     // (otherwise the cleared zero set is not equivalent, so the quotient
     // residual is the sound fallback).
+    // LP-W4-CERT-ATLAS: the weight-range fact is shared with the leaf's later
+    // `seed_pair` query at the same node (an exact-node replay), and a decisive
+    // ancestor's strictly-positive range is inherited.
     let cleared = !pair.unit_weight() && {
-        let (w1, w2) = pair.weights_interval(leaf);
-        weight_certified_positive(w1) && weight_certified_positive(w2)
+        let weights = atlas_query(
+            FactKind::WeightRange,
+            leaf,
+            || {
+                let (w1, w2) = pair.weights_interval(leaf);
+                vec![w1, w2]
+            },
+            |fact| weight_certified_positive(fact[0]) && weight_certified_positive(fact[1]),
+        );
+        weight_certified_positive(weights[0]) && weight_certified_positive(weights[1])
     };
     // LP-WAVE2-E5-TRANSPLANT: the tightened device lives in the pair-system
     // module, which the established `#[path]` spine harnesses do not compile
@@ -1526,7 +1637,20 @@ pub fn leaf_exclusion<P: CharacteristicPair>(pair: &P, leaf: &Box4) -> Option<Se
 #[allow(clippy::result_large_err)]
 pub fn seed_pair_over_leaves(
     leaves: &[Box4],
+    seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
+) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
+    seed_pair_over_leaves_with_atlas(leaves, seed_one, true)
+}
+
+/// LP-W4-CERT-ATLAS: [`seed_pair_over_leaves`] with the per-pair certificate
+/// atlas explicitly enabled or disabled. The disabled arm is the cache-off
+/// reference: the identical leaf loop and predicates with no fact reuse, so the
+/// two arms agree on every verdict and differ only in the atlas counters.
+#[allow(clippy::result_large_err)]
+pub fn seed_pair_over_leaves_with_atlas(
+    leaves: &[Box4],
     mut seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
+    atlas_enabled: bool,
 ) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
     // LP-W3-FACE-MEMO: install the per-pair shared-face memo for the duration
     // of this candidate pair. Adjacent leaves that meet along a hyperface then
@@ -1535,6 +1659,12 @@ pub fn seed_pair_over_leaves(
     // calls). The guard restores any enclosing memo, so nested scopes and the
     // panic path stay correct.
     let _memo = install_face_memo();
+    // LP-W4-CERT-ATLAS: install the per-pair unary-fact atlas for the same
+    // duration. Every leaf attempt reaches it through the `normal_p`/`normal_q`
+    // and `weights_interval` fact sources, so the shrinking-monotone facts are
+    // computed at the highest node where they fire and inherited below. The
+    // guard restores any enclosing atlas, so nested scopes stay correct.
+    let _atlas = install_patch_atlas(atlas_enabled);
     let mut census = LeafSeedCensus::default();
     let mut boundary: Vec<BoundarySeed> = Vec::new();
     let mut critical: Vec<CriticalSeed> = Vec::new();
@@ -1560,6 +1690,10 @@ pub fn seed_pair_over_leaves(
             }
         }
     }
+    let atlas = patch_atlas_counters();
+    census.atlas_hits = atlas.hits;
+    census.atlas_misses = atlas.misses;
+    census.atlas_inherits = atlas.inherits;
     if census.seed_leaf_certified > 0 {
         let union = SeedSet {
             boundary,
