@@ -84,4 +84,4 @@ for bn, br, bl, bt, bc in bridge_fns:
         jac = inter / union if union else 0
         print(f"{bn:40s} jac {jac:.2f}  bridge@{bl} ({bt} tok)  vs {kr}:{kl} ({kt} tok)")
 
-json.dump([r for r in results], open(r"C:\Users\stefa\AppData\Local\Temp\opencode\bd_semantic_dupes.json", "w"), indent=1)
+json.dump([r for r in results], open(r"str(pathlib.Path(__file__).parent / "bd_semantic_dupes.json")", "w"), indent=1)

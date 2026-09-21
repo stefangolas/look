@@ -43,4 +43,4 @@ print()
 print("== per-harness reference counts ==")
 for name in files:
     print(f"{len(detail[name]):4d}  {name}")
-json.dump({"files": files, "detail": detail}, open(r"C:\Users\stefa\AppData\Local\Temp\opencode\bd_use_census.json", "w"), indent=1)
+json.dump({"files": files, "detail": detail}, open(r"str(pathlib.Path(__file__).parent / "bd_use_census.json")", "w"), indent=1)

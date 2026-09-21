@@ -45,7 +45,7 @@ for name, (start, text) in top_names.items():
             refs |= cands
     graph[name] = refs
 
-census = json.loads(pathlib.Path(r"C:\Users\stefa\AppData\Local\Temp\opencode\bd_use_census.json").read_text())
+census = json.loads(pathlib.Path(r"str(pathlib.Path(__file__).parent / "bd_use_census.json")").read_text())
 TESTS = pathlib.Path(r"C:\Users\stefa\look\truck123d\tests")
 
 total_now = total_after = 0

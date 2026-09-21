@@ -51,7 +51,7 @@ for (start, name, kind, text) in blocks:
 word_re = {name: re.compile(rf"\b{re.escape(name.split('::')[-1])}\b") for name in top_names}
 
 # --- closure from the 20 census seeds ---
-census = json.loads(pathlib.Path(r"C:\Users\stefa\AppData\Local\Temp\opencode\bd_use_census.json").read_text())
+census = json.loads(pathlib.Path(r"str(pathlib.Path(__file__).parent / "bd_use_census.json")").read_text())
 seeds = set()
 for items in census["detail"].values():
     seeds |= set(items)
