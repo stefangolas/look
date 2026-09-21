@@ -16854,6 +16854,16 @@ pub mod membership {
         )
     }
 
+    /// LP-W3-FACE-MEMO: renders the pair's per-pair shared-face memo counters as
+    /// the per-pair-immediate `face_memo_diag` trace body. Emitted alongside the
+    /// landed `seed_diag` / `seed_leaf_diag` / `contraction_diag` lines as the
+    /// pair completes, so a killed run keeps every memo verdict. `hits` counts
+    /// the face solves replayed from the memo; `misses` the ones computed and
+    /// stored (`hits + misses` is the number of face solves attempted).
+    pub fn format_face_memo_diag(candidate: usize, hits: usize, misses: usize) -> String {
+        format!("face_memo_diag candidate={candidate} hits={hits} misses={misses}")
+    }
+
     /// LP-L3-SIGN-TEST: renders one sign-definite certificate as the
     /// `sign_diag` trace body. `depth` is `0` for the depth-0 pair scan or
     /// `leaf` for a leaf-scale scan; `component` is the witnessing component
@@ -17229,6 +17239,12 @@ pub mod membership {
         /// LP-W3-CONTRACTION: the summed contractions that strictly shrank a box
         /// before its budget was spent.
         pub contraction_tightened: usize,
+        /// LP-W3-FACE-MEMO: the summed face solves replayed from the per-pair
+        /// shared-face memo (a hit counts once per consuming leaf).
+        pub face_memo_hits: usize,
+        /// LP-W3-FACE-MEMO: the summed face solves computed and stored in the
+        /// per-pair shared-face memo.
+        pub face_memo_misses: usize,
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
@@ -17324,6 +17340,8 @@ pub mod membership {
         acc.contraction_steps += delta.contraction_steps;
         acc.contraction_excluded += delta.contraction_excluded;
         acc.contraction_tightened += delta.contraction_tightened;
+        acc.face_memo_hits += delta.face_memo_hits;
+        acc.face_memo_misses += delta.face_memo_misses;
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -18305,6 +18323,8 @@ pub mod membership {
         target.contraction_steps += source.contraction_steps;
         target.contraction_excluded += source.contraction_excluded;
         target.contraction_tightened += source.contraction_tightened;
+        target.face_memo_hits += source.face_memo_hits;
+        target.face_memo_misses += source.face_memo_misses;
     }
 
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
@@ -18468,6 +18488,10 @@ pub mod membership {
                     {
                         return Ok(empty);
                     }
+                    // LP-W3-FACE-MEMO: `seed_pair_over_leaves` has installed
+                    // the per-pair shared-face memo for this candidate pair, so
+                    // an adjacent leaf sharing a hyperface replays the stored
+                    // face solve through this unchanged `seed_pair` call.
                     super::atlas_tangent_tube::characteristic::seed_pair(
                         &adapter,
                         leaf,
@@ -18495,6 +18519,13 @@ pub mod membership {
                         leaf_census.seeds.contraction_steps,
                         leaf_census.seeds.contraction_excluded,
                         leaf_census.seeds.contraction_tightened,
+                    ));
+                    // LP-W3-FACE-MEMO: the per-pair-immediate shared-face memo
+                    // counters, emitted as the pair completes.
+                    super::look_trace(&format_face_memo_diag(
+                        candidate_index,
+                        leaf_census.seeds.face_memo_hits,
+                        leaf_census.seeds.face_memo_misses,
                     ));
                     census.seed_certified_pairs += 1;
                     census.seed_elapsed_us_certified_total += seed_elapsed;
@@ -18544,6 +18575,13 @@ pub mod membership {
                         failure.census.seeds.contraction_steps,
                         failure.census.seeds.contraction_excluded,
                         failure.census.seeds.contraction_tightened,
+                    ));
+                    // LP-W3-FACE-MEMO: the per-pair-immediate shared-face memo
+                    // counters, emitted as the pair completes.
+                    super::look_trace(&format_face_memo_diag(
+                        candidate_index,
+                        failure.census.seeds.face_memo_hits,
+                        failure.census.seeds.face_memo_misses,
                     ));
                     census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();
