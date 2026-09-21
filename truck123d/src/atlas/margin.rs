@@ -369,3 +369,32 @@ pub fn certify_rank_margin(jacobian: &ContactJacobian) -> RankMarginCertificate 
         answer,
     }
 }
+
+// ---------------------------------------------------------------------------
+// LP-WAVE2-SIGMA-MIN -- the `3 x 4` characteristic-Jacobian adapter.
+// ---------------------------------------------------------------------------
+
+/// One interval entry of the characteristic `3 x 4` Jacobian.
+pub type Iv = [f64; 2];
+
+/// Certifies the regularity of the `3 x 4` characteristic Jacobian of one pair
+/// leaf, as a certified `sigma_min` floor.
+///
+/// This is GLUE ONLY (LP-WAVE2-SIGMA-MIN pre-made judgement 1): the row-major
+/// interval entries are fed through the existing [`ContactJacobian::from_entries`]
+/// and the landed [`certify_rank_margin`] device decides. The device's
+/// arithmetic (interval Gram + Gershgorin, outward-rounded) is untouched, so the
+/// answer keeps the three-way semantics of [`RankMargin`] -- a certified
+/// positive floor or [`RankMargin::RankUncertified`], never a "not transversal"
+/// claim.
+///
+/// The characteristic Jacobian is `3 x 4` (`cols > rows`), so the device forms
+/// the `3 x 3` Gram `J J^T` and its smallest eigenvalue is `sigma_3^2`, exactly
+/// the rank margin of the characteristic pair system.
+pub fn certify_characteristic_regularity(jacobian: &[[Iv; 4]; 3]) -> RankMarginCertificate {
+    let mut entries = Vec::with_capacity(3 * 4);
+    for row in jacobian {
+        entries.extend_from_slice(row);
+    }
+    certify_rank_margin(&ContactJacobian::from_entries(3, 4, entries))
+}
