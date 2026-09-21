@@ -128,3 +128,14 @@ debug = false
 lto = "off"
 incremental = true
 codegen-units = 256
+
+# Test profile: line-tables-only debug info. The full test battery compiles
+# ~109 test binaries, each statically re-including the 19k-line bd_bridge via
+# #[path] (the atlas test architecture); full debug info made per-binary LINK
+# time the dominant term of every verify - measured 2026-09-20: ~73 min of a
+# 90-min run was link farm, ~17 min was test execution (journal
+# loop/slots/4/verify_journal.jsonl + out.txt profile). Line tables keep
+# backtraces readable while cutting link cost most of the way.
+# debug_assertions are UNTOUCHED (they remain on for dev/test semantics).
+[profile.test]
+debug = "line-tables-only"
