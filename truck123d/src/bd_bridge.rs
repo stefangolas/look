@@ -16839,6 +16839,21 @@ pub mod membership {
         )
     }
 
+    /// LP-W3-CONTRACTION: renders the pair's iterated interval-Newton/Krawczyk
+    /// contraction counters as the per-pair-immediate `contraction_diag` trace
+    /// body. Emitted alongside the landed `seed_diag` / `seed_leaf_diag` lines
+    /// as the pair completes, so a killed run keeps every contraction verdict.
+    pub fn format_contraction_diag(
+        candidate: usize,
+        steps: usize,
+        excluded: usize,
+        tightened: usize,
+    ) -> String {
+        format!(
+            "contraction_diag candidate={candidate} steps={steps} excluded={excluded} tightened={tightened}"
+        )
+    }
+
     /// LP-L3-SIGN-TEST: renders one sign-definite certificate as the
     /// `sign_diag` trace body. `depth` is `0` for the depth-0 pair scan or
     /// `leaf` for a leaf-scale scan; `component` is the witnessing component
@@ -17204,6 +17219,16 @@ pub mod membership {
         /// ([`super::atlas_tangent_tube::characteristic::absence_certificate_applies`]):
         /// leaves completed as CERTIFIED NO-CURVE before the direction dovetail.
         pub a3_absence_exits: usize,
+        /// LP-W3-CONTRACTION: the summed iterated interval-Newton/Krawczyk
+        /// contraction steps over all pairs' leaves (face B&B and direction
+        /// dovetail).
+        pub contraction_steps: usize,
+        /// LP-W3-CONTRACTION: the summed contraction-certified exclusions (face
+        /// free boxes / dovetail directions whose box emptied).
+        pub contraction_excluded: usize,
+        /// LP-W3-CONTRACTION: the summed contractions that strictly shrank a box
+        /// before its budget was spent.
+        pub contraction_tightened: usize,
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
@@ -17296,6 +17321,9 @@ pub mod membership {
         acc.face_newton_converged += delta.face_newton_converged;
         acc.face_newton_containment_failed += delta.face_newton_containment_failed;
         acc.a3_absence_exits += delta.a3_absence_exits;
+        acc.contraction_steps += delta.contraction_steps;
+        acc.contraction_excluded += delta.contraction_excluded;
+        acc.contraction_tightened += delta.contraction_tightened;
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -18274,6 +18302,9 @@ pub mod membership {
         target.face_newton_converged += source.face_newton_converged;
         target.face_newton_containment_failed += source.face_newton_containment_failed;
         target.a3_absence_exits += source.a3_absence_exits;
+        target.contraction_steps += source.contraction_steps;
+        target.contraction_excluded += source.contraction_excluded;
+        target.contraction_tightened += source.contraction_tightened;
     }
 
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
@@ -18456,6 +18487,15 @@ pub mod membership {
                     census.seed_leaf_excluded_certified += leaf_census.seed_leaf_excluded_certified;
                     census.seed_leaf_refused += leaf_census.seed_leaf_refused;
                     mirror_seed_census(&mut census, &leaf_census.seeds);
+                    // LP-W3-CONTRACTION: the per-pair-immediate contraction
+                    // counters, emitted as the pair completes (the seed-diag
+                    // immediacy contract).
+                    super::look_trace(&format_contraction_diag(
+                        candidate_index,
+                        leaf_census.seeds.contraction_steps,
+                        leaf_census.seeds.contraction_excluded,
+                        leaf_census.seeds.contraction_tightened,
+                    ));
                     census.seed_certified_pairs += 1;
                     census.seed_elapsed_us_certified_total += seed_elapsed;
                     // A certified seed set reached the loop-free early exit.
@@ -18497,6 +18537,14 @@ pub mod membership {
                         failure.census.seed_leaf_excluded_certified;
                     census.seed_leaf_refused += failure.census.seed_leaf_refused;
                     mirror_seed_census(&mut census, &failure.census.seeds);
+                    // LP-W3-CONTRACTION: the per-pair-immediate contraction
+                    // counters, emitted as the pair completes.
+                    super::look_trace(&format_contraction_diag(
+                        candidate_index,
+                        failure.census.seeds.contraction_steps,
+                        failure.census.seeds.contraction_excluded,
+                        failure.census.seeds.contraction_tightened,
+                    ));
                     census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();
                     // LP-SEED-LEAF-ACCOUNTING judgement 1/2: an all-certified-

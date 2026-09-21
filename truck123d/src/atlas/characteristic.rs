@@ -381,6 +381,14 @@ pub struct BoundaryOutcome {
     /// LP-S1-MEASUREMENT-SHIM: the certified boundary roots admitted by the
     /// face solves (the G5 boundary-root count).
     pub boundary_roots_certified: usize,
+    /// LP-W3-CONTRACTION: the summed contraction steps over the eight faces.
+    pub contraction_steps: usize,
+    /// LP-W3-CONTRACTION: the faces whose contraction certified the free box
+    /// empty (a certified face exclusion).
+    pub contraction_excluded: usize,
+    /// LP-W3-CONTRACTION: the faces whose contraction strictly shrank the free
+    /// box before the B&B.
+    pub contraction_tightened: usize,
 }
 
 /// The recorded outcome of the interior critical solve and its dovetail.
@@ -396,6 +404,15 @@ pub struct CriticalOutcome {
     pub boxes_minors: usize,
     /// The witness box of the §5.7 rank-floor detector, when it fired.
     pub rank_floor_witness: Option<Box4>,
+    /// LP-W3-CONTRACTION: the summed `4 x 4` contraction steps over the tried
+    /// directions.
+    pub contraction_steps: usize,
+    /// LP-W3-CONTRACTION: the directions whose contraction certified the leaf
+    /// empty (a certified no-critical-point exclusion).
+    pub contraction_excluded: usize,
+    /// LP-W3-CONTRACTION: the directions whose contraction strictly shrank the
+    /// leaf before the dovetail.
+    pub contraction_tightened: usize,
 }
 
 /// A complete certified seed set for one carrier cell.
@@ -505,6 +522,20 @@ pub struct SeedCensus {
     /// keys (append-only key order); the 4x claim's measurable counter.
     #[serde(default)]
     pub a3_absence_exits: usize,
+    /// LP-W3-CONTRACTION: the iterated interval-Newton/Krawczyk contraction
+    /// steps applied to the leaf's free boxes (face B&B and direction dovetail)
+    /// before their budgets are spent. Appended after the landed keys
+    /// (append-only key order).
+    #[serde(default)]
+    pub contraction_steps: usize,
+    /// LP-W3-CONTRACTION: the faces/directions whose contraction certified the
+    /// box empty (a certified exclusion).
+    #[serde(default)]
+    pub contraction_excluded: usize,
+    /// LP-W3-CONTRACTION: the faces/directions whose contraction strictly shrank
+    /// the box before the B&B/dovetail.
+    #[serde(default)]
+    pub contraction_tightened: usize,
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -641,6 +672,9 @@ pub fn boundary_seeds<P: CharacteristicPair>(
     let mut face_nodes_pruned_certified = 0usize;
     let mut face_nodes_dropped_at_floor = 0usize;
     let mut boundary_roots_certified = 0usize;
+    let mut contraction_steps = 0usize;
+    let mut contraction_excluded = 0usize;
+    let mut contraction_tightened = 0usize;
     for face in 0..8usize {
         let axis = face / 2;
         let side = face % 2;
@@ -658,6 +692,9 @@ pub fn boundary_seeds<P: CharacteristicPair>(
         face_interval_capped += face_census.interval_capped;
         face_nodes_pruned_certified += face_census.nodes_pruned_certified;
         face_nodes_dropped_at_floor += face_census.nodes_dropped_at_floor;
+        contraction_steps += face_census.contraction_steps;
+        contraction_excluded += face_census.contraction_excluded;
+        contraction_tightened += face_census.contraction_tightened;
         match solved {
             FaceSolve::Root { point, domain } => {
                 boundary_roots_certified += 1;
@@ -732,6 +769,9 @@ pub fn boundary_seeds<P: CharacteristicPair>(
         face_nodes_pruned_certified,
         face_nodes_dropped_at_floor,
         boundary_roots_certified,
+        contraction_steps,
+        contraction_excluded,
+        contraction_tightened,
     }
 }
 
@@ -749,6 +789,9 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
     let mut boxes_minors = 0usize;
     let mut rank_floor_witness: Option<Box4> = None;
     let mut rank_deficient = 0usize;
+    let mut contraction_steps = 0usize;
+    let mut contraction_excluded = 0usize;
+    let mut contraction_tightened = 0usize;
     let cell_rank_deficient = tau_is_zero(&tau_star_interval(&pair.jacobian(cell)));
     let grid = start_grid(pair, cell, config.samples);
 
@@ -765,8 +808,30 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
             continue;
         }
         let budget = (config.direction_base_budget << index.min(6)).max(1);
+        // LP-W3-CONTRACTION: the iterated `4 x 4` interval-Newton/Krawczyk
+        // contraction of the leaf's free box under `S_a` runs BEFORE the
+        // direction spends its budget. An empty contraction is a certified
+        // no-critical-point exclusion for the direction; a tightened box feeds
+        // the existing direction certification.
+        let contraction = contract_square4(pair, *direction, cell, config);
+        contraction_steps += contraction.steps;
+        if contraction.excluded {
+            contraction_excluded += 1;
+            continue;
+        }
+        if contraction.tightened {
+            contraction_tightened += 1;
+        }
+        // The Krawczyk containment is not monotone in box width, so only a box on
+        // which the containment actually closed is handed to the direction
+        // certification; otherwise the pre-packet cell is retained.
+        let search_cell = if contraction.certified {
+            &contraction.domain
+        } else {
+            cell
+        };
         let (seed, used_expanded, used_minors) =
-            solve_direction(pair, cell, *direction, budget, config, &grid);
+            solve_direction(pair, search_cell, *direction, budget, config, &grid);
         boxes_expanded += used_expanded;
         boxes_minors += used_minors;
         if let Some(seed) = seed {
@@ -783,6 +848,9 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
         boxes_expanded,
         boxes_minors,
         rank_floor_witness,
+        contraction_steps,
+        contraction_excluded,
+        contraction_tightened,
     }
 }
 
@@ -950,6 +1018,9 @@ fn seed_pair_inner<P: CharacteristicPair>(
     census.face_nodes_pruned_certified = boundary.face_nodes_pruned_certified;
     census.face_nodes_dropped_at_floor = boundary.face_nodes_dropped_at_floor;
     census.boundary_roots_certified = boundary.boundary_roots_certified;
+    census.contraction_steps = boundary.contraction_steps;
+    census.contraction_excluded = boundary.contraction_excluded;
+    census.contraction_tightened = boundary.contraction_tightened;
     if let Some(face) = boundary.nontransverse {
         census.boundary_nontransverse = 1;
         return Err(SeedFailure {
@@ -993,6 +1064,9 @@ fn seed_pair_inner<P: CharacteristicPair>(
         census.critical_seed_boxes_expanded = outcome.boxes_expanded;
         census.critical_seed_boxes_minors = outcome.boxes_minors;
         census.critical_seeds = outcome.seeds.len();
+        census.contraction_steps += outcome.contraction_steps;
+        census.contraction_excluded += outcome.contraction_excluded;
+        census.contraction_tightened += outcome.contraction_tightened;
         if let Some(witness) = outcome.rank_floor_witness {
             census.rank_floor_witnesses = 1;
             return Err(SeedFailure {
@@ -1268,6 +1342,9 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.nlt_passed += source.nlt_passed;
     target.boundary_roots_certified += source.boundary_roots_certified;
     target.a3_absence_exits += source.a3_absence_exits;
+    target.contraction_steps += source.contraction_steps;
+    target.contraction_excluded += source.contraction_excluded;
+    target.contraction_tightened += source.contraction_tightened;
 }
 
 // ---------------------------------------------------------------------------
@@ -1312,6 +1389,15 @@ pub struct FaceSolveCensus {
     /// (the `max_depth` / `min_width` `continue`), neither root nor
     /// certified-empty.
     pub nodes_dropped_at_floor: usize,
+    /// LP-W3-CONTRACTION: the iterated interval-Newton/Krawczyk contraction
+    /// steps applied to this face's free box before the B&B.
+    pub contraction_steps: usize,
+    /// LP-W3-CONTRACTION: whether the contraction certified the free box empty
+    /// (a certified face exclusion, counted as a pruned-certified node).
+    pub contraction_excluded: usize,
+    /// LP-W3-CONTRACTION: whether the contraction strictly shrank the free box
+    /// before the B&B.
+    pub contraction_tightened: usize,
 }
 
 impl FaceSolveCensus {
@@ -1416,7 +1502,218 @@ pub fn solve_face_counted<P: CharacteristicPair>(
     census.interval_us = interval.interval_us;
     census.nodes_pruned_certified = interval.nodes_pruned_certified;
     census.nodes_dropped_at_floor = interval.nodes_dropped_at_floor;
+    census.contraction_steps = interval.contraction_steps;
+    census.contraction_excluded = interval.contraction_excluded;
+    census.contraction_tightened = interval.contraction_tightened;
     (solved, census)
+}
+
+// ---------------------------------------------------------------------------
+// LP-W3-CONTRACTION -- the iterated interval-Newton/Krawczyk domain contraction.
+// ---------------------------------------------------------------------------
+
+/// LP-W3-CONTRACTION: the pre-decided iteration cap of the iterated
+/// interval-Newton/Krawczyk domain contraction. A small fixed constant: the
+/// contraction is a monotone domain reduction re-applied to a shrinking box,
+/// never a containment verdict retried across radii (the radius ladder stays
+/// dead), so the cap only bounds the work when the interval enclosure reaches a
+/// fixed point before the box empties.
+pub const CONTRACTION_MAX_STEPS: u32 = 8;
+
+/// LP-W3-CONTRACTION: the outcome of the iterated interval-Newton/Krawczyk
+/// contraction of one face's free `3`-box.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceContraction {
+    /// The contracted free box: the original box intersected with every
+    /// contraction step's Krawczyk enclosing region.
+    pub domain: [Interval; 3],
+    /// The contraction steps actually applied.
+    pub steps: usize,
+    /// Whether the box emptied: a certified exclusion (no root of the face
+    /// system lies in the original free box), sound by interval-Newton
+    /// containment.
+    pub excluded: bool,
+    /// Whether at least one step strictly shrank the box.
+    pub tightened: bool,
+    /// Whether a step's Krawczyk containment closed (`K(X) subset int(X)`): the
+    /// current box carries a certified root and is handed unchanged to the
+    /// existing face certification.
+    pub certified: bool,
+}
+
+/// LP-W3-CONTRACTION: iterates the landed interval-Newton/Krawczyk containment
+/// on one face's free `3 x 3` system.
+///
+/// Each step computes the Krawczyk image
+/// `K(X) = m - Y F(m) + (I - Y J(X))(X - m)` with `Y` the float inverse of the
+/// midpoint free minor and intersects the old box with it. Every root of the
+/// face system in `X` lies in `K(X)`, so the intersection still contains every
+/// root: the contraction can only SHRINK the search domain, never lose one. The
+/// loop stops on
+///
+/// * an empty intersection -- a certified exclusion (no root in the box);
+/// * a closed Krawczyk containment `K(X) subset int(X)` -- the current box is
+///   handed to the existing certification (the containment is NOT monotone in
+///   box width, so the box is not shrunk past the point where it certifies);
+/// * a fixed point (the box stops shrinking) or the [`CONTRACTION_MAX_STEPS`]
+///   cap -- the surviving box feeds the existing B&B.
+pub fn contract_free_box3<P: CharacteristicPair>(
+    pair: &P,
+    axis: usize,
+    fixed: f64,
+    free: &[usize; 3],
+    initial: &[Interval; 3],
+) -> FaceContraction {
+    let mut domain = *initial;
+    let mut steps = 0usize;
+    let mut tightened = false;
+    for _ in 0..CONTRACTION_MAX_STEPS {
+        let full = full_box4(axis, fixed, free, &domain);
+        let jacobian = pair.jacobian(&full);
+        let minor = free_minor3(&jacobian, free);
+        let center = pair.residual_interval(&degenerate_box4(axis, fixed, free, &domain));
+        let Some(image) = krawczyk3(&center, &minor, &domain) else {
+            break;
+        };
+        let mut next = [degenerate(0.0); 3];
+        let mut empty = false;
+        for slot in 0..3 {
+            let lo = image[slot][0].max(domain[slot][0]);
+            let hi = image[slot][1].min(domain[slot][1]);
+            if lo > hi {
+                empty = true;
+                break;
+            }
+            next[slot] = [lo, hi];
+        }
+        steps += 1;
+        if empty {
+            return FaceContraction {
+                domain,
+                steps,
+                excluded: true,
+                tightened,
+                certified: false,
+            };
+        }
+        if krawczyk_certifies(&image, &domain) {
+            return FaceContraction {
+                domain,
+                steps,
+                excluded: false,
+                tightened,
+                certified: true,
+            };
+        }
+        if next == domain {
+            break;
+        }
+        tightened = true;
+        domain = next;
+    }
+    FaceContraction {
+        domain,
+        steps,
+        excluded: false,
+        tightened,
+        certified: false,
+    }
+}
+
+/// LP-W3-CONTRACTION: the outcome of the iterated interval-Newton/Krawczyk
+/// contraction of the leaf's `4`-box under one square system `S_a = (F, psi_a)`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SquareContraction {
+    /// The contracted box: the original box intersected with every contraction
+    /// step's Krawczyk enclosing region.
+    pub domain: Box4,
+    /// The contraction steps actually applied.
+    pub steps: usize,
+    /// Whether the box emptied: a certified exclusion (no root of `S_a` lies in
+    /// the original box), sound by interval-Newton containment.
+    pub excluded: bool,
+    /// Whether at least one step strictly shrank the box.
+    pub tightened: bool,
+    /// Whether a step's Krawczyk containment closed (`K(X) subset int(X)`): the
+    /// current box carries a certified root and is handed to the existing
+    /// direction certification.
+    pub certified: bool,
+}
+
+/// LP-W3-CONTRACTION: iterates the landed `4 x 4` interval-Newton/Krawczyk
+/// operator on the leaf's free box under the square system `S_a = (F, psi_a)`.
+/// The `4 x 4` mirror of [`contract_free_box3`]: every root of `S_a` in the
+/// original box stays in every contracted box, an empty intersection is a
+/// certified no-critical-point exclusion for the direction, and a fixed point or
+/// the [`CONTRACTION_MAX_STEPS`] cap hands the surviving box to the existing
+/// direction certification.
+pub fn contract_square4<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> SquareContraction {
+    let mut domain = *cell;
+    let mut steps = 0usize;
+    let mut tightened = false;
+    for _ in 0..CONTRACTION_MAX_STEPS {
+        let midpoint = box_midpoint(&domain);
+        let center_f = pair.residual_interval(&point_box(&midpoint));
+        let center_psi = psi_interval(
+            pair,
+            direction,
+            &point_box(&midpoint),
+            SeedRoute::Minors,
+            config,
+        );
+        let center = [center_f[0], center_f[1], center_f[2], center_psi];
+        let jacobian = square_jacobian(pair, direction, &domain, SeedRoute::Minors, config);
+        let Some(image) = krawczyk4(&center, &jacobian, &domain) else {
+            break;
+        };
+        let mut next = [degenerate(0.0); 4];
+        let mut empty = false;
+        for axis in 0..4 {
+            let lo = image[axis][0].max(domain[axis][0]);
+            let hi = image[axis][1].min(domain[axis][1]);
+            if lo > hi {
+                empty = true;
+                break;
+            }
+            next[axis] = [lo, hi];
+        }
+        steps += 1;
+        if empty {
+            return SquareContraction {
+                domain,
+                steps,
+                excluded: true,
+                tightened,
+                certified: false,
+            };
+        }
+        if krawczyk_certifies(&image, &domain) {
+            return SquareContraction {
+                domain,
+                steps,
+                excluded: false,
+                tightened,
+                certified: true,
+            };
+        }
+        if next == domain {
+            break;
+        }
+        tightened = true;
+        domain = next;
+    }
+    SquareContraction {
+        domain,
+        steps,
+        excluded: false,
+        tightened,
+        certified: false,
+    }
 }
 
 /// Solves one codimension-1 face by a bounded certified branch-and-bound over
@@ -1443,18 +1740,44 @@ pub fn solve_face_interval<P: CharacteristicPair>(
     config: CharacteristicConfig,
 ) -> (FaceSolve, FaceSolveCensus) {
     let free = free_axes3(axis);
-    let mut queue: Vec<([Interval; 3], u32)> = Vec::new();
     let initial = free.map(|a| {
         [
             cell[a][0] - config.face_margin,
             cell[a][1] + config.face_margin,
         ]
     });
-    queue.push((initial, 0));
-    let mut visited = 0usize;
     let clock = std::time::Instant::now();
-    let mut outcome = FaceSolve::None;
     let mut census = FaceSolveCensus::default();
+    // LP-W3-CONTRACTION: the iterated interval-Newton/Krawczyk contraction of the
+    // face's free box runs BEFORE the branch-and-bound spends a node. An empty
+    // contraction is a certified exclusion (no root on the face, counted as
+    // pruned-certified); a contracted box on which the containment closed is
+    // handed to the existing B&B.
+    let contraction = contract_free_box3(pair, axis, fixed, &free, &initial);
+    census.contraction_steps = contraction.steps;
+    if contraction.excluded {
+        census.contraction_excluded = 1;
+        census.nodes_pruned_certified = 1;
+        census.interval_us = clock.elapsed().as_micros() as u64;
+        return (FaceSolve::None, census);
+    }
+    if contraction.tightened {
+        census.contraction_tightened = 1;
+    }
+    // The Krawczyk containment is NOT monotone in box width (the radius ladder
+    // stays dead), so an uncertified shrunken box is not handed to the B&B: the
+    // pre-packet box is retained and the certified outcome is byte-identical.
+    // Only a box on which the containment actually closed (the root is isolated)
+    // is fed to the existing certification.
+    let start = if contraction.certified {
+        contraction.domain
+    } else {
+        initial
+    };
+    let mut queue: Vec<([Interval; 3], u32)> = Vec::new();
+    queue.push((start, 0));
+    let mut visited = 0usize;
+    let mut outcome = FaceSolve::None;
 
     'branch_and_bound: while visited < config.max_nodes {
         let Some((free_box, depth)) = queue.pop() else {
