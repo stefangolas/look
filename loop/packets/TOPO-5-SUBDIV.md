@@ -7,7 +7,7 @@ the TOPO-5 registry row note). Depends on TOPO-3-LEDGER: children's face
 roots join the same union-find.
 
 ```yaml
-id:          TOPO-5-SUBDIV
+id:          TOPO-5-SUBDIV-DESIGN
 contract:    [TOPO-5-SUBDIV]
 class:       design
 crates:       [truck123d]
