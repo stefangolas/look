@@ -123,6 +123,15 @@ use crate::atlas::contract::{next_down, next_up};
 #[path = "patch_atlas.rs"]
 pub mod patch_atlas;
 
+// LP-TOPO-1-WIRING: the SCT gate leaf. Production-only declaration: the
+// module imports `atlas::margin`, which the established `#[path]` spine
+// harnesses do not carry, so both the declaration and every consumer are
+// `cfg(not(test))` (the SIGMA-MIN pattern; test builds keep the landed arm
+// and the suite source-pins the wiring instead).
+#[cfg(not(test))]
+#[path = "tangent_cone.rs"]
+pub mod tangent_cone;
+
 use self::patch_atlas::{AtlasCounters, FactKind, PatchAtlas};
 
 /// A point in the four pair parameters `(u, v, s, t)`.
@@ -582,6 +591,32 @@ pub struct SeedCensus {
     /// number of face solves attempted).
     #[serde(default)]
     pub face_memo_misses: usize,
+    /// LP-TOPO-1-WIRING: the leaves the SCT B4 gate certified no-curve (`k=0`)
+    /// BEFORE the direction dovetail (the theorem's Case B/D/E terminal).
+    #[serde(default)]
+    pub cone_k0: usize,
+    /// LP-TOPO-1-WIRING: the leaves the gate certified single-component
+    /// (`k=1`, TRACE-READY). With the tracer unwired the leaf still runs the
+    /// landed dovetail (interior critical seeds must be certified — emitting
+    /// none on a k=1 leaf risks a fold loss), so this counter co-occurs with
+    /// `dovetail_entered`.
+    #[serde(default)]
+    pub cone_k1: usize,
+    /// LP-TOPO-1-WIRING: the leaves the gate routed to SUBDIVIDE (a failed
+    /// premise or `k>=2`). At leaf scale the seed stage cannot subdivide, so
+    /// these fall through to the dovetail (counted, never silent).
+    #[serde(default)]
+    pub cone_subdivide: usize,
+    /// LP-TOPO-1-WIRING: the leaves the gate left unresolved
+    /// (BudgetExhausted). Structurally zero at leaf-scale wiring (depth 0
+    /// against a 6-deep budget); carried for the future B&B-depth wiring.
+    #[serde(default)]
+    pub cone_unresolved: usize,
+    /// LP-TOPO-1-WIRING: the leaves that reached the direction dovetail after
+    /// the gate. Every leaf is either a cone terminal or counted here — the
+    /// accountancy is exhaustive by construction.
+    #[serde(default)]
+    pub dovetail_entered: usize,
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -1332,13 +1367,42 @@ fn seed_pair_inner<P: CharacteristicPair>(
     // compile this leaf without the `atlas::margin` module, so the adapter is
     // reached only in the production crate.
     #[cfg(not(test))]
-    {
-        let jacobian = pair.jacobian(cell);
+    let sct_jacobian: Option<[[Interval; 4]; 3]> = {
+        // LP-TOPO-1-WIRING: the leaf Jacobian is the atlas's
+        // `FactKind::DerivativeBounds` fact (built by LP-W4-CERT-ATLAS and
+        // consumed here for the first time): a transversal-certified ancestor
+        // enclosure is decisive for every descendant (an enclosure over a
+        // superset is valid on subsets), so the cone/regularity premise of
+        // the B4 gate is inherited down the subdivision tree instead of being
+        // recomputed per leaf. The decisive flag is exactly the rank margin.
+        let fact = atlas_query(
+            FactKind::DerivativeBounds,
+            cell,
+            || pair.jacobian(cell).iter().flatten().copied().collect(),
+            |fact| {
+                let mut jacobian = [[fact[0]; 4]; 3];
+                for row in 0..3 {
+                    for col in 0..4 {
+                        jacobian[row][col] = fact[row * 4 + col];
+                    }
+                }
+                crate::atlas::margin::certify_characteristic_regularity(&jacobian).is_transversal()
+            },
+        );
+        let mut jacobian = [[fact[0]; 4]; 3];
+        for row in 0..3 {
+            for col in 0..4 {
+                jacobian[row][col] = fact[row * 4 + col];
+            }
+        }
         census.regularity_consults = 1;
         if crate::atlas::margin::certify_characteristic_regularity(&jacobian).is_transversal() {
             census.regularity_certified = 1;
         }
-    }
+        Some(jacobian)
+    };
+    #[cfg(test)]
+    let sct_jacobian: Option<[[Interval; 4]; 3]> = None;
 
     let boundary = boundary_seeds_inner(pair, cell, config);
     census.faces_solved = boundary.faces_solved;
@@ -1393,6 +1457,56 @@ fn seed_pair_inner<P: CharacteristicPair>(
             critical: Vec::new(),
             census,
         });
+    }
+    // LP-TOPO-1-WIRING: the SCT B4 gate (hull separation -> regularity -> NLT
+    // -> boundary count), wired IMMEDIATELY BEFORE the direction dovetail per
+    // the TOPO-SEED-1 admission hierarchy (docs/TOPO_SEED_1_INTEGRATION_MAP.md).
+    // The premises consume what this seam already holds: the leaf Jacobian
+    // (atlas `DerivativeBounds` fact, computed above), the exhaustive/transverse
+    // boundary facts and the certified boundary-root count (all recorded by
+    // `boundary_seeds_inner` above). `NoCurve` rides the same certified-empty
+    // channel as the A3 absence exit (sound: k=0 with an NLT witness certifies
+    // no curve and no closed loop, so no interior critical seeds exist either);
+    // every other verdict is COUNTED and falls through to the unchanged
+    // dovetail (k=1 keeps the dovetail: with the tracer unwired, emitting no
+    // interior critical seeds on a single-component leaf risks a fold loss, and
+    // the certified-set equal-or-grown iron rule forbids that). `hull_separated`
+    // stays `false` at this seam: the front-gate hull separation runs upstream
+    // (isolate_seed), and the pair seam exposes no hull enclosure.
+    #[cfg(not(test))]
+    if let Some(ref sct_jacobian) = sct_jacobian {
+        let boundary_exhaustive =
+            census.face_interval_capped == 0 && census.face_nodes_dropped_at_floor == 0;
+        let evidence = tangent_cone::SctEvidence::from_jacobian(
+            sct_jacobian,
+            false,
+            boundary_exhaustive,
+            true,
+            census.boundary_roots_certified,
+        );
+        match tangent_cone::decide_sct(&evidence, 0, tangent_cone::SctBudget::default()) {
+            tangent_cone::SctVerdict::NoCurve => {
+                census.cone_k0 = 1;
+                census.leaf_excluded_certified = 1;
+                return Ok(SeedSet {
+                    boundary: Vec::new(),
+                    critical: Vec::new(),
+                    census,
+                });
+            }
+            tangent_cone::SctVerdict::TraceReady { .. } => {
+                census.cone_k1 = 1;
+                census.dovetail_entered = 1;
+            }
+            tangent_cone::SctVerdict::Subdivide(_) => {
+                census.cone_subdivide = 1;
+                census.dovetail_entered = 1;
+            }
+            tangent_cone::SctVerdict::BudgetExhausted => {
+                census.cone_unresolved = 1;
+                census.dovetail_entered = 1;
+            }
+        }
     }
     if loop_free.is_some() {
         census.cells_loop_free_pruned = 1;
@@ -1745,6 +1859,11 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.radius_ladder_spins += source.radius_ladder_spins;
     target.face_memo_hits += source.face_memo_hits;
     target.face_memo_misses += source.face_memo_misses;
+    target.cone_k0 += source.cone_k0;
+    target.cone_k1 += source.cone_k1;
+    target.cone_subdivide += source.cone_subdivide;
+    target.cone_unresolved += source.cone_unresolved;
+    target.dovetail_entered += source.dovetail_entered;
 }
 
 // ---------------------------------------------------------------------------

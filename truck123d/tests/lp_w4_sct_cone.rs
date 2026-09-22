@@ -586,3 +586,53 @@ fn the_landed_devices_and_the_sct_surface_exist() {
         );
     }
 }
+
+/// LP-TOPO-1-WIRING: the B4 gate is wired IMMEDIATELY BEFORE the direction
+/// dovetail in `seed_pair_inner`, production-only (`cfg(not(test))` — the
+/// SIGMA-MIN harness-compat pattern; this suite compiles the leaf itself, so
+/// the wiring is pinned in source and the production path is exercised by the
+/// census rows, whose `sct_route_diag` lines are the acceptance record).
+#[test]
+fn the_sct_gate_is_wired_before_the_dovetail() {
+    let characteristic = include_str!("../src/atlas/characteristic.rs");
+    for present in [
+        // the production-only module declaration and gate block:
+        "#[cfg(not(test))]",
+        "#[path = \"tangent_cone.rs\"]",
+        "LP-TOPO-1-WIRING: the SCT B4 gate",
+        "tangent_cone::SctEvidence::from_jacobian(",
+        "tangent_cone::decide_sct(",
+        // the NoCurve terminal rides the landed certified-empty channel:
+        "census.cone_k0 = 1;",
+        "census.leaf_excluded_certified = 1;",
+        // every non-terminal verdict is counted and falls through:
+        "census.cone_k1 = 1;",
+        "census.cone_subdivide = 1;",
+        "census.cone_unresolved = 1;",
+        // the dovetail fallback is counted, never silent:
+        "census.dovetail_entered = 1;",
+        // the jacobian is the atlas DerivativeBounds fact (built by
+        // CERT-ATLAS, consumed here for the first time):
+        "FactKind::DerivativeBounds",
+        // the gate is wired AFTER the A3 absence block and BEFORE the
+        // dovetail call:
+        "let regularity = census.regularity_certified > 0;",
+        "if absence_certificate_applies(&census, regularity) {",
+    ] {
+        assert!(
+            characteristic.contains(present),
+            "the SCT wiring marker `{present}` must exist in characteristic.rs"
+        );
+    }
+    // ordering: the gate block precedes the interior_critical_seeds call.
+    let gate_at = characteristic
+        .find("LP-TOPO-1-WIRING: the SCT B4 gate")
+        .expect("the gate block marker");
+    let dovetail_at = characteristic
+        .find("let outcome = interior_critical_seeds(pair, cell, config);")
+        .expect("the dovetail call");
+    assert!(
+        gate_at < dovetail_at,
+        "the SCT gate must be wired BEFORE the direction dovetail"
+    );
+}

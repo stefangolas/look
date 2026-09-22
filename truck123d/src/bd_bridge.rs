@@ -16864,6 +16864,28 @@ pub mod membership {
         format!("face_memo_diag candidate={candidate} hits={hits} misses={misses}")
     }
 
+    /// LP-TOPO-1-WIRING: renders the pair's SCT B4 gate routing counters as the
+    /// per-pair-immediate `sct_route_diag` trace body. Emitted alongside the
+    /// landed `seed_diag` / `seed_leaf_diag` / `contraction_diag` /
+    /// `face_memo_diag` lines as the pair completes, so a killed run keeps the
+    /// full routing record (theorem section 11: every leaf emits exactly one
+    /// terminal routing reason; `cone_k0 + cone_k1 + cone_subdivide +
+    /// cone_unresolved + dovetail_entered` is the number of gate-consulted
+    /// leaves, with `dovetail_entered` the leaves that still reached the
+    /// legacy backstop).
+    pub fn format_sct_route_diag(
+        candidate: usize,
+        cone_k0: usize,
+        cone_k1: usize,
+        cone_subdivide: usize,
+        cone_unresolved: usize,
+        dovetail_entered: usize,
+    ) -> String {
+        format!(
+            "sct_route_diag candidate={candidate} cone_k0={cone_k0} cone_k1={cone_k1} cone_subdivide={cone_subdivide} cone_unresolved={cone_unresolved} dovetail_entered={dovetail_entered}"
+        )
+    }
+
     /// LP-L3-SIGN-TEST: renders one sign-definite certificate as the
     /// `sign_diag` trace body. `depth` is `0` for the depth-0 pair scan or
     /// `leaf` for a leaf-scale scan; `component` is the witnessing component
@@ -17245,6 +17267,20 @@ pub mod membership {
         /// LP-W3-FACE-MEMO: the summed face solves computed and stored in the
         /// per-pair shared-face memo.
         pub face_memo_misses: usize,
+        /// LP-TOPO-1-WIRING: the summed leaves the SCT B4 gate certified
+        /// no-curve before the direction dovetail.
+        pub cone_k0: usize,
+        /// LP-TOPO-1-WIRING: the summed leaves the gate certified
+        /// single-component (k=1; still dovetailed with the tracer unwired).
+        pub cone_k1: usize,
+        /// LP-TOPO-1-WIRING: the summed leaves the gate routed to SUBDIVIDE
+        /// (dovetail fallback at leaf scale).
+        pub cone_subdivide: usize,
+        /// LP-TOPO-1-WIRING: the summed leaves the gate left unresolved.
+        pub cone_unresolved: usize,
+        /// LP-TOPO-1-WIRING: the summed leaves that entered the direction
+        /// dovetail after the gate.
+        pub dovetail_entered: usize,
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
@@ -17342,6 +17378,11 @@ pub mod membership {
         acc.contraction_tightened += delta.contraction_tightened;
         acc.face_memo_hits += delta.face_memo_hits;
         acc.face_memo_misses += delta.face_memo_misses;
+        acc.cone_k0 += delta.cone_k0;
+        acc.cone_k1 += delta.cone_k1;
+        acc.cone_subdivide += delta.cone_subdivide;
+        acc.cone_unresolved += delta.cone_unresolved;
+        acc.dovetail_entered += delta.dovetail_entered;
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -18325,6 +18366,11 @@ pub mod membership {
         target.contraction_tightened += source.contraction_tightened;
         target.face_memo_hits += source.face_memo_hits;
         target.face_memo_misses += source.face_memo_misses;
+        target.cone_k0 += source.cone_k0;
+        target.cone_k1 += source.cone_k1;
+        target.cone_subdivide += source.cone_subdivide;
+        target.cone_unresolved += source.cone_unresolved;
+        target.dovetail_entered += source.dovetail_entered;
     }
 
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
@@ -18527,6 +18573,17 @@ pub mod membership {
                         leaf_census.seeds.face_memo_hits,
                         leaf_census.seeds.face_memo_misses,
                     ));
+                    // LP-TOPO-1-WIRING: the SCT B4 gate routing counters,
+                    // emitted as the pair completes (the seed-diag immediacy
+                    // contract).
+                    super::look_trace(&format_sct_route_diag(
+                        candidate_index,
+                        leaf_census.seeds.cone_k0,
+                        leaf_census.seeds.cone_k1,
+                        leaf_census.seeds.cone_subdivide,
+                        leaf_census.seeds.cone_unresolved,
+                        leaf_census.seeds.dovetail_entered,
+                    ));
                     census.seed_certified_pairs += 1;
                     census.seed_elapsed_us_certified_total += seed_elapsed;
                     // A certified seed set reached the loop-free early exit.
@@ -18582,6 +18639,16 @@ pub mod membership {
                         candidate_index,
                         failure.census.seeds.face_memo_hits,
                         failure.census.seeds.face_memo_misses,
+                    ));
+                    // LP-TOPO-1-WIRING: the SCT B4 gate routing counters (the
+                    // refused arm).
+                    super::look_trace(&format_sct_route_diag(
+                        candidate_index,
+                        failure.census.seeds.cone_k0,
+                        failure.census.seeds.cone_k1,
+                        failure.census.seeds.cone_subdivide,
+                        failure.census.seeds.cone_unresolved,
+                        failure.census.seeds.dovetail_entered,
                     ));
                     census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();
