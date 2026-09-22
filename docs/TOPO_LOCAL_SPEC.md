@@ -265,32 +265,74 @@ that on the candidate-0 fixture; if U(c) = 0 at that moment, the violation is
 genuine and NOT the class LEDGER-2 removes — the invariant itself then needs
 adjudication before this phase lands.
 
-### Phase F — TOPO-6
+### Phase F — TOPO-6 (+ Addendum A: the T5 directional-convexity sweep)
 
 ```rust
 pub struct Frame { pub n: [f64; 3], pub e1: [f64; 3], pub e2: [f64; 3] }
 pub type Box2 = [Interval; 2];
+pub type BoundaryZeroId = usize; // the ledger's existing boundary-root identity
 /// Condition W (theory Definition 4.1): parametric Krawczyk on z ↦ Φ(z, w),
-/// K_par(Q) ⊆ int Q, Σ = K_par(Q) ∩ Q. Implemented via krawczyk2 (landed
-/// fixed-size pattern; NOT the vendor generic's worklist machinery).
+/// K_par(Q) ⊆ int Q, Σ = K_par(Q) ∩ Q — tested on B⁺ (Addendum A.6.2).
+/// krawczyk2 by the landed fixed-size pattern; the 1D Krawczyk tests (edge
+/// zeros, valley, μ) are the same pattern at n = 1.
 /// Provenance (theory A5 step 8) rides on EVERY verdict:
-pub struct TangencyProvenance {
-    pub frame: Frame, pub m: f64, pub sigma: Box2,
-    pub vertex_enclosures: [Interval; 4], pub edge_patterns: [EdgeSign; 4],
-    pub final_bounds: ...,
+pub struct SweepProvenance {
+    pub e: [f64; 2],
+    pub m: f64,                  // certified lower bound of eᵀD²q e on B⁺
+    pub events: Vec<EventCert>,  // enclosure, slot (L/R/fold), side
+    pub n_boundary_nodes: u32,
+    pub n_fold_nodes: u32,
 }
 pub enum TangencyVerdict {
-    Absent(TangencyProvenance),
-    CertifiedOval(TangencyProvenance),
-    /// k arcs AND the endpoint pairing (the maximal positive arcs of ∂B,
-    /// Theorem 4.6 (C3)) — the pairing is what the ledger consumes.
-    CertifiedBranch { k: usize, pairing: Vec<(usize, usize)>,
-                      provenance: TangencyProvenance },
-    Unsupported(UnsupportedRefusal),  // FrameDegenerate | IndefiniteHessian |
-                                      // NotConvex | VertexZero | BoundaryTangency |
-                                      // DegenerateMinimum — typed, provenance-tagged
+    Absent(SweepProvenance),
+    CertifiedOval(SweepProvenance),
+    /// A5 fast path (full convexity); endpoint pairing of Theorem 4.6 (C3).
+    CertifiedBranch { pairing: Vec<(BoundaryZeroId, BoundaryZeroId)>,
+                      provenance: SweepProvenance },
+    /// A6 (T5 directional sweep): arcs with their boundary-zero pairing,
+    /// plus closed ovals. Covers elliptic, saddle AND parabolic contact.
+    Swept { arcs: Vec<(BoundaryZeroId, BoundaryZeroId)>, ovals: u32,
+            provenance: SweepProvenance },
+    Unsupported(UnsupportedRefusal),
+}
+pub enum UnsupportedRefusal {
+    FrameDegenerate, VertexZero, BoundaryTangency, DegenerateMinimum,
+    // A6 additions (Addendum A.6.4):
+    NoConvexDirection, FoldOnBoundary, FoldSearchExhausted,
+    DegenerateFold, EventOrder, Inconsistent,
 }
 ```
+
+**Device structure.** A5 (full-convexity fast path) runs first; a leaf failing
+the convexity check for both q and −q passes to **A6** (the T5 sweep), which
+reuses W (tested on B⁺ from the start), the Hessian hull, and the vertex
+values, and adds two 1D searches: edge zeros (S2) and the fold search along
+the valley (S3) — **no search box ever covers the zero curve itself**, so the
+cost is independent of the intersection angle θ and the contact length ℓ
+(Proposition A.13). `IndefiniteHessian` and `NotConvex` are no longer
+terminal: A6 decides the saddle and parabolic classes. Remaining refusals:
+NoConvexDirection (near-coincident surfaces), DegenerateFold (exact tangency),
+plus the procedure refusals. The alternation check (A.4.4) is free and never
+disabled — a violation is an implementation defect (`Inconsistent`), not
+geometry.
+
+**Why T5 matters for T3 (not just coverage).** Phase B's bounded exit means
+some leaves end `FirstOrderUnresolved` that the old grinding solver would
+eventually have certified. The dovetail on U keeps those reachable (T3 holds
+structurally), but T5 converts the expensive class — extended shallow contact,
+where the old first-order device needs ≈ 2ℓκ/θ boxes — from grind-or-refuse
+into O(1)-evaluation certification. Without A6, every parabolic-class leaf is
+a permanent `Unsupported`; with it, Γ grows over the old solver on exactly the
+geometry that dominated the wall clock.
+
+**Pre-F probe requirement.** Whether the monocoque residue is actually
+parabolic-class is UNMEASURED. Before F dispatches, the Phase A/D counters
+must record per-leaf: sign of det D²q, the ratio |λ_min|/|λ_max| of the
+relative curvature, and the length of near-tangent contact (Addendum A.5,
+"Consequence for the geometry probe"). The Hessian enclosures for this exist
+(`patch_hessian`, `HomogeneousPair::second_partial`); this is a diag line, not
+a packet. If the residue is point-contact elliptic/saddle instead, T5's
+speedup case weakens to coverage-only and F's priority drops.
 
 Convexity certification reuses `positive_definite(a, b, c)` /
 `definiteness` (tangency/hessian.rs:419/469) — Lemma 4.5's closed form is the
@@ -302,6 +344,11 @@ and the packet either amends the call site or wraps it — the formula is not
 re-derived. Hessian enclosures come from `patch_hessian`
 (bd_bridge.rs:17799) and `HomogeneousPair::second_partial`
 (homogeneous.rs:876). D²q needs no D²σ (Lemma 4.4(5), the ν-trick).
+**Lemma A.9 is a new function, deliberately NOT a reuse item**: it bounds a
+quadratic form in one direction, not the smallest eigenvalue — substituting
+`positive_definite` for it (or vice versa) is unsound. Gluing sub-boxes when
+the direction search splits (A.6.3): internal edge zeros computed once,
+shared canonically; a zero at an internal vertex is `VertexZero`.
 
 ---
 
@@ -360,6 +407,29 @@ Doc drift to fix in passing: `TOPO_SEED_1_INTEGRATION_MAP.md` still records
 
 A miss at any bar must be decomposed into `T_local_first, T_TOPO6,
 T_contraction, T_ledger, T_fixed` with per-stage counters.
+
+### LOC and per-packet overhead (measured where marked)
+
+| Packet | Prod LOC | Test LOC | Risk concentration |
+|---|---|---|---|
+| A: LOCAL-1 | 300–450 | 200–300 | the three restrict audits; ε plumbing |
+| B: FIRST-1 | 120–200 | 150–250 | μ definitions; budget determinism |
+| C: RETIRE-1 | 200–300 | 200–300 | ≺ reconciliation with the early-exit rule — the design core |
+| D: REUSE-1 | 250–350 | 250–350 | C4/domain change to `certify_square4`; memo audit |
+| E: LEDGER-2 | 150–250 | 150–250 | U(c) plumbing |
+| F: TOPO-6 + T5 sweep | 900–1,400 | 600–1,000 | frame + q-reduction + A6's two 1D searches (the addendum roughly doubles F) |
+| **Total** | **~1,900–2,950** | **~1,550–2,450** | **~3,450–5,400 total** |
+
+Add ~15% contingency for the audits and counter plumbing. LOC is a poor risk
+predictor here — the risk is concentrated in C's ordering semantics and F's
+classification glue, cheap in lines and expensive in correctness.
+
+**Per-packet overhead, measured 2026-09-22** (independent of LOC): slot warm
+0–3 min (warm targets carry across sequential packets), merged-HEAD checks
+~5–8 min (fmt 48 s + clippy ~72 s + suite 0.5–6 min, all through cargoq),
+bookkeeping 2–3 min — **~10–15 min per packet, ~1–1.5 h across the program**.
+cargoq is the serialization mechanism, not per-packet overhead; it converts
+what used to be RAM catastrophes into minutes of queueing.
 
 ---
 
