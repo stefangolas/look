@@ -367,7 +367,7 @@ impl Default for CharacteristicConfig {
 }
 
 /// The recorded outcome of the eight boundary face solves.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoundaryOutcome {
     /// The deduplicated certified boundary seeds, in canonical face order.
     pub seeds: Vec<BoundarySeed>,
@@ -640,6 +640,39 @@ pub struct SeedCensus {
     /// the seed-local subdivision backstop). Additive.
     #[serde(default)]
     pub ledger_unresolved: usize,
+    /// LP-TOPO-5-SUBDIV: the gate consultations the seed-local subdivision
+    /// recursion performed for this leaf. Appended after the landed keys
+    /// (append-only key order).
+    #[serde(default)]
+    pub subdiv_gate_calls: usize,
+    /// LP-TOPO-5-SUBDIV: the child boxes the recursion gated.
+    #[serde(default)]
+    pub subdiv_children: usize,
+    /// LP-TOPO-5-SUBDIV: the child boxes the recursion split.
+    #[serde(default)]
+    pub subdiv_subdivisions: usize,
+    /// LP-TOPO-5-SUBDIV: the recursion branches stopped by the depth ceiling
+    /// (a typed UNFINISHED event).
+    #[serde(default)]
+    pub subdiv_depth_ceiling: usize,
+    /// LP-TOPO-5-SUBDIV: the recursion branches stopped by the child-count
+    /// ceiling (a typed UNFINISHED event; the no-ceiling anti-pattern guard).
+    #[serde(default)]
+    pub subdiv_child_ceiling: usize,
+    /// LP-TOPO-5-SUBDIV: the split planes shifted to 3/8 or 5/8 off a
+    /// straddling certified root (the FaceKey-stability device).
+    #[serde(default)]
+    pub subdiv_split_shifts: usize,
+    /// LP-TOPO-5-SUBDIV: the child boxes the gate certified trace-ready (k=1).
+    #[serde(default)]
+    pub subdiv_resolved: usize,
+    /// LP-TOPO-5-SUBDIV: the child boxes the gate certified no-curve (k=0).
+    #[serde(default)]
+    pub subdiv_certified_empty: usize,
+    /// LP-TOPO-5-SUBDIV: the child boxes left unresolved (gate exhaustion or a
+    /// ceiling); the typed UNFINISHED count feeding the dovetail.
+    #[serde(default)]
+    pub subdiv_unfinished: usize,
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -1533,6 +1566,53 @@ fn seed_pair_inner<P: CharacteristicPair>(
             }
             tangent_cone::SctVerdict::Subdivide(_) => {
                 census.cone_subdivide = 1;
+                // LP-TOPO-5-SUBDIV: wrap the landed dovetail with the bounded
+                // seed-local subdivision recursion. The recursion splits this
+                // leaf by the canonical widest-axis dyadic rule, gates the
+                // children (their boundary solves reach the same per-pair
+                // ledger), and hands the same geometry to the unchanged
+                // dovetail on any UNFINISHED outcome (certified-set
+                // equal-or-grown). A fully certified-empty recursion returns
+                // the landed certified-empty channel instead of paying the
+                // dovetail. The recursion never edits the dovetail.
+                let roots: Vec<Box4> = boundary.seeds.iter().map(|seed| seed.domain).collect();
+                let (outcome, subdiv_census) =
+                    seed_subdivide_recursion(cell, &roots, &mut |child, depth| {
+                        let child_boundary = boundary_seeds_inner(pair, child, config);
+                        let child_exhaustive = child_boundary.face_interval_capped == 0
+                            && child_boundary.face_nodes_dropped_at_floor == 0;
+                        let evidence = tangent_cone::SctEvidence::from_jacobian(
+                            sct_jacobian,
+                            false,
+                            child_exhaustive,
+                            child_boundary.nontransverse.is_none(),
+                            child_boundary.boundary_roots_certified,
+                        );
+                        let verdict = match tangent_cone::decide_sct(
+                            &evidence,
+                            depth,
+                            tangent_cone::SctBudget::default(),
+                        ) {
+                            tangent_cone::SctVerdict::NoCurve => SeedGateVerdict::NoCurve,
+                            tangent_cone::SctVerdict::TraceReady { boundary_roots, .. } => {
+                                SeedGateVerdict::TraceReady { boundary_roots }
+                            }
+                            tangent_cone::SctVerdict::Subdivide(_) => SeedGateVerdict::Subdivide,
+                            tangent_cone::SctVerdict::BudgetExhausted => {
+                                SeedGateVerdict::Unresolved
+                            }
+                        };
+                        (verdict, child_boundary)
+                    });
+                accumulate_seed_subdiv_census(&mut census, &subdiv_census);
+                if matches!(outcome, SeedSubdivOutcome::CertifiedEmpty) {
+                    census.leaf_excluded_certified = 1;
+                    return Ok(SeedSet {
+                        boundary: Vec::new(),
+                        critical: Vec::new(),
+                        census,
+                    });
+                }
                 census.dovetail_entered = 1;
             }
             tangent_cone::SctVerdict::BudgetExhausted => {
@@ -1959,6 +2039,15 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.ledger_arcs += source.ledger_arcs;
     target.ledger_tentative += source.ledger_tentative;
     target.ledger_unresolved += source.ledger_unresolved;
+    target.subdiv_gate_calls += source.subdiv_gate_calls;
+    target.subdiv_children += source.subdiv_children;
+    target.subdiv_subdivisions += source.subdiv_subdivisions;
+    target.subdiv_depth_ceiling += source.subdiv_depth_ceiling;
+    target.subdiv_child_ceiling += source.subdiv_child_ceiling;
+    target.subdiv_split_shifts += source.subdiv_split_shifts;
+    target.subdiv_resolved += source.subdiv_resolved;
+    target.subdiv_certified_empty += source.subdiv_certified_empty;
+    target.subdiv_unfinished += source.subdiv_unfinished;
 }
 
 // ---------------------------------------------------------------------------
@@ -2346,6 +2435,256 @@ fn component_ledger_summary() -> (usize, usize) {
             None => (0, 0),
         }
     })
+}
+
+// ---------------------------------------------------------------------------
+// LP-TOPO-5-SUBDIV -- bounded seed-local subdivision feeding the ledger.
+// ---------------------------------------------------------------------------
+
+/// LP-TOPO-5-SUBDIV: the pre-decided depth ceiling of the seed-local
+/// subdivision recursion. A box still `Subdivide` (or gate-unresolved) at this
+/// depth is a typed UNFINISHED event handed to the landed dovetail; the
+/// recursion wraps the dovetail, it never edits it. Fixed here; the counters
+/// tune it later.
+pub const SCT_SEED_SUBDIV_MAX_DEPTH: u32 = 6;
+
+/// LP-TOPO-5-SUBDIV: the pre-decided child-count ceiling of the seed-local
+/// subdivision recursion: the total number of child boxes the recursion may
+/// gate. An exhausted budget is a typed UNFINISHED event feeding the dovetail,
+/// never a hang (the `multi_contour_sections` no-ceiling disease is the named
+/// anti-pattern).
+pub const SCT_SEED_SUBDIV_MAX_CHILDREN: usize = 16;
+
+/// LP-TOPO-5-SUBDIV: the B4 gate verdict the seed-local subdivision recursion
+/// consumes on one box. It mirrors `tangent_cone::SctVerdict` so the recursion
+/// compiles in every profile (the gate leaf is production-only) and the
+/// required suite can drive the recursion directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeedGateVerdict {
+    /// `k = 0`: a certified no-curve box.
+    NoCurve,
+    /// `k = 1`: a single-component arc with `boundary_roots` endpoints.
+    TraceReady {
+        /// The certified transverse boundary-root count.
+        boundary_roots: usize,
+    },
+    /// The gate signalled subdivision.
+    Subdivide,
+    /// The gate's own budget exhausted before the box resolved.
+    Unresolved,
+}
+
+/// LP-TOPO-5-SUBDIV: the typed outcome of the seed-local subdivision recursion
+/// on one defective leaf.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SeedSubdivOutcome {
+    /// Every gated sub-leaf certified no-curve: the leaf is certified empty
+    /// (the landed certified-empty channel).
+    CertifiedEmpty,
+    /// At least one gated sub-leaf certified a single transverse arc and none
+    /// was left unfinished: the recursion resolved without the dovetail. The
+    /// resolving children's certified boundary outcomes feed the ledger.
+    Resolved {
+        /// The resolving children and their certified boundary outcomes.
+        boundaries: Vec<(Box4, BoundaryOutcome)>,
+    },
+    /// The recursion budget (depth or child-count ceiling) was exhausted before
+    /// every sub-leaf resolved: the typed UNFINISHED event feeding the landed
+    /// dovetail. Completeness unchanged (children cover the parent, Lemma 7).
+    Unfinished,
+}
+
+/// LP-TOPO-5-SUBDIV: the seed-local subdivision recursion budget census. A
+/// bounded census by construction: the child-count ceiling caps every counter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SeedSubdivCensus {
+    /// The gate consultations performed by the recursion.
+    pub gate_calls: usize,
+    /// The child boxes gated.
+    pub children: usize,
+    /// The boxes split into two children.
+    pub subdivisions: usize,
+    /// The branches stopped at the depth ceiling.
+    pub depth_ceiling: usize,
+    /// The branches stopped at the child-count ceiling.
+    pub child_ceiling: usize,
+    /// The split planes shifted to 3/8 or 5/8 off a straddling certified root.
+    pub split_shifts: usize,
+    /// The sub-leaves that resolved `k = 1` (trace-ready).
+    pub resolved: usize,
+    /// The sub-leaves that certified no-curve (`k = 0`).
+    pub certified_empty: usize,
+    /// The sub-leaves left unresolved (gate exhaustion or a ceiling).
+    pub unfinished: usize,
+}
+
+/// The canonical widest axis of a 4-box, ties resolving to the lowest index
+/// (the landed `split_box4` rule).
+fn widest_axis4(domain: &Box4) -> usize {
+    let mut axis = 0usize;
+    let mut best = domain[0][1] - domain[0][0];
+    for index in 1..4 {
+        let width = domain[index][1] - domain[index][0];
+        if width > best {
+            best = width;
+            axis = index;
+        }
+    }
+    axis
+}
+
+/// The two children of `domain` cut at `cut` along `axis`.
+fn split_axis(domain: &Box4, axis: usize, cut: f64) -> (Box4, Box4) {
+    let mut low = *domain;
+    let mut high = *domain;
+    low[axis] = [domain[axis][0], cut];
+    high[axis] = [cut, domain[axis][1]];
+    (low, high)
+}
+
+/// Whether the certified root box is strictly cut by the plane `x_axis = cut`
+/// (the codim-2 straddle the split shift dodges).
+fn root_straddles(root: &Box4, axis: usize, cut: f64) -> bool {
+    root[axis][0] < cut && cut < root[axis][1]
+}
+
+/// LP-TOPO-5-SUBDIV: the canonical widest-axis dyadic split of a box, shifted
+/// off any certified root box that would straddle the new split plane.
+///
+/// The split axis is the canonical widest axis (ties to the lowest index) and
+/// the split fraction is 1/2; when a certified root box straddles the midpoint
+/// the split shifts to 3/8 or 5/8, whichever keeps every root box whole. This
+/// keeps `FaceKey` bitwise-stable while dodging codim-2 roots. Returns the low
+/// child, the high child and whether the split was shifted.
+pub fn shifted_split(domain: &Box4, roots: &[Box4]) -> (Box4, Box4, bool) {
+    let axis = widest_axis4(domain);
+    let (lo, hi) = (domain[axis][0], domain[axis][1]);
+    let midpoint = iv_mid(domain[axis]);
+    if !roots
+        .iter()
+        .any(|root| root_straddles(root, axis, midpoint))
+    {
+        let (low, high) = split_axis(domain, axis, midpoint);
+        return (low, high, false);
+    }
+    for cut in [lo + 0.375 * (hi - lo), lo + 0.625 * (hi - lo)] {
+        if !roots.iter().any(|root| root_straddles(root, axis, cut)) {
+            let (low, high) = split_axis(domain, axis, cut);
+            return (low, high, true);
+        }
+    }
+    let (low, high) = split_axis(domain, axis, midpoint);
+    (low, high, false)
+}
+
+/// LP-TOPO-5-SUBDIV: the mutable accumulator of one recursion run.
+struct SeedSubdivState {
+    census: SeedSubdivCensus,
+    boundaries: Vec<(Box4, BoundaryOutcome)>,
+    resolved: bool,
+    unfinished: bool,
+}
+
+/// LP-TOPO-5-SUBDIV: the bounded seed-local subdivision recursion.
+///
+/// Given a parent leaf whose B4 gate returned `Subdivide`, split it by the
+/// canonical widest-axis dyadic rule and recurse the gate on the children, up
+/// to [`SCT_SEED_SUBDIV_MAX_DEPTH`] and [`SCT_SEED_SUBDIV_MAX_CHILDREN`]. A
+/// child resolving `k = 0` terminates certified-empty; a child resolving
+/// `k = 1` emits its boundary roots (the ledger edge); a child still
+/// `Subdivide`/unresolved at a ceiling is a typed UNFINISHED event feeding the
+/// landed dovetail. `roots` are the parent's certified root boxes, which the
+/// split shift keeps whole. `gate` decides one box and returns its certified
+/// boundary outcome, which the recursion observes in the active ledger.
+pub fn seed_subdivide_recursion(
+    leaf: &Box4,
+    roots: &[Box4],
+    gate: &mut impl FnMut(&Box4, u32) -> (SeedGateVerdict, BoundaryOutcome),
+) -> (SeedSubdivOutcome, SeedSubdivCensus) {
+    let mut state = SeedSubdivState {
+        census: SeedSubdivCensus::default(),
+        boundaries: Vec::new(),
+        resolved: false,
+        unfinished: false,
+    };
+    let (low, high, shifted) = shifted_split(leaf, roots);
+    if shifted {
+        state.census.split_shifts += 1;
+    }
+    state.census.subdivisions += 1;
+    subdivide_recurse(&low, 1, roots, gate, &mut state);
+    subdivide_recurse(&high, 1, roots, gate, &mut state);
+    let outcome = if state.unfinished {
+        SeedSubdivOutcome::Unfinished
+    } else if state.resolved {
+        SeedSubdivOutcome::Resolved {
+            boundaries: state.boundaries,
+        }
+    } else {
+        SeedSubdivOutcome::CertifiedEmpty
+    };
+    (outcome, state.census)
+}
+
+/// LP-TOPO-5-SUBDIV: one recursion step on a gated child box.
+fn subdivide_recurse(
+    cell: &Box4,
+    depth: u32,
+    roots: &[Box4],
+    gate: &mut impl FnMut(&Box4, u32) -> (SeedGateVerdict, BoundaryOutcome),
+    state: &mut SeedSubdivState,
+) {
+    if state.census.children >= SCT_SEED_SUBDIV_MAX_CHILDREN {
+        state.census.child_ceiling += 1;
+        state.census.unfinished += 1;
+        state.unfinished = true;
+        return;
+    }
+    state.census.children += 1;
+    state.census.gate_calls += 1;
+    let (verdict, boundary) = gate(cell, depth);
+    ledger_observe_leaf(cell, &boundary);
+    match verdict {
+        SeedGateVerdict::NoCurve => state.census.certified_empty += 1,
+        SeedGateVerdict::TraceReady { .. } => {
+            state.census.resolved += 1;
+            state.resolved = true;
+            state.boundaries.push((*cell, boundary));
+        }
+        SeedGateVerdict::Unresolved => {
+            state.census.unfinished += 1;
+            state.unfinished = true;
+        }
+        SeedGateVerdict::Subdivide => {
+            if depth >= SCT_SEED_SUBDIV_MAX_DEPTH {
+                state.census.depth_ceiling += 1;
+                state.census.unfinished += 1;
+                state.unfinished = true;
+                return;
+            }
+            let (low, high, shifted) = shifted_split(cell, roots);
+            if shifted {
+                state.census.split_shifts += 1;
+            }
+            state.census.subdivisions += 1;
+            subdivide_recurse(&low, depth + 1, roots, gate, state);
+            subdivide_recurse(&high, depth + 1, roots, gate, state);
+        }
+    }
+}
+
+/// LP-TOPO-5-SUBDIV: folds the recursion census into the seed census
+/// (counter-additive, append-only key order).
+fn accumulate_seed_subdiv_census(target: &mut SeedCensus, source: &SeedSubdivCensus) {
+    target.subdiv_gate_calls += source.gate_calls;
+    target.subdiv_children += source.children;
+    target.subdiv_subdivisions += source.subdivisions;
+    target.subdiv_depth_ceiling += source.depth_ceiling;
+    target.subdiv_child_ceiling += source.child_ceiling;
+    target.subdiv_split_shifts += source.split_shifts;
+    target.subdiv_resolved += source.resolved;
+    target.subdiv_certified_empty += source.certified_empty;
+    target.subdiv_unfinished += source.unfinished;
 }
 
 // ---------------------------------------------------------------------------
