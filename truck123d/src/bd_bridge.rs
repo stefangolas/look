@@ -16886,6 +16886,32 @@ pub mod membership {
         )
     }
 
+    /// LP-TOPO-3-LEDGER: renders the pair's union-find component-ledger counters
+    /// as the per-pair-immediate `ledger_diag` trace body. Emitted alongside the
+    /// landed `seed_diag` / `seed_leaf_diag` / `contraction_diag` /
+    /// `face_memo_diag` / `sct_route_diag` lines as the pair completes, so a
+    /// killed run keeps the ledger record. `accounted` counts the b=2 leaves
+    /// whose arc merged into an already-populated class; `vertices`, `arcs` and
+    /// `classes` are the extracted union-find shape; `tentative` and
+    /// `unresolved` are the leaves touching (and the leaves recorded as) the
+    /// seed-local subdivision backstop; `parity_violations` is the loud
+    /// completeness-invariant refusal count (zero on every sound fixture).
+    #[allow(clippy::too_many_arguments)]
+    pub fn format_ledger_diag(
+        candidate: usize,
+        accounted: usize,
+        vertices: usize,
+        arcs: usize,
+        classes: usize,
+        tentative: usize,
+        unresolved: usize,
+        parity_violations: usize,
+    ) -> String {
+        format!(
+            "ledger_diag candidate={candidate} accounted={accounted} vertices={vertices} arcs={arcs} classes={classes} tentative={tentative} unresolved={unresolved} parity_violations={parity_violations}"
+        )
+    }
+
     /// LP-L3-SIGN-TEST: renders one sign-definite certificate as the
     /// `sign_diag` trace body. `depth` is `0` for the depth-0 pair scan or
     /// `leaf` for a leaf-scale scan; `component` is the witnessing component
@@ -17281,6 +17307,24 @@ pub mod membership {
         /// LP-TOPO-1-WIRING: the summed leaves that entered the direction
         /// dovetail after the gate.
         pub dovetail_entered: usize,
+        /// LP-TOPO-3-LEDGER: the summed b=2 leaves whose arc merged into an
+        /// already-populated component class (the accounted win).
+        pub ledger_accounted: usize,
+        /// LP-TOPO-3-LEDGER: the summed union-find vertices (certified face
+        /// roots) the per-pair ledgers created.
+        pub ledger_vertices: usize,
+        /// LP-TOPO-3-LEDGER: the summed union-find arcs (b=2 edges).
+        pub ledger_arcs: usize,
+        /// LP-TOPO-3-LEDGER: the summed component classes over the certified
+        /// face roots.
+        pub ledger_classes: usize,
+        /// LP-TOPO-3-LEDGER: the summed leaves touching a tentative class.
+        pub ledger_tentative: usize,
+        /// LP-TOPO-3-LEDGER: the summed unresolved (b>=4) leaves.
+        pub ledger_unresolved: usize,
+        /// LP-TOPO-3-LEDGER: the summed completeness-invariant parity
+        /// violations.
+        pub ledger_parity_violations: usize,
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
@@ -17383,6 +17427,13 @@ pub mod membership {
         acc.cone_subdivide += delta.cone_subdivide;
         acc.cone_unresolved += delta.cone_unresolved;
         acc.dovetail_entered += delta.dovetail_entered;
+        acc.ledger_accounted += delta.ledger_accounted;
+        acc.ledger_vertices += delta.ledger_vertices;
+        acc.ledger_arcs += delta.ledger_arcs;
+        acc.ledger_classes += delta.ledger_classes;
+        acc.ledger_tentative += delta.ledger_tentative;
+        acc.ledger_unresolved += delta.ledger_unresolved;
+        acc.ledger_parity_violations += delta.ledger_parity_violations;
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -18371,6 +18422,11 @@ pub mod membership {
         target.cone_subdivide += source.cone_subdivide;
         target.cone_unresolved += source.cone_unresolved;
         target.dovetail_entered += source.dovetail_entered;
+        target.ledger_accounted += source.ledger_accounted;
+        target.ledger_vertices += source.ledger_vertices;
+        target.ledger_arcs += source.ledger_arcs;
+        target.ledger_tentative += source.ledger_tentative;
+        target.ledger_unresolved += source.ledger_unresolved;
     }
 
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
@@ -18584,6 +18640,20 @@ pub mod membership {
                         leaf_census.seeds.cone_unresolved,
                         leaf_census.seeds.dovetail_entered,
                     ));
+                    // LP-TOPO-3-LEDGER: the per-pair-immediate component-ledger
+                    // counters, emitted as the pair completes.
+                    census.ledger_classes += leaf_census.ledger_classes;
+                    census.ledger_parity_violations += leaf_census.ledger_parity_violations;
+                    super::look_trace(&format_ledger_diag(
+                        candidate_index,
+                        leaf_census.seeds.ledger_accounted,
+                        leaf_census.seeds.ledger_vertices,
+                        leaf_census.seeds.ledger_arcs,
+                        leaf_census.ledger_classes,
+                        leaf_census.seeds.ledger_tentative,
+                        leaf_census.seeds.ledger_unresolved,
+                        leaf_census.ledger_parity_violations,
+                    ));
                     census.seed_certified_pairs += 1;
                     census.seed_elapsed_us_certified_total += seed_elapsed;
                     // A certified seed set reached the loop-free early exit.
@@ -18649,6 +18719,20 @@ pub mod membership {
                         failure.census.seeds.cone_subdivide,
                         failure.census.seeds.cone_unresolved,
                         failure.census.seeds.dovetail_entered,
+                    ));
+                    // LP-TOPO-3-LEDGER: the per-pair-immediate component-ledger
+                    // counters (the refused arm), emitted as the pair completes.
+                    census.ledger_classes += failure.census.ledger_classes;
+                    census.ledger_parity_violations += failure.census.ledger_parity_violations;
+                    super::look_trace(&format_ledger_diag(
+                        candidate_index,
+                        failure.census.seeds.ledger_accounted,
+                        failure.census.seeds.ledger_vertices,
+                        failure.census.seeds.ledger_arcs,
+                        failure.census.ledger_classes,
+                        failure.census.seeds.ledger_tentative,
+                        failure.census.seeds.ledger_unresolved,
+                        failure.census.ledger_parity_violations,
                     ));
                     census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();

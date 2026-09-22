@@ -113,6 +113,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::atlas::chart_inclusion::Interval;
 use crate::atlas::contract::{next_down, next_up};
@@ -617,6 +618,28 @@ pub struct SeedCensus {
     /// accountancy is exhaustive by construction.
     #[serde(default)]
     pub dovetail_entered: usize,
+    /// LP-TOPO-3-LEDGER: the b=2 leaves whose arc merged into an ALREADY-
+    /// POPULATED component class (an adjacent leaf's arc reached the shared
+    /// hyperface first): the accounted win. Additive across the pair's leaves.
+    /// Appended after the landed keys (append-only key order).
+    #[serde(default)]
+    pub ledger_accounted: usize,
+    /// LP-TOPO-3-LEDGER: the new union-find vertices (certified face roots)
+    /// this leaf created. Additive; the pair total is the vertex count.
+    #[serde(default)]
+    pub ledger_vertices: usize,
+    /// LP-TOPO-3-LEDGER: the union-find arcs (b=2 edges) this leaf added.
+    /// Additive; the pair total is the edge count.
+    #[serde(default)]
+    pub ledger_arcs: usize,
+    /// LP-TOPO-3-LEDGER: this leaf touched a class marked tentative by an
+    /// unresolved (b>=4) leaf. Additive.
+    #[serde(default)]
+    pub ledger_tentative: usize,
+    /// LP-TOPO-3-LEDGER: this leaf was recorded as unresolved (b>=4, routed to
+    /// the seed-local subdivision backstop). Additive.
+    #[serde(default)]
+    pub ledger_unresolved: usize,
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -1423,6 +1446,16 @@ fn seed_pair_inner<P: CharacteristicPair>(
     census.radius_ladder_spins = boundary.face_radius_ladder_spins;
     census.face_memo_hits = boundary.face_memo_hits;
     census.face_memo_misses = boundary.face_memo_misses;
+    // LP-TOPO-3-LEDGER: observe this leaf's certified face roots and its
+    // gate-consulted boundary count in the per-pair component ledger, if one is
+    // installed. A bare `seed_pair` sees no ledger and stays byte-identical; the
+    // observation only updates counters and the ledger's union-find state.
+    let ledger_delta = ledger_observe_leaf(cell, &boundary);
+    census.ledger_accounted = ledger_delta.accounted;
+    census.ledger_vertices = ledger_delta.vertices;
+    census.ledger_arcs = ledger_delta.arcs;
+    census.ledger_tentative = ledger_delta.tentative;
+    census.ledger_unresolved = ledger_delta.unresolved;
     if let Some(face) = boundary.nontransverse {
         census.boundary_nontransverse = 1;
         return Err(SeedFailure {
@@ -1603,6 +1636,13 @@ pub struct LeafSeedCensus {
     /// LP-W4-CERT-ATLAS: the subset of `atlas_hits` served by inheriting a
     /// decisive ancestor's fact rather than an exact-node replay.
     pub atlas_inherits: usize,
+    /// LP-TOPO-3-LEDGER: the component classes the ledger extracted over this
+    /// pair's certified face roots (one seed per class). Appended after the
+    /// landed keys (append-only key order).
+    pub ledger_classes: usize,
+    /// LP-TOPO-3-LEDGER: the completeness-invariant parity violations the
+    /// ledger recorded (a loud typed refusal; zero on every sound fixture).
+    pub ledger_parity_violations: usize,
 }
 
 /// LP-SEED-DOMAIN-WIRING: the pair-level refusal of the leaf-domain seed stage
@@ -1753,7 +1793,12 @@ pub fn seed_pair_over_leaves(
     leaves: &[Box4],
     seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
 ) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
-    seed_pair_over_leaves_with_atlas(leaves, seed_one, true)
+    // LP-TOPO-3-LEDGER: the production entry installs the per-pair component
+    // ledger; the test build keeps the pre-packet path so the landed suites
+    // stay byte-identical (the SIGMA-MIN / TOPO-1 harness-compat pattern). The
+    // required suite drives the ledger explicitly through
+    // [`seed_pair_over_leaves_with_ledger`].
+    seed_pair_over_leaves_configured(leaves, seed_one, true, cfg!(not(test)))
 }
 
 /// LP-W4-CERT-ATLAS: [`seed_pair_over_leaves`] with the per-pair certificate
@@ -1763,8 +1808,36 @@ pub fn seed_pair_over_leaves(
 #[allow(clippy::result_large_err)]
 pub fn seed_pair_over_leaves_with_atlas(
     leaves: &[Box4],
+    seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
+    atlas_enabled: bool,
+) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
+    seed_pair_over_leaves_configured(leaves, seed_one, atlas_enabled, cfg!(not(test)))
+}
+
+/// LP-TOPO-3-LEDGER: [`seed_pair_over_leaves`] with the per-pair component
+/// ledger explicitly enabled or disabled. The disabled arm is the ledger-off
+/// reference: the identical leaf loop and verdicts, so the two arms agree on the
+/// certified set and every landed census field and differ only in the ledger
+/// counters. A pair the ledger marks unresolved keeps the landed dovetail path
+/// (TOPO-5-SUBDIV is not wired here).
+#[allow(clippy::result_large_err)]
+pub fn seed_pair_over_leaves_with_ledger(
+    leaves: &[Box4],
+    seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
+    ledger_enabled: bool,
+) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
+    seed_pair_over_leaves_configured(leaves, seed_one, true, ledger_enabled)
+}
+
+/// LP-TOPO-3-LEDGER / LP-W4-CERT-ATLAS: the shared leaf loop with the per-pair
+/// shared-face memo, the unary-fact atlas and the union-find component ledger
+/// each explicitly enabled or disabled.
+#[allow(clippy::result_large_err)]
+fn seed_pair_over_leaves_configured(
+    leaves: &[Box4],
     mut seed_one: impl FnMut(&Box4) -> Result<SeedSet, SeedFailure>,
     atlas_enabled: bool,
+    ledger_enabled: bool,
 ) -> Result<(SeedSet, LeafSeedCensus), LeafSeedFailure> {
     // LP-W3-FACE-MEMO: install the per-pair shared-face memo for the duration
     // of this candidate pair. Adjacent leaves that meet along a hyperface then
@@ -1779,6 +1852,17 @@ pub fn seed_pair_over_leaves_with_atlas(
     // computed at the highest node where they fire and inherited below. The
     // guard restores any enclosing atlas, so nested scopes stay correct.
     let _atlas = install_patch_atlas(atlas_enabled);
+    // LP-TOPO-3-LEDGER: install the per-pair component ledger for the same
+    // duration. Every leaf attempt reaches it through `seed_pair`'s boundary
+    // observation (the only seed entry point the broad-phase wiring calls), so
+    // the union-find over the certified face roots is built lazily from the
+    // face solves the pipeline already runs. The guard restores any enclosing
+    // ledger, so nested scopes and the panic path stay correct.
+    let _ledger = if ledger_enabled {
+        Some(install_component_ledger())
+    } else {
+        None
+    };
     let mut census = LeafSeedCensus::default();
     let mut boundary: Vec<BoundarySeed> = Vec::new();
     let mut critical: Vec<CriticalSeed> = Vec::new();
@@ -1808,6 +1892,12 @@ pub fn seed_pair_over_leaves_with_atlas(
     census.atlas_hits = atlas.hits;
     census.atlas_misses = atlas.misses;
     census.atlas_inherits = atlas.inherits;
+    // LP-TOPO-3-LEDGER: the extracted union-find shape and the completeness
+    // invariant verdict, recorded before either terminal arm so a refused pair
+    // keeps its ledger record too.
+    let (ledger_classes, ledger_parity_violations) = component_ledger_summary();
+    census.ledger_classes = ledger_classes;
+    census.ledger_parity_violations = ledger_parity_violations;
     if census.seed_leaf_certified > 0 {
         let union = SeedSet {
             boundary,
@@ -1864,6 +1954,398 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.cone_subdivide += source.cone_subdivide;
     target.cone_unresolved += source.cone_unresolved;
     target.dovetail_entered += source.dovetail_entered;
+    target.ledger_accounted += source.ledger_accounted;
+    target.ledger_vertices += source.ledger_vertices;
+    target.ledger_arcs += source.ledger_arcs;
+    target.ledger_tentative += source.ledger_tentative;
+    target.ledger_unresolved += source.ledger_unresolved;
+}
+
+// ---------------------------------------------------------------------------
+// LP-TOPO-3-LEDGER -- the union-find component ledger over certified face
+// roots.
+// ---------------------------------------------------------------------------
+
+/// LP-TOPO-3-LEDGER: one leaf's additive contribution to the ledger counters.
+#[derive(Debug, Clone, Copy, Default)]
+struct LedgerDelta {
+    accounted: usize,
+    vertices: usize,
+    arcs: usize,
+    tentative: usize,
+    unresolved: usize,
+}
+
+/// LP-TOPO-3-LEDGER: the loud typed refusal of the component ledger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LedgerRefusal {
+    /// The completeness invariant (the global Lemma-4 parity): a certified face
+    /// root's incident-leaf count is neither its interior multiplicity nor its
+    /// outer-boundary multiplicity. A root on a face shared with an excluded box
+    /// fires this too (that would contradict the exclusion certificate). Never a
+    /// silent skip.
+    ParityViolation {
+        /// The offending union-find vertex.
+        vertex: usize,
+        /// The observed incident-leaf count.
+        incident: usize,
+        /// The expected count from the codimension and the outer-boundary flag.
+        expected: usize,
+    },
+}
+
+impl LedgerRefusal {
+    /// The stable machine slug of this refusal.
+    pub fn code(&self) -> &'static str {
+        match self {
+            LedgerRefusal::ParityViolation { .. } => "parity_violation",
+        }
+    }
+}
+
+/// LP-TOPO-3-LEDGER: the identity of one certified face root: the hyperface
+/// axis, the bitwise fixed coordinate and the bitwise free box. Two face solves
+/// that agree on this triple are the SAME root (the FACE-MEMO purity contract),
+/// so the key IS the lazy adjacency relation -- no eager leaf graph is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RootKey {
+    axis: usize,
+    fixed: u64,
+    free: [u64; 6],
+}
+
+impl RootKey {
+    /// The key of one certified boundary seed.
+    fn of(seed: &BoundarySeed) -> RootKey {
+        let axis = seed.face / 2;
+        let mut free = [0u64; 6];
+        let mut slot = 0usize;
+        for a in 0..4 {
+            if a == axis {
+                continue;
+            }
+            free[slot * 2] = seed.domain[a][0].to_bits();
+            free[slot * 2 + 1] = seed.domain[a][1].to_bits();
+            slot += 1;
+        }
+        RootKey {
+            axis,
+            fixed: seed.domain[axis][0].to_bits(),
+            free,
+        }
+    }
+}
+
+/// LP-TOPO-3-LEDGER: the union-find component ledger over one pair's certified
+/// face roots.
+///
+/// Vertices are certified face roots keyed by [`RootKey`]; a `b = 2` leaf adds
+/// ONE edge between the two roots its arc joins; classes are the connected
+/// components (one seed per class). The component graph has maximum degree two,
+/// so cycles are simply classes with no boundary vertex and need no special
+/// closing step.
+///
+/// The ledger is installed per-pair (the FACE-MEMO RAII pattern) and is purely
+/// additive: it never changes a verdict, only the counters and the loud
+/// completeness refusal of [`ComponentLedger::finish`].
+#[derive(Debug, Default, Clone)]
+pub struct ComponentLedger {
+    keys: Vec<RootKey>,
+    index: HashMap<RootKey, usize>,
+    domains: Vec<Box4>,
+    parent: Vec<usize>,
+    rank: Vec<usize>,
+    populated: Vec<bool>,
+    incident: Vec<usize>,
+    codim: Vec<usize>,
+    outer: Vec<bool>,
+    tentative: Vec<bool>,
+    arcs: usize,
+}
+
+impl ComponentLedger {
+    /// A fresh empty ledger.
+    pub fn new() -> ComponentLedger {
+        ComponentLedger::default()
+    }
+
+    /// LP-TOPO-3-LEDGER: records one certified face root directly and returns
+    /// its vertex id. This is the direct driver the required suite uses; the
+    /// production path reaches the same observation through the per-pair
+    /// thread-local installed by `seed_pair_over_leaves`.
+    pub fn add_root(&mut self, seed: &BoundarySeed, cell: &Box4) -> usize {
+        self.observe_root(seed, cell).0
+    }
+
+    /// LP-TOPO-3-LEDGER: adds the b=2 arc joining two vertices and returns
+    /// whether it merged into an already-populated class (the accounted win).
+    pub fn add_arc(&mut self, p: usize, q: usize) -> bool {
+        let accounted = self.is_populated(p) || self.is_populated(q);
+        let root = self.union(p, q);
+        self.populated[root] = true;
+        self.arcs += 1;
+        accounted
+    }
+
+    /// LP-TOPO-3-LEDGER: records an unresolved (b>=4) leaf touching the given
+    /// vertices, marking their classes tentative.
+    pub fn mark_unresolved(&mut self, roots: &[usize]) {
+        for &id in roots {
+            let root = self.find(id);
+            self.populated[root] = true;
+            self.tentative[root] = true;
+        }
+    }
+
+    /// LP-TOPO-3-LEDGER: records one leaf's boundary outcome directly (the
+    /// direct driver; the production path calls the same observation through
+    /// `ledger_observe_leaf`).
+    pub fn observe_leaf(&mut self, cell: &Box4, boundary: &BoundaryOutcome) {
+        let _ = self.observe_boundary(cell, boundary);
+    }
+
+    /// Path-compressing union-find root.
+    fn find(&mut self, x: usize) -> usize {
+        let mut root = x;
+        while self.parent[root] != root {
+            root = self.parent[root];
+        }
+        let mut cursor = x;
+        while self.parent[cursor] != cursor {
+            let next = self.parent[cursor];
+            self.parent[cursor] = root;
+            cursor = next;
+        }
+        root
+    }
+
+    /// Union by rank; returns the surviving class root.
+    fn union(&mut self, a: usize, b: usize) -> usize {
+        let mut ra = self.find(a);
+        let mut rb = self.find(b);
+        if ra == rb {
+            return ra;
+        }
+        if self.rank[ra] < self.rank[rb] {
+            std::mem::swap(&mut ra, &mut rb);
+        }
+        self.parent[rb] = ra;
+        if self.rank[ra] == self.rank[rb] {
+            self.rank[ra] += 1;
+        }
+        ra
+    }
+
+    fn is_populated(&mut self, id: usize) -> bool {
+        let root = self.find(id);
+        self.populated[root]
+    }
+
+    /// Records one certified face root and returns `(vertex, created)`. The
+    /// exact-key lookup is the lazy adjacency relation; the overlap scan is the
+    /// codim-2+ dedupe (a root on an edge is emitted by two face solves as two
+    /// candidate vertices, merged by box overlap on the shared edge).
+    fn observe_root(&mut self, seed: &BoundarySeed, cell: &Box4) -> (usize, bool) {
+        let key = RootKey::of(seed);
+        let mut touched = 0usize;
+        let mut outer = false;
+        for axis in 0..4 {
+            if let Some((_side, fixed)) = face_of_interval(cell, axis, &seed.domain) {
+                touched += 1;
+                if fixed == 0.0 || fixed == 1.0 {
+                    outer = true;
+                }
+            }
+        }
+        let codim = touched.max(1);
+        if let Some(&id) = self.index.get(&key) {
+            self.incident[id] += 1;
+            self.codim[id] = self.codim[id].max(codim);
+            self.outer[id] |= outer;
+            return (id, false);
+        }
+        for (id, domain) in self.domains.iter().enumerate() {
+            if enclosures_intersect(domain, &seed.domain) {
+                self.incident[id] += 1;
+                self.codim[id] = self.codim[id].max(codim);
+                self.outer[id] |= outer;
+                self.index.insert(key, id);
+                return (id, false);
+            }
+        }
+        let id = self.keys.len();
+        self.keys.push(key);
+        self.index.insert(key, id);
+        self.domains.push(seed.domain);
+        self.parent.push(id);
+        self.rank.push(0);
+        self.populated.push(false);
+        self.incident.push(1);
+        self.codim.push(codim);
+        self.outer.push(outer);
+        self.tentative.push(false);
+        (id, true)
+    }
+
+    /// Observes one leaf's boundary outcome: its certified roots, its gate-
+    /// consulted boundary count `b`, and whether it is unresolved.
+    fn observe_boundary(&mut self, cell: &Box4, boundary: &BoundaryOutcome) -> LedgerDelta {
+        let mut delta = LedgerDelta::default();
+        let mut roots: Vec<usize> = Vec::with_capacity(boundary.seeds.len());
+        for seed in &boundary.seeds {
+            let (id, created) = self.observe_root(seed, cell);
+            if created {
+                delta.vertices += 1;
+            }
+            roots.push(id);
+        }
+        match boundary.boundary_roots_certified {
+            // b = 0: the landed certified-empty exit; no exclusion arm needed.
+            0 => {}
+            // b = 2: ONE union-find edge (p, q) -- the whole arc event.
+            2 if roots.len() >= 2 => {
+                delta.arcs += 1;
+                let accounted = self.is_populated(roots[0]) || self.is_populated(roots[1]);
+                let root = self.union(roots[0], roots[1]);
+                self.populated[root] = true;
+                if accounted {
+                    delta.accounted += 1;
+                }
+            }
+            // b = 2 with the two roots deduped to one (an edge/corner root
+            // counted by two face solves): a closed loop based at that vertex,
+            // so the class is populated with no edge.
+            2 if roots.len() == 1 => {
+                let root = self.find(roots[0]);
+                self.populated[root] = true;
+            }
+            // b >= 4: routed to the seed-local subdivision backstop (until
+            // TOPO-5-SUBDIV lands the leaf keeps the landed dovetail path); the
+            // ledger records it as unresolved and marks its classes tentative.
+            _ => {
+                delta.unresolved += 1;
+                delta.tentative += 1;
+                for &id in &roots {
+                    let root = self.find(id);
+                    self.populated[root] = true;
+                    self.tentative[root] = true;
+                }
+            }
+        }
+        self.arcs += delta.arcs;
+        delta
+    }
+
+    /// The number of connected components (classes) over the certified roots.
+    pub fn class_count(&mut self) -> usize {
+        let mut classes = BTreeSet::new();
+        for id in 0..self.keys.len() {
+            classes.insert(self.find(id));
+        }
+        classes.len()
+    }
+
+    /// The number of union-find vertices (certified face roots).
+    pub fn vertex_count(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// The number of arcs (b = 2 edges) the ledger added.
+    pub fn arc_count(&self) -> usize {
+        self.arcs
+    }
+
+    /// The number of tentative classes (classes touching an unresolved leaf).
+    pub fn tentative_classes(&mut self) -> usize {
+        let mut classes = BTreeSet::new();
+        for id in 0..self.keys.len() {
+            let root = self.find(id);
+            if self.tentative[root] {
+                classes.insert(root);
+            }
+        }
+        classes.len()
+    }
+
+    /// The completeness invariant (the global Lemma-4 parity): every root's
+    /// incident-leaf count must be the interior multiplicity (`2^codim`) or the
+    /// outer-boundary multiplicity (`2^(codim-1)`). Any other count is a LOUD
+    /// typed refusal -- including a root on a face shared with an excluded box
+    /// (which would contradict the exclusion certificate). Never a silent skip.
+    pub fn finish(&mut self) -> Result<(), LedgerRefusal> {
+        for id in 0..self.keys.len() {
+            let expected = if self.outer[id] {
+                1usize << (self.codim[id] - 1)
+            } else {
+                1usize << self.codim[id]
+            };
+            if self.incident[id] != expected {
+                return Err(LedgerRefusal::ParityViolation {
+                    vertex: id,
+                    incident: self.incident[id],
+                    expected,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+thread_local! {
+    /// LP-TOPO-3-LEDGER: the component ledger active for the current
+    /// [`seed_pair_over_leaves`] call on this thread. `None` outside such a
+    /// call, so a bare [`seed_pair`] is byte-identical to the pre-packet path.
+    static ACTIVE_COMPONENT_LEDGER: RefCell<Option<ComponentLedger>> =
+        const { RefCell::new(None) };
+}
+
+/// LP-TOPO-3-LEDGER: restores the active ledger when the scoping call leaves
+/// (including on unwind).
+struct ComponentLedgerGuard(Option<ComponentLedger>);
+
+impl Drop for ComponentLedgerGuard {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        ACTIVE_COMPONENT_LEDGER.with(|slot| {
+            *slot.borrow_mut() = previous;
+        });
+    }
+}
+
+/// LP-TOPO-3-LEDGER: installs a fresh per-pair ledger, saving and later
+/// restoring any enclosing one so nested scopes stay correct.
+fn install_component_ledger() -> ComponentLedgerGuard {
+    let previous =
+        ACTIVE_COMPONENT_LEDGER.with(|slot| slot.borrow_mut().replace(ComponentLedger::new()));
+    ComponentLedgerGuard(previous)
+}
+
+/// LP-TOPO-3-LEDGER: observes one leaf's boundary outcome through the active
+/// ledger; a no-op (zero delta) when no ledger is installed.
+fn ledger_observe_leaf(cell: &Box4, boundary: &BoundaryOutcome) -> LedgerDelta {
+    ACTIVE_COMPONENT_LEDGER.with(|slot| match slot.borrow_mut().as_mut() {
+        Some(ledger) => ledger.observe_boundary(cell, boundary),
+        None => LedgerDelta::default(),
+    })
+}
+
+/// LP-TOPO-3-LEDGER: the active ledger's `(class_count, parity_violation)` at
+/// pair completion.
+fn component_ledger_summary() -> (usize, usize) {
+    ACTIVE_COMPONENT_LEDGER.with(|slot| {
+        let mut borrow = slot.borrow_mut();
+        match borrow.as_mut() {
+            Some(ledger) => {
+                let classes = ledger.class_count();
+                let parity = match ledger.finish() {
+                    Ok(()) => 0,
+                    Err(_) => 1,
+                };
+                (classes, parity)
+            }
+            None => (0, 0),
+        }
+    })
 }
 
 // ---------------------------------------------------------------------------
