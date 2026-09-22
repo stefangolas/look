@@ -70,7 +70,7 @@ mod python;
 pub use exceptions::{Refused, TruckError, Unresolved};
 pub use marshal::ExceptionClass;
 
-use atlas::characteristic::{CharacteristicPair, Point4};
+use atlas::characteristic::{CharacteristicConfig, CharacteristicPair, Point4, seed_pair};
 use atlas::contract::{next_down, next_up};
 
 use bd_bridge::membership::{
@@ -113,10 +113,6 @@ fn bump_patch() -> Patch {
 fn flat_plane(z: f64) -> Patch {
     let data = vec![[0.0, 0.0, z], [0.0, 1.0, z], [1.0, 0.0, z], [1.0, 1.0, z]];
     patch_from_nets(2, 2, data, vec![1.0; 4], 1.0).expect("an admitted flat plane")
-}
-
-fn unit_box() -> [f64; 2] {
-    [0.0, 1.0]
 }
 
 // ---------------------------------------------------------------------------
@@ -638,6 +634,32 @@ fn differential_certified_set_is_a_superset() {
 // ---------------------------------------------------------------------------
 // The recorded fixture metrics (for RESULT.json).
 // ---------------------------------------------------------------------------
+
+#[test]
+fn cascade_census_on_the_fixture() {
+    let patch = bump_patch();
+    let plane = flat_plane(0.6);
+    let cell = [[0.0_f64, 1.0]; 4];
+    for (label, restricted) in [("global", false), ("restricted", true)] {
+        let pair = RoutePair {
+            p: patch.clone(),
+            q: plane.clone(),
+            restricted,
+        };
+        let result = seed_pair(&pair, &cell, CharacteristicConfig::default());
+        let census = match &result {
+            Ok(set) => &set.census,
+            Err(failure) => &failure.census,
+        };
+        println!(
+            "LOCAL_A_CASCADE route={label} face_interval_nodes={} contraction_steps={} face_nodes_pruned_certified={} directions_tried={}",
+            census.face_interval_nodes,
+            census.contraction_steps,
+            census.face_nodes_pruned_certified,
+            census.directions_tried
+        );
+    }
+}
 
 #[test]
 fn fixture_metrics_are_recorded() {
