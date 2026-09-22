@@ -673,6 +673,28 @@ pub struct SeedCensus {
     /// ceiling); the typed UNFINISHED count feeding the dovetail.
     #[serde(default)]
     pub subdiv_unfinished: usize,
+    /// FIRST-1: the per-chain first-order budget consultations performed by the
+    /// seed-local recursion. Appended after the landed keys (append-only key
+    /// order). The FIRST-1 routing census.
+    #[serde(default)]
+    pub first_order_consults: usize,
+    /// FIRST-1: the leaves whose refinement chain exited `FirstOrderUnresolved`
+    /// (μ stopped improving; a budget statement, not a topology verdict). The
+    /// leaf falls through to the byte-identical dovetail exactly as `Unfinished`.
+    #[serde(default)]
+    pub first_order_unresolved: usize,
+    /// FIRST-1: the branches stopped by the per-chain node ceiling `N_max`.
+    #[serde(default)]
+    pub first_order_node_ceiling: usize,
+    /// FIRST-1: the branches stopped by the box-width floor `h_min`.
+    #[serde(default)]
+    pub first_order_width_ceiling: usize,
+    /// FIRST-1: the gate boxes counted by the consumed [`tangent_cone::SctCensus`]
+    /// (`total()` over the root and every recursion child). The landed `cone_*`
+    /// counters keep their per-leaf meaning; this is the consumed census's box
+    /// total, so the census is not a third dead counter set.
+    #[serde(default)]
+    pub sct_boxes: usize,
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -1550,7 +1572,16 @@ fn seed_pair_inner<P: CharacteristicPair>(
             true,
             census.boundary_roots_certified,
         );
-        match tangent_cone::decide_sct(&evidence, 0, tangent_cone::SctBudget::default()) {
+        // FIRST-1: the SCT gate census is CONSUMED here (the landed SctCensus was
+        // never instantiated). Every gate box -- the root and each recursion
+        // child -- is recorded in exactly one class, and the four class totals
+        // are folded into the seed routing census below.
+        let mut sct_census = tangent_cone::SctCensus::default();
+        let root_verdict =
+            tangent_cone::decide_sct(&evidence, 0, tangent_cone::SctBudget::default());
+        sct_census.record(root_verdict);
+        fold_sct_census(&mut census, &sct_census);
+        match root_verdict {
             tangent_cone::SctVerdict::NoCurve => {
                 census.cone_k0 = 1;
                 census.leaf_excluded_certified = 1;
@@ -1566,18 +1597,30 @@ fn seed_pair_inner<P: CharacteristicPair>(
             }
             tangent_cone::SctVerdict::Subdivide(_) => {
                 census.cone_subdivide = 1;
-                // LP-TOPO-5-SUBDIV: wrap the landed dovetail with the bounded
-                // seed-local subdivision recursion. The recursion splits this
-                // leaf by the canonical widest-axis dyadic rule, gates the
+                // LP-TOPO-5-SUBDIV / FIRST-1: wrap the landed dovetail with the
+                // bounded seed-local subdivision recursion. The recursion splits
+                // this leaf by the canonical widest-axis dyadic rule, gates the
                 // children (their boundary solves reach the same per-pair
-                // ledger), and hands the same geometry to the unchanged
-                // dovetail on any UNFINISHED outcome (certified-set
-                // equal-or-grown). A fully certified-empty recursion returns
+                // ledger), and hands the same geometry to the unchanged dovetail
+                // on any UNFINISHED or FirstOrderUnresolved outcome (certified-set
+                // equal-or-grown: the exit is a budget statement, never a
+                // topology verdict). A fully certified-empty recursion returns
                 // the landed certified-empty channel instead of paying the
-                // dovetail. The recursion never edits the dovetail.
+                // dovetail. The recursion never edits the dovetail. The child
+                // gates reuse the PARENT's Jacobian enclosure (`sct_jacobian`):
+                // sound only because the atlas's decisive-ancestor inheritance is
+                // verdict-preserving (Remark 3.6 monotonicity pin; the
+                // `DerivativeBounds` fact above is decisive exactly when the rank
+                // margin certifies).
                 let roots: Vec<Box4> = boundary.seeds.iter().map(|seed| seed.domain).collect();
-                let (outcome, subdiv_census) =
-                    seed_subdivide_recursion(cell, &roots, &mut |child, depth| {
+                // FIRST-1 replaces the landed `seed_subdivide_recursion(cell, &roots`
+                // call with the bounded first-order variant below; the landed
+                // recursion remains the public device the TOPO-5 suite drives.
+                let (outcome, subdiv_census) = seed_subdivide_recursion_first_order(
+                    cell,
+                    &roots,
+                    FirstOrderBudget::default(),
+                    &mut |child, depth| {
                         let child_boundary = boundary_seeds_inner(pair, child, config);
                         let child_exhaustive = child_boundary.face_interval_capped == 0
                             && child_boundary.face_nodes_dropped_at_floor == 0;
@@ -1588,11 +1631,13 @@ fn seed_pair_inner<P: CharacteristicPair>(
                             child_boundary.nontransverse.is_none(),
                             child_boundary.boundary_roots_certified,
                         );
-                        let verdict = match tangent_cone::decide_sct(
+                        let raw = tangent_cone::decide_sct(
                             &evidence,
                             depth,
                             tangent_cone::SctBudget::default(),
-                        ) {
+                        );
+                        sct_census.record(raw);
+                        let verdict = match raw {
                             tangent_cone::SctVerdict::NoCurve => SeedGateVerdict::NoCurve,
                             tangent_cone::SctVerdict::TraceReady { boundary_roots, .. } => {
                                 SeedGateVerdict::TraceReady { boundary_roots }
@@ -1602,9 +1647,12 @@ fn seed_pair_inner<P: CharacteristicPair>(
                                 SeedGateVerdict::Unresolved
                             }
                         };
-                        (verdict, child_boundary)
-                    });
+                        let margin = first_order_margin(pair, child);
+                        (verdict, child_boundary, margin)
+                    },
+                );
                 accumulate_seed_subdiv_census(&mut census, &subdiv_census);
+                fold_sct_census(&mut census, &sct_census);
                 if matches!(outcome, SeedSubdivOutcome::CertifiedEmpty) {
                     census.leaf_excluded_certified = 1;
                     return Ok(SeedSet {
@@ -1665,6 +1713,40 @@ fn seed_pair_inner<P: CharacteristicPair>(
         critical,
         census,
     })
+}
+
+/// FIRST-1: folds the consumed [`tangent_cone::SctCensus`] box total into the
+/// seed routing census (append-only counter).
+#[cfg(not(test))]
+fn fold_sct_census(census: &mut SeedCensus, sct: &tangent_cone::SctCensus) {
+    census.sct_boxes = sct.total();
+}
+
+/// FIRST-1: the certification margin μ of one gated box, as the exclusion gap
+/// `dist(0, residual enclosure) / width(enclosure)`: zero when a residual
+/// component encloses zero, and strictly positive when one excludes it. This is
+/// the exclusion kind of [`FirstOrderMargin`]; a chain whose gap cannot improve
+/// exits `FirstOrderUnresolved` and falls through to the byte-identical
+/// dovetail.
+#[cfg(not(test))]
+fn first_order_margin<P: CharacteristicPair>(pair: &P, cell: &Box4) -> FirstOrderMargin {
+    let residual = pair.cleared_residual_interval(cell);
+    let mut gap = 0.0f64;
+    for component in residual {
+        let width = component[1] - component[0];
+        let distance = if component[0] > 0.0 {
+            component[0]
+        } else if component[1] < 0.0 {
+            -component[1]
+        } else {
+            0.0
+        };
+        let normalized = if width > 0.0 { distance / width } else { 0.0 };
+        if normalized > gap {
+            gap = normalized;
+        }
+    }
+    FirstOrderMargin::Exclusion { gap }
 }
 
 // ---------------------------------------------------------------------------
@@ -2492,6 +2574,12 @@ pub enum SeedSubdivOutcome {
     /// every sub-leaf resolved: the typed UNFINISHED event feeding the landed
     /// dovetail. Completeness unchanged (children cover the parent, Lemma 7).
     Unfinished,
+    /// FIRST-1: the per-chain first-order budget exited before the box resolved
+    /// because the certification margin stopped improving (or a node/width
+    /// ceiling fired). This is a BUDGET statement, never a topology verdict:
+    /// stagnation does not imply tangency. The leaf falls through to the
+    /// byte-identical dovetail exactly as [`SeedSubdivOutcome::Unfinished`] does.
+    FirstOrderUnresolved,
 }
 
 /// LP-TOPO-5-SUBDIV: the seed-local subdivision recursion budget census. A
@@ -2516,6 +2604,14 @@ pub struct SeedSubdivCensus {
     pub certified_empty: usize,
     /// The sub-leaves left unresolved (gate exhaustion or a ceiling).
     pub unfinished: usize,
+    /// FIRST-1: the per-chain first-order margin exits (μ stopped improving).
+    pub first_order_unresolved: usize,
+    /// FIRST-1: the per-chain first-order budget consultations performed.
+    pub first_order_consults: usize,
+    /// FIRST-1: the branches stopped by the per-chain node ceiling `N_max`.
+    pub node_ceiling: usize,
+    /// FIRST-1: the branches stopped by the box-width floor `h_min`.
+    pub width_ceiling: usize,
 }
 
 /// The canonical widest axis of a 4-box, ties resolving to the lowest index
@@ -2531,6 +2627,13 @@ fn widest_axis4(domain: &Box4) -> usize {
         }
     }
     axis
+}
+
+/// FIRST-1: the widest side of a 4-box (the chain's width for the `h_min`
+/// floor).
+fn box_width4(domain: &Box4) -> f64 {
+    let axis = widest_axis4(domain);
+    domain[axis][1] - domain[axis][0]
 }
 
 /// The two children of `domain` cut at `cut` along `axis`.
@@ -2583,6 +2686,7 @@ struct SeedSubdivState {
     boundaries: Vec<(Box4, BoundaryOutcome)>,
     resolved: bool,
     unfinished: bool,
+    first_order_unresolved: bool,
 }
 
 /// LP-TOPO-5-SUBDIV: the bounded seed-local subdivision recursion.
@@ -2606,6 +2710,7 @@ pub fn seed_subdivide_recursion(
         boundaries: Vec::new(),
         resolved: false,
         unfinished: false,
+        first_order_unresolved: false,
     };
     let (low, high, shifted) = shifted_split(leaf, roots);
     if shifted {
@@ -2685,6 +2790,292 @@ fn accumulate_seed_subdiv_census(target: &mut SeedCensus, source: &SeedSubdivCen
     target.subdiv_resolved += source.resolved;
     target.subdiv_certified_empty += source.certified_empty;
     target.subdiv_unfinished += source.unfinished;
+    target.first_order_consults += source.first_order_consults;
+    target.first_order_unresolved += source.first_order_unresolved;
+    target.first_order_node_ceiling += source.node_ceiling;
+    target.first_order_width_ceiling += source.width_ceiling;
+}
+
+// ---------------------------------------------------------------------------
+// FIRST-1 -- the deterministic bounded first-order exit.
+//
+// The TOPO-5 recursion refines to its fixed depth/child ceilings even when the
+// certification margin μ has stopped improving. On structurally indecisive
+// geometry that is the measured 4.0-8.8x regression (TOPO-LOCAL spec §1 item
+// 5). FIRST-1 replaces depth-driven persistence with a per-chain budget: the
+// chain exits at the first of N_max nodes, a box narrower than h_min, depth
+// D_max, or μ failing to improve by margin_factor over stall_rounds levels.
+// The exit is a BUDGET statement, never a topology verdict (theory §4); the
+// leaf falls through to the byte-identical dovetail on any non-resolving exit.
+//
+// Determinism (Proposition 5.1): the verdict is a function of the leaf and the
+// input alone. There are no shared counters, no atomics, no wall clock, no
+// thread-count-dependent FP reduction, and one fixed FMA policy.
+// ---------------------------------------------------------------------------
+
+/// FIRST-1: the certification margin of one box on one refinement chain.
+///
+/// A chain seeking a root observes the Krawczyk contraction ratio
+/// `max_i rad K_i / rad X_i` (smaller is closer to closing the certificate); a
+/// chain seeking an exclusion observes the exclusion gap, the distance of zero
+/// from the residual enclosure normalised by the enclosure's width (larger is
+/// a stronger exclusion). Margins of different kinds are never compared, so
+/// the two certificates cannot contaminate each other's stagnation count.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FirstOrderMargin {
+    /// The Krawczyk contraction ratio (improvement is a strict decrease).
+    Root {
+        /// `max_i rad K_i / rad X_i`.
+        ratio: f64,
+    },
+    /// The exclusion gap `dist(0, enclosure) / width(enclosure)` (improvement
+    /// is a strict increase).
+    Exclusion {
+        /// The normalised exclusion gap.
+        gap: f64,
+    },
+}
+
+impl FirstOrderMargin {
+    /// Whether `self` improves on `previous` by at least `factor`.
+    pub fn improves_over(self, previous: FirstOrderMargin, factor: f64) -> bool {
+        match (self, previous) {
+            (FirstOrderMargin::Root { ratio }, FirstOrderMargin::Root { ratio: prior }) => {
+                ratio < prior / factor
+            }
+            (FirstOrderMargin::Exclusion { gap }, FirstOrderMargin::Exclusion { gap: prior }) => {
+                gap > prior * factor
+            }
+            // A change of margin kind is new certificate evidence, not a stall.
+            _ => true,
+        }
+    }
+}
+
+/// FIRST-1: the deterministic first-order budget, applied PER REFINEMENT CHAIN.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FirstOrderBudget {
+    /// `D_max`: the chain's depth ceiling.
+    pub max_depth: u32,
+    /// `N_max`: the chain's node ceiling.
+    pub max_nodes: usize,
+    /// `h_min`: the box-width floor.
+    pub min_width: f64,
+    /// The required per-round improvement factor of μ.
+    pub margin_factor: f64,
+    /// The consecutive non-improving levels that end the chain.
+    pub stall_rounds: u32,
+}
+
+/// FIRST-1: the depth ceiling of the default budget (the landed TOPO-5 value).
+pub const FIRST_ORDER_MAX_DEPTH: u32 = SCT_SEED_SUBDIV_MAX_DEPTH;
+/// FIRST-1: the per-chain node ceiling of the default budget.
+pub const FIRST_ORDER_MAX_NODES: usize = SCT_SEED_SUBDIV_MAX_CHILDREN;
+/// FIRST-1: the box-width floor of the default budget.
+pub const FIRST_ORDER_MIN_WIDTH: f64 = 1.0e-6;
+/// FIRST-1: the required per-round μ improvement of the default budget.
+pub const FIRST_ORDER_MARGIN_FACTOR: f64 = 2.0;
+/// FIRST-1: the consecutive stall levels of the default budget.
+pub const FIRST_ORDER_STALL_ROUNDS: u32 = 2;
+
+impl Default for FirstOrderBudget {
+    fn default() -> Self {
+        FirstOrderBudget {
+            max_depth: FIRST_ORDER_MAX_DEPTH,
+            max_nodes: FIRST_ORDER_MAX_NODES,
+            min_width: FIRST_ORDER_MIN_WIDTH,
+            margin_factor: FIRST_ORDER_MARGIN_FACTOR,
+            stall_rounds: FIRST_ORDER_STALL_ROUNDS,
+        }
+    }
+}
+
+/// FIRST-1: the typed exit of one first-order budget consultation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstOrderOutcome {
+    /// The chain may continue: the margin is improving (or no comparison yet).
+    Continue,
+    /// `N_max` nodes were processed on this chain.
+    NodeBudget,
+    /// The box is narrower than `h_min`.
+    MinWidth,
+    /// The depth reached `D_max`.
+    DepthBudget,
+    /// μ failed to improve by `margin_factor` over `stall_rounds` levels. A
+    /// budget statement, not a topology verdict.
+    FirstOrderUnresolved,
+}
+
+/// FIRST-1: the per-chain first-order state. ONE value per refinement chain;
+/// the parent's state is COPIED (never shared) into each child, so no verdict
+/// depends on the leaf interleave order (Proposition 5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FirstOrderChain {
+    nodes: usize,
+    stalls: u32,
+    previous: Option<FirstOrderMargin>,
+}
+
+impl FirstOrderChain {
+    /// Consults the budget with this box's margin. The chain state advances
+    /// deterministically; the returned outcome is the typed exit.
+    pub fn observe(
+        &mut self,
+        depth: u32,
+        width: f64,
+        margin: FirstOrderMargin,
+        budget: FirstOrderBudget,
+    ) -> FirstOrderOutcome {
+        self.nodes += 1;
+        if self.nodes > budget.max_nodes {
+            return FirstOrderOutcome::NodeBudget;
+        }
+        if width < budget.min_width {
+            return FirstOrderOutcome::MinWidth;
+        }
+        if depth >= budget.max_depth {
+            return FirstOrderOutcome::DepthBudget;
+        }
+        let improving = match self.previous {
+            Some(previous) => margin.improves_over(previous, budget.margin_factor),
+            None => true,
+        };
+        self.previous = Some(margin);
+        if improving {
+            self.stalls = 0;
+            FirstOrderOutcome::Continue
+        } else {
+            self.stalls += 1;
+            if self.stalls >= budget.stall_rounds {
+                FirstOrderOutcome::FirstOrderUnresolved
+            } else {
+                FirstOrderOutcome::Continue
+            }
+        }
+    }
+}
+
+/// FIRST-1: the deterministic bounded first-order seed-local recursion. Same
+/// coverage and ledger discipline as [`seed_subdivide_recursion`], but the
+/// persistence decision is the per-chain [`FirstOrderBudget`] margin exit in
+/// place of the fixed depth/child ceilings. `gate` decides one box and returns
+/// its verdict, certified boundary outcome, and the box's certification margin.
+/// A non-resolving exit is the typed [`SeedSubdivOutcome::FirstOrderUnresolved`]
+/// and is routed to the landed dovetail exactly as `Unfinished` is.
+pub fn seed_subdivide_recursion_first_order(
+    leaf: &Box4,
+    roots: &[Box4],
+    budget: FirstOrderBudget,
+    gate: &mut impl FnMut(&Box4, u32) -> (SeedGateVerdict, BoundaryOutcome, FirstOrderMargin),
+) -> (SeedSubdivOutcome, SeedSubdivCensus) {
+    let mut state = SeedSubdivState {
+        census: SeedSubdivCensus::default(),
+        boundaries: Vec::new(),
+        resolved: false,
+        unfinished: false,
+        first_order_unresolved: false,
+    };
+    let (low, high, shifted) = shifted_split(leaf, roots);
+    if shifted {
+        state.census.split_shifts += 1;
+    }
+    state.census.subdivisions += 1;
+    let mut low_chain = FirstOrderChain::default();
+    let mut high_chain = FirstOrderChain::default();
+    first_order_recurse(&low, 1, roots, budget, &mut low_chain, gate, &mut state);
+    first_order_recurse(&high, 1, roots, budget, &mut high_chain, gate, &mut state);
+    let outcome = if state.first_order_unresolved {
+        SeedSubdivOutcome::FirstOrderUnresolved
+    } else if state.unfinished {
+        SeedSubdivOutcome::Unfinished
+    } else if state.resolved {
+        SeedSubdivOutcome::Resolved {
+            boundaries: state.boundaries,
+        }
+    } else {
+        SeedSubdivOutcome::CertifiedEmpty
+    };
+    (outcome, state.census)
+}
+
+/// FIRST-1: one recursion step on a gated child box, carrying this chain's
+/// per-chain first-order state.
+#[allow(clippy::too_many_arguments)]
+fn first_order_recurse(
+    cell: &Box4,
+    depth: u32,
+    roots: &[Box4],
+    budget: FirstOrderBudget,
+    chain: &mut FirstOrderChain,
+    gate: &mut impl FnMut(&Box4, u32) -> (SeedGateVerdict, BoundaryOutcome, FirstOrderMargin),
+    state: &mut SeedSubdivState,
+) {
+    if state.census.children >= SCT_SEED_SUBDIV_MAX_CHILDREN {
+        state.census.child_ceiling += 1;
+        state.census.unfinished += 1;
+        state.unfinished = true;
+        return;
+    }
+    state.census.children += 1;
+    state.census.gate_calls += 1;
+    let (verdict, boundary, margin) = gate(cell, depth);
+    ledger_observe_leaf(cell, &boundary);
+    let first_order = chain.observe(depth, box_width4(cell), margin, budget);
+    state.census.first_order_consults += 1;
+    match verdict {
+        SeedGateVerdict::NoCurve => state.census.certified_empty += 1,
+        SeedGateVerdict::TraceReady { .. } => {
+            state.census.resolved += 1;
+            state.resolved = true;
+            state.boundaries.push((*cell, boundary));
+        }
+        SeedGateVerdict::Unresolved => {
+            state.census.unfinished += 1;
+            state.unfinished = true;
+        }
+        SeedGateVerdict::Subdivide => match first_order {
+            FirstOrderOutcome::Continue => {
+                let (low, high, shifted) = shifted_split(cell, roots);
+                if shifted {
+                    state.census.split_shifts += 1;
+                }
+                state.census.subdivisions += 1;
+                let mut low_chain = *chain;
+                let mut high_chain = *chain;
+                first_order_recurse(&low, depth + 1, roots, budget, &mut low_chain, gate, state);
+                first_order_recurse(
+                    &high,
+                    depth + 1,
+                    roots,
+                    budget,
+                    &mut high_chain,
+                    gate,
+                    state,
+                );
+            }
+            FirstOrderOutcome::FirstOrderUnresolved => {
+                state.census.first_order_unresolved += 1;
+                state.census.unfinished += 1;
+                state.first_order_unresolved = true;
+                state.unfinished = true;
+            }
+            FirstOrderOutcome::NodeBudget => {
+                state.census.node_ceiling += 1;
+                state.census.unfinished += 1;
+                state.unfinished = true;
+            }
+            FirstOrderOutcome::MinWidth => {
+                state.census.width_ceiling += 1;
+                state.census.unfinished += 1;
+                state.unfinished = true;
+            }
+            FirstOrderOutcome::DepthBudget => {
+                state.census.depth_ceiling += 1;
+                state.census.unfinished += 1;
+                state.unfinished = true;
+            }
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------
