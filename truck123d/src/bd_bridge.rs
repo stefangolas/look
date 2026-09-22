@@ -10660,11 +10660,14 @@ pub mod membership {
     // -- outward-rounded interval discipline (inari-style) -------------------
 
     /// A closed interval with outward-rounded endpoints. The only numeric
-    /// shape the crossing loop reasons over.
+    /// shape the crossing loop reasons over. Public so the LOCAL-1 route
+    /// suite can exercise the restricted evaluation route directly.
     #[derive(Debug, Clone, Copy)]
-    struct Iv {
-        lo: f64,
-        hi: f64,
+    pub struct Iv {
+        /// The outward-rounded lower endpoint.
+        pub lo: f64,
+        /// The outward-rounded upper endpoint.
+        pub hi: f64,
     }
 
     impl Iv {
@@ -10800,8 +10803,11 @@ pub mod membership {
     /// geometry helpers take their exact polynomial fast path; a rational row
     /// (the certified positive-weight carrier of FHC-G1) carries its weight
     /// channel and every helper evaluates the homogeneous `A / W` form.
+    ///
+    /// Public (opaque) so the LOCAL-1 restricted-route suite can construct
+    /// fixtures through [`patch_from_nets`].
     #[derive(Clone)]
-    struct Patch {
+    pub struct Patch {
         rows: usize,
         cols: usize,
         data: Vec<[f64; 3]>,
@@ -10811,7 +10817,7 @@ pub mod membership {
 
     impl Patch {
         /// Whether every weight is exactly one (the polynomial fast path).
-        fn unit_weight(&self) -> bool {
+        pub fn unit_weight(&self) -> bool {
             self.weights.iter().all(|w| *w == 1.0)
         }
 
@@ -10924,6 +10930,38 @@ pub mod membership {
         })
     }
 
+    /// LOCAL-1: builds a patch from raw row-major numerator/weight nets. The
+    /// public (opaque) constructor the restricted-route suite uses; it applies
+    /// the same finite/positive validation as [`parse_rational_patch`] and
+    /// returns `None` on a malformed or non-positive weight net.
+    pub fn patch_from_nets(
+        rows: usize,
+        cols: usize,
+        data: Vec<[f64; 3]>,
+        weights: Vec<f64>,
+        orientation: f64,
+    ) -> Option<Patch> {
+        if rows < 2 || cols < 2 || data.len() != rows * cols || weights.len() != rows * cols {
+            return None;
+        }
+        if !orientation.is_finite() || orientation == 0.0 {
+            return None;
+        }
+        if !data.iter().all(|a| a.iter().all(|c| c.is_finite())) {
+            return None;
+        }
+        if !weights.iter().all(|w| w.is_finite() && *w > 0.0) {
+            return None;
+        }
+        Some(Patch {
+            rows,
+            cols,
+            data,
+            weights,
+            orientation,
+        })
+    }
+
     /// The coordinate-wise enclosure of the numerator net `A` over the
     /// parameter box `u x v` (the interval-Bernstein sum `sum B_i(u) B_j(v)
     /// A_ij`).
@@ -10985,7 +11023,8 @@ pub mod membership {
     /// the homogeneous quotient `A / W` (the certified positive weight hull
     /// divides outward; a hull straddling zero yields the universal interval
     /// rather than a guess).
-    fn patch_range(patch: &Patch, u: Iv, v: Iv) -> ([f64; 3], [f64; 3]) {
+    pub fn patch_range(patch: &Patch, u: Iv, v: Iv) -> ([f64; 3], [f64; 3]) {
+        census_patch(patch);
         let a = numerator_range(patch, u, v);
         if patch.unit_weight() {
             return ([a[0].lo, a[1].lo, a[2].lo], [a[0].hi, a[1].hi, a[2].hi]);
@@ -11130,7 +11169,7 @@ pub mod membership {
     /// The interval enclosure of `dP/du` over `u x v`. A unit-weight patch is
     /// the numerator derivative; a rational patch is the quotient-rule form
     /// `(A_u - P W_u) / W`.
-    fn patch_derivative_u(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+    pub fn patch_derivative_u(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
         let au = numerator_derivative_u(patch, u, v);
         if patch.unit_weight() {
             return au;
@@ -11230,7 +11269,7 @@ pub mod membership {
 
     /// The interval enclosure of `dP/dv` over `u x v` (the quotient-rule form
     /// `(A_v - P W_v) / W` on a rational patch).
-    fn patch_derivative_v(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+    pub fn patch_derivative_v(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
         let av = numerator_derivative_v(patch, u, v);
         if patch.unit_weight() {
             return av;
@@ -14916,8 +14955,9 @@ pub mod membership {
 
     /// Evaluates the patch at `(u, v)` (used for the clear-cell witness). A
     /// rational patch evaluates `A / W` (the certified positive weight makes
-    /// the quotient finite on the admitted domain).
-    fn patch_eval(patch: &Patch, u: f64, v: f64) -> [f64; 3] {
+    /// the quotient finite on the admitted domain). Public for the LOCAL-1
+    /// route suite's point probes.
+    pub fn patch_eval(patch: &Patch, u: f64, v: f64) -> [f64; 3] {
         let a = patch_numerator_eval(patch, u, v);
         if patch.unit_weight() {
             return a;
@@ -17546,7 +17586,6 @@ pub mod membership {
     }
 
     /// The interval enclosure of the numerator second derivative `d2A/du2`.
-    #[cfg(not(test))]
     fn numerator_second_uu(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
         let mut acc = [Iv::point(0.0); 3];
         if patch.rows < 3 {
@@ -17585,7 +17624,6 @@ pub mod membership {
     }
 
     /// The interval enclosure of the numerator second derivative `d2A/dv2`.
-    #[cfg(not(test))]
     fn numerator_second_vv(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
         let mut acc = [Iv::point(0.0); 3];
         if patch.cols < 3 {
@@ -17625,7 +17663,6 @@ pub mod membership {
 
     /// The interval enclosure of the numerator mixed second derivative
     /// `d2A/du dv`.
-    #[cfg(not(test))]
     fn numerator_second_uv(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
         let mut acc = [Iv::point(0.0); 3];
         if patch.rows < 2 || patch.cols < 2 {
@@ -17670,7 +17707,6 @@ pub mod membership {
 
     /// The scalar interval enclosure of the weight second derivative
     /// `d2W/du2`.
-    #[cfg(not(test))]
     fn weight_second_uu(patch: &Patch, u: Iv, v: Iv) -> Iv {
         let mut acc = Iv::point(0.0);
         if patch.rows < 3 {
@@ -17707,7 +17743,6 @@ pub mod membership {
 
     /// The scalar interval enclosure of the weight second derivative
     /// `d2W/dv2`.
-    #[cfg(not(test))]
     fn weight_second_vv(patch: &Patch, u: Iv, v: Iv) -> Iv {
         let mut acc = Iv::point(0.0);
         if patch.cols < 3 {
@@ -17744,7 +17779,6 @@ pub mod membership {
 
     /// The scalar interval enclosure of the weight mixed second derivative
     /// `d2W/du dv`.
-    #[cfg(not(test))]
     fn weight_second_uv(patch: &Patch, u: Iv, v: Iv) -> Iv {
         let mut acc = Iv::point(0.0);
         if patch.rows < 2 || patch.cols < 2 {
@@ -17785,7 +17819,6 @@ pub mod membership {
     }
 
     /// The quotient-rule second derivative `(a2 - cross - p w2) / w`.
-    #[cfg(not(test))]
     fn rational_second(a2: Iv, cross: Iv, p_w2: Iv, w: Iv) -> Iv {
         a2.sub(cross).sub(p_w2).div(w).unwrap_or(Iv {
             lo: f64::NEG_INFINITY,
@@ -17793,10 +17826,352 @@ pub mod membership {
         })
     }
 
+    // ---------------------------------------------------------------------
+    // LOCAL-1 (TOPO-LOCAL-A): the restricted (sub-net) evaluation route.
+    //
+    // The global route evaluates the interval Bernstein basis over the queried
+    // sub-interval against the full coefficient net (the classical loose
+    // bound). The restricted route performs the exact two-sided de Casteljau
+    // restriction onto the queried box (`child_net`) and takes the convex hull
+    // of the sub-net -- the tight bound the hull path already uses. The
+    // kernel-parametric extraction radius `epsilon = ((1+eta)^d - 1) M`
+    // (theory Theorem 1.3) widens every returned interval outward.
+    // ---------------------------------------------------------------------
+
+    /// LOCAL-1: the route toggle. `true` = the production restricted route.
+    pub const SEED_RESTRICTED_ROUTE: bool = true;
+
+    /// LOCAL-1: the per-level relative rounding `eta` of the `blossom` de
+    /// Casteljau kernel. Each level computes `(1 - t)`, two correctly-rounded
+    /// products and one sum: four binary64 roundings (no FMA contraction is
+    /// assumed, and `1 - t` is not Sterbenz-exact in general), so
+    /// `eta = 4 u` with `u = 2^-53 = f64::EPSILON / 2`.
+    pub const RESTRICT_ETA: f64 = 4.0 * (f64::EPSILON / 2.0);
+
+    /// LOCAL-1: the evaluation-route counters (diagnostics only, never a
+    /// verdict input). `net_products` is the coefficient-product flop check (a
+    /// restricted net has the same coefficient count as the full one);
+    /// `restrict_passes` counts the exact de Casteljau restrictions.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct LocalEvalCensus {
+        /// Coefficient products evaluated on the active route.
+        pub net_products: u64,
+        /// Exact de Casteljau restrict passes performed.
+        pub restrict_passes: u64,
+    }
+
+    thread_local! {
+        static LOCAL_EVAL_CENSUS: std::cell::Cell<LocalEvalCensus> =
+            const { std::cell::Cell::new(LocalEvalCensus { net_products: 0, restrict_passes: 0 }) };
+    }
+
+    /// LOCAL-1: zero the active thread's route counters.
+    pub fn reset_local_eval_census() {
+        LOCAL_EVAL_CENSUS.with(|slot| slot.set(LocalEvalCensus::default()));
+    }
+
+    /// LOCAL-1: the active thread's route counters.
+    pub fn local_eval_census() -> LocalEvalCensus {
+        LOCAL_EVAL_CENSUS.with(|slot| slot.get())
+    }
+
+    fn census_products(count: u64) {
+        LOCAL_EVAL_CENSUS.with(|slot| {
+            let mut value = slot.get();
+            value.net_products = value.net_products.saturating_add(count);
+            slot.set(value);
+        });
+    }
+
+    fn census_restrict() {
+        LOCAL_EVAL_CENSUS.with(|slot| {
+            let mut value = slot.get();
+            value.restrict_passes = value.restrict_passes.saturating_add(1);
+            slot.set(value);
+        });
+    }
+
+    /// LOCAL-1: one route-independent coefficient-product census step.
+    fn census_patch(patch: &Patch) {
+        census_products((patch.rows.saturating_mul(patch.cols)) as u64);
+    }
+
+    /// LOCAL-1: the total de Casteljau level count of one tensor restriction (a
+    /// `p`-level u-pass followed by a `q`-level v-pass).
+    pub fn restrict_levels(rows: usize, cols: usize) -> usize {
+        rows.saturating_sub(1) + cols.saturating_sub(1)
+    }
+
+    /// LOCAL-1: the per-coordinate maximum root-net magnitude `M`. Restriction
+    /// coefficients are convex combinations of the root coefficients, so this
+    /// bounds them.
+    pub fn root_magnitude(patch: &Patch) -> [f64; 3] {
+        let mut m = [0.0_f64; 3];
+        for a in &patch.data {
+            for (axis, value) in m.iter_mut().enumerate() {
+                *value = value.max(a[axis].abs());
+            }
+        }
+        m
+    }
+
+    /// LOCAL-1: the kernel-parametric extraction radius
+    /// `epsilon = ((1+eta)^d - 1) M` (theory Theorem 1.3), rounded outward.
+    pub fn extraction_epsilon(levels: usize, m: f64) -> f64 {
+        let factor = (1.0 + RESTRICT_ETA).powi(levels as i32) - 1.0;
+        up(factor * m)
+    }
+
+    /// LOCAL-1 audit (a): the queried parameter box widened outward by one ULP,
+    /// so the restricted de Casteljau box CONTAINS the queried box (theory
+    /// Definition 1.1).
+    fn outward_cell(u: Iv, v: Iv) -> ParamCell {
+        ParamCell {
+            u_lo: down(u.lo),
+            u_hi: up(u.hi),
+            v_lo: down(v.lo),
+            v_hi: up(v.hi),
+        }
+    }
+
+    /// The universal (whole-line) interval.
+    fn universal_iv() -> Iv {
+        Iv {
+            lo: f64::NEG_INFINITY,
+            hi: f64::INFINITY,
+        }
+    }
+
+    /// LOCAL-1: the tight restricted patch range. Audit (a) widens the box;
+    /// audit (b) restricts from the root net ([`child_net`]) directly, never a
+    /// chained parent net; audit (c) refuses a rational patch whose restricted
+    /// weight can reach zero (`min w - epsilon <= 0`) with the universal
+    /// interval.
+    pub fn restricted_patch_range(patch: &Patch, u: Iv, v: Iv) -> ([f64; 3], [f64; 3]) {
+        let cell = outward_cell(u, v);
+        let levels = restrict_levels(patch.rows, patch.cols);
+        if !patch.unit_weight() {
+            let w = child_weight_net(patch, &cell);
+            let mw = patch.weights.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
+            let eps_w = extraction_epsilon(levels, mw);
+            let wmin = w.iter().copied().fold(f64::INFINITY, f64::min);
+            if !(wmin - eps_w > 0.0) {
+                return ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
+            }
+            // The rational tightening is the landed cleared route; return the
+            // sound global enclosure after the positive-weight audit.
+            return patch_range(patch, u, v);
+        }
+        census_restrict();
+        census_patch(patch);
+        let (lo, hi) = control_range(patch, &cell);
+        let m = root_magnitude(patch);
+        let mut out_lo = [0.0_f64; 3];
+        let mut out_hi = [0.0_f64; 3];
+        for axis in 0..3 {
+            let eps = extraction_epsilon(levels, m[axis]);
+            out_lo[axis] = down(lo[axis] - eps);
+            out_hi[axis] = up(hi[axis] + eps);
+        }
+        (out_lo, out_hi)
+    }
+
+    /// LOCAL-1: the tight restricted `dP/du` enclosure. The restricted net's
+    /// local derivative hull is divided by the box width (the chain rule) with
+    /// the theory radius `2 p epsilon / width`.
+    pub fn restricted_patch_derivative_u(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+        if !patch.unit_weight() {
+            return patch_derivative_u(patch, u, v);
+        }
+        let cell = outward_cell(u, v);
+        let width = cell.u_hi - cell.u_lo;
+        if !(width > 0.0) {
+            return [universal_iv(); 3];
+        }
+        census_restrict();
+        census_patch(patch);
+        let levels = restrict_levels(patch.rows, patch.cols);
+        let m = root_magnitude(patch);
+        let p = patch.rows.saturating_sub(1) as f64;
+        let (dlo, dhi) = derivative_range_u(patch, &cell);
+        std::array::from_fn(|axis| {
+            let eps = extraction_epsilon(levels, m[axis]);
+            let radius = 2.0 * p * eps / width;
+            Iv {
+                lo: down(dlo[axis] / width - radius),
+                hi: up(dhi[axis] / width + radius),
+            }
+        })
+    }
+
+    /// LOCAL-1: the tight restricted `dP/dv` enclosure (the v-axis mirror).
+    pub fn restricted_patch_derivative_v(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {
+        if !patch.unit_weight() {
+            return patch_derivative_v(patch, u, v);
+        }
+        let cell = outward_cell(u, v);
+        let width = cell.v_hi - cell.v_lo;
+        if !(width > 0.0) {
+            return [universal_iv(); 3];
+        }
+        census_restrict();
+        census_patch(patch);
+        let levels = restrict_levels(patch.rows, patch.cols);
+        let m = root_magnitude(patch);
+        let q = patch.cols.saturating_sub(1) as f64;
+        let (dlo, dhi) = derivative_range_v(patch, &cell);
+        std::array::from_fn(|axis| {
+            let eps = extraction_epsilon(levels, m[axis]);
+            let radius = 2.0 * q * eps / width;
+            Iv {
+                lo: down(dlo[axis] / width - radius),
+                hi: up(dhi[axis] / width + radius),
+            }
+        })
+    }
+
+    /// LOCAL-1: the hull of the `mode`-th second-difference control net of
+    /// `net` over its own unit square (`0 = uu`, `1 = uv`, `2 = vv`).
+    fn second_difference_range(
+        net: &[[f64; 3]],
+        rows: usize,
+        cols: usize,
+        mode: u8,
+    ) -> ([f64; 3], [f64; 3]) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let at = |i: usize, j: usize| net.get(i * cols + j).copied().unwrap_or([0.0; 3]);
+        let update = |lo: &mut [f64; 3], hi: &mut [f64; 3], value: [f64; 3]| {
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(value[axis]);
+                hi[axis] = hi[axis].max(value[axis]);
+            }
+        };
+        match mode {
+            0 => {
+                if rows < 3 {
+                    return ([0.0; 3], [0.0; 3]);
+                }
+                let f = ((rows - 1) * (rows - 2)) as f64;
+                for i in 0..(rows - 2) {
+                    for j in 0..cols {
+                        let a = at(i, j);
+                        let b = at(i + 1, j);
+                        let c = at(i + 2, j);
+                        update(
+                            &mut lo,
+                            &mut hi,
+                            std::array::from_fn(|k| f * (c[k] - 2.0 * b[k] + a[k])),
+                        );
+                    }
+                }
+            }
+            1 => {
+                if rows < 2 || cols < 2 {
+                    return ([0.0; 3], [0.0; 3]);
+                }
+                let f = ((rows - 1) * (cols - 1)) as f64;
+                for i in 0..(rows - 1) {
+                    for j in 0..(cols - 1) {
+                        let a = at(i, j);
+                        let b = at(i + 1, j);
+                        let c = at(i, j + 1);
+                        let d = at(i + 1, j + 1);
+                        update(
+                            &mut lo,
+                            &mut hi,
+                            std::array::from_fn(|k| f * (d[k] - c[k] - b[k] + a[k])),
+                        );
+                    }
+                }
+            }
+            _ => {
+                if cols < 3 {
+                    return ([0.0; 3], [0.0; 3]);
+                }
+                let f = ((cols - 1) * (cols - 2)) as f64;
+                for i in 0..rows {
+                    for j in 0..(cols - 2) {
+                        let a = at(i, j);
+                        let b = at(i, j + 1);
+                        let c = at(i, j + 2);
+                        update(
+                            &mut lo,
+                            &mut hi,
+                            std::array::from_fn(|k| f * (c[k] - 2.0 * b[k] + a[k])),
+                        );
+                    }
+                }
+            }
+        }
+        (lo, hi)
+    }
+
+    /// LOCAL-1: the tight restricted patch Hessian
+    /// `[[P_uu, P_uv], [P_uv, P_vv]]` per component over `u x v`, from the
+    /// restricted net's second-difference control hulls divided by the box
+    /// widths squared with the theory radii `4 p(p-1) eps / w^2`,
+    /// `4 p q eps / (wu wv)`, `4 q(q-1) eps / w^2`.
+    pub fn restricted_patch_hessian(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {
+        let universal = || [[universal_iv(); 2]; 2];
+        if !patch.unit_weight() {
+            return std::array::from_fn(|_| universal());
+        }
+        let cell = outward_cell(u, v);
+        let du = cell.u_hi - cell.u_lo;
+        let dv = cell.v_hi - cell.v_lo;
+        if !(du > 0.0) || !(dv > 0.0) {
+            return std::array::from_fn(|_| universal());
+        }
+        census_restrict();
+        census_patch(patch);
+        let rows = patch.rows;
+        let cols = patch.cols;
+        let net = child_net(patch, &cell);
+        let (uulo, uuhi) = second_difference_range(&net, rows, cols, 0);
+        let (uvlo, uvhi) = second_difference_range(&net, rows, cols, 1);
+        let (vvlo, vvhi) = second_difference_range(&net, rows, cols, 2);
+        let p = rows.saturating_sub(1) as f64;
+        let q = cols.saturating_sub(1) as f64;
+        let levels = restrict_levels(rows, cols);
+        let m = root_magnitude(patch);
+        let d2u = du * du;
+        let d2v = dv * dv;
+        let duv = du * dv;
+        std::array::from_fn(|axis| {
+            let eps = extraction_epsilon(levels, m[axis]);
+            let ruu = 4.0 * p * (p - 1.0) * eps / d2u;
+            let ruv = 4.0 * p * q * eps / duv;
+            let rvv = 4.0 * q * (q - 1.0) * eps / d2v;
+            let uu = Iv {
+                lo: down(uulo[axis] / d2u - ruu),
+                hi: up(uuhi[axis] / d2u + ruu),
+            };
+            let uv = Iv {
+                lo: down(uvlo[axis] / duv - ruv),
+                hi: up(uvhi[axis] / duv + ruv),
+            };
+            let vv = Iv {
+                lo: down(vvlo[axis] / d2v - rvv),
+                hi: up(vvhi[axis] / d2v + rvv),
+            };
+            [[uu, uv], [uv, vv]]
+        })
+    }
+
     /// The interval enclosure of the patch second derivatives
-    /// `[[P_uu, P_uv], [P_uv, P_vv]]` per component over `u x v`.
-    #[cfg(not(test))]
-    fn patch_hessian(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {
+    /// `[[P_uu, P_uv], [P_uv, P_vv]]` per component over `u x v`. LOCAL-1: the
+    /// production default routes unit-weight patches through the restricted
+    /// sub-net route; [`patch_hessian_global`] is the always-global fallback.
+    pub fn patch_hessian(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {
+        if SEED_RESTRICTED_ROUTE && patch.unit_weight() {
+            return restricted_patch_hessian(patch, u, v);
+        }
+        patch_hessian_global(patch, u, v)
+    }
+
+    /// The full-net (global) interval Hessian over `u x v`.
+    pub fn patch_hessian_global(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {
         let auu = numerator_second_uu(patch, u, v);
         let auv = numerator_second_uv(patch, u, v);
         let avv = numerator_second_vv(patch, u, v);
@@ -17839,15 +18214,36 @@ pub mod membership {
             [p[0] - q[0], p[1] - q[1], p[2] - q[2]]
         }
         fn residual_interval(&self, b: &[[f64; 2]; 4]) -> [[f64; 2]; 3] {
-            let (p_lo, p_hi) = patch_range(self.p, iv_box(b[0]), iv_box(b[1]));
-            let (q_lo, q_hi) = patch_range(self.q, iv_box(b[2]), iv_box(b[3]));
+            // LOCAL-1: the restricted route is the production default; the
+            // global route stays runnable for the differential and audits.
+            let (p_lo, p_hi) = if SEED_RESTRICTED_ROUTE {
+                restricted_patch_range(self.p, iv_box(b[0]), iv_box(b[1]))
+            } else {
+                patch_range(self.p, iv_box(b[0]), iv_box(b[1]))
+            };
+            let (q_lo, q_hi) = if SEED_RESTRICTED_ROUTE {
+                restricted_patch_range(self.q, iv_box(b[2]), iv_box(b[3]))
+            } else {
+                patch_range(self.q, iv_box(b[2]), iv_box(b[3]))
+            };
             std::array::from_fn(|axis| [down(p_lo[axis] - q_hi[axis]), up(p_hi[axis] - q_lo[axis])])
         }
         fn jacobian(&self, b: &[[f64; 2]; 4]) -> [[[f64; 2]; 4]; 3] {
-            let pu = patch_derivative_u(self.p, iv_box(b[0]), iv_box(b[1]));
-            let pv = patch_derivative_v(self.p, iv_box(b[0]), iv_box(b[1]));
-            let qu = patch_derivative_u(self.q, iv_box(b[2]), iv_box(b[3]));
-            let qv = patch_derivative_v(self.q, iv_box(b[2]), iv_box(b[3]));
+            let (pu, pv, qu, qv) = if SEED_RESTRICTED_ROUTE {
+                (
+                    restricted_patch_derivative_u(self.p, iv_box(b[0]), iv_box(b[1])),
+                    restricted_patch_derivative_v(self.p, iv_box(b[0]), iv_box(b[1])),
+                    restricted_patch_derivative_u(self.q, iv_box(b[2]), iv_box(b[3])),
+                    restricted_patch_derivative_v(self.q, iv_box(b[2]), iv_box(b[3])),
+                )
+            } else {
+                (
+                    patch_derivative_u(self.p, iv_box(b[0]), iv_box(b[1])),
+                    patch_derivative_v(self.p, iv_box(b[0]), iv_box(b[1])),
+                    patch_derivative_u(self.q, iv_box(b[2]), iv_box(b[3])),
+                    patch_derivative_v(self.q, iv_box(b[2]), iv_box(b[3])),
+                )
+            };
             std::array::from_fn(|row| {
                 [
                     iv_pair(pu[row]),
