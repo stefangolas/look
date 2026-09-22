@@ -3,58 +3,123 @@
 Rewritten at the end of every session. The **volatile** part - everything
 from "Where we are" through "The parallelism picture" - is capped at ~120
 lines and must be rewritten each time. "Traps" and everything below it is
-**stable and accumulates**: entries are added when something costs a
-session and removed only when they stop being true, never for length. If
-you are picking this up cold, read **this file, then
+**stable and accumulates**: entries are added when something costs a session
+and removed only when they stop being true, never for length. If you are
+picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
+Updated 2026-09-22 morning, handoff to a fresh session (HEAD 6f5d5be0 on
+integration/kernel-bg; owner away, theories for the contingent packets return
+later).
 
-Updated 2026-09-21 morning, session handoff (HEAD ~aae98fc3 + E5 in flight; operator RUNNING with full privileges).
+## HANDLE FIRST (in order)
 
-**Read `docs/EXCLUSION_FIRST_BUILD_SPEC.md` FIRST (spine; section 6.4 amended - Wave II/III/IV ship WITHOUT readout gating, owner directive), then the SSI theorem spec (owner, 2026-09-20 - the theory spine; addendum B obligations audit-reconciled), then this file's traps. The operator is ADJUDICATING (full charter) - pause it with loop/RUNNER_DISABLED, not OPERATOR_DISABLED (dual-purpose sentinel trap, see traps).**
+1. **THE HEARTBEAT WEDGE - diagnose before trusting the loop.** The heartbeat
+   (powershell 24820) wedged 2026-09-21 21:34 -> 2026-09-22 08:31 inside its
+   `dispatch_ready` child (grandchild python at 0.1 CPU - a lock/lease wait,
+   NOT work; 11 hours, zero cycles, zero dispatches overnight). Killed the
+   children (36368/18256); the heartbeat resumed (cycles 08:32:21 + 08:42:33
+   logged). The wedge class is NEW and UNDIAGNOSED: dispatch_ready hung
+   inside its own cycle - prime suspects: the gen_packet --check anchor
+   pipeline (git-bash greps), a cargoq-wait lease, or a PACKETS.jsonl lock.
+   On takeover: check 24820 is alive and a cycle is < 12 min old
+   (`Select-String "^=====" loop\dispatch_heartbeat.log | select -last 1`);
+   if wedged again, kill ONLY the python children of 24820 (never the ps
+   itself) and check `loop/claims/` for lease litter (the 50-min age-out
+   trap). Consider a watchdog for the heartbeat itself.
+2. **TOPO-3-LEDGER is READY + DISPATCHABLE** (packet authored, lint clean,
+   re-anchored at 6f5d5be0 after an H-8 stale-claims failure - my first
+   anchor draft pointed at the worker's deliverables; anchors verify the
+   SUBSTRATE). The next live heartbeat cycle should dispatch it to a slot.
+   On completion: adjudicate per the packet's stop conditions
+   (completeness_violation / certified_shrink / parity_drift / scope 500).
+3. **BOOKKEEPING DEBT: TOPO-1's LEDGER.jsonl row was NEVER APPENDED** (the
+   row flip + note went in at dff8396a; the ledger entry did not). Append it
+   (verdict ACCEPTED, commit 33a16377, merge 9d13c900, main-session diff per
+   owner directive) before anything else touches the ledger.
+4. After TOPO-3 lands: TOPO-5-SUBDIV-DESIGN dispatches (packet authored, id
+   aligned, BLOCKED on TOPO-3 for the characteristic.rs write set). After
+   TOPO-5 lands: **run the acceptance rows** (f1/monocoque + f1/engine_cover
+   via census_row_driver.py, ids TOPO5-ACCEPT-*) - the owner directive is
+   acceptance AFTER landing, never before (I ran them prematurely once
+   already; the TOPO1-ACCEPT-* JSONs are now the BEFORE baseline).
+5. Owner returns with worked theories for TOPO-2/4/6 (all BLOCKED, all
+   re-scoped - see the row notes).
 
-## Wave board (exclusion-first program, 15 packets)
+## Where we are
 
-- **LANDED (5):** W1 mechanical eval (7efa06b6 - psi dedup/basis reuse/grid hoist/route reorder, byte-identical verdict battery), W2 G2' histogram (2f3ad961 - separation_certificate finally wired; adaptive complete-cover depth), T2-STRENGTHEN (cdd97284 - the strong Bernstein-hull NLT evaluation live in loop_free_prune via the hull_prune SEAM, forced by the #[path] harness architecture), HULL-GATE (a6737470 - **the certified front gate is LIVE**: pairs exit before the 4D system/leaf cover/seed/dovetail), SIGMA-MIN (adcd74e0 - **LANDED BY THE OPERATOR** with full merged-HEAD evidence in the merge message; the 3x4 rank-margin adapter).
-- **IN FLIGHT:** E5-TRANSPLANT (slot 2 - depth-2 tightened exclusion into the leaf arm).
-- **QUEUED (all authored, lint clean):** W3-A3-ABSENCE (ABSORBED S1's frozen counter contract - implement nodes_pruned_certified/nodes_dropped_at_floor/exhaustive()/nlt counters/absence_certificate per the original S1 packet text; soundness obligation: exhaustiveness exists before absence gates anything) -> W3-CONTRACTION (the one genuine build - iterated interval-Newton domain contraction, containment property-tested, radius ladder stays DEAD per A2) -> W3-FACE-MEMO -> Wave IV: SCT-CONE (projective form - the cone IS the interval box of the four alternating 3x3 minors, NO normalization, scale-invariant sign test), RADIUS-SELECT, CERT-ATLAS.
-- **DEFERRED:** LP-W4-BASELINE-REANCHOR (BLOCKED until the last landing - see traps for the three defects it owns).
-- **SUPERSEDED:** S1 (owner directive - dropped as a gate; behavior-neutral diff proven by base-revert; contract absorbed).
+**The exclusion-first wave (15 packets) is COMPLETE** - all landed, composed
+battery green (279+ binaries; the 19 corpus-layer panics are classified:
+6 env NotFound, 4 REANCHOR constant drift, 9 recorded-outcome drift; see
+docs/EXCLUSION_FIRST_WAVE_END_READOUT.md). multi_contour_sections hangs
+0-CPU at composed HEAD - the booked REANCHOR defect, confirmed live; SKIP it
+in any battery.
 
-## HANDLE FIRST next session
+**TOPO-SEED-1** (the monocoque/engine_cover speedup, owner theory revision
+2026-09-21) is the active program:
 
-1. **Adjudicate E5 when it finishes** (slot 2): RESULT, merged-HEAD scoped check (check -p truck123d --all-targets + its suite), merge --no-ff, row DONE. Then A3 dispatches (the 4x lever).
-2. The chain runs through the OPERATOR (running, full privileges, 20-min cycles). Spot-check its landings: the merge messages carry the evidence set; OPERATOR_ESCALATIONS holds anything it parked. Pause = touch loop/RUNNER_DISABLED (the watchdog revive honors it; the runner must also be killed - it loops regardless of the sentinel).
-3. **CONTRACTION and SCT-CONE are the two hard packets** (novel algorithms): stop-condition round trips there are NORMAL (instrumented, revert, tree green), not failures. SCT-CONE's hardest sub-problem is already deleted (projective form - no normalization step).
-4. **After the last landing: LP-W4-BASELINE-REANCHOR** (the three defects below) + the wave-end composed battery + the phi/G5 readout on one corpus census (hull_sep histogram is live; A3's counters land with A3). Owner directive: the readout does NOT gate shipping - it prices the deferred decisions and validates the cost model.
-5. **Threading: physical-cores default is LIVE** (census_row_driver derives 10 via psutil, caller override wins). The wave-end census at the composed HEAD is the validation of the 16-logical thrash question - if heavy pairs regress, drop the default and root-cause; the mechanism was never identified.
-6. nextest v0.9.145 installed. NOT yet wired: V5's parsers are cargo-test-coupled (stream-position pairing); a nextest switch is a booked harness task with the watch-it-fail ritual. nextest.toml not yet written.
+- **TOPO-1-WIRING LANDED** (9d13c900): the SCT B4 gate wired before the
+  direction dovetail (NoCurve -> the A3 certified-empty channel; k=1/
+  Subdivide/Unresolved counted + dovetail byte-identical), leaf Jacobian
+  through the atlas `DerivativeBounds` fact, 5 routing counters + bd_bridge
+  mirror/merge + `sct_route_diag` in both arms, `cfg(not(test))` harness
+  compat. Gates: fmt/check/clippy/sct_suite 19-19/lib 90-90/spines green.
+- **MEASURED (the TOPO1-ACCEPT record, premature as a wall-time acceptance
+  but the premise-failure census we needed): cone_k0=0, cone_k1=0,
+  cone_subdivide=13, dovetail_entered=13 on monocoque's consulted leaves -
+  EVERY leaf is first-order-inconclusive (candidate 5: 6/6 leaves
+  Subdivide). TOPO-5's seed-local subdivision is the fix path; the diag
+  does NOT yet record WHICH premise slug fails (add it when touching the
+  gate).**
+- **Owner theory revision (authoritative, re-sequenced into the rows)**:
+  k_X = b_X/2 under the gate premises makes the topology combinatorial over
+  certified face roots. TOPO-3 = union-find over face roots (no numerical
+  work; cycles automatic; the global Lemma-4 parity invariant is the
+  completeness check). TOPO-5 = seed-local subdivision (a), weakly dominant,
+  3/8-5/8 split shift for FaceKey stability. TOPO-2 (directed slice)
+  DEMOTED to lazy geometry production; TOPO-4 (degree) = a parity formula,
+  likely never needed; TOPO-6 (tangency) = near-tangency only, exact
+  tangency is UNCERTIFIABLE by interval signs -> provenance terminals
+  (FaceProvenance) or typed refusal. OPEN DETAIL in TOPO-3: edge/corner
+  root dedup (codim-2 crossings emit two vertices for one geometric point;
+  incident count 4 not 2).
+- Docs: docs/TOPO_SEED_1_INTEGRATION_MAP.md (case-by-case code binding),
+  docs/TOPO_SEED_1_PROBLEM_STATEMENTS.md (the offline-work statements),
+  docs/BRIDGE_DECOMPOSITION_SPEC.md (the BD program, NOT row-registered).
 
-## The S1 saga - what it taught (the session's real product)
+## Machine facts
 
-The verify failed 7 times: machine OOM, owner Escapes (2), a 90-min fuse mid-execution, a false REJECT from a poisoned baseline cache, one silent death. S1's diff was proven INNOCENT by the base-revert experiment (revert the packet's two production files at the slot wt, cdylib byte-size proves the rebuild, fresh-process isolation, identical failures at base). The 8 corpus-volume failures are PRE-EXISTING at base: stale recorded constants (2026-09-13/14) + **cross-process volume NONDETERMINISM** (~2 ULP spread at identical code; two runs agree with each other and disagree with a 2 AM baseline cache of unknown provenance - prime suspect: HashMap iteration order in the volume sum) + multi_contour_sections NEVER completing (a corpus-row 2N census inside a unit test with NO ceiling - the program's own disease in miniature; the levers fix it as a side effect, or a typed envelope amendment does).
+Sleep/hibernate DISABLED (AC timeout 0). RAM ~5-6 GB free, disk ~14.8 GB
+(the pagefile grew ~9 GB during the wave-end battery - a reboot is the
+reclaim of last resort). Heartbeat/watchdog/cargoq alive (pids 24820;
+5920+33224; 30404+12348 - PyManager python.exe is a LAUNCHER, the real
+interpreter is its child). cargoq FIFO is the serialization point. The
+acceptance release build goes to ROOT target (the driver's cargo call is
+direct, not via cargoq).
 
 ## Traps paid THIS session (in addition to the doctrine above)
 
-- **OPERATOR_DISABLED was dual-purpose** (loop gate AND runner-revive kill switch): restarting the loop re-armed a broken runner 3x. Fixed: dedicated loop/RUNNER_DISABLED sentinel (watchdog checks it first). Sentinel files must be single-purpose.
-- **The heartbeat races registry edits** (dispatched a DEMOTED packet before the BLOCKED flip landed). Flip rows BEFORE starting the substrate.
-- **A cargoq-wait lease outlives its killed holder** (50 min age-out): delete the litter after confirming the pid is dead, don't wait.
-- **PyManager python.exe is a LAUNCHER**; the real interpreter is its CHILD (one logical cargoq server = two processes; taskkill /T on the launcher kills the port listener).
-- **Escape kills trees**: the owner cancels calls with Escape - plain Start-Process children die with the call. Long runners spawn via WMI (Invoke-CimMethod Win32_Process Create). No blocking calls in the main session (a blocked call blocks the owner's messages); snapshot polls only.
-- **Judge liveness on the whole process tree, and prefer the journal**: cargo's CPU sits frozen while its test-binary grandchildren burn - checking only the named process caused 2-3 kill-healthy-run mistakes. verify.py now journals every gate + native step (fsync, loop/slots/N/verify_journal.jsonl) with a 10800s step fuse and atomic VERDICT.
-- **out.txt is stream-blocked, not interleaved**: cargo test writes ALL stdout (results) then ALL stderr (Running banners) - pair by POSITION (banner[i] <-> result[i]), never by adjacency. Cost: three failed profiling attempts.
-- **A V5 baseline cache that caught a lucky pass is evidence of nothing**: da6ed400__truck123d.json (2:04 AM, unknown provenance) recorded PASSes that today's base contradicts. When recorded constants drift (legitimate ULP shifts per landing), the cache and the constants go stale TOGETHER. The base-revert experiment is the decisive adjudication tool.
-- **Sanctioned counter-semantics changes must update landed test expectations in the same landing flow**: W1's route reorder changed what boxes_minors/boxes_expanded count; lpadm_2n2_seeds asserted the old values (orchestrator amendment, 8/8 green, justification inline).
-- **S1's SPEC_GAP was the loop working**: the worker refused to fabricate a fix, proved the premise false by experiment, cited doctrine. The amendment's own premise was the defect.
-
-Resources: disk ~11 GB free (watch it: baseline worktrees ~2.5 GB each); RAM ~4-5 GB free with workers up (2-worker cap while the queue is deep); operator cycles every 20 min; cargoq FIFO is the serialization point (a long install/battery starves worker inner loops - nextest install did exactly this); registry 498 rows; nextest installed but unwired; physical cores = 10 via psutil.
-
-Resources: disk ~20.8 GB free (slot targets warming); 2 workers live (sidepod census slot 2 + S1 slot 4), cap 2-3; cargoq/watchdog/heartbeat up; LP-SEED-COST-PROBE BLOCKED; slots 0/1/5/7/8/9/10 FINISHED awaiting the S1 sweep landings.
-
-Resources: RAM 7.2 GB free at handoff (loop stopped, all agents dead); disk ~12 GB; 10 physical/16 logical cores; cargoq MUST be restarted before any dispatch (it is down); 2-3 worker cap per the spec's machine facts. Loop restart = the HANDLE FIRST list.
-
-[operator 2026-09-21T16:50Z] volatile refresh (measured this cycle; AWAY_MODE ON, newest directive 2026-09-19 ~19:20, FULL ADJUDICATION PRIVILEGES; MAIN_SESSION_ACTIVE sentinel ABSENT but the MAIN SESSION IS ALIVE - opencode pid 21176, launched from Explorer 10:48 local). HEAD 91f0757c at exit, branch integration/kernel-bg. **Board: 1 live worker - slot 1 LP-W3-CONTRACTION (dispatched this cycle, base 91f0757); 10 slots free. LANDED this cycle: LP-W3-A3-ABSENCE (the 4x lever - worker 6c785760, merge 38d5cfeb, bookkeeping 4c59d5f7; merged-HEAD scoped checks green: fmt, cargo check -p truck123d --locked --all-targets, new suite lp_w3_a3_absence 10/10, six characteristic/seed spine suites 39/39).** Frontier now: CONTRACTION running -> FACE-MEMO -> CERT-ATLAS/SCT-CONE; RADIUS-SELECT write-clash with CONTRACTION; LP-W4-BASELINE-REANCHOR still deferred to the last landing. INCIDENT this cycle (fixed): the A3 landing APPENDED a second registry row instead of flipping the existing READY row in place; dispatch_ready iterates ALL rows and the stale READY row (no LANDED marker) re-dispatched A3 into slot 0 at 16:38Z. The duplicate worker (opencode pid 5220) was stopped, slot 0 reset clean (no work, no commit), the registry deduped to one DONE row (498 rows), and dispatch re-run correctly landed LP-W3-CONTRACTION on slot 1. Unlanded set (all previously adjudicated not-landable): e94b5563 (LP-S1-MEASUREMENT-SHIM SPEC_GAP), ab022f68 (LP-ADM-2E), ee90d069 (LP-DIAG-2), 8fc5a83e (LP-SEED-COST-PROBE), 8f32af04 (DIAG-2 dup). State of the machine, as left: heartbeat exactly 1 (pid 24820); watchdog 2 processes (launcher 5920 + child 33224) = 1 logical; cargoq ping {ok:true,queued:0,running:false}; RAM 4.15 GB free at entry (>3 GB floor); disk C: 13 GB free at entry (>8 GB floor, <15 GB goal). Registry 498 rows (A3 DONE; no mechanical BLOCKED->READY flip - all needs-satisfied BLOCKED rows carry owner/doctrine holds).
+- **The heartbeat can wedge inside dispatch_ready** (11 h, 0.1-CPU
+  grandchild): liveness checks must cover the whole tree AND the cycle
+  timestamp, not just the ps. Kill the python children; the ps resumes.
+- **Anchors verify the SUBSTRATE, not the deliverables** (H-8 stale claims):
+  an anchor pointing at the worker's to-be-built structures fails the check
+  and reads as "the tree moved" - author anchors on landed code only.
+- **Acceptance runs go AFTER landing** (owner directive, explicit): a
+  pre-landing "acceptance" run of unlanded-mechanism rows is wasted compute
+  and muddies the record.
+- **The inline -replace | Set-Content trap BIT AGAIN** (third costume): it
+  mojibake'd the one non-ASCII registry row (Get-Content reads UTF-8 as
+  ANSI without a BOM) and wrote a BOM. Repairs: script-file rewrite with
+  UTF8Encoding($false) + row restore byte-exact from git. The rule is
+  absolute: Edit tool or script file, ALWAYS.
+- **WMI-spawned batteries lack the interpreter PATH** (lib tests die
+  0xC0000135): prepend
+  C:\Users\stefa\AppData\Local\Python\pythoncore-3.14-64 to PATH in
+  any battery script.
+- The pyo3 binding translation remains booked and deferred behind the CG
+  core; BD (bridge decomposition) spec is committed but row-unregistered.
 
 ### Session 58 (2026-09-20/21, the S1 saga + the wave integration) - paid in full
 
