@@ -421,3 +421,46 @@ Neumaier 1990; Rump 1983; Milnor 1965; Farin 2002) were written from memory
 and are flagged for verification before external citation. The theorems' proofs
 do not depend on the citations beyond naming standard tools (γ_k calculus,
 Krawczyk operator, ε-inflation, 1-manifold classification, Bernstein form).
+
+## 8. Wave manifest and write-set pre-matrix (spine)
+
+Base SHA: `1f90515c` (integration/kernel-bg). Contract freeze: **§2 of this
+spec is the frozen contract** — every packet implements exactly those types
+and signatures; a deviation is a SPEC_GAP (fix the spec, then redispatch),
+never a worker-side redesign. The theory document is committed alongside and
+is in every packet's `read_allow`.
+
+### Write-set pre-matrix
+
+| Pair | Disjoint? | Reason |
+|---|---|---|
+| A × B | **yes** | A: bd_bridge.rs + tests; B: characteristic.rs + tangent_cone.rs + tests |
+| A × C | no | C's diag counters touch bd_bridge.rs |
+| B × C, B × D, B × E | no | all touch characteristic.rs |
+| C × D, C × E | no | characteristic.rs |
+| D × E | no | characteristic.rs |
+| F × anything | yes | new module + refusal enums — but owner-gated |
+
+**Fan-out is limited by the characteristic.rs monolith (4,318 lines):** wave 1
+is A ∥ B (2-way, dispatch-ready); C, D, E roll through the single
+characteristic.rs lane as slots free (rolling dispatch doctrine — slots never
+idle behind authoring). Splitting the monolith into per-phase submodules would
+unlock 4-way fan-out but breaks every landed LP suite's `#[path]` include at
+once — booked as an optional future spine packet, explicitly NOT part of this
+wave. Do not widen write sets to fake more parallelism.
+
+### Integration order
+
+A and B in either order → C → D and E (either order) → F. Fast gate between
+merges: `cargo fmt --all -- --check`, `cargo check --locked -p truck123d
+--all-targets`, `cargo clippy --locked -p truck123d --lib`, plus the landing
+packet's own suite. Known designed textual conflicts (resolve as unions):
+`SeedCensus` append-only fields (B: `first_order_*`; C: `dovetail_domain_*`;
+E: none — E extends `ComponentLedger`); everything else is region-disjoint.
+
+### Budget ledger
+
+Turns/ctx and prod-LOC stop guards are per-packet (in the YAML). Cumulative
+program estimate: 1,600–2,450 prod LOC / 3,000–4,500 total (spec §4 of the
+original booking; risk concentrated in C's ordering semantics and F's
+classification glue, not volume).
