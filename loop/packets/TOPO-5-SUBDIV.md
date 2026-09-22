@@ -21,18 +21,21 @@ read_allow:
   - docs/TOPO_SEED_1_PROBLEM_STATEMENTS.md
 tests_required: [truck123d/tests/lp_topo5_subdiv.rs]
 anchors:
-  - {id: A1, min: 1, cmd: "grep -cE 'SCT_SEED_SUBDIV_MAX_DEPTH|fn sct_subdivide' truck123d/src/atlas/characteristic.rs"}
-  - {id: A2, min: 1, cmd: "grep -cE 'split_pair_box' truck123d/src/atlas/characteristic.rs"}
+  - {id: A1, min: 1, cmd: "grep -cE 'Subdivide' truck123d/src/atlas/characteristic.rs"}
+  - {id: A2, min: 1, cmd: "grep -cE 'fn widest_axis' truck123d/src/atlas/bvh.rs"}
+  - {id: A3, min: 1, cmd: "grep -cE 'fn seed_pair_over_leaves_with_ledger' truck123d/src/atlas/characteristic.rs"}
 budget:      {turns: 26, ctx_tokens: 80000}
 ```
 
 ## The algorithm (owner theory revision, authoritative)
 
 1. **The recursion**: at a leaf where the B4 gate returns `Subdivide`, split
-   the leaf by the canonical widest-axis dyadic rule (`split_pair_box`, the
-   landed rule shared with the branch-and-bound) and recurse the gate on the
-   children, up to `SCT_SEED_SUBDIV_MAX_DEPTH` (pre-decided constant; the
-   counters tune it later). A child resolving `k=0` terminates certified-
+   the leaf by the canonical widest-axis dyadic rule (`widest_axis` in
+   `truck123d/src/atlas/bvh.rs` — the landed rule the `SeedRoute::Expanded`
+   hull already uses) and recurse the gate on the
+   children, up to `SCT_SEED_SUBDIV_MAX_DEPTH` (a NEW constant this packet
+   adds; pre-decided value, the counters tune it later). A child resolving
+   `k=0` terminates certified-
    empty (the landed TOPO-1 channel); a child resolving `k=1` emits its two
    boundary roots as a ledger edge; a child still `Subdivide`/unresolved at
    the ceiling routes to the landed dovetail — completeness unchanged
