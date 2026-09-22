@@ -26,8 +26,9 @@ read_allow:
 tests_required: [truck123d/tests/lp_topo3_ledger.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'fn seed_pair_over_leaves' truck123d/src/atlas/characteristic.rs"}
-  - {id: A2, min: 1, cmd: "grep -cE 'struct ComponentLedger|struct FaceRootKey' truck123d/src/atlas/characteristic.rs"}
-  - {id: A3, min: 1, cmd: "grep -cE 'ledger_accounted' truck123d/src/atlas/characteristic.rs"}
+  - {id: A2, min: 1, cmd: "grep -cE 'tangent_cone::decide_sct\(' truck123d/src/atlas/characteristic.rs"}
+  - {id: A3, min: 1, cmd: "grep -cE 'fn atlas_query' truck123d/src/atlas/characteristic.rs"}
+  - {id: A4, min: 1, cmd: "grep -cE 'fn format_sct_route_diag' truck123d/src/bd_bridge.rs"}
 budget:      {turns: 30, ctx_tokens: 90000}
 ```
 
