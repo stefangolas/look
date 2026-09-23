@@ -695,6 +695,17 @@ pub struct SeedCensus {
     /// total, so the census is not a third dead counter set.
     #[serde(default)]
     pub sct_boxes: usize,
+    /// LP-TOPO-LOCAL-C: the leaves the direction dovetail ACTUALLY receives on a
+    /// subdivision-consumed leaf -- the Unfinished (U) nodes of the explicit
+    /// partition `L = E ∪ T ∪ U`. Appended after the landed keys (append-only
+    /// key order). A fully certified leaf (`E ∪ T = L`) contributes zero.
+    #[serde(default)]
+    pub dovetail_domain_leaves: usize,
+    /// LP-TOPO-LOCAL-C: the leaves WITHHELD from the dovetail as E ∪ T (certified
+    /// no-curve plus certified trace-ready). The no-whole-parent-fallback
+    /// instrument: the suite asserts the dovetail receives only U.
+    #[serde(default)]
+    pub dovetail_domain_retired: usize,
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -1291,6 +1302,53 @@ fn interior_critical_seeds_inner<P: CharacteristicPair>(
     }
 }
 
+/// LP-TOPO-LOCAL-C: the Dovetail(U) domain solve. The landed direction dovetail
+/// is run on each Unfinished node of the domain in ≺ order (depth-major) and the
+/// first certified seed commits, exactly as the single-cell dovetail's early
+/// exit does. The dovetail is a pure map of `(pair, box, config)`, so the merged
+/// outcome is deterministic and schedule-independent. E and T are never
+/// re-searched: they are not in the domain.
+pub fn interior_critical_seeds_over_domain<P: CharacteristicPair>(
+    pair: &P,
+    domain: &DovetailDomain,
+    config: CharacteristicConfig,
+) -> CriticalOutcome {
+    let mut merged = CriticalOutcome {
+        seeds: Vec::new(),
+        directions_tried: 0,
+        boxes_expanded: 0,
+        boxes_minors: 0,
+        rank_floor_witness: None,
+        contraction_steps: 0,
+        contraction_excluded: 0,
+        contraction_tightened: 0,
+        radius_selected_hits: 0,
+        radius_ladder_spins: 0,
+    };
+    for (_node, box_) in &domain.leaves {
+        let outcome = interior_critical_seeds(pair, box_, config);
+        merged.directions_tried += outcome.directions_tried;
+        merged.boxes_expanded += outcome.boxes_expanded;
+        merged.boxes_minors += outcome.boxes_minors;
+        merged.contraction_steps += outcome.contraction_steps;
+        merged.contraction_excluded += outcome.contraction_excluded;
+        merged.contraction_tightened += outcome.contraction_tightened;
+        merged.radius_selected_hits += outcome.radius_selected_hits;
+        merged.radius_ladder_spins += outcome.radius_ladder_spins;
+        if merged.rank_floor_witness.is_none() {
+            merged.rank_floor_witness = outcome.rank_floor_witness;
+        }
+        if !outcome.seeds.is_empty() {
+            merged.seeds = outcome.seeds;
+            break;
+        }
+        if merged.rank_floor_witness.is_some() {
+            break;
+        }
+    }
+    merged
+}
+
 /// The §18.4 measurement harness: runs EVERY dovetail direction to exhaustion
 /// (no early-success stop) and returns the summed candidate-box counts of the
 /// two `psi_a` routes, `(minors, expanded)`. Measurement only; the seed stage
@@ -1520,6 +1578,13 @@ fn seed_pair_inner<P: CharacteristicPair>(
     }
 
     let mut critical: Vec<CriticalSeed> = Vec::new();
+    // LP-TOPO-LOCAL-C: the Dovetail(U) domain, set only when the SCT gate
+    // consumed this leaf through the subdivision recursion. `None` keeps the
+    // landed whole-cell dovetail domain (the test builds and the non-subdivided
+    // production routes). E and T are carried out explicitly; only U is handed
+    // to the dovetail.
+    #[allow(unused_mut)]
+    let mut restricted_domain: Option<DovetailDomain> = None;
     let loop_free = loop_free_prune(pair, cell);
     census.nlt_consults += 1;
     if loop_free.is_some() {
@@ -1616,41 +1681,44 @@ fn seed_pair_inner<P: CharacteristicPair>(
                 // FIRST-1 replaces the landed `seed_subdivide_recursion(cell, &roots`
                 // call with the bounded first-order variant below; the landed
                 // recursion remains the public device the TOPO-5 suite drives.
-                let (outcome, subdiv_census) = seed_subdivide_recursion_first_order(
-                    cell,
-                    &roots,
-                    FirstOrderBudget::default(),
-                    &mut |child, depth| {
-                        let child_boundary = boundary_seeds_inner(pair, child, config);
-                        let child_exhaustive = child_boundary.face_interval_capped == 0
-                            && child_boundary.face_nodes_dropped_at_floor == 0;
-                        let evidence = tangent_cone::SctEvidence::from_jacobian(
-                            sct_jacobian,
-                            false,
-                            child_exhaustive,
-                            child_boundary.nontransverse.is_none(),
-                            child_boundary.boundary_roots_certified,
-                        );
-                        let raw = tangent_cone::decide_sct(
-                            &evidence,
-                            depth,
-                            tangent_cone::SctBudget::default(),
-                        );
-                        sct_census.record(raw);
-                        let verdict = match raw {
-                            tangent_cone::SctVerdict::NoCurve => SeedGateVerdict::NoCurve,
-                            tangent_cone::SctVerdict::TraceReady { boundary_roots, .. } => {
-                                SeedGateVerdict::TraceReady { boundary_roots }
-                            }
-                            tangent_cone::SctVerdict::Subdivide(_) => SeedGateVerdict::Subdivide,
-                            tangent_cone::SctVerdict::BudgetExhausted => {
-                                SeedGateVerdict::Unresolved
-                            }
-                        };
-                        let margin = first_order_margin(pair, child);
-                        (verdict, child_boundary, margin)
-                    },
-                );
+                let (outcome, partition, subdiv_census) =
+                    seed_subdivide_recursion_first_order_partition(
+                        cell,
+                        &roots,
+                        FirstOrderBudget::default(),
+                        &mut |child, depth| {
+                            let child_boundary = boundary_seeds_inner(pair, child, config);
+                            let child_exhaustive = child_boundary.face_interval_capped == 0
+                                && child_boundary.face_nodes_dropped_at_floor == 0;
+                            let evidence = tangent_cone::SctEvidence::from_jacobian(
+                                sct_jacobian,
+                                false,
+                                child_exhaustive,
+                                child_boundary.nontransverse.is_none(),
+                                child_boundary.boundary_roots_certified,
+                            );
+                            let raw = tangent_cone::decide_sct(
+                                &evidence,
+                                depth,
+                                tangent_cone::SctBudget::default(),
+                            );
+                            sct_census.record(raw);
+                            let verdict = match raw {
+                                tangent_cone::SctVerdict::NoCurve => SeedGateVerdict::NoCurve,
+                                tangent_cone::SctVerdict::TraceReady { boundary_roots, .. } => {
+                                    SeedGateVerdict::TraceReady { boundary_roots }
+                                }
+                                tangent_cone::SctVerdict::Subdivide(_) => {
+                                    SeedGateVerdict::Subdivide
+                                }
+                                tangent_cone::SctVerdict::BudgetExhausted => {
+                                    SeedGateVerdict::Unresolved
+                                }
+                            };
+                            let margin = first_order_margin(pair, child);
+                            (verdict, child_boundary, margin)
+                        },
+                    );
                 accumulate_seed_subdiv_census(&mut census, &subdiv_census);
                 fold_sct_census(&mut census, &sct_census);
                 if matches!(outcome, SeedSubdivOutcome::CertifiedEmpty) {
@@ -1661,7 +1729,15 @@ fn seed_pair_inner<P: CharacteristicPair>(
                         census,
                     });
                 }
-                census.dovetail_entered = 1;
+                // LP-TOPO-LOCAL-C (H2): carry the explicit partition out. E and T
+                // are retired here (node-aligned); only U is handed downstream.
+                let domain = dovetail_domain(&partition);
+                census.dovetail_domain_leaves += domain.leaves.len();
+                census.dovetail_domain_retired += domain.retired;
+                if !domain.leaves.is_empty() {
+                    census.dovetail_entered = 1;
+                }
+                restricted_domain = Some(domain);
             }
             tangent_cone::SctVerdict::BudgetExhausted => {
                 census.cone_unresolved = 1;
@@ -1669,10 +1745,25 @@ fn seed_pair_inner<P: CharacteristicPair>(
             }
         }
     }
+    // LP-TOPO-LOCAL-C: a domain whose leaves are all retired (E ∪ T = L) means
+    // the recursion fully certified the leaf; the dovetail is not entered.
+    let domain_certified = matches!(&restricted_domain, Some(domain) if domain.leaves.is_empty());
     if loop_free.is_some() {
         census.cells_loop_free_pruned = 1;
+    } else if domain_certified {
+        // The certified partition closes without the dovetail: E is certified
+        // no-curve and T is certified trace-ready, so neither is re-searched.
     } else {
-        let outcome = interior_critical_seeds(pair, cell, config);
+        let outcome = match &restricted_domain {
+            Some(domain) => interior_critical_seeds_over_domain(pair, domain, config),
+            None => {
+                // The landed whole-cell domain (every non-subdivision route and
+                // every test build): the seam is the single statement below.
+                #[allow(clippy::let_and_return)]
+                let outcome = interior_critical_seeds(pair, cell, config);
+                outcome
+            }
+        };
         census.directions_tried = outcome.directions_tried;
         census.critical_seed_boxes_expanded = outcome.boxes_expanded;
         census.critical_seed_boxes_minors = outcome.boxes_minors;
@@ -1701,7 +1792,13 @@ fn seed_pair_inner<P: CharacteristicPair>(
     // The certified partition K = union B_empty + union B_root: the empty part
     // is the loop-free certificate or the certified exclusion over the cell;
     // the root part is the certified seeds. A cell with neither is incomplete.
-    if boundary.seeds.is_empty() && critical.is_empty() && census.cells_loop_free_pruned == 0 {
+    // LP-TOPO-LOCAL-C: a subdivision-consumed leaf whose E ∪ T set is non-empty
+    // is itself a certified partition, so it closes without a dovetail seed.
+    if boundary.seeds.is_empty()
+        && critical.is_empty()
+        && census.cells_loop_free_pruned == 0
+        && census.dovetail_domain_retired == 0
+    {
         return Err(SeedFailure {
             refusal: SeedRefusal::SeedIsolationIncomplete,
             census,
@@ -2680,10 +2777,228 @@ pub fn shifted_split(domain: &Box4, roots: &[Box4]) -> (Box4, Box4, bool) {
     (low, high, false)
 }
 
-/// LP-TOPO-5-SUBDIV: the mutable accumulator of one recursion run.
+// ---------------------------------------------------------------------------
+// LP-TOPO-LOCAL-C -- spatial retirement and the Dovetail(U) domain.
+//
+// The seed-local subdivision recursion partitions a consumed leaf into
+// `L = E ∪ T ∪ U`: E certified no-curve, T certified trace-ready (its certified
+// boundary roots are the context), U unfinished. The landed wiring re-searched
+// the WHOLE parent whenever the recursion was not fully certified-empty; this
+// packet carries the partition explicitly and hands the direction dovetail ONLY
+// U. E is never re-searched and T is never re-searched.
+//
+// H2 (node-aligned retirement): every retirement key is a node of the canonical
+// subdivision tree, `NodeKey = (depth, Morton index)`; a leaf-cover leaf is the
+// root of its own tree. A region that is not a tree node is never retired
+// (Remark 3.5: partial retirement breaks monotonicity).
+//
+// H3 (the ≺-commit): the dovetail is the pure map Φ over the work items
+// (direction × node). ≺ is the depth-major order `(depth, Morton index,
+// direction)`; Φ is pure, so any out-of-order completion schedule commits the
+// same prefix. Work-stealing that commits in completion order would violate H3
+// (Remark 3.7); the streaming Flusher below commits strictly in ≺ order.
+// ---------------------------------------------------------------------------
+
+/// LP-TOPO-LOCAL-C (H2): the identity of one node of the canonical subdivision
+/// tree. `depth` is the distance from the tree root; `morton` is the child-index
+/// bit path (`bit d-1` is the low/high choice taken at level `d`). A leaf-cover
+/// leaf is the root of its own tree, [`NodeKey::root`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NodeKey {
+    /// The root distance (0 at a leaf-cover root).
+    pub depth: u32,
+    /// The Morton child-index bit path within the tree.
+    pub morton: u64,
+}
+
+impl NodeKey {
+    /// The root of a fresh subdivision tree (an SSI leaf-cover leaf).
+    pub fn root() -> Self {
+        NodeKey {
+            depth: 0,
+            morton: 0,
+        }
+    }
+
+    /// The low (`high = false`) or high (`high = true`) child node of `self`.
+    pub fn child(self, high: bool) -> Self {
+        NodeKey {
+            depth: self.depth + 1,
+            morton: (self.morton << 1) | u64::from(high),
+        }
+    }
+}
+
+/// LP-TOPO-LOCAL-C: the explicit subdivision partition `L = E ∪ T ∪ U` of one
+/// recursion-consumed leaf. Every entry is a tree node ([`NodeKey`]), so
+/// retirement is node-aligned (H2). `empty` is E, `resolved` is T (its certified
+/// boundary roots are the context), and `unfinished` is U -- the ONLY set the
+/// direction dovetail may receive.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SeedSubdivPartition {
+    /// E: the nodes the gate certified no-curve.
+    pub empty: Vec<(NodeKey, Box4)>,
+    /// T: the nodes the gate certified trace-ready (their certified roots).
+    pub resolved: Vec<(NodeKey, Box4)>,
+    /// U: the nodes the recursion left unfinished (gate exhaustion or a ceiling).
+    pub unfinished: Vec<(NodeKey, Box4)>,
+}
+
+/// LP-TOPO-LOCAL-C (H2): the dovetail's restricted domain under the Dovetail(U)
+/// model: the Unfinished nodes (the only leaves the dovetail receives, in
+/// canonical tree order) and the retired E ∪ T nodes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DovetailDomain {
+    /// The Unfinished nodes handed to the dovetail, in canonical tree order.
+    pub leaves: Vec<(NodeKey, Box4)>,
+    /// The retired E ∪ T node count.
+    pub retired: usize,
+    /// The retired E ∪ T node keys (the H2 tree-node audit witnesses).
+    pub retired_nodes: Vec<NodeKey>,
+}
+
+/// LP-TOPO-LOCAL-C (H2): the retirement rule. From a consumed leaf's partition,
+/// return the Dovetail(U) domain: the Unfinished nodes sorted by `NodeKey`
+/// (depth, then Morton index), and the E ∪ T nodes retired. Never derives a
+/// region that is not a tree node, and never re-searches E or T.
+pub fn dovetail_domain(partition: &SeedSubdivPartition) -> DovetailDomain {
+    let mut leaves = partition.unfinished.clone();
+    leaves.sort_by_key(|(node, _)| (node.depth, node.morton));
+    let mut retired_nodes: Vec<NodeKey> = partition
+        .empty
+        .iter()
+        .chain(partition.resolved.iter())
+        .map(|(node, _)| *node)
+        .collect();
+    retired_nodes.sort();
+    DovetailDomain {
+        leaves,
+        retired: retired_nodes.len(),
+        retired_nodes,
+    }
+}
+
+/// LP-TOPO-LOCAL-C (H3): one dovetail work item, a direction on a domain node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DovetailWork {
+    /// The tree node the direction is solved on.
+    pub node: NodeKey,
+    /// The index into `dovetail_directions()`.
+    pub direction: usize,
+}
+
+/// LP-TOPO-LOCAL-C (H3): the ≺ order key `(depth, Morton index, direction)`.
+/// Depth is primary (depth-major); within one node the directions keep the
+/// landed canonical order.
+pub fn dovetail_order_key(work: &DovetailWork) -> (u32, u64, usize) {
+    (work.node.depth, work.node.morton, work.direction)
+}
+
+/// LP-TOPO-LOCAL-C (H3): the strict ≺ order over dovetail work items.
+pub fn dovetail_precedes(a: &DovetailWork, b: &DovetailWork) -> bool {
+    dovetail_order_key(a) < dovetail_order_key(b)
+}
+
+/// LP-TOPO-LOCAL-C (H3): the workload of a Dovetail(U) domain: every direction
+/// on every Unfinished node, in the canonical `dovetail_directions()` order.
+pub fn dovetail_workload(domain: &DovetailDomain) -> Vec<DovetailWork> {
+    let direction_count = dovetail_directions().len();
+    let mut work = Vec::new();
+    for (node, _) in &domain.leaves {
+        for direction in 0..direction_count {
+            work.push(DovetailWork {
+                node: *node,
+                direction,
+            });
+        }
+    }
+    work
+}
+
+/// LP-TOPO-LOCAL-C (H3): the ≺-committed dovetail prefix. `seed` is the first
+/// certified seed in ≺ order (None if Φ exhausted the workload), `examined` is
+/// the number of work items committed before the walk stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DovetailCommit<T> {
+    /// The first certified seed in ≺ order, with its work item.
+    pub seed: Option<(DovetailWork, T)>,
+    /// The number of work items committed before the walk stopped.
+    pub examined: usize,
+}
+
+/// LP-TOPO-LOCAL-C (H3): the Dovetail(B) ≺-commit. Φ is pure, so the walk
+/// visits the work items in ≺ order and stops at the first seed -- exactly the
+/// landed early-exit-on-first-seed rule, now well defined across a multi-node
+/// domain.
+pub fn dovetail_commit<T, F>(work: &[DovetailWork], mut phi: F) -> DovetailCommit<T>
+where
+    F: FnMut(&DovetailWork) -> Option<T>,
+{
+    let mut order: Vec<usize> = (0..work.len()).collect();
+    order.sort_by(|&i, &j| dovetail_order_key(&work[i]).cmp(&dovetail_order_key(&work[j])));
+    for (examined, &index) in order.iter().enumerate() {
+        if let Some(seed) = phi(&work[index]) {
+            return DovetailCommit {
+                seed: Some((work[index], seed)),
+                examined: examined + 1,
+            };
+        }
+    }
+    DovetailCommit {
+        seed: None,
+        examined: order.len(),
+    }
+}
+
+/// LP-TOPO-LOCAL-C (H3 / Remark 3.7): the same ≺-commit driven by an
+/// out-of-order completion schedule. Each worker completes a work item and the
+/// result is parked by its ≺ rank; the committed prefix is flushed strictly in
+/// ≺ order (the landed `run_pair_census` streaming-Flusher discipline). Because
+/// Φ is pure, the committed seed is identical to [`dovetail_commit`] for EVERY
+/// completion schedule -- which is exactly the ≺-commit property work-stealing
+/// would otherwise violate.
+pub fn dovetail_commit_scheduled<T, F>(
+    work: &[DovetailWork],
+    completion: &[usize],
+    mut phi: F,
+) -> DovetailCommit<T>
+where
+    F: FnMut(&DovetailWork) -> Option<T>,
+{
+    let mut order: Vec<usize> = (0..work.len()).collect();
+    order.sort_by(|&i, &j| dovetail_order_key(&work[i]).cmp(&dovetail_order_key(&work[j])));
+    let mut rank = vec![0usize; work.len()];
+    for (position, &index) in order.iter().enumerate() {
+        rank[index] = position;
+    }
+    let mut parked: Vec<Option<Option<T>>> = (0..work.len()).map(|_| None).collect();
+    let mut next = 0usize;
+    for &index in completion {
+        parked[rank[index]] = Some(phi(&work[index]));
+        while next < work.len() {
+            match parked[next].take() {
+                Some(Some(seed)) => {
+                    return DovetailCommit {
+                        seed: Some((work[order[next]], seed)),
+                        examined: next + 1,
+                    };
+                }
+                Some(None) => next += 1,
+                None => break,
+            }
+        }
+    }
+    DovetailCommit {
+        seed: None,
+        examined: next,
+    }
+}
+
+/// LP-TOPO-LOCAL-C: the mutable accumulator of one recursion run.
 struct SeedSubdivState {
     census: SeedSubdivCensus,
     boundaries: Vec<(Box4, BoundaryOutcome)>,
+    partition: SeedSubdivPartition,
     resolved: bool,
     unfinished: bool,
     first_order_unresolved: bool,
@@ -2708,6 +3023,7 @@ pub fn seed_subdivide_recursion(
     let mut state = SeedSubdivState {
         census: SeedSubdivCensus::default(),
         boundaries: Vec::new(),
+        partition: SeedSubdivPartition::default(),
         resolved: false,
         unfinished: false,
         first_order_unresolved: false,
@@ -2955,6 +3271,24 @@ impl FirstOrderChain {
     }
 }
 
+/// FIRST-1: the typed outcome of one accumulated recursion state.
+impl SeedSubdivState {
+    /// LP-TOPO-LOCAL-C: the outcome of the accumulated recursion state.
+    fn outcome(&self) -> SeedSubdivOutcome {
+        if self.first_order_unresolved {
+            SeedSubdivOutcome::FirstOrderUnresolved
+        } else if self.unfinished {
+            SeedSubdivOutcome::Unfinished
+        } else if self.resolved {
+            SeedSubdivOutcome::Resolved {
+                boundaries: self.boundaries.clone(),
+            }
+        } else {
+            SeedSubdivOutcome::CertifiedEmpty
+        }
+    }
+}
+
 /// FIRST-1: the deterministic bounded first-order seed-local recursion. Same
 /// coverage and ledger discipline as [`seed_subdivide_recursion`], but the
 /// persistence decision is the per-chain [`FirstOrderBudget`] margin exit in
@@ -2968,9 +3302,37 @@ pub fn seed_subdivide_recursion_first_order(
     budget: FirstOrderBudget,
     gate: &mut impl FnMut(&Box4, u32) -> (SeedGateVerdict, BoundaryOutcome, FirstOrderMargin),
 ) -> (SeedSubdivOutcome, SeedSubdivCensus) {
+    let state = first_order_state(leaf, roots, budget, gate);
+    (state.outcome(), state.census)
+}
+
+/// LP-TOPO-LOCAL-C: the FIRST-1 recursion with the explicit node-aligned
+/// subdivision partition carried out. Identical verdicts and census to
+/// [`seed_subdivide_recursion_first_order`]; the returned partition is the
+/// `L = E ∪ T ∪ U` the Dovetail(U) domain consumes.
+pub fn seed_subdivide_recursion_first_order_partition(
+    leaf: &Box4,
+    roots: &[Box4],
+    budget: FirstOrderBudget,
+    gate: &mut impl FnMut(&Box4, u32) -> (SeedGateVerdict, BoundaryOutcome, FirstOrderMargin),
+) -> (SeedSubdivOutcome, SeedSubdivPartition, SeedSubdivCensus) {
+    let state = first_order_state(leaf, roots, budget, gate);
+    let outcome = state.outcome();
+    (outcome, state.partition, state.census)
+}
+
+/// FIRST-1/LP-TOPO-LOCAL-C: the shared recursion body. The partition records
+/// every gated node in exactly one of E/T/U.
+fn first_order_state(
+    leaf: &Box4,
+    roots: &[Box4],
+    budget: FirstOrderBudget,
+    gate: &mut impl FnMut(&Box4, u32) -> (SeedGateVerdict, BoundaryOutcome, FirstOrderMargin),
+) -> SeedSubdivState {
     let mut state = SeedSubdivState {
         census: SeedSubdivCensus::default(),
         boundaries: Vec::new(),
+        partition: SeedSubdivPartition::default(),
         resolved: false,
         unfinished: false,
         first_order_unresolved: false,
@@ -2982,38 +3344,45 @@ pub fn seed_subdivide_recursion_first_order(
     state.census.subdivisions += 1;
     let mut low_chain = FirstOrderChain::default();
     let mut high_chain = FirstOrderChain::default();
-    first_order_recurse(&low, 1, roots, budget, &mut low_chain, gate, &mut state);
-    first_order_recurse(&high, 1, roots, budget, &mut high_chain, gate, &mut state);
-    let outcome = if state.first_order_unresolved {
-        SeedSubdivOutcome::FirstOrderUnresolved
-    } else if state.unfinished {
-        SeedSubdivOutcome::Unfinished
-    } else if state.resolved {
-        SeedSubdivOutcome::Resolved {
-            boundaries: state.boundaries,
-        }
-    } else {
-        SeedSubdivOutcome::CertifiedEmpty
-    };
-    (outcome, state.census)
+    first_order_recurse(
+        &low,
+        NodeKey::root().child(false),
+        roots,
+        budget,
+        &mut low_chain,
+        gate,
+        &mut state,
+    );
+    first_order_recurse(
+        &high,
+        NodeKey::root().child(true),
+        roots,
+        budget,
+        &mut high_chain,
+        gate,
+        &mut state,
+    );
+    state
 }
 
 /// FIRST-1: one recursion step on a gated child box, carrying this chain's
-/// per-chain first-order state.
+/// per-chain first-order state and the node's canonical tree identity.
 #[allow(clippy::too_many_arguments)]
 fn first_order_recurse(
     cell: &Box4,
-    depth: u32,
+    node: NodeKey,
     roots: &[Box4],
     budget: FirstOrderBudget,
     chain: &mut FirstOrderChain,
     gate: &mut impl FnMut(&Box4, u32) -> (SeedGateVerdict, BoundaryOutcome, FirstOrderMargin),
     state: &mut SeedSubdivState,
 ) {
+    let depth = node.depth;
     if state.census.children >= SCT_SEED_SUBDIV_MAX_CHILDREN {
         state.census.child_ceiling += 1;
         state.census.unfinished += 1;
         state.unfinished = true;
+        state.partition.unfinished.push((node, *cell));
         return;
     }
     state.census.children += 1;
@@ -3023,15 +3392,20 @@ fn first_order_recurse(
     let first_order = chain.observe(depth, box_width4(cell), margin, budget);
     state.census.first_order_consults += 1;
     match verdict {
-        SeedGateVerdict::NoCurve => state.census.certified_empty += 1,
+        SeedGateVerdict::NoCurve => {
+            state.census.certified_empty += 1;
+            state.partition.empty.push((node, *cell));
+        }
         SeedGateVerdict::TraceReady { .. } => {
             state.census.resolved += 1;
             state.resolved = true;
             state.boundaries.push((*cell, boundary));
+            state.partition.resolved.push((node, *cell));
         }
         SeedGateVerdict::Unresolved => {
             state.census.unfinished += 1;
             state.unfinished = true;
+            state.partition.unfinished.push((node, *cell));
         }
         SeedGateVerdict::Subdivide => match first_order {
             FirstOrderOutcome::Continue => {
@@ -3042,10 +3416,18 @@ fn first_order_recurse(
                 state.census.subdivisions += 1;
                 let mut low_chain = *chain;
                 let mut high_chain = *chain;
-                first_order_recurse(&low, depth + 1, roots, budget, &mut low_chain, gate, state);
+                first_order_recurse(
+                    &low,
+                    node.child(false),
+                    roots,
+                    budget,
+                    &mut low_chain,
+                    gate,
+                    state,
+                );
                 first_order_recurse(
                     &high,
-                    depth + 1,
+                    node.child(true),
                     roots,
                     budget,
                     &mut high_chain,
@@ -3058,21 +3440,25 @@ fn first_order_recurse(
                 state.census.unfinished += 1;
                 state.first_order_unresolved = true;
                 state.unfinished = true;
+                state.partition.unfinished.push((node, *cell));
             }
             FirstOrderOutcome::NodeBudget => {
                 state.census.node_ceiling += 1;
                 state.census.unfinished += 1;
                 state.unfinished = true;
+                state.partition.unfinished.push((node, *cell));
             }
             FirstOrderOutcome::MinWidth => {
                 state.census.width_ceiling += 1;
                 state.census.unfinished += 1;
                 state.unfinished = true;
+                state.partition.unfinished.push((node, *cell));
             }
             FirstOrderOutcome::DepthBudget => {
                 state.census.depth_ceiling += 1;
                 state.census.unfinished += 1;
                 state.unfinished = true;
+                state.partition.unfinished.push((node, *cell));
             }
         },
     }
