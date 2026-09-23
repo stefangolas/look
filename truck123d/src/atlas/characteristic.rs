@@ -2304,6 +2304,19 @@ impl RootKey {
     }
 }
 
+/// LP-TOPO-LOCAL-E (LEDGER-2): the coverage-aware component state (theory §5
+/// A4). Only [`ComponentState::Complete`] justifies retirement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComponentState {
+    /// `I(c) = Q(c)`, parity holds and `U(c) = 0`: the class may retire.
+    Complete,
+    /// Parity holding but an incident region is still non-terminal: coverage is
+    /// incomplete, so the class is NOT a violation and never retires.
+    Tentative,
+    /// `I(c) > Q(c)`, or `U(c) = 0` and parity fails.
+    Violation,
+}
+
 /// LP-TOPO-3-LEDGER: the union-find component ledger over one pair's certified
 /// face roots.
 ///
@@ -2327,7 +2340,10 @@ pub struct ComponentLedger {
     incident: Vec<usize>,
     codim: Vec<usize>,
     outer: Vec<bool>,
-    tentative: Vec<bool>,
+    /// LP-TOPO-LOCAL-E (LEDGER-2): `U(c)`, the number of incident regions not
+    /// yet terminal, per union-find class root. A class with `U(c) > 0` can
+    /// never be a genuine parity violation.
+    unresolved: Vec<usize>,
     arcs: usize,
 }
 
@@ -2361,7 +2377,8 @@ impl ComponentLedger {
         for &id in roots {
             let root = self.find(id);
             self.populated[root] = true;
-            self.tentative[root] = true;
+            // LEDGER-2: a non-terminal incident region increments `U(c)`.
+            self.unresolved[root] += 1;
         }
     }
 
@@ -2398,6 +2415,8 @@ impl ComponentLedger {
             std::mem::swap(&mut ra, &mut rb);
         }
         self.parent[rb] = ra;
+        // LEDGER-2: the merged class inherits the non-terminal count `U(c)`.
+        self.unresolved[ra] += self.unresolved[rb];
         if self.rank[ra] == self.rank[rb] {
             self.rank[ra] += 1;
         }
@@ -2451,7 +2470,7 @@ impl ComponentLedger {
         self.incident.push(1);
         self.codim.push(codim);
         self.outer.push(outer);
-        self.tentative.push(false);
+        self.unresolved.push(0);
         (id, true)
     }
 
@@ -2496,7 +2515,9 @@ impl ComponentLedger {
                 for &id in &roots {
                     let root = self.find(id);
                     self.populated[root] = true;
-                    self.tentative[root] = true;
+                    // LEDGER-2: the b >= 4 leaf is a non-terminal incident
+                    // region, so every class it touches gains one `U(c)`.
+                    self.unresolved[root] += 1;
                 }
             }
         }
@@ -2528,30 +2549,65 @@ impl ComponentLedger {
         let mut classes = BTreeSet::new();
         for id in 0..self.keys.len() {
             let root = self.find(id);
-            if self.tentative[root] {
+            if self.unresolved[root] > 0 {
                 classes.insert(root);
             }
         }
         classes.len()
     }
 
-    /// The completeness invariant (the global Lemma-4 parity): every root's
-    /// incident-leaf count must be the interior multiplicity (`2^codim`) or the
-    /// outer-boundary multiplicity (`2^(codim-1)`). Any other count is a LOUD
-    /// typed refusal -- including a root on a face shared with an excluded box
-    /// (which would contradict the exclusion certificate). Never a silent skip.
+    /// LEDGER-2: the quota `Q(c)` of boundary incidences of one class root.
+    fn class_quota(&self, root: usize) -> usize {
+        if self.outer[root] {
+            1usize << (self.codim[root] - 1)
+        } else {
+            1usize << self.codim[root]
+        }
+    }
+
+    /// LEDGER-2: `U(c)`, the incident non-terminal regions of the class of
+    /// `id`.
+    pub fn unresolved_incidents(&mut self, id: usize) -> usize {
+        let root = self.find(id);
+        self.unresolved[root]
+    }
+
+    /// LEDGER-2: the coverage-aware state of the class of `id`. Only
+    /// [`ComponentState::Complete`] justifies retirement; a Tentative class is
+    /// not a violation (theory Proposition 5.2).
+    pub fn state_of(&mut self, id: usize) -> ComponentState {
+        let root = self.find(id);
+        let quota = self.class_quota(root);
+        let incident = self.incident[root];
+        if incident > quota {
+            return ComponentState::Violation;
+        }
+        if self.unresolved[root] == 0 {
+            if incident == quota {
+                ComponentState::Complete
+            } else {
+                ComponentState::Violation
+            }
+        } else {
+            ComponentState::Tentative
+        }
+    }
+
+    /// The completeness invariant (the global Lemma-4 parity), now
+    /// COVERAGE-AWARE (LEDGER-2): a class refuses only when it is a
+    /// [`ComponentState::Violation`] -- `I(c) > Q(c)`, or `U(c) = 0` with a
+    /// failing parity. A parity failure with `U(c) > 0` is Tentative and is NOT
+    /// refused: a non-terminal incident region may still contribute the pair of
+    /// incidences that restores parity (theory Proposition 5.2). Never a silent
+    /// skip.
     pub fn finish(&mut self) -> Result<(), LedgerRefusal> {
         for id in 0..self.keys.len() {
-            let expected = if self.outer[id] {
-                1usize << (self.codim[id] - 1)
-            } else {
-                1usize << self.codim[id]
-            };
-            if self.incident[id] != expected {
+            let root = self.find(id);
+            if self.state_of(id) == ComponentState::Violation {
                 return Err(LedgerRefusal::ParityViolation {
                     vertex: id,
-                    incident: self.incident[id],
-                    expected,
+                    incident: self.incident[root],
+                    expected: self.class_quota(root),
                 });
             }
         }
@@ -4208,11 +4264,16 @@ fn solve_direction_inner<P: CharacteristicPair>(
         if select {
             if let Some(domain) = box_around(&root, derived_radius(correction), cell) {
                 used_minors += 1;
-                certified = certify_square4(pair, direction, &domain, SeedRoute::Minors, config);
+                certified = certify_square4(pair, direction, &domain, SeedRoute::Minors, config)
+                    .map(|cert| critical_seed_from_certificate(cert, direction, SeedRoute::Minors));
                 if certified.is_none() {
                     used_expanded += 1;
                     certified =
-                        certify_square4(pair, direction, &domain, SeedRoute::Expanded, config);
+                        certify_square4(pair, direction, &domain, SeedRoute::Expanded, config).map(
+                            |cert| {
+                                critical_seed_from_certificate(cert, direction, SeedRoute::Expanded)
+                            },
+                        );
                 }
                 if certified.is_some() {
                     from_derived = true;
@@ -4227,11 +4288,16 @@ fn solve_direction_inner<P: CharacteristicPair>(
                     continue;
                 };
                 used_minors += 1;
-                certified = certify_square4(pair, direction, &domain, SeedRoute::Minors, config);
+                certified = certify_square4(pair, direction, &domain, SeedRoute::Minors, config)
+                    .map(|cert| critical_seed_from_certificate(cert, direction, SeedRoute::Minors));
                 if certified.is_none() {
                     used_expanded += 1;
                     certified =
-                        certify_square4(pair, direction, &domain, SeedRoute::Expanded, config);
+                        certify_square4(pair, direction, &domain, SeedRoute::Expanded, config).map(
+                            |cert| {
+                                critical_seed_from_certificate(cert, direction, SeedRoute::Expanded)
+                            },
+                        );
                 }
                 if certified.is_some() {
                     break;
@@ -4292,15 +4358,21 @@ fn polish<P: CharacteristicPair>(
     None
 }
 
-/// The certified `4 x 4` Krawczyk box of `S_a` over `domain` under `route`, or
-/// `None` when the route's enclosure does not close.
+/// The certified `4 x 4` Krawczyk root certificate of `S_a` over `domain` under
+/// `route`, or `None` when the route's enclosure does not close.
+///
+/// LP-TOPO-LOCAL-D (C4 + domain): the returned [`RootCertificate`] stores BOTH
+/// the enclosure `R = K(X) ∩ X` (outward) and the certified domain `X`. The
+/// landed [`CriticalSeed`] carried only `R`; Theorem 2.3 needs `X` to know
+/// which child boxes the certificate is valid for (uniqueness inheritance) and
+/// to dedup the same root across regions.
 fn certify_square4<P: CharacteristicPair>(
     pair: &P,
     direction: [f64; 4],
     domain: &Box4,
     route: SeedRoute,
     config: CharacteristicConfig,
-) -> Option<CriticalSeed> {
+) -> Option<RootCertificate> {
     let midpoint = box_midpoint(domain);
     let center_f = pair.residual_interval(&point_box(&midpoint));
     let center_psi = psi_interval(pair, direction, &point_box(&midpoint), route, config);
@@ -4310,16 +4382,34 @@ fn certify_square4<P: CharacteristicPair>(
     if !krawczyk_certifies(&image, domain) {
         return None;
     }
-    let mut point = [0.0_f64; 4];
+    let mut root = [0.0_f64; 4];
     for axis in 0..4 {
-        point[axis] = 0.5 * image[axis][0] + 0.5 * image[axis][1];
+        root[axis] = 0.5 * image[axis][0] + 0.5 * image[axis][1];
     }
-    Some(CriticalSeed {
-        point,
-        domain: image,
+    // C4: R = K(X) ∩ X, outward. With `krawczyk_certifies` the intersection is
+    // the image itself, but the explicit clip keeps the stored enclosure sound
+    // even if the containment test is ever relaxed.
+    let enclosure = intersect_box(&image, domain).unwrap_or(image);
+    Some(RootCertificate {
+        root,
+        enclosure,
+        domain: *domain,
+    })
+}
+
+/// LP-TOPO-LOCAL-D: maps a certified [`RootCertificate`] back to the landed
+/// [`CriticalSeed`] shape (`domain` is the enclosure `R`, unchanged).
+fn critical_seed_from_certificate(
+    certificate: RootCertificate,
+    direction: [f64; 4],
+    route: SeedRoute,
+) -> CriticalSeed {
+    CriticalSeed {
+        point: certificate.root,
+        domain: certificate.enclosure,
         direction,
         route,
-    })
+    }
 }
 
 /// The `S_a` point value `[F(x), psi_a(x)]`.
@@ -4767,6 +4857,223 @@ const DERIVED_RADIUS_FLOOR: f64 = 1.0e-9;
 /// unchanged (A2's retraction: a failed radius condemns nothing).
 fn derived_radius(correction: f64) -> f64 {
     correction.abs().max(DERIVED_RADIUS_FLOOR)
+}
+
+// ---------------------------------------------------------------------------
+// LP-TOPO-LOCAL-D -- root-certificate inheritance (Theorem 2.3), straddle
+// resolution (Definition 2.5) and seeded contraction (A3).
+// ---------------------------------------------------------------------------
+
+/// LP-TOPO-LOCAL-D (C4): the full root certificate of one square system.
+///
+/// `domain` is the certified input box `X`; `enclosure` is `R = K(X) ∩ X`
+/// (outward); `root` is the midpoint of the Krawczyk image (the landed
+/// [`CriticalSeed::point`]). Theorem 2.3 needs child boxes to be subsets of
+/// `domain`, and cross-region dedup is impossible without `X`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RootCertificate {
+    /// The certified root point (the Krawczyk image midpoint).
+    pub root: Point4,
+    /// The enclosure `R = K(X) ∩ X` (outward) -- the inheritance currency.
+    pub enclosure: Box4,
+    /// The certified domain `X` the certificate is valid over.
+    pub domain: Box4,
+}
+
+/// LP-TOPO-LOCAL-D (Theorem 2.3): the three-case child disposition of a
+/// certified root enclosure. Comparisons only -- no Krawczyk on the child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootInheritance {
+    /// `R ⊆ Y`: the child contains exactly one root of the system.
+    Unique,
+    /// `R ∩ Y = ∅`: a certified absence.
+    Absent,
+    /// The straddle case: `R` neither contains nor excludes `Y`.
+    ParentOwned,
+}
+
+/// LP-TOPO-LOCAL-D (Definition 2.5): the ownership verdict of a straddled
+/// certificate over a set of children.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ownership {
+    /// Theorem 2.3 case 1 holds for exactly one child; `owner` contains `R`
+    /// and `absent` are certified empty.
+    Unique {
+        /// The owning child index.
+        owner: usize,
+        /// The children certified empty.
+        absent: Vec<usize>,
+    },
+    /// Otherwise the root is parent-owned (Definition 2.5), attached to the
+    /// children whose intersection with `R` is non-empty (Theorem 2.3(4));
+    /// `absent` are the children certified empty.
+    ParentOwned {
+        /// The children meeting `R`.
+        attached: Vec<usize>,
+        /// The children certified empty.
+        absent: Vec<usize>,
+    },
+}
+
+/// Whether `outer` contains `inner` on every axis (closed boxes).
+fn box_contains(outer: &Box4, inner: &Box4) -> bool {
+    (0..4).all(|axis| outer[axis][0] <= inner[axis][0] && inner[axis][1] <= outer[axis][1])
+}
+
+/// Whether two closed boxes are disjoint on at least one axis.
+fn box_disjoint(left: &Box4, right: &Box4) -> bool {
+    (0..4).any(|axis| left[axis][1] < right[axis][0] || right[axis][1] < left[axis][0])
+}
+
+/// The closed-box intersection, or `None` when disjoint.
+fn intersect_box(left: &Box4, right: &Box4) -> Option<Box4> {
+    let mut out = [degenerate(0.0); 4];
+    for axis in 0..4 {
+        let lo = left[axis][0].max(right[axis][0]);
+        let hi = left[axis][1].min(right[axis][1]);
+        if lo > hi {
+            return None;
+        }
+        out[axis] = [lo, hi];
+    }
+    Some(out)
+}
+
+/// LP-TOPO-LOCAL-D (Theorem 2.3): the comparisons-only disposition of one child
+/// against a certified root enclosure. Uniqueness inheritance REQUIRES a
+/// derivative enclosure over all of `X` (Remark 2.2), which is what the
+/// certificate's [`RootCertificate::domain`] records.
+pub fn inherit(certificate: &RootCertificate, child: &Box4) -> RootInheritance {
+    if box_contains(child, &certificate.enclosure) {
+        RootInheritance::Unique
+    } else if box_disjoint(&certificate.enclosure, child) {
+        RootInheritance::Absent
+    } else {
+        RootInheritance::ParentOwned
+    }
+}
+
+/// LP-TOPO-LOCAL-D (Definition 2.5): resolves a straddled certificate over a
+/// child cover with at most `k_max` deterministic refinement steps.
+///
+/// Each step bisects the still-straddling children (canonical widest-axis
+/// dyadic split) and re-runs the comparisons-only [`inherit`]; the frontier is
+/// schedule-independent, so the verdict is deterministic. A child is `Unique`
+/// once any fragment contains `R`, `Absent` once every fragment is disjoint
+/// from `R`, and straddling otherwise. After `k_max` steps the remaining
+/// straddles fall back to parent-ownership, because a root on a shared face is
+/// decided by Theorem 2.3(4) and no number of steps can decide it.
+pub fn resolve_straddle(
+    certificate: &RootCertificate,
+    children: &[Box4],
+    k_max: usize,
+) -> Ownership {
+    let enclosure = &certificate.enclosure;
+    let mut fragments: Vec<(usize, Box4)> = children.iter().copied().enumerate().collect();
+    let mut step = 0usize;
+    loop {
+        let mut unique = vec![false; children.len()];
+        let mut straddle = vec![false; children.len()];
+        let mut absent = vec![false; children.len()];
+        for (index, box_) in &fragments {
+            match inherit(certificate, box_) {
+                RootInheritance::Unique => unique[*index] = true,
+                RootInheritance::Absent => absent[*index] = true,
+                RootInheritance::ParentOwned => straddle[*index] = true,
+            }
+        }
+        let owners: Vec<usize> = (0..children.len())
+            .filter(|&index| unique[index] && !straddle[index])
+            .collect();
+        let pending: Vec<usize> = (0..children.len())
+            .filter(|&index| straddle[index] && !unique[index])
+            .collect();
+        let certified_absent: Vec<usize> = (0..children.len())
+            .filter(|&index| absent[index] && !unique[index] && !straddle[index])
+            .collect();
+        if owners.len() == 1 && pending.is_empty() {
+            return Ownership::Unique {
+                owner: owners[0],
+                absent: certified_absent,
+            };
+        }
+        if owners.len() > 1 {
+            let mut attached = owners;
+            attached.extend(pending.iter().copied());
+            attached.sort_unstable();
+            attached.dedup();
+            return Ownership::ParentOwned {
+                attached,
+                absent: certified_absent,
+            };
+        }
+        if pending.is_empty() || step == k_max {
+            let attached: Vec<usize> = (0..children.len())
+                .filter(|&index| !box_disjoint(enclosure, &children[index]))
+                .collect();
+            let absent: Vec<usize> = (0..children.len())
+                .filter(|&index| box_disjoint(enclosure, &children[index]))
+                .collect();
+            return Ownership::ParentOwned { attached, absent };
+        }
+        let mut refined: Vec<(usize, Box4)> = Vec::with_capacity(fragments.len() + pending.len());
+        for (index, box_) in &fragments {
+            if pending.contains(index) {
+                let (low, high) = split_box4(box_);
+                refined.push((*index, low));
+                refined.push((*index, high));
+            } else {
+                refined.push((*index, *box_));
+            }
+        }
+        fragments = refined;
+        step += 1;
+    }
+}
+
+/// LP-TOPO-LOCAL-D: the root-identity rule. Two certificates name the same root
+/// only if one enclosure lies in the other's certified domain.
+pub fn same_root(left: &RootCertificate, right: &RootCertificate) -> bool {
+    box_contains(&right.domain, &left.enclosure) || box_contains(&left.domain, &right.enclosure)
+}
+
+/// LP-TOPO-LOCAL-D (A3): the seed-inflation box `X₀ = R + [−δ, δ]·w(R)`,
+/// widened outward by one ulp. It is evaluated AS GIVEN -- never intersected
+/// with a child box (an interface root's child clamp can degenerate to a
+/// zero-width sliver, which no Krawczyk containment can ever close).
+pub fn inflate_enclosure(certificate: &RootCertificate, delta: f64) -> Box4 {
+    let mut inflated = [degenerate(0.0); 4];
+    for axis in 0..4 {
+        let width = certificate.enclosure[axis][1] - certificate.enclosure[axis][0];
+        let pad = delta * width;
+        inflated[axis] = [
+            next_down(certificate.enclosure[axis][0] - pad),
+            next_up(certificate.enclosure[axis][1] + pad),
+        ];
+    }
+    inflated
+}
+
+/// LP-TOPO-LOCAL-D (A3): the seeded contraction. Starting from the rooted
+/// certificate's enclosure, try the ε-inflation radii `δ = 0.1` then `δ = 1.0`
+/// (Rump's ε-inflation; the `derived_radius` precedent prepended to the radius
+/// ladder), then fall back to the certificate's own domain by enumeration. The
+/// working box is handed to [`contract_square4`] as given: it is never
+/// intersected with the consuming child box.
+pub fn contract_square4_seeded<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    certificate: &RootCertificate,
+    config: CharacteristicConfig,
+) -> SquareContraction {
+    for delta in [0.1_f64, 1.0] {
+        let inflated = inflate_enclosure(certificate, delta);
+        let outcome = contract_square4(pair, direction, &inflated, config);
+        if outcome.certified || outcome.excluded {
+            return outcome;
+        }
+    }
+    contract_square4(pair, direction, &certificate.domain, config)
 }
 
 /// The float inverse of a `3 x 3` matrix, or `None` when singular.
