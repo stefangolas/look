@@ -366,11 +366,49 @@ impl Default for CharacteristicConfig {
     }
 }
 
+/// TOPO-GATE-0-FACE-COMPLETE: one certified root on a codimension-1 boundary
+/// face.
+///
+/// A face can be crossed several times by the contact curve even when the leaf
+/// is monotone in a different pair coordinate, so a face solve returns a
+/// COMPLETE list of these rather than a single root. Every root is individually
+/// Krawczyk-certified (`krawczyk3`); the certified enclosures are disjoint
+/// because retired root boxes are leaves of the face's certified subdivision
+/// partition and are never subdivided further.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FaceRoot {
+    /// The certified seed point.
+    pub point: Point4,
+    /// The certified box containing the root.
+    pub domain: Box4,
+}
+
+/// TOPO-GATE-0-FACE-COMPLETE: the typed outcome of one boundary face solve.
+///
+/// `roots` is the complete certified root list of the face (canonical
+/// subdivision order). `nontransverse` is the face's pre-packet first-terminal
+/// classification: it is set exactly when the face's solve classified a
+/// tangential arrival BEFORE certifying any root, so the pair-level refusal
+/// decision is unchanged (a tangency met after a certified root never aborts
+/// the remaining faces and never changes a production verdict). A face
+/// `Nontransverse` outcome is recorded PER FACE; it is never a loop abort.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FaceOutcome {
+    /// The complete certified root list of this face.
+    pub roots: Vec<FaceRoot>,
+    /// The face's first-terminal tangency classification.
+    pub nontransverse: bool,
+}
+
 /// The recorded outcome of the eight boundary face solves.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BoundaryOutcome {
     /// The deduplicated certified boundary seeds, in canonical face order.
     pub seeds: Vec<BoundarySeed>,
+    /// TOPO-GATE-0-FACE-COMPLETE: the per-face typed outcomes, always eight,
+    /// in canonical face order. The packet's per-face nontransverse record: a
+    /// face's tangential arrival no longer aborts the remaining faces.
+    pub face_outcomes: Vec<FaceOutcome>,
     /// The faces solved (always eight, so the partition is complete).
     pub faces_solved: usize,
     /// The edge/corner seeds admitted through §5.1.3(2).
@@ -920,11 +958,13 @@ pub struct FaceMemo {
     entries: Vec<FaceMemoEntry>,
 }
 
-/// LP-W3-FACE-MEMO: one memoized face solve.
+/// LP-W3-FACE-MEMO: one memoized face solve. TOPO-GATE-0-FACE-COMPLETE: the
+/// complete per-face outcome (all certified roots) is what is stored and
+/// replayed, so a memo hit is byte-identical to a fresh complete solve.
 #[derive(Debug, Clone)]
 struct FaceMemoEntry {
     key: FaceKey,
-    outcome: FaceSolve,
+    outcome: FaceOutcome,
     census: FaceSolveCensus,
 }
 
@@ -964,7 +1004,7 @@ impl FaceKey {
 
 impl FaceMemo {
     /// The stored `(outcome, census)` of `key`, if this pair already solved it.
-    fn lookup(&self, key: &FaceKey) -> Option<(FaceSolve, FaceSolveCensus)> {
+    fn lookup(&self, key: &FaceKey) -> Option<(FaceOutcome, FaceSolveCensus)> {
         self.entries
             .iter()
             .find(|entry| entry.key.matches(key))
@@ -972,7 +1012,7 @@ impl FaceMemo {
     }
 
     /// Stores one solved face.
-    fn store(&mut self, key: FaceKey, outcome: FaceSolve, census: FaceSolveCensus) {
+    fn store(&mut self, key: FaceKey, outcome: FaceOutcome, census: FaceSolveCensus) {
         self.entries.push(FaceMemoEntry {
             key,
             outcome,
@@ -1009,16 +1049,16 @@ fn install_face_memo() -> FaceMemoGuard {
     FaceMemoGuard(previous)
 }
 
-/// LP-W3-FACE-MEMO: [`solve_face_counted`] through the active per-pair memo.
-/// Returns the solve, whether it was a memo HIT, and whether a memo was active
-/// at all.
+/// LP-W3-FACE-MEMO: [`solve_face_counted_roots`] through the active per-pair
+/// memo. Returns the complete per-face outcome, whether it was a memo HIT, and
+/// whether a memo was active at all.
 fn solve_face_active<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
     axis: usize,
     fixed: f64,
     config: CharacteristicConfig,
-) -> (FaceSolve, FaceSolveCensus, bool, bool) {
+) -> (FaceOutcome, FaceSolveCensus, bool, bool) {
     let key = FaceKey::of(axis, cell, fixed);
     ACTIVE_FACE_MEMO.with(|slot| {
         let mut borrow = slot.borrow_mut();
@@ -1027,13 +1067,14 @@ fn solve_face_active<P: CharacteristicPair>(
                 if let Some((outcome, census)) = memo.lookup(&key) {
                     (outcome, census, true, true)
                 } else {
-                    let (outcome, census) = solve_face_counted(pair, cell, axis, fixed, config);
+                    let (outcome, census) =
+                        solve_face_counted_roots(pair, cell, axis, fixed, config);
                     memo.store(key, outcome.clone(), census);
                     (outcome, census, false, true)
                 }
             }
             None => {
-                let (outcome, census) = solve_face_counted(pair, cell, axis, fixed, config);
+                let (outcome, census) = solve_face_counted_roots(pair, cell, axis, fixed, config);
                 (outcome, census, false, false)
             }
         }
@@ -1064,6 +1105,7 @@ fn boundary_seeds_inner<P: CharacteristicPair>(
     config: CharacteristicConfig,
 ) -> BoundaryOutcome {
     let mut raw: Vec<BoundarySeed> = Vec::new();
+    let mut face_outcomes: Vec<FaceOutcome> = Vec::new();
     let mut faces_solved = 0usize;
     let mut nontransverse: Option<usize> = None;
     let mut face_newton_proposals = 0usize;
@@ -1090,7 +1132,7 @@ fn boundary_seeds_inner<P: CharacteristicPair>(
             cell[axis][1]
         };
         faces_solved += 1;
-        let (solved, face_census, memo_hit, memo_active) =
+        let (outcome, face_census, memo_hit, memo_active) =
             solve_face_active(pair, cell, axis, fixed, config);
         if memo_active {
             if memo_hit {
@@ -1111,22 +1153,26 @@ fn boundary_seeds_inner<P: CharacteristicPair>(
         contraction_tightened += face_census.contraction_tightened;
         face_radius_selected_hits += face_census.radius_selected_hits;
         face_radius_ladder_spins += face_census.radius_ladder_spins;
-        match solved {
-            FaceSolve::Root { point, domain } => {
-                boundary_roots_certified += 1;
-                raw.push(BoundarySeed {
-                    face,
-                    point,
-                    domain,
-                    edge_corner: false,
-                });
-            }
-            FaceSolve::Nontransverse => {
-                nontransverse = Some(face);
-                break;
-            }
-            FaceSolve::None => {}
+        // TOPO-GATE-0-FACE-COMPLETE: EVERY face is attempted. A per-face
+        // tangential arrival is recorded in canonical face order and never
+        // aborts the remaining faces; the first offending face is the
+        // pair-level summary the seed stage refuses on (unchanged verdict).
+        if outcome.nontransverse && nontransverse.is_none() {
+            nontransverse = Some(face);
         }
+        // The complete certified root list of this face: every root becomes a
+        // deduplicated boundary seed (the pre-packet code admitted at most one
+        // per face).
+        for root in &outcome.roots {
+            boundary_roots_certified += 1;
+            raw.push(BoundarySeed {
+                face,
+                point: root.point,
+                domain: root.domain,
+                edge_corner: false,
+            });
+        }
+        face_outcomes.push(outcome);
     }
 
     // Deduplicate by enclosure intersection and admit the edge/corner seeds.
@@ -1162,8 +1208,13 @@ fn boundary_seeds_inner<P: CharacteristicPair>(
             }
         }
         if let Some(face) = offending {
-            nontransverse = Some(face);
-            break;
+            // TOPO-GATE-0-FACE-COMPLETE: record the first offending face but
+            // keep deduplicating the complete list (the pre-packet code stopped
+            // here; the pair-level verdict is unchanged because the seed stage
+            // refuses on any recorded nontransverse face).
+            if nontransverse.is_none() {
+                nontransverse = Some(face);
+            }
         }
         seed.edge_corner = edge;
         if edge {
@@ -1174,6 +1225,7 @@ fn boundary_seeds_inner<P: CharacteristicPair>(
 
     BoundaryOutcome {
         seeds,
+        face_outcomes,
         faces_solved,
         edge_corner_admitted,
         nontransverse,
@@ -3699,6 +3751,137 @@ pub fn solve_face_counted<P: CharacteristicPair>(
     (solved, census)
 }
 
+/// TOPO-GATE-0-FACE-COMPLETE: [`solve_face_counted`] with the complete per-face
+/// outcome. The float arm proposes from every canonical start and now KEEPS
+/// every certified proposal (deduplicated by enclosure intersection) instead of
+/// stopping at the first; the complete-list interval B&B
+/// ([`solve_face_interval_roots`]) then still runs as the exhaustive completion
+/// and adds any root the float arm missed. The derived-radius device counters
+/// keep the landed single-hit semantics (only the first certified proposal
+/// counts), so no landed counter expectation moves. The face's `nontransverse`
+/// flag is the pre-packet first-terminal classification (set only when a
+/// tangential arrival precedes every certified root), so the pair-level refusal
+/// verdict is unchanged while the root list is complete.
+fn solve_face_counted_roots<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    axis: usize,
+    fixed: f64,
+    config: CharacteristicConfig,
+) -> (FaceOutcome, FaceSolveCensus) {
+    let free = free_axes3(axis);
+    let initial = free.map(|a| {
+        [
+            cell[a][0] - config.face_margin,
+            cell[a][1] + config.face_margin,
+        ]
+    });
+    let mut census = FaceSolveCensus::default();
+    let mut roots: Vec<FaceRoot> = Vec::new();
+
+    let newton_clock = std::time::Instant::now();
+    let mut whole_box_tried = false;
+    // The derived-radius device counters keep the landed single-hit semantics:
+    // only the first certified proposal counts (the landed arm stopped there).
+    let mut radius_counted = false;
+    for start in face_seed_starts(&initial) {
+        census.newton_proposals += 1;
+        let Some((proposal, correction)) = face_polish(pair, axis, fixed, &free, start) else {
+            continue;
+        };
+        census.newton_converged += 1;
+        let root = point4_free(axis, fixed, &free, &proposal);
+        if !point_in_domain(&root, cell) {
+            continue;
+        }
+        // The whole free box is tried first (the depth-0 node the interval arm
+        // would test), then the landed radius ladder.
+        let mut candidates: Vec<[Interval; 3]> = Vec::with_capacity(5);
+        let mut derived_index: Option<usize> = None;
+        if !whole_box_tried {
+            whole_box_tried = true;
+            candidates.push(initial);
+        }
+        if let Some(domain) = box_around(&root, derived_radius(correction), cell) {
+            derived_index = Some(candidates.len());
+            candidates.push(free_box3(&domain, &free));
+        }
+        for radius in [1.0e-6_f64, 1.0e-4, 1.0e-2] {
+            if let Some(domain) = box_around(&root, radius, cell) {
+                candidates.push(free_box3(&domain, &free));
+            }
+        }
+        for (index, free_box) in candidates.into_iter().enumerate() {
+            let full = full_box4(axis, fixed, &free, &free_box);
+            let jacobian = pair.jacobian(&full);
+            let minor = free_minor3(&jacobian, &free);
+            let center = pair.residual_interval(&degenerate_box4(axis, fixed, &free, &free_box));
+            let certified = krawczyk3(&center, &minor, &free_box)
+                .filter(|image| krawczyk_certifies(image, &free_box))
+                .and_then(|image| {
+                    let point = certified_point4(axis, fixed, &free, &image);
+                    if point_in_domain(&point, cell) {
+                        let domain = certified_domain4(axis, fixed, &free, &image);
+                        Some(FaceRoot { point, domain })
+                    } else {
+                        None
+                    }
+                });
+            if let Some(solved) = certified {
+                if !radius_counted {
+                    if derived_index == Some(index) {
+                        census.radius_selected_hits += 1;
+                    }
+                    radius_counted = true;
+                }
+                if !roots
+                    .iter()
+                    .any(|existing| enclosures_intersect(&existing.domain, &solved.domain))
+                {
+                    roots.push(solved);
+                }
+                // One root per float seed; the remaining starts may reach
+                // further roots. The interval B&B below is the exhaustive
+                // completion.
+                break;
+            }
+            if !radius_counted && derived_index == Some(index) {
+                census.radius_ladder_spins += 1;
+            }
+            census.newton_containment_failed += 1;
+        }
+    }
+    census.newton_us = newton_clock.elapsed().as_micros() as u64;
+    let newton_roots_certified = !roots.is_empty();
+
+    let (interval_roots, first_event, interval) =
+        solve_face_interval_roots(pair, cell, axis, fixed, config);
+    census.interval_nodes = interval.interval_nodes;
+    census.interval_capped = interval.interval_capped;
+    census.interval_us = interval.interval_us;
+    census.nodes_pruned_certified = interval.nodes_pruned_certified;
+    census.nodes_dropped_at_floor = interval.nodes_dropped_at_floor;
+    census.contraction_steps = interval.contraction_steps;
+    census.contraction_excluded = interval.contraction_excluded;
+    census.contraction_tightened = interval.contraction_tightened;
+    for root in interval_roots {
+        if !roots
+            .iter()
+            .any(|existing| enclosures_intersect(&existing.domain, &root.domain))
+        {
+            roots.push(root);
+        }
+    }
+    let nontransverse = !newton_roots_certified && matches!(first_event, FaceSolve::Nontransverse);
+    (
+        FaceOutcome {
+            roots,
+            nontransverse,
+        },
+        census,
+    )
+}
+
 // ---------------------------------------------------------------------------
 // LP-W3-CONTRACTION -- the iterated interval-Newton/Krawczyk domain contraction.
 // ---------------------------------------------------------------------------
@@ -3923,6 +4106,11 @@ pub fn contract_square4<P: CharacteristicPair>(
 /// sharing a pair-level verdict restricted to a leaf would be unsound. Nothing
 /// is hoisted; leaf-scale exclusion (above) is the only saving, exactly as the
 /// stop condition prescribes.
+///
+/// TOPO-GATE-0-FACE-COMPLETE: this is the single-root legacy view of the
+/// complete solve ([`solve_face_interval_roots`]); it returns the FIRST terminal
+/// event in the pre-packet visitation order, so its verdict is bit-identical to
+/// the landed solve.
 pub fn solve_face_interval<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
@@ -3930,6 +4118,27 @@ pub fn solve_face_interval<P: CharacteristicPair>(
     fixed: f64,
     config: CharacteristicConfig,
 ) -> (FaceSolve, FaceSolveCensus) {
+    let (_roots, first_event, census) = solve_face_interval_roots(pair, cell, axis, fixed, config);
+    (first_event, census)
+}
+
+/// TOPO-GATE-0-FACE-COMPLETE: the complete-list face branch-and-bound.
+///
+/// Returns every certified root of the face system in the free box, the legacy
+/// first-terminal event (for [`solve_face_interval`] / [`solve_face_counted`])
+/// and the census. A certified root box is RETIRED exactly like a
+/// certified-empty box: the containing node is not split further and the search
+/// continues over its disjoint siblings, so a face crossed several times yields
+/// several roots. The certified enclosures are therefore disjoint by
+/// construction and each is individually Krawczyk-certified. A tangential
+/// arrival retires its node and is recorded (never a loop abort).
+fn solve_face_interval_roots<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    axis: usize,
+    fixed: f64,
+    config: CharacteristicConfig,
+) -> (Vec<FaceRoot>, FaceSolve, FaceSolveCensus) {
     let free = free_axes3(axis);
     let initial = free.map(|a| {
         [
@@ -3950,16 +4159,15 @@ pub fn solve_face_interval<P: CharacteristicPair>(
         census.contraction_excluded = 1;
         census.nodes_pruned_certified = 1;
         census.interval_us = clock.elapsed().as_micros() as u64;
-        return (FaceSolve::None, census);
+        return (Vec::new(), FaceSolve::None, census);
     }
     if contraction.tightened {
         census.contraction_tightened = 1;
     }
     // The Krawczyk containment is NOT monotone in box width (the radius ladder
     // stays dead), so an uncertified shrunken box is not handed to the B&B: the
-    // pre-packet box is retained and the certified outcome is byte-identical.
-    // Only a box on which the containment actually closed (the root is isolated)
-    // is fed to the existing certification.
+    // pre-packet box is retained. Only a box on which the containment actually
+    // closed (the root is isolated) is fed to the existing certification.
     let start = if contraction.certified {
         contraction.domain
     } else {
@@ -3968,7 +4176,8 @@ pub fn solve_face_interval<P: CharacteristicPair>(
     let mut queue: Vec<([Interval; 3], u32)> = Vec::new();
     queue.push((start, 0));
     let mut visited = 0usize;
-    let mut outcome = FaceSolve::None;
+    let mut roots: Vec<FaceRoot> = Vec::new();
+    let mut first_event = FaceSolve::None;
 
     'branch_and_bound: while visited < config.max_nodes {
         let Some((free_box, depth)) = queue.pop() else {
@@ -3994,8 +4203,20 @@ pub fn solve_face_interval<P: CharacteristicPair>(
                 let point = certified_point4(axis, fixed, &free, &image);
                 if point_in_domain(&point, cell) {
                     let domain = certified_domain4(axis, fixed, &free, &image);
-                    outcome = FaceSolve::Root { point, domain };
-                    break 'branch_and_bound;
+                    if matches!(first_event, FaceSolve::None) {
+                        first_event = FaceSolve::Root { point, domain };
+                    }
+                    // TOPO-GATE-0-FACE-COMPLETE: retire the certified root box
+                    // (a leaf of the certified partition) and keep exploring
+                    // its disjoint siblings for further roots. The second belt
+                    // is the enclosure-intersection deduplication below.
+                    if !roots
+                        .iter()
+                        .any(|existing| enclosures_intersect(&existing.domain, &domain))
+                    {
+                        roots.push(FaceRoot { point, domain });
+                    }
+                    continue 'branch_and_bound;
                 }
             }
         }
@@ -4007,8 +4228,13 @@ pub fn solve_face_interval<P: CharacteristicPair>(
         if width <= config.tangency_width
             && face_tangency_evidence(pair, &full, axis, config.tangency_test_depth)
         {
-            outcome = FaceSolve::Nontransverse;
-            break 'branch_and_bound;
+            // TOPO-GATE-0-FACE-COMPLETE: record the tangential arrival and
+            // retire its node; the remaining faces (and this face's siblings)
+            // are still attempted.
+            if matches!(first_event, FaceSolve::None) {
+                first_event = FaceSolve::Nontransverse;
+            }
+            continue 'branch_and_bound;
         }
         if depth >= config.max_depth || width <= config.min_width {
             // LP-S1-MEASUREMENT-SHIM: the resolution-floor drop, neither a
@@ -4026,7 +4252,7 @@ pub fn solve_face_interval<P: CharacteristicPair>(
     census.interval_nodes = visited;
     census.interval_capped = usize::from(visited >= config.max_nodes && !queue.is_empty());
     census.interval_us = clock.elapsed().as_micros() as u64;
-    (outcome, census)
+    (roots, first_event, census)
 }
 
 /// LP-L2-FLOAT-PROPOSERS: the `3 x 3` plain-f64 Newton polish of the face
