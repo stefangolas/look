@@ -14,6 +14,17 @@ validated splits, R-leaf K-tagging, face reuse, proposer changes), the correctne
 claims, and the obligations. This packet adds the audit-grounded engineering decisions
 and implements O8.
 
+**AMENDED 2026-09-23 (adjudication of TOPO-GATE-0): the packet absorbs Part B (the
+intra-pair per-phase timers) that TOPO-GATE-0 did not deliver.** Contract, unchanged
+from the withdrawn LP-DIAG-5: per candidate pair, scoped timers (hull gate; 8 face
+solves with B&B/Newton/Krawczyk splits; prune; per-direction contraction/Newton/Krawczyk)
+accumulated on the pair's rayon thread and merged through the existing `run_pair_census`
+fold; `seed_diag` gains `face_us/dovetail_us/contraction_us/krawczyk_us/newton_us/
+prune_us/hull_us`; `trace_projection` gains the aggregate split (new named fields only -
+the census driver ignores unknown heads); LOOK_TRACE-gated side-channel only; timers are
+the only wall-clock quantities. The acceptance census in done-when 3 then yields the
+per-phase table for the 18 hard pairs - the cost-model evidence - in the same run.
+
 ## Audit ground truth (measured 2026-09-23, this session)
 
 - Hard pairs carry 2-3 broad-phase contact leaves, all refused; leaf count is uniform,
