@@ -6911,6 +6911,64 @@ fn look_trace(msg: &str) {
     }
 }
 
+/// TOPO-PROBE-1: the process-global probe flag. Checked once at first use into
+/// a process-global and read from there by every probe site. With the flag off
+/// the production path is unchanged (side-channel emission only).
+pub fn topo_probe_enabled() -> bool {
+    static TOPO_PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TOPO_PROBE.get_or_init(|| std::env::var_os("TOPO_PROBE").is_some())
+}
+
+/// TOPO-PROBE-1: the output directory the production dump writes into
+/// (`TOPO_PROBE_OUT`). `None` disables the dump even with the flag on.
+fn topo_probe_out_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("TOPO_PROBE_OUT").map(std::path::PathBuf::from)
+}
+
+/// TOPO-PROBE-1: writes one row set in the probe's ASCII whitespace-token
+/// format (the probe test owns the reader, so no serde edge is added). The
+/// first line is the row count; each row begins with `<nrows> <ncols>
+/// <orientation>` followed by `nrows*ncols` lines `ax ay az w`.
+fn topo_probe_write_rows(path: &std::path::Path, rows: &[crate::python::binding::VolumeRow]) {
+    let mut out = String::new();
+    out.push_str(&format!("{}\n", rows.len()));
+    for row in rows {
+        let ncols = row.numerator.first().map_or(0, Vec::len);
+        out.push_str(&format!(
+            "{} {} {:.17e}\n",
+            row.numerator.len(),
+            ncols,
+            row.orientation
+        ));
+        for (i, num_row) in row.numerator.iter().enumerate() {
+            let weight_row = row.weights.get(i);
+            for (j, a) in num_row.iter().enumerate() {
+                let w = weight_row.and_then(|r| r.get(j)).copied().unwrap_or(1.0);
+                out.push_str(&format!(
+                    "{:.17e} {:.17e} {:.17e} {:.17e}\n",
+                    a[0], a[1], a[2], w
+                ));
+            }
+        }
+    }
+    let _ = std::fs::write(path, out);
+}
+
+/// TOPO-PROBE-1: writes the canonical candidate list with the production
+/// admission decision per candidate: `candidate index_a index_b
+/// ranges_separate sigma admitted`.
+fn topo_probe_write_candidates(path: &std::path::Path, records: &[(u64, u64, bool, f64, bool)]) {
+    let mut out = String::new();
+    out.push_str(&format!("{}\n", records.len()));
+    for (candidate, (index_a, index_b, separate, sigma, admitted)) in records.iter().enumerate() {
+        out.push_str(&format!(
+            "{} {} {} {} {:.17e} {}\n",
+            candidate, index_a, index_b, *separate as u8, sigma, *admitted as u8
+        ));
+    }
+    let _ = std::fs::write(path, out);
+}
+
 thread_local! {
     /// LP-E5-PAIR-CENSUS-PAR: the active per-pair `LOOK_TRACE` capture buffer.
     /// `Some` only for the duration of one candidate pair body on its rayon
@@ -20035,6 +20093,38 @@ pub mod membership {
             }
             survivors += 1;
             sigma = sigma.min(sigma_min(p, q));
+        }
+        // TOPO-PROBE-1: side-channel dump of the real patch nets and the
+        // canonical candidate list with the production admission decision. It
+        // never feeds back into the pipeline; with the flag off it is absent.
+        if super::topo_probe_enabled() {
+            if let Some(dir) = super::topo_probe_out_dir() {
+                let _ = std::fs::create_dir_all(&dir);
+                super::topo_probe_write_rows(&dir.join("rows_a.txt"), a);
+                super::topo_probe_write_rows(&dir.join("rows_b.txt"), b);
+                let mut records: Vec<(u64, u64, bool, f64, bool)> =
+                    Vec::with_capacity(candidates.len());
+                for &(index_a, index_b) in &candidates {
+                    let p = &a_parsed[index_a as usize];
+                    let q = &b_parsed[index_b as usize];
+                    let separate = ranges_separate(p, &ParamCell::unit(), q, &ParamCell::unit());
+                    let sigma_pair = if separate { f64::NAN } else { sigma_min(p, q) };
+                    let admitted = !separate && sigma_pair >= TRANSVERSALITY_MIN;
+                    records.push((index_a, index_b, separate, sigma_pair, admitted));
+                }
+                super::topo_probe_write_candidates(&dir.join("candidates.txt"), &records);
+                let _ = std::fs::write(
+                    dir.join("options.txt"),
+                    format!(
+                        "relative_tolerance {:.17e}\nmax_depth {}\ncover_depth {}\nseparation_depth {}\nmax_cells {}\n",
+                        options.relative_tolerance,
+                        options.max_depth,
+                        options.cover_depth,
+                        options.separation_depth,
+                        options.max_cells
+                    ),
+                );
+            }
         }
         let broad = total_pairs;
         let excluded = total_pairs.saturating_sub(survivors);
