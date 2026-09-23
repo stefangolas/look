@@ -1,0 +1,3821 @@
+{
+  "id": "THEOREM-INDEX-1",
+  "contract": "THEOREM-INDEX-1",
+  "class": "survey",
+  "title": "Theorem-to-implementation index and reference graph over the certified Boolean SSI pipeline",
+  "theory_source": "docs/TOPO_LOCAL_THEORY.md",
+  "spec_source": "docs/TOPO_LOCAL_SPEC.md",
+  "edge_kinds": [
+    "is_realized_by",
+    "runs_in",
+    "is_used_by",
+    "landed_by"
+  ],
+  "stage_vocabulary": [
+    "tube",
+    "projection",
+    "ssi",
+    "seed",
+    "gate",
+    "subdivision",
+    "retirement",
+    "dovetail",
+    "contraction",
+    "membership",
+    "emit",
+    "assembly"
+  ],
+  "semantics": {
+    "is_realized_by": "theorem -> implementation: the landed symbol(s) that realise the theorem or device",
+    "runs_in": "implementation -> stage: the SSI/seed pipeline stage the symbol runs in",
+    "is_used_by": "theorem -> theorem: from=A is used by to=B (B's proof depends on A)",
+    "landed_by": "implementation -> packet: the loop/LEDGER.jsonl accepted row that landed the symbol"
+  },
+  "notes": [
+    "Nodes are of the two kinds the packet defines (theorem, implementation).",
+    "Stage and packet vertices are listed separately (stages, packets) and are the",
+    "targets of the runs_in and landed_by edges so that the flat graph block",
+    "references only vertices (the packet's done-when requirement).",
+    "Every implementation file:line was read at HEAD; the seed list's line numbers",
+    "were stale and were re-discovered. Certificates not yet landed (RootCertificate,",
+    "resolve_straddle, SweepProvenance, TangencyVerdict) are deliberately absent:",
+    "they would be invented sites. T4/TOPO-6 realisation is therefore mapped to the",
+    "best landed devices at low confidence for the orchestrator to adjudicate.",
+    "Landed-by edges cite only the five TOPO rows currently in loop/LEDGER.jsonl."
+  ],
+  "nodes": [
+    {
+      "id": "def:1.1",
+      "kind": "theorem",
+      "name": "Definition 1.1 (outward local parameters)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#1.1",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:1.2",
+      "kind": "theorem",
+      "name": "Lemma 1.2 (error of one de Casteljau pass)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#1.2",
+      "confidence": "high"
+    },
+    {
+      "id": "cor:1.2c",
+      "kind": "theorem",
+      "name": "Corollary (two-pass three-parameter extraction bound)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#1.2",
+      "confidence": "high"
+    },
+    {
+      "id": "thm:1.3",
+      "kind": "theorem",
+      "name": "Theorem 1.3 (T1, restriction soundness)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#1.3",
+      "confidence": "high"
+    },
+    {
+      "id": "cor:1.4",
+      "kind": "theorem",
+      "name": "Corollary 1.4 (derivative hulls)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#1.3",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:2.1",
+      "kind": "theorem",
+      "name": "Lemma 2.1 (Krawczyk existence and uniqueness)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#2.1",
+      "confidence": "high"
+    },
+    {
+      "id": "rem:2.2",
+      "kind": "theorem",
+      "name": "Remark 2.2 (slopes vs derivative enclosure)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#2.1",
+      "confidence": "high"
+    },
+    {
+      "id": "thm:2.3",
+      "kind": "theorem",
+      "name": "Theorem 2.3 (T2, root-certificate inheritance)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#2.2",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:2.4",
+      "kind": "theorem",
+      "name": "Lemma 2.4 (straddle contraction X_{k+1}=K(X_k) cap X_k)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#2.3",
+      "confidence": "high"
+    },
+    {
+      "id": "def:2.5",
+      "kind": "theorem",
+      "name": "Definition 2.5 (ownership rule)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#2.3",
+      "confidence": "high"
+    },
+    {
+      "id": "prop:2.6",
+      "kind": "theorem",
+      "name": "Proposition 2.6 (each zero recorded exactly once)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#2.3",
+      "confidence": "high"
+    },
+    {
+      "id": "def:3.1",
+      "kind": "theorem",
+      "name": "Definition 3.1 (subdivision tree, Dovetail(B), tiers)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#3.1",
+      "confidence": "high"
+    },
+    {
+      "id": "thm:3.2",
+      "kind": "theorem",
+      "name": "Theorem 3.2 (T3, tiered completeness)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#3.3",
+      "confidence": "high"
+    },
+    {
+      "id": "cor:3.3",
+      "kind": "theorem",
+      "name": "Corollary 3.3 (T3 cost)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#3.3",
+      "confidence": "high"
+    },
+    {
+      "id": "def:4.1",
+      "kind": "theorem",
+      "name": "Definition 4.1 (condition W, parametric Krawczyk)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.1",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:4.2",
+      "kind": "theorem",
+      "name": "Lemma 4.2 (graph sigma(w) under W)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.1",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:4.3",
+      "kind": "theorem",
+      "name": "Lemma 4.3 (reduction Z(L) = {q=0})",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.1",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:4.4",
+      "kind": "theorem",
+      "name": "Lemma 4.4 (derivative identities, the nu-trick)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.2",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:4.5",
+      "kind": "theorem",
+      "name": "Lemma 4.5 (eigenvalue lower bound)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.2",
+      "confidence": "high"
+    },
+    {
+      "id": "thm:4.6",
+      "kind": "theorem",
+      "name": "Theorem 4.6 (T4, tangential-residue classification)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.3",
+      "confidence": "high"
+    },
+    {
+      "id": "cor:4.7",
+      "kind": "theorem",
+      "name": "Corollary 4.7 (transversality on certified classes)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.3",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:4.8",
+      "kind": "theorem",
+      "name": "Lemma 4.8 (strong-convexity lower bound)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.4",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:4.9",
+      "kind": "theorem",
+      "name": "Lemma 4.9 (edge classification)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.4",
+      "confidence": "high"
+    },
+    {
+      "id": "lem:4.10",
+      "kind": "theorem",
+      "name": "Lemma 4.10 (interior minimum, case B)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.4",
+      "confidence": "high"
+    },
+    {
+      "id": "thm:4.11",
+      "kind": "theorem",
+      "name": "Theorem 4.11 (correctness of TOPO-6)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#4.4",
+      "confidence": "high"
+    },
+    {
+      "id": "prop:5.1",
+      "kind": "theorem",
+      "name": "Proposition 5.1 (A2 verdict is a pure function)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#5",
+      "confidence": "high"
+    },
+    {
+      "id": "prop:5.2",
+      "kind": "theorem",
+      "name": "Proposition 5.2 (ParityComplete and CoverageComplete)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#5",
+      "confidence": "high"
+    },
+    {
+      "id": "pre:localized-function",
+      "kind": "theorem",
+      "name": "Localized-function theorem (F_R = F on R)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#0",
+      "confidence": "high"
+    },
+    {
+      "id": "pre:krawczyk4-uniqueness",
+      "kind": "theorem",
+      "name": "Krawczyk-4 existence and uniqueness certificate",
+      "section": "docs/TOPO_LOCAL_THEORY.md#0",
+      "confidence": "high"
+    },
+    {
+      "id": "pre:nlt-no-loop",
+      "kind": "theorem",
+      "name": "NLT no-loop certificate",
+      "section": "docs/TOPO_LOCAL_THEORY.md#0",
+      "confidence": "high"
+    },
+    {
+      "id": "pre:hull-separation",
+      "kind": "theorem",
+      "name": "Hull separation gate",
+      "section": "docs/TOPO_LOCAL_THEORY.md#0",
+      "confidence": "high"
+    },
+    {
+      "id": "pre:lemma7-cover",
+      "kind": "theorem",
+      "name": "Lemma 7 (cover)",
+      "section": "docs/TOPO_LOCAL_THEORY.md#0",
+      "confidence": "high"
+    },
+    {
+      "id": "pre:lemma4-parity",
+      "kind": "theorem",
+      "name": "Lemma-4 parity invariant",
+      "section": "docs/TOPO_LOCAL_THEORY.md#0",
+      "confidence": "high"
+    },
+    {
+      "id": "pre:decisive-ancestor",
+      "kind": "theorem",
+      "name": "Decisive-ancestor inheritance rule",
+      "section": "docs/TOPO_LOCAL_THEORY.md#0",
+      "confidence": "high"
+    },
+    {
+      "id": "impl:characteristic::SeedRefusal",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 240,
+      "symbol": "SeedRefusal",
+      "stage": "emit",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub enum SeedRefusal {"
+    },
+    {
+      "id": "impl:characteristic::SeedCensus",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 476,
+      "symbol": "SeedCensus",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "pub struct SeedCensus {"
+    },
+    {
+      "id": "impl:characteristic::seed_census_exhaustive",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 714,
+      "symbol": "seed_census_exhaustive",
+      "stage": "retirement",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn seed_census_exhaustive(census: &SeedCensus) -> bool {"
+    },
+    {
+      "id": "impl:characteristic::absence_certificate",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 727,
+      "symbol": "absence_certificate",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn absence_certificate(census: &SeedCensus) -> bool {"
+    },
+    {
+      "id": "impl:characteristic::absence_certificate_applies",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 742,
+      "symbol": "absence_certificate_applies",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn absence_certificate_applies(census: &SeedCensus, regularity: bool) -> bool {"
+    },
+    {
+      "id": "impl:characteristic::FaceMemo",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 919,
+      "symbol": "FaceMemo",
+      "stage": "subdivision",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "pub struct FaceMemo {"
+    },
+    {
+      "id": "impl:characteristic::interior_critical_seeds",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 1200,
+      "symbol": "interior_critical_seeds",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "pub fn interior_critical_seeds<P: CharacteristicPair>("
+    },
+    {
+      "id": "impl:characteristic::interior_critical_seeds_over_domain",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 1311,
+      "symbol": "interior_critical_seeds_over_domain",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "pub fn interior_critical_seeds_over_domain<P: CharacteristicPair>("
+    },
+    {
+      "id": "impl:characteristic::residual_interval",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 1387,
+      "symbol": "residual_interval",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "fn residual_interval(&self, box_: &Box4) -> [Interval; 3] {"
+    },
+    {
+      "id": "impl:characteristic::LeafSeedCensus",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 1858,
+      "symbol": "LeafSeedCensus",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-5-SUBDIV-DESIGN",
+      "evidence": "pub struct LeafSeedCensus {"
+    },
+    {
+      "id": "impl:characteristic::ComponentLedger",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 2320,
+      "symbol": "ComponentLedger",
+      "stage": "retirement",
+      "confidence": "high",
+      "landed_by": "TOPO-3-LEDGER",
+      "evidence": "pub struct ComponentLedger {"
+    },
+    {
+      "id": "impl:characteristic::shifted_split",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 2759,
+      "symbol": "shifted_split",
+      "stage": "subdivision",
+      "confidence": "high",
+      "landed_by": "TOPO-5-SUBDIV-DESIGN",
+      "evidence": "pub fn shifted_split(domain: &Box4, roots: &[Box4]) -> (Box4, Box4, bool) {"
+    },
+    {
+      "id": "impl:characteristic::seed_subdivide_recursion",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3018,
+      "symbol": "seed_subdivide_recursion",
+      "stage": "subdivision",
+      "confidence": "high",
+      "landed_by": "TOPO-5-SUBDIV-DESIGN",
+      "evidence": "pub fn seed_subdivide_recursion("
+    },
+    {
+      "id": "impl:characteristic::FirstOrderBudget",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3173,
+      "symbol": "FirstOrderBudget",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-LOCAL-B",
+      "evidence": "pub struct FirstOrderBudget {"
+    },
+    {
+      "id": "impl:characteristic::FirstOrderOutcome",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3211,
+      "symbol": "FirstOrderOutcome",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-LOCAL-B",
+      "evidence": "pub enum FirstOrderOutcome {"
+    },
+    {
+      "id": "impl:characteristic::seed_subdivide_recursion_first_order",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3299,
+      "symbol": "seed_subdivide_recursion_first_order",
+      "stage": "subdivision",
+      "confidence": "high",
+      "landed_by": "TOPO-5-SUBDIV-DESIGN",
+      "evidence": "pub fn seed_subdivide_recursion_first_order("
+    },
+    {
+      "id": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3313,
+      "symbol": "seed_subdivide_recursion_first_order_partition",
+      "stage": "subdivision",
+      "confidence": "high",
+      "landed_by": "TOPO-LOCAL-B",
+      "evidence": "pub fn seed_subdivide_recursion_first_order_partition("
+    },
+    {
+      "id": "impl:characteristic::contract_square4",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3785,
+      "symbol": "contract_square4",
+      "stage": "contraction",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn contract_square4<P: CharacteristicPair>("
+    },
+    {
+      "id": "impl:characteristic::certify_square4",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 4297,
+      "symbol": "certify_square4",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn certify_square4<P: CharacteristicPair>("
+    },
+    {
+      "id": "impl:characteristic::krawczyk4",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 4716,
+      "symbol": "krawczyk4",
+      "stage": "contraction",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn krawczyk4("
+    },
+    {
+      "id": "impl:characteristic::DERIVED_RADIUS_FLOOR",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 4761,
+      "symbol": "DERIVED_RADIUS_FLOOR",
+      "stage": "contraction",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "const DERIVED_RADIUS_FLOOR: f64 = 1.0e-9;"
+    },
+    {
+      "id": "impl:characteristic::derived_radius",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 4768,
+      "symbol": "derived_radius",
+      "stage": "contraction",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn derived_radius(correction: f64) -> f64 {"
+    },
+    {
+      "id": "impl:characteristic::hull_prune",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 180,
+      "symbol": "hull_prune",
+      "stage": "gate",
+      "confidence": "medium",
+      "landed_by": null,
+      "evidence": "fn hull_prune(&self, _cell: &Box4) -> Option<[f64; 3]> {"
+    },
+    {
+      "id": "impl:patch_atlas::PatchAtlas",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/patch_atlas.rs",
+      "line": 89,
+      "symbol": "PatchAtlas",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "pub struct PatchAtlas {"
+    },
+    {
+      "id": "impl:patch_atlas::FactKind",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/patch_atlas.rs",
+      "line": 53,
+      "symbol": "FactKind",
+      "stage": "retirement",
+      "confidence": "low",
+      "landed_by": null,
+      "evidence": "pub enum FactKind {"
+    },
+    {
+      "id": "impl:tangent_cone::TangentCone",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 184,
+      "symbol": "TangentCone",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub struct TangentCone {"
+    },
+    {
+      "id": "impl:tangent_cone::NoLoopWitness",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 273,
+      "symbol": "NoLoopWitness",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub struct NoLoopWitness {"
+    },
+    {
+      "id": "impl:tangent_cone::no_loop_certificate",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 350,
+      "symbol": "no_loop_certificate",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn no_loop_certificate(cone: &TangentCone) -> Option<NoLoopWitness> {"
+    },
+    {
+      "id": "impl:tangent_cone::SctVerdict",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 456,
+      "symbol": "SctVerdict",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub enum SctVerdict {"
+    },
+    {
+      "id": "impl:tangent_cone::SctCensus",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 574,
+      "symbol": "SctCensus",
+      "stage": "gate",
+      "confidence": "medium",
+      "landed_by": null,
+      "evidence": "pub struct SctCensus {"
+    },
+    {
+      "id": "impl:tangent_cone::decide_sct",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 524,
+      "symbol": "decide_sct",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn decide_sct(evidence: &SctEvidence, depth: u32, budget: SctBudget) -> SctVerdict {"
+    },
+    {
+      "id": "impl:margin::certify_rank_margin",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/margin.rs",
+      "line": 333,
+      "symbol": "certify_rank_margin",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn certify_rank_margin(jacobian: &ContactJacobian) -> RankMarginCertificate {"
+    },
+    {
+      "id": "impl:homogeneous::ScalarNet::restrict",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 343,
+      "symbol": "restrict",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn restrict(&self, u: Interval, v: Interval) -> ScalarNet {"
+    },
+    {
+      "id": "impl:homogeneous::VectorNet::restrict",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 552,
+      "symbol": "restrict",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn restrict(&self, u: Interval, v: Interval) -> VectorNet {"
+    },
+    {
+      "id": "impl:homogeneous::TensorNet3::restrict",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 731,
+      "symbol": "restrict",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-LOCAL-A",
+      "evidence": "pub fn restrict(&self, cell: &[Interval; 4]) -> TensorNet3 {"
+    },
+    {
+      "id": "impl:homogeneous::hull_component",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 715,
+      "symbol": "hull_component",
+      "stage": "ssi",
+      "confidence": "medium",
+      "landed_by": null,
+      "evidence": "pub fn hull_component(&self, axis: usize) -> Interval {"
+    },
+    {
+      "id": "impl:homogeneous::HomogeneousPair",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 829,
+      "symbol": "HomogeneousPair",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub struct HomogeneousPair {"
+    },
+    {
+      "id": "impl:homogeneous::HomogeneousPair::second_partial",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 876,
+      "symbol": "second_partial",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn second_partial(&self, i: usize, j: usize) -> &TensorNet3 {"
+    },
+    {
+      "id": "impl:homogeneous::HomogeneousPair::partial_hull",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 892,
+      "symbol": "partial_hull",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn partial_hull(&self, axis: usize) -> [Interval; 3] {"
+    },
+    {
+      "id": "impl:homogeneous::sign_definite_hull",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 987,
+      "symbol": "sign_definite_hull",
+      "stage": "gate",
+      "confidence": "medium",
+      "landed_by": null,
+      "evidence": "pub fn sign_definite_hull(mp: &VectorNet, mq: &VectorNet, d: [f64; 3]) -> Option<(f64, f64)> {"
+    },
+    {
+      "id": "impl:hull_gate::HULL_SEP_MAX_DEPTH",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 38,
+      "symbol": "HULL_SEP_MAX_DEPTH",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub const HULL_SEP_MAX_DEPTH: u32 = 8;"
+    },
+    {
+      "id": "impl:hull_gate::HullControlNet",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 44,
+      "symbol": "HullControlNet",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub struct HullControlNet {"
+    },
+    {
+      "id": "impl:hull_gate::HullControlPair",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 181,
+      "symbol": "HullControlPair",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub struct HullControlPair {"
+    },
+    {
+      "id": "impl:hull_gate::HullSeparationCensus",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 210,
+      "symbol": "HullSeparationCensus",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub struct HullSeparationCensus {"
+    },
+    {
+      "id": "impl:hull_gate::separation_depth_histogram",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 286,
+      "symbol": "separation_depth_histogram",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn separation_depth_histogram(pair: &HullControlPair) -> HullSeparationCensus {"
+    },
+    {
+      "id": "impl:hull_gate::hull_gate_exit",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 311,
+      "symbol": "hull_gate_exit",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn hull_gate_exit(pair: &HullControlPair) -> bool {"
+    },
+    {
+      "id": "impl:hull_gate::prove_cover",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 327,
+      "symbol": "prove_cover",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn prove_cover("
+    },
+    {
+      "id": "impl:tangent_tube::householder_complement",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/tangent_tube.rs",
+      "line": 255,
+      "symbol": "householder_complement",
+      "stage": "tube",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn householder_complement(tau: [f64; 4]) -> [[f64; 3]; 4] {"
+    },
+    {
+      "id": "impl:tangency::krawczyk4",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/tangency.rs",
+      "line": 658,
+      "symbol": "krawczyk4",
+      "stage": "contraction",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn krawczyk4("
+    },
+    {
+      "id": "impl:refusal::AtlasRefusal",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/refusal.rs",
+      "line": 19,
+      "symbol": "AtlasRefusal",
+      "stage": "emit",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub enum AtlasRefusal {"
+    },
+    {
+      "id": "impl:refusal::from_code",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/refusal.rs",
+      "line": 85,
+      "symbol": "from_code",
+      "stage": "emit",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn from_code(code: &str) -> Option<AtlasRefusal> {"
+    },
+    {
+      "id": "impl:cover::chart_cover",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/cover.rs",
+      "line": 261,
+      "symbol": "chart_cover",
+      "stage": "projection",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn chart_cover("
+    },
+    {
+      "id": "impl:cover::cover_contact_curve",
+      "kind": "implementation",
+      "file": "truck123d/src/atlas/cover.rs",
+      "line": 354,
+      "symbol": "cover_contact_curve",
+      "stage": "projection",
+      "confidence": "medium",
+      "landed_by": null,
+      "evidence": "pub fn cover_contact_curve("
+    },
+    {
+      "id": "impl:bd_bridge::bernstein_iv",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 10775,
+      "symbol": "bernstein_iv",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-LOCAL-A",
+      "evidence": "fn bernstein_iv(degree: usize, t: Iv) -> Vec<Iv> {"
+    },
+    {
+      "id": "impl:bd_bridge::Patch",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 10810,
+      "symbol": "Patch",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub struct Patch {"
+    },
+    {
+      "id": "impl:bd_bridge::patch_range",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 11026,
+      "symbol": "patch_range",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": "TOPO-LOCAL-A",
+      "evidence": "pub fn patch_range(patch: &Patch, u: Iv, v: Iv) -> ([f64; 3], [f64; 3]) {"
+    },
+    {
+      "id": "impl:bd_bridge::tightened_control_range",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 11055,
+      "symbol": "tightened_control_range",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn tightened_control_range(patch: &Patch, u: Iv, v: Iv, depth: u32) -> ([f64; 3], [f64; 3]) {"
+    },
+    {
+      "id": "impl:bd_bridge::normal_interval",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 11296,
+      "symbol": "normal_interval",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn normal_interval(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {"
+    },
+    {
+      "id": "impl:bd_bridge::COVER_SEPARATION_DEPTH",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 12656,
+      "symbol": "COVER_SEPARATION_DEPTH",
+      "stage": "gate",
+      "confidence": "medium",
+      "landed_by": null,
+      "evidence": "const COVER_SEPARATION_DEPTH: u32 = 10;"
+    },
+    {
+      "id": "impl:bd_bridge::sub_net",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 12936,
+      "symbol": "sub_net",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn sub_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {"
+    },
+    {
+      "id": "impl:bd_bridge::child_net",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 14729,
+      "symbol": "child_net",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn child_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {"
+    },
+    {
+      "id": "impl:bd_bridge::control_range",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 14754,
+      "symbol": "control_range",
+      "stage": "seed",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn control_range(patch: &Patch, cell: &ParamCell) -> ([f64; 3], [f64; 3]) {"
+    },
+    {
+      "id": "impl:bd_bridge::ranges_separate",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 15026,
+      "symbol": "ranges_separate",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn ranges_separate(a: &Patch, ac: &ParamCell, b: &Patch, bc: &ParamCell) -> bool {"
+    },
+    {
+      "id": "impl:bd_bridge::cover_boxes",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 15082,
+      "symbol": "cover_boxes",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn cover_boxes("
+    },
+    {
+      "id": "impl:bd_bridge::contact_cover",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 15107,
+      "symbol": "contact_cover",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn contact_cover("
+    },
+    {
+      "id": "impl:bd_bridge::HULL_GATE_DEPTH",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 15413,
+      "symbol": "HULL_GATE_DEPTH",
+      "stage": "gate",
+      "confidence": "medium",
+      "landed_by": null,
+      "evidence": "const HULL_GATE_DEPTH: u32 = 8;"
+    },
+    {
+      "id": "impl:bd_bridge::patch_control_hull",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 16025,
+      "symbol": "patch_control_hull",
+      "stage": "retirement",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn patch_control_hull(patch: &Patch) -> super::atlas_bvh::HullBox {"
+    },
+    {
+      "id": "impl:bd_bridge::hull_contact_leaf_boxes",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 16418,
+      "symbol": "hull_contact_leaf_boxes",
+      "stage": "gate",
+      "confidence": "medium",
+      "landed_by": null,
+      "evidence": "fn hull_contact_leaf_boxes(p: &Patch, q: &Patch, depth: u32) -> Vec<(ParamCell, ParamCell)> {"
+    },
+    {
+      "id": "impl:bd_bridge::run_pair_census",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 17493,
+      "symbol": "run_pair_census",
+      "stage": "assembly",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "pub fn run_pair_census<F>(count: usize, body: F) -> (PairProjectionCensus, Vec<String>)"
+    },
+    {
+      "id": "impl:bd_bridge::Flusher",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 17507,
+      "symbol": "Flusher",
+      "stage": "assembly",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "struct Flusher {"
+    },
+    {
+      "id": "impl:bd_bridge::PatchCharPair",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 17571,
+      "symbol": "PatchCharPair",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "struct PatchCharPair<'a> {"
+    },
+    {
+      "id": "impl:bd_bridge::restricted_patch_range",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 17950,
+      "symbol": "restricted_patch_range",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": "TOPO-LOCAL-A",
+      "evidence": "pub fn restricted_patch_range(patch: &Patch, u: Iv, v: Iv) -> ([f64; 3], [f64; 3]) {"
+    },
+    {
+      "id": "impl:bd_bridge::restricted_patch_hessian",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18115,
+      "symbol": "restricted_patch_hessian",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": "TOPO-LOCAL-A",
+      "evidence": "pub fn restricted_patch_hessian(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {"
+    },
+    {
+      "id": "impl:bd_bridge::patch_hessian",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18166,
+      "symbol": "patch_hessian",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn patch_hessian(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {"
+    },
+    {
+      "id": "impl:bd_bridge::patch_hessian_global",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18174,
+      "symbol": "patch_hessian_global",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "pub fn patch_hessian_global(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {"
+    },
+    {
+      "id": "impl:bd_bridge::PatchCharPair::residual_interval",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18216,
+      "symbol": "residual_interval",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "fn residual_interval(&self, b: &[[f64; 2]; 4]) -> [[f64; 2]; 3] {"
+    },
+    {
+      "id": "impl:bd_bridge::homogeneous_pair_of",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18702,
+      "symbol": "homogeneous_pair_of",
+      "stage": "ssi",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn homogeneous_pair_of(p: &Patch, q: &Patch) -> Option<HomogeneousPair> {"
+    },
+    {
+      "id": "impl:bd_bridge::sign_certificate_of",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18770,
+      "symbol": "sign_certificate_of",
+      "stage": "gate",
+      "confidence": "high",
+      "landed_by": null,
+      "evidence": "fn sign_certificate_of(pair: &HomogeneousPair, cell: &[[f64; 2]; 4]) -> Option<(usize, f64)> {"
+    },
+    {
+      "id": "impl:bd_bridge::pair_projection_census_body",
+      "kind": "implementation",
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18846,
+      "symbol": "pair_projection_census_body",
+      "stage": "projection",
+      "confidence": "high",
+      "landed_by": "TOPO-1-WIRING",
+      "evidence": "fn pair_projection_census_body("
+    }
+  ],
+  "stages": [
+    {
+      "id": "stage:tube",
+      "kind": "stage",
+      "name": "tube"
+    },
+    {
+      "id": "stage:projection",
+      "kind": "stage",
+      "name": "projection"
+    },
+    {
+      "id": "stage:ssi",
+      "kind": "stage",
+      "name": "ssi"
+    },
+    {
+      "id": "stage:seed",
+      "kind": "stage",
+      "name": "seed"
+    },
+    {
+      "id": "stage:gate",
+      "kind": "stage",
+      "name": "gate"
+    },
+    {
+      "id": "stage:subdivision",
+      "kind": "stage",
+      "name": "subdivision"
+    },
+    {
+      "id": "stage:retirement",
+      "kind": "stage",
+      "name": "retirement"
+    },
+    {
+      "id": "stage:dovetail",
+      "kind": "stage",
+      "name": "dovetail"
+    },
+    {
+      "id": "stage:contraction",
+      "kind": "stage",
+      "name": "contraction"
+    },
+    {
+      "id": "stage:membership",
+      "kind": "stage",
+      "name": "membership"
+    },
+    {
+      "id": "stage:emit",
+      "kind": "stage",
+      "name": "emit"
+    },
+    {
+      "id": "stage:assembly",
+      "kind": "stage",
+      "name": "assembly"
+    }
+  ],
+  "packets": [
+    {
+      "id": "packet:TOPO-1-WIRING",
+      "kind": "packet",
+      "name": "TOPO-1-WIRING",
+      "description": "TOPO-1 seed wiring (interior_critical_seeds + census + pair projection)"
+    },
+    {
+      "id": "packet:TOPO-3-LEDGER",
+      "kind": "packet",
+      "name": "TOPO-3-LEDGER",
+      "description": "TOPO-3 coverage-aware component ledger"
+    },
+    {
+      "id": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "packet",
+      "name": "TOPO-5-SUBDIV-DESIGN",
+      "description": "TOPO-5 retirement-keyed seed subdivision recursion"
+    },
+    {
+      "id": "packet:TOPO-LOCAL-A",
+      "kind": "packet",
+      "name": "TOPO-LOCAL-A",
+      "description": "TOPO-LOCAL Phase A LOCAL-1 (restricted residual route, G counters)"
+    },
+    {
+      "id": "packet:TOPO-LOCAL-B",
+      "kind": "packet",
+      "name": "TOPO-LOCAL-B",
+      "description": "TOPO-LOCAL Phase B FIRST-1 (per-leaf deterministic budget)"
+    }
+  ],
+  "edges": [
+    {
+      "from": "def:1.1",
+      "to": "impl:homogeneous::TensorNet3::restrict",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:1.2",
+      "to": "impl:characteristic::derived_radius",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "cor:1.2c",
+      "to": "impl:bd_bridge::restricted_patch_range",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::restricted_patch_range",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::patch_range",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::bernstein_iv",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:homogeneous::TensorNet3::restrict",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::sub_net",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::child_net",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "cor:1.4",
+      "to": "impl:bd_bridge::restricted_patch_hessian",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "cor:1.4",
+      "to": "impl:bd_bridge::patch_hessian",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "cor:1.4",
+      "to": "impl:homogeneous::HomogeneousPair::partial_hull",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "cor:1.4",
+      "to": "impl:homogeneous::HomogeneousPair::second_partial",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "pre:localized-function",
+      "to": "impl:bd_bridge::restricted_patch_range",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "pre:localized-function",
+      "to": "impl:homogeneous::TensorNet3::restrict",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "lem:2.1",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "lem:2.1",
+      "to": "impl:tangency::krawczyk4",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "pre:krawczyk4-uniqueness",
+      "to": "impl:characteristic::certify_square4",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:krawczyk4-uniqueness",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:krawczyk4-uniqueness",
+      "to": "impl:characteristic::derived_radius",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "thm:2.3",
+      "to": "impl:characteristic::certify_square4",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "thm:2.3",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "lem:2.4",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "def:2.5",
+      "to": "impl:characteristic::certify_square4",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "prop:2.6",
+      "to": "impl:characteristic::ComponentLedger",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "pre:decisive-ancestor",
+      "to": "impl:characteristic::certify_square4",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "def:3.1",
+      "to": "impl:characteristic::seed_subdivide_recursion",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "def:3.1",
+      "to": "impl:characteristic::shifted_split",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "thm:3.2",
+      "to": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "thm:3.2",
+      "to": "impl:characteristic::ComponentLedger",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "thm:3.2",
+      "to": "impl:characteristic::seed_subdivide_recursion",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "cor:3.3",
+      "to": "impl:characteristic::FirstOrderBudget",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "prop:5.1",
+      "to": "impl:characteristic::FirstOrderBudget",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "prop:5.1",
+      "to": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "prop:5.1",
+      "to": "impl:characteristic::FirstOrderOutcome",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "prop:5.2",
+      "to": "impl:characteristic::ComponentLedger",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "pre:lemma4-parity",
+      "to": "impl:characteristic::ComponentLedger",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "pre:nlt-no-loop",
+      "to": "impl:tangent_cone::no_loop_certificate",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:nlt-no-loop",
+      "to": "impl:tangent_cone::TangentCone",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:nlt-no-loop",
+      "to": "impl:tangent_cone::NoLoopWitness",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:nlt-no-loop",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by",
+      "confidence": "medium"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:bd_bridge::ranges_separate",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:bd_bridge::control_range",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:bd_bridge::tightened_control_range",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:hull_gate::hull_gate_exit",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:hull_gate::prove_cover",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:hull_gate::HullSeparationCensus",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:lemma7-cover",
+      "to": "impl:cover::chart_cover",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:lemma7-cover",
+      "to": "impl:bd_bridge::contact_cover",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "pre:lemma7-cover",
+      "to": "impl:bd_bridge::cover_boxes",
+      "kind": "is_realized_by",
+      "confidence": "high"
+    },
+    {
+      "from": "def:4.1",
+      "to": "impl:bd_bridge::patch_hessian",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.2",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.3",
+      "to": "impl:bd_bridge::sign_certificate_of",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.4",
+      "to": "impl:homogeneous::sign_definite_hull",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.4",
+      "to": "impl:homogeneous::HomogeneousPair::second_partial",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.5",
+      "to": "impl:margin::certify_rank_margin",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.5",
+      "to": "impl:homogeneous::sign_definite_hull",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "thm:4.6",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "thm:4.6",
+      "to": "impl:bd_bridge::sign_certificate_of",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "cor:4.7",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.8",
+      "to": "impl:homogeneous::sign_definite_hull",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.9",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "lem:4.10",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "thm:4.11",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "thm:4.11",
+      "to": "impl:margin::certify_rank_margin",
+      "kind": "is_realized_by",
+      "confidence": "low"
+    },
+    {
+      "from": "impl:characteristic::SeedRefusal",
+      "to": "stage:emit",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::SeedCensus",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::SeedCensus",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::seed_census_exhaustive",
+      "to": "stage:retirement",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::absence_certificate",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::absence_certificate_applies",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::FaceMemo",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::FaceMemo",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::interior_critical_seeds",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::interior_critical_seeds",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::interior_critical_seeds_over_domain",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::interior_critical_seeds_over_domain",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::residual_interval",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::residual_interval",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::LeafSeedCensus",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::LeafSeedCensus",
+      "to": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::ComponentLedger",
+      "to": "stage:retirement",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::ComponentLedger",
+      "to": "packet:TOPO-3-LEDGER",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::shifted_split",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::shifted_split",
+      "to": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion",
+      "to": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::FirstOrderBudget",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::FirstOrderBudget",
+      "to": "packet:TOPO-LOCAL-B",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::FirstOrderOutcome",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::FirstOrderOutcome",
+      "to": "packet:TOPO-LOCAL-B",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion_first_order",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion_first_order",
+      "to": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "to": "packet:TOPO-LOCAL-B",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::contract_square4",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::certify_square4",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::krawczyk4",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::DERIVED_RADIUS_FLOOR",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::derived_radius",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::hull_prune",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:patch_atlas::PatchAtlas",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:patch_atlas::PatchAtlas",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:patch_atlas::FactKind",
+      "to": "stage:retirement",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::TangentCone",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::NoLoopWitness",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::no_loop_certificate",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::SctVerdict",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::SctCensus",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::decide_sct",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:margin::certify_rank_margin",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::ScalarNet::restrict",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::VectorNet::restrict",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::TensorNet3::restrict",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::TensorNet3::restrict",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:homogeneous::hull_component",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::HomogeneousPair",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::HomogeneousPair::second_partial",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::HomogeneousPair::partial_hull",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::sign_definite_hull",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::HULL_SEP_MAX_DEPTH",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::HullControlNet",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::HullControlPair",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::HullSeparationCensus",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::separation_depth_histogram",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::hull_gate_exit",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::prove_cover",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_tube::householder_complement",
+      "to": "stage:tube",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangency::krawczyk4",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:refusal::AtlasRefusal",
+      "to": "stage:emit",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:refusal::from_code",
+      "to": "stage:emit",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:cover::chart_cover",
+      "to": "stage:projection",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:cover::cover_contact_curve",
+      "to": "stage:projection",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::bernstein_iv",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::bernstein_iv",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::Patch",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::patch_range",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::patch_range",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::tightened_control_range",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::normal_interval",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::COVER_SEPARATION_DEPTH",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::sub_net",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::child_net",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::control_range",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::ranges_separate",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::cover_boxes",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::contact_cover",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::HULL_GATE_DEPTH",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::patch_control_hull",
+      "to": "stage:retirement",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::hull_contact_leaf_boxes",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::run_pair_census",
+      "to": "stage:assembly",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::run_pair_census",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::Flusher",
+      "to": "stage:assembly",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::Flusher",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::PatchCharPair",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::PatchCharPair",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::restricted_patch_range",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::restricted_patch_range",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::restricted_patch_hessian",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::restricted_patch_hessian",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::patch_hessian",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::patch_hessian_global",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::PatchCharPair::residual_interval",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::PatchCharPair::residual_interval",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::homogeneous_pair_of",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::sign_certificate_of",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::pair_projection_census_body",
+      "to": "stage:projection",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::pair_projection_census_body",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "lem:1.2",
+      "to": "cor:1.2c",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:1.2",
+      "to": "thm:1.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "cor:1.2c",
+      "to": "thm:1.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "cor:1.2c",
+      "to": "cor:1.4",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "def:1.1",
+      "to": "thm:1.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "cor:1.4",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:2.1",
+      "to": "thm:2.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:2.1",
+      "to": "lem:2.4",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:2.3",
+      "to": "def:2.5",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:2.4",
+      "to": "def:2.5",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:2.3",
+      "to": "prop:2.6",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "def:2.5",
+      "to": "prop:2.6",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "pre:krawczyk4-uniqueness",
+      "to": "thm:2.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "pre:decisive-ancestor",
+      "to": "thm:2.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "def:3.1",
+      "to": "thm:3.2",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:3.2",
+      "to": "cor:3.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "def:4.1",
+      "to": "lem:4.2",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.2",
+      "to": "lem:4.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.2",
+      "to": "cor:4.7",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.3",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.4",
+      "to": "cor:4.7",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.4",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.5",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:4.6",
+      "to": "cor:4.7",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:4.6",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.8",
+      "to": "lem:4.10",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.8",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.9",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.10",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "pre:lemma7-cover",
+      "to": "prop:5.2",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "pre:lemma4-parity",
+      "to": "prop:5.2",
+      "kind": "is_used_by"
+    }
+  ],
+  "graph": [
+    {
+      "from": "def:1.1",
+      "to": "impl:homogeneous::TensorNet3::restrict",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:1.2",
+      "to": "impl:characteristic::derived_radius",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "cor:1.2c",
+      "to": "impl:bd_bridge::restricted_patch_range",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::restricted_patch_range",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::patch_range",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::bernstein_iv",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:homogeneous::TensorNet3::restrict",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::sub_net",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "impl:bd_bridge::child_net",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "cor:1.4",
+      "to": "impl:bd_bridge::restricted_patch_hessian",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "cor:1.4",
+      "to": "impl:bd_bridge::patch_hessian",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "cor:1.4",
+      "to": "impl:homogeneous::HomogeneousPair::partial_hull",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "cor:1.4",
+      "to": "impl:homogeneous::HomogeneousPair::second_partial",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:localized-function",
+      "to": "impl:bd_bridge::restricted_patch_range",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:localized-function",
+      "to": "impl:homogeneous::TensorNet3::restrict",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:2.1",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:2.1",
+      "to": "impl:tangency::krawczyk4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:krawczyk4-uniqueness",
+      "to": "impl:characteristic::certify_square4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:krawczyk4-uniqueness",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:krawczyk4-uniqueness",
+      "to": "impl:characteristic::derived_radius",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:2.3",
+      "to": "impl:characteristic::certify_square4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:2.3",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:2.4",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "def:2.5",
+      "to": "impl:characteristic::certify_square4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "prop:2.6",
+      "to": "impl:characteristic::ComponentLedger",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:decisive-ancestor",
+      "to": "impl:characteristic::certify_square4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "def:3.1",
+      "to": "impl:characteristic::seed_subdivide_recursion",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "def:3.1",
+      "to": "impl:characteristic::shifted_split",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:3.2",
+      "to": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:3.2",
+      "to": "impl:characteristic::ComponentLedger",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:3.2",
+      "to": "impl:characteristic::seed_subdivide_recursion",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "cor:3.3",
+      "to": "impl:characteristic::FirstOrderBudget",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "prop:5.1",
+      "to": "impl:characteristic::FirstOrderBudget",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "prop:5.1",
+      "to": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "prop:5.1",
+      "to": "impl:characteristic::FirstOrderOutcome",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "prop:5.2",
+      "to": "impl:characteristic::ComponentLedger",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:lemma4-parity",
+      "to": "impl:characteristic::ComponentLedger",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:nlt-no-loop",
+      "to": "impl:tangent_cone::no_loop_certificate",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:nlt-no-loop",
+      "to": "impl:tangent_cone::TangentCone",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:nlt-no-loop",
+      "to": "impl:tangent_cone::NoLoopWitness",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:nlt-no-loop",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:bd_bridge::ranges_separate",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:bd_bridge::control_range",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:bd_bridge::tightened_control_range",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:hull_gate::hull_gate_exit",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:hull_gate::prove_cover",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:hull-separation",
+      "to": "impl:hull_gate::HullSeparationCensus",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:lemma7-cover",
+      "to": "impl:cover::chart_cover",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:lemma7-cover",
+      "to": "impl:bd_bridge::contact_cover",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "pre:lemma7-cover",
+      "to": "impl:bd_bridge::cover_boxes",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "def:4.1",
+      "to": "impl:bd_bridge::patch_hessian",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.2",
+      "to": "impl:characteristic::krawczyk4",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.3",
+      "to": "impl:bd_bridge::sign_certificate_of",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.4",
+      "to": "impl:homogeneous::sign_definite_hull",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.4",
+      "to": "impl:homogeneous::HomogeneousPair::second_partial",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.5",
+      "to": "impl:margin::certify_rank_margin",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.5",
+      "to": "impl:homogeneous::sign_definite_hull",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:4.6",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:4.6",
+      "to": "impl:bd_bridge::sign_certificate_of",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "cor:4.7",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.8",
+      "to": "impl:homogeneous::sign_definite_hull",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.9",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "lem:4.10",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:4.11",
+      "to": "impl:tangent_cone::decide_sct",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "thm:4.11",
+      "to": "impl:margin::certify_rank_margin",
+      "kind": "is_realized_by"
+    },
+    {
+      "from": "impl:characteristic::SeedRefusal",
+      "to": "stage:emit",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::SeedCensus",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::SeedCensus",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::seed_census_exhaustive",
+      "to": "stage:retirement",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::absence_certificate",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::absence_certificate_applies",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::FaceMemo",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::FaceMemo",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::interior_critical_seeds",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::interior_critical_seeds",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::interior_critical_seeds_over_domain",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::interior_critical_seeds_over_domain",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::residual_interval",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::residual_interval",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::LeafSeedCensus",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::LeafSeedCensus",
+      "to": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::ComponentLedger",
+      "to": "stage:retirement",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::ComponentLedger",
+      "to": "packet:TOPO-3-LEDGER",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::shifted_split",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::shifted_split",
+      "to": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion",
+      "to": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::FirstOrderBudget",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::FirstOrderBudget",
+      "to": "packet:TOPO-LOCAL-B",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::FirstOrderOutcome",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::FirstOrderOutcome",
+      "to": "packet:TOPO-LOCAL-B",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion_first_order",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion_first_order",
+      "to": "packet:TOPO-5-SUBDIV-DESIGN",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "to": "stage:subdivision",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::seed_subdivide_recursion_first_order_partition",
+      "to": "packet:TOPO-LOCAL-B",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:characteristic::contract_square4",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::certify_square4",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::krawczyk4",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::DERIVED_RADIUS_FLOOR",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::derived_radius",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:characteristic::hull_prune",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:patch_atlas::PatchAtlas",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:patch_atlas::PatchAtlas",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:patch_atlas::FactKind",
+      "to": "stage:retirement",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::TangentCone",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::NoLoopWitness",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::no_loop_certificate",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::SctVerdict",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::SctCensus",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_cone::decide_sct",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:margin::certify_rank_margin",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::ScalarNet::restrict",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::VectorNet::restrict",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::TensorNet3::restrict",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::TensorNet3::restrict",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:homogeneous::hull_component",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::HomogeneousPair",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::HomogeneousPair::second_partial",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::HomogeneousPair::partial_hull",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:homogeneous::sign_definite_hull",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::HULL_SEP_MAX_DEPTH",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::HullControlNet",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::HullControlPair",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::HullSeparationCensus",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::separation_depth_histogram",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::hull_gate_exit",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:hull_gate::prove_cover",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangent_tube::householder_complement",
+      "to": "stage:tube",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:tangency::krawczyk4",
+      "to": "stage:contraction",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:refusal::AtlasRefusal",
+      "to": "stage:emit",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:refusal::from_code",
+      "to": "stage:emit",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:cover::chart_cover",
+      "to": "stage:projection",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:cover::cover_contact_curve",
+      "to": "stage:projection",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::bernstein_iv",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::bernstein_iv",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::Patch",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::patch_range",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::patch_range",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::tightened_control_range",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::normal_interval",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::COVER_SEPARATION_DEPTH",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::sub_net",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::child_net",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::control_range",
+      "to": "stage:seed",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::ranges_separate",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::cover_boxes",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::contact_cover",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::HULL_GATE_DEPTH",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::patch_control_hull",
+      "to": "stage:retirement",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::hull_contact_leaf_boxes",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::run_pair_census",
+      "to": "stage:assembly",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::run_pair_census",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::Flusher",
+      "to": "stage:assembly",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::Flusher",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::PatchCharPair",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::PatchCharPair",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::restricted_patch_range",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::restricted_patch_range",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::restricted_patch_hessian",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::restricted_patch_hessian",
+      "to": "packet:TOPO-LOCAL-A",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::patch_hessian",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::patch_hessian_global",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::PatchCharPair::residual_interval",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::PatchCharPair::residual_interval",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "impl:bd_bridge::homogeneous_pair_of",
+      "to": "stage:ssi",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::sign_certificate_of",
+      "to": "stage:gate",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::pair_projection_census_body",
+      "to": "stage:projection",
+      "kind": "runs_in"
+    },
+    {
+      "from": "impl:bd_bridge::pair_projection_census_body",
+      "to": "packet:TOPO-1-WIRING",
+      "kind": "landed_by"
+    },
+    {
+      "from": "lem:1.2",
+      "to": "cor:1.2c",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:1.2",
+      "to": "thm:1.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "cor:1.2c",
+      "to": "thm:1.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "cor:1.2c",
+      "to": "cor:1.4",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "def:1.1",
+      "to": "thm:1.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:1.3",
+      "to": "cor:1.4",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:2.1",
+      "to": "thm:2.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:2.1",
+      "to": "lem:2.4",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:2.3",
+      "to": "def:2.5",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:2.4",
+      "to": "def:2.5",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:2.3",
+      "to": "prop:2.6",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "def:2.5",
+      "to": "prop:2.6",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "pre:krawczyk4-uniqueness",
+      "to": "thm:2.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "pre:decisive-ancestor",
+      "to": "thm:2.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "def:3.1",
+      "to": "thm:3.2",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:3.2",
+      "to": "cor:3.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "def:4.1",
+      "to": "lem:4.2",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.2",
+      "to": "lem:4.3",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.2",
+      "to": "cor:4.7",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.3",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.4",
+      "to": "cor:4.7",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.4",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.5",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:4.6",
+      "to": "cor:4.7",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "thm:4.6",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.8",
+      "to": "lem:4.10",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.8",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.9",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "lem:4.10",
+      "to": "thm:4.11",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "pre:lemma7-cover",
+      "to": "prop:5.2",
+      "kind": "is_used_by"
+    },
+    {
+      "from": "pre:lemma4-parity",
+      "to": "prop:5.2",
+      "kind": "is_used_by"
+    }
+  ],
+  "rows": [
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 240,
+      "symbol": "SeedRefusal",
+      "expression": "pub enum SeedRefusal {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 476,
+      "symbol": "SeedCensus",
+      "expression": "pub struct SeedCensus {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 714,
+      "symbol": "seed_census_exhaustive",
+      "expression": "pub fn seed_census_exhaustive(census: &SeedCensus) -> bool {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 727,
+      "symbol": "absence_certificate",
+      "expression": "pub fn absence_certificate(census: &SeedCensus) -> bool {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 742,
+      "symbol": "absence_certificate_applies",
+      "expression": "pub fn absence_certificate_applies(census: &SeedCensus, regularity: bool) -> bool {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 919,
+      "symbol": "FaceMemo",
+      "expression": "pub struct FaceMemo {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 1200,
+      "symbol": "interior_critical_seeds",
+      "expression": "pub fn interior_critical_seeds<P: CharacteristicPair>("
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 1311,
+      "symbol": "interior_critical_seeds_over_domain",
+      "expression": "pub fn interior_critical_seeds_over_domain<P: CharacteristicPair>("
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 1387,
+      "symbol": "residual_interval",
+      "expression": "fn residual_interval(&self, box_: &Box4) -> [Interval; 3] {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 1858,
+      "symbol": "LeafSeedCensus",
+      "expression": "pub struct LeafSeedCensus {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 2320,
+      "symbol": "ComponentLedger",
+      "expression": "pub struct ComponentLedger {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 2759,
+      "symbol": "shifted_split",
+      "expression": "pub fn shifted_split(domain: &Box4, roots: &[Box4]) -> (Box4, Box4, bool) {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3018,
+      "symbol": "seed_subdivide_recursion",
+      "expression": "pub fn seed_subdivide_recursion("
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3173,
+      "symbol": "FirstOrderBudget",
+      "expression": "pub struct FirstOrderBudget {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3211,
+      "symbol": "FirstOrderOutcome",
+      "expression": "pub enum FirstOrderOutcome {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3299,
+      "symbol": "seed_subdivide_recursion_first_order",
+      "expression": "pub fn seed_subdivide_recursion_first_order("
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3313,
+      "symbol": "seed_subdivide_recursion_first_order_partition",
+      "expression": "pub fn seed_subdivide_recursion_first_order_partition("
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 3785,
+      "symbol": "contract_square4",
+      "expression": "pub fn contract_square4<P: CharacteristicPair>("
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 4297,
+      "symbol": "certify_square4",
+      "expression": "fn certify_square4<P: CharacteristicPair>("
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 4716,
+      "symbol": "krawczyk4",
+      "expression": "fn krawczyk4("
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 4761,
+      "symbol": "DERIVED_RADIUS_FLOOR",
+      "expression": "const DERIVED_RADIUS_FLOOR: f64 = 1.0e-9;"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 4768,
+      "symbol": "derived_radius",
+      "expression": "fn derived_radius(correction: f64) -> f64 {"
+    },
+    {
+      "file": "truck123d/src/atlas/characteristic.rs",
+      "line": 180,
+      "symbol": "hull_prune",
+      "expression": "fn hull_prune(&self, _cell: &Box4) -> Option<[f64; 3]> {"
+    },
+    {
+      "file": "truck123d/src/atlas/patch_atlas.rs",
+      "line": 89,
+      "symbol": "PatchAtlas",
+      "expression": "pub struct PatchAtlas {"
+    },
+    {
+      "file": "truck123d/src/atlas/patch_atlas.rs",
+      "line": 53,
+      "symbol": "FactKind",
+      "expression": "pub enum FactKind {"
+    },
+    {
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 184,
+      "symbol": "TangentCone",
+      "expression": "pub struct TangentCone {"
+    },
+    {
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 273,
+      "symbol": "NoLoopWitness",
+      "expression": "pub struct NoLoopWitness {"
+    },
+    {
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 350,
+      "symbol": "no_loop_certificate",
+      "expression": "pub fn no_loop_certificate(cone: &TangentCone) -> Option<NoLoopWitness> {"
+    },
+    {
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 456,
+      "symbol": "SctVerdict",
+      "expression": "pub enum SctVerdict {"
+    },
+    {
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 574,
+      "symbol": "SctCensus",
+      "expression": "pub struct SctCensus {"
+    },
+    {
+      "file": "truck123d/src/atlas/tangent_cone.rs",
+      "line": 524,
+      "symbol": "decide_sct",
+      "expression": "pub fn decide_sct(evidence: &SctEvidence, depth: u32, budget: SctBudget) -> SctVerdict {"
+    },
+    {
+      "file": "truck123d/src/atlas/margin.rs",
+      "line": 333,
+      "symbol": "certify_rank_margin",
+      "expression": "pub fn certify_rank_margin(jacobian: &ContactJacobian) -> RankMarginCertificate {"
+    },
+    {
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 343,
+      "symbol": "restrict",
+      "expression": "pub fn restrict(&self, u: Interval, v: Interval) -> ScalarNet {"
+    },
+    {
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 552,
+      "symbol": "restrict",
+      "expression": "pub fn restrict(&self, u: Interval, v: Interval) -> VectorNet {"
+    },
+    {
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 731,
+      "symbol": "restrict",
+      "expression": "pub fn restrict(&self, cell: &[Interval; 4]) -> TensorNet3 {"
+    },
+    {
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 715,
+      "symbol": "hull_component",
+      "expression": "pub fn hull_component(&self, axis: usize) -> Interval {"
+    },
+    {
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 829,
+      "symbol": "HomogeneousPair",
+      "expression": "pub struct HomogeneousPair {"
+    },
+    {
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 876,
+      "symbol": "second_partial",
+      "expression": "pub fn second_partial(&self, i: usize, j: usize) -> &TensorNet3 {"
+    },
+    {
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 892,
+      "symbol": "partial_hull",
+      "expression": "pub fn partial_hull(&self, axis: usize) -> [Interval; 3] {"
+    },
+    {
+      "file": "truck123d/src/atlas/homogeneous.rs",
+      "line": 987,
+      "symbol": "sign_definite_hull",
+      "expression": "pub fn sign_definite_hull(mp: &VectorNet, mq: &VectorNet, d: [f64; 3]) -> Option<(f64, f64)> {"
+    },
+    {
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 38,
+      "symbol": "HULL_SEP_MAX_DEPTH",
+      "expression": "pub const HULL_SEP_MAX_DEPTH: u32 = 8;"
+    },
+    {
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 44,
+      "symbol": "HullControlNet",
+      "expression": "pub struct HullControlNet {"
+    },
+    {
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 181,
+      "symbol": "HullControlPair",
+      "expression": "pub struct HullControlPair {"
+    },
+    {
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 210,
+      "symbol": "HullSeparationCensus",
+      "expression": "pub struct HullSeparationCensus {"
+    },
+    {
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 286,
+      "symbol": "separation_depth_histogram",
+      "expression": "pub fn separation_depth_histogram(pair: &HullControlPair) -> HullSeparationCensus {"
+    },
+    {
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 311,
+      "symbol": "hull_gate_exit",
+      "expression": "pub fn hull_gate_exit(pair: &HullControlPair) -> bool {"
+    },
+    {
+      "file": "truck123d/src/atlas/hull_gate.rs",
+      "line": 327,
+      "symbol": "prove_cover",
+      "expression": "fn prove_cover("
+    },
+    {
+      "file": "truck123d/src/atlas/tangent_tube.rs",
+      "line": 255,
+      "symbol": "householder_complement",
+      "expression": "pub fn householder_complement(tau: [f64; 4]) -> [[f64; 3]; 4] {"
+    },
+    {
+      "file": "truck123d/src/atlas/tangency.rs",
+      "line": 658,
+      "symbol": "krawczyk4",
+      "expression": "fn krawczyk4("
+    },
+    {
+      "file": "truck123d/src/atlas/refusal.rs",
+      "line": 19,
+      "symbol": "AtlasRefusal",
+      "expression": "pub enum AtlasRefusal {"
+    },
+    {
+      "file": "truck123d/src/atlas/refusal.rs",
+      "line": 85,
+      "symbol": "from_code",
+      "expression": "pub fn from_code(code: &str) -> Option<AtlasRefusal> {"
+    },
+    {
+      "file": "truck123d/src/atlas/cover.rs",
+      "line": 261,
+      "symbol": "chart_cover",
+      "expression": "pub fn chart_cover("
+    },
+    {
+      "file": "truck123d/src/atlas/cover.rs",
+      "line": 354,
+      "symbol": "cover_contact_curve",
+      "expression": "pub fn cover_contact_curve("
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 10775,
+      "symbol": "bernstein_iv",
+      "expression": "fn bernstein_iv(degree: usize, t: Iv) -> Vec<Iv> {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 10810,
+      "symbol": "Patch",
+      "expression": "pub struct Patch {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 11026,
+      "symbol": "patch_range",
+      "expression": "pub fn patch_range(patch: &Patch, u: Iv, v: Iv) -> ([f64; 3], [f64; 3]) {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 11055,
+      "symbol": "tightened_control_range",
+      "expression": "fn tightened_control_range(patch: &Patch, u: Iv, v: Iv, depth: u32) -> ([f64; 3], [f64; 3]) {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 11296,
+      "symbol": "normal_interval",
+      "expression": "fn normal_interval(patch: &Patch, u: Iv, v: Iv) -> [Iv; 3] {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 12656,
+      "symbol": "COVER_SEPARATION_DEPTH",
+      "expression": "const COVER_SEPARATION_DEPTH: u32 = 10;"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 12936,
+      "symbol": "sub_net",
+      "expression": "fn sub_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 14729,
+      "symbol": "child_net",
+      "expression": "fn child_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 14754,
+      "symbol": "control_range",
+      "expression": "fn control_range(patch: &Patch, cell: &ParamCell) -> ([f64; 3], [f64; 3]) {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 15026,
+      "symbol": "ranges_separate",
+      "expression": "fn ranges_separate(a: &Patch, ac: &ParamCell, b: &Patch, bc: &ParamCell) -> bool {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 15082,
+      "symbol": "cover_boxes",
+      "expression": "fn cover_boxes("
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 15107,
+      "symbol": "contact_cover",
+      "expression": "pub fn contact_cover("
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 15413,
+      "symbol": "HULL_GATE_DEPTH",
+      "expression": "const HULL_GATE_DEPTH: u32 = 8;"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 16025,
+      "symbol": "patch_control_hull",
+      "expression": "fn patch_control_hull(patch: &Patch) -> super::atlas_bvh::HullBox {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 16418,
+      "symbol": "hull_contact_leaf_boxes",
+      "expression": "fn hull_contact_leaf_boxes(p: &Patch, q: &Patch, depth: u32) -> Vec<(ParamCell, ParamCell)> {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 17493,
+      "symbol": "run_pair_census",
+      "expression": "pub fn run_pair_census<F>(count: usize, body: F) -> (PairProjectionCensus, Vec<String>)"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 17507,
+      "symbol": "Flusher",
+      "expression": "struct Flusher {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 17571,
+      "symbol": "PatchCharPair",
+      "expression": "struct PatchCharPair<'a> {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 17950,
+      "symbol": "restricted_patch_range",
+      "expression": "pub fn restricted_patch_range(patch: &Patch, u: Iv, v: Iv) -> ([f64; 3], [f64; 3]) {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18115,
+      "symbol": "restricted_patch_hessian",
+      "expression": "pub fn restricted_patch_hessian(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18166,
+      "symbol": "patch_hessian",
+      "expression": "pub fn patch_hessian(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18174,
+      "symbol": "patch_hessian_global",
+      "expression": "pub fn patch_hessian_global(patch: &Patch, u: Iv, v: Iv) -> [[[Iv; 2]; 2]; 3] {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18216,
+      "symbol": "residual_interval",
+      "expression": "fn residual_interval(&self, b: &[[f64; 2]; 4]) -> [[f64; 2]; 3] {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18702,
+      "symbol": "homogeneous_pair_of",
+      "expression": "fn homogeneous_pair_of(p: &Patch, q: &Patch) -> Option<HomogeneousPair> {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18770,
+      "symbol": "sign_certificate_of",
+      "expression": "fn sign_certificate_of(pair: &HomogeneousPair, cell: &[[f64; 2]; 4]) -> Option<(usize, f64)> {"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 18846,
+      "symbol": "pair_projection_census_body",
+      "expression": "fn pair_projection_census_body("
+    }
+  ],
+  "unresolved": [],
+  "low_confidence": [
+    "cor:1.2c",
+    "cor:3.3",
+    "cor:4.7",
+    "def:1.1",
+    "def:2.5",
+    "def:3.1",
+    "def:4.1",
+    "impl:patch_atlas::FactKind",
+    "lem:1.2",
+    "lem:2.4",
+    "lem:4.10",
+    "lem:4.2",
+    "lem:4.3",
+    "lem:4.4",
+    "lem:4.5",
+    "lem:4.8",
+    "lem:4.9",
+    "pre:decisive-ancestor",
+    "prop:2.6",
+    "thm:3.2",
+    "thm:4.11",
+    "thm:4.6"
+  ],
+  "counts": {
+    "theorem_nodes": 34,
+    "implementation_nodes": 79,
+    "stage_nodes": 12,
+    "packet_nodes": 5,
+    "edges": 199,
+    "edges_is_realized_by": 65,
+    "edges_runs_in": 79,
+    "edges_is_used_by": 31,
+    "edges_landed_by": 24,
+    "low_confidence_rows": 22
+  }
+}
