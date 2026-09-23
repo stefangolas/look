@@ -265,6 +265,74 @@ that on the candidate-0 fixture; if U(c) = 0 at that moment, the violation is
 genuine and NOT the class LEDGER-2 removes — the invariant itself then needs
 adjudication before this phase lands.
 
+### Phase M — membership stage (post-census addendum, 2026-09-22)
+
+The TOPOLOCAL-ACCEPT census found the post-TOPO-LOCAL wall: the monocoque ran
+**328.7 s to a typed refusal** (no cap hit, vs 600+ s DNFs) with
+**307.4 s in the membership stage, 0 cells certified**, 11,817 Newton
+proposals / 0 converged, and the tub cut refusing
+`Unresolved: uncertified_containment` — a REGISTERED gap
+(docs/F1_HYPERCAR_GAP_REGISTER.md §1). The seed stage is fixed; the disease
+migrated to membership, where Phase A's restricted route was explicitly not
+wired (recorded known-limitation).
+
+**M0 finding (the substrate is landed).** `atlas/flux_rational.rs`
+(CT-405B-RESOLVED-FLUX-RATIONAL, "Build-spec Wave 4, flux tranche, last core
+obligation") is a complete rational resolved-region integrator over the
+FHC-G1/Theorem-D reciprocal-power kernel: certified weight hull
+(0 < w_lo ≤ W ≤ w_hi), positivity admission (`RationalPoleInsideFace`),
+exact-affine and certified-truncation channels with tail ‖N‖∞·ε_r. Meanwhile
+`cell_flux_exact` (bd_bridge.rs:13021) restricts via `sub_net` and then
+**overwrites the weight net with 1.0** — the membership unit-weight wall is a
+one-line discard, and `flux_rational` is never called by membership.
+
+**Phase M1 (the mechanical fix — restricted evaluation in membership):**
+wire the LANDED Phase A helpers (`restricted_patch_range`,
+`restricted_patch_derivative_u/v`, `restricted_patch_hessian`) into the
+membership/classify evaluation sites; carry the counters and the three
+audits; differential suite (set-inclusion). ~250–350 LOC, guard 350,
+mechanical class. Note: it does NOT fix rational cells (M2's job) — it makes
+every unit-weight-cell attempt restricted and tight.
+
+**Phase M2 (the formal problem statement — rational-cell membership
+certification):**
+
+> Given a cover cell c with box X_c and candidate patches P_i, some rational
+> (w not identically const), certify the flux/sign of the characteristic form
+> over each face of X_c — for ALL cells, rational included — so the cell
+> classification and the boolean's containment certificate complete.
+>
+> Certified inputs: X_c (SSI cover), the patch numerator and weight nets
+> (exact data), the certified weight hull 0 < w_lo ≤ W ≤ w_hi over the
+> restriction (Theorem D's Bernstein hull), the positivity admission
+> (w_lo ≤ 0 ⇒ the typed refusal `RationalPoleInsideFace` — never a principal
+> value).
+>
+> The device: per face f of X_c, restrict numerator AND weight net onto f
+> (de Casteljau; soundness = Theorem 1.3), form the rational flux integrand
+> N(t)·W(t)^(−k) with k = d+2 (flux_rational's reduction), integrate via the
+> landed FHC-G1 channel (exact-affine or certified truncation with tail
+> ‖N‖∞·ε_r), and compose the face fluxes into the cell's containment
+> certificate in the MONO-5 shape so the admission gate consumes it
+> unchanged.
+>
+> Soundness obligation: the composite enclosure — the numerator's outward
+> restriction enclosure (Theorem 1.3) × the reciprocal-power certificate's
+> certified tail — contains the true integrand range; and the certificate
+> type composes with `FluxCertificate` so no admission-gate change is needed.
+> Refusal mapping: `RationalPoleInsideFace` into the membership refusal
+> vocabulary.
+>
+> Acceptance: a manufactured cylinder-plane cell certifies (the addendum's
+> parabolic fixture); the monocoque tub cut's admission flips from
+> `uncertified_containment` to certified-or-named-refusal.
+
+Estimated: M1 250–350 LOC; M2 200–400 LOC — **M2 is wiring two landed
+modules** (the proof obligation is CT-405B's landed theory; the packet
+verifies the composition rather than re-deriving it). Sequencing: M1
+dispatchable immediately; M2 after M1 (same file region). The census re-run
+(TOPOLOCAL-ACCEPT-2) fires after both.
+
 ### Phase F — TOPO-6 (+ Addendum A: the T5 directional-convexity sweep)
 
 ```rust
