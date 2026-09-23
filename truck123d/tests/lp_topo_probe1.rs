@@ -69,7 +69,7 @@ pub use marshal::ExceptionClass;
 
 use bd_bridge::membership::{
     BooleanVolumeOptions, BooleanVolumeRefusal, ParamCell, cell_flux_bracket,
-    certify_boolean_volume,
+    certify_boolean_volume, certify_boolean_volume_rational,
 };
 use python::binding::VolumeRow;
 
@@ -435,6 +435,191 @@ fn p6_test2_graph_intersection_contains_true_volume() {
         }
         Err(refusal) => {
             panic!("P6 Test 2 refused: {refusal:?}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// P6 Test 3: the rational two-sphere flux fixture (TOPO-P6-SPHERE).
+//
+// A and B are unit spheres with centres 1 apart, both on the z axis so the
+// shared centre line is the revolution axis. The lathe arm's profile
+// admission only records `Line`/`Spline` edges (no exact `Arc` carrier), so a
+// circular-arc profile cannot be admitted there; the rows are authored
+// DIRECTLY (route 2 of the packet). Each boundary is the exact rational
+// tensor-Bernstein 2-cycle of a sphere of revolution: the angular circle and
+// the profile semicircle are each split into rational quadratic (3-control)
+// Bezier arcs, and the tensor product is the rational biquadratic patch with
+// strictly positive weights:
+//
+//   X(i, j) = (r_j cos(theta_i), r_j sin(theta_i), z_j) + centre,
+//   W(i, j) = Theta_i * w_j  (> 0),
+//   A(i, j) = W(i, j) * X(i, j).
+//
+// The rational entry `certify_boolean_volume_rational` carries the certified
+// positive weight channel (FHC-G1); the strict `certify_boolean_volume` would
+// refuse these rows `RationalWeights` at parse time.
+// ---------------------------------------------------------------------------
+
+/// The exact rational quadratic arc control data `(euclidean controls, weights)`
+/// on the unit circle over the angular interval `[a, b]` (radians): the middle
+/// control is the tangent intersection `sec(half)` out, with weight
+/// `cos(half)`. All weights are strictly positive for `|b - a| < pi`.
+fn circle_arc(a: f64, b: f64) -> ([[f64; 2]; 3], [f64; 3]) {
+    let half = 0.5 * (b - a);
+    let mid = 0.5 * (a + b);
+    let sec = 1.0 / half.cos();
+    let controls = [
+        [a.cos(), a.sin()],
+        [sec * mid.cos(), sec * mid.sin()],
+        [b.cos(), b.sin()],
+    ];
+    (controls, [1.0, half.cos(), 1.0])
+}
+
+/// The exact rational tensor-Bernstein boundary 2-cycle of a unit sphere
+/// centred at `center`, revolved about the z axis: `na` angular arcs times
+/// `np` profile-semicircle arcs of rational biquadratic patches. Every weight
+/// is strictly positive.
+fn rational_sphere_rows(center: [f64; 3], na: usize, np: usize) -> Vec<VolumeRow> {
+    let mut rows = Vec::with_capacity(na * np);
+    for a in 0..na {
+        let lo = 2.0 * std::f64::consts::PI * a as f64 / na as f64;
+        let hi = 2.0 * std::f64::consts::PI * (a + 1) as f64 / na as f64;
+        let (ang, ang_w) = circle_arc(lo, hi);
+        for p in 0..np {
+            let phi_lo = -0.5 * std::f64::consts::PI + std::f64::consts::PI * p as f64 / np as f64;
+            let phi_hi =
+                -0.5 * std::f64::consts::PI + std::f64::consts::PI * (p + 1) as f64 / np as f64;
+            let (prof, prof_w) = circle_arc(phi_lo, phi_hi);
+            let mut numerator = vec![vec![[0.0f64; 3]; 3]; 3];
+            let mut weights = vec![vec![0.0f64; 3]; 3];
+            for i in 0..3 {
+                for j in 0..3 {
+                    let w = ang_w[i] * prof_w[j];
+                    let r = prof[j][0];
+                    let x = w * r * ang[i][0] + w * center[0];
+                    let y = w * r * ang[i][1] + w * center[1];
+                    let z = w * prof[j][1] + w * center[2];
+                    numerator[i][j] = [x, y, z];
+                    weights[i][j] = w;
+                }
+            }
+            rows.push(VolumeRow {
+                numerator,
+                weights,
+                orientation: 1.0,
+            });
+        }
+    }
+    rows
+}
+
+/// The certified flux bracket of a closed rational 2-cycle: the interval sum of
+/// the per-patch `cell_flux_bracket` brackets (the analytic volume when the
+/// rows are outward-oriented).
+fn volume_bracket_of(rows: &[VolumeRow]) -> [f64; 2] {
+    let cell = unit_cell();
+    let mut lo = 0.0f64;
+    let mut hi = 0.0f64;
+    for row in rows {
+        let [rlo, rhi] = cell_flux_bracket(row, &cell).expect("a certified patch flux");
+        lo += rlo;
+        hi += rhi;
+    }
+    [lo, hi]
+}
+
+/// The rational fallback ladder: the tightest tolerance in the ladder at which
+/// `certify_boolean_volume_rational` certifies, with the certificate's
+/// `(intersection_lo, intersection_hi, bracket_lo, bracket_hi, tolerance)`.
+fn certify_spheres_with_fallback(
+    a: &[VolumeRow],
+    b: &[VolumeRow],
+) -> Result<(f64, f64, f64, f64, f64), BooleanVolumeRefusal> {
+    let mut last = Err(BooleanVolumeRefusal::RefinementBudgetExceeded);
+    for tol in [1.0e-4, 1.0e-3, 1.0e-2, 5.0e-2, 0.1, 0.25, 0.5, 1.0, 2.0] {
+        match certify_boolean_volume_rational(a, b, &options(tol)) {
+            Ok(cert) => {
+                return Ok((
+                    cert.intersection_lo,
+                    cert.intersection_hi,
+                    cert.bracket_lo,
+                    cert.bracket_hi,
+                    tol,
+                ));
+            }
+            Err(err) => last = Err(err),
+        }
+    }
+    last
+}
+
+/// The two fixture spheres: A centred at the origin, B centred at `(0, 0, 1)`.
+fn two_unit_spheres() -> (Vec<VolumeRow>, Vec<VolumeRow>) {
+    let a = rational_sphere_rows([0.0, 0.0, 0.0], 8, 4);
+    let b = rational_sphere_rows([0.0, 0.0, 1.0], 8, 4);
+    (a, b)
+}
+
+#[test]
+fn p6_sphere_volume_a_contains_4pi_over_3() {
+    let (a, _b) = two_unit_spheres();
+    let [lo, hi] = volume_bracket_of(&a);
+    let true_va = 4.0 * std::f64::consts::PI / 3.0;
+    assert!(
+        lo <= true_va + 1.0e-9 && true_va <= hi + 1.0e-9, // H-3
+        "V(A) bracket [{lo}, {hi}] must contain 4*pi/3 = {true_va}"
+    );
+    assert!(
+        hi - lo <= 0.5,                                  // H-3
+        "V(A) bracket width {} is not reasonably tight", // H-3
+        hi - lo
+    );
+    eprintln!(
+        "P6 Sphere V(A) OK: bracket=[{lo}, {hi}] width={} true={true_va}",
+        hi - lo
+    );
+}
+
+#[test]
+fn p6_sphere_lens_contains_5pi_over_12() {
+    let (a, b) = two_unit_spheres();
+    let true_lens = 5.0 * std::f64::consts::PI / 12.0;
+    match certify_spheres_with_fallback(&a, &b) {
+        Ok((ilo, ihi, _dlo, _dhi, tol)) => {
+            assert!(
+                ilo <= true_lens + 1.0e-9 && true_lens <= ihi + 1.0e-9, // H-3
+                "V(A n B) bracket [{ilo}, {ihi}] must contain 5*pi/12 = {true_lens}"
+            );
+            eprintln!(
+                "P6 Sphere lens OK: bracket=[{ilo}, {ihi}] width={} true={true_lens} rel_tol={tol}",
+                ihi - ilo
+            );
+        }
+        Err(refusal) => {
+            panic!("P6 Sphere lens refused: {refusal:?}");
+        }
+    }
+}
+
+#[test]
+fn p6_sphere_cut_contains_11pi_over_12() {
+    let (a, b) = two_unit_spheres();
+    let true_cut = 11.0 * std::f64::consts::PI / 12.0;
+    match certify_spheres_with_fallback(&a, &b) {
+        Ok((_ilo, _ihi, lo, hi, tol)) => {
+            assert!(
+                lo <= true_cut + 1.0e-9 && true_cut <= hi + 1.0e-9, // H-3
+                "V(A \\ B) bracket [{lo}, {hi}] must contain 11*pi/12 = {true_cut}"
+            );
+            eprintln!(
+                "P6 Sphere cut OK: bracket=[{lo}, {hi}] width={} true={true_cut} rel_tol={tol}",
+                hi - lo
+            );
+        }
+        Err(refusal) => {
+            panic!("P6 Sphere cut refused: {refusal:?}");
         }
     }
 }
