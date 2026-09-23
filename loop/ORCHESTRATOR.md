@@ -746,6 +746,41 @@ Protocol: scoped-verify the worktree yourself, then commit AS DELIVERED
 with the orchestrator-amendment subject line recording the occurrence
 count. Never redispatch for it; never write the RESULT yourself.
 
+## Native hot-path attribution (the RIP sampler, 2026-09-23) and the cost-model law
+
+Wall-time claims inside the kernel need TWO instruments used TOGETHER: dynamic
+attribution (where samples concentrate) and a static code-route read (why).
+Neither alone has ever been sufficient — six packet waves optimized op counts
+while the cost lived in per-op enclosure size, invisible to every event
+counter. Toolchain facts (x86_64-pc-windows-gnullvm): DWARF is embedded in
+the binary, there is NO PDB, and py-spy/dbghelp resolve only the export
+table — every kernel frame reads as `PyInit_truck123d`. The unmerged
+LP-DIAG-2-STACK-SAMPLER uses dbghelp and is structurally blind here.
+
+The working recipe (proven on the monocoque candidate-0 attribution):
+1. Reproduce the hot path detached (WMI spawn) with `LOOK_TRACE=1` so the
+   stage timers stream to a pollable file.
+2. `python loop/scripts/native_rip_sampler.py <pid> <samples> [module] [out]`
+   — SuspendThread/GetThreadContext per thread, records RIP offsets inside
+   the kernel module. The funnel is multi-threaded (~47 threads): sample all
+   of them; py-spy's single-thread view is wrong.
+3. Symbolize: llvm-mingw `addr2line -f -C -e <pyd> <offsets>`, VA =
+   0x180000000 + offset (the preferred PE base). The census/release builds
+   are STRIPPED — for symbolization rebuild release with `strip = false` +
+   `debug = "line-tables-only"` (TEMPORARY, revert after; recorded perf
+   numbers come from the normal stripped release).
+4. Pair the histogram with the stage/counter stream and a code-route read of
+   the named frames. The pairing is the finding.
+
+The cost-model law (packet-authoring requirement, born from the six-fumbles
+post-mortem in STATE Session 59): a performance-motivated packet states its
+cost model as `per-op cost × op count = predicted wall` AND names the counter
+that would falsify it, before the machinery ships. Per-op cost (products
+evaluated, enclosure widths) is a first-class counter, not just event
+counts. A 60-second instrumented probe on the pathological fixture is part
+of landing any hot-path wave. A packet whose cost model cannot be falsified
+by its own counters does not dispatch.
+
 ## Amendment dispatches and the worker inner loop (session 20)
 
 Four speed levers, all measured against the FID-008 chain (three amendment

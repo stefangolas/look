@@ -9,96 +9,176 @@ picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-22 morning, handoff to a fresh session (HEAD 6f5d5be0 on
+Updated 2026-09-23 morning, handoff to a fresh session (HEAD 4dae7bd9+; the TOPO-LOCAL wave A/B/C/DE/M12 landed, the seed-stage proof is MEASURED, the third room is exposed).
 integration/kernel-bg; owner away, theories for the contingent packets return
 later).
 
 ## HANDLE FIRST (in order)
 
-1. **THE HEARTBEAT WEDGE - diagnose before trusting the loop.** The heartbeat
-   (powershell 24820) wedged 2026-09-21 21:34 -> 2026-09-22 08:31 inside its
-   `dispatch_ready` child (grandchild python at 0.1 CPU - a lock/lease wait,
-   NOT work; 11 hours, zero cycles, zero dispatches overnight). Killed the
-   children (36368/18256); the heartbeat resumed (cycles 08:32:21 + 08:42:33
-   logged). The wedge class is NEW and UNDIAGNOSED: dispatch_ready hung
-   inside its own cycle - prime suspects: the gen_packet --check anchor
-   pipeline (git-bash greps), a cargoq-wait lease, or a PACKETS.jsonl lock.
-   On takeover: check 24820 is alive and a cycle is < 12 min old
-   (`Select-String "^=====" loop\dispatch_heartbeat.log | select -last 1`);
-   if wedged again, kill ONLY the python children of 24820 (never the ps
-   itself) and check `loop/claims/` for lease litter (the 50-min age-out
-   trap). Consider a watchdog for the heartbeat itself.
-2. **TOPO-3-LEDGER is READY + DISPATCHABLE** (packet authored, lint clean,
-   re-anchored at 6f5d5be0 after an H-8 stale-claims failure - my first
-   anchor draft pointed at the worker's deliverables; anchors verify the
-   SUBSTRATE). The next live heartbeat cycle should dispatch it to a slot.
-   On completion: adjudicate per the packet's stop conditions
-   (completeness_violation / certified_shrink / parity_drift / scope 500).
-3. **BOOKKEEPING DEBT: TOPO-1's LEDGER.jsonl row was NEVER APPENDED** (the
-   row flip + note went in at dff8396a; the ledger entry did not). Append it
-   (verdict ACCEPTED, commit 33a16377, merge 9d13c900, main-session diff per
-   owner directive) before anything else touches the ledger.
-4. After TOPO-3 lands: TOPO-5-SUBDIV-DESIGN dispatches (packet authored, id
-   aligned, BLOCKED on TOPO-3 for the characteristic.rs write set). After
-   TOPO-5 lands: **run the acceptance rows** (f1/monocoque + f1/engine_cover
-   via census_row_driver.py, ids TOPO5-ACCEPT-*) - the owner directive is
-   acceptance AFTER landing, never before (I ran them prematurely once
-   already; the TOPO1-ACCEPT-* JSONs are now the BEFORE baseline).
-5. Owner returns with worked theories for TOPO-2/4/6 (all BLOCKED, all
-   re-scoped - see the row notes).
+1. **THE THIRD ROOM -- the post-seed containment pre-pass.** The TOPOLOCAL-M12
+   census (monocoque, both runs capped at 600.7/600.5s) proved the seed stage
+   FIXED: 75 candidates processed in 1.56s (~0.02s/candidate vs ~40s
+   pre-TOPO-LOCAL -- the ~2000x per-candidate claim is MEASURED on real
+   geometry). The remaining 598s of the cap is TOTAL DIAG SILENCE after
+   candidate 75's stitch: the containment pre-pass region (node_box_patches
+   -> placed_box_patches -> the certifiably-clear cover check, bd_bridge
+   membership module) runs with NO instrumentation, and MONO-5 membership
+   never fires (invocations=0). Action: (a) static read of that region for
+   the quadratic (a 2924x747 patch-pair walk or whole-net evals -- LOCAL-1
+   is wired for the seed adapter and membership-classify but NOT this path);
+   (b) confirm with a line-tables rebuild (strip=false +
+   debug="line-tables-only", TEMPORARY -- revert after) +
+   loop/scripts/native_rip_sampler.py. The census build is STRIPPED:
+   py-spy/dbghelp cannot symbolize gnullvm (see traps).
+2. **HARVEST the census record.**
+   loop/slots/10/wt/loop/results/TOPOLOCAL-M12-census-monocoque.json holds
+   the capped run (walls 600.7/600.5, both capped, counters + 87KB
+   stderr_full). The kernel there is byte-identical to merged HEAD
+   (verified). Harvest to
+   loop/results/TOPOLOCAL-ACCEPT-2-monocoque.json. The TOPOLOCAL-ACCEPT row
+   is READY; the official ACCEPT-2 at merged HEAD is optional confirmation
+   (same kernel) -- engine_cover has NEVER run and is the missing half.
+3. **engine_cover has never run through the funnel** (the census chain was
+   stopped after monocoque per owner directive). Its op map: 3 chained
+   cut(swept,swept) + fuse_all with a nested cut + N louvre cuts + a dzus
+   row -- the SUM risk (many bounded booleans) lives there, not in any
+   single unknown.
+4. **F (TOPO-LOCAL-F) is owner-gated**: the T4/T5 tangency device. The
+   parabolic-class hypothesis is STRONG (candidate 0's churn profile + the
+   tub's offset-loft pattern) but the curvature probe (det D2q sign,
+   |lambda_min|/|lambda_max|, near-tangent length per leaf) has not run --
+   it rides the first non-capped census. The contract is frozen in spec
+   section 2-F with the T5 sweep (Addendum A).
+5. **THEOREM-INDEX-1 landed** (loop/surveys/THEOREM-INDEX-1.json: 130 nodes,
+   199 edges, 0 bad sites) -- use it for packet authoring; extend per-crate
+   on owner request.
 
 ## Where we are
 
-**The exclusion-first wave (15 packets) is COMPLETE** - all landed, composed
-battery green (279+ binaries; the 19 corpus-layer panics are classified:
-6 env NotFound, 4 REANCHOR constant drift, 9 recorded-outcome drift; see
-docs/EXCLUSION_FIRST_WAVE_END_READOUT.md). multi_contour_sections hangs
-0-CPU at composed HEAD - the booked REANCHOR defect, confirmed live; SKIP it
-in any battery.
+**TOPO-LOCAL is landed except F.** One evening, four kernel phases, first
+attempt each:
+- A (LOCAL-1): restricted de Casteljau evaluation in the seed adapter.
+  MEASURED G cascade 261.6x on the fixture; differential 0/64 -> 64/64
+  certified boxes.
+- B (FIRST-1): per-chain deterministic budget; the 4-8.8x TOPO-5 landed
+  regression structurally removed; bitwise determinism proven.
+- C (RETIRE-1): L=E+T+U partition on canonical tree nodes (H2); Dovetail(U)
+  at the production seam; Gamma_old defined structurally, never the harness
+  cap.
+- DE (REUSE-1+LEDGER-2): RootCertificate{root,enclosure,domain} (C4 fix;
+  C1-C5 audited with line evidence), inherit/resolve_straddle/root-identity,
+  unclamped epsilon-inflation seeding, LEDGER-2 three-state coverage-aware
+  parity (the candidate-0 parity datum reclassified Tentative -- U(c)=1>0 at
+  firing, the acceptance check PASSED).
+- M12 (M1+M2 combined, overnight, died post-commit pre-RESULT -- CTE-007
+  class -- merged AS DELIVERED): restricted route ported to membership +
+  the rational face-flux cascade (Theorem M2 PROVEN,
+  docs/TOPO_LOCAL_THEORY_M2.md; cell_flux_exact's unit-weight overwrite
+  REMOVED; RationalWeightPositivityUncertified alias; 102-test suite).
+- F: NOT built (owner-gated; contract frozen in spec section 2-F with the
+  T5 sweep from Addendum A).
 
-**TOPO-SEED-1** (the monocoque/engine_cover speedup, owner theory revision
-2026-09-21) is the active program:
+**The monocoque measurement history (the tub cut, candidate 0):** 600s DNF
+(blind) -> 600s DNF -> 328.7s typed refusal (uncertified_containment -- the
+seed stage fixed, the membership stage exposed: 307.4s, 0 cells certified)
+-> M12: 75 candidates in 1.56s, then 598s SILENT in the containment pre-pass
+(the third room). The rational-cell refusal path: flux_rational.rs (CT-405B)
+is LANDED and M2 wired the cascade; cell_flux_exact's unit-weight overwrite
+is REMOVED -- but the capped run never reached the admission verdict, so the
+tub cut's post-M12 outcome is UNOBSERVED (the third room sits before it).
 
-- **TOPO-1-WIRING LANDED** (9d13c900): the SCT B4 gate wired before the
-  direction dovetail (NoCurve -> the A3 certified-empty channel; k=1/
-  Subdivide/Unresolved counted + dovetail byte-identical), leaf Jacobian
-  through the atlas `DerivativeBounds` fact, 5 routing counters + bd_bridge
-  mirror/merge + `sct_route_diag` in both arms, `cfg(not(test))` harness
-  compat. Gates: fmt/check/clippy/sct_suite 19-19/lib 90-90/spines green.
-- **MEASURED (the TOPO1-ACCEPT record, premature as a wall-time acceptance
-  but the premise-failure census we needed): cone_k0=0, cone_k1=0,
-  cone_subdivide=13, dovetail_entered=13 on monocoque's consulted leaves -
-  EVERY leaf is first-order-inconclusive (candidate 5: 6/6 leaves
-  Subdivide). TOPO-5's seed-local subdivision is the fix path; the diag
-  does NOT yet record WHICH premise slug fails (add it when touching the
-  gate).**
-- **Owner theory revision (authoritative, re-sequenced into the rows)**:
-  k_X = b_X/2 under the gate premises makes the topology combinatorial over
-  certified face roots. TOPO-3 = union-find over face roots (no numerical
-  work; cycles automatic; the global Lemma-4 parity invariant is the
-  completeness check). TOPO-5 = seed-local subdivision (a), weakly dominant,
-  3/8-5/8 split shift for FaceKey stability. TOPO-2 (directed slice)
-  DEMOTED to lazy geometry production; TOPO-4 (degree) = a parity formula,
-  likely never needed; TOPO-6 (tangency) = near-tangency only, exact
-  tangency is UNCERTIFIABLE by interval signs -> provenance terminals
-  (FaceProvenance) or typed refusal. OPEN DETAIL in TOPO-3: edge/corner
-  root dedup (codim-2 crossings emit two vertices for one geometric point;
-  incident count 4 not 2).
-- Docs: docs/TOPO_SEED_1_INTEGRATION_MAP.md (case-by-case code binding),
-  docs/TOPO_SEED_1_PROBLEM_STATEMENTS.md (the offline-work statements),
-  docs/BRIDGE_DECOMPOSITION_SPEC.md (the BD program, NOT row-registered).
+**Also landed this session:** the M2 theory (docs/TOPO_LOCAL_THEORY_M2.md:
+Theorem M2 + the six-stage cascade + lazy-refinement/cache theorems; two
+binding notes: T1-eps outward hulls, the RationalWeightPositivityUncertified
+alias); THEOREM-INDEX-1 (the theorem-to-implementation graph); the
+TOPOLOCAL-ACCEPT census row + the 1800s-ceiling withdrawal (owner override:
+600s stands); TOPO-2/4/6 INVALIDATED per owner directive (rows amended).
+
+**Bookkeeping:** TOPO-LOCAL rows A/B/C/DE/M12 DONE (ledger rows appended;
+M12's ledger records the CTE-007 death anomaly). TOPOLOCAL-ACCEPT READY.
+TOPO-LOCAL-F BLOCKED (owner-gated). THEOREM-INDEX-1 DONE.
 
 ## Machine facts
 
-Sleep/hibernate DISABLED (AC timeout 0). RAM ~5-6 GB free, disk ~14.8 GB
-(the pagefile grew ~9 GB during the wave-end battery - a reboot is the
-reclaim of last resort). Heartbeat/watchdog/cargoq alive (pids 24820;
-5920+33224; 30404+12348 - PyManager python.exe is a LAUNCHER, the real
-interpreter is its child). cargoq FIFO is the serialization point. The
-acceptance release build goes to ROOT target (the driver's cargo call is
-direct, not via cargoq).
+Sleep/hibernate DISABLED. Disk ~12 GB free (janitor first response). RAM:
+the commit ceiling is the binding constraint (97% twice in one day) --
+chrome closures released it twice; **AppXSvc leaks ~2 GB commit and refuses
+restart (access denied; sticky deployment state) -- a reboot is the durable
+reclaim; take it between slots, never mid-run.** Worker model:
+deepseek/deepseek-flash (the provider RENAMED the registry -- v4-flash and
+v4.1-flash both stopped resolving; v4-pro is the alternative). cargoq
+healthy. Heartbeat/watchdog alive -- verify pids on pickup (the watchdog
+pid list from the previous handoff is stale).
+
 
 ## Traps paid THIS session (in addition to the doctrine above)
+
+### Session 59 (2026-09-22/23, the TOPO-LOCAL wave, the seed-stage proof, the third room) - partially paid
+
+The TOPO-LOCAL evening + the overnight M12 run. Paid in full or noted.
+
+- **The provider renamed the model registry mid-program**: deepseek-v4-flash
+  (the long-standing default) stopped resolving; a switch constructed from
+  memory ("v4.1 flash") also failed, killing TOPO-LOCAL-A's worker at
+  startup (Unexpected server error, no RESULT). deepseek-flash is the SAME
+  V4.1 Flash generation (models.dev descriptions identical) -- the switch
+  was an alias repair, so no measurement confound. RULE: list the registry
+  (`cmd /c opencode models` or models.dev) before switching worker models;
+  never construct IDs from memory.
+- **The dispatcher reads the REGISTRY writes field, not the packet's
+  write_allow**: registering six rows with a copy-pasted broad write set
+  made the dispatcher refuse a genuinely disjoint packet as a clash
+  (TOPO-LOCAL-B). Registry writes must match the authored packet exactly.
+- **A pathspec-limited commit silently drops staged deletions**: the
+  TOPO-5 packet rename committed the new file but not the old path's
+  deletion; the later merge then failed on local changes. Verify
+  `git status` is clean after renames.
+- **Foreground runs >2 minutes violate the session discipline** (paid
+  again: a 10-minute hang on a merged-HEAD batch, then a 30-minute timeout
+  on the next). WMI-detach anything over ~2 min and poll the log.
+- **py-spy on this box is flaky** (os error 87, "Failed to find python
+  version") and always blind to gnullvm natives. The working native
+  attribution tool is loop/scripts/native_rip_sampler.py
+  (SuspendThread/GetThreadContext -> module offsets;
+  THREADENTRY32 needs dwFlags; Module32First lives in kernel32) +
+  llvm-mingw addr2line (preferred PE base 0x180000000). Census/release
+  builds are STRIPPED -- symbolization needs the diagnostic rebuild
+  (strip=false + debug="line-tables-only", revert after). The unmerged
+  LP-DIAG-2-STACK-SAMPLER's dbghelp design is structurally blind on
+  gnullvm -- it needs a DWARF-aware re-derivation before it can merge.
+- **Orphaned worker children survive worker death**: the M12 worker died
+  at 05:50 but its in-packet census driver + door process ran for hours
+  more and LOCKED the shared staging pyd, crashing the next census at
+  startup (PermissionError on the stage copy). Before relaunching
+  identical work, enumerate orphans (python processes with the staging
+  dir in their command line) and either harvest or kill them.
+- **Worker RESULT.json status strings are aspirational** ("landed",
+  "LANDED" written by workers pre-adjudication): slot_status mirrors them;
+  only the orchestrator's merge makes them true.
+- **The census driver's diag stream is invisible until filing** (buffered
+  in driver memory; the staging stderr files go stale). Live observation =
+  py-spy Python frames + the RIP sampler; the full diag waits for the JSON.
+- **UnicodeEncodeError on cp1252 prints** (the arrow char): keep script
+  prints ASCII.
+- **AppXSvc leaks ~2 GB commit and refuses restart** (access denied; an
+  elevated Restart-Service did not release it; sticky deployment state) --
+  the durable fix is a reboot between slots.
+- **THE SEED-STAGE PROOF + THE SIX-FUMBLES POST-MORTEM**: 75 candidates in
+  1.56s on real geometry (~2000x/candidate vs the 418s-for-10-candidates
+  era) -- the TOPO-LOCAL central claim is MEASURED. The six prior waves
+  missed the hot path because (1) wall time was excluded from packet
+  fitness by the acceptance-deferral doctrine, (2) every counter was an
+  event counter while the cost was per-op SIZE, (3) the per-op cost model
+  was never written down so nothing could falsify it, (4) dynamic
+  attribution (the sampler) did not exist and the static route was never
+  read. DOCTRINE PROPOSED (booked, NOT yet in ORCHESTRATOR.md): a
+  performance-motivated packet states per-op x op-count = predicted wall
+  and names the falsifying counter before the machinery; per-op cost
+  (products, enclosure widths) is a first-class counter; a 60s instrumented
+  probe on the pathological fixture is part of landing any hot-path wave;
+  hot-path claims need sampler + code-route read TOGETHER.
+
+### Session 58 continuation (2026-09-22 morning handoff) - paid forward
 
 - **The heartbeat can wedge inside dispatch_ready** (11 h, 0.1-CPU
   grandchild): liveness checks must cover the whole tree AND the cycle
@@ -120,6 +200,7 @@ direct, not via cargoq).
   any battery script.
 - The pyo3 binding translation remains booked and deferred behind the CG
   core; BD (bridge decomposition) spec is committed but row-unregistered.
+
 
 ### Session 58 (2026-09-20/21, the S1 saga + the wave integration) - paid in full
 
