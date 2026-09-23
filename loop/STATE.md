@@ -9,109 +9,119 @@ picking this up cold, read **this file, then
 [`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
 `python loop/slot_status.py`** - nothing else.
 
-Updated 2026-09-23 morning, handoff to a fresh session (HEAD 4dae7bd9+; the TOPO-LOCAL wave A/B/C/DE/M12 landed, the seed-stage proof is MEASURED, the third room is exposed).
-integration/kernel-bg; owner away, theories for the contingent packets return
-later).
+Updated 2026-09-23 evening, MID-FLIGHT handoff (HEAD d57fd324+; TOPO-PROBE-1,
+TOPO-P6-SPHERE and TOPO-GATE-0 Part A landed and adjudicated; TOPO-GATE-1 - the fix -
+RUNNING in slot 10; the owner window may have closed: workers/watchdog are detached,
+recovery paths below).
 
 ## HANDLE FIRST (in order)
 
-1. **THE THIRD ROOM -- the post-seed containment pre-pass.** The TOPOLOCAL-M12
-   census (monocoque, both runs capped at 600.7/600.5s) proved the seed stage
-   FIXED: 75 candidates processed in 1.56s (~0.02s/candidate vs ~40s
-   pre-TOPO-LOCAL -- the ~2000x per-candidate claim is MEASURED on real
-   geometry). The remaining 598s of the cap is TOTAL DIAG SILENCE after
-   candidate 75's stitch: the containment pre-pass region (node_box_patches
-   -> placed_box_patches -> the certifiably-clear cover check, bd_bridge
-   membership module) runs with NO instrumentation, and MONO-5 membership
-   never fires (invocations=0). Action: (a) static read of that region for
-   the quadratic (a 2924x747 patch-pair walk or whole-net evals -- LOCAL-1
-   is wired for the seed adapter and membership-classify but NOT this path);
-   (b) confirm with a line-tables rebuild (strip=false +
-   debug="line-tables-only", TEMPORARY -- revert after) +
-   loop/scripts/native_rip_sampler.py. The census build is STRIPPED:
-   py-spy/dbghelp cannot symbolize gnullvm (see traps).
-2. **HARVEST the census record.**
-   loop/slots/10/wt/loop/results/TOPOLOCAL-M12-census-monocoque.json holds
-   the capped run (walls 600.7/600.5, both capped, counters + 87KB
-   stderr_full). The kernel there is byte-identical to merged HEAD
-   (verified). Harvest to
-   loop/results/TOPOLOCAL-ACCEPT-2-monocoque.json. The TOPOLOCAL-ACCEPT row
-   is READY; the official ACCEPT-2 at merged HEAD is optional confirmation
-   (same kernel) -- engine_cover has NEVER run and is the missing half.
-3. **engine_cover has never run through the funnel** (the census chain was
-   stopped after monocoque per owner directive). Its op map: 3 chained
-   cut(swept,swept) + fuse_all with a nested cut + N louvre cuts + a dzus
-   row -- the SUM risk (many bounded booleans) lives there, not in any
-   single unknown.
-4. **F (TOPO-LOCAL-F) is owner-gated**: the T4/T5 tangency device. The
-   parabolic-class hypothesis is STRONG (candidate 0's churn profile + the
-   tub's offset-loft pattern) but the curvature probe (det D2q sign,
-   |lambda_min|/|lambda_max|, near-tangent length per leaf) has not run --
-   it rides the first non-capped census. The contract is frozen in spec
-   section 2-F with the T5 sweep (Addendum A).
-5. **THEOREM-INDEX-1 landed** (loop/surveys/THEOREM-INDEX-1.json: 130 nodes,
-   199 edges, 0 bad sites) -- use it for packet authoring; extend per-crate
-   on owner request.
+1. **TOPO-GATE-1 is RUNNING (slot 10)** - the Recursive Certified Gate, the fix for the
+   monocoque pathology, per docs/RECURSIVE_CERTIFIED_GATE_SPEC.md. DO NOT redispatch or
+   reset it. When its RESULT.json lands, adjudicate per the packet done-when: the
+   acceptance experiment = the 18 hard pairs (76,77,78,80,89,105,107,108,112,119,140,
+   144,145,147,178,179,180,181) rerun with ZERO R leaves + the soundness fixtures; then
+   merge, ledger, and the monocoque question is ANSWERED with a wall time vs the 340.9 s
+   refusal walk (target <1.6 s; the recorded number is the deliverable either way).
+2. **Worker stalls**: the provider (deepseek/deepseek-flash) wedges 20-30 min SILENTLY
+   and often SELF-RECOVERS (two today). Do not kill before ~30 min; the watchdog's
+   threshold is calibrated there (restart budget 3). If stalls repeat, switch worker
+   model AFTER listing the registry (cmd /c opencode models) - never from memory.
+3. **If the worker tree died with the old window**: recover via
+   run_packet --resume --session-id <id from the slot's events.jsonl> after a WIP commit;
+   or let the watchdog re-dispatch fresh (GATE-1 is early enough that this is cheap).
+4. **After GATE-1 lands and is adjudicated**: the owner halt lifts (monocoque
+   understood). Then: run the engine_cover acceptance half (TOPOLOCAL-ACCEPT-2 has never
+   run it), and rewrite this file's volatile section AGAIN (it is stale the moment
+   GATE-1 lands).
+5. **Booked**: harness packet - dead-dispatch WIP archive in run_packet.py (today it
+   cost real worker output twice; see Session 60 traps). Low priority, small.
 
 ## Where we are
 
-**TOPO-LOCAL is landed except F.** One evening, four kernel phases, first
-attempt each:
-- A (LOCAL-1): restricted de Casteljau evaluation in the seed adapter.
-  MEASURED G cascade 261.6x on the fixture; differential 0/64 -> 64/64
-  certified boxes.
-- B (FIRST-1): per-chain deterministic budget; the 4-8.8x TOPO-5 landed
-  regression structurally removed; bitwise determinism proven.
-- C (RETIRE-1): L=E+T+U partition on canonical tree nodes (H2); Dovetail(U)
-  at the production seam; Gamma_old defined structurally, never the harness
-  cap.
-- DE (REUSE-1+LEDGER-2): RootCertificate{root,enclosure,domain} (C4 fix;
-  C1-C5 audited with line evidence), inherit/resolve_straddle/root-identity,
-  unclamped epsilon-inflation seeding, LEDGER-2 three-state coverage-aware
-  parity (the candidate-0 parity datum reclassified Tentative -- U(c)=1>0 at
-  firing, the acceptance check PASSED).
-- M12 (M1+M2 combined, overnight, died post-commit pre-RESULT -- CTE-007
-  class -- merged AS DELIVERED): restricted route ported to membership +
-  the rational face-flux cascade (Theorem M2 PROVEN,
-  docs/TOPO_LOCAL_THEORY_M2.md; cell_flux_exact's unit-weight overwrite
-  REMOVED; RationalWeightPositivityUncertified alias; 102-test suite).
-- F: NOT built (owner-gated; contract frozen in spec section 2-F with the
-  T5 sweep from Addendum A).
+**The tub-cut pathology is MEASURED and ROOT-CAUSED** (probe_out/2026-09-23/REPORT.md,
+merged): 18 of 159 transversal candidate pairs burn >99.8% of seed-stage cost (11-197.5 s
+each; the other ~141 median 30 ms). The old "third room / containment pre-pass" theory in
+this file was WRONG - the silence was the in-order per-pair trace flush stalling behind
+the heavy pairs, and the cost is seed-stage exhaustion (all 24 dovetail directions
+exhaust, 0 Krawczyk closures, float Newton 0/11817 converged). Corrected here.
 
-**The monocoque measurement history (the tub cut, candidate 0):** 600s DNF
-(blind) -> 600s DNF -> 328.7s typed refusal (uncertified_containment -- the
-seed stage fixed, the membership stage exposed: 307.4s, 0 cells certified)
--> M12: 75 candidates in 1.56s, then 598s SILENT in the containment pre-pass
-(the third room). The rational-cell refusal path: flux_rational.rs (CT-405B)
-is LANDED and M2 wired the cascade; cell_flux_exact's unit-weight overwrite
-is REMOVED -- but the capped run never reached the admission verdict, so the
-tub cut's post-M12 outcome is UNOBSERVED (the third room sits before it).
+**Probe answers (Q1-Q6)**: all 18 hard pairs are (a) transversal - (b) tangential, (c)
+near-coincident, (d) fine all REJECTED (eigen ratios 0.004-0.05 with huge absolute
+curvatures, angles 77-87 deg at sign changes, zero small-gap-and-small-angle area, <=4
+sign changes, minSV(J) ~ 56 at sampled near-contact points). Discriminator: the float
+partner solve succeeds at only 2-13% of hard-pair grid points vs 7-83% on controls. The
+naive early-refusal witnesses do NOT separate hard from certified (sigma_min at t=1.0
+flags 4/4 certified pairs - 100% false-negative). Whole-box W/W'/C1 fail on every pair
+including certified ones. The failure is a SEARCH ARTIFACT by float evidence (the
+certified radius ladder was not executed - booked within GATE-1's lineage).
 
-**Also landed this session:** the M2 theory (docs/TOPO_LOCAL_THEORY_M2.md:
-Theorem M2 + the six-stage cascade + lazy-refinement/cache theorems; two
-binding notes: T1-eps outward hulls, the RationalWeightPositivityUncertified
-alias); THEOREM-INDEX-1 (the theorem-to-implementation graph); the
-TOPOLOCAL-ACCEPT census row + the 1800s-ceiling withdrawal (owner override:
-600s stands); TOPO-2/4/6 INVALIDATED per owner directive (rows amended).
+**Landed this session**: TOPO-PROBE-1 (merged ef2dce20; P6 flux sanity PASS - both flux
+families integrated, cited bd_bridge.rs:20354-20372; anomalies honest in REPORT.md s4);
+TOPO-P6-SPHERE (merged abd946ab - rational-path soundness CLEARED: lens bracket contains
+5pi/12, V(A) 1e-11-tight coverage proof, two-run bit-identical; RECORDED GAP: the lathe
+arm's LatheEdge carries Line|Spline only - no exact arc/conic profile carrier; tractability
+note: production rel-tol 1e-4 refuses the free rational-crossing flux, 0.1 closes);
+TOPO-GATE-0 Part A (merged d57fd324 - A3' four-way face outcomes: complete per-face root
+lists, Nontransverse per-face, never a loop abort; FAULT=PARTIAL: Part B timers undelivered,
+absorbed into GATE-1 by amendment).
 
-**Bookkeeping:** TOPO-LOCAL rows A/B/C/DE/M12 DONE (ledger rows appended;
-M12's ledger records the CTE-007 death anomaly). TOPOLOCAL-ACCEPT READY.
-TOPO-LOCAL-F BLOCKED (owner-gated). THEOREM-INDEX-1 DONE.
+**Theory CLOSED**: docs/RECURSIVE_CERTIFIED_GATE_SPEC.md (owner base spec + Addendum A:
+A3' four-way outcomes, Lemma 3a validated splits, Thm 2 corrected endpoints, Thm 4'/9'
+under 5/8-splits, C1 budget-binds-to-direction-identity, O8 unclipped residual boxes,
+constants measured not estimated).
+
+**Booked/in flight**: TOPO-GATE-1 RUNNING (the fix; also carries the Part B timers - its
+acceptance census doubles as the cost-model evidence run). The owner halt ("nothing
+proceeds until monocoque is understood") remains until GATE-1's numbers land.
 
 ## Machine facts
 
-Sleep/hibernate DISABLED. Disk ~12 GB free (janitor first response). RAM:
-the commit ceiling is the binding constraint (97% twice in one day) --
-chrome closures released it twice; **AppXSvc leaks ~2 GB commit and refuses
-restart (access denied; sticky deployment state) -- a reboot is the durable
-reclaim; take it between slots, never mid-run.** Worker model:
-deepseek/deepseek-flash (the provider RENAMED the registry -- v4-flash and
-v4.1-flash both stopped resolving; v4-pro is the alternative). cargoq
-healthy. Heartbeat/watchdog alive -- verify pids on pickup (the watchdog
-pid list from the previous handoff is stale).
-
+Sleep/hibernate DISABLED. Disk ~34 GB free (the janitor reclaimed 26 GB after SPHERE
+landed - slot targets are the first reclaim). RAM: the commit ceiling is still binding;
+the AppXSvc leak persists (~2 GB, refuses restart) - a rust-analyzer instance was killed
+today to make room; the durable fix remains a reboot between slots, never mid-run.
+Worker model deepseek/deepseek-flash (registry renamed earlier in the program; list
+before switching). cargoq/watchdog/heartbeat alive - verify pids on pickup (the
+heartbeat's runner-revive is active and noisy; read watchdog.log before manual dispatch).
 
 ## Traps paid THIS session (in addition to the doctrine above)
+
+### Session 60 (2026-09-23, the probe + the gate lineage) - paid in full or booked
+
+- **Provider wedges are 20-30-min SILENT hangs that often SELF-RECOVER**: opencode
+  alive, events frozen, a step_start with no step_finish. Two self-recoveries observed
+  (one at 206k tokens, one at 138k - not context-size correlated). Do not kill before
+  ~30 min; the watchdog's restart is the fallback, not the first move.
+- **read_allow files must be COMMITTED before dispatch**: the probe packet cited
+  loop/results/TOPOLOCAL-DIAG-silence-monocoque.json uncommitted; the slot checkout
+  could not see it; the worker burned budget recovering from the archived stderr
+  (its own anomaly list caught it - the adjudication was sound anyway). The file is
+  committed now.
+- **The dead-dispatch WIP archive gap (booked session 54) cost real output**: the
+  watchdog re-fork of the wedged probe worker wiped its uncommitted P6 report +
+  REPORT draft. Harness packet booked (run_packet.py: archive the diff before any
+  re-fork).
+- **Worker RESULT "outcome: LANDED" can hide PARTIAL delivery**: GATE-0's RESULT
+  claimed LANDED with bd_bridge.rs untouched (Part B omitted, undisclosed). Caught at
+  adjudication by diff-stat against the packet's write set. RULE: verify the done-when
+  artifacts exist IN THE COMMIT, never trust the outcome string; the ledger row carries
+  FAULT=PARTIAL.
+- **The killed worker's cargoq-wait lease outlives it** (re-hit, session 50): reset
+  refuses until the lease file is deleted. Confirm the pid dead, then delete the litter.
+- **The dispatcher skips assigned rows SILENTLY** (dispatch_ready.py:846): a stale slot
+  assignment makes a READY row invisible with no output line, and "dispatched 0" can be
+  stale relative to the watchdog's own dispatches - check slot_status FIRST when a
+  dispatch "does nothing"; the packet may already be running.
+- **Collapsing packets must update packet + registry writes atomically** (script file,
+  single commit) or the dispatcher's write-set check fights the registry.
+- **The cargoq server /stats history is the authoritative adjudication record** when a
+  .cmd log dies or buffers (fmt/check/test exits readable there).
+- **Inline python -c with nested quotes dies in PowerShell** (re-hit) - script files
+  always.
+- **Worker self-recovery outruns the bookkeeping**: after a 28-min stall the worker
+  resumed and the "dispatched 0"/STALLED reads were stale - ground truth is
+  slot_status + events freshness, not the last thing you watched.
 
 ### Session 59 (2026-09-22/23, the TOPO-LOCAL wave, the seed-stage proof, the third room) - partially paid
 
