@@ -333,6 +333,21 @@ verifies the composition rather than re-deriving it). Sequencing: M1
 dispatchable immediately; M2 after M1 (same file region). The census re-run
 (TOPOLOCAL-ACCEPT-2) fires after both.
 
+**M2 REVISION (2026-09-22, overnight booking):** the soundness obligation is
+now PROVEN — docs/TOPO_LOCAL_THEORY_M2.md (Theorem M2, Rational Face Flux
+Completion, plus the decision cascade, the coarse/sign/constant/affine fast
+stages, the lazy-refinement and cache-soundness theorems, and the MONO-5
+composition). Binding implementation notes: (1) T1's outward ε composes into
+the restricted hulls (w_lo/w_hi, a_−/a_+ via the landed η = 4u machinery);
+(2) the landed `RationalPoleInsideFace` slug is aliased
+`RationalWeightPositivityUncertified` (9 sites; the evidence supports
+non-exclusion, not existence). M1 and M2 are COMBINED into TOPO-LOCAL-M12
+(one worker run — the serial lane makes separate dispatches pure overhead;
+same rationale as DE), with the census executed in-packet on the packet's
+own branch HEAD (census_row_driver, 600 s cap, serial, both rows); the
+official TOPOLOCAL-ACCEPT-2 re-run at the MERGED HEAD happens at morning
+adjudication.
+
 ### Phase F — TOPO-6 (+ Addendum A: the T5 directional-convexity sweep)
 
 ```rust
