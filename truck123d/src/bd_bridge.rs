@@ -13028,25 +13028,57 @@ pub mod membership {
         let net = sub_net(patch, cell);
         let rows = patch.rows;
         let cols = patch.cols;
-        let mut numerator: Vec<Vec<[f64; 3]>> = Vec::with_capacity(rows);
-        for i in 0..rows {
-            let mut row = Vec::with_capacity(cols);
-            for j in 0..cols {
-                row.push(net.get(i * cols + j).copied().unwrap_or([0.0; 3]));
+        if patch.unit_weight() {
+            let mut numerator: Vec<Vec<[f64; 3]>> = Vec::with_capacity(rows);
+            for i in 0..rows {
+                let mut row = Vec::with_capacity(cols);
+                for j in 0..cols {
+                    row.push(net.get(i * cols + j).copied().unwrap_or([0.0; 3]));
+                }
+                numerator.push(row);
             }
-            numerator.push(row);
-        }
-        let weights = vec![vec![1.0f64; cols]; rows];
-        let sub = TensorBernsteinPatch::try_new(
-            numerator,
-            weights,
-            unit_ibox2(),
-            PatchParent::new(0, None),
-        )
-        .map_err(|_| BooleanVolumeRefusal::NonRegularPatch)?;
-        let fact = certify_patch_form(&sub, patch.orientation, &VolumeOptions::default())
+            let weights = vec![vec![1.0f64; cols]; rows];
+            let sub = TensorBernsteinPatch::try_new(
+                numerator,
+                weights,
+                unit_ibox2(),
+                PatchParent::new(0, None),
+            )
             .map_err(|_| BooleanVolumeRefusal::NonRegularPatch)?;
-        Ok((fact.bracket.lo, fact.bracket.hi))
+            let fact = certify_patch_form(&sub, patch.orientation, &VolumeOptions::default())
+                .map_err(|_| BooleanVolumeRefusal::NonRegularPatch)?;
+            return Ok((fact.bracket.lo, fact.bracket.hi));
+        }
+        // M2 (TOPO-LOCAL-M12): `cell_flux_exact` STOPS manufacturing unit
+        // weights. It preserves the ACTUAL restricted weight net and certifies
+        // the rational face flux through the generalized reciprocal-power
+        // polynomialization (the theory addendum's implementation corollary):
+        // `Phi_f = (1/3) int P W^{-3}` lies in
+        // `(1/3) int P R_m +/- (1/3) ||P||inf eps_r`.
+        let weight_net = sub_weight_net(patch, cell);
+        let sub_patch = Patch {
+            rows,
+            cols,
+            data: net,
+            weights: weight_net.clone(),
+            orientation: patch.orientation,
+        };
+        let density = density_net(&sub_patch).ok_or(BooleanVolumeRefusal::NonRegularPatch)?;
+        let w_net = ScalarNet {
+            rows,
+            cols,
+            c: weight_net,
+        };
+        let (reciprocal, tail) = reciprocal_power_net(&w_net, 3, 24)
+            .map_err(|_| BooleanVolumeRefusal::NonRegularPatch)?;
+        let product = scalar_mul(&density, &reciprocal);
+        let value = scalar_net_integral(&product) / 3.0;
+        let bound = density.sup_abs() * tail / 3.0;
+        Ok(if patch.orientation < 0.0 {
+            (-value - bound, -value + bound)
+        } else {
+            (value - bound, value + bound)
+        })
     }
 
     /// The certified flux of `patch` over the parameter `cell` (FHC-G1
@@ -13095,42 +13127,16 @@ pub mod membership {
                 crate::facade::FluxCert::Enclosure { lo, hi }
             });
         }
-        if patch.unit_weight() {
-            let (lo, hi) = cell_flux_exact(patch, cell)?;
-            return Ok(if lo == hi {
-                crate::facade::FluxCert::Exact(lo)
-            } else {
-                crate::facade::FluxCert::Enclosure { lo, hi }
-            });
-        }
-        let rows = patch.rows;
-        let cols = patch.cols;
-        let net = sub_net(patch, cell);
-        let wnet = sub_weight_net(patch, cell);
-        let mut numerator: Vec<Vec<[f64; 3]>> = Vec::with_capacity(rows);
-        let mut weights: Vec<Vec<f64>> = Vec::with_capacity(rows);
-        for i in 0..rows {
-            let mut num_row = Vec::with_capacity(cols);
-            let mut w_row = Vec::with_capacity(cols);
-            for j in 0..cols {
-                num_row.push(net.get(i * cols + j).copied().unwrap_or([0.0; 3]));
-                w_row.push(wnet.get(i * cols + j).copied().unwrap_or(1.0));
-            }
-            numerator.push(num_row);
-            weights.push(w_row);
-        }
-        let sub = TensorBernsteinPatch::try_new(
-            numerator,
-            weights,
-            unit_ibox2(),
-            PatchParent::new(0, None),
-        )
-        .map_err(|_| BooleanVolumeRefusal::NonRegularPatch)?;
-        let fact = certify_patch_form(&sub, patch.orientation, &VolumeOptions::default())
-            .map_err(|_| BooleanVolumeRefusal::NonRegularPatch)?;
-        Ok(crate::facade::FluxCert::Enclosure {
-            lo: fact.bracket.lo,
-            hi: fact.bracket.hi,
+        // M2 (TOPO-LOCAL-M12): the rational channel is the SAME
+        // `cell_flux_exact` entry, which now preserves the restricted weight net
+        // and certifies the rational face flux; a unit-weight patch takes the
+        // landed exact polynomial path unchanged. The ordinary FluxCertificate
+        // is consumed by MONO-5 with no admission-gate change.
+        let (lo, hi) = cell_flux_exact(patch, cell)?;
+        Ok(if lo == hi {
+            crate::facade::FluxCert::Exact(lo)
+        } else {
+            crate::facade::FluxCert::Enclosure { lo, hi }
         })
     }
 
@@ -14259,6 +14265,136 @@ pub mod membership {
         Ok((value, up(tail) + guard))
     }
 
+    /// The pointwise sum of a scalar net and a constant (both are polynomials
+    /// in the same Bernstein basis, and `sum_i B_i = 1`, so the constant
+    /// function `c` is the all-`c` coefficient net).
+    fn scalar_add_constant(net: &ScalarNet, constant: f64) -> ScalarNet {
+        ScalarNet {
+            rows: net.rows,
+            cols: net.cols,
+            c: net.c.iter().map(|value| value + constant).collect(),
+        }
+    }
+
+    /// The largest polynomial degree the generalized reciprocal-power net may
+    /// build before the order search stops (the caller accepts the certified
+    /// tail it has). H-3: a dimensionless polynomial degree, never a length.
+    const M2_MAX_DEGREE: usize = 64;
+
+    /// The certified absolute uniform tail budget of the generalized
+    /// reciprocal-power net search. H-3: dimensionless.
+    const M2_TAIL_TARGET: f64 = 1.0e-12;
+
+    /// The GENERALIZED reciprocal-power polynomialization `R_m ~= W^{-k}` of a
+    /// strictly-positive BIVARIATE Bernstein weight net, with the certified
+    /// uniform tail `eps_r` (Theorem M2 §"Main rational-tail theorem"; the same
+    /// truncated geometric series as Theorem D, taken over the whole Bernstein
+    /// hull `0 < w_lo <= W <= w_hi`).
+    ///
+    /// Unlike the landed per-patch factorization route this needs no
+    /// separability: `delta = (W - w0)/w0` is a genuine bivariate polynomial
+    /// net, `|delta| <= rho < 1`, and the truncation
+    /// `R_m = w0^{-k} sum_{j<=m} (-1)^j C(j+k-1,k-1) delta^j` is a bivariate
+    /// Bernstein net with `|W^{-k} - R_m| <= eps_r` everywhere on `[0,1]^2`.
+    /// The order is the first whose certified tail meets [`M2_TAIL_TARGET`]
+    /// within the degree cap; the returned tail is always certified.
+    fn reciprocal_power_net(
+        weight: &ScalarNet,
+        k: usize,
+        order_cap: usize,
+    ) -> Result<(ScalarNet, f64), &'static str> {
+        if weight.c.is_empty() || k == 0 {
+            return Err("malformed_patch");
+        }
+        if weight.c.iter().any(|c| !c.is_finite()) {
+            return Err("malformed_patch");
+        }
+        let mut w_lo = f64::INFINITY;
+        let mut w_hi = f64::NEG_INFINITY;
+        for &c in &weight.c {
+            w_lo = w_lo.min(c);
+            w_hi = w_hi.max(c);
+        }
+        if w_lo <= 0.0 || !w_hi.is_finite() {
+            return Err("rational_flux_inconclusive");
+        }
+        let center = 0.5 * (w_lo + w_hi);
+        let center_inverse = 1.0 / center;
+        let center_inverse_power = center_inverse.powi(k as i32);
+        if !(w_hi > w_lo) {
+            // Constant weight: the reciprocal power is exact and the tail zero.
+            return Ok((
+                ScalarNet {
+                    rows: 1,
+                    cols: 1,
+                    c: vec![center_inverse_power],
+                },
+                0.0,
+            ));
+        }
+        let rho = (w_hi - w_lo) / (w_hi + w_lo);
+        let one_minus = 1.0 - rho;
+        if one_minus <= 0.0 || !rho.is_finite() {
+            return Err("rational_flux_inconclusive");
+        }
+        // Select the first order whose certified closed-form tail meets the
+        // budget, capped by both the caller's order and the buildable degree.
+        let step = weight.rows.max(weight.cols).saturating_sub(1).max(1);
+        let degree_cap = (M2_MAX_DEGREE / step).max(1);
+        let max_order = order_cap.min(degree_cap);
+        let full = center_inverse_power * one_minus.powf(-(k as f64));
+        // S_0 = C(k-1,k-1) rho^0 = 1; the tail is `w_lo^-k - w0^-k S_m`.
+        let mut series = 1.0f64;
+        let mut chosen = 0usize;
+        let mut chosen_tail = full - center_inverse_power * series;
+        while chosen < max_order && chosen_tail > M2_TAIL_TARGET {
+            chosen += 1;
+            series += binomial(chosen + k - 1, k - 1) * rho.powi(chosen as i32);
+            chosen_tail = full - center_inverse_power * series;
+        }
+        if !chosen_tail.is_finite() || chosen_tail < 0.0 {
+            chosen_tail = 0.0;
+        }
+        // Horner accumulation `sum_{j<=m} c_j e^j` in the bivariate net algebra.
+        let e_net = ScalarNet {
+            rows: weight.rows,
+            cols: weight.cols,
+            c: weight.c.iter().map(|v| (v - center) / center).collect(),
+        };
+        let coefficient = |j: usize| -> f64 {
+            let binom = binomial(j + k - 1, k - 1);
+            let sign = if j.is_multiple_of(2) { 1.0 } else { -1.0 };
+            sign * binom
+        };
+        let mut acc = ScalarNet {
+            rows: 1,
+            cols: 1,
+            c: vec![coefficient(chosen)],
+        };
+        for j in (0..chosen).rev() {
+            acc = scalar_mul(&acc, &e_net);
+            acc = scalar_add_constant(&acc, coefficient(j));
+        }
+        let net = ScalarNet {
+            rows: acc.rows,
+            cols: acc.cols,
+            c: acc.c.iter().map(|v| center_inverse_power * v).collect(),
+        };
+        // A conservative single-rounding guard on the series reconstruction.
+        let guard = 64.0 * net.sup_abs().max(chosen_tail) * f64::EPSILON * ((chosen + 1) as f64);
+        Ok((net, up(chosen_tail + guard)))
+    }
+
+    /// The exact integral of a bivariate scalar net over the unit square: the
+    /// average of its Bernstein coefficients.
+    fn scalar_net_integral(net: &ScalarNet) -> f64 {
+        let count = (net.rows * net.cols) as f64;
+        if count == 0.0 {
+            return 0.0;
+        }
+        net.c.iter().sum::<f64>() / count
+    }
+
     /// One parsed oriented trim boundary segment in parameter space. The curve
     /// is `(a(t)/w(t), b(t)/w(t))`; a polynomial segment carries `w â‰¡ 1`.
     struct GreenSeg {
@@ -14498,18 +14634,46 @@ pub mod membership {
                 .collect();
             let univariate = (0..patch.rows)
                 .all(|i| (0..patch.cols).all(|j| patch.weights[i * patch.cols + j] == w_col[i]));
-            if !univariate {
-                return Err("rational_flux_inconclusive");
-            }
-            let r_net = scalar_antideriv_v(&density);
-            for (start, end, _sign) in &descriptors {
-                for seg in &parsed[*start..*end] {
-                    let (value, error) = green_rat_surface_segment(&r_net, &w_col, seg, order)?;
-                    let center = -value / 3.0;
-                    let width = error / 3.0;
-                    lo += center - width;
-                    hi += center + width;
+            if univariate {
+                let r_net = scalar_antideriv_v(&density);
+                for (start, end, _sign) in &descriptors {
+                    for seg in &parsed[*start..*end] {
+                        let (value, error) = green_rat_surface_segment(&r_net, &w_col, seg, order)?;
+                        let center = -value / 3.0;
+                        let width = error / 3.0;
+                        lo += center - width;
+                        hi += center + width;
+                    }
                 }
+            } else {
+                // M2 (TOPO-LOCAL-M12): the GENERAL rational weight. The old route
+                // needed `W = W(u)` so the reciprocal could be pulled out of the
+                // v-antiderivative; Theorem M2 replaces `W^{-3}` by a certified
+                // polynomial `R_m` on the whole parameter box and Green-reduces
+                // the polynomial product `P * R_m` exactly, carrying the tail
+                // `E_f = (1/3) ||P||inf eps_r` (the measure is <= 1).
+                let w_net = ScalarNet {
+                    rows: patch.rows,
+                    cols: patch.cols,
+                    c: patch.weights.clone(),
+                };
+                let (reciprocal, tail) = reciprocal_power_net(&w_net, 3, order.max(8))?;
+                let product = scalar_mul(&density, &reciprocal);
+                let anti = scalar_antideriv_u(&product);
+                let mut green_lo = 0.0f64;
+                let mut green_hi = 0.0f64;
+                for (start, end, _sign) in &descriptors {
+                    for seg in &parsed[*start..*end] {
+                        let (value, error) = green_poly_segment(&anti, seg, order)?;
+                        let center = value / 3.0;
+                        let width = error / 3.0;
+                        green_lo += center - width;
+                        green_hi += center + width;
+                    }
+                }
+                let bound = density.sup_abs() * tail / 3.0;
+                lo += green_lo - bound;
+                hi += green_hi + bound;
             }
         }
         if !lo.is_finite() || !hi.is_finite() {

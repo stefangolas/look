@@ -134,6 +134,17 @@ impl RationalRefusal {
     pub fn atlas_refusal(self) -> AtlasRefusal {
         AtlasRefusal::ResolvedFluxUncertified
     }
+
+    /// Binding note 2 (TOPO-LOCAL-M12 / theory addendum): the logically exact
+    /// name of the positive-weight admission failure. The certified Bernstein
+    /// hull supports only pole-NON-EXCLUSION (`w_lo <= 0`), never existence of
+    /// an actual zero, so the honest assertion is "positivity uncertified".
+    /// This is a sanctioned ALIAS of [`RationalRefusal::RationalPoleInsideFace`]:
+    /// the discriminant, its machine slug `rational_pole_inside_face`, and the
+    /// atlas refusal are unchanged.
+    #[allow(non_upper_case_globals)]
+    pub const RationalWeightPositivityUncertified: RationalRefusal =
+        RationalRefusal::RationalPoleInsideFace;
 }
 
 /// Maps a CT-405A refusal into this module's vocabulary.
@@ -324,6 +335,348 @@ pub fn reciprocal_power_integral(
     power: usize,
 ) -> Result<(Rat, Rat), RationalRefusal> {
     reciprocal_integral(&[Rat::one()], weight, power)
+}
+
+// ---------------------------------------------------------------------------
+// M2 (TOPO-LOCAL-M12): the certified rational face-flux cascade.
+//
+// `certified_face_flux` is the dispatcher of the theory addendum's normative
+// "Complete decision cascade": positivity, numerator sign, coarse integral,
+// constant weight, exact-affine (the COEFFICIENT-PATTERN test), then the
+// reciprocal-power tail `E_f = mu_f ||A_f||inf eps_r`. Every stage returns an
+// ordinary [`FluxCertificate`] that provably contains the true face flux, or a
+// named refusal before making an unsupported assertion. The 1D data are the
+// restriction of the cell's homogenized numerator `A_f` and weight `W_f` onto
+// one oriented face of the parameter box.
+// ---------------------------------------------------------------------------
+
+/// The decision-cascade stage that produced a [`FaceFluxCertificate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaceFluxStage {
+    /// Stage 2: the restricted numerator hull certified the flux sign.
+    SignOnly,
+    /// Stage 3: the coarse interval `mu_f [a_-,a_+][w_hi^-k, w_lo^-k]`.
+    Coarse,
+    /// Stage 4: `W_f` constant — exact polynomial integration times `w0^-k`.
+    ConstantWeight,
+    /// Stage 5: exact-affine `W_f` with a vanishing simple-pole residue.
+    ExactAffine,
+    /// Stage 6: general positive weight — the certified reciprocal-power tail.
+    ReciprocalPower,
+}
+
+/// How much resolution the caller needs from the cascade. A stricter precision
+/// never returns a weaker stage: `Sign` stops at the numerator-sign corollary,
+/// `Coarse` at the coarse rational enclosure, `Full` runs to the exact-affine /
+/// reciprocal-power branches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FacePrecision {
+    /// Stage 1-2 only (the sign-only corollary).
+    Sign,
+    /// Stage 1-3 (the coarse rational enclosure theorem).
+    Coarse,
+    /// Stages 1-6.
+    Full,
+}
+
+/// A face-flux certificate together with the cascade stage that produced it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceFluxCertificate {
+    /// The certified flux enclosure (an ordinary [`FluxCertificate`]).
+    pub certificate: FluxCertificate,
+    /// The cascade stage that returned it.
+    pub stage: FaceFluxStage,
+}
+
+/// The standard [`FluxCertificate`] from an exact value and a nonnegative
+/// correction, outward-rounded at the arithmetic boundary.
+fn certificate_from_exact(
+    value: &Rat,
+    correction: &Rat,
+) -> Result<FluxCertificate, RationalRefusal> {
+    let exact_lo = value.to_f64_down();
+    let exact_hi = value.to_f64_up();
+    let correction_hi = correction.to_f64_up();
+    let lo = next_down(exact_lo - correction_hi);
+    let hi = next_up(exact_hi + correction_hi);
+    let width = hi - lo;
+    let correction_over_width = if width > 0.0 {
+        correction.to_f64() / width
+    } else {
+        0.0
+    };
+    Ok(FluxCertificate {
+        selector: 1,
+        exact: value.clone(),
+        correction: correction.clone(),
+        envelope: [lo, hi],
+        width,
+        correction_over_width,
+    })
+}
+
+/// The coarse stage-3 certificate `mu_f [a_-,a_+][w_hi^-k, w_lo^-k]` as an
+/// ordinary [`FluxCertificate`].
+fn coarse_certificate(
+    a_lo: &Rat,
+    a_hi: &Rat,
+    w_lo: &Rat,
+    w_hi: &Rat,
+    power: usize,
+    measure: &Rat,
+) -> Result<FluxCertificate, RationalRefusal> {
+    let w_hi_inverse = Rat::one()
+        .div(w_hi)
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let w_lo_inverse = Rat::one()
+        .div(w_lo)
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let w_hi_power =
+        rat_int_pow(&w_hi_inverse, power as u64).ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let w_lo_power =
+        rat_int_pow(&w_lo_inverse, power as u64).ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let corners = [
+        a_lo.mul(&w_hi_power),
+        a_lo.mul(&w_lo_power),
+        a_hi.mul(&w_hi_power),
+        a_hi.mul(&w_lo_power),
+    ];
+    let mut low = corners[0]
+        .clone()
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let mut high = low.clone();
+    for corner in corners.into_iter().skip(1) {
+        let value = corner.ok_or(RationalRefusal::ArithmeticOverflow)?;
+        if value < low {
+            low = value.clone();
+        }
+        if value > high {
+            high = value;
+        }
+    }
+    let lo = low
+        .mul(measure)
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let hi = high
+        .mul(measure)
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let sum = lo.add(&hi).ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let exact = sum
+        .div(&Rat::int(2))
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let correction = hi
+        .sub(&lo)
+        .ok_or(RationalRefusal::ArithmeticOverflow)?
+        .div(&Rat::int(2))
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    certificate_from_exact(&exact, &correction)
+}
+
+/// The exact monomial-to-Bernstein conversion of a coefficient list (degree
+/// `n = coeffs.len()-1`), `b_i = sum_{j<=i} c_j C(i,j)/C(n,j)`.
+pub fn bernstein_from_monomial(coeffs: &[Rat]) -> Result<Vec<Rat>, RationalRefusal> {
+    if coeffs.is_empty() {
+        return Err(RationalRefusal::ResolvedFluxUncertified);
+    }
+    let degree = coeffs.len() - 1;
+    let mut out = Vec::with_capacity(degree + 1);
+    for i in 0..=degree {
+        let mut bernstein = Rat::zero();
+        for (j, coeff) in coeffs.iter().enumerate().take(i + 1) {
+            if coeff.is_zero() {
+                continue;
+            }
+            let num = binom(i as u64, j as u64).ok_or(RationalRefusal::ArithmeticOverflow)?;
+            let den = binom(degree as u64, j as u64).ok_or(RationalRefusal::ArithmeticOverflow)?;
+            let ratio = Rat::new(num, den);
+            bernstein = bernstein
+                .add(
+                    &coeff
+                        .mul(&ratio)
+                        .ok_or(RationalRefusal::ArithmeticOverflow)?,
+                )
+                .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        }
+        out.push(bernstein);
+    }
+    Ok(out)
+}
+
+/// The exact coefficient-pattern test for an affine univariate Bernstein
+/// polynomial over `[0,1]`: recover `L(t) = a0 + a1 t` from its endpoints and
+/// verify every coefficient exactly (one pass). Degree elevation is therefore
+/// not fooled — a bilinear net's elevated image is not affine. Returns `None`
+/// when the net is not exactly affine.
+pub fn affine_bernstein_1d(coeffs: &[Rat]) -> Option<[Rat; 2]> {
+    if coeffs.is_empty() {
+        return None;
+    }
+    let degree = coeffs.len() - 1;
+    let a0 = coeffs.first()?.clone();
+    let a1 = coeffs.last()?.sub(&a0)?;
+    if degree == 0 {
+        return Some([a0, Rat::zero()]);
+    }
+    let denom = Rat::int(degree as i128);
+    for (i, coeff) in coeffs.iter().enumerate() {
+        let predicted = a0.add(&a1.mul(&Rat::int(i as i128))?.div(&denom)?)?;
+        if predicted != *coeff {
+            return None;
+        }
+    }
+    Some([a0, a1])
+}
+
+/// The exact coefficient-pattern test for an affine bivariate Bernstein net
+/// over `[0,1]^2` (row-major `rows x cols`), `L(u,v) = a0 + a1 u + a2 v`.
+/// The pure-second-difference test is WRONG here: `W(u,v) = uv` has
+/// `Delta^2_u = Delta^2_v = 0` while bilinear (theory addendum, "Correct
+/// exact-affine detection"); the coefficient scan below rejects it exactly.
+pub fn affine_bernstein_2d(net: &[Rat], rows: usize, cols: usize) -> Option<[Rat; 3]> {
+    if rows == 0 || cols == 0 || net.len() != rows * cols {
+        return None;
+    }
+    let at = |i: usize, j: usize| net[i * cols + j].clone();
+    let a0 = at(0, 0);
+    let a1 = if rows > 1 {
+        at(rows - 1, 0).sub(&a0)?
+    } else {
+        Rat::zero()
+    };
+    let a2 = if cols > 1 {
+        at(0, cols - 1).sub(&a0)?
+    } else {
+        Rat::zero()
+    };
+    let du = if rows > 1 {
+        Rat::int((rows - 1) as i128)
+    } else {
+        Rat::one()
+    };
+    let dv = if cols > 1 {
+        Rat::int((cols - 1) as i128)
+    } else {
+        Rat::one()
+    };
+    for i in 0..rows {
+        for j in 0..cols {
+            let mut predicted = a0.clone();
+            if !a1.is_zero() {
+                predicted = predicted.add(&a1.mul(&Rat::int(i as i128))?.div(&du)?)?;
+            }
+            if !a2.is_zero() {
+                predicted = predicted.add(&a2.mul(&Rat::int(j as i128))?.div(&dv)?)?;
+            }
+            if predicted != at(i, j) {
+                return None;
+            }
+        }
+    }
+    Some([a0, a1, a2])
+}
+
+/// The six-stage certified face-flux cascade (theory addendum, "Complete
+/// decision cascade").
+///
+/// `numerator` and `weight` are the exact monomial coefficients of the
+/// restricted face numerator `A_f` and weight `W_f` (lowest power first);
+/// `power` is `k = d + 2`; `measure` is `mu_f > 0`; `precision` selects the
+/// stopping stage. The returned certificate contains the true oriented face
+/// flux `Phi_f = integral_0^1 A_f W_f^{-k} dt` scaled by `mu_f`. A weight whose
+/// Bernstein hull is not strictly positive refuses
+/// [`RationalRefusal::RationalWeightPositivityUncertified`] (the alias of the
+/// landed pole refusal) before the reciprocal is formed.
+pub fn certified_face_flux(
+    numerator: &[Rat],
+    weight: &[Rat],
+    power: usize,
+    measure: &Rat,
+    precision: FacePrecision,
+) -> Result<FaceFluxCertificate, RationalRefusal> {
+    if numerator.is_empty() || weight.is_empty() || power == 0 || !measure.is_positive() {
+        return Err(RationalRefusal::ResolvedFluxUncertified);
+    }
+    // Stage 1: positivity admission.
+    let (w_lo, w_hi) = bernstein_hull(weight)?;
+    if !w_lo.is_positive() {
+        return Err(RationalRefusal::RationalWeightPositivityUncertified);
+    }
+    // Stage 2: numerator sign via the Bernstein hull.
+    let (a_lo, a_hi) = bernstein_hull(numerator)?;
+    let sign_resolved = a_lo.is_positive() || a_hi.is_negative();
+    if precision == FacePrecision::Sign {
+        if !sign_resolved {
+            return Err(RationalRefusal::ResolvedFluxUncertified);
+        }
+        let certificate = coarse_certificate(&a_lo, &a_hi, &w_lo, &w_hi, power, measure)?;
+        return Ok(FaceFluxCertificate {
+            certificate,
+            stage: FaceFluxStage::SignOnly,
+        });
+    }
+    // Stage 3: coarse integral.
+    let coarse = coarse_certificate(&a_lo, &a_hi, &w_lo, &w_hi, power, measure)?;
+    if precision == FacePrecision::Coarse {
+        return Ok(FaceFluxCertificate {
+            certificate: coarse,
+            stage: FaceFluxStage::Coarse,
+        });
+    }
+    // Stage 4: constant weight.
+    if weight.len() == 1 {
+        let (value, tail) = constant_reciprocal_integral(numerator, &weight[0], power)?;
+        let value = value
+            .mul(measure)
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        let tail = tail
+            .mul(measure)
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        return Ok(FaceFluxCertificate {
+            certificate: certificate_from_exact(&value, &tail)?,
+            stage: FaceFluxStage::ConstantWeight,
+        });
+    }
+    // Stage 5: exact affine (the coefficient-pattern test).
+    let bernstein = bernstein_from_monomial(weight)?;
+    if let Some([w0, w1]) = affine_bernstein_1d(&bernstein) {
+        if !w1.is_zero() {
+            if let Some(exact) = affine_reciprocal_exact(numerator, &w0, &w1, power)? {
+                let value = exact
+                    .mul(measure)
+                    .ok_or(RationalRefusal::ArithmeticOverflow)?;
+                return Ok(FaceFluxCertificate {
+                    certificate: certificate_from_exact(&value, &Rat::zero())?,
+                    stage: FaceFluxStage::ExactAffine,
+                });
+            }
+        }
+    }
+    // Stage 6: general positive weight — the certified reciprocal-power tail.
+    // If the exact reciprocal reduction leaves the fixed-width rational lattice
+    // (a dense non-affine weight at high truncation order), the cascade degrades
+    // GRACEFULLY to the always-valid coarse certificate rather than losing the
+    // cell.
+    let (value, tail) = match reciprocal_integral(numerator, weight, power) {
+        Ok(outcome) => outcome,
+        Err(RationalRefusal::ArithmeticOverflow) => {
+            return Ok(FaceFluxCertificate {
+                certificate: coarse,
+                stage: FaceFluxStage::Coarse,
+            });
+        }
+        Err(other) => return Err(other),
+    };
+    let value = value
+        .mul(measure)
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let tail = tail
+        .mul(measure)
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    Ok(FaceFluxCertificate {
+        certificate: certificate_from_exact(&value, &tail)?,
+        stage: FaceFluxStage::ReciprocalPower,
+    })
 }
 
 // ---------------------------------------------------------------------------
