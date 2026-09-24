@@ -93,7 +93,7 @@ while ($true) {
         # newest-operator*.log freshness check still works (a fresh agent
         # log lands every cycle).
         $agentLog = "C:\Users\stefa\look\loop\operator_agent_{0}.log" -f (Get-Date -Format 'yyyyMMdd_HHmmss')
-        $childCmd = "opencode.cmd run -m deepseek/deepseek-v4-flash 'Read C:\Users\stefa\look\loop\OPERATOR_CHARTER.md and EXECUTE it now. One pass: run the procedure steps 1-7 in order, act strictly within the MAY list, log everything, then exit.' *>> '$agentLog'"
+        $childCmd = "opencode.cmd run -m deepseek/deepseek-flash 'Read C:\Users\stefa\look\loop\OPERATOR_CHARTER.md and EXECUTE it now. One pass: run the procedure steps 1-7 in order, act strictly within the MAY list, log everything, then exit.' *>> '$agentLog'"
         $b64 = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCmd))
         $child = Start-Process -FilePath "powershell.exe" `
             -ArgumentList @('-NoProfile', '-EncodedCommand', $b64) `

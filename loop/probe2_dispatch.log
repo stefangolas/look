@@ -1,0 +1,29 @@
+slot 10: packet/TOPO-PROBE-2 aligned to integration/kernel-bg@a3ca084 before fork
+context bundle: CONTEXT.md written (217 lines)
+attempt TOPO-PROBE-2/0001 (base a3ca084)
+Running packet 'C:\Users\stefa\look\loop\packets\TOPO-PROBE-2.md' in slot 10 (model=deepseek/deepseek-flash)...
+started pid 24940; poll with loop/slot_status.py
+slots: 11 (0 running, 8 free); slot-assigned packets: 4
+  RG-23-CERTIFIED-ENTRY-WIRING: ANCHOR CHECK FAILED - fix before dispatch:
+RG-23-CERTIFIED-ENTRY-WIRING.md:
+
+  RG-9-REFLECT-SOLID-PRODUCTION: ANCHOR CHECK FAILED - fix before dispatch:
+RG-9-REFLECT-SOLID-PRODUCTION.md:
+
+  FHC-G16-ADMISSION-PAIRS-NARROW: ANCHOR CHECK FAILED - fix before dispatch:
+RS-NARROW.md:
+  A2      1  ok
+  A3      3  ok
+  WARN cites a path that does not exist at HEAD: truck123d/tests/admission_pairs_narrow.rs
+  MISMATCH A1: expected 48, tree has 71  [grep -cE '\\bSweptAdmissionRefusal\\b' truck123d/src/bd_bridge.rs]
+
+1 packet(s) with stale claims. A mismatch is a stop condition (H-8), not a nuisance: fix the packet, or the tree moved and the packet must be re-scoped.
+
+  CORPUS-WAVE-3-EXTRACTION: ANCHOR CHECK FAILED - fix before dispatch:
+CORPUS-WAVE-3-EXTRACTION.md:
+
+  TOPO-PROBE-2 -> slot 10 (packet/TOPO-PROBE-2)
+  TOPO-S1-DODGE: blocked on ['TOPO-PROBE-2']
+  TOPO-E4-FLOATARM: blocked on ['TOPO-PROBE-2']
+  TOPO-T3-P2-G1: blocked on ['TOPO-S1-DODGE']
+dispatched 1; workers now ~1/4
