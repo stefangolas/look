@@ -15,6 +15,36 @@ docs/RECURSIVE_TOPOLOGY_SPEC.md committed; the certified-topology overnight
 wave registered and TOPO-PROBE-2 RUNNING in slot 10). Operator has FULL
 ADJUDICATION PRIVILEGES (AWAY_MODE newest directive 2026-09-23).
 
+### [operator 2026-09-24T11:58Z] cycle status (one pass, steps 1-7)
+
+- **Board (measured):** HEAD `1d84a5fb` (branch integration/kernel-bg). slot 10
+  RUNNING `TOPO-S1-DODGE` attempt 0001, base 1d84a5fb, pid 22264, events 0 min
+  old (editing atlas/characteristic.rs) - do NOT reset/kill. slots 3-9 IDLE/free.
+  slots 0/1/2 FINISHED but NOT landable: slot 0 LP-ADM-2E status `done`
+  (lowercase; registry still READY; carried escalation), slot 1 TOPO-LOCAL-M1
+  status DONE but registry BLOCKED/SUPERSEDED by TOPO-LOCAL-M12, slot 2
+  LP-DIAG-5 status WITHDRAWN.
+- **Landed this cycle:** none new. The `TOPO-PROBE-2` landing bookkeeping (merge
+  `1d84a5fb`; LEDGER row + PACKETS row flipped DONE) was left UNCOMMITTED by the
+  killed ~06:49Z cycle; this cycle committed `loop/LEDGER.jsonl` +
+  `loop/PACKETS.jsonl` only (formal persistence of that adjudicated landing).
+- **Ladder / dispatch:** PROBE-2 DONE -> S1-DODGE RUNNING. `TOPO-E4-FLOATARM`
+  READY and `TOPO-T3-P2-G1` READY, but dispatch returned 0: E4 is write-set
+  serialized behind S1-DODGE (characteristic.rs + bd_bridge.rs +
+  docs/RECURSIVE_TOPOLOGY_SPEC.md), T3 is blocked on S1-DODGE. RG-23/RG-9/
+  FHC-G16/CORPUS-WAVE-3 also clash on bd_bridge.rs. This serialization is
+  correct (AWAY_MODE 2026-09-23). The BRANCH GUARD stop conditions in S1-DODGE/
+  E4/T3 are LOAD-BEARING: a SPEC_GAP on an evaluator-bug/control-data verdict is
+  CORRECT - escalate, never force.
+- **Health:** heartbeat exactly 1 (pid 24820); watchdog 1 logical (launcher 5920
+  + child 33224); cargoq ping {ok:true,queued:0,running:false}; RAM 4.4 GB free
+  (>3 GB floor); disk C: 14.5 GB free (BELOW the 15 GB goal, above the 8 GB
+  floor - watch it while the S1 warm build runs); AWAY_MODE present, newest
+  directive 2026-09-23 (FULL ADJUDICATION PRIVILEGES); MAIN_SESSION_ACTIVE absent.
+- **Process note:** operator cycles have not appended to OPERATOR_LOG.md and have
+  not updated STATE.md since the 00:11Z 09/24 handoff (this supersedes the
+  HANDLE FIRST / Where we are text below until the next main-session rewrite).
+
 ## HANDLE FIRST (in order)
 
 1. **TOPO-PROBE-2 is RUNNING (slot 10)** - the curvature-suspect
