@@ -13,15 +13,32 @@ fails correctly (typed fall-through) on the non-isolated g ≡ 0 class.
 ## Segments
 
 1. **The g_m composition**: L_τ^m g as Bernstein grid composition from the
-   landed cofactor machinery (spec A12.0 degree/bidegree bounds; cap
-   A12_M_MAX = 4). Interval enclosure of g_m over a box via the landed hull
-   devices.
+   landed cofactor machinery. Grid sizing per addendum A12.3:
+   N_m = ∏_j(deg_j g_m + 1), for d = e_k bidegree ≤ (9+8m, 8+8m, 8+8m, 8+8m)
+   (m=3: ≈ 1.22M coefficients — size the composition buffers against N_m, and
+   record the measured coefficient counts in the census). Interval enclosure
+   of g_m over a box via the landed hull devices. Cap A12_M_MAX = 4 — a COST
+   cap (A12.4's multiplicity cap M = 5346/5832 is the soundness dichotomy;
+   the operational cap is justified only by the overestimation crossover).
 2. **The ladder verdict**: at a leaf with certified crossings (G1 store),
    try m = 1..cap: ⟦g_m⟧ ∌ 0 ⇒ FOLD-ROLLE verdict with the arc count k
    (k = 0 ⇒ the certified-empty record). First m that certifies wins;
    the m-value joins the census. Exhausting the cap ⇒ typed fall-through to
    the next certificate in the composition order (T3-D direction change,
-   then subdivide per TOPO-GATE-BUDGETS's routing rule).
+   then subdivide per TOPO-GATE-BUDGETS's routing rule). **Semantics note
+   (A12.4): the fall-through is sound as ROUTING, not a degeneracy
+   certificate** — failing every rung up to the cost cap proves nothing about
+   the fold order; only exhausting m ≤ M would, and M is not reachable.
+3. **The depth-prediction calibration (A12.6 — the falsifying counter the
+   doctrine demands)**: for each rung m attempted on a leaf, Krawczyk-certify
+   the regular root q of (G, g_{m−1}) in the leaf (it exists and is regular
+   for an order-exactly-m critical point; g_j(p*) = 0 for j < m); any
+   order-m fold in the box equals q; compute the predicted certification
+   depth k_m = log₂(w₀·L_m/|g_m(p*)|) with |g_m(p*)| ≥ min|⟦g_m⟧(B)|. The
+   census records predicted ⌈k_m⌉ vs the depth at which the ladder actually
+   certified. A box certifying DEEPER than ⌈k_m̂⌉ is the falsifying event
+   (E3, hypothesis (H), or the implementation is broken — the packet stops
+   and records which).
 3. **The locating fallback (optional, reporting only)**: (G, g_{m−1}) has a
    regular root that ordinary Krawczyk certifies — keep the landed
    H-Krawczyk T3 path as the locating instrument behind the ladder
@@ -47,7 +64,10 @@ detached from script FILEs; ASCII prints.
    synthetic arc (the analytic oracle); (b) m=1 subsumes a T3 fixture;
    (c) a B1-shaped fixture (κ ≠ 0, coordinate d ⊥ κ) certifies at m=2 in the
    same direction; (d) a B2-shaped fixture (κ = 0) certifies at the cap;
-   (e) the g ≡ 0 fixture falls through typed; (f) k=0 certifies empty.
+   (e) the g ≡ 0 fixture falls through typed; (f) k=0 certifies empty;
+   (g) the A12.6 calibration — on a fixture with known fold order, the
+   predicted ⌈k_m̂⌉ is an upper bound on the actual certification depth (the
+   (H)-monotonicity assertion, machine-checked).
 2. Scoped landed suites green: lp_gate1_recursive, lp_topo_t3_p2_g1,
    lp_topo_s1_dodge, lp_topo3_ledger, lp_topo_local_m12.
 3. The acceptance census committed as `loop/results/TOPO-A12-ROLLE-ACCEPT.json`
