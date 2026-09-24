@@ -84,6 +84,39 @@ per-phase table for the 18 hard pairs - the cost-model evidence - in the same ru
 12. **Determinism**: canonical stack order (children pushed low-before-high), canonical
     direction order, no wall-clock in any verdict or counter.
 
+## AMENDED 2026-09-23 (adjudication of attempt 0001) — remaining scope
+
+Attempt 0001 delivered the gate core and exited pre-commit (commit guardrail);
+the orchestrator committed AS DELIVERED (f44b785d) and merged (66063683) after
+independent scoped verification at the slot worktree (fmt/check green;
+lp_gate1_recursive 7/7; lp_gate0_face_complete 4/4; lp_topo_probe1 green incl.
+the P6 sphere fixtures; lp_topo_local_m12 102/102). **Part 1 is LANDED.** The
+remaining scope of this packet, unchanged in contract:
+
+1. **Production wiring** (stop condition 2 of 0001): swap the seed-local
+   subdivision recursion's Unfinished-leaf path to consult
+   `recursive_certified_gate` (Empty -> the certified-empty channel; Trace ->
+   trace-ready with its seeds; Residual -> the typed UNFINISHED event feeding
+   the dovetail exactly as today, K-tagged direction order per C1). The dovetail
+   is never edited. Landed counter-expectation suites update inline with
+   justification (the sanctioned-counter-semantics rule, judgement 9); the
+   FIRST-1 supersession is recorded in the ledger with this landing.
+2. **Part B intra-pair timers** (absorbed from GATE-0; bd_bridge.rs untouched
+   in 0001): the contract above, unchanged.
+3. **THE ACCEPTANCE EXPERIMENT (done-when 3)**: the f1/monocoque census rerun
+   at the landed HEAD through the wired seam - the 18 hard pairs
+   (76,77,78,80,89,105,107,108,112,119,140,144,145,147,178,179,180,181) with
+   the per-pair walls recorded against the control-pair class (0.04-0.27 s) and
+   the 1.6 s target (a prediction, not a gate); the gate census (empirical h_T
+   = smallest width per pair, node count by verdict, R-leaf count - the
+   done-when bar is ZERO R leaves) ships with it.
+
+The wiring is soundness-neutral by construction (the gate's E/T/R partition is
+verified; R leaves take the byte-identical dovetail path), but the census run
+is its validation: the wired seam must keep every landed topo suite green and
+the census counters bit-identical excluding wall-clock across the two door
+runs, before the numbers are recorded.
+
 ## Done-when
 
 1. fmt/check green; ALL landed topo suites green scoped (the FIRST-1 suite is updated
