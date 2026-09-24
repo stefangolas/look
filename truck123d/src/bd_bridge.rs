@@ -17036,6 +17036,50 @@ pub mod membership {
         )
     }
 
+    /// TOPO-GATE-1 / LP-DIAG-5: renders the pair's per-phase timers as the
+    /// per-pair-immediate `phase_timer_diag` trace body. This is the absorbed
+    /// LP-DIAG-5 contract emitted on its own head (the landed `seed_diag` shape
+    /// stays byte-identical under the sanctioned-counter-semantics rule, and the
+    /// census driver ignores unknown heads). Timers are the only wall-clock
+    /// quantities.
+    #[allow(clippy::too_many_arguments)]
+    pub fn format_phase_timer_diag(
+        candidate: usize,
+        face_us: u64,
+        dovetail_us: u64,
+        contraction_us: u64,
+        krawczyk_us: u64,
+        newton_us: u64,
+        prune_us: u64,
+        hull_us: u64,
+    ) -> String {
+        format!(
+            "phase_timer_diag candidate={candidate} face_us={face_us} dovetail_us={dovetail_us} contraction_us={contraction_us} krawczyk_us={krawczyk_us} newton_us={newton_us} prune_us={prune_us} hull_us={hull_us}"
+        )
+    }
+
+    /// TOPO-GATE-1: renders the pair's recursive certified gate census as the
+    /// per-pair-immediate `gate_census` trace body. Emitted alongside the landed
+    /// `seed_diag` lines as the pair completes. `smallest_width_bits` is the bit
+    /// pattern of the smallest gate leaf width (the empirical `h_T`); the census
+    /// driver's token parser keeps it as an integer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn format_gate_census_diag(
+        candidate: usize,
+        nodes: usize,
+        empty_leaves: usize,
+        trace_leaves: usize,
+        residual_leaves: usize,
+        face_solves: usize,
+        face_cache_hits: usize,
+        max_depth: u32,
+        smallest_width_bits: u64,
+    ) -> String {
+        format!(
+            "gate_census candidate={candidate} nodes={nodes} empty={empty_leaves} trace={trace_leaves} residual={residual_leaves} face_solves={face_solves} face_cache_hits={face_cache_hits} max_depth={max_depth} smallest_width_bits={smallest_width_bits}"
+        )
+    }
+
     /// LP-DIAG-1: a per-pair seed diagnostic together with the measured
     /// seed-stage wall elapsed. Certified pairs carry `code = "certified"`;
     /// refused pairs carry their landed `SeedRefusal::code`. The elapsed is
@@ -17587,6 +17631,39 @@ pub mod membership {
         /// LP-TOPO-3-LEDGER: the summed completeness-invariant parity
         /// violations.
         pub ledger_parity_violations: usize,
+        /// TOPO-GATE-1: the summed recursive certified gate nodes consulted
+        /// (E/T/R leaves plus splits).
+        pub gate_nodes: usize,
+        /// TOPO-GATE-1: the summed gate E leaves.
+        pub gate_empty_leaves: usize,
+        /// TOPO-GATE-1: the summed gate T leaves.
+        pub gate_trace_leaves: usize,
+        /// TOPO-GATE-1: the summed gate R leaves (the done-when bar is zero on
+        /// the acceptance hard pairs).
+        pub gate_residual_leaves: usize,
+        /// TOPO-GATE-1: the summed gate face solves (cache misses).
+        pub gate_face_solves: usize,
+        /// TOPO-GATE-1: the summed gate face solves replayed from the cache.
+        pub gate_face_cache_hits: usize,
+        /// TOPO-GATE-1: the deepest gate leaf over all pairs.
+        pub gate_max_depth: u32,
+        /// TOPO-GATE-1: the smallest gate leaf width over all pairs (the
+        /// empirical `h_T`) as the `f64` bit pattern; `0` is the empty sentinel.
+        pub gate_smallest_width_bits: u64,
+        /// TOPO-GATE-1 / LP-DIAG-5: the summed face-solve wall, microseconds.
+        pub face_us: u64,
+        /// TOPO-GATE-1 / LP-DIAG-5: the summed direction-dovetail wall.
+        pub dovetail_us: u64,
+        /// TOPO-GATE-1 / LP-DIAG-5: the summed contraction wall.
+        pub contraction_us: u64,
+        /// TOPO-GATE-1 / LP-DIAG-5: the summed interval-Krawczyk wall.
+        pub krawczyk_us: u64,
+        /// TOPO-GATE-1 / LP-DIAG-5: the summed float-Newton wall.
+        pub newton_us: u64,
+        /// TOPO-GATE-1 / LP-DIAG-5: the summed loop-free-prune wall.
+        pub prune_us: u64,
+        /// TOPO-GATE-1 / LP-DIAG-5: the summed hull-gate wall.
+        pub hull_us: u64,
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
@@ -17696,6 +17773,27 @@ pub mod membership {
         acc.ledger_tentative += delta.ledger_tentative;
         acc.ledger_unresolved += delta.ledger_unresolved;
         acc.ledger_parity_violations += delta.ledger_parity_violations;
+        acc.gate_nodes += delta.gate_nodes;
+        acc.gate_empty_leaves += delta.gate_empty_leaves;
+        acc.gate_trace_leaves += delta.gate_trace_leaves;
+        acc.gate_residual_leaves += delta.gate_residual_leaves;
+        acc.gate_face_solves += delta.gate_face_solves;
+        acc.gate_face_cache_hits += delta.gate_face_cache_hits;
+        acc.gate_max_depth = acc.gate_max_depth.max(delta.gate_max_depth);
+        if delta.gate_smallest_width_bits != 0
+            && (acc.gate_smallest_width_bits == 0
+                || f64::from_bits(delta.gate_smallest_width_bits)
+                    < f64::from_bits(acc.gate_smallest_width_bits))
+        {
+            acc.gate_smallest_width_bits = delta.gate_smallest_width_bits;
+        }
+        acc.face_us += delta.face_us;
+        acc.dovetail_us += delta.dovetail_us;
+        acc.contraction_us += delta.contraction_us;
+        acc.krawczyk_us += delta.krawczyk_us;
+        acc.newton_us += delta.newton_us;
+        acc.prune_us += delta.prune_us;
+        acc.hull_us += delta.hull_us;
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -19045,6 +19143,27 @@ pub mod membership {
         target.ledger_arcs += source.ledger_arcs;
         target.ledger_tentative += source.ledger_tentative;
         target.ledger_unresolved += source.ledger_unresolved;
+        target.gate_nodes += source.gate_nodes;
+        target.gate_empty_leaves += source.gate_empty_leaves;
+        target.gate_trace_leaves += source.gate_trace_leaves;
+        target.gate_residual_leaves += source.gate_residual_leaves;
+        target.gate_face_solves += source.gate_face_solves;
+        target.gate_face_cache_hits += source.gate_face_cache_hits;
+        target.gate_max_depth = target.gate_max_depth.max(source.gate_max_depth);
+        if source.gate_smallest_width_bits != 0
+            && (target.gate_smallest_width_bits == 0
+                || f64::from_bits(source.gate_smallest_width_bits)
+                    < f64::from_bits(target.gate_smallest_width_bits))
+        {
+            target.gate_smallest_width_bits = source.gate_smallest_width_bits;
+        }
+        target.face_us += source.timers.face_us;
+        target.dovetail_us += source.timers.dovetail_us;
+        target.contraction_us += source.timers.contraction_us;
+        target.krawczyk_us += source.timers.krawczyk_us;
+        target.newton_us += source.timers.newton_us;
+        target.prune_us += source.timers.prune_us;
+        target.hull_us += source.timers.hull_us;
     }
 
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
@@ -19091,7 +19210,12 @@ pub mod membership {
             // characteristic curve, so its seed stage exits no-curve before the
             // leaf cover and the dovetail. This is a certified-excluded pair,
             // not a typed refusal.
-            if record_hull_separation(&mut census, candidate_index, p, q) {
+            // TOPO-GATE-1 / LP-DIAG-5: time the hull gate (a timer only).
+            let hull_clock = std::time::Instant::now();
+            let hull_separated = record_hull_separation(&mut census, candidate_index, p, q);
+            let hull_us = hull_clock.elapsed().as_micros() as u64;
+            census.hull_us = hull_us;
+            if hull_separated {
                 census.hull_gate_exits += 1;
                 // The pair never reaches the SSI/leaf cover: complete the
                 // canonical stage sequence with zero elapsed (the
@@ -19294,6 +19418,27 @@ pub mod membership {
                     // lines IMMEDIATELY as the pair completes (the census-end
                     // emission lost every diag on a killed run).
                     super::look_trace(&format_seed_diag_with_elapsed(&timed));
+                    super::look_trace(&format_phase_timer_diag(
+                        candidate_index,
+                        leaf_census.seeds.timers.face_us,
+                        leaf_census.seeds.timers.dovetail_us,
+                        leaf_census.seeds.timers.contraction_us,
+                        leaf_census.seeds.timers.krawczyk_us,
+                        leaf_census.seeds.timers.newton_us,
+                        leaf_census.seeds.timers.prune_us,
+                        hull_us,
+                    ));
+                    super::look_trace(&format_gate_census_diag(
+                        candidate_index,
+                        leaf_census.seeds.gate_nodes,
+                        leaf_census.seeds.gate_empty_leaves,
+                        leaf_census.seeds.gate_trace_leaves,
+                        leaf_census.seeds.gate_residual_leaves,
+                        leaf_census.seeds.gate_face_solves,
+                        leaf_census.seeds.gate_face_cache_hits,
+                        leaf_census.seeds.gate_max_depth,
+                        leaf_census.seeds.gate_smallest_width_bits,
+                    ));
                     super::look_trace(&format_leaf_diag(&LeafDiag {
                         candidate: candidate_index,
                         code: "certified",
@@ -19395,6 +19540,27 @@ pub mod membership {
                     // LP-SEED-LEAF-ACCOUNTING judgement 5: per-pair-immediate
                     // emission, so a killed run keeps every diag.
                     super::look_trace(&format_seed_diag_with_elapsed(&timed));
+                    super::look_trace(&format_phase_timer_diag(
+                        candidate_index,
+                        failure.census.seeds.timers.face_us,
+                        failure.census.seeds.timers.dovetail_us,
+                        failure.census.seeds.timers.contraction_us,
+                        failure.census.seeds.timers.krawczyk_us,
+                        failure.census.seeds.timers.newton_us,
+                        failure.census.seeds.timers.prune_us,
+                        hull_us,
+                    ));
+                    super::look_trace(&format_gate_census_diag(
+                        candidate_index,
+                        failure.census.seeds.gate_nodes,
+                        failure.census.seeds.gate_empty_leaves,
+                        failure.census.seeds.gate_trace_leaves,
+                        failure.census.seeds.gate_residual_leaves,
+                        failure.census.seeds.gate_face_solves,
+                        failure.census.seeds.gate_face_cache_hits,
+                        failure.census.seeds.gate_max_depth,
+                        failure.census.seeds.gate_smallest_width_bits,
+                    ));
                     super::look_trace(&format_leaf_diag(&LeafDiag {
                         candidate: candidate_index,
                         code,
@@ -20245,7 +20411,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} nlt_consults={} nlt_passed={} boundary_roots_certified={} a3_absence_exits={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -20301,6 +20467,21 @@ pub mod membership {
                     census.nlt_consults,
                     census.nlt_passed,
                     census.boundary_roots_certified,
+                    census.gate_nodes,
+                    census.gate_empty_leaves,
+                    census.gate_trace_leaves,
+                    census.gate_residual_leaves,
+                    census.gate_face_solves,
+                    census.gate_face_cache_hits,
+                    census.gate_max_depth,
+                    census.gate_smallest_width_bits,
+                    census.face_us,
+                    census.dovetail_us,
+                    census.contraction_us,
+                    census.krawczyk_us,
+                    census.newton_us,
+                    census.prune_us,
+                    census.hull_us,
                     census.a3_absence_exits,
                 ));
             }

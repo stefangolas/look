@@ -223,7 +223,28 @@ the split-plane face cache, and the K(L) tag for R leaves), the four-way
 R for multi-arc leaves, and `residual_box_around` (the O8 box centred at the
 proposal, crossing leaf faces, clipped only to the `face_margin`-extended pair
 cell). The required suite `truck123d/tests/lp_gate1_recursive.rs` drives the
-fixtures of done-when 2. The dovetail is unchanged; an R leaf re-enters it
-through the existing `interior_critical_seeds` interface. Production wiring
-into the SCT `Subdivide` seam, the intra-pair per-phase timers, and the
-done-when 3 acceptance census are not part of this landing.
+fixtures of done-when 2.
+
+The amended attempt 0002 adds the production wiring and the absorbed Part B
+timers. `recursive_gate_partition` is the SCT `Subdivide` seam: the gate's
+node-aligned E/T/R leaves map onto the landed `SeedSubdivPartition` (Empty → E,
+Trace → T, Residual → U) and `SeedSubdivOutcome` (`Unfinished` on any R leaf),
+so the Dovetail(U) domain, the ledger and the typed refusals are byte-identical
+downstream; the dovetail is never edited and the canonical direction order is
+unchanged (C1). The per-pair gate census (`gate_nodes`, E/T/R counts, face
+cache, `gate_max_depth`, `gate_smallest_width_bits` = the empirical `h_T`) and
+the per-phase timers (`face_us`, `dovetail_us`, `contraction_us`,
+`krawczyk_us`, `newton_us`, `prune_us`, `hull_us`) are recorded: the timers ride
+`SeedTimers` (whose `Debug`/`PartialEq` hide wall clock, so every landed
+counter-identity suite stays green) and are emitted on the
+`phase_timer_diag`/`gate_census` trace heads, with the aggregate split appended
+to `trace_projection` before the final `a3_absence_exits` key.
+
+Done-when 3 (the f1/monocoque census rerun through the wired seam) was executed
+at this HEAD; see `loop/results/TOPO-GATE-1-ACCEPT.json`. The measured bars:
+non-timer counters bit-identical across the two door runs; the 18 hard pairs
+close with 6 R leaves remaining (105/108/144/147), so the zero-R-leaf bar is NOT
+met; 12 of 18 close in ≤ 3.4 s (several under the 1.6 s prediction) while
+89/105/108/119/144/147 remain at 69–126 s. The row itself refuses
+`E_UNSUPPORTED_ENVELOPE` downstream of the seed stage, so the census is a
+seed-stage measurement, not a constructed-row verdict.
