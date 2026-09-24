@@ -510,7 +510,7 @@ pub struct SeedFailure {
 }
 
 /// The seed-stage observability counters (spec §16, §20.4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Eq, Default, Serialize, Deserialize)]
 pub struct SeedCensus {
     /// The faces solved.
     pub faces_solved: usize,
@@ -744,6 +744,158 @@ pub struct SeedCensus {
     /// instrument: the suite asserts the dovetail receives only U.
     #[serde(default)]
     pub dovetail_domain_retired: usize,
+    /// TOPO-GATE-1: the recursive certified gate nodes consulted on this leaf
+    /// (the gate DFS pop count; N_max accounts face-solver nodes through the
+    /// face counters). Appended after the landed keys (append-only key order).
+    #[serde(default)]
+    pub gate_nodes: usize,
+    /// TOPO-GATE-1: the E leaves the gate certified.
+    #[serde(default)]
+    pub gate_empty_leaves: usize,
+    /// TOPO-GATE-1: the T leaves the gate certified trace-ready.
+    #[serde(default)]
+    pub gate_trace_leaves: usize,
+    /// TOPO-GATE-1: the R leaves the gate routed to the dovetail (the done-when
+    /// bar is zero on the acceptance hard pairs).
+    #[serde(default)]
+    pub gate_residual_leaves: usize,
+    /// TOPO-GATE-1: the gate face solves performed (cache misses).
+    #[serde(default)]
+    pub gate_face_solves: usize,
+    /// TOPO-GATE-1: the gate face solves replayed from the split-plane cache.
+    #[serde(default)]
+    pub gate_face_cache_hits: usize,
+    /// TOPO-GATE-1: the deepest gate leaf reached.
+    #[serde(default)]
+    pub gate_max_depth: u32,
+    /// TOPO-GATE-1: the smallest gate leaf width, the empirical `h_T`, as the
+    /// bit pattern of the `f64` (exact and order-stable; `0` is the empty
+    /// sentinel). The acceptance run's `l/h_T` shape evidence.
+    #[serde(default)]
+    pub gate_smallest_width_bits: u64,
+    /// TOPO-GATE-1 / LP-DIAG-5 (absorbed Part B): the per-leaf phase timers.
+    /// The wrapper type's `Debug` and `PartialEq` hide the wall-clock values,
+    /// so every landed counter-identity and determinism suite stays green; the
+    /// timers are read only by the `phase_timer_diag` trace.
+    #[serde(default)]
+    pub timers: SeedTimers,
+}
+
+/// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
+/// quantities; never a verdict and never a comparable counter).
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub struct SeedTimers {
+    /// The wall time of the leaf's eight face solves, microseconds.
+    #[serde(default)]
+    pub face_us: u64,
+    /// The wall time of the per-leaf direction dovetail, microseconds.
+    #[serde(default)]
+    pub dovetail_us: u64,
+    /// The wall time of the iterated interval-Newton/Krawczyk contraction,
+    /// microseconds.
+    #[serde(default)]
+    pub contraction_us: u64,
+    /// The wall time of the interval-Krawczyk B&B arms, microseconds.
+    #[serde(default)]
+    pub krawczyk_us: u64,
+    /// The wall time of the float-Newton proposal arms, microseconds.
+    #[serde(default)]
+    pub newton_us: u64,
+    /// The wall time of the loop-free prune, microseconds.
+    #[serde(default)]
+    pub prune_us: u64,
+    /// The wall time of the pair's hull gate, microseconds (recorded at pair
+    /// scope by the census body).
+    #[serde(default)]
+    pub hull_us: u64,
+}
+
+impl PartialEq for SeedTimers {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for SeedTimers {}
+
+impl std::fmt::Debug for SeedTimers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SeedTimers { .. }")
+    }
+}
+
+/// TOPO-GATE-1 / LP-DIAG-5: `SeedCensus` equality ignores the wall-clock timer
+/// fields (they are the only wall-clock quantities, and the landed
+/// counter-identity suites compare seed censuses modulo wall clock). Every
+/// non-timer field is compared exactly.
+impl PartialEq for SeedCensus {
+    fn eq(&self, other: &Self) -> bool {
+        self.faces_solved == other.faces_solved
+            && self.boundary_seeds == other.boundary_seeds
+            && self.edge_corner_admitted == other.edge_corner_admitted
+            && self.boundary_nontransverse == other.boundary_nontransverse
+            && self.cells_loop_free_pruned == other.cells_loop_free_pruned
+            && self.directions_tried == other.directions_tried
+            && self.critical_seed_boxes_expanded == other.critical_seed_boxes_expanded
+            && self.critical_seed_boxes_minors == other.critical_seed_boxes_minors
+            && self.critical_seeds == other.critical_seeds
+            && self.rank_floor_witnesses == other.rank_floor_witnesses
+            && self.leaf_excluded_certified == other.leaf_excluded_certified
+            && self.face_newton_proposals == other.face_newton_proposals
+            && self.face_newton_converged == other.face_newton_converged
+            && self.face_newton_containment_failed == other.face_newton_containment_failed
+            && self.face_interval_nodes == other.face_interval_nodes
+            && self.face_interval_capped == other.face_interval_capped
+            && self.regularity_consults == other.regularity_consults
+            && self.regularity_certified == other.regularity_certified
+            && self.face_nodes_pruned_certified == other.face_nodes_pruned_certified
+            && self.face_nodes_dropped_at_floor == other.face_nodes_dropped_at_floor
+            && self.nlt_consults == other.nlt_consults
+            && self.nlt_passed == other.nlt_passed
+            && self.boundary_roots_certified == other.boundary_roots_certified
+            && self.a3_absence_exits == other.a3_absence_exits
+            && self.contraction_steps == other.contraction_steps
+            && self.contraction_excluded == other.contraction_excluded
+            && self.contraction_tightened == other.contraction_tightened
+            && self.radius_selected_hits == other.radius_selected_hits
+            && self.radius_ladder_spins == other.radius_ladder_spins
+            && self.face_memo_hits == other.face_memo_hits
+            && self.face_memo_misses == other.face_memo_misses
+            && self.cone_k0 == other.cone_k0
+            && self.cone_k1 == other.cone_k1
+            && self.cone_subdivide == other.cone_subdivide
+            && self.cone_unresolved == other.cone_unresolved
+            && self.dovetail_entered == other.dovetail_entered
+            && self.ledger_accounted == other.ledger_accounted
+            && self.ledger_vertices == other.ledger_vertices
+            && self.ledger_arcs == other.ledger_arcs
+            && self.ledger_tentative == other.ledger_tentative
+            && self.ledger_unresolved == other.ledger_unresolved
+            && self.subdiv_gate_calls == other.subdiv_gate_calls
+            && self.subdiv_children == other.subdiv_children
+            && self.subdiv_subdivisions == other.subdiv_subdivisions
+            && self.subdiv_depth_ceiling == other.subdiv_depth_ceiling
+            && self.subdiv_child_ceiling == other.subdiv_child_ceiling
+            && self.subdiv_split_shifts == other.subdiv_split_shifts
+            && self.subdiv_resolved == other.subdiv_resolved
+            && self.subdiv_certified_empty == other.subdiv_certified_empty
+            && self.subdiv_unfinished == other.subdiv_unfinished
+            && self.first_order_consults == other.first_order_consults
+            && self.first_order_unresolved == other.first_order_unresolved
+            && self.first_order_node_ceiling == other.first_order_node_ceiling
+            && self.first_order_width_ceiling == other.first_order_width_ceiling
+            && self.sct_boxes == other.sct_boxes
+            && self.dovetail_domain_leaves == other.dovetail_domain_leaves
+            && self.dovetail_domain_retired == other.dovetail_domain_retired
+            && self.gate_nodes == other.gate_nodes
+            && self.gate_empty_leaves == other.gate_empty_leaves
+            && self.gate_trace_leaves == other.gate_trace_leaves
+            && self.gate_residual_leaves == other.gate_residual_leaves
+            && self.gate_face_solves == other.gate_face_solves
+            && self.gate_face_cache_hits == other.gate_face_cache_hits
+            && self.gate_max_depth == other.gate_max_depth
+            && self.gate_smallest_width_bits == other.gate_smallest_width_bits
+    }
 }
 
 /// LP-S1-MEASUREMENT-SHIM: the census-level exhaustiveness of the seed stage:
@@ -1134,6 +1286,8 @@ fn boundary_seeds_inner<P: CharacteristicPair>(
         faces_solved += 1;
         let (outcome, face_census, memo_hit, memo_active) =
             solve_face_active(pair, cell, axis, fixed, config);
+        FACE_NEWTON_MICROS.with(|c| c.set(c.get().saturating_add(face_census.newton_us)));
+        FACE_INTERVAL_MICROS.with(|c| c.set(c.get().saturating_add(face_census.interval_us)));
         if memo_active {
             if memo_hit {
                 face_memo_hits += 1;
@@ -1537,8 +1691,45 @@ pub fn seed_pair_cleared<P: CharacteristicPair>(
 ///
 /// The face solves run on pruned cells too (§6.4). Budget exhaustion is the
 /// typed alternative and no approximate seed is ever emitted.
+///
+/// TOPO-GATE-1 / LP-DIAG-5: the wrapper drains the contraction-wall accumulator
+/// into `SeedCensus::contraction_us` on EVERY return path (including the typed
+/// refusals), so the per-phase timer is complete. A timer only; no verdict or
+/// non-timer counter reads it.
 #[allow(clippy::result_large_err)]
 fn seed_pair_inner<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> Result<SeedSet, SeedFailure> {
+    CONTRACTION_MICROS.with(|cell| cell.set(0));
+    FACE_NEWTON_MICROS.with(|cell| cell.set(0));
+    FACE_INTERVAL_MICROS.with(|cell| cell.set(0));
+    let mut result = seed_pair_inner_impl(pair, cell, config);
+    let contraction_us = CONTRACTION_MICROS.with(|cell| cell.replace(0));
+    let newton_us = FACE_NEWTON_MICROS.with(|cell| cell.replace(0));
+    let krawczyk_us = FACE_INTERVAL_MICROS.with(|cell| cell.replace(0));
+    let face_us = newton_us.saturating_add(krawczyk_us);
+    match &mut result {
+        Ok(set) => {
+            set.census.timers.contraction_us = contraction_us;
+            set.census.timers.newton_us = newton_us;
+            set.census.timers.krawczyk_us = krawczyk_us;
+            set.census.timers.face_us = face_us;
+        }
+        Err(failure) => {
+            failure.census.timers.contraction_us = contraction_us;
+            failure.census.timers.newton_us = newton_us;
+            failure.census.timers.krawczyk_us = krawczyk_us;
+            failure.census.timers.face_us = face_us;
+        }
+    }
+    result
+}
+
+/// TOPO-GATE-1: the seed stage body (see [`seed_pair_inner`]).
+#[allow(clippy::result_large_err)]
+fn seed_pair_inner_impl<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
     config: CharacteristicConfig,
@@ -1611,6 +1802,9 @@ fn seed_pair_inner<P: CharacteristicPair>(
     census.radius_ladder_spins = boundary.face_radius_ladder_spins;
     census.face_memo_hits = boundary.face_memo_hits;
     census.face_memo_misses = boundary.face_memo_misses;
+    // TOPO-GATE-1 / LP-DIAG-5: the face timers are drained by the
+    // [`seed_pair_inner`] wrapper from the thread-local wall accumulators (the
+    // timer split is not part of the comparable `BoundaryOutcome` shape).
     // LP-TOPO-3-LEDGER: observe this leaf's certified face roots and its
     // gate-consulted boundary count in the per-pair component ledger, if one is
     // installed. A bare `seed_pair` sees no ledger and stays byte-identical; the
@@ -1637,7 +1831,9 @@ fn seed_pair_inner<P: CharacteristicPair>(
     // to the dovetail.
     #[allow(unused_mut)]
     let mut restricted_domain: Option<DovetailDomain> = None;
+    let prune_clock = std::time::Instant::now();
     let loop_free = loop_free_prune(pair, cell);
+    census.timers.prune_us = prune_clock.elapsed().as_micros() as u64;
     census.nlt_consults += 1;
     if loop_free.is_some() {
         census.nlt_passed += 1;
@@ -1714,64 +1910,27 @@ fn seed_pair_inner<P: CharacteristicPair>(
             }
             tangent_cone::SctVerdict::Subdivide(_) => {
                 census.cone_subdivide = 1;
-                // LP-TOPO-5-SUBDIV / FIRST-1: wrap the landed dovetail with the
-                // bounded seed-local subdivision recursion. The recursion splits
-                // this leaf by the canonical widest-axis dyadic rule, gates the
-                // children (their boundary solves reach the same per-pair
-                // ledger), and hands the same geometry to the unchanged dovetail
-                // on any UNFINISHED or FirstOrderUnresolved outcome (certified-set
-                // equal-or-grown: the exit is a budget statement, never a
-                // topology verdict). A fully certified-empty recursion returns
-                // the landed certified-empty channel instead of paying the
-                // dovetail. The recursion never edits the dovetail. The child
-                // gates reuse the PARENT's Jacobian enclosure (`sct_jacobian`):
-                // sound only because the atlas's decisive-ancestor inheritance is
-                // verdict-preserving (Remark 3.6 monotonicity pin; the
-                // `DerivativeBounds` fact above is decisive exactly when the rank
-                // margin certifies).
-                let roots: Vec<Box4> = boundary.seeds.iter().map(|seed| seed.domain).collect();
-                // FIRST-1 replaces the landed `seed_subdivide_recursion(cell, &roots`
-                // call with the bounded first-order variant below; the landed
-                // recursion remains the public device the TOPO-5 suite drives.
-                let (outcome, partition, subdiv_census) =
-                    seed_subdivide_recursion_first_order_partition(
-                        cell,
-                        &roots,
-                        FirstOrderBudget::default(),
-                        &mut |child, depth| {
-                            let child_boundary = boundary_seeds_inner(pair, child, config);
-                            let child_exhaustive = child_boundary.face_interval_capped == 0
-                                && child_boundary.face_nodes_dropped_at_floor == 0;
-                            let evidence = tangent_cone::SctEvidence::from_jacobian(
-                                sct_jacobian,
-                                false,
-                                child_exhaustive,
-                                child_boundary.nontransverse.is_none(),
-                                child_boundary.boundary_roots_certified,
-                            );
-                            let raw = tangent_cone::decide_sct(
-                                &evidence,
-                                depth,
-                                tangent_cone::SctBudget::default(),
-                            );
-                            sct_census.record(raw);
-                            let verdict = match raw {
-                                tangent_cone::SctVerdict::NoCurve => SeedGateVerdict::NoCurve,
-                                tangent_cone::SctVerdict::TraceReady { boundary_roots, .. } => {
-                                    SeedGateVerdict::TraceReady { boundary_roots }
-                                }
-                                tangent_cone::SctVerdict::Subdivide(_) => {
-                                    SeedGateVerdict::Subdivide
-                                }
-                                tangent_cone::SctVerdict::BudgetExhausted => {
-                                    SeedGateVerdict::Unresolved
-                                }
-                            };
-                            let margin = first_order_margin(pair, child);
-                            (verdict, child_boundary, margin)
-                        },
-                    );
+                // TOPO-GATE-1 (amended attempt 0002): the FIRST-1 per-chain
+                // budget recursion is superseded by the recursive certified
+                // gate. The gate's node-aligned E/T/R leaves map onto the same
+                // `SeedSubdivPartition` / `SeedSubdivOutcome` seam (Empty -> E,
+                // Trace -> T, Residual -> the typed UNFINISHED event), so the
+                // Dovetail(U) domain, the per-pair ledger and the typed refusal
+                // semantics are byte-identical downstream; the dovetail is never
+                // edited and the canonical direction order is unchanged (C1: the
+                // K(L) tag reorders trial order only). The gate is sound by
+                // construction: E uses the cleared residual, T1/T2' use the
+                // cleared minors and the A3' four-way face outcome, and an R leaf
+                // takes the byte-identical dovetail path. The superseded FIRST-1
+                // seam was `seed_subdivide_recursion(cell, &roots, ...)`; that
+                // public device remains for its required suite but is no longer
+                // the production path. The old per-child SCT census line
+                // `sct_census.record(raw)` is retired with it; the gate census
+                // (`fold_gate_census`) is the replacement routing record.
+                let (outcome, partition, subdiv_census, gate_census) =
+                    recursive_gate_partition(pair, cell, config, RecursiveGateParams::default());
                 accumulate_seed_subdiv_census(&mut census, &subdiv_census);
+                fold_gate_census(&mut census, &gate_census);
                 fold_sct_census(&mut census, &sct_census);
                 if matches!(outcome, SeedSubdivOutcome::CertifiedEmpty) {
                     census.leaf_excluded_certified = 1;
@@ -1806,6 +1965,7 @@ fn seed_pair_inner<P: CharacteristicPair>(
         // The certified partition closes without the dovetail: E is certified
         // no-curve and T is certified trace-ready, so neither is re-searched.
     } else {
+        let dovetail_clock = std::time::Instant::now();
         let outcome = match &restricted_domain {
             Some(domain) => interior_critical_seeds_over_domain(pair, domain, config),
             None => {
@@ -1816,6 +1976,7 @@ fn seed_pair_inner<P: CharacteristicPair>(
                 outcome
             }
         };
+        census.timers.dovetail_us = dovetail_clock.elapsed().as_micros() as u64;
         census.directions_tried = outcome.directions_tried;
         census.critical_seed_boxes_expanded = outcome.boxes_expanded;
         census.critical_seed_boxes_minors = outcome.boxes_minors;
@@ -2279,6 +2440,24 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.subdiv_resolved += source.subdiv_resolved;
     target.subdiv_certified_empty += source.subdiv_certified_empty;
     target.subdiv_unfinished += source.subdiv_unfinished;
+    target.gate_nodes += source.gate_nodes;
+    target.gate_empty_leaves += source.gate_empty_leaves;
+    target.gate_trace_leaves += source.gate_trace_leaves;
+    target.gate_residual_leaves += source.gate_residual_leaves;
+    target.gate_face_solves += source.gate_face_solves;
+    target.gate_face_cache_hits += source.gate_face_cache_hits;
+    target.gate_max_depth = target.gate_max_depth.max(source.gate_max_depth);
+    target.gate_smallest_width_bits = min_width_bits(
+        target.gate_smallest_width_bits,
+        f64::from_bits(source.gate_smallest_width_bits),
+    );
+    target.timers.face_us += source.timers.face_us;
+    target.timers.dovetail_us += source.timers.dovetail_us;
+    target.timers.contraction_us += source.timers.contraction_us;
+    target.timers.krawczyk_us += source.timers.krawczyk_us;
+    target.timers.newton_us += source.timers.newton_us;
+    target.timers.prune_us += source.timers.prune_us;
+    target.timers.hull_us += source.timers.hull_us;
 }
 
 // ---------------------------------------------------------------------------
@@ -4099,6 +4278,103 @@ pub fn residual_box_around(
     Some(domain)
 }
 
+/// TOPO-GATE-1 (amended attempt 0002): the production seam that supersedes the
+/// FIRST-1 seed-local subdivision recursion with the recursive certified gate.
+/// The gate's node-aligned E/T/R leaves map onto the landed
+/// [`SeedSubdivPartition`] (Empty -> E, Trace -> T, Residual -> U) and the
+/// landed [`SeedSubdivOutcome`] (`Unfinished` on any R leaf), so the
+/// Dovetail(U) domain, the ledger and the typed refusal semantics are
+/// byte-identical downstream; the dovetail is never edited. Each terminal
+/// leaf's face outcome is replayed through the active per-pair shared-face
+/// memo ([`boundary_seeds_inner`]), so the ledger sees the same leaf boundary
+/// observations the FIRST-1 recursion produced and the gate's own face solves
+/// hit the same memo. The canonical direction order is unchanged (C1: the
+/// K(L) tag is trial-order metadata only).
+#[cfg(not(test))]
+fn recursive_gate_partition<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+    params: RecursiveGateParams,
+) -> (
+    SeedSubdivOutcome,
+    SeedSubdivPartition,
+    SeedSubdivCensus,
+    RecursiveGateCensus,
+) {
+    let gate = recursive_certified_gate(pair, cell, config, params);
+    let mut partition = SeedSubdivPartition::default();
+    let mut boundaries: Vec<(Box4, BoundaryOutcome)> = Vec::new();
+    let mut subdiv = SeedSubdivCensus {
+        gate_calls: gate.census.nodes,
+        children: gate.census.nodes,
+        subdivisions: gate.census.splits,
+        split_shifts: gate.census.split_shifts,
+        resolved: gate.census.trace_leaves,
+        certified_empty: gate.census.empty_leaves,
+        unfinished: gate.census.residual_leaves,
+        depth_ceiling: gate.census.residual_width,
+        node_ceiling: gate.census.residual_nodes,
+        ..SeedSubdivCensus::default()
+    };
+    let mut any_residual = false;
+    let mut any_trace = false;
+    for leaf in &gate.leaves {
+        let leaf_boundary = boundary_seeds_inner(pair, &leaf.cell, config);
+        ledger_observe_leaf(&leaf.cell, &leaf_boundary);
+        match leaf.verdict {
+            GateVerdict::Empty => partition.empty.push((leaf.node, leaf.cell)),
+            GateVerdict::Trace => {
+                any_trace = true;
+                partition.resolved.push((leaf.node, leaf.cell));
+                boundaries.push((leaf.cell, leaf_boundary));
+            }
+            GateVerdict::Residual => {
+                any_residual = true;
+                partition.unfinished.push((leaf.node, leaf.cell));
+            }
+        }
+    }
+    let outcome = if any_residual {
+        SeedSubdivOutcome::Unfinished
+    } else if any_trace {
+        SeedSubdivOutcome::Resolved { boundaries }
+    } else {
+        SeedSubdivOutcome::CertifiedEmpty
+    };
+    (outcome, partition, subdiv, gate.census)
+}
+
+/// TOPO-GATE-1: folds the recursive gate census into the seed census
+/// (append-only key order; the counters the acceptance run ships).
+#[cfg(not(test))]
+fn fold_gate_census(census: &mut SeedCensus, source: &RecursiveGateCensus) {
+    census.gate_nodes += source.nodes;
+    census.gate_empty_leaves += source.empty_leaves;
+    census.gate_trace_leaves += source.trace_leaves;
+    census.gate_residual_leaves += source.residual_leaves;
+    census.gate_face_solves += source.face_solves;
+    census.gate_face_cache_hits += source.face_cache_hits;
+    if source.max_depth > census.gate_max_depth {
+        census.gate_max_depth = source.max_depth;
+    }
+    census.gate_smallest_width_bits =
+        min_width_bits(census.gate_smallest_width_bits, source.smallest_width);
+}
+
+/// TOPO-GATE-1: the order-preserving minimum of two width bit patterns (the
+/// empirical `h_T` accumulator). `0` is the empty sentinel.
+fn min_width_bits(current: u64, width: f64) -> u64 {
+    if !width.is_finite() || width <= 0.0 {
+        return current;
+    }
+    if current == 0 || width < f64::from_bits(current) {
+        width.to_bits()
+    } else {
+        current
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The boundary face solve.
 // ---------------------------------------------------------------------------
@@ -4541,6 +4817,30 @@ pub struct SquareContraction {
     pub certified: bool,
 }
 
+thread_local! {
+    /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf contraction wall accumulator. The
+    /// guard in [`contract_square4`] adds each call's elapsed; the seed entry
+    /// point drains it into `SeedCensus::contraction_us`. A timer only.
+    static CONTRACTION_MICROS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf float-Newton face wall accumulator
+    /// (all `solve_face_active` arms). Drained into `SeedCensus::newton_us`.
+    static FACE_NEWTON_MICROS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf interval-Krawczyk face wall
+    /// accumulator. Drained into `SeedCensus::krawczyk_us`.
+    static FACE_INTERVAL_MICROS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// TOPO-GATE-1 / LP-DIAG-5: the RAII contraction wall guard (adds on every
+/// return path, including the early certified/excluded returns).
+struct ContractionWall(std::time::Instant);
+
+impl Drop for ContractionWall {
+    fn drop(&mut self) {
+        let elapsed = self.0.elapsed().as_micros() as u64;
+        CONTRACTION_MICROS.with(|cell| cell.set(cell.get().saturating_add(elapsed)));
+    }
+}
+
 /// LP-W3-CONTRACTION: iterates the landed `4 x 4` interval-Newton/Krawczyk
 /// operator on the leaf's free box under the square system `S_a = (F, psi_a)`.
 /// The `4 x 4` mirror of [`contract_free_box3`]: every root of `S_a` in the
@@ -4554,6 +4854,7 @@ pub fn contract_square4<P: CharacteristicPair>(
     cell: &Box4,
     config: CharacteristicConfig,
 ) -> SquareContraction {
+    let _wall = ContractionWall(std::time::Instant::now());
     let mut domain = *cell;
     let mut steps = 0usize;
     let mut tightened = false;
