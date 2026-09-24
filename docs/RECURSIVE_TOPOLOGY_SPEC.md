@@ -149,6 +149,12 @@ Consequence. $J$, $\tau$ and $D^2G$ come from exact finite differences of $g_{ij
 
 Test oracle. A reference Hessian of the rational patch can be computed from these via the quotient rule in interval arithmetic. Disagreement with `patch_hessian` beyond the enclosure width is an evaluator defect.
 
+Implementation note (TOPO-E4-FLOATARM). Under §8 item 7 the float arm now consumes E4 derivatives of `G`, never `patch_hessian`:
+
+- `bd_bridge::membership::PairNet` builds the E2(4) net `g_ijkl = w_ij w'_kl (P_ij - Q_kl)` once per candidate pair inside the seed stage and drops it when the pair resolves. `eval_deriv` and `eval_second` are the Lemma E4 first and twice-applied differences; `gradient` and `cofactor tau` read `J` and `tau_G` off it. Because `tau_G = (W1 W2)^3 tau_{S1-S2}` (E2(3)) shares direction and orientation with the rational cofactor tangent, the float search — which only needs directions and zeros — is unaffected by the positive scale.
+- The pair adapter answers `e4_residual`/`e4_gradient` only when both patches are degree `(3, 3)` with strictly positive weights; otherwise the float arm stays on the landed evaluator route unchanged. The typed refusals are `non_bicubic_pair` (out of scope) and `pole_in_domain` (case X2, a non-positive weight whose subdivided coefficients are not strictly positive on the pair box).
+- `characteristic::e4_propose` solves `[G(x); d.(x - x_0)]` by float Newton and PROPOSES; the landed Krawczyk containment still CERTIFIES (§0.2, choose-then-verify). The seed census gains `e4_newton_proposals`, `e4_newton_converged`, and `e4_proposal_basin` (the largest converging start radius, PROBE-2 D5's method).
+
 ## 2. T — Leaf certificates
 
 ### T0. Exclusion

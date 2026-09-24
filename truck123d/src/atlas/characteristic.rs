@@ -219,6 +219,19 @@ pub trait CharacteristicPair {
     fn unit_weight(&self) -> bool {
         true
     }
+
+    /// TOPO-E4-FLOATARM: the cleared map `G`'s point value, when the adapter owns
+    /// the exact E2(4) control net. The default `None` leaves every pair on the
+    /// landed evaluator route, so only the production `PatchCharPair` (and the
+    /// required suite's synthetic adapter) ever answers the E4 arm.
+    fn e4_residual(&self, _point: Point4) -> Option<[f64; 3]> {
+        None
+    }
+    /// TOPO-E4-FLOATARM: `DG` at a point from the E4 control-net differences
+    /// (`[component][variable]`). `None` disables the E4 float proposal.
+    fn e4_gradient(&self, _point: Point4) -> Option<[[f64; 4]; 3]> {
+        None
+    }
 }
 
 /// The evaluation route of `psi_a` (spec §18.4): the raw interval minors route
@@ -779,6 +792,19 @@ pub struct SeedCensus {
     /// timers are read only by the `phase_timer_diag` trace.
     #[serde(default)]
     pub timers: SeedTimers,
+    /// TOPO-E4-FLOATARM: the E4 cleared-net float-Newton proposal attempts on
+    /// this leaf (counted only when the pair adapter answered the E4 route).
+    /// Appended after the landed keys (append-only key order).
+    #[serde(default)]
+    pub e4_newton_proposals: usize,
+    /// TOPO-E4-FLOATARM: the E4 proposals that converged in f64.
+    #[serde(default)]
+    pub e4_newton_converged: usize,
+    /// TOPO-E4-FLOATARM: the largest tested E4 proposal basin radius (PROBE-2 D5
+    /// method) on this leaf, as the exact `f64` bit pattern (`0` is the empty
+    /// sentinel). Appended after the landed keys (append-only key order).
+    #[serde(default)]
+    pub e4_proposal_basin: u64,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -895,6 +921,9 @@ impl PartialEq for SeedCensus {
             && self.gate_face_cache_hits == other.gate_face_cache_hits
             && self.gate_max_depth == other.gate_max_depth
             && self.gate_smallest_width_bits == other.gate_smallest_width_bits
+            && self.e4_newton_proposals == other.e4_newton_proposals
+            && self.e4_newton_converged == other.e4_newton_converged
+            && self.e4_proposal_basin == other.e4_proposal_basin
     }
 }
 
@@ -1608,6 +1637,12 @@ impl<P: CharacteristicPair> CharacteristicPair for ClearedPair<'_, P> {
     fn unit_weight(&self) -> bool {
         false
     }
+    fn e4_residual(&self, point: Point4) -> Option<[f64; 3]> {
+        self.0.e4_residual(point)
+    }
+    fn e4_gradient(&self, point: Point4) -> Option<[[f64; 4]; 3]> {
+        self.0.e4_gradient(point)
+    }
 }
 
 /// Whether the interval is certified strictly positive everywhere.
@@ -1705,10 +1740,12 @@ fn seed_pair_inner<P: CharacteristicPair>(
     CONTRACTION_MICROS.with(|cell| cell.set(0));
     FACE_NEWTON_MICROS.with(|cell| cell.set(0));
     FACE_INTERVAL_MICROS.with(|cell| cell.set(0));
+    reset_e4_newton_census();
     let mut result = seed_pair_inner_impl(pair, cell, config);
     let contraction_us = CONTRACTION_MICROS.with(|cell| cell.replace(0));
     let newton_us = FACE_NEWTON_MICROS.with(|cell| cell.replace(0));
     let krawczyk_us = FACE_INTERVAL_MICROS.with(|cell| cell.replace(0));
+    let (e4_proposals, e4_converged, e4_basin) = drain_e4_newton_census();
     let face_us = newton_us.saturating_add(krawczyk_us);
     match &mut result {
         Ok(set) => {
@@ -1716,12 +1753,18 @@ fn seed_pair_inner<P: CharacteristicPair>(
             set.census.timers.newton_us = newton_us;
             set.census.timers.krawczyk_us = krawczyk_us;
             set.census.timers.face_us = face_us;
+            set.census.e4_newton_proposals = e4_proposals;
+            set.census.e4_newton_converged = e4_converged;
+            set.census.e4_proposal_basin = e4_basin;
         }
         Err(failure) => {
             failure.census.timers.contraction_us = contraction_us;
             failure.census.timers.newton_us = newton_us;
             failure.census.timers.krawczyk_us = krawczyk_us;
             failure.census.timers.face_us = face_us;
+            failure.census.e4_newton_proposals = e4_proposals;
+            failure.census.e4_newton_converged = e4_converged;
+            failure.census.e4_proposal_basin = e4_basin;
         }
     }
     result
@@ -2458,6 +2501,11 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.timers.newton_us += source.timers.newton_us;
     target.timers.prune_us += source.timers.prune_us;
     target.timers.hull_us += source.timers.hull_us;
+    target.e4_newton_proposals += source.e4_newton_proposals;
+    target.e4_newton_converged += source.e4_newton_converged;
+    let merged_basin =
+        f64::from_bits(target.e4_proposal_basin).max(f64::from_bits(source.e4_proposal_basin));
+    target.e4_proposal_basin = merged_basin.to_bits();
 }
 
 // ---------------------------------------------------------------------------
@@ -4828,6 +4876,36 @@ thread_local! {
     /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf interval-Krawczyk face wall
     /// accumulator. Drained into `SeedCensus::krawczyk_us`.
     static FACE_INTERVAL_MICROS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// TOPO-E4-FLOATARM: the per-seed-cell E4 float-Newton proposal attempts
+    /// (only counted when the adapter answered the E4 route). Drained into
+    /// `SeedCensus::e4_newton_proposals`.
+    static E4_NEWTON_PROPOSALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// TOPO-E4-FLOATARM: the E4 proposals that converged in f64. Drained into
+    /// `SeedCensus::e4_newton_converged`.
+    static E4_NEWTON_CONVERGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// TOPO-E4-FLOATARM: the largest tested E4 proposal basin radius (the
+    /// PROBE-2 D5 method: the biggest `h` whose perturbed start still converges),
+    /// held as the `f64` bit pattern. Drained into
+    /// `SeedCensus::e4_proposal_basin`.
+    static E4_PROPOSAL_BASIN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// TOPO-E4-FLOATARM: zeroes the E4 float-Newton proposal accumulators. Called at
+/// the seed-cell entry beside the timer resets.
+fn reset_e4_newton_census() {
+    E4_NEWTON_PROPOSALS.with(|cell| cell.set(0));
+    E4_NEWTON_CONVERGED.with(|cell| cell.set(0));
+    E4_PROPOSAL_BASIN.with(|cell| cell.set(0));
+}
+
+/// TOPO-E4-FLOATARM: drains the E4 float-Newton proposal accumulators as
+/// `(proposals, converged, basin_bits)`.
+fn drain_e4_newton_census() -> (usize, usize, u64) {
+    (
+        E4_NEWTON_PROPOSALS.with(|cell| cell.replace(0)),
+        E4_NEWTON_CONVERGED.with(|cell| cell.replace(0)),
+        E4_PROPOSAL_BASIN.with(|cell| cell.replace(0)),
+    )
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the RAII contraction wall guard (adds on every
@@ -5307,7 +5385,14 @@ fn solve_direction_inner<P: CharacteristicPair>(
     let mut radius_ladder_spins = 0usize;
     let mut seed: Option<CriticalSeed> = None;
     'search: for (_, start) in candidates.into_iter().take(budget) {
-        let Some((root, correction)) = polish(pair, direction, start) else {
+        // TOPO-E4-FLOATARM: the landed evaluator polish proposes first; if it
+        // fails, the cleared-net E4 Newton proposes instead (spec §8 item 7).
+        // The proposal route never certifies; the unchanged Krawczyk below does.
+        let proposal = match polish(pair, direction, start) {
+            Some(found) => Some(found),
+            None => e4_propose(pair, start).map(|(root, correction, _basin)| (root, correction)),
+        };
+        let Some((root, correction)) = proposal else {
             continue;
         };
         if !point_in_domain(&root, cell) {
@@ -5410,6 +5495,107 @@ fn polish<P: CharacteristicPair>(
         }
     }
     None
+}
+
+/// TOPO-E4-FLOATARM: one float-Newton sequence on the 4-D system
+/// `[G(x); d.(x - x0)]` whose Jacobian rows come from the E4 control-net
+/// differences of the cleared map `G` (Lemma E4) -- never `patch_hessian`. By
+/// E2(3) the cleared cofactor tangent `tau_G` is the rational one scaled by the
+/// positive `(W1 W2)^3`, so the proposal direction and the zero it seeks are
+/// unchanged. Returns the converged point and its final correction magnitude.
+fn e4_newton_core<P: CharacteristicPair>(
+    pair: &P,
+    x0: Point4,
+    d: [f64; 4],
+    iters: usize,
+    tol: f64,
+) -> Option<(Point4, f64)> {
+    let mut x = x0;
+    for _ in 0..iters {
+        let g = pair.e4_residual(x)?;
+        let secant = d[0] * (x[0] - x0[0])
+            + d[1] * (x[1] - x0[1])
+            + d[2] * (x[2] - x0[2])
+            + d[3] * (x[3] - x0[3]);
+        let value = [g[0], g[1], g[2], secant];
+        let gradient = pair.e4_gradient(x)?;
+        let mut jacobian = [[0.0_f64; 4]; 4];
+        for row in 0..3 {
+            for col in 0..4 {
+                jacobian[row][col] = gradient[row][col];
+            }
+        }
+        jacobian[3] = d;
+        let inverse = inverse4(&jacobian)?;
+        let mut delta = [0.0_f64; 4];
+        for row in 0..4 {
+            for col in 0..4 {
+                delta[row] += inverse[row][col] * value[col];
+            }
+        }
+        let correction = delta.iter().fold(0.0_f64, |acc, step| acc.max(step.abs()));
+        for axis in 0..4 {
+            x[axis] -= delta[axis];
+        }
+        if x.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        let scale = x.iter().fold(0.0_f64, |acc, value| acc.max(value.abs()));
+        if delta.iter().all(|step| step.abs() <= tol * (1.0 + scale)) {
+            return Some((x, correction));
+        }
+    }
+    None
+}
+
+/// TOPO-E4-FLOATARM test entry: one E4 cleared-net float-Newton proposal from
+/// `start`, plus the largest tested basin radius that still converges. Exposed so
+/// the required suite can drive the production proposal arm against a synthetic
+/// adapter; production calls [`e4_propose`] through the same function.
+#[doc(hidden)]
+pub fn e4_propose_point<P: CharacteristicPair>(
+    pair: &P,
+    start: Point4,
+) -> Option<(Point4, f64, f64)> {
+    e4_propose(pair, start)
+}
+
+/// TOPO-E4-FLOATARM: the float proposal on the cleared map `G` with E4
+/// derivatives, plus the largest tested basin radius that still converges (the
+/// PROBE-2 D5 method). Counts one proposal whenever the E4 route answered, and
+/// one convergence on success. The certificate stays the unchanged Krawczyk
+/// path: this only PROPOSES (spec §0.2, choose-then-verify).
+fn e4_propose<P: CharacteristicPair>(pair: &P, start: Point4) -> Option<(Point4, f64, f64)> {
+    let j0 = pair.e4_gradient(start)?;
+    E4_NEWTON_PROPOSALS.with(|cell| cell.set(cell.get().saturating_add(1)));
+    let tau = tau_star_point(&j0);
+    let mut norm = 0.0_f64;
+    for value in tau {
+        norm += value * value;
+    }
+    let norm = norm.sqrt();
+    if !(norm > 0.0) || !norm.is_finite() {
+        return None;
+    }
+    let d = [tau[0] / norm, tau[1] / norm, tau[2] / norm, tau[3] / norm];
+    let (root, correction) = e4_newton_core(pair, start, d, 64, 1.0e-12)?;
+    E4_NEWTON_CONVERGED.with(|cell| cell.set(cell.get().saturating_add(1)));
+    let mut basin = 0.0_f64;
+    for h in [1.0e-2_f64, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 1.0e-7, 1.0e-8] {
+        let mut perturbed = start;
+        perturbed[0] += h;
+        if e4_newton_core(pair, perturbed, d, 64, 1.0e-12).is_some() {
+            basin = h;
+            break;
+        }
+    }
+    E4_PROPOSAL_BASIN.with(|cell| {
+        let current = cell.get();
+        if current == 0 || (basin > 0.0 && basin > f64::from_bits(current)) {
+            cell.set(basin.to_bits());
+        }
+    });
+    Some((root, correction, basin))
 }
 
 /// The certified `4 x 4` Krawczyk root certificate of `S_a` over `domain` under

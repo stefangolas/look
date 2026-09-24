@@ -17603,6 +17603,13 @@ pub mod membership {
         /// LP-S1-MEASUREMENT-SHIM: the summed converged proposals whose
         /// Krawczyk containment did not close.
         pub face_newton_containment_failed: usize,
+        /// TOPO-E4-FLOATARM: the summed E4 cleared-net float-Newton proposals.
+        pub e4_newton_proposals: usize,
+        /// TOPO-E4-FLOATARM: the summed E4 proposals that converged in f64.
+        pub e4_newton_converged: usize,
+        /// TOPO-E4-FLOATARM: the largest E4 proposal basin radius over all
+        /// pairs, as the exact `f64` bit pattern (`0` is the empty sentinel).
+        pub e4_proposal_basin: u64,
         /// LP-W3-A3-ABSENCE: the summed applied-absence-certificate exits
         /// ([`super::atlas_tangent_tube::characteristic::absence_certificate_applies`]):
         /// leaves completed as CERTIFIED NO-CURVE before the direction dovetail.
@@ -17779,6 +17786,11 @@ pub mod membership {
         acc.face_newton_proposals += delta.face_newton_proposals;
         acc.face_newton_converged += delta.face_newton_converged;
         acc.face_newton_containment_failed += delta.face_newton_containment_failed;
+        acc.e4_newton_proposals += delta.e4_newton_proposals;
+        acc.e4_newton_converged += delta.e4_newton_converged;
+        let merged_basin =
+            f64::from_bits(acc.e4_proposal_basin).max(f64::from_bits(delta.e4_proposal_basin));
+        acc.e4_proposal_basin = merged_basin.to_bits();
         acc.a3_absence_exits += delta.a3_absence_exits;
         acc.contraction_steps += delta.contraction_steps;
         acc.contraction_excluded += delta.contraction_excluded;
@@ -17915,6 +17927,12 @@ pub mod membership {
     struct PatchCharPair<'a> {
         p: &'a Patch,
         q: &'a Patch,
+        /// TOPO-E4-FLOATARM: the pair's exact cleared control net (E2(4)), built
+        /// once per candidate pair inside the seed stage. `None` for a
+        /// non-bicubic pair or a non-positive-weight pair (the typed refusals
+        /// `non_bicubic_pair` / `pole_in_domain`), which leaves the float arm on
+        /// the landed evaluator route unchanged.
+        gnet: Option<PairNet>,
     }
 
     /// The landed `Iv` as a plain outward interval.
@@ -18550,6 +18568,336 @@ pub mod membership {
         out
     }
 
+    // -----------------------------------------------------------------------
+    // TOPO-E4-FLOATARM -- the cleared control net and its E4 differences.
+    //
+    // Spec E2(4): the exact denominator-cleared control net of a patch pair is
+    // `g_ijkl = w_ij w'_kl (P_ij - Q_kl)`, a degree-(3,3,3,3) tensor-Bernstein
+    // patch on `[0,1]^4` (the product of the `(u,v)` and `(s,t)` polynomials
+    // needs no degree elevation). Lemma E4 then gives `J`, `tau` and `D2G` by
+    // exact finite differences `n_i (b_{I+e_i} - b_I)` of this one net: no
+    // evaluator and no division. By E2(3) `tau_G = (W1 W2)^3 tau_{S1-S2}`: the
+    // cleared and rational cofactor tangents share direction and orientation
+    // with a positive scale, and the float search consumes only directions and
+    // zeros, so the scale cancels.
+    // -----------------------------------------------------------------------
+
+    /// TOPO-E4-FLOATARM: the typed refusal of the per-pair cleared control-net
+    /// construction. `PoleInDomain` is case X2 (E2): a non-positive weight means
+    /// the weight product can reach zero on the pair box, so `G` does not
+    /// represent the contact system there. `NonBicubicPair` is the out-of-scope
+    /// degree case (pre-made judgement 2).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum PairNetRefusal {
+        /// A weight is not strictly positive on the pair box (case X2).
+        PoleInDomain,
+        /// A patch is not degree-`(3, 3)` tensor-Bernstein (out of scope).
+        NonBicubicPair,
+    }
+
+    impl PairNetRefusal {
+        /// The stable machine slug of this refusal.
+        pub fn code(self) -> &'static str {
+            match self {
+                PairNetRefusal::PoleInDomain => "pole_in_domain",
+                PairNetRefusal::NonBicubicPair => "non_bicubic_pair",
+            }
+        }
+    }
+
+    /// The scalar Bernstein derivative basis `d/dt B^n_i(t) = n (B^{n-1}_{i-1} -
+    /// B^{n-1}_i)(t)` (Lemma E4) at a point.
+    fn bernstein_deriv_f64(degree: usize, t: f64) -> Vec<f64> {
+        if degree == 0 {
+            return vec![0.0];
+        }
+        let lower = bernstein_f64(degree - 1, t);
+        let n = degree as f64;
+        let mut out = vec![0.0f64; degree + 1];
+        for (i, slot) in out.iter_mut().enumerate() {
+            let left = if i >= 1 { lower[i - 1] } else { 0.0 };
+            let right = if i <= degree - 1 { lower[i] } else { 0.0 };
+            *slot = n * (left - right);
+        }
+        out
+    }
+
+    /// The scalar Bernstein basis of each variable dimension at a point.
+    fn net_basis(dims: &[usize; 4], x: [f64; 4]) -> [Vec<f64>; 4] {
+        [
+            bernstein_f64(dims[0] - 1, x[0]),
+            bernstein_f64(dims[1] - 1, x[1]),
+            bernstein_f64(dims[2] - 1, x[2]),
+            bernstein_f64(dims[3] - 1, x[3]),
+        ]
+    }
+
+    /// Contracts a separable tensor-Bernstein coefficient net against one basis
+    /// vector per variable.
+    fn net_contract(dims: &[usize; 4], data: &[[f64; 3]], b: &[Vec<f64>; 4]) -> [f64; 3] {
+        let mut acc = [0.0f64; 3];
+        for i in 0..dims[0] {
+            let bi = b[0].get(i).copied().unwrap_or(0.0);
+            if bi == 0.0 {
+                continue;
+            }
+            for j in 0..dims[1] {
+                let bij = bi * b[1].get(j).copied().unwrap_or(0.0);
+                if bij == 0.0 {
+                    continue;
+                }
+                for k in 0..dims[2] {
+                    let bijk = bij * b[2].get(k).copied().unwrap_or(0.0);
+                    if bijk == 0.0 {
+                        continue;
+                    }
+                    for l in 0..dims[3] {
+                        let w = bijk * b[3].get(l).copied().unwrap_or(0.0);
+                        if w == 0.0 {
+                            continue;
+                        }
+                        let idx = ((i * dims[1] + j) * dims[2] + k) * dims[3] + l;
+                        let g = data[idx];
+                        acc[0] += w * g[0];
+                        acc[1] += w * g[1];
+                        acc[2] += w * g[2];
+                    }
+                }
+            }
+        }
+        acc
+    }
+
+    /// The Bernstein coefficient net of `d/dx_var` (Lemma E4), degree lowered by
+    /// one in that variable.
+    fn net_deriv(dims: &[usize; 4], data: &[[f64; 3]], var: usize) -> ([usize; 4], Vec<[f64; 3]>) {
+        let mut dd = *dims;
+        dd[var] -= 1;
+        let n = (dims[var] - 1) as f64;
+        let mut out = vec![[0.0f64; 3]; dd[0] * dd[1] * dd[2] * dd[3]];
+        let total = dims[0] * dims[1] * dims[2] * dims[3];
+        for idx in 0..total {
+            let l = idx % dims[3];
+            let t = idx / dims[3];
+            let k = t % dims[2];
+            let t2 = t / dims[2];
+            let j = t2 % dims[1];
+            let i = t2 / dims[1];
+            let mut c = [i, j, k, l];
+            if c[var] + 1 >= dims[var] {
+                continue;
+            }
+            c[var] += 1;
+            let idx2 = ((c[0] * dims[1] + c[1]) * dims[2] + c[2]) * dims[3] + c[3];
+            let out_idx = ((i * dd[1] + j) * dd[2] + k) * dd[3] + l;
+            for r in 0..3 {
+                out[out_idx][r] = n * (data[idx2][r] - data[idx][r]);
+            }
+        }
+        (dd, out)
+    }
+
+    /// TOPO-E4-FLOATARM: the exact cleared control net `g_ijkl = w_ij w'_kl
+    /// (P_ij - Q_kl)` of one bicubic pair (spec E2(4)). Built once per
+    /// candidate pair inside the seed stage and dropped when the pair resolves
+    /// (pre-made judgement 1); never a whole-row cache.
+    #[derive(Debug, Clone)]
+    pub struct PairNet {
+        dims: [usize; 4],
+        data: Vec<[f64; 3]>,
+    }
+
+    impl PairNet {
+        /// The four variable degrees plus one (all `4` for a bicubic pair).
+        pub fn dims(&self) -> [usize; 4] {
+            self.dims
+        }
+
+        /// `G(x)`, the cleared residual at a point.
+        pub fn eval(&self, x: [f64; 4]) -> [f64; 3] {
+            let b = net_basis(&self.dims, x);
+            net_contract(&self.dims, &self.data, &b)
+        }
+
+        /// `dG/dx_var` (E4) at a point.
+        pub fn eval_deriv(&self, x: [f64; 4], var: usize) -> [f64; 3] {
+            let mut b = net_basis(&self.dims, x);
+            b[var] = bernstein_deriv_f64(self.dims[var] - 1, x[var]);
+            net_contract(&self.dims, &self.data, &b)
+        }
+
+        /// `d2G/dx_a dx_b` (E4 twice-applied) at a point.
+        pub fn eval_second(&self, x: [f64; 4], a: usize, b: usize) -> [f64; 3] {
+            let (d1, n1) = net_deriv(&self.dims, &self.data, a);
+            let (d2, n2) = net_deriv(&d1, &n1, b);
+            let basis = net_basis(&d2, x);
+            net_contract(&d2, &n2, &basis)
+        }
+
+        /// `DG(x)`, the `3 x 4` Jacobian (row `r`, column `var`).
+        pub fn gradient(&self, x: [f64; 4]) -> [[f64; 4]; 3] {
+            let columns = [
+                self.eval_deriv(x, 0),
+                self.eval_deriv(x, 1),
+                self.eval_deriv(x, 2),
+                self.eval_deriv(x, 3),
+            ];
+            std::array::from_fn(|r| std::array::from_fn(|c| columns[c][r]))
+        }
+
+        /// The cofactor tangent `tau_G(x)`: the signed `3 x 3` minors of
+        /// `DG(x)` (up to the positive `(W1 W2)^3` scale of E2(3)).
+        pub fn tau(&self, x: [f64; 4]) -> [f64; 4] {
+            let j = self.gradient(x);
+            std::array::from_fn(|axis| {
+                let mut minor = [[0.0f64; 3]; 3];
+                let mut col = 0usize;
+                for source in 0..4 {
+                    if source == axis {
+                        continue;
+                    }
+                    for row in 0..3 {
+                        minor[row][col] = j[row][source];
+                    }
+                    col += 1;
+                }
+                let det = minor[0][0] * (minor[1][1] * minor[2][2] - minor[1][2] * minor[2][1])
+                    - minor[0][1] * (minor[1][0] * minor[2][2] - minor[1][2] * minor[2][0])
+                    + minor[0][2] * (minor[1][0] * minor[2][1] - minor[1][1] * minor[2][0]);
+                if axis % 2 == 0 { det } else { -det }
+            })
+        }
+    }
+
+    /// TOPO-E4-FLOATARM: builds the cleared pair net from raw row-major numerator
+    /// and weight nets. `NonBicubicPair` on any degree other than `(3, 3)`;
+    /// `PoleInDomain` on a non-positive weight (E2(1): the subdivided control
+    /// coefficients are convex combinations of the root weights, so a strictly
+    /// positive minimum root weight certifies `W > 0` on the pair box).
+    #[allow(clippy::too_many_arguments)]
+    pub fn pair_net_from_raw(
+        a_rows: usize,
+        a_cols: usize,
+        a_data: &[[f64; 3]],
+        a_weights: &[f64],
+        b_rows: usize,
+        b_cols: usize,
+        b_data: &[[f64; 3]],
+        b_weights: &[f64],
+    ) -> Result<PairNet, PairNetRefusal> {
+        if a_rows != 4 || a_cols != 4 || b_rows != 4 || b_cols != 4 {
+            return Err(PairNetRefusal::NonBicubicPair);
+        }
+        if a_data.len() != 16
+            || b_data.len() != 16
+            || a_weights.len() != 16
+            || b_weights.len() != 16
+        {
+            return Err(PairNetRefusal::NonBicubicPair);
+        }
+        if !a_weights.iter().all(|w| w.is_finite() && *w > 0.0)
+            || !b_weights.iter().all(|w| w.is_finite() && *w > 0.0)
+        {
+            return Err(PairNetRefusal::PoleInDomain);
+        }
+        let dims = [4usize, 4, 4, 4];
+        let mut data = Vec::with_capacity(256);
+        for i in 0..4 {
+            for j in 0..4 {
+                let wa = a_weights[i * 4 + j];
+                let pa = a_data[i * 4 + j];
+                for k in 0..4 {
+                    for l in 0..4 {
+                        let wb = b_weights[k * 4 + l];
+                        let qb = b_data[k * 4 + l];
+                        data.push([
+                            wb * pa[0] - wa * qb[0],
+                            wb * pa[1] - wa * qb[1],
+                            wb * pa[2] - wa * qb[2],
+                        ]);
+                    }
+                }
+            }
+        }
+        Ok(PairNet { dims, data })
+    }
+
+    /// TOPO-E4-FLOATARM: [`pair_net_from_raw`] over two landed patches.
+    pub fn build_pair_net(a: &Patch, b: &Patch) -> Result<PairNet, PairNetRefusal> {
+        pair_net_from_raw(
+            a.rows, a.cols, &a.data, &a.weights, b.rows, b.cols, &b.data, &b.weights,
+        )
+    }
+
+    /// TOPO-E4-FLOATARM test oracle: the rational patch's first derivative
+    /// `dP/dx_var` at a point via the E4 quotient rule on the numerator and
+    /// weight coefficient nets (`(N_var - P W_var) / W`).
+    pub fn rational_derivative_e4(patch: &Patch, u: f64, v: f64, var: usize) -> [f64; 3] {
+        let (dims, num) = net_deriv(
+            &[patch.rows, patch.cols, 1, 1],
+            &patch.data.iter().map(|a| *a).collect::<Vec<_>>(),
+            if var == 0 { 0 } else { 1 },
+        );
+        let (wdims, wnum) = net_deriv(
+            &[patch.rows, patch.cols, 1, 1],
+            &patch
+                .weights
+                .iter()
+                .map(|w| [*w, 0.0, 0.0])
+                .collect::<Vec<_>>(),
+            if var == 0 { 0 } else { 1 },
+        );
+        let x = [u, v, 0.0, 0.0];
+        let n_var = net_contract(&dims, &num, &net_basis(&dims, x));
+        let w_var = net_contract(&wdims, &wnum, &net_basis(&wdims, x))[0];
+        let p = patch_eval(patch, u, v);
+        let w = patch_weight_eval(patch, u, v);
+        if w == 0.0 {
+            return [f64::NAN; 3];
+        }
+        std::array::from_fn(|r| (n_var[r] - p[r] * w_var) / w)
+    }
+
+    /// TOPO-E4-FLOATARM test oracle: the rational patch's second derivative
+    /// `d2P/dx_a dx_b` at a point, by applying the E4 difference coefficients
+    /// twice and the quotient rule. The reference is the landed interval
+    /// quotient-rule Hessian ([`patch_hessian_global`]); a disagreement beyond
+    /// its enclosure width is recorded as `evaluator_defect` evidence.
+    pub fn rational_second_e4(patch: &Patch, u: f64, v: f64, a: usize, b: usize) -> [f64; 3] {
+        let dims0 = [patch.rows, patch.cols, 1usize, 1];
+        let num0: Vec<[f64; 3]> = patch.data.clone();
+        let w0: Vec<[f64; 3]> = patch
+            .weights
+            .iter()
+            .map(|weight| [*weight, 0.0, 0.0])
+            .collect();
+        let var = |index: usize| if index == 0 { 0 } else { 1 };
+        let (da, na) = net_deriv(&dims0, &num0, var(a));
+        let (dwa, nwa) = net_deriv(&dims0, &w0, var(a));
+        let (db, nb) = net_deriv(&dims0, &num0, var(b));
+        let (dwb, nwb) = net_deriv(&dims0, &w0, var(b));
+        let (dab, nab) = net_deriv(&da, &na, var(b));
+        let (dwab, nwab) = net_deriv(&dwa, &nwa, var(b));
+        let x = [u, v, 0.0, 0.0];
+        let eval =
+            |dims: &[usize; 4], data: &[[f64; 3]]| net_contract(dims, data, &net_basis(dims, x));
+        let n = eval(&dims0, &num0);
+        let w = eval(&dims0, &w0)[0];
+        if w == 0.0 {
+            return [f64::NAN; 3];
+        }
+        let f = std::array::from_fn::<f64, 3, _>(|r| n[r] / w);
+        let na_v = eval(&da, &na);
+        let nb_v = eval(&db, &nb);
+        let nab_v = eval(&dab, &nab);
+        let w_a = eval(&dwa, &nwa)[0];
+        let w_b = eval(&dwb, &nwb)[0];
+        let w_ab = eval(&dwab, &nwab)[0];
+        let f_a = std::array::from_fn::<f64, 3, _>(|r| (na_v[r] - f[r] * w_a) / w);
+        let f_b = std::array::from_fn::<f64, 3, _>(|r| (nb_v[r] - f[r] * w_b) / w);
+        std::array::from_fn(|r| (nab_v[r] - f_a[r] * w_b - f_b[r] * w_a - f[r] * w_ab) / w)
+    }
+
     #[cfg(not(test))]
     impl super::atlas_tangent_tube::characteristic::CharacteristicPair for PatchCharPair<'_> {
         fn residual(&self, x: [f64; 4]) -> [f64; 3] {
@@ -18767,6 +19115,19 @@ pub mod membership {
                 h[3][1] = h[1][3];
                 h
             })
+        }
+
+        /// TOPO-E4-FLOATARM: the cleared map `G`'s point value from the exact
+        /// E2(4) control net. `None` when the pair did not admit a net (the
+        /// float arm then stays on the landed evaluator route).
+        fn e4_residual(&self, point: [f64; 4]) -> Option<[f64; 3]> {
+            self.gnet.as_ref().map(|net| net.eval(point))
+        }
+
+        /// TOPO-E4-FLOATARM: `DG` from the E4 control-net differences (Lemma
+        /// E4); never `patch_hessian`.
+        fn e4_gradient(&self, point: [f64; 4]) -> Option<[[f64; 4]; 3]> {
+            self.gnet.as_ref().map(|net| net.gradient(point))
         }
     }
 
@@ -19151,6 +19512,11 @@ pub mod membership {
         target.face_newton_proposals += source.face_newton_proposals;
         target.face_newton_converged += source.face_newton_converged;
         target.face_newton_containment_failed += source.face_newton_containment_failed;
+        target.e4_newton_proposals += source.e4_newton_proposals;
+        target.e4_newton_converged += source.e4_newton_converged;
+        let merged_basin =
+            f64::from_bits(target.e4_proposal_basin).max(f64::from_bits(source.e4_proposal_basin));
+        target.e4_proposal_basin = merged_basin.to_bits();
         target.a3_absence_exits += source.a3_absence_exits;
         target.contraction_steps += source.contraction_steps;
         target.contraction_excluded += source.contraction_excluded;
@@ -19311,7 +19677,11 @@ pub mod membership {
                 return;
             };
             census.transversal += 1;
-            let adapter = PatchCharPair { p, q };
+            let adapter = PatchCharPair {
+                p,
+                q,
+                gnet: build_pair_net(p, q).ok(),
+            };
 
             // LP-DIAG-1 stage seed.
             let seed_begin = micros_since(started, std::time::Instant::now());
@@ -20455,7 +20825,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -20508,6 +20878,9 @@ pub mod membership {
                     census.face_newton_proposals,
                     census.face_newton_converged,
                     census.face_newton_containment_failed,
+                    census.e4_newton_proposals,
+                    census.e4_newton_converged,
+                    census.e4_proposal_basin,
                     census.nlt_consults,
                     census.nlt_passed,
                     census.boundary_roots_certified,
