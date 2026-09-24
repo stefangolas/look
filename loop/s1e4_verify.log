@@ -1,0 +1,994 @@
+﻿=== S1+E4 adjudication verify 2026-09-24T13:59:03.0799743-04:00 ===
+>>> s1.fmt [C:\Users\stefa\look\loop\slots\10\wt]
+<<< s1.fmt exit=0 in 33s
+>>> s1.libchk [C:\Users\stefa\look\loop\slots\10\wt]
+cargo.exe :    Compiling proc-macro2 v1.0.107
+At C:\Users\stefa\look\loop\s1e4_verify.ps1:13 char:5
++     & cargo @CargoArgs 2>&1 | Out-File -FilePath $log -Append -Encodi ...
++     ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling proc-macro2 v1.0.107:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
+   Compiling autocfg v1.5.1
+   Compiling serde_core v1.0.229
+   Compiling version_check v0.9.5
+   Compiling serde v1.0.229
+    Checking cfg-if v1.0.4
+   Compiling cgmath v0.18.0
+   Compiling syn v1.0.109
+   Compiling getrandom v0.4.3
+    Checking rand_core v0.10.1
+   Compiling crossbeam-utils v0.8.22
+   Compiling target-lexicon v0.13.5
+   Compiling crossbeam-epoch v0.9.20
+    Checking rustc-hash v2.1.3
+   Compiling thiserror v2.0.20
+    Checking cpufeatures v0.3.0
+   Compiling semver v1.0.28
+   Compiling proc-macro-error-attr v1.0.4
+   Compiling proc-macro-error v1.0.4
+    Checking chacha20 v0.10.1
+   Compiling num-traits v0.2.19
+   Compiling crossbeam-deque v0.8.7
+   Compiling rustc_version v0.4.1
+   Compiling rayon-core v1.13.0
+    Checking either v1.17.0
+   Compiling parking_lot_core v0.9.12
+    Checking smallvec v1.15.2
+    Checking windows-link v0.2.1
+   Compiling branches v0.4.5
+    Checking scopeguard v1.2.0
+    Checking forward_ref v1.0.0
+   Compiling libc v0.2.189
+   Compiling heck v0.5.0
+   Compiling zmij v1.0.23
+    Checking rand v0.10.2
+    Checking lock_api v0.4.14
+    Checking inari v2.0.0
+    Checking foldhash v0.2.0
+   Compiling syn v3.0.3
+   Compiling syn v2.0.119
+   Compiling pyo3-build-config v0.29.2
+    Checking allocator-api2 v0.2.21
+    Checking equivalent v1.0.2
+    Checking itertools v0.15.0
+    Checking array-macro v2.1.8
+    Checking approx v0.4.0
+    Checking num-complex v0.4.6
+    Checking robust v1.2.0
+   Compiling serde_json v1.0.151
+    Checking parking_lot v0.12.5
+    Checking itoa v1.0.18
+    Checking rclite v0.4.1
+    Checking once_cell v1.21.4
+    Checking hashbrown v0.16.1
+    Checking memchr v2.8.3
+    Checking rayon v1.12.0
+   Compiling pyo3-ffi v0.29.2
+   Compiling pyo3 v0.29.2
+    Checking spade v2.15.1
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.20
+   Compiling truck-derivers v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-derivers)
+   Compiling bytemuck_derive v1.12.0
+    Checking bytemuck v1.25.2
+   Compiling pyo3-macros-backend v0.29.2
+   Compiling katexit v0.1.5
+   Compiling pyo3-macros v0.29.2
+    Checking matext4cgmath v0.1.0
+    Checking truck-base v0.5.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-base)
+    Checking truck-geotrait v0.4.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-geotrait)
+    Checking truck-assembly v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-assembly)
+    Checking truck-geometry v0.5.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-geometry)
+    Checking truck-polymesh v0.6.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-polymesh)
+    Checking truck-evidence v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-evidence)
+    Checking truck-topology v0.6.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-topology)
+    Checking truck-certified v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-certified)
+    Checking truck123d v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\truck123d)
+warning: variable does not need to be mutable
+    --> truck123d\src\atlas\characteristic.rs:4613:9
+     |
+4613 |     let mut subdiv = SeedSubdivCensus {
+     |         ----^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (lib) generated 1 warning (run `cargo fix --lib -p truck123d` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 54.74s
+<<< s1.libchk exit=0 in 55s
+>>> s1.new [C:\Users\stefa\look\loop\slots\10\wt]
+cargo.exe :    Compiling proc-macro2 v1.0.107
+At C:\Users\stefa\look\loop\s1e4_verify.ps1:13 char:5
++     & cargo @CargoArgs 2>&1 | Out-File -FilePath $log -Append -Encodi ...
++     ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling proc-macro2 v1.0.107:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
+   Compiling autocfg v1.5.1
+   Compiling serde_core v1.0.229
+   Compiling version_check v0.9.5
+   Compiling serde v1.0.229
+   Compiling cfg-if v1.0.4
+   Compiling cgmath v0.18.0
+   Compiling syn v1.0.109
+   Compiling rand_core v0.10.1
+   Compiling crossbeam-utils v0.8.22
+   Compiling target-lexicon v0.13.5
+   Compiling getrandom v0.4.3
+   Compiling thiserror v2.0.20
+   Compiling crossbeam-epoch v0.9.20
+   Compiling cpufeatures v0.3.0
+   Compiling rustc-hash v2.1.3
+   Compiling chacha20 v0.10.1
+   Compiling proc-macro-error-attr v1.0.4
+   Compiling num-traits v0.2.19
+   Compiling proc-macro-error v1.0.4
+   Compiling semver v1.0.28
+   Compiling crossbeam-deque v0.8.7
+   Compiling rustc_version v0.4.1
+   Compiling either v1.17.0
+   Compiling rayon-core v1.13.0
+   Compiling smallvec v1.15.2
+   Compiling parking_lot_core v0.9.12
+   Compiling scopeguard v1.2.0
+   Compiling libc v0.2.189
+   Compiling forward_ref v1.0.0
+   Compiling branches v0.4.5
+   Compiling windows-link v0.2.1
+   Compiling rand v0.10.2
+   Compiling lock_api v0.4.14
+   Compiling inari v2.0.0
+   Compiling pyo3-build-config v0.29.2
+   Compiling syn v3.0.3
+   Compiling syn v2.0.119
+   Compiling heck v0.5.0
+   Compiling zmij v1.0.23
+   Compiling foldhash v0.2.0
+   Compiling approx v0.4.0
+   Compiling num-complex v0.4.6
+   Compiling equivalent v1.0.2
+   Compiling allocator-api2 v0.2.21
+   Compiling parking_lot v0.12.5
+   Compiling rclite v0.4.1
+   Compiling itertools v0.15.0
+   Compiling robust v1.2.0
+   Compiling serde_json v1.0.151
+   Compiling array-macro v2.1.8
+   Compiling itoa v1.0.18
+   Compiling pyo3-ffi v0.29.2
+   Compiling pyo3 v0.29.2
+   Compiling hashbrown v0.16.1
+   Compiling once_cell v1.21.4
+   Compiling memchr v2.8.3
+   Compiling rayon v1.12.0
+   Compiling spade v2.15.1
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.20
+   Compiling truck-derivers v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-derivers)
+   Compiling bytemuck_derive v1.12.0
+   Compiling bytemuck v1.25.2
+   Compiling pyo3-macros-backend v0.29.2
+   Compiling katexit v0.1.5
+   Compiling pyo3-macros v0.29.2
+   Compiling matext4cgmath v0.1.0
+   Compiling truck-base v0.5.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-base)
+   Compiling truck-geotrait v0.4.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-geotrait)
+   Compiling truck-assembly v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-assembly)
+   Compiling truck-geometry v0.5.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-geometry)
+   Compiling truck-polymesh v0.6.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-polymesh)
+   Compiling truck-evidence v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-evidence)
+   Compiling truck-topology v0.6.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-topology)
+   Compiling truck-certified v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\vendor\truck\truck-certified)
+   Compiling truck123d v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\truck123d)
+warning: variable does not need to be mutable
+    --> truck123d\src\atlas\characteristic.rs:4613:9
+     |
+4613 |     let mut subdiv = SeedSubdivCensus {
+     |         ----^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (lib) generated 1 warning (run `cargo fix --lib -p truck123d` to apply 1 suggestion)
+warning: unused variable: `sct_jacobian`
+    --> truck123d\tests\..\src\atlas\characteristic.rs:1812:9
+     |
+1812 |     let sct_jacobian: Option<[[Interval; 4]; 3]> = None;
+     |         ^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_sct_jacobian`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `accumulate_seed_subdiv_census` is never used
+    --> truck123d\tests\..\src\atlas\characteristic.rs:3420:4
+     |
+3420 | fn accumulate_seed_subdiv_census(target: &mut SeedCensus, source: &SeedSubdivCensus) {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (test "lp_topo_s1_dodge") generated 2 warnings (run `cargo fix --test "lp_topo_s1_dodge" -p 
+truck123d` to apply 1 suggestion)
+    Finished `quick` profile [optimized] target(s) in 1m 53s
+     Running tests\lp_topo_s1_dodge.rs (target\quick\deps\lp_topo_s1_dodge-4661b08465268da9.exe)
+
+running 5 tests
+test dovetail_budget_refusal_is_typed_and_bounded ... ok
+test dense_sequence_succeeds_where_the_three_candidate_list_refuses ... ok
+test dovetail_budget_growth_does_not_block_a_good_candidate ... ok
+test nodes_zero_with_contact_leaf_is_a_totality_violation - should panic ... ok
+test totality_every_leaf_carries_exactly_one_verdict_record ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+
+<<< s1.new exit=0 in 114s
+>>> s1.scoped [C:\Users\stefa\look\loop\slots\10\wt]
+cargo.exe : warning: variable does not need to be mutable
+At C:\Users\stefa\look\loop\s1e4_verify.ps1:13 char:5
++     & cargo @CargoArgs 2>&1 | Out-File -FilePath $log -Append -Encodi ...
++     ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: variab...d to be mutable:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    --> truck123d\src\atlas\characteristic.rs:4613:9
+     |
+4613 |     let mut subdiv = SeedSubdivCensus {
+     |         ----^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (lib) generated 1 warning (run `cargo fix --lib -p truck123d` to apply 1 suggestion)
+   Compiling truck123d v0.1.0 (C:\Users\stefa\look\loop\slots\10\wt\truck123d)
+warning: unused variable: `sct_jacobian`
+    --> truck123d\tests\..\src\atlas\characteristic.rs:1812:9
+     |
+1812 |     let sct_jacobian: Option<[[Interval; 4]; 3]> = None;
+     |         ^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_sct_jacobian`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `accumulate_seed_subdiv_census` is never used
+    --> truck123d\tests\..\src\atlas\characteristic.rs:3420:4
+     |
+3420 | fn accumulate_seed_subdiv_census(target: &mut SeedCensus, source: &SeedSubdivCensus) {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (test "lp_topo5_subdiv") generated 2 warnings (1 duplicate)
+warning: `truck123d` (test "lp_gate1_recursive") generated 2 warnings (2 duplicates)
+warning: `truck123d` (test "lp_gate0_face_complete") generated 2 warnings (2 duplicates)
+warning: `truck123d` (test "lp_topo3_ledger") generated 2 warnings (1 duplicate) (run `cargo fix --test 
+"lp_topo3_ledger" -p truck123d` to apply 1 suggestion)
+warning: `truck123d` (test "lp_topo_local_m12") generated 1 warning (1 duplicate)
+    Finished `quick` profile [optimized] target(s) in 15.43s
+     Running tests\lp_gate0_face_complete.rs (target\quick\deps\lp_gate0_face_complete-2942fd9e71dca08a.exe)
+
+running 4 tests
+test legacy_single_root_is_the_first_complete_root ... ok
+test two_root_face_certifies_both_disjoint_enclosures ... ok
+test complete_face_solve_is_deterministic ... ok
+test tangential_face_does_not_abort_the_remaining_faces ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests\lp_gate1_recursive.rs (target\quick\deps\lp_gate1_recursive-eef849cb0fe65dc0.exe)
+
+running 7 tests
+test certified_empty_leaf_is_the_empty_verdict ... ok
+test residual_box_crosses_leaf_face_and_clips_to_margin_cell ... ok
+test one_arc_leaf_is_trace_with_two_seeds ... ok
+test trace_leaves_never_carry_a_tangential_face ... ok
+test two_arc_leaf_partitions_into_certified_leaves ... ok
+test gate_is_deterministic_and_census_consistent ... ok
+test turning_point_leaf_is_residual_and_dovetail_certifies ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.50s
+
+     Running tests\lp_topo3_ledger.rs (target\quick\deps\lp_topo3_ledger-46b7e3ba730e11e3.exe)
+
+running 10 tests
+test adjacent_leaves_account_the_shared_arc ... ok
+test completeness_invariant_accepts_a_shared_interior_root ... ok
+test completeness_invariant_accepts_an_outer_boundary_root ... ok
+test cycle_class_closes_without_a_new_class ... ok
+test edge_merge_joins_two_roots_into_one_class ... ok
+test ledger_on_and_off_are_verdict_identical ... ok
+test ledger_wiring_is_pinned_in_source ... ok
+test tentative_marking_on_an_unresolved_leaf ... ok
+test completeness_invariant_refuses_a_parity_violation ... ok
+test disjoint_arcs_form_disjoint_classes ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\lp_topo5_subdiv.rs (target\quick\deps\lp_topo5_subdiv-708acd2bab84b381.exe)
+
+running 7 tests
+test children_roots_join_the_pair_union_find ... ok
+test depth_ceiling_routes_to_the_dovetail ... ok
+test near_tangential_gate_resolves_after_subdivision ... ok
+test subdivision_wiring_is_pinned_in_source ... ok
+test recursion_budget_is_bounded ... ok
+test split_shift_keeps_root_boxes_whole ... ok
+test recursion_on_and_off_are_certified_set_consistent ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\lp_topo_local_m12.rs (target\quick\deps\lp_topo_local_m12-8b4c55e6a37892ff.exe)
+
+running 102 tests
+test audit_c_rational_positive_weight_refusal_path ... ok
+test bd_bridge::tests::circle_loft_facts_are_exact_and_analytic ... ok
+test bd_bridge::membership::subdivision_tests::obligation_2_child_nets_partition_and_cover_the_parent ... ok
+test bd_bridge::membership::subdivision_tests::obligation_1_sampled_surface_points_lie_in_ancestor_hulls ... ok
+test bd_bridge::tests::boolean_volume_refuses_rational_and_malformed_typed ... ok
+test audit_a_split_points_are_rounded_outward ... ok
+test audit_b_restriction_is_from_the_root_net_directly ... ok
+test bd_bridge::membership::subdivision_tests::obligation_4_work_budget_exhausts_to_typed_indeterminate ... ok
+test bd_bridge::membership::subdivision_tests::obligation_3_positive_weight_nets_subdivide_positive ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_survive_the_extreme_gate ... ok
+test bd_bridge::tests::boolean_volume_disjoint_boxes_answers_the_base ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_certified ... ok
+test bd_bridge::tests::boolean_product_volume_refuses_unavailable_carrier_typed ... ok
+test bd_bridge::tests::drop_in_module_answers_census_vocabulary_name_for_name ... ok
+test bd_bridge::tests::cut_swept_canonical_certifies_end_to_end ... ok
+test bd_bridge::tests::contact_cover_reports_the_contact_locus ... ok
+test bd_bridge::tests::closed_halo_loft_certifies_its_seam_and_refuses_open_mismatch ... ok
+test bd_bridge::tests::lathe_facts_match_occt_frustum_volume ... ok
+test bd_bridge::tests::constructor_envelope_still_refuses_unknown_idioms_typed ... ok
+test bd_bridge::tests::line_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::loft_facts_match_recorded_reference_on_flip ... ok
+test bd_bridge::tests::line_profile_lathe_volume_is_bit_identical_via_profile_form ... ok
+test bd_bridge::tests::loft_volume_matches_the_segment_moment_derivation ... ok
+test bd_bridge::tests::member_refuses_open_path_typed ... ok
+test bd_bridge::tests::membership_refuses_rational_and_malformed_rows_typed ... ok
+test bd_bridge::tests::louver_idiom_composes_certified ... ok
+test bd_bridge::tests::boolean_volume_scheduler_records_greedy_order ... ok
+test bd_bridge::tests::member_volume_certified_bracket ... ok
+test bd_bridge::tests::boolean_volume_nested_boxes_closes_exactly ... ok
+test bd_bridge::tests::mirror_is_exact_isometry ... ok
+test bd_bridge::tests::membership_prism_row_known_answers ... ok
+test bd_bridge::tests::membership_two_station_loft_crossings_hand_derivable ... ok
+test bd_bridge::tests::mirror_placed_carrier_transforms_facts_without_recomputing_geometry ... ok
+test bd_bridge::tests::mirror_twice_is_identity ... ok
+test bd_bridge::tests::membership_grazing_rays_refuse_typed ... ok
+test bd_bridge::tests::nstation_refuses_still_typed_for_open_chains ... ok
+test bd_bridge::tests::membership_near_boundary_brackets_are_tight ... ok
+test bd_bridge::tests::placed_frame_facts_match_unplaced_facts_under_rigid_motion ... ok
+test bd_bridge::tests::placed_operands_transform_to_canonical_before_dispatch ... ok
+test bd_bridge::tests::membership_landed_loft_rows_round_trip ... ok
+test bd_bridge::tests::primitive_facts_are_analytic ... ok
+test bd_bridge::tests::prism_facts_are_exact_prism_arithmetic ... ok
+test bd_bridge::tests::smooth_member_multi_station_refuses_typed ... ok
+test bd_bridge::tests::membership_retry_contract_recovers_from_an_edge_hit ... ok
+test bd_bridge::tests::refused_pairs_still_refuse_typed_unchanged ... ok
+test bd_bridge::tests::spline_segment_volume_matches_independent_quadrature ... ok
+test bd_bridge::tests::spline_shell_facts_are_not_a_polygon_flattening ... ok
+test bd_bridge::tests::spline_profile_bbox_covers_reconstructed_extrema ... ok
+test bd_bridge::tests::suspension_plate_idiom_composes_certified ... ok
+test bd_bridge::tests::stl_writer_emits_binary_stl ... ok
+test bd_bridge::tests::swept_admission_member_carrier_refuses_extraction ... ok
+test bd_bridge::tests::swept_admission_curved_planar_section_extracts_fan_caps ... ok
+test bd_bridge::tests::swept_admission_disjoint_boxes_answer_the_base ... ok
+test bd_bridge::tests::nstation_volume_brackets_canonical_surface ... ok
+test bd_bridge::tests::swept_admission_mirror_flips_orientation_signs ... ok
+test bd_bridge::tests::plane_frame_extrude_answers_world_facts ... ok
+test bd_bridge::tests::trim_prism_extraction_admits_the_spline_profile_idiom_only ... ok
+test bd_bridge::tests::pos_placed_assembly_counts_solids ... ok
+test bd_bridge::tests::swept_admission_tangential_pair_refuses_coincidence_without_carrier ... ok
+test bd_bridge::tests::unanswerable_arc_lathe_refuses_typed ... ok
+test bd_bridge::tests::unsupported_carrier_refusal_maps_to_the_refused_exception_class ... ok
+test bd_bridge::tests::swept_admission_nested_boxes_certify_exactly ... ok
+test bd_bridge::tests::revolve_refuses_unsupported_axes_typed ... ok
+test cascade_constant_weight_stage_is_exact ... ok
+test cascade_affine_stage_and_uv_counterexample ... ok
+test cascade_coarse_stop ... ok
+test cascade_refuses_nonpositive_weight_with_the_alias ... ok
+test cascade_sign_only_stop ... ok
+test general_green_trim_accepts_a_bivariate_weight ... ok
+test positivity_uncertified_alias_is_pinned ... ok
+test python::binding::tests::bbox_is_control_hull_bound ... ok
+test python::binding::tests::binding_exports_the_certified_boolean_entry ... ok
+test cascade_reciprocal_tail_is_certified ... ok
+test python::binding::tests::binding_is_deterministic_bit_identical_rerun ... ok
+test python::binding::tests::data_row_refusals_stay_typed ... ok
+test python::binding::tests::canonical_pair_end_to_end_through_the_export ... ok
+test python::binding::tests::face_count_row_matches_grid ... ok
+test python::binding::tests::full_extrude_without_trim_answers_bit_identically ... ok
+test python::binding::tests::self_crossing_trim_loop_refuses_typed ... ok
+test python::binding::tests::kernel_refusals_marshall_to_typed_door_vocabulary ... ok
+test bd_bridge::tests::spline_path_position_and_tangent_answer_exactly ... ok
+test bd_bridge::tests::revolve_about_nonz_axis_answers_world_facts ... ok
+test python::binding::tests::validity_row_answers_constructive_invariant ... ok
+test restricted_membership_enclosure_is_tighter_or_equal ... ok
+test rational_cell_certifies_where_the_unit_weight_path_refuses ... ok
+test python::binding::tests::bbox_subdivides_to_slack ... ok
+test route_counters_emit_on_the_restricted_route ... ok
+test bd_bridge::tests::sweep_line_path_records_loft_chain ... ok
+test route_toggle_is_source_pinned ... ok
+test unit_weight_verdict_is_neutral_superset ... ok
+test bd_bridge::tests::sweep_spline_path_records_stations ... ok
+test python::binding::tests::trim_crossings_are_certified_nodes_not_coordinates ... ok
+test bd_bridge::tests::nstation_42_station_timing_kernel_class ... ok
+test bd_bridge::tests::nstation_fixture_deltas_recorded ... ok
+test bd_bridge::tests::vector_surface_answers_direction_math ... ok
+test bd_bridge::tests::z_revolve_and_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::z_revolve_rows_answer_bit_identically ... ok
+test bd_bridge::tests::swept_admission_spline_loft_pair_closes_within_budget ... ok
+test python::binding::tests::spline_trim_extrude_volume_matches_recorded_reference ... ok
+test bd_bridge::tests::fuse_swept_swept_certifies_end_to_end ... ok
+test bd_bridge::tests::boolean_volume_consumed_extremes_are_enclosure_not_tight ... ok
+test bd_bridge::tests::intersect_swept_canonical_certifies_end_to_end ... ok
+
+test result: ok. 102 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.64s
+
+<<< s1.scoped exit=0 in 32s
+>>> e4.fmt [C:\Users\stefa\look\loop\slots\3\wt]
+<<< e4.fmt exit=0 in 25s
+>>> e4.libchk [C:\Users\stefa\look\loop\slots\3\wt]
+cargo.exe :    Compiling pyo3-ffi v0.29.2
+At C:\Users\stefa\look\loop\s1e4_verify.ps1:13 char:5
++     & cargo @CargoArgs 2>&1 | Out-File -FilePath $log -Append -Encodi ...
++     ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling pyo3-ffi v0.29.2:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling pyo3 v0.29.2
+    Checking truck123d v0.1.0 (C:\Users\stefa\look\loop\slots\3\wt\truck123d)
+warning: variable does not need to be mutable
+    --> truck123d\src\atlas\characteristic.rs:4356:9
+     |
+4356 |     let mut subdiv = SeedSubdivCensus {
+     |         ----^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (lib) generated 1 warning (run `cargo fix --lib -p truck123d` to apply 1 suggestion)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 15.56s
+<<< e4.libchk exit=0 in 16s
+>>> e4.new [C:\Users\stefa\look\loop\slots\3\wt]
+cargo.exe :    Compiling proc-macro2 v1.0.107
+At C:\Users\stefa\look\loop\s1e4_verify.ps1:13 char:5
++     & cargo @CargoArgs 2>&1 | Out-File -FilePath $log -Append -Encodi ...
++     ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling proc-macro2 v1.0.107:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   Compiling unicode-ident v1.0.24
+   Compiling quote v1.0.47
+   Compiling autocfg v1.5.1
+   Compiling serde_core v1.0.229
+   Compiling version_check v0.9.5
+   Compiling serde v1.0.229
+   Compiling cfg-if v1.0.4
+   Compiling cgmath v0.18.0
+   Compiling syn v1.0.109
+   Compiling getrandom v0.4.3
+   Compiling rand_core v0.10.1
+   Compiling crossbeam-utils v0.8.22
+   Compiling target-lexicon v0.13.5
+   Compiling cpufeatures v0.3.0
+   Compiling rustc-hash v2.1.3
+   Compiling crossbeam-epoch v0.9.20
+   Compiling thiserror v2.0.20
+   Compiling proc-macro-error-attr v1.0.4
+   Compiling proc-macro-error v1.0.4
+   Compiling chacha20 v0.10.1
+   Compiling crossbeam-deque v0.8.7
+   Compiling num-traits v0.2.19
+   Compiling semver v1.0.28
+   Compiling either v1.17.0
+   Compiling rayon-core v1.13.0
+   Compiling smallvec v1.15.2
+   Compiling parking_lot_core v0.9.12
+   Compiling forward_ref v1.0.0
+   Compiling scopeguard v1.2.0
+   Compiling windows-link v0.2.1
+   Compiling libc v0.2.189
+   Compiling rustc_version v0.4.1
+   Compiling heck v0.5.0
+   Compiling zmij v1.0.23
+   Compiling rand v0.10.2
+   Compiling lock_api v0.4.14
+   Compiling inari v2.0.0
+   Compiling pyo3-build-config v0.29.2
+   Compiling foldhash v0.2.0
+   Compiling branches v0.4.5
+   Compiling syn v3.0.3
+   Compiling syn v2.0.119
+   Compiling equivalent v1.0.2
+   Compiling allocator-api2 v0.2.21
+   Compiling parking_lot v0.12.5
+   Compiling approx v0.4.0
+   Compiling num-complex v0.4.6
+   Compiling itertools v0.15.0
+   Compiling array-macro v2.1.8
+   Compiling robust v1.2.0
+   Compiling rclite v0.4.1
+   Compiling hashbrown v0.16.1
+   Compiling serde_json v1.0.151
+   Compiling memchr v2.8.3
+   Compiling once_cell v1.21.4
+   Compiling pyo3-ffi v0.29.2
+   Compiling pyo3 v0.29.2
+   Compiling itoa v1.0.18
+   Compiling rayon v1.12.0
+   Compiling spade v2.15.1
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.20
+   Compiling truck-derivers v0.1.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-derivers)
+   Compiling bytemuck_derive v1.12.0
+   Compiling bytemuck v1.25.2
+   Compiling pyo3-macros-backend v0.29.2
+   Compiling katexit v0.1.5
+   Compiling pyo3-macros v0.29.2
+   Compiling matext4cgmath v0.1.0
+   Compiling truck-base v0.5.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-base)
+   Compiling truck-geotrait v0.4.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-geotrait)
+   Compiling truck-assembly v0.1.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-assembly)
+   Compiling truck-geometry v0.5.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-geometry)
+   Compiling truck-polymesh v0.6.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-polymesh)
+   Compiling truck-evidence v0.1.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-evidence)
+   Compiling truck-topology v0.6.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-topology)
+   Compiling truck-certified v0.1.0 (C:\Users\stefa\look\loop\slots\3\wt\vendor\truck\truck-certified)
+   Compiling truck123d v0.1.0 (C:\Users\stefa\look\loop\slots\3\wt\truck123d)
+warning: variable does not need to be mutable
+    --> truck123d\src\atlas\characteristic.rs:4356:9
+     |
+4356 |     let mut subdiv = SeedSubdivCensus {
+     |         ----^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (lib) generated 1 warning (run `cargo fix --lib -p truck123d` to apply 1 suggestion)
+warning: unused variable: `sct_jacobian`
+    --> truck123d\tests\..\src\atlas\characteristic.rs:1827:9
+     |
+1827 |     let sct_jacobian: Option<[[Interval; 4]; 3]> = None;
+     |         ^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_sct_jacobian`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (test "lp_topo_e4_float") generated 1 warning (run `cargo fix --test "lp_topo_e4_float" -p 
+truck123d` to apply 1 suggestion)
+    Finished `quick` profile [optimized] target(s) in 1m 12s
+     Running tests\lp_topo_e4_float.rs (target\quick\deps\lp_topo_e4_float-f518813fe7de243b.exe)
+
+running 90 tests
+test bd_bridge::membership::subdivision_tests::obligation_1_sampled_surface_points_lie_in_ancestor_hulls ... ok
+test bd_bridge::membership::subdivision_tests::obligation_2_child_nets_partition_and_cover_the_parent ... ok
+test bd_bridge::tests::contact_cover_reports_the_contact_locus ... ok
+test bd_bridge::membership::subdivision_tests::obligation_3_positive_weight_nets_subdivide_positive ... ok
+test bd_bridge::tests::boolean_volume_disjoint_boxes_answers_the_base ... ok
+test bd_bridge::tests::cut_swept_canonical_certifies_end_to_end ... ok
+test bd_bridge::tests::constructor_envelope_still_refuses_unknown_idioms_typed ... ok
+test bd_bridge::tests::closed_halo_loft_certifies_its_seam_and_refuses_open_mismatch ... ok
+test bd_bridge::tests::boolean_volume_refuses_rational_and_malformed_typed ... ok
+test bd_bridge::membership::subdivision_tests::obligation_4_work_budget_exhausts_to_typed_indeterminate ... ok
+test bd_bridge::tests::loft_volume_matches_the_segment_moment_derivation ... ok
+test bd_bridge::tests::circle_loft_facts_are_exact_and_analytic ... ok
+test bd_bridge::tests::louver_idiom_composes_certified ... ok
+test bd_bridge::tests::boolean_volume_nested_boxes_closes_exactly ... ok
+test bd_bridge::tests::member_refuses_open_path_typed ... ok
+test bd_bridge::tests::boolean_volume_scheduler_records_greedy_order ... ok
+test bd_bridge::tests::drop_in_module_answers_census_vocabulary_name_for_name ... ok
+test bd_bridge::tests::lathe_facts_match_occt_frustum_volume ... ok
+test bd_bridge::tests::line_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::line_profile_lathe_volume_is_bit_identical_via_profile_form ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_certified ... ok
+test bd_bridge::tests::loft_facts_match_recorded_reference_on_flip ... ok
+test bd_bridge::tests::boolean_product_volume_refuses_unavailable_carrier_typed ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_survive_the_extreme_gate ... ok
+test bd_bridge::tests::member_volume_certified_bracket ... ok
+test bd_bridge::tests::mirror_placed_carrier_transforms_facts_without_recomputing_geometry ... ok
+test bd_bridge::tests::mirror_is_exact_isometry ... ok
+test bd_bridge::tests::membership_refuses_rational_and_malformed_rows_typed ... ok
+test bd_bridge::tests::mirror_twice_is_identity ... ok
+test bd_bridge::tests::membership_landed_loft_rows_round_trip ... ok
+test bd_bridge::tests::placed_operands_transform_to_canonical_before_dispatch ... ok
+test bd_bridge::tests::membership_near_boundary_brackets_are_tight ... ok
+test bd_bridge::tests::membership_two_station_loft_crossings_hand_derivable ... ok
+test bd_bridge::tests::membership_grazing_rays_refuse_typed ... ok
+test bd_bridge::tests::membership_prism_row_known_answers ... ok
+test bd_bridge::tests::membership_retry_contract_recovers_from_an_edge_hit ... ok
+test bd_bridge::tests::placed_frame_facts_match_unplaced_facts_under_rigid_motion ... ok
+test bd_bridge::tests::nstation_refuses_still_typed_for_open_chains ... ok
+test bd_bridge::tests::prism_facts_are_exact_prism_arithmetic ... ok
+test bd_bridge::tests::primitive_facts_are_analytic ... ok
+test bd_bridge::tests::refused_pairs_still_refuse_typed_unchanged ... ok
+test bd_bridge::tests::smooth_member_multi_station_refuses_typed ... ok
+test bd_bridge::tests::spline_segment_volume_matches_independent_quadrature ... ok
+test bd_bridge::tests::spline_profile_bbox_covers_reconstructed_extrema ... ok
+test bd_bridge::tests::suspension_plate_idiom_composes_certified ... ok
+test bd_bridge::tests::spline_shell_facts_are_not_a_polygon_flattening ... ok
+test bd_bridge::tests::stl_writer_emits_binary_stl ... ok
+test bd_bridge::tests::swept_admission_member_carrier_refuses_extraction ... ok
+test bd_bridge::tests::swept_admission_curved_planar_section_extracts_fan_caps ... ok
+test bd_bridge::tests::plane_frame_extrude_answers_world_facts ... ok
+test bd_bridge::tests::nstation_volume_brackets_canonical_surface ... ok
+test bd_bridge::tests::swept_admission_disjoint_boxes_answer_the_base ... ok
+test bd_bridge::tests::trim_prism_extraction_admits_the_spline_profile_idiom_only ... ok
+test bd_bridge::tests::unanswerable_arc_lathe_refuses_typed ... ok
+test bd_bridge::tests::unsupported_carrier_refusal_maps_to_the_refused_exception_class ... ok
+test bd_bridge::tests::swept_admission_nested_boxes_certify_exactly ... ok
+test bd_bridge::tests::swept_admission_tangential_pair_refuses_coincidence_without_carrier ... ok
+test bd_bridge::tests::swept_admission_mirror_flips_orientation_signs ... ok
+test cleared_net_reproduces_the_cleared_contact_residual ... ok
+test bd_bridge::tests::pos_placed_assembly_counts_solids ... ok
+test e4_first_second_derivatives_match_the_interval_quotient_rule_oracle ... ok
+test e4_newton_converges_on_the_transversal_fixture ... ok
+test pole_in_domain_fires_on_a_nonpositive_weight_pair ... ok
+test python::binding::tests::bbox_is_control_hull_bound ... ok
+test bd_bridge::tests::revolve_about_nonz_axis_answers_world_facts ... ok
+test bd_bridge::tests::revolve_refuses_unsupported_axes_typed ... ok
+test python::binding::tests::binding_exports_the_certified_boolean_entry ... ok
+test bd_bridge::tests::spline_path_position_and_tangent_answer_exactly ... ok
+test python::binding::tests::binding_is_deterministic_bit_identical_rerun ... ok
+test python::binding::tests::canonical_pair_end_to_end_through_the_export ... ok
+test python::binding::tests::data_row_refusals_stay_typed ... ok
+test python::binding::tests::face_count_row_matches_grid ... ok
+test python::binding::tests::kernel_refusals_marshall_to_typed_door_vocabulary ... ok
+test python::binding::tests::full_extrude_without_trim_answers_bit_identically ... ok
+test python::binding::tests::validity_row_answers_constructive_invariant ... ok
+test python::binding::tests::self_crossing_trim_loop_refuses_typed ... ok
+test bd_bridge::tests::sweep_line_path_records_loft_chain ... ok
+test python::binding::tests::bbox_subdivides_to_slack ... ok
+test bd_bridge::tests::sweep_spline_path_records_stations ... ok
+test python::binding::tests::trim_crossings_are_certified_nodes_not_coordinates ... ok
+test bd_bridge::tests::nstation_42_station_timing_kernel_class ... ok
+test bd_bridge::tests::vector_surface_answers_direction_math ... ok
+test bd_bridge::tests::z_revolve_and_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::z_revolve_rows_answer_bit_identically ... ok
+test bd_bridge::tests::nstation_fixture_deltas_recorded ... ok
+test bd_bridge::tests::swept_admission_spline_loft_pair_closes_within_budget ... ok
+test python::binding::tests::spline_trim_extrude_volume_matches_recorded_reference ... ok
+test bd_bridge::tests::fuse_swept_swept_certifies_end_to_end ... ok
+test bd_bridge::tests::boolean_volume_consumed_extremes_are_enclosure_not_tight ... ok
+test bd_bridge::tests::intersect_swept_canonical_certifies_end_to_end ... ok
+
+test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.04s
+
+<<< e4.new exit=0 in 85s
+>>> e4.scoped [C:\Users\stefa\look\loop\slots\3\wt]
+cargo.exe : warning: variable does not need to be mutable
+At C:\Users\stefa\look\loop\s1e4_verify.ps1:13 char:5
++     & cargo @CargoArgs 2>&1 | Out-File -FilePath $log -Append -Encodi ...
++     ~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (warning: variab...d to be mutable:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    --> truck123d\src\atlas\characteristic.rs:4356:9
+     |
+4356 |     let mut subdiv = SeedSubdivCensus {
+     |         ----^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (lib) generated 1 warning (run `cargo fix --lib -p truck123d` to apply 1 suggestion)
+   Compiling truck123d v0.1.0 (C:\Users\stefa\look\loop\slots\3\wt\truck123d)
+warning: unused variable: `sct_jacobian`
+    --> truck123d\tests\..\src\atlas\characteristic.rs:1827:9
+     |
+1827 |     let sct_jacobian: Option<[[Interval; 4]; 3]> = None;
+     |         ^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_sct_jacobian`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `accumulate_seed_subdiv_census` is never used
+    --> truck123d\tests\..\src\atlas\characteristic.rs:3434:4
+     |
+3434 | fn accumulate_seed_subdiv_census(target: &mut SeedCensus, source: &SeedSubdivCensus) {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (test "lp_topo5_subdiv") generated 2 warnings (run `cargo fix --test "lp_topo5_subdiv" -p 
+truck123d` to apply 1 suggestion)
+warning: `truck123d` (test "lp_gate1_recursive") generated 2 warnings (2 duplicates)
+warning: `truck123d` (test "lp_gate0_face_complete") generated 2 warnings (2 duplicates)
+warning: `truck123d` (test "lp_topo3_ledger") generated 2 warnings (2 duplicates)
+warning: variable does not need to be mutable
+   --> truck123d\tests\..\src\probe_tub.rs:691:9
+    |
+691 |     let mut check =
+    |         ----^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `d`
+   --> truck123d\tests\..\src\probe_tub.rs:597:9
+    |
+597 |     let d = pt(0.0);
+    |         ^ help: if this is intentional, prefix it with an underscore: `_d`
+
+warning: unused variable: `one`
+   --> truck123d\tests\..\src\probe_tub.rs:598:9
+    |
+598 |     let one = pt(1.0);
+    |         ^^^ help: if this is intentional, prefix it with an underscore: `_one`
+
+warning: variable does not need to be mutable
+    --> truck123d\tests\..\src\probe_tub.rs:1446:13
+     |
+1446 |         let mut c = coords_of(dims, idx);
+     |             ----^
+     |             |
+     |             help: remove this `mut`
+
+warning: `truck123d` (test "lp_topo_local_m12") generated 1 warning (1 duplicate)
+warning: `truck123d` (test "lp_topo_probe2") generated 5 warnings (1 duplicate) (run `cargo fix --test 
+"lp_topo_probe2" -p truck123d` to apply 4 suggestions)
+    Finished `quick` profile [optimized] target(s) in 20.38s
+     Running tests\lp_gate0_face_complete.rs (target\quick\deps\lp_gate0_face_complete-2942fd9e71dca08a.exe)
+
+running 4 tests
+test two_root_face_certifies_both_disjoint_enclosures ... ok
+test legacy_single_root_is_the_first_complete_root ... ok
+test complete_face_solve_is_deterministic ... ok
+test tangential_face_does_not_abort_the_remaining_faces ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests\lp_gate1_recursive.rs (target\quick\deps\lp_gate1_recursive-eef849cb0fe65dc0.exe)
+
+running 7 tests
+test certified_empty_leaf_is_the_empty_verdict ... ok
+test residual_box_crosses_leaf_face_and_clips_to_margin_cell ... ok
+test one_arc_leaf_is_trace_with_two_seeds ... ok
+test trace_leaves_never_carry_a_tangential_face ... ok
+test two_arc_leaf_partitions_into_certified_leaves ... ok
+test gate_is_deterministic_and_census_consistent ... ok
+test turning_point_leaf_is_residual_and_dovetail_certifies ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.49s
+
+     Running tests\lp_topo3_ledger.rs (target\quick\deps\lp_topo3_ledger-46b7e3ba730e11e3.exe)
+
+running 10 tests
+test adjacent_leaves_account_the_shared_arc ... ok
+test tentative_marking_on_an_unresolved_leaf ... ok
+test completeness_invariant_accepts_a_shared_interior_root ... ok
+test completeness_invariant_refuses_a_parity_violation ... ok
+test cycle_class_closes_without_a_new_class ... ok
+test edge_merge_joins_two_roots_into_one_class ... ok
+test ledger_wiring_is_pinned_in_source ... ok
+test completeness_invariant_accepts_an_outer_boundary_root ... ok
+test disjoint_arcs_form_disjoint_classes ... ok
+test ledger_on_and_off_are_verdict_identical ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests\lp_topo5_subdiv.rs (target\quick\deps\lp_topo5_subdiv-708acd2bab84b381.exe)
+
+running 7 tests
+test children_roots_join_the_pair_union_find ... ok
+test recursion_budget_is_bounded ... ok
+test near_tangential_gate_resolves_after_subdivision ... ok
+test split_shift_keeps_root_boxes_whole ... ok
+test subdivision_wiring_is_pinned_in_source ... ok
+test depth_ceiling_routes_to_the_dovetail ... ok
+test recursion_on_and_off_are_certified_set_consistent ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\lp_topo_local_m12.rs (target\quick\deps\lp_topo_local_m12-8b4c55e6a37892ff.exe)
+
+running 102 tests
+test bd_bridge::tests::circle_loft_facts_are_exact_and_analytic ... ok
+test audit_a_split_points_are_rounded_outward ... ok
+test audit_b_restriction_is_from_the_root_net_directly ... ok
+test bd_bridge::membership::subdivision_tests::obligation_2_child_nets_partition_and_cover_the_parent ... ok
+test bd_bridge::membership::subdivision_tests::obligation_4_work_budget_exhausts_to_typed_indeterminate ... ok
+test bd_bridge::tests::boolean_volume_refuses_rational_and_malformed_typed ... ok
+test audit_c_rational_positive_weight_refusal_path ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_survive_the_extreme_gate ... ok
+test bd_bridge::membership::subdivision_tests::obligation_3_positive_weight_nets_subdivide_positive ... ok
+test bd_bridge::tests::closed_halo_loft_certifies_its_seam_and_refuses_open_mismatch ... ok
+test bd_bridge::tests::constructor_envelope_still_refuses_unknown_idioms_typed ... ok
+test bd_bridge::tests::boolean_volume_disjoint_boxes_answers_the_base ... ok
+test bd_bridge::tests::boolean_volume_scheduler_records_greedy_order ... ok
+test bd_bridge::membership::subdivision_tests::obligation_1_sampled_surface_points_lie_in_ancestor_hulls ... ok
+test bd_bridge::tests::boolean_volume_nested_boxes_closes_exactly ... ok
+test bd_bridge::tests::contact_cover_reports_the_contact_locus ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_certified ... ok
+test bd_bridge::tests::cut_swept_canonical_certifies_end_to_end ... ok
+test bd_bridge::tests::line_profile_lathe_volume_is_bit_identical_via_profile_form ... ok
+test bd_bridge::tests::drop_in_module_answers_census_vocabulary_name_for_name ... ok
+test bd_bridge::tests::lathe_facts_match_occt_frustum_volume ... ok
+test bd_bridge::tests::loft_volume_matches_the_segment_moment_derivation ... ok
+test bd_bridge::tests::louver_idiom_composes_certified ... ok
+test bd_bridge::tests::loft_facts_match_recorded_reference_on_flip ... ok
+test bd_bridge::tests::member_refuses_open_path_typed ... ok
+test bd_bridge::tests::line_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::membership_near_boundary_brackets_are_tight ... ok
+test bd_bridge::tests::member_volume_certified_bracket ... ok
+test bd_bridge::tests::membership_prism_row_known_answers ... ok
+test bd_bridge::tests::membership_refuses_rational_and_malformed_rows_typed ... ok
+test bd_bridge::tests::mirror_is_exact_isometry ... ok
+test bd_bridge::tests::mirror_placed_carrier_transforms_facts_without_recomputing_geometry ... ok
+test bd_bridge::tests::membership_landed_loft_rows_round_trip ... ok
+test bd_bridge::tests::boolean_product_volume_refuses_unavailable_carrier_typed ... ok
+test bd_bridge::tests::membership_retry_contract_recovers_from_an_edge_hit ... ok
+test bd_bridge::tests::membership_grazing_rays_refuse_typed ... ok
+test bd_bridge::tests::mirror_twice_is_identity ... ok
+test bd_bridge::tests::nstation_refuses_still_typed_for_open_chains ... ok
+test bd_bridge::tests::placed_frame_facts_match_unplaced_facts_under_rigid_motion ... ok
+test bd_bridge::tests::membership_two_station_loft_crossings_hand_derivable ... ok
+test bd_bridge::tests::primitive_facts_are_analytic ... ok
+test bd_bridge::tests::prism_facts_are_exact_prism_arithmetic ... ok
+test bd_bridge::tests::placed_operands_transform_to_canonical_before_dispatch ... ok
+test bd_bridge::tests::refused_pairs_still_refuse_typed_unchanged ... ok
+test bd_bridge::tests::smooth_member_multi_station_refuses_typed ... ok
+test bd_bridge::tests::spline_profile_bbox_covers_reconstructed_extrema ... ok
+test bd_bridge::tests::spline_shell_facts_are_not_a_polygon_flattening ... ok
+test bd_bridge::tests::spline_segment_volume_matches_independent_quadrature ... ok
+test bd_bridge::tests::suspension_plate_idiom_composes_certified ... ok
+test bd_bridge::tests::stl_writer_emits_binary_stl ... ok
+test bd_bridge::tests::swept_admission_member_carrier_refuses_extraction ... ok
+test bd_bridge::tests::swept_admission_curved_planar_section_extracts_fan_caps ... ok
+test bd_bridge::tests::nstation_volume_brackets_canonical_surface ... ok
+test bd_bridge::tests::pos_placed_assembly_counts_solids ... ok
+test bd_bridge::tests::revolve_about_nonz_axis_answers_world_facts ... ok
+test bd_bridge::tests::swept_admission_disjoint_boxes_answer_the_base ... ok
+test bd_bridge::tests::trim_prism_extraction_admits_the_spline_profile_idiom_only ... ok
+test bd_bridge::tests::unanswerable_arc_lathe_refuses_typed ... ok
+test bd_bridge::tests::unsupported_carrier_refusal_maps_to_the_refused_exception_class ... ok
+test bd_bridge::tests::sweep_spline_path_records_stations ... ok
+test bd_bridge::tests::swept_admission_tangential_pair_refuses_coincidence_without_carrier ... ok
+test bd_bridge::tests::plane_frame_extrude_answers_world_facts ... ok
+test bd_bridge::tests::revolve_refuses_unsupported_axes_typed ... ok
+test cascade_constant_weight_stage_is_exact ... ok
+test bd_bridge::tests::spline_path_position_and_tangent_answer_exactly ... ok
+test cascade_affine_stage_and_uv_counterexample ... ok
+test bd_bridge::tests::swept_admission_mirror_flips_orientation_signs ... ok
+test cascade_refuses_nonpositive_weight_with_the_alias ... ok
+test cascade_sign_only_stop ... ok
+test positivity_uncertified_alias_is_pinned ... ok
+test general_green_trim_accepts_a_bivariate_weight ... ok
+test python::binding::tests::bbox_is_control_hull_bound ... ok
+test python::binding::tests::binding_is_deterministic_bit_identical_rerun ... ok
+test python::binding::tests::canonical_pair_end_to_end_through_the_export ... ok
+test python::binding::tests::binding_exports_the_certified_boolean_entry ... ok
+test cascade_coarse_stop ... ok
+test python::binding::tests::full_extrude_without_trim_answers_bit_identically ... ok
+test bd_bridge::tests::swept_admission_nested_boxes_certify_exactly ... ok
+test python::binding::tests::kernel_refusals_marshall_to_typed_door_vocabulary ... ok
+test python::binding::tests::data_row_refusals_stay_typed ... ok
+test python::binding::tests::face_count_row_matches_grid ... ok
+test python::binding::tests::validity_row_answers_constructive_invariant ... ok
+test cascade_reciprocal_tail_is_certified ... ok
+test python::binding::tests::bbox_subdivides_to_slack ... ok
+test rational_cell_certifies_where_the_unit_weight_path_refuses ... ok
+test restricted_membership_enclosure_is_tighter_or_equal ... ok
+test route_counters_emit_on_the_restricted_route ... ok
+test route_toggle_is_source_pinned ... ok
+test python::binding::tests::self_crossing_trim_loop_refuses_typed ... ok
+test unit_weight_verdict_is_neutral_superset ... ok
+test bd_bridge::tests::sweep_line_path_records_loft_chain ... ok
+test bd_bridge::tests::nstation_42_station_timing_kernel_class ... ok
+test python::binding::tests::trim_crossings_are_certified_nodes_not_coordinates ... ok
+test bd_bridge::tests::vector_surface_answers_direction_math ... ok
+test bd_bridge::tests::z_revolve_and_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::nstation_fixture_deltas_recorded ... ok
+test bd_bridge::tests::z_revolve_rows_answer_bit_identically ... ok
+test bd_bridge::tests::swept_admission_spline_loft_pair_closes_within_budget ... ok
+test python::binding::tests::spline_trim_extrude_volume_matches_recorded_reference ... ok
+test bd_bridge::tests::fuse_swept_swept_certifies_end_to_end ... ok
+test bd_bridge::tests::boolean_volume_consumed_extremes_are_enclosure_not_tight ... ok
+test bd_bridge::tests::intersect_swept_canonical_certifies_end_to_end ... ok
+
+test result: ok. 102 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.39s
+
+     Running tests\lp_topo_probe2.rs (target\quick\deps\lp_topo_probe2-393b80f384d0ed9f.exe)
+
+running 89 tests
+test bd_bridge::membership::subdivision_tests::obligation_2_child_nets_partition_and_cover_the_parent ... ok
+test bd_bridge::tests::boolean_volume_refuses_rational_and_malformed_typed ... ok
+test bd_bridge::tests::constructor_envelope_still_refuses_unknown_idioms_typed ... ok
+test bd_bridge::tests::circle_loft_facts_are_exact_and_analytic ... ok
+test bd_bridge::tests::closed_halo_loft_certifies_its_seam_and_refuses_open_mismatch ... ok
+test bd_bridge::tests::cut_swept_canonical_certifies_end_to_end ... ok
+test bd_bridge::membership::subdivision_tests::obligation_1_sampled_surface_points_lie_in_ancestor_hulls ... ok
+test bd_bridge::tests::drop_in_module_answers_census_vocabulary_name_for_name ... ok
+test bd_bridge::membership::subdivision_tests::obligation_3_positive_weight_nets_subdivide_positive ... ok
+test bd_bridge::membership::subdivision_tests::obligation_4_work_budget_exhausts_to_typed_indeterminate ... ok
+test bd_bridge::tests::loft_volume_matches_the_segment_moment_derivation ... ok
+test bd_bridge::tests::contact_cover_reports_the_contact_locus ... ok
+test bd_bridge::tests::loft_facts_match_recorded_reference_on_flip ... ok
+test bd_bridge::tests::line_profile_lathe_volume_is_bit_identical_via_profile_form ... ok
+test bd_bridge::tests::line_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::louver_idiom_composes_certified ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_survive_the_extreme_gate ... ok
+test bd_bridge::tests::boolean_volume_disjoint_boxes_answers_the_base ... ok
+test bd_bridge::tests::member_refuses_open_path_typed ... ok
+test bd_bridge::tests::lathe_facts_match_occt_frustum_volume ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_certified ... ok
+test bd_bridge::tests::membership_refuses_rational_and_malformed_rows_typed ... ok
+test bd_bridge::tests::boolean_volume_nested_boxes_closes_exactly ... ok
+test bd_bridge::tests::membership_grazing_rays_refuse_typed ... ok
+test bd_bridge::tests::member_volume_certified_bracket ... ok
+test bd_bridge::tests::mirror_twice_is_identity ... ok
+test bd_bridge::tests::mirror_placed_carrier_transforms_facts_without_recomputing_geometry ... ok
+test bd_bridge::tests::mirror_is_exact_isometry ... ok
+test bd_bridge::tests::placed_frame_facts_match_unplaced_facts_under_rigid_motion ... ok
+test bd_bridge::tests::membership_landed_loft_rows_round_trip ... ok
+test bd_bridge::tests::nstation_refuses_still_typed_for_open_chains ... ok
+test bd_bridge::tests::membership_near_boundary_brackets_are_tight ... ok
+test bd_bridge::tests::membership_two_station_loft_crossings_hand_derivable ... ok
+test bd_bridge::tests::boolean_product_volume_refuses_unavailable_carrier_typed ... ok
+test bd_bridge::tests::boolean_volume_scheduler_records_greedy_order ... ok
+test bd_bridge::tests::placed_operands_transform_to_canonical_before_dispatch ... ok
+test bd_bridge::tests::primitive_facts_are_analytic ... ok
+test bd_bridge::tests::membership_prism_row_known_answers ... ok
+test bd_bridge::tests::prism_facts_are_exact_prism_arithmetic ... ok
+test bd_bridge::tests::smooth_member_multi_station_refuses_typed ... ok
+test bd_bridge::tests::refused_pairs_still_refuse_typed_unchanged ... ok
+test bd_bridge::tests::spline_shell_facts_are_not_a_polygon_flattening ... ok
+test bd_bridge::tests::spline_profile_bbox_covers_reconstructed_extrema ... ok
+test bd_bridge::tests::spline_segment_volume_matches_independent_quadrature ... ok
+test bd_bridge::tests::suspension_plate_idiom_composes_certified ... ok
+test bd_bridge::tests::membership_retry_contract_recovers_from_an_edge_hit ... ok
+test bd_bridge::tests::swept_admission_curved_planar_section_extracts_fan_caps ... ok
+test bd_bridge::tests::stl_writer_emits_binary_stl ... ok
+test bd_bridge::tests::swept_admission_member_carrier_refuses_extraction ... ok
+test bd_bridge::tests::nstation_volume_brackets_canonical_surface ... ok
+test bd_bridge::tests::swept_admission_disjoint_boxes_answer_the_base ... ok
+test bd_bridge::tests::swept_admission_nested_boxes_certify_exactly ... ok
+test bd_bridge::tests::trim_prism_extraction_admits_the_spline_profile_idiom_only ... ok
+test bd_bridge::tests::unanswerable_arc_lathe_refuses_typed ... ok
+test bd_bridge::tests::pos_placed_assembly_counts_solids ... ok
+test bd_bridge::tests::unsupported_carrier_refusal_maps_to_the_refused_exception_class ... ok
+test bd_bridge::tests::swept_admission_mirror_flips_orientation_signs ... ok
+test bd_bridge::tests::revolve_about_nonz_axis_answers_world_facts ... ok
+test fd_second_derivative_matches_the_exact_bernstein_analytic ... ok
+test global_interval_hessian_matches_the_exact_analytic ... ok
+test python::binding::tests::bbox_is_control_hull_bound ... ok
+test python::binding::tests::bbox_subdivides_to_slack ... ok
+test bd_bridge::tests::revolve_refuses_unsupported_axes_typed ... ok
+test python::binding::tests::binding_exports_the_certified_boolean_entry ... ok
+test bd_bridge::tests::plane_frame_extrude_answers_world_facts ... ok
+test python::binding::tests::canonical_pair_end_to_end_through_the_export ... ok
+test python::binding::tests::binding_is_deterministic_bit_identical_rerun ... ok
+test python::binding::tests::face_count_row_matches_grid ... ok
+test python::binding::tests::data_row_refusals_stay_typed ... ok
+test python::binding::tests::full_extrude_without_trim_answers_bit_identically ... ok
+test bd_bridge::tests::spline_path_position_and_tangent_answer_exactly ... ok
+test python::binding::tests::kernel_refusals_marshall_to_typed_door_vocabulary ... ok
+test bd_bridge::tests::swept_admission_tangential_pair_refuses_coincidence_without_carrier ... ok
+test python::binding::tests::validity_row_answers_constructive_invariant ... ok
+test python::binding::tests::self_crossing_trim_loop_refuses_typed ... ok
+test topo_probe2_run ... ignored, TOPO-PROBE-2: reads the production dump; run with --ignored
+test python::binding::tests::trim_crossings_are_certified_nodes_not_coordinates ... ok
+test bd_bridge::tests::sweep_spline_path_records_stations ... ok
+test bd_bridge::tests::sweep_line_path_records_loft_chain ... ok
+test bd_bridge::tests::vector_surface_answers_direction_math ... ok
+test bd_bridge::tests::z_revolve_and_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::z_revolve_rows_answer_bit_identically ... ok
+test bd_bridge::tests::swept_admission_spline_loft_pair_closes_within_budget ... ok
+test bd_bridge::tests::nstation_fixture_deltas_recorded ... ok
+test bd_bridge::tests::nstation_42_station_timing_kernel_class ... ok
+test python::binding::tests::spline_trim_extrude_volume_matches_recorded_reference ... ok
+test bd_bridge::tests::fuse_swept_swept_certifies_end_to_end ... ok
+test bd_bridge::tests::boolean_volume_consumed_extremes_are_enclosure_not_tight ... ok
+test bd_bridge::tests::intersect_swept_canonical_certifies_end_to_end ... ok
+
+test result: ok. 88 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 12.22s
+
+<<< e4.scoped exit=0 in 51s
+=== VERIFY DONE failures_nonzero_exit=0 2026-09-24T14:05:54.8683870-04:00 ===
