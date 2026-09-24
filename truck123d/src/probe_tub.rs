@@ -21,7 +21,8 @@
 
 use crate::bd_bridge::membership::{
     BooleanVolumeOptions, Iv, ParamCell, Patch, cell_flux_bracket, patch_derivative_u,
-    patch_derivative_v, patch_eval, patch_from_nets, patch_hessian, patch_range,
+    patch_derivative_v, patch_eval, patch_from_nets, patch_hessian, patch_hessian_global,
+    patch_range,
 };
 use crate::python::binding::VolumeRow;
 use std::io::Write;
@@ -1234,5 +1235,888 @@ pub fn run_probe(out_dir: &Path) -> Result<String, String> {
         p1pairs.len(),
         va,
         eps_rel
+    ))
+}
+
+// ===========================================================================
+// TOPO-PROBE-2 — the curvature-suspect discriminator.
+//
+// MEASUREMENT ONLY. Reads the same production dump as PROBE-1
+// (`rows_a.txt` / `rows_b.txt` / `candidates.txt` / `options.txt`) and writes
+// d1_*.csv / d2_carriers.csv / d3_rstar.csv / d5_newton.csv. Everything here is
+// deterministic float / interval math; no wall clock enters a computed quantity.
+// ===========================================================================
+
+/// The probe pairs (one per distinct class plus the controls). Mirrors 147/144/
+/// 119 ride along for free.
+pub const PROBE2_PAIRS: [usize; 8] = [105, 147, 108, 144, 89, 119, 0, 85];
+
+const D1_HEADER: &str = "pair,side,cx,cy,u,v,deriv,comp,analytic_restricted,analytic_global,fd,fd_rich,rel_restricted,rel_global,restr_nan,global_nan,fd_nan\n";
+
+fn bern_basis(deg: usize, t: f64) -> Vec<f64> {
+    let s = 1.0 - t;
+    let mut v = Vec::with_capacity(deg + 1);
+    for i in 0..=deg {
+        v.push(binomial_f64(deg, i) * s.powi((deg - i) as i32) * t.powi(i as i32));
+    }
+    v
+}
+
+fn binomial_f64(n: usize, k: usize) -> f64 {
+    if k > n {
+        return 0.0;
+    }
+    let k = k.min(n - k);
+    let mut out = 1.0f64;
+    for i in 0..k {
+        out = out * (n - i) as f64 / (i + 1) as f64;
+    }
+    out
+}
+
+fn bern_dbasis(deg: usize, t: f64) -> Vec<f64> {
+    if deg == 0 {
+        return vec![0.0];
+    }
+    let bm = bern_basis(deg - 1, t);
+    let n = deg as f64;
+    let mut v = vec![0.0f64; deg + 1];
+    for (i, slot) in v.iter_mut().enumerate() {
+        let left = if i >= 1 { bm[i - 1] } else { 0.0 };
+        let right = if i <= deg - 1 { bm[i] } else { 0.0 };
+        *slot = n * (left - right);
+    }
+    v
+}
+
+fn row_dims(row: &VolumeRow) -> (usize, usize) {
+    (
+        row.numerator.len(),
+        row.numerator.first().map_or(0, Vec::len),
+    )
+}
+
+fn row_rational_point(row: &VolumeRow, i: usize, j: usize) -> V3 {
+    let n = row
+        .numerator
+        .get(i)
+        .and_then(|r| r.get(j))
+        .copied()
+        .unwrap_or([0.0; 3]);
+    let w = row
+        .weights
+        .get(i)
+        .and_then(|r| r.get(j))
+        .copied()
+        .unwrap_or(1.0);
+    [n[0] / w, n[1] / w, n[2] / w]
+}
+
+/// The exact cleared control net `g_ijkl = w_ij w'_kl (P_ij - Q_kl)` (E2(4)).
+fn build_g_net(a: &VolumeRow, b: &VolumeRow) -> ([usize; 4], Vec<V3>) {
+    let (ar, ac) = row_dims(a);
+    let (br, bc) = row_dims(b);
+    let dims = [ar, ac, br, bc];
+    let mut data = Vec::with_capacity(ar * ac * br * bc);
+    for i in 0..ar {
+        for j in 0..ac {
+            let wa = a
+                .weights
+                .get(i)
+                .and_then(|r| r.get(j))
+                .copied()
+                .unwrap_or(1.0);
+            let pa = row_rational_point(a, i, j);
+            for k in 0..br {
+                for l in 0..bc {
+                    let wb = b
+                        .weights
+                        .get(k)
+                        .and_then(|r| r.get(l))
+                        .copied()
+                        .unwrap_or(1.0);
+                    let pb = row_rational_point(b, k, l);
+                    let f = wa * wb;
+                    data.push([
+                        f * (pa[0] - pb[0]),
+                        f * (pa[1] - pb[1]),
+                        f * (pa[2] - pb[2]),
+                    ]);
+                }
+            }
+        }
+    }
+    (dims, data)
+}
+
+fn eval_g(dims: &[usize; 4], data: &[V3], x: [f64; 4]) -> V3 {
+    let b0 = bern_basis(dims[0] - 1, x[0]);
+    let b1 = bern_basis(dims[1] - 1, x[1]);
+    let b2 = bern_basis(dims[2] - 1, x[2]);
+    let b3 = bern_basis(dims[3] - 1, x[3]);
+    contract4(dims, data, [&b0, &b1, &b2, &b3])
+}
+
+fn eval_dg(dims: &[usize; 4], data: &[V3], x: [f64; 4], var: usize) -> V3 {
+    let mut b = [
+        bern_basis(dims[0] - 1, x[0]),
+        bern_basis(dims[1] - 1, x[1]),
+        bern_basis(dims[2] - 1, x[2]),
+        bern_basis(dims[3] - 1, x[3]),
+    ];
+    b[var] = bern_dbasis(dims[var] - 1, x[var]);
+    contract4(dims, data, [&b[0], &b[1], &b[2], &b[3]])
+}
+
+fn contract4(dims: &[usize; 4], data: &[V3], b: [&Vec<f64>; 4]) -> V3 {
+    let mut acc = [0.0f64; 3];
+    for i in 0..dims[0] {
+        let bi = b[0][i];
+        if bi == 0.0 {
+            continue;
+        }
+        for j in 0..dims[1] {
+            let bij = bi * b[1][j];
+            if bij == 0.0 {
+                continue;
+            }
+            for k in 0..dims[2] {
+                let bijk = bij * b[2][k];
+                if bijk == 0.0 {
+                    continue;
+                }
+                for l in 0..dims[3] {
+                    let w = bijk * b[3][l];
+                    if w == 0.0 {
+                        continue;
+                    }
+                    let idx = ((i * dims[1] + j) * dims[2] + k) * dims[3] + l;
+                    let g = data[idx];
+                    acc[0] += w * g[0];
+                    acc[1] += w * g[1];
+                    acc[2] += w * g[2];
+                }
+            }
+        }
+    }
+    acc
+}
+
+fn coords_of(dims: &[usize; 4], idx: usize) -> [usize; 4] {
+    let l = idx % dims[3];
+    let t = idx / dims[3];
+    let k = t % dims[2];
+    let t2 = t / dims[2];
+    let j = t2 % dims[1];
+    let i = t2 / dims[1];
+    [i, j, k, l]
+}
+
+fn flat_index(dims: &[usize; 4], c: [usize; 4]) -> usize {
+    ((c[0] * dims[1] + c[1]) * dims[2] + c[2]) * dims[3] + c[3]
+}
+
+/// `D_var(G_r)` (E3) with all four domain widths equal to one (`B_0 = [0,1]^4`).
+fn first_diff_max(dims: &[usize; 4], data: &[V3], var: usize) -> [f64; 3] {
+    let n = (dims[var] - 1) as f64;
+    let total = dims[0] * dims[1] * dims[2] * dims[3];
+    let mut m = [0.0f64; 3];
+    for idx in 0..total {
+        let mut c = coords_of(dims, idx);
+        if c[var] + 1 >= dims[var] {
+            continue;
+        }
+        c[var] += 1;
+        let idx2 = flat_index(dims, c);
+        for r in 0..3 {
+            m[r] = m[r].max(n * (data[idx2][r] - data[idx][r]).abs());
+        }
+    }
+    m
+}
+
+/// The Bernstein coefficient net of `d/dx_var G` over `[0,1]^4` (E4).
+fn deriv_net(dims: &[usize; 4], data: &[V3], var: usize) -> ([usize; 4], Vec<V3>) {
+    let mut dd = *dims;
+    dd[var] -= 1;
+    let n = (dims[var] - 1) as f64;
+    let mut out = vec![[0.0f64; 3]; dd[0] * dd[1] * dd[2] * dd[3]];
+    let total = dims[0] * dims[1] * dims[2] * dims[3];
+    for idx in 0..total {
+        let mut c = coords_of(dims, idx);
+        if c[var] + 1 >= dims[var] {
+            continue;
+        }
+        let mut c2 = c;
+        c2[var] += 1;
+        let idx2 = flat_index(dims, c2);
+        let out_idx = flat_index(&dd, c);
+        for r in 0..3 {
+            out[out_idx][r] = n * (data[idx2][r] - data[idx][r]);
+        }
+    }
+    (dd, out)
+}
+
+/// The E3/E3' constants `(L_0, L_1, J-hat, L_tau)` read off the control net.
+fn net_constants(dims: &[usize; 4], data: &[V3]) -> (f64, f64, f64, f64) {
+    let d = [
+        first_diff_max(dims, data, 0),
+        first_diff_max(dims, data, 1),
+        first_diff_max(dims, data, 2),
+        first_diff_max(dims, data, 3),
+    ];
+    let mut l0 = 0.0f64;
+    let mut jhat = 0.0f64;
+    for r in 0..3 {
+        l0 = l0.max(d[0][r] + d[1][r] + d[2][r] + d[3][r]);
+        for i in 0..4 {
+            jhat = jhat.max(d[i][r]);
+        }
+    }
+    let mut l1 = 0.0f64;
+    for i in 0..4 {
+        let (di, nd) = deriv_net(dims, data, i);
+        for r in 0..3 {
+            let mut s = 0.0;
+            for j in 0..4 {
+                s += first_diff_max(&di, &nd, j)[r];
+            }
+            l1 = l1.max(s);
+        }
+    }
+    let ltau = 36.0 * jhat * jhat * l1;
+    (l0, l1, jhat, ltau)
+}
+
+fn min_adjacent_distance(row: &VolumeRow, axis: usize) -> f64 {
+    let (r, c) = row_dims(row);
+    let mut m = f64::INFINITY;
+    if axis == 0 {
+        for i in 0..r.saturating_sub(1) {
+            for j in 0..c {
+                let a = row_rational_point(row, i, j);
+                let b = row_rational_point(row, i + 1, j);
+                m = m.min(norm3(sub3(a, b)));
+            }
+        }
+    } else {
+        for i in 0..r {
+            for j in 0..c.saturating_sub(1) {
+                let a = row_rational_point(row, i, j);
+                let b = row_rational_point(row, i, j + 1);
+                m = m.min(norm3(sub3(a, b)));
+            }
+        }
+    }
+    m
+}
+
+fn row_min_weight(row: &VolumeRow) -> f64 {
+    let mut m = f64::INFINITY;
+    for r in &row.weights {
+        for w in r {
+            m = m.min(*w);
+        }
+    }
+    m
+}
+
+/// The float 3x4 Jacobian `[X_A,u X_A,v -X_B,s -X_B,t]` columns at a point.
+fn jac_cols(a: &Patch, b: &Patch, w: V2, z: V2) -> [[f64; 3]; 4] {
+    [
+        du_point(a, w[0], w[1]),
+        dv_point(a, w[0], w[1]),
+        scale3(du_point(b, z[0], z[1]), -1.0),
+        scale3(dv_point(b, z[0], z[1]), -1.0),
+    ]
+}
+
+/// The signed cofactors `tau_k = (-1)^k det J_hat_k`.
+fn tau_of_cols(cols: [[f64; 3]; 4]) -> [f64; 4] {
+    let m = |c0: V3, c1: V3, c2: V3| {
+        det3([
+            [c0[0], c1[0], c2[0]],
+            [c0[1], c1[1], c2[1]],
+            [c0[2], c1[2], c2[2]],
+        ])
+    };
+    [
+        m(cols[1], cols[2], cols[3]),
+        -m(cols[0], cols[2], cols[3]),
+        m(cols[0], cols[1], cols[3]),
+        -m(cols[0], cols[1], cols[2]),
+    ]
+}
+
+fn eig_sym3_sorted(m: [[f64; 3]; 3]) -> [f64; 3] {
+    let mut a = m;
+    for _ in 0..60 {
+        let mut p = 0usize;
+        let mut q = 1usize;
+        let mut max = a[0][1].abs();
+        if a[0][2].abs() > max {
+            max = a[0][2].abs();
+            p = 0;
+            q = 2;
+        }
+        if a[1][2].abs() > max {
+            max = a[1][2].abs();
+            p = 1;
+            q = 2;
+        }
+        if max < 1.0e-300 {
+            break;
+        }
+        let theta = 0.5 * (a[q][q] - a[p][p]) / a[p][q];
+        let t = if theta >= 0.0 {
+            1.0 / (theta + (1.0 + theta * theta).sqrt())
+        } else {
+            -1.0 / (-theta + (1.0 + theta * theta).sqrt())
+        };
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+        let app = a[p][p];
+        let aqq = a[q][q];
+        let apq = a[p][q];
+        a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq;
+        a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+        for r in 0..3 {
+            if r != p && r != q {
+                let arp = a[r][p];
+                let arq = a[r][q];
+                a[r][p] = c * arp - s * arq;
+                a[p][r] = a[r][p];
+                a[r][q] = s * arp + c * arq;
+                a[q][r] = a[r][q];
+            }
+        }
+    }
+    let mut v = [a[0][0], a[1][1], a[2][2]];
+    v.sort_by(|x, y| y.partial_cmp(x).unwrap_or(std::cmp::Ordering::Equal));
+    v
+}
+
+/// The three singular values of the 3x4 Jacobian, sorted descending.
+fn jac_singulars(cols: [[f64; 3]; 4]) -> [f64; 3] {
+    let mut g = [[0.0f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            let mut s = 0.0;
+            for c in &cols {
+                s += c[i] * c[j];
+            }
+            g[i][j] = s;
+        }
+    }
+    let e = eig_sym3_sorted(g);
+    [
+        e[0].max(0.0).sqrt(),
+        e[1].max(0.0).sqrt(),
+        e[2].max(0.0).sqrt(),
+    ]
+}
+
+fn central_diff_hessian(p: &Patch, u: f64, v: f64, hu: f64, hv: f64) -> Option<[M22; 3]> {
+    let dup = du_point(p, u + hu, v);
+    let dum = du_point(p, u - hu, v);
+    let dvp = dv_point(p, u, v + hv);
+    let dvm = dv_point(p, u, v - hv);
+    let duv_p = du_point(p, u, v + hv);
+    let duv_m = du_point(p, u, v - hv);
+    Some(std::array::from_fn(|axis| {
+        let uu = (dup[axis] - dum[axis]) / (2.0 * hu);
+        let vv = (dvp[axis] - dvm[axis]) / (2.0 * hv);
+        let uv = (duv_p[axis] - duv_m[axis]) / (2.0 * hv);
+        if uu.is_finite() && uv.is_finite() && vv.is_finite() {
+            [[uu, uv], [uv, vv]]
+        } else {
+            [[f64::NAN; 2]; 2]
+        }
+    }))
+}
+
+fn hess_mid_restricted(p: &Patch, u: f64, v: f64) -> [M22; 3] {
+    let h = patch_hessian(p, pt(u), pt(v));
+    std::array::from_fn(|axis| {
+        [
+            [mid(h[axis][0][0]), mid(h[axis][0][1])],
+            [mid(h[axis][1][0]), mid(h[axis][1][1])],
+        ]
+    })
+}
+
+fn hess_mid_global(p: &Patch, u: f64, v: f64) -> [M22; 3] {
+    let h = patch_hessian_global(p, pt(u), pt(v));
+    std::array::from_fn(|axis| {
+        [
+            [mid(h[axis][0][0]), mid(h[axis][0][1])],
+            [mid(h[axis][1][0]), mid(h[axis][1][1])],
+        ]
+    })
+}
+
+fn rel_err(fd: f64, an: f64) -> f64 {
+    if !fd.is_finite() || !an.is_finite() {
+        return f64::NAN;
+    }
+    let denom = fd.abs().max(an.abs()).max(1.0e-300);
+    ((fd - an).abs() / denom).min(f64::INFINITY)
+}
+
+fn solve4(mut m: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
+    for col in 0..4 {
+        let mut piv = col;
+        let mut best = m[col][col].abs();
+        for r in (col + 1)..4 {
+            if m[r][col].abs() > best {
+                best = m[r][col].abs();
+                piv = r;
+            }
+        }
+        if best < 1.0e-300 || !best.is_finite() {
+            return None;
+        }
+        m.swap(col, piv);
+        b.swap(col, piv);
+        let d = m[col][col];
+        for r in 0..4 {
+            if r != col {
+                let f = m[r][col] / d;
+                if f != 0.0 {
+                    for c in col..4 {
+                        m[r][c] -= f * m[col][c];
+                    }
+                    b[r] -= f * b[col];
+                }
+            }
+        }
+    }
+    Some([
+        b[0] / m[0][0],
+        b[1] / m[1][1],
+        b[2] / m[2][2],
+        b[3] / m[3][3],
+    ])
+}
+
+/// The retained residual of the cleared map `G` (no division, E2).
+fn g_residual(dims: &[usize; 4], data: &[V3], x: [f64; 4]) -> f64 {
+    let g = eval_g(dims, data, x);
+    (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt()
+}
+
+/// Float Newton on the 4-D system `F(x) = [G(x); d.(x - x0)]` with derivatives
+/// taken from the E4 control-net differences of `G` (never `patch_hessian`).
+fn newton_on_g(
+    dims: &[usize; 4],
+    data: &[V3],
+    x0: [f64; 4],
+    d: [f64; 4],
+    iters: usize,
+    tol: f64,
+) -> (bool, Vec<f64>) {
+    let mut x = x0;
+    let dsec = |x: [f64; 4]| -> f64 {
+        d[0] * (x[0] - x0[0])
+            + d[1] * (x[1] - x0[1])
+            + d[2] * (x[2] - x0[2])
+            + d[3] * (x[3] - x0[3])
+    };
+    let mut traj = Vec::with_capacity(iters);
+    for _ in 0..iters {
+        let g = eval_g(dims, data, x);
+        let f = [g[0], g[1], g[2], dsec(x)];
+        let res = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2] + f[3] * f[3]).sqrt();
+        traj.push(res);
+        if res < tol {
+            return (true, traj);
+        }
+        let c0 = eval_dg(dims, data, x, 0);
+        let c1 = eval_dg(dims, data, x, 1);
+        let c2 = eval_dg(dims, data, x, 2);
+        let c3 = eval_dg(dims, data, x, 3);
+        let mut df = [[0.0f64; 4]; 4];
+        for r in 0..3 {
+            df[r] = [c0[r], c1[r], c2[r], c3[r]];
+        }
+        df[3] = d;
+        let Some(step) = solve4(df, f) else {
+            return (false, traj);
+        };
+        for i in 0..4 {
+            x[i] -= step[i];
+        }
+        if x.iter().any(|v| !v.is_finite()) {
+            return (false, traj);
+        }
+    }
+    (g_residual(dims, data, x) < tol, traj)
+}
+
+fn norm4(v: [f64; 4]) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + v[3] * v[3]).sqrt()
+}
+
+/// The near-contact grid points: those with a sign change of `q` nearby, else
+/// the smallest `|q| + angle`, taken 16 at a time in canonical (gy,gx) order.
+fn near_contact_points(rec: &P1Pair, take: usize) -> Vec<usize> {
+    let mut selected: Vec<(f64, usize)> = Vec::new();
+    for (idx, p) in rec.points.iter().enumerate() {
+        if !p.has_partner {
+            continue;
+        }
+        let gx = idx % GRID;
+        let gy = idx / GRID;
+        let sign_near =
+            (gx + 1 < GRID && rec.points[idx + 1].has_partner && rec.points[idx + 1].q * p.q < 0.0)
+                || (gy + 1 < GRID
+                    && rec.points[idx + GRID].has_partner
+                    && rec.points[idx + GRID].q * p.q < 0.0)
+                || (gx > 0 && rec.points[idx - 1].has_partner && rec.points[idx - 1].q * p.q < 0.0)
+                || (gy > 0
+                    && rec.points[idx - GRID].has_partner
+                    && rec.points[idx - GRID].q * p.q < 0.0);
+        let key = if sign_near {
+            p.q.abs() + p.angle
+        } else {
+            1.0e6 + p.q.abs() + p.angle
+        };
+        selected.push((key, idx));
+    }
+    selected.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.1.cmp(&b.1))
+    });
+    selected.into_iter().take(take).map(|(_, i)| i).collect()
+}
+
+fn rstar_verdict(r: f64, gate_width: f64) -> String {
+    if !r.is_finite() || r <= 0.0 {
+        return "unreachable".to_string();
+    }
+    if r >= gate_width {
+        return "certifiable-at-gate-depth".to_string();
+    }
+    let depth = 4.0 * (1.0 / r).log2();
+    format!("needs-depth-{}", depth.ceil() as i64)
+}
+
+/// Runs D1/D2/D3/D5 from the production dump in `dump_dir`, writing the CSVs.
+pub fn run_probe2(dump_dir: &Path, out_dir: &Path) -> Result<String, String> {
+    let rows_a = parse_rows(&read_text(&dump_dir.join("rows_a.txt"))?)?;
+    let rows_b = parse_rows(&read_text(&dump_dir.join("rows_b.txt"))?)?;
+    let cand_text = read_text(&dump_dir.join("candidates.txt"))?;
+    let mut ct = cand_text.split_whitespace();
+    let n: usize = ct
+        .next()
+        .ok_or("missing candidate count")?
+        .parse()
+        .map_err(|_| "bad count")?;
+    let mut cands: Vec<(u64, u64)> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let _cand: u64 = ct
+            .next()
+            .ok_or("missing candidate")?
+            .parse()
+            .map_err(|_| "bad candidate")?;
+        let ia: u64 = ct
+            .next()
+            .ok_or("missing ia")?
+            .parse()
+            .map_err(|_| "bad ia")?;
+        let ib: u64 = ct
+            .next()
+            .ok_or("missing ib")?
+            .parse()
+            .map_err(|_| "bad ib")?;
+        let _sep: u8 = ct
+            .next()
+            .ok_or("missing sep")?
+            .parse()
+            .map_err(|_| "bad sep")?;
+        let _sigma: f64 = ct
+            .next()
+            .ok_or("missing sigma")?
+            .parse()
+            .map_err(|_| "bad sigma")?;
+        let _adm: u8 = ct
+            .next()
+            .ok_or("missing admitted")?
+            .parse()
+            .map_err(|_| "bad admitted")?;
+        cands.push((ia, ib));
+    }
+
+    let a_patches: Vec<Option<Patch>> = rows_a.iter().map(to_patch).collect();
+    let b_patches: Vec<Option<Patch>> = rows_b.iter().map(to_patch).collect();
+    let a_boxes: Vec<(V3, V3)> = rows_a.iter().map(bbox_of_row).collect();
+
+    let mut d1_all = String::from(
+        "pair,side,cx,cy,u,v,deriv,comp,analytic_restricted,analytic_global,fd,fd_rich,rel_restricted,rel_global,restr_nan,global_nan,fd_nan\n",
+    );
+    let mut d1_by_pair: std::collections::BTreeMap<usize, String> =
+        std::collections::BTreeMap::new();
+    let mut d2 = String::from(
+        "pair,side,index,rows,cols,min_weight,span_u_dist,span_v_dist,bbox_diag,carrier,suspect\n",
+    );
+    let mut d3 = String::from(
+        "pair,class,tau_min,sigma3,L0,L1,Jhat,Ltau,rstar_way2,way2_verdict,way2_depth,rstar_way1_C10,L_eval_evaluator,Jnorm,way1_verdict,branch\n",
+    );
+    let mut d5 =
+        String::from("pair,start,cx,cy,u,v,converged,iters,final_res,res0,dir_kind,basin_h\n");
+    let gate_width = 0.457f64;
+
+    for &id in &PROBE2_PAIRS {
+        if id >= cands.len() {
+            continue;
+        }
+        let (ia, ib) = cands[id];
+        let (Some(a), Some(b)) = (
+            a_patches.get(ia as usize).and_then(|p| p.clone()),
+            b_patches.get(ib as usize).and_then(|p| p.clone()),
+        ) else {
+            continue;
+        };
+        let b_ctrl = control_points(&rows_b[ib as usize]);
+        let rec = p1_pair(id, ia, ib, &a, &b, &b_ctrl, a_boxes[ia as usize]);
+        let pts = near_contact_points(&rec, 16);
+
+        // ---- D2: one row per patch (A and B). ---------------------------
+        let (ra, ca) = row_dims(&rows_a[ia as usize]);
+        let (rb, cb) = row_dims(&rows_b[ib as usize]);
+        let diag_a = norm3(sub3(a_boxes[ia as usize].1, a_boxes[ia as usize].0));
+        let diag_b = norm3(sub3(
+            bbox_of_row(&rows_b[ib as usize]).1,
+            bbox_of_row(&rows_b[ib as usize]).0,
+        ));
+        for (side, row, idx, r, c, diag, sp) in [
+            (
+                "A",
+                &rows_a[ia as usize],
+                ia,
+                ra,
+                ca,
+                diag_a,
+                (1.0 / (ra - 1) as f64, 1.0 / (ca - 1) as f64),
+            ),
+            (
+                "B",
+                &rows_b[ib as usize],
+                ib,
+                rb,
+                cb,
+                diag_b,
+                (1.0 / (rb - 1) as f64, 1.0 / (cb - 1) as f64),
+            ),
+        ] {
+            let minw = row_min_weight(row);
+            let du = min_adjacent_distance(row, 0);
+            let dv = min_adjacent_distance(row, 1);
+            let tiny = du.min(dv) < 1.0e-6 * diag.max(1.0e-300);
+            let suspect = if !(minw > 0.0) {
+                "near-zero-weight"
+            } else if tiny {
+                "tiny-span"
+            } else if r > 4 || c > 4 {
+                "high-multiplicity"
+            } else {
+                "none-visible"
+            };
+            let _ = sp;
+            d2.push_str(&format!(
+                "{id},{side},{idx},{r},{c},{:.17e},{:.17e},{:.17e},{:.17e},spline_loft,{suspect}\n",
+                minw, du, dv, diag
+            ));
+        }
+
+        // ---- D3: the cleared control net. --------------------------------
+        let (dims, gnet) = build_g_net(&rows_a[ia as usize], &rows_b[ib as usize]);
+        let (l0, l1, jhat, ltau) = net_constants(&dims, &gnet);
+
+        let mut tau_min = f64::INFINITY;
+        let mut sigma3_min = f64::INFINITY;
+        let mut jnorm_max = 0.0f64;
+        let mut l_eval = 0.0f64;
+        let mut start_pts: Vec<(usize, usize, f64, f64, V2, V2, [f64; 4])> = Vec::new();
+        for &idx in &pts {
+            let p = &rec.points[idx];
+            let Some(z) = partner(rec.pmat, &a, &b, [p.u, p.v], &b_ctrl) else {
+                continue;
+            };
+            let cols = jac_cols(&a, &b, [p.u, p.v], z);
+            let tau = tau_of_cols(cols);
+            let tn = norm4(tau);
+            if tn.is_finite() {
+                tau_min = tau_min.min(tn);
+            }
+            let sv = jac_singulars(cols);
+            if sv[2].is_finite() {
+                sigma3_min = sigma3_min.min(sv[2]);
+            }
+            jnorm_max = jnorm_max.max(sv[0]);
+            let le = p.lambda1.abs().max(p.lambda2.abs());
+            if le.is_finite() {
+                l_eval = l_eval.max(le);
+            }
+            start_pts.push((
+                idx % GRID,
+                idx / GRID,
+                p.u,
+                p.v,
+                [p.u, p.v],
+                z,
+                [p.u, p.v, z[0], z[1]],
+            ));
+        }
+        if !tau_min.is_finite() {
+            tau_min = f64::NAN;
+        }
+        if !sigma3_min.is_finite() {
+            sigma3_min = f64::NAN;
+        }
+        let sig = sigma3_min.min(1.0);
+        let rstar_2 = if ltau.is_finite() && l1.is_finite() && ltau > 0.0 && l1 > 0.0 {
+            (tau_min / (3.0 * ltau)).min(sig / (20.0 * l1))
+        } else {
+            f64::NAN
+        };
+        let rstar_1 = if l_eval > 0.0 && jnorm_max > 0.0 && tau_min.is_finite() {
+            tau_min * tau_min / (10.0 * l_eval * jnorm_max)
+        } else {
+            f64::NAN
+        };
+        let v2 = rstar_verdict(rstar_2, gate_width);
+        let v1 = rstar_verdict(rstar_1, gate_width);
+        let way2_depth = if rstar_2.is_finite() && rstar_2 > 0.0 && rstar_2 < gate_width {
+            (4.0 * (1.0 / rstar_2).log2()).ceil() as i64
+        } else {
+            -1
+        };
+        let class = if id == 105 || id == 147 {
+            "105-class"
+        } else if id == 108 || id == 144 {
+            "108-class"
+        } else if id == 89 || id == 119 {
+            "89-class"
+        } else {
+            "control"
+        };
+        let way2_sane = rstar_2.is_finite() && rstar_2 > 1.0e-6 && rstar_2 <= 1.0e3;
+        let way1_sane = rstar_1.is_finite() && rstar_1 > 1.0e-6 && rstar_1 <= 1.0e3;
+        let branch = if way2_sane && !way1_sane {
+            "evaluator-bug"
+        } else if !way2_sane && !way1_sane {
+            "control-data-degenerate"
+        } else {
+            "sane"
+        };
+        d3.push_str(&format!(
+            "{id},{class},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{v2},{way2_depth},{:.17e},{:.17e},{:.17e},{v1},{branch}\n",
+            tau_min, sigma3_min, l0, l1, jhat, ltau, rstar_2, rstar_1, l_eval, jnorm_max
+        ));
+
+        // ---- D1: FD vs analytic second derivatives. ----------------------
+        d1_by_pair
+            .entry(id)
+            .or_insert_with(|| D1_HEADER.to_string());
+        let span_u = 1.0 / (row_dims(&rows_a[ia as usize]).0 - 1) as f64;
+        let span_v = 1.0 / (row_dims(&rows_a[ia as usize]).1 - 1) as f64;
+        let _ = (span_u, span_v);
+        for &idx in &pts {
+            let p = &rec.points[idx];
+            let (u, v) = (p.u, p.v);
+            for (side, patch) in [("A", &a), ("B", &b)] {
+                let (sr, sc) = if side == "A" {
+                    row_dims(&rows_a[ia as usize])
+                } else {
+                    row_dims(&rows_b[ib as usize])
+                };
+                let hu = 1.0e-4 / (sr - 1) as f64;
+                let hv = 1.0e-4 / (sc - 1) as f64;
+                let fd = central_diff_hessian(patch, u, v, hu, hv);
+                let fd2 = central_diff_hessian(patch, u, v, hu / 2.0, hv / 2.0);
+                let rest = hess_mid_restricted(patch, u, v);
+                let glob = hess_mid_global(patch, u, v);
+                let names = ["uu", "uv", "vv"];
+                for der in 0..3 {
+                    for comp in 0..3 {
+                        let fd_v = fd.map(|h| h[comp][der / 2][der % 2]).unwrap_or(f64::NAN);
+                        let fd2_v = fd2.map(|h| h[comp][der / 2][der % 2]).unwrap_or(f64::NAN);
+                        let fd_rich = if fd_v.is_finite() && fd2_v.is_finite() {
+                            fd2_v + (fd2_v - fd_v) / 99.0
+                        } else {
+                            f64::NAN
+                        };
+                        let an_r = rest[comp][der / 2][der % 2];
+                        let an_g = glob[comp][der / 2][der % 2];
+                        let rr = rel_err(fd_rich, an_r);
+                        let rg = rel_err(fd_rich, an_g);
+                        let nr = (!an_r.is_finite()) as u8;
+                        let ng = (!an_g.is_finite()) as u8;
+                        let nf = (!fd_rich.is_finite()) as u8;
+                        let cx = idx % GRID;
+                        let cy = idx / GRID;
+                        let dn = names[der];
+                        let row = format!(
+                            "{id},{side},{cx},{cy},{u:.6},{v:.6},{dn},{comp},{an_r:.17e},{an_g:.17e},{fd_v:.17e},{fd_rich:.17e},{rr:.6e},{rg:.6e},{nr},{ng},{nf}\n"
+                        );
+                        d1_all.push_str(&row);
+                        if let Some(entry) = d1_by_pair.get_mut(&id) {
+                            entry.push_str(&row);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- D5: Newton on G with E4 control-net derivatives. ------------
+        for (si, (cx, cy, u, v, _w, z, x0)) in start_pts.iter().enumerate() {
+            let cols_e = jac_cols(&a, &b, [*u, *v], *z);
+            let tau_e = tau_of_cols(cols_e);
+            let tn = norm4(tau_e);
+            let dir = if tn.is_finite() && tn > 0.0 {
+                [tau_e[0] / tn, tau_e[1] / tn, tau_e[2] / tn, tau_e[3] / tn]
+            } else {
+                [0.0, 0.0, 1.0, 0.0]
+            };
+            let (conv, traj) = newton_on_g(&dims, &gnet, *x0, dir, 20, 1.0e-12);
+            let res0 = traj.first().copied().unwrap_or(f64::NAN);
+            let final_res = traj.last().copied().unwrap_or(f64::NAN);
+            let mut basin_h = 0.0f64;
+            for &h in &[1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 1.0e-7, 1.0e-8] {
+                let mut xs = *x0;
+                xs[0] += h;
+                let (c, _) = newton_on_g(&dims, &gnet, xs, dir, 20, 1.0e-12);
+                if c {
+                    basin_h = h;
+                    break;
+                }
+            }
+            d5.push_str(&format!(
+                "{id},{si},{cx},{cy},{u:.6},{v:.6},{},{},{final_res:.6e},{res0:.6e},cofactor,{basin_h:.0e}\n",
+                conv as u8,
+                traj.len()
+            ));
+        }
+    }
+
+    write_file(&out_dir.join("d2_carriers.csv"), &d2);
+    write_file(&out_dir.join("d3_rstar.csv"), &d3);
+    write_file(&out_dir.join("d5_newton.csv"), &d5);
+    write_file(&out_dir.join("d1_probe2.csv"), &d1_all);
+    for (id, body) in &d1_by_pair {
+        write_file(&out_dir.join(format!("d1_{id}.csv")), body);
+    }
+    Ok(format!(
+        "probe2: pairs={} d1_rows={} d2_rows={} d3_rows={} d5_rows={}",
+        PROBE2_PAIRS.len(),
+        d1_all.lines().count() - 1,
+        d2.lines().count() - 1,
+        d3.lines().count() - 1,
+        d5.lines().count() - 1,
     ))
 }

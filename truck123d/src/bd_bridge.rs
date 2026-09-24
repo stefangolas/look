@@ -6969,6 +6969,30 @@ fn topo_probe_write_candidates(path: &std::path::Path, records: &[(u64, u64, boo
     let _ = std::fs::write(path, out);
 }
 
+/// TOPO-PROBE-2 D4: one routing line per seed leaf (diagnostic only, behind the
+/// probe flag). It records the candidate, the leaf ordinal and the consumer that
+/// handled the leaf. It never feeds back into the pipeline.
+pub fn topo_probe_record_leaf(candidate: usize, leaf: usize, consumer: &str) {
+    use std::io::Write;
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Some(dir) = topo_probe_out_dir() else {
+        return;
+    };
+    let path = dir.join("d4_routing.csv");
+    let _guard = LOCK.lock();
+    let header = !path.exists();
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        if header {
+            let _ = f.write_all(b"candidate,leaf,consumer\n");
+        }
+        let _ = writeln!(f, "{candidate},{leaf},{consumer}");
+    }
+}
+
 thread_local! {
     /// LP-E5-PAIR-CENSUS-PAR: the active per-pair `LOOK_TRACE` capture buffer.
     /// `Some` only for the duration of one candidate pair body on its rayon
@@ -19300,9 +19324,12 @@ pub mod membership {
             // solve, so most contact-candidate leaves never pay one.
             let leaves4 = leaf_boxes4(&leaves);
             let mut sign_leaf_excluded = 0usize;
+            let mut probe_leaf_ord = 0usize;
             let seeded = super::atlas_tangent_tube::characteristic::seed_pair_over_leaves(
                 &leaves4,
                 |leaf| {
+                    let this_leaf = probe_leaf_ord;
+                    probe_leaf_ord += 1;
                     // LP-L3-SIGN-TEST: the pair's cleared polynomial, restricted
                     // to the leaf, is scanned BEFORE the inclusion-residual
                     // exclusion and the face solve. A sign-definite component is
@@ -19319,6 +19346,13 @@ pub mod membership {
                                 component,
                                 bound,
                             ));
+                            if super::topo_probe_enabled() {
+                                super::topo_probe_record_leaf(
+                                    candidate_index,
+                                    this_leaf,
+                                    "sign-excluded",
+                                );
+                            }
                             return Ok(super::atlas_tangent_tube::characteristic::SeedSet {
                                 boundary: Vec::new(),
                                 critical: Vec::new(),
@@ -19330,12 +19364,22 @@ pub mod membership {
                     if let Some(empty) =
                         super::atlas_tangent_tube::characteristic::leaf_exclusion(&adapter, leaf)
                     {
+                        if super::topo_probe_enabled() {
+                            super::topo_probe_record_leaf(
+                                candidate_index,
+                                this_leaf,
+                                "leaf-excluded",
+                            );
+                        }
                         return Ok(empty);
                     }
                     // LP-W3-FACE-MEMO: `seed_pair_over_leaves` has installed
                     // the per-pair shared-face memo for this candidate pair, so
                     // an adjacent leaf sharing a hyperface replays the stored
                     // face solve through this unchanged `seed_pair` call.
+                    if super::topo_probe_enabled() {
+                        super::topo_probe_record_leaf(candidate_index, this_leaf, "seed_pair");
+                    }
                     super::atlas_tangent_tube::characteristic::seed_pair(
                         &adapter,
                         leaf,
