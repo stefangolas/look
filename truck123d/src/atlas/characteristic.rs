@@ -3573,6 +3573,533 @@ fn first_order_recurse(
 }
 
 // ---------------------------------------------------------------------------
+// TOPO-GATE-1 -- the recursive certified gate (E/T/R).
+//
+// The landed seed-local recursion (TOPO-5 / FIRST-1) refined a `Subdivide` leaf
+// by a fixed depth/child budget and handed every non-resolving exit to the
+// dovetail. TOPO-GATE-1 replaces that depth-driven persistence with the
+// spec-of-record's three-way terminal partition: E (a residual component
+// excludes zero), T (T1 holds and every face outcome of A3' is Empty or
+// Complete), and R (a cap -- h_min, N_max, a Tangential/Capped face, or a
+// multi-arc T leaf reclassified per judgement 7). Only R carries the direction
+// tag K(L) = {k : 0 in [M_k](L)}. The recursion splits by the validated split
+// (three candidate planes `m`, `m + w/8`, `m - w/8`, the first non-Tangential
+// wins, with shifted_split's root-dodging composed into the plane choice), so
+// the split plane's face solve is reused by both children (Lemma 3a). The
+// dovetail is never edited; an R leaf is the same node identity the landed
+// Unfinished partition carries.
+// ---------------------------------------------------------------------------
+
+/// TOPO-GATE-1: the outer budget of the recursive certified gate. `h_min` is
+/// the box-width floor and `n_max` the per-pair node ceiling (spec §4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RecursiveGateParams {
+    /// `h_min`: the box-width floor (default `2^-24`).
+    pub h_min: f64,
+    /// `N_max`: the per-pair node ceiling (default `2^16`).
+    pub n_max: usize,
+}
+
+impl Default for RecursiveGateParams {
+    fn default() -> Self {
+        RecursiveGateParams {
+            h_min: 2.0_f64.powi(-24),
+            n_max: 1usize << 16,
+        }
+    }
+}
+
+/// TOPO-GATE-1 / A3': the typed outcome of one boundary face in the gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateFaceClass {
+    /// Certified root-free: an exhaustive solve that certified no root.
+    Empty,
+    /// A complete certified root list.
+    Complete,
+    /// A face box where `F` may vanish and `[M_k]` contains zero.
+    Tangential,
+    /// The face solve's budget was exhausted (or a node was dropped at the
+    /// resolution floor), so the list is not certified complete.
+    Capped,
+}
+
+impl GateFaceClass {
+    /// Whether T2' admits this face (Empty or Complete only).
+    pub fn admits_trace(self) -> bool {
+        matches!(self, GateFaceClass::Empty | GateFaceClass::Complete)
+    }
+}
+
+/// TOPO-GATE-1: the three-way terminal verdict of a gate leaf.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateVerdict {
+    /// E: some residual component excludes zero.
+    Empty,
+    /// T: T1 holds and every face outcome is Empty or Complete.
+    Trace,
+    /// R: a cap fired; the leaf carries the direction tag `K(L)`.
+    Residual,
+}
+
+/// TOPO-GATE-1: one terminal leaf of the recursive certified gate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GateLeaf {
+    /// The canonical subdivision-tree identity of the leaf.
+    pub node: NodeKey,
+    /// The leaf box.
+    pub cell: Box4,
+    /// The terminal verdict.
+    pub verdict: GateVerdict,
+    /// `K(L)` for an R leaf: the minors `k` with `0 in [M_k](L)`.
+    pub tag: Vec<usize>,
+    /// The deduplicated certified boundary seeds of a T leaf.
+    pub seeds: Vec<BoundarySeed>,
+}
+
+/// TOPO-GATE-1: the gate-level census (the §7 observability instrument): the
+/// node count by verdict, the split classes, the face-cache usage and the
+/// smallest width reached (the empirical `h_T`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RecursiveGateCensus {
+    /// The popped nodes.
+    pub nodes: usize,
+    /// The boxes split (validated or fallback).
+    pub splits: usize,
+    /// The splits whose plane was certified non-Tangential.
+    pub validated_splits: usize,
+    /// The splits whose plane was shifted by shifted_split's root-dodging.
+    pub split_shifts: usize,
+    /// E leaves.
+    pub empty_leaves: usize,
+    /// T leaves.
+    pub trace_leaves: usize,
+    /// R leaves.
+    pub residual_leaves: usize,
+    /// R leaves fired by a Tangential face.
+    pub residual_tangential: usize,
+    /// R leaves fired by a Capped face.
+    pub residual_capped: usize,
+    /// R leaves fired by the `h_min` width floor.
+    pub residual_width: usize,
+    /// R leaves fired by the `N_max` node ceiling.
+    pub residual_nodes: usize,
+    /// R leaves reclassified from a multi-arc T leaf (judgement 7).
+    pub residual_multi_arc: usize,
+    /// Face classes observed: Empty.
+    pub face_empty: usize,
+    /// Face classes observed: Complete.
+    pub face_complete: usize,
+    /// Face classes observed: Tangential.
+    pub face_tangential: usize,
+    /// Face classes observed: Capped.
+    pub face_capped: usize,
+    /// Face solves performed (cache misses).
+    pub face_solves: usize,
+    /// Face solves replayed from the gate's split cache.
+    pub face_cache_hits: usize,
+    /// The deepest node reached.
+    pub max_depth: u32,
+    /// The smallest leaf width reached (the empirical `h_T`); `+inf` if none.
+    pub smallest_width: f64,
+    /// The terminal-leaf count per depth.
+    pub depth_histogram: Vec<usize>,
+}
+
+/// TOPO-GATE-1: the recursive certified gate's outcome: the terminal leaves in
+/// canonical stack order and the census that produced them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecursiveGateOutcome {
+    /// The E/T/R leaves in canonical order.
+    pub leaves: Vec<GateLeaf>,
+    /// The gate census.
+    pub census: RecursiveGateCensus,
+}
+
+/// TOPO-GATE-1: the gate's per-run split cache. The validated split solves the
+/// internal plane's face once; both children replay it (the spec's face reuse).
+#[derive(Debug, Default)]
+struct GateFaceCache {
+    entries: Vec<(FaceKey, FaceOutcome, FaceSolveCensus)>,
+}
+
+impl GateFaceCache {
+    /// The cached `(outcome, census)` of `key`, if this run already solved it.
+    fn lookup(&self, key: &FaceKey) -> Option<(FaceOutcome, FaceSolveCensus)> {
+        self.entries
+            .iter()
+            .find(|(cached, _, _)| cached.matches(key))
+            .map(|(_, outcome, census)| (outcome.clone(), *census))
+    }
+
+    /// Stores one solved face.
+    fn store(&mut self, key: FaceKey, outcome: FaceOutcome, census: FaceSolveCensus) {
+        self.entries.push((key, outcome, census));
+    }
+}
+
+/// TOPO-GATE-1: whether the denominator-cleared form is admissible on `cell`
+/// (both weight hulls certified strictly positive), mirroring `leaf_exclusion`.
+fn gate_cleared<P: CharacteristicPair>(pair: &P, cell: &Box4) -> bool {
+    !pair.unit_weight() && {
+        let (w1, w2) = pair.weights_interval(cell);
+        weight_certified_positive(w1) && weight_certified_positive(w2)
+    }
+}
+
+/// TOPO-GATE-1 / E(L): whether some residual component excludes zero over the
+/// box, through the cleared polynomial when it is admissible (Lemma 8).
+pub fn gate_empty<P: CharacteristicPair>(pair: &P, cell: &Box4) -> bool {
+    let residual = if gate_cleared(pair, cell) {
+        pair.cleared_residual_interval(cell)
+    } else {
+        pair.residual_interval(cell)
+    };
+    residual
+        .iter()
+        .any(|component| !iv_contains_zero(*component))
+}
+
+/// TOPO-GATE-1: the interval minors `[M_k]` over the box, through the cleared
+/// Jacobian when it is admissible (the same zero set and sign per Lemma 8).
+fn gate_minors<P: CharacteristicPair>(pair: &P, cell: &Box4) -> [Interval; 4] {
+    let jacobian = if gate_cleared(pair, cell) {
+        pair.cleared_jacobian(cell)
+    } else {
+        pair.jacobian(cell)
+    };
+    tau_star_interval(&jacobian)
+}
+
+/// TOPO-GATE-1 / T1(L): whether some minor excludes zero over the box.
+pub fn gate_t1<P: CharacteristicPair>(pair: &P, cell: &Box4) -> bool {
+    gate_minors(pair, cell)
+        .iter()
+        .any(|minor| !iv_contains_zero(*minor))
+}
+
+/// TOPO-GATE-1: the R-leaf direction tag `K(L) = {k : 0 in [M_k](L)}`.
+pub fn gate_tag<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Vec<usize> {
+    gate_minors(pair, cell)
+        .iter()
+        .enumerate()
+        .filter_map(|(k, minor)| iv_contains_zero(*minor).then_some(k))
+        .collect()
+}
+
+/// TOPO-GATE-1: A3' classification of one solved face.
+fn gate_classify(outcome: &FaceOutcome, census: &FaceSolveCensus) -> GateFaceClass {
+    if census.interval_capped > 0 {
+        return GateFaceClass::Capped;
+    }
+    if outcome.nontransverse {
+        return GateFaceClass::Tangential;
+    }
+    if !outcome.roots.is_empty() {
+        return GateFaceClass::Complete;
+    }
+    if census.nodes_dropped_at_floor == 0 {
+        GateFaceClass::Empty
+    } else {
+        GateFaceClass::Capped
+    }
+}
+
+/// TOPO-GATE-1: one face class and its certified roots through the gate cache.
+fn gate_face_class<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    axis: usize,
+    fixed: f64,
+    config: CharacteristicConfig,
+    cache: &mut GateFaceCache,
+    census: &mut RecursiveGateCensus,
+) -> (GateFaceClass, Vec<FaceRoot>) {
+    let key = FaceKey::of(axis, cell, fixed);
+    if let Some((outcome, face_census)) = cache.lookup(&key) {
+        census.face_cache_hits += 1;
+        let class = gate_classify(&outcome, &face_census);
+        return (class, outcome.roots);
+    }
+    let (outcome, face_census, _hit, _active) = solve_face_active(pair, cell, axis, fixed, config);
+    census.face_solves += 1;
+    let class = gate_classify(&outcome, &face_census);
+    cache.store(key, outcome.clone(), face_census);
+    (class, outcome.roots)
+}
+
+/// TOPO-GATE-1: the eight face classes of `cell` and the certified roots they
+/// carry, in canonical face order.
+fn gate_faces<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+    cache: &mut GateFaceCache,
+    census: &mut RecursiveGateCensus,
+) -> ([GateFaceClass; 8], Vec<BoundarySeed>) {
+    let mut classes = [GateFaceClass::Empty; 8];
+    let mut roots = Vec::new();
+    for face in 0..8usize {
+        let axis = face / 2;
+        let side = face % 2;
+        let fixed = if side == 0 {
+            cell[axis][0]
+        } else {
+            cell[axis][1]
+        };
+        let (class, face_roots) = gate_face_class(pair, cell, axis, fixed, config, cache, census);
+        match class {
+            GateFaceClass::Empty => census.face_empty += 1,
+            GateFaceClass::Complete => census.face_complete += 1,
+            GateFaceClass::Tangential => census.face_tangential += 1,
+            GateFaceClass::Capped => census.face_capped += 1,
+        }
+        classes[face] = class;
+        for root in face_roots {
+            roots.push(BoundarySeed {
+                face,
+                point: root.point,
+                domain: root.domain,
+                edge_corner: false,
+            });
+        }
+    }
+    (classes, roots)
+}
+
+/// TOPO-GATE-1: deduplicate a T leaf's certified roots by enclosure
+/// intersection (the ledger's once-only seed record).
+fn gate_dedup_seeds(raw: Vec<BoundarySeed>) -> Vec<BoundarySeed> {
+    let mut seeds: Vec<BoundarySeed> = Vec::new();
+    for seed in raw {
+        if seeds
+            .iter()
+            .any(|existing| enclosures_intersect(&existing.domain, &seed.domain))
+        {
+            continue;
+        }
+        seeds.push(seed);
+    }
+    seeds
+}
+
+/// TOPO-GATE-1: the validated split. The canonical widest axis is cut at the
+/// first of `m`, `m + w/8`, `m - w/8` whose internal face outcome is not
+/// Tangential and which keeps every certified root box whole; when no candidate
+/// qualifies, the landed `shifted_split` root-dodging is the fallback. Returns
+/// the two children, whether the landed shift fired, and whether a candidate
+/// plane was validated.
+fn gate_validated_split<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    roots: &[Box4],
+    config: CharacteristicConfig,
+    cache: &mut GateFaceCache,
+    census: &mut RecursiveGateCensus,
+) -> (Box4, Box4, bool, bool) {
+    let axis = widest_axis4(cell);
+    let (lo, hi) = (cell[axis][0], cell[axis][1]);
+    let width = hi - lo;
+    let midpoint = iv_mid(cell[axis]);
+    for cut in [midpoint, lo + 0.625 * width, lo + 0.375 * width] {
+        if cut <= lo || cut >= hi {
+            continue;
+        }
+        if roots.iter().any(|root| root_straddles(root, axis, cut)) {
+            continue;
+        }
+        let (class, _roots) = gate_face_class(pair, cell, axis, cut, config, cache, census);
+        if class != GateFaceClass::Tangential {
+            let (low, high) = split_axis(cell, axis, cut);
+            return (low, high, false, true);
+        }
+    }
+    let (low, high, shifted) = shifted_split(cell, roots);
+    (low, high, shifted, false)
+}
+
+/// TOPO-GATE-1: appends one terminal leaf, recording its depth in the census
+/// histogram.
+fn gate_push_leaf(leaves: &mut Vec<GateLeaf>, census: &mut RecursiveGateCensus, leaf: GateLeaf) {
+    let depth = leaf.node.depth as usize;
+    if census.depth_histogram.len() <= depth {
+        census.depth_histogram.resize(depth + 1, 0);
+    }
+    census.depth_histogram[depth] += 1;
+    leaves.push(leaf);
+}
+
+/// TOPO-GATE-1: the recursive certified gate. The amended DFS of spec §4: pop a
+/// box, test E, then T (T1 and all eight faces Empty/Complete), then route to R
+/// on a Tangential/Capped face or the `h_min`/`N_max` cap, else split by the
+/// validated split. T leaves with more than two certified seeds are
+/// reclassified R (judgement 7's multi-arc default). The canonical stack order
+/// pushes the low child before the high child; the canonical direction order is
+/// never changed here (C1: the budget binds to the canonical direction
+/// identity, and the R tag is the advisory direction census the seam consumes).
+pub fn recursive_certified_gate<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+    params: RecursiveGateParams,
+) -> RecursiveGateOutcome {
+    let mut census = RecursiveGateCensus {
+        smallest_width: f64::INFINITY,
+        ..RecursiveGateCensus::default()
+    };
+    let mut leaves: Vec<GateLeaf> = Vec::new();
+    let mut cache = GateFaceCache::default();
+    let mut stack: Vec<(NodeKey, Box4)> = vec![(NodeKey::root(), *cell)];
+    while let Some((node, box_)) = stack.pop() {
+        census.nodes += 1;
+        let width = box_width4(&box_);
+        if width < census.smallest_width {
+            census.smallest_width = width;
+        }
+        if node.depth > census.max_depth {
+            census.max_depth = node.depth;
+        }
+        if gate_empty(pair, &box_) {
+            census.empty_leaves += 1;
+            gate_push_leaf(
+                &mut leaves,
+                &mut census,
+                GateLeaf {
+                    node,
+                    cell: box_,
+                    verdict: GateVerdict::Empty,
+                    tag: Vec::new(),
+                    seeds: Vec::new(),
+                },
+            );
+            continue;
+        }
+        let (classes, roots) = gate_faces(pair, &box_, config, &mut cache, &mut census);
+        let t1 = gate_t1(pair, &box_);
+        if t1 && classes.iter().all(|class| class.admits_trace()) {
+            let seeds = gate_dedup_seeds(roots);
+            if seeds.is_empty() {
+                census.empty_leaves += 1;
+                gate_push_leaf(
+                    &mut leaves,
+                    &mut census,
+                    GateLeaf {
+                        node,
+                        cell: box_,
+                        verdict: GateVerdict::Empty,
+                        tag: Vec::new(),
+                        seeds: Vec::new(),
+                    },
+                );
+            } else if seeds.len() <= 2 {
+                census.trace_leaves += 1;
+                gate_push_leaf(
+                    &mut leaves,
+                    &mut census,
+                    GateLeaf {
+                        node,
+                        cell: box_,
+                        verdict: GateVerdict::Trace,
+                        tag: Vec::new(),
+                        seeds,
+                    },
+                );
+            } else {
+                census.residual_multi_arc += 1;
+                gate_residual(pair, node, box_, &mut leaves, &mut census);
+            }
+            continue;
+        }
+        if classes
+            .iter()
+            .any(|class| matches!(class, GateFaceClass::Tangential))
+        {
+            census.residual_tangential += 1;
+            gate_residual(pair, node, box_, &mut leaves, &mut census);
+            continue;
+        }
+        if classes
+            .iter()
+            .any(|class| matches!(class, GateFaceClass::Capped))
+        {
+            census.residual_capped += 1;
+            gate_residual(pair, node, box_, &mut leaves, &mut census);
+            continue;
+        }
+        if width <= params.h_min {
+            census.residual_width += 1;
+            gate_residual(pair, node, box_, &mut leaves, &mut census);
+            continue;
+        }
+        if census.nodes >= params.n_max {
+            census.residual_nodes += 1;
+            gate_residual(pair, node, box_, &mut leaves, &mut census);
+            continue;
+        }
+        let root_boxes: Vec<Box4> = roots.iter().map(|seed| seed.domain).collect();
+        let (low, high, shifted, validated) =
+            gate_validated_split(pair, &box_, &root_boxes, config, &mut cache, &mut census);
+        census.splits += 1;
+        if validated {
+            census.validated_splits += 1;
+        }
+        if shifted {
+            census.split_shifts += 1;
+        }
+        stack.push((node.child(false), low));
+        stack.push((node.child(true), high));
+    }
+    if !census.smallest_width.is_finite() {
+        census.smallest_width = 0.0;
+    }
+    RecursiveGateOutcome { leaves, census }
+}
+
+/// TOPO-GATE-1: records one R leaf with its direction tag `K(L)`.
+fn gate_residual<P: CharacteristicPair>(
+    pair: &P,
+    node: NodeKey,
+    cell: Box4,
+    leaves: &mut Vec<GateLeaf>,
+    census: &mut RecursiveGateCensus,
+) {
+    let tag = gate_tag(pair, &cell);
+    census.residual_leaves += 1;
+    gate_push_leaf(
+        leaves,
+        census,
+        GateLeaf {
+            node,
+            cell,
+            verdict: GateVerdict::Residual,
+            tag,
+            seeds: Vec::new(),
+        },
+    );
+}
+
+/// TOPO-GATE-1 / obligation O8: the unclipped residual certificate box for
+/// `S_{e_k}`. The box is centred at the proposal `point` and is allowed to
+/// cross the leaf's faces; it is clipped only to the margin-extended pair cell
+/// (the same `face_margin` device the face solves use), never to the leaf.
+pub fn residual_box_around(
+    point: &Point4,
+    radius: f64,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> Option<Box4> {
+    let mut domain = [degenerate(0.0); 4];
+    for axis in 0..4 {
+        let lo = (point[axis] - radius).max(cell[axis][0] - config.face_margin);
+        let hi = (point[axis] + radius).min(cell[axis][1] + config.face_margin);
+        if lo > hi {
+            return None;
+        }
+        domain[axis] = [lo, hi];
+    }
+    Some(domain)
+}
+
+// ---------------------------------------------------------------------------
 // The boundary face solve.
 // ---------------------------------------------------------------------------
 

@@ -211,3 +211,19 @@ trial order only.
 
 Fact 0 ↔ `tau_star_*`; ψ_{e_k} = (−1)^k M_k ↔ the height functional; Lemma 8 ↔
 `cleared_residual_interval`. Probe evidence: probe_out/2026-09-23/REPORT.md.
+
+## 11. TOPO-GATE-1 implementation note
+
+The gate device of §4 and obligation O8 are implemented in
+`truck123d/src/atlas/characteristic.rs`: `recursive_certified_gate` (the
+amended DFS, E/T/R with `GateVerdict`, the validated split over the planes
+`m`, `m + w/8`, `m − w/8` with the `shifted_split` root-dodging composed in,
+the split-plane face cache, and the K(L) tag for R leaves), the four-way
+`GateFaceClass` derived from the A3′ `FaceOutcome`, the T-leaf reclassification
+R for multi-arc leaves, and `residual_box_around` (the O8 box centred at the
+proposal, crossing leaf faces, clipped only to the `face_margin`-extended pair
+cell). The required suite `truck123d/tests/lp_gate1_recursive.rs` drives the
+fixtures of done-when 2. The dovetail is unchanged; an R leaf re-enters it
+through the existing `interior_critical_seeds` interface. Production wiring
+into the SCT `Subdivide` seam, the intra-pair per-phase timers, and the
+done-when 3 acceptance census are not part of this landing.
