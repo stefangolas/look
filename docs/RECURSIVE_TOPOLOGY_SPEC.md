@@ -325,6 +325,20 @@ A fixed finite candidate list, such as $\{m,m\pm w/8\}$, can fail whenever $|\ma
 
 A Milnor–Thom/Bézout bound on $|\mathrm{Bad}_k|$ exists: $G$ has total degree 12 and $\tau_k$ total degree ≤ 33. It is finite but not practically useful.
 
+Implementation note (TOPO-S1-DODGE, landed). The kernel dodge
+(`gate_validated_split` in `truck123d/src/atlas/characteristic.rs`) now uses the
+dense middle-half sequence $m, m\pm w/8, m\pm w/16, m\pm 3w/16, \dots$ capped at
+16 candidates, evaluated dovetailed with per-candidate node budgets growing by
+$4\times$ from the landed face budget and a total dodge cap of $8\times$ that
+budget; exceeding the cap is the typed `dodge_budget` refusal, never a hang. A
+candidate is accepted only when its `FaceSolve` certifies (Empty or Complete)
+and, per the G1 compose-order note (pre-made judgement 2), even when it cuts a
+certified root box — the landed `shifted_split` root-dodging applies only when
+no candidate certifies, not to rejecting candidates. Every gate leaf emits
+exactly one G3 verdict record at the single `gate_push_leaf` site; a candidate
+with a broad-phase contact leaf but `nodes = 0` is a typed `totality_violation`.
+The 89/119 wiring gap is named, not repaired, by this packet.
+
 ### S2. Direction lemma: what the choice of $d$ buys
 
 Lemma S2. Let $X$ have center $c$ and width $w$.

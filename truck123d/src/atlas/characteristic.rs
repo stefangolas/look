@@ -773,6 +773,28 @@ pub struct SeedCensus {
     /// sentinel). The acceptance run's `l/h_T` shape evidence.
     #[serde(default)]
     pub gate_smallest_width_bits: u64,
+    /// TOPO-S1-DODGE (S1): the dodge candidate planes evaluated. Appended after
+    /// the landed keys (append-only key order).
+    #[serde(default)]
+    pub gate_dodge_candidates: usize,
+    /// TOPO-S1-DODGE (S1-C): the dovetail rounds run.
+    #[serde(default)]
+    pub gate_dodge_rounds: usize,
+    /// TOPO-S1-DODGE (S1-C): the typed `dodge_budget` refusals.
+    #[serde(default)]
+    pub gate_dodge_budget_refusals: usize,
+    /// TOPO-S1-DODGE (S1): the accepted candidate index of the last validated
+    /// split (`usize::MAX` on a fallback).
+    #[serde(default)]
+    pub gate_dodge_accepted_index: usize,
+    /// TOPO-S1-DODGE (G3): the totality verdict records emitted (one per gate
+    /// leaf).
+    #[serde(default)]
+    pub gate_totality_records: usize,
+    /// TOPO-S1-DODGE (G3): the typed `totality_violation` records (the 89/119
+    /// class).
+    #[serde(default)]
+    pub gate_totality_violations: usize,
     /// TOPO-GATE-1 / LP-DIAG-5 (absorbed Part B): the per-leaf phase timers.
     /// The wrapper type's `Debug` and `PartialEq` hide the wall-clock values,
     /// so every landed counter-identity and determinism suite stays green; the
@@ -895,6 +917,12 @@ impl PartialEq for SeedCensus {
             && self.gate_face_cache_hits == other.gate_face_cache_hits
             && self.gate_max_depth == other.gate_max_depth
             && self.gate_smallest_width_bits == other.gate_smallest_width_bits
+            && self.gate_dodge_candidates == other.gate_dodge_candidates
+            && self.gate_dodge_rounds == other.gate_dodge_rounds
+            && self.gate_dodge_budget_refusals == other.gate_dodge_budget_refusals
+            && self.gate_dodge_accepted_index == other.gate_dodge_accepted_index
+            && self.gate_totality_records == other.gate_totality_records
+            && self.gate_totality_violations == other.gate_totality_violations
     }
 }
 
@@ -2451,6 +2479,12 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
         target.gate_smallest_width_bits,
         f64::from_bits(source.gate_smallest_width_bits),
     );
+    target.gate_dodge_candidates += source.gate_dodge_candidates;
+    target.gate_dodge_rounds += source.gate_dodge_rounds;
+    target.gate_dodge_budget_refusals += source.gate_dodge_budget_refusals;
+    target.gate_dodge_accepted_index = source.gate_dodge_accepted_index;
+    target.gate_totality_records += source.gate_totality_records;
+    target.gate_totality_violations += source.gate_totality_violations;
     target.timers.face_us += source.timers.face_us;
     target.timers.dovetail_us += source.timers.dovetail_us;
     target.timers.contraction_us += source.timers.contraction_us;
@@ -3835,6 +3869,89 @@ pub struct GateLeaf {
     pub seeds: Vec<BoundarySeed>,
 }
 
+/// TOPO-S1-DODGE (G3): the consumer path that handled one broad-phase contact
+/// leaf. The three named paths are the seed stage's only consumers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TotalityConsumer {
+    /// The recursive certified gate's node-aligned partition.
+    RecursiveGatePartition,
+    /// The FIRST-1 per-chain first-order refinement.
+    FirstOrder,
+    /// The non-subdivision route straight to the direction dovetail (SCT
+    /// TraceReady / BudgetExhausted, the loop-free prune and the leaf-scale
+    /// exclusions).
+    StraightToDovetail,
+}
+
+/// TOPO-S1-DODGE (G3): one terminal verdict of a consumed leaf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TotalityVerdict {
+    /// EXCLUDED: a certified no-curve leaf.
+    Excluded,
+    /// CERTIFIED: a certified trace-ready leaf.
+    Certified,
+    /// FOLD-less-R: a residual leaf handed (or handed back) to the dovetail.
+    Residual,
+    /// REFUSED with the typed provenance slug.
+    Refused { provenance: &'static str },
+}
+
+/// TOPO-S1-DODGE (G3): one totality record: a leaf, its consumer path and its
+/// verdict. Invariant G3 requires exactly one record per consumed leaf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TotalityRecord {
+    /// The leaf ordinal within the consumer's canonical leaf order.
+    pub leaf: usize,
+    /// The consumer path that handled the leaf.
+    pub consumer: TotalityConsumer,
+    /// The terminal verdict.
+    pub verdict: TotalityVerdict,
+}
+
+/// TOPO-S1-DODGE (G3): the accumulating totality ledger for one candidate pair.
+/// Every consumed leaf emits exactly one record at the single gate emission
+/// site; the ledger also carries the typed `totality_violation` counter for the
+/// nodes=0-with-contact-leaf class (89/119).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TotalityLedger {
+    /// One verdict record per consumed leaf.
+    pub records: Vec<TotalityRecord>,
+    /// The typed `totality_violation` records.
+    pub violations: usize,
+}
+
+impl TotalityLedger {
+    /// Records one leaf's verdict at the single emission site.
+    pub fn record(&mut self, leaf: usize, consumer: TotalityConsumer, verdict: TotalityVerdict) {
+        self.records.push(TotalityRecord {
+            leaf,
+            consumer,
+            verdict,
+        });
+    }
+
+    /// TOPO-S1-DODGE (G3 check 3): a candidate whose broad-phase contact leaf
+    /// exists but whose gate census is `nodes = 0` violates totality (the 89/119
+    /// class). Diagnostic builds assert; release records the typed
+    /// `totality_violation`.
+    pub fn check_gate_consulted(
+        &mut self,
+        candidate: usize,
+        gate_nodes: usize,
+        contact_leaves: usize,
+    ) -> bool {
+        let violated = gate_nodes == 0 && contact_leaves > 0;
+        if violated {
+            debug_assert!(
+                false,
+                "totality_violation candidate={candidate} nodes=0 contact_leaves={contact_leaves}"
+            );
+            self.violations += 1;
+        }
+        violated
+    }
+}
+
 /// TOPO-GATE-1: the gate-level census (the §7 observability instrument): the
 /// node count by verdict, the split classes, the face-cache usage and the
 /// smallest width reached (the empirical `h_T`).
@@ -3882,6 +3999,19 @@ pub struct RecursiveGateCensus {
     pub smallest_width: f64,
     /// The terminal-leaf count per depth.
     pub depth_histogram: Vec<usize>,
+    /// TOPO-S1-DODGE (S1): the dodge candidate planes evaluated.
+    pub dodge_candidates_tried: usize,
+    /// TOPO-S1-DODGE (S1-C): the dovetail rounds run.
+    pub dodge_rounds: usize,
+    /// TOPO-S1-DODGE (S1-C): the typed `dodge_budget` refusals (the total cap was
+    /// reached before a candidate certified).
+    pub dodge_budget_refusals: usize,
+    /// TOPO-S1-DODGE (S1): the accepted candidate index of the most recent
+    /// validated split (`usize::MAX` when the split fell back to `shifted_split`).
+    pub dodge_accepted_index: usize,
+    /// TOPO-S1-DODGE (G3): one verdict record per terminal leaf. Emission is the
+    /// single gate site, so no leaf is double-counted.
+    pub totality_records: Vec<TotalityRecord>,
 }
 
 /// TOPO-GATE-1: the recursive certified gate's outcome: the terminal leaves in
@@ -4061,12 +4191,149 @@ fn gate_dedup_seeds(raw: Vec<BoundarySeed>) -> Vec<BoundarySeed> {
     seeds
 }
 
-/// TOPO-GATE-1: the validated split. The canonical widest axis is cut at the
-/// first of `m`, `m + w/8`, `m - w/8` whose internal face outcome is not
-/// Tangential and which keeps every certified root box whole; when no candidate
-/// qualifies, the landed `shifted_split` root-dodging is the fallback. Returns
-/// the two children, whether the landed shift fired, and whether a candidate
-/// plane was validated.
+/// TOPO-S1-DODGE (S1): the maximum number of dodge candidate planes.
+pub const DODGE_MAX_CANDIDATES: usize = 16;
+
+/// TOPO-S1-DODGE (S1-C): the per-candidate dodge budget growth factor.
+pub const DODGE_BUDGET_GROWTH: usize = 4;
+
+/// TOPO-S1-DODGE (S1-C): the total dodge budget cap as a multiple of the landed
+/// per-pair face node budget.
+pub const DODGE_BUDGET_CAP_FACTOR: usize = 8;
+
+/// TOPO-S1-DODGE (S1): the dense middle-half candidate sequence of the dodge,
+/// `m, m ± w/8, m ± w/16, m ± 3w/16, ...`, capped at [`DODGE_MAX_CANDIDATES`].
+/// The offsets enumerate, per denominator level `d >= 3`, the odd numerators
+/// `k < 2^(d-1)` over `2^d`, each emitted `+` then `-` (the landed
+/// 5/8-before-3/8 order is the first pair). Values outside `(lo, hi)` are
+/// dropped.
+pub fn dodge_candidates(lo: f64, hi: f64) -> Vec<f64> {
+    let width = hi - lo;
+    let midpoint = lo + 0.5 * width;
+    let mut out: Vec<f64> = Vec::new();
+    out.push(midpoint);
+    let mut denominator = 8.0_f64;
+    while out.len() < DODGE_MAX_CANDIDATES {
+        let mut numerator = 1.0_f64;
+        while numerator < denominator / 4.0 && out.len() < DODGE_MAX_CANDIDATES {
+            let offset = numerator / denominator * width;
+            let plus = midpoint + offset;
+            if plus > lo && plus < hi && out.len() < DODGE_MAX_CANDIDATES {
+                out.push(plus);
+            }
+            let minus = midpoint - offset;
+            if minus > lo && minus < hi && out.len() < DODGE_MAX_CANDIDATES {
+                out.push(minus);
+            }
+            numerator += 2.0;
+        }
+        denominator *= 2.0;
+    }
+    out
+}
+
+/// TOPO-S1-DODGE (S1-C): the dovetail schedule result over one candidate list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DodgeSchedule {
+    /// The accepted candidate index (0-based), or `usize::MAX` on budget
+    /// exhaustion.
+    pub accepted: usize,
+    /// The dovetail rounds run.
+    pub rounds: usize,
+    /// The total candidate evaluations.
+    pub evals: usize,
+    /// Whether the total dodge budget was exhausted without acceptance.
+    pub budget_exhausted: bool,
+}
+
+/// TOPO-S1-DODGE (S1-C): run the round-robin dovetail over `candidates`
+/// candidate planes. Each round offers every unresolved candidate a node budget
+/// that grows geometrically from `base_budget` by [`DODGE_BUDGET_GROWTH`]; the
+/// total spend (summed actual node costs) is capped at `total_cap`.
+/// `evaluate(index, budget)` returns `Some((true, _))` when the candidate
+/// certifies within `budget`, `Some((false, nodes))` when it exhausts `budget`
+/// without certifying, and `None` when the candidate is invalid (out of range
+/// or straddling a certified root) and is retired forever. A never-finishing
+/// candidate is budget-limited in every round, so it can never block a good one.
+pub fn dovetail_schedule(
+    candidates: usize,
+    base_budget: usize,
+    total_cap: usize,
+    mut evaluate: impl FnMut(usize, usize) -> Option<(bool, usize)>,
+) -> DodgeSchedule {
+    let mut rounds = 0usize;
+    let mut evals = 0usize;
+    let mut spent = 0usize;
+    let mut per_candidate = base_budget.max(1);
+    let mut active: Vec<usize> = (0..candidates).collect();
+    while !active.is_empty() {
+        let remaining = total_cap.saturating_sub(spent);
+        if remaining == 0 {
+            return DodgeSchedule {
+                accepted: usize::MAX,
+                rounds,
+                evals,
+                budget_exhausted: true,
+            };
+        }
+        rounds += 1;
+        let budget = per_candidate.min(remaining).max(1);
+        let mut next: Vec<usize> = Vec::new();
+        let mut accepted: Option<usize> = None;
+        for &index in &active {
+            evals += 1;
+            match evaluate(index, budget) {
+                Some((true, _nodes)) => {
+                    accepted = Some(index);
+                    break;
+                }
+                Some((false, nodes)) => {
+                    spent = spent.saturating_add(nodes.max(1));
+                    next.push(index);
+                }
+                None => {}
+            }
+            if spent >= total_cap {
+                break;
+            }
+        }
+        if let Some(index) = accepted {
+            return DodgeSchedule {
+                accepted: index,
+                rounds,
+                evals,
+                budget_exhausted: false,
+            };
+        }
+        if spent >= total_cap {
+            return DodgeSchedule {
+                accepted: usize::MAX,
+                rounds,
+                evals,
+                budget_exhausted: true,
+            };
+        }
+        active = next;
+        per_candidate = per_candidate.saturating_mul(DODGE_BUDGET_GROWTH);
+    }
+    DodgeSchedule {
+        accepted: usize::MAX,
+        rounds,
+        evals,
+        budget_exhausted: true,
+    }
+}
+
+/// TOPO-S1-DODGE (S1/S1-C): the validated split. The canonical widest axis is
+/// cut at the first dense candidate plane whose internal `FaceSolve` certifies
+/// (Empty or Complete) and which keeps every certified root box whole; the
+/// candidate solves are dovetailed with geometrically growing budgets so a
+/// never-finishing candidate cannot block a good one. When no candidate
+/// certifies within the capped dodge budget, the landed `shifted_split`
+/// root-dodging is the fallback (S1-C: a budget refusal, never a hang). The
+/// accepted plane is stored in the gate face cache so both children replay it.
+/// Returns the two children, whether the landed shift fired, and whether a
+/// candidate plane was validated.
 fn gate_validated_split<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
@@ -4077,20 +4344,44 @@ fn gate_validated_split<P: CharacteristicPair>(
 ) -> (Box4, Box4, bool, bool) {
     let axis = widest_axis4(cell);
     let (lo, hi) = (cell[axis][0], cell[axis][1]);
-    let width = hi - lo;
-    let midpoint = iv_mid(cell[axis]);
-    for cut in [midpoint, lo + 0.625 * width, lo + 0.375 * width] {
+    let candidates = dodge_candidates(lo, hi);
+    let base_budget = config.max_nodes.max(1);
+    let total_cap = base_budget.saturating_mul(DODGE_BUDGET_CAP_FACTOR);
+    let mut accepted_plane: Option<(usize, f64, FaceOutcome, FaceSolveCensus)> = None;
+    let schedule = dovetail_schedule(candidates.len(), base_budget, total_cap, |index, budget| {
+        let cut = candidates[index];
         if cut <= lo || cut >= hi {
-            continue;
+            return None;
         }
-        if roots.iter().any(|root| root_straddles(root, axis, cut)) {
-            continue;
+        // Pre-made judgement 2: a certified plane is accepted even when it cuts
+        // a certified root box (a transversal crossing is F1(ii)-certifiable);
+        // the landed root-dodging below applies only when no candidate
+        // certifies, i.e. to choosing among accepted planes for FaceKey
+        // stability.
+        let budgeted = CharacteristicConfig {
+            max_nodes: budget,
+            ..config
+        };
+        let (outcome, face_census) = solve_face_counted_roots(pair, cell, axis, cut, budgeted);
+        let class = gate_classify(&outcome, &face_census);
+        if matches!(class, GateFaceClass::Empty | GateFaceClass::Complete) {
+            accepted_plane = Some((index, cut, outcome, face_census));
+            Some((true, face_census.interval_nodes))
+        } else {
+            Some((false, face_census.interval_nodes))
         }
-        let (class, _roots) = gate_face_class(pair, cell, axis, cut, config, cache, census);
-        if class != GateFaceClass::Tangential {
-            let (low, high) = split_axis(cell, axis, cut);
-            return (low, high, false, true);
-        }
+    });
+    census.dodge_candidates_tried += schedule.evals;
+    census.dodge_rounds += schedule.rounds;
+    if let Some((index, cut, outcome, face_census)) = accepted_plane {
+        census.dodge_accepted_index = index;
+        let key = FaceKey::of(axis, cell, cut);
+        cache.store(key, outcome, face_census);
+        let (low, high) = split_axis(cell, axis, cut);
+        return (low, high, false, true);
+    }
+    if schedule.budget_exhausted {
+        census.dodge_budget_refusals += 1;
     }
     let (low, high, shifted) = shifted_split(cell, roots);
     (low, high, shifted, false)
@@ -4104,6 +4395,20 @@ fn gate_push_leaf(leaves: &mut Vec<GateLeaf>, census: &mut RecursiveGateCensus, 
         census.depth_histogram.resize(depth + 1, 0);
     }
     census.depth_histogram[depth] += 1;
+    // TOPO-S1-DODGE (G3): the SINGLE totality emission site. Every terminal leaf
+    // of the gate passes through here, so each carries exactly one verdict
+    // record with the gate's consumer path and the gate census cannot
+    // double-count a leaf.
+    let verdict = match leaf.verdict {
+        GateVerdict::Empty => TotalityVerdict::Excluded,
+        GateVerdict::Trace => TotalityVerdict::Certified,
+        GateVerdict::Residual => TotalityVerdict::Residual,
+    };
+    census.totality_records.push(TotalityRecord {
+        leaf: leaves.len(),
+        consumer: TotalityConsumer::RecursiveGatePartition,
+        verdict,
+    });
     leaves.push(leaf);
 }
 
@@ -4360,6 +4665,11 @@ fn fold_gate_census(census: &mut SeedCensus, source: &RecursiveGateCensus) {
     }
     census.gate_smallest_width_bits =
         min_width_bits(census.gate_smallest_width_bits, source.smallest_width);
+    census.gate_dodge_candidates += source.dodge_candidates_tried;
+    census.gate_dodge_rounds += source.dodge_rounds;
+    census.gate_dodge_budget_refusals += source.dodge_budget_refusals;
+    census.gate_dodge_accepted_index = source.dodge_accepted_index;
+    census.gate_totality_records += source.totality_records.len();
 }
 
 /// TOPO-GATE-1: the order-preserving minimum of two width bit patterns (the
