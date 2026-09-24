@@ -135,6 +135,6 @@ anchors:
   - {id: A3, min: 1, cmd: "grep -cE 'fn krawczyk4' truck123d/src/atlas/characteristic.rs"}
   - {id: A4, min: 1, cmd: "grep -cE 'fn gate_validated_split' truck123d/src/atlas/characteristic.rs"}
   - {id: A5, min: 1, cmd: "grep -cE 'fn interior_critical_seeds' truck123d/src/atlas/characteristic.rs"}
-  - {id: A6, min: 1, cmd: "grep -cE 'RECURSIVE_TOPOLOGY_SPEC' docs/RECURSIVE_TOPOLOGY_SPEC.md"}
+  - {id: A6, min: 1, cmd: "grep -cE 'Theorem C' docs/RECURSIVE_TOPOLOGY_SPEC.md"}
 budget:      {turns: 40, ctx_tokens: 140000}
 ```
