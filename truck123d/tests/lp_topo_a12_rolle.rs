@@ -281,7 +281,7 @@ fn composition_matches_the_iterated_flow_derivative() {
     let first = (g(direction, step) - g(direction, -step)) / (2.0 * step);
     let predicted_first = a12_g_m(&pair, direction, 1).expect("g_1 exists");
     assert!(
-        (first - predicted_first.eval_point(&point)).abs() < 1.0e-3,
+        (first - predicted_first.eval_point(&point)).abs() < 1.0e-3, // H-3
         "g_1 matches the flow derivative: flow={first}, poly={}",
         predicted_first.eval_point(&point)
     );
@@ -290,7 +290,7 @@ fn composition_matches_the_iterated_flow_derivative() {
         (g(direction, step) - 2.0 * g(direction, 0.0) + g(direction, -step)) / (step * step);
     let predicted_second = a12_g_m(&pair, direction, 2).expect("g_2 exists");
     assert!(
-        (second - predicted_second.eval_point(&point)).abs() < 1.0e-3,
+        (second - predicted_second.eval_point(&point)).abs() < 1.0e-3, // H-3
         "g_2 matches the flow derivative: flow={second}, poly={}",
         predicted_second.eval_point(&point)
     );
@@ -353,7 +353,7 @@ fn b2_shaped_fixture_certifies_at_the_cap() {
             .expect("g_m exists")
             .eval_interval(&cell);
         assert!(
-            enclosure[0] <= 0.0 && enclosure[1] >= 0.0,
+            enclosure[0] <= 0.0 && enclosure[1] >= 0.0, // H-3
             "rung {rung} must stay inconclusive"
         );
     }
@@ -424,7 +424,7 @@ fn calibration_predicted_depth_upper_bounds_actual() {
     let parent_bound = a12_lipschitz_bound(&poly, &cell);
     let child = box_([0.2, 0.2, 0.2, 0.2], [0.5, 0.8, 0.8, 0.8]);
     assert!(
-        a12_lipschitz_bound(&poly, &child) <= parent_bound + 1.0e-12,
+        a12_lipschitz_bound(&poly, &child) <= parent_bound + 1.0e-12, // H-3
         "the child Lipschitz bound never exceeds the parent's"
     );
 
