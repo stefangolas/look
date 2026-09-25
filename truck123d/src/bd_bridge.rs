@@ -5774,6 +5774,8 @@ fn reset_cache_counters() {
     COUNT_CACHE_HITS.with(|cell| cell.set(0));
     self::membership::reset_cache_stats();
     self::membership::reset_membership_emit_counters();
+    self::membership::reset_membership_escalation_census();
+    self::membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
     FOLD_MEMO_HITS.with(|cell| cell.set(0));
@@ -11672,8 +11674,103 @@ pub mod membership {
 
     /// The global box-evaluation cap of one membership computation (`2^22`
     /// box evaluations across every phase, ray and patch). Exhaustion is the
-    /// typed indeterminate refusal, never a hang.
+    /// typed indeterminate refusal, never a hang. TOPO-ADM-WIRE-1 Phase 2: this
+    /// is now the FLOOR of the computed cover-work budget, not the ceiling.
     const MAX_WORK: u64 = 1 << 22;
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the measured per-pair box-evaluation allowance
+    /// of cover construction. The cover cost model is
+    /// `W_cover = sum over tasks of sum over visited cells of sum over others
+    /// of the boxes `q_has_contact` explores`; every such box is one
+    /// `charge_work` unit. The predicted wall is `c_op * W_cover`. The measured
+    /// monocoque probe gives `c_op` and `W_cover/pairs`; this constant is that
+    /// ratio rounded up with a safety factor (see RESULT.json cost model).
+    const COVER_WORK_PER_PAIR: u64 = 8;
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the hard absolute cover-work ceiling. A
+    /// computed budget never exceeds it; it is the arithmetic wall ceiling at
+    /// the measured `c_op` (see RESULT.json). A row that needs more is a
+    /// re-scope decision, never a silent larger constant.
+    pub const COVER_WORK_MAX: u64 = 1 << 26;
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the computed cover-work budget of one membership
+    /// call from the cover consultation count `pair_consultations` (the number
+    /// of `(patch, other)` pairs the cover must consider). Returns the raw
+    /// `(requested, granted)`; `granted` is clamped to the floor [`MAX_WORK`]
+    /// and the hard ceiling [`COVER_WORK_MAX`].
+    pub fn compute_cover_work_budget(pair_consultations: u64) -> (u64, u64) {
+        let requested = COVER_WORK_PER_PAIR.saturating_mul(pair_consultations);
+        let granted = requested.clamp(MAX_WORK, COVER_WORK_MAX);
+        (requested, granted)
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the run-level cover-work budget census. This is
+    /// a COMPUTE accounting record only: requested/granted are box-evaluation
+    /// allowances, spent is the cover phase's charge, exhausted counts the
+    /// typed refusals the cover budget produced. It never changes a certificate.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+    pub struct CoverWorkBudgetCensus {
+        /// The raw computed request before clamping.
+        pub requested: u64,
+        /// The granted box-evaluation allowance (clamped).
+        pub granted: u64,
+        /// The box evaluations the cover phase actually charged.
+        pub spent: u64,
+        /// The cover phases that exhausted the granted budget.
+        pub exhausted: u64,
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: resets the run-level cover-work census.
+    pub fn reset_cover_work_budget() {
+        COVER_WORK_BUDGET.with(|cell| cell.set(CoverWorkBudgetCensus::default()));
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the current run's cover-work census.
+    pub fn cover_work_budget_census() -> CoverWorkBudgetCensus {
+        COVER_WORK_BUDGET.with(Cell::get)
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: records one cover phase's accounting.
+    pub fn record_cover_work_budget(requested: u64, granted: u64, spent: u64, exhausted: bool) {
+        COVER_WORK_BUDGET.with(|cell| {
+            let mut census = cell.get();
+            census.requested = census.requested.saturating_add(requested);
+            census.granted = census.granted.saturating_add(granted);
+            census.spent = census.spent.saturating_add(spent);
+            if exhausted {
+                census.exhausted = census.exhausted.saturating_add(1);
+            }
+            cell.set(census);
+        });
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: renders the cover-work census as the
+    /// `cover_work_diag ...` trace body.
+    pub fn format_cover_work_diag(census: &CoverWorkBudgetCensus) -> String {
+        format!(
+            "cover_work_diag cover_work_requested={} cover_work_granted={} cover_work_spent={} cover_work_budget_exhausted={}",
+            census.requested, census.granted, census.spent, census.exhausted
+        )
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: emits the run-level cover-work census (a no-op
+    /// with the trace off).
+    pub fn emit_cover_work_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_cover_work_diag(&cover_work_budget_census()));
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: sets the active box-evaluation limit.
+    fn set_work_limit(limit: u64) {
+        WORK_LIMIT.with(|cell| cell.set(limit));
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the active box-evaluation limit.
+    pub fn work_limit() -> u64 {
+        WORK_LIMIT.with(Cell::get)
+    }
 
     /// MEM-3 (judgement 2): the consecutive-level window of the non-convergence
     /// early exit. A branch whose enclosure diameter fails to shrink by a
@@ -11691,6 +11788,20 @@ pub mod membership {
         /// computation (thread-local so concurrent classifications keep
         /// separate budgets).
         static WORK_COUNTER: Cell<u64> = const { Cell::new(0) };
+        /// TOPO-ADM-WIRE-1 Phase 2: the active box-evaluation limit. Defaults to
+        /// the landed [`MAX_WORK`]; the admission path raises it to the computed
+        /// cover-work budget for the call. A limit is a compute allowance, not a
+        /// certificate predicate.
+        static WORK_LIMIT: Cell<u64> = const { Cell::new(MAX_WORK) };
+        /// TOPO-ADM-WIRE-1 Phase 2: the run-level cover-work budget census
+        /// (requested, granted, spent boxes and the exhaustion count).
+        static COVER_WORK_BUDGET: Cell<CoverWorkBudgetCensus> =
+            const { Cell::new(CoverWorkBudgetCensus {
+                requested: 0,
+                granted: 0,
+                spent: 0,
+                exhausted: 0,
+            }) };
         /// The small hierarchy cache: exact patch-set keys plus the coarse
         /// hierarchies built for them. A boolean solve classifies many sample
         /// points against a fixed small family of patch sets (the base operand
@@ -11740,9 +11851,10 @@ pub mod membership {
         )
     }
 
-    /// Resets the per-call box-evaluation budget.
+    /// Resets the per-call box-evaluation budget (counter and limit).
     pub fn reset_work_budget() {
         WORK_COUNTER.with(|counter| counter.set(0));
+        WORK_LIMIT.with(|limit| limit.set(MAX_WORK));
     }
 
     /// MEM-3: the box-evaluation work spent by the current membership
@@ -11758,7 +11870,7 @@ pub mod membership {
         WORK_COUNTER.with(|counter| {
             let spent = counter.get().saturating_add(n);
             counter.set(spent);
-            if spent > MAX_WORK {
+            if spent > work_limit() {
                 Err(MembershipRefusal::MembershipIndeterminate)
             } else {
                 Ok(())
@@ -15418,53 +15530,366 @@ pub mod membership {
         (g.lo.min(0.0), g.hi.max(0.0))
     }
 
+    /// TOPO-ADM-WIRE-1: the landed route of one membership witness. The caller's
+    /// admitted arm is the `primary` route; the other landed arm is the
+    /// `alternate` route of rung 1.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum MembershipRoute {
+        /// The unit-weight route `classify_point`.
+        Unit,
+        /// The M12 rational route `classify_point_rational`.
+        Rational,
+    }
+
+    /// TOPO-ADM-WIRE-1: the rung of the membership escalation ladder that
+    /// produced a certificate (mirror of `FoldDirectionRung`, TOPO-T3-D).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum MembershipEscalationRung {
+        /// Rung 1: the alternate landed route at the original witness point.
+        AlternateRoute,
+        /// Rung 2: the canonical quarter-point witness sweep.
+        QuarterSweep,
+        /// Rung 3: one certified bisection, each child's centre re-witnessed.
+        Bisection,
+    }
+
+    /// TOPO-ADM-WIRE-1: the ladder record of one escalated clear cell. This is
+    /// the B2-style detector: an exhausted cell carries the exact attempted
+    /// witness points and rung order here (mirror of `FoldDirectionRecord`).
+    #[derive(Debug, Clone, PartialEq, Serialize)]
+    pub struct MembershipEscalationRecord {
+        /// The parent cell `[u_lo, u_hi, v_lo, v_hi]`.
+        pub cell: [f64; 4],
+        /// The witness points attempted, in canonical ladder order.
+        pub points: Vec<[f64; 2]>,
+        /// The rung of each attempt (parallel to `points`).
+        pub rungs: Vec<MembershipEscalationRung>,
+        /// The number of ladder attempts (`== points.len()`).
+        pub attempts: usize,
+        /// The rung that certified, when one did.
+        pub certified_rung: Option<MembershipEscalationRung>,
+        /// The index of the certifying attempt, when one did.
+        pub certified_index: Option<usize>,
+        /// Whether the ladder exhausted every rung without a certificate.
+        pub exhausted: bool,
+    }
+
+    /// TOPO-ADM-WIRE-1: the run-level membership-escalation census. The four
+    /// counters are the packet's `membership_escalation_*` counters; `records`
+    /// keeps the bounded, deterministic ladder records in firing order.
+    #[derive(Debug, Clone, PartialEq, Default, Serialize)]
+    pub struct MembershipEscalationCensus {
+        /// Rung-1 closures (the alternate route at the centre).
+        pub rung1_used: u64,
+        /// Rung-2 closures (the quarter-point sweep).
+        pub rung2_used: u64,
+        /// Rung-3 closures (the one-level certified bisection).
+        pub rung3_used: u64,
+        /// Ladder exhaustions (the unchanged typed refusal).
+        pub exhausted: u64,
+        /// The bounded ladder records in firing order.
+        pub records: Vec<MembershipEscalationRecord>,
+    }
+
+    /// TOPO-ADM-WIRE-1: the bounded number of escalation records retained. The
+    /// counters are unbounded; the record list is a diagnostic cap.
+    const MEMBERSHIP_ESCALATION_RECORD_CAP: usize = 256;
+
+    /// TOPO-ADM-WIRE-1: the ladder cap: one certified bisection level (rung 3
+    /// does not recurse). A named constant, never tuned at runtime.
+    pub const MEMBERSHIP_ESCALATION_DEPTH: u32 = 1;
+
+    /// TOPO-ADM-WIRE-1: the fixed witness direction of the escalation ladder
+    /// (byte-identical to the landed single-witness direction).
+    const MEMBERSHIP_ESCALATION_DIRECTION: [f64; 3] = [0.37, 0.61, 0.70];
+
+    /// TOPO-ADM-WIRE-1: the canonical quarter-point parameters of a cell square.
+    const MEMBERSHIP_ESCALATION_QUARTERS: [[f64; 2]; 4] =
+        [[0.25, 0.25], [0.25, 0.75], [0.75, 0.25], [0.75, 0.75]];
+
+    thread_local! {
+        /// TOPO-ADM-WIRE-1: the run-level escalation accumulators. Thread-local
+        /// because the kernel closure runs on the calling thread.
+        static MEMBERSHIP_ESCALATION: RefCell<MembershipEscalationCensus> =
+            const { RefCell::new(MembershipEscalationCensus {
+                rung1_used: 0,
+                rung2_used: 0,
+                rung3_used: 0,
+                exhausted: 0,
+                records: Vec::new(),
+            }) };
+    }
+
+    /// TOPO-ADM-WIRE-1: resets the run-level membership-escalation census.
+    pub fn reset_membership_escalation_census() {
+        MEMBERSHIP_ESCALATION
+            .with(|cell| *cell.borrow_mut() = MembershipEscalationCensus::default());
+    }
+
+    /// TOPO-ADM-WIRE-1: the current run's membership-escalation census.
+    pub fn membership_escalation_census() -> MembershipEscalationCensus {
+        MEMBERSHIP_ESCALATION.with(|cell| cell.borrow().clone())
+    }
+
+    /// TOPO-ADM-WIRE-1: records one ladder closure (`Some(rung)`) or exhaustion
+    /// (`None`): the matching counter and the bounded record.
+    fn record_membership_escalation(
+        record: MembershipEscalationRecord,
+        rung: Option<MembershipEscalationRung>,
+    ) {
+        MEMBERSHIP_ESCALATION.with(|cell| {
+            let mut census = cell.borrow_mut();
+            match rung {
+                Some(MembershipEscalationRung::AlternateRoute) => {
+                    census.rung1_used = census.rung1_used.saturating_add(1);
+                }
+                Some(MembershipEscalationRung::QuarterSweep) => {
+                    census.rung2_used = census.rung2_used.saturating_add(1);
+                }
+                Some(MembershipEscalationRung::Bisection) => {
+                    census.rung3_used = census.rung3_used.saturating_add(1);
+                }
+                None => {
+                    census.exhausted = census.exhausted.saturating_add(1);
+                }
+            }
+            if census.records.len() < MEMBERSHIP_ESCALATION_RECORD_CAP {
+                census.records.push(record);
+            }
+        });
+    }
+
+    /// TOPO-ADM-WIRE-1: renders the escalation counters as the
+    /// `membership_escalation_diag ...` trace body.
+    pub fn format_membership_escalation_diag(census: &MembershipEscalationCensus) -> String {
+        format!(
+            "membership_escalation_diag membership_escalation_rung1_used={} membership_escalation_rung2_used={} membership_escalation_rung3_used={} membership_escalation_exhausted={}",
+            census.rung1_used, census.rung2_used, census.rung3_used, census.exhausted
+        )
+    }
+
+    /// TOPO-ADM-WIRE-1: emits the run-level escalation counters (a no-op with
+    /// the trace off, so the production path allocates nothing).
+    pub fn emit_membership_escalation_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_membership_escalation_diag(
+            &membership_escalation_census(),
+        ));
+    }
+
+    /// TOPO-ADM-WIRE-1: the certified flux bracket of one certified clear-cell
+    /// verdict: the landed clear-witness contribution (method item 4) for
+    /// `Inside`, exactly zero for `Outside`.
+    fn clear_flux_verdict(
+        p: &Patch,
+        cell: &ParamCell,
+        verdict: MembershipVerdict,
+    ) -> Result<(f64, f64), BooleanVolumeRefusal> {
+        match verdict {
+            MembershipVerdict::Inside => {
+                let cert = cell_flux_certified(p, cell)?;
+                Ok(cert.bracket())
+            }
+            MembershipVerdict::Outside => Ok((0.0, 0.0)),
+            MembershipVerdict::Indeterminate => Err(BooleanVolumeRefusal::MembershipIndeterminate),
+        }
+    }
+
+    /// TOPO-ADM-WIRE-1: the escalation ladder core over an explicit witness
+    /// oracle. The caller's admitted route is the primary; the alternate is the
+    /// landed other route. The ladder is bounded
+    /// (`MEMBERSHIP_ESCALATION_DEPTH`, one bisection level), deterministic
+    /// (canonical point order), and only ever admits on an oracle-certified
+    /// `Inside`/`Outside`.
+    ///
+    /// `witness(point, route)` is the landed classification oracle: production
+    /// passes `classify_point`/`classify_point_rational`; the flag-off suite
+    /// passes a scripted oracle to pin the ladder mechanics. A certified child
+    /// in rung 3 contributes its own bracket; the parent bracket is the union
+    /// of the children's.
+    pub(crate) fn escalate_clear_flux(
+        p: &Patch,
+        cell: &ParamCell,
+        primary_route: MembershipRoute,
+        witness: &mut dyn FnMut([f64; 3], MembershipRoute) -> MembershipVerdict,
+    ) -> Result<(f64, f64), BooleanVolumeRefusal> {
+        let alternate_route = match primary_route {
+            MembershipRoute::Unit => MembershipRoute::Rational,
+            MembershipRoute::Rational => MembershipRoute::Unit,
+        };
+        let centre_u = 0.5 * (cell.u_lo + cell.u_hi);
+        let centre_v = 0.5 * (cell.v_lo + cell.v_hi);
+        let centre = patch_eval(p, centre_u, centre_v);
+
+        // The landed primary witness: no escalation when it certifies.
+        let primary = witness(centre, primary_route);
+        if primary != MembershipVerdict::Indeterminate {
+            return clear_flux_verdict(p, cell, primary);
+        }
+
+        let mut record = MembershipEscalationRecord {
+            cell: [cell.u_lo, cell.u_hi, cell.v_lo, cell.v_hi],
+            points: vec![[centre_u, centre_v]],
+            rungs: vec![MembershipEscalationRung::AlternateRoute],
+            attempts: 1,
+            certified_rung: None,
+            certified_index: None,
+            exhausted: false,
+        };
+
+        // Rung 1: the alternate landed route at the same witness point.
+        let alternate = witness(centre, alternate_route);
+        if alternate != MembershipVerdict::Indeterminate {
+            record.certified_rung = Some(MembershipEscalationRung::AlternateRoute);
+            record.certified_index = Some(0);
+            record_membership_escalation(record, Some(MembershipEscalationRung::AlternateRoute));
+            return clear_flux_verdict(p, cell, alternate);
+        }
+
+        // Rung 2: the canonical quarter-point sweep on the caller's route. The
+        // clear-cell lemma carries one certified point verdict to the cell.
+        for quarter in MEMBERSHIP_ESCALATION_QUARTERS {
+            let u = cell.u_lo + (cell.u_hi - cell.u_lo) * quarter[0];
+            let v = cell.v_lo + (cell.v_hi - cell.v_lo) * quarter[1];
+            let point = patch_eval(p, u, v);
+            let verdict = witness(point, primary_route);
+            record.points.push([u, v]);
+            record.rungs.push(MembershipEscalationRung::QuarterSweep);
+            record.attempts = record.points.len();
+            if verdict != MembershipVerdict::Indeterminate {
+                record.certified_rung = Some(MembershipEscalationRung::QuarterSweep);
+                record.certified_index = Some(record.attempts - 1);
+                record_membership_escalation(record, Some(MembershipEscalationRung::QuarterSweep));
+                return clear_flux_verdict(p, cell, verdict);
+            }
+        }
+
+        // Rung 3: one certified bisection into quadrants. Each child is a
+        // boundary-disjoint connected subset of the clear parent (the subset
+        // argument: the child's image is a subset of the parent's image, and a
+        // connected subset of a connected locally-even set stays connected), so
+        // a certified child verdict applies to that child. Each child's centre
+        // is re-witnessed with the rung-1 logic (alternate route included, its
+        // own quarter sweep elided). Any indeterminate child exhausts.
+        let depth_cap = MEMBERSHIP_ESCALATION_DEPTH;
+        if depth_cap >= 1 {
+            let u_mid = 0.5 * (cell.u_lo + cell.u_hi);
+            let v_mid = 0.5 * (cell.v_lo + cell.v_hi);
+            let children = [
+                ParamCell {
+                    u_lo: cell.u_lo,
+                    u_hi: u_mid,
+                    v_lo: cell.v_lo,
+                    v_hi: v_mid,
+                },
+                ParamCell {
+                    u_lo: u_mid,
+                    u_hi: cell.u_hi,
+                    v_lo: cell.v_lo,
+                    v_hi: v_mid,
+                },
+                ParamCell {
+                    u_lo: cell.u_lo,
+                    u_hi: u_mid,
+                    v_lo: v_mid,
+                    v_hi: cell.v_hi,
+                },
+                ParamCell {
+                    u_lo: u_mid,
+                    u_hi: cell.u_hi,
+                    v_lo: v_mid,
+                    v_hi: cell.v_hi,
+                },
+            ];
+            let mut child_lo = 0.0f64;
+            let mut child_hi = 0.0f64;
+            for child in children {
+                let cu = 0.5 * (child.u_lo + child.u_hi);
+                let cv = 0.5 * (child.v_lo + child.v_hi);
+                let point = patch_eval(p, cu, cv);
+                let child_primary = witness(point, primary_route);
+                let child_verdict = if child_primary == MembershipVerdict::Indeterminate {
+                    witness(point, alternate_route)
+                } else {
+                    child_primary
+                };
+                record.points.push([cu, cv]);
+                record.rungs.push(MembershipEscalationRung::Bisection);
+                record.attempts = record.points.len();
+                if child_verdict == MembershipVerdict::Indeterminate {
+                    record.exhausted = true;
+                    record_membership_escalation(record, None);
+                    return Err(BooleanVolumeRefusal::MembershipIndeterminate);
+                }
+                let (lo, hi) = clear_flux_verdict(p, &child, child_verdict)?;
+                child_lo += lo;
+                child_hi += hi;
+            }
+            record.certified_rung = Some(MembershipEscalationRung::Bisection);
+            record.certified_index = Some(record.attempts - 1);
+            record_membership_escalation(record, Some(MembershipEscalationRung::Bisection));
+            return Ok((child_lo, child_hi));
+        }
+
+        // The depth cap is a named constant; a zero cap is the typed exhaustion.
+        record.exhausted = true;
+        record_membership_escalation(record, None);
+        Err(BooleanVolumeRefusal::MembershipIndeterminate)
+    }
+
     /// The exact flux of a clear cell, fixed by ONE membership witness
     /// (method item 4). A clear cell is connected and disjoint from the
     /// boundary, so the witness verdict applies to the whole cell. In the
     /// rational arm the witness is the certified rational membership
-    /// ([`classify_point_rational`]).
-    fn clear_flux(
+    /// ([`classify_point_rational`]). TOPO-ADM-WIRE-1: an indeterminate primary
+    /// witness no longer refuses immediately; it enters the bounded escalation
+    /// ladder ([`escalate_clear_flux`]). Exhaustion is the SAME typed refusal,
+    /// recorded.
+    pub(crate) fn clear_flux(
         p: &Patch,
         cell: &ParamCell,
         others_rows: &[VolumeRow],
         options: &BooleanVolumeOptions,
         admit_rational: bool,
     ) -> Result<(f64, f64), BooleanVolumeRefusal> {
-        let u = 0.5 * (cell.u_lo + cell.u_hi);
-        let v = 0.5 * (cell.v_lo + cell.v_hi);
-        let point = patch_eval(p, u, v);
-        let certificate = if admit_rational {
-            classify_point_rational(
-                point,
-                [0.37, 0.61, 0.70],
-                others_rows,
-                options.classify_seed,
-            )
+        let primary_route = if admit_rational {
+            MembershipRoute::Rational
         } else {
-            classify_point(
-                point,
-                [0.37, 0.61, 0.70],
-                others_rows,
-                options.classify_seed,
-            )
+            MembershipRoute::Unit
         };
-        match certificate.verdict {
-            MembershipVerdict::Inside => {
-                let cert = cell_flux_certified(p, cell)?;
-                Ok(cert.bracket())
+        let seed = options.classify_seed;
+        let mut witness = |point: [f64; 3], route: MembershipRoute| -> MembershipVerdict {
+            match route {
+                MembershipRoute::Unit => {
+                    classify_point(point, MEMBERSHIP_ESCALATION_DIRECTION, others_rows, seed)
+                        .verdict
+                }
+                MembershipRoute::Rational => {
+                    classify_point_rational(
+                        point,
+                        MEMBERSHIP_ESCALATION_DIRECTION,
+                        others_rows,
+                        seed,
+                    )
+                    .verdict
+                }
             }
-            MembershipVerdict::Outside => Ok((0.0, 0.0)),
-            MembershipVerdict::Indeterminate => {
-                super::topo_probe_record_site(
-                    "truck123d/src/bd_bridge.rs:clear_flux",
-                    "boolean",
-                    "spline_loft*spline_loft",
-                    "classify_point_indeterminate",
-                    "uncertified_containment",
-                );
-                Err(BooleanVolumeRefusal::MembershipIndeterminate)
-            }
+        };
+        let outcome = escalate_clear_flux(p, cell, primary_route, &mut witness);
+        if matches!(outcome, Err(BooleanVolumeRefusal::MembershipIndeterminate)) {
+            super::topo_probe_record_site(
+                "truck123d/src/bd_bridge.rs:clear_flux",
+                "boolean",
+                "spline_loft*spline_loft",
+                "classify_point_indeterminate",
+                "uncertified_containment",
+            );
         }
+        outcome
     }
 
     /// CT-100: the global greedy trace is a bounded diagnostic; the first
@@ -21205,25 +21630,62 @@ pub mod membership {
             b_kept.len(),
             options.cover_depth
         ));
-        let mut tasks: Vec<GlobalPatchTask<'_>> = Vec::with_capacity(a_kept.len() + b_kept.len());
-        for &index in &a_kept {
-            let p = &a_parsed[index];
-            tasks.push(GlobalPatchTask {
-                patch: p,
-                others: &b_parsed,
-                others_rows: b,
-                cover: cover_boxes(p, &b_parsed, options.cover_depth)?,
-            });
-        }
-        for &index in &b_kept {
-            let q = &b_parsed[index];
-            tasks.push(GlobalPatchTask {
-                patch: q,
-                others: &a_parsed,
-                others_rows: a,
-                cover: cover_boxes(q, &a_parsed, options.cover_depth)?,
-            });
-        }
+        // TOPO-ADM-WIRE-1 Phase 2: the cover's computed work budget. The
+        // cover-consultation count is the number of (patch, other) pairs the
+        // cover must consider; the granted allowance replaces the landed fixed
+        // `MAX_WORK` for this call. It is a COMPUTE allowance, never a
+        // certificate predicate: soundness is untouched, exhaustion is
+        // "not enough compute", and the typed refusal kind is unchanged.
+        let pair_consultations = (a_kept.len() as u64)
+            .saturating_mul(b_parsed.len() as u64)
+            .saturating_add((b_kept.len() as u64).saturating_mul(a_parsed.len() as u64));
+        let (requested_work, granted_work) = compute_cover_work_budget(pair_consultations);
+        set_work_limit(granted_work);
+        let cover_started = std::time::Instant::now();
+        let work_before = work_spent();
+        let cover_outcome: Result<Vec<GlobalPatchTask<'_>>, MembershipRefusal> = (|| {
+            let mut tasks: Vec<GlobalPatchTask<'_>> =
+                Vec::with_capacity(a_kept.len() + b_kept.len());
+            for &index in &a_kept {
+                let p = &a_parsed[index];
+                tasks.push(GlobalPatchTask {
+                    patch: p,
+                    others: &b_parsed,
+                    others_rows: b,
+                    cover: cover_boxes(p, &b_parsed, options.cover_depth)?,
+                });
+            }
+            for &index in &b_kept {
+                let q = &b_parsed[index];
+                tasks.push(GlobalPatchTask {
+                    patch: q,
+                    others: &a_parsed,
+                    others_rows: a,
+                    cover: cover_boxes(q, &a_parsed, options.cover_depth)?,
+                });
+            }
+            Ok(tasks)
+        })();
+        let cover_spent = work_spent().saturating_sub(work_before);
+        let cover_elapsed_us = cover_started.elapsed().as_micros() as u64;
+        let tasks = match cover_outcome {
+            Ok(tasks) => {
+                record_cover_work_budget(requested_work, granted_work, cover_spent, false);
+                super::look_trace(&format!(
+                    "cover budget requested={} granted={} spent={} elapsed_us={}",
+                    requested_work, granted_work, cover_spent, cover_elapsed_us
+                ));
+                tasks
+            }
+            Err(refusal) => {
+                record_cover_work_budget(requested_work, granted_work, cover_spent, true);
+                super::look_trace(&format!(
+                    "cover budget requested={} granted={} spent={} elapsed_us={} exhausted=1",
+                    requested_work, granted_work, cover_spent, cover_elapsed_us
+                ));
+                return Err(BooleanVolumeRefusal::from(refusal));
+            }
+        };
         super::look_trace("cover end; integrate begin");
         let (inter_lo, inter_hi, scheduler) = integrate_patches_global(
             &tasks,
@@ -24049,6 +24511,10 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     // LP-DIAG-4: the run-level membership/emit aggregate (LOOK_TRACE only; a
     // no-op with the trace off). The membership stage runs inside `tree_facts`.
     self::membership::emit_membership_emit_summary();
+    // TOPO-ADM-WIRE-1: the run-level escalation counters (LOOK_TRACE only).
+    self::membership::emit_membership_escalation_summary();
+    // TOPO-ADM-WIRE-1 Phase 2: the run-level cover-work budget census.
+    self::membership::emit_cover_work_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
@@ -24227,6 +24693,8 @@ pub fn bd_stl(
         self::membership::emit_membership_emit_stage("stage_emit_end", emit_begin, emit_end);
         self::membership::record_emit_stage(emit_us);
         self::membership::emit_membership_emit_summary();
+        self::membership::emit_membership_escalation_summary();
+        self::membership::emit_cover_work_summary();
     }
     let mesh_ms = mesh_started.elapsed().as_secs_f64() * 1000.0;
     let mesh_build_ms = phase_ms(&PHASE_MESH_NS);
