@@ -400,6 +400,45 @@ exactly one G3 verdict record at the single `gate_push_leaf` site; a candidate
 with a broad-phase contact leaf but `nodes = 0` is a typed `totality_violation`.
 The 89/119 wiring gap is named, not repaired, by this packet.
 
+### S1-budgets. Computed certificate radius and adaptive budgets
+
+Implementation note (TOPO-GATE-BUDGETS, landed). The fixed empirical $h_T$ is
+replaced by a per-pair computed certificate scale. From the landed cleared
+control net $g_{ijkl}=w_{ij}w'_{kl}(P_{ij}-Q_{kl})$ (E2(4)) the kernel reads the
+E3/E3' constants off the exact E4 derivative nets,
+
+$$L_0=\max_r\sum_i D_i(G_r),\quad L_1=\max_{r,i}\sum_j D_j(\partial_iG_r),\quad
+\hat J=\max_{r,i}\max|\text{coef of }\partial_iG_r|,\quad L_\tau=36\hat J^2L_1,$$
+
+samples $\tau_{\min}=\min|\tau|_2$ and $\sigma_3=\min$ smallest singular value at
+the pair's gate-visited centres (the deterministic leaf centre plus its 16
+one-level child centres), and computes
+
+$$r^*=\min\!\Big(\frac{\tau_{\min}}{3L_\tau},\ \frac{\min(\sigma_3,1)}{20L_1}\Big).$$
+
+The adaptive budget is $h_T=r^*$ clamped to the box width and the precision
+floor, a depth ceiling $D=4\lceil\log_{4/3}(w(B_0)/h_T)\rceil$ capped at the hard
+absolute $60$, and a node ceiling $N=2^{D}$ capped at the hard absolute
+$2^{18}$. The enclosing recursion's ceilings are raised to match:
+`SCT_SEED_SUBDIV_MAX_DEPTH` becomes the hard absolute and
+`SCT_SEED_SUBDIV_MAX_CHILDREN` is rescaled to the node hard absolute. The gate
+still refuses typed (`budget_exhausted` / an R leaf) when a cap fires; a spent
+cap is never a hang. Because every certificate is self-validating at use time,
+a sampled $r^*$ governs termination and routing only, never soundness (P2).
+
+**The R-routing amendment (the Outcome C decision).** The landed gate routed
+every leaf with a Tangential face directly to R. The spec's GATE pseudocode has
+no such rule, so with the computed adaptive budget a Tangential leaf whose width
+is still above $h_T$ is now SUBDIVIDED; Tangential->R remains only for
+$width\le h_T$, the genuine fold/residual territory. Capped faces and the
+width/node hard caps still route to R exactly as before. With the landed fixed
+budget (no computed net) the routing is byte-identical to the pre-packet gate,
+so the landed suites are unchanged.
+
+The acceptance census records the per-pair `budgets` record -- the computed
+$r^*$ bit pattern, the depth and node ceilings, and the widths at every refusal
+-- as the append-only `gate_budget_diag` trace keys after the landed counters.
+
 ### S2. Direction lemma: what the choice of $d$ buys
 
 Lemma S2. Let $X$ have center $c$ and width $w$.

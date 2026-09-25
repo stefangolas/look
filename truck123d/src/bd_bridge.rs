@@ -17156,6 +17156,22 @@ pub mod membership {
         )
     }
 
+    /// TOPO-GATE-BUDGETS: renders the pair's computed `budgets` record as the
+    /// per-pair-immediate `gate_budget_diag` trace body (append-only after the
+    /// landed `gate_census` head). `r_star_bits` and
+    /// `min_refusal_width_bits` are exact `f64` bit patterns.
+    pub fn format_gate_budget_diag(
+        candidate: usize,
+        r_star_bits: u64,
+        depth_ceiling: u32,
+        node_ceiling: usize,
+        min_refusal_width_bits: u64,
+    ) -> String {
+        format!(
+            "gate_budget_diag candidate={candidate} r_star_bits={r_star_bits} depth_ceiling={depth_ceiling} node_ceiling={node_ceiling} min_refusal_width_bits={min_refusal_width_bits}"
+        )
+    }
+
     /// LP-DIAG-1: a per-pair seed diagnostic together with the measured
     /// seed-stage wall elapsed. Certified pairs carry `code = "certified"`;
     /// refused pairs carry their landed `SeedRefusal::code`. The elapsed is
@@ -17764,6 +17780,16 @@ pub mod membership {
         /// TOPO-T3-P2-G1 (F2): the summed R leaves fired by the typed
         /// `edge_meets_z` 2-face failure.
         pub gate_residual_edge_meets_z: usize,
+        /// TOPO-GATE-BUDGETS: the per-pair computed `r*` bit pattern (the first
+        /// active record; `0` is the landed sentinel).
+        pub gate_budget_r_star_bits: u64,
+        /// TOPO-GATE-BUDGETS: the computed depth ceiling.
+        pub gate_budget_depth_ceiling: u32,
+        /// TOPO-GATE-BUDGETS: the computed node ceiling.
+        pub gate_budget_node_ceiling: usize,
+        /// TOPO-GATE-BUDGETS: the smallest width at a cap / Tangential refusal,
+        /// as the `f64` bit pattern (`0` is the empty sentinel).
+        pub gate_budget_min_refusal_width_bits: u64,
         /// TOPO-GATE-1 / LP-DIAG-5: the summed face-solve wall, microseconds.
         pub face_us: u64,
         /// TOPO-GATE-1 / LP-DIAG-5: the summed direction-dovetail wall.
@@ -17918,6 +17944,18 @@ pub mod membership {
         acc.graph_vertices += delta.graph_vertices;
         acc.graph_dangling += delta.graph_dangling;
         acc.gate_residual_edge_meets_z += delta.gate_residual_edge_meets_z;
+        if acc.gate_budget_r_star_bits == 0 && delta.gate_budget_r_star_bits != 0 {
+            acc.gate_budget_r_star_bits = delta.gate_budget_r_star_bits;
+            acc.gate_budget_depth_ceiling = delta.gate_budget_depth_ceiling;
+            acc.gate_budget_node_ceiling = delta.gate_budget_node_ceiling;
+        }
+        if delta.gate_budget_min_refusal_width_bits != 0
+            && (acc.gate_budget_min_refusal_width_bits == 0
+                || f64::from_bits(delta.gate_budget_min_refusal_width_bits)
+                    < f64::from_bits(acc.gate_budget_min_refusal_width_bits))
+        {
+            acc.gate_budget_min_refusal_width_bits = delta.gate_budget_min_refusal_width_bits;
+        }
         acc.face_us += delta.face_us;
         acc.dovetail_us += delta.dovetail_us;
         acc.contraction_us += delta.contraction_us;
@@ -18862,6 +18900,58 @@ pub mod membership {
                 if axis % 2 == 0 { det } else { -det }
             })
         }
+
+        /// TOPO-GATE-BUDGETS: the E3/E3' control-net constants `L_0`, `L_1`,
+        /// `J-hat`. `D_i(p)` is the largest Bernstein coefficient of `∂_i p`
+        /// (E3, computed exactly by the E4 differences); `L_0 = max_r sum_i
+        /// D_i(G_r)`, `L_1 = max_{r,i} sum_j D_j(∂_i G_r)`, `J-hat = max_{r,i}
+        /// max |coef of ∂_i G_r|`.
+        pub fn net_constants(&self) -> (f64, f64, f64) {
+            let mut j_hat = 0.0_f64;
+            let mut l0 = 0.0_f64;
+            let mut l1 = 0.0_f64;
+            let mut first: Vec<([usize; 4], Vec<[f64; 3]>)> = Vec::with_capacity(4);
+            for i in 0..4 {
+                let deriv = net_deriv(&self.dims, &self.data, i);
+                for r in 0..3 {
+                    let mut d = 0.0_f64;
+                    for coefficient in &deriv.1 {
+                        d = d.max(coefficient[r].abs());
+                    }
+                    j_hat = j_hat.max(d);
+                }
+                first.push(deriv);
+            }
+            for r in 0..3 {
+                let mut sum = 0.0_f64;
+                for (_, coefficients) in &first {
+                    let mut d = 0.0_f64;
+                    for coefficient in coefficients {
+                        d = d.max(coefficient[r].abs());
+                    }
+                    sum += d;
+                }
+                l0 = l0.max(sum);
+            }
+            for (dims_i, coefficients_i) in &first {
+                let mut seconds: Vec<Vec<[f64; 3]>> = Vec::with_capacity(4);
+                for j in 0..4 {
+                    seconds.push(net_deriv(dims_i, coefficients_i, j).1);
+                }
+                for r in 0..3 {
+                    let mut sum = 0.0_f64;
+                    for coefficients_ij in &seconds {
+                        let mut d = 0.0_f64;
+                        for coefficient in coefficients_ij {
+                            d = d.max(coefficient[r].abs());
+                        }
+                        sum += d;
+                    }
+                    l1 = l1.max(sum);
+                }
+            }
+            (l0, l1, j_hat)
+        }
     }
 
     /// TOPO-E4-FLOATARM: builds the cleared pair net from raw row-major numerator
@@ -19223,6 +19313,18 @@ pub mod membership {
         /// E4); never `patch_hessian`.
         fn e4_gradient(&self, point: [f64; 4]) -> Option<[[f64; 4]; 3]> {
             self.gnet.as_ref().map(|net| net.gradient(point))
+        }
+
+        /// TOPO-GATE-BUDGETS: the exact E3/E3' control-net constants, so the
+        /// recursive gate derives its per-pair adaptive budget. `None` when the
+        /// pair did not admit a cleared net (the landed fixed budget stands).
+        fn gate_net_constants(
+            &self,
+        ) -> Option<super::atlas_tangent_tube::characteristic::GateNetConstants> {
+            self.gnet.as_ref().map(|net| {
+                let (l0, l1, j_hat) = net.net_constants();
+                super::atlas_tangent_tube::characteristic::GateNetConstants { l0, l1, j_hat }
+            })
         }
     }
 
@@ -19653,6 +19755,18 @@ pub mod membership {
         target.graph_vertices += source.graph_vertices;
         target.graph_dangling += source.graph_dangling;
         target.gate_residual_edge_meets_z += source.gate_residual_edge_meets_z;
+        if target.gate_budget_r_star_bits == 0 && source.gate_budget_r_star_bits != 0 {
+            target.gate_budget_r_star_bits = source.gate_budget_r_star_bits;
+            target.gate_budget_depth_ceiling = source.gate_budget_depth_ceiling;
+            target.gate_budget_node_ceiling = source.gate_budget_node_ceiling;
+        }
+        if source.gate_budget_min_refusal_width_bits != 0
+            && (target.gate_budget_min_refusal_width_bits == 0
+                || f64::from_bits(source.gate_budget_min_refusal_width_bits)
+                    < f64::from_bits(target.gate_budget_min_refusal_width_bits))
+        {
+            target.gate_budget_min_refusal_width_bits = source.gate_budget_min_refusal_width_bits;
+        }
         target.face_us += source.timers.face_us;
         target.dovetail_us += source.timers.dovetail_us;
         target.contraction_us += source.timers.contraction_us;
@@ -19960,6 +20074,13 @@ pub mod membership {
                         leaf_census.seeds.gate_max_depth,
                         leaf_census.seeds.gate_smallest_width_bits,
                     ));
+                    super::look_trace(&format_gate_budget_diag(
+                        candidate_index,
+                        leaf_census.seeds.gate_budget_r_star_bits,
+                        leaf_census.seeds.gate_budget_depth_ceiling,
+                        leaf_census.seeds.gate_budget_node_ceiling,
+                        leaf_census.seeds.gate_budget_min_refusal_width_bits,
+                    ));
                     super::look_trace(&format_leaf_diag(&LeafDiag {
                         candidate: candidate_index,
                         code: "certified",
@@ -20090,6 +20211,13 @@ pub mod membership {
                         failure.census.seeds.gate_face_cache_hits,
                         failure.census.seeds.gate_max_depth,
                         failure.census.seeds.gate_smallest_width_bits,
+                    ));
+                    super::look_trace(&format_gate_budget_diag(
+                        candidate_index,
+                        failure.census.seeds.gate_budget_r_star_bits,
+                        failure.census.seeds.gate_budget_depth_ceiling,
+                        failure.census.seeds.gate_budget_node_ceiling,
+                        failure.census.seeds.gate_budget_min_refusal_width_bits,
                     ));
                     super::look_trace(&format_leaf_diag(&LeafDiag {
                         candidate: candidate_index,

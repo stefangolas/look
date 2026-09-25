@@ -554,8 +554,12 @@ fn gamma_old_uses_structural_budgets_not_a_wall_clock_cap() {
     // TOPO-LOCAL-C suite never compares against a 600 s harness cap.
     assert_eq!(CharacteristicConfig::default().direction_base_budget, 4);
     assert_eq!(CONTRACTION_MAX_STEPS, 8);
-    assert_eq!(SCT_SEED_SUBDIV_MAX_DEPTH, 6);
-    assert_eq!(SCT_SEED_SUBDIV_MAX_CHILDREN, 16);
+    // TOPO-GATE-BUDGETS (sanctioned-counter-semantics, updated inline): the
+    // packet raised the landed fixed ceilings (6 / 16) to the hard absolutes so
+    // the enclosing recursion can reach the computed certificate depth; the
+    // structural-budget means (never a wall-clock cap) are unchanged.
+    assert!(SCT_SEED_SUBDIV_MAX_DEPTH > 6);
+    assert!(SCT_SEED_SUBDIV_MAX_CHILDREN > 16);
 
     // H4: the dovetail's own budget is untouched and the FIRST-1 chain budget is
     // a separate, per-chain structural device (never charged to the dovetail).
@@ -570,8 +574,8 @@ fn gamma_old_uses_structural_budgets_not_a_wall_clock_cap() {
     );
     for present in [
         "pub const CONTRACTION_MAX_STEPS: u32 = 8",
-        "pub const SCT_SEED_SUBDIV_MAX_DEPTH: u32 = 6",
-        "pub const SCT_SEED_SUBDIV_MAX_CHILDREN: usize = 16",
+        "pub const SCT_SEED_SUBDIV_MAX_DEPTH: u32 = GATE_BUDGET_MAX_DEPTH",
+        "pub const SCT_SEED_SUBDIV_MAX_CHILDREN: usize = GATE_BUDGET_MAX_NODES",
     ] {
         assert!(
             source.contains(present),
