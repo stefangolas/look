@@ -239,6 +239,15 @@ pub trait CharacteristicPair {
     fn gate_net_constants(&self) -> Option<GateNetConstants> {
         None
     }
+    /// TOPO-A12-ROLLE: the residual map `F` as exact coefficient polynomials
+    /// ([`Poly4`]), when the adapter owns a polynomial representation. The
+    /// default `None` leaves the pair on the landed interval routes; the Rolle
+    /// ladder (A12.1/A12.3) is only reachable for a pair that answers this,
+    /// because the symbolic composition `g_m = L_tau^m g` needs the
+    /// coefficients, not just their enclosures.
+    fn polynomial_residual(&self) -> Option<[Poly4; 3]> {
+        None
+    }
 }
 
 /// The evaluation route of `psi_a` (spec §18.4): the raw interval minors route
@@ -8416,4 +8425,593 @@ fn degenerate(x: f64) -> Interval {
 
 fn iv_mid(a: Interval) -> f64 {
     0.5 * a[0] + 0.5 * a[1]
+}
+
+// ---------------------------------------------------------------------------
+// TOPO-A12-ROLLE -- the Rolle ladder fold certificate (addendum A12).
+//
+// The leaf's arc count is certified not by Krawczyk on a deflated system but by
+// the polynomial ladder `g_m = L_tau^m g`, `g = d . tau`, `L_tau = tau . grad`
+// (A12.1). The composition is symbolic from the pair's coefficient polynomials
+// (A12.3); the certificate is one interval enclosure (A12.5). Exhausting the
+// operational cap is a typed ROUTING fall-through, never a degeneracy
+// certificate (A12.4); the exact multiplicity cap `M` is not operationally
+// reachable.
+// ---------------------------------------------------------------------------
+
+/// TOPO-A12-ROLLE: the operational rung cap `A12_M_MAX`. A COST cap bounded by
+/// the A12.4 overestimation crossover; it is not the soundness dichotomy.
+pub const A12_M_MAX: u32 = 4;
+
+/// TOPO-A12-ROLLE: the coefficient-count budget above which a composition rung
+/// is refused (a typed fall-through) rather than evaluated, so a pair with an
+/// unbounded polynomial representation can never hang the ladder.
+pub const A12_COEFFICIENT_BUDGET: usize = 4_000_000;
+
+/// TOPO-A12-ROLLE: a dense four-variate polynomial on the monomial basis, the
+/// carrier of the A12.3 composition `g_m`. `dims` are the per-axis coefficient
+/// counts, so the per-axis degree of variable `j` is `dims[j] - 1`; the total
+/// coefficient count is the addendum's `N_m`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Poly4 {
+    dims: [usize; 4],
+    coeffs: Vec<f64>,
+}
+
+impl Poly4 {
+    /// The zero polynomial with the given per-axis coefficient counts.
+    pub fn zero(dims: [usize; 4]) -> Poly4 {
+        let count = dims.iter().product::<usize>().max(1);
+        Poly4 {
+            dims,
+            coeffs: vec![0.0; count],
+        }
+    }
+
+    /// The constant polynomial `value`.
+    pub fn constant(value: f64) -> Poly4 {
+        let mut poly = Poly4::zero([1, 1, 1, 1]);
+        poly.coeffs[0] = value;
+        poly
+    }
+
+    /// The single monomial `value * prod_j x_j^exp_j`.
+    pub fn monomial(exp: [usize; 4], value: f64) -> Poly4 {
+        let dims = [exp[0] + 1, exp[1] + 1, exp[2] + 1, exp[3] + 1];
+        let mut poly = Poly4::zero(dims);
+        let index = poly.index(exp);
+        poly.coeffs[index] = value;
+        poly
+    }
+
+    /// The per-axis coefficient counts (`degree_j = dims[j] - 1`).
+    pub fn dims(&self) -> [usize; 4] {
+        self.dims
+    }
+
+    /// The total number of coefficients (the A12.3 `N_m` grid sizing).
+    pub fn coefficient_count(&self) -> usize {
+        self.coeffs.len()
+    }
+
+    /// The coefficient of one monomial exponent (0 outside the grid).
+    pub fn coefficient(&self, exp: [usize; 4]) -> f64 {
+        if (0..4).any(|axis| exp[axis] >= self.dims[axis]) {
+            return 0.0;
+        }
+        self.coeffs[self.index(exp)]
+    }
+
+    /// Whether every coefficient is exactly zero.
+    pub fn is_zero(&self) -> bool {
+        self.coeffs.iter().all(|value| *value == 0.0)
+    }
+
+    fn index(&self, exp: [usize; 4]) -> usize {
+        ((exp[0] * self.dims[1] + exp[1]) * self.dims[2] + exp[2]) * self.dims[3] + exp[3]
+    }
+
+    fn exponent(&self, mut index: usize) -> [usize; 4] {
+        let e3 = index % self.dims[3];
+        index /= self.dims[3];
+        let e2 = index % self.dims[2];
+        index /= self.dims[2];
+        let e1 = index % self.dims[1];
+        let e0 = index / self.dims[1];
+        [e0, e1, e2, e3]
+    }
+
+    fn promote(&self, dims: [usize; 4]) -> Poly4 {
+        let mut out = Poly4::zero(dims);
+        for index in 0..self.coeffs.len() {
+            let exp = self.exponent(index);
+            let slot = out.index(exp);
+            out.coeffs[slot] = self.coeffs[index];
+        }
+        out
+    }
+
+    fn union_dims(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
+        [
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    }
+
+    /// The polynomial sum (the grid is the componentwise union).
+    pub fn add(&self, other: &Poly4) -> Poly4 {
+        let dims = Poly4::union_dims(self.dims, other.dims);
+        let left = self.promote(dims);
+        let right = other.promote(dims);
+        let coeffs = left
+            .coeffs
+            .iter()
+            .zip(right.coeffs.iter())
+            .map(|(a, b)| a + b)
+            .collect();
+        Poly4 { dims, coeffs }
+    }
+
+    /// The polynomial difference.
+    pub fn sub(&self, other: &Poly4) -> Poly4 {
+        let dims = Poly4::union_dims(self.dims, other.dims);
+        let left = self.promote(dims);
+        let right = other.promote(dims);
+        let coeffs = left
+            .coeffs
+            .iter()
+            .zip(right.coeffs.iter())
+            .map(|(a, b)| a - b)
+            .collect();
+        Poly4 { dims, coeffs }
+    }
+
+    /// The scalar multiple.
+    pub fn scale(&self, factor: f64) -> Poly4 {
+        Poly4 {
+            dims: self.dims,
+            coeffs: self.coeffs.iter().map(|value| value * factor).collect(),
+        }
+    }
+
+    /// The polynomial product (dense convolution over the nonzero coefficients).
+    pub fn mul(&self, other: &Poly4) -> Poly4 {
+        let dims = [
+            self.dims[0] + other.dims[0] - 1,
+            self.dims[1] + other.dims[1] - 1,
+            self.dims[2] + other.dims[2] - 1,
+            self.dims[3] + other.dims[3] - 1,
+        ];
+        let mut out = Poly4::zero(dims);
+        for i in 0..self.coeffs.len() {
+            let a = self.coeffs[i];
+            if a == 0.0 {
+                continue;
+            }
+            let ea = self.exponent(i);
+            for j in 0..other.coeffs.len() {
+                let b = other.coeffs[j];
+                if b == 0.0 {
+                    continue;
+                }
+                let eb = other.exponent(j);
+                let exp = [ea[0] + eb[0], ea[1] + eb[1], ea[2] + eb[2], ea[3] + eb[3]];
+                let slot = out.index(exp);
+                out.coeffs[slot] += a * b;
+            }
+        }
+        out
+    }
+
+    /// The formal partial derivative `d / d x_axis`.
+    pub fn partial(&self, axis: usize) -> Poly4 {
+        if self.dims[axis] <= 1 {
+            return Poly4::constant(0.0);
+        }
+        let mut dims = self.dims;
+        dims[axis] -= 1;
+        let mut out = Poly4::zero(dims);
+        for index in 0..self.coeffs.len() {
+            let value = self.coeffs[index];
+            if value == 0.0 {
+                continue;
+            }
+            let mut exp = self.exponent(index);
+            if exp[axis] == 0 {
+                continue;
+            }
+            let factor = exp[axis] as f64;
+            exp[axis] -= 1;
+            let slot = out.index(exp);
+            out.coeffs[slot] += factor * value;
+        }
+        out
+    }
+
+    /// The point evaluation (float; the proposal-grade route).
+    pub fn eval_point(&self, point: &Point4) -> f64 {
+        let mut acc = 0.0_f64;
+        for index in 0..self.coeffs.len() {
+            let value = self.coeffs[index];
+            if value == 0.0 {
+                continue;
+            }
+            let exp = self.exponent(index);
+            let mut term = value;
+            for axis in 0..4 {
+                for _ in 0..exp[axis] {
+                    term *= point[axis];
+                }
+            }
+            acc += term;
+        }
+        acc
+    }
+
+    /// The outward-rounded interval enclosure over `box_` (the A12.5 device).
+    pub fn eval_interval(&self, box_: &Box4) -> Interval {
+        let mut acc = degenerate(0.0);
+        for index in 0..self.coeffs.len() {
+            let value = self.coeffs[index];
+            if value == 0.0 {
+                continue;
+            }
+            let exp = self.exponent(index);
+            let mut term = degenerate(value);
+            for axis in 0..4 {
+                for _ in 0..exp[axis] {
+                    term = iv_mul(term, box_[axis]);
+                }
+            }
+            acc = iv_add(acc, term);
+        }
+        acc
+    }
+}
+
+/// TOPO-A12-ROLLE: the polynomial `3 x 3` determinant.
+fn poly_det3(matrix: &[[Poly4; 3]; 3]) -> Poly4 {
+    let m0 = matrix[1][1]
+        .mul(&matrix[2][2])
+        .sub(&matrix[1][2].mul(&matrix[2][1]));
+    let m1 = matrix[1][0]
+        .mul(&matrix[2][2])
+        .sub(&matrix[1][2].mul(&matrix[2][0]));
+    let m2 = matrix[1][0]
+        .mul(&matrix[2][1])
+        .sub(&matrix[1][1].mul(&matrix[2][0]));
+    matrix[0][0]
+        .mul(&m0)
+        .sub(&matrix[0][1].mul(&m1))
+        .add(&matrix[0][2].mul(&m2))
+}
+
+/// TOPO-A12-ROLLE (A12.3): the cofactor-tangent polynomials `tau_k` of the
+/// residual map `F`: the signed `3 x 3` minors of the polynomial Jacobian.
+pub fn a12_cofactor_polynomials(f: &[Poly4; 3]) -> [Poly4; 4] {
+    let jacobian: [[Poly4; 4]; 3] =
+        std::array::from_fn(|row| std::array::from_fn(|axis| f[row].partial(axis)));
+    let mut tau: [Poly4; 4] = std::array::from_fn(|_| Poly4::constant(0.0));
+    for axis in 0..4 {
+        let retained: Vec<usize> = (0..4).filter(|&candidate| candidate != axis).collect();
+        let minor: [[Poly4; 3]; 3] = std::array::from_fn(|row| {
+            std::array::from_fn(|col| jacobian[row][retained[col]].clone())
+        });
+        let determinant = poly_det3(&minor);
+        tau[axis] = if axis % 2 == 0 {
+            determinant
+        } else {
+            determinant.scale(-1.0)
+        };
+    }
+    tau
+}
+
+/// TOPO-A12-ROLLE (A12.1): the pair `(g_0, tau)`, `g_0 = d . tau`. `None` when
+/// the adapter owns no polynomial residual representation.
+pub fn a12_rolle_polynomials<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+) -> Option<(Poly4, [Poly4; 4])> {
+    let residual = pair.polynomial_residual()?;
+    let tau = a12_cofactor_polynomials(&residual);
+    let mut g = Poly4::constant(0.0);
+    for axis in 0..4 {
+        if direction[axis] != 0.0 {
+            g = g.add(&tau[axis].scale(direction[axis]));
+        }
+    }
+    Some((g, tau))
+}
+
+/// TOPO-A12-ROLLE (A12.1): one application of the Lie operator
+/// `L_tau = tau . grad` to a polynomial.
+fn a12_lie(poly: &Poly4, tau: &[Poly4; 4]) -> Poly4 {
+    let mut out = Poly4::constant(0.0);
+    for axis in 0..4 {
+        let partial = poly.partial(axis);
+        if partial.is_zero() {
+            continue;
+        }
+        out = out.add(&tau[axis].mul(&partial));
+    }
+    out
+}
+
+/// TOPO-A12-ROLLE (A12.3): the composed polynomial `g_m = L_tau^m g`,
+/// `g = d . tau`. `None` when the pair owns no polynomial residual or the
+/// composition exceeds [`A12_COEFFICIENT_BUDGET`] (typed, never a hang).
+pub fn a12_g_m<P: CharacteristicPair>(pair: &P, direction: [f64; 4], m: u32) -> Option<Poly4> {
+    let (mut g, tau) = a12_rolle_polynomials(pair, direction)?;
+    for _ in 0..m {
+        g = a12_lie(&g, &tau);
+        if g.coefficient_count() > A12_COEFFICIENT_BUDGET {
+            return None;
+        }
+    }
+    Some(g)
+}
+
+/// TOPO-A12-ROLLE: the cofactor tangent `tau(p)` at a point (the float point
+/// minors route), the field whose flow is the contact curve. Exposed for the
+/// A12 composition oracle.
+pub fn cofactor_tangent_point<P: CharacteristicPair>(pair: &P, point: Point4) -> [f64; 4] {
+    let jacobian = point_jacobian(pair, point);
+    tau_star_point(&jacobian)
+}
+
+/// TOPO-A12-ROLLE: a certified Rolle ladder verdict at one leaf.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RolleCertificate {
+    /// The first rung whose enclosure excluded zero.
+    pub rung: u32,
+    /// The certified arc count `k` (`2k` boundary crossings).
+    pub arcs: usize,
+    /// The direction `d` of the certificate.
+    pub direction: [f64; 4],
+    /// The excluding enclosure of `g_rung`.
+    pub value: Interval,
+}
+
+/// TOPO-A12-ROLLE: the typed fall-through record of an exhausted ladder. It is
+/// routing evidence, never a degeneracy certificate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RolleRecord {
+    /// The rungs attempted.
+    pub attempts: u32,
+    /// The operational cap that was exhausted.
+    pub cap: u32,
+    /// The direction `d` of the attempts.
+    pub direction: [f64; 4],
+}
+
+/// TOPO-A12-ROLLE (A12.1/A12.4): the typed outcome of the ladder at one leaf.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RolleOutcome {
+    /// `[g_m] not-ni 0` at rung `m`: `k` arcs certified (A12.1).
+    Certified(RolleCertificate),
+    /// Every rung up to the cap failed: the typed routing fall-through.
+    Exhausted(RolleRecord),
+    /// No certified crossing pairing / no polynomial residual representation.
+    NotApplicable,
+}
+
+/// TOPO-A12-ROLLE (A12.1): the ladder core. `crossings` is the number of
+/// certified transversal crossings at the leaf boundary (the G1 store), so the
+/// arc count is `crossings / 2`. Each rung costs one polynomial composition and
+/// one interval enclosure; the first excluding rung certifies, and an exhausted
+/// ladder is the typed [`RolleOutcome::Exhausted`].
+pub fn a12_rolle_ladder<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    crossings: usize,
+    direction: [f64; 4],
+    cap: u32,
+) -> RolleOutcome {
+    if crossings % 2 != 0 {
+        return RolleOutcome::NotApplicable;
+    }
+    let arcs = crossings / 2;
+    let Some((mut g, tau)) = a12_rolle_polynomials(pair, direction) else {
+        return RolleOutcome::NotApplicable;
+    };
+    for rung in 1..=cap {
+        g = a12_lie(&g, &tau);
+        if g.coefficient_count() > A12_COEFFICIENT_BUDGET {
+            return RolleOutcome::Exhausted(RolleRecord {
+                attempts: rung,
+                cap,
+                direction,
+            });
+        }
+        let value = g.eval_interval(cell);
+        if !iv_contains_zero(value) {
+            return RolleOutcome::Certified(RolleCertificate {
+                rung,
+                arcs,
+                direction,
+                value,
+            });
+        }
+    }
+    RolleOutcome::Exhausted(RolleRecord {
+        attempts: cap,
+        cap,
+        direction,
+    })
+}
+
+/// TOPO-A12-ROLLE: the ladder census (`rolle_ladder` counters). Append-only
+/// field order; it is folded into the gate record by the caller, never edited
+/// in place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RolleLadderCensus {
+    /// The operational cap in force.
+    pub cap: u32,
+    /// The leaves the ladder was attempted on.
+    pub leaves_attempted: usize,
+    /// The leaves certified at rung 1.
+    pub rung_1_certified: usize,
+    /// The leaves certified at rung 2.
+    pub rung_2_certified: usize,
+    /// The leaves certified at rung 3.
+    pub rung_3_certified: usize,
+    /// The leaves certified at rung 4.
+    pub rung_4_certified: usize,
+    /// The total certified arcs.
+    pub certified_arcs: usize,
+    /// The certified-empty records (`k = 0`).
+    pub certified_empty: usize,
+    /// The typed fall-throughs (every rung to the cap failed).
+    pub fallthroughs: usize,
+    /// The not-applicable records (no crossing pairing / no polynomial).
+    pub not_applicable: usize,
+    /// The deepest certifying rung observed.
+    pub max_rung: u32,
+}
+
+impl Default for RolleLadderCensus {
+    fn default() -> Self {
+        RolleLadderCensus {
+            cap: A12_M_MAX,
+            leaves_attempted: 0,
+            rung_1_certified: 0,
+            rung_2_certified: 0,
+            rung_3_certified: 0,
+            rung_4_certified: 0,
+            certified_arcs: 0,
+            certified_empty: 0,
+            fallthroughs: 0,
+            not_applicable: 0,
+            max_rung: 0,
+        }
+    }
+}
+
+impl RolleLadderCensus {
+    /// Fold one ladder outcome into the census.
+    pub fn observe(&mut self, outcome: &RolleOutcome) {
+        self.leaves_attempted += 1;
+        match outcome {
+            RolleOutcome::Certified(certificate) => {
+                self.certified_arcs += certificate.arcs;
+                if certificate.arcs == 0 {
+                    self.certified_empty += 1;
+                }
+                match certificate.rung {
+                    1 => self.rung_1_certified += 1,
+                    2 => self.rung_2_certified += 1,
+                    3 => self.rung_3_certified += 1,
+                    _ => self.rung_4_certified += 1,
+                }
+                self.max_rung = self.max_rung.max(certificate.rung);
+            }
+            RolleOutcome::Exhausted(_) => self.fallthroughs += 1,
+            RolleOutcome::NotApplicable => self.not_applicable += 1,
+        }
+    }
+
+    /// Fold another census in (counter-additive).
+    pub fn merge(&mut self, other: &RolleLadderCensus) {
+        self.leaves_attempted += other.leaves_attempted;
+        self.rung_1_certified += other.rung_1_certified;
+        self.rung_2_certified += other.rung_2_certified;
+        self.rung_3_certified += other.rung_3_certified;
+        self.rung_4_certified += other.rung_4_certified;
+        self.certified_arcs += other.certified_arcs;
+        self.certified_empty += other.certified_empty;
+        self.fallthroughs += other.fallthroughs;
+        self.not_applicable += other.not_applicable;
+        self.max_rung = self.max_rung.max(other.max_rung);
+    }
+}
+
+/// TOPO-A12-ROLLE (A12.6): the Lipschitz bound `L_m = sum_k sup_X |d_k g_m|`.
+pub fn a12_lipschitz_bound(poly: &Poly4, cell: &Box4) -> f64 {
+    let mut bound = 0.0_f64;
+    for axis in 0..4 {
+        let enclosure = poly.partial(axis).eval_interval(cell);
+        bound += enclosure[0].abs().max(enclosure[1].abs());
+    }
+    bound
+}
+
+/// TOPO-A12-ROLLE (A12.6): the least `|g_m|` over the box (`0` when the
+/// enclosure straddles zero).
+pub fn a12_min_abs(poly: &Poly4, cell: &Box4) -> f64 {
+    let enclosure = poly.eval_interval(cell);
+    if iv_contains_zero(enclosure) {
+        0.0
+    } else {
+        enclosure[0].abs().min(enclosure[1].abs())
+    }
+}
+
+/// TOPO-A12-ROLLE (A12.6): the predicted certification depth at a KNOWN root
+/// `p*`, `ceil(log2(w0 * L_m / |g_m(p*)|))`. `None` when `g_m(p*) = 0` (the
+/// prediction is undefined on that rung).
+pub fn a12_predicted_depth_at<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    direction: [f64; 4],
+    m: u32,
+    root: Point4,
+) -> Option<u32> {
+    let poly = a12_g_m(pair, direction, m)?;
+    let value = poly.eval_point(&root).abs();
+    if value <= 0.0 {
+        return None;
+    }
+    let width = (0..4)
+        .map(|axis| cell[axis][1] - cell[axis][0])
+        .fold(0.0_f64, f64::max);
+    let lipschitz = a12_lipschitz_bound(&poly, cell);
+    let ratio = width * lipschitz / value;
+    if ratio <= 0.0 {
+        return Some(0);
+    }
+    Some(ratio.log2().ceil().max(0.0) as u32)
+}
+
+/// TOPO-A12-ROLLE (A12.6): the actual dyadic certification depth of rung `m`
+/// from `cell`, descending into the child that contains `root`, until
+/// `0 not-in [g_m]`; `None` after `max_depth`.
+pub fn a12_certification_depth<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    direction: [f64; 4],
+    m: u32,
+    root: Point4,
+    max_depth: u32,
+) -> Option<u32> {
+    let poly = a12_g_m(pair, direction, m)?;
+    a12_certify_depth_of(&poly, cell, &root, max_depth)
+}
+
+/// A12.6: the child of `cell` containing `root` after one level that halves
+/// EVERY axis (the addendum's dyadic level, so the level count is `k_m`).
+fn a12_child_containing(cell: &Box4, root: &Point4) -> Box4 {
+    let mut child = *cell;
+    for axis in 0..4 {
+        let midpoint = iv_mid(cell[axis]);
+        child[axis] = if root[axis] <= midpoint {
+            [cell[axis][0], midpoint]
+        } else {
+            [midpoint, cell[axis][1]]
+        };
+    }
+    child
+}
+
+fn a12_certify_depth_of(poly: &Poly4, cell: &Box4, root: &Point4, remaining: u32) -> Option<u32> {
+    if !iv_contains_zero(poly.eval_interval(cell)) {
+        return Some(0);
+    }
+    if remaining == 0 {
+        return None;
+    }
+    let child = a12_child_containing(cell, root);
+    Some(1 + a12_certify_depth_of(poly, &child, root, remaining - 1)?)
 }
