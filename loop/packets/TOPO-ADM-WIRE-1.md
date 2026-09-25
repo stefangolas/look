@@ -104,6 +104,43 @@ outside the worker commit is fine, the driver writes it after RESULT).
   probe's line numbers were recorded).
 - ASCII prints. Long runs detached from script FILEs, never foreground.
 
+## AMENDMENT (orchestrator, 2026-09-25, after attempt 0001's SPEC_GAP)
+
+Attempt 0001 landed the ladder (commit 67b6c4dc, fully tested, all scoped
+suites green) and honestly reported the acceptance falsified: the escalation
+counters are all 0 because **the row refuses in `contact_cover` /
+`cover_boxes` (the fixed `MAX_WORK = 1 << 22` work budget,
+`bd_bridge.rs:11761`) BEFORE any `clear_flux` call**. PROBE-3's A1 site table
+was derived from the landed payload (its Anomaly 1), not a live run; the live
+instrumented run locates the ORIGIN at the cover work budget. The diagnosis
+is superseded; the ladder stays.
+
+**Phase 2 — the computed cover-work budget** (this amendment; the
+GATE-BUDGETS pattern one layer earlier):
+
+1. State the cost model FIRST (the cost-model law): per-op cost × op count =
+   predicted wall for cover construction on the monocoque row, and name the
+   counter that would falsify it — before changing any constant.
+2. Replace the fixed `MAX_WORK` refusal with a computed budget derived from
+   the measured cost model (the landed per-pair computed-r* adaptive-budget
+   pattern is the precedent; a measured-budget constant is acceptable if the
+   derivation is recorded). This is a COMPUTATIONAL budget, not a
+   certificate predicate: soundness is untouched; a work-budget refusal is
+   "not enough compute", never "not certifiable".
+3. The typed refusal on budget exhaustion stays typed and recorded (add
+   `cover_work_budget_exhausted` counters: requested, granted, spent).
+4. Phase-1's ladder then gets its live exercise: with the cover built, the
+   clear cells reach `clear_flux`, and the escalation counters must go
+   nonzero on the real row.
+5. Phase-2 acceptance = the ORIGINAL acceptance, unchanged: monocoque 2
+   runs bit-identical excluding wall-clock, `membership_indeterminate`
+   refusal GONE, `membership_cells_certified > 0`; nose recorded (or
+   honestly `not-run`).
+6. STOP CONDITION (added): if the computed budget implies cover work that
+   cannot complete within the census ceiling (600 s), STOP and record the
+   arithmetic — the row needs the budget re-scope decision escalated, not a
+   silent larger constant.
+
 ## Stop conditions
 
 1. The clear-cell subset property fails to verify as landed -> SPEC_GAP.
