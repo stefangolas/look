@@ -17702,6 +17702,25 @@ pub mod membership {
         /// TOPO-S1-DODGE (G3): the summed typed `totality_violation` records (the
         /// 89/119 nodes=0-with-contact-leaf class).
         pub gate_totality_violations: usize,
+        /// TOPO-T3-P2-G1 (T3): the summed FOLD leaves (single arc with one
+        /// strict extremum at the unique `H`-zero).
+        pub fold_leaves: usize,
+        /// TOPO-T3-P2-G1 (P2-C): the summed multi-crossing leaves paired
+        /// consecutively under a certified P2 slice-uniqueness test.
+        pub p2_pairings: usize,
+        /// TOPO-T3-P2-G1 (F2): the summed leaves whose every 2-face certified
+        /// `0 not-in [G]`.
+        pub edge_exclusions: usize,
+        /// TOPO-T3-P2-G1 (T3-A): the summed Krawczyk-on-`H` successes with zero
+        /// crossings (a defect record).
+        pub t3a_assertions: usize,
+        /// TOPO-T3-P2-G1 (G1/G2): the summed canonical graph vertices.
+        pub graph_vertices: usize,
+        /// TOPO-T3-P2-G1 (G4): the summed dangling vertices under refusal.
+        pub graph_dangling: usize,
+        /// TOPO-T3-P2-G1 (F2): the summed R leaves fired by the typed
+        /// `edge_meets_z` 2-face failure.
+        pub gate_residual_edge_meets_z: usize,
         /// TOPO-GATE-1 / LP-DIAG-5: the summed face-solve wall, microseconds.
         pub face_us: u64,
         /// TOPO-GATE-1 / LP-DIAG-5: the summed direction-dovetail wall.
@@ -17849,6 +17868,13 @@ pub mod membership {
         acc.gate_dodge_budget_refusals += delta.gate_dodge_budget_refusals;
         acc.gate_totality_records += delta.gate_totality_records;
         acc.gate_totality_violations += delta.gate_totality_violations;
+        acc.fold_leaves += delta.fold_leaves;
+        acc.p2_pairings += delta.p2_pairings;
+        acc.edge_exclusions += delta.edge_exclusions;
+        acc.t3a_assertions += delta.t3a_assertions;
+        acc.graph_vertices += delta.graph_vertices;
+        acc.graph_dangling += delta.graph_dangling;
+        acc.gate_residual_edge_meets_z += delta.gate_residual_edge_meets_z;
         acc.face_us += delta.face_us;
         acc.dovetail_us += delta.dovetail_us;
         acc.contraction_us += delta.contraction_us;
@@ -19577,6 +19603,13 @@ pub mod membership {
         target.gate_dodge_rounds += source.gate_dodge_rounds;
         target.gate_dodge_budget_refusals += source.gate_dodge_budget_refusals;
         target.gate_totality_records += source.gate_totality_records;
+        target.fold_leaves += source.fold_leaves;
+        target.p2_pairings += source.p2_pairings;
+        target.edge_exclusions += source.edge_exclusions;
+        target.t3a_assertions += source.t3a_assertions;
+        target.graph_vertices += source.graph_vertices;
+        target.graph_dangling += source.graph_dangling;
+        target.gate_residual_edge_meets_z += source.gate_residual_edge_meets_z;
         target.face_us += source.timers.face_us;
         target.dovetail_us += source.timers.dovetail_us;
         target.contraction_us += source.timers.contraction_us;
@@ -20865,7 +20898,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -20937,6 +20970,13 @@ pub mod membership {
                     census.gate_dodge_budget_refusals,
                     census.gate_totality_records,
                     census.gate_totality_violations,
+                    census.fold_leaves,
+                    census.p2_pairings,
+                    census.edge_exclusions,
+                    census.t3a_assertions,
+                    census.graph_vertices,
+                    census.graph_dangling,
+                    census.gate_residual_edge_meets_z,
                     census.face_us,
                     census.dovetail_us,
                     census.contraction_us,

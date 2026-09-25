@@ -827,6 +827,35 @@ pub struct SeedCensus {
     /// sentinel). Appended after the landed keys (append-only key order).
     #[serde(default)]
     pub e4_proposal_basin: u64,
+    /// TOPO-T3-P2-G1 (T3): the gate leaves certified as FOLD leaves (a single
+    /// arc with one strict extremum at the unique `H`-zero). Appended after the
+    /// landed keys (append-only key order).
+    #[serde(default)]
+    pub fold_leaves: usize,
+    /// TOPO-T3-P2-G1 (P2-C): the gate leaves whose more-than-two crossings were
+    /// paired consecutively under a certified `P2` slice-uniqueness test.
+    #[serde(default)]
+    pub p2_pairings: usize,
+    /// TOPO-T3-P2-G1 (F2): the gate leaves whose every 2-face certified
+    /// `0 not-in [G]` (the 2-face exclusion step passed).
+    #[serde(default)]
+    pub edge_exclusions: usize,
+    /// TOPO-T3-P2-G1 (T3-A): the Krawczyk-on-`H` successes with ZERO stored
+    /// crossings. A defect record, never a verdict.
+    #[serde(default)]
+    pub t3a_assertions: usize,
+    /// TOPO-T3-P2-G1 (G1/G2): the canonical graph's vertex count (stored
+    /// crossings with global root IDs) over the assembled leaves.
+    #[serde(default)]
+    pub graph_vertices: usize,
+    /// TOPO-T3-P2-G1 (G4): the dangling vertices (degree below the gluing
+    /// degree) reported when REFUSED leaves are present. Zero under G2.
+    #[serde(default)]
+    pub graph_dangling: usize,
+    /// TOPO-T3-P2-G1 (F2): the R leaves fired by the typed `edge_meets_z`
+    /// 2-face failure (routed exactly as a Tangential face).
+    #[serde(default)]
+    pub gate_residual_edge_meets_z: usize,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -952,6 +981,13 @@ impl PartialEq for SeedCensus {
             && self.e4_newton_proposals == other.e4_newton_proposals
             && self.e4_newton_converged == other.e4_newton_converged
             && self.e4_proposal_basin == other.e4_proposal_basin
+            && self.fold_leaves == other.fold_leaves
+            && self.p2_pairings == other.p2_pairings
+            && self.edge_exclusions == other.edge_exclusions
+            && self.t3a_assertions == other.t3a_assertions
+            && self.graph_vertices == other.graph_vertices
+            && self.graph_dangling == other.graph_dangling
+            && self.gate_residual_edge_meets_z == other.gate_residual_edge_meets_z
     }
 }
 
@@ -2540,6 +2576,13 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     let merged_basin =
         f64::from_bits(target.e4_proposal_basin).max(f64::from_bits(source.e4_proposal_basin));
     target.e4_proposal_basin = merged_basin.to_bits();
+    target.fold_leaves += source.fold_leaves;
+    target.p2_pairings += source.p2_pairings;
+    target.edge_exclusions += source.edge_exclusions;
+    target.t3a_assertions += source.t3a_assertions;
+    target.graph_vertices += source.graph_vertices;
+    target.graph_dangling += source.graph_dangling;
+    target.gate_residual_edge_meets_z += source.gate_residual_edge_meets_z;
 }
 
 // ---------------------------------------------------------------------------
@@ -3915,6 +3958,11 @@ pub struct GateLeaf {
     pub tag: Vec<usize>,
     /// The deduplicated certified boundary seeds of a T leaf.
     pub seeds: Vec<BoundarySeed>,
+    /// TOPO-T3-P2-G1 (T3): the fold certificate of a FOLD leaf (a single arc
+    /// with one strict extremum at the unique `H`-zero). A FOLD leaf carries the
+    /// landed [`GateVerdict::Trace`] verdict; this is the new named FOLD field
+    /// (the E/T/R vocabulary is extended, never replaced).
+    pub fold: Option<FoldCertificate>,
 }
 
 /// TOPO-S1-DODGE (G3): the consumer path that handled one broad-phase contact
@@ -4060,6 +4108,25 @@ pub struct RecursiveGateCensus {
     /// TOPO-S1-DODGE (G3): one verdict record per terminal leaf. Emission is the
     /// single gate site, so no leaf is double-counted.
     pub totality_records: Vec<TotalityRecord>,
+    /// TOPO-T3-P2-G1 (T3): the FOLD leaves certified by Krawczyk on `H=(G,g)`.
+    pub fold_leaves: usize,
+    /// TOPO-T3-P2-G1 (P2-C): the leaves whose multi-crossing set was paired
+    /// consecutively under a certified P2 slice-uniqueness test.
+    pub p2_pairings: usize,
+    /// TOPO-T3-P2-G1 (F2): the leaves whose every 2-face certified `0 not-in
+    /// [G]` (the 2-face exclusion step passed).
+    pub edge_exclusions: usize,
+    /// TOPO-T3-P2-G1 (T3-A): the Krawczyk-on-`H` successes with zero crossings
+    /// (a defect record).
+    pub t3a_assertions: usize,
+    /// TOPO-T3-P2-G1 (F2): the R leaves fired by the typed `edge_meets_z`
+    /// 2-face failure.
+    pub residual_edge_meets_z: usize,
+    /// TOPO-T3-P2-G1 (G1/G2): the canonical graph's vertex count over the
+    /// gate's terminal leaves.
+    pub graph_vertices: usize,
+    /// TOPO-T3-P2-G1 (G4): the dangling vertices reported (zero under G2).
+    pub graph_dangling: usize,
 }
 
 /// TOPO-GATE-1: the recursive certified gate's outcome: the terminal leaves in
@@ -4501,15 +4568,49 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
                     verdict: GateVerdict::Empty,
                     tag: Vec::new(),
                     seeds: Vec::new(),
+                    fold: None,
                 },
             );
             continue;
         }
         let (classes, roots) = gate_faces(pair, &box_, config, &mut cache, &mut census);
+        // TOPO-T3-P2-G1 (F2): after the landed per-3-face solves, certify Z off
+        // every 2-face (box edge) of the leaf. An edge whose exclusion exhausts
+        // the shared face budget is the typed `edge_meets_z` outcome, routed to
+        // R exactly as a Tangential face today (never a loop abort).
+        if exclude_two_faces(pair, &box_, &roots, Some(cell), config) == EdgeExclusion::EdgeMeetsZ {
+            // The typed `edge_meets_z` outcome routes the leaf to R exactly as a
+            // Tangential face does. The landed face-class provenance is still
+            // recorded when it applies (the face classes genuinely were
+            // Tangential / Capped), so the landed census fields stay accurate.
+            if classes
+                .iter()
+                .any(|class| matches!(class, GateFaceClass::Tangential))
+            {
+                census.residual_tangential += 1;
+            } else if classes
+                .iter()
+                .any(|class| matches!(class, GateFaceClass::Capped))
+            {
+                census.residual_capped += 1;
+            }
+            census.residual_edge_meets_z += 1;
+            gate_residual(pair, node, box_, &mut leaves, &mut census);
+            continue;
+        }
+        census.edge_exclusions += 1;
         let t1 = gate_t1(pair, &box_);
         if t1 && classes.iter().all(|class| class.admits_trace()) {
             let seeds = gate_dedup_seeds(roots);
             if seeds.is_empty() {
+                // TOPO-T3-P2-G1 (T3-A): an H-Krawczyk success with zero
+                // crossings is a defect assertion, never a verdict.
+                if matches!(
+                    t3_fold_leaf(pair, &box_, 0, config),
+                    FoldOutcome::DefectZeroCrossings
+                ) {
+                    census.t3a_assertions += 1;
+                }
                 census.empty_leaves += 1;
                 gate_push_leaf(
                     &mut leaves,
@@ -4520,9 +4621,26 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
                         verdict: GateVerdict::Empty,
                         tag: Vec::new(),
                         seeds: Vec::new(),
+                        fold: None,
                     },
                 );
             } else if seeds.len() <= 2 {
+                // TOPO-T3-P2-G1 (T3): a two-crossing leaf carries a FOLD
+                // certificate when P2 fails but Krawczyk on H = (G, d.tau)
+                // succeeds: the single arc has one strict extremum at the
+                // unique H-zero. The verdict stays the landed Trace (the FOLD
+                // is the new named field).
+                let fold = match t3_fold_leaf(pair, &box_, seeds.len(), config) {
+                    FoldOutcome::Fold(cert) => Some(cert),
+                    FoldOutcome::DefectZeroCrossings => {
+                        census.t3a_assertions += 1;
+                        None
+                    }
+                    FoldOutcome::NotApplicable => None,
+                };
+                if fold.is_some() {
+                    census.fold_leaves += 1;
+                }
                 census.trace_leaves += 1;
                 gate_push_leaf(
                     &mut leaves,
@@ -4533,13 +4651,71 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
                         verdict: GateVerdict::Trace,
                         tag: Vec::new(),
                         seeds,
+                        fold,
                     },
                 );
             } else {
-                census.residual_multi_arc += 1;
-                gate_residual(pair, node, box_, &mut leaves, &mut census);
+                // TOPO-T3-P2-G1 (P2/P2-C): more than two stored crossings need
+                // the slice-uniqueness certificate before consecutive pairing is
+                // sound. Refuse to pair without P2 (the spec's [0,3]x[1,2]
+                // counterexample); a certified P2 pairs consecutively, else the
+                // landed multi-arc reclassification to R stands.
+                let p2 = p2_slice_unique(pair, &box_, config);
+                let pairing = p2.as_ref().and_then(|cert| {
+                    let crossings = crossing_enclosures(pair, &box_, &seeds, cert.direction);
+                    match p2_pair_crossings(crossings) {
+                        P2Pairing::Paired(_) => Some(()),
+                        P2Pairing::Defect { .. } => None,
+                    }
+                });
+                if pairing.is_some() {
+                    census.p2_pairings += 1;
+                    census.trace_leaves += 1;
+                    gate_push_leaf(
+                        &mut leaves,
+                        &mut census,
+                        GateLeaf {
+                            node,
+                            cell: box_,
+                            verdict: GateVerdict::Trace,
+                            tag: Vec::new(),
+                            seeds,
+                            fold: None,
+                        },
+                    );
+                } else {
+                    census.residual_multi_arc += 1;
+                    gate_residual(pair, node, box_, &mut leaves, &mut census);
+                }
             }
             continue;
+        }
+        // TOPO-T3-P2-G1 (T3): the fold rescue. A leaf that T1/faces cannot
+        // certify but that carries exactly two stored crossings and passes
+        // Krawczyk on H is a certified FOLD leaf; this REMOVES work from the
+        // dovetail (it never adds). T3-A (success with zero crossings) is the
+        // defect record only.
+        let seeds = gate_dedup_seeds(roots.clone());
+        match t3_fold_leaf(pair, &box_, seeds.len(), config) {
+            FoldOutcome::Fold(cert) if seeds.len() == 2 => {
+                census.fold_leaves += 1;
+                census.trace_leaves += 1;
+                gate_push_leaf(
+                    &mut leaves,
+                    &mut census,
+                    GateLeaf {
+                        node,
+                        cell: box_,
+                        verdict: GateVerdict::Trace,
+                        tag: Vec::new(),
+                        seeds,
+                        fold: Some(cert),
+                    },
+                );
+                continue;
+            }
+            FoldOutcome::DefectZeroCrossings => census.t3a_assertions += 1,
+            _ => {}
         }
         if classes
             .iter()
@@ -4583,6 +4759,21 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
     if !census.smallest_width.is_finite() {
         census.smallest_width = 0.0;
     }
+    // TOPO-T3-P2-G1 (G1/G2/G4): assemble the canonical graph over the gate's
+    // terminal leaves and record the vertex and dangling-vertex counts.
+    let leaf_tuples: Vec<(Box4, Vec<BoundarySeed>, bool)> = leaves
+        .iter()
+        .map(|leaf| {
+            (
+                leaf.cell,
+                leaf.seeds.clone(),
+                leaf.verdict == GateVerdict::Residual,
+            )
+        })
+        .collect();
+    let graph = assemble_gluing_graph(cell, &leaf_tuples);
+    census.graph_vertices = graph.graph_vertices;
+    census.graph_dangling = graph.graph_dangling;
     RecursiveGateOutcome { leaves, census }
 }
 
@@ -4605,6 +4796,7 @@ fn gate_residual<P: CharacteristicPair>(
             verdict: GateVerdict::Residual,
             tag,
             seeds: Vec::new(),
+            fold: None,
         },
     );
 }
@@ -4629,6 +4821,608 @@ pub fn residual_box_around(
         domain[axis] = [lo, hi];
     }
     Some(domain)
+}
+
+// ---------------------------------------------------------------------------
+// TOPO-T3-P2-G1 -- the fold leaf (T3), multi-crossing pairing (P2/P2-C), the
+// 2-face exclusion (F2) and the canonical face store / gluing report (G1/G2/G4).
+// ---------------------------------------------------------------------------
+
+/// TOPO-T3-P2-G1 (F2): the typed outcome of the 2-face (codimension-2 box edge)
+/// exclusion over one leaf.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeExclusion {
+    /// Every 2-face of the box certified `0 not-in [G]`.
+    Excluded,
+    /// Some 2-face's exclusion exhausted the shared face budget: the typed
+    /// `edge_meets_z` outcome, routed to R exactly as a Tangential face.
+    EdgeMeetsZ,
+}
+
+/// TOPO-T3-P2-G1 (F2): the six unordered free-axis pairs of a 4-box, canonical
+/// order.
+fn two_face_axes() -> [(usize, usize); 6] {
+    let mut out = [(0usize, 0usize); 6];
+    let mut slot = 0usize;
+    for a in 0..4 {
+        for b in (a + 1)..4 {
+            out[slot] = (a, b);
+            slot += 1;
+        }
+    }
+    out
+}
+
+/// TOPO-T3-P2-G1 (F2): recursively certify `0 not-in [G]` on one codimension-2
+/// edge box, subdividing the two free axes under the SHARED face budget
+/// (`max_depth`/`max_nodes`/`min_width`). E3 guarantees termination when Z
+/// misses the edge; an exhausted budget is `edge_meets_z`.
+fn edge_exclusion_recurse<P: CharacteristicPair>(
+    pair: &P,
+    edge: &Box4,
+    free: [usize; 2],
+    roots: &[BoundarySeed],
+    depth: u32,
+    visited: &mut usize,
+    config: CharacteristicConfig,
+) -> bool {
+    if *visited >= config.max_nodes {
+        return false;
+    }
+    *visited += 1;
+    // A 2-face carrying a certified crossing is already discharged by the
+    // landed 3-face solve chain (the corner/edge root); F2 certifies the other
+    // 2-faces, where (H) requires Z to be absent.
+    if roots
+        .iter()
+        .any(|seed| enclosures_intersect(&seed.domain, edge))
+    {
+        return true;
+    }
+    if gate_empty(pair, edge) {
+        return true;
+    }
+    let width = free
+        .iter()
+        .map(|&a| edge[a][1] - edge[a][0])
+        .fold(0.0_f64, f64::max);
+    if depth >= config.max_depth || width <= config.min_width {
+        return false;
+    }
+    let mut axis = free[0];
+    let mut best = edge[free[0]][1] - edge[free[0]][0];
+    for &a in free.iter().skip(1) {
+        let candidate = edge[a][1] - edge[a][0];
+        if candidate > best {
+            best = candidate;
+            axis = a;
+        }
+    }
+    let mid = iv_mid(edge[axis]);
+    let mut low = *edge;
+    let mut high = *edge;
+    low[axis] = [edge[axis][0], mid];
+    high[axis] = [mid, edge[axis][1]];
+    edge_exclusion_recurse(pair, &low, free, roots, depth + 1, visited, config)
+        && edge_exclusion_recurse(pair, &high, free, roots, depth + 1, visited, config)
+}
+
+/// TOPO-T3-P2-G1 (F2): certify Z off every 2-face (box edge) of `cell` that does
+/// not carry a certified crossing. A 2-face whose exclusion exhausts the shared
+/// face budget is the typed `edge_meets_z` outcome.
+///
+/// `outer` is the root domain `B0` when `cell` is a leaf of a subdivision: a
+/// 2-face touching `∂B0` is excluded by A3 and is not re-certified (the landed
+/// gate already tolerates the 3-face corner roots there). `None` certifies every
+/// 2-face (the direct driver and the unit fixtures).
+pub fn exclude_two_faces<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    roots: &[BoundarySeed],
+    outer: Option<&Box4>,
+    config: CharacteristicConfig,
+) -> EdgeExclusion {
+    let mut visited = 0usize;
+    for (a, b) in two_face_axes() {
+        let mut free = [0usize; 2];
+        let mut slot = 0usize;
+        for axis in 0..4 {
+            if axis != a && axis != b {
+                free[slot] = axis;
+                slot += 1;
+            }
+        }
+        for side_a in 0..2usize {
+            for side_b in 0..2usize {
+                let mut edge = *cell;
+                edge[a] = degenerate(cell[a][side_a]);
+                edge[b] = degenerate(cell[b][side_b]);
+                if let Some(b0) = outer {
+                    let on_outer = edge[a][0] == b0[a][0]
+                        || edge[a][0] == b0[a][1]
+                        || edge[b][0] == b0[b][0]
+                        || edge[b][0] == b0[b][1];
+                    if on_outer {
+                        continue;
+                    }
+                }
+                if !edge_exclusion_recurse(pair, &edge, free, roots, 0, &mut visited, config) {
+                    return EdgeExclusion::EdgeMeetsZ;
+                }
+            }
+        }
+    }
+    EdgeExclusion::Excluded
+}
+
+/// TOPO-T3-P2-G1 (P2): the certified slice-uniqueness data of one leaf.
+#[derive(Debug, Clone, PartialEq)]
+pub struct P2Certificate {
+    /// The coordinate direction `d = e_{k*}` (S2(2): the best coordinate by
+    /// `|tau_k(center)|`, never a general direction).
+    pub direction: [f64; 4],
+    /// The best coordinate index `k*`.
+    pub axis: usize,
+    /// The interval norm `||I - C M||_inf` over the enclosure.
+    pub norm_inf: f64,
+}
+
+/// TOPO-T3-P2-G1 (P2/T3): the best coordinate direction `d = e_{k*}` by
+/// `|tau_k(center)|` (the landed S2(2) rule, pre-made judgement 1).
+pub fn best_coordinate_direction<P: CharacteristicPair>(pair: &P, cell: &Box4) -> [f64; 4] {
+    let center = box_midpoint(cell);
+    let jacobian = point_jacobian(pair, center);
+    let tau = tau_star_point(&jacobian);
+    let mut axis = 0usize;
+    let mut best = tau[0].abs();
+    for k in 1..4 {
+        if tau[k].abs() > best {
+            best = tau[k].abs();
+            axis = k;
+        }
+    }
+    let mut direction = [0.0_f64; 4];
+    direction[axis] = 1.0;
+    direction
+}
+
+/// TOPO-T3-P2-G1 (P2): the interval `4 x 4` product `C M` with `C` a float
+/// matrix.
+fn iv_mat_mul4(c: &[[f64; 4]; 4], m: &[[Interval; 4]; 4]) -> [[Interval; 4]; 4] {
+    let mut out = [[degenerate(0.0); 4]; 4];
+    for (i, row) in out.iter_mut().enumerate() {
+        for (j, entry) in row.iter_mut().enumerate() {
+            let mut sum = degenerate(0.0);
+            for k in 0..4 {
+                sum = iv_add(sum, iv_mul(degenerate(c[i][k]), m[k][j]));
+            }
+            *entry = sum;
+        }
+    }
+    out
+}
+
+/// TOPO-T3-P2-G1 (P2): the interval matrix `M = [[J](X); d^T]` through the
+/// cleared Jacobian when it is admissible (the same zero set and sign).
+fn p2_matrix<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    direction: [f64; 4],
+) -> [[Interval; 4]; 4] {
+    let jacobian = if gate_cleared(pair, cell) {
+        pair.cleared_jacobian(cell)
+    } else {
+        pair.jacobian(cell)
+    };
+    let mut matrix = [[degenerate(0.0); 4]; 4];
+    matrix[..3].copy_from_slice(&jacobian);
+    for (slot, value) in matrix[3].iter_mut().enumerate() {
+        *value = degenerate(direction[slot]);
+    }
+    matrix
+}
+
+/// TOPO-T3-P2-G1 (P2): certify the slice-uniqueness matrix `M` is regular by the
+/// interval norm test `||I - C M||_inf < 1`, `C` the float inverse of the
+/// midpoint. `None` when the float inverse fails or the test does not close.
+pub fn p2_slice_unique<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    _config: CharacteristicConfig,
+) -> Option<P2Certificate> {
+    let direction = best_coordinate_direction(pair, cell);
+    let axis = (0..4).find(|&k| direction[k] == 1.0).unwrap_or(0);
+    let matrix = p2_matrix(pair, cell, direction);
+    let midpoint = midpoint_matrix4(&matrix);
+    let inverse = inverse4(&midpoint)?;
+    let product = iv_mat_mul4(&inverse, &matrix);
+    let mut norm = 0.0_f64;
+    for (i, row) in product.iter().enumerate() {
+        for (j, entry) in row.iter().enumerate() {
+            let value = if i == j {
+                iv_sub(*entry, degenerate(1.0))
+            } else {
+                *entry
+            };
+            norm = norm.max(value[0].abs()).max(value[1].abs());
+        }
+    }
+    if norm < 1.0 {
+        Some(P2Certificate {
+            direction,
+            axis,
+            norm_inf: norm,
+        })
+    } else {
+        None
+    }
+}
+
+/// TOPO-T3-P2-G1 (P2-C): one stored crossing's `l_d` enclosure and T2-O label.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrossingEnclosure {
+    /// The stored global root id.
+    pub id: u64,
+    /// The `l_d = d . p` enclosure of the stored crossing box.
+    pub value: Interval,
+    /// T2-O label: `true` iff the arc ENTERS at this crossing.
+    pub entry: bool,
+}
+
+/// TOPO-T3-P2-G1 (P2-C): the consecutive-pairing outcome.
+#[derive(Debug, Clone, PartialEq)]
+pub enum P2Pairing {
+    /// The consecutive pairs `(0,1),(2,3),...` of the `l_d`-sorted crossings.
+    Paired(Vec<(u64, u64)>),
+    /// A defect: overlapping consecutive `l_d` enclosures (`overlapping`) or a
+    /// non-alternating entry/exit label sequence (`alternation`); the payload is
+    /// the offending index.
+    Defect {
+        /// The offending consecutive index.
+        index: usize,
+        /// Whether the failure is overlapping enclosures.
+        overlapping: bool,
+        /// Whether the failure is a non-alternating label sequence.
+        alternation: bool,
+    },
+}
+
+/// TOPO-T3-P2-G1 (P2-C): pair the stored crossings CONSECUTIVELY by their
+/// `l_d` enclosures. The enclosures must be pairwise disjoint (P2 clause 2); the
+/// T2-O entry/exit labels must alternate. A violation is the defect record,
+/// never a silent pairing.
+pub fn p2_pair_crossings(mut crossings: Vec<CrossingEnclosure>) -> P2Pairing {
+    crossings.sort_by(|a, b| {
+        a.value[0]
+            .total_cmp(&b.value[0])
+            .then(a.value[1].total_cmp(&b.value[1]))
+            .then(a.id.cmp(&b.id))
+    });
+    if crossings.len() % 2 != 0 {
+        return P2Pairing::Defect {
+            index: crossings.len().saturating_sub(1),
+            overlapping: false,
+            alternation: false,
+        };
+    }
+    for index in 0..crossings.len().saturating_sub(1) {
+        if !(crossings[index].value[1] < crossings[index + 1].value[0]) {
+            return P2Pairing::Defect {
+                index,
+                overlapping: true,
+                alternation: true,
+            };
+        }
+        if crossings[index].entry == crossings[index + 1].entry {
+            return P2Pairing::Defect {
+                index,
+                overlapping: false,
+                alternation: false,
+            };
+        }
+    }
+    let mut pairs = Vec::with_capacity(crossings.len() / 2);
+    for chunk in crossings.chunks_exact(2) {
+        pairs.push((chunk[0].id, chunk[1].id));
+    }
+    P2Pairing::Paired(pairs)
+}
+
+/// TOPO-T3-P2-G1 (P2-C): the `l_d` enclosures and T2-O labels of the stored
+/// crossings of one leaf face list.
+pub fn crossing_enclosures<P: CharacteristicPair>(
+    pair: &P,
+    _cell: &Box4,
+    seeds: &[BoundarySeed],
+    direction: [f64; 4],
+) -> Vec<CrossingEnclosure> {
+    seeds
+        .iter()
+        .enumerate()
+        .map(|(index, seed)| {
+            let mut value = degenerate(0.0);
+            for axis in 0..4 {
+                value = iv_add(
+                    value,
+                    iv_mul(degenerate(direction[axis]), seed.domain[axis]),
+                );
+            }
+            let face_axis = seed.face / 2;
+            let side = seed.face % 2;
+            let outward = if side == 0 { -1.0 } else { 1.0 };
+            let jacobian = point_jacobian(pair, seed.point);
+            let tau = tau_star_point(&jacobian);
+            let exits = tau[face_axis] * outward > 0.0;
+            CrossingEnclosure {
+                id: index as u64 + 1,
+                value,
+                entry: !exits,
+            }
+        })
+        .collect()
+}
+
+/// TOPO-T3-P2-G1 (T3): the certified fold-leaf data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoldCertificate {
+    /// The unique `H`-zero (the strict extremum), the Krawczyk image midpoint.
+    pub point: Point4,
+    /// The extremum's certificate box ([`residual_box_around`], O8 semantics).
+    pub domain: Box4,
+    /// The coordinate direction `d = e_{k*}`.
+    pub direction: [f64; 4],
+}
+
+/// TOPO-T3-P2-G1 (T3): the typed outcome of the fold attempt.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FoldOutcome {
+    /// A certified single-arc fold leaf with `|Z ∩ ∂X| = 2`.
+    Fold(FoldCertificate),
+    /// T3-A: Krawczyk on `H` succeeded with ZERO stored crossings: a defect
+    /// record, never a verdict.
+    DefectZeroCrossings,
+    /// The H-Krawczyk containment did not close, or the crossing count is not
+    /// two: not a fold (the landed routing stands).
+    NotApplicable,
+}
+
+/// TOPO-T3-P2-G1 (T3): the interval `4 x 4` Jacobian of `H = (G, g)` with
+/// `g = d . tau`, through the cleared map when it is admissible. `[grad g]` is
+/// the landed interval AD over the E4 differences
+/// ([`psi_gradient_minors_from`] / [`dtau_star_interval`]).
+fn t3_square_jacobian<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+) -> [[Interval; 4]; 4] {
+    let cleared = gate_cleared(pair, domain);
+    let jacobian = if cleared {
+        pair.cleared_jacobian(domain)
+    } else {
+        pair.jacobian(domain)
+    };
+    let hessian = if cleared {
+        pair.cleared_hessian(domain)
+    } else {
+        pair.hessian(domain)
+    };
+    let gradient = psi_gradient_minors_from(direction, &jacobian, &hessian);
+    let mut matrix = [[degenerate(0.0); 4]; 4];
+    matrix[..3].copy_from_slice(&jacobian);
+    matrix[3].copy_from_slice(&gradient);
+    matrix
+}
+
+/// TOPO-T3-P2-G1 (T3): one fold certificate attempt for a single coordinate
+/// direction `d`. Krawczyk on `H = (G, d.tau)` over `cell`; `Some` when the
+/// containment closes, with the extremum's certificate box.
+fn t3_certify<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    direction: [f64; 4],
+    config: CharacteristicConfig,
+) -> Option<FoldCertificate> {
+    let midpoint = box_midpoint(cell);
+    let center_residual = if gate_cleared(pair, cell) {
+        pair.cleared_residual_interval(&point_box(&midpoint))
+    } else {
+        pair.residual_interval(&point_box(&midpoint))
+    };
+    let center_psi = psi_interval(
+        pair,
+        direction,
+        &point_box(&midpoint),
+        SeedRoute::Minors,
+        config,
+    );
+    let center = [
+        center_residual[0],
+        center_residual[1],
+        center_residual[2],
+        center_psi,
+    ];
+    let jacobian = t3_square_jacobian(pair, direction, cell);
+    let image = krawczyk4(&center, &jacobian, cell)?;
+    if !krawczyk_certifies(&image, cell) {
+        return None;
+    }
+    let mut root = [0.0_f64; 4];
+    for (axis, slot) in root.iter_mut().enumerate() {
+        *slot = 0.5 * image[axis][0] + 0.5 * image[axis][1];
+    }
+    let mut radius = 0.0_f64;
+    for interval in image {
+        radius = radius.max(0.5 * (interval[1] - interval[0]));
+    }
+    let domain =
+        residual_box_around(&root, radius.max(DERIVED_RADIUS_FLOOR), cell, config).unwrap_or(*cell);
+    Some(FoldCertificate {
+        point: root,
+        domain,
+        direction,
+    })
+}
+
+/// TOPO-T3-P2-G1 (T3): the fold-leaf certificate attempt. `crossings` is the
+/// number of stored crossings on the leaf's faces; T3 is the two-crossing case.
+///
+/// The S2(2) best coordinate `d = e_{k*}` is tried FIRST (pre-made judgement
+/// 1). When the fold is degenerate in `e_{k*}` the remaining coordinate
+/// directions are tried in canonical order: every `d` is a valid parameter
+/// (§0.2, choose-then-verify), so the first closing Krawczyk containment is a
+/// certified single-arc fold leaf. A success with ZERO crossings is the T3-A
+/// defect, never a verdict.
+pub fn t3_fold_leaf<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    crossings: usize,
+    config: CharacteristicConfig,
+) -> FoldOutcome {
+    let preferred = best_coordinate_direction(pair, cell);
+    let preferred_axis = (0..4).find(|&k| preferred[k] == 1.0).unwrap_or(0);
+    let mut directions = vec![preferred];
+    for axis in 0..4 {
+        if axis != preferred_axis {
+            let mut direction = [0.0_f64; 4];
+            direction[axis] = 1.0;
+            directions.push(direction);
+        }
+    }
+    for direction in directions {
+        let Some(cert) = t3_certify(pair, cell, direction, config) else {
+            continue;
+        };
+        if crossings == 0 {
+            return FoldOutcome::DefectZeroCrossings;
+        }
+        if crossings == 2 {
+            return FoldOutcome::Fold(cert);
+        }
+        return FoldOutcome::NotApplicable;
+    }
+    FoldOutcome::NotApplicable
+}
+
+/// TOPO-T3-P2-G1 (G1): one canonical stored crossing with its global root ID.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredCrossingRoot {
+    /// The global root id (a u64 sequence number assigned at first solve,
+    /// canonical by first observation order).
+    pub id: u64,
+    /// A representative certified point.
+    pub point: Point4,
+    /// The certified enclosure.
+    pub domain: Box4,
+    /// Whether the crossing lies on an outer face of `B0`.
+    pub on_boundary: bool,
+}
+
+/// TOPO-T3-P2-G1 (G2/G4): the assembled topology graph of one pair.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GluingReport {
+    /// The stored crossings with global root IDs (canonical order).
+    pub vertices: Vec<StoredCrossingRoot>,
+    /// The certified arcs as global-ID endpoint pairs.
+    pub edges: Vec<(u64, u64)>,
+    /// The dangling vertices (degree below the gluing degree).
+    pub dangling: Vec<u64>,
+    /// The REFUSED leaves present.
+    pub refused_leaves: usize,
+    /// The vertex count.
+    pub graph_vertices: usize,
+    /// The dangling-vertex count.
+    pub graph_dangling: usize,
+    /// Whether the G2 gluing invariant was asserted (no REFUSED leaves).
+    pub gluing_asserted: bool,
+}
+
+/// TOPO-T3-P2-G1 (G1): whether a stored crossing lies on an outer face of `b0`.
+fn crossing_on_boundary(b0: &Box4, seed: &BoundarySeed) -> bool {
+    (0..4).any(|axis| face_of_interval(b0, axis, &seed.domain).is_some())
+}
+
+/// TOPO-T3-P2-G1 (G1/G2/G4): assemble the canonical topology graph from an
+/// explicit leaf list. Each entry is `(cell, certified crossings, refused)`.
+/// Crossings are interned by enclosure intersection, so two leaves sharing a
+/// face reference the SAME global root id (invariant I1). With any REFUSED leaf
+/// present the vertices left below their gluing degree are reported dangling
+/// (G4); with none, the G2 gluing invariant is asserted.
+pub fn assemble_gluing_graph(
+    b0: &Box4,
+    leaves: &[(Box4, Vec<BoundarySeed>, bool)],
+) -> GluingReport {
+    let mut report = GluingReport::default();
+    let mut interned: Vec<(Box4, u64)> = Vec::new();
+    let mut degree: Vec<usize> = Vec::new();
+    for (_cell, seeds, refused) in leaves {
+        if *refused {
+            report.refused_leaves += 1;
+            continue;
+        }
+        let mut ids: Vec<u64> = Vec::with_capacity(seeds.len());
+        for seed in seeds {
+            let existing = interned
+                .iter()
+                .position(|(domain, _)| enclosures_intersect(domain, &seed.domain));
+            let id = match existing {
+                Some(position) => interned[position].1,
+                None => {
+                    let id = report.vertices.len() as u64 + 1;
+                    interned.push((seed.domain, id));
+                    report.vertices.push(StoredCrossingRoot {
+                        id,
+                        point: seed.point,
+                        domain: seed.domain,
+                        on_boundary: crossing_on_boundary(b0, seed),
+                    });
+                    degree.push(0);
+                    id
+                }
+            };
+            ids.push(id);
+        }
+        if ids.len() == 2 {
+            let (a, b) = (ids[0], ids[1]);
+            report.edges.push((a, b));
+            degree[(a - 1) as usize] += 1;
+            degree[(b - 1) as usize] += 1;
+        }
+    }
+    report.graph_vertices = report.vertices.len();
+    if report.refused_leaves > 0 {
+        for (position, vertex) in report.vertices.iter().enumerate() {
+            let expected = if vertex.on_boundary { 1 } else { 2 };
+            if degree[position] < expected {
+                report.dangling.push(vertex.id);
+            }
+        }
+    }
+    report.graph_dangling = report.dangling.len();
+    report.gluing_asserted = report.refused_leaves == 0;
+    report
+}
+
+/// TOPO-T3-P2-G1 (G1/G2/G4): run the recursive certified gate on `cell` and
+/// assemble the canonical topology graph from its terminal leaves.
+pub fn assemble_gluing_report<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    config: CharacteristicConfig,
+    params: RecursiveGateParams,
+) -> GluingReport {
+    let gate = recursive_certified_gate(pair, cell, config, params);
+    let leaves: Vec<(Box4, Vec<BoundarySeed>, bool)> = gate
+        .leaves
+        .iter()
+        .map(|leaf| {
+            (
+                leaf.cell,
+                leaf.seeds.clone(),
+                leaf.verdict == GateVerdict::Residual,
+            )
+        })
+        .collect();
+    assemble_gluing_graph(cell, &leaves)
 }
 
 /// TOPO-GATE-1 (amended attempt 0002): the production seam that supersedes the
@@ -4718,6 +5512,13 @@ fn fold_gate_census(census: &mut SeedCensus, source: &RecursiveGateCensus) {
     census.gate_dodge_budget_refusals += source.dodge_budget_refusals;
     census.gate_dodge_accepted_index = source.dodge_accepted_index;
     census.gate_totality_records += source.totality_records.len();
+    census.fold_leaves += source.fold_leaves;
+    census.p2_pairings += source.p2_pairings;
+    census.edge_exclusions += source.edge_exclusions;
+    census.t3a_assertions += source.t3a_assertions;
+    census.gate_residual_edge_meets_z += source.residual_edge_meets_z;
+    census.graph_vertices += source.graph_vertices;
+    census.graph_dangling += source.graph_dangling;
 }
 
 /// TOPO-GATE-1: the order-preserving minimum of two width bit patterns (the
