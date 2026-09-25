@@ -216,6 +216,19 @@ Corollary T3-A (assertion). Krawczyk success for $H$ together with $|Z\cap\parti
 
 Remark. T3 is an accelerator (larger leaves near folds). It is not needed for completeness (S3). A fold that is degenerate in direction $d$ is avoided by changing $d$ (S2).
 
+Implementation note (TOPO-T3-P2-G1, landed). The kernel function
+`t3_fold_leaf` (characteristic.rs) evaluates $H=(G, d\cdot\tau)$ with the
+landed interval AD ($[\nabla g]$ from `dtau_star_interval` / the E4
+differences), runs the landed `krawczyk4`, and certifies FOLD on success. It
+tries the S2(2) best coordinate $d=e_{k^*}$ FIRST (pre-made judgement 1); when
+the fold is degenerate in $e_{k^*}$ the remaining coordinate directions are
+tried in canonical order, since every $d$ is a valid parameter (§0.2,
+choose-then-verify). The extremum's certificate box is
+`residual_box_around` (O8 semantics unchanged). A success with
+$|Z\cap\partial X|=0$ is the T3-A assertion (`t3a_assertions`), never a
+verdict. A FOLD leaf carries the landed `Trace` verdict plus the new named
+`GateLeaf::fold` field, so the E/T/R vocabulary is extended, not replaced.
+
 ## 3. F — Faces
 
 ### F1. Transversality equals face nonsingularity
@@ -242,6 +255,15 @@ Runtime. This is continuous amortization in dimension 3 (§7). The number of fac
 (H) requires $Z$ to avoid every 2-face (and every lower-dimensional face) of $X$. Certify this by $0\notin[\![G]\!]$ on each 2-face, subdividing it if needed.
 
 If $Z$ truly misses a compact 2-face $E$, then $\min_E|G|_\infty>0$ and E3 guarantees exclusion succeeds after finitely many subdivisions.
+
+Implementation note (TOPO-T3-P2-G1, landed). `exclude_two_faces` subdivides
+each 2-face under the shared face budget and certifies `0 not-in [G]` through
+the landed `gate_empty`; a 2-face carrying a certified crossing is accounted for
+by the landed 3-face solve chain and is not re-certified. On the outer boundary
+$\partial B_0$ the check is skipped (A3's responsibility); the gate checks the
+internal 2-faces. An exhausted budget is the typed `edge_meets_z` outcome,
+routed to R exactly as a Tangential face (`gate_residual_edge_meets_z`,
+`edge_exclusions`), never a loop abort.
 
 If $Z$ does meet a 2-face, exclusion cannot succeed. For internal split planes this is prevented by the dodge (S1). On $\partial B_0$ it is excluded by A3; otherwise it is case X3.
 
@@ -276,6 +298,16 @@ Corollary P2-C (consecutive pairing). Assume P2 and (H), and suppose the crossin
 Proof. The arcs are $\ell_d$-monotone (T2), so each arc's $\ell_d$-range $[\alpha_j,\beta_j]$ has its endpoints at the arc's two crossings. If two ranges shared a value $c$, the slice $\{\ell_d=c\}$ would meet two points, contradicting P2. So the ranges are disjoint closed intervals, ordered $\alpha_1<\beta_1<\alpha_2<\beta_2<\cdots$. ∎
 
 Certifying $\mathbf M$ regular. Take $C\approx[J(c);d^{\mathsf T}]^{-1}$ in floats and check $\|I-C\mathbf M\|_\infty<1$ in interval arithmetic. This is sufficient: for every $M\in\mathbf M$, $\|I-CM\|<1$ implies $CM$, and hence $M$, is nonsingular.
+
+Implementation note (TOPO-T3-P2-G1, landed). `p2_slice_unique` builds
+$\mathbf M=[J(X);d^{\mathsf T}]$ with $d=e_{k^*}$ (S2(2)), takes the float
+inverse of the midpoint and performs the interval norm test; a failure falls
+back to the landed T2 path (never a naked float decision). `p2_pair_crossings`
+sorts the stored crossings by their $l_d$ enclosures, requires the consecutive
+enclosures to be pairwise disjoint, checks the T2-O entry/exit alternation, and
+pairs consecutively. Overlapping ranges or a non-alternating sequence is the
+typed defect record. A certified pairing sets `p2_pairings`; the [0,3]x[1,2]
+counterexample stays R without P2.
 
 Coordinate special case. With $d=e_k$, $\mathbf M$ is regular iff $[\![J_{\hat k}]\!]$ is regular. This is the classical interval implicit-function uniqueness test, and probably the kernel's T2′ in some form.
 
@@ -430,6 +462,16 @@ Pairs 89/119 violate this invariant today.
 Proposition G4. If some leaves are REFUSED, the subgraph built from the other leaves is correct: every edge is a true arc of $Z$ with the stated endpoints. Vertices on faces of refused leaves have degree < 2 and are reported as dangling.
 
 Proof. Each certificate is a local theorem about its own box. A REFUSED leaf asserts nothing. ∎
+
+Implementation note (TOPO-T3-P2-G1, landed). `assemble_gluing_graph` interns the
+certified crossings by enclosure intersection, so two leaves sharing a face
+reference the SAME global root ID (invariant I1); internal vertices with the
+gluing degree (2) and boundary vertices with degree 1 are the G2 expectation.
+With any REFUSED leaf present the below-degree vertices are reported as dangling
+with their root IDs (`graph_vertices`, `graph_dangling`); G2 is asserted only
+when no REFUSED leaf exists. Root IDs are u64 sequence numbers assigned at
+first solve, canonical by first observation order, hence deterministic across
+runs.
 
 ## 7. Complexity
 
