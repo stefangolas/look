@@ -254,6 +254,36 @@ two-crossing ladder is the typed `FoldOutcome::Exhausted` carrying the
 `fold_direction_records` and the `fold_direction_*` counters — the B2 detector.
 The leaf routes to R exactly as the landed `NotApplicable` did.
 
+### T3-R. The Rolle ladder and the leaf certificate order (TOPO-A12-ROLLE)
+
+The leaf's arc-count certificate is the Rolle ladder of addendum A12
+(`docs/RECURSIVE_TOPOLOGY_ADDENDUM_A12.md`), not Krawczyk on a deflated
+system. With $g=d\cdot\tau$ and $g_m=L_\tau^m g$ (the polynomial Lie
+operator $L_\tau=\tau\cdot\nabla$, so $L_\tau g$ stays polynomial — A12.1),
+a leaf with $2k$ certified transversal boundary crossings and an interval
+enclosure $\llbracket g_m\rrbracket(X)\not\ni0$ certifies exactly $k$ arcs
+and no closed components; $k=0$ is a certified-empty record. The composition
+is symbolic from the pair's coefficient polynomials (the `Poly4` grid and
+`a12_g_m`, sized by A12.3's $N_m$); the whole certificate is one interval
+enclosure (`a12_rolle_ladder`). Exhausting the operational cost cap
+`A12_M_MAX = 4` is a typed ROUTING fall-through (`RolleOutcome::Exhausted`),
+never a degeneracy certificate: the exact multiplicity cap $M$ of A12.4 is
+the soundness dichotomy and is not operationally reachable. The A12.6
+depth prediction (`a12_predicted_depth_at`, with `a12_certification_depth`
+the actual dyadic depth) uses the regular root $q$ of $(G,g_{m-1})$ for
+scale calibration only; it never certifies that $q$ is a fold.
+
+**Composition order (the leaf certificate order).** A leaf with certified
+crossings certifies by, in order: (1) the shared E4 float proposal at the
+per-direction dovetail site `solve_direction_inner` (TOPO-E4-ENTRY; the
+landed certified Krawczyk acceptance is unchanged); (2) the Rolle ladder
+$m=1,\dots,\texttt{A12\_M\_MAX}$, the first certifying rung winning and the
+$m$ recorded; (3) the T3-D direction change (the tangent-turning rung);
+(4) subdivide per the TOPO-GATE-BUDGETS routing rule. The ladder is
+soundness-neutral and additive: the landed T3/T3-D H-Krawczyk path remains
+the locating instrument, and the ladder counters (`RolleLadderCensus`,
+`rolle_ladder` keys) are appended observability in append-only key order.
+
 ## 3. F — Faces
 
 ### F1. Transversality equals face nonsingularity
