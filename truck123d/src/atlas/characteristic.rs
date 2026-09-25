@@ -896,6 +896,18 @@ pub struct SeedCensus {
     /// the exact `f64` bit pattern (`0` the empty sentinel).
     #[serde(default)]
     pub gate_budget_min_refusal_width_bits: u64,
+    /// TOPO-E4-ENTRY: the E4 float-Newton proposal attempts made on the
+    /// gate-bypass entry (the whole-cell `interior_critical_seeds` dovetail,
+    /// the 89/119 class). Appended after the landed keys (append-only key
+    /// order).
+    #[serde(default)]
+    pub e4_newton_proposals_bypass: usize,
+    /// TOPO-E4-ENTRY: the E4 float-Newton proposal attempts made on the R-leaf
+    /// entry (`interior_critical_seeds_over_domain` over the gate's Residual
+    /// leaves, the 105/147/108/144 class). Appended after the landed keys
+    /// (append-only key order).
+    #[serde(default)]
+    pub e4_newton_proposals_rleaf: usize,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -1036,6 +1048,8 @@ impl PartialEq for SeedCensus {
             && self.gate_budget_depth_ceiling == other.gate_budget_depth_ceiling
             && self.gate_budget_node_ceiling == other.gate_budget_node_ceiling
             && self.gate_budget_min_refusal_width_bits == other.gate_budget_min_refusal_width_bits
+            && self.e4_newton_proposals_bypass == other.e4_newton_proposals_bypass
+            && self.e4_newton_proposals_rleaf == other.e4_newton_proposals_rleaf
     }
 }
 
@@ -1549,7 +1563,7 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
     cell: &Box4,
     config: CharacteristicConfig,
 ) -> CriticalOutcome {
-    interior_critical_seeds_inner(pair, cell, config, true)
+    interior_critical_seeds_inner(pair, cell, config, true, E4Entry::Bypass)
 }
 
 /// LP-W4-RADIUS-SELECT: the selection-free interior reference (the landed
@@ -1562,7 +1576,7 @@ pub fn interior_critical_seeds_unselected<P: CharacteristicPair>(
     cell: &Box4,
     config: CharacteristicConfig,
 ) -> CriticalOutcome {
-    interior_critical_seeds_inner(pair, cell, config, false)
+    interior_critical_seeds_inner(pair, cell, config, false, E4Entry::Bypass)
 }
 
 fn interior_critical_seeds_inner<P: CharacteristicPair>(
@@ -1570,6 +1584,7 @@ fn interior_critical_seeds_inner<P: CharacteristicPair>(
     cell: &Box4,
     config: CharacteristicConfig,
     select: bool,
+    entry: E4Entry,
 ) -> CriticalOutcome {
     let directions = dovetail_directions();
     let mut seeds: Vec<CriticalSeed> = Vec::new();
@@ -1586,6 +1601,9 @@ fn interior_critical_seeds_inner<P: CharacteristicPair>(
     let cell_rank_deficient = tau_is_zero(&tau_star_interval(&pair.jacobian(cell)));
     let grid = start_grid(pair, cell, config.samples);
 
+    // TOPO-E4-ENTRY: tag the shared proposal site for the duration of this
+    // entry's direction loop, so every E4 proposal lands in the entry's bucket.
+    let previous_entry = E4_ENTRY.with(|slot| slot.replace(entry));
     for (index, direction) in directions.iter().enumerate() {
         if rank_floor_witness.is_some() {
             break;
@@ -1634,6 +1652,7 @@ fn interior_critical_seeds_inner<P: CharacteristicPair>(
             break;
         }
     }
+    E4_ENTRY.with(|slot| slot.set(previous_entry));
 
     CriticalOutcome {
         seeds,
@@ -1673,7 +1692,11 @@ pub fn interior_critical_seeds_over_domain<P: CharacteristicPair>(
         radius_ladder_spins: 0,
     };
     for (_node, box_) in &domain.leaves {
-        let outcome = interior_critical_seeds(pair, box_, config);
+        // TOPO-E4-ENTRY: the R-leaf entry runs the SAME shared per-direction
+        // dovetail and proposal site as the whole-cell path, tagged `RLeaf` so
+        // the E4 proposals are counted separately. Direction order stays the
+        // canonical C1 order.
+        let outcome = interior_critical_seeds_inner(pair, box_, config, true, E4Entry::RLeaf);
         merged.directions_tried += outcome.directions_tried;
         merged.boxes_expanded += outcome.boxes_expanded;
         merged.boxes_minors += outcome.boxes_minors;
@@ -1858,6 +1881,7 @@ fn seed_pair_inner<P: CharacteristicPair>(
     let newton_us = FACE_NEWTON_MICROS.with(|cell| cell.replace(0));
     let krawczyk_us = FACE_INTERVAL_MICROS.with(|cell| cell.replace(0));
     let (e4_proposals, e4_converged, e4_basin) = drain_e4_newton_census();
+    let (e4_bypass, e4_rleaf) = drain_e4_entry_census();
     let face_us = newton_us.saturating_add(krawczyk_us);
     match &mut result {
         Ok(set) => {
@@ -1868,6 +1892,8 @@ fn seed_pair_inner<P: CharacteristicPair>(
             set.census.e4_newton_proposals = e4_proposals;
             set.census.e4_newton_converged = e4_converged;
             set.census.e4_proposal_basin = e4_basin;
+            set.census.e4_newton_proposals_bypass = e4_bypass;
+            set.census.e4_newton_proposals_rleaf = e4_rleaf;
         }
         Err(failure) => {
             failure.census.timers.contraction_us = contraction_us;
@@ -1877,6 +1903,8 @@ fn seed_pair_inner<P: CharacteristicPair>(
             failure.census.e4_newton_proposals = e4_proposals;
             failure.census.e4_newton_converged = e4_converged;
             failure.census.e4_proposal_basin = e4_basin;
+            failure.census.e4_newton_proposals_bypass = e4_bypass;
+            failure.census.e4_newton_proposals_rleaf = e4_rleaf;
         }
     }
     result
@@ -2646,6 +2674,8 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
         target.gate_budget_min_refusal_width_bits,
         f64::from_bits(source.gate_budget_min_refusal_width_bits),
     );
+    target.e4_newton_proposals_bypass += source.e4_newton_proposals_bypass;
+    target.e4_newton_proposals_rleaf += source.e4_newton_proposals_rleaf;
 }
 
 // ---------------------------------------------------------------------------
@@ -6558,14 +6588,43 @@ thread_local! {
     /// held as the `f64` bit pattern. Drained into
     /// `SeedCensus::e4_proposal_basin`.
     static E4_PROPOSAL_BASIN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// TOPO-E4-ENTRY: the proposal-entry tag of the direction dovetail currently
+    /// running. `interior_critical_seeds` (the whole-cell gate-bypass entry)
+    /// leaves this at [`E4Entry::Bypass`]; `interior_critical_seeds_over_domain`
+    /// (the R-leaf entry) sets [`E4Entry::RLeaf`] around its per-leaf calls, so
+    /// the single shared proposal site attributes each E4 proposal to the entry
+    /// that reached it.
+    static E4_ENTRY: std::cell::Cell<E4Entry> = const { std::cell::Cell::new(E4Entry::Bypass) };
+    /// TOPO-E4-ENTRY: the E4 proposal attempts made on the gate-bypass entry.
+    static E4_NEWTON_PROPOSALS_BYPASS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// TOPO-E4-ENTRY: the E4 proposal attempts made on the R-leaf entry.
+    static E4_NEWTON_PROPOSALS_RLEAF: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// TOPO-E4-FLOATARM: zeroes the E4 float-Newton proposal accumulators. Called at
+/// TOPO-E4-ENTRY: the two entries into the shared per-direction proposal site.
+/// The tag affects only which census bucket an E4 proposal lands in; the
+/// proposal itself, its constants and the unchanged Krawczyk acceptance are
+/// identical for both (choose-then-verify, spec §0.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum E4Entry {
+    /// The whole-cell `interior_critical_seeds` dovetail (the gate-bypass
+    /// class, 89/119).
+    #[default]
+    Bypass,
+    /// The `interior_critical_seeds_over_domain` dovetail over the recursive
+    /// gate's Residual leaves (105/147/108/144).
+    RLeaf,
+}
+
+/// TOPO-E4-ENTRY: zeroes the E4 float-Newton proposal accumulators. Called at
 /// the seed-cell entry beside the timer resets.
 fn reset_e4_newton_census() {
     E4_NEWTON_PROPOSALS.with(|cell| cell.set(0));
     E4_NEWTON_CONVERGED.with(|cell| cell.set(0));
     E4_PROPOSAL_BASIN.with(|cell| cell.set(0));
+    E4_ENTRY.with(|cell| cell.set(E4Entry::Bypass));
+    E4_NEWTON_PROPOSALS_BYPASS.with(|cell| cell.set(0));
+    E4_NEWTON_PROPOSALS_RLEAF.with(|cell| cell.set(0));
 }
 
 /// TOPO-E4-FLOATARM: drains the E4 float-Newton proposal accumulators as
@@ -6576,6 +6635,44 @@ fn drain_e4_newton_census() -> (usize, usize, u64) {
         E4_NEWTON_CONVERGED.with(|cell| cell.replace(0)),
         E4_PROPOSAL_BASIN.with(|cell| cell.replace(0)),
     )
+}
+
+/// TOPO-E4-ENTRY: drains the two entry-attributed E4 proposal counters as
+/// `(gate_bypass, r_leaf)`. The top-level total stays in
+/// [`drain_e4_newton_census`].
+fn drain_e4_entry_census() -> (usize, usize) {
+    (
+        E4_NEWTON_PROPOSALS_BYPASS.with(|cell| cell.replace(0)),
+        E4_NEWTON_PROPOSALS_RLEAF.with(|cell| cell.replace(0)),
+    )
+}
+
+/// TOPO-E4-ENTRY: test hook. Runs `body` with the shared proposal site tagged
+/// as `entry`, restoring the enclosing tag on exit. Production reaches the same
+/// tagging through [`interior_critical_seeds_inner`].
+#[doc(hidden)]
+pub fn with_e4_entry<R>(entry: E4Entry, body: impl FnOnce() -> R) -> R {
+    let previous = E4_ENTRY.with(|cell| cell.replace(entry));
+    let result = body();
+    E4_ENTRY.with(|cell| cell.set(previous));
+    result
+}
+
+/// TOPO-E4-ENTRY: test hook. The entry-attributed E4 proposal counts accumulated
+/// since the last [`reset_e4_newton_census`], as `(gate_bypass, r_leaf)`.
+#[doc(hidden)]
+pub fn e4_entry_proposals() -> (usize, usize) {
+    (
+        E4_NEWTON_PROPOSALS_BYPASS.with(std::cell::Cell::get),
+        E4_NEWTON_PROPOSALS_RLEAF.with(std::cell::Cell::get),
+    )
+}
+
+/// TOPO-E4-ENTRY: test hook. Zeroes the E4 proposal accumulators (timers and
+/// entry attribution) between fixtures.
+#[doc(hidden)]
+pub fn reset_e4_entry_census() {
+    reset_e4_newton_census();
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the RAII contraction wall guard (adds on every
@@ -7238,6 +7335,16 @@ pub fn e4_propose_point<P: CharacteristicPair>(
 fn e4_propose<P: CharacteristicPair>(pair: &P, start: Point4) -> Option<(Point4, f64, f64)> {
     let j0 = pair.e4_gradient(start)?;
     E4_NEWTON_PROPOSALS.with(|cell| cell.set(cell.get().saturating_add(1)));
+    // TOPO-E4-ENTRY: attribute the proposal to the entry that reached the shared
+    // site (whichever of the two dovetail entries is running).
+    match E4_ENTRY.with(std::cell::Cell::get) {
+        E4Entry::Bypass => {
+            E4_NEWTON_PROPOSALS_BYPASS.with(|cell| cell.set(cell.get().saturating_add(1)));
+        }
+        E4Entry::RLeaf => {
+            E4_NEWTON_PROPOSALS_RLEAF.with(|cell| cell.set(cell.get().saturating_add(1)));
+        }
+    }
     let tau = tau_star_point(&j0);
     let mut norm = 0.0_f64;
     for value in tau {
