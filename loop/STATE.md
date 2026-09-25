@@ -15,6 +15,31 @@ docs/RECURSIVE_TOPOLOGY_SPEC.md committed; the certified-topology overnight
 wave registered and TOPO-PROBE-2 RUNNING in slot 10). Operator has FULL
 ADJUDICATION PRIVILEGES (AWAY_MODE newest directive 2026-09-23).
 
+### [main session 2026-09-25T00:22Z] runner DISABLED, main session drives the ladder
+
+- **The operator runner is DISABLED per owner directive (2026-09-25 ~00:20Z):
+  sentinel `loop/RUNNER_DISABLED` created (committed so restarts cannot re-arm
+  it — the 09-20 OPERATOR_DELETED trap class). Re-enable by deleting the
+  file ONLY after `operator_runner.ps1` is fixed.**
+- **What forced it (the revive-treadmill incident):** the runner died
+  ~07:56 local mid-cycle; the watchdog's runner-revive then churned ALL DAY —
+  71 kill/spawn pairs 08:33→20:16, every ~5 min, and NOT ONE spawned runner
+  ever wrote a line to operator2.log (stale counter climbed 37→740 min). The
+  revive machinery was already documented broken (watchdog.py 09-19/09-20
+  comments: revived runners never logged a banner) but the overnight handoff
+  restarted the runner without restoring the sentinel. Net: the operator path
+  produced nothing after 07:56; every dispatch/landing today (S1-DODGE,
+  E4-FLOATARM, A12, T3-P2-G1 dispatch) came from the main session.
+- **Board now:** HEAD e6b60bf6; TOPO-T3-P2-G1 RUNNING slot 10 attempt 0001
+  (dispatched 00:03Z, healthy, events fresh) — the gate for the whole
+  follow-up ladder (TOPO-T3-D, TOPO-GATE-BUDGETS, TOPO-E4-ENTRY,
+  TOPO-A12-ROLLE, TOPO-PROBE-3, all READY, all write-set serialized behind
+  T3). Slots 3-9 free. With the runner dead, the MAIN SESSION owns the
+  operator loop: poll slot_status, adjudicate T3's RESULT per the BRANCH
+  GUARD rules below (SPEC_GAP on evaluator-bug/control-data verdicts is
+  CORRECT — escalate, never force), merge, flip registry, dispatch the next
+  READY row the same pass. The 11:58Z operator note below is historical.
+
 ### [operator 2026-09-24T11:58Z] cycle status (one pass, steps 1-7)
 
 - **Board (measured):** HEAD `1d84a5fb` (branch integration/kernel-bg). slot 10
