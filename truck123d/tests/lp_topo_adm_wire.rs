@@ -60,9 +60,11 @@ pub use exceptions::{Refused, TruckError, Unresolved};
 pub use marshal::ExceptionClass;
 
 use bd_bridge::membership::{
-    BooleanVolumeOptions, BooleanVolumeRefusal, MembershipEscalationRung, MembershipRoute,
-    MembershipVerdict, ParamCell, clear_flux, escalate_clear_flux, membership_escalation_census,
-    patch_from_nets, reset_membership_escalation_census,
+    BooleanVolumeOptions, BooleanVolumeRefusal, COVER_WORK_MAX, MembershipEscalationRung,
+    MembershipRoute, MembershipVerdict, ParamCell, clear_flux, compute_cover_work_budget,
+    cover_work_budget_census, escalate_clear_flux, format_cover_work_diag,
+    membership_escalation_census, patch_from_nets, record_cover_work_budget,
+    reset_cover_work_budget, reset_membership_escalation_census, reset_work_budget, work_limit,
 };
 use python::binding::VolumeRow;
 
@@ -309,4 +311,53 @@ fn production_clear_flux_flag_off_path_is_unchanged() {
     assert_eq!(census.rung2_used, 0);
     assert_eq!(census.rung3_used, 0);
     assert_eq!(census.exhausted, 0);
+}
+
+// ---------------------------------------------------------------------------
+// (6) The computed cover-work budget: the landed MAX_WORK is the floor, the
+//     hard wall ceiling caps it, and the request scales with the pair count.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn computed_cover_work_budget_is_floored_and_capped() {
+    reset_work_budget();
+    let floor = work_limit();
+    // A tiny row is floored to the landed fixed budget.
+    let (_, granted_small) = compute_cover_work_budget(0);
+    assert_eq!(granted_small, floor);
+    // A huge row is capped at the hard wall ceiling.
+    let (requested_huge, granted_huge) = compute_cover_work_budget(u64::MAX);
+    assert!(requested_huge >= COVER_WORK_MAX); // H-3
+    assert_eq!(granted_huge, COVER_WORK_MAX);
+    // The granted budget is monotone non-decreasing in the pair count.
+    let mut previous = 0u64;
+    for pairs in [0u64, 1, 1 << 10, 1 << 20, 1 << 30, u64::MAX] {
+        let (_, granted) = compute_cover_work_budget(pairs);
+        assert!(granted >= previous, "budget must be monotone: {pairs}"); // H-3
+        previous = granted;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// (7) The cover-work census records, counts exhaustion and renders
+//     deterministically.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cover_work_census_records_and_formats() {
+    reset_cover_work_budget();
+    assert_eq!(cover_work_budget_census().spent, 0);
+    record_cover_work_budget(100, 80, 40, false);
+    record_cover_work_budget(200, 160, 55, true);
+    let census = cover_work_budget_census();
+    assert_eq!(census.requested, 300);
+    assert_eq!(census.granted, 240);
+    assert_eq!(census.spent, 95);
+    assert_eq!(census.exhausted, 1);
+    let line = format_cover_work_diag(&census);
+    assert!(line.starts_with("cover_work_diag "));
+    assert!(line.contains("cover_work_requested=300"));
+    assert!(line.contains("cover_work_granted=240"));
+    assert!(line.contains("cover_work_spent=95"));
+    assert!(line.contains("cover_work_budget_exhausted=1"));
 }

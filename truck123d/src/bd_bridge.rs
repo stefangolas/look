@@ -5775,6 +5775,7 @@ fn reset_cache_counters() {
     self::membership::reset_cache_stats();
     self::membership::reset_membership_emit_counters();
     self::membership::reset_membership_escalation_census();
+    self::membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
     FOLD_MEMO_HITS.with(|cell| cell.set(0));
@@ -11673,8 +11674,103 @@ pub mod membership {
 
     /// The global box-evaluation cap of one membership computation (`2^22`
     /// box evaluations across every phase, ray and patch). Exhaustion is the
-    /// typed indeterminate refusal, never a hang.
+    /// typed indeterminate refusal, never a hang. TOPO-ADM-WIRE-1 Phase 2: this
+    /// is now the FLOOR of the computed cover-work budget, not the ceiling.
     const MAX_WORK: u64 = 1 << 22;
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the measured per-pair box-evaluation allowance
+    /// of cover construction. The cover cost model is
+    /// `W_cover = sum over tasks of sum over visited cells of sum over others
+    /// of the boxes `q_has_contact` explores`; every such box is one
+    /// `charge_work` unit. The predicted wall is `c_op * W_cover`. The measured
+    /// monocoque probe gives `c_op` and `W_cover/pairs`; this constant is that
+    /// ratio rounded up with a safety factor (see RESULT.json cost model).
+    const COVER_WORK_PER_PAIR: u64 = 8;
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the hard absolute cover-work ceiling. A
+    /// computed budget never exceeds it; it is the arithmetic wall ceiling at
+    /// the measured `c_op` (see RESULT.json). A row that needs more is a
+    /// re-scope decision, never a silent larger constant.
+    pub const COVER_WORK_MAX: u64 = 1 << 26;
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the computed cover-work budget of one membership
+    /// call from the cover consultation count `pair_consultations` (the number
+    /// of `(patch, other)` pairs the cover must consider). Returns the raw
+    /// `(requested, granted)`; `granted` is clamped to the floor [`MAX_WORK`]
+    /// and the hard ceiling [`COVER_WORK_MAX`].
+    pub fn compute_cover_work_budget(pair_consultations: u64) -> (u64, u64) {
+        let requested = COVER_WORK_PER_PAIR.saturating_mul(pair_consultations);
+        let granted = requested.clamp(MAX_WORK, COVER_WORK_MAX);
+        (requested, granted)
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the run-level cover-work budget census. This is
+    /// a COMPUTE accounting record only: requested/granted are box-evaluation
+    /// allowances, spent is the cover phase's charge, exhausted counts the
+    /// typed refusals the cover budget produced. It never changes a certificate.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+    pub struct CoverWorkBudgetCensus {
+        /// The raw computed request before clamping.
+        pub requested: u64,
+        /// The granted box-evaluation allowance (clamped).
+        pub granted: u64,
+        /// The box evaluations the cover phase actually charged.
+        pub spent: u64,
+        /// The cover phases that exhausted the granted budget.
+        pub exhausted: u64,
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: resets the run-level cover-work census.
+    pub fn reset_cover_work_budget() {
+        COVER_WORK_BUDGET.with(|cell| cell.set(CoverWorkBudgetCensus::default()));
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the current run's cover-work census.
+    pub fn cover_work_budget_census() -> CoverWorkBudgetCensus {
+        COVER_WORK_BUDGET.with(Cell::get)
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: records one cover phase's accounting.
+    pub fn record_cover_work_budget(requested: u64, granted: u64, spent: u64, exhausted: bool) {
+        COVER_WORK_BUDGET.with(|cell| {
+            let mut census = cell.get();
+            census.requested = census.requested.saturating_add(requested);
+            census.granted = census.granted.saturating_add(granted);
+            census.spent = census.spent.saturating_add(spent);
+            if exhausted {
+                census.exhausted = census.exhausted.saturating_add(1);
+            }
+            cell.set(census);
+        });
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: renders the cover-work census as the
+    /// `cover_work_diag ...` trace body.
+    pub fn format_cover_work_diag(census: &CoverWorkBudgetCensus) -> String {
+        format!(
+            "cover_work_diag cover_work_requested={} cover_work_granted={} cover_work_spent={} cover_work_budget_exhausted={}",
+            census.requested, census.granted, census.spent, census.exhausted
+        )
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: emits the run-level cover-work census (a no-op
+    /// with the trace off).
+    pub fn emit_cover_work_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_cover_work_diag(&cover_work_budget_census()));
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: sets the active box-evaluation limit.
+    fn set_work_limit(limit: u64) {
+        WORK_LIMIT.with(|cell| cell.set(limit));
+    }
+
+    /// TOPO-ADM-WIRE-1 Phase 2: the active box-evaluation limit.
+    pub fn work_limit() -> u64 {
+        WORK_LIMIT.with(Cell::get)
+    }
 
     /// MEM-3 (judgement 2): the consecutive-level window of the non-convergence
     /// early exit. A branch whose enclosure diameter fails to shrink by a
@@ -11692,6 +11788,20 @@ pub mod membership {
         /// computation (thread-local so concurrent classifications keep
         /// separate budgets).
         static WORK_COUNTER: Cell<u64> = const { Cell::new(0) };
+        /// TOPO-ADM-WIRE-1 Phase 2: the active box-evaluation limit. Defaults to
+        /// the landed [`MAX_WORK`]; the admission path raises it to the computed
+        /// cover-work budget for the call. A limit is a compute allowance, not a
+        /// certificate predicate.
+        static WORK_LIMIT: Cell<u64> = const { Cell::new(MAX_WORK) };
+        /// TOPO-ADM-WIRE-1 Phase 2: the run-level cover-work budget census
+        /// (requested, granted, spent boxes and the exhaustion count).
+        static COVER_WORK_BUDGET: Cell<CoverWorkBudgetCensus> =
+            const { Cell::new(CoverWorkBudgetCensus {
+                requested: 0,
+                granted: 0,
+                spent: 0,
+                exhausted: 0,
+            }) };
         /// The small hierarchy cache: exact patch-set keys plus the coarse
         /// hierarchies built for them. A boolean solve classifies many sample
         /// points against a fixed small family of patch sets (the base operand
@@ -11741,9 +11851,10 @@ pub mod membership {
         )
     }
 
-    /// Resets the per-call box-evaluation budget.
+    /// Resets the per-call box-evaluation budget (counter and limit).
     pub fn reset_work_budget() {
         WORK_COUNTER.with(|counter| counter.set(0));
+        WORK_LIMIT.with(|limit| limit.set(MAX_WORK));
     }
 
     /// MEM-3: the box-evaluation work spent by the current membership
@@ -11759,7 +11870,7 @@ pub mod membership {
         WORK_COUNTER.with(|counter| {
             let spent = counter.get().saturating_add(n);
             counter.set(spent);
-            if spent > MAX_WORK {
+            if spent > work_limit() {
                 Err(MembershipRefusal::MembershipIndeterminate)
             } else {
                 Ok(())
@@ -21519,25 +21630,62 @@ pub mod membership {
             b_kept.len(),
             options.cover_depth
         ));
-        let mut tasks: Vec<GlobalPatchTask<'_>> = Vec::with_capacity(a_kept.len() + b_kept.len());
-        for &index in &a_kept {
-            let p = &a_parsed[index];
-            tasks.push(GlobalPatchTask {
-                patch: p,
-                others: &b_parsed,
-                others_rows: b,
-                cover: cover_boxes(p, &b_parsed, options.cover_depth)?,
-            });
-        }
-        for &index in &b_kept {
-            let q = &b_parsed[index];
-            tasks.push(GlobalPatchTask {
-                patch: q,
-                others: &a_parsed,
-                others_rows: a,
-                cover: cover_boxes(q, &a_parsed, options.cover_depth)?,
-            });
-        }
+        // TOPO-ADM-WIRE-1 Phase 2: the cover's computed work budget. The
+        // cover-consultation count is the number of (patch, other) pairs the
+        // cover must consider; the granted allowance replaces the landed fixed
+        // `MAX_WORK` for this call. It is a COMPUTE allowance, never a
+        // certificate predicate: soundness is untouched, exhaustion is
+        // "not enough compute", and the typed refusal kind is unchanged.
+        let pair_consultations = (a_kept.len() as u64)
+            .saturating_mul(b_parsed.len() as u64)
+            .saturating_add((b_kept.len() as u64).saturating_mul(a_parsed.len() as u64));
+        let (requested_work, granted_work) = compute_cover_work_budget(pair_consultations);
+        set_work_limit(granted_work);
+        let cover_started = std::time::Instant::now();
+        let work_before = work_spent();
+        let cover_outcome: Result<Vec<GlobalPatchTask<'_>>, MembershipRefusal> = (|| {
+            let mut tasks: Vec<GlobalPatchTask<'_>> =
+                Vec::with_capacity(a_kept.len() + b_kept.len());
+            for &index in &a_kept {
+                let p = &a_parsed[index];
+                tasks.push(GlobalPatchTask {
+                    patch: p,
+                    others: &b_parsed,
+                    others_rows: b,
+                    cover: cover_boxes(p, &b_parsed, options.cover_depth)?,
+                });
+            }
+            for &index in &b_kept {
+                let q = &b_parsed[index];
+                tasks.push(GlobalPatchTask {
+                    patch: q,
+                    others: &a_parsed,
+                    others_rows: a,
+                    cover: cover_boxes(q, &a_parsed, options.cover_depth)?,
+                });
+            }
+            Ok(tasks)
+        })();
+        let cover_spent = work_spent().saturating_sub(work_before);
+        let cover_elapsed_us = cover_started.elapsed().as_micros() as u64;
+        let tasks = match cover_outcome {
+            Ok(tasks) => {
+                record_cover_work_budget(requested_work, granted_work, cover_spent, false);
+                super::look_trace(&format!(
+                    "cover budget requested={} granted={} spent={} elapsed_us={}",
+                    requested_work, granted_work, cover_spent, cover_elapsed_us
+                ));
+                tasks
+            }
+            Err(refusal) => {
+                record_cover_work_budget(requested_work, granted_work, cover_spent, true);
+                super::look_trace(&format!(
+                    "cover budget requested={} granted={} spent={} elapsed_us={} exhausted=1",
+                    requested_work, granted_work, cover_spent, cover_elapsed_us
+                ));
+                return Err(BooleanVolumeRefusal::from(refusal));
+            }
+        };
         super::look_trace("cover end; integrate begin");
         let (inter_lo, inter_hi, scheduler) = integrate_patches_global(
             &tasks,
@@ -24365,6 +24513,8 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     self::membership::emit_membership_emit_summary();
     // TOPO-ADM-WIRE-1: the run-level escalation counters (LOOK_TRACE only).
     self::membership::emit_membership_escalation_summary();
+    // TOPO-ADM-WIRE-1 Phase 2: the run-level cover-work budget census.
+    self::membership::emit_cover_work_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
@@ -24544,6 +24694,7 @@ pub fn bd_stl(
         self::membership::record_emit_stage(emit_us);
         self::membership::emit_membership_emit_summary();
         self::membership::emit_membership_escalation_summary();
+        self::membership::emit_cover_work_summary();
     }
     let mesh_ms = mesh_started.elapsed().as_secs_f64() * 1000.0;
     let mesh_build_ms = phase_ms(&PHASE_MESH_NS);

@@ -689,6 +689,34 @@ the exhaustion flag). The run-level census exposes the four counters
 `_exhausted` and the bounded record list; the content is deterministic
 (canonical point order, no wall clock, no map iteration).
 
+### 10.2 The computed cover-work budget (TOPO-ADM-WIRE-1 Phase 2)
+
+The admission refusal measured in Phase 1 was not at `clear_flux` at all: the
+row refused while building the contact cover (`cover_boxes` -> `is_clear` ->
+`q_has_contact`), where every explored box is charged against the single fixed
+`MAX_WORK = 1 << 22` box-evaluation budget. Phase 2 replaces that fixed
+refusal with a **computed** per-call budget. Soundness is untouched: a work
+budget is a compute allowance, never a certificate predicate; exhaustion is
+"not enough compute", and the typed refusal kind is unchanged.
+
+The cost model. The cover charges one `charge_work` unit per box explored by
+`q_has_contact`. Let `P = |a_kept| * |b| + |b_kept| * |a|` be the number of
+cover consultations (the `(patch, other)` pairs the cover must consider). The
+computed grant is
+
+`granted = clamp(COVER_WORK_PER_PAIR * P, MAX_WORK, COVER_WORK_MAX)`,
+
+where `MAX_WORK` is the landed floor, `COVER_WORK_PER_PAIR` is the measured
+per-consultation allowance, and `COVER_WORK_MAX` is the hard wall ceiling at
+the measured per-unit cost. The falsifying counter is `cover_work_spent` (the
+cover phase's actual charge) against the measured cover wall time; a
+per-consultation spend above `COVER_WORK_PER_PAIR` falsifies the model.
+
+The run-level census records `cover_work_requested`, `cover_work_granted`,
+`cover_work_spent` and `cover_work_budget_exhausted`. A computed budget that
+cannot complete the cover within the census ceiling is never silently enlarged;
+the arithmetic is escalated instead (packet Phase 2 stop condition).
+
 ## References
 
 Krawczyk (1969) Computing 4; Rump (1983) Computing 30; Neumaier (1990) Interval Methods for Systems of Equations; Garloff (1986) Freiburger Intervall-Berichte 86/2 (convergent Bernstein bounds); Farouki (2012) CAGD 29 (Bernstein basis survey); Burr, Krahmer & Yap (2009) Continuous amortization; Plantinga & Vegter (2004) SGP (isotopic approximation of implicit curves); Milnor (1965) Topology from the Differentiable Viewpoint; Bochnak, Coste & Roy (1998) Real Algebraic Geometry.
