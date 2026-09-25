@@ -176,11 +176,14 @@ check rho > r_eps (the precision floor of problem P5).
 **Known.** The formula for r* and its role (termination; leaf count
 O(Lambda / r*)) are proved. Current practice computes tau_min and sigma_min
 by *sampling* — at certified boundary crossings and at the centers the
-recursion actually visited. This is a heuristic in both directions: an
-overestimate of tau_min (or underestimate of L_tau) yields budgets that
-certify "too early" — a soundness hazard, since the small-box theorems are
-proved only for widths below the true r*; an underestimate merely wastes
-budget. The off-curve exclusion constant g_eta = min |G(x)| over
+recursion actually visited. This is a heuristic in both directions, though
+the hazard is COMPLETENESS, not soundness: every certificate is
+self-validating at use time (an interval hull clearing zero, or a Krawczyk
+contraction test, on the actual box — sound at any width), so a wrong r*
+never fabricates a verdict. What it corrupts is termination and cost: an
+overestimate routes leaves to refusal earlier than the theory justifies
+(the persistent-R class); an underestimate burns budget subdividing past
+where certification was already available. The off-curve exclusion constant g_eta = min |G(x)| over
 dist(x, Z) >= eta has exactly the same gap.
 
 **Open.**
