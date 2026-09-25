@@ -140,10 +140,10 @@ read_allow:
 tests_required: [truck123d/tests/lp_topo_probe3.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'E_UNSUPPORTED_ENVELOPE' truck123d/src/bd_bridge.rs"}
-  - {id: A2, min: 1, cmd: "grep -cE 'fn certified_face_flux' truck123d/src/bd_bridge.rs"}
+  - {id: A2, min: 1, cmd: "grep -cE 'fn certified_face_flux' truck123d/src/atlas/flux_rational.rs"}
   - {id: A3, min: 1, cmd: "grep -cE 'fn cover_boxes' truck123d/src/bd_bridge.rs"}
   - {id: A4, min: 1, cmd: "grep -cE 'fn cell_flux_exact' truck123d/src/bd_bridge.rs"}
-  - {id: A5, min: 1, cmd: "grep -cE 'F1_HYPERCAR_GAP_REGISTER' docs/F1_HYPERCAR_GAP_REGISTER.md"}
+  - {id: A5, min: 1, cmd: "grep -cE 'rational-weight patch flux' docs/F1_HYPERCAR_GAP_REGISTER.md"}
   - {id: A6, min: 1, cmd: "grep -cE 'Theorem C' docs/RECURSIVE_TOPOLOGY_SPEC.md"}
   - {id: A7, min: 1, cmd: "grep -cE 'uncertified_containment' truck123d/src/marshal.rs"}
 budget:      {turns: 30, ctx_tokens: 110000}
