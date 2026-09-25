@@ -640,6 +640,55 @@ X5. Rounding model. This packet assumes a correct outward-rounded interval libra
 | G2, G4 | assembly | Dangling-vertex report for refusals |
 | G3 | — | Assertion (89/119) |
 
+### 10.1 Admission wiring: the certified membership escalation (TOPO-ADM-WIRE-1)
+
+The admission path `clear_flux` (`truck123d/src/bd_bridge.rs`) fixes the
+membership of a certified clear cell with a single witness. Previously a
+`MembershipVerdict::Indeterminate` from that one witness refused immediately
+with the typed `MembershipIndeterminate` (`uncertified_containment`). The probe
+`probe_out/2026-09-25/REPORT.md` measured a **wiring gap**, not a
+representation or tolerance gap: the landed alternate route and the landed
+cell-refinement machinery certify the sampled contact cells but were never
+consulted. TOPO-ADM-WIRE-1 replaces the immediate refusal with a bounded,
+deterministic escalation ladder. No tolerance, predicate or classification is
+changed; every admit still carries a verdict from the landed
+`classify_point` / `classify_point_rational` machinery.
+
+The ladder (`escalate_clear_flux`, `MEMBERSHIP_ESCALATION_DEPTH = 1`):
+
+1. **Rung 1 — alternate route.** If the caller's admitted route (unit
+   `classify_point` or rational `classify_point_rational`) is `Indeterminate`
+   at the cell centre, consult the other landed route at the same point. A
+   certified `Inside`/`Outside` wins.
+2. **Rung 2 — quarter-point sweep.** Query the fixed deterministic
+   quarter-points `(1/4,1/4)`, `(1/4,3/4)`, `(3/4,1/4)`, `(3/4,3/4)` of the
+   cell square in canonical order on the caller's route; the first certified
+   verdict wins. The clear-cell lemma carries that one point's verdict to the
+   whole cell.
+3. **Rung 3 — certified bisection.** Bisect the cell once into its four
+   quadrants. Each child inherits clearness by the **subset argument**: a
+   child's parameter domain is a subset of the parent's, so its image is a
+   subset of the parent's image (the de Casteljau child control hull is
+   contained in the parent hull, so `is_clear` is monotone under domain
+   inclusion); the child domain is connected and the patch map continuous, so
+   the child image is connected; a connected set disjoint from `B`'s boundary
+   has constant membership. Re-witness each child's centre with the rung-1
+   logic (its own quarter sweep elided). A certified child contributes its
+   landed clear-witness flux bracket; the parent bracket is the union of the
+   children's, sourced from the landed `cell_flux_certified` and thus sound
+   without any new mathematics.
+
+**Exhaustion is typed and recorded, never guessed.** If every rung is
+indeterminate (any child still `Indeterminate` exhausts), `clear_flux` returns
+the unchanged `BooleanVolumeRefusal::MembershipIndeterminate`, fires the
+landed `topo_probe_record_site` (`TOPO_PROBE` semantics unchanged) and records
+a `MembershipEscalationRecord` (typed struct mirroring `FoldDirectionRecord`:
+the attempted points, the rung of each attempt, the certified rung/index, and
+the exhaustion flag). The run-level census exposes the four counters
+`membership_escalation_rung1_used`, `_rung2_used`, `_rung3_used`,
+`_exhausted` and the bounded record list; the content is deterministic
+(canonical point order, no wall clock, no map iteration).
+
 ## References
 
 Krawczyk (1969) Computing 4; Rump (1983) Computing 30; Neumaier (1990) Interval Methods for Systems of Equations; Garloff (1986) Freiburger Intervall-Berichte 86/2 (convergent Bernstein bounds); Farouki (2012) CAGD 29 (Bernstein basis survey); Burr, Krahmer & Yap (2009) Continuous amortization; Plantinga & Vegter (2004) SGP (isotopic approximation of implicit curves); Milnor (1965) Topology from the Differentiable Viewpoint; Bochnak, Coste & Roy (1998) Real Algebraic Geometry.
