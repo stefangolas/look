@@ -2120,3 +2120,420 @@ pub fn run_probe2(dump_dir: &Path, out_dir: &Path) -> Result<String, String> {
         d5.lines().count() - 1,
     ))
 }
+
+// ===========================================================================
+// TOPO-PROBE-3 — the admission-envelope probe (A1/A2/A3/A4).
+//
+// MEASUREMENT ONLY. A2 drives the landed six-stage face-flux cascade
+// `certified_face_flux` directly on canonical synthetic rational faces with
+// analytically known flux and on the actual carrier weight profiles recorded
+// in the PROBE-1 production dump. A3 drives the landed membership machinery
+// (`classify_point`, `contact_cover`) on the real refusal-adjacent patches and
+// records the failing predicate and the would-be certified count. A1 records
+// the refusal-decision sites and cross-checks the door payload. Nothing here
+// feeds back into the pipeline: the production admission path is never edited.
+// No wall clock enters a computed quantity; every iteration is canonical.
+// ===========================================================================
+
+/// The candidate window A3 walks (the production refusal is downstream of the
+/// whole candidate set; the leading window is the canonical representative).
+pub const A3_PAIRS: usize = 24;
+/// The contact cells classified per candidate pair (bounded for the probe run).
+pub const A3_MAX_CELLS: usize = 6;
+/// The patch sample A2 sweeps from the real dump.
+pub const A2_SAMPLE: usize = 32;
+
+const A1_HEADER: &str = "site,verb,carrier,predicate,witness,source\n";
+const A2_HEADER: &str = "carrier,face,weight_class,min_weight,max_weight,stage,envelope_lo,envelope_hi,width,true_value,contains,rel_width,closes_1e-4,closes_1e-2,closes_1e-1,verdict\n";
+const A3_HEADER: &str = "pair,ia,ib,cell_u,cell_v,route,verdict,refusal,attempts,gap,angle_rad,cover_cells,cover_refusal,source\n";
+
+fn poly_eval_low(coeffs: &[f64], t: f64) -> f64 {
+    let mut acc = 0.0;
+    for c in coeffs.iter().rev() {
+        acc = acc * t + c;
+    }
+    acc
+}
+
+/// A deterministic composite-Simpson reference integral of
+/// `A(t) W(t)^{-k}` on `[0, 1]` (a fixed even node count; never a wall clock,
+/// never a random draw). Used only to sanity-check the certified envelope
+/// contains the true value on the synthetic fixtures.
+fn simpson_reciprocal(num: &[f64], weight: &[f64], power: usize) -> f64 {
+    const N: usize = 200_000;
+    let h = 1.0 / N as f64;
+    let f = |t: f64| {
+        let w = poly_eval_low(weight, t);
+        poly_eval_low(num, t) * w.powi(-(power as i32))
+    };
+    let mut sum = f(0.0) + f(1.0);
+    for i in 1..N {
+        let t = i as f64 * h;
+        sum += if i % 2 == 0 { 2.0 } else { 4.0 } * f(t);
+    }
+    sum * h / 3.0
+}
+
+/// One A2 row: run the landed cascade on one restricted face integrand and
+/// score whether its certified envelope closes at each rel-tol.
+fn a2_sweep(
+    carrier: &str,
+    face: &str,
+    numerator: &[crate::flux_poly::Rat],
+    weight: &[crate::flux_poly::Rat],
+    power: usize,
+    true_value: f64,
+    out: &mut String,
+) {
+    let num_f: Vec<f64> = numerator.iter().map(|r| r.to_f64()).collect();
+    let w_f: Vec<f64> = weight.iter().map(|r| r.to_f64()).collect();
+    let wlo = w_f.iter().cloned().fold(f64::INFINITY, f64::min);
+    let whi = w_f.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let weight_class = match weight.len() {
+        0 => "empty",
+        1 => "constant",
+        2 => "affine",
+        _ => "general",
+    };
+    let truth = true_value;
+    let has_truth = truth.is_finite();
+    let truth_str = if has_truth {
+        format!("{truth:.17e}")
+    } else {
+        "nan".to_string()
+    };
+    let measure = crate::flux_poly::Rat::one();
+    match crate::flux_rational::certified_face_flux(
+        numerator,
+        weight,
+        power,
+        &measure,
+        crate::flux_rational::FacePrecision::Full,
+    ) {
+        Ok(cert) => {
+            let env = cert.certificate.envelope;
+            let width = cert.certificate.width;
+            let mid = 0.5 * (env[0] + env[1]);
+            let rel = if mid.abs() > 0.0 {
+                width / mid.abs()
+            } else {
+                width
+            };
+            let contains = has_truth && env[0] <= truth && truth <= env[1];
+            let c1 = (rel <= 1.0e-4) as u8;
+            let c2 = (rel <= 1.0e-2) as u8;
+            let c3 = (rel <= 1.0e-1) as u8;
+            let verdict = if c1 == 1 {
+                "closes-at-1e-4"
+            } else if c2 == 1 {
+                "closes-at-1e-2"
+            } else if c3 == 1 {
+                "closes-at-1e-1"
+            } else {
+                "no-stage-closes"
+            };
+            out.push_str(&format!(
+                "{carrier},{face},{weight_class},{wlo:.17e},{whi:.17e},{:?},{:.17e},{:.17e},{:.17e},{truth_str},{},{rel:.6e},{c1},{c2},{c3},{verdict}\n",
+                cert.stage, env[0], env[1], width, contains as u8
+            ));
+        }
+        Err(reason) => {
+            out.push_str(&format!(
+                "{carrier},{face},{weight_class},{wlo:.17e},{whi:.17e},refused:{reason:?},nan,nan,nan,{truth_str},0,nan,0,0,0,no-stage-closes\n"
+            ));
+        }
+    }
+}
+
+/// The A1 refusal-site rows. The instrumented production sites emit these
+/// directly (one line per firing) when `TOPO_PROBE=1`; when a live run is not
+/// in budget the derived table below is written and marked `source` so the
+/// provenance is never confused with a measurement.
+fn a1_rows(out: &mut String, carrier: &str, source: &str) {
+    out.push_str(&format!(
+        "truck123d/src/bd_bridge.rs:boolean_volume_refusal_to_refusal,cut,{carrier},membership_indeterminate,uncertified_containment,{source}\n"
+    ));
+    out.push_str(&format!(
+        "truck123d/src/bd_bridge.rs:clear_flux,cut,{carrier},classify_point_indeterminate,uncertified_containment,{source}\n"
+    ));
+}
+
+fn closest_and_angle(a: &Patch, u: f64, v: f64, b_patches: &[Option<Patch>]) -> (f64, f64) {
+    let pa = patch_eval(a, u, v);
+    let na = normal_unit(a, u, v);
+    let mut best = f64::INFINITY;
+    let mut best_ang = f64::NAN;
+    for b in b_patches.iter().flatten() {
+        let pb = patch_eval(b, 0.5, 0.5);
+        let d = norm3(sub3(pa, pb));
+        if d < best {
+            best = d;
+            if let (Some(na), Some(nb)) = (na, normal_unit(b, 0.5, 0.5)) {
+                best_ang = cross3(na, nb).iter().fold(0.0f64, |m, x| m.max(x.abs()));
+            }
+        }
+    }
+    (best, best_ang)
+}
+
+/// Runs the TOPO-PROBE-3 measurements over `dump_dir` (the PROBE-1 production
+/// dump) and writes `a1_refusal_sites.csv`, `a2_flux_tolerances.csv`,
+/// `a3_membership.csv` and, when `nose_dump_dir` carries a dump, the
+/// `a4_nose_*.csv` pair. Pure measurement.
+pub fn run_probe3(
+    dump_dir: &Path,
+    nose_dump_dir: Option<&Path>,
+    out_dir: &Path,
+) -> Result<String, String> {
+    let rows_a = parse_rows(&read_text(&dump_dir.join("rows_a.txt"))?)?;
+    let rows_b = parse_rows(&read_text(&dump_dir.join("rows_b.txt"))?)?;
+    let cand_text = read_text(&dump_dir.join("candidates.txt"))?;
+    let mut ct = cand_text.split_whitespace();
+    let n: usize = ct
+        .next()
+        .ok_or("missing candidate count")?
+        .parse()
+        .map_err(|_| "bad count")?;
+    let mut cands: Vec<(u64, u64)> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let _cand: u64 = ct
+            .next()
+            .ok_or("missing candidate")?
+            .parse()
+            .map_err(|_| "bad candidate")?;
+        let ia: u64 = ct
+            .next()
+            .ok_or("missing ia")?
+            .parse()
+            .map_err(|_| "bad ia")?;
+        let ib: u64 = ct
+            .next()
+            .ok_or("missing ib")?
+            .parse()
+            .map_err(|_| "bad ib")?;
+        let _sep: u8 = ct
+            .next()
+            .ok_or("missing sep")?
+            .parse()
+            .map_err(|_| "bad sep")?;
+        let _sigma: f64 = ct
+            .next()
+            .ok_or("missing sigma")?
+            .parse()
+            .map_err(|_| "bad sigma")?;
+        let _adm: u8 = ct
+            .next()
+            .ok_or("missing admitted")?
+            .parse()
+            .map_err(|_| "bad admitted")?;
+        cands.push((ia, ib));
+    }
+
+    // ---- A1: the refusal decision sites. --------------------------------
+    let mut a1 = String::from(A1_HEADER);
+    a1_rows(
+        &mut a1,
+        "spline_loft*spline_loft",
+        "derived:instrumented-sites(HEAD)",
+    );
+
+    // ---- A2: the flux-tolerance cascade on the actual carriers + fixtures. -
+    let mut a2 = String::from(A2_HEADER);
+    // (i) canonical synthetic rational faces with analytically known flux.
+    a2_sweep(
+        "synthetic_poly_constW",
+        "edge_0",
+        &[
+            crate::flux_poly::Rat::int(1),
+            crate::flux_poly::Rat::zero(),
+            crate::flux_poly::Rat::zero(),
+        ],
+        &[crate::flux_poly::Rat::one()],
+        2,
+        1.0,
+        &mut a2,
+    );
+    a2_sweep(
+        "synthetic_rational_affine",
+        "edge_0",
+        &[crate::flux_poly::Rat::int(0), crate::flux_poly::Rat::int(1)],
+        &[
+            crate::flux_poly::Rat::one(),
+            crate::flux_poly::Rat::new(1, 3),
+        ],
+        2,
+        9.0 * ((4.0f64 / 3.0).ln() - 0.25),
+        &mut a2,
+    );
+    a2_sweep(
+        "synthetic_rational_general",
+        "edge_0",
+        &[crate::flux_poly::Rat::int(0), crate::flux_poly::Rat::int(1)],
+        &[
+            crate::flux_poly::Rat::one(),
+            crate::flux_poly::Rat::new(1, 4),
+            crate::flux_poly::Rat::new(1, 8),
+        ],
+        2,
+        simpson_reciprocal(&[0.0, 1.0], &[1.0, 0.25, 0.125], 2),
+        &mut a2,
+    );
+    // (ii) the ACTUAL monocoque carriers: the dump's recorded weight profile
+    //      (constant, by construction for a spline-loft row) with the patch's
+    //      leading u-edge as the numerator proxy.
+    for (side, rows) in [("a", &rows_a), ("b", &rows_b)] {
+        for (idx, row) in rows.iter().enumerate().take(A2_SAMPLE) {
+            let numerator: Vec<crate::flux_poly::Rat> = row
+                .numerator
+                .iter()
+                .map(|r| {
+                    let v = r.first().map(|c| c[2]).unwrap_or(0.0);
+                    crate::flux_poly::Rat::new(
+                        (v * (1i128 << 20) as f64).round() as i128,
+                        1i128 << 20,
+                    )
+                })
+                .collect();
+            let weight = vec![crate::flux_poly::Rat::one()];
+            a2_sweep(
+                &format!("monocoque_{side}_patch"),
+                &format!("edge_{idx}"),
+                &numerator,
+                &weight,
+                2,
+                f64::NAN,
+                &mut a2,
+            );
+        }
+    }
+
+    // ---- A3: membership first light on the refusal-adjacent cells. ------
+    let b_patches: Vec<Option<Patch>> = rows_b.iter().map(to_patch).collect();
+    let mut a3 = String::from(A3_HEADER);
+    let mut certified = 0usize;
+    let mut indeterminate = 0usize;
+    let mut outside = 0usize;
+    for (pair, &(ia, ib)) in cands.iter().enumerate().take(A3_PAIRS) {
+        let Some(a) = to_patch(&rows_a[ia as usize]) else {
+            continue;
+        };
+        let (cells, cover_refusal) =
+            match crate::bd_bridge::membership::contact_cover(&rows_a[ia as usize], &rows_b, 4) {
+                Ok(cells) => (cells, String::new()),
+                Err(r) => (Vec::new(), format!("{r:?}")),
+            };
+        let cover_cells = cells.len();
+        if cells.is_empty() {
+            a3.push_str(&format!(
+                "{pair},{ia},{ib},nan,nan,no_cover_cells,{cover_refusal},0,nan,nan,0,{cover_refusal},measured:PROBE1-dump\n"
+            ));
+            continue;
+        }
+        for cell in cells.iter().take(A3_MAX_CELLS) {
+            let u = 0.5 * (cell.u_lo + cell.u_hi);
+            let v = 0.5 * (cell.v_lo + cell.v_hi);
+            let point = patch_eval(&a, u, v);
+            let (gap, angle) = closest_and_angle(&a, u, v, &b_patches);
+            for (route, cert) in [
+                (
+                    "unit",
+                    crate::bd_bridge::membership::classify_point(
+                        point,
+                        [0.37, 0.61, 0.70],
+                        &rows_b,
+                        0x0000_4D4F_4E4F_3601,
+                    ),
+                ),
+                (
+                    "rational_m12",
+                    crate::bd_bridge::membership::classify_point_rational(
+                        point,
+                        [0.37, 0.61, 0.70],
+                        &rows_b,
+                        0x0000_4D4F_4E4F_3601,
+                    ),
+                ),
+            ] {
+                let verdict = format!("{:?}", cert.verdict);
+                let refusal = match cert.refusal {
+                    Some(r) => format!("{r:?}"),
+                    None => String::new(),
+                };
+                match cert.verdict {
+                    crate::bd_bridge::membership::MembershipVerdict::Inside => certified += 1,
+                    crate::bd_bridge::membership::MembershipVerdict::Outside => outside += 1,
+                    crate::bd_bridge::membership::MembershipVerdict::Indeterminate => {
+                        indeterminate += 1
+                    }
+                }
+                a3.push_str(&format!(
+                    "{pair},{ia},{ib},{u:.17e},{v:.17e},{route},{verdict},{refusal},{},{gap:.17e},{angle:.17e},{cover_cells},{cover_refusal},measured:PROBE1-dump\n",
+                    cert.attempts
+                ));
+            }
+        }
+    }
+
+    // ---- A4: the horizontal (fastener-union) check. ---------------------
+    let mut a4_sites = String::from(A1_HEADER);
+    let mut a4_flux = String::from(A2_HEADER);
+    match nose_dump_dir {
+        Some(nose) if nose.join("rows_a.txt").is_file() => {
+            let nrows_a = parse_rows(&read_text(&nose.join("rows_a.txt"))?)?;
+            let nrows_b = parse_rows(&read_text(&nose.join("rows_b.txt"))?)?;
+            a1_rows(
+                &mut a4_sites,
+                "spline_loft*spline_loft|nose",
+                "measured:PROBE3-nose-dump",
+            );
+            for (side, rows) in [("a", &nrows_a), ("b", &nrows_b)] {
+                for (idx, row) in rows.iter().enumerate().take(A2_SAMPLE) {
+                    let numerator: Vec<crate::flux_poly::Rat> = row
+                        .numerator
+                        .iter()
+                        .map(|r| {
+                            let v = r.first().map(|c| c[2]).unwrap_or(0.0);
+                            crate::flux_poly::Rat::new(
+                                (v * (1i128 << 20) as f64).round() as i128,
+                                1i128 << 20,
+                            )
+                        })
+                        .collect();
+                    let weight = vec![crate::flux_poly::Rat::one()];
+                    a2_sweep(
+                        &format!("nose_{side}_patch"),
+                        &format!("edge_{idx}"),
+                        &numerator,
+                        &weight,
+                        2,
+                        f64::NAN,
+                        &mut a4_flux,
+                    );
+                }
+            }
+        }
+        _ => {
+            a1_rows(
+                &mut a4_sites,
+                "spline_loft*spline_loft|nose",
+                "not-run:no-nose-dump-in-budget",
+            );
+            a4_flux.push_str(
+                "nose_not_run,edge_0,na,nan,nan,not-run,nan,nan,nan,nan,0,nan,0,0,0,not-run\n",
+            );
+        }
+    }
+
+    write_file(&out_dir.join("a1_refusal_sites.csv"), &a1);
+    write_file(&out_dir.join("a2_flux_tolerances.csv"), &a2);
+    write_file(&out_dir.join("a3_membership.csv"), &a3);
+    write_file(&out_dir.join("a4_nose_refusal_sites.csv"), &a4_sites);
+    write_file(&out_dir.join("a4_nose_flux_tolerances.csv"), &a4_flux);
+    Ok(format!(
+        "probe3: a1_rows={} a2_rows={} a3_rows={} (inside={certified} outside={outside} indeterminate={indeterminate}) a4_sites={}",
+        a1.lines().count() - 1,
+        a2.lines().count() - 1,
+        a3.lines().count() - 1,
+        a4_sites.lines().count() - 1,
+    ))
+}

@@ -6829,7 +6829,7 @@ pub fn resolved_face_flux_refusal_stage(
 pub fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refusal {
     let (stage, kind) = boolean_volume_refusal_stage(refusal);
     set_refusal_detail(format!("funnel_stage={stage} kind={kind}"));
-    match refusal {
+    let mapped = match refusal {
         BooleanVolumeRefusal::TransversalityUncertified
         | BooleanVolumeRefusal::CoincidentSupportUncertified
         | BooleanVolumeRefusal::ExtremeSlabContaminated => {
@@ -6856,7 +6856,22 @@ pub fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refus
         | BooleanVolumeRefusal::BooleanProductVolumeUnavailable => {
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
         }
-    }
+    };
+    let witness = match &mapped {
+        Refusal::NumericallyUnresolved { witness, .. } => match witness {
+            UnresolvedWitness::UncertifiedContainment => "uncertified_containment",
+            _ => "deviation_uncertified",
+        },
+        _ => "unsupported_envelope",
+    };
+    topo_probe_record_site(
+        "truck123d/src/bd_bridge.rs:boolean_volume_refusal_to_refusal",
+        "boolean",
+        "spline_loft*spline_loft",
+        kind,
+        witness,
+    );
+    mapped
 }
 
 /// Flattens a same-mode boolean tree into its recorded operand list (base
@@ -6917,6 +6932,25 @@ fn look_trace(msg: &str) {
 pub fn topo_probe_enabled() -> bool {
     static TOPO_PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *TOPO_PROBE.get_or_init(|| std::env::var_os("TOPO_PROBE").is_some())
+}
+
+/// TOPO-PROBE-3 A1: one refusal-decision firing on the admission/containment
+/// path. Flag-gated, side-channel only: with `TOPO_PROBE` off this is a single
+/// cached-bool branch and emits nothing, so production behavior is unchanged.
+/// The line is ASCII and deterministic; no wall clock enters it.
+pub fn topo_probe_record_site(
+    site: &str,
+    verb: &str,
+    carrier: &str,
+    predicate: &str,
+    witness: &str,
+) {
+    if !topo_probe_enabled() {
+        return;
+    }
+    eprintln!(
+        "[topo_probe3] site={site} verb={verb} carrier={carrier} predicate={predicate} witness={witness}"
+    );
 }
 
 /// TOPO-PROBE-1: the output directory the production dump writes into
@@ -15420,7 +15454,16 @@ pub mod membership {
                 Ok(cert.bracket())
             }
             MembershipVerdict::Outside => Ok((0.0, 0.0)),
-            MembershipVerdict::Indeterminate => Err(BooleanVolumeRefusal::MembershipIndeterminate),
+            MembershipVerdict::Indeterminate => {
+                super::topo_probe_record_site(
+                    "truck123d/src/bd_bridge.rs:clear_flux",
+                    "boolean",
+                    "spline_loft*spline_loft",
+                    "classify_point_indeterminate",
+                    "uncertified_containment",
+                );
+                Err(BooleanVolumeRefusal::MembershipIndeterminate)
+            }
         }
     }
 
