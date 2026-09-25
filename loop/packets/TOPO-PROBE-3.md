@@ -145,6 +145,6 @@ anchors:
   - {id: A4, min: 1, cmd: "grep -cE 'fn cell_flux_exact' truck123d/src/bd_bridge.rs"}
   - {id: A5, min: 1, cmd: "grep -cE 'F1_HYPERCAR_GAP_REGISTER' docs/F1_HYPERCAR_GAP_REGISTER.md"}
   - {id: A6, min: 1, cmd: "grep -cE 'Theorem C' docs/RECURSIVE_TOPOLOGY_SPEC.md"}
-  - {id: A7, min: 1, cmd: "grep -cE 'uncertified_containment' truck123d/src/bd_bridge.rs"}
+  - {id: A7, min: 1, cmd: "grep -cE 'uncertified_containment' truck123d/src/marshal.rs"}
 budget:      {turns: 30, ctx_tokens: 110000}
 ```
