@@ -232,6 +232,13 @@ pub trait CharacteristicPair {
     fn e4_gradient(&self, _point: Point4) -> Option<[[f64; 4]; 3]> {
         None
     }
+
+    /// TOPO-GATE-BUDGETS (spec E3/E3'): the cleared control-net constants
+    /// `L_0, L_1, J-hat`, when the adapter owns the exact E2(4) net. `None`
+    /// leaves the gate on the landed fixed budget.
+    fn gate_net_constants(&self) -> Option<GateNetConstants> {
+        None
+    }
 }
 
 /// The evaluation route of `psi_a` (spec §18.4): the raw interval minors route
@@ -874,6 +881,21 @@ pub struct SeedCensus {
     /// gate census's `fold_direction_records` (the B2 detector).
     #[serde(default)]
     pub fold_direction_exhausted: usize,
+    /// TOPO-GATE-BUDGETS: the computed `r*` of the active per-pair adaptive
+    /// budget, as the exact `f64` bit pattern (`0` is the landed sentinel).
+    /// Appended after the landed keys (append-only key order).
+    #[serde(default)]
+    pub gate_budget_r_star_bits: u64,
+    /// TOPO-GATE-BUDGETS: the computed depth ceiling.
+    #[serde(default)]
+    pub gate_budget_depth_ceiling: u32,
+    /// TOPO-GATE-BUDGETS: the computed node ceiling.
+    #[serde(default)]
+    pub gate_budget_node_ceiling: usize,
+    /// TOPO-GATE-BUDGETS: the smallest width at a cap / Tangential refusal, as
+    /// the exact `f64` bit pattern (`0` the empty sentinel).
+    #[serde(default)]
+    pub gate_budget_min_refusal_width_bits: u64,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -1010,6 +1032,10 @@ impl PartialEq for SeedCensus {
             && self.fold_direction_coordinate_certified == other.fold_direction_coordinate_certified
             && self.fold_direction_tangent_certified == other.fold_direction_tangent_certified
             && self.fold_direction_exhausted == other.fold_direction_exhausted
+            && self.gate_budget_r_star_bits == other.gate_budget_r_star_bits
+            && self.gate_budget_depth_ceiling == other.gate_budget_depth_ceiling
+            && self.gate_budget_node_ceiling == other.gate_budget_node_ceiling
+            && self.gate_budget_min_refusal_width_bits == other.gate_budget_min_refusal_width_bits
     }
 }
 
@@ -2609,6 +2635,17 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.fold_direction_coordinate_certified += source.fold_direction_coordinate_certified;
     target.fold_direction_tangent_certified += source.fold_direction_tangent_certified;
     target.fold_direction_exhausted += source.fold_direction_exhausted;
+    // TOPO-GATE-BUDGETS: the computed budget is a per-pair fact; the merge keeps
+    // the first active record (all leaves of one pair share the adapter net).
+    if target.gate_budget_r_star_bits == 0 && source.gate_budget_r_star_bits != 0 {
+        target.gate_budget_r_star_bits = source.gate_budget_r_star_bits;
+        target.gate_budget_depth_ceiling = source.gate_budget_depth_ceiling;
+        target.gate_budget_node_ceiling = source.gate_budget_node_ceiling;
+    }
+    target.gate_budget_min_refusal_width_bits = min_width_bits(
+        target.gate_budget_min_refusal_width_bits,
+        f64::from_bits(source.gate_budget_min_refusal_width_bits),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -3058,19 +3095,23 @@ fn component_ledger_summary() -> (usize, usize) {
 // LP-TOPO-5-SUBDIV -- bounded seed-local subdivision feeding the ledger.
 // ---------------------------------------------------------------------------
 
-/// LP-TOPO-5-SUBDIV: the pre-decided depth ceiling of the seed-local
-/// subdivision recursion. A box still `Subdivide` (or gate-unresolved) at this
-/// depth is a typed UNFINISHED event handed to the landed dovetail; the
-/// recursion wraps the dovetail, it never edits it. Fixed here; the counters
-/// tune it later.
-pub const SCT_SEED_SUBDIV_MAX_DEPTH: u32 = 6;
+/// LP-TOPO-5-SUBDIV: the depth ceiling of the seed-local subdivision recursion.
+/// A box still `Subdivide` (or gate-unresolved) at this depth is a typed
+/// UNFINISHED event handed to the landed dovetail; the recursion wraps the
+/// dovetail, it never edits it. TOPO-GATE-BUDGETS raised the landed fixed `6`
+/// to the hard absolute [`GATE_BUDGET_MAX_DEPTH`] so the enclosing recursion
+/// can reach the computed certificate depth (spec section 7.4: the hard pairs'
+/// `r*` implies depths of ~35-52); the per-pair computed bound is applied by
+/// [`RecursiveGateParams`], this is the envelope.
+pub const SCT_SEED_SUBDIV_MAX_DEPTH: u32 = GATE_BUDGET_MAX_DEPTH;
 
-/// LP-TOPO-5-SUBDIV: the pre-decided child-count ceiling of the seed-local
-/// subdivision recursion: the total number of child boxes the recursion may
-/// gate. An exhausted budget is a typed UNFINISHED event feeding the dovetail,
-/// never a hang (the `multi_contour_sections` no-ceiling disease is the named
-/// anti-pattern).
-pub const SCT_SEED_SUBDIV_MAX_CHILDREN: usize = 16;
+/// LP-TOPO-5-SUBDIV: the child-count ceiling of the seed-local subdivision
+/// recursion: the total number of child boxes the recursion may gate. An
+/// exhausted budget is a typed UNFINISHED event feeding the dovetail, never a
+/// hang (the `multi_contour_sections` no-ceiling disease is the named
+/// anti-pattern). TOPO-GATE-BUDGETS rescaled the landed `16` to the hard
+/// absolute [`GATE_BUDGET_MAX_NODES`].
+pub const SCT_SEED_SUBDIV_MAX_CHILDREN: usize = GATE_BUDGET_MAX_NODES;
 
 /// LP-TOPO-5-SUBDIV: the B4 gate verdict the seed-local subdivision recursion
 /// consumes on one box. It mirrors `tangent_cone::SctVerdict` so the recursion
@@ -3920,14 +3961,277 @@ fn first_order_recurse(
 // Unfinished partition carries.
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// TOPO-GATE-BUDGETS -- the computed per-pair certificate radius and the
+// adaptive depth/node budgets it derives (spec E3/E3', S3, section 8 item 3,
+// Theorem C). This replaces the fixed empirical `h_T` with a per-pair computed
+// scale and raises the enclosing recursion's ceilings to match. It is a cost /
+// completeness device only: every certificate remains self-validating at use
+// time, so a wrong (sampled) r* can change termination and wall time, never
+// soundness (spec P2).
+// ---------------------------------------------------------------------------
+
+/// TOPO-GATE-BUDGETS: the hard depth ceiling (spec section 7.4 / packet hard
+/// absolute). No computed budget may exceed it.
+pub const GATE_BUDGET_MAX_DEPTH: u32 = 60;
+
+/// TOPO-GATE-BUDGETS: the hard per-pair node ceiling (packet hard absolute).
+pub const GATE_BUDGET_MAX_NODES: usize = 1usize << 18;
+
+/// TOPO-GATE-BUDGETS: the precision-floor width below which no outward-rounded
+/// interval certificate can close (spec section 7.4). The computed `h_T` is
+/// clamped up to it so the recursion never subdivides to zero.
+pub const GATE_BUDGET_MIN_WIDTH: f64 = 1.0 / (1u64 << 50) as f64;
+
+/// TOPO-GATE-BUDGETS (spec E3/E3'): the four control-net constants read off the
+/// cleared net `g_ijkl` on `B0`:
+///
+/// * `l0 = max_r sum_i D_i(G_r)`,
+/// * `l1 = max_{r,i} sum_j D_j(∂_i G_r)`,
+/// * `j_hat = max_{r,i} max |coef of ∂_i G_r|`.
+///
+/// `D_i(p)` is the largest Bernstein coefficient of `∂_i p` (spec E3), which
+/// the E4 differences compute exactly from the net. `L_tau = 36 j_hat^2 l1`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GateNetConstants {
+    /// `L_0`.
+    pub l0: f64,
+    /// `L_1`.
+    pub l1: f64,
+    /// `J-hat`.
+    pub j_hat: f64,
+}
+
+/// TOPO-GATE-BUDGETS: the computed per-pair budget record (the acceptance
+/// census `budgets` keys, append-only order after the landed counters).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GateBudgets {
+    /// `L_0`.
+    pub l0: f64,
+    /// `L_1`.
+    pub l1: f64,
+    /// `J-hat`.
+    pub j_hat: f64,
+    /// `L_tau = 36 j_hat^2 L_1`.
+    pub l_tau: f64,
+    /// The sampled `tau_min`.
+    pub tau_min: f64,
+    /// The sampled `sigma_3`.
+    pub sigma_3: f64,
+    /// `r* = min(tau_min/(3 L_tau), min(sigma_3,1)/(20 L_1))`.
+    pub r_star: f64,
+    /// The r*-derived width floor `h_T`.
+    pub h_min: f64,
+    /// The r*-derived depth ceiling (capped at [`GATE_BUDGET_MAX_DEPTH`]).
+    pub depth_ceiling: u32,
+    /// The r*-derived node ceiling (capped at [`GATE_BUDGET_MAX_NODES`]).
+    pub node_ceiling: usize,
+}
+
+impl GateBudgets {
+    /// The `r*` bit pattern (the exact, order-stable census key).
+    pub fn r_star_bits(&self) -> u64 {
+        self.r_star.to_bits()
+    }
+}
+
+/// TOPO-GATE-BUDGETS: the smallest singular value of a float `3 x 4` Jacobian,
+/// via the `3 x 3` Gram `J J^T` and a deterministic symmetric Jacobi
+/// eigen-sweep. A sample of `sigma_3` (spec section 7.2), never a certificate.
+fn smallest_singular_value_3x4(jacobian: &[[f64; 4]; 3]) -> f64 {
+    let mut a = [[0.0_f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            let mut sum = 0.0_f64;
+            for k in 0..4 {
+                sum += jacobian[i][k] * jacobian[j][k];
+            }
+            a[i][j] = sum;
+        }
+    }
+    for _ in 0..32 {
+        let mut p = 0usize;
+        let mut q = 1usize;
+        let mut max = a[0][1].abs();
+        for &(i, j) in &[(0usize, 2usize), (1, 2)] {
+            if a[i][j].abs() > max {
+                max = a[i][j].abs();
+                p = i;
+                q = j;
+            }
+        }
+        if !(max > 1.0e-18) {
+            break;
+        }
+        let theta = 0.5 * (a[q][q] - a[p][p]) / a[p][q];
+        let t = if theta >= 0.0 {
+            1.0 / (theta + (1.0 + theta * theta).sqrt())
+        } else {
+            -1.0 / (-theta + (1.0 + theta * theta).sqrt())
+        };
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+        for k in 0..3 {
+            let akp = a[k][p];
+            let akq = a[k][q];
+            a[k][p] = c * akp - s * akq;
+            a[k][q] = s * akp + c * akq;
+        }
+        for k in 0..3 {
+            let apk = a[p][k];
+            let aqk = a[q][k];
+            a[p][k] = c * apk - s * aqk;
+            a[q][k] = s * apk + c * aqk;
+        }
+    }
+    let lambda_min = a[0][0].min(a[1][1]).min(a[2][2]).max(0.0);
+    lambda_min.sqrt()
+}
+
+/// TOPO-GATE-BUDGETS: the deterministic sample points of one leaf box: the
+/// centre plus the centre of each of the 16 children of one bisection. These
+/// are the "gate-visited centres" proxy the packet's sampled r* consumes; the
+/// spec is explicit that a sampled r* governs termination and routing only.
+fn gate_budget_samples(cell: &Box4) -> Vec<Point4> {
+    let mut points = vec![box_midpoint(cell)];
+    for mask in 0..16usize {
+        let mut point = [0.0_f64; 4];
+        for axis in 0..4 {
+            let (lo, hi) = (cell[axis][0], cell[axis][1]);
+            let mid = lo + 0.5 * (hi - lo);
+            point[axis] = if (mask >> axis) & 1 == 0 {
+                lo + 0.5 * (mid - lo)
+            } else {
+                mid + 0.5 * (hi - mid)
+            };
+        }
+        points.push(point);
+    }
+    points
+}
+
+/// TOPO-GATE-BUDGETS: derive `r*`, `h_T` and the adaptive ceilings from the
+/// control-net constants and the sampled `tau_min`, `sigma_3` (spec S3 /
+/// section 7.2). Pure, so the required suite can drive it with known constants.
+pub fn gate_budgets_from_constants(
+    constants: &GateNetConstants,
+    tau_min: f64,
+    sigma_3: f64,
+    width: f64,
+) -> GateBudgets {
+    let j_hat = constants.j_hat.max(0.0);
+    let l1 = constants.l1.max(0.0);
+    let l_tau = 36.0 * j_hat * j_hat * l1;
+    let term_tau = if l_tau > 0.0 {
+        tau_min / (3.0 * l_tau)
+    } else {
+        f64::INFINITY
+    };
+    let term_sigma = if l1 > 0.0 {
+        sigma_3.min(1.0) / (20.0 * l1)
+    } else {
+        f64::INFINITY
+    };
+    let mut r_star = term_tau.min(term_sigma);
+    if r_star < 0.0 || r_star.is_nan() {
+        r_star = 0.0;
+    }
+    // h_T = r*, clamped to the box width and the precision floor.
+    let mut h_min = r_star;
+    if !h_min.is_finite() || h_min > width {
+        h_min = width;
+    }
+    if !(h_min > 0.0) || h_min < GATE_BUDGET_MIN_WIDTH {
+        h_min = GATE_BUDGET_MIN_WIDTH;
+    }
+    let levels = if width <= 0.0 || h_min >= width {
+        0u32
+    } else {
+        // Middle-half splits: the width shrinks 3/4 every 4 levels (S3).
+        let raw = 4.0 * (width / h_min).ln() / (4.0_f64 / 3.0).ln();
+        let ceiled = raw.ceil();
+        if !ceiled.is_finite() || ceiled <= 0.0 {
+            0
+        } else if ceiled >= f64::from(GATE_BUDGET_MAX_DEPTH) {
+            GATE_BUDGET_MAX_DEPTH
+        } else {
+            ceiled as u32
+        }
+    };
+    let depth_ceiling = levels.min(GATE_BUDGET_MAX_DEPTH);
+    let node_ceiling = if depth_ceiling >= 18 {
+        GATE_BUDGET_MAX_NODES
+    } else {
+        (1usize << depth_ceiling).max(1)
+    };
+    GateBudgets {
+        l0: constants.l0,
+        l1: constants.l1,
+        j_hat: constants.j_hat,
+        l_tau,
+        tau_min,
+        sigma_3,
+        r_star,
+        h_min,
+        depth_ceiling,
+        node_ceiling,
+    }
+}
+
+/// TOPO-GATE-BUDGETS: compute the per-pair budget from the exact control net
+/// (`CharacteristicPair::gate_net_constants`) and the sampled pair geometry.
+/// `None` when the adapter does not own a cleared net, which keeps the landed
+/// fixed budget byte-identical.
+pub fn gate_budgets<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<GateBudgets> {
+    let constants = pair.gate_net_constants()?;
+    let mut tau_min = f64::INFINITY;
+    let mut sigma_3 = f64::INFINITY;
+    for point in gate_budget_samples(cell) {
+        let jacobian = point_jacobian(pair, point);
+        let tau = tau_star_point(&jacobian);
+        let mut norm2 = 0.0_f64;
+        for component in tau {
+            norm2 += component * component;
+        }
+        tau_min = tau_min.min(norm2.sqrt());
+        sigma_3 = sigma_3.min(smallest_singular_value_3x4(&jacobian));
+    }
+    if !tau_min.is_finite() {
+        tau_min = 0.0;
+    }
+    if !sigma_3.is_finite() {
+        sigma_3 = 0.0;
+    }
+    Some(gate_budgets_from_constants(
+        &constants,
+        tau_min,
+        sigma_3,
+        box_width4(cell),
+    ))
+}
+
+/// TOPO-GATE-BUDGETS (the R-routing amendment): whether a leaf whose faces are
+/// Tangential routes to R. Under the landed fixed budget (`adaptive = false`)
+/// it always does; under the computed adaptive budget it does only when the
+/// leaf width is at or below the r*-derived `h_T` (the genuine fold/residual
+/// territory). Above `h_T` the spec GATE has no Tangential->R rule: the leaf is
+/// subdivided.
+pub fn tangential_routes_to_residual(adaptive: bool, width: f64, h_min: f64) -> bool {
+    !adaptive || width <= h_min
+}
+
 /// TOPO-GATE-1: the outer budget of the recursive certified gate. `h_min` is
 /// the box-width floor and `n_max` the per-pair node ceiling (spec §4).
+/// `budget` carries the computed per-pair record when the adaptive
+/// TOPO-GATE-BUDGETS layer is active (`None` = the landed fixed budget).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RecursiveGateParams {
     /// `h_min`: the box-width floor (default `2^-24`).
     pub h_min: f64,
     /// `N_max`: the per-pair node ceiling (default `2^16`).
     pub n_max: usize,
+    /// TOPO-GATE-BUDGETS: the computed r*-derived budget (`None` = landed).
+    pub budget: Option<GateBudgets>,
 }
 
 impl Default for RecursiveGateParams {
@@ -3935,6 +4239,7 @@ impl Default for RecursiveGateParams {
         RecursiveGateParams {
             h_min: 2.0_f64.powi(-24),
             n_max: 1usize << 16,
+            budget: None,
         }
     }
 }
@@ -4164,6 +4469,33 @@ pub struct RecursiveGateCensus {
     pub fold_direction_exhausted: usize,
     /// TOPO-T3-D: the exhausted leaves' direction records (the B2 detector).
     pub fold_direction_records: Vec<FoldDirectionRecord>,
+    /// TOPO-GATE-BUDGETS: the computed per-pair budget record (`None` on the
+    /// landed fixed budget). Appended after the landed keys.
+    pub budget: Option<GateBudgets>,
+    /// TOPO-GATE-BUDGETS: the widths at every cap / Tangential refusal, as `f64`
+    /// bit patterns (canonical refusal order).
+    pub budget_refusal_widths: Vec<u64>,
+}
+
+impl RecursiveGateCensus {
+    /// TOPO-GATE-BUDGETS: records one refusal width (the `budgets` census).
+    fn record_budget_refusal(&mut self, width: f64) {
+        if width.is_finite() && width > 0.0 {
+            self.budget_refusal_widths.push(width.to_bits());
+        }
+    }
+
+    /// TOPO-GATE-BUDGETS: the smallest refusal width as the bit pattern (`0` the
+    /// empty sentinel).
+    pub fn budget_min_refusal_width_bits(&self) -> u64 {
+        let mut current = 0u64;
+        for width in &self.budget_refusal_widths {
+            if current == 0 || *width < current {
+                current = *width;
+            }
+        }
+        current
+    }
 }
 
 /// TOPO-GATE-1: the recursive certified gate's outcome: the terminal leaves in
@@ -4604,6 +4936,7 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
 ) -> RecursiveGateOutcome {
     let mut census = RecursiveGateCensus {
         smallest_width: f64::INFINITY,
+        budget: params.budget,
         ..RecursiveGateCensus::default()
     };
     let mut leaves: Vec<GateLeaf> = Vec::new();
@@ -4783,11 +5116,18 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
             FoldOutcome::DefectZeroCrossings => census.t3a_assertions += 1,
             _ => {}
         }
-        if classes
+        // TOPO-GATE-BUDGETS (the Outcome C decision): under an r*-derived
+        // adaptive budget, a Tangential leaf whose width is still above `h_T`
+        // is SUBDIVIDED -- the spec GATE has no Tangential->R rule. Only
+        // `width <= h_T` is the genuine fold/residual territory that routes to
+        // R (as does the landed fixed budget, where `budget` is `None`).
+        let tangential = classes
             .iter()
-            .any(|class| matches!(class, GateFaceClass::Tangential))
+            .any(|class| matches!(class, GateFaceClass::Tangential));
+        if tangential && tangential_routes_to_residual(params.budget.is_some(), width, params.h_min)
         {
             census.residual_tangential += 1;
+            census.record_budget_refusal(width);
             gate_residual(pair, node, box_, &mut leaves, &mut census);
             continue;
         }
@@ -4796,16 +5136,19 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
             .any(|class| matches!(class, GateFaceClass::Capped))
         {
             census.residual_capped += 1;
+            census.record_budget_refusal(width);
             gate_residual(pair, node, box_, &mut leaves, &mut census);
             continue;
         }
         if width <= params.h_min {
             census.residual_width += 1;
+            census.record_budget_refusal(width);
             gate_residual(pair, node, box_, &mut leaves, &mut census);
             continue;
         }
         if census.nodes >= params.n_max {
             census.residual_nodes += 1;
+            census.record_budget_refusal(width);
             gate_residual(pair, node, box_, &mut leaves, &mut census);
             continue;
         }
@@ -5639,10 +5982,20 @@ fn recursive_gate_partition<P: CharacteristicPair>(
     SeedSubdivCensus,
     RecursiveGateCensus,
 ) {
-    let gate = recursive_certified_gate(pair, cell, config, params);
+    // TOPO-GATE-BUDGETS: the per-pair computed r*-derived budget, when the
+    // adapter owns the exact control net; otherwise the passed (landed) budget.
+    let effective = match gate_budgets(pair, cell) {
+        Some(budget) => RecursiveGateParams {
+            h_min: budget.h_min,
+            n_max: budget.node_ceiling,
+            budget: Some(budget),
+        },
+        None => params,
+    };
+    let gate = recursive_certified_gate(pair, cell, config, effective);
     let mut partition = SeedSubdivPartition::default();
     let mut boundaries: Vec<(Box4, BoundaryOutcome)> = Vec::new();
-    let mut subdiv = SeedSubdivCensus {
+    let subdiv = SeedSubdivCensus {
         gate_calls: gate.census.nodes,
         children: gate.census.nodes,
         subdivisions: gate.census.splits,
@@ -5713,6 +6066,18 @@ fn fold_gate_census(census: &mut SeedCensus, source: &RecursiveGateCensus) {
     census.fold_direction_coordinate_certified += source.fold_direction_coordinate_certified;
     census.fold_direction_tangent_certified += source.fold_direction_tangent_certified;
     census.fold_direction_exhausted += source.fold_direction_exhausted;
+    // TOPO-GATE-BUDGETS: the per-pair computed budget (the first active record).
+    if let Some(budget) = source.budget {
+        if census.gate_budget_r_star_bits == 0 {
+            census.gate_budget_r_star_bits = budget.r_star_bits();
+            census.gate_budget_depth_ceiling = budget.depth_ceiling;
+            census.gate_budget_node_ceiling = budget.node_ceiling;
+        }
+    }
+    census.gate_budget_min_refusal_width_bits = min_width_bits(
+        census.gate_budget_min_refusal_width_bits,
+        f64::from_bits(source.budget_min_refusal_width_bits()),
+    );
 }
 
 /// TOPO-GATE-1: the order-preserving minimum of two width bit patterns (the
