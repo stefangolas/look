@@ -1,111 +1,182 @@
-# WORK PACKET TOPO-INTEGRATION-COST — measure then make the integration/refinement layer fast (the is_clear layer)
+# WORK PACKET TOPO-INTEGRATION-COST — the admission-layer (B1–B4) runtime plan
 
-Status: **READY (dependency-gated on TOPO-ADM-WIRE-1 — landed)**.
-Owner directive 2026-09-25: **the 600 s census ceiling STAYS. The integration
-layer is SLOW and gets optimized** — no ceiling raise. This packet owns the
+Status: **READY (dependency-gated on TOPO-ADM-WIRE-1 — landed; write set blocked by TOPO-E4-A12-LEAF until it lands)**.
+Plan body OWNER-AUTHORED 2026-09-25, adopted after orchestrator code
+verification (the A12 addendum precedent). Owner directive: **the 600 s census
+ceiling STAYS; the layer is slow and gets optimized.** This packet owns the
 transferred TOPO-ADM-WIRE-1 acceptance.
 
-Measured context (TOPO-ADM-WIRE-1 acceptance, in-commit): after the cover
-blocker's removal, the integration `is_clear`/refinement layer is the single
-largest row cost — **~112M work units ≈ 580–650 s extrapolated on
-f1/monocoque** — vs the entire staged certified pipeline at 170 s (seed 74.8,
-face 33.5, dovetail 27.0, krawczyk 24.4). The extrapolation came from the
-worker's trace arithmetic; **no per-op attribution of this layer exists.**
-That is why this packet is measurement-first.
+## Context
 
-## Segment 1 — the live instrumented probe (BEFORE any optimization)
+On cut(monocoque_A, B), the membership/admission layer in bd_bridge.rs takes
+~600 s. It was never optimized.
 
-All instrumentation behind `TOPO_PROBE=1` (the landed process-global flag;
-flag off = behavior byte-identical). Run the f1/monocoque census row
-instrumented, any step capped at 60 s (record `capped`):
+- `is_clear` (bd_bridge.rs:15466) scans all 1092 B-patches for every p-cell.
+- It calls `q_has_contact` (:15444), which calls `ranges_separate` (:15427).
+- Measured: one cover phase = 9,208,514 node visits, 0 exhausted, 3,505 clear
+  cells. That is ~2.4 nodes per q per cell: nearly every q separates at the
+  root or depth 1. The linear scan is the op-count cost.
+- **Unresolved (the decision this packet exists for):** 9.2M visits × ~30
+  flops is well under a second, so 600 s implies ~5 µs per unit, or time
+  spent outside the cover loop. Phase 0 settles this. Orchestrator-verified
+  allocation suspects (static read): `q_has_contact` allocates its stack
+  `Vec` per call (bd_bridge.rs:15448); `contact_cover` calls `parse_patch`
+  on ALL 1092 others per call, each a full control-net copy into fresh
+  `Vec`s (bd_bridge.rs:10962-11005); `cover_boxes` allocates stack + output
+  `Vec`s per call.
+- Patch degrees (PROBE-1 dump, verified): A side 2788 bicubic (3,3) + 136
+  (3,1); B side 1008 bicubic (3,3) + 84 (3,1). Control nets 4x4 / 4x2 —
+  fixed-size stack arrays are exact in Phase 2.
 
-1. **Work-unit distribution**: where do the ~112M units go? Per candidate
-   pair, per cell, per refinement depth — a depth histogram and a top-N
-   (pair, cell) concentration table. The six-fumbles lesson: distinguish
-   op-count from per-op SIZE (products, enclosure widths) — record both.
-2. **Dynamic attribution**: if the counters do not localize the cost,
-   `loop/scripts/native_rip_sampler.py` on the staged pyd (the ORCHESTRATOR
-   RIP-sampler recipe; diagnostic rebuild with strip=false +
-   line-tables-only if symbolization needs it, TEMPORARY, revert after) —
-   sampler + code-route read TOGETHER, never one alone.
-3. **Static route read**: the exact code path a work unit travels (cite
-   file:line at HEAD), and why that path is on the hot side.
+## Hard constraints
 
-Deliverable: `probe_out/<date>/integration_cost.csv` + REPORT section —
-the cost model as `per-op cost × op count = predicted wall` for the
-measured distribution, **and the counter that would falsify it**. The
-probe is committed before the optimization is authored.
+- The contact cover, the witness verdicts, and the flux brackets must stay
+  bit-identical to the current output. Only work counters may change, and
+  every counter delta gets documented and rebaselined.
+- Determinism: census counters stay bit-identical across runs and thread
+  counts. Parallel work follows the LP-E5-PAIR-CENSUS-PAR pattern:
+  thread-local `Cell` counters plus an order-preserving indexed collect.
+- Do not iterate a HashMap in any path that feeds a reduction.
+  The LP-W4-BASELINE-REANCHOR drift is still open.
+- Soundness contracts stay one-sided, exactly as documented. No change to
+  what a certificate means.
+- **Every new wall-clock timer key MUST be suffixed `_us`** — the driver's
+  bit-identical-excluding-wall-clock gate excludes timers by that key
+  convention; an unsuffixed timer breaks every future acceptance.
+- The cost-model law applies at the Phase 0 gate: the Segment-2 optimization
+  states `per-op cost x op count = predicted wall` and names the falsifying
+  counter BEFORE the machinery ships.
 
-## Segment 2 — the optimization (soundness-neutral only)
+## Phase 0: Measure (do this first; the decision gate is at the end)
 
-Pre-made judgements (the worker picks from these after the probe; anything
-outside them is a SPEC_GAP):
+1. Add wall-clock stage timers, accumulated per stage and reported in the
+   census (keys suffixed `_us`), around:
+   - `cover_boxes` total
+   - `is_clear`
+   - `ranges_separate`, with the net-restriction step timed separately if
+     feasible
+   - `classify_point` / `classify_point_rational`, including retry counts
+   - `cell_flux_certified` / `clear_flux`
+   - the ADM-WIRE-1 ladder
+2. Add counters:
+   - total p-nodes visited in `cover_boxes`
+   - contact leaves at max depth
+   - per-call `SEPARATION_BOX_CAP` hits
+   - `ranges_separate` calls per cover phase
+3. Reconcile the 9.2M visits in one cover phase with the 112M total units:
+   number of phases, and any other charged work.
+4. Sampling profile of the full cut. This host is x86_64-pc-windows-gnullvm:
+   `perf`/`cargo-flamegraph` do NOT work (no PDB). Use
+   `loop/scripts/native_rip_sampler.py` (SuspendThread/GetThreadContext ->
+   module offsets) + llvm-mingw `addr2line` on the staged pyd; diagnostic
+   rebuild (`strip = false`, `debug = "line-tables-only"`) is TEMPORARY and
+   reverted after — recorded numbers always come from the stripped release.
+   Specifically check for heap allocation inside `ranges_separate` / the
+   restriction path, and check which interval representation it uses. The
+   static allocation inventory above names the first suspects.
+5. Deliverable: a table of wall time per stage plus the sampling attribution
+   (sampler + code-route read TOGETHER). Gate: if `cover_boxes` is <50% of
+   the 600 s, report back before doing Phase 1. The dominant stage becomes
+   the target instead.
 
-1. **Computed per-layer/per-pair budgets** (the GATE-BUDGETS pattern):
-   budgets derived from the measured cost model, never magic constants.
-2. **Choose-then-verify float prefilter** (the e4 pattern): a float
-   computation PROPOSES (e.g. likely-clear, likely-resolved) and the landed
-   certified path VERIFY; a proposal can only save work, never change a
-   verdict. Soundness-neutral by construction.
-3. **Memoization/interning of repeated enclosure evaluations** on the hot
-   route (deterministic keying, no wall clock).
-4. **Cheaper per-op enclosure** on the hot path (the six-fumbles class:
-   per-op SIZE is a first-class counter).
+## Phase 1: Cached-hull prefilter (output-identical)
 
-Hard rules: no tolerance change, no predicate weakening, no `#[allow]`
-without justification; no unwrap/expect/panic on new paths (H-1); float
-assertions need the same-line `// H-3` opt-out; determinism (canonical
-order, no wall clock in computed quantities); typed refusals only; cargo
-via cargoq; ASCII prints; long runs detached from script FILEs.
+1. Compute each B-patch's root hull once per cut. Use the *same*
+   `control_range` computation that `ranges_separate` applies to the unit
+   cell (the restriction of a net to the unit cell is the net), so the
+   values are bit-identical to the root test. Store them in a `Vec` indexed
+   by patch index.
+2. In `is_clear`, compute the p-cell hull once per p-cell, not once per
+   (q, q-node).
+3. Before calling `q_has_contact(p, pc, q, ...)`, test the cached p-cell
+   hull against q's cached root hull. If they are disjoint, skip q. This is
+   exactly the root prune that `q_has_contact` would have done, so results
+   are unchanged.
+4. Pass the cached p-cell hull into `q_has_contact` / `ranges_separate` so
+   the p-side restriction is never recomputed inside the q walk.
+5. Optional, only if the profile shows the depth-1 walks matter: also cache
+   each q's depth-1 and depth-2 hulls, since the typical walk depth is ~2.4.
+6. Count prefilter skips in a new counter. Rebaseline the work counters and
+   write down the before/after values.
 
-## Segment 3 — the acceptance (the transferred ADM-WIRE-1 done-when)
+Acceptance:
+- a per-patch hash of the cover output is identical before and after
+- membership verdicts and flux brackets are identical
+- counters are deterministic across 3 runs
+- the cover-phase wall time is reported
 
-The census recipe (2B): release build via cargoq, cdylib staged (sha256 +
-HEAD recorded), SERIAL door runs, ONE fresh python per run, the row run
-TWICE, counters bit-identical excluding wall-clock enforced by the driver.
-`loop/results/TOPO-INTEGRATION-COST-ACCEPT.json`.
+## Phase 2: Remove allocation from the inner loop (only if Phase 0 implicates it)
 
-- **f1/monocoque: the row ADMITS within the 600 s ceiling** — the
-  `membership_indeterminate` refusal GONE, `membership_cells_certified > 0`,
-  wall_s ≤ 600 on both runs. A downstream refusal with a DIFFERENT typed
-  witness is a SUCCESS for this packet (record it, do not chase it).
-- **The falsifying comparison** vs the ADM-WIRE-1 acceptance: every
-  non-`*_us` counter change justified in the RESULT; the integration layer's
-  measured wall (probe vs post-fix) is the headline number — the packet
-  states its predicted post-fix wall in Segment 2 and the census measures
-  it. Missing the prediction is recorded honestly (fitness note), not
-  hidden.
-- `f1/nose`: one run through the same driver if in budget, else honestly
-  `not-run` with the exact reason (the horizontal check stays open).
+- Replace any heap allocation in the net-restriction / `control_range` path
+  (and the per-call stack `Vec`s of `q_has_contact` / `cover_boxes`, and the
+  per-call `parse_patch` copies) with fixed-size stack arrays or pre-parsed
+  once-per-run storage. All nets are 4x4 (bicubic) or 4x2 ((3,1)).
+- Same acceptance criteria as Phase 1.
+
+## Phase 3: Parallelize the cover across A-patches
+
+- `cover_boxes` per A-patch is independent. Run it on the existing rayon
+  pool with thread-local counters and an indexed ordered collect.
+- Any cross-patch reduction (the volume sum) must run in a fixed order.
+- Acceptance: outputs and counters are bit-identical for 1, 4, and N
+  threads; the 4-thread run is part of the acceptance battery.
+
+## Phase 4: Conditional, driven by the Phase 0 profile
+
+- If witnessing dominates: witness once per connected clear region instead
+  of once per cell. Edge-adjacent clear cells form a connected,
+  boundary-disjoint union with constant membership, so this is sound.
+  Handle mixed-size quadtree adjacency, and define what an `Indeterminate`
+  result means for a whole region before implementing: **a region-level
+  `Indeterminate` falls back to the existing per-cell witnesses (the
+  ADM-WIRE-1 ladder per cell, semantics untouched)**, so per-cell verdicts
+  and records are preserved exactly; only the certified-witness count
+  changes, covered by the counter rebaseline.
+- If flux dominates: profile `flux_rational` separately and report back
+  before changing it.
+
+## Out of scope for this packet
+
+- Using the CT-200 BVH in `is_clear`. Only do this if, after Phase 1, the
+  linear scan over cached boxes still shows up in the profile. Unlikely at
+  3.5k cells x 1092 patches.
+- Reusing the gate's Box4 partition, dual-tree frontier inheritance,
+  k-DOP separation. All three target deep walks, which the measurements
+  show aren't the cost.
 
 ## Stop conditions
 
-1. The probe shows the cost is dominated by work that is REQUIRED for
-   certification at the landed tolerance (not overhead, not repetition) —
-   record the arithmetic; that is a budget-scope decision for the
-   orchestrator, not an optimization target. STOP.
-2. Any optimization candidate would change a certified verdict path —
-   SPEC_GAP, never force.
-3. The falsifying counter contradicts the Segment-2 cost model after
-   landing — record FAILED_FITNESS honestly with the measured-vs-predicted
-   table.
+1. Phase 0's gate fires (cover_boxes < 50% of the 600 s): stop, report the
+   stage table; the dominant stage is re-scoped by the orchestrator.
+2. Any change would alter a certificate's meaning or a one-sided soundness
+   contract: SPEC_GAP, never force.
+3. The bit-identical check fails on outputs (not counters) at any phase:
+   stop and report; the phase's identity argument was wrong.
+
+## Deliverables
+
+- Phase 0: the stage timer table + sampling attribution, committed to
+  `probe_out/<date>/`.
+- Phases 1-3: the mechanisms in `truck123d/src/bd_bridge.rs`, new suite
+  `truck123d/tests/lp_topo_integration_cost.rs` (per phase: a work-saving
+  fixture that proves the certified verdict is preserved on a case that
+  certifies, and the typed refusal preserved on a case that must refuse).
+- The acceptance census (below) as `loop/results/TOPO-INTEGRATION-COST-ACCEPT.json`.
 
 ## Done-when
 
 1. fmt green; `cargo check -p truck123d --locked --lib` green.
-2. New suite `lp_topo_integration_cost` green: the probe fixtures (work-unit
-   accounting correctness) + one optimization fixture per shipped mechanism
-   (each proves the mechanism saves work AND preserves the certified
-   verdict on a case that certifies, and preserves the typed refusal on a
-   case that must refuse).
-3. Scoped landed suites green: lp_topo_adm_wire, lp_gate1_recursive,
-   lp_topo_t3_p2_g1, lp_topo_t3_d, lp_topo_gate_budgets, lp_topo_s1_dodge,
-   lp_topo3_ledger, lp_topo_local_m12, lp_topo_e4_float, lp_topo_probe3,
-   lp_topo_local_c.
-4. The acceptance census: `loop/results/TOPO-INTEGRATION-COST-ACCEPT.json`,
-   monocoque 2 runs bit-identical excluding wall-clock, **row admits ≤ 600 s
-   both runs**, membership certified > 0; nose recorded or honestly
-   `not-run`.
+2. New suite `lp_topo_integration_cost` green; scoped landed suites green:
+   lp_topo_adm_wire, lp_gate1_recursive, lp_topo_t3_p2_g1, lp_topo_t3_d,
+   lp_topo_gate_budgets, lp_topo_s1_dodge, lp_topo3_ledger,
+   lp_topo_local_m12, lp_topo_e4_float, lp_topo_probe3, lp_topo_local_c.
+3. The acceptance census (the transferred ADM-WIRE-1 done-when): monocoque
+   2 runs bit-identical excluding `*_us`, **row admits within the 600 s
+   ceiling**, `membership_indeterminate` GONE, `membership_cells_certified
+   > 0`; a downstream refusal with a DIFFERENT typed witness is a SUCCESS
+   (record it, do not chase it); nose recorded or honestly `not-run`.
+4. The Phase 0 stage table + the per-phase wall-time deltas and counter
+   deltas in the RESULT.
 5. RESULT.json AT THE WORKTREE ROOT. COMMIT BEFORE writing RESULT.json.
 
 ```yaml
@@ -130,9 +201,10 @@ tests_required: [truck123d/tests/lp_topo_integration_cost.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'fn cover_boxes' truck123d/src/bd_bridge.rs"}
   - {id: A2, min: 1, cmd: "grep -cE 'fn contact_cover' truck123d/src/bd_bridge.rs"}
-  - {id: A3, min: 1, cmd: "grep -cE 'is_clear' truck123d/src/bd_bridge.rs"}
-  - {id: A4, min: 1, cmd: "grep -cE 'MAX_WORK|cover_work_budget' truck123d/src/bd_bridge.rs"}
-  - {id: A5, min: 1, cmd: "grep -cE 'fn native_rip_sampler|SuspendThread' loop/scripts/native_rip_sampler.py"}
+  - {id: A3, min: 1, cmd: "grep -cE 'fn is_clear' truck123d/src/bd_bridge.rs"}
+  - {id: A4, min: 1, cmd: "grep -cE 'fn q_has_contact' truck123d/src/bd_bridge.rs"}
+  - {id: A5, min: 1, cmd: "grep -cE 'cover_work_budget' truck123d/src/bd_bridge.rs"}
   - {id: A6, min: 1, cmd: "grep -cE 'TOPO_PROBE' truck123d/src/bd_bridge.rs"}
-budget:      {turns: 35, ctx_tokens: 140000}
+  - {id: A7, min: 1, cmd: "grep -cE 'SuspendThread' loop/scripts/native_rip_sampler.py"}
+budget:      {turns: 40, ctx_tokens: 160000}
 ```
