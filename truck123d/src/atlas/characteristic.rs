@@ -856,6 +856,24 @@ pub struct SeedCensus {
     /// 2-face failure (routed exactly as a Tangential face).
     #[serde(default)]
     pub gate_residual_edge_meets_z: usize,
+    /// TOPO-T3-D: the fold-direction ladder attempts (Krawczyk steps) the gate
+    /// performed over its two-crossing fold candidates. Appended after the
+    /// landed keys (append-only key order).
+    #[serde(default)]
+    pub fold_direction_attempts: usize,
+    /// TOPO-T3-D: the gate leaves whose fold certificate closed on a coordinate
+    /// rung (`e_{k*}` or a coordinate fallback).
+    #[serde(default)]
+    pub fold_direction_coordinate_certified: usize,
+    /// TOPO-T3-D: the gate leaves whose fold certificate closed on the
+    /// tangent-turning rung `d = Dτ·τ*`.
+    #[serde(default)]
+    pub fold_direction_tangent_certified: usize,
+    /// TOPO-T3-D: the two-crossing gate leaves whose ladder exhausted every
+    /// attempted direction (the genuine B2 class); the direction lists are the
+    /// gate census's `fold_direction_records` (the B2 detector).
+    #[serde(default)]
+    pub fold_direction_exhausted: usize,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -988,6 +1006,10 @@ impl PartialEq for SeedCensus {
             && self.graph_vertices == other.graph_vertices
             && self.graph_dangling == other.graph_dangling
             && self.gate_residual_edge_meets_z == other.gate_residual_edge_meets_z
+            && self.fold_direction_attempts == other.fold_direction_attempts
+            && self.fold_direction_coordinate_certified == other.fold_direction_coordinate_certified
+            && self.fold_direction_tangent_certified == other.fold_direction_tangent_certified
+            && self.fold_direction_exhausted == other.fold_direction_exhausted
     }
 }
 
@@ -2583,6 +2605,10 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.graph_vertices += source.graph_vertices;
     target.graph_dangling += source.graph_dangling;
     target.gate_residual_edge_meets_z += source.gate_residual_edge_meets_z;
+    target.fold_direction_attempts += source.fold_direction_attempts;
+    target.fold_direction_coordinate_certified += source.fold_direction_coordinate_certified;
+    target.fold_direction_tangent_certified += source.fold_direction_tangent_certified;
+    target.fold_direction_exhausted += source.fold_direction_exhausted;
 }
 
 // ---------------------------------------------------------------------------
@@ -4127,6 +4153,17 @@ pub struct RecursiveGateCensus {
     pub graph_vertices: usize,
     /// TOPO-T3-P2-G1 (G4): the dangling vertices reported (zero under G2).
     pub graph_dangling: usize,
+    /// TOPO-T3-D: the fold-direction ladder attempts (Krawczyk steps) over the
+    /// gate's two-crossing fold candidates.
+    pub fold_direction_attempts: usize,
+    /// TOPO-T3-D: the leaves certified on a coordinate rung.
+    pub fold_direction_coordinate_certified: usize,
+    /// TOPO-T3-D: the leaves certified on the tangent-turning rung.
+    pub fold_direction_tangent_certified: usize,
+    /// TOPO-T3-D: the two-crossing leaves whose ladder exhausted (the B2 class).
+    pub fold_direction_exhausted: usize,
+    /// TOPO-T3-D: the exhausted leaves' direction records (the B2 detector).
+    pub fold_direction_records: Vec<FoldDirectionRecord>,
 }
 
 /// TOPO-GATE-1: the recursive certified gate's outcome: the terminal leaves in
@@ -4527,6 +4564,30 @@ fn gate_push_leaf(leaves: &mut Vec<GateLeaf>, census: &mut RecursiveGateCensus, 
     leaves.push(leaf);
 }
 
+/// TOPO-T3-D: fold the fold-direction ladder outcome into the gate census. A
+/// certificate counts its rung; a two-crossing exhaustion records the B2
+/// direction list. Other outcomes (T3-A, NotApplicable, non-two-crossing
+/// exhaustions) are not ladder events.
+fn fold_ladder_census(census: &mut RecursiveGateCensus, outcome: &FoldOutcome, crossings: usize) {
+    match outcome {
+        FoldOutcome::Fold(cert) => {
+            census.fold_direction_attempts += cert.attempts;
+            match cert.rung {
+                FoldDirectionRung::TangentTurning => census.fold_direction_tangent_certified += 1,
+                FoldDirectionRung::BestCoordinate | FoldDirectionRung::CoordinateFallback => {
+                    census.fold_direction_coordinate_certified += 1;
+                }
+            }
+        }
+        FoldOutcome::Exhausted(record) if crossings == 2 => {
+            census.fold_direction_attempts += record.attempts;
+            census.fold_direction_exhausted += 1;
+            census.fold_direction_records.push(record.clone());
+        }
+        _ => {}
+    }
+}
+
 /// TOPO-GATE-1: the recursive certified gate. The amended DFS of spec §4: pop a
 /// box, test E, then T (T1 and all eight faces Empty/Complete), then route to R
 /// on a Tangential/Capped face or the `h_min`/`N_max` cap, else split by the
@@ -4630,12 +4691,15 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
                 // succeeds: the single arc has one strict extremum at the
                 // unique H-zero. The verdict stays the landed Trace (the FOLD
                 // is the new named field).
-                let fold = match t3_fold_leaf(pair, &box_, seeds.len(), config) {
+                let fold_outcome = t3_fold_leaf(pair, &box_, seeds.len(), config);
+                fold_ladder_census(&mut census, &fold_outcome, seeds.len());
+                let fold = match fold_outcome {
                     FoldOutcome::Fold(cert) => Some(cert),
                     FoldOutcome::DefectZeroCrossings => {
                         census.t3a_assertions += 1;
                         None
                     }
+                    FoldOutcome::Exhausted(_) => None,
                     FoldOutcome::NotApplicable => None,
                 };
                 if fold.is_some() {
@@ -4696,7 +4760,9 @@ pub fn recursive_certified_gate<P: CharacteristicPair>(
         // dovetail (it never adds). T3-A (success with zero crossings) is the
         // defect record only.
         let seeds = gate_dedup_seeds(roots.clone());
-        match t3_fold_leaf(pair, &box_, seeds.len(), config) {
+        let fold_outcome = t3_fold_leaf(pair, &box_, seeds.len(), config);
+        fold_ladder_census(&mut census, &fold_outcome, seeds.len());
+        match fold_outcome {
             FoldOutcome::Fold(cert) if seeds.len() == 2 => {
                 census.fold_leaves += 1;
                 census.trace_leaves += 1;
@@ -4986,6 +5052,60 @@ pub fn best_coordinate_direction<P: CharacteristicPair>(pair: &P, cell: &Box4) -
     direction
 }
 
+/// TOPO-T3-D: the tangent-turning direction `d = Dτ·τ*` at the leaf centre, in
+/// floats, normalized. `[Dτ]` is the landed interval cofactor-tangent gradient
+/// ([`dtau_star_interval`] over the E4 differences); its midpoint and the
+/// midpoint cofactor tangent give the float estimate (spec §0.2: the direction
+/// is a float parameter and affects only which certificate succeeds). Returns
+/// `None` when the tangent field is stationary to first order (the genuine B2
+/// class): there is then no tangent-turning direction to try and the leaf falls
+/// back to the landed R path with its direction record.
+pub fn tangent_turning_direction<P: CharacteristicPair>(pair: &P, cell: &Box4) -> Option<[f64; 4]> {
+    let center = box_midpoint(cell);
+    let point = point_box(&center);
+    let cleared = gate_cleared(pair, cell);
+    let jacobian = if cleared {
+        pair.cleared_jacobian(&point)
+    } else {
+        pair.jacobian(&point)
+    };
+    let hessian = if cleared {
+        pair.cleared_hessian(&point)
+    } else {
+        pair.hessian(&point)
+    };
+    let dtau = dtau_star_interval(&jacobian, &hessian);
+    let tau = tau_star_interval(&jacobian);
+    let mut tangent = [0.0_f64; 4];
+    for axis in 0..4 {
+        tangent[axis] = iv_mid(tau[axis]);
+    }
+    let mut direction = [0.0_f64; 4];
+    let mut norm2 = 0.0_f64;
+    for axis in 0..4 {
+        let mut sum = 0.0_f64;
+        for variable in 0..4 {
+            sum += iv_mid(dtau[axis][variable]) * tangent[variable];
+        }
+        direction[axis] = sum;
+        norm2 += sum * sum;
+    }
+    let norm = norm2.sqrt();
+    if !norm.is_finite() || norm <= f64::MIN_POSITIVE {
+        return None;
+    }
+    for component in direction.iter_mut() {
+        *component /= norm;
+    }
+    Some(direction)
+}
+
+/// TOPO-T3-D: the fold-direction ladder cap. The ladder is the landed best
+/// coordinate, the remaining coordinate directions and the tangent-turning
+/// direction; the cap bounds the Krawczyk steps per leaf (a typed
+/// dodge-budget-class refusal, never a hang).
+pub const FOLD_DIRECTION_LADDER_CAP: usize = 5;
+
 /// TOPO-T3-P2-G1 (P2): the interval `4 x 4` product `C M` with `C` a float
 /// matrix.
 fn iv_mat_mul4(c: &[[f64; 4]; 4], m: &[[Interval; 4]; 4]) -> [[Interval; 4]; 4] {
@@ -5162,6 +5282,36 @@ pub fn crossing_enclosures<P: CharacteristicPair>(
         .collect()
 }
 
+/// TOPO-T3-D: the rung of the fold-direction ladder that produced a
+/// certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoldDirectionRung {
+    /// The S2(2) best coordinate `d = e_{k*}` (the landed first rung).
+    BestCoordinate,
+    /// A remaining coordinate direction `d = e_k`, tried in canonical order
+    /// after `e_{k*}` (the landed fallback, retained).
+    CoordinateFallback,
+    /// The tangent-turning direction `d = Dτ·τ*` normalized (TOPO-T3-D).
+    TangentTurning,
+}
+
+/// TOPO-T3-D: the fold-direction ladder record. This is the B2 detector: a
+/// two-crossing leaf whose every attempted direction failed carries the exact
+/// direction list and rung order here.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FoldDirectionRecord {
+    /// The directions attempted, in ladder order.
+    pub directions: Vec<[f64; 4]>,
+    /// The rung of each attempt (parallel to `directions`).
+    pub rungs: Vec<FoldDirectionRung>,
+    /// The number of ladder attempts (`== directions.len()`).
+    pub attempts: usize,
+    /// The rung that certified, when one did.
+    pub certified_rung: Option<FoldDirectionRung>,
+    /// The index of the certifying attempt, when one did.
+    pub certified_index: Option<usize>,
+}
+
 /// TOPO-T3-P2-G1 (T3): the certified fold-leaf data.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FoldCertificate {
@@ -5169,8 +5319,12 @@ pub struct FoldCertificate {
     pub point: Point4,
     /// The extremum's certificate box ([`residual_box_around`], O8 semantics).
     pub domain: Box4,
-    /// The coordinate direction `d = e_{k*}`.
+    /// The direction `d` whose `H = (G, d·τ)` certified.
     pub direction: [f64; 4],
+    /// TOPO-T3-D: the ladder rung that certified.
+    pub rung: FoldDirectionRung,
+    /// TOPO-T3-D: the number of ladder attempts made.
+    pub attempts: usize,
 }
 
 /// TOPO-T3-P2-G1 (T3): the typed outcome of the fold attempt.
@@ -5181,8 +5335,13 @@ pub enum FoldOutcome {
     /// T3-A: Krawczyk on `H` succeeded with ZERO stored crossings: a defect
     /// record, never a verdict.
     DefectZeroCrossings,
-    /// The H-Krawczyk containment did not close, or the crossing count is not
-    /// two: not a fold (the landed routing stands).
+    /// TOPO-T3-D: the ladder exhausted every attempted direction without a
+    /// closing containment. The typed dodge-budget-class refusal, carrying the
+    /// B2 direction record. The leaf routes to R exactly as the landed
+    /// `NotApplicable` did.
+    Exhausted(FoldDirectionRecord),
+    /// The H-Krawczyk containment closed with a crossing count that is not two:
+    /// not a fold (the landed routing stands).
     NotApplicable,
 }
 
@@ -5260,18 +5419,20 @@ fn t3_certify<P: CharacteristicPair>(
         point: root,
         domain,
         direction,
+        rung: FoldDirectionRung::BestCoordinate,
+        attempts: 0,
     })
 }
 
-/// TOPO-T3-P2-G1 (T3): the fold-leaf certificate attempt. `crossings` is the
-/// number of stored crossings on the leaf's faces; T3 is the two-crossing case.
-///
-/// The S2(2) best coordinate `d = e_{k*}` is tried FIRST (pre-made judgement
-/// 1). When the fold is degenerate in `e_{k*}` the remaining coordinate
-/// directions are tried in canonical order: every `d` is a valid parameter
-/// (§0.2, choose-then-verify), so the first closing Krawczyk containment is a
-/// certified single-arc fold leaf. A success with ZERO crossings is the T3-A
-/// defect, never a verdict.
+/// TOPO-T3-D: the fold-direction ladder. Rung 1 is the S2(2) best coordinate
+/// `d = e_{k*}` (the landed first rung, unchanged). Rung 2..4 are the remaining
+/// coordinate directions in canonical order (the landed fallback, retained so
+/// the landed fold fixture's certified direction is byte-identical). Rung 5 is
+/// the general tangent-turning direction `d = Dτ·τ*` (the generalized
+/// direction, spec §0.2: every `d` is a sound parameter). The ladder is bounded
+/// by `FOLD_DIRECTION_LADDER_CAP` Krawczyk steps; exceeding it is a typed
+/// `Exhausted` record, never a hang. The first closing containment certifies; a
+/// closing containment with zero crossings is the T3-A defect, never a verdict.
 pub fn t3_fold_leaf<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
@@ -5280,27 +5441,56 @@ pub fn t3_fold_leaf<P: CharacteristicPair>(
 ) -> FoldOutcome {
     let preferred = best_coordinate_direction(pair, cell);
     let preferred_axis = (0..4).find(|&k| preferred[k] == 1.0).unwrap_or(0);
-    let mut directions = vec![preferred];
+    let mut directions: Vec<([f64; 4], FoldDirectionRung)> =
+        vec![(preferred, FoldDirectionRung::BestCoordinate)];
     for axis in 0..4 {
         if axis != preferred_axis {
             let mut direction = [0.0_f64; 4];
             direction[axis] = 1.0;
-            directions.push(direction);
+            directions.push((direction, FoldDirectionRung::CoordinateFallback));
         }
     }
-    for direction in directions {
-        let Some(cert) = t3_certify(pair, cell, direction, config) else {
+    if let Some(tangent) = tangent_turning_direction(pair, cell) {
+        directions.push((tangent, FoldDirectionRung::TangentTurning));
+    }
+    directions.truncate(FOLD_DIRECTION_LADDER_CAP);
+    t3_fold_leaf_over(pair, cell, crossings, config, &directions)
+}
+
+/// TOPO-T3-D: the ladder core over an explicit rung list. Each rung costs one
+/// Krawczyk step; the first closing containment certifies and every attempted
+/// rung is recorded. When the list exhausts without a closure the typed
+/// [`FoldOutcome::Exhausted`] carries the direction record (the B2 detector).
+pub fn t3_fold_leaf_over<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    crossings: usize,
+    config: CharacteristicConfig,
+    directions: &[([f64; 4], FoldDirectionRung)],
+) -> FoldOutcome {
+    let mut record = FoldDirectionRecord::default();
+    for (index, (direction, rung)) in directions.iter().enumerate() {
+        record.directions.push(*direction);
+        record.rungs.push(*rung);
+        record.attempts = record.directions.len();
+        let Some(cert) = t3_certify(pair, cell, *direction, config) else {
             continue;
         };
         if crossings == 0 {
             return FoldOutcome::DefectZeroCrossings;
         }
+        record.certified_rung = Some(*rung);
+        record.certified_index = Some(index);
         if crossings == 2 {
-            return FoldOutcome::Fold(cert);
+            return FoldOutcome::Fold(FoldCertificate {
+                rung: *rung,
+                attempts: record.attempts,
+                ..cert
+            });
         }
         return FoldOutcome::NotApplicable;
     }
-    FoldOutcome::NotApplicable
+    FoldOutcome::Exhausted(record)
 }
 
 /// TOPO-T3-P2-G1 (G1): one canonical stored crossing with its global root ID.
@@ -5519,6 +5709,10 @@ fn fold_gate_census(census: &mut SeedCensus, source: &RecursiveGateCensus) {
     census.gate_residual_edge_meets_z += source.residual_edge_meets_z;
     census.graph_vertices += source.graph_vertices;
     census.graph_dangling += source.graph_dangling;
+    census.fold_direction_attempts += source.fold_direction_attempts;
+    census.fold_direction_coordinate_certified += source.fold_direction_coordinate_certified;
+    census.fold_direction_tangent_certified += source.fold_direction_tangent_certified;
+    census.fold_direction_exhausted += source.fold_direction_exhausted;
 }
 
 /// TOPO-GATE-1: the order-preserving minimum of two width bit patterns (the

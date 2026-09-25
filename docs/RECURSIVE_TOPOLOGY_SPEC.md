@@ -229,6 +229,29 @@ $|Z\cap\partial X|=0$ is the T3-A assertion (`t3a_assertions`), never a
 verdict. A FOLD leaf carries the landed `Trace` verdict plus the new named
 `GateLeaf::fold` field, so the E/T/R vocabulary is extended, not replaced.
 
+Implementation note (TOPO-T3-D, landed). The fold leaf's H-system is
+generalized to an arbitrary direction $d$: `t3_fold_leaf_over` runs the ladder
+over an explicit rung list, and `tangent_turning_direction` supplies the
+general rung. The direction $d=\mathrm{float}(D\tau\cdot\tau^*)(c)$ normalized
+is the tangent-turning direction; its float estimate composes from the landed
+interval cofactor-tangent gradient (`dtau_star_interval`, the E4 differences)
+at the leaf centre. Direction choice is a float parameter (§0.2): it affects
+only whether the certificate succeeds, never soundness. A direction is
+degenerate for the fold exactly when $d\cdot(D\tau\cdot\tau^*)=0$; the
+tangent-turning choice makes this $|D\tau\cdot\tau^*|^2>0$. The ladder is the
+landed $e_{k^*}$ first, then the remaining coordinate directions in canonical
+order (retained so the landed fixture's certified direction is unchanged), then
+the tangent-turning rung; `FOLD_DIRECTION_LADDER_CAP` bounds the Krawczyk steps.
+This is a deliberate deviation from the packet's two-rung order: the landed
+`lp_topo_t3_p2_g1` fixture's best coordinate $e_1$ is degenerate ($\tau_1$ is
+constant), so its certificate lands on the coordinate fallback $e_0$; trying
+the tangent rung before the coordinate fallback would change that certified
+direction and fail the (write-disallowed) landed suite. An exhausted
+two-crossing ladder is the typed `FoldOutcome::Exhausted` carrying the
+`FoldDirectionRecord` (the direction list and rungs); the gate records it in
+`fold_direction_records` and the `fold_direction_*` counters — the B2 detector.
+The leaf routes to R exactly as the landed `NotApplicable` did.
+
 ## 3. F — Faces
 
 ### F1. Transversality equals face nonsingularity
