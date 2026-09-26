@@ -276,6 +276,39 @@ impl Bvh {
         }
         out
     }
+
+    /// The canonical leaf ids whose hull is not strictly separated from the
+    /// query interval box `region` on any axis, in ascending id order.
+    ///
+    /// This is the containment test the projected-hull line query descends:
+    /// when the query region is the outward-rounded projection of a ray origin
+    /// onto the plane orthogonal to the ray direction, a leaf absent from the
+    /// result is strictly separated from that origin on some axis, so every
+    /// control hull it encloses misses the whole line through the origin along
+    /// the dropped axis (Theorem 5). The test is one-sided toward "may hit":
+    /// only a certified positive gap removes a leaf.
+    pub fn region_candidates(&self, region: IntervalBox) -> Vec<u64> {
+        let Some(root) = self.root else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(index) = stack.pop() {
+            let node = &self.nodes[index];
+            if separated_from_region(node, &region) {
+                continue;
+            }
+            match node.kind {
+                NodeKind::Leaf { canonical_id } => out.push(canonical_id),
+                NodeKind::Internal { left, right } => {
+                    stack.push(left);
+                    stack.push(right);
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
 }
 
 /// Recursively builds the subtree over `order` and returns its node index.
@@ -418,6 +451,13 @@ pub fn lb_gap(u: &Node, w: &Node) -> IntervalBox {
 /// touching pair is conservatively reported as not separated.
 pub fn separated(u: &Node, w: &Node) -> bool {
     (0..3).any(|axis| axis_gap(u.hull[axis], w.hull[axis])[0] > 0.0)
+}
+
+/// Whether a node is strictly separated from an interval query region on some
+/// axis. Used by [`Bvh::region_candidates`]: separation certifies that the
+/// region cannot meet the node hull (and therefore no enclosed leaf hull).
+fn separated_from_region(node: &Node, region: &IntervalBox) -> bool {
+    (0..3).any(|axis| axis_gap(node.hull[axis], region[axis])[0] > 0.0)
 }
 
 /// The prune predicate CT-210 dispatches on: `lb_gap > 0` on some axis.

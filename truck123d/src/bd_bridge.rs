@@ -11727,6 +11727,7 @@ pub mod membership {
         COVER_WORK_BUDGET.with(|cell| cell.set(CoverWorkBudgetCensus::default()));
         reset_phase0_census();
         WITNESS_PARSE_CACHE.with(|cache| cache.borrow_mut().clear());
+        clear_projected_hull_cache();
     }
 
     /// TOPO-ADM-WIRE-1 Phase 2: the current run's cover-work census.
@@ -11875,6 +11876,12 @@ pub mod membership {
         pub witness_parse_cache_hits: u64,
         /// Phase 1: `with_witness_cache` misses (a fresh parse + hierarchy set).
         pub witness_parse_cache_misses: u64,
+        /// TOPO-WITNESS-W2: projected-hull indices built (one per
+        /// `(patch set, canonical direction)` on first use).
+        pub projected_hull_builds: u64,
+        /// TOPO-WITNESS-W2: patch discharges the projected-hull line test
+        /// removed from the 3D crossing scan (summed per cast).
+        pub projected_hull_exclusions: u64,
     }
 
     impl Phase0Census {
@@ -11899,6 +11906,8 @@ pub mod membership {
             classify_retry_attempts: 0,
             witness_parse_cache_hits: 0,
             witness_parse_cache_misses: 0,
+            projected_hull_builds: 0,
+            projected_hull_exclusions: 0,
         };
     }
 
@@ -11984,6 +11993,39 @@ pub mod membership {
             const { RefCell::new(Vec::new()) };
     }
 
+    /// TOPO-WITNESS-W2: the projected-hull index cache entry cap. The canonical
+    /// direction set is small (the caller direction plus `RETRY_BOUND` recorded
+    /// retries) and the operand family is small, so a handful of entries covers
+    /// a run; a bound breach clears the cache (the judgement-4 discipline).
+    const PROJECTED_HULL_CACHE_CAP: usize = 64;
+
+    /// TOPO-WITNESS-W2: one cached projected-hull index. The key is the exact
+    /// `(parsed patch-slice address, length, direction bits)`; the parsed slice
+    /// is owned by [`WITNESS_PARSE_CACHE`] and both caches are cleared together,
+    /// so an address match is an exact identity, never a collision.
+    struct ProjectedHullEntry {
+        key: (usize, usize, [u64; 3]),
+        bvh: super::atlas_bvh::Bvh,
+    }
+
+    thread_local! {
+        /// TOPO-WITNESS-W2: the run-level projected-hull index cache. Each
+        /// canonical ray direction has one 2D hierarchy over the parsed patch
+        /// control hulls (Corollary 5.2: a pure function of the patch set and
+        /// the direction), built lazily on first use. Interior mutability is
+        /// confined to this cache substrate; it is never a certificate
+        /// predicate.
+        static PROJECTED_HULL_CACHE: RefCell<Vec<ProjectedHullEntry>> =
+            const { RefCell::new(Vec::new()) };
+    }
+
+    /// TOPO-WITNESS-W2: drops the projected-hull index cache. Called wherever
+    /// [`WITNESS_PARSE_CACHE`] is dropped, because a projected entry is keyed by
+    /// a parsed-slice address that only the parse cache keeps alive.
+    fn clear_projected_hull_cache() {
+        PROJECTED_HULL_CACHE.with(|cache| cache.borrow_mut().clear());
+    }
+
     /// TOPO-INTEGRATION-COST Phase 1: the parse-once witness substrate. On a hit
     /// the stored `(Patch, CoarseNode)` set is reused; on a miss the slice is
     /// parsed once and its hierarchy built once, then stored. `f` runs under the
@@ -12027,6 +12069,7 @@ pub mod membership {
                     });
                     if cache.len() >= WITNESS_PARSE_CACHE_CAP {
                         cache.clear();
+                        clear_projected_hull_cache();
                     }
                     cache.push((key, parsed, roots));
                     cache.len() - 1
@@ -12073,6 +12116,20 @@ pub mod membership {
         )
     }
 
+    /// TOPO-WITNESS-W2: renders the projected-hull counters as the
+    /// `witness_projected_diag ...` trace body. Kept on its own line so the
+    /// Phase 0 `cover_phase0_diag` key set (and its suffix contract) is
+    /// unchanged; `projected_hull_exclusions` is the falsifying counter -- it
+    /// must dominate the surviving-patch count for the hierarchy to pay.
+    pub fn format_projected_hull_diag(census: &Phase0Census) -> String {
+        format!(
+            "witness_projected_diag projected_hull_builds={} projected_hull_exclusions={} classify_point_us={}",
+            census.projected_hull_builds,
+            census.projected_hull_exclusions,
+            census.classify_point_ns / 1000,
+        )
+    }
+
     /// TOPO-INTEGRATION-COST Phase 0: emits the run-level stage census (a no-op
     /// with the trace off, so the production path allocates nothing).
     pub fn emit_phase0_summary() {
@@ -12080,6 +12137,7 @@ pub mod membership {
             return;
         }
         super::look_trace(&format_phase0_diag(&phase0_census()));
+        super::look_trace(&format_projected_hull_diag(&phase0_census()));
     }
 
     /// The hierarchy-cache entry cap (the number of distinct patch sets whose
@@ -12119,6 +12177,7 @@ pub mod membership {
         WORK_COUNTER.with(|counter| counter.set(0));
         WORK_LIMIT.with(|limit| limit.set(MAX_WORK));
         WITNESS_PARSE_CACHE.with(|cache| cache.borrow_mut().clear());
+        clear_projected_hull_cache();
     }
 
     /// MEM-3: the box-evaluation work spent by the current membership
@@ -12838,6 +12897,156 @@ pub mod membership {
         }
     }
 
+    // -- TOPO-WITNESS-W2: the projected-hull ray hierarchy ------------------
+    //
+    // Theorem 5 (witness reduction): for a ray from `point` along `d`, project
+    // the origin and every patch control hull onto the plane orthogonal to `d`.
+    // If the projected origin lies strictly outside a patch's projected control
+    // hull, the whole line misses the patch, so that patch discharges without
+    // entering the 3D crossing machinery. The 2D index is the landed CT-200
+    // builder over the projected hulls, one per canonical direction; a query
+    // descends it and returns the surviving patch ids. The test is one-sided
+    // toward "may hit": only a certified positive gap removes a patch.
+
+    /// A deterministic orthonormal basis `(e1, e2)` of the plane orthogonal to
+    /// the unit direction `d`. The smallest-magnitude axis is the reference, so
+    /// the cross product is bounded away from zero and the choice is canonical.
+    fn orthonormal_basis(d: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+        let mut axis = 0usize;
+        if d[1].abs() < d[axis].abs() {
+            axis = 1;
+        }
+        if d[2].abs() < d[axis].abs() {
+            axis = 2;
+        }
+        let mut reference = [0.0f64; 3];
+        if let Some(slot) = reference.get_mut(axis) {
+            *slot = 1.0;
+        }
+        let raw = [
+            d[1] * reference[2] - d[2] * reference[1],
+            d[2] * reference[0] - d[0] * reference[2],
+            d[0] * reference[1] - d[1] * reference[0],
+        ];
+        let norm = norm3(raw);
+        let e1 = [raw[0] / norm, raw[1] / norm, raw[2] / norm];
+        let e2 = [
+            d[1] * e1[2] - d[2] * e1[1],
+            d[2] * e1[0] - d[0] * e1[2],
+            d[0] * e1[1] - d[1] * e1[0],
+        ];
+        (e1, e2)
+    }
+
+    /// The outward-rounded projection interval of the box `[lo, hi]` onto the
+    /// unit axis `e`. Every product and sum is rounded outward, so the result
+    /// encloses the projection of the whole box. Non-finite input yields a
+    /// non-finite interval (the caller then keeps the patch unconditionally).
+    fn project_interval(lo: [f64; 3], hi: [f64; 3], e: [f64; 3]) -> Iv {
+        let mut acc_lo = 0.0f64;
+        let mut acc_hi = 0.0f64;
+        for axis in 0..3 {
+            let a = lo[axis] * e[axis];
+            let b = hi[axis] * e[axis];
+            let term_lo = down(a.min(b));
+            let term_hi = up(a.max(b));
+            acc_lo = down(acc_lo + term_lo);
+            acc_hi = up(acc_hi + term_hi);
+        }
+        Iv {
+            lo: acc_lo,
+            hi: acc_hi,
+        }
+    }
+
+    /// Builds the 2D projected-hull index of `patches` along the unit
+    /// direction `d`: each patch's control hull is projected onto the plane
+    /// orthogonal to `d` and fed to the landed CT-200 builder. The projected
+    /// plane is embedded in the builder's 3D box shape with a degenerate third
+    /// axis, so the deterministic median build is the landed one unchanged. A
+    /// patch with a non-finite projection gets the whole plane (never pruned).
+    fn projected_index_for(patches: &[Patch], d: [f64; 3]) -> super::atlas_bvh::Bvh {
+        let (e1, e2) = orthonormal_basis(d);
+        let mut leaves = Vec::with_capacity(patches.len());
+        for (index, patch) in patches.iter().enumerate() {
+            let control = patch_control_hull(patch);
+            let p0 = project_interval(control.lo, control.hi, e1);
+            let p1 = project_interval(control.lo, control.hi, e2);
+            let hull =
+                if p0.lo.is_finite() && p0.hi.is_finite() && p1.lo.is_finite() && p1.hi.is_finite()
+                {
+                    super::atlas_bvh::HullBox {
+                        lo: [p0.lo, p1.lo, 0.0],
+                        hi: [p0.hi, p1.hi, 0.0],
+                    }
+                } else {
+                    super::atlas_bvh::HullBox {
+                        lo: [f64::NEG_INFINITY, f64::NEG_INFINITY, 0.0],
+                        hi: [f64::INFINITY, f64::INFINITY, 0.0],
+                    }
+                };
+            leaves.push(super::atlas_bvh::LeafHull::new(index as u64, hull));
+        }
+        super::atlas_bvh::Bvh::build(&leaves)
+    }
+
+    /// The exact projection of `point` as an outward-rounded interval box in
+    /// the index frame. The query region is an interval, not a point, so the
+    /// projection roundoff can only keep extra patches, never drop one.
+    fn projected_query_region(point: [f64; 3], d: [f64; 3]) -> super::atlas_bvh::IntervalBox {
+        let (e1, e2) = orthonormal_basis(d);
+        let q0 = project_interval(point, point, e1);
+        let q1 = project_interval(point, point, e2);
+        [[q0.lo, q0.hi], [q1.lo, q1.hi], [0.0, 0.0]]
+    }
+
+    /// The surviving patch ids of `point` under the projected-hull index for
+    /// direction `d`, in ascending id order. With `cached` the index is taken
+    /// from (or stored into) [`PROJECTED_HULL_CACHE`]; the key is the parsed
+    /// slice identity plus the direction bits.
+    fn projected_survivors(
+        patches: &[Patch],
+        d: [f64; 3],
+        point: [f64; 3],
+        cached: bool,
+    ) -> Vec<usize> {
+        let region = projected_query_region(point, d);
+        let ids = if cached {
+            let key = (
+                patches.as_ptr() as usize,
+                patches.len(),
+                d.map(f64::to_bits),
+            );
+            PROJECTED_HULL_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                let index = match cache.iter().position(|entry| entry.key == key) {
+                    Some(index) => index,
+                    None => {
+                        phase0_mut(|census| {
+                            census.projected_hull_builds =
+                                census.projected_hull_builds.saturating_add(1);
+                        });
+                        if cache.len() >= PROJECTED_HULL_CACHE_CAP {
+                            cache.clear();
+                        }
+                        cache.push(ProjectedHullEntry {
+                            key,
+                            bvh: projected_index_for(patches, d),
+                        });
+                        cache.len() - 1
+                    }
+                };
+                cache[index].bvh.region_candidates(region)
+            })
+        } else {
+            phase0_mut(|census| {
+                census.projected_hull_builds = census.projected_hull_builds.saturating_add(1);
+            });
+            projected_index_for(patches, d).region_candidates(region)
+        };
+        ids.into_iter().map(|id| id as usize).collect()
+    }
+
     /// The exact byte key of one parsed patch set (the hierarchy cache key).
     /// Every control coordinate and weight is included, so a cache hit is an
     /// exact identity, never a hash collision.
@@ -12923,11 +13132,18 @@ pub mod membership {
     /// the patch control hull is certified outside by the Bernstein hull
     /// property (zero crossings). A shared edge/vertex hit (two patches at one
     /// ray parameter) is refused.
+    ///
+    /// With `projected` the projected-hull index discharges every patch whose
+    /// projected control hull misses the projected origin (Theorem 5); the
+    /// surviving patches run the landed 3D crossing scan unchanged, in
+    /// ascending patch order, so the certified crossing set is bit-identical to
+    /// the unpruned scan. Without it the full scan runs (the reference route).
     fn cast_ray_with(
         point: [f64; 3],
         direction: [f64; 3],
         patches: &[Patch],
         roots: &[CoarseNode],
+        projected: bool,
     ) -> Result<Vec<CrossingEvidence>, MembershipRefusal> {
         let Some(unit) = normalize(direction) else {
             return Err(MembershipRefusal::MembershipIndeterminate);
@@ -12959,14 +13175,42 @@ pub mod membership {
             return Ok(Vec::new());
         }
         let iso_tol = ISOLATION_TOL * solid_scale(patches);
+        let surviving = if projected {
+            let survivors = projected_survivors(patches, unit, point, true);
+            phase0_mut(|census| {
+                census.projected_hull_exclusions = census
+                    .projected_hull_exclusions
+                    .saturating_add((patches.len() - survivors.len()) as u64);
+            });
+            Some(survivors)
+        } else {
+            None
+        };
         let mut all: Vec<CrossingEvidence> = Vec::new();
-        for (index, patch) in patches.iter().enumerate() {
-            let mut crossings =
-                patch_crossings(patch, roots.get(index), point, unit, t_cap, iso_tol)?;
-            for crossing in &mut crossings {
-                crossing.patch = index;
+        match surviving {
+            Some(survivors) => {
+                for index in survivors {
+                    let Some(patch) = patches.get(index) else {
+                        continue;
+                    };
+                    let mut crossings =
+                        patch_crossings(patch, roots.get(index), point, unit, t_cap, iso_tol)?;
+                    for crossing in &mut crossings {
+                        crossing.patch = index;
+                    }
+                    all.extend(crossings);
+                }
             }
-            all.extend(crossings);
+            None => {
+                for (index, patch) in patches.iter().enumerate() {
+                    let mut crossings =
+                        patch_crossings(patch, roots.get(index), point, unit, t_cap, iso_tol)?;
+                    for crossing in &mut crossings {
+                        crossing.patch = index;
+                    }
+                    all.extend(crossings);
+                }
+            }
         }
         all.sort_by(|a, b| {
             a.t_lo
@@ -13046,7 +13290,7 @@ pub mod membership {
             .map(parse_patch)
             .collect::<Result<Vec<_>, _>>()?;
         let crossings = with_hierarchies(&parsed, |roots| {
-            cast_ray_with(point, direction, &parsed, roots)
+            cast_ray_with(point, direction, &parsed, roots, false)
         })??;
         let verdict = verdict_of(&crossings);
         Ok((verdict, crossings))
@@ -13108,7 +13352,7 @@ pub mod membership {
                 } else {
                     retry_direction(seed, attempt - 1)
                 };
-                match cast_ray_with(point, candidate, parsed, roots) {
+                match cast_ray_with(point, candidate, parsed, roots, true) {
                     Ok(crossings) => {
                         let verdict = verdict_of(&crossings);
                         return MembershipCertificate {
@@ -15402,7 +15646,7 @@ pub mod membership {
                 } else {
                     retry_direction(seed, attempt - 1)
                 };
-                match cast_ray_with(point, candidate, parsed, roots) {
+                match cast_ray_with(point, candidate, parsed, roots, true) {
                     Ok(crossings) => {
                         let verdict = verdict_of(&crossings);
                         return MembershipCertificate {
