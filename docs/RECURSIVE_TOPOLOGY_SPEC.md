@@ -155,6 +155,8 @@ Implementation note (TOPO-E4-FLOATARM). Under §8 item 7 the float arm now consu
 - The pair adapter answers `e4_residual`/`e4_gradient` only when both patches are degree `(3, 3)` with strictly positive weights; otherwise the float arm stays on the landed evaluator route unchanged. The typed refusals are `non_bicubic_pair` (out of scope) and `pole_in_domain` (case X2, a non-positive weight whose subdivided coefficients are not strictly positive on the pair box).
 - `characteristic::e4_propose` solves `[G(x); d.(x - x_0)]` by float Newton and PROPOSES; the landed Krawczyk containment still CERTIFIES (§0.2, choose-then-verify). The seed census gains `e4_newton_proposals`, `e4_newton_converged`, and `e4_proposal_basin` (the largest converging start radius, PROBE-2 D5's method).
 
+Implementation note (TOPO-E4-ENTRY). The float proposal lives at one shared per-direction site, `characteristic::solve_direction_inner`, reached by BOTH dovetail entries: the whole-cell `interior_critical_seeds` (the SCT gate-bypass class, 89/119) and `interior_critical_seeds_over_domain` (the recursive gate's Residual leaves, 105/147/108/144), in the canonical C1 direction order and with identical iteration constants and Krawczyk acceptance. The census attributes the proposal by entry: `e4_newton_proposals_bypass` (whole-cell) and `e4_newton_proposals_rleaf` (Residual leaves), appended after the landed keys. On the f1/monocoque door census (2 runs, counters bit-identical excluding wall-clock) the split is 9720 bypass / 29160 R-leaf, so the R-leaf entry DOES reach the E4 arm; the earlier FLOATARM reading that it does not came from conflating the per-pair `seed_diag` route-box counter (which requires a closing certificate) with the E4 float proposal counter. The per-pair route-box proposals on 105/147/108/144 remain zero — the certified Krawczyk acceptance does not close at the gate depth (the certificate-radius/budget question, §7.4, §8 item 3), not a wiring gap.
+
 ## 2. T — Leaf certificates
 
 ### T0. Exclusion
@@ -251,6 +253,36 @@ two-crossing ladder is the typed `FoldOutcome::Exhausted` carrying the
 `FoldDirectionRecord` (the direction list and rungs); the gate records it in
 `fold_direction_records` and the `fold_direction_*` counters — the B2 detector.
 The leaf routes to R exactly as the landed `NotApplicable` did.
+
+### T3-R. The Rolle ladder and the leaf certificate order (TOPO-A12-ROLLE)
+
+The leaf's arc-count certificate is the Rolle ladder of addendum A12
+(`docs/RECURSIVE_TOPOLOGY_ADDENDUM_A12.md`), not Krawczyk on a deflated
+system. With $g=d\cdot\tau$ and $g_m=L_\tau^m g$ (the polynomial Lie
+operator $L_\tau=\tau\cdot\nabla$, so $L_\tau g$ stays polynomial — A12.1),
+a leaf with $2k$ certified transversal boundary crossings and an interval
+enclosure $\llbracket g_m\rrbracket(X)\not\ni0$ certifies exactly $k$ arcs
+and no closed components; $k=0$ is a certified-empty record. The composition
+is symbolic from the pair's coefficient polynomials (the `Poly4` grid and
+`a12_g_m`, sized by A12.3's $N_m$); the whole certificate is one interval
+enclosure (`a12_rolle_ladder`). Exhausting the operational cost cap
+`A12_M_MAX = 4` is a typed ROUTING fall-through (`RolleOutcome::Exhausted`),
+never a degeneracy certificate: the exact multiplicity cap $M$ of A12.4 is
+the soundness dichotomy and is not operationally reachable. The A12.6
+depth prediction (`a12_predicted_depth_at`, with `a12_certification_depth`
+the actual dyadic depth) uses the regular root $q$ of $(G,g_{m-1})$ for
+scale calibration only; it never certifies that $q$ is a fold.
+
+**Composition order (the leaf certificate order).** A leaf with certified
+crossings certifies by, in order: (1) the shared E4 float proposal at the
+per-direction dovetail site `solve_direction_inner` (TOPO-E4-ENTRY; the
+landed certified Krawczyk acceptance is unchanged); (2) the Rolle ladder
+$m=1,\dots,\texttt{A12\_M\_MAX}$, the first certifying rung winning and the
+$m$ recorded; (3) the T3-D direction change (the tangent-turning rung);
+(4) subdivide per the TOPO-GATE-BUDGETS routing rule. The ladder is
+soundness-neutral and additive: the landed T3/T3-D H-Krawczyk path remains
+the locating instrument, and the ladder counters (`RolleLadderCensus`,
+`rolle_ladder` keys) are appended observability in append-only key order.
 
 ## 3. F — Faces
 

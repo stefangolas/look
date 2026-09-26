@@ -18103,6 +18103,13 @@ pub mod membership {
         /// TOPO-E4-FLOATARM: the largest E4 proposal basin radius over all
         /// pairs, as the exact `f64` bit pattern (`0` is the empty sentinel).
         pub e4_proposal_basin: u64,
+        /// TOPO-E4-ENTRY: the summed E4 proposals made on the gate-bypass entry
+        /// (the whole-cell `interior_critical_seeds` dovetail, the 89/119
+        /// class). Appended after the landed keys (append-only key order).
+        pub e4_newton_proposals_bypass: usize,
+        /// TOPO-E4-ENTRY: the summed E4 proposals made on the R-leaf entry
+        /// (`interior_critical_seeds_over_domain`, the 105/147/108/144 class).
+        pub e4_newton_proposals_rleaf: usize,
         /// LP-W3-A3-ABSENCE: the summed applied-absence-certificate exits
         /// ([`super::atlas_tangent_tube::characteristic::absence_certificate_applies`]):
         /// leaves completed as CERTIFIED NO-CURVE before the direction dovetail.
@@ -18322,6 +18329,8 @@ pub mod membership {
         acc.face_newton_containment_failed += delta.face_newton_containment_failed;
         acc.e4_newton_proposals += delta.e4_newton_proposals;
         acc.e4_newton_converged += delta.e4_newton_converged;
+        acc.e4_newton_proposals_bypass += delta.e4_newton_proposals_bypass;
+        acc.e4_newton_proposals_rleaf += delta.e4_newton_proposals_rleaf;
         let merged_basin =
             f64::from_bits(acc.e4_proposal_basin).max(f64::from_bits(delta.e4_proposal_basin));
         acc.e4_proposal_basin = merged_basin.to_bits();
@@ -20136,6 +20145,8 @@ pub mod membership {
         target.face_newton_containment_failed += source.face_newton_containment_failed;
         target.e4_newton_proposals += source.e4_newton_proposals;
         target.e4_newton_converged += source.e4_newton_converged;
+        target.e4_newton_proposals_bypass += source.e4_newton_proposals_bypass;
+        target.e4_newton_proposals_rleaf += source.e4_newton_proposals_rleaf;
         let merged_basin =
             f64::from_bits(target.e4_proposal_basin).max(f64::from_bits(source.e4_proposal_basin));
         target.e4_proposal_basin = merged_basin.to_bits();
@@ -21494,7 +21505,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -21550,6 +21561,8 @@ pub mod membership {
                     census.e4_newton_proposals,
                     census.e4_newton_converged,
                     census.e4_proposal_basin,
+                    census.e4_newton_proposals_bypass,
+                    census.e4_newton_proposals_rleaf,
                     census.nlt_consults,
                     census.nlt_passed,
                     census.boundary_roots_certified,
