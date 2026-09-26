@@ -903,6 +903,287 @@ pub fn canonical_envelope_sum(
 }
 
 // ---------------------------------------------------------------------------
+// TOPO-ATLAS-A4W: production wiring of the landed A4 primitives.
+//
+// A4 shipped the exact primitives (Theorem 16 contact-arc line integral,
+// Theorem 18 tube envelope, Theorem 23E canonical sum) as code the archive
+// suite read but the resolved-flux path did not. A4W wires them into one
+// production assembly:
+//
+//   * a contact region whose boundary is covered by certified graph arcs
+//     integrates each stitched arc by `contact_arc_line_integral` and assembles
+//     the region by `assemble_contact_flux` (Theorems 16 / 23E);
+//   * an unresolved arc keeps its certified tube envelope (`tube_flux_envelope`,
+//     Theorem 18);
+//   * the absolute budget `sum_i w_i <= eps |V|` refuses typed through
+//     `BudgetRefusal` when the certificate floors cannot meet it (Theorem F.2);
+//     a refusal asserts nothing geometric;
+//   * the pre-continuation gate predicts segment width a priori from `SegBound`
+//     (Theorems B.2 / B.4) computed once on a fixed reference box, and the
+//     exact B.3 normal-form certifier reports the single-C `pi/4` limit.
+//
+// The aggregation (`canonical_envelope_sum`, `merge_partial_envelopes`)
+// accumulates the lower and upper endpoints EXACTLY as rationals and rounds
+// once, so it is bitwise independent of insertion order and of the number of
+// partial sums (Theorem E.2).
+// ---------------------------------------------------------------------------
+
+/// A graph arc `tau -> (u(tau), v(tau))` in the admission patch's parameter
+/// plane, with exact monomial coefficients (lowest power first). This is the
+/// production shape of a certified A3 graph segment projected into `(u, v)`;
+/// its contribution is Theorem 16's exact line integral.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphArc {
+    /// The monomial coefficients of `u(tau)`.
+    pub u: Vec<Rat>,
+    /// The monomial coefficients of `v(tau)`.
+    pub v: Vec<Rat>,
+}
+
+impl GraphArc {
+    /// An exact graph arc from coefficient lists.
+    pub fn new(u: Vec<Rat>, v: Vec<Rat>) -> GraphArc {
+        GraphArc { u, v }
+    }
+}
+
+/// Theorem 16 production assembly: the exact sum of
+/// [`contact_arc_line_integral`] over a stitched chain of graph arcs. When the
+/// whole boundary is covered by certified arcs this replaces cell-wise contact
+/// refinement with one-dimensional exact integration.
+pub fn stitched_arc_flux(
+    antiderivative: &[PolyTerm],
+    arcs: &[GraphArc],
+) -> Result<Rat, RationalRefusal> {
+    let mut total = Rat::zero();
+    for arc in arcs {
+        let value = contact_arc_line_integral(antiderivative, &arc.u, &arc.v)?;
+        total = total
+            .add(&value)
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    }
+    Ok(total)
+}
+
+/// Theorem 23E production wiring: assembles a resolved contact region from its
+/// exact stitched-arc line integrals and its unresolved certified tube
+/// envelopes, returning the exact outward interval of the partition.
+pub fn assemble_contact_flux(
+    antiderivative: &[PolyTerm],
+    resolved_arcs: &[GraphArc],
+    unresolved_tube_envelopes: &[[Rat; 2]],
+) -> Result<[Rat; 2], RationalRefusal> {
+    let mut resolved = Vec::with_capacity(resolved_arcs.len());
+    for arc in resolved_arcs {
+        resolved.push(contact_arc_line_integral(antiderivative, &arc.u, &arc.v)?);
+    }
+    canonical_envelope_sum(&resolved, unresolved_tube_envelopes)
+}
+
+/// Theorem E.2 production merge: the exact accumulation of already-exact
+/// partial endpoint pairs, one pair per chunk / thread. No per-step directed
+/// rounding happens here; the caller rounds the exact endpoint pair once.
+pub fn merge_partial_envelopes(parts: &[[Rat; 2]]) -> Result<[Rat; 2], RationalRefusal> {
+    let mut lo = Rat::zero();
+    let mut hi = Rat::zero();
+    for part in parts {
+        lo = lo
+            .add(&part[0])
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        hi = hi
+            .add(&part[1])
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    }
+    Ok([lo, hi])
+}
+
+/// One arc's certified width floor pair (Theorem F.0): `lower` is the
+/// information-theoretic floor `f_i^low`, `upper` the achievable floor `f_i`,
+/// and `width` the current enclosure width `w_i`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArcFloor {
+    /// The information-theoretic floor `f_i^low` (Theorem F.0(b)).
+    pub lower: Rat,
+    /// The achievable floor `f_i = sup|rho| * area` (Theorem F.0(a)).
+    pub upper: Rat,
+    /// The current certified enclosure width `w_i`.
+    pub width: Rat,
+}
+
+/// Theorem F.2 typed budget refusal. It records the requested budget and the
+/// certified per-arc floors only; it asserts nothing about the flux value, the
+/// geometry, or the impossibility of a tighter certificate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BudgetRefusal {
+    /// The requested absolute budget `B`.
+    pub requested: Rat,
+    /// The summed information-theoretic floors `sum_i f_i^low`.
+    pub sum_floor_low: Rat,
+    /// The summed achievable floors `sum_i f_i`.
+    pub sum_floor_high: Rat,
+    /// The per-arc floors that produced the refusal.
+    pub per_arc: Vec<ArcFloor>,
+}
+
+impl BudgetRefusal {
+    /// The stable machine slug of this refusal.
+    pub fn code(&self) -> &'static str {
+        "budget_refusal"
+    }
+
+    /// The refusal asserts nothing geometric (Theorem F.2).
+    pub fn asserts_geometry(&self) -> bool {
+        false
+    }
+}
+
+/// Theorem F.2: the certificate-only budget test. When the requested absolute
+/// budget is strictly below the summed information-theoretic floors
+/// `sum_i f_i^low`, no certificate-only discipline can meet it, so the typed
+/// [`BudgetRefusal`] is returned. Otherwise the certified floor interval
+/// `[sum f_i^low, sum f_i]`, which the pipeline can achieve within the budget
+/// (Theorems F.1 / F.3), is returned.
+pub fn allocate_budget(floors: &[ArcFloor], budget: &Rat) -> Result<[Rat; 2], BudgetRefusal> {
+    let mut sum_low = Rat::zero();
+    let mut sum_high = Rat::zero();
+    let mut overflowed = false;
+    for floor in floors {
+        match (sum_low.add(&floor.lower), sum_high.add(&floor.upper)) {
+            (Some(lo), Some(hi)) => {
+                sum_low = lo;
+                sum_high = hi;
+            }
+            _ => {
+                overflowed = true;
+                break;
+            }
+        }
+    }
+    if overflowed || budget < &sum_low {
+        return Err(BudgetRefusal {
+            requested: budget.clone(),
+            sum_floor_low: sum_low,
+            sum_floor_high: sum_high,
+            per_arc: floors.to_vec(),
+        });
+    }
+    Ok([sum_low, sum_high])
+}
+
+/// The certified rational lower and upper bounds on `pi/4` used by the exact
+/// B.3 normal-form test (`15707963/20000000 < pi/4 < 7853982/10000000`).
+fn pi_over_four_bounds() -> (Rat, Rat) {
+    (
+        Rat::new(15_707_963, 20_000_000),
+        Rat::new(7_853_982, 10_000_000),
+    )
+}
+
+/// Theorem B.3 (remark iii): for the normal form `F(x, tau) = R_z(tau) x - c`
+/// with `C = I` and a symmetric segment of half-width `w`, a single-C Krawczyk
+/// inclusion exists exactly for `w < pi/4`. The predicate reports `Some(true)`
+/// below the certified lower bound on `pi/4`, `Some(false)` above the upper
+/// bound, and `None` in the undecided band.
+pub fn rotation_single_c_admits(w: &Rat) -> Option<bool> {
+    let (low, high) = pi_over_four_bounds();
+    if w < &low {
+        Some(true)
+    } else if w > &high {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The a priori segment-width gate inputs (Theorems B.2 / B.4). Every field is
+/// a certified outward enclosure computed ONCE on a fixed reference box `X_0`,
+/// so the gate is a genuine predictor, not a circular function of the candidate
+/// segment. `beta_0` and `phi_0` are the floating-point carries the problem
+/// statement omits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SegBound {
+    /// `kappa = ||C||_inf` (rounded up).
+    pub kappa: Rat,
+    /// `beta_0 = ||I - C D_xF(y, tau_0)||_inf` (rounded up).
+    pub beta_0: Rat,
+    /// `phi_0 = ||[F](y, tau_0)||_inf` (rounded up).
+    pub phi_0: Rat,
+    /// `g = ||[F_tau](y, T_0)||_inf` (rounded up).
+    pub g: Rat,
+    /// The tensor norm `L_xx` of `[D^2_xF]` over `X_0`.
+    pub l_xx: Rat,
+    /// The tensor norm `L_x_tau` of `[D_x_tauF]` over `X_0`.
+    pub l_x_tau: Rat,
+    /// `rho_max = min_i rad(Y_0)_i`, the largest admissible cube radius.
+    pub rho_max: Rat,
+    /// The segment half-width floor below which the gate refuses.
+    pub w_min: Rat,
+}
+
+/// The accepted segment: the width `w` and the certified radius `rho`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SegBoundAccept {
+    /// The certified segment half-width.
+    pub w: Rat,
+    /// The certified cube radius `rho = 2 kappa (phi_0 + g w)`.
+    pub rho: Rat,
+}
+
+/// The a priori gate verdict (Theorem B.4). `Accept` still runs the Krawczyk
+/// check; `Refuse` is the typed alternative and is never a geometric assertion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SegBoundVerdict {
+    /// The predictor closed; the caller runs the Krawczyk check.
+    Accept(SegBoundAccept),
+    /// The predictor refused at the `w_min` floor.
+    Refuse,
+}
+
+impl SegBound {
+    /// The B.4 gate loop: halve the target half-width until either the
+    /// predictor conditions close or the `w_min` floor is crossed. The returned
+    /// `w` is the first (widest) accepted half-width.
+    pub fn predict(&self, w_init: &Rat) -> SegBoundVerdict {
+        if !self.rho_max.is_positive() || !self.w_min.is_positive() {
+            return SegBoundVerdict::Refuse;
+        }
+        let half = Rat::new(1, 2);
+        let mut w = w_init.clone();
+        loop {
+            if let Some(verdict) = self.step(&w, &half) {
+                return verdict;
+            }
+            if w < self.w_min {
+                return SegBoundVerdict::Refuse;
+            }
+            match w.mul(&half) {
+                Some(next) => w = next,
+                None => return SegBoundVerdict::Refuse,
+            }
+        }
+    }
+
+    /// One B.4 iteration: `Some(Accept)` when both predictor conditions hold at
+    /// `w`, `None` otherwise.
+    fn step(&self, w: &Rat, half: &Rat) -> Option<SegBoundVerdict> {
+        let gw = self.g.mul(w)?;
+        let phi = self.phi_0.add(&gw)?;
+        let rho = self.kappa.mul(&phi)?.mul(&Rat::int(2))?;
+        let lxx_rho = self.l_xx.mul(&rho)?;
+        let lxt_w = self.l_x_tau.mul(w)?;
+        let contraction = self.beta_0.add(&self.kappa.mul(&lxx_rho.add(&lxt_w)?)?)?;
+        if rho <= self.rho_max && contraction < *half {
+            Some(SegBoundVerdict::Accept(SegBoundAccept {
+                w: w.clone(),
+                rho,
+            }))
+        } else {
+            None
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Contour validation and orientation.
 // ---------------------------------------------------------------------------
 
