@@ -13547,7 +13547,7 @@ pub mod membership {
     }
 
     impl ParamCell {
-        fn unit() -> ParamCell {
+        pub fn unit() -> ParamCell {
             ParamCell {
                 u_lo: 0.0,
                 u_hi: 1.0,
@@ -13582,7 +13582,7 @@ pub mod membership {
                 && other.v_lo <= self.v_hi
         }
         /// Splits the wider parameter axis at its midpoint.
-        fn split(&self) -> (ParamCell, ParamCell) {
+        pub fn split(&self) -> (ParamCell, ParamCell) {
             if (self.u_hi - self.u_lo) >= (self.v_hi - self.v_lo) {
                 let mid = 0.5 * (self.u_lo + self.u_hi);
                 (
@@ -13659,6 +13659,20 @@ pub mod membership {
                         v_hi: self.v_hi,
                     },
                 )
+            }
+        }
+
+        /// TOPO-ATLAS-A4W: the production refinement dispatcher. When the gate's
+        /// certified arc direction is available at the cell the split follows it
+        /// ([`ParamCell::transverse_split`], Corollary 18.1) so the children
+        /// shrink normal to the arc; otherwise the landed isotropic
+        /// [`ParamCell::split`] is unchanged. The schedule selects refinement
+        /// geometry only: it never decides a bracket, a verdict or an
+        /// acceptance, so every certified result is schedule-independent.
+        pub fn refine(&self, direction: Option<[f64; 2]>) -> (ParamCell, ParamCell) {
+            match direction {
+                Some([du, dv]) if du != 0.0 || dv != 0.0 => self.transverse_split([du, dv]),
+                _ => self.split(),
             }
         }
     }
@@ -15864,7 +15878,7 @@ pub mod membership {
     /// vector), so the numerator hulls divide by the certified positive weight
     /// cube. The derivatives are taken with respect to the child's own unit
     /// parameters.
-    fn density_interval(patch: &Patch, cell: &ParamCell) -> Iv {
+    pub fn density_interval(patch: &Patch, cell: &ParamCell) -> Iv {
         let net = child_net(patch, cell);
         let (plo, phi) = hull_of(&net);
         let (dulo, duhi) = derivative_range_u(patch, cell);
@@ -16704,7 +16718,7 @@ pub mod membership {
     /// child control net's derivatives are taken with respect to that square),
     /// so the integral is that bracket over the unit area -- never rescaled by
     /// the parent cell area a second time.
-    fn contact_bracket(p: &Patch, cell: &ParamCell) -> (f64, f64) {
+    pub fn contact_bracket(p: &Patch, cell: &ParamCell) -> (f64, f64) {
         flux_reduction_mut(|census| {
             census.contact_cell_count = census.contact_cell_count.saturating_add(1);
         });
@@ -16736,6 +16750,36 @@ pub mod membership {
                 contact_cell_count: 0,
                 integration_work_units: 0,
             }) };
+    }
+
+    thread_local! {
+        /// TOPO-ATLAS-A4W: the gate's certified contact-arc direction for the
+        /// current refinement pass, in the patch's parameter plane. The A3
+        /// arc-certificate hook arms it on a certified graph arc and clears it
+        /// when the pass ends; while it is `None` the global residual scheduler
+        /// keeps the landed isotropic `split`, so the change is inert until a
+        /// certified direction is available.
+        static CERTIFIED_ARC_DIRECTION: RefCell<Option<[f64; 2]>> =
+            const { RefCell::new(None) };
+    }
+
+    /// TOPO-ATLAS-A4W: arms the certified contact-arc direction for the current
+    /// refinement pass. A gate that certifies a graph arc calls this with the
+    /// arc's parameter-plane tangent; the scheduler then refines normal to it
+    /// (Corollary 18.1), keeping the children's normal extent thin.
+    pub fn arm_certified_arc_direction(direction: [f64; 2]) {
+        CERTIFIED_ARC_DIRECTION.with(|cell| *cell.borrow_mut() = Some(direction));
+    }
+
+    /// TOPO-ATLAS-A4W: clears the gate's certified direction, restoring the
+    /// landed isotropic schedule exactly.
+    pub fn clear_certified_arc_direction() {
+        CERTIFIED_ARC_DIRECTION.with(|cell| *cell.borrow_mut() = None);
+    }
+
+    /// TOPO-ATLAS-A4W: the armed certified direction, if any.
+    pub fn certified_arc_direction() -> Option<[f64; 2]> {
+        CERTIFIED_ARC_DIRECTION.with(|cell| *cell.borrow())
     }
 
     /// TOPO-ATLAS-A4: resets the run-level flux-reduction census.
@@ -17797,7 +17841,7 @@ pub mod membership {
                     va_hi - va_lo
                 ));
             }
-            let (c0, c1) = item.cell.split();
+            let (c0, c1) = item.cell.refine(certified_arc_direction());
             let task = &tasks[item.task];
             for child in [c0, c1] {
                 if !task.cover.iter().any(|c| c.intersects(&child))
@@ -23758,7 +23802,7 @@ pub mod membership {
             }
             stats.refinement += 1;
             charge_integration_work(1);
-            let (c0, c1) = cell.split();
+            let (c0, c1) = cell.refine(certified_arc_direction());
             for child in [c0, c1] {
                 if !cover.iter().any(|c| c.intersects(&child))
                     || is_clear(p, &child, others, options.separation_depth)?
