@@ -86,7 +86,7 @@ read_allow:
 tests_required: [truck123d/tests/lp_topo_atlas_a4w.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'fn integrate_patches_global' truck123d/src/bd_bridge.rs"}
-  - {id: A2, min: 1, cmd: "grep -rcE 'transverse_split' truck123d/src/atlas/flux_rational.rs"}
+  - {id: A2, min: 1, cmd: "grep -cE 'transverse_split' truck123d/src/bd_bridge.rs"}
   - {id: A3, min: 1, cmd: "grep -cE 'fn contact_arc_line_integral' truck123d/src/atlas/flux_rational.rs"}
   - {id: A4, min: 1, cmd: "grep -cE 'fn canonical_envelope_sum' truck123d/src/atlas/flux_rational.rs"}
   - {id: A5, min: 1, cmd: "grep -cE 'fn certify_regular_arc' truck123d/src/atlas/characteristic.rs"}
