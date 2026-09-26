@@ -9015,3 +9015,328 @@ fn a12_certify_depth_of(poly: &Poly4, cell: &Box4, root: &Point4, remaining: u32
     let child = a12_child_containing(cell, root);
     Some(1 + a12_certify_depth_of(poly, &child, root, remaining - 1)?)
 }
+
+// ---------------------------------------------------------------------------
+// TOPO-ATLAS-A3 -- certified regular arc boxes (contact-atlas Parts IV-VI,
+// Theorems 7-9, Cor 8.1 and 9.1).
+//
+// The pair contact system is `F(u,v,s,t) = P_p(u,v) - P_q(s,t) : R^4 -> R^3`.
+// Choose the marching coordinate `tau = t` and split the four parameters as
+// `x = (u, v, s)`, `tau = t`; write the contact equations as `F(x, tau) = 0`,
+// three equations in the three unknowns `x`, parameterized by `tau`. Over a
+// parameter box `X = Y x T` the parametric Krawczyk operator is
+//
+// ```text
+// K(Y,T) = y0 - C F(y0,T) + (I - C D_xF(Y,T))(Y - y0)     (Theorem 8, 8.2)
+// ```
+//
+// with `y0` the graph-box midpoint and `C` a nonsingular preconditioner. When
+// `K(Y,T) subset int Y`, Theorem 8 certifies that for EVERY `tau in T` there is
+// exactly one `x = phi(tau) in Y` with `F(x,tau) = 0`, and `phi` is a continuous
+// graph `T -> Y`. A box carrying the verified inclusion is a certified regular
+// arc box (Definition 3).
+//
+// Corollary 8.1 (no branching): a certified regular arc box contains exactly one
+// intersection strand -- no branch point, no second strand, no isolated point.
+// The assertion is the inclusion itself, exposed as [`RegularArc::no_branching`].
+//
+// This section is additive and inert (Theorem 19 composition): it produces a
+// certificate or a typed refusal, and never changes a landed verdict. Leaves
+// whose graph form does not close keep the landed characteristic-seed verdicts
+// unchanged. The run-level census reports `arc_boxes`,
+// `arc_continuation_steps` and `arrangement_faces_certified` (the packet's
+// falsifier counters).
+// ---------------------------------------------------------------------------
+
+/// TOPO-ATLAS-A3: the canonical marching coordinate `tau = t` (the packet's
+/// pre-decided split `x = (u, v, s)`, `tau = t`).
+pub const ARC_TAU_T: usize = 3;
+
+/// TOPO-ATLAS-A3: a certified regular arc box (Definition 3): a parameter box
+/// `domain = Y x T` whose parametric Krawczyk image `image` is strictly interior
+/// to its graph box `graph`.
+///
+/// The certificate is `(domain, tau, C, image)` together with the verified
+/// inclusion; `zero-strict-interior` is [`RegularArc::no_branching`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RegularArc {
+    /// The full parameter box `X = Y x T`.
+    pub domain: Box4,
+    /// The marching coordinate (`0..3` names `u, v, s, t`).
+    pub tau: usize,
+    /// The three graph coordinates, in ascending axis order.
+    pub graph_axes: [usize; 3],
+    /// The graph box `Y`: the graph-coordinate axes of `domain`.
+    pub graph: [Interval; 3],
+    /// The parametric Krawczyk image `K(Y,T)`.
+    pub image: [Interval; 3],
+    /// The certified determinant margin of the graph Jacobian (the distance of
+    /// the interval `D_xF` minor determinant from zero; `0.0` when it straddles).
+    pub minor_margin: f64,
+    /// The graph-box midpoint `y0` (the Krawczyk base point).
+    pub seed: Point4,
+}
+
+impl RegularArc {
+    /// The marching interval `T`.
+    pub fn tau_interval(&self) -> Interval {
+        self.domain[self.tau]
+    }
+
+    /// Corollary 8.1: whether the certificate proves exactly one strand (the
+    /// Krawczyk image strictly interior to the graph box). By construction true
+    /// of every `RegularArc`; false only for a hand-built malformed record.
+    pub fn no_branching(&self) -> bool {
+        krawczyk_certifies(&self.image, &self.graph)
+    }
+
+    /// The certified interval of coordinate `axis` over the arc: the exact
+    /// marching interval on `tau`, the certified Krawczyk graph interval
+    /// otherwise.
+    pub fn graph_interval(&self, axis: usize) -> Interval {
+        for (slot, &candidate) in self.graph_axes.iter().enumerate() {
+            if candidate == axis {
+                return self.graph[slot];
+            }
+        }
+        self.domain[axis]
+    }
+}
+
+/// TOPO-ATLAS-A3: why a regular arc box could not be certified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArcRefusal {
+    /// No Krawczyk inclusion certificate exists for this parameter box: the
+    /// midpoint graph Jacobian is singular, or the containment `K(Y,T) subset
+    /// int Y` failed.
+    NoGraphCertificate,
+    /// The arc record is malformed (a non-finite or inverted box, or an out-of-
+    /// range marching axis).
+    MalformedArc,
+}
+
+impl ArcRefusal {
+    /// The stable machine slug of this refusal.
+    pub fn code(self) -> &'static str {
+        match self {
+            ArcRefusal::NoGraphCertificate => "no_graph_certificate",
+            ArcRefusal::MalformedArc => "malformed_arc",
+        }
+    }
+}
+
+/// Whether a 4-box is finite and ordered on every axis.
+fn arc_valid_box(domain: &Box4) -> bool {
+    domain
+        .iter()
+        .all(|axis| axis[0].is_finite() && axis[1].is_finite() && axis[0] <= axis[1])
+}
+
+/// The three non-marching axes, in ascending order.
+fn arc_graph_axes(tau: usize) -> [usize; 3] {
+    let mut axes = [0usize; 3];
+    let mut slot = 0usize;
+    for axis in 0..4 {
+        if axis != tau {
+            axes[slot] = axis;
+            slot += 1;
+        }
+    }
+    axes
+}
+
+/// The distance of the interval graph-Jacobian determinant from zero (`0.0`
+/// when the enclosure straddles zero).
+fn arc_minor_margin(jacobian: &[[Interval; 3]; 3]) -> f64 {
+    let determinant = det3(jacobian);
+    if iv_contains_zero(determinant) {
+        0.0
+    } else {
+        determinant[0].abs().min(determinant[1].abs())
+    }
+}
+
+/// TOPO-ATLAS-A3: certifies a regular arc box over `domain` (Theorem 8) at the
+/// canonical marching coordinate `tau = t`.
+pub fn certify_regular_arc<P: CharacteristicPair>(
+    pair: &P,
+    domain: &Box4,
+) -> Result<RegularArc, ArcRefusal> {
+    certify_regular_arc_with_tau(pair, domain, ARC_TAU_T)
+}
+
+/// TOPO-ATLAS-A3: certifies a regular arc box over `domain` at an explicit
+/// marching coordinate `tau` (Theorem 8).
+///
+/// The preconditioner is the landed midpoint-C pattern: the inverse of the graph
+/// Jacobian at the box midpoint, with the center term `F(y0, T)` enclosed over
+/// the FULL marching interval (the AUD-004-sound center). The interval graph
+/// Jacobian supplies the interval remainder `I - C D_xF`. The result is the
+/// certified graph, or [`ArcRefusal::NoGraphCertificate`] when no containment
+/// closes. No subdivision or retry happens here.
+pub fn certify_regular_arc_with_tau<P: CharacteristicPair>(
+    pair: &P,
+    domain: &Box4,
+    tau: usize,
+) -> Result<RegularArc, ArcRefusal> {
+    if tau >= 4 || !arc_valid_box(domain) {
+        return Err(ArcRefusal::MalformedArc);
+    }
+    let axes = arc_graph_axes(tau);
+    let midpoint = box_midpoint(domain);
+
+    // The center term `F(y0, T)`: the graph coordinates fixed at their box
+    // midpoint, the marching coordinate left as its full interval.
+    let mut center_box = point_box(&midpoint);
+    center_box[tau] = domain[tau];
+    let center = pair.residual_interval(&center_box);
+
+    // The interval 3x3 graph Jacobian `D_xF` over the whole chart box.
+    let jacobian = pair.jacobian(domain);
+    let mut graph_jacobian = [[degenerate(0.0); 3]; 3];
+    for row in 0..3 {
+        for (col, &axis) in axes.iter().enumerate() {
+            graph_jacobian[row][col] = jacobian[row][axis];
+        }
+    }
+    let graph = [domain[axes[0]], domain[axes[1]], domain[axes[2]]];
+
+    let image =
+        krawczyk3(&center, &graph_jacobian, &graph).ok_or(ArcRefusal::NoGraphCertificate)?;
+    if !krawczyk_certifies(&image, &graph) {
+        return Err(ArcRefusal::NoGraphCertificate);
+    }
+    let minor_margin = arc_minor_margin(&graph_jacobian);
+    arc_census_mut(|census| {
+        census.arc_boxes = census.arc_boxes.saturating_add(1);
+    });
+    Ok(RegularArc {
+        domain: *domain,
+        tau,
+        graph_axes: axes,
+        graph,
+        image,
+        minor_margin,
+        seed: midpoint,
+    })
+}
+
+/// TOPO-ATLAS-A3: whether two certified regular arc boxes are face-adjacent on
+/// the marching axis and agree on the shared face (their certified graph
+/// intervals overlap on every graph axis). This is the Theorem 17 continuation
+/// precondition: the two graph charts agree on the shared marching value, so the
+/// segments stitch into one continuous contact curve.
+pub fn arcs_match_face(a: &RegularArc, b: &RegularArc) -> bool {
+    if a.tau != b.tau || a.graph_axes != b.graph_axes {
+        return false;
+    }
+    let axis = a.tau;
+    let adjacent = a.domain[axis][1] == b.domain[axis][0] || b.domain[axis][1] == a.domain[axis][0];
+    if !adjacent {
+        return false;
+    }
+    (0..3).all(|slot| {
+        let left = a.graph[slot];
+        let right = b.graph[slot];
+        left[0] <= right[1] && right[0] <= left[1]
+    })
+}
+
+/// TOPO-ATLAS-A3: a stitched chain of certified regular arc boxes: the segments
+/// in canonical marching order and the number of certified continuation steps.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ArcChain {
+    /// The segments, ordered by ascending marching interval lower bound.
+    pub arcs: Vec<RegularArc>,
+    /// The certified continuation steps (joins between adjacent segments).
+    pub continuation_steps: usize,
+}
+
+/// TOPO-ATLAS-A3: stitches certified regular arc boxes into one chain (Theorem
+/// 17's continuation). The segments are ordered canonically by marching
+/// interval; every consecutive pair must be face-adjacent with matching
+/// certified graph intervals ([`arcs_match_face`]), otherwise the continuation
+/// refuses. Each admitted join is charged to `arc_continuation_steps`.
+pub fn continue_arcs(arcs: &[RegularArc]) -> Result<ArcChain, ArcRefusal> {
+    if arcs.is_empty() {
+        return Err(ArcRefusal::MalformedArc);
+    }
+    let mut order: Vec<usize> = (0..arcs.len()).collect();
+    order.sort_by(|&left, &right| {
+        let a = arcs[left].domain[arcs[left].tau][0];
+        let b = arcs[right].domain[arcs[right].tau][0];
+        a.total_cmp(&b).then_with(|| left.cmp(&right))
+    });
+    let mut steps = 0usize;
+    for window in order.windows(2) {
+        if !arcs_match_face(&arcs[window[0]], &arcs[window[1]]) {
+            return Err(ArcRefusal::NoGraphCertificate);
+        }
+        steps += 1;
+    }
+    let ordered: Vec<RegularArc> = order.into_iter().map(|index| arcs[index].clone()).collect();
+    arc_census_mut(|census| {
+        census.arc_continuation_steps = census.arc_continuation_steps.saturating_add(steps as u64);
+    });
+    Ok(ArcChain {
+        arcs: ordered,
+        continuation_steps: steps,
+    })
+}
+
+/// TOPO-ATLAS-A3: the run-level certified-arc census. Every key is an exact
+/// counter, emitted on its own `arc_atlas_diag` line (LOOK_TRACE only) so the
+/// landed census key spaces are untouched.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct ArcAtlasCensus {
+    /// Certified regular arc boxes produced (Theorem 8 inclusions).
+    pub arc_boxes: u64,
+    /// Certified continuation steps (admitted joins between adjacent arc boxes).
+    pub arc_continuation_steps: u64,
+    /// Bounded arrangement faces certified by the projected-arc arrangement.
+    pub arrangement_faces_certified: u64,
+}
+
+thread_local! {
+    /// TOPO-ATLAS-A3: the run-level certified-arc accumulators.
+    static ARC_ATLAS: RefCell<ArcAtlasCensus> = const { RefCell::new(ArcAtlasCensus {
+        arc_boxes: 0,
+        arc_continuation_steps: 0,
+        arrangement_faces_certified: 0,
+    }) };
+}
+
+/// TOPO-ATLAS-A3: resets the run-level certified-arc census.
+pub fn reset_arc_atlas_census() {
+    ARC_ATLAS.with(|cell| *cell.borrow_mut() = ArcAtlasCensus::default());
+}
+
+/// TOPO-ATLAS-A3: the current run's certified-arc census.
+pub fn arc_atlas_census() -> ArcAtlasCensus {
+    ARC_ATLAS.with(|cell| cell.borrow().clone())
+}
+
+/// TOPO-ATLAS-A3: read-modify-write one certified-arc accumulator.
+fn arc_census_mut<F: FnOnce(&mut ArcAtlasCensus)>(f: F) {
+    ARC_ATLAS.with(|cell| f(&mut cell.borrow_mut()));
+}
+
+/// TOPO-ATLAS-A3: charges a certified projected-arrangement face count. The
+/// projected arrangement (`arrangement::certify_arc_arrangement`) produces the
+/// count; the census lives here so the `arc_atlas_diag` line is single-sourced.
+pub fn record_arrangement_faces_certified(faces: u64) {
+    arc_census_mut(|census| {
+        census.arrangement_faces_certified =
+            census.arrangement_faces_certified.saturating_add(faces);
+    });
+}
+
+/// TOPO-ATLAS-A3: renders the certified-arc census as the `arc_atlas_diag ...`
+/// trace body.
+pub fn format_arc_atlas_diag(census: &ArcAtlasCensus) -> String {
+    format!(
+        "arc_atlas_diag arc_boxes={} arc_continuation_steps={} arrangement_faces_certified={}",
+        census.arc_boxes, census.arc_continuation_steps, census.arrangement_faces_certified,
+    )
+}

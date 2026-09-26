@@ -16820,6 +16820,25 @@ pub mod membership {
         super::look_trace(&format_region_witness_diag(&region_witness_census()));
     }
 
+    /// TOPO-ATLAS-A3: emits the run-level certified-arc/arrangement census (a
+    /// no-op with the trace off, so the production path allocates nothing). The
+    /// counters live in the certified-arc section of the tangent-tube leaf; this
+    /// emitter is the production surface the f1/monocoque census reads. The
+    /// tangent-tube leaf is production-only (`cfg(not(test))`), so a test build
+    /// emits nothing.
+    pub fn emit_arc_atlas_summary() {
+        #[cfg(not(test))]
+        {
+            if std::env::var_os("LOOK_TRACE").is_none() {
+                return;
+            }
+            let census = super::atlas_tangent_tube::characteristic::arc_atlas_census();
+            super::look_trace(
+                &super::atlas_tangent_tube::characteristic::format_arc_atlas_diag(&census),
+            );
+        }
+    }
+
     /// TOPO-ATLAS-A2: whether two closed dyadic parameter cells share a
     /// positive-length boundary edge. Corner-only (measure-zero) contact is
     /// NOT adjacency: a contact curve can pass through the shared corner, so
@@ -25899,6 +25918,8 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     self::membership::emit_phase0_summary();
     // TOPO-ATLAS-A2: the run-level region-witness census (LOOK_TRACE only).
     self::membership::emit_region_witness_summary();
+    // TOPO-ATLAS-A3: the run-level certified-arc/arrangement census (LOOK_TRACE only).
+    self::membership::emit_arc_atlas_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
