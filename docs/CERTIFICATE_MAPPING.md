@@ -127,6 +127,22 @@ certificate (consumed landed substrate).
 | Per-segment projection index (theory §8; FSSI-003): a bridge segment (`Switched`) must never be re-expressed as a `z_j`-graph | the arc type extension FSSI-003 freezes on the tracer's output arc/vertex types (its `ssi_trace.rs`/`ssi_types.rs` write set) | Booking row only — the type does NOT exist yet. FSSI-003 freezes the index field against the already-landed per-step `chart_box` discipline; FSSI-000 records the mapping before the type is written. |
 | Tube certificate (theory FSSI-6, the uniform parametric Krawczyk tube) | the LANDED parallelotope proof type — `truck_evidence::num::parallelotope` (`StepVerdict` / `ParallelotopeFrame`, the generic `KrawczykSystem<N>` + `KrawczykProof` operator) | Consumed substrate, no new type and no `truck-evidence` edit. The tube's per-step certified boxes are `StepVerdict::Certified` records; `Margin`/`Certificate` evidence rides them verbatim. |
 
+## G. TOPO-ATLAS-A3 booking (contact-atlas Parts IV-VI)
+
+The contact-atlas admission program (`docs/CONTACT_ATLAS_ADMISSION_THEORY.md`)
+books its trace-certificate kinds here. TOPO-ATLAS-A3 adds exactly one new
+certificate kind and no top-level evidence variant; dispatched against the tree
+2026-09-26.
+
+| Atlas evidence kind | Carrier | Booking |
+|---|---|---|
+| **RegularArc** (Theorem 8, Definition 3): a certified regular arc box — a parameter box `X = Y x T` whose parametric Krawczyk inclusion `K(Y,T) subset int Y` certifies exactly one contact graph `phi: T -> Y` over the split `x = (u, v, s)`, `tau = t` | NEW module-local type `RegularArc { domain, tau, graph_axes, graph, image, minor_margin, seed }` in `truck123d/src/atlas/characteristic.rs`, produced by `certify_regular_arc` / `certify_regular_arc_with_tau`; its Cor 8.1 no-branching assertion is `RegularArc::no_branching` | Additive and inert (Theorem 19). It is a leaf certificate, not a top-level `Refusal`/`UnresolvedWitness`/`EnvelopeCase`/`Method` variant: a failed graph form returns the module-local typed `ArcRefusal::NoGraphCertificate`/`MalformedArc`, and leaves whose graph form does not close keep the landed characteristic-seed verdicts unchanged. The projected arrangement of the certified arcs runs the landed `arrangement` machinery and reports its bounded-face count as `arrangement_faces_certified`; the run-level counters (`arc_boxes`, `arc_continuation_steps`, `arrangement_faces_certified`) are recorded by `ArcAtlasCensus` and emitted on the `arc_atlas_diag` trace line (LOOK_TRACE only). |
+
+The three counters are exact and additive; they alter no bracket, verdict or
+schedule. `arc_continuation_steps` is the falsifier for the tau-uniform
+inclusion (`> 20 per arc` means the inclusion is too weak — record and report,
+never tune).
+
 ## Standing rules (both programs)
 
 1. **H-6 method rule.** `Method ∈ {Exact, Interval, Float, None}`

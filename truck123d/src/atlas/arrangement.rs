@@ -2474,3 +2474,61 @@ fn decide_distance(distance: [f64; 2], threshold: f64) -> Decision {
         Decision::Ambiguous
     }
 }
+
+// ---------------------------------------------------------------------------
+// TOPO-ATLAS-A3 -- the projected arrangement of certified regular arcs
+// (contact-atlas Part VI; Theorem 14's region-boundary obligation).
+//
+// A certified regular arc box projects to a certified tube in the admission
+// patch's parameter plane; collecting the projected arcs and running the landed
+// arrangement machinery ([`build`], the ArrVertex/ArrEdge/ArrFace model and its
+// [`EulerCheck`]) certifies the face structure of `D_p \ Gamma_p`'s enclosure.
+// The result is a leaf: it is additive and inert, changes no solver behavior,
+// and the certified boolean funnel is untouched (Theorem 19 composition). A
+// successful build whose Euler check holds reports the bounded-face count as the
+// packet's `arrangement_faces_certified` counter; a failed Euler check refuses
+// typed rather than publishing a face count.
+// ---------------------------------------------------------------------------
+
+/// TOPO-ATLAS-A3: the certified projected arrangement of the regular arcs: the
+/// landed [`Arrangement`] plus its certified bounded-face count.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArcArrangement {
+    /// The certified planar arrangement over the projection rectangle.
+    pub arrangement: Arrangement,
+    /// The bounded arrangement faces certified (the packet's
+    /// `arrangement_faces_certified` counter).
+    pub faces_certified: usize,
+    /// Whether the arrangement's Euler structural self-check holds.
+    pub euler_satisfied: bool,
+}
+
+impl ArcArrangement {
+    /// The arrangement's Euler table `(V, E, F, c, satisfied)`.
+    pub fn euler_table(&self) -> (usize, usize, usize, usize, bool) {
+        self.arrangement.euler_table()
+    }
+}
+
+/// TOPO-ATLAS-A3: certifies the projected arrangement of the certified regular
+/// arcs. Runs the landed [`build`]; a failed Euler self-check refuses
+/// [`ArrangementRefusal::ArrangementUncertified`] rather than publishing faces.
+/// The bounded (non-unbounded) faces are the certified `D_p \ Gamma_p` cells.
+pub fn certify_arc_arrangement(
+    projection: &ChartProjection,
+) -> Result<ArcArrangement, ArrangementRefusal> {
+    let arrangement = build(projection)?;
+    if !arrangement.euler.satisfied {
+        return Err(ArrangementRefusal::ArrangementUncertified);
+    }
+    let faces_certified = arrangement
+        .faces
+        .iter()
+        .filter(|face| !face.unbounded)
+        .count();
+    Ok(ArcArrangement {
+        arrangement,
+        faces_certified,
+        euler_satisfied: true,
+    })
+}
