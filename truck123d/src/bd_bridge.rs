@@ -16315,6 +16315,292 @@ pub mod membership {
             .map(|(cover, _counts, _inherited)| cover)
     }
 
+    // -----------------------------------------------------------------------
+    // TOPO-PAR-1 -- the per-patch cover batch runs wide.
+    //
+    // The admission funnel builds one independent frontier cover per kept
+    // operand patch (`a_kept` against B, `b_kept` against A). Each cover is a
+    // pure function of its (patch, others, candidate set, depth, per-patch box
+    // budget), so the batch is embarrassingly parallel. The schedule is
+    // rayons's ordered indexed collect over an owned job vector: the returned
+    // covers stay in job order and the per-job thread-local stage censuses are
+    // folded by integer addition only. No floating-point value is reduced here
+    // (the volume sum stays in the serial global scheduler, after the
+    // parallelism). Thread count is whatever rayon's active pool is; it is
+    // never baked.
+    // -----------------------------------------------------------------------
+
+    /// TOPO-PAR-1: one per-patch cover job. The patch and its opposing set are
+    /// borrowed (both are immutable for the call); the candidate enumeration is
+    /// owned so the job can run on any rayon worker.
+    struct CoverJob<'a> {
+        patch: &'a Patch,
+        others: &'a [Patch],
+        others_rows: &'a [VolumeRow],
+        candidates: Vec<usize>,
+    }
+
+    /// TOPO-PAR-1: adds one thread-local stage-census delta into `acc`
+    /// componentwise. Every field is an additive counter or an additive
+    /// wall-clock accumulator, so integer addition is the exact fold.
+    fn phase0_accumulate(acc: &mut Phase0Census, delta: &Phase0Census) {
+        acc.cover_ns = acc.cover_ns.saturating_add(delta.cover_ns);
+        acc.is_clear_ns = acc.is_clear_ns.saturating_add(delta.is_clear_ns);
+        acc.ranges_separate_ns = acc
+            .ranges_separate_ns
+            .saturating_add(delta.ranges_separate_ns);
+        acc.restriction_ns = acc.restriction_ns.saturating_add(delta.restriction_ns);
+        acc.classify_point_ns = acc
+            .classify_point_ns
+            .saturating_add(delta.classify_point_ns);
+        acc.classify_rational_ns = acc
+            .classify_rational_ns
+            .saturating_add(delta.classify_rational_ns);
+        acc.cell_flux_ns = acc.cell_flux_ns.saturating_add(delta.cell_flux_ns);
+        acc.clear_flux_ns = acc.clear_flux_ns.saturating_add(delta.clear_flux_ns);
+        acc.escalation_ns = acc.escalation_ns.saturating_add(delta.escalation_ns);
+        acc.cover_cells = acc.cover_cells.saturating_add(delta.cover_cells);
+        acc.cover_leaves = acc.cover_leaves.saturating_add(delta.cover_leaves);
+        acc.separation_cap_hits = acc
+            .separation_cap_hits
+            .saturating_add(delta.separation_cap_hits);
+        acc.ranges_separate_calls = acc
+            .ranges_separate_calls
+            .saturating_add(delta.ranges_separate_calls);
+        acc.is_clear_calls = acc.is_clear_calls.saturating_add(delta.is_clear_calls);
+        acc.classify_calls = acc.classify_calls.saturating_add(delta.classify_calls);
+        acc.classify_rational_calls = acc
+            .classify_rational_calls
+            .saturating_add(delta.classify_rational_calls);
+        acc.classify_retry_attempts = acc
+            .classify_retry_attempts
+            .saturating_add(delta.classify_retry_attempts);
+        acc.witness_parse_cache_hits = acc
+            .witness_parse_cache_hits
+            .saturating_add(delta.witness_parse_cache_hits);
+        acc.witness_parse_cache_misses = acc
+            .witness_parse_cache_misses
+            .saturating_add(delta.witness_parse_cache_misses);
+        acc.frontier_nodes_visited_calls = acc
+            .frontier_nodes_visited_calls
+            .saturating_add(delta.frontier_nodes_visited_calls);
+        acc.frontier_inherited_exclusions_calls = acc
+            .frontier_inherited_exclusions_calls
+            .saturating_add(delta.frontier_inherited_exclusions_calls);
+        acc.projected_hull_builds = acc
+            .projected_hull_builds
+            .saturating_add(delta.projected_hull_builds);
+        acc.projected_hull_exclusions = acc
+            .projected_hull_exclusions
+            .saturating_add(delta.projected_hull_exclusions);
+    }
+
+    /// TOPO-PAR-1: the per-job stage-census delta `after - before`. Both reads
+    /// happen on the job's own thread, so the delta contains exactly that job's
+    /// contributions even on a reused rayon worker.
+    fn phase0_delta(after: &Phase0Census, before: &Phase0Census) -> Phase0Census {
+        Phase0Census {
+            cover_ns: after.cover_ns.saturating_sub(before.cover_ns),
+            is_clear_ns: after.is_clear_ns.saturating_sub(before.is_clear_ns),
+            ranges_separate_ns: after
+                .ranges_separate_ns
+                .saturating_sub(before.ranges_separate_ns),
+            restriction_ns: after.restriction_ns.saturating_sub(before.restriction_ns),
+            classify_point_ns: after
+                .classify_point_ns
+                .saturating_sub(before.classify_point_ns),
+            classify_rational_ns: after
+                .classify_rational_ns
+                .saturating_sub(before.classify_rational_ns),
+            cell_flux_ns: after.cell_flux_ns.saturating_sub(before.cell_flux_ns),
+            clear_flux_ns: after.clear_flux_ns.saturating_sub(before.clear_flux_ns),
+            escalation_ns: after.escalation_ns.saturating_sub(before.escalation_ns),
+            cover_cells: after.cover_cells.saturating_sub(before.cover_cells),
+            cover_leaves: after.cover_leaves.saturating_sub(before.cover_leaves),
+            separation_cap_hits: after
+                .separation_cap_hits
+                .saturating_sub(before.separation_cap_hits),
+            ranges_separate_calls: after
+                .ranges_separate_calls
+                .saturating_sub(before.ranges_separate_calls),
+            is_clear_calls: after.is_clear_calls.saturating_sub(before.is_clear_calls),
+            classify_calls: after.classify_calls.saturating_sub(before.classify_calls),
+            classify_rational_calls: after
+                .classify_rational_calls
+                .saturating_sub(before.classify_rational_calls),
+            classify_retry_attempts: after
+                .classify_retry_attempts
+                .saturating_sub(before.classify_retry_attempts),
+            witness_parse_cache_hits: after
+                .witness_parse_cache_hits
+                .saturating_sub(before.witness_parse_cache_hits),
+            witness_parse_cache_misses: after
+                .witness_parse_cache_misses
+                .saturating_sub(before.witness_parse_cache_misses),
+            frontier_nodes_visited_calls: after
+                .frontier_nodes_visited_calls
+                .saturating_sub(before.frontier_nodes_visited_calls),
+            frontier_inherited_exclusions_calls: after
+                .frontier_inherited_exclusions_calls
+                .saturating_sub(before.frontier_inherited_exclusions_calls),
+            projected_hull_builds: after
+                .projected_hull_builds
+                .saturating_sub(before.projected_hull_builds),
+            projected_hull_exclusions: after
+                .projected_hull_exclusions
+                .saturating_sub(before.projected_hull_exclusions),
+        }
+    }
+
+    /// TOPO-PAR-1: sets the calling thread's run-level stage census to
+    /// `base + delta`. The calling thread may itself have executed some batch
+    /// jobs (and thus accumulated part of `delta` in its own thread-local), so
+    /// this is an absolute write, never an additive one: the aggregate is the
+    /// pre-batch census plus every job's delta exactly once.
+    fn phase0_absorb(base: &Phase0Census, delta: &Phase0Census) {
+        let mut census = *base;
+        phase0_accumulate(&mut census, delta);
+        PHASE0.with(|cell| cell.set(census));
+    }
+
+    /// TOPO-PAR-1: sets the calling thread's box-evaluation counter to `base +
+    /// charged`, so the post-cover `work_spent()` delta accounts for the workers
+    /// exactly once even when the calling thread ran some jobs itself.
+    fn set_work_spent(n: u64) {
+        WORK_COUNTER.with(|counter| counter.set(n));
+    }
+
+    /// TOPO-PAR-1: one cover job on the CURRENT thread. The per-patch box budget
+    /// is the accepted compute allowance (never a certificate predicate); it is
+    /// set on this thread's own work limit, so a worker carries the same
+    /// allowance the serial loop carried. The returned charge is this job's box
+    /// work and the returned census is this thread's stage delta.
+    fn run_cover_job(
+        job: &CoverJob<'_>,
+        depth: u32,
+        limit: u64,
+    ) -> Result<(Vec<ParamCell>, Phase0Census, u64), MembershipRefusal> {
+        set_work_limit(limit);
+        // The per-thread counters are relative reads, never resets: a reused
+        // rayon worker keeps its own running totals and the delta isolates the
+        // job exactly.
+        let work_before = work_spent();
+        let before = phase0_census();
+        let cover = cover_boxes_frontier(job.patch, job.others, &job.candidates, depth);
+        let after = phase0_census();
+        let charged = work_spent().saturating_sub(work_before);
+        cover.map(|cover| (cover, phase0_delta(&after, &before), charged))
+    }
+
+    /// TOPO-PAR-1: the ordered cover batch. `parallel` selects rayon's indexed
+    /// `par_iter` (the order-preserving collect, the E5 template) over the
+    /// serial reference; both fold the per-job records in job order with integer
+    /// addition only. A first job error is propagated after the fold, matching
+    /// the serial `?` while still charging every job's work deterministically.
+    fn cover_jobs(
+        jobs: &[CoverJob<'_>],
+        depth: u32,
+        limit: u64,
+        parallel: bool,
+    ) -> Result<Vec<Vec<ParamCell>>, MembershipRefusal> {
+        let base_phase0 = phase0_census();
+        let base_work = work_spent();
+        let results: Vec<Result<(Vec<ParamCell>, Phase0Census, u64), MembershipRefusal>> =
+            if parallel {
+                use rayon::prelude::*;
+                jobs.par_iter()
+                    .map(|job| run_cover_job(job, depth, limit))
+                    .collect()
+            } else {
+                jobs.iter()
+                    .map(|job| run_cover_job(job, depth, limit))
+                    .collect()
+            };
+        let mut covers: Vec<Option<Vec<ParamCell>>> = Vec::with_capacity(results.len());
+        let mut delta = Phase0Census::ZERO;
+        let mut charged = 0u64;
+        let mut first_error: Option<MembershipRefusal> = None;
+        for result in results {
+            match result {
+                Ok((cover, job_delta, job_charged)) => {
+                    phase0_accumulate(&mut delta, &job_delta);
+                    charged = charged.saturating_add(job_charged);
+                    covers.push(Some(cover));
+                }
+                Err(refusal) => {
+                    if first_error.is_none() {
+                        first_error = Some(refusal);
+                    }
+                    covers.push(None);
+                }
+            }
+        }
+        phase0_absorb(&base_phase0, &delta);
+        set_work_spent(base_work.saturating_add(charged));
+        match first_error {
+            Some(refusal) => Err(refusal),
+            None => Ok(covers
+                .into_iter()
+                .map(|cover| cover.expect("every non-error job produced a cover"))
+                .collect()),
+        }
+    }
+
+    /// TOPO-PAR-1 required-suite hook: the SERIAL batch cover over `patches`
+    /// against the shared `others` set (full candidate enumeration). The
+    /// reference for the parallel-vs-serial identity and thread-count
+    /// determinism fixtures.
+    pub fn cover_batch_serial(
+        patches: &[VolumeRow],
+        others: &[VolumeRow],
+        depth: u32,
+    ) -> Result<(Vec<Vec<ParamCell>>, Phase0Census), BooleanVolumeRefusal> {
+        cover_batch(patches, others, depth, false)
+    }
+
+    /// TOPO-PAR-1 required-suite hook: the PARALLEL batch cover on whatever
+    /// rayon pool is active (the caller controls thread count by installing a
+    /// pool; the function bakes no count).
+    pub fn cover_batch_parallel(
+        patches: &[VolumeRow],
+        others: &[VolumeRow],
+        depth: u32,
+    ) -> Result<(Vec<Vec<ParamCell>>, Phase0Census), BooleanVolumeRefusal> {
+        cover_batch(patches, others, depth, true)
+    }
+
+    fn cover_batch(
+        patches: &[VolumeRow],
+        others: &[VolumeRow],
+        depth: u32,
+        parallel: bool,
+    ) -> Result<(Vec<Vec<ParamCell>>, Phase0Census), BooleanVolumeRefusal> {
+        let parsed = patches
+            .iter()
+            .map(parse_patch)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(BooleanVolumeRefusal::from)?;
+        let qs = others
+            .iter()
+            .map(parse_patch)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(BooleanVolumeRefusal::from)?;
+        let root: Vec<usize> = (0..qs.len()).collect();
+        let jobs: Vec<CoverJob<'_>> = parsed
+            .iter()
+            .map(|patch| CoverJob {
+                patch,
+                others: &qs,
+                others_rows: others,
+                candidates: root.clone(),
+            })
+            .collect();
+        reset_phase0_census();
+        let limit = work_limit();
+        let covers = cover_jobs(&jobs, depth, limit, parallel)?;
+        Ok((covers, phase0_census()))
+    }
+
     /// The public contact-cover entry (method item 2): the parameter cells of
     /// one patch's unit square whose images can meet the `others` patch set.
     /// A non-unit weight refuses typed (item 7).
@@ -22545,30 +22831,37 @@ pub mod membership {
         let cover_started = std::time::Instant::now();
         let work_before = work_spent();
         let cover_outcome: Result<Vec<GlobalPatchTask<'_>>, MembershipRefusal> = (|| {
-            let mut tasks: Vec<GlobalPatchTask<'_>> =
-                Vec::with_capacity(a_kept.len() + b_kept.len());
+            // TOPO-PAR-1: build the per-patch cover jobs in the landed task
+            // order (A patches then B patches), run them on the rayon pool, and
+            // zip the index-ordered covers back onto the owned jobs. The
+            // per-patch covers are independent; the covers and their exact
+            // counters are thread-count-independent by construction.
+            let mut jobs: Vec<CoverJob<'_>> = Vec::with_capacity(a_kept.len() + b_kept.len());
             for &index in &a_kept {
-                let p = &a_parsed[index];
-                let candidates = std::mem::take(&mut a_candidate_sets[index]);
-                let cover = cover_boxes_frontier(p, &b_parsed, &candidates, options.cover_depth)?;
-                tasks.push(GlobalPatchTask {
-                    patch: p,
+                jobs.push(CoverJob {
+                    patch: &a_parsed[index],
                     others: &b_parsed,
                     others_rows: b,
-                    cover,
-                    candidates,
+                    candidates: std::mem::take(&mut a_candidate_sets[index]),
                 });
             }
             for &index in &b_kept {
-                let q = &b_parsed[index];
-                let candidates = std::mem::take(&mut b_candidate_sets[index]);
-                let cover = cover_boxes_frontier(q, &a_parsed, &candidates, options.cover_depth)?;
-                tasks.push(GlobalPatchTask {
-                    patch: q,
+                jobs.push(CoverJob {
+                    patch: &b_parsed[index],
                     others: &a_parsed,
                     others_rows: a,
+                    candidates: std::mem::take(&mut b_candidate_sets[index]),
+                });
+            }
+            let covers = cover_jobs(&jobs, options.cover_depth, granted_work, true)?;
+            let mut tasks: Vec<GlobalPatchTask<'_>> = Vec::with_capacity(jobs.len());
+            for (job, cover) in jobs.into_iter().zip(covers) {
+                tasks.push(GlobalPatchTask {
+                    patch: job.patch,
+                    others: job.others,
+                    others_rows: job.others_rows,
                     cover,
-                    candidates,
+                    candidates: job.candidates,
                 });
             }
             Ok(tasks)
