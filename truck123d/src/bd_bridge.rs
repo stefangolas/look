@@ -11721,8 +11721,11 @@ pub mod membership {
     }
 
     /// TOPO-ADM-WIRE-1 Phase 2: resets the run-level cover-work census.
+    /// TOPO-INTEGRATION-COST Phase 0: also resets the admission stage census,
+    /// which is why the reset rides the one already-per-facts-call hook.
     pub fn reset_cover_work_budget() {
         COVER_WORK_BUDGET.with(|cell| cell.set(CoverWorkBudgetCensus::default()));
+        reset_phase0_census();
     }
 
     /// TOPO-ADM-WIRE-1 Phase 2: the current run's cover-work census.
@@ -11819,6 +11822,167 @@ pub mod membership {
         static HIER_CACHE_HITS: Cell<u64> = const { Cell::new(0) };
         static FLUX_CACHE_HITS: Cell<u64> = const { Cell::new(0) };
         static ORACLE_MEMO_HITS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// TOPO-INTEGRATION-COST Phase 0: the accumulated wall-clock and structural
+    /// work counters of the admission path. Timers are stored in nanoseconds and
+    /// rendered as `_us` keys (the driver's wall-clock-key convention, which
+    /// excludes them from the bit-identity gate); counters are exact integers in
+    /// the bit-identity set. This is a diagnostic record only: it is written
+    /// beside the existing `cover_work_diag`/`membership_emit_diag` lines, feeds
+    /// no decision, and never changes a certificate. The Phase 0 gate reads it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Phase0Census {
+        /// Accumulated wall clock inside `cover_boxes` (all cover phases).
+        pub cover_ns: u64,
+        /// Accumulated wall clock inside `is_clear`.
+        pub is_clear_ns: u64,
+        /// Accumulated wall clock inside `ranges_separate`.
+        pub ranges_separate_ns: u64,
+        /// Accumulated wall clock inside the two `control_range` net-restriction
+        /// steps (the allocation-and-subdivision path of `ranges_separate`).
+        pub restriction_ns: u64,
+        /// Accumulated wall clock inside `classify_point`.
+        pub classify_point_ns: u64,
+        /// Accumulated wall clock inside `classify_point_rational`.
+        pub classify_rational_ns: u64,
+        /// Accumulated wall clock inside `cell_flux_certified`.
+        pub cell_flux_ns: u64,
+        /// Accumulated wall clock inside `clear_flux`.
+        pub clear_flux_ns: u64,
+        /// Accumulated wall clock inside the ADM-WIRE-1 escalation ladder.
+        pub escalation_ns: u64,
+        /// Total `cover_boxes` cells popped (the p-nodes visited by the cover).
+        pub cover_cells: u64,
+        /// Cover cells pushed to the contact cover at the depth cap (contact
+        /// leaves).
+        pub cover_leaves: u64,
+        /// `q_has_contact` walks that terminated on `SEPARATION_BOX_CAP`.
+        pub separation_cap_hits: u64,
+        /// `ranges_separate` calls across all cover phases.
+        pub ranges_separate_calls: u64,
+        /// `is_clear` calls across all cover phases.
+        pub is_clear_calls: u64,
+        /// `classify_point` calls.
+        pub classify_calls: u64,
+        /// `classify_point_rational` calls.
+        pub classify_rational_calls: u64,
+        /// The attempts summed over every membership certificate (the retry
+        /// count of the membership witness).
+        pub classify_retry_attempts: u64,
+    }
+
+    impl Phase0Census {
+        /// The zeroed census (a `const` so the thread-local needs no lazy init).
+        const ZERO: Phase0Census = Phase0Census {
+            cover_ns: 0,
+            is_clear_ns: 0,
+            ranges_separate_ns: 0,
+            restriction_ns: 0,
+            classify_point_ns: 0,
+            classify_rational_ns: 0,
+            cell_flux_ns: 0,
+            clear_flux_ns: 0,
+            escalation_ns: 0,
+            cover_cells: 0,
+            cover_leaves: 0,
+            separation_cap_hits: 0,
+            ranges_separate_calls: 0,
+            is_clear_calls: 0,
+            classify_calls: 0,
+            classify_rational_calls: 0,
+            classify_retry_attempts: 0,
+        };
+    }
+
+    thread_local! {
+        /// TOPO-INTEGRATION-COST Phase 0: the run-level admission stage census.
+        /// Thread-local for the same reason the box budget is: concurrent
+        /// classifications keep separate records, and the ordered collect folds
+        /// them like every other LP-E5-PAIR-CENSUS-PAR counter.
+        static PHASE0: Cell<Phase0Census> = const { Cell::new(Phase0Census::ZERO) };
+    }
+
+    /// TOPO-INTEGRATION-COST Phase 0: resets the run-level stage census.
+    pub fn reset_phase0_census() {
+        PHASE0.with(|cell| cell.set(Phase0Census::ZERO));
+    }
+
+    /// TOPO-INTEGRATION-COST Phase 0: the current run's stage census.
+    pub fn phase0_census() -> Phase0Census {
+        PHASE0.with(Cell::get)
+    }
+
+    /// TOPO-INTEGRATION-COST Phase 0: read-modify-write one accumulator.
+    fn phase0_mut<F: FnOnce(&mut Phase0Census)>(f: F) {
+        PHASE0.with(|cell| {
+            let mut census = cell.get();
+            f(&mut census);
+            cell.set(census);
+        });
+    }
+
+    /// TOPO-INTEGRATION-COST Phase 0: a scoped wall-clock accumulator. Dropping
+    /// the guard folds the elapsed nanoseconds through the supplied recorder, so
+    /// an early `return` (including a typed refusal) is still charged. Used on
+    /// the result-returning stages; the certificate-returning stages record
+    /// directly so they can fold the retry count too.
+    struct Phase0Timer {
+        started: std::time::Instant,
+        record: fn(&mut Phase0Census, u64),
+    }
+
+    impl Phase0Timer {
+        fn new(record: fn(&mut Phase0Census, u64)) -> Phase0Timer {
+            Phase0Timer {
+                started: std::time::Instant::now(),
+                record,
+            }
+        }
+    }
+
+    impl Drop for Phase0Timer {
+        fn drop(&mut self) {
+            let ns = self.started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+            let record = self.record;
+            phase0_mut(|census| record(census, ns));
+        }
+    }
+
+    /// TOPO-INTEGRATION-COST Phase 0: renders the stage census as the
+    /// `cover_phase0_diag ...` trace body. Every timer key is suffixed `_us`
+    /// (the driver's wall-clock-key convention); every work key is an exact
+    /// counter.
+    pub fn format_phase0_diag(census: &Phase0Census) -> String {
+        format!(
+            "cover_phase0_diag cover_us={} is_clear_us={} ranges_separate_us={} restriction_us={} classify_point_us={} classify_rational_us={} cell_flux_us={} clear_flux_us={} escalation_us={} cover_cells={} cover_leaves={} separation_cap_hits={} ranges_separate_calls={} is_clear_calls={} classify_calls={} classify_rational_calls={} classify_retry_attempts={}",
+            census.cover_ns / 1000,
+            census.is_clear_ns / 1000,
+            census.ranges_separate_ns / 1000,
+            census.restriction_ns / 1000,
+            census.classify_point_ns / 1000,
+            census.classify_rational_ns / 1000,
+            census.cell_flux_ns / 1000,
+            census.clear_flux_ns / 1000,
+            census.escalation_ns / 1000,
+            census.cover_cells,
+            census.cover_leaves,
+            census.separation_cap_hits,
+            census.ranges_separate_calls,
+            census.is_clear_calls,
+            census.classify_calls,
+            census.classify_rational_calls,
+            census.classify_retry_attempts,
+        )
+    }
+
+    /// TOPO-INTEGRATION-COST Phase 0: emits the run-level stage census (a no-op
+    /// with the trace off, so the production path allocates nothing).
+    pub fn emit_phase0_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_phase0_diag(&phase0_census()));
     }
 
     /// The hierarchy-cache entry cap (the number of distinct patch sets whose
@@ -12798,6 +12962,26 @@ pub mod membership {
         patches: &[VolumeRow],
         seed: u64,
     ) -> MembershipCertificate {
+        let started = std::time::Instant::now();
+        let certificate = classify_point_inner(point, direction, patches, seed);
+        phase0_mut(|census| {
+            census.classify_point_ns = census
+                .classify_point_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.classify_calls = census.classify_calls.saturating_add(1);
+            census.classify_retry_attempts = census
+                .classify_retry_attempts
+                .saturating_add(certificate.attempts as u64);
+        });
+        certificate
+    }
+
+    fn classify_point_inner(
+        point: [f64; 3],
+        direction: [f64; 3],
+        patches: &[VolumeRow],
+        seed: u64,
+    ) -> MembershipCertificate {
         let trace_id = super::CLASSIFY_TRACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if trace_id % 2000 == 0 {
             super::look_trace(&format!(
@@ -13329,6 +13513,9 @@ pub mod membership {
         patch: &Patch,
         cell: &ParamCell,
     ) -> Result<crate::facade::FluxCert, BooleanVolumeRefusal> {
+        let _phase0 = Phase0Timer::new(|census, ns| {
+            census.cell_flux_ns = census.cell_flux_ns.saturating_add(ns);
+        });
         if patch.orientation != 1.0 && patch.orientation != -1.0 {
             return Err(BooleanVolumeRefusal::NonRegularPatch);
         }
@@ -15080,6 +15267,26 @@ pub mod membership {
         patches: &[VolumeRow],
         seed: u64,
     ) -> MembershipCertificate {
+        let started = std::time::Instant::now();
+        let certificate = classify_point_rational_inner(point, direction, patches, seed);
+        phase0_mut(|census| {
+            census.classify_rational_ns = census
+                .classify_rational_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.classify_rational_calls = census.classify_rational_calls.saturating_add(1);
+            census.classify_retry_attempts = census
+                .classify_retry_attempts
+                .saturating_add(certificate.attempts as u64);
+        });
+        certificate
+    }
+
+    fn classify_point_rational_inner(
+        point: [f64; 3],
+        direction: [f64; 3],
+        patches: &[VolumeRow],
+        seed: u64,
+    ) -> MembershipCertificate {
         let indeterminate = |attempts: usize, refusal: MembershipRefusal| MembershipCertificate {
             verdict: MembershipVerdict::Indeterminate,
             attempts,
@@ -15425,9 +15632,19 @@ pub mod membership {
     /// disjoint by a coordinate-range exclusion (theory eq. 11, the
     /// control-hull min/max superset bracket).
     fn ranges_separate(a: &Patch, ac: &ParamCell, b: &Patch, bc: &ParamCell) -> bool {
+        let started = std::time::Instant::now();
         let (alo, ahi) = control_range(a, ac);
         let (blo, bhi) = control_range(b, bc);
-        (0..3).any(|k| ahi[k] < blo[k] || bhi[k] < alo[k])
+        let restriction_ns = started.elapsed().as_nanos() as u64;
+        let separated = (0..3).any(|k| ahi[k] < blo[k] || bhi[k] < alo[k]);
+        phase0_mut(|census| {
+            census.ranges_separate_ns = census
+                .ranges_separate_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.restriction_ns = census.restriction_ns.saturating_add(restriction_ns);
+            census.ranges_separate_calls = census.ranges_separate_calls.saturating_add(1);
+        });
+        separated
     }
 
     /// Whether `q`'s image can meet `p`'s image over `pc`, by recursive
@@ -15451,6 +15668,11 @@ pub mod membership {
             }
             if depth >= separation_depth || qc.diameter() <= pdiam || explored >= SEPARATION_BOX_CAP
             {
+                if explored >= SEPARATION_BOX_CAP {
+                    phase0_mut(|census| {
+                        census.separation_cap_hits = census.separation_cap_hits.saturating_add(1);
+                    });
+                }
                 return Ok(true);
             }
             explored += 1;
@@ -15469,12 +15691,22 @@ pub mod membership {
         others: &[Patch],
         separation_depth: u32,
     ) -> Result<bool, MembershipRefusal> {
-        for q in others {
-            if q_has_contact(p, pc, q, separation_depth)? {
-                return Ok(false);
+        let started = std::time::Instant::now();
+        let outcome = (|| -> Result<bool, MembershipRefusal> {
+            for q in others {
+                if q_has_contact(p, pc, q, separation_depth)? {
+                    return Ok(false);
+                }
             }
-        }
-        Ok(true)
+            Ok(true)
+        })();
+        phase0_mut(|census| {
+            census.is_clear_ns = census
+                .is_clear_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.is_clear_calls = census.is_clear_calls.saturating_add(1);
+        });
+        outcome
     }
 
     /// The contact cover of `p` against `others`: the parameter cells whose
@@ -15485,21 +15717,35 @@ pub mod membership {
         others: &[Patch],
         depth: u32,
     ) -> Result<Vec<ParamCell>, MembershipRefusal> {
-        let mut cover = Vec::new();
-        let mut stack: Vec<(ParamCell, u32)> = vec![(ParamCell::unit(), 0)];
-        while let Some((cell, d)) = stack.pop() {
-            if is_clear(p, &cell, others, COVER_SEPARATION_DEPTH)? {
-                continue;
+        let started = std::time::Instant::now();
+        let outcome = (|| -> Result<Vec<ParamCell>, MembershipRefusal> {
+            let mut cover = Vec::new();
+            let mut stack: Vec<(ParamCell, u32)> = vec![(ParamCell::unit(), 0)];
+            while let Some((cell, d)) = stack.pop() {
+                phase0_mut(|census| {
+                    census.cover_cells = census.cover_cells.saturating_add(1);
+                });
+                if is_clear(p, &cell, others, COVER_SEPARATION_DEPTH)? {
+                    continue;
+                }
+                if d >= depth {
+                    cover.push(cell);
+                    continue;
+                }
+                let (c0, c1) = cell.split();
+                stack.push((c0, d + 1));
+                stack.push((c1, d + 1));
             }
-            if d >= depth {
-                cover.push(cell);
-                continue;
-            }
-            let (c0, c1) = cell.split();
-            stack.push((c0, d + 1));
-            stack.push((c1, d + 1));
-        }
-        Ok(cover)
+            Ok(cover)
+        })();
+        let leaves = outcome.as_ref().map_or(0, |cover| cover.len() as u64);
+        phase0_mut(|census| {
+            census.cover_ns = census
+                .cover_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.cover_leaves = census.cover_leaves.saturating_add(leaves);
+        });
+        outcome
     }
 
     /// The public contact-cover entry (method item 2): the parameter cells of
@@ -15717,6 +15963,9 @@ pub mod membership {
         primary_route: MembershipRoute,
         witness: &mut dyn FnMut([f64; 3], MembershipRoute) -> MembershipVerdict,
     ) -> Result<(f64, f64), BooleanVolumeRefusal> {
+        let _phase0 = Phase0Timer::new(|census, ns| {
+            census.escalation_ns = census.escalation_ns.saturating_add(ns);
+        });
         let alternate_route = match primary_route {
             MembershipRoute::Unit => MembershipRoute::Rational,
             MembershipRoute::Rational => MembershipRoute::Unit,
@@ -15856,6 +16105,9 @@ pub mod membership {
         options: &BooleanVolumeOptions,
         admit_rational: bool,
     ) -> Result<(f64, f64), BooleanVolumeRefusal> {
+        let _phase0 = Phase0Timer::new(|census, ns| {
+            census.clear_flux_ns = census.clear_flux_ns.saturating_add(ns);
+        });
         let primary_route = if admit_rational {
             MembershipRoute::Rational
         } else {
@@ -24528,6 +24780,8 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     self::membership::emit_membership_escalation_summary();
     // TOPO-ADM-WIRE-1 Phase 2: the run-level cover-work budget census.
     self::membership::emit_cover_work_summary();
+    // TOPO-INTEGRATION-COST Phase 0: the admission stage timer/counter census.
+    self::membership::emit_phase0_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
