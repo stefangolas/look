@@ -5775,6 +5775,7 @@ fn reset_cache_counters() {
     self::membership::reset_cache_stats();
     self::membership::reset_membership_emit_counters();
     self::membership::reset_membership_escalation_census();
+    self::membership::reset_region_witness_census();
     self::membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
@@ -16745,6 +16746,465 @@ pub mod membership {
         outcome
     }
 
+    // =======================================================================
+    // TOPO-ATLAS-A2 -- region witnessing in parameter space (contact-atlas
+    // Parts VII-IX). Membership is a region property, not a cell property
+    // (Theorem 11): one witness per connected component of the certified clear
+    // union suffices (Cor 11.1), and labels propagate across regular contact
+    // arcs by the XOR relation (Cor 13.1).
+    // =======================================================================
+
+    /// TOPO-ATLAS-A2: the run-level region-witness census. It is emitted on its
+    /// own `region_witness_diag` line so the landed `cover_phase0_diag`
+    /// exact-key convention (lp_topo_integration_cost) is untouched. Every key
+    /// is an exact counter, so the door driver's bit-identity gate applies.
+    #[derive(Debug, Clone, PartialEq, Default, Serialize)]
+    pub struct RegionWitnessCensus {
+        /// Fresh membership witnesses run by the region path (one per
+        /// discovered connected component).
+        pub witness_calls_total: u64,
+        /// Connected components of the certified clear union discovered.
+        pub regions: u64,
+        /// Clear cells whose membership was propagated from an already
+        /// witnessed edge-adjacent region (no fresh witness).
+        pub propagated_labels: u64,
+        /// Clear cells whose component representative was Indeterminate and
+        /// which were delegated to the landed per-cell escalation ladder.
+        pub per_cell_fallback_calls: u64,
+    }
+
+    thread_local! {
+        /// TOPO-ATLAS-A2: the run-level region-witness accumulators.
+        static REGION_WITNESS: RefCell<RegionWitnessCensus> =
+            const { RefCell::new(RegionWitnessCensus {
+                witness_calls_total: 0,
+                regions: 0,
+                propagated_labels: 0,
+                per_cell_fallback_calls: 0,
+            }) };
+    }
+
+    /// TOPO-ATLAS-A2: resets the run-level region-witness census.
+    pub fn reset_region_witness_census() {
+        REGION_WITNESS.with(|cell| *cell.borrow_mut() = RegionWitnessCensus::default());
+    }
+
+    /// TOPO-ATLAS-A2: the current run's region-witness census.
+    pub fn region_witness_census() -> RegionWitnessCensus {
+        REGION_WITNESS.with(|cell| cell.borrow().clone())
+    }
+
+    /// TOPO-ATLAS-A2: read-modify-write one region-witness accumulator.
+    fn region_witness_mut<F: FnOnce(&mut RegionWitnessCensus)>(f: F) {
+        REGION_WITNESS.with(|cell| f(&mut cell.borrow_mut()));
+    }
+
+    /// TOPO-ATLAS-A2: renders the region-witness census as the
+    /// `region_witness_diag ...` trace body.
+    pub fn format_region_witness_diag(census: &RegionWitnessCensus) -> String {
+        format!(
+            "region_witness_diag witness_calls_total={} regions={} propagated_labels={} per_cell_fallback_calls={}",
+            census.witness_calls_total,
+            census.regions,
+            census.propagated_labels,
+            census.per_cell_fallback_calls,
+        )
+    }
+
+    /// TOPO-ATLAS-A2: emits the run-level region-witness census (a no-op with
+    /// the trace off, so the production path allocates nothing).
+    pub fn emit_region_witness_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_region_witness_diag(&region_witness_census()));
+    }
+
+    /// TOPO-ATLAS-A2: whether two closed dyadic parameter cells share a
+    /// positive-length boundary edge. Corner-only (measure-zero) contact is
+    /// NOT adjacency: a contact curve can pass through the shared corner, so
+    /// membership is not guaranteed constant across it (Theorem 11 needs a
+    /// connected clear subset).
+    pub fn dyadic_edge_adjacent(a: &ParamCell, b: &ParamCell) -> bool {
+        let u_overlap = a.u_lo < b.u_hi && b.u_lo < a.u_hi;
+        let v_overlap = a.v_lo < b.v_hi && b.v_lo < a.v_hi;
+        let u_touch = a.u_hi == b.u_lo || b.u_hi == a.u_lo;
+        let v_touch = a.v_hi == b.v_lo || b.v_hi == a.v_lo;
+        (u_touch && v_overlap) || (v_touch && u_overlap)
+    }
+
+    /// TOPO-ATLAS-A2: the canonical total order of one parameter cell (the
+    /// dyadic address order for cells with non-negative bounds; `f64::to_bits`
+    /// is monotone on the non-negative range the unit square uses).
+    fn cell_address_key(cell: &ParamCell) -> (u64, u64, u64, u64) {
+        (
+            cell.u_lo.to_bits(),
+            cell.v_lo.to_bits(),
+            cell.u_hi.to_bits(),
+            cell.v_hi.to_bits(),
+        )
+    }
+
+    /// TOPO-ATLAS-A2: the connected components of a clear-cell set under dyadic
+    /// edge adjacency, each a list of input indices sorted by canonical
+    /// address. The component order is canonical (by minimum address), so the
+    /// partition is invariant to the input order (Lemma 2.2/4.3 determinism).
+    pub fn clear_region_components(cells: &[ParamCell]) -> Vec<Vec<usize>> {
+        let n = cells.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        // Positions sorted by canonical address; the sorted order is the
+        // canonical tie-break for the union-by-min forest.
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&i, &j| cell_address_key(&cells[i]).cmp(&cell_address_key(&cells[j])));
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn find(parent: &mut [usize], mut x: usize) -> usize {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        }
+        for a in 0..n {
+            for b in (a + 1)..n {
+                if dyadic_edge_adjacent(&cells[order[a]], &cells[order[b]]) {
+                    let ra = find(&mut parent, a);
+                    let rb = find(&mut parent, b);
+                    if ra != rb {
+                        let (lo, hi) = if ra < rb { (ra, rb) } else { (rb, ra) };
+                        parent[hi] = lo;
+                    }
+                }
+            }
+        }
+        let mut by_root: std::collections::BTreeMap<usize, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for pos in 0..n {
+            let root = find(&mut parent, pos);
+            by_root.entry(root).or_default().push(order[pos]);
+        }
+        by_root.into_values().collect()
+    }
+
+    /// TOPO-ATLAS-A2: witnesses a certified clear union with one oracle call
+    /// per connected component (Cor 11.1). `witness(point)` is the landed
+    /// membership oracle at a parameter point; `cell_flux(cell)` is the exact
+    /// flux bracket of one clear cell; `fallback(cell)` is the landed per-cell
+    /// escalation ladder, invoked for every member of a component whose
+    /// representative witness is Indeterminate (Cor 2.1 invariance).
+    pub fn witness_clear_region_flux<W, C, F>(
+        cells: &[ParamCell],
+        witness: &mut W,
+        cell_flux: &mut C,
+        fallback: &mut F,
+    ) -> Result<(f64, f64), BooleanVolumeRefusal>
+    where
+        W: FnMut([f64; 2]) -> MembershipVerdict,
+        C: FnMut(&ParamCell) -> Result<(f64, f64), BooleanVolumeRefusal>,
+        F: FnMut(&ParamCell) -> Result<(f64, f64), BooleanVolumeRefusal>,
+    {
+        let components = clear_region_components(cells);
+        let mut lo = 0.0f64;
+        let mut hi = 0.0f64;
+        for component in &components {
+            region_witness_mut(|census| {
+                census.witness_calls_total = census.witness_calls_total.saturating_add(1);
+                census.regions = census.regions.saturating_add(1);
+            });
+            let representative = component.first().copied().unwrap_or(0);
+            let cell = &cells[representative];
+            let u = 0.5 * (cell.u_lo + cell.u_hi);
+            let v = 0.5 * (cell.v_lo + cell.v_hi);
+            match witness([u, v]) {
+                MembershipVerdict::Inside => {
+                    for &index in component {
+                        let (clo, chi) = cell_flux(&cells[index])?;
+                        lo += clo;
+                        hi += chi;
+                    }
+                }
+                MembershipVerdict::Outside => {}
+                MembershipVerdict::Indeterminate => {
+                    for &index in component {
+                        region_witness_mut(|census| {
+                            census.per_cell_fallback_calls =
+                                census.per_cell_fallback_calls.saturating_add(1);
+                        });
+                        let (clo, chi) = fallback(&cells[index])?;
+                        lo += clo;
+                        hi += chi;
+                    }
+                }
+            }
+        }
+        Ok((lo, hi))
+    }
+
+    /// TOPO-ATLAS-A2: the side relation across one certified regular contact
+    /// arc (Theorem 13). `Opposite` is the generic transversal case (the two
+    /// adjacent regions lie on opposite sides of the boundary).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum RegionSide {
+        /// The two adjacent regions have the same membership.
+        Same,
+        /// The two adjacent regions have opposite membership.
+        Opposite,
+    }
+
+    /// TOPO-ATLAS-A2: the certified side relation across a transversal contact
+    /// of two oriented surfaces (the gate's certified minor sign, Theorem 13).
+    /// The contact tangent is `n_a x n_b`; a strictly nonzero cross product is
+    /// the certified transverse sign and yields `Opposite`. A tangency
+    /// (parallel normals) certifies nothing and returns `None`.
+    pub fn transversal_side_relation(normal_a: [f64; 3], normal_b: [f64; 3]) -> Option<RegionSide> {
+        let cross = [
+            normal_a[1] * normal_b[2] - normal_a[2] * normal_b[1],
+            normal_a[2] * normal_b[0] - normal_a[0] * normal_b[2],
+            normal_a[0] * normal_b[1] - normal_a[1] * normal_b[0],
+        ];
+        let norm = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+        if norm > 0.0 && norm.is_finite() {
+            Some(RegionSide::Opposite)
+        } else {
+            None
+        }
+    }
+
+    /// TOPO-ATLAS-A2: propagates region membership labels across the region-
+    /// adjacency graph by a parity (XOR) union-find (Cor 13.1). `edges` carry
+    /// the certified side relation of a regular contact arc; `seeds` fix the
+    /// directly witnessed label of some regions. Returns, per region, the
+    /// propagated label (`None` when no seed reaches it). The non-seed labels
+    /// assigned are charged to `propagated_labels`.
+    pub fn propagate_region_labels(
+        region_count: usize,
+        edges: &[(usize, usize, RegionSide)],
+        seeds: &[(usize, MembershipVerdict)],
+    ) -> Vec<Option<MembershipVerdict>> {
+        let mut parent: Vec<usize> = (0..region_count).collect();
+        let mut parity: Vec<u8> = vec![0; region_count];
+        fn find_root(parent: &[usize], parity: &[u8], mut x: usize) -> (usize, u8) {
+            let mut p = 0u8;
+            while parent[x] != x {
+                p ^= parity[x];
+                x = parent[x];
+            }
+            (x, p)
+        }
+        for &(a, b, side) in edges {
+            if a >= region_count || b >= region_count {
+                continue;
+            }
+            let (ra, pa) = find_root(&parent, &parity, a);
+            let (rb, pb) = find_root(&parent, &parity, b);
+            if ra == rb {
+                continue;
+            }
+            let rel = match side {
+                RegionSide::Same => 0u8,
+                RegionSide::Opposite => 1u8,
+            };
+            let (lo, hi) = if ra < rb { (ra, rb) } else { (rb, ra) };
+            parent[hi] = lo;
+            // label[hi] xor label[lo] = rel xor pa xor pb (symmetric in lo/hi).
+            parity[hi] = rel ^ pa ^ pb;
+        }
+        // Resolve every seed to its root's label bit.
+        let mut root_bit: Vec<Option<bool>> = vec![None; region_count];
+        for &(index, verdict) in seeds {
+            if index >= region_count {
+                continue;
+            }
+            let bit = match verdict {
+                MembershipVerdict::Inside => false,
+                MembershipVerdict::Outside => true,
+                MembershipVerdict::Indeterminate => continue,
+            };
+            let (root, p) = find_root(&parent, &parity, index);
+            let value = bit ^ (p != 0);
+            if root_bit[root].is_none() {
+                root_bit[root] = Some(value);
+            }
+        }
+        let mut result: Vec<Option<MembershipVerdict>> = vec![None; region_count];
+        let mut seed_flags: Vec<bool> = vec![false; region_count];
+        for &(index, _) in seeds {
+            if index < region_count {
+                seed_flags[index] = true;
+            }
+        }
+        let mut propagated = 0u64;
+        for index in 0..region_count {
+            let (root, p) = find_root(&parent, &parity, index);
+            if let Some(value) = root_bit[root] {
+                let bit = value ^ (p != 0);
+                result[index] = Some(if bit {
+                    MembershipVerdict::Outside
+                } else {
+                    MembershipVerdict::Inside
+                });
+                if !seed_flags[index] {
+                    propagated = propagated.saturating_add(1);
+                }
+            }
+        }
+        region_witness_mut(|census| {
+            census.propagated_labels = census.propagated_labels.saturating_add(propagated);
+        });
+        result
+    }
+
+    /// TOPO-ATLAS-A2: the certified clear-union flux of one patch, witnessed
+    /// once per connected component. `cells` must be certified clear (each
+    /// disjoint from every opposing boundary). The primary witness follows the
+    /// caller's admitted route; an Indeterminate component representative
+    /// delegates every member to the landed per-cell `clear_flux` ladder.
+    pub fn clear_union_flux_regions(
+        patch: &Patch,
+        cells: &[ParamCell],
+        others_rows: &[VolumeRow],
+        options: &BooleanVolumeOptions,
+        admit_rational: bool,
+    ) -> Result<(f64, f64), BooleanVolumeRefusal> {
+        let seed = options.classify_seed;
+        let mut witness = |point: [f64; 2]| -> MembershipVerdict {
+            let world = patch_eval(patch, point[0], point[1]);
+            if admit_rational {
+                classify_point_rational(world, MEMBERSHIP_ESCALATION_DIRECTION, others_rows, seed)
+                    .verdict
+            } else {
+                classify_point(world, MEMBERSHIP_ESCALATION_DIRECTION, others_rows, seed).verdict
+            }
+        };
+        let mut cell_flux = |cell: &ParamCell| -> Result<(f64, f64), BooleanVolumeRefusal> {
+            let cert = cell_flux_certified(patch, cell)?;
+            Ok(cert.bracket())
+        };
+        let mut fallback = |cell: &ParamCell| -> Result<(f64, f64), BooleanVolumeRefusal> {
+            clear_flux(patch, cell, others_rows, options, admit_rational)
+        };
+        witness_clear_region_flux(cells, &mut witness, &mut cell_flux, &mut fallback)
+    }
+
+    /// TOPO-ATLAS-A2: the four boundary-edge keys of one dyadic cell. Vertical
+    /// edges are `(0, u, v_lo, v_hi)`; horizontal edges are
+    /// `(1, v, u_lo, u_hi)`. The keys are exact (`f64::to_bits`), so a match is
+    /// a geometric identity, never a hash collision.
+    fn cell_edge_keys(cell: &ParamCell) -> [(u8, u64, u64, u64); 4] {
+        [
+            (
+                0,
+                cell.u_lo.to_bits(),
+                cell.v_lo.to_bits(),
+                cell.v_hi.to_bits(),
+            ),
+            (
+                0,
+                cell.u_hi.to_bits(),
+                cell.v_lo.to_bits(),
+                cell.v_hi.to_bits(),
+            ),
+            (
+                1,
+                cell.v_lo.to_bits(),
+                cell.u_lo.to_bits(),
+                cell.u_hi.to_bits(),
+            ),
+            (
+                1,
+                cell.v_hi.to_bits(),
+                cell.u_lo.to_bits(),
+                cell.u_hi.to_bits(),
+            ),
+        ]
+    }
+
+    /// TOPO-ATLAS-A2: the per-patch online clear-region label cache. A clear
+    /// cell that shares an exact dyadic boundary edge with a cell already in
+    /// the cache lies in the same connected component of the certified clear
+    /// union, so the cached component verdict applies (Theorems 11-12).
+    #[derive(Default)]
+    struct ClearRegionCache {
+        /// Boundary edge key -> verdict slot.
+        edges: std::collections::HashMap<(u8, u64, u64, u64), usize>,
+        /// The certified verdict of each discovered clear component.
+        verdicts: Vec<MembershipVerdict>,
+    }
+
+    /// TOPO-ATLAS-A2: one clear cell's flux through the per-patch online region
+    /// cache. A cell edge-adjacent to an already-witnessed component reuses
+    /// that component's certified verdict with no fresh witness
+    /// (`propagated_labels`); an unmatched cell runs one fresh witness and
+    /// opens a component (`witness_calls_total`/`regions`); an Indeterminate
+    /// cell delegates to the landed `clear_flux` ladder
+    /// (`per_cell_fallback_calls`). Exact same-depth dyadic edges are matched;
+    /// a cross-depth or partially-overlapping edge simply costs one extra
+    /// witness (degraded but sound). `clear_flux_verdict` returns the identical
+    /// bracket the landed `clear_flux` produces for the same verdict.
+    fn region_cache_clear_flux(
+        p: &Patch,
+        cell: &ParamCell,
+        cache: &mut ClearRegionCache,
+        others_rows: &[VolumeRow],
+        options: &BooleanVolumeOptions,
+        admit_rational: bool,
+    ) -> Result<(f64, f64), BooleanVolumeRefusal> {
+        let keys = cell_edge_keys(cell);
+        let mut reused: Option<usize> = None;
+        for key in keys {
+            if let Some(&slot) = cache.edges.get(&key) {
+                if let Some(&verdict) = cache.verdicts.get(slot) {
+                    if verdict != MembershipVerdict::Indeterminate {
+                        reused = Some(slot);
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(slot) = reused {
+            // Extend the component's edge frontier so the reuse is transitive:
+            // a later cell adjacent only to this one must still find the slot.
+            for key in keys {
+                cache.edges.entry(key).or_insert(slot);
+            }
+            let verdict = cache.verdicts[slot];
+            region_witness_mut(|census| {
+                census.propagated_labels = census.propagated_labels.saturating_add(1);
+            });
+            return clear_flux_verdict(p, cell, verdict);
+        }
+        let seed = options.classify_seed;
+        let u = 0.5 * (cell.u_lo + cell.u_hi);
+        let v = 0.5 * (cell.v_lo + cell.v_hi);
+        let point = patch_eval(p, u, v);
+        let verdict = if admit_rational {
+            classify_point_rational(point, MEMBERSHIP_ESCALATION_DIRECTION, others_rows, seed)
+                .verdict
+        } else {
+            classify_point(point, MEMBERSHIP_ESCALATION_DIRECTION, others_rows, seed).verdict
+        };
+        region_witness_mut(|census| {
+            census.witness_calls_total = census.witness_calls_total.saturating_add(1);
+        });
+        if verdict == MembershipVerdict::Indeterminate {
+            region_witness_mut(|census| {
+                census.per_cell_fallback_calls = census.per_cell_fallback_calls.saturating_add(1);
+            });
+            return clear_flux(p, cell, others_rows, options, admit_rational);
+        }
+        let slot = cache.verdicts.len();
+        cache.verdicts.push(verdict);
+        for key in keys {
+            cache.edges.entry(key).or_insert(slot);
+        }
+        region_witness_mut(|census| {
+            census.regions = census.regions.saturating_add(1);
+        });
+        clear_flux_verdict(p, cell, verdict)
+    }
+
     /// CT-100: the global greedy trace is a bounded diagnostic; the first
     /// `GREEDY_TRACE_CAP` refinement pops are recorded.
     const GREEDY_TRACE_CAP: usize = 64;
@@ -16806,6 +17266,12 @@ pub mod membership {
         let mut queue: Vec<GlobalCell> = Vec::new();
         let mut trace: Vec<[f64; 2]> = Vec::new();
         let mut next_id: u64 = 1;
+        // TOPO-ATLAS-A2: one online clear-region label cache per patch task.
+        // All clear cells of a patch are witnessed through it, so an
+        // edge-adjacent cell reuses its component's certified verdict.
+        let mut region_caches: Vec<ClearRegionCache> = (0..tasks.len())
+            .map(|_| ClearRegionCache::default())
+            .collect();
 
         // Seed the global queue with one residual per patch (its initial
         // bracket). A patch whose unit cell is clear contributes its exact flux
@@ -16822,8 +17288,14 @@ pub mod membership {
                     options.separation_depth,
                 )?
             {
-                let (lo, hi) =
-                    clear_flux(task.patch, &seed, task.others_rows, options, admit_rational)?;
+                let (lo, hi) = region_cache_clear_flux(
+                    task.patch,
+                    &seed,
+                    &mut region_caches[index],
+                    task.others_rows,
+                    options,
+                    admit_rational,
+                )?;
                 exact_lo += lo;
                 exact_hi += hi;
                 stats.clear_cells += 1;
@@ -16916,9 +17388,10 @@ pub mod membership {
                         options.separation_depth,
                     )?
                 {
-                    let (clo, chi) = clear_flux(
+                    let (clo, chi) = region_cache_clear_flux(
                         task.patch,
                         &child,
+                        &mut region_caches[item.task],
                         task.others_rows,
                         options,
                         admit_rational,
@@ -25424,6 +25897,8 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     self::membership::emit_cover_work_summary();
     // TOPO-INTEGRATION-COST Phase 0: the admission stage timer/counter census.
     self::membership::emit_phase0_summary();
+    // TOPO-ATLAS-A2: the run-level region-witness census (LOOK_TRACE only).
+    self::membership::emit_region_witness_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
