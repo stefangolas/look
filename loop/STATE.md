@@ -1,115 +1,102 @@
 # Autobuild loop - STATE
 
-Rewritten at the end of every session. The **volatile** part - everything
-from "Where we are" through "The parallelism picture" - is capped at ~120
-lines and must be rewritten each time. "Traps" and everything below it is
-**stable and accumulates**: entries are added when something costs a session
-and removed only when they stop being true, never for length. If you are
-picking this up cold, read **this file, then
-[`loop/ORCHESTRATOR.md`](ORCHESTRATOR.md)` for how to run the loop, then
-`python loop/slot_status.py`** - nothing else.
+Rewritten at session end 2026-09-26 ~08:30Z for handoff. Read this file, then
+`loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD fc374169 on
+integration/kernel-bg. Operator runner remains DISABLED (`loop/RUNNER_DISABLED`);
+the main session owns the loop.
 
-Updated 2026-09-25 ~09:00Z, main session, cold pickup after the abrupt close
-(HEAD 394c9c68 on integration/kernel-bg). The operator runner remains
-DISABLED (`loop/RUNNER_DISABLED` present, per owner directive 2026-09-25
-~00:20Z; committed so restarts cannot re-arm it). The MAIN SESSION owns the
-operator loop.
+### Session 61 continuation (2026-09-25/26, the overnight admission sprint) - state at handoff
 
-### [main session 2026-09-25T~09:00Z] cold pickup: both ladder packets RUNNING, one 9.4-h wedge self-recovered
+**LANDINGS THIS SESSION (all merged to integration/kernel-bg):**
+- TOPO-T3-D (fold-direction ladder, 786 LOC) - merge b21c10ec.
+- TOPO-PROBE-3 (admission-envelope probe; BRANCH VERDICT: **wiring-gap**) - merge d22cd424.
+- TOPO-GATE-BUDGETS (computed per-pair r*, adaptive budgets) - merge 72881d5b. **THE
+  COMPLETENESS MILESTONE: gate residual 6 -> 0** (the six hard pairs close).
+- TOPO-ADM-WIRE-1 phases 1+2 (membership escalation ladder + computed cover-work
+  budget replacing fixed MAX_WORK) - merge 50863656. Its premise was falsified
+  TWICE by live runs (cover budget, then integration cost) - both honest SPEC_GAPs,
+  adjudicated and recorded.
+- TOPO-E4-A12-LEAF (e4 entry wire + Rolle ladder; collapsed packet, phase-gated
+  commits) - merge 6d647862. Additive API at gate_residual 0.
+- TOPO-INTEGRATION-COST Phase 0 (stage timers; premise falsified: cover is 11%,
+  NOT the cost) + Phase 1 (parse-once WITNESS_PARSE_CACHE, 9,189 parses/run saved)
+  - merges 97b640b6, 32d265db. **OVERCLAIM_CORRECTED**: outcome string said
+  ACCEPTANCE_MET; the refusal payload is identical to baseline - the acceptance is
+  NOT met and transfers onward.
+- TOPO-ATLAS-A1 (persistent candidate frontier + stack-array nets) - merge
+  e7326adf. Wall 229.0 -> 188.7s (~18%). **Fitness PARTIAL**: the falsifying
+  counter (ranges_separate_calls < 5e6) is trace-only, NOT in the census summary -
+  open item; harness gap booked (falsifying counters must be census-summary fields).
+- TOPO-WITNESS-W2 (projected-hull ray hierarchy) - mechanism merged; fitness
+  counter (projected_hull_exclusions) reads at the next census.
 
-- **Board (measured):** HEAD 394c9c68. slot 3 RUNNING `TOPO-PROBE-3`
-  attempt 0001, pid 30376 - the watchdog killed its wedged first spawn at
-  08:48 local (events stagnant 33765 s) and redispatched fresh (restart
-  1/3); events fresh, healthy. slot 10 RUNNING `TOPO-T3-D` attempt 0001,
-  pid 36412: slot_status read DEAD? at ~08:52 with events 562 min old, but
-  the worker SELF-RECOVERED from the ~9.4-hour provider wedge before any
-  intervention - it committed ac339de9 ("TOPO-T3-D: directional d for the
-  fold leaf") and is actively running anchor checks (~199k tokens
-  context). DO NOT reset or redispatch either slot.
-- **Landed since the last STATE rewrite (00:22Z):** `TOPO-T3-P2-G1`
-  adjudicated ACCEPTED and LANDED (merge 02440743; ledger row + registry
-  DONE + RESULT filed, bookkeeping commit 43163763). Acceptance: monocoque
-  bit-identical 2 runs, R-leaves 6->6, fold_leaves=0 at the landed
-  certificate scale - the residual is the budget/radius layer
-  (TOPO-GATE-BUDGETS). S1-DODGE and E4-FLOATARM are DONE in the registry
-  (landed earlier in the night).
-- **Ladder:** TOPO-PROBE-3 (running, slot 3) + TOPO-T3-D (running, slot
-  10) -> TOPO-GATE-BUDGETS, TOPO-E4-ENTRY, TOPO-A12-ROLLE (all READY, all
-  write-set serialized on characteristic.rs / the spec doc). Dispatch each
-  only when the running pair lands and its write set frees.
-- **Adjudication rules (unchanged, load-bearing):** a SPEC_GAP on an
-  evaluator-bug / control-data-degenerate verdict is CORRECT - escalate,
-  never force. Verify the done-when artifacts exist IN THE COMMIT; never
-  trust the RESULT outcome string. Anchors are re-measured at every
-  dispatch (two re-scopes were needed for PROBE-3 itself: commits
-  2325c049, 394c9c68).
+**THEORY LANDMARK:** two owner-authored theory programs archived and verified:
+`docs/ADMISSION_WITNESS_REDUCTION_THEORY.md` and
+`docs/CONTACT_ATLAS_ADMISSION_THEORY.md` (+ build specs for both, all waves
+packetized: A1-A5, W2, PAR-1 registered in PACKETS.jsonl). The addenda (committed)
+settle the open problems: **O1 refuted** (relative-width criterion ill-posed on
+sign-straddling cells - the measured 2.0 was the diagnostic; ABSOLUTE budget
+sum w_i <= eps*|V| replaces it), **O1' PROVED for P1** (the volume functional
+bypasses per-cell flux via T14 boundary integrals - **the P6 flux-gap decision
+dissolves for the volume** once A4 stage 2 lands), **O2 settled** (explicit
+tau-uniform preconditioner bound + rotation counterexample), **O3 PROVED**
+(certified transversality with quantitative margin replaces the sampled
+sigma_min - fixture mandated), **O4 corrected** (exact summation required; the
+W4 ULP debt is container-order + reduction-tree order), **O5 sandwich-mesh
+contract** written for MONO-10.
 
-## HANDLE FIRST (in order)
+**BOARD AT HANDOFF:**
+- slot 6: TOPO-ATLAS-A2 (region witnessing) FINISHED - commit b83656fa, outcome
+  LANDED_EXACT_SCOPE_REGION_WITNESSING - **NEEDS ADJUDICATION/MERGE** (next pass).
+- slot 10: TOPO-WITNESS-W2 attempt 2 FINISHED (redundant duplicate of the landed
+  slot-5 mechanism; its changed=1 delta needs a diff-check before discarding).
+- slots 3/4: stale pre-supersession residue (E4-ENTRY/A12-ROLLE) - reset when
+  touched.
+- READY + dispatchable after A2's merge: TOPO-PAR-1 (parallelism; adopt the
+  addendum's exactly-rounded summation for the volume aggregation), TOPO-ATLAS-A3
+  (graph boxes; carries the O2 pre-continuation check + CERTIFICATE_MAPPING entry),
+  TOPO-ATLAS-A4 stage 1 (tubes), then A4 stage 2 + A5 (composition + the
+  twice-transferred acceptance census: row admits within 600s OR certified-
+  different witness payload).
 
-1. **Two workers live: TOPO-PROBE-3 (slot 3) and TOPO-T3-D (slot 10).**
-   Poll `python loop/slot_status.py` (snapshot only, never wait). On a
-   RESULT: adjudicate, merge --no-ff into integration/kernel-bg, do the
-   ledger + registry + loop/results bookkeeping, then dispatch the next
-   READY row the same pass.
-2. **TOPO-PROBE-3's REPORT.md BRANCH VERDICTS route the whole ladder**
-   (evaluator-bug / control-data-degenerate / sane / dodge-failure classes
-   on the residual hard pairs D1-D5).
-3. **TOPO-GATE-BUDGETS is the booked follow-up from the T3-P2-G1 landing**
-   (R-leaves 6->6, fold_leaves=0 at landed scale: the residual is
-   certificate budget/radius territory).
-4. **Provider wedges: the 20-30-min silent-hang pattern extends to
-   MULTI-HOUR.** The T3-D wedge ran ~9.4 h and self-recovered with zero
-   work lost. Before ANY kill/reset on a slot: confirm the whole process
-   tree is dead (cmd shim -> opencode -> children), check events.jsonl
-   SIZE GROWTH across two polls, and read the wt's git log - slot_status
-   staleness is computed at poll time and can mislabel a slot that just
-   self-recovered.
-5. **Watchdog CRITICAL (parked, not critical path):** slots 4 and 7
-   restart budgets exhausted (LP-S1-MEASUREMENT-SHIM,
-   LP-DIAG-2-STACK-SAMPLER) - deliberately left for the orchestrator.
-6. **Monocoque status (measured, TOPO-GATE-1-ACCEPT.json + the T3-P2-G1
-   in-commit acceptance):** 12/18 hard pairs close <= 3.4 s; 6 pairs
-   (89/105/108/119/144/147) remain at 69-126 s with 95% dovetail interval
-   exhaustion and zero float proposals; 89/119 were never consulted by the
-   gate (nodes=0). The T3/P2/F2/G1 certificate upgrades are now landed;
-   the residual pairs need the budget/radius layer. "Monocoque renders"
-   still needs the admission-layer packet.
+**THE REMAINING PROGRAM (to monocoque rendering): ~3,500-5,500 LOC, 4-6
+landings**: A2 merge -> PAR-1 + A3 (+A4s1) -> A4s2 -> A5 census. The flux-gap
+packet is DISSOLVED by O1' (conditional on A4 stage 2); MONO-10's contract is
+written (sandwich meshes). After that: executor binding + timing + vendor waves.
 
-## Where we are
+**TRAPS PAID THIS SESSION (new, in addition to the accumulated doctrine below):**
+1. **PowerShell `>` redirection writes UTF-16** - it corrupted temp files for
+   git merge-file ("binary files") and a broken Copy-Item chain committed a
+   **0-byte bd_bridge.rs** to a merge commit. Recovery: byte-safe blob
+   extraction via python subprocess + `git merge-file --union`, 3-way over the
+   common ancestor, verified by blob size + marker count + detached compile.
+   RULE: never route git blob content through PowerShell redirection; extract
+   via python/git plumbing.
+2. **Worker outcome strings over-claim** (third occurrence, upgraded): W2's
+   ACCEPTANCE_MET and A1's FITNESS_PASS were both partial. RULE (now booked):
+   every packet's falsifying counter must be a CENSUS-SUMMARY field, and the
+   adjudicator diffs the refusal payload (code + phase + witness + origin)
+   against baseline before believing any acceptance claim.
+3. **Subtraction-based stage attribution falsified three consecutive times**
+   (the 93-121s "witness residue" was actually refinement-loop range exclusion;
+   the 112M-unit integration completion never materialized). Direct per-stage
+   timers are the only authoritative source.
+4. **The resume reuses the slot's prior branch name** (TOPO-INTEGRATION-COST's
+   attempt landed on packet/TOPO-E4-A12-LEAF) - check which branch a finished
+   slot's commits actually sit on before merging.
+5. **The dispatcher treats a FINISHED slot's assignment as blocking** - after
+   adjudication, reset the slot explicitly (run_packet --reset with the NEXT
+   packet does archive+fork+dispatch in one step).
+6. **Host contention invalidates census timing** (2.1 GB free RAM -> ~10x
+   slowdown, 0xC0000409 aborts): the quiet-host check (seed stage timer vs
+   canonical ~61-75s) is mandatory before trusting any wall number; run 2 of
+   the Phase 1 census was discarded on it.
+7. **Legacy `git merge-file` binary detection**: python byte-safe temp files,
+   never PowerShell pipes (see trap 1).
 
-**TOPO-T3-P2-G1 LANDED** (merge 02440743): the fold leaf (T3), certified
-multi-crossing pairing (P2/P2-C), 2-face exclusion (F2), canonical face
-store / gluing report (G1/G2/G4), wired into the recursive certified gate;
-new suite lp_topo_t3_p2_g1 11 green. At the landed scale fold_leaves=0 and
-p2_pairings=0 - the machinery is in, the residual is certificate
-budget/radius territory (TOPO-GATE-BUDGETS, READY).
-
-**The certified-topology ladder context** (docs/RECURSIVE_TOPOLOGY_SPEC.md):
-|grad q| = O(100) everywhere while the Hessian eigenvalues of q span
-1e12..1e21 with NaNs; the PROBE family discriminates a patch_hessian
-evaluator defect vs genuinely degenerate control data (Theorem C:
-L ~ 1e21 => r* ~ 1e-20 => nothing certifies at any budget; L ~ 1e2 =>
-r* ~ 1e-2..-3 => 1e2..1e4 leaves). PROBE-3 runs the remaining
-discriminators; its BRANCH VERDICTS route GATE-BUDGETS / E4-ENTRY /
-A12-ROLLE.
-
-**The owner halt remains lifted in substance**; the 1.6 s per-pair figure
-is a PREDICTION (Theorem C / section 8 of the topology spec), not a gate.
-
-## Machine facts
-
-Sleep/hibernate DISABLED. Disk 14.1 GB free at pickup (below the 15 GB
-watch goal, above the 8 GB floor - check Get-PSDrive C before verifies).
-RAM: the commit ceiling is still binding; the AppXSvc leak persists
-(~2 GB, refuses restart) - the durable fix remains a reboot between slots,
-never mid-run. all-targets checks can die os error 1450 under parallel
-test-target codegen - lib checks + named test targets are the accepted
-bar. Worker model deepseek/deepseek-flash (never construct model IDs from
-memory; list the registry first). cargoq ping {ok:true, queued:0} at
-pickup; watchdog + heartbeat alive - verify pids on pickup; read
-watchdog.log ACTION lines before any manual dispatch. The operator runner
-(loop/operator_runner.ps1) remains DISABLED - re-enable only after it is
-fixed, by deleting loop/RUNNER_DISABLED.
+**HEALTH:** disk 25.0 GB free (janitor reclaimed 21 GB mid-session). cargoq
+alive. Watchdog/heartbeat alive. LP-W4-BASELINE-REANCHOR (the ULP debt) is now
+load-bearing for PAR-1's aggregation rules - book it alongside PAR-1.
 
 ## Traps paid THIS session (in addition to the doctrine above)
 
