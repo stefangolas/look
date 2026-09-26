@@ -1,32 +1,28 @@
-//! TOPO-INTEGRATION-COST required suite -- the Phase 0 admission-layer
-//! stage-cost instrumentation and the certification-preservation contracts.
+//! TOPO-INTEGRATION-COST required suite -- the Phase 0 admission-cost census.
 //!
-//! TOPO-INTEGRATION-COST Phase 0 adds a side-channel wall-clock census around
-//! the membership funnel: `cover_boxes`, `is_clear`, `classify_point` /
-//! `classify_point_rational`, `clear_flux` and the ADM-WIRE-1 escalation
-//! ladder, plus work counters. Every wall-clock key is `_us`-suffixed (the
-//! driver's wall-clock-exclusion convention). The packet's Phase 0 decision
-//! gate compares `cover_boxes` against the 600 s census ceiling; the measured
-//! monocoque table shows `cover_boxes` is a minority of the membership layer,
-//! so the gate fires and Phases 1-3 are re-scoped by the orchestrator. This
-//! suite pins the Phase 0 instrumentation surface and the preserved verdicts
-//! the later phases would have to keep identical:
+//! The packet's decision gate is measured, not argued: the admission layer's
+//! contact cover must be timed against the rest of the membership funnel and
+//! every timer key must carry the `_us` suffix (the driver's wall-clock-key
+//! convention, which excludes it from the bit-identity gate). This suite pins
+//! the Phase 0 instrumentation without touching a certificate:
 //!
-//! 1. `phase0_cost_census_resets_and_formats` -- the census resets to the
-//!    default and renders the `phase0_cost_diag` line with `_us`-suffixed
-//!    wall-clock keys.
-//! 2. `contact_cover_is_deterministic_and_certifies_separation` -- the cover
-//!    output is bit-identical across calls and a certified-clear pair yields
-//!    an empty cover (the work-saving fixture).
-//! 3. `clear_flux_certifies_a_clear_cell` -- a clear outside cell certifies
-//!    the landed `(0.0, 0.0)` bracket.
-//! 4. `clear_flux_refuses_when_every_rung_is_indeterminate` -- exhaustion of
-//!    the ADM-WIRE-1 ladder is the unchanged typed refusal.
+//! 1. `clear_cover_is_preserved_and_charged` -- the separated configuration
+//!    still certifies the empty cover (the case that certifies) while the stage
+//!    census charges the cover work.
+//! 2. `contact_cover_is_nonempty_for_coincident_patches` -- the contact case
+//!    still reports contact leaves (no cover verdict was changed).
+//! 3. `rational_cover_refusal_is_preserved` -- a non-unit weight row still
+//!    refuses typed `RationalWeights` (the case that must refuse) and the
+//!    refusal is charged to the census bookkeeping unchanged.
+//! 4. `phase0_counters_are_deterministic` -- two fired covers produce
+//!    bit-identical work counters.
+//! 5. `phase0_timers_are_us_suffixed` -- every emitted timer key ends in `_us`.
+//! 6. `classify_point_census_tracks_attempts` -- the witness wrapper records one
+//!    call per certificate and the certificate's own retry count.
 //!
-//! `bd_bridge` is a private module of the `truck123d` library and `lib.rs` is
-//! outside this packet's `write_allow`, so the suite compiles the crate's
-//! module tree directly with `#[path]` (the LP-ADM-2G / TOPO-LOCAL / TOPO-PROBE-3
-//! precedent).
+//! `bd_bridge` is a private module of the `truck123d` library, so the suite
+//! compiles the module tree directly with `#[path]` (the LP-TOPO-ADM-WIRE /
+//! TOPO-LOCAL precedent).
 
 #![allow(
     clippy::indexing_slicing,
@@ -62,9 +58,8 @@ pub use exceptions::{Refused, TruckError, Unresolved};
 pub use marshal::ExceptionClass;
 
 use bd_bridge::membership::{
-    BooleanVolumeOptions, BooleanVolumeRefusal, MembershipRoute, MembershipVerdict, ParamCell,
-    Phase0CostCensus, clear_flux, contact_cover, escalate_clear_flux, format_phase0_cost_diag,
-    patch_from_nets, phase0_cost_census, reset_phase0_cost,
+    BooleanVolumeRefusal, MembershipVerdict, classify_point, contact_cover, format_phase0_diag,
+    phase0_census, reset_cover_work_budget, reset_phase0_census, reset_work_budget,
 };
 use python::binding::VolumeRow;
 
@@ -72,153 +67,202 @@ use python::binding::VolumeRow;
 // Fixtures.
 // ---------------------------------------------------------------------------
 
-/// The unit-square planar patch `P(u, v) = (u, v, z0)` as a bilinear unit-weight
-/// row: its density is `z0 / 3`.
-fn plane_patch(z0: f64) -> bd_bridge::membership::Patch {
-    let data = vec![
-        [0.0, 0.0, z0],
-        [0.0, 1.0, z0],
-        [1.0, 0.0, z0],
-        [1.0, 1.0, z0],
-    ];
-    patch_from_nets(2, 2, data, vec![1.0; 4], 1.0).expect("an admitted unit-weight plane")
-}
-
-fn unit_cell() -> ParamCell {
-    ParamCell {
-        u_lo: 0.0,
-        u_hi: 1.0,
-        v_lo: 0.0,
-        v_hi: 1.0,
-    }
-}
-
-/// One unit-weight patch row from a row-major numerator grid.
-fn patch_row(numerator: Vec<Vec<[f64; 3]>>) -> VolumeRow {
-    let rows = numerator.len();
-    let cols = numerator.first().map_or(0, Vec::len);
+/// One unit-weight bilinear plane `z == z0` as a `VolumeRow` (the cover entry
+/// parses rows, not `Patch`es).
+fn plane_row(z0: f64) -> VolumeRow {
     VolumeRow {
-        numerator,
-        weights: vec![vec![1.0f64; cols]; rows],
+        numerator: vec![
+            vec![[0.0, 0.0, z0], [0.0, 1.0, z0]],
+            vec![[1.0, 0.0, z0], [1.0, 1.0, z0]],
+        ],
+        weights: vec![vec![1.0, 1.0], vec![1.0, 1.0]],
         orientation: 1.0,
     }
 }
 
-/// The bilinear plane row `z = z0` (the `VolumeRow` form of [`plane_patch`]).
-fn plane_row(z0: f64) -> VolumeRow {
-    patch_row(vec![
-        vec![[0.0, 0.0, z0], [0.0, 1.0, z0]],
-        vec![[1.0, 0.0, z0], [1.0, 1.0, z0]],
-    ])
-}
-
-/// The bicubic elevation of the bilinear face through the four corners.
-fn quad_patch(c00: [f64; 3], c10: [f64; 3], c11: [f64; 3], c01: [f64; 3]) -> VolumeRow {
-    let e0 = [1.0, 2.0 / 3.0, 1.0 / 3.0, 0.0];
-    let e1 = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
-    let corners = [[c00, c01], [c10, c11]];
-    let mut numerator = vec![vec![[0.0f64; 3]; 4]; 4];
-    for i in 0..4 {
-        for j in 0..4 {
-            let mut acc = [0.0f64; 3];
-            for (a, pair) in corners.iter().enumerate() {
-                for (b, corner) in pair.iter().enumerate() {
-                    let wa = if a == 0 { e0[i] } else { e1[i] };
-                    let wb = if b == 0 { e0[j] } else { e1[j] };
-                    let coeff = wa * wb;
-                    for (slot, value) in acc.iter_mut().zip(corner.iter()) {
-                        *slot += coeff * value;
-                    }
-                }
-            }
-            numerator[i][j] = acc;
-        }
-    }
-    patch_row(numerator)
-}
-
-/// The closed oriented box `[lo, hi]` as six outward-oriented bicubic faces.
-fn box_rows(lo: [f64; 3], hi: [f64; 3]) -> Vec<VolumeRow> {
-    let [x0, y0, z0] = lo;
-    let [x1, y1, z1] = hi;
-    vec![
-        quad_patch([x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]),
-        quad_patch([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]),
-        quad_patch([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]),
-        quad_patch([x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]),
-        quad_patch([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]),
-        quad_patch([x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]),
-    ]
+/// The same plane with a non-unit weight, so `parse_patch` refuses typed.
+fn rational_plane_row(z0: f64) -> VolumeRow {
+    let mut row = plane_row(z0);
+    row.weights = vec![vec![2.0, 2.0], vec![2.0, 2.0]];
+    row
 }
 
 // ---------------------------------------------------------------------------
-// (1) The Phase 0 census surface.
+// (1) The certifying case: a separated cover stays empty.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn phase0_cost_census_resets_and_formats() {
-    reset_phase0_cost();
-    assert_eq!(phase0_cost_census(), Phase0CostCensus::default());
-    // The rendered line carries the `_us`-suffixed wall-clock keys the driver
-    // excludes and the work counters that must stay deterministic.
-    let census = Phase0CostCensus {
-        cover_boxes_us: 21_086_134,
-        classify_point_us: 169_000_000,
-        classify_point_calls: 10_000,
-        cover_boxes_calls: 3_671,
-        ..Phase0CostCensus::default()
+fn clear_cover_is_preserved_and_charged() {
+    reset_work_budget();
+    reset_phase0_census();
+    let p = plane_row(0.0);
+    let q = plane_row(10.0);
+    // H-3: the two unit squares are one whole unit apart along z.
+    let cover = contact_cover(&p, std::slice::from_ref(&q), 2)
+        .expect("an admitted separated pair certifies an empty cover");
+    assert!(cover.is_empty());
+    let census = phase0_census();
+    assert!(census.cover_cells >= 1);
+    assert_eq!(census.cover_leaves, 0);
+    assert!(census.ranges_separate_calls >= 1);
+    assert!(census.is_clear_calls >= 1);
+}
+
+// ---------------------------------------------------------------------------
+// (2) The contact case still reports contact leaves.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn contact_cover_is_nonempty_for_coincident_patches() {
+    reset_work_budget();
+    reset_phase0_census();
+    let p = plane_row(0.0);
+    let q = plane_row(0.0);
+    let cover =
+        contact_cover(&p, std::slice::from_ref(&q), 1).expect("a coincident pair admits a cover");
+    assert!(!cover.is_empty());
+    let census = phase0_census();
+    assert!(census.cover_cells >= 1);
+    assert_eq!(census.cover_leaves, cover.len() as u64);
+}
+
+// ---------------------------------------------------------------------------
+// (3) The typed refusal is preserved.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rational_cover_refusal_is_preserved() {
+    reset_work_budget();
+    reset_phase0_census();
+    let p = rational_plane_row(0.0);
+    let q = plane_row(0.0);
+    let outcome = contact_cover(&p, std::slice::from_ref(&q), 1);
+    assert_eq!(outcome.unwrap_err(), BooleanVolumeRefusal::RationalWeights);
+}
+
+// ---------------------------------------------------------------------------
+// (4) The work counters are deterministic.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn phase0_counters_are_deterministic() {
+    let run = |depth: u32| {
+        reset_work_budget();
+        reset_phase0_census();
+        let p = plane_row(0.0);
+        let q = plane_row(0.0);
+        let cover = contact_cover(&p, std::slice::from_ref(&q), depth).expect("cover");
+        let census = phase0_census();
+        (cover.len(), census)
     };
-    let line = format_phase0_cost_diag(&census);
-    assert!(line.starts_with("phase0_cost_diag "));
-    assert!(line.contains("cover_boxes_us=21086134"));
-    assert!(line.contains("classify_point_us=169000000"));
-    assert!(line.contains("classify_point_calls=10000"));
-    assert!(line.contains("cover_boxes_calls=3671"));
+    let (leaves_a, first) = run(2);
+    let (leaves_b, second) = run(2);
+    assert_eq!(leaves_a, leaves_b);
+    assert_eq!(first.cover_cells, second.cover_cells);
+    assert_eq!(first.cover_leaves, second.cover_leaves);
+    assert_eq!(first.separation_cap_hits, second.separation_cap_hits);
+    assert_eq!(first.ranges_separate_calls, second.ranges_separate_calls);
+    assert_eq!(first.is_clear_calls, second.is_clear_calls);
 }
 
 // ---------------------------------------------------------------------------
-// (2) The cover is deterministic and certifies a separated pair (work-saving).
+// (5) Every new timer key is `_us`-suffixed.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn contact_cover_is_deterministic_and_certifies_separation() {
-    let p = plane_row(5.0);
-    let others = box_rows([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]);
-    let first = contact_cover(&p, &others, 4).expect("an admitted cover");
-    let second = contact_cover(&p, &others, 4).expect("an admitted cover");
-    assert_eq!(first, second, "the cover output must be bit-identical");
-    // The plane's image is certified disjoint from the box, so no cell of the
-    // unit square can meet it and the cover is empty.
-    assert!(first.is_empty(), "a certified-clear pair yields no cover cell");
-}
-
-// ---------------------------------------------------------------------------
-// (3) The certification contract is preserved on a clear cell.
-// ---------------------------------------------------------------------------
-
-#[test]
-fn clear_flux_certifies_a_clear_cell() {
-    let p = plane_patch(5.0);
-    let others = box_rows([-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]);
-    let options = BooleanVolumeOptions::default();
-    let outcome = clear_flux(&p, &unit_cell(), &others, &options, false);
-    assert_eq!(
-        outcome.expect("a clear outside cell certifies"),
-        (0.0, 0.0)
-    );
-}
-
-// ---------------------------------------------------------------------------
-// (4) The typed refusal contract is preserved on exhaustion.
-// ---------------------------------------------------------------------------
-
-#[test]
-fn clear_flux_refuses_when_every_rung_is_indeterminate() {
-    let p = plane_patch(0.5);
-    let mut witness =
-        |_point: [f64; 3], _route: MembershipRoute| -> MembershipVerdict {
-            MembershipVerdict::Indeterminate
+fn phase0_timers_are_us_suffixed() {
+    reset_phase0_census();
+    let diag = format_phase0_diag(&phase0_census());
+    for token in diag.split_whitespace().skip(1) {
+        let Some((key, _value)) = token.split_once('=') else {
+            assert!(false, "malformed diag token {token:?}");
+            continue;
         };
-    let outcome = escalate_clear_flux(&p, &unit_cell(), MembershipRoute::Rational, &mut witness);
-    assert_eq!(outcome, Err(BooleanVolumeRefusal::MembershipIndeterminate));
+        if key.ends_with("_us") || key.ends_with("_calls") || key.ends_with("_cells") {
+            continue;
+        }
+        if key.ends_with("_leaves") || key.ends_with("_hits") || key.ends_with("_attempts") {
+            continue;
+        }
+        if key.ends_with("_misses") {
+            continue;
+        }
+        assert!(false, "unsuffixed stage key {key:?}");
+    }
+    for required in [
+        "cover_us",
+        "is_clear_us",
+        "ranges_separate_us",
+        "restriction_us",
+        "classify_point_us",
+        "classify_rational_us",
+        "cell_flux_us",
+        "clear_flux_us",
+        "escalation_us",
+    ] {
+        assert!(
+            diag.contains(&format!("{required}=")),
+            "missing timer {required}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// (6) The witness wrapper charges one call per certificate.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn classify_point_census_tracks_attempts() {
+    reset_work_budget();
+    reset_cover_work_budget();
+    let p = plane_row(0.0);
+    let patches = vec![p];
+    let point = [0.5, 0.5, 0.0];
+    let first = classify_point(point, [0.37, 0.61, 0.70], &patches, 7);
+    let second = classify_point(point, [0.37, 0.61, 0.70], &patches, 7);
+    assert_eq!(first.verdict, second.verdict);
+    assert_eq!(first.attempts, second.attempts);
+    let census = phase0_census();
+    assert_eq!(census.classify_calls, 2);
+    assert_eq!(
+        census.classify_retry_attempts,
+        (first.attempts + second.attempts) as u64
+    );
+    // The verdict is one of the landed three (never a new shape).
+    assert!(matches!(
+        first.verdict,
+        MembershipVerdict::Inside | MembershipVerdict::Outside | MembershipVerdict::Indeterminate
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// (7) Phase 1: the parse-once witness substrate reuses the parse and preserves
+//     the certified verdict bit-for-bit.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn witness_parse_cache_reuses_and_preserves_verdict() {
+    reset_work_budget();
+    reset_cover_work_budget();
+    let patches = vec![plane_row(0.0), plane_row(10.0)];
+    let point = [0.5, 0.5, 0.0];
+    let first = classify_point(point, [0.37, 0.61, 0.70], &patches, 7);
+    let after_first = phase0_census();
+    assert_eq!(
+        after_first.witness_parse_cache_misses, 1,
+        "the first classify must parse once"
+    );
+    assert_eq!(after_first.witness_parse_cache_hits, 0);
+    let second = classify_point(point, [0.37, 0.61, 0.70], &patches, 7);
+    let after_second = phase0_census();
+    assert_eq!(after_second.witness_parse_cache_misses, 1);
+    assert_eq!(
+        after_second.witness_parse_cache_hits, 1,
+        "the second classify must reuse the cached parse"
+    );
+    // A cached parse is bit-identical by construction: the certificate must not
+    // move (verdict, retry count and every crossing interval).
+    assert_eq!(first.verdict, second.verdict);
+    assert_eq!(first.attempts, second.attempts);
+    assert_eq!(first.crossings, second.crossings);
 }
