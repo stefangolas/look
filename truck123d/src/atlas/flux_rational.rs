@@ -680,6 +680,229 @@ pub fn certified_face_flux(
 }
 
 // ---------------------------------------------------------------------------
+// A4 Stage 1: the exact Bernstein antiderivative (Theorem 15) and the
+// certified tube fallback (Theorem 18). A4 Stage 2: the exact contact-arc line
+// integral (Theorem 16) and the canonical envelope summation (Theorem 23E).
+//
+// The bivariate Bernstein net is row-major `rows x cols`, `rho(u,v) =
+// sum_{i,j} net[i*cols+j] B_i^{rows-1}(u) B_j^{cols-1}(v)`. Every value is an
+// exact rational, so the antiderivative identity is an exact oracle rather
+// than an approximation.
+// ---------------------------------------------------------------------------
+
+/// The exact Bernstein basis `B_0^n(t), ..., B_n^n(t)` at an exact rational `t`.
+fn bernstein_basis(degree: usize, t: &Rat) -> Result<Vec<Rat>, RationalRefusal> {
+    let one_minus = Rat::one()
+        .sub(t)
+        .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let mut basis = Vec::with_capacity(degree + 1);
+    for i in 0..=degree {
+        let binomial = binom(degree as u64, i as u64).ok_or(RationalRefusal::ArithmeticOverflow)?;
+        let t_power = rat_int_pow(t, i as u64).ok_or(RationalRefusal::ArithmeticOverflow)?;
+        let complement = rat_int_pow(&one_minus, (degree - i) as u64)
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        let value = Rat::int(binomial)
+            .mul(&t_power)
+            .and_then(|scaled| scaled.mul(&complement))
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        basis.push(value);
+    }
+    Ok(basis)
+}
+
+/// Validates a row-major `rows x cols` bivariate Bernstein net's shape.
+fn check_net_shape(net: &[Rat], rows: usize, cols: usize) -> Result<(), RationalRefusal> {
+    if rows == 0 || cols == 0 || net.len() != rows * cols {
+        return Err(RationalRefusal::ResolvedFluxUncertified);
+    }
+    Ok(())
+}
+
+/// Evaluates a bivariate Bernstein net at an exact rational point.
+pub fn bernstein_net_eval(
+    net: &[Rat],
+    rows: usize,
+    cols: usize,
+    u: &Rat,
+    v: &Rat,
+) -> Result<Rat, RationalRefusal> {
+    check_net_shape(net, rows, cols)?;
+    let bu = bernstein_basis(rows - 1, u)?;
+    let bv = bernstein_basis(cols - 1, v)?;
+    let mut total = Rat::zero();
+    for i in 0..rows {
+        for j in 0..cols {
+            let weight = bu[i]
+                .mul(&bv[j])
+                .ok_or(RationalRefusal::ArithmeticOverflow)?;
+            let term = net[i * cols + j]
+                .mul(&weight)
+                .ok_or(RationalRefusal::ArithmeticOverflow)?;
+            total = total
+                .add(&term)
+                .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        }
+    }
+    Ok(total)
+}
+
+/// Theorem 15: the exact `u`-antiderivative `H` of a bivariate Bernstein net
+/// `rho`, normalized to `H(0, v) = 0`.
+///
+/// With `n = rows - 1` and `h_0j = 0`, the cumulative recurrence
+/// `h_{i+1,j} = h_ij + b_ij/(n+1)` produces the degree-`n+1` net
+/// `H(u,v) = sum_{i,j} h_ij B_i^{n+1}(u) B_j^r(v)`, for which `dH/du = rho`
+/// exactly. The construction is a single cumulative sum per column and
+/// introduces no approximation beyond the exact rational arithmetic.
+pub fn bernstein_antiderivative_u(
+    net: &[Rat],
+    rows: usize,
+    cols: usize,
+) -> Result<Vec<Rat>, RationalRefusal> {
+    check_net_shape(net, rows, cols)?;
+    let inverse_degree = Rat::new(1, rows as i128); // 1 / (n + 1)
+    let mut antiderivative = vec![Rat::zero(); (rows + 1) * cols];
+    for i in 0..rows {
+        for j in 0..cols {
+            let increment = net[i * cols + j]
+                .mul(&inverse_degree)
+                .ok_or(RationalRefusal::ArithmeticOverflow)?;
+            antiderivative[(i + 1) * cols + j] = antiderivative[i * cols + j]
+                .add(&increment)
+                .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        }
+    }
+    Ok(antiderivative)
+}
+
+/// The exact `u`-derivative of a bivariate Bernstein net:
+/// `d_i = n (b_{i+1} - b_i)` on the degree-`n-1` net. The degree-zero net has
+/// an identically-zero derivative.
+pub fn bernstein_net_derivative_u(
+    net: &[Rat],
+    rows: usize,
+    cols: usize,
+) -> Result<Vec<Rat>, RationalRefusal> {
+    check_net_shape(net, rows, cols)?;
+    if rows == 1 {
+        return Ok(vec![Rat::zero(); cols]);
+    }
+    let degree = Rat::int((rows - 1) as i128);
+    let mut derivative = vec![Rat::zero(); (rows - 1) * cols];
+    for i in 0..(rows - 1) {
+        for j in 0..cols {
+            let difference = net[(i + 1) * cols + j]
+                .sub(&net[i * cols + j])
+                .ok_or(RationalRefusal::ArithmeticOverflow)?;
+            derivative[i * cols + j] = difference
+                .mul(&degree)
+                .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        }
+    }
+    Ok(derivative)
+}
+
+/// The certified sup bound `M = max |b_ij|` of a Bernstein net over `[0,1]^2`
+/// (the Bernstein convex-hull property: `|rho| <= max |coefficient|`).
+pub fn bernstein_net_sup_abs(net: &[Rat]) -> Result<Rat, RationalRefusal> {
+    let mut bound: Option<Rat> = None;
+    for coeff in net {
+        let magnitude = coeff.abs();
+        bound = Some(match bound {
+            Some(current) if current >= magnitude => current,
+            _ => magnitude,
+        });
+    }
+    bound.ok_or(RationalRefusal::ResolvedFluxUncertified)
+}
+
+/// The exact integral of a bivariate Bernstein net over the unit square,
+/// `(1/((n+1)(r+1))) sum_{i,j} b_ij`.
+pub fn bernstein_net_integral_unit(
+    net: &[Rat],
+    rows: usize,
+    cols: usize,
+) -> Result<Rat, RationalRefusal> {
+    check_net_shape(net, rows, cols)?;
+    let mut total = Rat::zero();
+    for coeff in net {
+        total = total
+            .add(coeff)
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    }
+    let count = Rat::int((rows * cols) as i128);
+    total.div(&count).ok_or(RationalRefusal::ArithmeticOverflow)
+}
+
+/// Theorem 18: the certified tube flux envelope `[-M area, +M area]` from a
+/// density bound `M >= sup |rho|` over a parameter enclosure of area `area`.
+///
+/// For every measurable subset `S` of the tube, `|integral_S rho| <= M area`,
+/// so the exact contribution of an unresolved tube lies in the returned
+/// outward interval.
+pub fn tube_flux_envelope(m: &Rat, area: &Rat) -> Result<[Rat; 2], RationalRefusal> {
+    if m.is_negative() || area.is_negative() {
+        return Err(RationalRefusal::ResolvedFluxUncertified);
+    }
+    let bound = m.mul(area).ok_or(RationalRefusal::ArithmeticOverflow)?;
+    Ok([bound.neg(), bound])
+}
+
+/// Theorem 16: the exact contact-arc flux contribution
+/// `I_gamma = integral_0^1 H(u(tau), v(tau)) v'(tau) dtau` for a synthetic
+/// graph arc `tau -> (u(tau), v(tau))` given by monomial coefficients.
+///
+/// `antiderivative` is the exact monomial `u`-primitive `H` of the flux density
+/// (for example [`crate::atlas::flux_poly::antiderivative`] on a polynomial
+/// integrand). The pullback and its integral are exact rational arithmetic.
+pub fn contact_arc_line_integral(
+    antiderivative: &[PolyTerm],
+    u_coeffs: &[Rat],
+    v_coeffs: &[Rat],
+) -> Result<Rat, RationalRefusal> {
+    if u_coeffs.is_empty() || v_coeffs.is_empty() {
+        return Err(RationalRefusal::ResolvedFluxUncertified);
+    }
+    let mut q_tilde = pzero();
+    for term in antiderivative {
+        let u_power =
+            ppow(u_coeffs, term.u_pow as usize).ok_or(RationalRefusal::ArithmeticOverflow)?;
+        let v_power =
+            ppow(v_coeffs, term.v_pow as usize).ok_or(RationalRefusal::ArithmeticOverflow)?;
+        let product = pmul(&u_power, &v_power).ok_or(RationalRefusal::ArithmeticOverflow)?;
+        let product = pscale(&product, &term.coeff).ok_or(RationalRefusal::ArithmeticOverflow)?;
+        q_tilde = padd(&q_tilde, &product).ok_or(RationalRefusal::ArithmeticOverflow)?;
+    }
+    let v_derivative = pderiv(v_coeffs).ok_or(RationalRefusal::ArithmeticOverflow)?;
+    let integrand = pmul(&q_tilde, &v_derivative).ok_or(RationalRefusal::ArithmeticOverflow)?;
+    pintegral_01(&integrand).ok_or(RationalRefusal::ArithmeticOverflow)
+}
+
+/// Theorem 23E: the canonical summation of resolved exact contributions and
+/// unresolved outward envelopes. The result is the exact outward interval
+/// containing the true contribution of the assembled partition.
+pub fn canonical_envelope_sum(
+    resolved: &[Rat],
+    tubes: &[[Rat; 2]],
+) -> Result<[Rat; 2], RationalRefusal> {
+    let mut lo = Rat::zero();
+    let mut hi = Rat::zero();
+    for value in resolved {
+        lo = lo.add(value).ok_or(RationalRefusal::ArithmeticOverflow)?;
+        hi = hi.add(value).ok_or(RationalRefusal::ArithmeticOverflow)?;
+    }
+    for tube in tubes {
+        lo = lo
+            .add(&tube[0])
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+        hi = hi
+            .add(&tube[1])
+            .ok_or(RationalRefusal::ArithmeticOverflow)?;
+    }
+    Ok([lo, hi])
+}
+
+// ---------------------------------------------------------------------------
 // Contour validation and orientation.
 // ---------------------------------------------------------------------------
 

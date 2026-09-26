@@ -5776,6 +5776,7 @@ fn reset_cache_counters() {
     self::membership::reset_membership_emit_counters();
     self::membership::reset_membership_escalation_census();
     self::membership::reset_region_witness_census();
+    self::membership::reset_flux_reduction_census();
     self::membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
@@ -13616,6 +13617,50 @@ pub mod membership {
                 )
             }
         }
+
+        /// TOPO-ATLAS-A4 (Cor 18.1): splits `cell` across the parameter axis
+        /// whose component of the certified arc direction is smallest, so the
+        /// children shrink normal to the arc and the union of the two children
+        /// is exactly `cell`. A zero direction falls back to the `u`-axis split.
+        /// The children still carry the parent's full extent along the arc, so
+        /// the landed `density_interval`/`contact_bracket` machinery evaluates
+        /// them unchanged.
+        pub fn transverse_split(&self, direction: [f64; 2]) -> (ParamCell, ParamCell) {
+            let [du, dv] = direction;
+            if dv.abs() >= du.abs() {
+                let mid = 0.5 * (self.u_lo + self.u_hi);
+                (
+                    ParamCell {
+                        u_lo: self.u_lo,
+                        u_hi: mid,
+                        v_lo: self.v_lo,
+                        v_hi: self.v_hi,
+                    },
+                    ParamCell {
+                        u_lo: mid,
+                        u_hi: self.u_hi,
+                        v_lo: self.v_lo,
+                        v_hi: self.v_hi,
+                    },
+                )
+            } else {
+                let mid = 0.5 * (self.v_lo + self.v_hi);
+                (
+                    ParamCell {
+                        u_lo: self.u_lo,
+                        u_hi: self.u_hi,
+                        v_lo: self.v_lo,
+                        v_hi: mid,
+                    },
+                    ParamCell {
+                        u_lo: self.u_lo,
+                        u_hi: self.u_hi,
+                        v_lo: mid,
+                        v_hi: self.v_hi,
+                    },
+                )
+            }
+        }
     }
 
     /// The certified boolean-volume outcome. `bracket` is the two-sided
@@ -16374,8 +16419,78 @@ pub mod membership {
     /// so the integral is that bracket over the unit area -- never rescaled by
     /// the parent cell area a second time.
     fn contact_bracket(p: &Patch, cell: &ParamCell) -> (f64, f64) {
+        flux_reduction_mut(|census| {
+            census.contact_cell_count = census.contact_cell_count.saturating_add(1);
+        });
         let g = density_interval(p, cell).scale(p.orientation);
         (g.lo.min(0.0), g.hi.max(0.0))
+    }
+
+    /// TOPO-ATLAS-A4: the run-level flux-reduction census. `contact_cell_count`
+    /// is the number of unresolved contact cells whose flux is bracketed on the
+    /// landed isotropic `contact_bracket`/`density_interval` path;
+    /// `integration_work_units` charges the contact-refinement steps. The tube
+    /// stage (Theorem 18) replaces isotropic 2-D contact refinement with thin
+    /// arc-aligned envelopes, so both are the packet's falsifying counters
+    /// against the 1.12e8 integration baseline. The pair is emitted on its own
+    /// `flux_reduction_diag` line so the landed exact-key `cover_phase0_diag`
+    /// convention is untouched.
+    #[derive(Debug, Clone, PartialEq, Default, Serialize)]
+    pub struct FluxReductionCensus {
+        /// Unresolved contact cells bracketed on the isotropic path.
+        pub contact_cell_count: u64,
+        /// Contact-refinement work units (one per contact cell split).
+        pub integration_work_units: u64,
+    }
+
+    thread_local! {
+        /// TOPO-ATLAS-A4: the run-level flux-reduction accumulators.
+        static FLUX_REDUCTION: RefCell<FluxReductionCensus> =
+            const { RefCell::new(FluxReductionCensus {
+                contact_cell_count: 0,
+                integration_work_units: 0,
+            }) };
+    }
+
+    /// TOPO-ATLAS-A4: resets the run-level flux-reduction census.
+    pub fn reset_flux_reduction_census() {
+        FLUX_REDUCTION.with(|cell| *cell.borrow_mut() = FluxReductionCensus::default());
+    }
+
+    /// TOPO-ATLAS-A4: the current run's flux-reduction census.
+    pub fn flux_reduction_census() -> FluxReductionCensus {
+        FLUX_REDUCTION.with(|cell| cell.borrow().clone())
+    }
+
+    /// TOPO-ATLAS-A4: read-modify-write one flux-reduction accumulator.
+    fn flux_reduction_mut<F: FnOnce(&mut FluxReductionCensus)>(f: F) {
+        FLUX_REDUCTION.with(|cell| f(&mut cell.borrow_mut()));
+    }
+
+    /// TOPO-ATLAS-A4: charges contact-refinement work units (the integration
+    /// falsifier's unit count).
+    pub fn charge_integration_work(units: u64) {
+        flux_reduction_mut(|census| {
+            census.integration_work_units = census.integration_work_units.saturating_add(units);
+        });
+    }
+
+    /// TOPO-ATLAS-A4: renders the flux-reduction census as the
+    /// `flux_reduction_diag ...` trace body.
+    pub fn format_flux_reduction_diag(census: &FluxReductionCensus) -> String {
+        format!(
+            "flux_reduction_diag contact_cell_count={} integration_work_units={}",
+            census.contact_cell_count, census.integration_work_units
+        )
+    }
+
+    /// TOPO-ATLAS-A4: emits the run-level flux-reduction census (a no-op with
+    /// the trace off, so the production path allocates nothing).
+    pub fn emit_flux_reduction_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_flux_reduction_diag(&flux_reduction_census()));
     }
 
     /// TOPO-ADM-WIRE-1: the landed route of one membership witness. The caller's
@@ -17367,6 +17482,7 @@ pub mod membership {
                 continue;
             }
             stats.refinement += 1;
+            charge_integration_work(1);
             if stats.refinement % 2000 == 0 {
                 super::look_trace(&format!(
                     "refine {} queue={} width={} va_width={}",
@@ -23329,6 +23445,7 @@ pub mod membership {
                 continue;
             }
             stats.refinement += 1;
+            charge_integration_work(1);
             let (c0, c1) = cell.split();
             for child in [c0, c1] {
                 if !cover.iter().any(|c| c.intersects(&child))
@@ -25899,6 +26016,8 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     self::membership::emit_phase0_summary();
     // TOPO-ATLAS-A2: the run-level region-witness census (LOOK_TRACE only).
     self::membership::emit_region_witness_summary();
+    // TOPO-ATLAS-A4: the run-level flux-reduction census (LOOK_TRACE only).
+    self::membership::emit_flux_reduction_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
