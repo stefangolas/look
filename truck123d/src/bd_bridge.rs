@@ -11875,6 +11875,15 @@ pub mod membership {
         pub witness_parse_cache_hits: u64,
         /// Phase 1: `with_witness_cache` misses (a fresh parse + hierarchy set).
         pub witness_parse_cache_misses: u64,
+        /// TOPO-ATLAS-A1: `q_has_contact` consultations charged by the
+        /// persistent candidate frontier (the cover and integration paths).
+        /// The `_calls` suffix keeps the key in the driver's exact-counter set
+        /// (`phase0_timers_are_us_suffixed`) while naming the frontier metric.
+        pub frontier_nodes_visited_calls: u64,
+        /// TOPO-ATLAS-A1: candidate restrictions omitted from a child cell
+        /// because they were already certified separated at the parent
+        /// (Cor 3.1: a separation is permanent, never retested).
+        pub frontier_inherited_exclusions_calls: u64,
     }
 
     impl Phase0Census {
@@ -11899,6 +11908,8 @@ pub mod membership {
             classify_retry_attempts: 0,
             witness_parse_cache_hits: 0,
             witness_parse_cache_misses: 0,
+            frontier_nodes_visited_calls: 0,
+            frontier_inherited_exclusions_calls: 0,
         };
     }
 
@@ -12050,7 +12061,7 @@ pub mod membership {
     /// counter.
     pub fn format_phase0_diag(census: &Phase0Census) -> String {
         format!(
-            "cover_phase0_diag cover_us={} is_clear_us={} ranges_separate_us={} restriction_us={} classify_point_us={} classify_rational_us={} cell_flux_us={} clear_flux_us={} escalation_us={} cover_cells={} cover_leaves={} separation_cap_hits={} ranges_separate_calls={} is_clear_calls={} classify_calls={} classify_rational_calls={} classify_retry_attempts={} witness_parse_cache_hits={} witness_parse_cache_misses={}",
+            "cover_phase0_diag cover_us={} is_clear_us={} ranges_separate_us={} restriction_us={} classify_point_us={} classify_rational_us={} cell_flux_us={} clear_flux_us={} escalation_us={} cover_cells={} cover_leaves={} separation_cap_hits={} ranges_separate_calls={} is_clear_calls={} classify_calls={} classify_rational_calls={} classify_retry_attempts={} witness_parse_cache_hits={} witness_parse_cache_misses={} frontier_nodes_visited_calls={} frontier_inherited_exclusions_calls={}",
             census.cover_ns / 1000,
             census.is_clear_ns / 1000,
             census.ranges_separate_ns / 1000,
@@ -12070,6 +12081,8 @@ pub mod membership {
             census.classify_retry_attempts,
             census.witness_parse_cache_hits,
             census.witness_parse_cache_misses,
+            census.frontier_nodes_visited_calls,
+            census.frontier_inherited_exclusions_calls,
         )
     }
 
@@ -15449,11 +15462,44 @@ pub mod membership {
         (lo, hi)
     }
 
+    /// TOPO-ATLAS-A1 allocation fix: the control-hull enclosure of `patch` on
+    /// its own unit cell, computed directly from the stored controls with no
+    /// `child_net`/`child_weight_net` clone. The value is bit-identical to
+    /// `hull_of(&child_net(patch, unit))` (same finite controls, same min/max
+    /// order) but the unit cell is the first and often only cell the m-scan
+    /// consults, so the clone is pure overhead there.
+    fn control_hull_of_patch(patch: &Patch) -> ([f64; 3], [f64; 3]) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        if patch.unit_weight() {
+            for point in &patch.data {
+                for (axis, value) in point.iter().enumerate() {
+                    lo[axis] = lo[axis].min(*value);
+                    hi[axis] = hi[axis].max(*value);
+                }
+            }
+        } else {
+            for index in 0..patch.data.len() {
+                let Some(point) = patch.rational_point(index) else {
+                    continue;
+                };
+                for (axis, value) in point.iter().enumerate() {
+                    lo[axis] = lo[axis].min(*value);
+                    hi[axis] = hi[axis].max(*value);
+                }
+            }
+        }
+        (lo, hi)
+    }
+
     /// The tight control-hull enclosure of `patch` over `cell` (theory eq. 11:
     /// the control-hull min/max bracket). A rational patch uses its exact
     /// rational control points `A_ij / W_ij`, the convex-hull generators of the
     /// surface (the certified positive weight makes the division exact).
     fn control_range(patch: &Patch, cell: &ParamCell) -> ([f64; 3], [f64; 3]) {
+        if cell.u_lo == 0.0 && cell.u_hi == 1.0 && cell.v_lo == 0.0 && cell.v_hi == 1.0 {
+            return control_hull_of_patch(patch);
+        }
         if patch.unit_weight() {
             return hull_of(&child_net(patch, cell));
         }
@@ -15741,6 +15787,27 @@ pub mod membership {
         separated
     }
 
+    /// TOPO-ATLAS-A1: the same certified exclusion as [`ranges_separate`] with
+    /// the `p`-side control range already computed by the caller. The frontier
+    /// computes `p`'s range once per cover cell (not once per `(q, node)`), so
+    /// only the `q`-side restriction is charged here. The predicate is
+    /// unchanged (same values, same comparison), so every decision is
+    /// bit-identical to the full-scan path.
+    fn ranges_separate_ranged(alo: [f64; 3], ahi: [f64; 3], b: &Patch, bc: &ParamCell) -> bool {
+        let started = std::time::Instant::now();
+        let (blo, bhi) = control_range(b, bc);
+        let restriction_ns = started.elapsed().as_nanos() as u64;
+        let separated = (0..3).any(|k| ahi[k] < blo[k] || bhi[k] < alo[k]);
+        phase0_mut(|census| {
+            census.ranges_separate_ns = census
+                .ranges_separate_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.restriction_ns = census.restriction_ns.saturating_add(restriction_ns);
+            census.ranges_separate_calls = census.ranges_separate_calls.saturating_add(1);
+        });
+        separated
+    }
+
     /// Whether `q`'s image can meet `p`'s image over `pc`, by recursive
     /// range exclusion on `q`'s domain. `true` is the conservative answer:
     /// the pair is a contact candidate. The recursion stops subdividing `q`
@@ -15777,6 +15844,42 @@ pub mod membership {
         Ok(false)
     }
 
+    /// TOPO-ATLAS-A1: [`q_has_contact`] with the `p`-side control range and
+    /// cell diameter supplied by the frontier. Same recursion, same
+    /// `charge_work`, same cap accounting and same `ranges_separate`
+    /// comparison, but the `p`-side restriction is not recomputed per
+    /// `(q, node)`. The boolean is bit-identical to [`q_has_contact`].
+    fn q_has_contact_ranged(
+        alo: [f64; 3],
+        ahi: [f64; 3],
+        pdiam: f64,
+        q: &Patch,
+        separation_depth: u32,
+    ) -> Result<bool, MembershipRefusal> {
+        let mut stack: Vec<(ParamCell, u32)> = vec![(ParamCell::unit(), 0)];
+        let mut explored = 0usize;
+        while let Some((qc, depth)) = stack.pop() {
+            charge_work(1)?;
+            if ranges_separate_ranged(alo, ahi, q, &qc) {
+                continue;
+            }
+            if depth >= separation_depth || qc.diameter() <= pdiam || explored >= SEPARATION_BOX_CAP
+            {
+                if explored >= SEPARATION_BOX_CAP {
+                    phase0_mut(|census| {
+                        census.separation_cap_hits = census.separation_cap_hits.saturating_add(1);
+                    });
+                }
+                return Ok(true);
+            }
+            explored += 1;
+            let (c0, c1) = qc.split();
+            stack.push((c0, depth + 1));
+            stack.push((c1, depth + 1));
+        }
+        Ok(false)
+    }
+
     /// Whether `p`'s image over `pc` is certified away from the boundary of
     /// the `others` solid (a clear cell: constant membership).
     fn is_clear(
@@ -15789,6 +15892,43 @@ pub mod membership {
         let outcome = (|| -> Result<bool, MembershipRefusal> {
             for q in others {
                 if q_has_contact(p, pc, q, separation_depth)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        })();
+        phase0_mut(|census| {
+            census.is_clear_ns = census
+                .is_clear_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.is_clear_calls = census.is_clear_calls.saturating_add(1);
+        });
+        outcome
+    }
+
+    /// TOPO-ATLAS-A1: [`is_clear`] over the persistent candidate set `C(U)`
+    /// (the opposing patches not yet certified separated at `U`) instead of
+    /// the full `others` scan. The `p`-side restriction is computed once per
+    /// cell and the candidate list is the caller's already-certified superset
+    /// (a BVH candidate enumeration or the inherited live set), so the
+    /// boolean is bit-identical to [`is_clear`]. A candidate outside `others`
+    /// is skipped defensively; it can never narrow a certified answer.
+    fn is_clear_candidates(
+        p: &Patch,
+        pc: &ParamCell,
+        others: &[Patch],
+        candidates: &[usize],
+        separation_depth: u32,
+    ) -> Result<bool, MembershipRefusal> {
+        let started = std::time::Instant::now();
+        let outcome = (|| -> Result<bool, MembershipRefusal> {
+            let (alo, ahi) = control_range(p, pc);
+            let pdiam = pc.diameter();
+            for &index in candidates {
+                let Some(q) = others.get(index) else {
+                    continue;
+                };
+                if q_has_contact_ranged(alo, ahi, pdiam, q, separation_depth)? {
                     return Ok(false);
                 }
             }
@@ -15842,6 +15982,95 @@ pub mod membership {
         outcome
     }
 
+    /// TOPO-ATLAS-A1: the persistent candidate frontier. The cover traversal
+    /// carries `C(U)`, the opposing restrictions not yet certified separated
+    /// at the cover cell `U` (Theorem 3). A restriction certified separated at
+    /// `U` is permanent for every descendant (Cor 3.1), so it is dropped from
+    /// the child candidate sets and never retested; the `p`-side control range
+    /// is computed once per cell and shared by the whole candidate scan.
+    ///
+    /// The partition is bit-identical to [`cover_boxes`] whenever
+    /// `root_candidates` is a superset of the restrictions that
+    /// [`ranges_separate`] cannot clear on the unit cell (the CT-200 BVH
+    /// candidate enumeration is exactly such a superset). The returned
+    /// evaluation vector counts, per opposing index, the `q_has_contact`
+    /// consultations that reached it; the trailing `u64` is the number of
+    /// candidate restrictions omitted from child cells by inheritance.
+    fn cover_boxes_frontier_with_counts(
+        p: &Patch,
+        others: &[Patch],
+        root_candidates: &[usize],
+        depth: u32,
+    ) -> Result<(Vec<ParamCell>, Vec<u64>, u64), MembershipRefusal> {
+        let started = std::time::Instant::now();
+        let mut eval_counts = vec![0u64; others.len()];
+        let mut frontier_nodes = 0u64;
+        let mut inherited = 0u64;
+        let outcome = (|| -> Result<Vec<ParamCell>, MembershipRefusal> {
+            let mut cover = Vec::new();
+            let mut stack: Vec<(ParamCell, u32, Vec<usize>)> =
+                vec![(ParamCell::unit(), 0, root_candidates.to_vec())];
+            while let Some((cell, d, candidates)) = stack.pop() {
+                phase0_mut(|census| {
+                    census.cover_cells = census.cover_cells.saturating_add(1);
+                });
+                let (alo, ahi) = control_range(p, &cell);
+                let pdiam = cell.diameter();
+                let mut live = Vec::new();
+                for &index in &candidates {
+                    let Some(q) = others.get(index) else {
+                        continue;
+                    };
+                    if let Some(slot) = eval_counts.get_mut(index) {
+                        *slot = slot.saturating_add(1);
+                    }
+                    frontier_nodes = frontier_nodes.saturating_add(1);
+                    if q_has_contact_ranged(alo, ahi, pdiam, q, COVER_SEPARATION_DEPTH)? {
+                        live.push(index);
+                    }
+                }
+                if live.is_empty() {
+                    continue;
+                }
+                if d >= depth {
+                    cover.push(cell);
+                    continue;
+                }
+                inherited = inherited.saturating_add((candidates.len() - live.len()) as u64);
+                let (c0, c1) = cell.split();
+                stack.push((c0, d + 1, live.clone()));
+                stack.push((c1, d + 1, live));
+            }
+            Ok(cover)
+        })();
+        let leaves = outcome.as_ref().map_or(0, |cover| cover.len() as u64);
+        phase0_mut(|census| {
+            census.cover_ns = census
+                .cover_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.cover_leaves = census.cover_leaves.saturating_add(leaves);
+            census.frontier_nodes_visited_calls = census
+                .frontier_nodes_visited_calls
+                .saturating_add(frontier_nodes);
+            census.frontier_inherited_exclusions_calls = census
+                .frontier_inherited_exclusions_calls
+                .saturating_add(inherited);
+        });
+        outcome.map(|cover| (cover, eval_counts, inherited))
+    }
+
+    /// [`cover_boxes_frontier_with_counts`] without the diagnostic vectors; the
+    /// production cover builder.
+    fn cover_boxes_frontier(
+        p: &Patch,
+        others: &[Patch],
+        root_candidates: &[usize],
+        depth: u32,
+    ) -> Result<Vec<ParamCell>, MembershipRefusal> {
+        cover_boxes_frontier_with_counts(p, others, root_candidates, depth)
+            .map(|(cover, _counts, _inherited)| cover)
+    }
+
     /// The public contact-cover entry (method item 2): the parameter cells of
     /// one patch's unit square whose images can meet the `others` patch set.
     /// A non-unit weight refuses typed (item 7).
@@ -15857,6 +16086,40 @@ pub mod membership {
             .collect::<Result<Vec<_>, _>>()
             .map_err(BooleanVolumeRefusal::from)?;
         Ok(cover_boxes(&p, &qs, depth)?)
+    }
+
+    /// TOPO-ATLAS-A1 required-suite hook: the full-scan cover partition, the
+    /// output-identity reference for the frontier partition.
+    pub fn cover_partition_full(
+        patch: &VolumeRow,
+        others: &[VolumeRow],
+        depth: u32,
+    ) -> Result<Vec<ParamCell>, BooleanVolumeRefusal> {
+        let p = parse_patch(patch).map_err(BooleanVolumeRefusal::from)?;
+        let qs = others
+            .iter()
+            .map(parse_patch)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(BooleanVolumeRefusal::from)?;
+        Ok(cover_boxes(&p, &qs, depth)?)
+    }
+
+    /// TOPO-ATLAS-A1 required-suite hook: the persistent-frontier cover with
+    /// the whole opposing set as the root candidate enumeration, returning
+    /// `(cover, per-opposing evaluation counts, inherited exclusions)`.
+    pub fn cover_partition_frontier(
+        patch: &VolumeRow,
+        others: &[VolumeRow],
+        depth: u32,
+    ) -> Result<(Vec<ParamCell>, Vec<u64>, u64), BooleanVolumeRefusal> {
+        let p = parse_patch(patch).map_err(BooleanVolumeRefusal::from)?;
+        let qs = others
+            .iter()
+            .map(parse_patch)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(BooleanVolumeRefusal::from)?;
+        let root: Vec<usize> = (0..qs.len()).collect();
+        Ok(cover_boxes_frontier_with_counts(&p, &qs, &root, depth)?)
     }
 
     /// The certified bracket of one unresolved contact cell:
@@ -16250,6 +16513,10 @@ pub mod membership {
         others: &'a [Patch],
         others_rows: &'a [VolumeRow],
         cover: Vec<ParamCell>,
+        /// TOPO-ATLAS-A1: the persistent root candidate set `C(unit)` for this
+        /// patch (indices into `others`), inherited from the CT-200 BVH
+        /// enumeration. The integration clear tests consult only these.
+        candidates: Vec<usize>,
     }
 
     /// CT-100: one unresolved contact cell of the global residual queue.
@@ -16303,7 +16570,13 @@ pub mod membership {
             stats.cover_cells += task.cover.len();
             let seed = ParamCell::unit();
             if !task.cover.iter().any(|c| c.intersects(&seed))
-                || is_clear(task.patch, &seed, task.others, options.separation_depth)?
+                || is_clear_candidates(
+                    task.patch,
+                    &seed,
+                    task.others,
+                    &task.candidates,
+                    options.separation_depth,
+                )?
             {
                 let (lo, hi) =
                     clear_flux(task.patch, &seed, task.others_rows, options, admit_rational)?;
@@ -16391,7 +16664,13 @@ pub mod membership {
             let task = &tasks[item.task];
             for child in [c0, c1] {
                 if !task.cover.iter().any(|c| c.intersects(&child))
-                    || is_clear(task.patch, &child, task.others, options.separation_depth)?
+                    || is_clear_candidates(
+                        task.patch,
+                        &child,
+                        task.others,
+                        &task.candidates,
+                        options.separation_depth,
+                    )?
                 {
                     let (clo, chi) = clear_flux(
                         task.patch,
@@ -21688,6 +21967,25 @@ pub mod membership {
                 .collect::<Vec<_>>(),
         );
         let (candidates, bvh_pairs_visited) = candidate_pairs_visited(&a_kept_bvh, &b_kept_bvh);
+        // TOPO-ATLAS-A1: the persistent root candidate sets C(unit) for the
+        // frontier, from the CT-200 hierarchy's candidate enumeration over the
+        // FULL operands (retirement is a zero-flux argument, not a candidate
+        // exclusion, so the cover partition keeps consulting every opposing
+        // patch exactly as the landed full scan did). The enumeration is a
+        // certified superset of the restrictions `ranges_separate` cannot clear
+        // at the unit cell, so the inherited partition is bit-identical to the
+        // full-scan partition.
+        let (all_candidates, _) = candidate_pairs_visited(&a_kept_bvh, &b_bvh);
+        let mut a_candidate_sets: Vec<Vec<usize>> = vec![Vec::new(); a_parsed.len()];
+        let mut b_candidate_sets: Vec<Vec<usize>> = vec![Vec::new(); b_parsed.len()];
+        for &(index_a, index_b) in &all_candidates {
+            if let Some(slot) = a_candidate_sets.get_mut(index_a as usize) {
+                slot.push(index_b as usize);
+            }
+            if let Some(slot) = b_candidate_sets.get_mut(index_b as usize) {
+                slot.push(index_a as usize);
+            }
+        }
         let total_pairs = a_parsed.len().saturating_mul(b_parsed.len());
         let mut survivors = 0usize;
         let mut sigma = f64::INFINITY;
@@ -22007,20 +22305,26 @@ pub mod membership {
                 Vec::with_capacity(a_kept.len() + b_kept.len());
             for &index in &a_kept {
                 let p = &a_parsed[index];
+                let candidates = std::mem::take(&mut a_candidate_sets[index]);
+                let cover = cover_boxes_frontier(p, &b_parsed, &candidates, options.cover_depth)?;
                 tasks.push(GlobalPatchTask {
                     patch: p,
                     others: &b_parsed,
                     others_rows: b,
-                    cover: cover_boxes(p, &b_parsed, options.cover_depth)?,
+                    cover,
+                    candidates,
                 });
             }
             for &index in &b_kept {
                 let q = &b_parsed[index];
+                let candidates = std::mem::take(&mut b_candidate_sets[index]);
+                let cover = cover_boxes_frontier(q, &a_parsed, &candidates, options.cover_depth)?;
                 tasks.push(GlobalPatchTask {
                     patch: q,
                     others: &a_parsed,
                     others_rows: a,
-                    cover: cover_boxes(q, &a_parsed, options.cover_depth)?,
+                    cover,
+                    candidates,
                 });
             }
             Ok(tasks)
