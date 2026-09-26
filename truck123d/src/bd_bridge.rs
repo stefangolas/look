@@ -16908,18 +16908,24 @@ pub mod membership {
         admit_rational: bool,
     ) -> Result<(f64, f64), BooleanVolumeRefusal> {
         let keys = cell_edge_keys(cell);
-        let mut reused: Option<MembershipVerdict> = None;
+        let mut reused: Option<usize> = None;
         for key in keys {
             if let Some(&slot) = cache.edges.get(&key) {
                 if let Some(&verdict) = cache.verdicts.get(slot) {
                     if verdict != MembershipVerdict::Indeterminate {
-                        reused = Some(verdict);
+                        reused = Some(slot);
                         break;
                     }
                 }
             }
         }
-        if let Some(verdict) = reused {
+        if let Some(slot) = reused {
+            // Extend the component's edge frontier so the reuse is transitive:
+            // a later cell adjacent only to this one must still find the slot.
+            for key in keys {
+                cache.edges.entry(key).or_insert(slot);
+            }
+            let verdict = cache.verdicts[slot];
             region_witness_mut(|census| {
                 census.propagated_labels = census.propagated_labels.saturating_add(1);
             });
