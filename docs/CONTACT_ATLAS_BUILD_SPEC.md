@@ -1,220 +1,139 @@
-# CONTACT ATLAS BUILD SPEC — the certified Boolean volume architecture
+# Contact-Atlas Build Spec (admission layer, structural program)
 
-Status: PROGRAM SPINE (owner-directed 2026-09-14). Normative design:
-`docs/SLOW_SOLVER_DIAGNOSTICS_R4.md` (measured bottleneck) and the
-owner-supplied integrated specification "Certified Boolean Volume by
-Contact Atlas, Exact Region Flux, and Best-First Residual Refinement"
-(filed beside this spec as `docs/CONTACT_ATLAS_SPEC.md`). This document is
-the packet-authoring spine: waves, frozen contracts, write-set pre-matrix,
-integration order, and the acceptance battery. Per the kernel program law,
-all kernel changes flow through packet/worker/verify; `vendor/truck/**` and
-the truck123d kernel sources change only via dispatched packets.
+**Status:** proposed program, written 2026-09-25. Root theory: the
+owner-authored *Certified Contact-Atlas Admission Solver*, archived verbatim
+at [`CONTACT_ATLAS_ADMISSION_THEORY.md`](CONTACT_ATLAS_ADMISSION_THEORY.md)
+before any dispatch. Measured context: the admission funnel 190.3 s (gate
+74.8, witness residue 93-121, cover 21.1) and the integration completion
+extrapolated at W ≈ 1.12e8 box evaluations ≈ 256 s at the measured 2.29 µs/op.
 
-**Packet sizing is governed by `docs/PACKET_ECONOMICS.md`** (2026-09-14,
-owner-directed): 1–3 modest proof obligations per packet, ≤ ~800 LOC
-landed, scoped tests under 2 min, budget ≤ 45 turns, bundle only
-homogeneous churn. Wave 4 is re-scoped accordingly (see §2, Wave 4
-sub-splits a/b/c/d) — the three drafted multi-obligation packets become
-eight single-obligation packets. Anchors are floor anchors (`min:`) by
-default (the 2026-09-14 staleness fix in `gen_packet.py`); absolute
-`expect` only where no sibling writes the file.
+**Relation to [`WITNESS_REDUCTION_BUILD_SPEC.md`](WITNESS_REDUCTION_BUILD_SPEC.md):**
+this program **absorbs** its W3-W5 (component witnessing, crossing
+propagation, labeled union-find) in the cleaner parameter-space form of
+theory Parts VIII-IX, **keeps** its W1 (parse-once, in flight as the amended
+TOPO-INTEGRATION-COST) and W2 (projected hulls — the same machinery as
+atlas Part I), and adds the structural program: the persistent candidate
+frontier (Part II), the parametric graph certificate (Part V), and the exact
+flux reduction (Parts X-XIII). Waves below are A-numbered to avoid colliding
+with the W-numbering.
 
-## 0. What this program changes, and what it may not
+House rules apply unchanged: packet loop only; anchors re-derived by
+command; H-1/H-3; cargoq; ASCII; the cost-model law; one-verify amendment;
+the `_us` timer-key convention; quiet-host measurement discipline (the
+seed-timer contamination check is mandatory before any wall number is
+trusted).
 
-REPLACES (as primary accuracy mechanism): the measure-2 contact-cell
-refinement of `certify_boolean_volume_impl` phase 3 — demoted to a sound
-fallback for isolated events and unsupported trace configurations.
+## 1. Orchestrator verification notes (read before dispatching anything)
 
-ADDS: co-support algebraic resolution; certified contact atlas + trace
-tubes; hierarchy-first subtree retirement; certified BVH pair search;
-interaction-graph fold decomposition; rigid-placement volume memoization;
-best-first residual scheduling; decision-directed gates.
+The theory was verified theorem-by-theorem on 2026-09-25. All 23 theorems
+are sound as stated. Four implementation caveats are binding:
 
-INVARIANTS (no packet may weaken these):
-- Soundness: every returned bracket contains the true volume (Theorem 4).
-- The oracle policy: kernel certificates are the certification; OCC
-  references stay diagnostics.
-- Refusal semantics: typed refusals with the current sound bracket; a wide
-  bracket is reported, never guessed.
-- Determinism: bit-reproducible per platform (spec §25, P17).
-- V5 net: every row/test green at a wave's base stays green at its tip.
+1. **T8's preconditioner is joint-box uniform.** C must be certified over
+   Y x T, not per-tau; the inclusion may fail where per-tau inclusions
+   would succeed. Practical consequence: RegularArc segments are narrow in
+   tau; Theorem 17's continuation stitches them. Budget for narrower boxes
+   than the 4x4 gate Krawczyk accepts.
+2. **T14's region boundary is an arrangement obligation.** The contact
+   arcs must be certified as region boundaries of D_p \ Gamma_p. The landed
+   arrangement machinery (ProjectedTrace/ChartProjection/ArrVertex/ArrEdge/
+   ArrFace/EulerCheck, atlas/arrangement.rs) is the substrate; its face
+   structure must be certified before Cor 13.1's propagation fires.
+3. **Exceptional sets route to fallback (T19), never to a guess.** The
+   measured monocoque regime is fully transversal (every tangency counter
+   zero at every census), so the fast path covers the actual row; the
+   fallback is the landed admission path unchanged.
+4. **Cor 18.1's anisotropic tubes need only a split-policy change:** the
+   binary cell split already produces thin rectangles; split transverse to
+   the arc. No rotated-box interval machinery is required.
 
-## 1. Acceptance battery (the program's definition of done)
+Governance: **no new refusal arms are required** — Theorem 19's composition
+routes unresolved sets to the landed solver unchanged. The RegularArc leaf
+verdict extends the gate's vocabulary (Trace -> Trace+ArcCertificate) and
+must be recorded in `docs/CERTIFICATE_MAPPING.md` as an additive certificate
+kind (A0 below). The flux identity (T14) is booked as a theory addendum to
+`docs/RECURSIVE_TOPOLOGY_SPEC.md`'s admission section.
 
-Run at the integrated HEAD, once (one-verify amendment holds):
+## 2. Substrate audit (theory part -> landed machinery -> disposition)
 
-1. The three CEILING rows (`f1/power_unit`, `f1/suspension_rear`,
-   `hypercar/lighting`) complete with sound certificates under the 120 s
-   ceiling, measured with `loop/nightly_ops/row_run.py` (py-spy profile
-   retained for the record).
-2. Full R4 census re-run (`loop/nightly_ops/r4_census.py`): verdict
-   invariants — all 20 GREEN rows stay GREEN; no new DNF; refusal codes
-   only narrow.
-3. The existing kernel battery stays green: `rational_flux` (11/11),
-   `fuse_fold`, `placement_cache`, `cert_cost_scale`, `surface_residue`
-   (10/10), `green_trims` (7/7), `planarity_router` (5/5), plus
-   G16/G17's `admission_pairs_narrow` and `trim_prism_extrude_admission`
-   (they proceed independently of this program and fold into the battery).
-4. Determinism spot-check: one boolean dispatch re-run twice in-process;
-   interval endpoints bit-identical (P17).
-5. Phase-stats observability: every certificate carries the spec's
-   counters (pairs, excluded, clear/contact cells, max depth, chart
-   count, trace spans, retired subtrees) — the diagnostics surface this
-   program was partly motivated by.
+| Theory part | Landed substrate | Disposition |
+|---|---|---|
+| I (hierarchical exclusion) | `atlas/bvh.rs` (CT-200): outward-rounded hulls, deterministic median build, one-sided gap contract | **Reused unchanged** — this is the BVH's own theorem |
+| II (persistent frontier) | `cover_boxes`/`is_clear`/`q_has_contact` (bd_bridge.rs:15444-15505) — currently re-scans all m patches per cell with **no** persistent candidate set | **The fix target**: C(U) per Theorem 3 is the new persistent structure; A1 |
+| III (hull convergence) | the dyadic split machinery on `ParamCell` | **Reused**; termination justification, no code |
+| IV (minor regularity) | `gate_minors`/`gate_t1`/`gate_tag`/`tau_star_interval` (characteristic.rs:4544-4620) | **Already landed verbatim** — Theorem 7 is the gate's T1 test |
+| V (graph boxes) | `certify_square4`/`krawczyk4`/`krawczyk_certifies`, pair `residual_interval`/`jacobian` evaluators, `CriticalSeed {point, domain, direction, route}` | **Extended**: the 3x3 parametric form (x=(u,v,s), tau=t) with a tau-uniform C; A3. The landed 4x4 fold Krawczyk (T3 leaf) is the precedent |
+| VI (atlas completeness) | the recursive gate's leaf structure (Empty/Trace/Residual); `arrangement.rs` (Arrangement/ArrVertex/ArrEdge/ArrFace/EulerCheck) | **Reused + extended**: RegularArc as an upgraded Trace certificate; the projected arrangement of arcs consumes the landed arrangement machinery; A3/A4 |
+| VII-VIII (preimage + region constancy) | the cover + clear-cell census; the witness-reduction program's G_adj/G_aug union-find | **Absorbs witness-reduction W3-W5**; the parameter-space form is the theory of record; A2 |
+| IX (orientation propagation) | the gate's certified crossings (seeds + minor signs); the witness-reduction crossing machinery | **Same substrate**; the parameter-space form replaces the image-space path construction — the corridor instrument of the witness-reduction spec is RETIRED (Theorem 13 signs from the landed minor machinery instead) |
+| X-XI (exact flux reduction + Bernstein primitive) | `flux_rational.rs`: exact Rat arithmetic, `bernstein_from_monomial`, the constant-weight exact stage, `density_interval` (:15230) | **Reused arithmetic; new composition**: the antiderivative recurrence (15.2) is a cumulative sum over landed Bernstein ops; A4 |
+| XII (arc integration) | the graph boxes (A3) | **New**: validated Taylor quadrature of (16.1) — the interval inverse in D_xF^{-1} follows the landed Krawczyk preconditioner pattern (midpoint C with interval remainder) | 
+| XIII (tube fallback) | `contact_bracket`/`density_interval`; the binary split | **Reused + split-policy change** (transverse-first splitting); the incremental fallback so A4 ships before A3 matures |
+| XIV (composition) | `integrate_patches_global` — the funnel driver | **The integration seam**; the atlas is a pre-pass, unresolved sets delegate unchanged |
 
-## 2. Wave plan
+## 3. Waves
 
-Each wave freezes contracts before its packets dispatch; waves 2–4 packets
-serialize on the shared write sets (below) but are authored in parallel.
-One verification battery at the end; scoped `cargo check -p` + named tests
-between merges.
+**A0 — governance + contracts (no kernel code).** CERTIFICATE_MAPPING:
+RegularArc as an additive Trace-certificate kind. RECURSIVE_TOPOLOGY_SPEC:
+the T14 flux-identity addendum. The exceptional-routing contract (T19)
+written into the admission section. The B-rep adjacency decision inherited
+from the witness-reduction spec's W0.
 
-### Wave 0 — contract shim (one packet, normal loop)
+**A1 — the persistent candidate frontier (Parts II-III).** Replace
+`is_clear`'s per-cell linear scan with Theorem 3's inherited candidate set:
+C(root) = all opposing restrictions (or the hierarchy's root candidates);
+each split filters by Sep; Cor 3.1's permanence makes exclusions free
+forever. Dual-tree with the opposing hierarchy (Theorem 4). Counters:
+`frontier_candidate_avg`, `frontier_nodes_visited`, `rescans_eliminated`.
+Cost model: cover + integration work falls from Theta(N_U * m) to
+Theta(|F|) (T20); falsifying counter: `frontier_nodes_visited` vs the
+measured 9.2M + 112M baselines. Expected effect on the 1.12e8: the rescan
+component disappears; the remainder is genuine contact-refinement work.
 
-`CT-000-CONTRACT-SHIM`. No solver bodies. Lands:
-- the residual-object model: `TraceSpanResidual`, `FallbackCellResidual`
-  with `Phi`, `width`, canonical id, and the certified-refine interface;
-- the global scheduler skeleton (best-first, canonical tie-break, budget
-  freeze/refuse policy, gate trait: numeric absolute/mixed + decision
-  predicates of Theorem 5A);
-- the co-support oracle contract type:
-  `NoPositiveAreaOverlap | Resolved(decomposition, orientations) |
-   UnknownPositiveAreaOverlap` (maps to refusal
-  `CoincidentSupportUncertified`);
-- the typed refusal vocabulary of spec §26 (adds the Trace*/Arrangement*/
-  `CoincidentSupportUncertified` codes to the landed refusal marshal);
-- the deterministic arithmetic contract statement (P17: rounding mode, FMA
-  policy — no contraction on interval endpoints, canonical tie-breaks);
-- shared fixture kit: analytic-ground-truth compositions (abutting boxes,
-  known cylinder cuts, nested groups) with exact volumes.
-Acceptance: shim types compile; existing battery green (pure addition);
-fixture ground truths machine-checked.
+**A2 — region witnessing, parameter-space form (Parts VII-IX).** Clear-cell
+coalescence via connected components of the certified clear union
+(Theorem 12 — the implementable form of Cor 11.1); one witness per
+component; orientation propagation across regular contact arcs from the
+gate's minor signs (Theorem 13, Cor 13.1). Absorbs witness-reduction W3-W5;
+the corridor instrument is retired. Counters: `witness_calls_total`,
+`regions`, `propagated_labels`.
 
-### Wave 1 — soundness kernel + scheduler over the existing solver
+**A3 — the parametric graph certificate + projected arc arrangement
+(Parts V-VI).** RegularArc leaf boxes: the 3x3 Krawczyk graph form with
+tau-uniform C (T8), continuation per T17, the projected arrangement of arcs
+through the landed arrangement machinery with certified face structure.
+This upgrades the gate's Trace leaves where the graph form closes; leaves
+where it does not keep the landed verdicts (T19). Counters:
+`arc_boxes`, `arc_continuation_steps`, `arrangement_faces_certified`.
 
-Packets (serial on `bd_bridge.rs`):
-- `CT-100-SCHEDULER-WRAP`: wrap the EXISTING phase-3 refinement in the
-  residual scheduler; global width gate (Theorems 25/27) replaces the
-  per-patch budget split as the acceptance test. Theorem 14/15/22/23
-  constants become recorded per-call stats. This alone is shippable and
-  de-risks everything after: same soundness, better scheduling, full
-  observability.
-- `CT-101-SELECTOR-SEMANTICS`: discharge P1 as a conformance test — the
-  selector table (Theorem 6) verified against the landed fold on ground
-  truth fixtures (union/intersect/difference × parallel/antiparallel
-  co-support).
-- `CT-102-FALLBACK-LAWS`: discharge P14/P15 — the fallback cell width law
-  `w ≤ K h²` and cover law `M(h) ≤ A_d h^-d` are measured and certified
-  for the existing subdivision path (they formalize what the code already
-  does; K and A_d become recorded certificate fields).
-- `CT-103-DECISION-GATES`: Theorem 5A threshold/comparison early-exit at
-  the scheduler level (cheap, immediately useful to the census tooling).
+**A4 — exact flux reduction (Parts X-XIII).** Stage 1 (ships first): the
+Bernstein antiderivative (T15) + tube fallback (T18) with transverse-first
+splitting (Cor 18.1) — contact cells become thin arc-aligned tubes, the
+2D refinement concentrates normal to the curve. Stage 2: the full line
+integration (T16/T17/Cor 17.1) over A3's certified arcs — the contact
+contribution becomes 1D validated quadrature. Falsifying cost model: the
+contact-cell count and the integration work unit count against the 1.12e8
+baseline (T21: O(L/h) arc records vs O(L/eps) cells; T22: the integrated
+remainder O(h^{r+2})).
 
-### Wave 2 — hierarchy, broad phase, fold decomposition (structural wins, lowest theory risk)
+**A5 — composition + the acceptance census (Parts XIV-XVI).** The funnel
+driver composes atlas-resolved sets with landed fallback (T19); the
+transferred acceptance runs: f1/monocoque 2 runs, row admits within the
+600 s ceiling, `membership_indeterminate` gone, `membership_cells_certified
+> 0`, outputs bitwise identical, counters rebaselined; the contact-cell
+count and integration work units reported against the T21 predictions.
 
-- `CT-200-BVH-PAIR-SEARCH` (P5): certified lower bounds per BVH node pair;
-  branch-and-bound exactness (Theorem 8). Replaces the Θ(|A|·|B|) scan.
-- `CT-201-HIERARCHY-RETIREMENT` (P18): per-node aggregate flux annotation
-  `F(U)` (one bottom-up interval sum) + certified whole-node membership
-  (`EntireInside/EntireOutside/Unresolved`) with subtree retirement
-  (Theorem 8A). Reuses the landed membership primitive; worst case
-  unchanged, typical case removes most per-patch work.
-- `CT-202-INTERACTION-GRAPH` (P19): the fold's may-overlap graph +
-  union-find components (Theorem 8B); singleton components skip boolean
-  work; cross-component refinement exactly zero.
-- `CT-203-RIGID-MEMO` (P20): operand-volume certificate cache keyed by
-  immutable construction identity (Theorem 8C). The Falcon fold's repeated
-  own-volume phases collapse (4f).
+**Sequencing:** A0 -> A1 -> A2 -> (A3 ∥ A4 stage 1) -> A4 stage 2 -> A5.
+A1 and A2 are independent of A3/A4 and ship the near-term wins; A4 stage 1
+(tubes) does not wait for A3 (graph boxes) — that is the theory's own
+staging (Part XIII: "full line integration is not required for the first
+accelerated implementation").
 
-### Wave 3 — co-support algebra (unlocks spline_loft×spline_loft)
+## 4. What this program does not do
 
-- `CT-300-CO-SUPPORT-ORACLE` (P4): the three-way oracle. Planar
-  coincidence certificate from control data (interval evaluation of the
-  supporting-plane equation over control hulls + polygonal overlap of the
-  parameter rectangles). Unknown ⇒ typed refusal
-  `CoincidentSupportUncertified` — never a guess.
-- `CT-301-CO-SUPPORT-TABLE` (P1 extension): Theorem 6's orientation table
-  applied to Resolved regions; the shared region contributes per the table
-  and exits the refinement queue entirely (exact cancellation where
-  orientations oppose). This is the production unlock: the deck-rail fuse
-  and the nine body-in-white rows.
-
-### Wave 4 — contact atlas + trace tubes (the exponent change)
-
-Ordered sub-waves; each keeps covering fallback sound (spec §26 fallback
-policy: an incomplete trace pass is discarded, never evidence of clear):
-- `CT-400-TRANSVERSALITY-MARGIN` (P6): certified `μ_tr` (smallest singular
-  value margin) per admitted pair; admission switches from the scalar `τ`
-  gate to the rank margin.
-- `CT-401-CHARTS` (P7): parametric Krawczyk chart certificate C1 + C0
-  exclusion predicates; deterministic marching-coordinate selection.
-- `CT-402-TOPOLOGY` (P8): the T1–T5 obligations — chart cover, continuation
-  adjacency, component closure, projection coverage, junction isolation.
-- `CT-403-TRACE-TUBES` (P9/P10/P11): derivative enclosures through order
-  k+1 (seam-splitting at knots — no continuation across), Hermite/Taylor
-  approximant with certified remainder, tube radius `ρ_i`, tube flux bound
-  (12). Start k=1 (validates the machinery), then k=3 (the exponent).
-- `CT-404-ARRANGEMENT` (P12): planar arrangement of projected traces +
-  R1–R4; seed classification per face (Theorem 16).
-- `CT-405-RESOLVED-FLUX` (P13): exact Green-contour integration for
-  polynomial patches; rational case (RI1) via the landed FHC-G1
-  reciprocal-power machinery. Hardest obligation — scheduled last within
-  the wave, with the polynomial path shippable alone.
-- `CT-406-ISOLATED-EVENTS` (P19 Theorem 19): the O(A₀ log) event path for
-  vertices/junctions the tracer isolates.
-
-### Wave 5 — integration + battery
-
-- `CT-500-INTEGRATION`: composition of all waves at the integrated HEAD;
-  the acceptance battery of §1; wave manifest filled (base SHAs, packet
-  commits, amendment list, verifier version, final integrated SHA).
-- `CT-501-SIMD-LANES` (P21, optional/last): lane-batched interval kernels
-  for independent residual objects; constants only, no exponent change.
-  Skip if the battery already meets the 120 s ceiling — measure first
-  (Amdahl).
-
-## 3. Write-set pre-matrix
-
-| packet | bd_bridge.rs | membership module | new test file | door/fixtures |
-|---|---|---|---|---|
-| CT-000 | no | no | contract types crate/module | yes (fixtures) |
-| CT-100 | yes | no | scheduler conformance | no |
-| CT-101 | yes | no | selector table tests | no |
-| CT-102 | yes | no | fallback law tests | no |
-| CT-103 | yes | no | decision gate tests | no |
-| CT-200/201/202/203 | yes | yes | one per packet | no |
-| CT-300/301 | yes | yes | co-support tests | no |
-| CT-400–406 | yes | yes | one per packet | no |
-| CT-500 | yes | yes | battery harness | yes |
-
-`bd_bridge.rs` is the serialization spine (every dispatch change lands
-there). Within a wave, packets serialize; across waves, only the frontier
-packet holds the file. Consider extracting the facts/dispatch plumbing
-into a new module early (CT-000 may name it) so later waves touch
-disjoint files — decide at the spine, not per packet.
-
-## 4. Integration order and merge discipline
-
-Dependency order within the integrated HEAD: contract shim → scheduler →
-selector semantics → fallback laws → BVH → hierarchy → graph → memo →
-co-support → margin → charts → topology → tubes → arrangement → resolved
-flux → events → battery. Between merges: `cargo check -p truck123d
---tests` + the merged packet's own tests (scoped; no full battery until
-Wave 5). Every seam mismatch returns to the owning worker as an amendment
-(`--resume`), never a redispatch that redoes proven math.
-
-## 5. Standing rules imported unchanged
-
-ORCHESTRATOR.md applies verbatim: no gate loosening; RESULT.json is a
-claim; anchors re-measured at dispatch (H-8); cargoq for every cargo
-invocation; the RAM cap arithmetic before raising worker count; slots
-poll, never wait. The 120 s row ceiling (owner directive) is the program's
-runtime acceptance line; anything above it after Wave 5 is a CEILING
-verdict booking the next theory (the spec's §14 lower-bound hypotheses are
-where to look).
-
-## 6. Wave manifest (filled as packets land)
-
-base SHA, packet id, worker commit, merged-as, amendments, verifier
-version, per-packet obligation map (which P-obligations each packet
-discharges), final integrated SHA. Lives in `docs/CONTACT_ATLAS_MANIFEST.json`.
+- It does not touch the gate's per-pair certificates beyond the additive
+  RegularArc upgrade; the landed fold/pairing machinery is consumed as-is.
+- It does not promise a 100x speedup (theory Part XVII says so itself); the
+  structural claim is the dimension change of the precision-dependent work.
+- It does not handle coincident-carrier regimes in the fast path — those
+  are Exceptional and route to the landed solver (and, eventually, to the
+  CTE T2 machinery, which remains the right instrument for that class).
