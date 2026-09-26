@@ -11726,6 +11726,7 @@ pub mod membership {
     pub fn reset_cover_work_budget() {
         COVER_WORK_BUDGET.with(|cell| cell.set(CoverWorkBudgetCensus::default()));
         reset_phase0_census();
+        WITNESS_PARSE_CACHE.with(|cache| cache.borrow_mut().clear());
     }
 
     /// TOPO-ADM-WIRE-1 Phase 2: the current run's cover-work census.
@@ -11870,6 +11871,10 @@ pub mod membership {
         /// The attempts summed over every membership certificate (the retry
         /// count of the membership witness).
         pub classify_retry_attempts: u64,
+        /// Phase 1: `with_witness_cache` hits (a reused parse + hierarchy set).
+        pub witness_parse_cache_hits: u64,
+        /// Phase 1: `with_witness_cache` misses (a fresh parse + hierarchy set).
+        pub witness_parse_cache_misses: u64,
     }
 
     impl Phase0Census {
@@ -11892,6 +11897,8 @@ pub mod membership {
             classify_calls: 0,
             classify_rational_calls: 0,
             classify_retry_attempts: 0,
+            witness_parse_cache_hits: 0,
+            witness_parse_cache_misses: 0,
         };
     }
 
@@ -11949,13 +11956,101 @@ pub mod membership {
         }
     }
 
+    /// TOPO-INTEGRATION-COST Phase 1: the parse-once witness substrate entry cap.
+    /// The boolean funnel classifies many points against a fixed small family of
+    /// operand rows, so a handful of entries covers a run; a bound breach clears
+    /// the cache (the judgement-4 discipline) and never evicts into incorrectness.
+    const WITNESS_PARSE_CACHE_CAP: usize = 16;
+
+    /// TOPO-INTEGRATION-COST Phase 1: the typed failure of a witness-cache miss.
+    enum WitnessCacheError {
+        /// The `VolumeRow` slice did not parse (mapped to `MalformedPatch`, the
+        /// landed `classify_point` mapping).
+        Parse,
+        /// The coarse hierarchy could not be built (propagated as landed).
+        Build(MembershipRefusal),
+    }
+
+    thread_local! {
+        /// TOPO-INTEGRATION-COST Phase 1: the run-level witness parse cache.
+        /// `parse_patch`/`parse_rational_patch` and `build_hierarchies` are pure
+        /// functions of the `VolumeRow` slice, so a cached `(Patch, CoarseNode)`
+        /// set is bit-identical to a fresh one by construction. The key is the
+        /// slice identity `(address, length, rational)`; the operand rows are
+        /// stable for a whole boolean run and the cache is cleared once per facts
+        /// run (`reset_cover_work_budget`), so an address match is an exact
+        /// identity, never a collision.
+        static WITNESS_PARSE_CACHE: RefCell<Vec<((usize, usize, bool), Vec<Patch>, Vec<CoarseNode>)>> =
+            const { RefCell::new(Vec::new()) };
+    }
+
+    /// TOPO-INTEGRATION-COST Phase 1: the parse-once witness substrate. On a hit
+    /// the stored `(Patch, CoarseNode)` set is reused; on a miss the slice is
+    /// parsed once and its hierarchy built once, then stored. `f` runs under the
+    /// cache borrow (it only reads the stored slices and may borrow unrelated
+    /// thread-locals).
+    fn with_witness_cache<R>(
+        rows: &[VolumeRow],
+        rational: bool,
+        f: impl FnOnce(&[Patch], &[CoarseNode]) -> R,
+    ) -> Result<R, WitnessCacheError> {
+        let key = (rows.as_ptr() as usize, rows.len(), rational);
+        WITNESS_PARSE_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let index = match cache.iter().position(|(cached, _, _)| *cached == key) {
+                Some(index) => {
+                    phase0_mut(|census| {
+                        census.witness_parse_cache_hits =
+                            census.witness_parse_cache_hits.saturating_add(1);
+                    });
+                    index
+                }
+                None => {
+                    let parsed = if rational {
+                        rows.iter()
+                            .map(parse_rational_patch)
+                            .collect::<Result<Vec<_>, _>>()
+                    } else {
+                        rows.iter().map(parse_patch).collect::<Result<Vec<_>, _>>()
+                    };
+                    let parsed = match parsed {
+                        Ok(parsed) => parsed,
+                        Err(_) => return Err(WitnessCacheError::Parse),
+                    };
+                    let roots = match build_hierarchies(&parsed) {
+                        Ok(roots) => roots,
+                        Err(refusal) => return Err(WitnessCacheError::Build(refusal)),
+                    };
+                    phase0_mut(|census| {
+                        census.witness_parse_cache_misses =
+                            census.witness_parse_cache_misses.saturating_add(1);
+                    });
+                    if cache.len() >= WITNESS_PARSE_CACHE_CAP {
+                        cache.clear();
+                    }
+                    cache.push((key, parsed, roots));
+                    cache.len() - 1
+                }
+            };
+            let parsed = cache
+                .get(index)
+                .map(|(_, p, _)| p.as_slice())
+                .unwrap_or(&[]);
+            let roots = cache
+                .get(index)
+                .map(|(_, _, r)| r.as_slice())
+                .unwrap_or(&[]);
+            Ok(f(parsed, roots))
+        })
+    }
+
     /// TOPO-INTEGRATION-COST Phase 0: renders the stage census as the
     /// `cover_phase0_diag ...` trace body. Every timer key is suffixed `_us`
     /// (the driver's wall-clock-key convention); every work key is an exact
     /// counter.
     pub fn format_phase0_diag(census: &Phase0Census) -> String {
         format!(
-            "cover_phase0_diag cover_us={} is_clear_us={} ranges_separate_us={} restriction_us={} classify_point_us={} classify_rational_us={} cell_flux_us={} clear_flux_us={} escalation_us={} cover_cells={} cover_leaves={} separation_cap_hits={} ranges_separate_calls={} is_clear_calls={} classify_calls={} classify_rational_calls={} classify_retry_attempts={}",
+            "cover_phase0_diag cover_us={} is_clear_us={} ranges_separate_us={} restriction_us={} classify_point_us={} classify_rational_us={} cell_flux_us={} clear_flux_us={} escalation_us={} cover_cells={} cover_leaves={} separation_cap_hits={} ranges_separate_calls={} is_clear_calls={} classify_calls={} classify_rational_calls={} classify_retry_attempts={} witness_parse_cache_hits={} witness_parse_cache_misses={}",
             census.cover_ns / 1000,
             census.is_clear_ns / 1000,
             census.ranges_separate_ns / 1000,
@@ -11973,6 +12068,8 @@ pub mod membership {
             census.classify_calls,
             census.classify_rational_calls,
             census.classify_retry_attempts,
+            census.witness_parse_cache_hits,
+            census.witness_parse_cache_misses,
         )
     }
 
@@ -12016,9 +12113,12 @@ pub mod membership {
     }
 
     /// Resets the per-call box-evaluation budget (counter and limit).
+    /// TOPO-INTEGRATION-COST Phase 1: also drops the witness parse cache, so a
+    /// fresh budget never reuses a parse keyed by a recycled operand address.
     pub fn reset_work_budget() {
         WORK_COUNTER.with(|counter| counter.set(0));
         WORK_LIMIT.with(|limit| limit.set(MAX_WORK));
+        WITNESS_PARSE_CACHE.with(|cache| cache.borrow_mut().clear());
     }
 
     /// MEM-3: the box-evaluation work spent by the current membership
@@ -13000,14 +13100,7 @@ pub mod membership {
         if !point.iter().all(|c| c.is_finite()) {
             return indeterminate(0, MembershipRefusal::MalformedPatch);
         }
-        let Ok(parsed) = patches
-            .iter()
-            .map(parse_patch)
-            .collect::<Result<Vec<_>, _>>()
-        else {
-            return indeterminate(0, MembershipRefusal::MalformedPatch);
-        };
-        let outcome = with_hierarchies(&parsed, |roots| {
+        let outcome = with_witness_cache(patches, false, |parsed, roots| {
             let mut last_refusal = MembershipRefusal::MembershipIndeterminate;
             for attempt in 0..=RETRY_BOUND {
                 let candidate = if attempt == 0 {
@@ -13015,7 +13108,7 @@ pub mod membership {
                 } else {
                     retry_direction(seed, attempt - 1)
                 };
-                match cast_ray_with(point, candidate, &parsed, roots) {
+                match cast_ray_with(point, candidate, parsed, roots) {
                     Ok(crossings) => {
                         let verdict = verdict_of(&crossings);
                         return MembershipCertificate {
@@ -13031,7 +13124,11 @@ pub mod membership {
             }
             indeterminate(RETRY_BOUND, last_refusal)
         });
-        outcome.unwrap_or_else(|refusal| indeterminate(0, refusal))
+        match outcome {
+            Ok(certificate) => certificate,
+            Err(WitnessCacheError::Parse) => indeterminate(0, MembershipRefusal::MalformedPatch),
+            Err(WitnessCacheError::Build(refusal)) => indeterminate(0, refusal),
+        }
     }
 
     // =======================================================================
@@ -15297,14 +15394,7 @@ pub mod membership {
         if !point.iter().all(|c| c.is_finite()) {
             return indeterminate(0, MembershipRefusal::MalformedPatch);
         }
-        let Ok(parsed) = patches
-            .iter()
-            .map(parse_rational_patch)
-            .collect::<Result<Vec<_>, _>>()
-        else {
-            return indeterminate(0, MembershipRefusal::MalformedPatch);
-        };
-        let outcome = with_hierarchies(&parsed, |roots| {
+        let outcome = with_witness_cache(patches, true, |parsed, roots| {
             let mut last_refusal = MembershipRefusal::MembershipIndeterminate;
             for attempt in 0..=RETRY_BOUND {
                 let candidate = if attempt == 0 {
@@ -15312,7 +15402,7 @@ pub mod membership {
                 } else {
                     retry_direction(seed, attempt - 1)
                 };
-                match cast_ray_with(point, candidate, &parsed, roots) {
+                match cast_ray_with(point, candidate, parsed, roots) {
                     Ok(crossings) => {
                         let verdict = verdict_of(&crossings);
                         return MembershipCertificate {
@@ -15328,7 +15418,11 @@ pub mod membership {
             }
             indeterminate(RETRY_BOUND, last_refusal)
         });
-        outcome.unwrap_or_else(|refusal| indeterminate(0, refusal))
+        match outcome {
+            Ok(certificate) => certificate,
+            Err(WitnessCacheError::Parse) => indeterminate(0, MembershipRefusal::MalformedPatch),
+            Err(WitnessCacheError::Build(refusal)) => indeterminate(0, refusal),
+        }
     }
 
     /// The exact child control net of `patch` over `cell` (the parent net for

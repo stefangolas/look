@@ -59,7 +59,7 @@ pub use marshal::ExceptionClass;
 
 use bd_bridge::membership::{
     BooleanVolumeRefusal, MembershipVerdict, classify_point, contact_cover, format_phase0_diag,
-    phase0_census, reset_phase0_census, reset_work_budget,
+    phase0_census, reset_cover_work_budget, reset_phase0_census, reset_work_budget,
 };
 use python::binding::VolumeRow;
 
@@ -184,6 +184,9 @@ fn phase0_timers_are_us_suffixed() {
         if key.ends_with("_leaves") || key.ends_with("_hits") || key.ends_with("_attempts") {
             continue;
         }
+        if key.ends_with("_misses") {
+            continue;
+        }
         assert!(false, "unsuffixed stage key {key:?}");
     }
     for required in [
@@ -211,7 +214,7 @@ fn phase0_timers_are_us_suffixed() {
 #[test]
 fn classify_point_census_tracks_attempts() {
     reset_work_budget();
-    reset_phase0_census();
+    reset_cover_work_budget();
     let p = plane_row(0.0);
     let patches = vec![p];
     let point = [0.5, 0.5, 0.0];
@@ -230,4 +233,36 @@ fn classify_point_census_tracks_attempts() {
         first.verdict,
         MembershipVerdict::Inside | MembershipVerdict::Outside | MembershipVerdict::Indeterminate
     ));
+}
+
+// ---------------------------------------------------------------------------
+// (7) Phase 1: the parse-once witness substrate reuses the parse and preserves
+//     the certified verdict bit-for-bit.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn witness_parse_cache_reuses_and_preserves_verdict() {
+    reset_work_budget();
+    reset_cover_work_budget();
+    let patches = vec![plane_row(0.0), plane_row(10.0)];
+    let point = [0.5, 0.5, 0.0];
+    let first = classify_point(point, [0.37, 0.61, 0.70], &patches, 7);
+    let after_first = phase0_census();
+    assert_eq!(
+        after_first.witness_parse_cache_misses, 1,
+        "the first classify must parse once"
+    );
+    assert_eq!(after_first.witness_parse_cache_hits, 0);
+    let second = classify_point(point, [0.37, 0.61, 0.70], &patches, 7);
+    let after_second = phase0_census();
+    assert_eq!(after_second.witness_parse_cache_misses, 1);
+    assert_eq!(
+        after_second.witness_parse_cache_hits, 1,
+        "the second classify must reuse the cached parse"
+    );
+    // A cached parse is bit-identical by construction: the certificate must not
+    // move (verdict, retry count and every crossing interval).
+    assert_eq!(first.verdict, second.verdict);
+    assert_eq!(first.attempts, second.attempts);
+    assert_eq!(first.crossings, second.crossings);
 }
