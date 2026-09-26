@@ -144,6 +144,54 @@ Acceptance:
   k-DOP separation. All three target deep walks, which the measurements
   show aren't the cost.
 
+## AMENDMENT (orchestrator, 2026-09-25, after attempt 0001 STOPPED_AT_PHASE0_GATE)
+
+The Phase 0 gate fired and the re-scope is decided by the measured stage
+table (`probe_out/2026-09-25/PHASE0-STAGE-TABLE.md`, canonical clean runs):
+
+- **Cover is NOT the cost** (21 s, 11% of the funnel, 3.5% of the ceiling).
+  Phases 1-3 of the original plan are RETIRED (the cached-hull prefilter is
+  superseded by this amendment; do not build it).
+- **The dominant stage is the witness path**: 93-121 s by subtraction
+  (49-59% of membership). `classify_point`/`classify_point_rational` are
+  called >=10,001 times and EACH call re-parses the full patch set (1092 /
+  2924 patches) through `parse_patch` into fresh `Vec`s, via
+  `compound_indicator` inside `integrate_patches_global`.
+- **Measured per-op cost is 2.29 us/box** (9,208,514 / 21.086 s), so the
+  ADM-WIRE-1 worker's 112M-unit / 580-650 s extrapolation was ~2x
+  conservative: at the measured per-op the integration completion is
+  ~256 s - plausibly UNDER the 600 s ceiling once the witness path stops
+  re-parsing.
+
+**Revised phases:**
+
+1. **Phase 1 (new) — parse-once witness substrate (output-identical).**
+   Parse the patch set once per run into shared, immutable storage (the
+   landed `Patch` structs or equivalent), and make
+   `classify_point` / `classify_point_rational` / `compound_indicator` /
+   `integrate_patches_global` consume the cached parse instead of
+   re-parsing per call. Deterministic parse => bit-identical values by
+   construction. The `with_hierarchies` rebuild per call, if it is also
+   per-call, joins the same cache (the BVH is deterministic; rebuilt
+   identical). Counters: `witness_parse_cache_hits`, `_misses`.
+2. **Phase 2 — the acceptance census on a QUIET host.** The attempt 0001
+   instrumented census was ~10x host-contaminated (2.1 GB free RAM,
+   co-resident agents; 0xC0000409 aborts). The census requires the
+   quiet-machine discipline (close co-resident load; verify free RAM and
+   the seed stage's stage timer against the canonical ~75 s before
+   trusting any wall number — if the seed timer reads >2x canonical, the
+   run is contaminated; rerun, do not report it). Acceptance unchanged:
+   monocoque 2 runs, row admits within the 600 s ceiling,
+   `membership_indeterminate` gone, `membership_cells_certified > 0`,
+   outputs bit-identical.
+3. **Phase 3 (conditional) — if the census still breaches the ceiling**,
+   the stage table from the quiet run names the next dominant stage;
+   report back before optimizing it (the same gate discipline).
+
+The falsifying cost model for Phase 1: per-call parse cost x call count =
+predicted wall saved (measure the per-parse cost in Phase 0's data or one
+micro-fixture; >=10,001 calls x (1092 or 2924)-patch parse is the count).
+
 ## Stop conditions
 
 1. Phase 0's gate fires (cover_boxes < 50% of the 600 s): stop, report the
