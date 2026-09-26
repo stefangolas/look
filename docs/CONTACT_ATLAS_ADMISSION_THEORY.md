@@ -595,3 +595,134 @@ one-dimensional validated integration rather than by shrinking a
 two-dimensional contact cover. This preserves the original solver's
 one-sided proof semantics while removing the principal source of repeated
 work.
+
+
+---
+
+# Addendum: orchestrator/owner verification pass (2026-09-26)
+
+The open-problem statements (O1-O5) were reviewed and settled as follows.
+This addendum is normative where it amends a criterion.
+
+## A.1 O1 refuted as a relative criterion; the absolute budget replaces it
+
+The per-cell relative-width criterion (w/|mid| <= eps) is ill-posed for any
+contact cell whose flux can vanish: rho changes sign in the cell, I -> 0, and
+no sound enclosure can hold a relative bound on a quantity that can be zero.
+The measured general-stage relative width 2.0 is the diagnostic: the enclosure
+[~0, sup] has width sup and midpoint sup/2, giving exactly 2.0 - the general
+stage is sound and correctly reporting the criterion's failure, not looseness.
+
+**Criterion (replaces the per-cell relative width):** the admission flux
+budget is the ABSOLUTE sum sum_i w_i <= eps * |V|, checked against the running
+volume enclosure's magnitude (or an a priori bounding-box bound). Contact
+cells close through subdivision because their covered area shrinks. The
+census implements this budget; the per-cell relative width is retired.
+
+## A.2 O1' proved for the P1 class
+
+For unit-weight patches the volume pulls back per patch as
+V = sum_p integral_{R_p} omega_p, omega_p = (1/3) S . (S_u x S_v) du dv,
+polynomial. The primitive alpha_p = A(u,v) dv with
+A(u,v) = integral_{u0}^{u} omega(s,v) ds is polynomial and exact; by Green's
+theorem the region integral is the boundary integral over domain edges
+(exact) plus certified arcs. On an arc v = phi(u) the contribution is
+integral A(u, phi(u)) phi'(u) du, with phi and phi' enclosed by the Krawczyk
+arc certificate (phi' in -(D_xF)^{-1} F_tau). The enclosure width is
+approximately (arc length) x sup|omega| x rad(phi) - the boundary-uncertainty
+strip, an intrinsic floor at the certificate's granularity. The sign of rho
+never enters; no per-cell flux certificate is consumed. Caveat: exactness is
+P1-only; non-unit weights make A a rational 1D integral, still enclosable by
+nested validated quadrature but not exact.
+
+Consequence: the per-cell flux question is BYPASSED for the volume
+functional once A4 stage 2 lands. The P6 tolerance-policy decision is moot
+for the volume; it survives only for consumers that need per-cell flux
+values.
+
+## A.3 O2 settled: explicit uniform-preconditioner bound, and a counterexample
+
+Sufficient condition, with y = mid Y, r = rad Y, A = D_xF(Y x T),
+C = (mid A)^{-1}, Delta = rad A, kappa = ||C||_inf, delta = ||Delta||_inf,
+phi = ||mag F(y,T)||_inf, rho = ||r||_inf:
+
+K(Y,T) subset int Y holds if kappa*delta < 1 AND kappa*phi/(1 - kappa*delta) < rho.
+
+Correction to the earlier statement: the contraction condition is
+kappa*delta < 1 - the Jacobian variation measured against the inverse
+Jacobian, NOT multiplied by diam(Y); diam(Y) enters only through the
+residual. Explicit segment bound, with g = ||F_tau||, L_xx = sup||D^2_xF||,
+L_xtau = sup||D_xtauF||, w = rad T:
+
+delta <= L_xx*rho + L_xtau*w,  phi <= g*w,  and rho = 2*kappa*g*w satisfies
+the residual condition when kappa*delta <= 1/2, giving
+
+w <= 1 / (2*kappa*(2*kappa*g*L_xx + L_xtau)),
+
+checkable before continuation from the landed interval evaluators. Wider
+segments split; T17's continuation stitches.
+
+Counterexample (narrowing is necessary in general): F(x,tau) = R_z(tau)x - c
+is regular everywhere (det = 1), but over T covering [0, pi] a single C would
+need both ||I - C|| < 1 (tau = 0 block) and ||I + C|| < 1 (tau = pi block),
+while ||I - C|| + ||I + C|| >= ||2I|| = 2. Impossible. This is the case the
+counter `arc_continuation_steps` detects.
+
+## A.4 O3 proved: certified transversality with a quantitative margin
+
+Theorem. If det(d, n_p, n_q) has strict sign over the joint cell, with
+n_p = S_u x S_v and n_q = q_s x q_t unnormalized, then p and q are
+transversal at every intersection in the cell and both patches are regular
+there. Proof: n_p parallel to n_q, or either normal zero, forces
+n_p x n_q = 0, hence det = 0 - contradicting strict sign. []
+
+Quantitative margin: sin theta >= min|det| / (||d|| max||n_p|| max||n_q||).
+Polynomiality: det(d, n_p, n_q) is polynomial in (u,v,s,t); strict
+coefficient-sign in the Bernstein basis certifies the cell; positive
+denominators preserve the sign for P2. Completeness under subdivision: on a
+transversal pair n_p x n_q is continuous and nonzero, so d = (n_p x n_q)
+(cell center) certifies every sufficiently small cell. The converse fails (a
+failed test is not tangency) - the sampled margin stays as fallback.
+
+Fixture (between-samples tangency, mandated): p: z = 0; q: z =
+(x-1/4)^2 + (y-1/4)^2 on [0,1]^2, sampled on {0, 1/2, 1}^2. The sampler
+reports min sin theta = sqrt(1/2)/sqrt(3/2) ~= 0.577 and admits; the
+certified test computes e_z x n_q = (2(y-1/4), -2(x-1/4), 0), which vanishes
+at (1/4,1/4) inside the cell, so no d certifies - the test correctly refuses,
+and after subdivision only the child containing (1/4,1/4) keeps refusing.
+Wiring replaces the sampled admission margin as primary; sampler demoted to
+fallback.
+
+## A.5 O4 corrected: container order is necessary, not sufficient
+
+Rust HashMap RandomState is per-process seeded (explains cross-process spread
+at fixed thread count), but a canonically ordered container is NOT
+sufficient: a parallel reduction (rayon par_iter().sum()) has a
+thread-count-dependent reduction tree, so bitwise identity across thread
+counts fails even with ordered inputs. Fix: exactly-rounded summation
+(Shewchuk expansion or superaccumulator) for the volume aggregation -
+order-independent by construction, more accurate; or a fixed pairwise tree
+with thread-independent shape. TOPO-PAR-1 adopts exactly-rounded summation.
+Diagnostic (attribution): across N processes and thread counts {1,2,4,8,16},
+record the multiset of (cell_id, contribution.to_bits()); identical multisets
+confine the nondeterminism to the sum; differing multisets indicate upstream
+nondeterminism (cache/memo order affecting subdivision), which no container
+fixes.
+
+## A.6 O5 corrected: sandwich-mesh contract
+
+The original contract (ii)+(i) were inconsistent: an outward enclosure along
+Gamma_p necessarily covers neighboring-region points. Consistent contract:
+INNER mesh triangulates the region shrunk inward by the arc enclosure
+(certifiably inside R); STRIP mesh covers the band between inner and outer
+chains (tagged uncertain); guarantee inner subset R subset inner u strip.
+Direct generation without refitting: chord deviation <= h(b-a)/4 for
+phi' in [a,b] on a chord of length h, so node offset
+e_i = rad(phi) + h(b-a)/4 inward (inner) / outward (outer). Arc nodes sampled
+in 3D and mapped into both parameter domains (shared seam nodes);
+constrained Delaunay with chains as constraints gives no triangle crossing a
+chain. Volume: V in integral_inner omega + [-integral_strip |omega|,
++integral_strip |omega|], the inner integral exact by T14; refine arc nodes
+until the strip term fits the tolerance share (floor: rad(phi) x arc length,
+matching A.2's intrinsic limit). If (iii) means the 3D polyhedral mesh
+volume, each triangle adds the chordal term h^2/8 sup||S''|| x area.
