@@ -11997,6 +11997,192 @@ pub mod membership {
         });
     }
 
+    // =======================================================================
+    // LP-GATE-DIAG-1 -- the pair-ledger + filter/fan-out/memo/region
+    // instrument. Additive and inert: every counter here is a diagnostic.
+    // No bracket, verdict, schedule or golden reads a field of this census;
+    // the merged-region approximation and the f64 sign shadow are explicitly
+    // NOT certificates. Histograms are `BTreeMap`-keyed so the fold order is
+    // canonical; the summarizer does all sorting.
+    // =======================================================================
+
+    /// LP-GATE-DIAG-1: the run-level gate-diagnosis accumulator. Not a
+    /// `Cell<Copy>` because the fan-out histogram is a `BTreeMap`; a
+    /// `RefCell` thread-local keeps the same per-thread accumulation contract.
+    #[derive(Debug, Clone, PartialEq, Default)]
+    pub struct GateDiagCensus {
+        /// `q_has_contact_ranged` consultations the depth-0 control hull ALONE
+        /// settled (the root restriction separated; no descent).
+        pub hull_settled_depth0: u64,
+        /// `q_has_contact_ranged` consultations the depth-0 hull could not
+        /// settle, so the recursion descended past the root.
+        pub hull_descended: u64,
+        /// `ranges_separate_ranged` q-side restrictions taken from an
+        /// already-restricted parent net (incremental de Casteljau).
+        pub restriction_from_parent: u64,
+        /// `ranges_separate_ranged` q-side restrictions recomputed from the
+        /// root patch net.
+        pub restriction_from_root: u64,
+        /// Per-cover-cell opposing-consultation fan-out, keyed by bucket
+        /// {`1`, `2-4`, `5-16`, `17-64`, `>64`}.
+        pub fanout_hist: std::collections::BTreeMap<&'static str, usize>,
+        /// The number of cover cells the fan-out histogram aggregated.
+        pub fanout_cells: u64,
+        /// The largest per-cover-cell fan-out observed.
+        pub fanout_max: usize,
+        /// The opposing-row count `m` at the most recent fan-out recording.
+        pub fanout_opposing_rows: usize,
+        /// The f64 shadow numerator sign agreed with the certified sign.
+        pub f64_sign_agree: u64,
+        /// The f64 shadow resolved a sign the certified hull did not (or the
+        /// opposite one): a disagreement, never a certificate.
+        pub f64_sign_disagree: u64,
+        /// The f64 shadow landed within `gamma_n` of zero (indeterminate).
+        pub f64_sign_indeterminate: u64,
+    }
+
+    impl GateDiagCensus {
+        /// The fan-out bucket keys, in canonical order.
+        pub const FANOUT_BUCKETS: [&'static str; 5] = ["1", "2-4", "5-16", "17-64", ">64"];
+    }
+
+    /// LP-GATE-DIAG-1: the fan-out bucket of one cover cell's consultation
+    /// count.
+    pub fn fanout_bucket(count: usize) -> &'static str {
+        match count {
+            0 | 1 => "1",
+            2..=4 => "2-4",
+            5..=16 => "5-16",
+            17..=64 => "17-64",
+            _ => ">64",
+        }
+    }
+
+    thread_local! {
+        /// LP-GATE-DIAG-1: the run-level gate-diagnosis accumulators.
+        static GATE_DIAG: RefCell<GateDiagCensus> =
+            const { RefCell::new(GateDiagCensus {
+                hull_settled_depth0: 0,
+                hull_descended: 0,
+                restriction_from_parent: 0,
+                restriction_from_root: 0,
+                fanout_hist: std::collections::BTreeMap::new(),
+                fanout_cells: 0,
+                fanout_max: 0,
+                fanout_opposing_rows: 0,
+                f64_sign_agree: 0,
+                f64_sign_disagree: 0,
+                f64_sign_indeterminate: 0,
+            }) };
+    }
+
+    /// LP-GATE-DIAG-1: resets the run-level gate-diagnosis census.
+    pub fn reset_gate_diag_census() {
+        GATE_DIAG.with(|cell| *cell.borrow_mut() = GateDiagCensus::default());
+        GATE_DIAG_PATCH_SEQ.with(|cell| cell.set(0));
+    }
+
+    /// LP-GATE-DIAG-1: the current run's gate-diagnosis census.
+    pub fn gate_diag_census() -> GateDiagCensus {
+        GATE_DIAG.with(|cell| cell.borrow().clone())
+    }
+
+    /// LP-GATE-DIAG-1: read-modify-write one gate-diagnosis accumulator.
+    fn gate_diag_mut<F: FnOnce(&mut GateDiagCensus)>(f: F) {
+        GATE_DIAG.with(|cell| f(&mut cell.borrow_mut()));
+    }
+
+    thread_local! {
+        /// LP-GATE-DIAG-1: the per-run kept-patch sequence for the region diag.
+        static GATE_DIAG_PATCH_SEQ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// LP-GATE-DIAG-1: the next kept-patch index (canonical call order).
+    fn next_patch_seq() -> u64 {
+        GATE_DIAG_PATCH_SEQ.with(|cell| {
+            let value = cell.get();
+            cell.set(value.saturating_add(1));
+            value
+        })
+    }
+
+    /// LP-GATE-DIAG-1: records one cover cell's opposing-consultation fan-out.
+    fn record_fanout(count: usize, opposing_rows: usize) {
+        gate_diag_mut(|census| {
+            *census.fanout_hist.entry(fanout_bucket(count)).or_insert(0) += 1;
+            census.fanout_cells = census.fanout_cells.saturating_add(1);
+            census.fanout_max = census.fanout_max.max(count);
+            census.fanout_opposing_rows = opposing_rows;
+        });
+    }
+
+    /// LP-GATE-DIAG-1: renders the per-kept-patch filter hit-rate line. The
+    /// `settled_depth0_rate` is `depth0 / (depth0 + descended)`, `NaN`-free
+    /// (`0.0` when no consultation ran).
+    pub fn format_filter_diag(depth0: u64, descended: u64, cap_hits: u64, calls: u64) -> String {
+        let total = depth0.saturating_add(descended);
+        let rate = if total == 0 {
+            0.0
+        } else {
+            depth0 as f64 / total as f64
+        };
+        format!(
+            "filter_diag calls={calls} settled_depth0={depth0} descended={descended} cap_hits={cap_hits} settled_depth0_rate={rate:.6}"
+        )
+    }
+
+    /// LP-GATE-DIAG-1: renders the per-kept-patch fan-out line.
+    pub fn format_fanout_diag(
+        cover_cells: u64,
+        opposing_rows: usize,
+        hist: &std::collections::BTreeMap<&'static str, usize>,
+        max: usize,
+    ) -> String {
+        let bucket = |key: &str| hist.get(key).copied().unwrap_or(0);
+        format!(
+            "fanout_diag cover_cells={cover_cells} m={opposing_rows} max={max} h1={} h2_4={} h5_16={} h17_64={} h_gt64={}",
+            bucket("1"),
+            bucket("2-4"),
+            bucket("5-16"),
+            bucket("17-64"),
+            bucket(">64"),
+        )
+    }
+
+    /// LP-GATE-DIAG-1: the fixed witness count the packet's region prediction
+    /// is measured against (the recorded 8,678 witness calls).
+    pub const WITNESSES_NOW: usize = 8678;
+
+    /// LP-GATE-DIAG-1: renders the per-kept-patch region line.
+    pub fn format_region_diag(
+        patch: u64,
+        cover_cells: usize,
+        opposing_rows: usize,
+        components_seamed: usize,
+        components_merged: usize,
+    ) -> String {
+        format!(
+            "region_diag patch={patch} cover_cells={cover_cells} m={opposing_rows} components_seamed={components_seamed} components_merged={components_merged} witnesses_now={WITNESSES_NOW}"
+        )
+    }
+
+    /// LP-GATE-DIAG-1: renders the run-level f64 sign-shadow census.
+    pub fn format_f64_sign_diag(census: &GateDiagCensus) -> String {
+        let total = census
+            .f64_sign_agree
+            .saturating_add(census.f64_sign_disagree)
+            .saturating_add(census.f64_sign_indeterminate);
+        let agree_rate = if total == 0 {
+            0.0
+        } else {
+            census.f64_sign_agree as f64 / total as f64
+        };
+        format!(
+            "f64_sign_diag total={total} agree={} disagree={} indeterminate={} agree_rate={agree_rate:.6}",
+            census.f64_sign_agree, census.f64_sign_disagree, census.f64_sign_indeterminate,
+        )
+    }
+
     /// TOPO-INTEGRATION-COST Phase 0: a scoped wall-clock accumulator. Dropping
     /// the guard folds the elapsed nanoseconds through the supplied recorder, so
     /// an early `return` (including a typed refusal) is still charged. Used on
@@ -15411,6 +15597,15 @@ pub mod membership {
         (lo, hi)
     }
 
+    /// LP-GATE-DIAG-1 Instrument 2: the static rounding bound
+    /// `gamma_n = n u / (1 - n u)` with the unit roundoff `u = f64::EPSILON/2`.
+    /// Used only by the f64 sign shadow; it never feeds a certificate.
+    fn static_rounding_bound(n: usize) -> f64 {
+        let u = f64::EPSILON / 2.0;
+        let nu = n as f64 * u;
+        nu / (1.0 - nu)
+    }
+
     /// The exact coefficient-pattern test for an affine `rows x cols` Bernstein
     /// net (row-major), `L(u,v) = a0 + a1 u + a2 v`. The `uv` pure-second
     /// difference test is rejected exactly (`W = uv` is not affine).
@@ -15499,12 +15694,62 @@ pub mod membership {
             weights: weight_net.clone(),
             orientation: patch.orientation,
         };
-        let (numerator_lo, numerator_hi) = match density_net(&sub_patch) {
+        let density = density_net(&sub_patch);
+        let (numerator_lo, numerator_hi) = match &density {
             Some(density) => hull_min_max(&density.c),
             None => (f64::NAN, f64::NAN),
         };
         let numerator_sign_resolved =
             numerator_lo.is_finite() && (numerator_lo > 0.0 || numerator_hi < 0.0);
+        // LP-GATE-DIAG-1 Instrument 2: the f64 sign shadow. The same numerator
+        // is evaluated in plain f64 at the cell midpoint and its sign is
+        // compared against the certified interval sign with the static
+        // rounding bound gamma_n = n u / (1 - n u). The shadow is NEVER
+        // consumed by any verdict; it only feeds the counters.
+        if let Some(density) = &density {
+            let bu = bernstein_f64(density.rows.saturating_sub(1), 0.5);
+            let bv = bernstein_f64(density.cols.saturating_sub(1), 0.5);
+            let mut sample = 0.0f64;
+            for i in 0..density.rows {
+                let mut row = 0.0f64;
+                for j in 0..density.cols {
+                    row += bv.get(j).copied().unwrap_or(0.0) * density.c[i * density.cols + j];
+                }
+                sample += bu.get(i).copied().unwrap_or(0.0) * row;
+            }
+            let certified = if numerator_lo > 0.0 {
+                Some(1i32)
+            } else if numerator_hi < 0.0 {
+                Some(-1i32)
+            } else {
+                None
+            };
+            let degree = rows
+                .saturating_sub(1)
+                .saturating_add(cols.saturating_sub(1))
+                .max(1);
+            let gamma = static_rounding_bound(degree);
+            let scale = numerator_lo.abs().max(numerator_hi.abs());
+            let shadow = if !sample.is_finite() || sample.abs() <= gamma * scale {
+                None
+            } else if sample > 0.0 {
+                Some(1i32)
+            } else {
+                Some(-1i32)
+            };
+            gate_diag_mut(|census| match shadow {
+                None => {
+                    census.f64_sign_indeterminate = census.f64_sign_indeterminate.saturating_add(1);
+                }
+                Some(sign) => {
+                    if certified == Some(sign) {
+                        census.f64_sign_agree = census.f64_sign_agree.saturating_add(1);
+                    } else {
+                        census.f64_sign_disagree = census.f64_sign_disagree.saturating_add(1);
+                    }
+                }
+            });
+        }
         let constant_weight = weight_hi == weight_lo;
         let exact_affine = affine_net_2d(rows, cols, &weight_net).is_some();
         let coarse_width = if weight_lo.is_finite() && weight_lo > 0.0 && numerator_lo.is_finite() {
@@ -16645,10 +16890,33 @@ pub mod membership {
     /// unchanged (same values, same comparison), so every decision is
     /// bit-identical to the full-scan path.
     fn ranges_separate_ranged(alo: [f64; 3], ahi: [f64; 3], b: &Patch, bc: &ParamCell) -> bool {
+        ranges_separate_ranged_origin(alo, ahi, b, bc, false)
+    }
+
+    /// LP-GATE-DIAG-1: [`ranges_separate_ranged`] with the q-side restriction
+    /// origin recorded. `from_parent` is the caller's bit: `true` when the q
+    /// net was subdivided from an already-restricted parent net (incremental
+    /// de Casteljau), `false` when it was recomputed from the root patch net
+    /// (the landed `control_range` path). The predicate is bit-identical
+    /// either way; the bit only feeds the origin counters.
+    fn ranges_separate_ranged_origin(
+        alo: [f64; 3],
+        ahi: [f64; 3],
+        b: &Patch,
+        bc: &ParamCell,
+        from_parent: bool,
+    ) -> bool {
         let started = std::time::Instant::now();
         let (blo, bhi) = control_range(b, bc);
         let restriction_ns = started.elapsed().as_nanos() as u64;
         let separated = (0..3).any(|k| ahi[k] < blo[k] || bhi[k] < alo[k]);
+        gate_diag_mut(|census| {
+            if from_parent {
+                census.restriction_from_parent = census.restriction_from_parent.saturating_add(1);
+            } else {
+                census.restriction_from_root = census.restriction_from_root.saturating_add(1);
+            }
+        });
         phase0_mut(|census| {
             census.ranges_separate_ns = census
                 .ranges_separate_ns
@@ -16711,7 +16979,21 @@ pub mod membership {
         let mut explored = 0usize;
         while let Some((qc, depth)) = stack.pop() {
             charge_work(1)?;
-            if ranges_separate_ranged(alo, ahi, q, &qc) {
+            let separated = ranges_separate_ranged(alo, ahi, q, &qc);
+            // LP-GATE-DIAG-1: the depth-0 hull verdict alone settles the
+            // consultation when the root restriction separates; otherwise the
+            // recursion descended. Recorded once per consultation (depth 0 is
+            // the root and pops exactly once).
+            if depth == 0 {
+                gate_diag_mut(|census| {
+                    if separated {
+                        census.hull_settled_depth0 = census.hull_settled_depth0.saturating_add(1);
+                    } else {
+                        census.hull_descended = census.hull_descended.saturating_add(1);
+                    }
+                });
+            }
+            if separated {
                 continue;
             }
             if depth >= separation_depth || qc.diameter() <= pdiam || explored >= SEPARATION_BOX_CAP
@@ -16854,9 +17136,21 @@ pub mod membership {
         depth: u32,
     ) -> Result<(Vec<ParamCell>, Vec<u64>, u64), MembershipRefusal> {
         let started = std::time::Instant::now();
+        // LP-GATE-DIAG-1: the fan-out / filter / region instrument is
+        // LOOK_TRACE-only, so the production cover allocates nothing and
+        // records no histogram when the trace is off.
+        let trace_on = std::env::var_os("LOOK_TRACE").is_some();
+        let diag_before = if trace_on {
+            Some((gate_diag_census(), phase0_census().separation_cap_hits))
+        } else {
+            None
+        };
         let mut eval_counts = vec![0u64; others.len()];
         let mut frontier_nodes = 0u64;
         let mut inherited = 0u64;
+        let mut fanout_hist: std::collections::BTreeMap<&'static str, usize> =
+            std::collections::BTreeMap::new();
+        let mut fanout_max = 0usize;
         let outcome = (|| -> Result<Vec<ParamCell>, MembershipRefusal> {
             let mut cover = Vec::new();
             let mut stack: Vec<(ParamCell, u32, Vec<usize>)> =
@@ -16865,6 +17159,14 @@ pub mod membership {
                 phase0_mut(|census| {
                     census.cover_cells = census.cover_cells.saturating_add(1);
                 });
+                if trace_on {
+                    // The fan-out of this cover cell is the number of opposing
+                    // restrictions consulted on it.
+                    let count = candidates.len();
+                    *fanout_hist.entry(fanout_bucket(count)).or_insert(0) += 1;
+                    fanout_max = fanout_max.max(count);
+                    record_fanout(count, others.len());
+                }
                 let (alo, ahi) = control_range(p, &cell);
                 let pdiam = cell.diameter();
                 let mut live = Vec::new();
@@ -16907,6 +17209,44 @@ pub mod membership {
                 .frontier_inherited_exclusions_calls
                 .saturating_add(inherited);
         });
+        if let Some((before, cap_before)) = diag_before {
+            let calls = frontier_nodes.saturating_add(inherited);
+            let diag = gate_diag_census();
+            let depth0 = diag
+                .hull_settled_depth0
+                .saturating_sub(before.hull_settled_depth0);
+            let descended = diag.hull_descended.saturating_sub(before.hull_descended);
+            let cap_hits = phase0_census()
+                .separation_cap_hits
+                .saturating_sub(cap_before);
+            super::look_trace(&format_filter_diag(depth0, descended, cap_hits, calls));
+            super::look_trace(&format_fanout_diag(
+                fanout_hist
+                    .values()
+                    .copied()
+                    .fold(0u64, |acc, n| acc.saturating_add(n as u64)),
+                others.len(),
+                &fanout_hist,
+                fanout_max,
+            ));
+            if let Ok(cover) = &outcome {
+                // LP-GATE-DIAG-1 Instrument 5: the LANDED seamed component
+                // count plus the DIAG-ONLY merged approximation. The merged
+                // count is never a certificate: it is an approximation of the
+                // PROV-1 seam join that does not exist yet.
+                let hulls: Vec<([f64; 3], [f64; 3])> =
+                    cover.iter().map(|cell| control_range(p, cell)).collect();
+                let components_seamed = clear_region_components(cover).len();
+                let components_merged = merged_region_components(cover, &hulls).len();
+                super::look_trace(&format_region_diag(
+                    next_patch_seq(),
+                    cover.len(),
+                    others.len(),
+                    components_seamed,
+                    components_merged,
+                ));
+            }
+        }
         outcome.map(|cover| (cover, eval_counts, inherited))
     }
 
@@ -17896,6 +18236,75 @@ pub mod membership {
             by_root.entry(root).or_default().push(order[pos]);
         }
         by_root.into_values().collect()
+    }
+
+    /// LP-GATE-DIAG-1 Instrument 5: DIAG-ONLY approximation of the seam-merged
+    /// cover partition. In addition to the landed dyadic edge adjacency, two
+    /// cover cells are joined when their image control hulls touch (their
+    /// coordinate ranges overlap on all three axes). This approximates the
+    /// cross-patch seam identity the PROV-1 substrate does not yet provide; it
+    /// is never a certificate and no verdict reads it. The partition is
+    /// invariant to the input order (the same canonical union-by-min forest as
+    /// [`clear_region_components`]).
+    pub fn merged_region_components(
+        cells: &[ParamCell],
+        image_hulls: &[([f64; 3], [f64; 3])],
+    ) -> Vec<Vec<usize>> {
+        let n = cells.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&i, &j| cell_address_key(&cells[i]).cmp(&cell_address_key(&cells[j])));
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn find(parent: &mut [usize], mut x: usize) -> usize {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        }
+        let hull_touch = |i: usize, j: usize| -> bool {
+            let (Some((alo, ahi)), Some((blo, bhi))) = (image_hulls.get(i), image_hulls.get(j))
+            else {
+                return false;
+            };
+            (0..3).all(|k| alo[k] <= bhi[k] && blo[k] <= ahi[k])
+        };
+        for a in 0..n {
+            for b in (a + 1)..n {
+                let ia = order[a];
+                let ib = order[b];
+                if dyadic_edge_adjacent(&cells[ia], &cells[ib]) || hull_touch(ia, ib) {
+                    let ra = find(&mut parent, a);
+                    let rb = find(&mut parent, b);
+                    if ra != rb {
+                        let (lo, hi) = if ra < rb { (ra, rb) } else { (rb, ra) };
+                        parent[hi] = lo;
+                    }
+                }
+            }
+        }
+        let mut by_root: std::collections::BTreeMap<usize, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for pos in 0..n {
+            let root = find(&mut parent, pos);
+            by_root.entry(root).or_default().push(order[pos]);
+        }
+        by_root.into_values().collect()
+    }
+
+    /// LP-GATE-DIAG-1 Instrument 5: `(components_seamed, components_merged)`
+    /// for one cover partition. `components_seamed` is the landed count;
+    /// `components_merged` adds the DIAG-ONLY image-hull touch join.
+    pub fn region_cover_counts(
+        cells: &[ParamCell],
+        image_hulls: &[([f64; 3], [f64; 3])],
+    ) -> (usize, usize) {
+        (
+            clear_region_components(cells).len(),
+            merged_region_components(cells, image_hulls).len(),
+        )
     }
 
     /// TOPO-ATLAS-A2: witnesses a certified clear union with one oracle call
@@ -20591,6 +21000,21 @@ pub mod membership {
         pub prune_us: u64,
         /// TOPO-GATE-1 / LP-DIAG-5: the summed hull-gate wall.
         pub hull_us: u64,
+        /// LP-GATE-DIAG-1: the summed per-pair TOTAL wall in microseconds
+        /// (the pair body's own `started` to completion; additive).
+        pub pair_wall_us: u64,
+        /// LP-GATE-DIAG-1: the minimum Euclidean distance over the two cleared
+        /// control nets' control-point pairs (an UPPER bound on the surface
+        /// distance, so near-zero flags a coincident/seam SUSPECT and never
+        /// certifies one). MIN-accumulated with the `f64::INFINITY` sentinel;
+        /// `INFINITY` when either net is unavailable (non-bicubic or a
+        /// non-positive weight).
+        pub net_gap: f64,
+        /// LP-GATE-DIAG-1: the per-depth face B&B node histogram (the
+        /// `hull_sep_depths` fold template: `BTreeMap`-keyed, merge by extend).
+        pub face_depth_hist: std::collections::BTreeMap<u32, usize>,
+        /// LP-GATE-DIAG-1: the deepest face B&B node over the pair(s).
+        pub face_max_depth: u32,
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
@@ -20752,6 +21176,14 @@ pub mod membership {
         acc.newton_us += delta.newton_us;
         acc.prune_us += delta.prune_us;
         acc.hull_us += delta.hull_us;
+        // LP-GATE-DIAG-1: additive wall, MIN net gap (INFINITY sentinel
+        // preserved), BTreeMap-extend depth histogram, max depth.
+        acc.pair_wall_us = acc.pair_wall_us.saturating_add(delta.pair_wall_us);
+        acc.net_gap = acc.net_gap.min(delta.net_gap);
+        for (depth, count) in delta.face_depth_hist {
+            *acc.face_depth_hist.entry(depth).or_insert(0) += count;
+        }
+        acc.face_max_depth = acc.face_max_depth.max(delta.face_max_depth);
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -20815,6 +21247,7 @@ pub mod membership {
             merged: PairProjectionCensus {
                 rank_floor_minimum: f64::INFINITY,
                 r_selected_over_r_minus: f64::INFINITY,
+                net_gap: f64::INFINITY,
                 ..PairProjectionCensus::default()
             },
             trace: Vec::new(),
@@ -20838,6 +21271,9 @@ pub mod membership {
         }
         if census.r_selected_over_r_minus.is_infinite() {
             census.r_selected_over_r_minus = 1.0;
+        }
+        if census.net_gap.is_infinite() {
+            census.net_gap = 0.0;
         }
         (census, trace)
     }
@@ -21803,6 +22239,39 @@ pub mod membership {
         )
     }
 
+    /// LP-GATE-DIAG-1 Instrument 1: the minimum Euclidean distance over the
+    /// control-point pairs of the two cleared control nets (the rational
+    /// control points `A_ij / W_ij`). HONEST LABEL: this is an UPPER bound on
+    /// the surface distance, so a near-zero value flags a coincident/seam
+    /// SUSPECT and never certifies one; a large value with a non-transversal
+    /// verdict is the tangency signature instead. `INFINITY` when either net is
+    /// unavailable (non-bicubic or a non-positive / non-finite weight). The
+    /// E2(4) cleared net `gnet` is built once per pair from the same
+    /// rational control points; this reads them without rebuilding any net.
+    pub fn min_control_net_gap(a: &Patch, b: &Patch) -> f64 {
+        if a.rows != 4 || a.cols != 4 || b.rows != 4 || b.cols != 4 {
+            return f64::INFINITY;
+        }
+        let mut best = f64::INFINITY;
+        let mut any = false;
+        for i in 0..16 {
+            let Some(pa) = a.rational_point(i) else {
+                continue;
+            };
+            for j in 0..16 {
+                let Some(pb) = b.rational_point(j) else {
+                    continue;
+                };
+                any = true;
+                let dx = pa[0] - pb[0];
+                let dy = pa[1] - pb[1];
+                let dz = pa[2] - pb[2];
+                best = best.min((dx * dx + dy * dy + dz * dz).sqrt());
+            }
+        }
+        if any { best } else { f64::INFINITY }
+    }
+
     /// TOPO-E4-FLOATARM test oracle: the rational patch's first derivative
     /// `dP/dx_var` at a point via the E4 quotient rule on the numerator and
     /// weight coefficient nets (`(N_var - P W_var) / W`).
@@ -22203,6 +22672,36 @@ pub mod membership {
         instant.duration_since(started).as_micros() as u64
     }
 
+    /// LP-GATE-DIAG-1 Instrument 1: emits the per-pair ledger line through the
+    /// existing candidate-order flush. `verdict` is one of `hull_excluded`,
+    /// `sign_closed`, `disjoint`, `transversal`, `refused:<code>`; `cells` is
+    /// the pair's own delta (`seed_leaf_boxes + cells_loop_free_pruned +
+    /// fragments`); `net_gap` is the control-net gap (`inf` when unavailable).
+    #[cfg(not(test))]
+    fn emit_pair_ledger(
+        candidate: usize,
+        index_a: u64,
+        index_b: u64,
+        verdict: &str,
+        census: &PairProjectionCensus,
+        started: std::time::Instant,
+    ) {
+        let wall = micros_since(started, std::time::Instant::now());
+        let cells = census
+            .seed_leaf_boxes
+            .saturating_add(census.cells_loop_free_pruned)
+            .saturating_add(census.fragments);
+        let gap = if census.net_gap.is_finite() {
+            format!("{:.6e}", census.net_gap)
+        } else {
+            "inf".to_string()
+        };
+        super::look_trace(&format!(
+            "pair_ledger candidate={candidate} a_row={index_a} b_row={index_b} verdict={verdict} pair_wall_us={wall} cells={cells} face_nodes={} dovetail_us={} net_gap={gap}",
+            census.face_interval_nodes, census.dovetail_us,
+        ));
+    }
+
     /// LP-DIAG-1: the `contains_point` mirror the staged chain needs (the
     /// tangent-tube leaf's own helper is private). The predicate is the landed
     /// componentwise domain test.
@@ -22565,6 +23064,11 @@ pub mod membership {
         target.newton_us += source.timers.newton_us;
         target.prune_us += source.timers.prune_us;
         target.hull_us += source.timers.hull_us;
+        // LP-GATE-DIAG-1 Instrument 4: the deepest certified gate/face B&B
+        // leaf (the existing per-pair `gate_max_depth`; the per-depth
+        // histogram needs a `SeedCensus` field the write set does not allow
+        // and is recorded NOT_MEASURED in the artifact).
+        target.face_max_depth = target.face_max_depth.max(source.gate_max_depth);
     }
 
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
@@ -22599,11 +23103,16 @@ pub mod membership {
         let mut census = PairProjectionCensus {
             rank_floor_minimum: f64::INFINITY,
             r_selected_over_r_minus: f64::INFINITY,
+            net_gap: f64::INFINITY,
             ..PairProjectionCensus::default()
         };
         let ((), trace) = with_pair_trace(|| {
             let p = &a_parsed[index_a as usize];
             let q = &b_parsed[index_b as usize];
+            // LP-GATE-DIAG-1 Instrument 1: the cleared control-net gap, once
+            // per pair (an upper bound on the surface distance; a near-zero
+            // value is a coincident/seam SUSPECT, never a certificate).
+            census.net_gap = min_control_net_gap(p, q);
             // LP-W2-G2-HULL-HISTOGRAM: the hull-separation depth histogram, on
             // its own per-pair-immediate trace line.
             // LP-WAVE2-HULL-GATE: the same certified device is control flow. A
@@ -22625,6 +23134,14 @@ pub mod membership {
                 for name in STAGE_ORDER.iter() {
                     emit_stage(name, now, now);
                 }
+                emit_pair_ledger(
+                    candidate_index,
+                    index_a,
+                    index_b,
+                    "hull_excluded",
+                    &census,
+                    started,
+                );
                 return;
             }
             // LP-DIAG-1 stage SSI: the transversal verdict.
@@ -22672,6 +23189,14 @@ pub mod membership {
                 for name in STAGE_ORDER.iter().skip(1) {
                     emit_stage(name, ssi_end, ssi_end);
                 }
+                emit_pair_ledger(
+                    candidate_index,
+                    index_a,
+                    index_b,
+                    "sign_closed",
+                    &census,
+                    started,
+                );
                 // E5 integration: inside the with_pair_trace closure the
                 // loop-body skip is a return (the non-transversal arm below
                 // does the same); the captured trace lines and the census
@@ -22682,9 +23207,15 @@ pub mod membership {
                 // The later stages do not run for a non-transversal pair: the
                 // canonical begin/end pair is emitted with elapsed 0 so the
                 // stage sequence stays complete.
+                let label = match &verdict {
+                    CandidateSsiVerdict::Disjoint => "disjoint".to_string(),
+                    CandidateSsiVerdict::Refused(refusal) => format!("refused:{refusal:?}"),
+                    CandidateSsiVerdict::TransversalIntersection { .. } => unreachable!(),
+                };
                 for name in STAGE_ORDER.iter().skip(1) {
                     emit_stage(name, ssi_end, ssi_end);
                 }
+                emit_pair_ledger(candidate_index, index_a, index_b, &label, &census, started);
                 return;
             };
             census.transversal += 1;
@@ -22763,6 +23294,9 @@ pub mod membership {
             emit_stage("stage_seed_end", seed_begin, seed_end);
             census.seed_micros += seed_elapsed;
             census.seed_sign_leaf_excluded += sign_leaf_excluded;
+            // LP-GATE-DIAG-1 Instrument 1: the final verdict label for the
+            // ledger line (updated in the seed / projection refusal arms).
+            let mut ledger_verdict = "transversal".to_string();
             let seed = match seeded {
                 Ok((seeds, leaf_census)) => {
                     census.seed_leaf_boxes += leaf_census.seed_leaf_boxes;
@@ -22941,6 +23475,7 @@ pub mod membership {
                     ));
                     census.seed_elapsed_us_refused_total += seed_elapsed;
                     let code = failure.refusal.code();
+                    ledger_verdict = format!("refused:{code}");
                     // LP-SEED-LEAF-ACCOUNTING judgement 1/2: an all-certified-
                     // empty pair is a typed NO-CURVE pair, not a seed refusal,
                     // so it stays out of the refusal counters and the
@@ -23132,6 +23667,7 @@ pub mod membership {
                     census.stitch_micros += stitch_clock.elapsed().as_micros() as u64;
                 }
                 Some(Err(failure)) => {
+                    ledger_verdict = "refused:projection".to_string();
                     match failure.refusal {
                         super::atlas_tangent_tube::TubeRefusal::Seed(_) => {
                             census.seed_refused += 1;
@@ -23146,6 +23682,14 @@ pub mod membership {
             }
             let stitch_end = micros_since(started, std::time::Instant::now());
             emit_stage("stage_stitch_end", stitch_begin, stitch_end);
+            emit_pair_ledger(
+                candidate_index,
+                index_a,
+                index_b,
+                &ledger_verdict,
+                &census,
+                started,
+            );
         });
         PairCensusWork { census, trace }
     }
