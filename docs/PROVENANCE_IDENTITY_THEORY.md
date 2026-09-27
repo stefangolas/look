@@ -224,3 +224,68 @@ implementable immediately for the corpus's dominant carrier classes.
    are true boundary of the operand). The extraction contract must mark
    shell-openness; confirm the S1 standing assumption (closed regular solid)
    is enforced at admission before any merge path is reachable.
+
+---
+
+# Addendum: owner rulings (2026-09-27, normative — these resolve §8)
+
+## R1. Level scope — agreed, with an L3 schema requirement
+
+L1+L2+L3 for box and loft now; rotational carriers deferred. BUT the L3
+edge record must be defined NOW so it can express a **self-seam**: a face
+adjacent to itself across a periodic parameter line, with BOTH parameter
+images on the same face. Record shape: `(op, f, E, φ_a, φ_b)` where φ_a and
+φ_b may live in the SAME face's domain — the `(i, j)` two-distinct-faces
+shape is a special case. Full revolves emit no caps, and their witness
+fragmentation comes from exactly that periodic seam. If the record cannot
+represent it, deferring rotational becomes a schema migration later instead
+of an extraction-only addition.
+
+## R2. Extraction-time identity — agreed, with two obligations
+
+The duplicated-seam-truth objection is answered by CONSTRUCTION: the
+provenance record is a *projection of the seam output the extraction already
+computes* — one computation, two consumers, never a second derivation.
+Forward compatibility is a checkable consistency obligation: when topology
+identity is threaded, each L3 edge must map to exactly ONE topological edge;
+a mismatch is a HARD FAULT, not a reconciliation.
+
+Vocabulary obligation: the importer already carries
+`SourceEntityId`/`SourceFaceId`/`SourceEdgeId`/`CurveOccurrenceProvenance`
+(truck-base/src/evidence.rs; consumed by the SSI trace machinery and
+face_consumption.rs). LP-PROV-1 must either EXTEND that vocabulary or state
+explicitly why construction provenance is a separate type. Two unrelated
+provenance vocabularies in one kernel is the duplication to avoid.
+
+## R3. Coincident support — confirmed out of merge scope, two clarifications
+
+1. A result face formed by coincident-support union is legitimately ONE face,
+   but it comes out of that machinery already whole. The merge path never
+   produces it. The spec says so explicitly, so "cross-operand never merges"
+   is not misread as contradicting it.
+2. **Coincident support WITHIN one operand (same L1 tag) is NOT excluded by
+   L1.** It has to be excluded — or certified — by the contact-free seam
+   certificate. Theorem A's proof covers this case explicitly: the seam's
+   contact-freedom certificate is what distinguishes an interior self-seam
+   from a degenerate coincident region; L1 alone never does.
+
+## R4. Open shells — confirmed, enforced TWICE
+
+1. **Admission (structural):** S1 becomes a type-level invariant — the merge
+   entry point accepts only an admitted closed-regular-solid type, so an
+   open shell cannot reach the merge path at all (the stack's Rust-type
+   convention for invariants).
+2. **Certificate (local):** two-sided incidence precondition — a seam must
+   have exactly two incident patches of the same L2 face (a self-seam counts
+   its face twice). An open-shell boundary edge has one, so it fails
+   locally even if admission were bypassed.
+
+## R5. §3 completeness addition — the corpus fragmentation check
+
+The "extraction emits all seams" contract is the likeliest thing to rot
+silently. Paired obligation: a corpus check counts per-operand witness
+fragments before and after merging, and FLAGS any operand whose post-merge
+count exceeds its face count. Contract violations become visible
+fragmentation instead of quiet under-merging.
+
+With R1–R5, LP-PROV-1 is authorized to author.
