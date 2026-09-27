@@ -1,0 +1,8 @@
+﻿python :     Checking truck123d v0.1.0 (C:\Users\stefa\look\truck123d)
+At C:\Users\stefa\look\loop\diag1_landing_checks.ps1:8 char:3
++   python loop\cargoq\cargoq.py @cargoArgs 2>&1 | Out-File "$log.$name ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Checking tr...look\truck123d):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 29.64s

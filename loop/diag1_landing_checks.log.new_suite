@@ -1,0 +1,115 @@
+﻿python :    Compiling truck123d v0.1.0 (C:\Users\stefa\look\truck123d)
+At C:\Users\stefa\look\loop\diag1_landing_checks.ps1:8 char:3
++   python loop\cargoq\cargoq.py @cargoArgs 2>&1 | Out-File "$log.$name ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling tr...look\truck123d):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+warning: unused variable: `sct_jacobian`
+    --> truck123d\tests\..\src\atlas\characteristic.rs:1976:9
+     |
+1976 |     let sct_jacobian: Option<[[Interval; 4]; 3]> = None;
+     |         ^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_sct_jacobian`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `truck123d` (test "lp_ratflux_diag1") generated 1 warning (run `cargo fix --test "lp_ratflux_diag1" -p 
+truck123d` to apply 1 suggestion)
+    Finished `quick` profile [optimized] target(s) in 3m 04s
+     Running tests\lp_ratflux_diag1.rs (target\quick\deps\lp_ratflux_diag1-4dc854c71ce3bb3e.exe)
+
+running 91 tests
+test bd_bridge::membership::subdivision_tests::obligation_1_sampled_surface_points_lie_in_ancestor_hulls ... ok
+test bd_bridge::membership::subdivision_tests::obligation_2_child_nets_partition_and_cover_the_parent ... ok
+test bd_bridge::membership::subdivision_tests::obligation_3_positive_weight_nets_subdivide_positive ... ok
+test bd_bridge::membership::subdivision_tests::obligation_4_work_budget_exhausts_to_typed_indeterminate ... ok
+test bd_bridge::tests::boolean_product_volume_refuses_unavailable_carrier_typed ... ok
+test bd_bridge::tests::boolean_volume_consumed_extremes_are_enclosure_not_tight ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_certified ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_survive_the_extreme_gate ... ok
+test bd_bridge::tests::boolean_volume_disjoint_boxes_answers_the_base ... ok
+test bd_bridge::tests::boolean_volume_nested_boxes_closes_exactly ... ok
+test bd_bridge::tests::boolean_volume_refuses_rational_and_malformed_typed ... ok
+test bd_bridge::tests::boolean_volume_scheduler_records_greedy_order ... ok
+test bd_bridge::tests::circle_loft_facts_are_exact_and_analytic ... ok
+test bd_bridge::tests::closed_halo_loft_certifies_its_seam_and_refuses_open_mismatch ... ok
+test bd_bridge::tests::constructor_envelope_still_refuses_unknown_idioms_typed ... ok
+test bd_bridge::tests::contact_cover_reports_the_contact_locus ... ok
+test bd_bridge::tests::cut_swept_canonical_certifies_end_to_end ... ok
+test bd_bridge::tests::drop_in_module_answers_census_vocabulary_name_for_name ... ok
+test bd_bridge::tests::fuse_swept_swept_certifies_end_to_end ... ok
+test bd_bridge::tests::intersect_swept_canonical_certifies_end_to_end ... ok
+test bd_bridge::tests::lathe_facts_match_occt_frustum_volume ... ok
+test bd_bridge::tests::line_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::line_profile_lathe_volume_is_bit_identical_via_profile_form ... ok
+test bd_bridge::tests::loft_facts_match_recorded_reference_on_flip ... ok
+test bd_bridge::tests::loft_volume_matches_the_segment_moment_derivation ... ok
+test bd_bridge::tests::louver_idiom_composes_certified ... ok
+test bd_bridge::tests::member_refuses_open_path_typed ... ok
+test bd_bridge::tests::member_volume_certified_bracket ... ok
+test bd_bridge::tests::membership_grazing_rays_refuse_typed ... ok
+test bd_bridge::tests::membership_landed_loft_rows_round_trip ... ok
+test bd_bridge::tests::membership_near_boundary_brackets_are_tight ... ok
+test bd_bridge::tests::membership_prism_row_known_answers ... ok
+test bd_bridge::tests::membership_refuses_rational_and_malformed_rows_typed ... ok
+test bd_bridge::tests::membership_retry_contract_recovers_from_an_edge_hit ... ok
+test bd_bridge::tests::membership_two_station_loft_crossings_hand_derivable ... ok
+test bd_bridge::tests::mirror_is_exact_isometry ... ok
+test bd_bridge::tests::mirror_placed_carrier_transforms_facts_without_recomputing_geometry ... ok
+test bd_bridge::tests::mirror_twice_is_identity ... ok
+test bd_bridge::tests::nstation_42_station_timing_kernel_class ... ok
+test bd_bridge::tests::nstation_fixture_deltas_recorded ... ok
+test bd_bridge::tests::nstation_refuses_still_typed_for_open_chains ... ok
+test bd_bridge::tests::nstation_volume_brackets_canonical_surface ... ok
+test bd_bridge::tests::placed_frame_facts_match_unplaced_facts_under_rigid_motion ... ok
+test bd_bridge::tests::placed_operands_transform_to_canonical_before_dispatch ... ok
+test bd_bridge::tests::plane_frame_extrude_answers_world_facts ... ok
+test bd_bridge::tests::pos_placed_assembly_counts_solids ... ok
+test bd_bridge::tests::primitive_facts_are_analytic ... ok
+test bd_bridge::tests::prism_facts_are_exact_prism_arithmetic ... ok
+test bd_bridge::tests::refused_pairs_still_refuse_typed_unchanged ... ok
+test bd_bridge::tests::revolve_about_nonz_axis_answers_world_facts ... ok
+test bd_bridge::tests::revolve_refuses_unsupported_axes_typed ... ok
+test bd_bridge::tests::smooth_member_multi_station_refuses_typed ... ok
+test bd_bridge::tests::spline_path_position_and_tangent_answer_exactly ... ok
+test bd_bridge::tests::spline_profile_bbox_covers_reconstructed_extrema ... ok
+test bd_bridge::tests::spline_segment_volume_matches_independent_quadrature ... ok
+test bd_bridge::tests::spline_shell_facts_are_not_a_polygon_flattening ... ok
+test bd_bridge::tests::stl_writer_emits_binary_stl ... ok
+test bd_bridge::tests::suspension_plate_idiom_composes_certified ... ok
+test bd_bridge::tests::sweep_line_path_records_loft_chain ... ok
+test bd_bridge::tests::sweep_spline_path_records_stations ... ok
+test bd_bridge::tests::swept_admission_curved_planar_section_extracts_fan_caps ... ok
+test bd_bridge::tests::swept_admission_disjoint_boxes_answer_the_base ... ok
+test bd_bridge::tests::swept_admission_member_carrier_refuses_extraction ... ok
+test bd_bridge::tests::swept_admission_mirror_flips_orientation_signs ... ok
+test bd_bridge::tests::swept_admission_nested_boxes_certify_exactly ... ok
+test bd_bridge::tests::swept_admission_spline_loft_pair_closes_within_budget ... ok
+test bd_bridge::tests::swept_admission_tangential_pair_refuses_coincidence_without_carrier ... ok
+test bd_bridge::tests::trim_prism_extraction_admits_the_spline_profile_idiom_only ... ok
+test bd_bridge::tests::unanswerable_arc_lathe_refuses_typed ... ok
+test bd_bridge::tests::unsupported_carrier_refusal_maps_to_the_refused_exception_class ... ok
+test bd_bridge::tests::vector_surface_answers_direction_math ... ok
+test bd_bridge::tests::z_revolve_and_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::z_revolve_rows_answer_bit_identically ... ok
+test positivity_stage_reproduces_the_typed_refusal ... ok
+test python::binding::tests::bbox_is_control_hull_bound ... ok
+test python::binding::tests::bbox_subdivides_to_slack ... ok
+test python::binding::tests::binding_exports_the_certified_boolean_entry ... ok
+test python::binding::tests::binding_is_deterministic_bit_identical_rerun ... ok
+test python::binding::tests::canonical_pair_end_to_end_through_the_export ... ok
+test python::binding::tests::data_row_refusals_stay_typed ... ok
+test python::binding::tests::face_count_row_matches_grid ... ok
+test python::binding::tests::full_extrude_without_trim_answers_bit_identically ... ok
+test python::binding::tests::kernel_refusals_marshall_to_typed_door_vocabulary ... ok
+test python::binding::tests::self_crossing_trim_loop_refuses_typed ... ok
+test python::binding::tests::spline_trim_extrude_volume_matches_recorded_reference ... ok
+test python::binding::tests::trim_crossings_are_certified_nodes_not_coordinates ... ok
+test python::binding::tests::validity_row_answers_constructive_invariant ... ok
+test six_stage_order_is_stable ... ok
+test solver_budget_stage_reproduces_the_witness ... ok
+test synthetic_rational_pair_declines_at_reciprocal_power ... ok
+test unit_weight_pair_reaches_constant_weight ... ok
+
+test result: ok. 91 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 68.43s
+
