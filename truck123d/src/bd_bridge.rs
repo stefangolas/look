@@ -5746,6 +5746,39 @@ thread_local! {
     /// value.
     static REFUSAL_DETAIL: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
+    /// LP-MONO-BUDGET-1: the work counters spent when the current admission
+    /// call last hit a budget gate (`refinement` steps and the deepest
+    /// subdivision reached). The refusal marshalling drains it into the
+    /// `NumericallyUnresolved.spent` (κ) payload so it reports the actual
+    /// spend rather than the former hardcoded zero. Additive diagnostics only:
+    /// it never influences a measured value.
+    static BUDGET_SPENT: std::cell::Cell<Budget> =
+        const { std::cell::Cell::new(Budget::new(0, 0, 0)) };
+}
+
+/// LP-MONO-BUDGET-1: clears the recorded budget spend at the start of a call.
+fn reset_budget_spent() {
+    BUDGET_SPENT.with(|cell| cell.set(Budget::new(0, 0, 0)));
+}
+
+/// LP-MONO-BUDGET-1: records the work counters spent when a budget gate
+/// refused, so the mapped κ payload reports the actual spend. `refinement` is
+/// the count of certified refinement steps spent; `depth` is the deepest
+/// subdivision reached. Additive diagnostics only.
+pub(crate) fn record_budget_spent(refinement: usize, depth: u32) {
+    BUDGET_SPENT.with(|cell| {
+        cell.set(Budget::new(
+            u32::try_from(refinement).unwrap_or(u32::MAX),
+            0,
+            depth,
+        ));
+    });
+}
+
+/// LP-MONO-BUDGET-1: the work counters spent at the current call's most recent
+/// budget gate (zero when no budget gate has fired).
+pub fn budget_spent() -> Budget {
+    BUDGET_SPENT.with(std::cell::Cell::get)
 }
 
 /// CT-310: the pair identity and current sound bracket recorded with a
@@ -6831,6 +6864,19 @@ pub fn resolved_face_flux_refusal_stage(
 /// carrier refusal. The exact stage and kind are recorded on the refusal-detail
 /// slot for the typed payload's `stage` field.
 pub fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refusal {
+    boolean_volume_refusal_to_refusal_spent(refusal, budget_spent())
+}
+
+/// LP-MONO-BUDGET-1: the stage-honest marshalling of [`boolean_volume_refusal_to_refusal`]
+/// with the actually-spent work counters carried through. The former code
+/// hardcoded `Budget::new(0, 0, 0)` on every numerical arm, so the κ payload
+/// reported zero even when a budget gate had burned a full allowance. The
+/// solver-budget gates record the real spend via [`record_budget_spent`];
+/// [`boolean_volume_refusal_to_refusal`] supplies it from the current call.
+pub fn boolean_volume_refusal_to_refusal_spent(
+    refusal: BooleanVolumeRefusal,
+    spent: Budget,
+) -> Refusal {
     let (stage, kind) = boolean_volume_refusal_stage(refusal);
     set_refusal_detail(format!("funnel_stage={stage} kind={kind}"));
     let mapped = match refusal {
@@ -6843,7 +6889,7 @@ pub fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refus
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonPositiveNurbsWeight)
         }
         BooleanVolumeRefusal::MembershipIndeterminate => Refusal::NumericallyUnresolved {
-            spent: Budget::new(0, 0, 0),
+            spent,
             witness: UnresolvedWitness::UncertifiedContainment,
         },
         // FHC-G1: the rational flux could not close; the budget schedules did
@@ -6852,7 +6898,7 @@ pub fn boolean_volume_refusal_to_refusal(refusal: BooleanVolumeRefusal) -> Refus
         BooleanVolumeRefusal::BudgetExceeded
         | BooleanVolumeRefusal::RefinementBudgetExceeded
         | BooleanVolumeRefusal::RationalFluxInconclusive => Refusal::NumericallyUnresolved {
-            spent: Budget::new(0, 0, 0),
+            spent,
             witness: UnresolvedWitness::DeviationUncertified,
         },
         BooleanVolumeRefusal::NonRegularPatch
@@ -7275,7 +7321,7 @@ fn swept_refusal_to_refusal(stage: SweptAdmissionRefusal) -> Refusal {
             Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred)
         }
         SweptAdmissionRefusal::BudgetExhausted => Refusal::NumericallyUnresolved {
-            spent: Budget::new(0, 0, 0),
+            spent: budget_spent(),
             witness: UnresolvedWitness::DeviationUncertified,
         },
         SweptAdmissionRefusal::FunnelRefused(refusal) => boolean_volume_refusal_to_refusal(refusal),
@@ -12193,6 +12239,7 @@ pub mod membership {
         WORK_LIMIT.with(|limit| limit.set(MAX_WORK));
         WITNESS_PARSE_CACHE.with(|cache| cache.borrow_mut().clear());
         clear_projected_hull_cache();
+        super::reset_budget_spent();
     }
 
     /// MEM-3: the box-evaluation work spent by the current membership
@@ -13465,7 +13512,11 @@ pub mod membership {
                 max_depth: 12,
                 cover_depth: 4,
                 separation_depth: 14,
-                max_cells: 500_000,
+                // LP-MONO-BUDGET-1: the fixture-proven admission cell budget
+                // (`lp_ratflux_diag1::solver_budget_stage_reproduces_the_witness`
+                // certifies at 1,000,000 and refuses at 500,000). A compute
+                // allowance, never a certificate predicate (the PAR-1 wording).
+                max_cells: 1_000_000,
                 classify_seed: 0x0000_4D4F_4E4F_3601,
                 enforce_bbox_certificate: true,
             }
@@ -18299,6 +18350,7 @@ pub mod membership {
                 break;
             }
             if queue.is_empty() || stats.refinement >= options.max_cells {
+                super::record_budget_spent(stats.refinement, stats.max_depth);
                 return Err(BooleanVolumeRefusal::RefinementBudgetExceeded);
             }
 
@@ -24055,6 +24107,7 @@ pub mod membership {
             return Err(BooleanVolumeRefusal::NonRegularPatch);
         }
         if width > target_width {
+            super::record_budget_spent(stats.refinement, stats.max_depth);
             return Err(BooleanVolumeRefusal::RefinementBudgetExceeded);
         }
 
@@ -24330,6 +24383,7 @@ pub mod membership {
                     rem_hi += hi;
                 }
                 if rem_hi - rem_lo > budget {
+                    super::record_budget_spent(stats.refinement, stats.max_depth);
                     return Err(BooleanVolumeRefusal::BudgetExceeded);
                 }
             }
@@ -24987,6 +25041,7 @@ pub mod membership {
             return Err(BooleanVolumeRefusal::NonRegularPatch);
         }
         if width > target_width {
+            super::record_budget_spent(stats.refinement, stats.max_depth);
             return Err(BooleanVolumeRefusal::BudgetExceeded);
         }
 
