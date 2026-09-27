@@ -15223,6 +15223,502 @@ pub mod membership {
         Ok((net, up(chosen_tail + guard)))
     }
 
+    // =======================================================================
+    // LP-RATFLUX-DIAG-1 -- the six-stage rational-flux stage-trace instrument.
+    //
+    // Additive diagnosis only. The trace re-runs the landed decision path of
+    // one restricted face flux and records which of the six stage hypotheses
+    // the production arm reaches, that stage's hypothesis values, and the
+    // reciprocal-power order the tail stage was granted versus the order its
+    // certified tail needs. No bracket, verdict or golden is touched: the
+    // instrument is reachable only through the explicit trace entry points.
+    // =======================================================================
+
+    /// The six-stage face-flux cascade order plus the downstream funnel
+    /// solver-budget stage. The first six mirror the landed
+    /// `certified_face_flux` cascade (positivity, numerator sign, coarse,
+    /// constant weight, exact affine, reciprocal power); `SolverBudget` is the
+    /// global residual scheduler's refinement gate, the other producer of the
+    /// `deviation_uncertified` witness.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum FaceFluxTraceStage {
+        /// Stage 1: the restricted weight hull is strictly positive.
+        Positivity,
+        /// Stage 2: the restricted numerator hull certifies the flux sign.
+        NumeratorSign,
+        /// Stage 3: the coarse rational enclosure.
+        Coarse,
+        /// Stage 4: constant weight, exact polynomial integration.
+        ConstantWeight,
+        /// Stage 5: exact-affine weight with a vanishing simple-pole residue.
+        ExactAffine,
+        /// Stage 6: general positive weight, the certified reciprocal-power tail.
+        ReciprocalPower,
+        /// Downstream: the global residual scheduler's finite refinement budget.
+        SolverBudget,
+    }
+
+    impl FaceFluxTraceStage {
+        /// The stable machine slug.
+        pub fn code(self) -> &'static str {
+            match self {
+                FaceFluxTraceStage::Positivity => "positivity",
+                FaceFluxTraceStage::NumeratorSign => "numerator_sign",
+                FaceFluxTraceStage::Coarse => "coarse",
+                FaceFluxTraceStage::ConstantWeight => "constant_weight",
+                FaceFluxTraceStage::ExactAffine => "exact_affine",
+                FaceFluxTraceStage::ReciprocalPower => "reciprocal_power",
+                FaceFluxTraceStage::SolverBudget => "solver_budget",
+            }
+        }
+
+        /// The cascade ordinal (1-based; `SolverBudget` is downstream, 7).
+        pub fn ordinal(self) -> u8 {
+            match self {
+                FaceFluxTraceStage::Positivity => 1,
+                FaceFluxTraceStage::NumeratorSign => 2,
+                FaceFluxTraceStage::Coarse => 3,
+                FaceFluxTraceStage::ConstantWeight => 4,
+                FaceFluxTraceStage::ExactAffine => 5,
+                FaceFluxTraceStage::ReciprocalPower => 6,
+                FaceFluxTraceStage::SolverBudget => 7,
+            }
+        }
+    }
+
+    /// The stage-trace record of one restricted face integrand or one solver
+    /// budget decision. Produced only by the explicit trace entry points; it
+    /// never feeds a bracket, verdict or golden.
+    #[derive(Debug, Clone, PartialEq, Serialize)]
+    pub struct FaceFluxStageTrace {
+        /// The restricted numerator degree (`0` for a budget record).
+        pub numerator_degree: usize,
+        /// The restricted weight degree.
+        pub weight_degree: usize,
+        /// Whether the patch carried the exact unit-weight fast path.
+        pub weight_is_unit: bool,
+        /// The certified weight hull lower endpoint.
+        pub weight_lo: f64,
+        /// The certified weight hull upper endpoint.
+        pub weight_hi: f64,
+        /// The certified positivity margin (`weight_lo`; positive on stage 1).
+        pub positivity_margin: f64,
+        /// The restricted numerator (density) hull lower endpoint.
+        pub numerator_lo: f64,
+        /// The restricted numerator (density) hull upper endpoint.
+        pub numerator_hi: f64,
+        /// Whether the numerator hull certifies the flux sign.
+        pub numerator_sign_resolved: bool,
+        /// The coarse stage width (a diagnostic; `NaN` when not computed).
+        pub coarse_width: f64,
+        /// Whether the weight net is exactly constant.
+        pub constant_weight: bool,
+        /// Whether the weight net passes the exact coefficient-pattern test.
+        pub exact_affine: bool,
+        /// The reciprocal-power order the tail stage was granted.
+        pub reciprocal_granted_order: usize,
+        /// The order the granted degree cap allowed (`M2_MAX_DEGREE / step`).
+        pub reciprocal_degree_cap: usize,
+        /// The order the certified tail first needs to meet `M2_TAIL_TARGET`.
+        pub reciprocal_needed_order: usize,
+        /// The relative radius `rho = (w_hi - w_lo)/(w_hi + w_lo)`.
+        pub reciprocal_rho: f64,
+        /// The certified tail at the granted order.
+        pub reciprocal_tail: f64,
+        /// The certified absolute tail target (`M2_TAIL_TARGET`).
+        pub reciprocal_tail_target: f64,
+        /// Whether the granted order closed the certified tail.
+        pub reciprocal_closed: bool,
+        /// The furthest cascade stage whose hypotheses hold.
+        pub reached: FaceFluxTraceStage,
+        /// The stage whose hypothesis failed (if any).
+        pub declined: Option<FaceFluxTraceStage>,
+        /// The failing inequality of the declining stage.
+        pub declined_inequality: String,
+        /// The mapped funnel refusal tag (if the landed path refused).
+        pub refusal: Option<String>,
+        /// The certified bracket (if the landed path certified).
+        pub bracket: Option<[f64; 2]>,
+    }
+
+    impl FaceFluxStageTrace {
+        /// The declining stage slug, or `"none"`.
+        pub fn declined_code(&self) -> &'static str {
+            self.declined.map_or("none", FaceFluxTraceStage::code)
+        }
+    }
+
+    /// The Bernstein hull `[min, max]` of a coefficient list.
+    fn hull_min_max(coeffs: &[f64]) -> (f64, f64) {
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for &c in coeffs {
+            lo = lo.min(c);
+            hi = hi.max(c);
+        }
+        (lo, hi)
+    }
+
+    /// The exact coefficient-pattern test for an affine `rows x cols` Bernstein
+    /// net (row-major), `L(u,v) = a0 + a1 u + a2 v`. The `uv` pure-second
+    /// difference test is rejected exactly (`W = uv` is not affine).
+    fn affine_net_2d(rows: usize, cols: usize, net: &[f64]) -> Option<[f64; 3]> {
+        if rows == 0 || cols == 0 || net.len() != rows * cols {
+            return None;
+        }
+        let at = |i: usize, j: usize| net[i * cols + j];
+        let a0 = at(0, 0);
+        let a1 = if rows > 1 { at(rows - 1, 0) - a0 } else { 0.0 };
+        let a2 = if cols > 1 { at(0, cols - 1) - a0 } else { 0.0 };
+        let du = if rows > 1 { (rows - 1) as f64 } else { 1.0 };
+        let dv = if cols > 1 { (cols - 1) as f64 } else { 1.0 };
+        for i in 0..rows {
+            for j in 0..cols {
+                let predicted = a0 + a1 * (i as f64) / du + a2 * (j as f64) / dv;
+                if predicted != at(i, j) {
+                    return None;
+                }
+            }
+        }
+        Some([a0, a1, a2])
+    }
+
+    /// The exact coefficient-pattern test for an affine univariate Bernstein
+    /// list, `L(t) = a0 + a1 t`.
+    fn affine_net_1d(net: &[f64]) -> Option<[f64; 2]> {
+        if net.is_empty() {
+            return None;
+        }
+        let degree = net.len() - 1;
+        let a0 = net[0];
+        let a1 = net[degree] - a0;
+        if degree == 0 {
+            return Some([a0, 0.0]);
+        }
+        let denom = degree as f64;
+        for (i, &c) in net.iter().enumerate() {
+            if a0 + a1 * (i as f64) / denom != c {
+                return None;
+            }
+        }
+        Some([a0, a1])
+    }
+
+    /// The reciprocal-power order search of [`reciprocal_power_net`] driven to
+    /// `max_order`, returning `(chosen, tail)` where `chosen` is the first order
+    /// whose certified tail is `<= M2_TAIL_TARGET` (or `max_order`).
+    fn reciprocal_order_search(
+        w_lo: f64,
+        w_hi: f64,
+        power: usize,
+        max_order: usize,
+    ) -> (usize, f64) {
+        let center = 0.5 * (w_lo + w_hi);
+        let center_inv_pow = (1.0 / center).powi(power as i32);
+        let rho = (w_hi - w_lo) / (w_hi + w_lo);
+        let one_minus = 1.0 - rho;
+        let full = center_inv_pow * one_minus.powf(-(power as f64));
+        let mut series = 1.0f64;
+        let mut tail = full - center_inv_pow * series;
+        let mut chosen = 0usize;
+        while chosen < max_order && tail > M2_TAIL_TARGET {
+            chosen += 1;
+            series += binomial(chosen + power - 1, power - 1) * rho.powi(chosen as i32);
+            tail = full - center_inv_pow * series;
+        }
+        (chosen, tail)
+    }
+
+    /// LP-RATFLUX-DIAG-1: trace the six-stage decision path of one restricted
+    /// bivariate face integrand through the landed production arm. Additive and
+    /// inert.
+    pub fn cell_flux_stage_trace(patch: &Patch, cell: &ParamCell) -> FaceFluxStageTrace {
+        let rows = patch.rows;
+        let cols = patch.cols;
+        let power = 3usize;
+        let weight_net = sub_weight_net(patch, cell);
+        let (weight_lo, weight_hi) = hull_min_max(&weight_net);
+        let weight_is_unit = patch.unit_weight();
+        let net = sub_net(patch, cell);
+        let sub_patch = Patch {
+            rows,
+            cols,
+            data: net,
+            weights: weight_net.clone(),
+            orientation: patch.orientation,
+        };
+        let (numerator_lo, numerator_hi) = match density_net(&sub_patch) {
+            Some(density) => hull_min_max(&density.c),
+            None => (f64::NAN, f64::NAN),
+        };
+        let numerator_sign_resolved =
+            numerator_lo.is_finite() && (numerator_lo > 0.0 || numerator_hi < 0.0);
+        let constant_weight = weight_hi == weight_lo;
+        let exact_affine = affine_net_2d(rows, cols, &weight_net).is_some();
+        let coarse_width = if weight_lo.is_finite() && weight_lo > 0.0 && numerator_lo.is_finite() {
+            let w_lo_pow = (1.0 / weight_hi).powi(power as i32);
+            let w_hi_pow = (1.0 / weight_lo).powi(power as i32);
+            let corners = [
+                numerator_lo * w_lo_pow,
+                numerator_lo * w_hi_pow,
+                numerator_hi * w_lo_pow,
+                numerator_hi * w_hi_pow,
+            ];
+            let lo = corners.iter().cloned().fold(f64::INFINITY, f64::min);
+            let hi = corners.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            hi - lo
+        } else {
+            f64::NAN
+        };
+        let mut reciprocal_granted_order = 0usize;
+        let mut reciprocal_degree_cap = 0usize;
+        let mut reciprocal_needed_order = 0usize;
+        let mut reciprocal_rho = f64::NAN;
+        let mut reciprocal_tail = f64::NAN;
+        let mut reciprocal_closed = true;
+        if !weight_is_unit
+            && !constant_weight
+            && weight_lo.is_finite()
+            && weight_lo > 0.0
+            && weight_hi.is_finite()
+            && weight_hi > weight_lo
+        {
+            let step = rows.max(cols).saturating_sub(1).max(1);
+            reciprocal_degree_cap = (M2_MAX_DEGREE / step).max(1);
+            // `cell_flux_exact` grants `order_cap = 24`.
+            let max_order = 24usize.min(reciprocal_degree_cap);
+            let (chosen, tail) = reciprocal_order_search(weight_lo, weight_hi, power, max_order);
+            reciprocal_granted_order = chosen;
+            reciprocal_tail = tail;
+            reciprocal_closed = tail <= M2_TAIL_TARGET;
+            reciprocal_rho = (weight_hi - weight_lo) / (weight_hi + weight_lo);
+            reciprocal_needed_order = reciprocal_order_search(weight_lo, weight_hi, power, 4096).0;
+        }
+        let positive = weight_lo.is_finite() && weight_lo > 0.0;
+        let reached = if !positive {
+            FaceFluxTraceStage::Positivity
+        } else if weight_is_unit || constant_weight {
+            FaceFluxTraceStage::ConstantWeight
+        } else if exact_affine {
+            FaceFluxTraceStage::ExactAffine
+        } else {
+            FaceFluxTraceStage::ReciprocalPower
+        };
+        let (declined, declined_inequality) = if !positive {
+            (
+                Some(FaceFluxTraceStage::Positivity),
+                format!("weight_lo={weight_lo} <= 0 (weight hull not strictly positive)"),
+            )
+        } else if !weight_is_unit && !constant_weight && !exact_affine && !reciprocal_closed {
+            (
+                Some(FaceFluxTraceStage::ReciprocalPower),
+                format!(
+                    "tail={reciprocal_tail:.6e} > M2_TAIL_TARGET={M2_TAIL_TARGET:.0e} at granted order {reciprocal_granted_order} (needs {reciprocal_needed_order})"
+                ),
+            )
+        } else {
+            (None, String::new())
+        };
+        let (bracket, refusal) = match cell_flux_exact(patch, cell) {
+            Ok((lo, hi)) => (Some([lo, hi]), None),
+            Err(refusal) => (None, Some(format!("{refusal:?}"))),
+        };
+        FaceFluxStageTrace {
+            numerator_degree: rows.saturating_sub(1),
+            weight_degree: cols.saturating_sub(1),
+            weight_is_unit,
+            weight_lo,
+            weight_hi,
+            positivity_margin: weight_lo,
+            numerator_lo,
+            numerator_hi,
+            numerator_sign_resolved,
+            coarse_width,
+            constant_weight,
+            exact_affine,
+            reciprocal_granted_order,
+            reciprocal_degree_cap,
+            reciprocal_needed_order,
+            reciprocal_rho,
+            reciprocal_tail,
+            reciprocal_tail_target: M2_TAIL_TARGET,
+            reciprocal_closed,
+            reached,
+            declined,
+            declined_inequality,
+            refusal,
+            bracket,
+        }
+    }
+
+    /// LP-RATFLUX-DIAG-1: trace the six-stage decision path of one univariate
+    /// restricted face integrand (the landed `certified_face_flux` input shape)
+    /// in the same cascade order, at `Full` precision.
+    pub fn univariate_face_flux_stage_trace(
+        numerator: &[f64],
+        weight: &[f64],
+        power: usize,
+    ) -> FaceFluxStageTrace {
+        let weight_bern = mono_to_bern(weight, weight.len().saturating_sub(1));
+        let numerator_bern = mono_to_bern(numerator, numerator.len().saturating_sub(1));
+        let (weight_lo, weight_hi) = hull_min_max(&weight_bern);
+        let (numerator_lo, numerator_hi) = hull_min_max(&numerator_bern);
+        let weight_is_unit = weight.iter().all(|w| *w == 1.0);
+        let constant_weight = weight_hi == weight_lo;
+        let exact_affine = affine_net_1d(&weight_bern).is_some();
+        let numerator_sign_resolved =
+            numerator_lo.is_finite() && (numerator_lo > 0.0 || numerator_hi < 0.0);
+        let power = power.max(1);
+        let coarse_width = if weight_lo > 0.0 && weight_lo.is_finite() {
+            let w_lo_pow = (1.0 / weight_hi).powi(power as i32);
+            let w_hi_pow = (1.0 / weight_lo).powi(power as i32);
+            let corners = [
+                numerator_lo * w_lo_pow,
+                numerator_lo * w_hi_pow,
+                numerator_hi * w_lo_pow,
+                numerator_hi * w_hi_pow,
+            ];
+            let lo = corners.iter().cloned().fold(f64::INFINITY, f64::min);
+            let hi = corners.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            hi - lo
+        } else {
+            f64::NAN
+        };
+        let mut reciprocal_granted_order = 0usize;
+        let mut reciprocal_degree_cap = 0usize;
+        let mut reciprocal_needed_order = 0usize;
+        let mut reciprocal_rho = f64::NAN;
+        let mut reciprocal_tail = f64::NAN;
+        let mut reciprocal_closed = true;
+        if !weight_is_unit
+            && !constant_weight
+            && weight_lo > 0.0
+            && weight_lo.is_finite()
+            && weight_hi.is_finite()
+            && weight_hi > weight_lo
+        {
+            let step = weight.len().saturating_sub(1).max(1);
+            reciprocal_degree_cap = (M2_MAX_DEGREE / step).max(1);
+            let max_order = 48usize.min(reciprocal_degree_cap);
+            let (chosen, tail) = reciprocal_order_search(weight_lo, weight_hi, power, max_order);
+            reciprocal_granted_order = chosen;
+            reciprocal_tail = tail;
+            reciprocal_closed = tail <= M2_TAIL_TARGET;
+            reciprocal_rho = (weight_hi - weight_lo) / (weight_hi + weight_lo);
+            reciprocal_needed_order = reciprocal_order_search(weight_lo, weight_hi, power, 4096).0;
+        }
+        let positive = weight_lo.is_finite() && weight_lo > 0.0;
+        let reached = if !positive {
+            FaceFluxTraceStage::Positivity
+        } else if weight_is_unit || constant_weight {
+            FaceFluxTraceStage::ConstantWeight
+        } else if exact_affine {
+            FaceFluxTraceStage::ExactAffine
+        } else {
+            FaceFluxTraceStage::ReciprocalPower
+        };
+        let (declined, declined_inequality) = if !positive {
+            (
+                Some(FaceFluxTraceStage::Positivity),
+                format!("weight_lo={weight_lo} <= 0 (Bernstein weight hull not strictly positive)"),
+            )
+        } else if !weight_is_unit && !constant_weight && !exact_affine && !reciprocal_closed {
+            (
+                Some(FaceFluxTraceStage::ReciprocalPower),
+                format!(
+                    "tail={reciprocal_tail:.6e} > M2_TAIL_TARGET={M2_TAIL_TARGET:.0e} at granted order {reciprocal_granted_order} (needs {reciprocal_needed_order})"
+                ),
+            )
+        } else {
+            (None, String::new())
+        };
+        FaceFluxStageTrace {
+            numerator_degree: numerator.len().saturating_sub(1),
+            weight_degree: weight.len().saturating_sub(1),
+            weight_is_unit,
+            weight_lo,
+            weight_hi,
+            positivity_margin: weight_lo,
+            numerator_lo,
+            numerator_hi,
+            numerator_sign_resolved,
+            coarse_width,
+            constant_weight,
+            exact_affine,
+            reciprocal_granted_order,
+            reciprocal_degree_cap,
+            reciprocal_needed_order,
+            reciprocal_rho,
+            reciprocal_tail,
+            reciprocal_tail_target: M2_TAIL_TARGET,
+            reciprocal_closed,
+            reached,
+            declined,
+            declined_inequality,
+            refusal: None,
+            bracket: None,
+        }
+    }
+
+    /// LP-RATFLUX-DIAG-1: trace the downstream solver-budget stage that
+    /// produces the other `deviation_uncertified` witness. The gate hypothesis
+    /// is `refinement < max_cells || width <= target_width`; forcing it false on
+    /// the landed path is exactly
+    /// [`BooleanVolumeRefusal::RefinementBudgetExceeded`].
+    pub fn refinement_budget_stage_trace(
+        refinement: usize,
+        max_cells: usize,
+        width: f64,
+        target_width: f64,
+    ) -> FaceFluxStageTrace {
+        let exhausted = refinement >= max_cells && width > target_width;
+        FaceFluxStageTrace {
+            numerator_degree: 0,
+            weight_degree: 0,
+            weight_is_unit: false,
+            weight_lo: f64::NAN,
+            weight_hi: f64::NAN,
+            positivity_margin: f64::NAN,
+            numerator_lo: f64::NAN,
+            numerator_hi: f64::NAN,
+            numerator_sign_resolved: false,
+            coarse_width: width,
+            constant_weight: false,
+            exact_affine: false,
+            reciprocal_granted_order: max_cells,
+            reciprocal_degree_cap: max_cells,
+            reciprocal_needed_order: refinement,
+            reciprocal_rho: f64::NAN,
+            reciprocal_tail: width,
+            reciprocal_tail_target: target_width,
+            reciprocal_closed: !exhausted,
+            reached: FaceFluxTraceStage::SolverBudget,
+            declined: if exhausted {
+                Some(FaceFluxTraceStage::SolverBudget)
+            } else {
+                None
+            },
+            declined_inequality: if exhausted {
+                format!(
+                    "refinement={refinement} >= max_cells={max_cells} and width={width:.6e} > target_width={target_width:.6e}"
+                )
+            } else {
+                String::new()
+            },
+            refusal: if exhausted {
+                Some("refinement_budget_exceeded".to_string())
+            } else {
+                None
+            },
+            bracket: if exhausted {
+                None
+            } else {
+                Some([width, width])
+            },
+        }
+    }
+
     /// The exact integral of a bivariate scalar net over the unit square: the
     /// average of its Bernstein coefficients.
     fn scalar_net_integral(net: &ScalarNet) -> f64 {
