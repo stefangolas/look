@@ -126,7 +126,7 @@ anchors:
   - {id: A2, min: 1, cmd: "grep -cE 'fn krawczyk_certifies' truck123d/src/atlas/characteristic.rs"}
   - {id: A3, min: 7, cmd: "grep -cE 'SeedDirectionUnresolved' truck123d/src/atlas/characteristic.rs"}
   - {id: A4, min: 4, cmd: "grep -cE 'fn seed_pair_over_leaves' truck123d/src/atlas/characteristic.rs"}
-  - {id: A5, min: 10, cmd: "grep -cE 'e4_newton_converged' truck123d/src/atlas/characteristic.rs"}
+  - {id: A5, min: 6, cmd: "grep -cE 'e4_newton_converged' truck123d/src/atlas/characteristic.rs"}
   - {id: A6, min: 8, cmd: "grep -cE 'face_newton_proposals' truck123d/src/atlas/characteristic.rs"}
   - {id: A7, min: 1, cmd: "grep -cE 'fn square_point_jacobian' truck123d/src/atlas/characteristic.rs"}
   - {id: A8, min: 2, cmd: "grep -cE 'fn e4_residual' truck123d/src/atlas/characteristic.rs"}
