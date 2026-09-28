@@ -173,38 +173,63 @@ of near-degenerate geometry (minimum control-net gap 2.31), the 90% distinct
 face-subproblem rate (nothing to memoize), the 41% pool utilization — is
 secondary to this.
 
+**What the 141 = 141 match proves — and does not.** It localizes *where*
+the refusal happens (the gate's totality check), not *why*. The
+discriminating measurement is per residual box at termination: its width,
+depth, and stop reason; then a float probe of the box — does it contain a
+curve point (a T-closure failure)? Is ‖n₁ × n₂‖ small there (a degeneracy)?
+Or is it curve-free (an E-closure failure)? That trichotomy selects the
+lever: exclusion strengthening, monotonicity/T-closure, or — if the
+contacts are genuinely near-non-transversal — a different certificate
+class altogether. This measurement is booked (LP-GATE-DIAG-5) and must
+precede the fix.
+
 ## 6. The fix program, retargeted at the live path
 
 All of the following preserve the soundness contract (outward-rounded
-certificates only; float = proposals):
+certificates only; float = proposals). Ranked by expected leverage given
+§5, pending the DIAG-5 discriminator:
 
-1. **Stronger exclusion (shrinks R directly).** Subdivided Bernstein hull
-   exclusion on the *cleared difference system* G — testing the equation
-   actually solved, preconditioned by the midpoint Jacobian, rather than
-   per-patch per-axis control hulls. Additionally oriented slab bounds on
-   the control nets. This attacks both the gate's E certificates and the
-   cover stage's 72% descent rate with the same operator.
-2. **A-posteriori certification at float roots.** Wherever the machinery
-   holds a converged float root x* (the cleared-form Newton converges
-   ~100% where it runs), certify the section-pinned square system
-   S = (G, d·(x − x*)) with d = τ*(x*)/|τ*(x*)| on an ε-inflated box
-   centered *at the root* (relative **and absolute** inflation terms —
-   Rump). Root existence holds by construction; the pinned row is
-   constant (no interval overestimation); the determinant is d·τ* = |τ*|,
-   maximal conditioning. Deduplicate proposals against certified
-   enclosures before certifying. The certification box is never the
-   subdivision box.
-3. **Monotonicity certificates for completeness.** If some component of
-   the tangent-bracket enclosure excludes zero on a box
-   (0 ∉ ⟦τ*ⱼ⟧(X), evaluated in centered form), then C ∩ X is monotone:
-   no closed component, every component meets ∂X, and boundary seeds are
-   complete. This closes monotone regions without interior point seeds —
-   the structural complement to the (never-executed) turning-point
-   machinery.
+1. **Monotonicity certificates (ranked first — they let T close boxes
+   without interior seeds).** If some component of the tangent-bracket
+   enclosure excludes zero on a box (0 ∉ ⟦τ*ⱼ⟧(X), evaluated in centered
+   form), then C ∩ X is monotone: no closed component, every component
+   meets ∂X. One gap must be closed for full accounting: monotonicity
+   gives arcs whose *endpoints* lie on ∂X, but pairing entry and exit
+   points when several arcs cross one box needs an additional argument —
+   ordering along the monotone coordinate j, or certified tracing.
+   Completeness of boundary seeds is not yet connectivity of the curve
+   graph; the pairing argument is part of the fix, not an afterthought.
+2. **Stronger exclusion (shrinks R directly).** Subdivided Bernstein hull
+   exclusion on the cleared difference system G — but stated honestly:
+   **without preconditioning it is no stronger than the current
+   polynomial hull.** At w ≡ 1, G's 4-variate Bernstein coefficients are
+   exactly N₁ᵢ − N₂ⱼ, whose per-axis range is the per-axis hull
+   difference; all of the gain comes from the preconditioner, plus
+   something from genuinely rational weights. "Midpoint-Jacobian
+   preconditioning" requires definition, since DG is 3×4: the meaningful
+   object is a 3×3 *left* preconditioner — the inverse of the
+   best-conditioned 3×3 minor of DG at the box midpoint, or an
+   orthogonal frame from its SVD — applied to G before taking
+   coefficient hulls. Done this way the operator is essentially the
+   oriented-slab bound: the two fix formulations converge.
+3. **A-posteriori certification at float roots — corrected and
+   conditional.** Two corrections to the earlier statement. First, "root
+   existence holds by construction" is wrong: x* is a float
+   approximation; existence is exactly what Krawczyk certifies (the
+   section pin makes the determinant d·τ* = |τ*| and the pinned row
+   constant — the *conditioning* is by construction, the *existence* is
+   the certificate's output). Second, this fix certifies *points*, and
+   the measured finding is that point certification is not on the live
+   path. It earns its place only by a stated consumer: certified points
+   feed E/T box classification (a certified point inside a box proves
+   the box is not E, directing it to T-closure; certified points seed
+   the continuation of fix 4) — otherwise it is demoted below 1 and 2.
 4. **Continuation for tracing.** Certified path tracking with
    parallelotope frames aligned to τ* (step size bounded by
    curvature·width), fusing the tangent bracket and the transversality
    margin into the same pass; cost scales with arc length, not 4-volume.
+   This is also the machinery that discharges fix 1's pairing gap.
 5. **Never gate the judge on the proposer.** Krawczyk runs on the best
    float iterate at stagnation; any acceptance bound is computed from the
    cleared evaluation's rounding bound, never a hardcoded constant.
