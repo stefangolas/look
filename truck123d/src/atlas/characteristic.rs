@@ -1894,6 +1894,16 @@ fn seed_pair_inner<P: CharacteristicPair>(
     let krawczyk_us = FACE_INTERVAL_MICROS.with(|cell| cell.replace(0));
     let (e4_proposals, e4_converged, e4_basin) = drain_e4_newton_census();
     let (e4_bypass, e4_rleaf) = drain_e4_entry_census();
+    // LP-GATE-DIAG-5: attribute this leaf's E4 float-arm spend to the per-pair
+    // gate diagnostic (emit the drained deltas, never recompute). Armed only
+    // under the probe ledger; unarmed runs never touch the accumulator.
+    if seed_probe_diag_on() {
+        GATE_DIAG.with(|slot| {
+            let mut diag = slot.borrow_mut();
+            diag.e4_proposals += e4_proposals;
+            diag.e4_converged += e4_converged;
+        });
+    }
     let face_us = newton_us.saturating_add(krawczyk_us);
     match &mut result {
         Ok(set) => {
@@ -2536,6 +2546,7 @@ fn seed_pair_over_leaves_configured(
     let diag_armed = std::env::var_os("LOOK_TRACE").is_some();
     let previous_diag = if diag_armed {
         reset_seed_probe_diag();
+        reset_gate_diag();
         SEED_PROBE_ARM_THREAD.with(|slot| slot.set(seed_probe_thread_id()));
         Some(SEED_PROBE_DIAG_ON.with(|slot| slot.replace(true)))
     } else {
@@ -6059,6 +6070,12 @@ pub fn recursive_gate_partition<P: CharacteristicPair>(
         None => params,
     };
     let gate = recursive_certified_gate(pair, cell, config, effective);
+    // LP-GATE-DIAG-5: armed only under LOOK_TRACE (or the explicit test hook);
+    // the per-pair gate diagnostic drains deltas from this gate outcome and
+    // probes each residual leaf on a cloned box. Unarmed runs are byte-identical.
+    if seed_probe_diag_on() {
+        accumulate_gate_diag(pair, &gate, &effective, config);
+    }
     let mut partition = SeedSubdivPartition::default();
     let mut boundaries: Vec<(Box4, BoundaryOutcome)> = Vec::new();
     let subdiv = SeedSubdivCensus {
@@ -8670,6 +8687,478 @@ fn emit_seed_probe_diag(verdict: &str) {
         format_seed_probe_diag(verdict, &diag),
         format_seed_probe_site_diag(&site, arm_thread)
     );
+    // LP-GATE-DIAG-5: the per-pair gate line, plus the totality-record dump
+    // (one `totality_rec` line per consumed leaf, canonical order).
+    let gate = gate_diag();
+    eprintln!("{}", format_gate_diag(verdict, &gate));
+    let records = format_totality_records(&gate);
+    if !records.is_empty() {
+        eprint!("{records}");
+    }
+    reset_gate_diag();
+}
+
+// ---------------------------------------------------------------------------
+// LP-GATE-DIAG-5 -- the gate-path instrument: the per-pair `gate_diag` line,
+// the totality-record dump and the discriminating residual-box float probe.
+// Side-channel only: the probes run on cloned boxes and nothing is consumed
+// (Theorem 19 posture); unarmed runs are byte-identical.
+// ---------------------------------------------------------------------------
+
+/// LP-GATE-DIAG-5: the float probe's verdict for one residual box at
+/// termination. The trichotomy selects the fix lever: `Curve` a T-closure
+/// failure, `Free` an E-closure failure, `Degenerate` the non-transversal class
+/// that needs a different certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResidualProbeClass {
+    /// A curve point was reached: the box holds contact.
+    Curve,
+    /// No curve point: the float route settled at the gap scale.
+    Free,
+    /// A curve point with near-parallel contact normals.
+    Degenerate,
+    /// No probe start converged.
+    NoConv,
+}
+
+/// LP-GATE-DIAG-5: why subdivision stopped at one residual leaf.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResidualStopReason {
+    /// The `h_min` width floor fired.
+    WidthCeiling,
+    /// The `N_max` node ceiling fired.
+    NodeCeiling,
+    /// A budget refusal (Tangential/Capped/edge/multi-arc).
+    Budget,
+}
+
+/// LP-GATE-DIAG-5: the absolute residual tolerance a probe must beat to count
+/// as a reached curve point.
+const RES_PROBE_TOL: f64 = 1.0e-9;
+/// LP-GATE-DIAG-5: the damped Gauss-Newton stationarity step tolerance.
+const RES_PROBE_STEP_TOL: f64 = 1.0e-12;
+/// LP-GATE-DIAG-5: the probe iteration cap.
+const RES_PROBE_MAX_ITERS: usize = 64;
+/// LP-GATE-DIAG-5: the damping added to the normal-equation diagonal (the
+/// cleared Jacobian is `3 x 4`, so the probe is a damped least-squares solve).
+const RES_PROBE_DAMP: f64 = 1.0e-10;
+/// LP-GATE-DIAG-5: `||n1 x n2|| / (||n1|| ||n2||)` at or below this tags the
+/// near-degenerate (non-transversal) contact class.
+const RES_PROBE_DEGENERATE_CROSS: f64 = 1.0e-3;
+
+/// LP-GATE-DIAG-5: the per-pair gate diagnostic accumulator. Counters only;
+/// every field is additive and consumed by the `gate_diag` trace line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GateDiag {
+    /// The popped gate nodes.
+    pub nodes: usize,
+    /// The boxes split.
+    pub splits: usize,
+    /// E leaves.
+    pub empty: usize,
+    /// T leaves.
+    pub trace: usize,
+    /// R leaves.
+    pub residual: usize,
+    /// The smallest residual-leaf width (the `f64` bit pattern; `0` empty).
+    pub residual_min_width_bits: u64,
+    /// The effective `N_max` node ceiling.
+    pub node_ceiling: usize,
+    /// The dodge rounds run.
+    pub dodge_rounds: usize,
+    /// The dodge candidate planes evaluated.
+    pub dodge_candidates: usize,
+    /// The dodge budget refusals.
+    pub dodge_refusals: usize,
+    /// The fold-direction ladder attempts.
+    pub fold_dir_attempts: usize,
+    /// The fold-direction leaves certified (coordinate or tangent rung).
+    pub fold_dir_certified: usize,
+    /// The two-crossing leaves whose ladder exhausted.
+    pub fold_dir_exhausted: usize,
+    /// The E4 float-Newton proposals attributed to this pair.
+    pub e4_proposals: usize,
+    /// The E4 float-Newton proposals that converged.
+    pub e4_converged: usize,
+    /// Residual boxes whose probe reached a non-degenerate curve point.
+    pub res_probe_curve: usize,
+    /// Residual boxes whose probe settled curve-free.
+    pub res_probe_free: usize,
+    /// Residual boxes whose probe reached a near-degenerate curve point.
+    pub res_probe_degenerate: usize,
+    /// Residual boxes whose probe did not converge.
+    pub res_probe_noconv: usize,
+    /// The residual-leaf width histogram (logarithmic buckets).
+    pub res_width_hist: [usize; 5],
+    /// The residual-leaf depth histogram (bucketed at 7).
+    pub res_depth_hist: [usize; 8],
+    /// Residual leaves fired by the width floor.
+    pub res_stop_width: usize,
+    /// Residual leaves fired by the node ceiling.
+    pub res_stop_nodes: usize,
+    /// Residual leaves fired by a budget refusal.
+    pub res_stop_budget: usize,
+    /// One verdict record per consumed leaf.
+    pub totality_records: Vec<TotalityRecord>,
+}
+
+impl Default for GateDiag {
+    fn default() -> Self {
+        GateDiag {
+            nodes: 0,
+            splits: 0,
+            empty: 0,
+            trace: 0,
+            residual: 0,
+            residual_min_width_bits: 0,
+            node_ceiling: 0,
+            dodge_rounds: 0,
+            dodge_candidates: 0,
+            dodge_refusals: 0,
+            fold_dir_attempts: 0,
+            fold_dir_certified: 0,
+            fold_dir_exhausted: 0,
+            e4_proposals: 0,
+            e4_converged: 0,
+            res_probe_curve: 0,
+            res_probe_free: 0,
+            res_probe_degenerate: 0,
+            res_probe_noconv: 0,
+            res_width_hist: [0; 5],
+            res_depth_hist: [0; 8],
+            res_stop_width: 0,
+            res_stop_nodes: 0,
+            res_stop_budget: 0,
+            totality_records: Vec::new(),
+        }
+    }
+}
+
+thread_local! {
+    /// LP-GATE-DIAG-5: the active per-pair gate diagnostic (this thread).
+    static GATE_DIAG: RefCell<GateDiag> = RefCell::new(GateDiag::default());
+}
+
+/// LP-GATE-DIAG-5: zeroes the per-pair gate diagnostic.
+pub fn reset_gate_diag() {
+    GATE_DIAG.with(|cell| *cell.borrow_mut() = GateDiag::default());
+}
+
+/// LP-GATE-DIAG-5: the current per-pair gate diagnostic (a clone).
+pub fn gate_diag() -> GateDiag {
+    GATE_DIAG.with(|cell| cell.borrow().clone())
+}
+
+/// LP-GATE-DIAG-5: one logarithmic width bucket for the residual histogram.
+fn residual_width_bucket(width: f64) -> usize {
+    if !width.is_finite() || width <= 1.0e-6 {
+        0
+    } else if width <= 1.0e-3 {
+        1
+    } else if width <= 1.0e-1 {
+        2
+    } else if width <= 1.0 {
+        3
+    } else {
+        4
+    }
+}
+
+/// LP-GATE-DIAG-5: folds one gate outcome into the per-pair diagnostic, probing
+/// every residual leaf on a cloned box in the side channel.
+fn accumulate_gate_diag<P: CharacteristicPair>(
+    pair: &P,
+    gate: &RecursiveGateOutcome,
+    params: &RecursiveGateParams,
+    config: CharacteristicConfig,
+) {
+    GATE_DIAG.with(|slot| {
+        let mut diag = slot.borrow_mut();
+        let census = &gate.census;
+        diag.nodes += census.nodes;
+        diag.splits += census.splits;
+        diag.empty += census.empty_leaves;
+        diag.trace += census.trace_leaves;
+        diag.residual += census.residual_leaves;
+        if params.n_max > diag.node_ceiling {
+            diag.node_ceiling = params.n_max;
+        }
+        diag.dodge_rounds += census.dodge_rounds;
+        diag.dodge_candidates += census.dodge_candidates_tried;
+        diag.dodge_refusals += census.dodge_budget_refusals;
+        diag.fold_dir_attempts += census.fold_direction_attempts;
+        diag.fold_dir_certified +=
+            census.fold_direction_coordinate_certified + census.fold_direction_tangent_certified;
+        diag.fold_dir_exhausted += census.fold_direction_exhausted;
+        diag.res_stop_width += census.residual_width;
+        diag.res_stop_nodes += census.residual_nodes;
+        diag.res_stop_budget += census
+            .residual_leaves
+            .saturating_sub(census.residual_width + census.residual_nodes);
+        for record in &census.totality_records {
+            diag.totality_records.push(record.clone());
+        }
+        for leaf in &gate.leaves {
+            if leaf.verdict != GateVerdict::Residual {
+                continue;
+            }
+            let width = box_width4(&leaf.cell);
+            let bits = if width.is_finite() && width > 0.0 {
+                width.to_bits()
+            } else {
+                0
+            };
+            if bits != 0
+                && (diag.residual_min_width_bits == 0 || bits < diag.residual_min_width_bits)
+            {
+                diag.residual_min_width_bits = bits;
+            }
+            diag.res_width_hist[residual_width_bucket(width)] += 1;
+            diag.res_depth_hist[(leaf.node.depth as usize).min(7)] += 1;
+            match classify_residual_box(pair, &leaf.cell, config) {
+                ResidualProbeClass::Curve => diag.res_probe_curve += 1,
+                ResidualProbeClass::Free => diag.res_probe_free += 1,
+                ResidualProbeClass::Degenerate => diag.res_probe_degenerate += 1,
+                ResidualProbeClass::NoConv => diag.res_probe_noconv += 1,
+            }
+        }
+    });
+}
+
+/// LP-GATE-DIAG-5: the float cleared-form Jacobian of `F` at a point.
+fn cleared_point_jacobian<P: CharacteristicPair>(pair: &P, point: Point4) -> [[f64; 4]; 3] {
+    let jacobian = pair.cleared_jacobian(&point_box(&point));
+    let mut out = [[0.0_f64; 4]; 3];
+    for row in 0..3 {
+        for col in 0..4 {
+            out[row][col] = iv_mid(jacobian[row][col]);
+        }
+    }
+    out
+}
+
+/// LP-GATE-DIAG-5: one probe step outcome.
+enum ResidualProbeStep {
+    /// A curve point was reached: the residual fell below `RES_PROBE_TOL`.
+    Curve(Point4),
+    /// The float route reached a stationary point of `||G||` above the
+    /// tolerance: a curve-free box.
+    Free,
+    /// No stationary point was reached.
+    NoConv,
+}
+
+/// LP-GATE-DIAG-5: the damped Gauss-Newton probe of the cleared form `G` from
+/// `start`. A pure float side channel: the initial residual, the `3 x 4` Jacobian
+/// stationarity and the settled residual decide the class; nothing leaves the
+/// box and no verdict reads it.
+fn residual_probe_newton<P: CharacteristicPair>(pair: &P, start: Point4) -> ResidualProbeStep {
+    let mut point = start;
+    for _ in 0..RES_PROBE_MAX_ITERS {
+        let residual = pair.cleared_residual(point);
+        let mut norm2 = 0.0_f64;
+        for value in residual {
+            norm2 += value * value;
+        }
+        if norm2.sqrt() <= RES_PROBE_TOL {
+            return ResidualProbeStep::Curve(point);
+        }
+        let jacobian = cleared_point_jacobian(pair, point);
+        let mut gram = [[0.0_f64; 4]; 4];
+        for a in 0..4 {
+            for b in 0..4 {
+                let mut sum = 0.0_f64;
+                for row in 0..3 {
+                    sum += jacobian[row][a] * jacobian[row][b];
+                }
+                gram[a][b] = sum;
+            }
+        }
+        for axis in 0..4 {
+            gram[axis][axis] += RES_PROBE_DAMP;
+        }
+        let Some(inverse) = inverse4(&gram) else {
+            return ResidualProbeStep::NoConv;
+        };
+        let mut gradient = [0.0_f64; 4];
+        for axis in 0..4 {
+            let mut sum = 0.0_f64;
+            for row in 0..3 {
+                sum += jacobian[row][axis] * residual[row];
+            }
+            gradient[axis] = sum;
+        }
+        let mut delta = [0.0_f64; 4];
+        for axis in 0..4 {
+            let mut sum = 0.0_f64;
+            for col in 0..4 {
+                sum += inverse[axis][col] * gradient[col];
+            }
+            delta[axis] = sum;
+        }
+        let mut step = 0.0_f64;
+        let mut scale = 0.0_f64;
+        for axis in 0..4 {
+            step = step.max(delta[axis].abs());
+            scale = scale.max(point[axis].abs());
+        }
+        for axis in 0..4 {
+            point[axis] -= delta[axis];
+        }
+        if point.iter().any(|value| !value.is_finite()) {
+            return ResidualProbeStep::NoConv;
+        }
+        if step <= RES_PROBE_STEP_TOL * (1.0 + scale) {
+            let settled = pair.cleared_residual(point);
+            let mut settled2 = 0.0_f64;
+            for value in settled {
+                settled2 += value * value;
+            }
+            return if settled2.sqrt() <= RES_PROBE_TOL {
+                ResidualProbeStep::Curve(point)
+            } else {
+                ResidualProbeStep::Free
+            };
+        }
+    }
+    ResidualProbeStep::NoConv
+}
+
+/// LP-GATE-DIAG-5: `||n1 x n2|| / (||n1|| ||n2||)` at a point; `0.0` when a
+/// normal vanishes (already degenerate).
+fn surface_normal_cross_ratio<P: CharacteristicPair>(pair: &P, point: &Point4) -> f64 {
+    let n1 = pair.normal_p(degenerate(point[0]), degenerate(point[1]));
+    let n2 = pair.normal_q(degenerate(point[2]), degenerate(point[3]));
+    let a = [iv_mid(n1[0]), iv_mid(n1[1]), iv_mid(n1[2])];
+    let b = [iv_mid(n2[0]), iv_mid(n2[1]), iv_mid(n2[2])];
+    let cross = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let cross_norm = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+    let a_norm = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    let b_norm = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+    if !(a_norm > 0.0) || !(b_norm > 0.0) {
+        return 0.0;
+    }
+    (cross_norm / (a_norm * b_norm)).clamp(0.0, 1.0)
+}
+
+/// LP-GATE-DIAG-5: the 17 probe starts of a box: the midpoint then the 16
+/// corners, in canonical order.
+fn residual_probe_starts(cell: &Box4) -> Vec<Point4> {
+    let mut starts = Vec::with_capacity(17);
+    starts.push(box_midpoint(cell));
+    for mask in 0..16usize {
+        let mut point = [0.0_f64; 4];
+        for axis in 0..4 {
+            point[axis] = cell[axis][(mask >> axis) & 1];
+        }
+        starts.push(point);
+    }
+    starts
+}
+
+/// LP-GATE-DIAG-5: classifies one residual box by the float probe of the cleared
+/// form driven from the box midpoint and corners. Degenerate dominates curve,
+/// which dominates free, which dominates no-convergence. Pure side channel.
+pub fn classify_residual_box<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    _config: CharacteristicConfig,
+) -> ResidualProbeClass {
+    let mut curve = false;
+    let mut free = false;
+    for start in residual_probe_starts(cell) {
+        match residual_probe_newton(pair, start) {
+            ResidualProbeStep::Curve(point) => {
+                curve = true;
+                if surface_normal_cross_ratio(pair, &point) <= RES_PROBE_DEGENERATE_CROSS {
+                    return ResidualProbeClass::Degenerate;
+                }
+            }
+            ResidualProbeStep::Free => free = true,
+            ResidualProbeStep::NoConv => {}
+        }
+    }
+    if curve {
+        ResidualProbeClass::Curve
+    } else if free {
+        ResidualProbeClass::Free
+    } else {
+        ResidualProbeClass::NoConv
+    }
+}
+
+/// LP-GATE-DIAG-5: the stable slug of a totality consumer path.
+fn totality_consumer_slug(consumer: TotalityConsumer) -> &'static str {
+    match consumer {
+        TotalityConsumer::RecursiveGatePartition => "recursive_gate_partition",
+        TotalityConsumer::FirstOrder => "first_order",
+        TotalityConsumer::StraightToDovetail => "straight_to_dovetail",
+    }
+}
+
+/// LP-GATE-DIAG-5: the stable slug of a totality verdict.
+fn totality_verdict_slug(verdict: &TotalityVerdict) -> String {
+    match verdict {
+        TotalityVerdict::Excluded => "excluded".to_string(),
+        TotalityVerdict::Certified => "certified".to_string(),
+        TotalityVerdict::Residual => "residual".to_string(),
+        TotalityVerdict::Refused { provenance } => format!("refused:{provenance}"),
+    }
+}
+
+/// LP-GATE-DIAG-5: renders the per-pair `gate_diag ...` trace body.
+pub fn format_gate_diag(verdict: &str, diag: &GateDiag) -> String {
+    format!(
+        "gate_diag verdict={verdict} nodes={} splits={} empty={} trace={} residual={} \
+         residual_min_width_bits={} node_ceiling={} dodge_rounds={} dodge_candidates={} \
+         dodge_refusals={} fold_dir_attempts={} fold_dir_certified={} fold_dir_exhausted={} \
+         e4_proposals={} e4_converged={} res_probe_curve={} res_probe_free={} \
+         res_probe_degenerate={} res_probe_noconv={} res_width_hist={:?} res_depth_hist={:?} \
+         res_stop_width={} res_stop_nodes={} res_stop_budget={}",
+        diag.nodes,
+        diag.splits,
+        diag.empty,
+        diag.trace,
+        diag.residual,
+        diag.residual_min_width_bits,
+        diag.node_ceiling,
+        diag.dodge_rounds,
+        diag.dodge_candidates,
+        diag.dodge_refusals,
+        diag.fold_dir_attempts,
+        diag.fold_dir_certified,
+        diag.fold_dir_exhausted,
+        diag.e4_proposals,
+        diag.e4_converged,
+        diag.res_probe_curve,
+        diag.res_probe_free,
+        diag.res_probe_degenerate,
+        diag.res_probe_noconv,
+        diag.res_width_hist,
+        diag.res_depth_hist,
+        diag.res_stop_width,
+        diag.res_stop_nodes,
+        diag.res_stop_budget,
+    )
+}
+
+/// LP-GATE-DIAG-5: renders one `totality_rec` line per consumed leaf, in
+/// canonical record order. Empty when no leaf was consumed.
+pub fn format_totality_records(diag: &GateDiag) -> String {
+    let mut out = String::new();
+    for record in &diag.totality_records {
+        out.push_str(&format!(
+            "totality_rec leaf={} consumer={} verdict={}\n",
+            record.leaf,
+            totality_consumer_slug(record.consumer),
+            totality_verdict_slug(&record.verdict),
+        ));
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
