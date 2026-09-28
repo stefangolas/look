@@ -114,6 +114,7 @@
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::atlas::chart_inclusion::Interval;
 use crate::atlas::contract::{next_down, next_up};
@@ -1572,6 +1573,7 @@ pub fn interior_critical_seeds<P: CharacteristicPair>(
     cell: &Box4,
     config: CharacteristicConfig,
 ) -> CriticalOutcome {
+    SEED_PROBE_ENTRIES_WHOLE_CELL.fetch_add(1, Ordering::Relaxed);
     interior_critical_seeds_inner(pair, cell, config, true, E4Entry::Bypass)
 }
 
@@ -1688,6 +1690,7 @@ pub fn interior_critical_seeds_over_domain<P: CharacteristicPair>(
     domain: &DovetailDomain,
     config: CharacteristicConfig,
 ) -> CriticalOutcome {
+    SEED_PROBE_ENTRIES_OVER_DOMAIN.fetch_add(1, Ordering::Relaxed);
     let mut merged = CriticalOutcome {
         seeds: Vec::new(),
         directions_tried: 0,
@@ -2533,6 +2536,7 @@ fn seed_pair_over_leaves_configured(
     let diag_armed = std::env::var_os("LOOK_TRACE").is_some();
     let previous_diag = if diag_armed {
         reset_seed_probe_diag();
+        SEED_PROBE_ARM_THREAD.with(|slot| slot.set(seed_probe_thread_id()));
         Some(SEED_PROBE_DIAG_ON.with(|slot| slot.replace(true)))
     } else {
         None
@@ -6031,8 +6035,8 @@ pub fn assemble_gluing_report<P: CharacteristicPair>(
 /// observations the FIRST-1 recursion produced and the gate's own face solves
 /// hit the same memo. The canonical direction order is unchanged (C1: the
 /// K(L) tag is trial-order metadata only).
-#[cfg(not(test))]
-fn recursive_gate_partition<P: CharacteristicPair>(
+#[doc(hidden)]
+pub fn recursive_gate_partition<P: CharacteristicPair>(
     pair: &P,
     cell: &Box4,
     config: CharacteristicConfig,
@@ -6043,6 +6047,7 @@ fn recursive_gate_partition<P: CharacteristicPair>(
     SeedSubdivCensus,
     RecursiveGateCensus,
 ) {
+    SEED_PROBE_GATE_PARTITIONS.fetch_add(1, Ordering::Relaxed);
     // TOPO-GATE-BUDGETS: the per-pair computed r*-derived budget, when the
     // adapter owns the exact control net; otherwise the passed (landed) budget.
     let effective = match gate_budgets(pair, cell) {
@@ -7170,6 +7175,7 @@ fn solve_direction_inner<P: CharacteristicPair>(
     grid: &[(Point4, f64)],
     select: bool,
 ) -> DirectionSolve {
+    SEED_PROBE_SDI_CALLS.fetch_add(1, Ordering::Relaxed);
     let mut candidates: Vec<(f64, Point4)> = Vec::with_capacity(grid.len());
     for (point, residual_max) in grid {
         let chi = psi_point(pair, direction, *point);
@@ -7204,10 +7210,14 @@ fn solve_direction_inner<P: CharacteristicPair>(
         // or the explicit test hook; the `continue` below is byte-identical
         // with or without the flag, so this records the veto and never
         // changes it.
+        SEED_PROBE_SITE_REACHED.fetch_add(1, Ordering::Relaxed);
         if seed_probe_diag_on() {
+            SEED_PROBE_PUSH_OK.fetch_add(1, Ordering::Relaxed);
             push_seed_probe(build_seed_probe_record(
                 pair, direction, &root, route, cell, config,
             ));
+        } else {
+            SEED_PROBE_FLAG_OFF.fetch_add(1, Ordering::Relaxed);
         }
         if !point_in_domain(&root, cell) {
             continue;
@@ -8036,6 +8046,10 @@ pub struct SeedProbeRecord {
     /// relative to the box width on each axis and maximized over the four axes.
     /// `0.0` when inside; the veto magnitude otherwise.
     pub outside_rel: f64,
+    /// LP-SEED-DIAG-4: the hash of the thread that pushed this record. Compared
+    /// numerically against the pair emission line's `arm_thread` to confirm or
+    /// refute the thread-local mismatch (H-THREAD).
+    pub push_thread: u64,
 }
 
 /// LP-SEED-DIAG-2: the certified-site failure mode of `certify_square4`.
@@ -8092,16 +8106,126 @@ impl Default for SeedProbeDiag {
     }
 }
 
+/// LP-SEED-DIAG-4: the process-wide, thread-independent push/path counters. The
+/// three push counters discriminate H-THREAD / H-FLAG / H-PATH under the rayon
+/// pair pool and the release-only gate path; the four path counters answer
+/// whether the corpus direction solves traverse the instrumented function and
+/// through which interior entry. All are additive and never consumed by a
+/// verdict.
+static SEED_PROBE_SITE_REACHED: AtomicU64 = AtomicU64::new(0);
+static SEED_PROBE_PUSH_OK: AtomicU64 = AtomicU64::new(0);
+static SEED_PROBE_FLAG_OFF: AtomicU64 = AtomicU64::new(0);
+static SEED_PROBE_SDI_CALLS: AtomicU64 = AtomicU64::new(0);
+static SEED_PROBE_ENTRIES_OVER_DOMAIN: AtomicU64 = AtomicU64::new(0);
+static SEED_PROBE_ENTRIES_WHOLE_CELL: AtomicU64 = AtomicU64::new(0);
+static SEED_PROBE_GATE_PARTITIONS: AtomicU64 = AtomicU64::new(0);
+
+/// LP-SEED-DIAG-4: one snapshot of the process-wide probe-site counters. The
+/// per-pair delta `after - before` is the same drain pattern the origin and
+/// phase0 censuses use, so a worker's increments are not lost to a thread-local
+/// drain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SeedProbeSiteCensus {
+    /// The direction-loop bodies that reached the push site.
+    pub site: u64,
+    /// The reaches that pushed (the ledger was armed).
+    pub ok: u64,
+    /// The reaches that did not push (the ledger was disarmed).
+    pub flagoff: u64,
+    /// `solve_direction_inner` invocations.
+    pub sdi_calls: u64,
+    /// `interior_critical_seeds_over_domain` invocations (the R-leaf entry).
+    pub entries_over_domain: u64,
+    /// `interior_critical_seeds` invocations (the whole-cell entry).
+    pub entries_whole_cell: u64,
+    /// `recursive_gate_partition` invocations (the release-only gate path).
+    pub gate_partitions: u64,
+}
+
+impl SeedProbeSiteCensus {
+    /// The current process-wide totals.
+    pub fn read() -> SeedProbeSiteCensus {
+        SeedProbeSiteCensus {
+            site: SEED_PROBE_SITE_REACHED.load(Ordering::Relaxed),
+            ok: SEED_PROBE_PUSH_OK.load(Ordering::Relaxed),
+            flagoff: SEED_PROBE_FLAG_OFF.load(Ordering::Relaxed),
+            sdi_calls: SEED_PROBE_SDI_CALLS.load(Ordering::Relaxed),
+            entries_over_domain: SEED_PROBE_ENTRIES_OVER_DOMAIN.load(Ordering::Relaxed),
+            entries_whole_cell: SEED_PROBE_ENTRIES_WHOLE_CELL.load(Ordering::Relaxed),
+            gate_partitions: SEED_PROBE_GATE_PARTITIONS.load(Ordering::Relaxed),
+        }
+    }
+
+    /// The per-pair delta `after - before`.
+    pub fn delta(after: SeedProbeSiteCensus, before: SeedProbeSiteCensus) -> SeedProbeSiteCensus {
+        SeedProbeSiteCensus {
+            site: after.site.saturating_sub(before.site),
+            ok: after.ok.saturating_sub(before.ok),
+            flagoff: after.flagoff.saturating_sub(before.flagoff),
+            sdi_calls: after.sdi_calls.saturating_sub(before.sdi_calls),
+            entries_over_domain: after
+                .entries_over_domain
+                .saturating_sub(before.entries_over_domain),
+            entries_whole_cell: after
+                .entries_whole_cell
+                .saturating_sub(before.entries_whole_cell),
+            gate_partitions: after.gate_partitions.saturating_sub(before.gate_partitions),
+        }
+    }
+}
+
 thread_local! {
     /// LP-SEED-DIAG-2: the active probe ledger (this thread).
     static SEED_PROBE_DIAG: RefCell<SeedProbeDiag> = RefCell::new(SeedProbeDiag::default());
     /// LP-SEED-DIAG-2: whether the probe ledger is armed on this thread.
     static SEED_PROBE_DIAG_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// LP-SEED-DIAG-4: the site-counter snapshot at the last per-pair reset.
+    static SEED_PROBE_SITE_BASE: std::cell::Cell<SeedProbeSiteCensus> =
+        const { std::cell::Cell::new(SeedProbeSiteCensus {
+            site: 0,
+            ok: 0,
+            flagoff: 0,
+            sdi_calls: 0,
+            entries_over_domain: 0,
+            entries_whole_cell: 0,
+            gate_partitions: 0,
+        }) };
+    /// LP-SEED-DIAG-4: the hash of the thread that armed the ledger for the
+    /// current pair.
+    static SEED_PROBE_ARM_THREAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// LP-SEED-DIAG-4: the stable `u64` hash of the calling thread's id.
+fn seed_probe_thread_id() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::thread::current().id().hash(&mut hasher);
+    hasher.finish()
 }
 
 /// LP-SEED-DIAG-2: whether the probe ledger is armed on this thread.
 fn seed_probe_diag_on() -> bool {
     SEED_PROBE_DIAG_ON.with(std::cell::Cell::get)
+}
+
+/// LP-SEED-DIAG-4: the process-wide probe-site totals.
+pub fn seed_probe_site_census() -> SeedProbeSiteCensus {
+    SeedProbeSiteCensus::read()
+}
+
+/// LP-SEED-DIAG-4: the id hash of the thread that armed the current pair's
+/// ledger.
+pub fn seed_probe_arm_thread() -> u64 {
+    SEED_PROBE_ARM_THREAD.with(std::cell::Cell::get)
+}
+
+/// LP-SEED-DIAG-4: the probe-site delta since the last reset/drain, pattern-
+/// matched to the per-pair origin drain.
+pub fn drain_seed_probe_site_census() -> SeedProbeSiteCensus {
+    let now = SeedProbeSiteCensus::read();
+    let base = SEED_PROBE_SITE_BASE.with(std::cell::Cell::get);
+    SEED_PROBE_SITE_BASE.with(|slot| slot.set(now));
+    SeedProbeSiteCensus::delta(now, base)
 }
 
 /// LP-SEED-DIAG-2: whether the probe ledger should arm (`LOOK_TRACE` or the
@@ -8116,14 +8240,20 @@ pub fn seed_probe_diag_enabled() -> bool {
 #[doc(hidden)]
 pub fn with_seed_probe_diag<R>(enabled: bool, body: impl FnOnce() -> R) -> R {
     let previous = SEED_PROBE_DIAG_ON.with(|cell| cell.replace(enabled));
+    if enabled {
+        SEED_PROBE_ARM_THREAD.with(|slot| slot.set(seed_probe_thread_id()));
+    }
     let result = body();
     SEED_PROBE_DIAG_ON.with(|cell| cell.set(previous));
     result
 }
 
 /// LP-SEED-DIAG-2: zeroes the probe ledger.
+/// LP-SEED-DIAG-4: also snapshots the process-wide site counters as the
+/// per-pair delta baseline.
 pub fn reset_seed_probe_diag() {
     SEED_PROBE_DIAG.with(|cell| *cell.borrow_mut() = SeedProbeDiag::default());
+    SEED_PROBE_SITE_BASE.with(|slot| slot.set(SeedProbeSiteCensus::read()));
 }
 
 /// LP-SEED-DIAG-2: the current probe ledger (a clone).
@@ -8281,6 +8411,7 @@ fn build_seed_probe_record<P: CharacteristicPair>(
         ),
         inside,
         outside_rel: outside_rel(endpoint, cell),
+        push_thread: seed_probe_thread_id(),
     }
 }
 
@@ -8507,10 +8638,38 @@ pub fn format_seed_probe_diag(verdict: &str, diag: &SeedProbeDiag) -> String {
     )
 }
 
+/// LP-SEED-DIAG-4: renders the process-wide site counter suffix appended to the
+/// per-pair probe line, with the arming thread's id hash.
+fn format_seed_probe_site_diag(census: &SeedProbeSiteCensus, arm_thread: u64) -> String {
+    format!(
+        "site={} ok={} flagoff={} sdi_calls={} entries_over_domain={} entries_whole_cell={} \
+         gate_partitions={} arm_thread={}",
+        census.site,
+        census.ok,
+        census.flagoff,
+        census.sdi_calls,
+        census.entries_over_domain,
+        census.entries_whole_cell,
+        census.gate_partitions,
+        arm_thread
+    )
+}
+
 /// LP-SEED-DIAG-2: emits the per-pair probe ledger line (LOOK_TRACE only).
+/// LP-SEED-DIAG-4: the process-wide site counters are drained per pair (the
+/// same delta pattern as the origin fold) and appended on the same line.
 fn emit_seed_probe_diag(verdict: &str) {
     let diag = seed_probe_diag();
-    eprintln!("{}", format_seed_probe_diag(verdict, &diag));
+    let now = SeedProbeSiteCensus::read();
+    let base = SEED_PROBE_SITE_BASE.with(std::cell::Cell::get);
+    SEED_PROBE_SITE_BASE.with(|slot| slot.set(now));
+    let site = SeedProbeSiteCensus::delta(now, base);
+    let arm_thread = SEED_PROBE_ARM_THREAD.with(std::cell::Cell::get);
+    eprintln!(
+        "{} {}",
+        format_seed_probe_diag(verdict, &diag),
+        format_seed_probe_site_diag(&site, arm_thread)
+    );
 }
 
 // ---------------------------------------------------------------------------
