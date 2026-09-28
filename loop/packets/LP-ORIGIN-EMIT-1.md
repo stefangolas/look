@@ -48,8 +48,8 @@ the census (owner sequencing 2026-09-27).
 ## Done-when
 
 1. fmt green; `cargo check -p truck123d --locked --lib` green; qtest green.
-2. The line lands at the cited seam; suite green; RESULT.json committed
-   before writing it (house rule).
+2. The line lands at the cited seam; suite green; RESULT.json at the
+   worktree root, committed before writing it (house rule).
 
 ```yaml
 id:          LP-ORIGIN-EMIT-1
