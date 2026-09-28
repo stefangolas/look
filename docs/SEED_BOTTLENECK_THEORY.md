@@ -252,7 +252,103 @@ certificates only; float = proposals). Ranked by expected leverage given
   first diagnostic of every round; the four-round stall was precisely a
   failure to make this separation early.
 
-## 8. Open items
+## 8. The tangential-arrival defect (formal statement, from the line-level audit)
+
+### 9.1 Definitions
+
+For a leaf box X ⊂ ℝ⁴ and coordinate j, the **face system** at xⱼ = c is
+F|_{xⱼ=c}: ℝ³ → ℝ³ with Jacobian (up to column order and sign) the free
+minor Δⱼ = the 3×3 minor of DG with column j removed. The face system's
+roots are the crossings of C with the hyperplane xⱼ = c. Krawczyk
+certification on the face system requires Δⱼ nonsingular on the box — i.e.
+|τ*ⱼ| bounded away from zero, since Δⱼ's determinant is ±τ*ⱼ.
+
+A face solve ends in the **tangential event** when (i) no float proposal
+certified, and (ii) the tangency evidence persists: every node of a
+subdivision tree has its centered minor enclosure containing 0
+(⟦τ*ⱼ⟧(X′) ∋ 0 for all refined X′ ⊆ X).
+
+**Geometric meaning.** A tangential event on face xⱼ = c means the
+pipeline could not certify that C crosses the hyperplane transversally —
+either C *touches* xⱼ = c tangentially (a turning point of the coordinate
+function xⱼ|_C: an interior critical point of the Morse decomposition),
+or the inclusion is too wide to decide. In the Morse decomposition of C,
+turning points are *required nodes*: the arcs of C are bounded by boundary
+crossings and turning points, and a box whose curve turns at a face
+contributes an arc pair that enters and leaves through the same face.
+
+### 9.2 The implementation defect (three violations of the decomposition contract)
+
+**V1 — evidence discarding.** The leaf-level flow refuses the leaf at the
+first tangential event, *before* the loop-free, absence, gate and interior
+stages:
+
+  if boundary.nontransverse.is_some() → Err(BoundaryNontransverse)
+
+Discarding: every certified boundary root on the leaf's other faces —
+certified entry/exit points of arcs that terminate at the turning point —
+is thrown away with the leaf. The decomposition contract requires those
+crossings as arc endpoints; the implementation destroys them.
+
+**V2 — verdict mislabeling.** The leaf loop's pair-level refusal label is
+a hardcoded default: any leaf failure (tangential refusal, isolation
+incompleteness, empty set) is reported to the pair ledger as
+`seed_direction_unresolved`. Five rounds of diagnosis — including the
+gauge-existence analysis — were aimed at the direction machinery on the
+strength of this label, while the measured discriminators
+(sdi_calls = 0, gate_partitions < pairs) proved the direction machinery
+never executes. The label is not evidence.
+
+**V3 — telemetry invisibility.** The leading refusal class's counter
+(`boundary_nontransverse`) folds into the pair census but is not rendered
+in the door-level counter output; the float existence probe that answers
+the discriminating question (does a contact zero exist in the searched
+box? at what conditioning and boundary distance?) landed as LP-DIAG-3 but
+was never armed in any census run (gated on `LOOK_NEWTON_PROBE`, unset).
+
+### 9.3 The theorem-backed repair
+
+The turning point is certified, not feared. At a nondegenerate fold of
+xⱼ|_C (the Morse premise: ∇(τ*ⱼ|_C) ≠ 0 along C at the point), the square
+system
+
+  Sⱼ = (F, τ*ⱼ) : ℝ⁴ → ℝ⁴
+
+has an isolated root at the turning point, nonsingular by construction
+(the gauge row is the tangent component itself; the 4×4 Jacobian's
+determinant is |τ*| times the fold's nondegeneracy). Krawczyk applies
+exactly as for any square system. **The landed machinery already computes
+Sⱼ** — the direction-pinned interior system with a = eⱼ is τ*ⱼ — so the
+repair is routing, not new mathematics:
+
+1. a leaf with a tangential event on face xⱼ = c is *not* refused; its
+   other faces' certified roots are retained;
+2. the tangential face is routed to turning-point certification (the
+   direction-pinned system with the tangential axis; a-posteriori
+   certification at the float probe's roots per §6.3);
+3. the arc-pairing across a tangential face follows the
+   enter-and-leave-through-the-same-face rule (the Sederberg–Meyers-type
+   argument for touches vs crossings), discharging the pairing obligation
+   of §6.1;
+4. leaf-level refusal codes propagate verbatim to the pair ledger (V2
+   repair) and the counter renders (V3 repair).
+
+**Residual empirical risk.** Whether the folds are nondegenerate (Morse —
+certifiable by the above) or degenerate cusps (needing the tangency arm's
+conditioning machinery, currently never engaged) is an empirical property
+of the corpus geometry, decided by the armed probe's conditioning readings
+(running).
+
+### 9.4 Expected effect
+
+With V1–V3 repaired, the 141 refusing pairs re-enter the decomposition
+with their certified boundary evidence intact and their turning points
+certified as first-class decomposition nodes. Pairs whose curves are
+genuinely non-transversal will be *identified as such* by the same
+machinery (the conditioning readings), which is the correct typed outcome
+— distinct from the current blanket refusal.
+
+## 9. Open items
 
 - The E4 proposal counter (9,720) aggregates across the *multiple* funnel
   calls a model build makes (the row is several boolean operations); the
