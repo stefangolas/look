@@ -12046,6 +12046,45 @@ pub mod membership {
         pub const FANOUT_BUCKETS: [&'static str; 5] = ["1", "2-4", "5-16", "17-64", ">64"];
     }
 
+    /// LP-SEED-DIAG-3: the restriction-origin split of one cover job -- the two
+    /// origin counters of [`GateDiagCensus`]. `Copy` and additive only, so a
+    /// per-job delta folds by integer addition exactly like [`Phase0Census`].
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct GateOriginCensus {
+        /// `ranges_separate_ranged` q-side restrictions taken from an
+        /// already-restricted parent net (the delegate bit is still hardcoded
+        /// `false`, so a production job always reads `0`).
+        pub from_parent: u64,
+        /// `ranges_separate_ranged` q-side restrictions recomputed from the
+        /// root patch net.
+        pub from_root: u64,
+    }
+
+    impl GateOriginCensus {
+        /// The origin counters of the current thread's gate-diag census.
+        pub fn read() -> GateOriginCensus {
+            let census = gate_diag_census();
+            GateOriginCensus {
+                from_parent: census.restriction_from_parent,
+                from_root: census.restriction_from_root,
+            }
+        }
+
+        /// The per-job delta `after - before`.
+        pub fn delta(after: GateOriginCensus, before: GateOriginCensus) -> GateOriginCensus {
+            GateOriginCensus {
+                from_parent: after.from_parent.saturating_sub(before.from_parent),
+                from_root: after.from_root.saturating_sub(before.from_root),
+            }
+        }
+
+        /// Adds `other` into `self` componentwise.
+        pub fn accumulate(&mut self, other: GateOriginCensus) {
+            self.from_parent = self.from_parent.saturating_add(other.from_parent);
+            self.from_root = self.from_root.saturating_add(other.from_root);
+        }
+    }
+
     /// LP-GATE-DIAG-1: the fan-out bucket of one cover cell's consultation
     /// count.
     pub fn fanout_bucket(count: usize) -> &'static str {
@@ -17238,17 +17277,11 @@ pub mod membership {
                 .separation_cap_hits
                 .saturating_sub(cap_before);
             super::look_trace(&format_filter_diag(depth0, descended, cap_hits, calls));
-            // LP-ORIGIN-EMIT-1: the restriction-origin delta for this kept
-            // patch, read from the same accumulators. Emission-only; the
-            // production cover path still delegates with the hardcoded
-            // `from_parent = false`, so the delta is `from_root`-only.
-            let origin_parent = diag
-                .restriction_from_parent
-                .saturating_sub(before.restriction_from_parent);
-            let origin_root = diag
-                .restriction_from_root
-                .saturating_sub(before.restriction_from_root);
-            super::look_trace(&format_origin_diag(origin_parent, origin_root));
+            // LP-SEED-DIAG-3: the restriction-origin delta is no longer drained
+            // here. This cover runs on a rayon worker, and the per-kept-patch
+            // `origin_diag` line is emitted by the batch coordinator from the
+            // per-job deltas `run_cover_job` returns (the PAR-1 pattern), so
+            // the emission lands on the pair-body thread in job order.
             super::look_trace(&format_fanout_diag(
                 fanout_hist
                     .values()
@@ -17455,17 +17488,26 @@ pub mod membership {
         job: &CoverJob<'_>,
         depth: u32,
         limit: u64,
-    ) -> Result<(Vec<ParamCell>, Phase0Census, u64), MembershipRefusal> {
+    ) -> Result<(Vec<ParamCell>, Phase0Census, GateOriginCensus, u64), MembershipRefusal> {
         set_work_limit(limit);
         // The per-thread counters are relative reads, never resets: a reused
         // rayon worker keeps its own running totals and the delta isolates the
         // job exactly.
         let work_before = work_spent();
         let before = phase0_census();
+        let origin_before = GateOriginCensus::read();
         let cover = cover_boxes_frontier(job.patch, job.others, &job.candidates, depth);
         let after = phase0_census();
+        let origin_after = GateOriginCensus::read();
         let charged = work_spent().saturating_sub(work_before);
-        cover.map(|cover| (cover, phase0_delta(&after, &before), charged))
+        cover.map(|cover| {
+            (
+                cover,
+                phase0_delta(&after, &before),
+                GateOriginCensus::delta(origin_after, origin_before),
+                charged,
+            )
+        })
     }
 
     /// TOPO-PAR-1: the ordered cover batch. `parallel` selects rayon's indexed
@@ -17473,33 +17515,50 @@ pub mod membership {
     /// serial reference; both fold the per-job records in job order with integer
     /// addition only. A first job error is propagated after the fold, matching
     /// the serial `?` while still charging every job's work deterministically.
+    ///
+    /// LP-SEED-DIAG-3: the coordinator (this thread) also folds the per-job
+    /// restriction-origin deltas and emits the per-kept-patch `origin_diag`
+    /// line here, in job order. The counters themselves live on rayon worker
+    /// threads, so draining them on the coordinator (the landed LP-ORIGIN-EMIT-1
+    /// emission seam) read `0/0`; folding the returned deltas is the PAR-1
+    /// pattern extended to [`GateOriginCensus`]. Emission only: no counter,
+    /// delegate bit or certified value changes.
     fn cover_jobs(
         jobs: &[CoverJob<'_>],
         depth: u32,
         limit: u64,
         parallel: bool,
-    ) -> Result<Vec<Vec<ParamCell>>, MembershipRefusal> {
+    ) -> Result<(Vec<Vec<ParamCell>>, GateOriginCensus), MembershipRefusal> {
         let base_phase0 = phase0_census();
         let base_work = work_spent();
-        let results: Vec<Result<(Vec<ParamCell>, Phase0Census, u64), MembershipRefusal>> =
-            if parallel {
-                use rayon::prelude::*;
-                jobs.par_iter()
-                    .map(|job| run_cover_job(job, depth, limit))
-                    .collect()
-            } else {
-                jobs.iter()
-                    .map(|job| run_cover_job(job, depth, limit))
-                    .collect()
-            };
+        let results: Vec<
+            Result<(Vec<ParamCell>, Phase0Census, GateOriginCensus, u64), MembershipRefusal>,
+        > = if parallel {
+            use rayon::prelude::*;
+            jobs.par_iter()
+                .map(|job| run_cover_job(job, depth, limit))
+                .collect()
+        } else {
+            jobs.iter()
+                .map(|job| run_cover_job(job, depth, limit))
+                .collect()
+        };
         let mut covers: Vec<Option<Vec<ParamCell>>> = Vec::with_capacity(results.len());
         let mut delta = Phase0Census::ZERO;
+        let mut origin = GateOriginCensus::default();
         let mut charged = 0u64;
         let mut first_error: Option<MembershipRefusal> = None;
         for result in results {
             match result {
-                Ok((cover, job_delta, job_charged)) => {
+                Ok((cover, job_delta, job_origin, job_charged)) => {
                     phase0_accumulate(&mut delta, &job_delta);
+                    origin.accumulate(job_origin);
+                    // LP-SEED-DIAG-3: the per-kept-patch origin line, emitted on
+                    // the coordinator from this job's returned delta.
+                    let diag = job_origin;
+                    let origin_parent = diag.from_parent;
+                    let origin_root = diag.from_root;
+                    super::look_trace(&format_origin_diag(origin_parent, origin_root));
                     charged = charged.saturating_add(job_charged);
                     covers.push(Some(cover));
                 }
@@ -17515,10 +17574,13 @@ pub mod membership {
         set_work_spent(base_work.saturating_add(charged));
         match first_error {
             Some(refusal) => Err(refusal),
-            None => Ok(covers
-                .into_iter()
-                .map(|cover| cover.expect("every non-error job produced a cover"))
-                .collect()),
+            None => Ok((
+                covers
+                    .into_iter()
+                    .map(|cover| cover.expect("every non-error job produced a cover"))
+                    .collect(),
+                origin,
+            )),
         }
     }
 
@@ -17551,6 +17613,30 @@ pub mod membership {
         depth: u32,
         parallel: bool,
     ) -> Result<(Vec<Vec<ParamCell>>, Phase0Census), BooleanVolumeRefusal> {
+        cover_batch_with_origin(patches, others, depth, parallel)
+            .map(|(covers, phase0, _origin)| (covers, phase0))
+    }
+
+    /// LP-SEED-DIAG-3 required-suite hook: the same parallel batch cover as
+    /// [`cover_batch_parallel`], returning the coordinator-folded per-job
+    /// restriction-origin census alongside the covers. The counters live on the
+    /// rayon workers, so this is the only way a caller on the coordinator thread
+    /// can observe the batch's `from_root`/`from_parent` split.
+    pub fn cover_batch_parallel_origin(
+        patches: &[VolumeRow],
+        others: &[VolumeRow],
+        depth: u32,
+    ) -> Result<(Vec<Vec<ParamCell>>, GateOriginCensus), BooleanVolumeRefusal> {
+        cover_batch_with_origin(patches, others, depth, true)
+            .map(|(covers, _phase0, origin)| (covers, origin))
+    }
+
+    fn cover_batch_with_origin(
+        patches: &[VolumeRow],
+        others: &[VolumeRow],
+        depth: u32,
+        parallel: bool,
+    ) -> Result<(Vec<Vec<ParamCell>>, Phase0Census, GateOriginCensus), BooleanVolumeRefusal> {
         let parsed = patches
             .iter()
             .map(parse_patch)
@@ -17573,8 +17659,8 @@ pub mod membership {
             .collect();
         reset_phase0_census();
         let limit = work_limit();
-        let covers = cover_jobs(&jobs, depth, limit, parallel)?;
-        Ok((covers, phase0_census()))
+        let (covers, origin) = cover_jobs(&jobs, depth, limit, parallel)?;
+        Ok((covers, phase0_census(), origin))
     }
 
     /// The public contact-cover entry (method item 2): the parameter cells of
@@ -24626,7 +24712,8 @@ pub mod membership {
                     candidates: std::mem::take(&mut b_candidate_sets[index]),
                 });
             }
-            let covers = cover_jobs(&jobs, options.cover_depth, granted_work, true)?;
+            let (covers, _cover_origin) =
+                cover_jobs(&jobs, options.cover_depth, granted_work, true)?;
             let mut tasks: Vec<GlobalPatchTask<'_>> = Vec::with_capacity(jobs.len());
             for (job, cover) in jobs.into_iter().zip(covers) {
                 tasks.push(GlobalPatchTask {
