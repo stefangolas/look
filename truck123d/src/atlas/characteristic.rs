@@ -2527,6 +2527,16 @@ fn seed_pair_over_leaves_configured(
     } else {
         None
     };
+    // LP-SEED-DIAG-2: arm the probe ledger for this candidate pair under
+    // LOOK_TRACE, restoring any enclosing arm state at every exit. Without the
+    // flag the ledger is never touched and the pair is byte-identical.
+    let diag_armed = std::env::var_os("LOOK_TRACE").is_some();
+    let previous_diag = if diag_armed {
+        reset_seed_probe_diag();
+        Some(SEED_PROBE_DIAG_ON.with(|slot| slot.replace(true)))
+    } else {
+        None
+    };
     let mut census = LeafSeedCensus::default();
     let mut boundary: Vec<BoundarySeed> = Vec::new();
     let mut critical: Vec<CriticalSeed> = Vec::new();
@@ -2563,6 +2573,12 @@ fn seed_pair_over_leaves_configured(
     census.ledger_classes = ledger_classes;
     census.ledger_parity_violations = ledger_parity_violations;
     if census.seed_leaf_certified > 0 {
+        if diag_armed {
+            emit_seed_probe_diag("seed_certified");
+        }
+        if let Some(previous) = previous_diag {
+            SEED_PROBE_DIAG_ON.with(|slot| slot.set(previous));
+        }
         let union = SeedSet {
             boundary,
             critical,
@@ -2577,6 +2593,12 @@ fn seed_pair_over_leaves_configured(
     } else {
         SeedRefusal::SeedDirectionUnresolved
     };
+    if diag_armed {
+        emit_seed_probe_diag(&format!("refused:{}", refusal.code()));
+    }
+    if let Some(previous) = previous_diag {
+        SEED_PROBE_DIAG_ON.with(|slot| slot.set(previous));
+    }
     Err(LeafSeedFailure { refusal, census })
 }
 
@@ -7164,15 +7186,28 @@ fn solve_direction_inner<P: CharacteristicPair>(
         // TOPO-E4-FLOATARM: the landed evaluator polish proposes first; if it
         // fails, the cleared-net E4 Newton proposes instead (spec §8 item 7).
         // The proposal route never certifies; the unchanged Krawczyk below does.
-        let proposal = match polish(pair, direction, start) {
-            Some(found) => Some(found),
-            None => e4_propose(pair, start).map(|(root, correction, _basin)| (root, correction)),
+        let (proposal, route) = match polish(pair, direction, start) {
+            Some(found) => (Some(found), SeedProbeRoute::Square),
+            None => match e4_propose(pair, start) {
+                Some((root, correction, _basin)) => {
+                    (Some((root, correction)), SeedProbeRoute::Contact)
+                }
+                None => (None, SeedProbeRoute::Square),
+            },
         };
         let Some((root, correction)) = proposal else {
             continue;
         };
         if !point_in_domain(&root, cell) {
             continue;
+        }
+        // LP-SEED-DIAG-2: record the accepted float probe (armed only under
+        // LOOK_TRACE or the explicit test hook; a run without the flag does at
+        // most one thread-local read here and is byte-identical).
+        if seed_probe_diag_on() {
+            push_seed_probe(build_seed_probe_record(
+                pair, direction, &root, route, cell, config,
+            ));
         }
         let mut from_derived = false;
         let mut certified: Option<CriticalSeed> = None;
@@ -7399,13 +7434,43 @@ fn certify_square4<P: CharacteristicPair>(
     route: SeedRoute,
     config: CharacteristicConfig,
 ) -> Option<RootCertificate> {
+    certify_square4_record(pair, direction, domain, route, config, true)
+}
+
+/// LP-SEED-DIAG-2: [`certify_square4`] with the certified-site failure
+/// instrument switched on or off. The preview side channel calls it with
+/// `record = false`, so the preview refusals never pollute the ledger.
+fn certify_square4_record<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    domain: &Box4,
+    route: SeedRoute,
+    config: CharacteristicConfig,
+    record: bool,
+) -> Option<RootCertificate> {
     let midpoint = box_midpoint(domain);
     let center_f = pair.residual_interval(&point_box(&midpoint));
     let center_psi = psi_interval(pair, direction, &point_box(&midpoint), route, config);
     let center = [center_f[0], center_f[1], center_f[2], center_psi];
     let jacobian = square_jacobian(pair, direction, domain, route, config);
-    let image = krawczyk4(&center, &jacobian, domain)?;
+    let Some(image) = krawczyk4(&center, &jacobian, domain) else {
+        if record && seed_probe_diag_on() {
+            record_seed_cert_fail(
+                SeedCertFailMode::MidpointDivergence,
+                f64::INFINITY,
+                box_width4(domain),
+            );
+        }
+        return None;
+    };
     if !krawczyk_certifies(&image, domain) {
+        if record && seed_probe_diag_on() {
+            record_seed_cert_fail(
+                SeedCertFailMode::Containment,
+                contraction_factor4(&image, domain),
+                box_width4(domain),
+            );
+        }
         return None;
     }
     let mut root = [0.0_f64; 4];
@@ -7883,6 +7948,487 @@ const DERIVED_RADIUS_FLOOR: f64 = 1.0e-9;
 /// unchanged (A2's retraction: a failed radius condemns nothing).
 fn derived_radius(correction: f64) -> f64 {
     correction.abs().max(DERIVED_RADIUS_FLOOR)
+}
+
+// ---------------------------------------------------------------------------
+// LP-SEED-DIAG-2 -- the probe-level seed-failure discriminator.
+//
+// Diagnosis only (instruments + a side-channel preview): nothing here is
+// consumed by any bracket, verdict, golden or schedule. The accumulator is a
+// thread-local `RefCell`, written only when the diag is active (`LOOK_TRACE` in
+// production, or the explicit `with_seed_probe_diag` test hook), so a run
+// without the flag performs at most one thread-local read per accepted probe
+// and is byte-identical.
+// ---------------------------------------------------------------------------
+
+/// LP-SEED-DIAG-2: which residual the accepted float iteration actually drove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeedProbeRoute {
+    /// The landed `4 x 4` direction-pinned polish on `S_a = (F, psi_a)`.
+    Square,
+    /// The bypass E4 cleared-net Newton on the `3`-equation contact system `F`.
+    Contact,
+}
+
+/// LP-SEED-DIAG-2: the discriminating outcome of one accepted float probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeedProbeClass {
+    /// A root of the square system exists in the box and the a-posteriori
+    /// epsilon-inflation preview certifies it: the certified refusal was the
+    /// width/radius gate, not existence (fix A wins).
+    HWidth,
+    /// The float route settled at the gap scale: the surfaces do not meet and
+    /// the certified refusal is CORRECT (fix: separation strength).
+    HDisjoint,
+    /// `F` is driven to zero but the direction-pinned gauge `psi_a` has no zero
+    /// in the box: the square system genuinely has no root there (fix:
+    /// curve-level certification).
+    HGauge,
+    /// The readings do not fit the three framings (the readings win).
+    MeasuredDifferent,
+}
+
+/// LP-SEED-DIAG-2: the residual tolerance that separates "driven to zero" from
+/// "settled at the gap scale", in model units.
+pub const SEED_PROBE_TOL: f64 = 1.0e-8;
+
+/// LP-SEED-DIAG-2: the fix-A preview's epsilon-inflation ladder `c`.
+pub const PREVIEW_LADDER: [f64; 3] = [2.0, 10.0, 100.0];
+
+/// LP-SEED-DIAG-2: the fix-A preview's absolute floor `eps_abs` (the Rump
+/// absolute term) so a converged probe always yields a non-degenerate box.
+pub const PREVIEW_EPS_ABS: f64 = 1.0e-12;
+
+/// LP-SEED-DIAG-2: one accepted float probe with every field the hypothesis
+/// discriminator reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeedProbeRecord {
+    /// Which residual the iteration drove.
+    pub route: SeedProbeRoute,
+    /// `max_i |F_i(endpoint)|` (the three-equation contact residual).
+    pub f_residual_max: f64,
+    /// `|psi_a(endpoint)|` (the direction-pinned gauge).
+    pub psi_abs: f64,
+    /// `max(|F|_inf, |psi_a|)` -- the square-system residual.
+    pub s_residual_max: f64,
+    /// Whether the endpoint lies inside the seed box.
+    pub inside_box: bool,
+    /// The `4 x 4` point-Jacobian conditioning `||J||_inf * ||J^-1||_inf`
+    /// (`f64::INFINITY` when the point Jacobian is singular).
+    pub conditioning: f64,
+    /// The angle (radians) between the two surface normals at the endpoint.
+    pub normal_angle: f64,
+    /// The fix-A preview: whether ONE midpoint-preconditioned Krawczyk step on a
+    /// box of radius `c * max(s_residual_max, PREVIEW_EPS_ABS)` centered at the
+    /// endpoint certifies, for `c in PREVIEW_LADDER`.
+    pub preview_certified: [bool; 3],
+}
+
+/// LP-SEED-DIAG-2: the certified-site failure mode of `certify_square4`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeedCertFailMode {
+    /// `krawczyk4` could not form an image at all (singular midpoint Jacobian):
+    /// the midpoint solve diverged.
+    MidpointDivergence,
+    /// The image formed but did not satisfy the strict interior containment
+    /// `K(X) subset int(X)`.
+    Containment,
+}
+
+/// LP-SEED-DIAG-2: one `certify_square4` refusal record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeedCertFailRecord {
+    /// The typed failure mode.
+    pub mode: SeedCertFailMode,
+    /// The observed contraction factor `max_axis radius(K(X)) / radius(X)`, or
+    /// `INFINITY` when no image was formed.
+    pub contraction_factor: f64,
+    /// The widest axis width of the box at refusal.
+    pub box_width: f64,
+}
+
+/// LP-SEED-DIAG-2: the per-pair probe ledger.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SeedProbeDiag {
+    /// Every accepted float probe.
+    pub probes: Vec<SeedProbeRecord>,
+    /// Every `certify_square4` refusal at a certified site.
+    pub cert_fails: Vec<SeedCertFailRecord>,
+    /// The number of probes whose preview certified at each ladder rung.
+    pub preview_certified_counts: [usize; 3],
+}
+
+impl Default for SeedProbeDiag {
+    fn default() -> Self {
+        SeedProbeDiag {
+            probes: Vec::new(),
+            cert_fails: Vec::new(),
+            preview_certified_counts: [0; 3],
+        }
+    }
+}
+
+thread_local! {
+    /// LP-SEED-DIAG-2: the active probe ledger (this thread).
+    static SEED_PROBE_DIAG: RefCell<SeedProbeDiag> = RefCell::new(SeedProbeDiag::default());
+    /// LP-SEED-DIAG-2: whether the probe ledger is armed on this thread.
+    static SEED_PROBE_DIAG_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// LP-SEED-DIAG-2: whether the probe ledger is armed on this thread.
+fn seed_probe_diag_on() -> bool {
+    SEED_PROBE_DIAG_ON.with(std::cell::Cell::get)
+}
+
+/// LP-SEED-DIAG-2: whether the probe ledger should arm (`LOOK_TRACE` or the
+/// thread-local test hook).
+pub fn seed_probe_diag_enabled() -> bool {
+    seed_probe_diag_on() || std::env::var_os("LOOK_TRACE").is_some()
+}
+
+/// LP-SEED-DIAG-2: arms the probe ledger for `body`, restoring the previous
+/// arm state. Production reaches the same arm through the `LOOK_TRACE` check in
+/// [`seed_pair_inner`].
+#[doc(hidden)]
+pub fn with_seed_probe_diag<R>(enabled: bool, body: impl FnOnce() -> R) -> R {
+    let previous = SEED_PROBE_DIAG_ON.with(|cell| cell.replace(enabled));
+    let result = body();
+    SEED_PROBE_DIAG_ON.with(|cell| cell.set(previous));
+    result
+}
+
+/// LP-SEED-DIAG-2: zeroes the probe ledger.
+pub fn reset_seed_probe_diag() {
+    SEED_PROBE_DIAG.with(|cell| *cell.borrow_mut() = SeedProbeDiag::default());
+}
+
+/// LP-SEED-DIAG-2: the current probe ledger (a clone).
+pub fn seed_probe_diag() -> SeedProbeDiag {
+    SEED_PROBE_DIAG.with(|cell| cell.borrow().clone())
+}
+
+/// LP-SEED-DIAG-2: records one accepted probe in the ledger.
+fn push_seed_probe(record: SeedProbeRecord) {
+    SEED_PROBE_DIAG.with(|cell| {
+        let mut diag = cell.borrow_mut();
+        for rung in 0..3 {
+            if record.preview_certified[rung] {
+                diag.preview_certified_counts[rung] =
+                    diag.preview_certified_counts[rung].saturating_add(1);
+            }
+        }
+        diag.probes.push(record);
+    });
+}
+
+/// LP-SEED-DIAG-2: records one certified-site refusal.
+fn record_seed_cert_fail(mode: SeedCertFailMode, contraction_factor: f64, box_width: f64) {
+    if !seed_probe_diag_on() {
+        return;
+    }
+    SEED_PROBE_DIAG.with(|cell| {
+        cell.borrow_mut().cert_fails.push(SeedCertFailRecord {
+            mode,
+            contraction_factor,
+            box_width,
+        });
+    });
+}
+
+/// LP-SEED-DIAG-2: the observed contraction factor `max_axis width(K)/width(X)`.
+fn contraction_factor4(image: &[Interval; 4], domain: &Box4) -> f64 {
+    let mut worst = 0.0_f64;
+    for axis in 0..4 {
+        let width = domain[axis][1] - domain[axis][0];
+        if width <= 0.0 {
+            continue;
+        }
+        worst = worst.max((image[axis][1] - image[axis][0]) / width);
+    }
+    worst
+}
+
+/// LP-SEED-DIAG-2: the infinity-norm of a float `4 x 4` matrix.
+fn inf_norm4(matrix: &[[f64; 4]; 4]) -> f64 {
+    matrix
+        .iter()
+        .map(|row| row.iter().map(|value| value.abs()).sum::<f64>())
+        .fold(0.0_f64, f64::max)
+}
+
+/// LP-SEED-DIAG-2: the `4 x 4` point-Jacobian conditioning `||J||_inf *
+/// ||J^-1||_inf` (`INFINITY` when singular).
+fn square_point_conditioning<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    point: &Point4,
+) -> f64 {
+    let matrix = square_point_jacobian(pair, direction, *point);
+    let Some(inverse) = inverse4(&matrix) else {
+        return f64::INFINITY;
+    };
+    inf_norm4(&matrix) * inf_norm4(&inverse)
+}
+
+/// LP-SEED-DIAG-2: the angle (radians) between the two surface normals at the
+/// endpoint (a flat pair reads `0`).
+fn surface_normal_angle<P: CharacteristicPair>(pair: &P, point: &Point4) -> f64 {
+    let np = pair.normal_p(degenerate(point[0]), degenerate(point[1]));
+    let nq = pair.normal_q(degenerate(point[2]), degenerate(point[3]));
+    let a = [iv_mid(np[0]), iv_mid(np[1]), iv_mid(np[2])];
+    let b = [iv_mid(nq[0]), iv_mid(nq[1]), iv_mid(nq[2])];
+    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let na = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+    let nb = (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt();
+    if !(na > 0.0) || !(nb > 0.0) {
+        return 0.0;
+    }
+    (dot / (na * nb)).clamp(-1.0, 1.0).acos()
+}
+
+/// LP-SEED-DIAG-2: the fix-A preview. For each rung `c` of the epsilon-inflation
+/// ladder, run ONE midpoint-preconditioned Krawczyk step on a box centered at
+/// the float endpoint with radius `c * max(residual, PREVIEW_EPS_ABS)` and report
+/// whether it certifies. Side channel only: the preview boxes are cloned and the
+/// preview refusals are never recorded in the cert-failure ledger.
+pub fn preview_certify_ladder<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    endpoint: &Point4,
+    residual: f64,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> [bool; 3] {
+    let base = residual.abs().max(PREVIEW_EPS_ABS);
+    let mut out = [false; 3];
+    for (rung, c) in PREVIEW_LADDER.iter().enumerate() {
+        let radius = c * base;
+        if let Some(domain) = residual_box_around(endpoint, radius, cell, config) {
+            if certify_square4_record(pair, direction, &domain, SeedRoute::Minors, config, false)
+                .is_some()
+            {
+                out[rung] = true;
+            }
+        }
+    }
+    out
+}
+
+/// LP-SEED-DIAG-2: builds the discriminator record of one accepted probe.
+fn build_seed_probe_record<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    endpoint: &Point4,
+    route: SeedProbeRoute,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> SeedProbeRecord {
+    let residual = pair.residual(*endpoint);
+    let f_residual_max = residual
+        .iter()
+        .fold(0.0_f64, |acc, value| acc.max(value.abs()));
+    let psi_abs = psi_point(pair, direction, *endpoint).abs();
+    let s_residual_max = f_residual_max.max(psi_abs);
+    SeedProbeRecord {
+        route,
+        f_residual_max,
+        psi_abs,
+        s_residual_max,
+        inside_box: point_in_domain(endpoint, cell),
+        conditioning: square_point_conditioning(pair, direction, endpoint),
+        normal_angle: surface_normal_angle(pair, endpoint),
+        preview_certified: preview_certify_ladder(
+            pair,
+            direction,
+            endpoint,
+            s_residual_max,
+            cell,
+            config,
+        ),
+    }
+}
+
+/// LP-SEED-DIAG-2: classifies one probe record into the three-hypothesis
+/// discriminator (MEASURED-DIFFERENT is an allowed outcome).
+pub fn classify_seed_probe(record: &SeedProbeRecord) -> SeedProbeClass {
+    let certified = record.preview_certified.iter().any(|&rung| rung);
+    if certified {
+        // A root of the square system exists in the box and the a-posteriori
+        // epsilon inflation certifies it: the certified gate was width/radius.
+        SeedProbeClass::HWidth
+    } else if record.f_residual_max <= SEED_PROBE_TOL && record.psi_abs > SEED_PROBE_TOL {
+        // F is driven to zero but the gauge never sweeps the perpendicular
+        // hyperplane inside the box.
+        SeedProbeClass::HGauge
+    } else if record.f_residual_max > SEED_PROBE_TOL {
+        // No contact root: the float route settled at the gap scale.
+        SeedProbeClass::HDisjoint
+    } else {
+        SeedProbeClass::MeasuredDifferent
+    }
+}
+
+/// LP-SEED-DIAG-2 test hook: runs the float proposal exactly as the dovetail
+/// acceptance site does (landed `4 x 4` polish first, bypass E4 Newton second)
+/// and returns the discriminator record of the accepted, in-box proposal.
+/// `None` when no proposal converges or the endpoint falls outside `cell`.
+#[doc(hidden)]
+pub fn probe_pair_at<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    start: Point4,
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> Option<SeedProbeRecord> {
+    let (proposal, route) = match polish(pair, direction, start) {
+        Some(found) => (Some(found), SeedProbeRoute::Square),
+        None => match e4_propose(pair, start) {
+            Some((root, correction, _basin)) => (Some((root, correction)), SeedProbeRoute::Contact),
+            None => (None, SeedProbeRoute::Square),
+        },
+    };
+    let (root, _correction) = proposal?;
+    if !point_in_domain(&root, cell) {
+        return None;
+    }
+    let record = build_seed_probe_record(pair, direction, &root, route, cell, config);
+    if seed_probe_diag_on() {
+        push_seed_probe(record.clone());
+    }
+    Some(record)
+}
+
+/// LP-SEED-DIAG-2 test hook: the closest-point (gap-scale) probe of a pair that
+/// does not meet. The canonical sample grid's minimum-`|F|` point is the
+/// closest-point reading, built with the contact route and the (empty) preview
+/// ladder.
+#[doc(hidden)]
+pub fn gap_probe_at<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    cell: &Box4,
+    config: CharacteristicConfig,
+) -> SeedProbeRecord {
+    let grid = start_grid(pair, cell, config.samples);
+    let (point, _residual) = grid
+        .into_iter()
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+        .unwrap_or((box_midpoint(cell), f64::INFINITY));
+    let record = build_seed_probe_record(
+        pair,
+        direction,
+        &point,
+        SeedProbeRoute::Contact,
+        cell,
+        config,
+    );
+    if seed_probe_diag_on() {
+        push_seed_probe(record.clone());
+    }
+    record
+}
+
+/// LP-SEED-DIAG-2: one `log10` residual bucket for the per-pair histogram line.
+fn residual_bucket(value: f64) -> usize {
+    if !value.is_finite() || value > 1.0e-2 {
+        4
+    } else if value > 1.0e-4 {
+        3
+    } else if value > 1.0e-6 {
+        2
+    } else if value > 1.0e-8 {
+        1
+    } else {
+        0
+    }
+}
+
+/// LP-SEED-DIAG-2: one angle bucket for the per-pair histogram line.
+fn angle_bucket(angle: f64) -> usize {
+    if angle <= 1.0e-6 {
+        0
+    } else if angle <= 0.1 {
+        1
+    } else if angle <= 1.0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// LP-SEED-DIAG-2: renders the per-pair probe ledger as the `seed_probe_diag ...`
+/// trace body (one line per pair, histogram aggregates by verdict class).
+pub fn format_seed_probe_diag(verdict: &str, diag: &SeedProbeDiag) -> String {
+    let mut route_square = 0usize;
+    let mut route_contact = 0usize;
+    let mut inside = 0usize;
+    let mut class = [0usize; 4];
+    let mut f_hist = [0usize; 5];
+    let mut angle_hist = [0usize; 4];
+    let mut cond_singular = 0usize;
+    let mut cond_hist = [0usize; 4];
+    for record in &diag.probes {
+        match record.route {
+            SeedProbeRoute::Square => route_square += 1,
+            SeedProbeRoute::Contact => route_contact += 1,
+        }
+        if record.inside_box {
+            inside += 1;
+        }
+        match classify_seed_probe(record) {
+            SeedProbeClass::HWidth => class[0] += 1,
+            SeedProbeClass::HDisjoint => class[1] += 1,
+            SeedProbeClass::HGauge => class[2] += 1,
+            SeedProbeClass::MeasuredDifferent => class[3] += 1,
+        }
+        f_hist[residual_bucket(record.f_residual_max)] += 1;
+        angle_hist[angle_bucket(record.normal_angle)] += 1;
+        if record.conditioning.is_finite() {
+            if record.conditioning > 1.0e6 {
+                cond_hist[3] += 1;
+            } else if record.conditioning > 1.0e3 {
+                cond_hist[2] += 1;
+            } else if record.conditioning > 10.0 {
+                cond_hist[1] += 1;
+            } else {
+                cond_hist[0] += 1;
+            }
+        } else {
+            cond_singular += 1;
+        }
+    }
+    let mut cert_midpoint = 0usize;
+    let mut cert_containment = 0usize;
+    for fail in &diag.cert_fails {
+        match fail.mode {
+            SeedCertFailMode::MidpointDivergence => cert_midpoint += 1,
+            SeedCertFailMode::Containment => cert_containment += 1,
+        }
+    }
+    format!(
+        "seed_probe_diag verdict={verdict} probes={} route_square={route_square} \
+         route_contact={route_contact} inside={inside} class_hwidth={} class_hdisjoint={} \
+         class_hgauge={} class_measured={} f_hist={f_hist:?} angle_hist={angle_hist:?} \
+         cond_hist={cond_hist:?} cond_singular={cond_singular} cert_fail_midpoint={cert_midpoint} \
+         cert_fail_containment={cert_containment} preview_c2={} preview_c10={} preview_c100={}",
+        diag.probes.len(),
+        class[0],
+        class[1],
+        class[2],
+        class[3],
+        diag.preview_certified_counts[0],
+        diag.preview_certified_counts[1],
+        diag.preview_certified_counts[2],
+    )
+}
+
+/// LP-SEED-DIAG-2: emits the per-pair probe ledger line (LOOK_TRACE only).
+fn emit_seed_probe_diag(verdict: &str) {
+    let diag = seed_probe_diag();
+    eprintln!("{}", format_seed_probe_diag(verdict, &diag));
 }
 
 // ---------------------------------------------------------------------------
