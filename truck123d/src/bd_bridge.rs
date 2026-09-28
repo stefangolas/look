@@ -12131,6 +12131,24 @@ pub mod membership {
         )
     }
 
+    /// LP-ORIGIN-EMIT-1: renders the per-kept-patch restriction-origin line
+    /// from the same [`GateDiagCensus`] accumulators the origin counters fill.
+    /// The `from_root_rate` is `from_root / (from_parent + from_root)`,
+    /// `NaN`-free (`0.0` when no restriction ran). Emission-only: the counters
+    /// and the `from_parent` bit are unchanged, so the rendered
+    /// `from_parent=0` is itself the census finding.
+    pub fn format_origin_diag(from_parent: u64, from_root: u64) -> String {
+        let total = from_parent.saturating_add(from_root);
+        let rate = if total == 0 {
+            0.0
+        } else {
+            from_root as f64 / total as f64
+        };
+        format!(
+            "origin_diag from_parent={from_parent} from_root={from_root} from_root_rate={rate:.6}"
+        )
+    }
+
     /// LP-GATE-DIAG-1: renders the per-kept-patch fan-out line.
     pub fn format_fanout_diag(
         cover_cells: u64,
@@ -17220,6 +17238,17 @@ pub mod membership {
                 .separation_cap_hits
                 .saturating_sub(cap_before);
             super::look_trace(&format_filter_diag(depth0, descended, cap_hits, calls));
+            // LP-ORIGIN-EMIT-1: the restriction-origin delta for this kept
+            // patch, read from the same accumulators. Emission-only; the
+            // production cover path still delegates with the hardcoded
+            // `from_parent = false`, so the delta is `from_root`-only.
+            let origin_parent = diag
+                .restriction_from_parent
+                .saturating_sub(before.restriction_from_parent);
+            let origin_root = diag
+                .restriction_from_root
+                .saturating_sub(before.restriction_from_root);
+            super::look_trace(&format_origin_diag(origin_parent, origin_root));
             super::look_trace(&format_fanout_diag(
                 fanout_hist
                     .values()
