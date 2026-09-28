@@ -7198,16 +7198,19 @@ fn solve_direction_inner<P: CharacteristicPair>(
         let Some((root, correction)) = proposal else {
             continue;
         };
-        if !point_in_domain(&root, cell) {
-            continue;
-        }
-        // LP-SEED-DIAG-2: record the accepted float probe (armed only under
-        // LOOK_TRACE or the explicit test hook; a run without the flag does at
-        // most one thread-local read here and is byte-identical).
+        // LP-SEED-DIAG-3: record the accepted float proposal BEFORE the
+        // leaf-box containment gate, so the VETO itself is measured (the
+        // record carries `inside`/`outside_rel`). Armed only under LOOK_TRACE
+        // or the explicit test hook; the `continue` below is byte-identical
+        // with or without the flag, so this records the veto and never
+        // changes it.
         if seed_probe_diag_on() {
             push_seed_probe(build_seed_probe_record(
                 pair, direction, &root, route, cell, config,
             ));
+        }
+        if !point_in_domain(&root, cell) {
+            continue;
         }
         let mut from_derived = false;
         let mut certified: Option<CriticalSeed> = None;
@@ -8024,6 +8027,15 @@ pub struct SeedProbeRecord {
     /// box of radius `c * max(s_residual_max, PREVIEW_EPS_ABS)` centered at the
     /// endpoint certifies, for `c in PREVIEW_LADDER`.
     pub preview_certified: [bool; 3],
+    /// LP-SEED-DIAG-3: the leaf-box containment verdict the funnel's veto reads
+    /// (`point_in_domain`), recorded BEFORE the veto so an outside root is
+    /// recorded rather than dropped. Equal to [`Self::inside_box`] by
+    /// construction; named for the veto split.
+    pub inside: bool,
+    /// LP-SEED-DIAG-3: the root's displacement beyond the dyadic leaf box,
+    /// relative to the box width on each axis and maximized over the four axes.
+    /// `0.0` when inside; the veto magnitude otherwise.
+    pub outside_rel: f64,
 }
 
 /// LP-SEED-DIAG-2: the certified-site failure mode of `certify_square4`.
@@ -8059,6 +8071,13 @@ pub struct SeedProbeDiag {
     pub cert_fails: Vec<SeedCertFailRecord>,
     /// The number of probes whose preview certified at each ladder rung.
     pub preview_certified_counts: [usize; 3],
+    /// LP-SEED-DIAG-3: the probes the leaf-box containment gate VETOED
+    /// (`inside == false`). The accepted float roots the funnel discarded.
+    pub vetoed: usize,
+    /// LP-SEED-DIAG-3: the `outside_rel` distribution of every probe. Bucket 0
+    /// is `0.0` (inside); buckets 1-4 are the logarithmic bands of the
+    /// relative displacement beyond the box face.
+    pub outside_rel_hist: [usize; 5],
 }
 
 impl Default for SeedProbeDiag {
@@ -8067,6 +8086,8 @@ impl Default for SeedProbeDiag {
             probes: Vec::new(),
             cert_fails: Vec::new(),
             preview_certified_counts: [0; 3],
+            vetoed: 0,
+            outside_rel_hist: [0; 5],
         }
     }
 }
@@ -8119,6 +8140,15 @@ fn push_seed_probe(record: SeedProbeRecord) {
                 diag.preview_certified_counts[rung] =
                     diag.preview_certified_counts[rung].saturating_add(1);
             }
+        }
+        // LP-SEED-DIAG-3: the containment split. Every recorded probe lands in
+        // exactly one bucket, so the histogram sums to `probes.len()`.
+        if !record.inside {
+            diag.vetoed = diag.vetoed.saturating_add(1);
+        }
+        let bucket = outside_rel_bucket(record.outside_rel);
+        if let Some(slot) = diag.outside_rel_hist.get_mut(bucket) {
+            *slot = slot.saturating_add(1);
         }
         diag.probes.push(record);
     });
@@ -8232,12 +8262,13 @@ fn build_seed_probe_record<P: CharacteristicPair>(
         .fold(0.0_f64, |acc, value| acc.max(value.abs()));
     let psi_abs = psi_point(pair, direction, *endpoint).abs();
     let s_residual_max = f_residual_max.max(psi_abs);
+    let inside = point_in_domain(endpoint, cell);
     SeedProbeRecord {
         route,
         f_residual_max,
         psi_abs,
         s_residual_max,
-        inside_box: point_in_domain(endpoint, cell),
+        inside_box: inside,
         conditioning: square_point_conditioning(pair, direction, endpoint),
         normal_angle: surface_normal_angle(pair, endpoint),
         preview_certified: preview_certify_ladder(
@@ -8248,6 +8279,8 @@ fn build_seed_probe_record<P: CharacteristicPair>(
             cell,
             config,
         ),
+        inside,
+        outside_rel: outside_rel(endpoint, cell),
     }
 }
 
@@ -8273,8 +8306,11 @@ pub fn classify_seed_probe(record: &SeedProbeRecord) -> SeedProbeClass {
 
 /// LP-SEED-DIAG-2 test hook: runs the float proposal exactly as the dovetail
 /// acceptance site does (landed `4 x 4` polish first, bypass E4 Newton second)
-/// and returns the discriminator record of the accepted, in-box proposal.
-/// `None` when no proposal converges or the endpoint falls outside `cell`.
+/// and returns the discriminator record of the accepted proposal.
+/// LP-SEED-DIAG-3: the record is built BEFORE the leaf-box containment gate
+/// (`probe_pair_at` now mirrors that order), so an out-of-box endpoint is
+/// returned with `inside == false` and its `outside_rel` rather than dropped.
+/// `None` only when no proposal converges.
 #[doc(hidden)]
 pub fn probe_pair_at<P: CharacteristicPair>(
     pair: &P,
@@ -8291,9 +8327,6 @@ pub fn probe_pair_at<P: CharacteristicPair>(
         },
     };
     let (root, _correction) = proposal?;
-    if !point_in_domain(&root, cell) {
-        return None;
-    }
     let record = build_seed_probe_record(pair, direction, &root, route, cell, config);
     if seed_probe_diag_on() {
         push_seed_probe(record.clone());
@@ -8344,6 +8377,52 @@ fn residual_bucket(value: f64) -> usize {
     } else {
         0
     }
+}
+
+/// LP-SEED-DIAG-3: one `outside_rel` bucket: `0` is exactly inside; `1`-`4`
+/// are the logarithmic bands of the relative displacement beyond the face.
+fn outside_rel_bucket(value: f64) -> usize {
+    if !(value > 0.0) {
+        0
+    } else if value <= 1.0e-6 {
+        1
+    } else if value <= 1.0e-3 {
+        2
+    } else if value <= 1.0e-1 {
+        3
+    } else {
+        4
+    }
+}
+
+/// LP-SEED-DIAG-3: the maximum over the four axes of the root's displacement
+/// beyond the leaf box face, relative to that axis's box width. `0.0` when the
+/// root is inside. A degenerate axis (`width <= 0`) contributes its absolute
+/// displacement so the reading stays finite and deterministic.
+fn outside_rel(endpoint: &Point4, cell: &Box4) -> f64 {
+    let mut worst = 0.0_f64;
+    for axis in 0..4 {
+        let lo = cell[axis][0];
+        let hi = cell[axis][1];
+        let displacement = if endpoint[axis] < lo {
+            lo - endpoint[axis]
+        } else if endpoint[axis] > hi {
+            endpoint[axis] - hi
+        } else {
+            0.0
+        };
+        if displacement <= 0.0 {
+            continue;
+        }
+        let width = hi - lo;
+        let relative = if width > 0.0 {
+            displacement / width
+        } else {
+            displacement
+        };
+        worst = worst.max(relative);
+    }
+    worst
 }
 
 /// LP-SEED-DIAG-2: one angle bucket for the per-pair histogram line.
@@ -8413,7 +8492,8 @@ pub fn format_seed_probe_diag(verdict: &str, diag: &SeedProbeDiag) -> String {
          route_contact={route_contact} inside={inside} class_hwidth={} class_hdisjoint={} \
          class_hgauge={} class_measured={} f_hist={f_hist:?} angle_hist={angle_hist:?} \
          cond_hist={cond_hist:?} cond_singular={cond_singular} cert_fail_midpoint={cert_midpoint} \
-         cert_fail_containment={cert_containment} preview_c2={} preview_c10={} preview_c100={}",
+         cert_fail_containment={cert_containment} preview_c2={} preview_c10={} preview_c100={} \
+         vetoed={} outside_rel_hist={:?}",
         diag.probes.len(),
         class[0],
         class[1],
@@ -8422,6 +8502,8 @@ pub fn format_seed_probe_diag(verdict: &str, diag: &SeedProbeDiag) -> String {
         diag.preview_certified_counts[0],
         diag.preview_certified_counts[1],
         diag.preview_certified_counts[2],
+        diag.vetoed,
+        diag.outside_rel_hist,
     )
 }
 
