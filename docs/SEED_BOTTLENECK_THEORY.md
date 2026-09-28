@@ -1,4 +1,4 @@
-# The Certified-Boolean Admission Pipeline: Formal Theory, Measured Bottleneck, and Fix Program
+﻿# The Certified-Boolean Admission Pipeline: Formal Theory, Measured Bottleneck, and Fix Program
 
 Authored 2026-09-27 from four instrumented corpus runs. Self-contained: a
 reader with graduate-level computational geometry, interval analysis, and
@@ -26,39 +26,39 @@ the cheapest test that can decide each pair.
 
 ## 2. Mathematical setup
 
-**Surfaces.** Each patch is P : D ⊂ ℝ² → ℝ³, P = N/w, with N a bivariate
+**Surfaces.** Each patch is P : D âŠ‚ â„Â² â†’ â„Â³, P = N/w, with N a bivariate
 tensor-product Bernstein polynomial map and w > 0 a polynomial weight. Two
-opposing patches P₁, P₂ induce the **contact map**
+opposing patches Pâ‚, Pâ‚‚ induce the **contact map**
 
-  F = P₁(u,v) − P₂(s,t) : D₁ × D₂ ⊂ ℝ⁴ → ℝ³,
+  F = Pâ‚(u,v) âˆ’ Pâ‚‚(s,t) : Dâ‚ Ã— Dâ‚‚ âŠ‚ â„â´ â†’ â„Â³,
 
-and the **cleared polynomial form** G = w₂N₁ − w₁N₂, with G = 0 ⇔ F = 0
-wherever both weights are positive — identical zero set, no interval
+and the **cleared polynomial form** G = wâ‚‚Nâ‚ âˆ’ wâ‚Nâ‚‚, with G = 0 â‡” F = 0
+wherever both weights are positive â€” identical zero set, no interval
 division (division is the dominant dependency-blowup source under outward
 rounding).
 
-**The contact set.** If 0 is a regular value of F, then C = F⁻¹(0) is a
-compact C¹ 1-manifold — the contact curve — with tangent field τ*(x) ∈
-ker DG(x) ≠ 0, computable as the vector of signed 3×3 minors of the 3×4
+**The contact set.** If 0 is a regular value of F, then C = Fâ»Â¹(0) is a
+compact CÂ¹ 1-manifold â€” the contact curve â€” with tangent field Ï„*(x) âˆˆ
+ker DG(x) â‰  0, computable as the vector of signed 3Ã—3 minors of the 3Ã—4
 Jacobian. Transversality of the intersection is the uniform rank condition
-⟦n₁ × n₂⟧ ∋/∌ 0 along C (the two surface normals never parallel).
+âŸ¦nâ‚ Ã— nâ‚‚âŸ§ âˆ‹/âˆŒ 0 along C (the two surface normals never parallel).
 
-**Certified inclusion.** For any box X ⊂ ℝ⁴, outward-rounded Bernstein
-evaluation gives ⟦G⟧(X) ⊇ G(X), ⟦DG⟧(X), ⟦D²G⟧(X); the convex-hull
+**Certified inclusion.** For any box X âŠ‚ â„â´, outward-rounded Bernstein
+evaluation gives âŸ¦GâŸ§(X) âŠ‡ G(X), âŸ¦DGâŸ§(X), âŸ¦DÂ²GâŸ§(X); the convex-hull
 property bounds polynomial ranges by coefficient hulls. These are the
 *certified inputs*: the pipeline may assume sound enclosures everywhere
 below.
 
-**The certification primitive.** For a *square* system S: ℝⁿ → ℝⁿ with
+**The certification primitive.** For a *square* system S: â„â¿ â†’ â„â¿ with
 interval enclosures, the Krawczyk operator on a box X with midpoint m and
-midpoint-inverse preconditioner Y ≈ (DS(m))⁻¹ is
+midpoint-inverse preconditioner Y â‰ˆ (DS(m))â»Â¹ is
 
-  K(X) = m − Y·S(m) + (I − Y·⟦DS⟧(X))·(X − m),
+  K(X) = m âˆ’ YÂ·S(m) + (I âˆ’ YÂ·âŸ¦DSâŸ§(X))Â·(X âˆ’ m),
 
-and K(X) ⊆ int X certifies: S has *exactly one* root in X, Newton converges
+and K(X) âŠ† int X certifies: S has *exactly one* root in X, Newton converges
 to it from anywhere in X, and the enclosure refines quadratically. The
-contraction quality is governed by ω·w(X) with ω the local conditioning of
-DS — square-system certification is only available where the box is small
+contraction quality is governed by Ï‰Â·w(X) with Ï‰ the local conditioning of
+DS â€” square-system certification is only available where the box is small
 relative to the inverse conditioning. Krawczyk is meaningful **only for
 square systems**: on an underdetermined system whose solution set is a
 curve, no box meeting the curve can pass the containment test.
@@ -66,30 +66,30 @@ curve, no box meeting the curve can pass the containment test.
 **The decomposition requirement.** To transport the Green/Stokes flux over
 the boundary arrangement, the pipeline needs a *certified cell
 decomposition* of each pair's contact structure: boundary crossings (points
-where C enters/exits a box — square 3×3 face systems), turning points
+where C enters/exits a box â€” square 3Ã—3 face systems), turning points
 (critical points of coordinate functions along C), and monotone arcs
 between them. Boundary + turning seeds make the arc structure
 certifiable; without turning points, monotonicity certificates must
-substitute (see §6).
+substitute (see Â§6).
 
 ## 3. The funnel, with measured costs
 
-1. **Broad phase.** BVH over patch control hulls → 233 candidate pairs.
+1. **Broad phase.** BVH over patch control hulls â†’ 233 candidate pairs.
 2. **Cover.** Dyadic subdivision of each kept patch's domain; a sub-box is
    *clear* if per-axis control-range separation certifies its image
    disjoint from every opposing patch; surviving leaves are cover cells.
    Measured: 2,384,069 separation calls; 6,378 cover cells; depth-0 settle
-   rate 28%; per-cell candidate fan-out ≤ 13 (broad phase is not the
+   rate 28%; per-cell candidate fan-out â‰¤ 13 (broad phase is not the
    bottleneck).
 3. **Pair qualification** (per pair, parallel across pairs): hull gate
-   (74/233 pairs certified disjoint after ≤ 8 refinement levels), then the
-   interior machinery (§5), then tracing/projection.
+   (74/233 pairs certified disjoint after â‰¤ 8 refinement levels), then the
+   interior machinery (Â§5), then tracing/projection.
 4. **Verdict.** All-or-nothing; any refusal declines with a typed payload.
 
 Whole-row walls: 105.8 s / 62.2 s (two runs, counters bit-identical).
-Pair-stage thread-sums: 430 s over a 105.8 s wall ⇒ ~41% pool utilization
-on 10 physical cores. The refusal payload now carries real spend (κ):
-29,874 refinement steps against a 1,000,000-cell allowance — **resource
+Pair-stage thread-sums: 430 s over a 105.8 s wall â‡’ ~41% pool utilization
+on 10 physical cores. The refusal payload now carries real spend (Îº):
+29,874 refinement steps against a 1,000,000-cell allowance â€” **resource
 budgets are nowhere near binding**.
 
 ## 4. The anomaly sequence (why this document exists)
@@ -104,25 +104,25 @@ signature never moved:
 | Sep 27a | 33,480 face-system attempts, 0 successes | (diagnosis: gauge-existence obstruction) |
 | Sep 27b | identical signature, instrumented forensics | **this document** |
 
-The arithmetic `33,480 = 465 leaf boxes × 8 faces × 9 canonical starts`
+The arithmetic `33,480 = 465 leaf boxes Ã— 8 faces Ã— 9 canonical starts`
 shows the counter is a *float-Newton start count*, freshly recomputed and
-deterministic — not a carried artifact. Three independent defects were
+deterministic â€” not a carried artifact. Three independent defects were
 then found and fixed in the *measured* code:
 
 **(a) The dead face float arm.** The face solver's f64 Newton evaluated the
-*quotient* form P₁/w₁ − P₂/w₂, whose cancellation floor near a root exceeds
-its hardcoded 1e-14 acceptance — so it converged 0/33,480 while the
+*quotient* form Pâ‚/wâ‚ âˆ’ Pâ‚‚/wâ‚‚, whose cancellation floor near a root exceeds
+its hardcoded 1e-14 acceptance â€” so it converged 0/33,480 while the
 *cleared* form with a 1e-12 tolerance converges ~100% on the same starts.
 Lesson: a proposer's acceptance test must sit above the evaluation's
 rounding floor; better, the proposer should never gate the judge.
 
 **(b) The unreachable a-posteriori device.** The derived-radius Krawczyk
-ladder landed *behind* the converged-polish gate — dead code on this row.
+ladder landed *behind* the converged-polish gate â€” dead code on this row.
 
 **(c) The gauge-existence obstruction.** The interior route certifies
-points of the square system S_a = (F, ⟨a, τ*⟩). On an *open arc* of C
-inside a box, ψ_a = 0 requires the tangent to sweep the hyperplane ⊥a
-*within that box* — generically false, and false more often as boxes
+points of the square system S_a = (F, âŸ¨a, Ï„*âŸ©). On an *open arc* of C
+inside a box, Ïˆ_a = 0 requires the tangent to sweep the hyperplane âŠ¥a
+*within that box* â€” generically false, and false more often as boxes
 shrink. Subdivision starves the strategy; on monotone arcs no interior
 seeds exist at all, and the pipeline refused pairs whose decomposition was
 already complete.
@@ -130,10 +130,10 @@ already complete.
 **(d) The decisive finding.** Instrumented discriminators (thread-independent
 atomics at the push site, entry counters, path counters) settled where the
 row's time actually goes: on the failing cut, **every candidate pair is
-consumed by the recursive certified gate partition** — the per-pair path
-counter reads gate_partitions = 1, while the dovetail/ψ_a machinery's
+consumed by the recursive certified gate partition** â€” the per-pair path
+counter reads gate_partitions = 1, while the dovetail/Ïˆ_a machinery's
 entry counters read 0 on all 233 pairs. **The interior point-certification
-machinery — the target of all four prior fix rounds — is never executed on
+machinery â€” the target of all four prior fix rounds â€” is never executed on
 this row.** The smoking gun: the gate's totality-violation counter reads
 exactly 141, the refused-pair count.
 
@@ -146,41 +146,41 @@ execute release-only code paths.
 
 ## 5. The live path: the recursive certified gate
 
-What actually runs per pair (release configuration): hull gate → SCT cone
-partition → **recursive certified gate partition**, which classifies each
+What actually runs per pair (release configuration): hull gate â†’ SCT cone
+partition â†’ **recursive certified gate partition**, which classifies each
 sub-box into:
 
-- **E** — certified empty: 0 ∉ ⟦G⟧(X) (exclusion by inclusion function);
-- **T** — trace-ready: the cleared-minor transversality tests pass (the
+- **E** â€” certified empty: 0 âˆ‰ âŸ¦GâŸ§(X) (exclusion by inclusion function);
+- **T** â€” trace-ready: the cleared-minor transversality tests pass (the
   contact structure is certifiably regular and boundary-complete);
-- **R** — residual/unfinished: neither certificate closes the box.
+- **R** â€” residual/unfinished: neither certificate closes the box.
 
-Totality requires the partition to be complete — every sub-box in E ∪ T —
+Totality requires the partition to be complete â€” every sub-box in E âˆª T â€”
 possibly after subdivision within budget, with a dodge mechanism
 (re-anchoring the partition) for hard boxes. Measured on the failing row,
-per pair: gate face solves 464/233 ≈ 2, dodge candidates 1,298, and
-**totality violations 141 — exactly the refused-pair count**.
+per pair: gate face solves 464/233 â‰ˆ 2, dodge candidates 1,298, and
+**totality violations 141 â€” exactly the refused-pair count**.
 
 **Formal statement of the bottleneck.** The gate's E and T certificates
-are too weak on this geometry class: E is width-limited (the hull of ⟦G⟧
-over a wide box contains 0 even at good separation — the anisotropy loss
+are too weak on this geometry class: E is width-limited (the hull of âŸ¦GâŸ§
+over a wide box contains 0 even at good separation â€” the anisotropy loss
 of per-axis/per-patch hulls on lofted patches), and T's premises fail
 wherever the regularity/boundary facts cannot be closed at the available
 box scale. The residual class R therefore does not shrink to zero within
 the subdivision budget; totality fails; the pair refuses. Everything else
-measured — the flat pair-cost distribution (top decile 31%), the absence
+measured â€” the flat pair-cost distribution (top decile 31%), the absence
 of near-degenerate geometry (minimum control-net gap 2.31), the 90% distinct
-face-subproblem rate (nothing to memoize), the 41% pool utilization — is
+face-subproblem rate (nothing to memoize), the 41% pool utilization â€” is
 secondary to this.
 
-**What the 141 = 141 match proves — and does not.** It localizes *where*
+**What the 141 = 141 match proves â€” and does not.** It localizes *where*
 the refusal happens (the gate's totality check), not *why*. The
 discriminating measurement is per residual box at termination: its width,
-depth, and stop reason; then a float probe of the box — does it contain a
-curve point (a T-closure failure)? Is ‖n₁ × n₂‖ small there (a degeneracy)?
+depth, and stop reason; then a float probe of the box â€” does it contain a
+curve point (a T-closure failure)? Is â€–nâ‚ Ã— nâ‚‚â€– small there (a degeneracy)?
 Or is it curve-free (an E-closure failure)? That trichotomy selects the
-lever: exclusion strengthening, monotonicity/T-closure, or — if the
-contacts are genuinely near-non-transversal — a different certificate
+lever: exclusion strengthening, monotonicity/T-closure, or â€” if the
+contacts are genuinely near-non-transversal â€” a different certificate
 class altogether. This measurement is booked (LP-GATE-DIAG-5) and must
 precede the fix.
 
@@ -188,46 +188,46 @@ precede the fix.
 
 All of the following preserve the soundness contract (outward-rounded
 certificates only; float = proposals). Ranked by expected leverage given
-§5, pending the DIAG-5 discriminator:
+Â§5, pending the DIAG-5 discriminator:
 
-1. **Monotonicity certificates (ranked first — they let T close boxes
+1. **Monotonicity certificates (ranked first â€” they let T close boxes
    without interior seeds).** If some component of the tangent-bracket
-   enclosure excludes zero on a box (0 ∉ ⟦τ*ⱼ⟧(X), evaluated in centered
-   form), then C ∩ X is monotone: no closed component, every component
-   meets ∂X. One gap must be closed for full accounting: monotonicity
-   gives arcs whose *endpoints* lie on ∂X, but pairing entry and exit
-   points when several arcs cross one box needs an additional argument —
+   enclosure excludes zero on a box (0 âˆ‰ âŸ¦Ï„*â±¼âŸ§(X), evaluated in centered
+   form), then C âˆ© X is monotone: no closed component, every component
+   meets âˆ‚X. One gap must be closed for full accounting: monotonicity
+   gives arcs whose *endpoints* lie on âˆ‚X, but pairing entry and exit
+   points when several arcs cross one box needs an additional argument â€”
    ordering along the monotone coordinate j, or certified tracing.
    Completeness of boundary seeds is not yet connectivity of the curve
    graph; the pairing argument is part of the fix, not an afterthought.
 2. **Stronger exclusion (shrinks R directly).** Subdivided Bernstein hull
-   exclusion on the cleared difference system G — but stated honestly:
+   exclusion on the cleared difference system G â€” but stated honestly:
    **without preconditioning it is no stronger than the current
-   polynomial hull.** At w ≡ 1, G's 4-variate Bernstein coefficients are
-   exactly N₁ᵢ − N₂ⱼ, whose per-axis range is the per-axis hull
+   polynomial hull.** At w â‰¡ 1, G's 4-variate Bernstein coefficients are
+   exactly Nâ‚áµ¢ âˆ’ Nâ‚‚â±¼, whose per-axis range is the per-axis hull
    difference; all of the gain comes from the preconditioner, plus
    something from genuinely rational weights. "Midpoint-Jacobian
-   preconditioning" requires definition, since DG is 3×4: the meaningful
-   object is a 3×3 *left* preconditioner — the inverse of the
-   best-conditioned 3×3 minor of DG at the box midpoint, or an
-   orthogonal frame from its SVD — applied to G before taking
+   preconditioning" requires definition, since DG is 3Ã—4: the meaningful
+   object is a 3Ã—3 *left* preconditioner â€” the inverse of the
+   best-conditioned 3Ã—3 minor of DG at the box midpoint, or an
+   orthogonal frame from its SVD â€” applied to G before taking
    coefficient hulls. Done this way the operator is essentially the
    oriented-slab bound: the two fix formulations converge.
-3. **A-posteriori certification at float roots — corrected and
+3. **A-posteriori certification at float roots â€” corrected and
    conditional.** Two corrections to the earlier statement. First, "root
    existence holds by construction" is wrong: x* is a float
    approximation; existence is exactly what Krawczyk certifies (the
-   section pin makes the determinant d·τ* = |τ*| and the pinned row
-   constant — the *conditioning* is by construction, the *existence* is
+   section pin makes the determinant dÂ·Ï„* = |Ï„*| and the pinned row
+   constant â€” the *conditioning* is by construction, the *existence* is
    the certificate's output). Second, this fix certifies *points*, and
    the measured finding is that point certification is not on the live
    path. It earns its place only by a stated consumer: certified points
    feed E/T box classification (a certified point inside a box proves
    the box is not E, directing it to T-closure; certified points seed
-   the continuation of fix 4) — otherwise it is demoted below 1 and 2.
+   the continuation of fix 4) â€” otherwise it is demoted below 1 and 2.
 4. **Continuation for tracing.** Certified path tracking with
-   parallelotope frames aligned to τ* (step size bounded by
-   curvature·width), fusing the tangent bracket and the transversality
+   parallelotope frames aligned to Ï„* (step size bounded by
+   curvatureÂ·width), fusing the tangent bracket and the transversality
    margin into the same pass; cost scales with arc length, not 4-volume.
    This is also the machinery that discharges fix 1's pairing gap.
 5. **Never gate the judge on the proposer.** Krawczyk runs on the best
@@ -246,7 +246,7 @@ certificates only; float = proposals). Ranked by expected leverage given
   ordering bug reads as uniform zeros and mimics "the code never ran".
 - Determinism makes stale attribution invisible: bit-identical reruns
   reproduce wrong numbers as faithfully as right ones. provenance checks
-  (arithmetic identities like `465 × 8 × 9 = 33,480`) are the cheap
+  (arithmetic identities like `465 Ã— 8 Ã— 9 = 33,480`) are the cheap
   defense.
 - Separating "the code never ran" from "the code ran and failed" is the
   first diagnostic of every round; the four-round stall was precisely a
@@ -254,99 +254,119 @@ certificates only; float = proposals). Ranked by expected leverage given
 
 ## 8. The tangential-arrival defect (formal statement, from the line-level audit)
 
-### 9.1 Definitions
+### 8.1 Definitions
 
-For a leaf box X ⊂ ℝ⁴ and coordinate j, the **face system** at xⱼ = c is
-F|_{xⱼ=c}: ℝ³ → ℝ³ with Jacobian (up to column order and sign) the free
-minor Δⱼ = the 3×3 minor of DG with column j removed. The face system's
-roots are the crossings of C with the hyperplane xⱼ = c. Krawczyk
-certification on the face system requires Δⱼ nonsingular on the box — i.e.
-|τ*ⱼ| bounded away from zero, since Δⱼ's determinant is ±τ*ⱼ.
+For a leaf box X âŠ‚ â„â´ and coordinate j, the **face system** at xâ±¼ = c is
+F|_{xâ±¼=c}: â„Â³ â†’ â„Â³ with Jacobian (up to column order and sign) the free
+minor Î”â±¼ = the 3Ã—3 minor of DG with column j removed. The face system's
+roots are the crossings of C with the hyperplane xâ±¼ = c. Krawczyk
+certification on the face system requires Î”â±¼ nonsingular on the box â€” i.e.
+|Ï„*â±¼| bounded away from zero, since Î”â±¼'s determinant is Â±Ï„*â±¼.
 
 A face solve ends in the **tangential event** when (i) no float proposal
-certified, and (ii) the tangency evidence persists: every node of a
-subdivision tree has its centered minor enclosure containing 0
-(⟦τ*ⱼ⟧(X′) ∋ 0 for all refined X′ ⊆ X).
+certified, and (ii) the tangency evidence persists to the depth budget:
+every node of the subdivision tree *up to depth d* has its centered minor
+enclosure containing 0 (âŸ¦Ï„*â±¼âŸ§(Xâ€²) âˆ‹ 0 for all refined Xâ€² down to the
+budget). Persistence is *evidence* of a genuine near-tangency or
+singularity, not proof â€” with continued refinement near the true roots,
+enclosures eventually exclude zero.
 
-**Geometric meaning.** A tangential event on face xⱼ = c means the
-pipeline could not certify that C crosses the hyperplane transversally —
-either C *touches* xⱼ = c tangentially (a turning point of the coordinate
-function xⱼ|_C: an interior critical point of the Morse decomposition),
-or the inclusion is too wide to decide. In the Morse decomposition of C,
-turning points are *required nodes*: the arcs of C are bounded by boundary
-crossings and turning points, and a box whose curve turns at a face
-contributes an arc pair that enters and leaves through the same face.
+**Geometric meaning â€” the case split the implementation is missing.**
+Ï„*â±¼ = 0 happens in two distinct regimes:
 
-### 9.2 The implementation defect (three violations of the decomposition contract)
+1. **Fold of xâ±¼|_C at a regular point of C** (Ï„* â‰  0): the tangent is
+   parallel to the face; the curve touches xâ±¼ = c and turns. The fold is
+   either nondegenerate (Morse: âˆ‡(Ï„*â±¼|_C) â‰  0 along C) or degenerate
+   (higher-order/flat contact â€” *not* a "cusp": where Ï„* â‰  0, C is
+   smooth, so a degenerate critical point of xâ±¼|_C is flat tangency).
+2. **Singular point of C** (Ï„* = 0 entirely: DF drops rank â€” a
+   self-intersection or cusp of C). Here Sâ±¼ is singular too (its
+   determinant scales with |Ï„*|), so no fold certificate applies; these
+   need their own typed outcome.
 
-**V1 — evidence discarding.** The leaf-level flow refuses the leaf at the
+A tangential event is evidence for either regime (or of width-limited
+enclosures). The decomposition needs regime 1's folds as first-class
+nodes; regime 2's singular points are outside the transversal contract
+entirely.
+
+### 8.2 The implementation defect (three violations of the decomposition contract)
+
+**V1 â€” evidence discarding.** The leaf-level flow refuses the leaf at the
 first tangential event, *before* the loop-free, absence, gate and interior
 stages:
 
-  if boundary.nontransverse.is_some() → Err(BoundaryNontransverse)
+  if boundary.nontransverse.is_some() â†’ Err(BoundaryNontransverse)
 
-Discarding: every certified boundary root on the leaf's other faces —
-certified entry/exit points of arcs that terminate at the turning point —
+Discarding: every certified boundary root on the leaf's other faces â€”
+certified entry/exit points of arcs that terminate at the turning point â€”
 is thrown away with the leaf. The decomposition contract requires those
 crossings as arc endpoints; the implementation destroys them.
 
-**V2 — verdict mislabeling.** The leaf loop's pair-level refusal label is
+**V2 â€” verdict mislabeling.** The leaf loop's pair-level refusal label is
 a hardcoded default: any leaf failure (tangential refusal, isolation
 incompleteness, empty set) is reported to the pair ledger as
-`seed_direction_unresolved`. Five rounds of diagnosis — including the
-gauge-existence analysis — were aimed at the direction machinery on the
+`seed_direction_unresolved`. Five rounds of diagnosis â€” including the
+gauge-existence analysis â€” were aimed at the direction machinery on the
 strength of this label, while the measured discriminators
 (sdi_calls = 0, gate_partitions < pairs) proved the direction machinery
 never executes. The label is not evidence.
 
-**V3 — telemetry invisibility.** The leading refusal class's counter
+**V3 â€” telemetry invisibility.** The leading refusal class's counter
 (`boundary_nontransverse`) folds into the pair census but is not rendered
 in the door-level counter output; the float existence probe that answers
 the discriminating question (does a contact zero exist in the searched
 box? at what conditioning and boundary distance?) landed as LP-DIAG-3 but
 was never armed in any census run (gated on `LOOK_NEWTON_PROBE`, unset).
 
-### 9.3 The theorem-backed repair
+### 8.3 The theorem-backed repair (split at the fold, not certify-and-keep)
 
-The turning point is certified, not feared. At a nondegenerate fold of
-xⱼ|_C (the Morse premise: ∇(τ*ⱼ|_C) ≠ 0 along C at the point), the square
-system
+**Why certifying the fold in 4D is insufficient:** generically the critical
+point sits *strictly inside* the leaf, near the face â€” not on it. The face
+then exhibits two close crossings (or none), and that proximity is exactly
+what defeats face Krawczyk (the two roots are not separated at the box
+scale). Certifying Sâ±¼'s root does not by itself resolve the face
+certifications.
 
-  Sⱼ = (F, τ*ⱼ) : ℝ⁴ → ℝ⁴
+**The clean repair:**
 
-has an isolated root at the turning point, nonsingular by construction
-(the gauge row is the tangent component itself; the 4×4 Jacobian's
-determinant is |τ*| times the fold's nondegeneracy). Krawczyk applies
-exactly as for any square system. **The landed machinery already computes
-Sⱼ** — the direction-pinned interior system with a = eⱼ is τ*ⱼ — so the
-repair is routing, not new mathematics:
+1. **Certify the fold.** Sâ±¼ = (F, Ï„*â±¼) is nonsingular iff the fold is
+   nondegenerate AND C is regular there (the determinant scales with
+   |Ï„*| and the Morse derivative). Krawczyk on the Îµ-inflated box at the
+   float root yields the fold's certified xâ±¼-enclosure.
+2. **Split the leaf at the fold's certified xâ±¼-interval** (equivalently,
+   move the face plane off the critical value). On each piece xâ±¼|_C is
+   monotone â€” the ordinary face certification then goes through on both
+   pieces (the two close crossings separate onto different pieces, or
+   certify as absent). The non-generic case of a fold exactly on the
+   face is handled by the same move.
+3. **Pairing, stated correctly.** Both branches leave the fold heading in
+   the *same* xâ±¼-direction, and each may exit through *other* faces â€”
+   "enter and leave through the same face" was wrong. A valid pairing
+   needs: the fold is the UNIQUE critical point of xâ±¼|_C in the piece,
+   plus loop-freeness of the piece; pairing then follows from
+   monotonicity on either side of the split. As originally written the
+   rule does not discharge the Â§6.1 pairing obligation.
+4. **Typed outcomes for the non-generic regimes.** Degenerate folds
+   (higher-order contact) and singular points of C (Ï„* = 0) do not
+   re-enter the transversal route; they carry their own typed outcome
+   (the tangency arm's conditioning machinery, or an explicit
+   singular-point refusal) â€” never a silent fold into the transversal
+   path.
+5. **V2 â€” verdict propagation** and **V3 â€” telemetry** as before: leaf
+   codes reach the pair ledger verbatim; the leading counter renders;
+   the existence probe arms.
 
-1. a leaf with a tangential event on face xⱼ = c is *not* refused; its
-   other faces' certified roots are retained;
-2. the tangential face is routed to turning-point certification (the
-   direction-pinned system with the tangential axis; a-posteriori
-   certification at the float probe's roots per §6.3);
-3. the arc-pairing across a tangential face follows the
-   enter-and-leave-through-the-same-face rule (the Sederberg–Meyers-type
-   argument for touches vs crossings), discharging the pairing obligation
-   of §6.1;
-4. leaf-level refusal codes propagate verbatim to the pair ledger (V2
-   repair) and the counter renders (V3 repair).
+### 8.4 Expected effect (scoped)
 
-**Residual empirical risk.** Whether the folds are nondegenerate (Morse —
-certifiable by the above) or degenerate cusps (needing the tangency arm's
-conditioning machinery, currently never engaged) is an empirical property
-of the corpus geometry, decided by the armed probe's conditioning readings
-(running).
-
-### 9.4 Expected effect
-
-With V1–V3 repaired, the 141 refusing pairs re-enter the decomposition
-with their certified boundary evidence intact and their turning points
-certified as first-class decomposition nodes. Pairs whose curves are
-genuinely non-transversal will be *identified as such* by the same
-machinery (the conditioning readings), which is the correct typed outcome
-— distinct from the current blanket refusal.
+Only pairs whose tangential events are **nondegenerate folds at regular
+points** re-enter the decomposition via this route. Degenerate folds and
+singular points of C carry their own typed outcomes and remain explicit
+refusals until their own certificate class lands. With the route in
+place, the 141 refusing pairs split measurably: pairs whose residual
+boxes hold folds certify after the split; pairs whose residual boxes are
+curve-free close as E; pairs at singularities carry the singular-point
+typed outcome. The probe census (conditioning + residual readings)
+supplies the split before the fix lands.
 
 ## 9. Open items
 
