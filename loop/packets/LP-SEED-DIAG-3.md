@@ -83,7 +83,7 @@ read_allow:
 tests_required: [truck123d/tests/lp_seed_diag3.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'fn solve_direction_inner' truck123d/src/atlas/characteristic.rs"}
-  - {id: A2, min: 3, cmd: "grep -cE 'point_in_domain..&root, cell.' truck123d/src/atlas/characteristic.rs"}
+  - {id: A2, min: 3, cmd: "grep -cE 'point_in_domain\\(&root, cell\\)' truck123d/src/atlas/characteristic.rs"}
   - {id: A3, min: 1, cmd: "grep -cE 'fn gate_diag_mut' truck123d/src/bd_bridge.rs"}
   - {id: A4, min: 1, cmd: "grep -cE 'fn phase0_delta' truck123d/src/bd_bridge.rs"}
   - {id: A5, min: 1, cmd: "grep -cE 'fn cover_batch_parallel' truck123d/src/bd_bridge.rs"}
