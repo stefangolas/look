@@ -12097,6 +12097,22 @@ pub mod membership {
         }
     }
 
+    /// LP-SEED-DIAG-4: process-wide origin increment/fold totals. `inc` counts
+    /// every `ranges_separate_ranged_origin` increment on any thread; `fold`
+    /// accumulates the per-job delta the coordinator folds. `inc > fold` at the
+    /// end means the fold misses increments; `inc == 0` means increments never
+    /// fire.
+    static ORIGIN_INC_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static ORIGIN_FOLD_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// LP-SEED-DIAG-4: the process-wide origin increment/fold totals.
+    pub fn origin_fold_totals() -> (u64, u64) {
+        (
+            ORIGIN_INC_TOTAL.load(std::sync::atomic::Ordering::Relaxed),
+            ORIGIN_FOLD_TOTAL.load(std::sync::atomic::Ordering::Relaxed),
+        )
+    }
+
     thread_local! {
         /// LP-GATE-DIAG-1: the run-level gate-diagnosis accumulators.
         static GATE_DIAG: RefCell<GateDiagCensus> =
@@ -12186,6 +12202,13 @@ pub mod membership {
         format!(
             "origin_diag from_parent={from_parent} from_root={from_root} from_root_rate={rate:.6}"
         )
+    }
+
+    /// LP-SEED-DIAG-4: renders the process-wide origin increment/fold totals on
+    /// the `origin_diag` line family: `inc` counts increments, `fold` the amount
+    /// the coordinator actually folded, so `inc != fold` locates the loss.
+    pub fn format_origin_fold_diag(inc: u64, fold: u64) -> String {
+        format!("origin_diag inc={inc} fold={fold}")
     }
 
     /// LP-GATE-DIAG-1: renders the per-kept-patch fan-out line.
@@ -16967,6 +16990,7 @@ pub mod membership {
         let (blo, bhi) = control_range(b, bc);
         let restriction_ns = started.elapsed().as_nanos() as u64;
         let separated = (0..3).any(|k| ahi[k] < blo[k] || bhi[k] < alo[k]);
+        ORIGIN_INC_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         gate_diag_mut(|census| {
             if from_parent {
                 census.restriction_from_parent = census.restriction_from_parent.saturating_add(1);
@@ -17553,12 +17577,23 @@ pub mod membership {
                 Ok((cover, job_delta, job_origin, job_charged)) => {
                     phase0_accumulate(&mut delta, &job_delta);
                     origin.accumulate(job_origin);
+                    // LP-SEED-DIAG-4: the folded amount is charged to the
+                    // process-wide fold total, so `inc != fold` at the end
+                    // locates a missed increment.
+                    ORIGIN_FOLD_TOTAL.fetch_add(
+                        job_origin.from_parent.saturating_add(job_origin.from_root),
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
                     // LP-SEED-DIAG-3: the per-kept-patch origin line, emitted on
                     // the coordinator from this job's returned delta.
                     let diag = job_origin;
                     let origin_parent = diag.from_parent;
                     let origin_root = diag.from_root;
                     super::look_trace(&format_origin_diag(origin_parent, origin_root));
+                    // LP-SEED-DIAG-4: the increment/fold totals on the same line
+                    // family.
+                    let (origin_inc, origin_fold) = origin_fold_totals();
+                    super::look_trace(&format_origin_fold_diag(origin_inc, origin_fold));
                     charged = charged.saturating_add(job_charged);
                     covers.push(Some(cover));
                 }
