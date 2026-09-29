@@ -939,6 +939,20 @@ pub struct SeedCensus {
     /// depth zero, so a first split records one).
     #[serde(default)]
     pub fold_route_split_depth: usize,
+    /// LP-TANGENT-ROUTE-2: the fold route's Sⱼ polish proposals attempted (one
+    /// per candidate start). Appended after the landed keys (append-only key
+    /// order).
+    #[serde(default)]
+    pub fold_propose_attempts: usize,
+    /// LP-TANGENT-ROUTE-2: the fold-route proposals whose Sⱼ polish met its
+    /// tolerance (the cleared proposer's convergence count).
+    #[serde(default)]
+    pub fold_propose_converged: usize,
+    /// LP-TANGENT-ROUTE-2: the fold-route attempts whose proposer stagnated
+    /// above its tolerance, so the best iterate's ε-inflated box was handed to
+    /// `certify_square4` directly (the proposer cannot veto the judge).
+    #[serde(default)]
+    pub fold_propose_stagnation_fallbacks: usize,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -1085,6 +1099,9 @@ impl PartialEq for SeedCensus {
             && self.fold_route_certified == other.fold_route_certified
             && self.fold_route_refused == other.fold_route_refused
             && self.fold_route_split_depth == other.fold_route_split_depth
+            && self.fold_propose_attempts == other.fold_propose_attempts
+            && self.fold_propose_converged == other.fold_propose_converged
+            && self.fold_propose_stagnation_fallbacks == other.fold_propose_stagnation_fallbacks
     }
 }
 
@@ -1948,7 +1965,7 @@ fn fold_route_attempt<P: CharacteristicPair>(
     let axis = face / 2;
     let mut direction = [0.0_f64; 4];
     direction[axis] = 1.0;
-    let Some(fold) = certify_fold(pair, cell, direction, config) else {
+    let Some(fold) = certify_fold(pair, cell, direction, config, census) else {
         // No certified root of the pinned square system: a degenerate fold, a
         // singular point of `C` (both make Sⱼ singular), or a width-limited
         // enclosure. Keep the typed refusal.
@@ -2048,46 +2065,94 @@ fn certify_fold<P: CharacteristicPair>(
     cell: &Box4,
     direction: [f64; 4],
     config: CharacteristicConfig,
+    census: &mut SeedCensus,
 ) -> Option<CriticalSeed> {
-    let grid = start_grid(pair, cell, config.samples);
+    // LP-TANGENT-ROUTE-2: the proposer runs on the denominator-cleared form.
+    // The quotient point evaluation's f64 cancellation floor sits above the
+    // polish's hardcoded 1e-14 acceptance on the corpus this route serves; the
+    // cleared polynomial form has no division, so its noise floor is the
+    // rounding scale. `ClearedPair` implements the full `CharacteristicPair`
+    // trait, so the gauge machinery (`square_point` / `square_point_jacobian`
+    // with `a = eⱼ`) drives the wrapper verbatim.
+    let cleared = ClearedPair(pair);
+    let grid = start_grid(&cleared, cell, config.samples);
     let mut candidates: Vec<(f64, Point4)> = grid
         .iter()
         .map(|(point, residual_max)| {
             (
-                psi_point(pair, direction, *point).abs().max(*residual_max),
+                psi_point(&cleared, direction, *point)
+                    .abs()
+                    .max(*residual_max),
                 *point,
             )
         })
         .collect();
     candidates.sort_by(|left, right| left.0.total_cmp(&right.0));
+    // LP-TANGENT-ROUTE-2: the best iterate across all candidate starts, by the
+    // minimal `||Sⱼ||∞`. The proposer cannot veto the judge: a stale proposer
+    // still hands its best guess to Krawczyk, which decides.
+    let mut best: Option<(f64, Point4, f64)> = None;
     for (_, start) in candidates.into_iter().take(FOLD_ROUTE_BUDGET) {
-        let Some((root, correction)) = polish(pair, direction, start) else {
+        census.fold_propose_attempts += 1;
+        let (proposal, best_point, best_norm, last_correction) =
+            polish_tracked(&cleared, direction, start);
+        if best.is_none_or(|(norm, _, _)| best_norm < norm) {
+            best = Some((best_norm, best_point, last_correction));
+        }
+        let Some((root, correction)) = proposal else {
             continue;
         };
+        census.fold_propose_converged += 1;
         if !point_in_domain(&root, cell) {
             continue;
         }
-        let mut radii = vec![derived_radius(correction)];
-        radii.extend_from_slice(&[1.0e-6_f64, 1.0e-4, 1.0e-2]);
-        for radius in radii {
-            let domain = box_around_unclipped(&root, radius);
-            if let Some(cert) = certify_square4(pair, direction, &domain, SeedRoute::Minors, config)
-            {
-                return Some(critical_seed_from_certificate(
-                    cert,
-                    direction,
-                    SeedRoute::Minors,
-                ));
-            }
-            if let Some(cert) =
-                certify_square4(pair, direction, &domain, SeedRoute::Expanded, config)
-            {
-                return Some(critical_seed_from_certificate(
-                    cert,
-                    direction,
-                    SeedRoute::Expanded,
-                ));
-            }
+        if let Some(seed) = certify_fold_box(pair, direction, &root, correction, config) {
+            return Some(seed);
+        }
+    }
+    // The stagnation fallback: no start met the acceptance, so run
+    // `certify_square4` once on the unclipped ε-inflated box around the BEST
+    // iterate anyway (the landed radius ladder, unchanged). Krawczyk decides; a
+    // float proposal never certifies. The caller's transverse-band check is the
+    // leaf-containment guard, so the fallback itself does not clip or reject.
+    if let Some((_, best_point, correction)) = best {
+        census.fold_propose_stagnation_fallbacks += 1;
+        if let Some(seed) = certify_fold_box(pair, direction, &best_point, correction, config) {
+            return Some(seed);
+        }
+    }
+    None
+}
+
+/// LP-TANGENT-ROUTE-2: the landed fold-certification ladder around a proposal
+/// (the normal and stagnation paths of [`certify_fold`] share it): the derived
+/// radius first, then the fixed `[1e-6, 1e-4, 1e-2]` ladder, Minors before
+/// Expanded, on the UNCLIPPED ε-inflated box. The certificate is the unchanged
+/// Krawczyk path; a float proposal never certifies.
+fn certify_fold_box<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    root: &Point4,
+    correction: f64,
+    config: CharacteristicConfig,
+) -> Option<CriticalSeed> {
+    let mut radii = vec![derived_radius(correction)];
+    radii.extend_from_slice(&[1.0e-6_f64, 1.0e-4, 1.0e-2]);
+    for radius in radii {
+        let domain = box_around_unclipped(root, radius);
+        if let Some(cert) = certify_square4(pair, direction, &domain, SeedRoute::Minors, config) {
+            return Some(critical_seed_from_certificate(
+                cert,
+                direction,
+                SeedRoute::Minors,
+            ));
+        }
+        if let Some(cert) = certify_square4(pair, direction, &domain, SeedRoute::Expanded, config) {
+            return Some(critical_seed_from_certificate(
+                cert,
+                direction,
+                SeedRoute::Expanded,
+            ));
         }
     }
     None
@@ -2135,10 +2200,28 @@ fn seed_pair_inner<P: CharacteristicPair>(
     // gate diagnostic (emit the drained deltas, never recompute). Armed only
     // under the probe ledger; unarmed runs never touch the accumulator.
     if seed_probe_diag_on() {
+        // LP-TANGENT-ROUTE-2: the leaf's fold-route proposal counters ride the
+        // same per-pair gate line (folded here, never recomputed).
+        let (fold_propose_attempts, fold_propose_converged, fold_propose_fallbacks) = match &result
+        {
+            Ok(set) => (
+                set.census.fold_propose_attempts,
+                set.census.fold_propose_converged,
+                set.census.fold_propose_stagnation_fallbacks,
+            ),
+            Err(failure) => (
+                failure.census.fold_propose_attempts,
+                failure.census.fold_propose_converged,
+                failure.census.fold_propose_stagnation_fallbacks,
+            ),
+        };
         GATE_DIAG.with(|slot| {
             let mut diag = slot.borrow_mut();
             diag.e4_proposals += e4_proposals;
             diag.e4_converged += e4_converged;
+            diag.fold_propose_attempts += fold_propose_attempts;
+            diag.fold_propose_converged += fold_propose_converged;
+            diag.fold_propose_stagnation_fallbacks += fold_propose_fallbacks;
         });
     }
     let face_us = newton_us.saturating_add(krawczyk_us);
@@ -2998,6 +3081,9 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.fold_route_split_depth = target
         .fold_route_split_depth
         .max(source.fold_route_split_depth);
+    target.fold_propose_attempts += source.fold_propose_attempts;
+    target.fold_propose_converged += source.fold_propose_converged;
+    target.fold_propose_stagnation_fallbacks += source.fold_propose_stagnation_fallbacks;
     target.gate_max_depth = target.gate_max_depth.max(source.gate_max_depth);
     target.gate_smallest_width_bits = min_width_bits(
         target.gate_smallest_width_bits,
@@ -7661,6 +7747,83 @@ fn polish<P: CharacteristicPair>(
     None
 }
 
+/// LP-TANGENT-ROUTE-2: [`polish`] with the best iterate tracked. Besides the
+/// landed proposal (present only when the correction met the same hardcoded
+/// tolerance), it returns the iterate of least `||Sⱼ||∞` seen -- including the
+/// final iterate after the last correction -- with the last correction
+/// magnitude, so the fold route can hand a stagnating proposer's best guess to
+/// Krawczyk.
+fn polish_tracked<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    start: Point4,
+) -> (Option<(Point4, f64)>, Point4, f64, f64) {
+    let mut point = start;
+    let mut best_point = start;
+    let mut best_norm = square_point(pair, direction, start)
+        .iter()
+        .fold(0.0_f64, |acc, value| acc.max(value.abs()));
+    let mut correction = 0.0_f64;
+    for _ in 0..64 {
+        let value = square_point(pair, direction, point);
+        let norm = value
+            .iter()
+            .fold(0.0_f64, |acc, component| acc.max(component.abs()));
+        if norm < best_norm {
+            best_norm = norm;
+            best_point = point;
+        }
+        let jacobian = square_point_jacobian(pair, direction, point);
+        let Some(inverse) = inverse4(&jacobian) else {
+            break;
+        };
+        let mut delta = [0.0_f64; 4];
+        for row in 0..4 {
+            for col in 0..4 {
+                delta[row] += inverse[row][col] * value[col];
+            }
+        }
+        let mut scale = 0.0_f64;
+        for value in point {
+            scale = scale.max(value.abs());
+        }
+        for axis in 0..4 {
+            point[axis] -= delta[axis];
+        }
+        correction = delta.iter().fold(0.0_f64, |acc, step| acc.max(step.abs()));
+        if delta
+            .iter()
+            .all(|step| step.abs() <= 1.0e-14 * (1.0 + scale))
+        {
+            return (Some((point, correction)), best_point, best_norm, correction);
+        }
+    }
+    let final_norm = square_point(pair, direction, point)
+        .iter()
+        .fold(0.0_f64, |acc, value| acc.max(value.abs()));
+    if final_norm < best_norm {
+        best_point = point;
+        best_norm = final_norm;
+    }
+    (None, best_point, best_norm, correction)
+}
+
+/// LP-TANGENT-ROUTE-2 test entry: the Sⱼ polish proposal on `pair` (the raw,
+/// quotient-form evaluator) and on the [`ClearedPair`] wrapper, from the SAME
+/// start. Exposed so the required suite can demonstrate the quotient
+/// stagnation and the cleared convergence on one start; production never calls
+/// it.
+#[doc(hidden)]
+pub fn fold_propose_probe<P: CharacteristicPair>(
+    pair: &P,
+    direction: [f64; 4],
+    start: Point4,
+) -> (Option<(Point4, f64)>, Option<(Point4, f64)>) {
+    let quotient = polish(pair, direction, start);
+    let cleared = polish(&ClearedPair(pair), direction, start);
+    (quotient, cleared)
+}
+
 /// TOPO-E4-FLOATARM: one float-Newton sequence on the 4-D system
 /// `[G(x); d.(x - x0)]` whose Jacobian rows come from the E4 control-net
 /// differences of the cleared map `G` (Lemma E4) -- never `patch_hessian`. By
@@ -9103,6 +9266,12 @@ pub struct GateDiag {
     pub e4_proposals: usize,
     /// The E4 float-Newton proposals that converged.
     pub e4_converged: usize,
+    /// LP-TANGENT-ROUTE-2: the fold-route Sⱼ polish proposals attempted.
+    pub fold_propose_attempts: usize,
+    /// LP-TANGENT-ROUTE-2: the fold-route proposals whose polish converged.
+    pub fold_propose_converged: usize,
+    /// LP-TANGENT-ROUTE-2: the fold-route stagnation fallbacks run.
+    pub fold_propose_stagnation_fallbacks: usize,
     /// Residual boxes whose probe reached a non-degenerate curve point.
     pub res_probe_curve: usize,
     /// Residual boxes whose probe settled curve-free.
@@ -9143,6 +9312,9 @@ impl Default for GateDiag {
             fold_dir_exhausted: 0,
             e4_proposals: 0,
             e4_converged: 0,
+            fold_propose_attempts: 0,
+            fold_propose_converged: 0,
+            fold_propose_stagnation_fallbacks: 0,
             res_probe_curve: 0,
             res_probe_free: 0,
             res_probe_degenerate: 0,
@@ -9439,7 +9611,8 @@ pub fn format_gate_diag(verdict: &str, diag: &GateDiag) -> String {
         "gate_diag verdict={verdict} nodes={} splits={} empty={} trace={} residual={} \
          residual_min_width_bits={} node_ceiling={} dodge_rounds={} dodge_candidates={} \
          dodge_refusals={} fold_dir_attempts={} fold_dir_certified={} fold_dir_exhausted={} \
-         e4_proposals={} e4_converged={} res_probe_curve={} res_probe_free={} \
+         e4_proposals={} e4_converged={} fold_propose_attempts={} fold_propose_converged={} \
+         fold_propose_stagnation_fallbacks={} res_probe_curve={} res_probe_free={} \
          res_probe_degenerate={} res_probe_noconv={} res_width_hist={:?} res_depth_hist={:?} \
          res_stop_width={} res_stop_nodes={} res_stop_budget={}",
         diag.nodes,
@@ -9457,6 +9630,9 @@ pub fn format_gate_diag(verdict: &str, diag: &GateDiag) -> String {
         diag.fold_dir_exhausted,
         diag.e4_proposals,
         diag.e4_converged,
+        diag.fold_propose_attempts,
+        diag.fold_propose_converged,
+        diag.fold_propose_stagnation_fallbacks,
         diag.res_probe_curve,
         diag.res_probe_free,
         diag.res_probe_degenerate,
