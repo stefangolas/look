@@ -918,6 +918,27 @@ pub struct SeedCensus {
     /// (append-only key order).
     #[serde(default)]
     pub e4_newton_proposals_rleaf: usize,
+    /// LP-TANGENT-ROUTE-1: the tangential-arrival leaves whose boundary solve
+    /// ended in the nontransverse event and that attempted the fold route.
+    /// Appended after the landed keys (append-only key order).
+    #[serde(default)]
+    pub fold_route_attempts: usize,
+    /// LP-TANGENT-ROUTE-1: the attempts whose direction-pinned fold `Sⱼ` was
+    /// certified (a nondegenerate fold at a regular point of `C`), so the leaf
+    /// decomposition re-entered through the transverse xₖ-split.
+    #[serde(default)]
+    pub fold_route_certified: usize,
+    /// LP-TANGENT-ROUTE-1: the attempts that did NOT re-enter (no certifiable
+    /// fold, a singular point of `C`, or the bounded split depth exhausted).
+    /// These keep their typed refusal; the route never folds them silently into
+    /// the transversal path.
+    #[serde(default)]
+    pub fold_route_refused: usize,
+    /// LP-TANGENT-ROUTE-1: the deepest split reached by the bounded fold
+    /// recursion over this leaf's decomposition (the leaf's own attempt is
+    /// depth zero, so a first split records one).
+    #[serde(default)]
+    pub fold_route_split_depth: usize,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -1060,6 +1081,10 @@ impl PartialEq for SeedCensus {
             && self.gate_budget_min_refusal_width_bits == other.gate_budget_min_refusal_width_bits
             && self.e4_newton_proposals_bypass == other.e4_newton_proposals_bypass
             && self.e4_newton_proposals_rleaf == other.e4_newton_proposals_rleaf
+            && self.fold_route_attempts == other.fold_route_attempts
+            && self.fold_route_certified == other.fold_route_certified
+            && self.fold_route_refused == other.fold_route_refused
+            && self.fold_route_split_depth == other.fold_route_split_depth
     }
 }
 
@@ -1867,6 +1892,218 @@ pub fn seed_pair_cleared<P: CharacteristicPair>(
     seed_pair_inner(&ClearedPair(pair), cell, config)
 }
 
+// ---------------------------------------------------------------------------
+// LP-TANGENT-ROUTE-1 -- the tangential-arrival fold route.
+//
+// A leaf whose boundary solve ends in the tangential event (some face's free
+// `3 x 3` minor is singular at the root) is, generically, a leaf the contact
+// curve touches at a fold of `xⱼ|_C` (τ*ⱼ = 0 with τ* ≠ 0) or at a singular
+// point of `C` (τ* = 0). This route certifies the fold through the landed
+// direction-pinned square system `Sⱼ = (F, τ*ⱼ)` (`a = eⱼ` in
+// [`solve_direction_inner`]) and SPLITS the leaf along a transverse axis
+// `k = argmax|τ*ₖ|` at the fold's certified `xₖ`-enclosure, so on each piece
+// `xⱼ|_C` is monotone and the two close crossings of `xⱼ = c` certify
+// separately. The split is bounded-depth; anything else keeps its typed
+// refusal (never a silent fold into the transversal path).
+// ---------------------------------------------------------------------------
+
+/// LP-TANGENT-ROUTE-1: the bounded recursion depth of the fold route. The leaf
+/// attempt is depth zero; each split recurses one deeper, and exhaustion keeps
+/// the leaf's typed `BoundaryNontransverse` refusal.
+const FOLD_SPLIT_MAX_DEPTH: u32 = 3;
+
+/// LP-TANGENT-ROUTE-1: the per-direction budget of the fold certification. The
+/// fold is a single pinned root, so the landed dovetail's first-direction
+/// budget is ample.
+const FOLD_ROUTE_BUDGET: usize = 8;
+
+thread_local! {
+    /// LP-TANGENT-ROUTE-1: the current fold-split recursion depth on this
+    /// thread. Zero outside a fold route, so a bare `seed_pair` is unchanged.
+    static FOLD_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// LP-TANGENT-ROUTE-1: the fold-route attempt at a tangential-arrival leaf.
+///
+/// Returns `Some(result)` when the route decided the leaf (the fold certified
+/// and both transverse pieces closed, or the bounded depth exhausted with the
+/// fold certified), and `None` when the leaf must keep its landed typed
+/// `BoundaryNontransverse` refusal (no certifiable fold, a singular point of
+/// `C`, or a degenerate split). A fold certificate is a Krawczyk containment of
+/// `Sⱼ`; a float proposal never certifies.
+#[allow(clippy::result_large_err)]
+fn fold_route_attempt<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    face: usize,
+    config: CharacteristicConfig,
+    census: &mut SeedCensus,
+) -> Option<Result<SeedSet, SeedFailure>> {
+    let depth = FOLD_DEPTH.with(std::cell::Cell::get);
+    census.fold_route_attempts += 1;
+    if depth >= FOLD_SPLIT_MAX_DEPTH {
+        census.fold_route_refused += 1;
+        return None;
+    }
+    let axis = face / 2;
+    let mut direction = [0.0_f64; 4];
+    direction[axis] = 1.0;
+    let Some(fold) = certify_fold(pair, cell, direction, config) else {
+        // No certified root of the pinned square system: a degenerate fold, a
+        // singular point of `C` (both make Sⱼ singular), or a width-limited
+        // enclosure. Keep the typed refusal.
+        census.fold_route_refused += 1;
+        return None;
+    };
+    // k = argmax |τ*ₖ| at the certified fold: the best-conditioned transverse
+    // axis. Never `axis` itself (τ*_axis = 0 at the fold).
+    let tau = tau_star_point(&point_jacobian(pair, fold.point));
+    let mut transverse = 0usize;
+    for index in 1..4 {
+        if tau[index].abs() > tau[transverse].abs() {
+            transverse = index;
+        }
+    }
+    if transverse == axis {
+        census.fold_route_refused += 1;
+        return None;
+    }
+    // Split at the fold's certified xₖ-enclosure: the two outer pieces are the
+    // two monotone arcs, and the thin certified band between them is RETIRED
+    // (its sole critical point is the certified fold, carried into the merged
+    // critical set below). Retiring the band is what places each child strictly
+    // on one side of the fold, so the face's centered minor excludes zero there
+    // and the close crossing certifies.
+    let band_lo = fold.domain[transverse][0];
+    let band_hi = fold.domain[transverse][1];
+    if !(cell[transverse][0] < band_lo && band_lo < band_hi && band_hi < cell[transverse][1]) {
+        census.fold_route_refused += 1;
+        return None;
+    }
+    let mut low = *cell;
+    let mut high = *cell;
+    low[transverse][1] = band_lo;
+    high[transverse][0] = band_hi;
+    census.fold_route_certified += 1;
+    census.fold_route_split_depth = census.fold_route_split_depth.max((depth + 1) as usize);
+    // The child pieces run with the face free-box extension removed: the split
+    // is a hard boundary, so the child's face box cannot reach back across the
+    // fold and re-admit the neighbouring branch (the xₖ-split is what makes the
+    // fold a transverse crossing of the new face). Shrinking the extension can
+    // only lose an edge/corner root the refusing leaf never certified; the
+    // returned seeds stay individually certified.
+    let child_config = CharacteristicConfig {
+        face_margin: 0.0,
+        ..config
+    };
+    // The children are seeded through the landed leaf path again (a child that
+    // still shows a tangential face recurses the same route, depth-capped).
+    let low_result = FOLD_DEPTH.with(|slot| {
+        slot.set(depth + 1);
+        let result = seed_pair_inner_impl(pair, &low, child_config);
+        slot.set(depth);
+        result
+    });
+    let high_result = FOLD_DEPTH.with(|slot| {
+        slot.set(depth + 1);
+        let result = seed_pair_inner_impl(pair, &high, child_config);
+        slot.set(depth);
+        result
+    });
+    match (low_result, high_result) {
+        (Ok(mut low_set), Ok(mut high_set)) => {
+            let mut boundary = Vec::new();
+            boundary.append(&mut low_set.boundary);
+            boundary.append(&mut high_set.boundary);
+            let mut critical = vec![fold];
+            critical.append(&mut low_set.critical);
+            critical.append(&mut high_set.critical);
+            accumulate_seed_census(census, &low_set.census);
+            accumulate_seed_census(census, &high_set.census);
+            census.boundary_seeds = boundary.len();
+            census.critical_seeds = critical.len();
+            Some(Ok(SeedSet {
+                boundary,
+                critical,
+                census: *census,
+            }))
+        }
+        _ => {
+            census.fold_route_refused += 1;
+            None
+        }
+    }
+}
+
+/// LP-TANGENT-ROUTE-1: certifies the direction-pinned fold `Sⱼ = (F, τ*ⱼ)`.
+///
+/// Proposes float roots from the canonical sample grid ([`polish`]), then
+/// certifies with the unchanged [`certify_square4`] Krawczyk path on the
+/// ε-inflated box at the float root. The box is NOT clipped to the cell: a fold
+/// that lands exactly on a face has its root on the cell boundary, where a
+/// clipped box cannot close the strict Krawczyk containment, while the inflated
+/// box makes it interior. A float proposal never certifies.
+fn certify_fold<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    direction: [f64; 4],
+    config: CharacteristicConfig,
+) -> Option<CriticalSeed> {
+    let grid = start_grid(pair, cell, config.samples);
+    let mut candidates: Vec<(f64, Point4)> = grid
+        .iter()
+        .map(|(point, residual_max)| {
+            (
+                psi_point(pair, direction, *point).abs().max(*residual_max),
+                *point,
+            )
+        })
+        .collect();
+    candidates.sort_by(|left, right| left.0.total_cmp(&right.0));
+    for (_, start) in candidates.into_iter().take(FOLD_ROUTE_BUDGET) {
+        let Some((root, correction)) = polish(pair, direction, start) else {
+            continue;
+        };
+        if !point_in_domain(&root, cell) {
+            continue;
+        }
+        let mut radii = vec![derived_radius(correction)];
+        radii.extend_from_slice(&[1.0e-6_f64, 1.0e-4, 1.0e-2]);
+        for radius in radii {
+            let domain = box_around_unclipped(&root, radius);
+            if let Some(cert) = certify_square4(pair, direction, &domain, SeedRoute::Minors, config)
+            {
+                return Some(critical_seed_from_certificate(
+                    cert,
+                    direction,
+                    SeedRoute::Minors,
+                ));
+            }
+            if let Some(cert) =
+                certify_square4(pair, direction, &domain, SeedRoute::Expanded, config)
+            {
+                return Some(critical_seed_from_certificate(
+                    cert,
+                    direction,
+                    SeedRoute::Expanded,
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// LP-TANGENT-ROUTE-1: the unclipped ε-inflated box around a float root (the
+/// fold-certification working box; see [`certify_fold`]).
+fn box_around_unclipped(point: &Point4, radius: f64) -> Box4 {
+    [
+        [point[0] - radius, point[0] + radius],
+        [point[1] - radius, point[1] + radius],
+        [point[2] - radius, point[2] + radius],
+        [point[3] - radius, point[3] + radius],
+    ]
+}
+
 /// The full per-carrier-cell seed stage: boundary seeds first, then the
 /// loop-free early exit, then the interior critical solve, then the
 /// exhaustiveness accounting (spec §6, §16).
@@ -2022,6 +2259,13 @@ fn seed_pair_inner_impl<P: CharacteristicPair>(
     census.ledger_unresolved = ledger_delta.unresolved;
     if let Some(face) = boundary.nontransverse {
         census.boundary_nontransverse = 1;
+        // LP-TANGENT-ROUTE-1: a tangential face arrival is a fold or a
+        // singularity, not an automatic refusal. Certify the fold through the
+        // direction-pinned square system and split the leaf along a transverse
+        // axis; a route that cannot certify keeps the landed typed refusal.
+        if let Some(result) = fold_route_attempt(pair, cell, face, config, &mut census) {
+            return result;
+        }
         return Err(SeedFailure {
             refusal: SeedRefusal::BoundaryNontransverse { face },
             census,
@@ -2320,6 +2564,66 @@ pub struct LeafSeedCensus {
     /// LP-TOPO-3-LEDGER: the completeness-invariant parity violations the
     /// ledger recorded (a loud typed refusal; zero on every sound fixture).
     pub ledger_parity_violations: usize,
+    /// LP-TANGENT-ROUTE-1: the per-leaf `Err` code histogram over the consumed
+    /// leaves (LP-TANGENT-ROUTE-1's V2: the true leaf-refusal distribution,
+    /// order-stable so a rendering is deterministic). Before this packet the
+    /// histogram was never populated and the pair-level label was a hardcoded
+    /// default. Appended after the landed keys (append-only key order).
+    pub seed_codes: SeedCodeHistogram,
+}
+
+/// LP-TANGENT-ROUTE-1: the order-stable per-code histogram over the
+/// [`SeedRefusal::code`] slugs. A `Copy` fixed array (the slug set is closed)
+/// so the leaf census keeps its `Copy` shape, which the landed suites rely on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SeedCodeHistogram {
+    counts: [usize; SEED_CODE_SLUGS.len()],
+}
+
+/// LP-TANGENT-ROUTE-1: the stable slug order of the histogram.
+const SEED_CODE_SLUGS: [&str; 8] = [
+    "boundary_nontransverse",
+    "seed_direction_unresolved",
+    "pair_rank_floor_failed",
+    "seed_isolation_incomplete",
+    "no_contact_curve",
+    "no_zero_in_cell",
+    "nonpositive_weight",
+    "budget_exhausted",
+];
+
+impl SeedCodeHistogram {
+    /// Records one occurrence of `code`.
+    pub fn record(&mut self, code: &str) {
+        if let Some(slot) = SEED_CODE_SLUGS.iter().position(|slug| *slug == code) {
+            self.counts[slot] += 1;
+        }
+    }
+
+    /// The count recorded for `code` (zero when never seen).
+    pub fn get(&self, code: &str) -> usize {
+        SEED_CODE_SLUGS
+            .iter()
+            .position(|slug| *slug == code)
+            .map(|slot| self.counts[slot])
+            .unwrap_or(0)
+    }
+
+    /// Whether no code was recorded.
+    pub fn is_empty(&self) -> bool {
+        self.counts.iter().all(|count| *count == 0)
+    }
+
+    /// The order-stable `code=count,...` rendering (the LP-ADM-2P trace body).
+    pub fn render(&self) -> String {
+        SEED_CODE_SLUGS
+            .iter()
+            .zip(self.counts.iter())
+            .filter(|(_, count)| **count > 0)
+            .map(|(slug, count)| format!("{slug}={count}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
 }
 
 /// LP-SEED-DOMAIN-WIRING: the pair-level refusal of the leaf-domain seed stage
@@ -2555,6 +2859,10 @@ fn seed_pair_over_leaves_configured(
     let mut census = LeafSeedCensus::default();
     let mut boundary: Vec<BoundarySeed> = Vec::new();
     let mut critical: Vec<CriticalSeed> = Vec::new();
+    // LP-TANGENT-ROUTE-1 (V2): the FIRST leaf `Err`'s typed refusal. When no
+    // leaf certifies it is the pair-level refusal, replacing the hardcoded
+    // `SeedDirectionUnresolved` default that misdirected five rounds.
+    let mut first_refusal: Option<SeedRefusal> = None;
     for leaf in leaves {
         census.seed_leaf_boxes += 1;
         match seed_one(leaf) {
@@ -2574,6 +2882,11 @@ fn seed_pair_over_leaves_configured(
             Err(failure) => {
                 accumulate_seed_census(&mut census.seeds, &failure.census);
                 census.seed_leaf_refused += 1;
+                // V2: the true leaf-code distribution (order-stable histogram).
+                census.seed_codes.record(failure.refusal.code());
+                if first_refusal.is_none() {
+                    first_refusal = Some(failure.refusal);
+                }
             }
         }
     }
@@ -2601,12 +2914,16 @@ fn seed_pair_over_leaves_configured(
         };
         return Ok((union, census));
     }
+    // LP-TANGENT-ROUTE-1 (V2): an all-certified-empty pair keeps the
+    // `NoContactCurve` precedence; otherwise the pair-level refusal is the
+    // first leaf's TRUE typed code (never the hardcoded default). A leaf slice
+    // with no refusing leaf and no certifying leaf is genuinely unresolved.
     let refusal = if census.seed_leaf_boxes > 0
         && census.seed_leaf_excluded_certified == census.seed_leaf_boxes
     {
         SeedRefusal::NoContactCurve
     } else {
-        SeedRefusal::SeedDirectionUnresolved
+        first_refusal.unwrap_or(SeedRefusal::SeedDirectionUnresolved)
     };
     if diag_armed {
         emit_seed_probe_diag(&format!("refused:{}", refusal.code()));
@@ -2675,6 +2992,12 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.gate_residual_leaves += source.gate_residual_leaves;
     target.gate_face_solves += source.gate_face_solves;
     target.gate_face_cache_hits += source.gate_face_cache_hits;
+    target.fold_route_attempts += source.fold_route_attempts;
+    target.fold_route_certified += source.fold_route_certified;
+    target.fold_route_refused += source.fold_route_refused;
+    target.fold_route_split_depth = target
+        .fold_route_split_depth
+        .max(source.fold_route_split_depth);
     target.gate_max_depth = target.gate_max_depth.max(source.gate_max_depth);
     target.gate_smallest_width_bits = min_width_bits(
         target.gate_smallest_width_bits,
