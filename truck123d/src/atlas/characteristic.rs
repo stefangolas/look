@@ -953,6 +953,30 @@ pub struct SeedCensus {
     /// `certify_square4` directly (the proposer cannot veto the judge).
     #[serde(default)]
     pub fold_propose_stagnation_fallbacks: usize,
+    /// LP-TANGENT-ROUTE-3: the tangential-arrival leaves that entered the
+    /// split route (one per `boundary.nontransverse` site). Appended after the
+    /// landed keys (append-only key order).
+    #[serde(default)]
+    pub split_route_attempts: usize,
+    /// LP-TANGENT-ROUTE-3: the split-route attempts whose two child leaf-runs
+    /// both closed, so the merged certified set was returned.
+    #[serde(default)]
+    pub split_route_certified: usize,
+    /// LP-TANGENT-ROUTE-3: the split-route attempts that did NOT return a merged
+    /// set (a child refused, the split was degenerate, or the bounded depth was
+    /// exhausted). These fall through to the fold route at the same leaf.
+    #[serde(default)]
+    pub split_route_refused: usize,
+    /// LP-TANGENT-ROUTE-3: the deepest split reached by the bounded split route
+    /// over this leaf's decomposition (the leaf's own attempt is depth zero, so
+    /// a first split records one).
+    #[serde(default)]
+    pub split_route_max_depth: usize,
+    /// LP-TANGENT-ROUTE-3: the child leaf-runs seeded by the split route (two
+    /// per split). The falsifying cost counter: bounded by eight per tangential
+    /// leaf at `SPLIT_ROUTE_MAX_DEPTH = 3`.
+    #[serde(default)]
+    pub split_children_seeded: usize,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -1102,6 +1126,11 @@ impl PartialEq for SeedCensus {
             && self.fold_propose_attempts == other.fold_propose_attempts
             && self.fold_propose_converged == other.fold_propose_converged
             && self.fold_propose_stagnation_fallbacks == other.fold_propose_stagnation_fallbacks
+            && self.split_route_attempts == other.split_route_attempts
+            && self.split_route_certified == other.split_route_certified
+            && self.split_route_refused == other.split_route_refused
+            && self.split_route_max_depth == other.split_route_max_depth
+            && self.split_children_seeded == other.split_children_seeded
     }
 }
 
@@ -1934,10 +1963,18 @@ const FOLD_SPLIT_MAX_DEPTH: u32 = 3;
 /// budget is ample.
 const FOLD_ROUTE_BUDGET: usize = 8;
 
+/// LP-TANGENT-ROUTE-3: the bounded recursion depth of the split route. The leaf
+/// attempt is depth zero; each dyadic split recurses one deeper, and exhaustion
+/// stops splitting (the fold route then runs at the exhausted minimal child).
+const SPLIT_ROUTE_MAX_DEPTH: u32 = 3;
+
 thread_local! {
     /// LP-TANGENT-ROUTE-1: the current fold-split recursion depth on this
     /// thread. Zero outside a fold route, so a bare `seed_pair` is unchanged.
     static FOLD_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// LP-TANGENT-ROUTE-3: the current split-route recursion depth on this
+    /// thread. Zero outside a split route, so a bare `seed_pair` is unchanged.
+    static SPLIT_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// LP-TANGENT-ROUTE-1: the fold-route attempt at a tangential-arrival leaf.
@@ -2015,6 +2052,11 @@ fn fold_route_attempt<P: CharacteristicPair>(
     };
     // The children are seeded through the landed leaf path again (a child that
     // still shows a tangential face recurses the same route, depth-capped).
+    // LP-TANGENT-ROUTE-3: the fold route is the last resort, so the split route
+    // is disabled for the duration of the fold recursion (the fold's own split
+    // is the transverse band split, not the dyadic free-axis split).
+    let previous_split = SPLIT_DEPTH.with(std::cell::Cell::get);
+    SPLIT_DEPTH.with(|slot| slot.set(SPLIT_ROUTE_MAX_DEPTH));
     let low_result = FOLD_DEPTH.with(|slot| {
         slot.set(depth + 1);
         let result = seed_pair_inner_impl(pair, &low, child_config);
@@ -2027,6 +2069,7 @@ fn fold_route_attempt<P: CharacteristicPair>(
         slot.set(depth);
         result
     });
+    SPLIT_DEPTH.with(|slot| slot.set(previous_split));
     match (low_result, high_result) {
         (Ok(mut low_set), Ok(mut high_set)) => {
             let mut boundary = Vec::new();
@@ -2050,6 +2093,153 @@ fn fold_route_attempt<P: CharacteristicPair>(
             None
         }
     }
+}
+
+/// LP-TANGENT-ROUTE-3: the dyadic split route at a tangential-arrival leaf.
+///
+/// The census's deciding defect: the failing faces hold TWO CLOSE CROSSINGS of
+/// `xⱼ = c` (near-tangency at the leaf box scale), not folds; the two roots are
+/// not separated at the coarse box scale, so the face Krawczyk refuses and the
+/// fold route is futile (it has no root of `Sⱼ`). The cure is the standard
+/// subdivision move: split the leaf into two dyadic halves along a FREE axis of
+/// the tangential face (never `xⱼ`), re-seed both children through the UNCHANGED
+/// leaf path (the full boundary / prune / gate / interior stage), and return the
+/// merged certified set when both children closed.
+///
+/// The split axis among the three axes `≠ j` is the one with the LARGEST
+/// leaf-box extent (lowest index on ties). The two close crossings are close in
+/// the face's free coordinates, so halving the largest free extent maximally
+/// separates them per level. `xⱼ` is NEVER split: the face `xⱼ = c` is retained
+/// by exactly one child, so an `xⱼ`-split cannot separate two crossings that
+/// both lie on that face.
+///
+/// Returns `Some(result)` when the route returned a merged certified set.
+/// Returns `None` when the split depth is exhausted, the split is degenerate, or
+/// a child REFUSED; the caller then falls through to the landed fold route at
+/// the same leaf (which at the exhausted minimal child is the last resort), and
+/// any fold that still cannot certify keeps the typed refusal.
+#[allow(clippy::result_large_err)]
+fn split_route_attempt<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    face: usize,
+    config: CharacteristicConfig,
+    census: &mut SeedCensus,
+) -> Option<Result<SeedSet, SeedFailure>> {
+    let depth = SPLIT_DEPTH.with(std::cell::Cell::get);
+    census.split_route_attempts += 1;
+    if depth >= SPLIT_ROUTE_MAX_DEPTH {
+        census.split_route_refused += 1;
+        return None;
+    }
+    let face_axis = face / 2;
+    // The split axis: the free axis (≠ j) of largest leaf-box extent; lowest
+    // index on ties. Never `xⱼ`.
+    let mut split_axis = usize::MAX;
+    let mut best_extent = f64::NEG_INFINITY;
+    for candidate in 0..4usize {
+        if candidate == face_axis {
+            continue;
+        }
+        let extent = cell[candidate][1] - cell[candidate][0];
+        if split_axis == usize::MAX || extent > best_extent {
+            best_extent = extent;
+            split_axis = candidate;
+        }
+    }
+    if split_axis == usize::MAX {
+        census.split_route_refused += 1;
+        return None;
+    }
+    let mid = 0.5 * (cell[split_axis][0] + cell[split_axis][1]);
+    if !(cell[split_axis][0] < mid && mid < cell[split_axis][1]) {
+        census.split_route_refused += 1;
+        return None;
+    }
+    let mut low = *cell;
+    let mut high = *cell;
+    low[split_axis][1] = mid;
+    high[split_axis][0] = mid;
+    // LP-TANGENT-ROUTE-1 child config: the split plane is a hard boundary, so a
+    // child's face free box cannot reach back across it and re-admit the
+    // neighbouring branch.
+    let child_config = CharacteristicConfig {
+        face_margin: 0.0,
+        ..config
+    };
+    census.split_children_seeded += 2;
+    census.split_route_max_depth = census.split_route_max_depth.max((depth + 1) as usize);
+    // The children are seeded through the UNCHANGED leaf path again: a child
+    // that still shows a tangential face recurses the same route, depth-capped,
+    // and only at the exhausted minimal child does the fold route run.
+    let low_result = SPLIT_DEPTH.with(|slot| {
+        slot.set(depth + 1);
+        let result = seed_pair_inner_impl(pair, &low, child_config);
+        slot.set(depth);
+        result
+    });
+    let high_result = SPLIT_DEPTH.with(|slot| {
+        slot.set(depth + 1);
+        let result = seed_pair_inner_impl(pair, &high, child_config);
+        slot.set(depth);
+        result
+    });
+    match (low_result, high_result) {
+        (Ok(low_set), Ok(high_set)) => {
+            // The consumer contract: the merged set keeps (i) child boundary
+            // seeds that lie on the ORIGINAL leaf's faces and (ii) child
+            // critical seeds; internal split-face crossings are dropped (they
+            // are interior points of `C`, not domain-boundary arc endpoints).
+            // The pair-level `uncovered_seed` check is the mechanical guard that
+            // nothing was lost.
+            let mut boundary: Vec<BoundarySeed> = Vec::new();
+            for seed in low_set.boundary.iter().chain(high_set.boundary.iter()) {
+                if !seed_lies_on_original_face(cell, seed) {
+                    continue;
+                }
+                if boundary
+                    .iter()
+                    .any(|existing| enclosures_intersect(&existing.domain, &seed.domain))
+                {
+                    continue;
+                }
+                boundary.push(seed.clone());
+            }
+            let mut critical: Vec<CriticalSeed> = Vec::new();
+            for seed in low_set.critical.iter().chain(high_set.critical.iter()) {
+                if critical
+                    .iter()
+                    .any(|existing| enclosures_intersect(&existing.domain, &seed.domain))
+                {
+                    continue;
+                }
+                critical.push(seed.clone());
+            }
+            accumulate_seed_census(census, &low_set.census);
+            accumulate_seed_census(census, &high_set.census);
+            census.boundary_seeds = boundary.len();
+            census.critical_seeds = critical.len();
+            census.split_route_certified += 1;
+            Some(Ok(SeedSet {
+                boundary,
+                critical,
+                census: *census,
+            }))
+        }
+        _ => {
+            census.split_route_refused += 1;
+            None
+        }
+    }
+}
+
+/// LP-TANGENT-ROUTE-3: whether a child boundary seed lies on the ORIGINAL
+/// leaf's face rather than on an internal split plane. A seed on the split plane
+/// touches the plane coordinate, not the original leaf boundary, so
+/// [`face_of_interval`] returns `None` on the seed's own face axis.
+fn seed_lies_on_original_face(cell: &Box4, seed: &BoundarySeed) -> bool {
+    let axis = seed.face / 2;
+    face_of_interval(cell, axis, &seed.domain).is_some()
 }
 
 /// LP-TANGENT-ROUTE-1: certifies the direction-pinned fold `Sⱼ = (F, τ*ⱼ)`.
@@ -2342,6 +2532,14 @@ fn seed_pair_inner_impl<P: CharacteristicPair>(
     census.ledger_unresolved = ledger_delta.unresolved;
     if let Some(face) = boundary.nontransverse {
         census.boundary_nontransverse = 1;
+        // LP-TANGENT-ROUTE-3: SUBDIVIDE FIRST, FOLD LAST, TYPED ON EXHAUSTION.
+        // The failing faces hold two close crossings (not folds); the standard
+        // subdivision move separates them and the ordinary face solve closes.
+        // The fold route (ROUTE-1/2, landed) demotes to the exhausted minimal
+        // child, where a TRUE fold's Krawczyk closes at the fine scale.
+        if let Some(result) = split_route_attempt(pair, cell, face, config, &mut census) {
+            return result;
+        }
         // LP-TANGENT-ROUTE-1: a tangential face arrival is a fold or a
         // singularity, not an automatic refusal. Certify the fold through the
         // direction-pinned square system and split the leaf along a transverse
@@ -3084,6 +3282,13 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.fold_propose_attempts += source.fold_propose_attempts;
     target.fold_propose_converged += source.fold_propose_converged;
     target.fold_propose_stagnation_fallbacks += source.fold_propose_stagnation_fallbacks;
+    target.split_route_attempts += source.split_route_attempts;
+    target.split_route_certified += source.split_route_certified;
+    target.split_route_refused += source.split_route_refused;
+    target.split_route_max_depth = target
+        .split_route_max_depth
+        .max(source.split_route_max_depth);
+    target.split_children_seeded += source.split_children_seeded;
     target.gate_max_depth = target.gate_max_depth.max(source.gate_max_depth);
     target.gate_smallest_width_bits = min_width_bits(
         target.gate_smallest_width_bits,
