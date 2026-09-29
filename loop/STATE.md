@@ -1,189 +1,226 @@
 # Autobuild loop - STATE
 
-Rewritten at session end 2026-09-27 for handoff. Read this file, then
-`loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD after
-handoff commits on integration/kernel-bg. Operator runner remains DISABLED
-(`loop/RUNNER_DISABLED`); the main session owns the loop. cargoq server is
-UP (restarted after a host reboot); **watchdog + heartbeat are DOWN** — all
-dispatches this session were manual, keep it that way until the board drains.
+Rewritten at session end 2026-09-27 (session 63, the flow-defect session)
+for handoff. Read this file, then `loop/ORCHESTRATOR.md`, then
+`python loop/slot_status.py`. HEAD after handoff commits on
+integration/kernel-bg. Operator runner remains DISABLED
+(`loop/RUNNER_DISABLED`); the main session owns the loop. cargoq server UP;
+watchdog + heartbeat still DOWN (consequence: the janitor's live-slot guard
+is BLIND — see traps). Slot 7 IDLE, no census running.
 
-### Session 62 (2026-09-26/27, the retarget session) - state at handoff
+### Session 63 (2026-09-27, the flow-defect session) - state at handoff
 
-**THE STORY OF THIS SESSION, in one paragraph.** The A-ladder (A2→A4W, five
-landings, ~3.2k deliverable LOC) landed complete and green but moved the
-measured wall ≈ zero — because PAR-1's stage table had already falsified the
-ladder's premise (the serial remainder is classify+flux, not integration) and
-the orchestrator kept the downstream sequence anyway. The retarget was forced
-by the full census + a diagnosis packet, which named the monocoque blocker as
-a ONE-CONSTANT budget issue. The next session's work is already sequenced by
-measured stage costs. THE DOCTRINE THIS BUYS: no packet dispatches without
-(1) a substrate audit (grep PACKETS.jsonl + LEDGER.jsonl for the domain
-FIRST — RATFLUX-1 was withdrawn pre-dispatch because M12/FHC-G1/RI1A-D had
-already landed its "new" machinery), and (2) falsifiers that are
-census-summary fields read against the stage table.
+**THE STORY OF THIS SESSION, in one paragraph.** The five-round
+"0% certification" stall on the monocoque row was solved, and the answer is
+a FLOW DEFECT, not a theory gap: the failing cut's 233-pair funnel is
+consumed by the release-only recursive certified gate (`gate_partitions=1`
+per pair, `sdi_calls=0`, both interior entries 0 — the dovetail/ψ_a
+machinery every prior fix targeted NEVER RUNS on this row); the gate's
+partitions resolve cleanly (no residual leaves; the door-level 141
+totality violations and the 9,720 E4 answers belong to OTHER funnel calls
+in the same model build — the row is several boolean ops and the door
+counters aggregate across them); and the pairs actually refuse at the
+LEAF level where a tangential face arrival triggered an immediate
+`BoundaryNontransverse` refusal that discarded the leaf's certified
+boundary roots, with the pair-level label hardcoded to
+`seed_direction_unresolved` — a misnomer that misdirected the entire
+diagnosis chain, including two rounds of this session's own analysis.
+Three instances of the proposer-starvation pattern (float proposers gated
+on the quotient-form polish whose cancellation floor exceeds its
+acceptance) were closed along the way. The repair chain
+TANGENT-ROUTE-1/2 landed the routing + cleared-form fold proposer; the
+final census shows the fold route LIVE (3,464 attempts, 433 stagnation
+fallbacks) but ZERO certifications — the failing faces hold TWO CLOSE
+CROSSINGS (near-tangency), not folds, so Sⱼ has no root there and the
+correct lever is dyadic subdivision + re-seed (ROUTE-3, authored spec
+below, NOT yet dispatched). THE DOCTRINE THIS BUYS: additive fixes
+without a trusted measurement path are noise; the audit discipline
+(read the live path, prove the counters, arithmetic-identity provenance,
+probe-armed censuses) is what converted five rounds of fog into one
+located seam.
 
-**LANDINGS THIS SESSION (all merged to integration/kernel-bg):**
-- TOPO-ATLAS-A2 (region witnessing) - merge b21d8892. witness_calls_total
-  10001→8678 (13% cut; NOT the predicted small-constant — same-patch-only
-  adjacency is the recorded degradation; cross-patch merging needs provenance,
-  see PROVENANCE_IDENTITY_THEORY).
-- TOPO-PAR-1 (funnel parallelism) - merge 962c801a. Determinism proven
-  bitwise (73 exact counter fields + refusal payload across thread counts).
-  COST MODEL FALSIFIED: cover 1.76s not 15-25s; serial remainder is
-  classify_point + clear_flux. Stop condition 2 fired (host contention;
-  walls ~2x inflated; counters unaffected).
-- TOPO-ATLAS-A3 (certified regular arc boxes + arrangement) - merge a68093ec.
-  Additive/inert; arc_boxes=0 in production (arming hook unwired → COMPOSE-1).
-- TOPO-ATLAS-A4 (exact flux reduction primitives) - merge 37c44c6e. T15
-  antiderivative over exact Rat, T18 tube envelope, T16 line integral, T23E
-  canonical sum, FluxReductionCensus. Production wiring deferred → A4W.
-- TOPO-ATLAS-A4W (stage-2 production wiring) - merge 71a7611c. Transverse-
-  split routing armed-by-certified-direction (inert until armed), stitched-arc
-  resolved path, E.2 exact-endpoint aggregation LANDED (the
-  LP-W4-BASELINE-REANCHOR class discharges here), SegBound gate. Fitness ≥5x
-  NOT_MEASURED honestly (census booked; transverse routing needs armed arcs).
-- LP-RATFLUX-DIAG-1 (first diagnosis-class packet) - merge 7f2a075b. Six-
-  stage stage-trace instrument + THE MONOCOQUE DIAGNOSIS: classification
-  (a) BUDGET — `VolumeOptions::max_cells` default 500000; the loft rows are
-  unit-weight (0/62496 non-unit, TOPO-PROBE-3) so the flux cascade reaches
-  the exact ConstantWeight stage; `RationalFluxInconclusive` unreachable on
-  the weight-hull path. kappa=0/0/0 is a hardcoded Budget::new(0,0,0)
-  (instrument defect). Fixture: max_cells 1000000 certifies.
-  Secondary latent: stage-6 reciprocal-power tail is not a typed gate for
-  genuinely rational carriers — A4S2 D.2a Hermite branch is the unlanded
-  candidate (booked alongside the §1 rows).
+**LANDINGS THIS SESSION (all merged to integration/kernel-bg, all
+adjudicated with merged-HEAD batteries GREEN):**
 
-**RUNNING AT HANDOFF:** LP-MONO-BUDGET-1 (slot 7, pid 31732, base 6e74bcc) —
-the budget fix: max_cells → 1M + the kappa display fix. Its census is THE
-twice-transferred acceptance criterion finally evaluating on a real row
-(admit within 600s or certified-different witness payload). Booked census:
-LP-MONO-BUDGET-1-CENSUS quiet-host.
+- LP-MONO-BUDGET-1 (merge 5ad0cb66) - max_cells 500k → 1M (the
+  fixture-proven constant) + the real-κ payload recording at the four
+  solver-budget gates (the hardcoded Budget::new(0,0,0) misdirection dies).
+  The booked census RAN: verdict refused, certified-different payload,
+  wall 105.8/62.2s (vs 231s pre-fix), κ 29,874/1M — the budget hypothesis
+  is falsified as the blocker.
+- LP-GATE-DIAG-1 (merge 388272b1) - the pair ledger + filter/fan-out/memo/
+  region instruments (additive, inert). Corpus readings: top-decile pair
+  wall 31.2% (no concentration), hull depth-0 settle 28.2%, fan-out max 13
+  vs m=1092, face-memo distinct 90.1% (FACE-MEMO demotion CONFIRMED),
+  no seam-suspect pairs (min net_gap 2.31).
+- LP-SEED-DIAG-2 (merge 57dbdcd4) - the three-hypothesis discriminator
+  (H-WIDTH/H-DISJOINT/H-GAUGE) + the fix-A preview ladder + classify.
+  Fixtures MEASURED for all three; corpus reading deferred (instruments
+  were null on the production path — see the trap).
+- LP-SEED-DIAG-3 (merge 81eb7772) - pre-containment probe records +
+  per-job origin fold. Worker survived a mid-flight janitor reclaim of
+  its live target (watchdog guard down) and cold-rebuilt.
+- LP-SEED-DIAG-4 (merge a001816e) - thread-independent atomic
+  discriminators (site/ok/flagoff), path counters (sdi_calls, entries,
+  gate_partitions), thread ids, origin inc/fold atomics.
+- LP-GATE-DIAG-5 (merge 80fe3232) - the gate-path instrument:
+  per-pair gate_diag line, totality-record dump, classify_residual_box
+  (the owner-corrected trichotomy probe).
+- LP-TANGENT-ROUTE-1 (merge ee02a96a) - the tangential-arrival flow
+  repair: the nontransverse site routes to fold certification
+  (Sⱼ=(F,τ*ⱼ) on the UNCLIPPED ε-inflated box) + transverse-axis split
+  (face_margin 0 = hard boundary) + V2 true-code propagation
+  (the hardcoded `seed_direction_unresolved` default DIES;
+  SeedCodeHistogram populates).
+- LP-TANGENT-ROUTE-2 (merge 9c7bba07) - the fold proposer runs on the
+  ClearedPair wrapper (cleared polynomial form; the quotient cancellation
+  floor sat above the 1e-14 acceptance — proposer starvation, third
+  instance) + polish_tracked best-iterate stagnation fallback
+  (the proposer cannot veto the judge).
 
-**THE MEASURED FRONTIER (census CENSUS-ROW.json, quiet host, 2 runs bitwise
-identical — this is the stage table to sequence against):**
-- Wall 231.0/208.3s, refusal SOLVER_BUDGET after full admission computation.
-- SERIAL stages: classify_point 41.7s (8678 witnesses × full-m-scan),
-  cell_flux 41.3s (42092 contact cells), is_clear 17.0s (59814 calls),
-  ranges_separate 17.06s (2,384,069 calls ≈ 7.2µs/op), restriction 16.8s,
-  cover 0.73s.
-- PARALLEL stage (E5 per-pair, 10-core): thread-sums face_us 204.9s (151,725
-  face-interval nodes), krawczyk_us 145.3s, dovetail_us 130.6s, newton_us
-  59.6s, hull_us 5.2s → ≈ 55s wall. Contraction is nearly free (0.04s).
-- arc_boxes = 0 (arming unwired); kappa display hardcoded; post-admission
-  stages NEVER MEASURED (integration ~256s extrapolation, arrangement,
-  output — first admission census is mandatory when MONO-BUDGET-1 lands).
-- Correctness rows: 9 green; 3 budget-blocked (the fix is running); ~6
-  rational-carrier rows (typed-gate gap, D.2a); ~19 named-carrier/attribute
-  rows; 2 cost-scaling.
+**THE DECIDING CENSUS (LP-TANGENT-ROUTE-2-CENSUS, 2 runs, walls 344s —
+up from 96s: the fold attempts cost ~250s of futile work):** fold route
+LIVE (3,464 attempts, 433 stagnation fallbacks) but `fold_propose_
+converged=0` and 0 certifications — because the failing faces hold TWO
+CLOSE CROSSINGS (near-tangency), NOT folds: Sⱼ has no root there and
+face Krawczyk fails at the gate's shallow box scale (gate_max_depth=3).
+The armed float probe reads 136/139 refused pairs with genuine contact
+zeros (residuals ~1e-13, conditioning ~3.4 — well-conditioned, regular
+points). Verdicts are now TRUE: 138 `boundary_nontransverse` + 1
+`seed_direction_unresolved` + 20 `projection` + 74 hull_excluded.
 
-**THE QUEUED WAVE (authored + registered, in dispatch order):**
-1. LP-MONO-BUDGET-1 — RUNNING (above).
-2. LP-PAR-2 — parallelize the witness/flux folds via the landed E.2
-   merge_partial_envelopes (the ordered-summation constraint is discharged).
-   Predicted: 83s serial → ~15-20s wall (4-6×), row wall ~165-180s (~25%).
-3. TOPO-ATLAS-COMPOSE-1 — **RESCOPE PENDING (packet text not yet edited):**
-   authoring theory said cross-patch merging + arming, but the substrate
-   audit found cross-patch merging has NO substrate (funnel rows are
-   anonymous; EntityId/provenance greps = 0). Rescope to ARMING ONLY
-   (certify_regular_arc has ZERO production callers; arm_certified_
-   arc_direction exists unused). Registry note already says arming-only.
-4. LP-PROV-1 — provenance identity (AUTHORIZATION READY: owner rulings R1-R5
-   recorded in PROVENANCE_IDENTITY_THEORY.md addendum — L3 self-seam schema
-   REQUIRED (revolves), extraction-time identity as projection-of-seam-output
-   with hard-fault EntityId consistency obligation, SourceEntityId vocabulary
-   decision owed, coincident-support-within-operand excluded by the seam
-   certificate not L1, open shells enforced twice, corpus fragmentation
-   check). Author after the extraction audit (map where non-box operands
-   become funnel rows; facade.rs may enter the write set).
-5. COMPOSE-2 — cross-patch merging, depends on PROV-1.
-6. LP-GATE-S1 — gate mechanicals (preconditioner reuse radius, de Casteljau
-   restriction discipline, cell-level candidate bitsets). Theory: the
-   adjudicated tube-architecture addendum in GATE_STAGE_RUNTIME_PROBLEM.md.
-7. BD-SPLIT-1 — split bd_bridge.rs (~28.6k lines, the ONLY owned 10k+ file;
-   characteristic.rs 8.9k is the next watch) into bridge/ concern modules,
-   verbatim-move + byte audit. Wave-boundary gated: dispatch only when no
-   in-flight packet holds bd_bridge.rs.
+**THE MEASURED FRONTIER (the failing cut, provenance:
+LP-TANGENT-ROUTE-2-CENSUS.json + the earlier censuses):**
 
-**THEORY PROGRAM STATE (filed + committed):**
-- docs/A4S2_EXTERNAL_THEORY_PROBLEMS.md + SOLUTIONS — the external solution
-  is ADJUDICATED ACCEPTED; it corrected FOUR orchestrator-spec errors (B.3
-  norm/block claim, B.5 infeasible box, D.3 spurious M_z, F-floor
-  conflation) and repaired two as-stated problems (E.2 per-step rounding is
-  order-dependent — counterexample verified; C smallest-index chart is not
-  refinement-stable → sticky rule). B+E+F complete = the three hardest A4s2
-  fixtures pre-made. The R₃ mixed-partial notation in G.1 needs fixing
-  before fixture encoding.
-- docs/GATE_STAGE_RUNTIME_PROBLEM.md — P-1..P-7 (the 162s gate cascade as
-  formal problems) + the adjudicated tube-architecture addendum (orthogonal-
-  frame tube marcher, SegBound as step controller, preconditioner reuse
-  radius lemma, bulk complement 𝓔 ⊎ 𝓣 ⊎ 𝓧 via blended-functional + tube-
-  normal shell certificates, admission-density ordering p_i/c_i, §12
-  covering lower bound N = Ω(∫ L_DF/σ_min ds) — no h⁻⁴). Composition with
-  the W packets mapped: CONTRACTION/RADIUS-SELECT/SCT-CONE/CERT-ATLAS/E5-PAR
-  compose (SCT-CONE promoted: the cone's cofactor direction IS the marching
-  frame); FACE-MEMO demoted (not removed); TOPO-LOCAL-C's retirement
-  partition IS the 𝓔 ⊎ 𝓣 ⊎ 𝓧 shape. Honest win estimate: stage A 162s →
-  ~20-40s in three packets (S1 mechanical, S2 additive exclusion
-  certificate, S3 architectural).
-- docs/PROVENANCE_IDENTITY_THEORY.md — the funnel identity theory + owner
-  rulings R1-R5 (normative addendum).
+- 233 candidate pairs: 74 hull-excluded, 159 funnel pairs → 20 certified
+  (boundary+interval routes), 139 refused (138 boundary_nontransverse +
+  1 seed_direction_unresolved per the NOW-TRUE codes), 20 projection
+  refusals on certified pairs (projection = gate 2, unattributed).
+- Pair-stage economics: flat (top decile 31%), no hot pairs, no
+  memoization headroom (90% distinct), no degeneracy (min net_gap 2.31),
+  pool utilization ~41%.
+- Row-level counter aggregation across the row's multiple funnel calls
+  remains an open accounting item (e4 9,720; totality 141 vs the cut's
+  own distribution).
 
-**TRAPS PAID THIS SESSION (in addition to the accumulated doctrine):**
-1. **Substrate audit before authoring, or a worker cycle dies.** RATFLUX-1
-   was authored, registered, and nearly dispatched to build machinery that
-   M12 + FHC-G1 + RI1A-D had landed weeks earlier. RULE: grep
-   PACKETS.jsonl + LEDGER.jsonl for the domain BEFORE writing the packet;
-   the BIE substrate-audit table is the template.
-2. **Anchor preflight format:** `grep -rcE` prints `path:count` (dir) and
-   can print it for files — three dispatch refusals this session. RULE:
-   single-file `grep -cE` only; re-derive every anchor by command at HEAD
-   before committing the packet.
-3. **Battery ordering:** the merged-HEAD battery must run AFTER the merge.
-   Running it at pre-merge HEAD gave a false RED (new_suite 101) and cost a
-   kill/restart. (Also: the first WMI spawn of the A3/A4W-era died silently
-   twice — if the log doesn't appear within ~30s, check the pid before
-   assuming it's queued.)
-4. **WMI-spawn before the script exists dies silently** (no log, no
-   process). Write the script, THEN spawn, then verify the log appeared.
-5. **changed=0 in slot_status means clean worktree, not empty diff.** A3's
-   real 760-insertion landing was nearly misread as a false LANDED claim.
-   Read the branch tip, not just the flag.
-6. **Slot branch names are reused across packets** (slot 7 showed
-   packet/LP-RATFLUX-1 while running LP-RATFLUX-DIAG-1). Check which branch
-   the finished commits actually sit on before merging.
-7. **Refusal-payload display is not data:** kappa=0/0/0 was hardcoded for
-   months and misdirected the monocoque diagnosis. The DIAG packet's
-   stage-trace is the instrument that fixed attribution. Payload fields are
-   claims; census counters are evidence.
-8. **Merging a packet branch whose write set includes loop/results/*.json
-   collides with the adjudicator's untracked copy** — remove the untracked
-   copy first (the worker commits the artifact itself when write_allow
-   includes it).
-9. **new_slot.py outlives the 120-180s tool timeout but completes** — check
-   the worktree branch before re-forking; double-fork risk.
-10. **Census LOOK_TRACE diags live in run.stderr_full inside the JSON, not
-    as JSON fields** — grep stderr_full for region_witness_diag /
-    arc_atlas_diag / flux_reduction_diag / cover_phase0_diag.
-11. **Host reboot kills machinery but not committed work:** cargoq server +
-    watchdog die; slots finish pre-crash stay FINISHED with clean worktrees;
-    leases litter slots (delete after confirming pids dead). Restart cargoq
-    manually; do NOT restart the watchdog while stale pids exist.
-12. **The uncommitted-spec class re-hit:** CONTACT_ATLAS_BUILD_SPEC.md held
-    an uncommitted 2026-09-25 rewrite while workers read the stale
-    committed version. Specs land committed BEFORE the packets that cite
-    them (re-learned; both specs landed in 596ab0bf).
+**THE QUEUED WAVE (authored specs below; dispatch order):**
 
-**HEALTH:** disk ~12.5 GB free (tight-ish; janitor owns reclaim), RAM ~5 GB
-free (the 0xC0000409 fmt abort fired once under pressure — solo re-run
-decides; ENOMEM floor unchanged), cargoq UP, watchdog/heartbeat DOWN,
-LP-W4-BASELINE-REANCHOR DISCHARGED (A4W's E.2 landing), D.2a Hermite branch
-booked (the §1 typed-gate gap), quiet-host censuses booked: MONO-BUDGET-1
-(running next), PAR-2, COMPOSE-1, GATE-S1, A4W (the ≥5x rule — note it
-cannot fire until arcs arm).
+1. **LP-TANGENT-ROUTE-3 (NEXT — to author first thing).** Design packet.
+   At the boundary_nontransverse site: dyadic-split the leaf and re-seed
+   children (bounded depth, seed-set merge, typed refusal on exhaustion)
+   — the standard subdivision cure that separates the two close
+   crossings; keep the fold route ONLY for probe-confirmed true
+   tangencies. Design decisions to write explicitly: (a) child-face
+   crossing semantics — how fine-scale crossings feed the decomposition
+   (READ the tracer/projection consumer contract first — the same
+   question as the gate-Resolved boundaries drop, which stays out of
+   scope until that read); (b) the discrimination order at the
+   tangential site (subdivide vs fold-certify vs typed — the fold-first
+   ordering cost 250s of futile wall; do not stack); (c) the
+   completeness/pairing argument (unique-critical-point + loop-freeness +
+   monotonicity per piece — owner-corrected; completeness ≠ connectivity).
+   NO new theory needed — assembly of landed theorems (shrinking-monotone
+   enclosures, Mourrain–Pavone separation, Morse decomposition, the
+   owner's pairing corrections) plus ONE reading task (the tracer
+   consumer contract).
+2. Post-ROUTE-3 census (LOOK_TRACE + LOOK_NEWTON_PROBE=1, cancel OFF):
+   the wall either falls or the remaining refusals carry true codes that
+   name the next layer.
+3. **Projection attribution** (0-for-20 on certified pairs): the second
+   gate; the tracer consumer contract read (1a) doubles as its prep.
+4. **Integration/arrangement**: first real execution once pairs admit
+   (~256s extrapolation meets reality).
+5. CERT-1 (registered) is SUPERSEDED in its current form — its design
+   targets the dovetail/ψ_a machinery and the leaf-scale fold route; the
+   surviving pieces (never-gate-the-judge-on-the-proposer; cleared-form
+   proposers) already landed via ROUTE-1/2. Retarget or withdraw at
+   ROUTE-3's adjudication.
+6. Deferred runtime items: gate-Resolved boundary merge (needs 1a),
+   parent-bit wiring (incremental de Casteljau; the origin telemetry is
+   landed and the baseline from_parent=0 recorded), PAR-2 (fold
+   parallelism ~25% wall), BD-SPLIT-1, pool-utilization attribution.
 
-**THE PROCESS CORRECTION (owner-directed, this session's legacy):**
-instrumentation-first sequencing. The stage table above is the ordering
-authority; every packet's falsifiers must be census-summary fields; a
-diagnosis packet (cheap, attribution-with-self-check) precedes any fix
-packet whose target stage is merely suspected. The A-ladder ran downstream
-for five packets against a known-falsified premise — do not repeat it.
+**THEORY PROGRAM STATE:** `docs/SEED_BOTTLENECK_THEORY.md` (5df01dd6 +
+5536b454 + d41906aa) — §1-7 the formal pipeline theory, the five-round
+anomaly sequence, the fix program (owner-corrected ranking: monotonicity
+first with the pairing gap stated; exclusion second with the honest
+preconditioner caveat — without it the cleared hull degenerates to the
+polynomial hull; a-posteriori point certification demoted unless a
+consumer is stated; never gate the judge on the proposer); §8 the
+tangential-arrival defect formal statement (V1 evidence discarding, V2
+verdict mislabeling, V3 telemetry invisibility; the split-along-
+transverse-axis repair; the fold/singularity case split — "degenerate
+cusp" is the wrong term: where τ* ≠ 0, C is smooth, so a degenerate
+critical point of xⱼ|_C is flat/higher-order tangency; cusps belong to
+the singular-point case); §9 open items.
+
+**TRAPS PAID THIS SESSION (added to the accumulated doctrine):**
+
+1. **Anchor derivation must use the authoritative tool.** A
+   case-insensitive stand-in over-counted an anchor (10 vs 6); the
+   dispatch preflight caught it. `grep -cE` only, re-derived at HEAD.
+2. **Fixtures cannot validate release-only paths.** Two instrument
+   generations passed every fixture while reading zeros on the corpus:
+   the corpus takes the `cfg(not(test))` SCT recursive-gate route that
+   no fixture executes. Instruments must be exercised on the measured
+   configuration or they are decoration.
+3. **Thread-local telemetry reads zeros under data parallelism.**
+   Worker-thread increments are invisible to coordinator drains; every
+   census struct needs the PAR-1 per-job delta fold. Found twice
+   (GateDiagCensus origin; the seed probe ledger), fixed by per-job
+   folds.
+4. **A counter's absence from door output is a finding.**
+   `boundary_nontransverse` folded but never rendered; the leading
+   refusal class was unobservable for weeks.
+5. **Verdict labels are claims.** The pair-level
+   `seed_direction_unresolved` was a hardcoded else-branch default that
+   mislabeled leaf-level failures and misdirected the whole chain. True
+   codes now propagate (V2).
+6. **Population conflation.** 141 (door-level totality violations,
+   several funnel calls) vs 139 (the failing cut's refusals) — always
+   state which population a before/after number refers to.
+7. **Arithmetic-identity provenance.** 33,480 = 465×8×9 (float starts,
+   not certification attempts) and 18,958 = cover_work_spent — the
+   identities catch stale-carried numbers cheaply.
+8. **The janitor is blind while the watchdog is down.** It reclaimed a
+   LIVE slot's target mid-battery (the worker cold-rebuilt and survived).
+   Never run `janitor.py ensure` with workers live, or restart the
+   watchdog first.
+9. **Killed workers leave orphaned children.** Killing the cmd wrapper
+   left the worker's opencode.exe agent alive, holding events.jsonl and
+   blocking the slot reset. Kill the process TREE, confirm every pid,
+   then reset.
+10. **Cargoq DLL churn (exit 3221225781 = 0xC0000135 STATUS_DLL_NOT_FOUND)
+    during target churn is environmental.** The worker's rebuild-rerun
+    loop is the correct response; do not misread it as a correctness
+    failure.
+11. **Anchors: ERE escaping matters.** `point_in_domain..&root, cell.`
+    matches nothing (double-counted paren); use `\(...\)` literally.
+12. **Proposer starvation is a pattern, not an accident.** Three
+    instances (face arm, interior route, fold route): every float
+    proposer must run on the cleared form with a rounding-scale
+    acceptance, and the judge must run on the best iterate regardless.
+13. **Wall-clock regression on a refusal path is a smell, not a cost.**
+    TANGENT-ROUTE-2's wall rose 96→344s because the fold route burned
+    3,464 futile attempts — the reading that the attempts were
+    structurally inapplicable came from the probes, not the timer.
+
+**HEALTH:** disk ~24 GB free (post-janitor; see trap 8 before running it
+again), RAM unchanged (the 0xC0000409/ENOMEM floor — run batteries
+serially), cargoq UP, watchdog/heartbeat DOWN, runner DISABLED, main
+session owns the loop. Slot 7 IDLE and clean. The mojibake packet-file
+corruption (LP-PAR-2.md / LP-GATE-S1.md) was restored early in the
+session; working tree is clean except runtime logs.
+
+**THE PROCESS CORRECTION (this session's legacy):** the additive trap.
+Five rounds landed correct implementations of fixes aimed at paths the
+row never executes; each round's fixtures validated its own addition
+while the measured pipeline stayed byte-identical. The corrected loop
+discipline: (1) trust no counter until its provenance is proven
+(arithmetic identities); (2) validate instruments on the measured
+configuration; (3) before ANY fix packet, walk the live path line-by-line
+and reconcile every measured contradiction — a contradiction between two
+trusted counters is a bug in the model of the flow, and finding it is
+the work; (4) subtractive audits (reading, deletion, relabeling) are
+first-class fixes — the biggest defect of the session was found by
+deleting an assumption, not by adding a certificate.
