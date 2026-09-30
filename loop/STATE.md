@@ -199,6 +199,18 @@ pre-existing `atlas_integrate_fold::two_cluster_union` failure. The
 session process note stands: warm builds and verifies never run in a
 foreground tool call — spawn detached, poll.
 
+**TRAP PAID OVERNIGHT (session 64 → 65): a packet that lets the worker
+invent a RESULT status token feeds the operator an unlandable RESULT.**
+LP-FLUX-MEMO-1's worker wrote
+`status: LANDED_FIXTURES_GREEN_CENSUS_BOOKED`; the operator's
+landable-status list is closed (`done` etc.), so it correctly ESCALATED
+for 15 static cycles instead of forcing a landing — the charter worked
+exactly as designed and the wave still stalled, on vocabulary. The wave
+lost ~7 h of wall to it. Remedy landed: the queued packets (CAND-1,
+ARM-1) pin `status: "done"` verbatim in done-when 3. Rule for every
+future packet: the done-when NAMES the exact RESULT status string the
+operator can land, or the packet must say the main session adjudicates.
+
 ### Session 63 (2026-09-27, the flow-defect session) - state at handoff
 
 **THE STORY OF THIS SESSION, in one paragraph.** The five-round

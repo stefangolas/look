@@ -99,9 +99,12 @@ driver's 2-run determinism bar green.
    are byte-identical (equal-or-grown iron rule); (vi) determinism:
    repeated runs identical.
 3. RESULT.json at the worktree root. COMMIT BEFORE writing RESULT.json.
-   All cargo invocations go through the queue (the `cargo` on PATH IS
-   the queue shim). Do not invoke cargo by absolute path; do not unset
-   the shim. Write RESULT.json at the WORKTREE ROOT, not loop/results/.
+   The RESULT.json `"status"` field MUST be exactly `"done"` (lowercase)
+   — the operator's landable-status list is closed; a custom token
+   stalls the overnight loop. All cargo invocations go through the
+   queue (the `cargo` on PATH IS the queue shim). Do not invoke cargo
+   by absolute path; do not unset the shim. Write RESULT.json at the
+   WORKTREE ROOT, not loop/results/.
 
 ```yaml
 id:          LP-FLUX-CAND-1
