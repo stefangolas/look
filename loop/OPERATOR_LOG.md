@@ -14109,3 +14109,51 @@ Leaving: slot 2 RUNNING (2N2R2, pid 10788); RI1B landed (HEAD 2b584591); RI1C-BO
   LP-FLUX-CAND-1 / LP-FLUX-ARM-1; flip LP-MONO-BUDGET-1 to DONE to release
   the DIAG/SEED chain; re-scope LP-PAR-2 / LP-GATE-S1; decide LP-ADM-2E.
 
+## [operator 2026-09-30T06:06Z] cycle (HEAD 31b27c05)
+
+- HEALTH (step 1): `slot_status` 0 RUNNING / 8 FINISHED / 3 IDLE. cargoq
+  ping {ok:true, queued:0, running:false}. Heartbeat exactly ONE (pid
+  35404; the second regex match was this cycle's own query process).
+  Watchdog DOWN (0 processes; known per AWAY_MODE 2026-09-29). Disk 15.7
+  GiB free (>15); RAM 4.5 GB free (>3). MAIN_SESSION_ACTIVE absent.
+- LAND (step 2): none. slot 0 LP-ADM-2E status "done" + merge-tree CLEAN
+  (exit 0), but RESULT stop_conditions corpus_construct FIRED (honest
+  envelope wall both rows; done-when construct acceptance UNMET) ->
+  design-class, no-land. slot 1 TOPO-LOCAL-M1 status DONE but merge-tree
+  exit 1 (conflicts) + registry SUPERSEDED by landed TOPO-LOCAL-M12 ->
+  no-land. slot 7 LP-FLUX-MEMO-1 f842b0f1 not an ancestor; status
+  LANDED_FIXTURES_GREEN_CENSUS_BOOKED not in LANDABLE_STATUSES -> no-land
+  (carried human decision); merge-tree CLEAN (exit 0). slots 2/3/4
+  non-landable tokens; slots 5/8 + 6/10 commits are ancestors (landed).
+  No merge, no RESULT filed, no ledger row, no registry flip.
+- UNBLOCK (step 3): none. 0 live workers; no QUESTION; no APIError 402.
+  IDLE slots 6/9/10 are landed residue (3cac6230 / 17aaadfe / 191093a5 all
+  ancestors; slot 9 worktree GONE) -> no reset/re-dispatch.
+- REGISTRY HYGIENE (step 4): read-only. check_registry 566 good / 0 bad.
+  27 BLOCKED rows have all needs landed, each with an explicit
+  AUTHORED/BOOKED/BOOKED-BLOCKED/registered hold -> no safe mechanical
+  flip. Anchor-failers NOT re-measured: FHC-G16 (A1 48 vs 71, A2 1 vs 2)
+  is count-drift only, and deciding whether the grown count still scopes
+  the packet is semantic; LP-PAR-2 / LP-GATE-S1 (merge_partial_envelopes /
+  krawczyk / contract_square4 / FaceKey gone) are structure-gone re-scopes;
+  RG-23 / RG-9 / CORPUS-WAVE-3 have NO packet .md -> authoring/close, out
+  of scope. All escalated, none rewritten.
+- DISPATCH (step 5): `python loop/dispatch_ready.py --dry-run` then the
+  real `--max-workers=4` -> dispatched 0; workers ~0/4. Only anchor-failers
+  and dependency-blocked rows (DIAG/SEED chain behind stale-READY
+  LP-MONO-BUDGET-1; CAND-1/ARM-1 behind MEMO-1; BD-SPLIT-1 behind
+  LP-PAR-2/LP-GATE-S1). No warm-build failure (no exit 101 / 0xc0000409).
+- STATE (step 6): replaced the [operator 2026-09-30T05:40Z] volatile block
+  with this cycle's measured [operator 2026-09-30T06:06Z] block. Traps/
+  history untouched.
+- REPORT (step 7): this entry. Committed the three loop deliverables.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, heartbeat/
+  watchdog/cargoq scripts, AWAY_MODE, or the pre-existing untracked tree.
+- ESCALATIONS this cycle: no NEW judgment item; appended the carried
+  LP-FLUX-MEMO-1 land decision, the LP-ADM-2E land-or-close decision, the
+  TOPO-LOCAL-M1 supersession, the stale-READY rows, the anchor re-scopes,
+  and FHC-G16's count-drift note.
+- Leaving: HEAD 31b27c05 + this bookkeeping commit; 0 live workers; 0
+  dispatches; heartbeat pid 35404; disk 15.7 GiB / RAM 4.5 GB free.
+
