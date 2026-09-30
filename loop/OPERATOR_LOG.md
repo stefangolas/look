@@ -14927,3 +14927,64 @@ Leaving: slot 2 RUNNING (2N2R2, pid 10788); RI1B landed (HEAD 2b584591); RI1C-BO
 - Note for the next operator: the main session landed MEMO-1 and released
   the lock; CAND-1 + ARM-1 are now building. Watch for the first landing
   and its adjudication; watch disk. The 15-static-cycle stall is OVER.
+2026-09-30 ~08:20 local - MAIN SESSION DECISION on the CAND-1/ARM-1 parallel-dispatch escalation: both workers stay RUNNING (accidental wave; both forked base 80410cb2). Rationale: the two diffs are semantically orthogonal (CAND-1: GlobalCell.live + the is_clear consult sites; ARM-1: GlobalCell.transverse_count + the refine pop site + the producer), and killing in-flight work costs more than the integration seam. Integration order when both FINISH: (1) merge LP-FLUX-CAND-1 first (bit-identity bar: refinements + certificates must equal the pre-packet run), then (2) merge LP-FLUX-ARM-1 and run its scoped battery (schedule-only posture: refinements are EXPECTED to change; its bars are fixture-bracket validity + ARM/pre-ARM overlap + 2-run determinism). Expect a textual conflict in GlobalCell's field list and the refine loop - that is an AMENDMENT to the owning worker's diff resolved at integration, not a redispatch. Operators: do NOT kill either worker, do NOT merge either branch while both are live; log and escalate anything else. If only ONE has finished, land it per the standing bars and let the other continue.
+
+## [operator 2026-09-30T12:38Z] cycle 17 - wave still moving (CAND-1 suite green; ARM-1 iterating); health RED on disk AND RAM
+
+- HEALTH (step 1): cargoq UP (ping {ok:true, queued:1, running:true};
+  server.log shows RAM-aware HOLD/RELEASE - it held a job at 2.86 GB).
+  Heartbeat exactly ONE (pid 35404; my counting query self-matches,
+  excluded). Watchdog UP as a self-relaunched PAIR (pid 32988 parent ->
+  pid 14424 child; watchdog.lock = 14424); janitor guard expected live but
+  the operator did NOT run janitor with workers live (trap 8). Disk C:
+  5.06 GiB free - BELOW the 15 GB goal and FALLING ~0.1 GB/min (live slot
+  targets 6 = 1.94 GB, 7 = 1.62 GB; loop/target-shared 13.54 GB; idle
+  repo-root ./target 3.96 GB) -> ESCALATED. RAM 2.82 GB free - BELOW the
+  3 GB floor under the two concurrent builds -> ESCALATED.
+  MAIN_SESSION_ACTIVE absent.
+- BOARD: 2 LIVE workers PROGRESSING (slot 6 LP-FLUX-ARM-1, slot 7
+  LP-FLUX-CAND-1; both WAITING_CARGO, events fresh). cargoq server.log:
+  slot 7 `cargo test lp_flux_cand1` exit=0 (327s); slot 6 `cargo test
+  lp_flux_arm1` exit=101 (764s, 657s) then a `--profile quick ...
+  probe_tolerances` retry (own fixtures, not stuck). No RESULT.json yet
+  from either. 8 FINISHED (slots 0-5,8); slot 9 IDLE; slot 10 stale (its
+  pid 3332 is msedge.exe - a reused PID, not a worker). HEAD 5bf9335d.
+- LAND (step 2): 0. Ancestry re-verified: 668b5c0e/17aaadfe/0d15d5e0/
+  80410cb2/5ad0cb66/191093a5 ARE ancestors of HEAD; 539c9891 (slot 0) and
+  4de89a6a (slot 1) are NOT. slot0 status "done" BUT corpus_construct
+  FIRED -> no-land; slot1 DONE but merge CONFLICTS + SUPERSEDED -> no-land;
+  slot2 WITHDRAWN; slot3 DONE_WITH_RECORDED_FAILED_FITNESS; slot4
+  LOCAL_GREEN; slot5 MECHANISM_LANDED_CENSUS_PENDING; slot8
+  ALREADY_LANDED_REVERIFIED. Nothing newly landable.
+- UNBLOCK (step 3): no stuck worker. Slots 6/7 live and progressing (did
+  NOT kill either; main-session decision 08:20 local pinned). Slots 9/10
+  stale over landed commits (registry-DONE, do-not-redispatch). No
+  QUESTION / APIError 402 / no-RESULT-and-no-commit case found.
+- REGISTRY HYGIENE (step 4): read-only, no flips. check_registry 566 good
+  ids / 0 bad. Stale-READY chain (7 rows) unchanged - fixing needs
+  PACKETS.jsonl edits (outside the three-file allowlist) -> carried.
+  Anchor-failers now shadowed by the RUNNING write-set clash (see step 5);
+  no mechanically-fixable lint/anchor failure surfaced.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0
+  (slots: 11, 1 dispatcher-counted running, 1 free); it listed only the
+  write-set clashes with the RUNNING bd_bridge.rs rows (RG-23, RG-9,
+  FHC-G16, CORPUS-WAVE-3, LP-PAR-2, LP-GATE-S1) + the stale-READY
+  dependency chain (LP-GATE-DIAG-1, LP-SEED-DIAG-2/3/4, LP-ORIGIN-EMIT-1,
+  LP-GATE-DIAG-5, LP-SEED-CERT-1, BD-SPLIT-1). No warm-build exit 101 /
+  0xc0000409.
+- STATE (step 6): rewrote the [operator 2026-09-30T12:12Z] volatile block
+  to this cycle's measured [operator 2026-09-30T12:38Z] block (HEAD
+  5bf9335d; 2 live + 8 FINISHED + 1 IDLE + slot10 stale; disk 5.06 GiB /
+  RAM 2.82 GB; CAND-1 suite green, ARM-1 iterating; health RED on both
+  disk and RAM). Traps/Session-63/64 history untouched.
+- REPORT (step 7): this entry + the 17th-cycle escalation entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, repo-root
+  ./target, heartbeat/watchdog/cargoq scripts, AWAY_MODE, or the
+  pre-existing untracked tree. Commit only the three allowlisted loop
+  deliverables.
+- Note for the next operator: no landing/dispatch was mechanically
+  available. The wave (CAND-1/ARM-1) is the only motion; watch for the
+  first RESULT + landing and for DISK/RAM (both below floor - if a warm
+  build fails 101/0xc0000409, only then clean that slots target per the
+  charters RAM-zone rule). Escalations stand.

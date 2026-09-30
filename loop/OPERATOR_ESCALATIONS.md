@@ -4685,3 +4685,60 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
   (MEMO-1 landed at 11:40Z). This operator cycle produced 0 landings and 0
   dispatches because none were mechanically available at measurement time;
   the bound workers (CAND-1/ARM-1) are the wave now.
+2026-09-30 ~08:20 local - MAIN SESSION DECISION on the CAND-1/ARM-1 parallel-dispatch escalation: both workers stay RUNNING (accidental wave; both forked base 80410cb2). Rationale: the two diffs are semantically orthogonal (CAND-1: GlobalCell.live + the is_clear consult sites; ARM-1: GlobalCell.transverse_count + the refine pop site + the producer), and killing in-flight work costs more than the integration seam. Integration order when both FINISH: (1) merge LP-FLUX-CAND-1 first (bit-identity bar: refinements + certificates must equal the pre-packet run), then (2) merge LP-FLUX-ARM-1 and run its scoped battery (schedule-only posture: refinements are EXPECTED to change; its bars are fixture-bracket validity + ARM/pre-ARM overlap + 2-run determinism). Expect a textual conflict in GlobalCell's field list and the refine loop - that is an AMENDMENT to the owning worker's diff resolved at integration, not a redispatch. Operators: do NOT kill either worker, do NOT merge either branch while both are live; log and escalate anything else. If only ONE has finished, land it per the standing bars and let the other continue.
+
+## [operator 2026-09-30T12:38Z] cycle 17 escalations
+
+- DISK + RAM BOTH BELOW FLOOR WHILE THE FLUX WAVE BUILDS (NEW/URGENT).
+  Disk C: 5.06 GiB free (goal >15 GB), falling ~0.1 GB/min across this
+  cycle (6.8 -> 5.06 GiB since 08:27 local per loop/watchdog.log). RAM:
+  2.82 GB free (floor >3 GB); cargoq is already holding jobs ("HOLD free
+  RAM 2.86 GB, commit headroom 12.6%"). The two live builds (slot 6 target
+  1.94 GB, slot 7 target 1.62 GB) are the consumers; the owner's intent was
+  SERIALIZED dispatch but both run in parallel. The watchdog warns every
+  60s it "would reclaim" the slots 6/7 targets but declines because workers
+  are live. The operator did NOT reclaim (no MAY for target deletion; must
+  not touch live workers/their targets) and did NOT kill either worker
+  (main-session decision 08:20 local). LOW-RISK RECLAIM AVAILABLE for a
+  human/main session: repo-root target (C:\Users\stefa\look\target, 3.96
+  GB) is DOCUMENTED-UNUSED for verification (STATE: merged-HEAD checks MUST
+  use loop\target-shared, NOT ./target) -> safe delete frees ~4 GB;
+  loop\target-shared (13.54 GB) is the WARM verify target - clean only when
+  cool/idle (it forces a cold rebuild). START FROM:
+  `Get-ChildItem C:\Users\stefa\look\target,C:\Users\stefa\look\loop\target-shared | Measure-Object -Property Length -Sum`;
+  loop/watchdog.log. If disk hits 0 the live wave dies (build exit 101 /
+  0xc0000409).
+- CAND-1 + ARM-1 PARALLEL-DISPATCH DEVIATION (CARRIED, main-session
+  adjudicated). Both stay RUNNING; integration order pinned (CAND-1 first,
+  bit-identity bar; then ARM-1, schedule-only bar). Operators: do NOT kill
+  either, do NOT merge while both live. START FROM: ESCALATIONS entry
+  "2026-09-30 ~08:20 local - MAIN SESSION DECISION".
+- STALE-READY CHAIN (CARRIED, bookkeeping). 7 ids have an ACCEPTED ledger
+  entry + ancestor merge + no `landed <sha>` marker, so `dispatch_ready`
+  blocks LP-SEED-CERT-1 and every downstream row: LP-MONO-BUDGET-1
+  (5ad0cb66), LP-GATE-DIAG-1 (388272b1), LP-SEED-DIAG-2 (57dbdcd4),
+  LP-ORIGIN-EMIT-1 (0b8f38d9), LP-SEED-DIAG-3 (81eb7772, row DUPLICATED),
+  LP-SEED-DIAG-4 (a001816e), LP-GATE-DIAG-5 (80fe3232). PACKETS.jsonl is
+  outside the operator's three-file allowlist -> operator cannot fix. START
+  FROM: `python loop/dispatch_ready.py --max-workers=4`;
+  `loop/check_writeset.py annotate_registry`; loop/PACKETS.jsonl.
+- SLOT 0 LP-ADM-2E-WITNESSES-REGION-FLUX (CARRIED). RESULT status "done"
+  and NOT an ancestor, but `stop_conditions.corpus_construct` FIRED (honest
+  envelope wall, not a typed refusal) -> done-when construct acceptance
+  UNMET = design-class judgment. Needs owner/orchestrator adjudication or a
+  re-scope. START FROM: loop/slots/0/wt/RESULT.json (stop_conditions +
+  corpus_measurement); `git merge-base --is-ancestor 539c9891 HEAD`.
+- TOPO-LOCAL-M1 SUPERSESSION (CARRIED). Status DONE, not an ancestor,
+  merge-tree CONFLICTS (bd_bridge.rs) AND registry SUPERSEDED by landed
+  TOPO-LOCAL-M12 -> no merge. Needs orchestrator close/flip. START FROM:
+  `git merge-tree HEAD packet/TOPO-LOCAL-M1`; loop/PACKETS.jsonl.
+- CARRIED anchor re-scope (H-8 semantic; now shadowed by the running
+  write-set clash): LP-PAR-2, LP-GATE-S1, RG-9, RG-23, CORPUS-WAVE-3
+  (packet .md files ABSENT), FHC-G16 (A1 71 vs 48, A2 2 vs 1). Author the
+  packet or close the registry row.
+- CARRIED stale-READY rows (bookkeeping): TOPO-WITNESS-W2 status READY
+  although 668b5c0e is an ancestor (census pending; do-not-redispatch);
+  PACKETS.jsonl holds two READY LP-SEED-DIAG-3 rows.
+- CARRIED (low severity): watchdog UP now but as a self-relaunched PAIR
+  (pid 32988 parent -> pid 14424 child); heartbeat exactly ONE (pid 35404);
+  MAIN_SESSION_ACTIVE absent.
