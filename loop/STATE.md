@@ -1,40 +1,38 @@
 # Autobuild loop - STATE
 
-[operator 2026-09-30T06:06Z] Read this file, then `loop/ORCHESTRATOR.md`,
+[operator 2026-09-30T06:28Z] Read this file, then `loop/ORCHESTRATOR.md`,
 then `python loop/slot_status.py`. HEAD on integration/kernel-bg:
-31b27c05 at entry (the 05:40Z operator commit). WHERE WE ARE: the operator
+52a0d54b at entry (the 06:06Z operator commit). WHERE WE ARE: the operator
 runner is ACTIVE; the main-session lock is ABSENT; ZERO workers live (8
 FINISHED + 3 IDLE; cargoq ping {ok:true, queued:0, running:false}); 3 free
 slots. NO LANDING THIS CYCLE: every FINISHED slot re-verified non-landable
-by command. Slot 0 LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT status "done"
-(a landable token) and `git merge-tree --write-tree HEAD
-packet/LP-ADM-2E-WITNESSES-REGION-FLUX` exit 0 (CLEAN), BUT the RESULT's
-stop_conditions record `corpus_construct` FIRED as an honest envelope wall
-on both target rows (done_when.corpus_door_probe construct acceptance
-UNMET) -> design-class judgment, no-land (carried). Slot 1 TOPO-LOCAL-M1:
-status DONE (landable token) but `git merge-tree --write-tree HEAD
-packet/TOPO-LOCAL-M1` exit 1 (CONFLICTS) and the registry note is
-SUPERSEDED by the landed TOPO-LOCAL-M12 -> no-land. Slot 2 LP-DIAG-5
-WITHDRAWN (=base, no work). Slot 3 TOPO-E4-ENTRY
-DONE_WITH_RECORDED_FAILED_FITNESS, registry SUPERSEDED. Slot 4
-TOPO-A12-ROLLE LOCAL_GREEN, registry SUPERSEDED. Slot 5 TOPO-WITNESS-W2
-668b5c0e IS an ancestor (landed; registry READY stale). Slot 7
-LP-FLUX-MEMO-1 (commit f842b0f1, base 34e75d62) remains the one unlanded
-FINISHED worker; RESULT status LANDED_FIXTURES_GREEN_CENSUS_BOOKED is
-neither `done` nor `done_with_recorded_adaptation`
-(loop/dispatch_ready.py LANDABLE_STATUSES) -> carried; a one-word human
-land decision releases LP-FLUX-CAND-1 + LP-FLUX-ARM-1. `git merge-tree
---write-tree HEAD packet/LP-FLUX-MEMO-1` exit 0 (CLEAN). Slot 8
-LP-MONO-BUDGET-1 ALREADY_LANDED_REVERIFIED (merge 5ad0cb66 IS an ancestor;
-registry READY stale). Slots 6/10 IDLE with landed commits (3cac6230 /
-17aaadfe are ancestors); slot 9 IDLE and its worktree is GONE
-(loop/slots/9/wt absent), LP-L3-SIGN-TEST registry-DONE (LANDED 191093a5)
--> no reset/re-dispatch.
+by command (identical to the 05:15-06:06Z cycles; the board is STATIC -
+no worker has run since MEMO-1 finished). Slot 0
+LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT status "done" (a landable token)
+and merge-tree CLEAN, BUT the RESULT's stop_conditions record
+`corpus_construct` FIRED as an honest envelope wall on both target rows
+(done_when construct acceptance UNMET) -> design-class judgment, no-land
+(carried). Slot 1 TOPO-LOCAL-M1: status DONE (landable token) but
+merge-tree CONFLICTS and the registry note is SUPERSEDED by the landed
+TOPO-LOCAL-M12 -> no-land. Slot 2 LP-DIAG-5 WITHDRAWN (=base, no work).
+Slot 3 TOPO-E4-ENTRY DONE_WITH_RECORDED_FAILED_FITNESS, registry
+SUPERSEDED. Slot 4 TOPO-A12-ROLLE LOCAL_GREEN, registry SUPERSEDED. Slot 5
+TOPO-WITNESS-W2 668b5c0e IS an ancestor (landed; registry READY stale).
+Slot 7 LP-FLUX-MEMO-1 (commit f842b0f1, base 34e75d62) remains the one
+unlanded FINISHED worker; RESULT status
+LANDED_FIXTURES_GREEN_CENSUS_BOOKED is neither `done` nor
+`done_with_recorded_adaptation` (loop/dispatch_ready.py LANDABLE_STATUSES)
+-> carried; a one-word human land decision releases LP-FLUX-CAND-1 +
+LP-FLUX-ARM-1. merge-tree CLEAN. Slot 8 LP-MONO-BUDGET-1
+ALREADY_LANDED_REVERIFIED (merge 5ad0cb66 IS an ancestor; registry READY
+stale). Slots 6/10 IDLE with landed commits (3cac6230 / 17aaadfe are
+ancestors); slot 9 IDLE and its worktree is GONE (loop/slots/9/wt absent),
+LP-L3-SIGN-TEST registry-DONE (LANDED 191093a5) -> no reset/re-dispatch.
 STATE OF THE MACHINE, AS LEFT: cargoq UP (ping ok, queued 0); heartbeat
 UP exactly ONE (pid 35404); watchdog DOWN (0 processes; known per AWAY_MODE
 2026-09-29) -> janitor live-slot guard blind, harmless with no workers
 live. Disk C: 15.7 GiB free (above the 15 GB goal; no janitor run this
-cycle). RAM 4.5 GB free (above 3 GB). Dispatch 0 this cycle:
+cycle). RAM 4.4 GB free (above 3 GB). Dispatch 0 this cycle:
 `dispatch_ready --dry-run` and --max-workers=4 both dispatched 0, listing
 only anchor-failers (RG-23-CERTIFIED-ENTRY-WIRING,
 RG-9-REFLECT-SOLID-PRODUCTION, CORPUS-WAVE-3-EXTRACTION [their packet .md
@@ -44,15 +42,17 @@ merge_partial_envelopes gone], LP-GATE-S1 [fn krawczyk / fn contract_square4
 / FaceKey gone]) and dependency-blocked rows (LP-GATE-DIAG-1 -> SEED-DIAG
 chain on the stale-READY LP-MONO-BUDGET-1; LP-FLUX-CAND-1/ARM-1 on MEMO-1;
 BD-SPLIT-1 on LP-PAR-2/LP-GATE-S1). No warm-build exit 101 / 0xc0000409.
-Registry: check_registry 566 good ids / 0 bad. 27 BLOCKED rows have all
-needs landed but every one carries an explicit
-AUTHORED/BOOKED/BOOKED-BLOCKED/registered hold -> no safe mechanical flip.
-NO registry flips: the stale-READY LP-MONO-BUDGET-1 (merge 5ad0cb66) /
-TOPO-WITNESS-W2 (ancestor 668b5c0e) are human/orchestrator bookkeeping ->
-carried. Anchor-failers NOT rewritten: FHC-G16's is the only count-drift
-(the rest are structure-gone re-scopes); whether a grown refusal count
-still scopes the packet is semantic -> escalated, not re-measured (packet
-files are outside the three operator files).
+Registry: check_registry 566 good ids / 0 bad. Registry scan (this cycle):
+DONE 414, READY 89, BLOCKED 45, BOOKED 9, SUPERSEDED 7, WITHDRAWN 2; the 45
+BLOCKED split into 20 with all needs landed (each an explicit
+AUTHORED/BOOKED/HELD hold) + 25 needs-empty (each BOOKED/OWNER_BLOCKED/
+registered hold) -> no safe mechanical flip. NO registry flips: the
+stale-READY LP-MONO-BUDGET-1 (merge 5ad0cb66) / TOPO-WITNESS-W2 (ancestor
+668b5c0e) are human/orchestrator bookkeeping -> carried. Anchor-failers NOT
+rewritten: FHC-G16's is the only count-drift (the rest are structure-gone
+re-scopes); whether a grown refusal count still scopes the packet is
+semantic -> escalated, not re-measured (packet files are outside the three
+operator files).
 Next affordance: a HUMAN flips LP-FLUX-MEMO-1 to DONE (or confirms
 its status = done_with_recorded_adaptation) and lands f842b0f1, then
 LP-FLUX-CAND-1, then LP-FLUX-ARM-1 dispatch; also flip LP-MONO-BUDGET-1 to
