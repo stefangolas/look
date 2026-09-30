@@ -55,12 +55,23 @@ next wall:**
    unmoved wall; certificates + `refinements` bit-identical is the PASS
    BAR. Adjudication identity: `refinements` MUST equal the pre-packet
    run's at the same options.
-5. **BOOKED NEXT: LP-FLUX-ARM-1** — arm the A4W transverse split by
-   wiring a certified-direction producer on the volume side (the seed-
-   side A3 arc certification does not reach the volume scheduler; the
-   producer wiring is the design task). Attacks the refinement COUNT
-   (~5-50x potential). Then candidates: contact-candidate inheritance,
-   parallelize the integrate loop (TOPO-PAR-1 pattern), heap+sum rider.
+5. **BOOKED + AUTHORED, OVERNIGHT WAVE (operator loop empowered):**
+   after MEMO-1 lands: **LP-FLUX-CAND-1** (candidate-set inheritance;
+   parent-certified separation = child-certified separation via de
+   Casteljau hull containment; BIT-IDENTICAL pass bar; the heap rider
+   audited and DEMOTED — ~1% and it would break bit-identity) and
+   **LP-FLUX-ARM-1** (arm the dead A4W arc direction: per-task certified
+   arc samples via the PatchCharPair adapter + seed_pair +
+   cofactor_tangent_point, consumed directly at the refine pop site with
+   a 4-then-isotropic staleness guard; SCHEDULE-ONLY posture —
+   refinements are EXPECTED to change, ~5-25x count lever; the pass bar
+   is fixture-bracket validity + ARM/pre-ARM overlap + determinism, NOT
+   bit-identity). Both write bd_bridge.rs — the dispatcher serializes
+   them; expect them to alternate with adjudications through the night.
+   Registered at e9dee432. Still unauthored: parallelize-the-integrate
+   (needs a deterministic batch-round design first — round-based
+   top-K-by-width refinement preserves determinism; author next session),
+   projection attribution, the deferred list below.
 
 **ATTRIBUTION NOTE:** an unstripped release build (temp profile override)
 was made for the RIP-sampler campaign; the attribution run DIED in a
