@@ -1,12 +1,118 @@
 # Autobuild loop - STATE
 
-Rewritten at session end 2026-09-27 (session 63, the flow-defect session)
-for handoff. Read this file, then `loop/ORCHESTRATOR.md`, then
-`python loop/slot_status.py`. HEAD after handoff commits on
-integration/kernel-bg. Operator runner remains DISABLED
-(`loop/RUNNER_DISABLED`); the main session owns the loop. cargoq server UP;
-watchdog + heartbeat still DOWN (consequence: the janitor's live-slot guard
-is BLIND — see traps). Slot 7 IDLE, no census running.
+Updated 2026-09-29 (session 64, mid-session). Read this file, then
+`loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD on
+integration/kernel-bg: 4de481c4 (the ROUTE-3 registration). Operator runner
+remains DISABLED (`loop/RUNNER_DISABLED`); the main session owns the loop.
+cargoq server UP; watchdog + heartbeat still DOWN (consequence: the
+janitor's live-slot guard is BLIND — see traps).
+
+### Session 64 (2026-09-29, in progress) - state
+
+**THE WAVE THIS SESSION — the frontier moved, then the audit named the
+next wall:**
+
+1. **LP-TANGENT-ROUTE-3 LANDED** (attempt 0001, commit 58539b86, merge
+   118c0911, bookkeeping 4b5bae77). Battery GREEN (route3 93/93,
+   route1 90/90, route2 92/92, fmt/check/clippy clean). The one qtest
+   failure, `atlas_integrate_fold::two_cluster_union_decomposes_and_sums`
+   (union volume 17 vs 16), was REPRODUCED at pre-merge HEAD 4de481c4 —
+   pre-existing, outside the write set, BOOKED for its own dispatch; do
+   not treat it as a regression.
+2. **The deciding census (LP-TANGENT-ROUTE-3-CENSUS, 600s cap): verdict
+   `ceiling` = PROGRESS.** `seed_certified` verdicts 168 (was 20
+   certified in the whole ROUTE-2 census); seed stage 82.5s on the first
+   funnel call; fold proposals collapsed 3,464 → 1,288 (0 converged —
+   the demoted last-resort site); the row now runs PAST the seed
+   refusals into projection and stitch/refine — the integration stages
+   that had NEVER executed on a real row. Both runs hit the cap mid-
+   refine, so the door-level counter dump (split_route_*, fold_route_*)
+   never rendered — the counters exist; the runs were killed. A 3600s
+   re-run was dispatched and then KILLED by owner direction (run faster
+   on the tortuous steps instead).
+3. **The audited new wall (line-level, this session): the certified
+   boolean-volume flux scheduler** `integrate_patches_global`
+   (bd_bridge.rs ~18823), reached via `_boolean → _kernel_facts`:
+   single-threaded best-first refine loop, 26k+ refinements ~3.8ms each.
+   Ranked hot spots: (i) EVERY `q_has_contact_ranged` node re-derives
+   `sub_net` — a full de Casteljau from the ROOT net into fresh Vecs —
+   for the same (patch, cell) pairs millions of times per boolean op
+   (`from_parent` telemetry = 0 everywhere; separation_depth 14,
+   SEPARATION_BOX_CAP 4096); (ii) the contact band refines ISOTROPICALLY
+   because the A4W arc-direction arm (`arm_certified_arc_direction`,
+   ~17807) has ZERO callers — dead-armed machinery, so band cell count
+   grows by area, not arc length; (iii) clear-child witness/region path;
+   (iv) the O(queue) pop-scan + bracket re-sum is ~1% (initially
+   over-ranked; the audit demoted it).
+4. **LP-FLUX-MEMO-1 DISPATCHED** (slot 7 RUNNING, attempt 0001, base
+   34e75d6, pid at dispatch 28288): the audited #1 cost, as a pure
+   per-run MEMO of `sub_net`/`sub_weight_net` keyed by (patch identity,
+   cell bits) — bit-identical BY CONSTRUCTION, deliberately NOT the
+   incremental parent-bit path (no last-ulp re-ordering question).
+   Install/clear per integrate call (face-memo guard pattern; pointer
+   keys unsound across ops). Cost model: ≥90% hit rate, is_clear_ns
+   down 3-10x, refine wall down 1.5-3x; falsified by low hit rate or an
+   unmoved wall; certificates + `refinements` bit-identical is the PASS
+   BAR. Adjudication identity: `refinements` MUST equal the pre-packet
+   run's at the same options.
+5. **BOOKED NEXT: LP-FLUX-ARM-1** — arm the A4W transverse split by
+   wiring a certified-direction producer on the volume side (the seed-
+   side A3 arc certification does not reach the volume scheduler; the
+   producer wiring is the design task). Attacks the refinement COUNT
+   (~5-50x potential). Then candidates: contact-candidate inheritance,
+   parallelize the integrate loop (TOPO-PAR-1 pattern), heap+sum rider.
+
+**ATTRIBUTION NOTE:** an unstripped release build (temp profile override)
+was made for the RIP-sampler campaign; the attribution run DIED in a
+memory/paging crunch (0x800705AF, 0.5 GB disk) with no samples; the
+janitor reclaimed 22.1 GB and the profile override was REVERTED (never
+committed). The staged unstripped pyd survives in TEMP for a later
+symbolization pass. Recorded numbers remain stripped-release only.
+
+**THE 1a READING (done, restated):** the tracer consumer contract
+(tangent_tube.rs ~1228-1335) — boundary seeds spawn one-direction traces
+keyed by (axis, side), critical seeds two-direction, every seed must be
+covered by some slab reach or typed `uncovered_seed`; the tracer knows
+nothing about leaves. It pre-made ROUTE-3's merge semantics and doubles
+as the projection-attribution prep.
+
+- **Consumer contract (tangent_tube.rs `project_pair_tubes`, ~1228-1335):**
+  every boundary seed spawns `continue_trace` with
+  `SeedKind::Boundary { axis: face/2, side: face % 2 }` — a ONE-direction
+  march inward; every critical seed a two-direction march
+  (`SeedKind::Interior`); every seed point must lie on SOME trace's slab
+  reach or the pair refuses typed `uncovered_seed` (line ~1304). The
+  tracer knows NOTHING about leaves — it consumes certified points of C in
+  pair-domain coordinates.
+- **Decision (a), pre-made:** internal split-face crossings are DROPPED
+  from the merged seed set (interior points of C, covered by traces from
+  the real seeds; `uncovered_seed` is the mechanical backstop); merged set
+  = original-face boundary seeds + critical seeds, deduped; children run
+  `face_margin: 0`.
+- **Decision (b), pre-made:** at the `boundary.nontransverse` site
+  (characteristic.rs ~2343) SUBDIVIDE FIRST — dyadic split along the
+  largest FREE axis of the tangential face (never xⱼ: the face xⱼ=c is
+  retained by one child, so an xⱼ-split cannot separate two crossings
+  lying on that face); children re-seeded through the unchanged
+  `seed_pair_inner_impl`, depth cap 3. The fold route demotes to the
+  exhausted-minimal-child LAST resort, where a true fold's Krawczyk closes
+  (the census failure was the coarse box scale, not the mathematics).
+  Exhaustion keeps the typed refusal.
+- **Decision (c), pre-made:** completeness claimed (every original-face
+  crossing + every interior critical point certified); PAIRING IS NOT
+  claimed (owner-corrected §8.3(3): per-piece monotonicity + loop-freeness
+  + unique critical point at the consumer).
+
+**STILL DEFERRED (unchanged substance):** projection attribution
+(0-for-20; the consumer-contract read is its prep); gate-Resolved
+boundary merge (unblocked — the 1a read is done); parent-bit incremental
+de Casteljau wiring (the MEMO packet deliberately does NOT take it; the
+`from_parent` telemetry stays); PAR-2, BD-SPLIT-1, pool-utilization
+attribution, row-level counter aggregation (e4 9,720 / totality 141
+across several funnel calls); CERT-1 retarget-or-withdraw; the
+pre-existing `atlas_integrate_fold::two_cluster_union` failure. The
+session process note stands: warm builds and verifies never run in a
+foreground tool call — spawn detached, poll.
 
 ### Session 63 (2026-09-27, the flow-defect session) - state at handoff
 
@@ -103,9 +209,11 @@ LP-TANGENT-ROUTE-2-CENSUS.json + the earlier censuses):**
   remains an open accounting item (e4 9,720; totality 141 vs the cut's
   own distribution).
 
-**THE QUEUED WAVE (authored specs below; dispatch order):**
+**THE QUEUED WAVE (authored specs below; dispatch order — superseded by
+session 64's section above for items 1-2; kept for the reasoning):**
 
-1. **LP-TANGENT-ROUTE-3 (NEXT — to author first thing).** Design packet.
+1. **LP-TANGENT-ROUTE-3 (DISPATCHED session 64 — see the session-64
+   section; packet at loop/packets/LP-TANGENT-ROUTE-3.md).** Design packet.
    At the boundary_nontransverse site: dyadic-split the leaf and re-seed
    children (bounded depth, seed-set merge, typed refusal on exhaustion)
    — the standard subdivision cure that separates the two close
