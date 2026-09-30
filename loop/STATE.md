@@ -198,6 +198,48 @@ ARM-1) pin `status: "done"` verbatim in done-when 3. Rule for every
 future packet: the done-when NAMES the exact RESULT status string the
 operator can land, or the packet must say the main session adjudicates.
 
+### Session 65 audit (2026-09-30) — the H-probe results and the post-audit wave
+
+**The correctness/units audit resolved all four open hypotheses:**
+- **H1 (populations):** the three conflicting certification counts were
+  three different populations — `seed_certified_pairs=84` (pairs whose
+  seed stage returned Ok; all certified-DISJOINT), `0 certified` (my
+  grep artifact: `verdict=(\w+:\w+)` missed plain `transversal`), `168`
+  (per-leaf gate-diag). NO WAVE REGRESSION: pre/post-wave seed outcomes
+  identical (75 die-hards + 84 disjoint, both eras).
+- **H2 (units):** `pair_wall_us` is a COMPLETION TIMESTAMP
+  (`micros_since(run_start)`, bd_bridge:24041), not a duration.
+- **H3:** ARM-1's producer certified ZERO samples on the corpus (0
+  `flux_arm_diag` lines; refine count 28k unchanged) — falsified on the
+  corpus despite green fixtures (the coarse-box-scale lesson again).
+- **H5 (the 4,064s seed mystery): ANSWERED by live RIP sampling** (two
+  batches, unstripped pyd, 553+700 in-module samples): >60% of in-module
+  CPU is `membership::blossom` + `sub_net` + the heap-allocator cluster
+  — the seed-side hull machinery runs `sub_net`→`blossom` UNMEMOIZED
+  (MEMO-1's guard covers only `integrate_patches_global`), per call,
+  from root, into fresh Vecs. The remaining ~96% of thread samples are
+  foreign (wait/interpreter) — pair elapsed is queue-inflated on top.
+- **H6 (new flow defect):** 84 of 233 pairs are CERTIFIED DISJOINT
+  (net_gap 9-15, empty seed sets, leaves exclusion-certified) and then
+  refuse typed `refused:projection` (NoTrace) — they must CLOSE as
+  curve-free. Pre-existing, not wave-caused.
+- **H7:** ROUTE-3's split/fold counters still don't render in the door
+  dump (`mirror_seed_census` gap) — the corpus split-route behavior
+  remains unobservable.
+
+**THE POST-AUDIT WAVE (both dispatch-ready, registered 55300a51):**
+- **LP-FLUX-MEMO-2** (slot 0, dispatched by the operator): widen the net
+  memo to the per-op funnel entry (nesting-idempotent install) +
+  allocation-light `sub_net_into`. BIT-IDENTITY pass bar. Falsifier:
+  seed-phase `net_memo_diag` traffic must be non-zero outside the
+  integrate window.
+- **LP-SEED-CLOSE-1** (queued behind MEMO-2): certified-disjoint pairs
+  close as `certified:curve_free` gated on the mechanical predicate
+  (every leaf exclusion-certified); `refused:projection` 84 → ~0.
+- Still open after this wave: ARM-2 (producer at contact-cover scale —
+  ARM-1's corpus falsification), the `E_UNSUPPORTED_ENVELOPE` facade
+  attribution (not started), the H7 rendering gap.
+
 ### Session 63 (2026-09-27, the flow-defect session) - state at handoff
 
 **THE STORY OF THIS SESSION, in one paragraph.** The five-round
