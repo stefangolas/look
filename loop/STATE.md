@@ -1,12 +1,12 @@
 # Autobuild loop - STATE
 
-[operator 2026-09-30T09:19Z] Read this file, then `loop/ORCHESTRATOR.md`,
+[operator 2026-09-30T09:44Z] Read this file, then `loop/ORCHESTRATOR.md`,
 then `python loop/slot_status.py`. HEAD on integration/kernel-bg:
-c22310a9 at entry (the 08:56Z operator commit; unchanged this cycle). WHERE
+03d3c35a at entry (the 09:19Z operator commit; unchanged this cycle). WHERE
 WE ARE: the operator runner is ACTIVE (RUNNER_DISABLED present); the
 main-session lock is ABSENT;
 ZERO workers live (8 FINISHED + 3 IDLE; cargoq ping {ok:true, queued:0,
-running:false}); 3 free slots. NO LANDING THIS CYCLE (the 11th static cycle;
+running:false}); 3 free slots. NO LANDING THIS CYCLE (the 12th static cycle;
 the board is unchanged since MEMO-1 finished): every FINISHED slot
 re-verified non-landable by command. Slot 0
 LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT status "done" (a landable token)
@@ -23,12 +23,15 @@ TOPO-WITNESS-W2 MECHANISM_LANDED_CENSUS_PENDING; 668b5c0e IS an ancestor
 (landed; registry READY stale). Slot 7 LP-FLUX-MEMO-1 (commit f842b0f1,
 base 34e75d62) remains the one unlanded FINISHED worker; RESULT status
 LANDED_FIXTURES_GREEN_CENSUS_BOOKED is neither `done` nor
-`done_with_recorded_adaptation` (loop/dispatch_ready.py LANDABLE_STATUSES)
--> carried; f842b0f1 is NOT an ancestor; merge-tree CLEAN (exit 0); a
-one-word human land decision releases LP-FLUX-CAND-1 + LP-FLUX-ARM-1. Slot 8
+`done_with_recorded_adaptation` (loop/dispatch_ready.py LANDABLE_STATUSES);
+done_when item `census_booked` is explicitly "NOT RUN in this worker
+environment" -> adjudication is semantic, carried; f842b0f1 is NOT an
+ancestor; merge-tree CLEAN (exit 0); a one-word human land decision releases
+LP-FLUX-CAND-1 + LP-FLUX-ARM-1. Slot 8
 LP-MONO-BUDGET-1 ALREADY_LANDED_REVERIFIED (merge 5ad0cb66 IS an ancestor;
 registry READY stale). Slots 6/10 IDLE with landed commits (3cac6230 /
-17aaadfe are ancestors); slot 9 IDLE and its worktree is GONE
+17aaadfe are ancestors) and dead workers (pids 10936 / 3332); slot 9 IDLE,
+worker dead (pid 588) and its worktree is GONE
 (loop/slots/9/wt absent), LP-L3-SIGN-TEST registry-DONE (LANDED 191093a5)
 -> no reset/re-dispatch.
 THE STALE-READY CHAIN (the single thing blocking dispatch; unchanged this
@@ -44,14 +47,14 @@ releases LP-SEED-CERT-1 (the only genuinely-unlanded dependent: needs
 LP-SEED-DIAG-2 + LP-ORIGIN-EMIT-1). The reconciler is documented
 (loop/check_writeset.py annotate_registry: append a DONE row with note
 `landed <merge>`); the operator did NOT run it (APPENDING registry rows
-for prior landings is not in the enumerated step-2/step-4 mechanical set)
--> ESCALATED, not edited.
+for prior landings is not in the enumerated step-2/step-4 mechanical set, and
+PACKETS.jsonl is outside the three-file operator allowlist) -> ESCALATED.
 STATE OF THE MACHINE, AS LEFT: cargoq UP (ping ok, queued 0, running
 false); heartbeat UP exactly ONE (pid 35404; no double-heartbeat this
 cycle); watchdog DOWN (0 processes; known per AWAY_MODE 2026-09-29) ->
 janitor live-slot guard blind, harmless with no workers live. Disk C:
-15.82 GiB free at exit (above the 15 GB goal; no janitor run this cycle).
-RAM 4.69 GB free (above 3 GB). Dispatch 0 this cycle: `dispatch_ready
+16.14 GiB free at exit (above the 15 GB goal; no janitor run this cycle).
+RAM 4.43 GB free (above 3 GB). Dispatch 0 this cycle: `dispatch_ready
 --max-workers=4` dispatched 0, listing only anchor-failers
 (RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION,
 CORPUS-WAVE-3-EXTRACTION [their packet .md files are ABSENT from
@@ -63,8 +66,10 @@ stale-READY chain above; LP-FLUX-CAND-1/ARM-1 on MEMO-1; BD-SPLIT-1 on
 LP-PAR-2/LP-GATE-S1). No warm-build exit 101 / 0xc0000409. Registry:
 check_registry 566 good ids / 0 bad; 45 BLOCKED rows re-checked, none
 flippable (all carry explicit OWNER_BLOCKED / SUPERSEDED / BOOKED /
-AUTHORED holds). NO registry flips and NO anchor rewrites this cycle
-(anchor-failers are H-8 semantic stops).
+AUTHORED holds in the registry note; `dispatchable` only dispatches READY).
+NO registry flips and NO anchor rewrites this cycle (anchor-failers are H-8
+semantic stops: packet absent / named structures gone / a narrowed class's
+own bare count).
 Next affordance: a HUMAN/ORCHESTRATOR appends the 7 `landed <merge>`
 registry rows above (releases LP-SEED-CERT-1), flips LP-FLUX-MEMO-1 to
 DONE (or confirms done_with_recorded_adaptation) and lands f842b0f1
