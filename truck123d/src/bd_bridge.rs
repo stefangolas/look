@@ -5811,6 +5811,7 @@ fn reset_cache_counters() {
     self::membership::reset_region_witness_census();
     self::membership::reset_flux_reduction_census();
     self::membership::reset_net_memo_census();
+    self::membership::reset_cand_inherit_census();
     self::membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
@@ -16951,6 +16952,108 @@ pub mod membership {
         super::look_trace(&format_net_memo_diag(&net_memo_census()));
     }
 
+    /// LP-FLUX-CAND-1: the run-level live-candidate inheritance counters.
+    /// `integrate_patches_global` inherits the parent residual's live candidate
+    /// set down the refine tree instead of rescanning the full root set at
+    /// every child.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct CandInheritCensus {
+        /// The candidate-scan work the pre-packet full-rescan schedule would
+        /// spend: the root candidate-set size summed over every residual
+        /// consultation (each seed contact plus every child consultation).
+        pub cand_live_root_total: u64,
+        /// The candidate tests avoided by consulting the inherited live set
+        /// instead of rescanning the full root candidate set.
+        pub cand_scans_saved: u64,
+        /// Child consultations skipped entirely because the inherited live set
+        /// was empty (the child is certified clear with no consultation).
+        pub cand_consults_skipped_clear: u64,
+    }
+
+    thread_local! {
+        /// LP-FLUX-CAND-1: the run-level live-inheritance counters.
+        static CAND_INHERIT_CENSUS: RefCell<CandInheritCensus> =
+            const { RefCell::new(CandInheritCensus {
+                cand_live_root_total: 0,
+                cand_scans_saved: 0,
+                cand_consults_skipped_clear: 0,
+            }) };
+        /// LP-FLUX-CAND-1: the test-visible off switch. When cleared, the
+        /// refine loop consults the full root candidate set exactly as the
+        /// pre-packet schedule did. The certificates are bit-identical either
+        /// way (the packet's PASS BAR); the switch exists only so a fixture can
+        /// prove it. Defaults to the inheritance armed.
+        static CAND_INHERIT_ENABLED: Cell<bool> = const { Cell::new(true) };
+    }
+
+    /// LP-FLUX-CAND-1: resets the run-level live-inheritance counters.
+    pub fn reset_cand_inherit_census() {
+        CAND_INHERIT_CENSUS.with(|cell| *cell.borrow_mut() = CandInheritCensus::default());
+    }
+
+    /// LP-FLUX-CAND-1: the current run's live-inheritance counters.
+    pub fn cand_inherit_census() -> CandInheritCensus {
+        CAND_INHERIT_CENSUS.with(|cell| *cell.borrow())
+    }
+
+    /// LP-FLUX-CAND-1: arms/clears the test-visible inheritance off switch.
+    pub fn set_cand_inherit_enabled(enabled: bool) {
+        CAND_INHERIT_ENABLED.with(|cell| cell.set(enabled));
+    }
+
+    /// LP-FLUX-CAND-1: the off-switch state.
+    pub fn cand_inherit_enabled() -> bool {
+        CAND_INHERIT_ENABLED.with(Cell::get)
+    }
+
+    /// LP-FLUX-CAND-1: records the pre-packet root-scan work of `count`
+    /// candidates for one residual consultation.
+    fn cand_inherit_record_root_total(count: usize) {
+        CAND_INHERIT_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.cand_live_root_total = census.cand_live_root_total.saturating_add(count as u64);
+        });
+    }
+
+    /// LP-FLUX-CAND-1: records `count` avoided candidate tests.
+    fn cand_inherit_record_saved(count: usize) {
+        CAND_INHERIT_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.cand_scans_saved = census.cand_scans_saved.saturating_add(count as u64);
+        });
+    }
+
+    /// LP-FLUX-CAND-1: records one child consultation skipped on an empty
+    /// inherited live set.
+    fn cand_inherit_record_skipped_clear() {
+        CAND_INHERIT_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.cand_consults_skipped_clear =
+                census.cand_consults_skipped_clear.saturating_add(1);
+        });
+    }
+
+    /// LP-FLUX-CAND-1: renders the live-inheritance counters as the
+    /// `cand_inherit_diag` trace body.
+    pub fn format_cand_inherit_diag(census: &CandInheritCensus) -> String {
+        format!(
+            "cand_inherit_diag cand_live_root_total={} cand_scans_saved={} cand_consults_skipped_clear={}",
+            census.cand_live_root_total,
+            census.cand_scans_saved,
+            census.cand_consults_skipped_clear
+        )
+    }
+
+    /// LP-FLUX-CAND-1: emits the run-level live-inheritance counters at the
+    /// integrate end (LOOK_TRACE only; the bd_facts door dump renders them
+    /// again).
+    pub fn emit_cand_inherit_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_cand_inherit_diag(&cand_inherit_census()));
+    }
+
     /// The exact child control net of `patch` over `cell` (the parent net for
     /// the unit cell). The Bernstein convex-hull property makes its component
     /// hull the tight certified enclosure of the patch image over the cell.
@@ -17484,6 +17587,48 @@ pub mod membership {
                 }
             }
             Ok(true)
+        })();
+        phase0_mut(|census| {
+            census.is_clear_ns = census
+                .is_clear_ns
+                .saturating_add(started.elapsed().as_nanos() as u64);
+            census.is_clear_calls = census.is_clear_calls.saturating_add(1);
+        });
+        outcome
+    }
+
+    /// LP-FLUX-CAND-1: [`is_clear_candidates`] that also reports the candidate
+    /// indices NOT certified separated during this consultation, in ascending
+    /// candidate-index order. The scan (`control_range` once, then the same
+    /// `q_has_contact_ranged` loop) and the early return on first contact are
+    /// identical to [`is_clear_candidates`], so the returned boolean is
+    /// bit-identical; the `still_live` tail (the first contact and every
+    /// untested candidate after it) is what the refine loop inherits, because
+    /// the monotonicity fact certifies every candidate dropped before that
+    /// contact separated for every descendant cell too. A candidate outside
+    /// `others` is skipped defensively, exactly as in [`is_clear_candidates`].
+    pub fn is_clear_candidates_inherit(
+        p: &Patch,
+        pc: &ParamCell,
+        others: &[Patch],
+        candidates: &[u32],
+        separation_depth: u32,
+    ) -> Result<(bool, Vec<u32>), MembershipRefusal> {
+        let started = std::time::Instant::now();
+        let outcome = (|| -> Result<(bool, Vec<u32>), MembershipRefusal> {
+            let (alo, ahi) = control_range(p, pc);
+            let pdiam = pc.diameter();
+            let mut still_live: Vec<u32> = Vec::new();
+            for (offset, &index) in candidates.iter().enumerate() {
+                let Some(q) = others.get(index as usize) else {
+                    continue;
+                };
+                if q_has_contact_ranged(alo, ahi, pdiam, q, separation_depth)? {
+                    still_live.extend_from_slice(&candidates[offset..]);
+                    return Ok((false, still_live));
+                }
+            }
+            Ok((true, still_live))
         })();
         phase0_mut(|census| {
             census.is_clear_ns = census
@@ -19473,6 +19618,14 @@ pub mod membership {
         lo: f64,
         hi: f64,
         id: u64,
+        /// LP-FLUX-CAND-1: the candidate indices (into the task's `others`)
+        /// NOT certified separated during this cell's own consultation, in
+        /// ascending candidate-index order. A child consults only this
+        /// inherited live set; an empty one certifies the child clear with no
+        /// consultation at all. A parent-certified separation is a
+        /// child-certified separation (the child control hull is contained in
+        /// the parent's), so dropping these never changes a boolean.
+        live: Vec<u32>,
     }
 
     impl GlobalCell {
@@ -19524,15 +19677,33 @@ pub mod membership {
         for (index, task) in tasks.iter().enumerate() {
             stats.cover_cells += task.cover.len();
             let seed = ParamCell::unit();
-            if !task.cover.iter().any(|c| c.intersects(&seed))
-                || is_clear_candidates(
+            // LP-FLUX-CAND-1: the seeding consultation runs the full root
+            // candidate set `C(unit)` and, on contact, records the seed
+            // residual's live set from what the scan learned. With the
+            // inheritance disarmed this is exactly the pre-packet
+            // `is_clear_candidates` path (and the residual's live set is unused).
+            let (seed_cleared, seed_live) = if cand_inherit_enabled() {
+                let root: Vec<u32> = task.candidates.iter().map(|&c| c as u32).collect();
+                is_clear_candidates_inherit(
                     task.patch,
                     &seed,
                     task.others,
-                    &task.candidates,
+                    &root,
                     options.separation_depth,
                 )?
-            {
+            } else {
+                (
+                    is_clear_candidates(
+                        task.patch,
+                        &seed,
+                        task.others,
+                        &task.candidates,
+                        options.separation_depth,
+                    )?,
+                    Vec::new(),
+                )
+            };
+            if !task.cover.iter().any(|c| c.intersects(&seed)) || seed_cleared {
                 let (lo, hi) = region_cache_clear_flux(
                     task.patch,
                     &seed,
@@ -19546,6 +19717,7 @@ pub mod membership {
                 stats.clear_cells += 1;
             } else {
                 let (lo, hi) = contact_bracket(task.patch, &seed);
+                cand_inherit_record_root_total(task.candidates.len());
                 queue.push(GlobalCell {
                     task: index,
                     cell: seed,
@@ -19553,6 +19725,7 @@ pub mod membership {
                     lo,
                     hi,
                     id: next_id,
+                    live: seed_live,
                 });
                 next_id += 1;
             }
@@ -19626,15 +19799,61 @@ pub mod membership {
             let (c0, c1) = item.cell.refine(certified_arc_direction());
             let task = &tasks[item.task];
             for child in [c0, c1] {
-                if !task.cover.iter().any(|c| c.intersects(&child))
-                    || is_clear_candidates(
+                // LP-FLUX-CAND-1: the cover check is unchanged and still
+                // short-circuits the consultation entirely.
+                if !task.cover.iter().any(|c| c.intersects(&child)) {
+                    let (clo, chi) = region_cache_clear_flux(
                         task.patch,
                         &child,
-                        task.others,
-                        &task.candidates,
-                        options.separation_depth,
-                    )?
-                {
+                        &mut region_caches[item.task],
+                        task.others_rows,
+                        options,
+                        admit_rational,
+                    )?;
+                    exact_lo += clo;
+                    exact_hi += chi;
+                    stats.clear_cells += 1;
+                    continue;
+                }
+                // LP-FLUX-CAND-1: the child consults ONLY the inherited live
+                // set. The monotonicity fact (a parent-certified separation is
+                // a child-certified separation) makes the boolean identical to
+                // a full root rescan; the child's own live set is the (smaller
+                // or equal) suffix the sibling returns. An empty inherited live
+                // set certifies the child clear with no consultation at all.
+                // With the inheritance disarmed this is the pre-packet
+                // full-rescan path verbatim.
+                cand_inherit_record_root_total(task.candidates.len());
+                let (cleared, child_live) = if cand_inherit_enabled() {
+                    if item.live.is_empty() {
+                        cand_inherit_record_skipped_clear();
+                        cand_inherit_record_saved(task.candidates.len());
+                        (true, Vec::new())
+                    } else {
+                        cand_inherit_record_saved(
+                            task.candidates.len().saturating_sub(item.live.len()),
+                        );
+                        is_clear_candidates_inherit(
+                            task.patch,
+                            &child,
+                            task.others,
+                            &item.live,
+                            options.separation_depth,
+                        )?
+                    }
+                } else {
+                    (
+                        is_clear_candidates(
+                            task.patch,
+                            &child,
+                            task.others,
+                            &task.candidates,
+                            options.separation_depth,
+                        )?,
+                        Vec::new(),
+                    )
+                };
+                if cleared {
                     let (clo, chi) = region_cache_clear_flux(
                         task.patch,
                         &child,
@@ -19655,6 +19874,7 @@ pub mod membership {
                         lo: clo,
                         hi: chi,
                         id: next_id,
+                        live: child_live,
                     });
                     next_id += 1;
                     stats.max_depth = stats.max_depth.max(item.depth + 1);
@@ -19690,6 +19910,9 @@ pub mod membership {
         // LP-FLUX-MEMO-1: render the run's memo counters at the integrate end
         // (LOOK_TRACE only; the bd_facts door dump renders them again).
         emit_net_memo_summary();
+        // LP-FLUX-CAND-1: render the run's live-inheritance counters at the
+        // integrate end (LOOK_TRACE only; trap 4).
+        emit_cand_inherit_summary();
         Ok((inter_lo, inter_hi, scheduler))
     }
 
@@ -28328,6 +28551,9 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     // only). Emitted on the normal end-of-run dump so a killed run still keeps
     // the integrate-end line.
     self::membership::emit_net_memo_summary();
+    // LP-FLUX-CAND-1: the run-level live-inheritance counters (LOOK_TRACE
+    // only). Emitted on the normal end-of-run dump as well as the integrate end.
+    self::membership::emit_cand_inherit_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
