@@ -17819,6 +17819,111 @@ pub mod membership {
         CERTIFIED_ARC_DIRECTION.with(|cell| *cell.borrow())
     }
 
+    // =======================================================================
+    // TOPO-ATLAS-A5 -- conservative composition of the atlas pre-pass with the
+    // landed admission path (contact-atlas Theorem 19; aggregation Theorem 23E).
+    //
+    // The atlas fast path RESOLVES parameter regions (clear regions, arcs,
+    // region labels) and returns them as certified contributions: an exact
+    // interval for a resolved boundary integral (Theorems 14-16, a zero-width
+    // pair for an exact evaluation), or an outward tube envelope for an
+    // unresolved arc (Theorem 18). Everything the fast path does NOT certify is
+    // DELEGATED unchanged to the landed solver. Theorem 19: if every affirmative
+    // predicate is certified by the preceding theorems and every uncertified
+    // case is delegated unchanged to the sound solver, the composed solver is
+    // sound whenever the landed solver is.
+    //
+    // The seam is inert by construction. The per-call registry is empty until a
+    // gate arms a contribution, so the landed aggregation is byte-identical when
+    // no certificate is available. The fast path can only ADD certified
+    // intervals; it never vetoes, relabels, or reorders a landed bracket.
+    // =======================================================================
+
+    /// TOPO-ATLAS-A5: one contribution of the conservative composition.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum AtlasContribution {
+        /// A resolved contribution carrying its certified interval
+        /// (`lo <= exact <= hi`; a zero-width pair for an exact evaluation).
+        Resolved { lo: f64, hi: f64 },
+        /// An unresolved contribution delegated as a certified outward tube
+        /// envelope (Theorem 18): the true contribution lies in `[lo, hi]`.
+        Unresolved { lo: f64, hi: f64 },
+    }
+
+    impl AtlasContribution {
+        /// The certified lower endpoint of the contribution.
+        pub fn lower(self) -> f64 {
+            match self {
+                AtlasContribution::Resolved { lo, .. } => lo,
+                AtlasContribution::Unresolved { lo, .. } => lo,
+            }
+        }
+
+        /// The certified upper endpoint of the contribution.
+        pub fn upper(self) -> f64 {
+            match self {
+                AtlasContribution::Resolved { hi, .. } => hi,
+                AtlasContribution::Unresolved { hi, .. } => hi,
+            }
+        }
+    }
+
+    thread_local! {
+        /// TOPO-ATLAS-A5: the atlas pre-pass contribution registry for the
+        /// current funnel call. Empty by default, so the landed aggregation is
+        /// unchanged until a gate certifies an arc or a clear region and arms it.
+        static ATLAS_PREPASS: RefCell<Vec<AtlasContribution>> =
+            const { RefCell::new(Vec::new()) };
+    }
+
+    /// TOPO-ATLAS-A5: arms one atlas contribution for the current funnel call.
+    /// A gate that certifies a resolved boundary integral (Theorems 14-16) or
+    /// bounds an unresolved arc by a tube envelope (Theorem 18) calls this; the
+    /// funnel driver folds the armed set into its acceptance aggregate.
+    pub fn arm_atlas_contribution(contribution: AtlasContribution) {
+        ATLAS_PREPASS.with(|cell| cell.borrow_mut().push(contribution));
+    }
+
+    /// TOPO-ATLAS-A5: clears the atlas pre-pass registry. Called at the start of
+    /// every boolean-volume call so an arm can never leak across operations.
+    pub fn clear_atlas_prepass() {
+        ATLAS_PREPASS.with(|cell| cell.borrow_mut().clear());
+    }
+
+    /// TOPO-ATLAS-A5: drains the armed atlas contributions, in arming order.
+    pub fn take_atlas_contributions() -> Vec<AtlasContribution> {
+        ATLAS_PREPASS.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
+    }
+
+    /// TOPO-ATLAS-A5: the armed atlas contributions, in arming order.
+    pub fn atlas_contributions() -> Vec<AtlasContribution> {
+        ATLAS_PREPASS.with(|cell| cell.borrow().clone())
+    }
+
+    /// TOPO-ATLAS-A5: the canonical outward aggregate of a set of contributions
+    /// (Theorem 23E). The lower endpoints sum with outward rounding in canonical
+    /// order and the upper endpoints likewise, so the result is invariant to the
+    /// insertion order of the contributions and contains the exact total.
+    pub fn compose_atlas_contributions(parts: &[AtlasContribution]) -> (f64, f64) {
+        if parts.is_empty() {
+            return (0.0, 0.0);
+        }
+        let mut lowers: Vec<f64> = parts.iter().map(|part| part.lower()).collect();
+        let mut uppers: Vec<f64> = parts.iter().map(|part| part.upper()).collect();
+        lowers.sort_by(|a, b| a.total_cmp(b));
+        uppers.sort_by(|a, b| a.total_cmp(b));
+        let mut lo = 0.0f64;
+        for value in lowers {
+            lo = down(lo + value);
+        }
+        let mut hi = 0.0f64;
+        for value in uppers {
+            hi = up(hi + value);
+        }
+        (lo, hi)
+    }
+
     /// TOPO-ATLAS-A4: resets the run-level flux-reduction census.
     pub fn reset_flux_reduction_census() {
         FLUX_REDUCTION.with(|cell| *cell.borrow_mut() = FluxReductionCensus::default());
@@ -18986,6 +19091,15 @@ pub mod membership {
                 }
             }
         }
+
+        // TOPO-ATLAS-A5: compose the atlas pre-pass with the landed admission
+        // path (Theorem 19). The armed contributions carry their certified
+        // intervals and are folded, by canonical outward summation (Theorem
+        // 23E), into the exact aggregate; an empty registry leaves the landed
+        // aggregate byte-identical. The fast path only adds certificates.
+        let (atlas_lo, atlas_hi) = compose_atlas_contributions(&take_atlas_contributions());
+        exact_lo += atlas_lo;
+        exact_hi += atlas_hi;
 
         // Every residual still queued at acceptance is a certified enclosure of
         // its cell's contribution; fold it into the reported contact sum.
@@ -24272,6 +24386,9 @@ pub mod membership {
         options: &BooleanVolumeOptions,
         admit_rational: bool,
     ) -> Result<BooleanVolumeCertificate, BooleanVolumeRefusal> {
+        // TOPO-ATLAS-A5: the pre-pass registry is scoped to one call; an arm
+        // from a prior operation can never leak into this one.
+        clear_atlas_prepass();
         if a.is_empty() || b.is_empty() {
             return Err(BooleanVolumeRefusal::MalformedPatch);
         }
