@@ -1,11 +1,54 @@
 # Autobuild loop - STATE
 
-Updated 2026-09-29 (session 64, mid-session). Read this file, then
-`loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD on
-integration/kernel-bg: 4de481c4 (the ROUTE-3 registration). Operator runner
-remains DISABLED (`loop/RUNNER_DISABLED`); the main session owns the loop.
-cargoq server UP; watchdog + heartbeat still DOWN (consequence: the
-janitor's live-slot guard is BLIND — see traps).
+[operator 2026-09-30T05:15Z] Read this file, then `loop/ORCHESTRATOR.md`,
+then `python loop/slot_status.py`. HEAD on integration/kernel-bg:
+235aa6c2 (unchanged; no landing this cycle). WHERE WE ARE: the operator
+runner is ACTIVE; the main-session lock is ABSENT; ZERO workers live (8
+FINISHED + 3 IDLE; cargoq ping {ok:true, queued:0, running:false}). NO
+LANDING THIS CYCLE: every FINISHED slot re-verified non-landable. Slot 7
+LP-FLUX-MEMO-1 (commit f842b0f1, base 34e75d62) remains the one unlanded
+FINISHED worker; its RESULT status LANDED_FIXTURES_GREEN_CENSUS_BOOKED is
+still neither `done` nor `done_with_recorded_adaptation`
+(loop/dispatch_ready.py LANDABLE_STATUSES) -> carried; a one-word human
+land decision releases LP-FLUX-CAND-1 + LP-FLUX-ARM-1. `git merge-tree
+--write-tree HEAD packet/LP-FLUX-MEMO-1` is CLEAN again this cycle (tree
+b311093c). Rest: slot 0 LP-ADM-2E RESULT status "done" but its stop
+condition `corpus_construct` FIRED (honest envelope wall on both target
+rows) -> no-land; slot 1 TOPO-LOCAL-M1 DONE, registry note SUPERSEDED by
+the landed TOPO-LOCAL-M12; slot 2 LP-DIAG-5 WITHDRAWN (=base); slot 3
+TOPO-E4-ENTRY DONE_WITH_RECORDED_FAILED_FITNESS, registry SUPERSEDED;
+slot 4 TOPO-A12-ROLLE LOCAL_GREEN, registry SUPERSEDED; slot 5
+TOPO-WITNESS-W2 668b5c0e IS an ancestor (landed; registry READY stale);
+slot 8 LP-MONO-BUDGET-1 ALREADY_LANDED_REVERIFIED (merge 5ad0cb66 IS an
+ancestor; registry READY stale). Slots 6/10 IDLE with landed commits
+(3cac6230 / 17aaadfe are ancestors); slot 9 IDLE but LP-L3-SIGN-TEST
+registry-DONE -> no reset/re-dispatch.
+STATE OF THE MACHINE, AS LEFT: cargoq UP (ping ok, queued 0); heartbeat
+UP exactly ONE (pid 35404); watchdog DOWN (known; AWAY_MODE 2026-09-29
+documents it) -> janitor live-slot guard blind, harmless with no workers
+live. Disk C: 15.7 GiB free (above the 15 GB goal; the 04:50Z janitor
+reclaim holds - no janitor run this cycle, no workers to guard). RAM 4.6
+GB free (above 3 GB). Dispatch 0 this cycle: `dispatch_ready --dry-run`
+and --max-workers=4 both listed only anchor-failers (RG-23, RG-9, FHC-G16
+[A1 48 vs 71, A2 1 vs 2], CORPUS-WAVE-3, LP-PAR-2 [fn
+merge_partial_envelopes gone; cites missing loop/results/TOPO-PAR-1.json],
+LP-GATE-S1 [fn contract_square4 / FaceKey gone]) and dependency-blocked
+rows (LP-GATE-DIAG-1 -> SEED-DIAG chain on the stale-READY
+LP-MONO-BUDGET-1; LP-FLUX-CAND-1/ARM-1 on MEMO-1; BD-SPLIT-1 on
+LP-PAR-2/LP-GATE-S1). No warm-build exit 101 / 0xc0000409. Registry: 567
+rows / 566 distinct ids = 414 DONE / 90 READY / 45 BLOCKED / 9 BOOKED / 7
+SUPERSEDED / 2 WITHDRAWN; check_registry 566 good ids / 0 bad. NO registry
+flips: the needs-satisfied BLOCKED rows carry explicit AUTHORED/BOOKED
+census holds; the stale-READY LP-MONO-BUDGET-1 (landed merge 5ad0cb66) /
+TOPO-WITNESS-W2 (ancestor 668b5c0e) are human/orchestrator decisions ->
+carried. NOTE: the 02:08Z-04:50Z operator cycles left STATE/LOG/
+ESCALATIONS uncommitted; this cycle persists all of them in one commit.
+Next affordance: a HUMAN flips LP-FLUX-MEMO-1 to DONE (or confirms
+its status = done_with_recorded_adaptation) and lands f842b0f1, then
+LP-FLUX-CAND-1, then LP-FLUX-ARM-1 dispatch; also flip LP-MONO-BUDGET-1 to
+DONE (releases the DIAG/SEED chain) and re-scope LP-PAR-2 / LP-GATE-S1.
+Any merged-HEAD check MUST use the warm shared target
+(CARGO_TARGET_DIR=loop\target-shared), NOT repo-root ./target.
 
 ### Session 64 (2026-09-29, in progress) - state
 

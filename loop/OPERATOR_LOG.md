@@ -13621,3 +13621,423 @@ Leaving: slot 2 RUNNING (2N2R2, pid 10788); RI1B landed (HEAD 2b584591); RI1C-BO
 - REPORT (step 7): this entry.
 - DID NOT touch: vendor/**, corpus, packet semantics, slot worktrees, heartbeat/watchdog/cargoq, or slot 0/1/2 residue RESULT.json files.
 - Leaving: HEAD 1d84a5fb + operator bookkeeping commit; 1 live worker (TOPO-S1-DODGE slot 10); 0 dispatches. NEXT: adjudicate TOPO-S1-DODGE on finish (RESULT + merged-HEAD scoped check -> merge --no-ff, row DONE, claim release), then TOPO-E4-FLOATARM dispatches.
+
+## [operator 2026-09-30T02:08Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): slot_status -> 11 slots; 1 RUNNING (slot 7 LP-FLUX-MEMO-1, attempt 0001, base 34e75d62, pid 28288, WAITING_CARGO, events 0.4 min old / changed=2); 5 FINISHED (slots 0/1/2/3/4/5, all carried non-landable - see step 2); 5 IDLE (slots 6/8/9/10 + free; their registry rows are DONE). HEARTBEAT at entry ZERO (last dispatch 2026-09-26 12:44) -> RELAUNCHED per loop/dispatch_heartbeat.ps1 (new pid 35404; count now exactly 1). Watchdog DOWN (0 processes; known per AWAY_MODE). cargoq UP (ping {ok:true,queued:0,running:true}). Disk C: 19.5 GB free (>15 GB goal); RAM 3.83 GB free (>3 GB floor). AWAY_MODE present, newest directive 2026-09-29 ~22:50 -> FULL ADJUDICATION PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT; operator runner ACTIVE (operator2.log: runner started 2026-09-29 22:05 local, spawned this agent). HEAD 7f0f6ca1 at entry.
+- LANDING (step 2): nothing new landable; every FINISHED slot re-verified this cycle. slot 0 LP-ADM-2E-WITNESSES-REGION-FLUX status "done" (lowercase, not DONE) + registry READY -> no land. slot 1 TOPO-LOCAL-M1 status DONE but registry BLOCKED and the work was superseded by TOPO-LOCAL-M12 (already landed, merge 645a43bc) -> no land. slot 2 LP-DIAG-5-INTRA-PAIR-TIMERS status WITHDRAWN -> no land. slot 3 TOPO-E4-ENTRY status DONE_WITH_RECORDED_FAILED_FITNESS + registry SUPERSEDED -> no land. slot 4 TOPO-A12-ROLLE status LOCAL_GREEN + registry SUPERSEDED -> no land. slot 5 TOPO-WITNESS-W2 (commit 668b5c0e) is already an ancestor of HEAD -> landed. No merge performed.
+- UNBLOCK (step 3): none. slot 7 is a live, progressing worker (events 0.4 min old, changed=2); no IDLE/DEAD >15 min worker, no QUESTION, no APIError 402. IDLE-slot packets (TOPO-ATLAS-A4W, LP-L1-TRACER-EXIT, LP-L3-SIGN-TEST, TOPO-PAR-1) are registry-DONE, so no reset/re-dispatch.
+- REGISTRY HYGIENE (step 4): read-only; no safe mechanical edit. The current-wave rows LP-FLUX-CAND-1 and LP-FLUX-ARM-1 lint clean (packet_lint) and pass gen_packet --check (anchors hold); their only warns are future artifacts (test files, result files). gen_packet --check-all remains beyond the operator budget (carried).
+- DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` -> dispatched 0; workers now ~1/4. Correct: LP-FLUX-CAND-1/ARM-1 are dependency-blocked on the running LP-FLUX-MEMO-1; RG-23-CERTIFIED-ENTRY-WIRING / RG-9-REFLECT-SOLID-PRODUCTION / FHC-G16-ADMISSION-PAIRS-NARROW / CORPUS-WAVE-3-EXTRACTION / TOPO-ATLAS-A5 / LP-PAR-2 / LP-GATE-S1 / LP-MONO-BUDGET-1 / TOPO-ATLAS-COMPOSE-1 all write-set-clash with the running row on truck123d/src/bd_bridge.rs; BD-SPLIT-1 / LP-GATE-DIAG-1 / LP-SEED-DIAG-2 / LP-ORIGIN-EMIT-1 / LP-SEED-CERT-1 / LP-SEED-DIAG-3 / LP-SEED-DIAG-4 / LP-GATE-DIAG-5 are blocked downstream. No warm-build failure (no exit 101 / 0xc0000409).
+- STATE (step 6): replaced the stale session-64 intro with this cycle's measured [operator 2026-09-30T02:08Z] block (HEAD 7f0f6ca1; runner ACTIVE - it gates on loop/OPERATOR_DISABLED, NOT the stale loop/RUNNER_DISABLED file; heartbeat relaunched; watchdog DOWN; disk/RAM measured; next affordance MEMO-1 -> CAND-1 -> ARM-1). Traps/history sections untouched.
+- REPORT (step 7): this entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees, heartbeat/watchdog/cargoq scripts, or the pre-existing dirty tree beyond the operator files + STATE.
+- ESCALATIONS this cycle: no NEW judgment items. Carried: heartbeat was DOWN 2026-09-26 -> now (relaunched this cycle; last log entry 2026-09-26 12:44); watchdog DOWN (known) -> janitor live-slot guard is BLIND; slots 0-4 are non-DONE/SUPERSEDED carried residues (no land); MAIN_SESSION_ACTIVE absent while an opencode UI session (pid 28028, opened 17:40 local) remains open.
+- Leaving: HEAD 7f0f6ca1 + this bookkeeping (STATE only; OPERATOR_LOG appended); 1 live worker (LP-FLUX-MEMO-1 slot 7); 0 dispatches; heartbeat pid 35404. NEXT: adjudicate LP-FLUX-MEMO-1 on finish (bit-identity pass bar: `refinements` + certificates equal the pre-packet run) -> merge --no-ff, RESULT filed, ledger row, registry DONE, claim release; then LP-FLUX-CAND-1, then LP-FLUX-ARM-1 (both bd_bridge.rs, dispatcher-serialized).
+
+## [operator 2026-09-30T02:35Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): slot_status -> 11 slots; 3 live: slot 6 TOPO-ATLAS-COMPOSE-1 RUNNING (pid 10936, events fresh, heartbeat-dispatched 22:30), slot 7 LP-FLUX-MEMO-1 WAITING_CARGO (pid 28288, events 22:21; cargoq `qtest -p truck123d` live pids 9064/36520), slot 10 TOPO-ATLAS-A5 STALLED-label (events 22:16, ~16 min) but ALIVE - acceptance census `census_row_driver --id TOPO-ATLAS-A5-ACCEPT --ceiling 600 --runs 2` (pid 34644) + `door.py` (pid 18276) run from loop/slots/10/wt -> NOT reaped. HEARTBEAT exactly ONE (pid 35404). Watchdog DOWN (0; known per AWAY_MODE). cargoq UP (ping {ok:true,queued:0,running:true}). Disk C: 14.1 GB free (BELOW the 15 GB goal, above the 8 GB floor); RAM 1.44 GB free (BELOW the 3 GB floor). AWAY_MODE present, newest directive 2026-09-29 ~22:50 -> FULL ADJUDICATION PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT; operator runner ACTIVE. HEAD 7f0f6ca1 at entry and exit.
+- LANDING (step 2): nothing landable; every FINISHED slot re-verified. slot 0 LP-ADM-2E status "done" (lowercase, not DONE) + registry READY (commit 539c9891 NOT an ancestor) -> no land. slot 1 TOPO-LOCAL-M1 DONE but registry BLOCKED/SUPERSEDED by landed TOPO-LOCAL-M12 -> no land. slot 2 LP-DIAG-5 WITHDRAWN -> no land. slot 3 TOPO-E4-ENTRY DONE_WITH_RECORDED_FAILED_FITNESS + registry SUPERSEDED -> no land. slot 4 TOPO-A12-ROLLE LOCAL_GREEN + registry SUPERSEDED -> no land. slot 5 TOPO-WITNESS-W2 commit 668b5c0e IS an ancestor of HEAD -> already landed. No merge; no RESULT filed; no ledger row.
+- UNBLOCK (step 3): none. Slots 6/7/10 are live and progressing (events/cargoq/census); no IDLE/DEAD >15 min worker with a resumable QUESTION; no APIError 402. Slots 8/9 IDLE ~10 days but their packets (LP-L1-TRACER-EXIT, LP-L3-SIGN-TEST) are registry-DONE (landed) -> no reset/re-dispatch (would double-dispatch landed work).
+- REGISTRY HYGIENE (step 4): read-only scan. 567 raw rows / 566 unique = 412 DONE / 91 READY / 45 BLOCKED / 9 BOOKED / 7 SUPERSEDED / 2 WITHDRAWN. 41 BLOCKED rows have all needs landed but every one carries an explicit owner/doctrine hold (HELD 2026-09-19 x11 census-construct rows, CANCELLED/DEMOTED/PINNED, SUPERSEDED-pointer rows) -> no mechanical flip. Current-wave LP-FLUX-CAND-1/ARM-1 lint clean. TWO registry findings (escalated, not edited): (a) TOPO-WITNESS-W2's row is READY with no `landed` marker although its commit 668b5c0e is an ancestor (outcome MECHANISM_LANDED_CENSUS_PENDING; census pending - do NOT redispatch); (b) PACKETS.jsonl carries a duplicate id: two READY LP-SEED-DIAG-3 rows (both blocked; no re-dispatch risk this cycle).
+- DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` -> dispatched 0; workers now ~1/4. All READY rows write-set-clash with the running bd_bridge.rs holders (RG-23/RG-9/FHC-G16/CORPUS-WAVE-3/LP-PAR-2/LP-GATE-S1/LP-MONO-BUDGET-1) or are dependency-blocked (BD-SPLIT-1, the LP-GATE-DIAG/SEED-DIAG chain, LP-FLUX-ARM-1/CAND-1). No warm-build failure (no exit 101 / 0xc0000409).
+- STATE (step 6): replaced the [operator 2026-09-30T02:08Z] volatile block with this cycle's measured [operator 2026-09-30T02:35Z] block (3 live workers incl. the alive-but-STALLED-labelled slot 10 census; heartbeat 1; watchdog down; disk/RAM below their goal/floor). Traps/history untouched.
+- REPORT (step 7): this entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees, heartbeat/watchdog/cargoq scripts, PACKETS.jsonl, or the pre-existing dirty tree beyond STATE + this log.
+- ESCALATIONS this cycle: resource floor breach (RAM 1.44 GB < 3 GB; disk 14.1 GB < 15 GB goal) and the two registry findings above -> appended to OPERATOR_ESCALATIONS.md.
+- Leaving: HEAD 7f0f6ca1 + this bookkeeping (STATE/LOG left uncommitted, matching the 22:08Z cycle); 3 live workers; 0 dispatches; heartbeat pid 35404. NEXT: adjudicate TOPO-ATLAS-A5 (acceptance census) and LP-FLUX-MEMO-1 (bit-identity pass bar) on finish, then LP-FLUX-CAND-1, then LP-FLUX-ARM-1 (both bd_bridge.rs, dispatcher-serialized).
+
+
+## [operator 2026-09-30T03:02Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): slot_status -> 11 slots; 3 live: slot 6 TOPO-ATLAS-COMPOSE-1
+  WAITING_CARGO (pid 10936, events fresh, rustfmt EXIT=0 mid-run), slot 7
+  LP-FLUX-MEMO-1 WAITING_CARGO (pid 28288, base 34e75d62; cargoq `qtest -p
+  truck123d` live pids 9064/36520 since ~22:21), slot 8 LP-MONO-BUDGET-1
+  WAITING_CARGO (pid 36256, base 7f0f6ca1 - ALREADY-LANDED duplicate, see
+  escalations). Slot 10 TOPO-ATLAS-A5 FINISHED this cycle (events 22:46;
+  RESULT status DONE, commit 17aaadfe). Slots 0-5 FINISHED (all carried
+  non-landable); slot 9 IDLE (packet registry-DONE). HEARTBEAT exactly ONE
+  (pid 35404; a transient runner child briefly matched the filter and exited).
+  Watchdog DOWN (0; known per AWAY_MODE). cargoq UP (ping
+  {ok:true,queued:5,running:true} - queue backed up). Disk C: 8.7 GB free
+  (> 8 GB floor, BELOW the 15 GB goal); RAM 2.0 GB free (BELOW the 3 GB floor).
+  AWAY_MODE present, newest directive 2026-09-29 ~22:50 -> FULL ADJUDICATION
+  PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT; operator runner ACTIVE. HEAD
+  7f0f6ca1 at entry and exit.
+- LANDING (step 2): nothing landed. slot 10 TOPO-ATLAS-A5 RESULT status DONE,
+  commit 17aaadfe, base = HEAD 7f0f6ca1, merge-tree clean (exit 0) -> the one
+  true landing candidate, but its merged-HEAD scoped verification requires a
+  truck123d compile and RAM was below the 3 GB floor with three cargo workers
+  live (RAM-zone hazard) -> ESCALATED with the exact commands, not landed.
+  slots 0-5 re-verified: slot 0 LP-ADM-2E status "done" (lowercase, not DONE)
+  + registry READY (539c9891 not an ancestor) -> no land; slot 1 TOPO-LOCAL-M1
+  DONE but registry BLOCKED and superseded by landed TOPO-LOCAL-M12 -> no land;
+  slot 2 LP-DIAG-5 WITHDRAWN -> no land; slot 3 TOPO-E4-ENTRY
+  DONE_WITH_RECORDED_FAILED_FITNESS + registry SUPERSEDED -> no land; slot 4
+  TOPO-A12-ROLLE LOCAL_GREEN + registry SUPERSEDED -> no land; slot 5
+  TOPO-WITNESS-W2 commit 668b5c0e IS an ancestor -> already landed. No merge; no
+  RESULT filed; no ledger row.
+- UNBLOCK (step 3): none. Slots 6/7/8 are live and progressing (rustfmt/cargo
+  steps in events.jsonl) or waiting on the backed-up cargoq queue; no
+  QUESTION.md anywhere under loop/slots; no APIError 402; no IDLE/DEAD >15 min
+  worker needing reset. Slot 9 IDLE ~10 days but LP-L3-SIGN-TEST is
+  registry-DONE -> no reset/re-dispatch. Slot 8 is a redundant re-dispatch of a
+  LANDED packet, but the charter forbids killing a live worker -> escalated.
+- REGISTRY HYGIENE (step 4): read-only. 567 raw rows / 566 unique = 412 DONE /
+  92 READY / 45 BLOCKED / 9 BOOKED / 7 SUPERSEDED / 2 WITHDRAWN. 17 BLOCKED rows
+  have all needs landed but every one carries an explicit owner/doctrine hold
+  (HELD 2026-09-18/19 census-construct x16, CANCELLED/DEMOTED) -> no flip. The
+  READY anchor-failers (LP-PAR-2, LP-GATE-S1, FHC-G16, RG-9, RG-23,
+  CORPUS-WAVE-3) are re-scope decisions -> escalated, not mechanically edited.
+- DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` ->
+  dispatched 0; every READY row is an anchor-failer (re-scope) or write-set-
+  clashes / is dependency-blocked (LP-FLUX-CAND-1/ARM-1 on MEMO-1; LP-GATE-DIAG-1
+  on LP-MONO-BUDGET-1; the BD-SPLIT/LP-GATE-DIAG/SEED-DIAG/DISCO chain
+  downstream). No warm-build failure (no exit 101 / 0xc0000409).
+- STATE (step 6): replaced the [operator 2026-09-30T02:35Z] volatile block with
+  this cycle's measured [operator 2026-09-30T03:02Z] block (UTF-8 no-BOM, LF;
+  verified FEFF=0, CR=0); Traps/history untouched.
+- REPORT (step 7): this entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees,
+  heartbeat/watchdog/cargoq scripts, PACKETS.jsonl, LEDGER.jsonl, or the
+  pre-existing dirty tree beyond STATE + this log + OPERATOR_ESCALATIONS.
+- ESCALATIONS this cycle (appended): TOPO-ATLAS-A5 landing pending (resource-
+  bound); LP-MONO-BUDGET-1 stale registry row -> duplicate dispatch; resource
+  floor breach (RAM 2.0 GB < 3 GB; disk 8.7 GB; cargoq queued 5); registry
+  re-scope/anchor items. Carried: TOPO-WITNESS-W2 registry-not-marked; duplicate
+  LP-SEED-DIAG-3 rows.
+- Leaving: HEAD 7f0f6ca1 + this bookkeeping (STATE/LOG/ESCALATIONS left
+  uncommitted, matching the prior cycles); 3 live workers; 0 dispatches;
+  heartbeat pid 35404. NEXT: adjudicate TOPO-ATLAS-A5 (scoped checks at merged
+  HEAD -> merge --no-ff, file RESULT, ledger row, registry DONE), then
+  LP-FLUX-MEMO-1 (bit-identity pass bar), then LP-FLUX-CAND-1, then LP-FLUX-ARM-1
+  (both bd_bridge.rs, dispatcher-serialized).
+
+
+## [operator 2026-09-30T03:31Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): slot_status -> 11 slots; 2 live: slot 7 LP-FLUX-MEMO-1
+  WAITING_CARGO (pid 28288, base 34e75d62; cargoq qtest -p truck123d live)
+  and slot 8 LP-MONO-BUDGET-1 WAITING_CARGO (pid 36256 - ALREADY-LANDED
+  duplicate, escalated). Slots 6/10 FINISHED this cycle (both RESULT DONE).
+  HEARTBEAT exactly ONE (pid 35404). Watchdog DOWN (0; known per AWAY_MODE).
+  cargoq UP (ping {ok:true, queued:1, running:true}). Disk C: 4.5 GB free at
+  entry (BELOW the 15 GB goal, below the 8 GB floor); RAM 2.7 GB free (BELOW
+  the 3 GB floor). AWAY_MODE present, newest directive 2026-09-29 ~22:50 ->
+  FULL ADJUDICATION PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT; operator runner
+  ACTIVE. HEAD 7f0f6ca1 at entry and exit.
+- LANDING (step 2): TWO true landing candidates - slot 6 TOPO-ATLAS-COMPOSE-1
+  (RESULT DONE, commit 3cac6230, base 7f0f6ca1) and slot 10 TOPO-ATLAS-A5
+  (RESULT DONE, commit 17aaadfe, base 7f0f6ca1). Both git merge-tree
+  --write-tree HEAD <c> exit 0; pairwise A5 x COMPOSE-1 also exit 0. Per the
+  AWAY_MODE merge-then-verify protocol I merged BOTH with --no-ff (HEAD ->
+  f5b4210e) and spawned the merged-HEAD scoped checks detached. The shared
+  target dir was COLD for the main-worktree path: cargo check -p truck123d
+  started a FULL workspace rebuild (vendor/truck crates) and drove disk 4.5
+  -> 2.6 GB; I KILLED the verification tree (pid 36420) and REVERTED the
+  merges (git reset --hard 7f0f6ca1), preserving the uncommitted
+  AWAY_MODE/OPERATOR_LOG/OPERATOR_ESCALATIONS/STATE via a temp copy. No merge
+  commit remains; no RESULT filed; no ledger row; no registry flip. Both
+  landings ESCALATED with exact commands. Slots 0-5 re-verified as before:
+  slot 0 "done" lowercase + registry READY (539c9891 not an ancestor) -> no
+  land; slot 1 DONE but registry BLOCKED/superseded by landed M12 -> no land;
+  slot 2 WITHDRAWN; slot 3 DONE_WITH_RECORDED_FAILED_FITNESS + SUPERSEDED;
+  slot 4 LOCAL_GREEN + SUPERSEDED; slot 5 668b5c0e IS an ancestor (landed).
+- UNBLOCK (step 3): none. No QUESTION.md under loop/slots (only the empty
+  questions dirs); slots 7/8 live and progressing; no APIError 402; no
+  IDLE/DEAD >15 min worker needing reset. Slot 9 IDLE ~10 days but its packet
+  is registry-DONE -> no reset/re-dispatch.
+- REGISTRY HYGIENE (step 4): read-only. check_registry.py: 566 good ids, 0 bad
+  lines. PACKETS.jsonl: 567 rows = 412 DONE / 92 READY / 45 BLOCKED / 9 BOOKED
+  / 7 SUPERSEDED / 2 WITHDRAWN. 42 BLOCKED rows have all needs landed, but each
+  carries an explicit BOOKED-BLOCKED/OWNER_BLOCKED/AUTHORED hold (verified on
+  samples LP-W4-BASELINE-REANCHOR, TOPO-LOCAL-M1, LP-DIAG-2-STACK-SAMPLER,
+  TTC-W16-VENDOR, BG-AUD-FIX-004) -> no mechanical flip. Current-wave
+  LP-FLUX-CAND-1/ARM-1 lint clean.
+- DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 ->
+  dispatched 0; every READY row is a write-set clash (bd_bridge.rs holder =
+  the running slot 8 duplicate of the already-landed LP-MONO-BUDGET-1) or is
+  dependency-blocked (LP-FLUX-CAND-1/ARM-1 on MEMO-1; LP-GATE-DIAG-1 on
+  LP-MONO-BUDGET-1; BD-SPLIT-1 on COMPOSE-1; the DIAG/SEED chain). No warm-build
+  failure (no exit 101 / 0xc0000409).
+- STATE (step 6): replaced the [operator 2026-09-30T03:02Z] volatile block with
+  this cycle's measured [operator 2026-09-30T03:30Z] block. Traps/history
+  untouched.
+- REPORT (step 7): this entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees,
+  heartbeat/watchdog/cargoq scripts, PACKETS.jsonl, LEDGER.jsonl, or the
+  pre-existing dirty tree beyond STATE + this log + OPERATOR_ESCALATIONS. The
+  two packet branches and their commits remain intact; the merge attempts exist
+  only in reflog and were reverted.
+- ESCALATIONS this cycle (appended): the two blocked landings (cold-rebuild /
+  disk), the severe resource floor breach (disk ~2.6 GB, RAM 2.7 GB; watchdog
+  down so the janitor is blind), the LP-MONO-BUDGET-1 duplicate dispatch, and
+  the registry re-scope items; carried W2 + duplicate LP-SEED-DIAG-3.
+- Leaving: HEAD 7f0f6ca1 + this bookkeeping (STATE/LOG/ESCALATIONS left
+  uncommitted, matching prior cycles); 2 live workers; 0 dispatches; heartbeat
+  pid 35404. NEXT: on a quiet host after slots 7/8 drain and with disk
+  headroom, run the two escalated landings (A5, COMPOSE-1), then MEMO-1
+  (bit-identity pass bar), then CAND-1, then ARM-1 (both bd_bridge.rs).
+
+## [operator 2026-09-30T03:58Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): slot_status -> 11 slots; 2 live: slot 7 LP-FLUX-MEMO-1
+  WAITING_CARGO (pid 28288, base 34e75d62; cargoq qtest -p truck123d live)
+  and slot 8 LP-MONO-BUDGET-1 WAITING_CARGO (pid 36256; ALREADY-LANDED
+  duplicate, escalated). Slot 6 COMPOSE-1 FINISHED (RESULT DONE) and slot 10
+  A5 FINISHED (RESULT DONE). HEARTBEAT exactly ONE (pid 35404; the raw
+  '2' count was my own query matching). Watchdog DOWN (known). cargoq UP
+  (ping {ok:true, queued:1, running:true}). Disk C: 4.06 GB free (BELOW the
+  15 GB goal and the 8 GB floor); RAM 2.73 GB free (BELOW the 3 GB floor);
+  two live cargo workers. AWAY_MODE present, newest directive 2026-09-29
+  ~22:50 -> FULL ADJUDICATION PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT;
+  operator runner ACTIVE. HEAD 7f0f6ca1 at entry.
+- LANDING (step 2): LANDED BOTH - TOPO-ATLAS-A5 (commit 17aaadfe, merge
+  0d15d5e0) and TOPO-ATLAS-COMPOSE-1 (commit 3cac6230, merge 8a96883d);
+  bookkeeping commit 235aa6c2; HEAD now 235aa6c2. The prior two cycles
+  escalated these because a merged-HEAD check from the main worktree
+  triggered a COLD full rebuild (the janitor reclaimed the repo-root
+  target 4.6 GB at 09-29 21:22:47). THE FIX: run the checks with the WARM
+  shared target - CARGO_TARGET_DIR=C:\Users\stefa\look\loop\target-shared.
+  Probe: cargo check -p truck123d --lib finished in 13.9 s (only pyo3 +
+  truck123d recompiled; vendor deps warm). Method: merge-tree clean for
+  both and the pair -> git merge --no-ff A5 then COMPOSE-1 (both clean).
+  Merged-HEAD scoped checks at 235aa6c2: cargo fmt --all -- --check
+  exit 0; cargo test -p truck123d --test lp_topo_atlas_a5 --test
+  lp_topo_atlas_compose1 -- --test-threads=1 with CARGO_BUILD_JOBS=1 ->
+  92/92 + 92/92 GREEN. The first cargo check --tests attempt died
+  0xc0000409 (STATUS_STACK_BUFFER_OVERRUN) while compiling test crates in
+  parallel = the RAM-zone signature under RAM < 3 GB, ENVIRONMENTAL not a
+  code verdict; the serialized retry was green. Bookkeeping per protocol:
+  RESULTs filed to loop/results/<ID>.json, worktree-root RESULT.json
+  deleted, ledger rows appended (ACCEPTED, fault NONE), registry rows
+  flipped DONE with a LANDED note, dispatch claims released. Slots 0-5
+  re-verified non-landable: slot 0 "done" lowercase + registry READY; slot
+  1 M1 DONE but registry BLOCKED and superseded by landed M12; slot 2
+  WITHDRAWN; slot 3 DONE_WITH_RECORDED_FAILED_FITNESS + SUPERSEDED; slot 4
+  LOCAL_GREEN + SUPERSEDED; slot 5 W2 668b5c0e is an ancestor (landed).
+- UNBLOCK (step 3): none. No QUESTION.md anywhere under loop/slots; slots
+  7/8 live and WAITING_CARGO (cargoq lease files + cargo.exe qtest pids
+  25404/19940 alive; not dead); no APIError 402; no IDLE/DEAD >15 min
+  needing reset. Slot 9 IDLE ~10 days but LP-L3-SIGN-TEST is registry-DONE
+  (LANDED 191093a5) -> no reset/re-dispatch.
+- REGISTRY HYGIENE (step 4): check_registry.py 566 good ids / 0 bad lines;
+  PACKETS.jsonl now 567 rows = 414 DONE / 90 READY / 45 BLOCKED / 9 BOOKED /
+  7 SUPERSEDED / 2 WITHDRAWN. No mechanical flip: needs-satisfied BLOCKED
+  rows all carry explicit BOOKED/OWNER holds (re-verified prior cycles).
+  READY anchor-failers (LP-PAR-2 A1 n merge_partial_envelopes,
+  LP-GATE-S1 A1 n contract_square4 / A3 FaceKey) are re-scope
+  decisions -> escalated, not edited.
+- DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 ->
+  dispatched 0. LP-PAR-2 / LP-GATE-S1 anchor-fail; the DIAG/SEED chain and
+  LP-FLUX-CAND-1/ARM-1 are dependency-blocked (the former ultimately on the
+  stale-READY LP-MONO-BUDGET-1, already landed merge 5ad0cb66). No warm-build
+  exit 101 / 0xc0000409 failure.
+- STATE (step 6): replaced the [operator 2026-09-30T03:30Z] volatile block
+  with this cycle's measured [operator 2026-09-30T03:58Z] block. Traps/
+  history untouched.
+- REPORT (step 7): this entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees beyond
+  the documented RESULT.json filing, heartbeat/watchdog/cargoq scripts, or
+  the pre-existing dirty tree beyond STATE + this log + OPERATOR_ESCALATIONS
+  + the landing artifacts (loop/results/, loop/LEDGER.jsonl,
+  loop/PACKETS.jsonl - all committed in 235aa6c2).
+- ESCALATIONS this cycle (appended): resource floor breach (disk 4.06 GB /
+  RAM 2.73 GB with 2 live workers) + the janitor reclaiming the repo-root
+  target as its root cause; the LP-MONO-BUDGET-1 stale-READY row blocking
+  the DIAG/SEED chain (slot 8 duplicate); the registry re-scope/anchor items
+  (LP-PAR-2, LP-GATE-S1, BD-SPLIT-1 gating); carried TOPO-WITNESS-W2
+  not-marked-landed + duplicate LP-SEED-DIAG-3 rows.
+- Leaving: HEAD 235aa6c2 + this bookkeeping (STATE/LOG/ESCALATIONS left
+  uncommitted, matching prior cycles); 2 live workers; 0 dispatches;
+  heartbeat pid 35404. NEXT: adjudicate LP-FLUX-MEMO-1 on finish
+  (bit-identity pass bar), then LP-FLUX-CAND-1, then LP-FLUX-ARM-1 (both
+  bd_bridge.rs). For any merged-HEAD check use CARGO_TARGET_DIR=loop/
+  target-shared, NOT the (janitor-reclaimed) repo-root ./target.
+
+## [operator 2026-09-30T04:26Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): slot_status -> 11 slots, ZERO live; FINISHED 0,1,2,3,4,5,7,8;
+  IDLE 6,9,10. `curl /ping` {ok:true, queued:0, running:false}. HEARTBEAT
+  exactly ONE (pid 35404). Watchdog DOWN (known; AWAY_MODE 2026-09-29 line
+  documents it). Disk C 1.98 GB free (BELOW the 8 GB floor and the 15 GB
+  goal) with NO workers live; RAM ~4.9 GB free (above the 3 GB floor).
+  AWAY_MODE present, newest directive 2026-09-29 ~22:50 -> FULL ADJUDICATION
+  PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT. HEAD 235aa6c2 at entry.
+- LANDING (step 2): NONE. The only fresh FINISHED slot is 7 LP-FLUX-MEMO-1
+  (commit f842b0f1, base 34e75d62; `git merge-tree --write-tree HEAD
+  packet/LP-FLUX-MEMO-1` exit 0 = clean; packet done-when items 1-3 met:
+  fmt/check green, fixtures lp_flux_memo1 green incl. the bit-identity
+  fixture, RESULT at wt root). Its RESULT status
+  LANDED_FIXTURES_GREEN_CENSUS_BOOKED is neither `done` nor
+  `done_with_recorded_adaptation` (`loop/dispatch_ready.py`
+  LANDABLE_STATUSES = {done, done_with_recorded_adaptation}), so the charter
+  hard limit applies -> ESCALATED, not merged (act strictly within MAY).
+  Slots 0-5 re-verified non-landable: slot 0 LP-ADM-2E RESULT "done" +
+  registry READY + corpus-construct stop FIRED (539c9891 not an ancestor) ->
+  carried no-land; slot 1 TOPO-LOCAL-M1 DONE but registry BLOCKED/superseded
+  by landed M12 (4de89a6a not an ancestor); slot 2 LP-DIAG-5 WITHDRAWN
+  (=base, no work); slot 3 TOPO-E4-ENTRY DONE_WITH_RECORDED_FAILED_FITNESS +
+  SUPERSEDED by landed E4-A12-LEAF (f06a11c3 not an ancestor); slot 4
+  TOPO-A12-ROLLE LOCAL_GREEN + SUPERSEDED (a764428c not an ancestor); slot 5
+  TOPO-WITNESS-W2 668b5c0e IS an ancestor (landed). Slot 8
+  ALREADY_LANDED_REVERIFIED duplicate (7f0f6ca1 = base, no work).
+- UNBLOCK (step 3): none. No QUESTION.md anywhere under loop/slots; no
+  APIError-402 class; no IDLE/DEAD >15 min needing reset (slots 6/9/10 are
+  landed residue whose packets are registry-DONE -> no reset/re-dispatch).
+- REGISTRY HYGIENE (step 4): read-only. check_registry.py 566 good ids / 0
+  bad. PACKETS.jsonl 567 rows = 414 DONE / 90 READY / 45 BLOCKED / 9 BOOKED /
+  7 SUPERSEDED / 2 WITHDRAWN. 17 BLOCKED rows have all `needs` DONE but each
+  carries an explicit AUTHORED/BOOKED census hold -> no mechanical flip.
+  Stale READY rows LP-MONO-BUDGET-1 (landed merge 5ad0cb66) and
+  TOPO-WITNESS-W2 (ancestor) -> escalated (bookkeeping decision); READY
+  anchor-failers LP-PAR-2 / LP-GATE-S1 (structures GONE -> re-scope) +
+  FHC-G16 (A1 48 vs 71, A2 1 vs 2) + RG-9 / RG-23 / CORPUS-WAVE-3 ->
+  escalated, not edited.
+- DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` ->
+  dispatched 0; workers now ~0/4. Reasons: anchor-failers, or
+  dependency-blocked (LP-GATE-DIAG-1 chain on the stale-READY
+  LP-MONO-BUDGET-1; LP-FLUX-CAND-1/ARM-1 on MEMO-1; BD-SPLIT-1 on LP-PAR-2/
+  LP-GATE-S1). No warm-build failure (no exit 101 / 0xc0000409).
+- STATE (step 6): replaced the [operator 2026-09-30T03:58Z] volatile block
+  with this cycle's measured [operator 2026-09-30T04:26Z] block. Traps/
+  history untouched.
+- REPORT (step 7): this entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees,
+  PACKETS.jsonl, LEDGER.jsonl, loop/results/, or any target dir. Only
+  STATE.md + this log + OPERATOR_ESCALATIONS.md (left uncommitted, matching
+  prior cycles).
+- ESCALATIONS this cycle (appended): the LP-FLUX-MEMO-1 land decision
+  (status token); the resource floor (disk 1.98 GB, no workers live); carried
+  W2 + LP-MONO-BUDGET-1 stale rows; carried anchor re-scope items; carried
+  duplicate LP-SEED-DIAG-3 rows.
+- Leaving: HEAD 235aa6c2 + this bookkeeping (uncommitted); 0 live workers;
+  0 dispatches; heartbeat pid 35404. NEXT: on a quiet host with disk
+  reclaimed, land MEMO-1 (bit-identity pass bar) then dispatch
+  LP-FLUX-CAND-1, LP-FLUX-ARM-1. Any merged-HEAD check uses
+  CARGO_TARGET_DIR=loop\target-shared.
+
+## [operator 2026-09-30T04:50Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): `slot_status` -> 11 slots, ZERO live; FINISHED
+  0,1,2,3,4,5,7,8; IDLE 6,9,10. `curl /ping` {ok:true, queued:0,
+  running:false}. HEARTBEAT exactly ONE (pid 35404; a second
+  dispatch_heartbeat-matching powershell appeared transiently at 00:50
+  local and was gone on recheck - a child, not a racing instance; no kill).
+  Watchdog DOWN (known; AWAY_MODE 2026-09-29 documents it). Disk C 2.0 GB
+  free at entry (BELOW the 8 GB floor and the 15 GB goal); RAM 4.7 GB free
+  (above the 3 GB floor). AWAY_MODE present, newest directive 2026-09-29
+  ~22:50 -> FULL ADJUDICATION PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT. HEAD
+  235aa6c2 at entry.
+- LANDING (step 2): NONE. Ancestor re-check of every FINISHED worker
+  commit: 539c9891 (slot 0) NO, 4de89a6a (slot 1) NO, 0f049673 (slot 2,
+  WITHDRAWN =base) YES, f06a11c3 (slot 3) NO, a764428c (slot 4) NO,
+  668b5c0e (slot 5) YES, f842b0f1 (slot 7 LP-FLUX-MEMO-1) NO, 7f0f6ca1
+  (slot 8 base) YES. The only unlanded FINISHED worker, MEMO-1, carries
+  RESULT status LANDED_FIXTURES_GREEN_CENSUS_BOOKED - not in
+  LANDABLE_STATUSES {done, done_with_recorded_adaptation} -> the charter
+  hard limit applies -> CARRIED, not merged (escalated 04:26Z; act
+  strictly within MAY).
+- UNBLOCK (step 3): none. No QUESTION.md anywhere under loop/slots; no
+  worker-cmd.bat / verify.py processes; slots 6/9/10 are landed residue
+  whose packets are registry-DONE (A5, COMPOSE-1, LP-L3-SIGN-TEST) -> no
+  reset/re-dispatch.
+- REGISTRY HYGIENE (step 4): read-only. check_registry.py 566 good ids / 0
+  bad lines. PACKETS.jsonl 567 rows = 414 DONE / 90 READY / 45 BLOCKED / 9
+  BOOKED / 7 SUPERSEDED / 2 WITHDRAWN. Re-verified the 17 BLOCKED rows with
+  all `needs` DONE: each carries an explicit AUTHORED/BOOKED census hold ->
+  no mechanical flip. No lint-fixable READY rows; the anchor-failers
+  (RG-23, RG-9, FHC-G16, CORPUS-WAVE-3, LP-PAR-2, LP-GATE-S1) fail H-8 on
+  structures GONE -> re-scope decisions, not edited.
+- DISPATCH (step 5): `python loop/dispatch_ready.py --dry-run` then
+  `--max-workers=4` -> dispatched 0 both times; free slots 3. Reasons:
+  anchor-failers, or dependency-blocked (DIAG/SEED chain on the stale-READY
+  LP-MONO-BUDGET-1; LP-FLUX-CAND-1/ARM-1 on MEMO-1; BD-SPLIT-1 on LP-PAR-2/
+  LP-GATE-S1). No warm-build exit 101 / 0xc0000409.
+- RESOURCE (step 1 action): the standing 04:26Z disk escalation was
+  ACTIONED - with no workers live the operator ran `python loop/janitor.py
+  ensure --need 8`, which reclaimed ~14.2 GB of idle slot targets (slot 7
+  target 2.5 GB + wt/target 9.6 GB, slot 8 wt/target 1.8 GB; target-shared
+  NOT touched) -> disk C: 15.7 GB free (now AT the 15 GB goal).
+- STATE (step 6): replaced the [operator 2026-09-30T04:26Z] volatile block
+  with this cycle's measured [operator 2026-09-30T04:50Z] block. Traps/
+  history untouched.
+- REPORT (step 7): this entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees,
+  PACKETS.jsonl, LEDGER.jsonl, loop/results/, target-shared, heartbeat/
+  watchdog/cargoq scripts. Only STATE.md + this log + OPERATOR_ESCALATIONS.md
+  (left uncommitted, matching prior cycles); janitor mutated idle slot
+  target dirs (documented health reclaim).
+- ESCALATIONS this cycle (appended): the LP-FLUX-MEMO-1 land decision
+  (carried); the resource floor (now reclaimed to 15.7 GB - noted); carried
+  LP-MONO-BUDGET-1 + TOPO-WITNESS-W2 stale-READY rows; carried anchor
+  re-scope items; carried duplicate LP-SEED-DIAG-3 rows.
+- Leaving: HEAD 235aa6c2 + this bookkeeping (uncommitted); 0 live workers;
+  0 dispatches; heartbeat pid 35404; disk 15.7 GB / RAM 4.7 GB free. NEXT:
+  a human flips LP-FLUX-MEMO-1 to DONE (or confirms it as
+  done_with_recorded_adaptation) and lands f842b0f1, then dispatch
+  LP-FLUX-CAND-1, LP-FLUX-ARM-1; flip LP-MONO-BUDGET-1 to DONE to release
+  the DIAG/SEED chain and re-scope LP-PAR-2 / LP-GATE-S1. Any merged-HEAD
+  check uses CARGO_TARGET_DIR=loop\target-shared.
+
+## [operator 2026-09-30T05:15Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): slot_status -> 11 slots; 0 RUNNING; 8 FINISHED
+  (slots 0-5,7,8) + 3 IDLE (6,9,10). cargoq ping {ok:true, queued:0,
+  running:false}; /stats shows the recent jobs (last qtest exit 3; no live
+  job). HEARTBEAT exactly ONE (pid 35404; my own probe's powershell
+  matched its own command line and must not be miscounted). Watchdog DOWN
+  (0 processes; known per AWAY_MODE). Disk C 15.7 GiB free (>15 goal); RAM
+  4.6 GB free (>3 floor). AWAY_MODE present, newest directive 2026-09-29
+  ~22:50 -> FULL ADJUDICATION PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT;
+  operator runner ACTIVE. HEAD 235aa6c2 at entry and exit.
+- LANDING (step 2): nothing landable; each FINISHED slot re-verified.
+  slot 0 LP-ADM-2E: RESULT status "done" but its stop_conditions block
+  records `corpus_construct` FIRED (honest envelope wall, both target
+  rows) -> no-land. slot 1 TOPO-LOCAL-M1: status DONE, registry note
+  SUPERSEDED by landed TOPO-LOCAL-M12 -> no-land. slot 2 LP-DIAG-5:
+  WITHDRAWN (=base) -> no-land. slot 3 TOPO-E4-ENTRY:
+  DONE_WITH_RECORDED_FAILED_FITNESS, registry SUPERSEDED -> no-land.
+  slot 4 TOPO-A12-ROLLE: LOCAL_GREEN, registry SUPERSEDED -> no-land.
+  slot 5 TOPO-WITNESS-W2: 668b5c0e IS an ancestor -> already landed.
+  slot 7 LP-FLUX-MEMO-1: f842b0f1 NOT an ancestor; RESULT status
+  LANDED_FIXTURES_GREEN_CENSUS_BOOKED not in LANDABLE_STATUSES -> no-land
+  (carried human decision). slot 8 LP-MONO-BUDGET-1: merge 5ad0cb66 IS an
+  ancestor -> already landed. `git merge-tree --write-tree HEAD
+  packet/LP-FLUX-MEMO-1` clean (b311093c). No merge, no RESULT filed, no
+  ledger row.
+- UNBLOCK (step 3): none. 0 live workers; no IDLE/DEAD >15 min worker with
+  a QUESTION; no APIError 402. IDLE slots 6/9/10 are landed residue (6/10
+  commits 3cac6230/17aaadfe are ancestors; 9 LP-L3-SIGN-TEST
+  registry-DONE) -> no reset/re-dispatch.
+- REGISTRY HYGIENE (step 4): read-only. Histogram 414 DONE / 90 READY /
+  45 BLOCKED / 9 BOOKED / 7 SUPERSEDED / 2 WITHDRAWN over 567 rows (566
+  distinct); check_registry 566 good / 0 bad. No BLOCKED row has all needs
+  landed without an explicit census/posture hold, and no READY row fails
+  the lint on purely mechanical grounds (the six anchor-failers are H-8
+  semantic re-scopes) -> no safe mechanical edit; carried.
+- DISPATCH (step 5): `python loop/dispatch_ready.py --dry-run
+  --max-workers=4` -> dispatched 0; workers ~0/4. Only anchor-failers
+  (RG-23 / RG-9 / FHC-G16 / CORPUS-WAVE-3 / LP-PAR-2 / LP-GATE-S1) and
+  dependency-blocked rows (the DIAG/SEED chain behind the stale-READY
+  LP-MONO-BUDGET-1; LP-FLUX-CAND-1/ARM-1 behind MEMO-1; BD-SPLIT-1 behind
+  LP-PAR-2/LP-GATE-S1). No warm-build failure (no exit 101 / 0xc0000409).
+- STATE (step 6): replaced the [operator 2026-09-30T04:50Z] volatile block
+  with this cycle's measured [operator 2026-09-30T05:15Z] block.
+  Traps/history untouched.
+- REPORT (step 7): this entry. Committed the three loop deliverables (the
+  02:08Z-04:50Z cycles had left them uncommitted).
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl, slot
+  worktrees, heartbeat/watchdog/cargoq scripts, AWAY_MODE, or the
+  pre-existing untracked tree.
+- ESCALATIONS this cycle: no NEW judgment item; carried the LP-FLUX-MEMO-1
+  land decision + the stale-READY / anchor re-scope items (appended).
+- Leaving: HEAD 235aa6c2 + this bookkeeping commit; 0 live workers; 0
+  dispatches; heartbeat pid 35404; disk 15.7 GiB / RAM 4.6 GB free. NEXT:
+  a human flips LP-FLUX-MEMO-1 to DONE (or confirms
+  done_with_recorded_adaptation) and lands f842b0f1, then dispatch
+  LP-FLUX-CAND-1 / LP-FLUX-ARM-1; flip LP-MONO-BUDGET-1 to DONE to release
+  the DIAG/SEED chain; re-scope LP-PAR-2 / LP-GATE-S1.
+
