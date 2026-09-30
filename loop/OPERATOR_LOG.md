@@ -15174,3 +15174,60 @@ Leaving: slot 2 RUNNING (2N2R2, pid 10788); RI1B landed (HEAD 2b584591); RI1C-BO
   live). DISK is below the 15 GB goal and worsened - escalate, do not
   reap; only clean a slot target if that build dies 101/0xc0000409.
   Escalations stand.
+
+[operator 2026-09-30T15:31Z] CYCLE 21 - FLUX wave live; CAND-1 landed by the
+main session (836bfc9d); ARM-1 live on slot 6.
+- HEALTH (step 1): slot_status 11 slots: 1 running (slot 6 ARM-1), 8
+  FINISHED (0,1,2,3,4,5,7,8), 2 IDLE (9,10 stale over already-DONE/landed
+  rows). cargoq ping {ok:true, queued:0, running:true}. HEARTBEAT exactly
+  ONE (pid 35404; the only other match was this cycle's own shell pid 14208
+  - false positive). WATCHDOG UP as a self-relaunched PAIR (pid 32988
+  parent -> pid 14424 child; the classic shim+child, one logical watchdog).
+  MAIN_SESSION_ACTIVE ABSENT; AWAY_MODE armed (newest 2026-09-29 22:50,
+  FULL ADJUDICATION PRIVILEGES). HEALTH: Disk C: 5.8 GiB free vs the 15 GB
+  goal (CARRIED/escalated); RAM 2.6 GB free at sweep entry - the transient
+  during the live build (cargoq HOLDs 2.23-2.76 GB, RELEASE to 4.04-4.34
+  GB), ABOVE the 3 GB floor at report time. Operator did NOT reclaim/kill
+  (no MAY; live worker).
+- LAND (step 2): 0. Ancestry re-verified by `git merge-base --is-ancestor`
+  against HEAD ca6275fa: ANCESTORS = 0f049673 (slot2 base), 668b5c0e
+  (slot5), 7f0f6ca1 (slot8), 17aaadfe (slot10 = landed A5), ecb01b06
+  (slot7 = landed CAND-1); NOT ancestors = 539c9891 (slot0), 4de89a6a
+  (slot1), f06a11c3 (slot3), a764428c (slot4). RESULT statuses read
+  directly: slot0 "done" but stop_conditions.corpus_construct FIRED ->
+  done-when UNMET, design judgment -> no-land; slot1 DONE but merge
+  CONFLICTS + SUPERSEDED by TOPO-LOCAL-M12; slot2 WITHDRAWN; slot3
+  DONE_WITH_RECORDED_FAILED_FITNESS (fitness FAILED, not an adaptation);
+  slot4 LOCAL_GREEN; slot5 MECHANISM_LANDED_CENSUS_PENDING (already landed
+  668b5c0e); slot7 "done" + ecb01b06 IS an ancestor (CAND-1 landed at
+  836bfc9d by the main session, adjudication commit ca6275fa); slot8
+  ALREADY_LANDED_REVERIFIED. Nothing newly landable.
+- UNBLOCK (step 3): no stuck worker. Slot 6 LIVE + PROGRESSING (pid 4716
+  alive; events mtime 11:28 local; cargoq `lp_flux_arm1` quick test exit=0
+  69s @11:28:23 then `cargo qtest` STARTED 11:29:29 = iterating, do NOT
+  reap). No QUESTION / APIError 402 / no-RESULT-no-commit case. Slots 9/10
+  IDLE stale over already-DONE (LP-L3-SIGN-TEST) / landed (TOPO-ATLAS-A5)
+  rows - their events end at step_finish reason:stop with no pending
+  question -> no reset/re-dispatch.
+- REGISTRY HYGIENE (step 4): read-only. `check_registry` 566 good ids / 0
+  bad. Stale-READY chain (7 rows) unchanged - needs PACKETS.jsonl edits
+  (outside the three-file allowlist) -> carried/escalated. No
+  mechanically-fixable anchor/lint failure: the remaining READY failures
+  are write-set-shadowed (slot 6 owns bd_bridge.rs/probe_out) or
+  semantic/re-scope -> escalated, not touched.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0;
+  every other READY row is blocked: write-set clash with the RUNNING row
+  (RG-23, RG-9, FHC-G16, CORPUS-WAVE-3, LP-PAR-2, LP-GATE-S1 vs
+  bd_bridge.rs/probe_out) + the dependency chain (BD-SPLIT-1,
+  LP-GATE-DIAG-1, LP-SEED-DIAG-2/3/4, LP-ORIGIN-EMIT-1, LP-SEED-CERT-1,
+  LP-GATE-DIAG-5). No warm-build exit 101 / 0xc0000409.
+- STATE (step 6): rewrote the volatile [operator ...] block to the measured
+  [operator 2026-09-30T15:31Z] cycle-21 block (HEAD ca6275fa; 1 live + 8
+  FINISHED + 2 IDLE; CAND-1 landed, ARM-1 iterating; disk 5.8 GiB below
+  goal; RAM not RED at report time). Traps/Session-64 history untouched.
+- REPORT (step 7): this entry + the cycle-21 escalation note.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, repo-root
+  ./target, heartbeat/watchdog/cargoq scripts, AWAY_MODE, or the
+  pre-existing untracked tree. Committed only the three allowlisted loop
+  deliverables.

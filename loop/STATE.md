@@ -1,30 +1,24 @@
 # Autobuild loop - STATE
 
-[operator 2026-09-30T14:00Z] cycle 20. HEAD on integration/kernel-bg:
-c2a9d58a at entry (the previous operator STATE-refresh commit; NO new
-commits this cycle). WHERE WE ARE: the FLUX wave is STILL MOVING; no
-landing this cycle. LP-FLUX-MEMO-1 is DONE + LANDED (80410cb2, ancestor).
-2 workers LIVE and PROGRESSING (slot 6 = LP-FLUX-ARM-1 pid 4716, slot 7 =
-LP-FLUX-CAND-1 pid 19904; both WAITING_CARGO; both worker processes ALIVE
-as cmd wrappers). cargoq server.log this cycle: slot 7 `cargo check -p
-truck123d --lib` exit=0 (92s), `cargo test lp_flux_cand1` exit=0 (327s
-@08:35:42) = CAND-1 suite GREEN, then `cargo fmt --all -- --check` exit=1
--> `cargo fmt --all` exit=0, `cargo check --all-targets` exit=0 (399s),
-`cargo clippy --lib --test lp_flux_cand1` exit=0 (105s) = slot 7 battery
-GREEN and iterating; slot 6 `cargo test lp_flux_arm1` exit=101 twice
-(764s, 657s), then `--profile quick ... probe_tolerances` exit=0 twice
-(2057s, 1124s) and `probe_consult` exit=0 (796s), then a cargoq HOLD
-(free RAM 2.69 GB at 09:54:31 local) and the worker re-editing its own
-lp_flux_arm1 fixture = the worker iterating its own probes; NOT stuck, do
-NOT reap. events.jsonl mtimes: slot 6 13:53Z, slot 7 13:54Z. Neither has
-written RESULT.json yet. MAIN SESSION DECISION (carried): both stay
-RUNNING; when both FINISH merge CAND-1 first (bit-identity bar) then ARM-1
-(schedule-only bar); do NOT kill either, do NOT merge while both live. 8
-FINISHED (slots 0-5,8) + slot 9 IDLE + slot 10 stale (slot-10 pid 3332 in
-slot_status is a reused msedge.exe PID, not a worker; TOPO-ATLAS-A5 landed
-at 17aaadfe, ancestor). Ancestry re-verified this cycle by `git merge-base
---is-ancestor` against HEAD c2a9d58a: ANCESTORS = 0f049673 (slot 2 base),
-668b5c0e (slot 5), 7f0f6ca1 (slot 8), 17aaadfe (slot 10 = landed A5); NOT
+[operator 2026-09-30T15:31Z] cycle 21. HEAD on integration/kernel-bg:
+ca6275fa at entry (the CAND-1 adjudication commit; NEW commits since cycle
+20: 7e689fed committed the overnight AWAY_MODE directive, 836bfc9d merged
+LP-FLUX-CAND-1, ca6275fa its adjudication). WHERE WE ARE: the FLUX wave is
+STILL MOVING; CAND-1 is now DONE + LANDED (ecb01b06, ancestor of HEAD) and
+ARM-1 is the only live worker. 1 worker LIVE + PROGRESSING (slot 6 =
+LP-FLUX-ARM-1 pid 4716, WAITING_CARGO). cargoq server.log this cycle: slot
+6 `cargo check -p truck123d --locked --all-targets` exit=0 (491s),
+`cargo test --profile quick -p truck123d --test lp_flux_arm1` exit=0 (69s
+@11:28:23 local) = ARM-1 quick suite GREEN, then `cargo qtest` STARTED
+11:29:29; a RAM HOLD (2.23 GB) released to 4.34 GB before it. events.jsonl
+mtime slot 6 11:28 local; worker ALIVE, no RESULT.json yet; NOT stuck, do
+NOT reap. CAND-1 was merged CAND-1-first; ARM-1 integrates next when its
+RESULT lands (SCHEDULE-ONLY bar: changed refinements/brackets are EXPECTED
+for ARM-1 and are NOT a failure). 8 FINISHED (slots 0-5,7,8) + 2 IDLE
+(slots 9,10 stale over already-DONE/landed rows). Ancestry re-verified
+this cycle by `git merge-base --is-ancestor` against HEAD ca6275fa:
+ANCESTORS = 0f049673 (slot 2 base), 668b5c0e (slot 5), 7f0f6ca1 (slot 8),
+17aaadfe (slot 10 = landed A5), ecb01b06 (slot 7 = landed CAND-1); NOT
 ancestors = 539c9891 (slot 0), 4de89a6a (slot 1), f06a11c3 (slot 3),
 a764428c (slot 4). NO LANDING THIS CYCLE: every FINISHED slot re-verified
 non-landable. Slot 0 LP-ADM-2E: RESULT status "done" (landable token) but
@@ -36,9 +30,11 @@ landed TOPO-LOCAL-M12 -> no-land. Slot 2 WITHDRAWN. Slot 3
 DONE_WITH_RECORDED_FAILED_FITNESS (LOCAL fitness FAILED, not a
 done_with_recorded_adaptation; registry SUPERSEDED). Slot 4 LOCAL_GREEN
 (SUPERSEDED). Slot 5 MECHANISM_LANDED_CENSUS_PENDING; 668b5c0e IS an
-ancestor (landed; registry READY stale). Slot 8 ALREADY_LANDED_REVERIFIED
-(7f0f6ca1 ancestor). Slots 9/10 IDLE/stale over already-DONE/landed rows
-(LP-L3-SIGN-TEST row status = DONE) -> no reset/re-dispatch.
+ancestor (landed; registry READY stale). Slot 7 LP-FLUX-CAND-1 status
+"done", ecb01b06 IS an ancestor (landed by the main session). Slot 8
+ALREADY_LANDED_REVERIFIED (7f0f6ca1 ancestor). Slots 9/10 IDLE/stale over
+already-DONE/landed rows (LP-L3-SIGN-TEST row status = DONE) -> no
+reset/re-dispatch.
 THE STALE-READY CHAIN (unchanged, re-verified): 7 unique ids have an
 ACCEPTED LEDGER entry AND an ancestor merge AND no `landed <sha>` marker
 (LP-MONO-BUDGET-1 5ad0cb66, LP-GATE-DIAG-1 388272b1, LP-SEED-DIAG-2
@@ -46,32 +42,31 @@ ACCEPTED LEDGER entry AND an ancestor merge AND no `landed <sha>` marker
 LP-SEED-DIAG-4 a001816e, LP-GATE-DIAG-5 80fe3232); `dispatch_ready`
 therefore blocks every downstream row (LP-SEED-CERT-1 etc.). The operator
 MAY NOT touch PACKETS.jsonl -> ESCALATED (carried).
-STATE OF THE MACHINE, AS LEFT: cargoq UP (ping {ok:true, queued:1,
-running:true}; the slot 6 probe_consult job just completed then HOLD).
-heartbeat UP exactly ONE (pid 35404; the second match this cycle is this
-cycle's own shell, pid 6064). watchdog UP as a self-relaunched PAIR (pid
-32988 parent -> pid 14424 child; watchdog.lock = 14424).
+STATE OF THE MACHINE, AS LEFT: cargoq UP (ping {ok:true, queued:0,
+running:true}). heartbeat UP exactly ONE (pid 35404; the only other match
+this cycle is the sweep's own shell, pid 14208 - false positive). watchdog
+UP as a self-relaunched PAIR (pid 32988 parent -> pid 14424 child).
 MAIN_SESSION_ACTIVE ABSENT; AWAY_MODE armed (newest 2026-09-29 22:50, full
-adjudication privileges). HEALTH: Disk C: 5.48 GiB free - STILL BELOW the
-15 GB goal and WORSENED from 8.75 GiB last cycle (escalated/carried); a
-2.12 GB RAM read at sweep entry was the transient during the live builds
-(cargoq logged a RAM HOLD), settling to 3.84 GB free - ABOVE the 3 GB
-floor. Operator did NOT reclaim or kill (charter: no MAY for target
-deletion; live workers must not be touched). Dispatch 0 this cycle:
-`dispatch_ready --max-workers=4` dispatched 0 (slots: 11, 0
-dispatcher-counted running, 1 free); it listed anchor-failers (RG-23, RG-9,
-FHC-G16 [A1 48->71, A2 1->2], CORPUS-WAVE-3, LP-PAR-2, LP-GATE-S1) plus
-the stale-READY dependency chain (LP-GATE-DIAG-1, LP-SEED-DIAG-2/3/4,
-LP-ORIGIN-EMIT-1, LP-GATE-DIAG-5, LP-SEED-CERT-1, BD-SPLIT-1). No
-warm-build exit 101 / 0xc0000409. Registry: check_registry 566 good ids /
-0 bad. NO registry flips and NO anchor rewrites (the anchor-failers are
-semantic/re-scope or stale-structure and are shadowed by the live
-bd_bridge.rs write-set clash -> escalated, not touched).
-Next affordance: watch for CAND-1/ARM-1 RESULTs and the first landing
-(order pinned above); the human/orchestrator must address disk, the 7
-stale `landed <merge>` registry rows, and the anchor-failers. Any
-merged-HEAD check MUST use the warm shared target
-(CARGO_TARGET_DIR=loop\target-shared), NOT repo-root ./target.
+adjudication privileges). HEALTH: Disk C: 5.8 GiB free - STILL BELOW the
+15 GB goal (escalated/carried); a 2.6 GB RAM read at sweep entry was the
+transient during the live build (cargoq logged HOLDs at 2.23-2.76 GB
+releasing to 4.04-4.34 GB) - ABOVE the 3 GB floor at report time. Operator
+did NOT reclaim or kill (charter: no MAY for target deletion; live workers
+must not be touched). Dispatch 0 this cycle: `dispatch_ready
+--max-workers=4` dispatched 0 (slots: 11, 1 running, 3 free); every other
+READY row is blocked - a write-set clash with the RUNNING slot 6
+(bd_bridge.rs / probe_out: RG-23, RG-9, FHC-G16, CORPUS-WAVE-3, LP-PAR-2,
+LP-GATE-S1) or the stale-READY dependency chain (LP-GATE-DIAG-1,
+LP-SEED-DIAG-2/3/4, LP-ORIGIN-EMIT-1, LP-GATE-DIAG-5, LP-SEED-CERT-1,
+BD-SPLIT-1). No warm-build exit 101 / 0xc0000409. Registry: check_registry
+566 good ids / 0 bad. NO registry flips and NO anchor rewrites (the
+remaining READY failures are write-set-shadowed or semantic -> escalated,
+not touched).
+Next affordance: watch for the ARM-1 RESULT and its landing (schedule-only
+bar - do not force it against CAND-1's bit-identity bar); the
+human/orchestrator must address disk, the 7 stale `landed <merge>` registry
+rows, and the anchor-failers. Any merged-HEAD check MUST use the warm
+shared target (CARGO_TARGET_DIR=loop\target-shared), NOT repo-root ./target.
 
 ### Session 64 (2026-09-29, in progress) - state
 

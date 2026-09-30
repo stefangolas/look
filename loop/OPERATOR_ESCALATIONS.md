@@ -4824,3 +4824,29 @@ CYCLE 20 (operator 2026-09-30T14:00Z) - re-verified, no new items:
   CORPUS-WAVE-3 (packet .md absent), FHC-G16 (A1 71 vs 48, A2 2 vs 1).
   Author the packet or close the registry row; not mechanically fixable
   and not dispatchable while the clash is live.
+
+CYCLE 21 (operator 2026-09-30T15:31Z) - re-verified, no new items:
+- DISK RED (CARRIED, not worsening materially): C: 5.8 GiB free vs the
+  15 GB goal with the live ARM-1 build + loop/target-shared. Operator has
+  no MAY to reclaim/delete targets while a worker is live. START FROM:
+  `Get-PSDrive C`; `python loop/janitor.py` (dry-run only while live;
+  STATE trap 8: never `janitor ensure` with workers live).
+- RAM near floor (CARRIED): 2.6 GB at sweep entry, 2.23-2.76 GB HOLDs
+  during the live build, releasing to 4.04-4.34 GB. Warm builds may still
+  die 101/0xc0000409 if RAM re-tightens (RAM-zone signature); only then
+  clean that slot's target per the charter rule.
+- STALE-READY CHAIN (CARRIED, bookkeeping): the same 7 ids with ACCEPTED
+  ledger + ancestor merge + no `landed <sha>` marker; PACKETS.jsonl is
+  outside the operator's three-file allowlist. START FROM:
+  `python loop/dispatch_ready.py --max-workers=4`; loop/PACKETS.jsonl.
+- SLOT 0 LP-ADM-2E (CARRIED): "done" token but corpus_construct FIRED ->
+  design-class judgment; no-land. START FROM:
+  loop/slots/0/wt/RESULT.json; `git merge-base --is-ancestor 539c9891 HEAD`.
+- TOPO-LOCAL-M1 (CARRIED): DONE but not an ancestor, merge CONFLICTS,
+  SUPERSEDED by landed TOPO-LOCAL-M12. START FROM:
+  `git merge-tree HEAD packet/TOPO-LOCAL-M1`; loop/PACKETS.jsonl.
+- WRITE-SET-SHADOWED READY ROWS (CARRIED): RG-23, RG-9, FHC-G16,
+  CORPUS-WAVE-3 (packet .md absent), LP-PAR-2, LP-GATE-S1 - all clash
+  with the RUNNING slot 6 write set (bd_bridge.rs/probe_out); not
+  dispatchable while ARM-1 is live. START FROM:
+  `python loop/dispatch_ready.py --max-workers=4`.
