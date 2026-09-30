@@ -14066,17 +14066,46 @@ pub mod membership {
         refinement: usize,
     }
 
-    /// The exact blossom (polar form) of one univariate control list at the
-    /// parameters `params` (`params.len() == values.len() - 1`), by the
-    /// de Casteljau scheme. The result is the sub-patch control point over the
-    /// blossom's parameter multiset.
-    fn blossom(values: &[[f64; 3]], params: &[f64]) -> [f64; 3] {
-        let mut work: Vec<[f64; 3]> = values.to_vec();
+    /// LP-FLUX-MEMO-2: the caller-reused scratch of the allocation-light
+    /// subdivision. Every buffer is cleared and refilled in the landed order,
+    /// so the values are bit-identical; only the per-call allocations are gone.
+    #[derive(Default)]
+    struct NetSubdivScratch {
+        col: Vec<[f64; 3]>,
+        row: Vec<[f64; 3]>,
+        params: Vec<f64>,
+        work: Vec<[f64; 3]>,
+        next: Vec<[f64; 3]>,
+        weight_net: Vec<[f64; 3]>,
+        weight_data: Vec<[f64; 3]>,
+        weight_ones: Vec<f64>,
+    }
+
+    thread_local! {
+        /// LP-FLUX-MEMO-2: the per-thread subdivision scratch (`sub_net_into` /
+        /// `sub_weight_net_into` reuse its capacity across calls).
+        static NET_SUBDIV_SCRATCH: RefCell<NetSubdivScratch> =
+            RefCell::new(NetSubdivScratch::default());
+    }
+
+    /// LP-FLUX-MEMO-2: [`blossom`] writing its de Casteljau work vectors through
+    /// caller-owned `work`/`next` scratch. Same window order and same
+    /// arithmetic, so the returned control point is bit-identical by
+    /// construction; only the allocations were removed.
+    fn blossom_into(
+        values: &[[f64; 3]],
+        params: &[f64],
+        work: &mut Vec<[f64; 3]>,
+        next: &mut Vec<[f64; 3]>,
+    ) -> [f64; 3] {
+        work.clear();
+        work.extend_from_slice(values);
         for &t in params {
             if work.len() < 2 {
                 break;
             }
-            let mut next: Vec<[f64; 3]> = Vec::with_capacity(work.len() - 1);
+            next.clear();
+            next.reserve(work.len().saturating_sub(1));
             for pair in work.windows(2) {
                 let [a, b] = pair else { continue };
                 next.push([
@@ -14085,85 +14114,183 @@ pub mod membership {
                     (1.0 - t) * a[2] + t * b[2],
                 ]);
             }
-            work = next;
+            std::mem::swap(work, next);
         }
         work.first().copied().unwrap_or([0.0; 3])
     }
 
-    /// The exact child control net of `patch` over the parameter `cell`
-    /// (method item 1: "subdivide the patch domain into cells; exact child
-    /// control nets"). Row-major `rows x cols`.
-    fn sub_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {
+    /// The exact blossom (polar form) of one univariate control list at the
+    /// parameters `params` (`params.len() == values.len() - 1`), by the
+    /// de Casteljau scheme. The result is the sub-patch control point over the
+    /// blossom's parameter multiset.
+    fn blossom(values: &[[f64; 3]], params: &[f64]) -> [f64; 3] {
+        let mut work: Vec<[f64; 3]> = Vec::new();
+        let mut next: Vec<[f64; 3]> = Vec::new();
+        blossom_into(values, params, &mut work, &mut next)
+    }
+
+    /// LP-FLUX-MEMO-2: [`sub_net`] writing the restricted numerator net into
+    /// caller-owned `out` (capacity reused) and running every temporary through
+    /// caller-owned `scratch`. Same control points in the same row-major order.
+    fn sub_net_into_scratch(
+        patch: &Patch,
+        cell: &ParamCell,
+        out: &mut Vec<[f64; 3]>,
+        scratch: &mut NetSubdivScratch,
+    ) {
         let rows = patch.rows;
         let cols = patch.cols;
         let u0 = cell.u_lo;
         let u1 = cell.u_hi;
         let v0 = cell.v_lo;
         let v1 = cell.v_hi;
-        let mut temp = vec![[0.0f64; 3]; rows * cols];
+        out.clear();
+        out.resize(rows.saturating_mul(cols), [0.0f64; 3]);
         for j in 0..cols {
-            let col: Vec<[f64; 3]> = (0..rows)
-                .map(|i| patch.data.get(i * cols + j).copied().unwrap_or([0.0; 3]))
-                .collect();
+            scratch.col.clear();
+            for i in 0..rows {
+                scratch
+                    .col
+                    .push(patch.data.get(i * cols + j).copied().unwrap_or([0.0; 3]));
+            }
             for k in 0..rows {
-                let mut params = Vec::with_capacity(rows.saturating_sub(1));
+                scratch.params.clear();
                 for _ in 0..(rows - 1 - k) {
-                    params.push(u0);
+                    scratch.params.push(u0);
                 }
                 for _ in 0..k {
-                    params.push(u1);
+                    scratch.params.push(u1);
                 }
-                if let Some(slot) = temp.get_mut(k * cols + j) {
-                    *slot = blossom(&col, &params);
+                let value = blossom_into(
+                    &scratch.col,
+                    &scratch.params,
+                    &mut scratch.work,
+                    &mut scratch.next,
+                );
+                if let Some(slot) = out.get_mut(k * cols + j) {
+                    *slot = value;
                 }
             }
         }
-        let mut out = vec![[0.0f64; 3]; rows * cols];
         for k in 0..rows {
-            let row: Vec<[f64; 3]> = (0..cols)
-                .map(|j| temp.get(k * cols + j).copied().unwrap_or([0.0; 3]))
-                .collect();
+            scratch.col.clear();
+            for j in 0..cols {
+                scratch
+                    .col
+                    .push(out.get(k * cols + j).copied().unwrap_or([0.0; 3]));
+            }
+            scratch.row.clear();
             for l in 0..cols {
-                let mut params = Vec::with_capacity(cols.saturating_sub(1));
+                scratch.params.clear();
                 for _ in 0..(cols - 1 - l) {
-                    params.push(v0);
+                    scratch.params.push(v0);
                 }
                 for _ in 0..l {
-                    params.push(v1);
+                    scratch.params.push(v1);
                 }
-                if let Some(slot) = out.get_mut(k * cols + l) {
-                    *slot = blossom(&row, &params);
+                let value = blossom_into(
+                    &scratch.col,
+                    &scratch.params,
+                    &mut scratch.work,
+                    &mut scratch.next,
+                );
+                scratch.row.push(value);
+            }
+            for l in 0..cols {
+                if let (Some(slot), Some(value)) = (out.get_mut(k * cols + l), scratch.row.get(l)) {
+                    *slot = *value;
                 }
             }
         }
+    }
+
+    /// LP-FLUX-MEMO-2: the allocation-light public entry. Reuses the
+    /// thread-local subdivision scratch and the caller's `out` capacity.
+    pub fn sub_net_into(patch: &Patch, cell: &ParamCell, out: &mut Vec<[f64; 3]>) {
+        NET_SUBDIV_SCRATCH.with(|slot| {
+            sub_net_into_scratch(patch, cell, out, &mut slot.borrow_mut());
+        });
+    }
+
+    /// The exact child control net of `patch` over the parameter `cell`
+    /// (method item 1: "subdivide the patch domain into cells; exact child
+    /// control nets"). Row-major `rows x cols`.
+    pub fn sub_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {
+        let mut out = Vec::new();
+        sub_net_into(patch, cell, &mut out);
         out
+    }
+
+    /// LP-FLUX-MEMO-2: [`sub_weight_net`] into caller-owned `out` through the
+    /// same subdivision. The scalar weight channel is carried as `[w, 0, 0]`
+    /// exactly as the landed wrapper does, so the first components agree bit for
+    /// bit.
+    fn sub_weight_net_into_scratch(
+        patch: &Patch,
+        cell: &ParamCell,
+        out: &mut Vec<f64>,
+        scratch: &mut NetSubdivScratch,
+    ) {
+        let rows = patch.rows;
+        let cols = patch.cols;
+        let mut data = std::mem::take(&mut scratch.weight_data);
+        data.clear();
+        for &w in &patch.weights {
+            data.push([w, 0.0, 0.0]);
+        }
+        let mut weights = std::mem::take(&mut scratch.weight_ones);
+        weights.clear();
+        weights.resize(rows.saturating_mul(cols), 1.0);
+        let carrier = Patch {
+            rows,
+            cols,
+            data,
+            weights,
+            orientation: 1.0,
+        };
+        let mut net = std::mem::take(&mut scratch.weight_net);
+        net.clear();
+        sub_net_into_scratch(&carrier, cell, &mut net, scratch);
+        out.clear();
+        out.extend(net.iter().map(|v| v[0]));
+        let Patch { data, weights, .. } = carrier;
+        scratch.weight_data = data;
+        scratch.weight_ones = weights;
+        scratch.weight_net = net;
+    }
+
+    /// LP-FLUX-MEMO-2: the allocation-light public weight entry.
+    pub fn sub_weight_net_into(patch: &Patch, cell: &ParamCell, out: &mut Vec<f64>) {
+        NET_SUBDIV_SCRATCH.with(|slot| {
+            sub_weight_net_into_scratch(patch, cell, out, &mut slot.borrow_mut());
+        });
     }
 
     /// The exact child weight control net of `patch` over `cell`: the same de
     /// Casteljau subdivision applied to the scalar weight channel (the
     /// homogeneous placement/subdivision the FHC-G1 rational arm requires).
-    fn sub_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
-        let rows = patch.rows;
-        let cols = patch.cols;
-        let data: Vec<[f64; 3]> = patch.weights.iter().map(|&w| [w, 0.0, 0.0]).collect();
-        let carrier = Patch {
-            rows,
-            cols,
-            data,
-            weights: vec![1.0; rows * cols],
-            orientation: 1.0,
-        };
-        sub_net(&carrier, cell).into_iter().map(|v| v[0]).collect()
+    pub fn sub_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
+        let mut out = Vec::new();
+        sub_weight_net_into(patch, cell, &mut out);
+        out
+    }
+
+    /// LP-FLUX-MEMO-2: [`child_weight_net`] into caller-owned `out`.
+    pub fn child_weight_net_into(patch: &Patch, cell: &ParamCell, out: &mut Vec<f64>) {
+        if cell.u_lo == 0.0 && cell.u_hi == 1.0 && cell.v_lo == 0.0 && cell.v_hi == 1.0 {
+            out.clear();
+            out.extend_from_slice(&patch.weights);
+        } else {
+            sub_weight_net_into(patch, cell, out);
+        }
     }
 
     /// The exact child weight control net over `cell` (the parent net for the
     /// unit cell).
-    fn child_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
-        if cell.u_lo == 0.0 && cell.u_hi == 1.0 && cell.v_lo == 0.0 && cell.v_hi == 1.0 {
-            patch.weights.clone()
-        } else {
-            sub_weight_net(patch, cell)
-        }
+    pub fn child_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
+        let mut out = Vec::new();
+        child_weight_net_into(patch, cell, &mut out);
+        out
     }
 
     /// The unit-square domain every child patch is re-parameterized onto.
@@ -16693,14 +16820,18 @@ pub mod membership {
         pub entries: u64,
         /// Misses refused a store by the entry cap.
         pub capped: u64,
+        /// LP-FLUX-MEMO-2: the live install nesting depth at the read.
+        pub depth: u64,
     }
 
     thread_local! {
-        /// LP-FLUX-MEMO-1: the memo active for the current
-        /// `integrate_patches_global` call on this thread. `None` outside such
-        /// a call, so every unguarded path is byte-identical to the pre-packet
-        /// path and records no memo counters.
+        /// LP-FLUX-MEMO-1: the memo active for the current per-op funnel on this
+        /// thread. `None` outside such a call, so every unguarded path is
+        /// byte-identical to the pre-packet path and records no memo counters.
         static ACTIVE_NET_MEMO: RefCell<Option<NetMemo>> = const { RefCell::new(None) };
+        /// LP-FLUX-MEMO-2: the current nesting depth of net-memo installs on
+        /// this thread (0 when none is installed).
+        static NET_MEMO_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// LP-FLUX-MEMO-1: the run-level memo counters (reset per `bd_facts`).
         static NET_MEMO_CENSUS: RefCell<NetMemoCensus> = const {
             RefCell::new(NetMemoCensus {
@@ -16708,6 +16839,7 @@ pub mod membership {
                 misses: 0,
                 entries: 0,
                 capped: 0,
+                depth: 0,
             })
         };
         /// LP-FLUX-MEMO-1: the test-visible off switch. When cleared, the memo
@@ -16719,30 +16851,93 @@ pub mod membership {
             const { std::cell::Cell::new(NET_MEMO_DEFAULT_CAP) };
     }
 
-    /// LP-FLUX-MEMO-1: restores the enclosing memo when the scoping call leaves
-    /// (including on unwind).
-    struct NetMemoGuard(Option<NetMemo>);
+    /// LP-FLUX-MEMO-1 / LP-FLUX-MEMO-2: restores the enclosing memo when the
+    /// scoping call leaves (including on unwind). A fresh install owns the slot
+    /// and restores the saved contents; a nested idempotent install reuses the
+    /// active memo and only restores the nesting depth.
+    struct NetMemoGuard {
+        /// `Some(previous)` for a fresh install (the slot contents to restore);
+        /// `None` for a nested install that reused the active memo.
+        restore: Option<Option<NetMemo>>,
+        previous_depth: usize,
+    }
 
     impl Drop for NetMemoGuard {
         fn drop(&mut self) {
-            let previous = self.0.take();
-            ACTIVE_NET_MEMO.with(|slot| {
-                *slot.borrow_mut() = previous;
-            });
+            NET_MEMO_DEPTH.with(|cell| cell.set(self.previous_depth));
+            if let Some(previous) = self.restore.take() {
+                ACTIVE_NET_MEMO.with(|slot| {
+                    *slot.borrow_mut() = previous;
+                });
+            }
         }
     }
 
-    /// LP-FLUX-MEMO-1: installs a fresh per-run memo, saving (and later
-    /// restoring) any enclosing one so nested scopes stay correct.
+    /// LP-FLUX-MEMO-2: installs the per-op net memo on this thread. The install
+    /// is NESTING-IDEMPOTENT: if a memo is already installed, the nested install
+    /// REUSES it (bumping the depth) instead of discarding the outer entries, so
+    /// the landed per-integrate install preserves the seed-phase population.
+    /// Otherwise it installs a fresh empty memo. Either way the prior state (slot
+    /// contents and depth) is restored on drop.
     fn install_net_memo() -> NetMemoGuard {
-        let previous = ACTIVE_NET_MEMO.with(|slot| slot.borrow_mut().replace(NetMemo::default()));
-        NetMemoGuard(previous)
+        ACTIVE_NET_MEMO.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            if borrow.is_some() {
+                let previous_depth = NET_MEMO_DEPTH.with(|cell| {
+                    let depth = cell.get();
+                    cell.set(depth.saturating_add(1));
+                    depth
+                });
+                NetMemoGuard {
+                    restore: None,
+                    previous_depth,
+                }
+            } else {
+                *borrow = Some(NetMemo::default());
+                let previous_depth = NET_MEMO_DEPTH.with(|cell| {
+                    let depth = cell.get();
+                    cell.set(1);
+                    depth
+                });
+                NetMemoGuard {
+                    restore: Some(None),
+                    previous_depth,
+                }
+            }
+        })
+    }
+
+    /// LP-FLUX-MEMO-1: installs a FRESH per-scope memo, saving (and later
+    /// restoring) any enclosing one. This is the direct scoping entry the
+    /// required suite uses; production uses the nesting-idempotent
+    /// [`install_net_memo`].
+    fn install_net_memo_fresh() -> NetMemoGuard {
+        ACTIVE_NET_MEMO.with(|slot| {
+            let previous = slot.borrow_mut().replace(NetMemo::default());
+            let previous_depth = NET_MEMO_DEPTH.with(|cell| {
+                let depth = cell.get();
+                cell.set(1);
+                depth
+            });
+            NetMemoGuard {
+                restore: Some(previous),
+                previous_depth,
+            }
+        })
     }
 
     /// LP-FLUX-MEMO-1: runs `f` with a fresh net memo installed and restored on
-    /// every exit. Production installs one per `integrate_patches_global` call;
-    /// this is the direct scoping entry the required suite uses.
+    /// every exit. This is the direct scoping entry the required suite uses.
     pub fn with_net_memo<R>(f: impl FnOnce() -> R) -> R {
+        let _guard = install_net_memo_fresh();
+        f()
+    }
+
+    /// LP-FLUX-MEMO-2: runs `f` with the nesting-idempotent install active. If
+    /// a memo is already installed the call reuses it (the MEMO-2 widening); the
+    /// required suite uses this to prove a nested install does not clear the
+    /// outer entries.
+    pub fn with_net_memo_idempotent<R>(f: impl FnOnce() -> R) -> R {
         let _guard = install_net_memo();
         f()
     }
@@ -16757,9 +16952,12 @@ pub mod membership {
         NET_MEMO_CENSUS.with(|cell| *cell.borrow_mut() = NetMemoCensus::default());
     }
 
-    /// LP-FLUX-MEMO-1: the current run's memo counters.
+    /// LP-FLUX-MEMO-1: the current run's memo counters (with the live nesting
+    /// depth folded in).
     pub fn net_memo_census() -> NetMemoCensus {
-        NET_MEMO_CENSUS.with(|cell| *cell.borrow())
+        let mut census = NET_MEMO_CENSUS.with(|cell| *cell.borrow());
+        census.depth = NET_MEMO_DEPTH.with(std::cell::Cell::get) as u64;
+        census
     }
 
     /// LP-FLUX-MEMO-1: arms/clears the test-visible off switch.
@@ -16830,8 +17028,17 @@ pub mod membership {
         })
     }
 
-    fn net_memo_store_numerator(key: NetMemoKey, net: Vec<[f64; 3]>) {
+    /// LP-FLUX-MEMO-2: on a numerator miss, fills the entry's own storage
+    /// through [`sub_net_into`] (reusing capacity when the entry already
+    /// existed) and returns a clone for API stability. `None` when the store was
+    /// refused by the entry cap, so the caller computes directly.
+    fn net_memo_fill_numerator(
+        key: NetMemoKey,
+        patch: &Patch,
+        cell: &ParamCell,
+    ) -> Option<Vec<[f64; 3]>> {
         let cap = net_memo_cap();
+        let mut result = None;
         let mut created = false;
         let mut capped = false;
         ACTIVE_NET_MEMO.with(|slot| {
@@ -16840,16 +17047,22 @@ pub mod membership {
                 return;
             };
             if let Some(entry) = memo.entries.get_mut(&key) {
-                entry.numerator = Some(net);
+                let buffer = entry.numerator.get_or_insert_with(Vec::new);
+                sub_net_into(patch, cell, buffer);
+                result = entry.numerator.clone();
             } else if memo.entries.len() < cap {
+                let mut buffer = Vec::new();
+                sub_net_into(patch, cell, &mut buffer);
+                let stored = buffer.clone();
                 memo.entries.insert(
                     key,
                     NetMemoEntry {
-                        numerator: Some(net),
+                        numerator: Some(buffer),
                         weights: None,
                     },
                 );
                 created = true;
+                result = Some(stored);
             } else {
                 capped = true;
             }
@@ -16860,10 +17073,14 @@ pub mod membership {
         if capped {
             net_memo_record_capped();
         }
+        result
     }
 
-    fn net_memo_store_weights(key: NetMemoKey, weights: Vec<f64>) {
+    /// LP-FLUX-MEMO-2: the weight-channel analogue of
+    /// [`net_memo_fill_numerator`], through [`sub_weight_net_into`].
+    fn net_memo_fill_weights(key: NetMemoKey, patch: &Patch, cell: &ParamCell) -> Option<Vec<f64>> {
         let cap = net_memo_cap();
+        let mut result = None;
         let mut created = false;
         let mut capped = false;
         ACTIVE_NET_MEMO.with(|slot| {
@@ -16872,16 +17089,22 @@ pub mod membership {
                 return;
             };
             if let Some(entry) = memo.entries.get_mut(&key) {
-                entry.weights = Some(weights);
+                let buffer = entry.weights.get_or_insert_with(Vec::new);
+                sub_weight_net_into(patch, cell, buffer);
+                result = entry.weights.clone();
             } else if memo.entries.len() < cap {
+                let mut buffer = Vec::new();
+                sub_weight_net_into(patch, cell, &mut buffer);
+                let stored = buffer.clone();
                 memo.entries.insert(
                     key,
                     NetMemoEntry {
                         numerator: None,
-                        weights: Some(weights),
+                        weights: Some(buffer),
                     },
                 );
                 created = true;
+                result = Some(stored);
             } else {
                 capped = true;
             }
@@ -16892,6 +17115,7 @@ pub mod membership {
         if capped {
             net_memo_record_capped();
         }
+        result
     }
 
     /// LP-FLUX-MEMO-1: the unit-square predicate shared by the memo wrappers.
@@ -16916,9 +17140,10 @@ pub mod membership {
             return net;
         }
         net_memo_record_miss();
-        let net = sub_net(patch, cell);
-        net_memo_store_numerator(key, net.clone());
-        net
+        match net_memo_fill_numerator(key, patch, cell) {
+            Some(net) => net,
+            None => sub_net(patch, cell),
+        }
     }
 
     /// LP-FLUX-MEMO-1: [`child_weight_net`] through the active memo.
@@ -16935,17 +17160,19 @@ pub mod membership {
             return weights;
         }
         net_memo_record_miss();
-        let weights = sub_weight_net(patch, cell);
-        net_memo_store_weights(key, weights.clone());
-        weights
+        match net_memo_fill_weights(key, patch, cell) {
+            Some(weights) => weights,
+            None => sub_weight_net(patch, cell),
+        }
     }
 
     /// LP-FLUX-MEMO-1: renders the memo counters as the `net_memo_diag` trace
-    /// body.
+    /// body. LP-FLUX-MEMO-2: the line also carries the live install nesting
+    /// depth (`net_memo_depth`).
     pub fn format_net_memo_diag(census: &NetMemoCensus) -> String {
         format!(
-            "net_memo_diag net_memo_hits={} net_memo_misses={} net_memo_entries={} net_memo_capped={}",
-            census.hits, census.misses, census.entries, census.capped
+            "net_memo_diag net_memo_hits={} net_memo_misses={} net_memo_entries={} net_memo_capped={} net_memo_depth={}",
+            census.hits, census.misses, census.entries, census.capped, census.depth
         )
     }
 
@@ -25516,6 +25743,14 @@ pub mod membership {
             b_parsed.len()
         ));
         let mut stats = PhaseStats::default();
+        // LP-FLUX-MEMO-2: install the per-op restricted-net memo for the WHOLE
+        // boolean-operation funnel -- the volume/broad-phase work, the membership
+        // cover stage and the residual integration below. The install is
+        // nesting-idempotent, so the landed per-integrate install reuses this
+        // memo instead of discarding the seed/membership population. The
+        // `a_parsed`/`b_parsed` patch storage is stable for the whole call, so
+        // the `(patch, cell)` keys can never alias a dropped patch.
+        let _net_memo = install_net_memo();
 
         // Method item 1: V(A) and V(B) from the landed flux certificate. The
         // tool's per-patch brackets are retained: they are the CT-201 leaf
