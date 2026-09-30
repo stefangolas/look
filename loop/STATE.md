@@ -1,56 +1,57 @@
 # Autobuild loop - STATE
 
-[operator 2026-09-30T06:56Z] Read this file, then `loop/ORCHESTRATOR.md`,
+[operator 2026-09-30T07:19Z] Read this file, then `loop/ORCHESTRATOR.md`,
 then `python loop/slot_status.py`. HEAD on integration/kernel-bg:
-56def099 at entry (the 06:28Z operator commit; unchanged this cycle). WHERE
+3abcea30 at entry (the 06:56Z operator commit; unchanged this cycle). WHERE
 WE ARE: the operator runner is ACTIVE; the main-session lock is ABSENT;
-ZERO workers live (8 FINISHED + 3 IDLE; cargoq ping {ok:true, queued:0,
-running:false}); 3 free slots. NO LANDING THIS CYCLE (the 5th static
-cycle; the board is unchanged since MEMO-1 finished): every FINISHED slot
-re-verified non-landable by command. Slot 0 LP-ADM-2E-WITNESSES-REGION-FLUX:
-RESULT status "done" (a landable token) and merge-tree CLEAN (tree
-a1cdb27a), BUT the RESULT's stop_conditions record `corpus_construct`
-FIRED as an honest envelope wall on both target rows (done_when construct
-acceptance UNMET) -> design-class judgment, no-land (carried). Slot 1
-TOPO-LOCAL-M1: status DONE (landable token) but merge-tree CONFLICTS on
-bd_bridge.rs (stages 1/2/3) and the registry note is SUPERSEDED by the
-landed TOPO-LOCAL-M12 -> no-land. Slot 2 LP-DIAG-5 WITHDRAWN (=base, no
-work). Slot 3 TOPO-E4-ENTRY DONE_WITH_RECORDED_FAILED_FITNESS, registry
+ZERO workers live (7 FINISHED + slot 7 stale-pid + 3 IDLE; cargoq ping
+{ok:true, queued:0, running:false}); 3 free slots. NO LANDING THIS CYCLE
+(the 6th static cycle; the board is unchanged since MEMO-1 finished): every
+FINISHED slot re-verified non-landable by command. Slot 0
+LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT status "done" (a landable token)
+and merge-tree CLEAN this cycle, BUT the RESULT's stop_conditions record
+`corpus_construct` "did fire as an honest envelope wall on both target rows
+... a harness-envelope stop, not a typed refusal" -> done-when construct
+acceptance UNMET, design-class judgment, no-land (carried). Slot 1
+TOPO-LOCAL-M1: status DONE (landable token) but merge-tree CONFLICTS
+(exit 1, bd_bridge.rs) and the registry note is SUPERSEDED by the landed
+TOPO-LOCAL-M12 -> no-land. Slot 2 LP-DIAG-5 WITHDRAWN (=base, no work).
+Slot 3 TOPO-E4-ENTRY DONE_WITH_RECORDED_FAILED_FITNESS, registry
 SUPERSEDED. Slot 4 TOPO-A12-ROLLE LOCAL_GREEN, registry SUPERSEDED. Slot 5
 TOPO-WITNESS-W2 668b5c0e IS an ancestor (landed; registry READY stale).
 Slot 7 LP-FLUX-MEMO-1 (commit f842b0f1, base 34e75d62) remains the one
 unlanded FINISHED worker; RESULT status
 LANDED_FIXTURES_GREEN_CENSUS_BOOKED is neither `done` nor
 `done_with_recorded_adaptation` (loop/dispatch_ready.py LANDABLE_STATUSES)
--> carried; f842b0f1 is NOT an ancestor; merge-tree CLEAN (tree fa8c5ade);
-a one-word human land decision releases LP-FLUX-CAND-1 + LP-FLUX-ARM-1.
-Slot 8 LP-MONO-BUDGET-1 ALREADY_LANDED_REVERIFIED (merge 5ad0cb66 IS an
-ancestor; registry READY stale). Slots 6/10 IDLE with landed commits
-(3cac6230 / 17aaadfe are ancestors); slot 9 IDLE and its worktree is GONE
+-> carried; f842b0f1 is NOT an ancestor; merge-tree CLEAN; a one-word human
+land decision releases LP-FLUX-CAND-1 + LP-FLUX-ARM-1. Slot 8
+LP-MONO-BUDGET-1 ALREADY_LANDED_REVERIFIED (merge 5ad0cb66 IS an ancestor;
+registry READY stale). Slots 6/10 IDLE with landed commits (3cac6230 /
+17aaadfe are ancestors); slot 9 IDLE and its worktree is GONE
 (loop/slots/9/wt absent), LP-L3-SIGN-TEST registry-DONE (LANDED 191093a5)
 -> no reset/re-dispatch.
-THE STALE-READY CHAIN (the single thing blocking dispatch; precise read
-this cycle): the DIAG/SEED chain is LANDED but its registry rows are
-READY with no `landed <sha>` marker, so `dispatch_ready.landed()` (status
-DONE OR the `landed <hex>` note marker) returns False and the dependency
-gate blocks every downstream row. Exactly 7 unique ids have an ACCEPTED
-LEDGER entry AND an ancestor merge AND no marker: LP-MONO-BUDGET-1 (merge
-5ad0cb66), LP-GATE-DIAG-1 (388272b1), LP-SEED-DIAG-2 (57dbdcd4),
-LP-ORIGIN-EMIT-1 (0b8f38d9), LP-SEED-DIAG-3 (81eb7772; its registry row is
-DUPLICATED), LP-SEED-DIAG-4 (a001816e), LP-GATE-DIAG-5 (80fe3232). Marking
-these releases LP-SEED-CERT-1 (the only genuinely-unlanded dependent:
-needs LP-SEED-DIAG-2 + LP-ORIGIN-EMIT-1). The reconciler is documented
+THE STALE-READY CHAIN (the single thing blocking dispatch; unchanged this
+cycle): the DIAG/SEED chain is LANDED but its registry rows are READY with
+no `landed <sha>` marker, so `dispatch_ready.landed()` (status DONE OR the
+`landed <hex>` note marker) returns False and the dependency gate blocks
+every downstream row. Exactly 7 unique ids have an ACCEPTED LEDGER entry AND
+an ancestor merge AND no marker: LP-MONO-BUDGET-1 (5ad0cb66),
+LP-GATE-DIAG-1 (388272b1), LP-SEED-DIAG-2 (57dbdcd4), LP-ORIGIN-EMIT-1
+(0b8f38d9), LP-SEED-DIAG-3 (81eb7772; its registry row is DUPLICATED),
+LP-SEED-DIAG-4 (a001816e), LP-GATE-DIAG-5 (80fe3232). Marking these
+releases LP-SEED-CERT-1 (the only genuinely-unlanded dependent: needs
+LP-SEED-DIAG-2 + LP-ORIGIN-EMIT-1). The reconciler is documented
 (loop/check_writeset.py annotate_registry: append a DONE row with note
 `landed <merge>`); the operator did NOT run it (APPENDING registry rows
 for prior landings is not in the enumerated step-2/step-4 mechanical set)
 -> ESCALATED, not edited.
-STATE OF THE MACHINE, AS LEFT: cargoq UP (ping ok, queued 0); heartbeat
-UP exactly ONE (pid 35404); watchdog DOWN (0 processes; known per AWAY_MODE
-2026-09-29) -> janitor live-slot guard blind, harmless with no workers
-live. Disk C: 15.7 GiB free (above the 15 GB goal; no janitor run this
-cycle). RAM 4.4 GB free (above 3 GB). Dispatch 0 this cycle:
-`dispatch_ready --max-workers=4` dispatched 0, listing only anchor-failers
-(RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION,
+STATE OF THE MACHINE, AS LEFT: cargoq UP (ping ok, queued 0, running
+false); heartbeat UP exactly ONE (pid 35404); watchdog DOWN (0 processes;
+known per AWAY_MODE 2026-09-29) -> janitor live-slot guard blind, harmless
+with no workers live. Disk C: 15.7 GiB free (above the 15 GB goal; no
+janitor run this cycle). RAM 4.5 GB free (above 3 GB). Dispatch 0 this
+cycle: `dispatch_ready --max-workers=4` dispatched 0, listing only
+anchor-failers (RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION,
 CORPUS-WAVE-3-EXTRACTION [their packet .md files are ABSENT from
 loop/packets/], FHC-G16-ADMISSION-PAIRS-NARROW [A1 48 vs 71, A2 1 vs 2 -
 the structures EXIST and grew], LP-PAR-2 [fn merge_partial_envelopes
@@ -58,13 +59,9 @@ gone], LP-GATE-S1 [fn krawczyk / fn contract_square4 / FaceKey gone]) and
 dependency-blocked rows (LP-GATE-DIAG-1 -> SEED-DIAG chain on the
 stale-READY chain above; LP-FLUX-CAND-1/ARM-1 on MEMO-1; BD-SPLIT-1 on
 LP-PAR-2/LP-GATE-S1). No warm-build exit 101 / 0xc0000409. Registry:
-check_registry 566 good ids / 0 bad. Registry scan (this cycle): DONE 414,
-READY 90, BLOCKED 45, BOOKED 9, SUPERSEDED 7, WITHDRAWN 2; the 45 BLOCKED
-split into 18 with all needs landed (each carries an explicit
-AUTHORED/BOOKED/OWNER HELD hold; one CANCELLED BY OWNER) + 27
-needs-empty-or-missing-need (each BOOKED/OWNER_BLOCKED/registered hold) ->
-no safe mechanical flip. NO registry flips and NO anchor rewrites this
-cycle.
+check_registry 566 good ids / 0 bad. NO registry flips and NO anchor
+rewrites this cycle (all BLOCKED rows carry explicit AUTHORED/BOOKED/OWNER
+holds; anchor-failers are H-8 semantic stops).
 Next affordance: a HUMAN/ORCHESTRATOR appends the 7 `landed <merge>`
 registry rows above (releases LP-SEED-CERT-1), flips LP-FLUX-MEMO-1 to
 DONE (or confirms done_with_recorded_adaptation) and lands f842b0f1
