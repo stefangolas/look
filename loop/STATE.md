@@ -1,11 +1,12 @@
 # Autobuild loop - STATE
 
-[operator 2026-09-30T08:07Z] Read this file, then `loop/ORCHESTRATOR.md`,
+[operator 2026-09-30T08:31Z] Read this file, then `loop/ORCHESTRATOR.md`,
 then `python loop/slot_status.py`. HEAD on integration/kernel-bg:
-63df56b5 at entry (the 07:44Z operator commit; unchanged this cycle). WHERE
-WE ARE: the operator runner is ACTIVE; the main-session lock is ABSENT;
+10d65950 at entry (the 08:07Z operator commit; unchanged this cycle). WHERE
+WE ARE: the operator runner is ACTIVE (RUNNER_DISABLED present); the
+main-session lock is ABSENT;
 ZERO workers live (7 FINISHED + 3 IDLE; cargoq ping {ok:true, queued:0,
-running:false}); 3 free slots. NO LANDING THIS CYCLE (the 8th static cycle;
+running:false}); 3 free slots. NO LANDING THIS CYCLE (the 9th static cycle;
 the board is unchanged since MEMO-1 finished): every FINISHED slot
 re-verified non-landable by command. Slot 0
 LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT status "done" (a landable token)
@@ -49,7 +50,7 @@ STATE OF THE MACHINE, AS LEFT: cargoq UP (ping ok, queued 0, running
 false); heartbeat UP exactly ONE (pid 35404; no double-heartbeat this
 cycle); watchdog DOWN (0 processes; known per AWAY_MODE 2026-09-29) ->
 janitor live-slot guard blind, harmless with no workers live. Disk C:
-15.8 GiB free (above the 15 GB goal; no janitor run this cycle). RAM 4.5 GB
+15.75 GiB free (above the 15 GB goal; no janitor run this cycle). RAM 4.5 GB
 free (above 3 GB). Dispatch 0 this cycle: `dispatch_ready
 --max-workers=4` dispatched 0, listing only anchor-failers
 (RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION,
