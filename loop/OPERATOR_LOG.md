@@ -14041,3 +14041,71 @@ Leaving: slot 2 RUNNING (2N2R2, pid 10788); RI1B landed (HEAD 2b584591); RI1C-BO
   LP-FLUX-CAND-1 / LP-FLUX-ARM-1; flip LP-MONO-BUDGET-1 to DONE to release
   the DIAG/SEED chain; re-scope LP-PAR-2 / LP-GATE-S1.
 
+## [operator 2026-09-30T05:40Z] cycle report (one pass, steps 1-7)
+
+- HEALTH (step 1): slot_status -> 11 slots; 0 RUNNING; 8 FINISHED
+  (slots 0-5,7,8) + 3 IDLE (6,9,10); 3 free slots. cargoq ping
+  {ok:true, queued:0, running:false}. HEARTBEAT exactly ONE (pid 35404;
+  my own probe's powershell matches its own command line and must not be
+  miscounted). Watchdog DOWN (0 python processes; known per AWAY_MODE
+  2026-09-29) -> janitor live-slot guard blind, harmless with 0 workers.
+  Disk C 15.63 GiB free (>15 goal); RAM 4.55 GB free (>3 floor).
+  AWAY_MODE present, newest directive 2026-09-29 ~22:50 -> FULL
+  ADJUDICATION PRIVILEGES; MAIN_SESSION_ACTIVE ABSENT; operator runner
+  ACTIVE. HEAD 1a4f00a0 at entry (the 05:15Z operator commit).
+- LANDING (step 2): nothing landable; every FINISHED slot re-verified.
+  slot 0 LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT status "done" (a
+  LANDABLE_STATUSES token) and merge-tree CLEAN (9b4ae9c5), BUT
+  stop_conditions.corpus_construct FIRED (honest envelope wall on both
+  target rows) -> the done-when corpus acceptance is unmet -> design-class
+  judgment, NO-LAND (carried; escalated). slot 1 TOPO-LOCAL-M1: status
+  DONE but merge-tree CONFLICTS on truck123d/src/bd_bridge.rs (exit -1)
+  and the registry note is SUPERSEDED by the landed TOPO-LOCAL-M12 ->
+  no-land. slot 2 LP-DIAG-5 WITHDRAWN (=base, no work). slot 3
+  TOPO-E4-ENTRY DONE_WITH_RECORDED_FAILED_FITNESS, registry SUPERSEDED.
+  slot 4 TOPO-A12-ROLLE LOCAL_GREEN, registry SUPERSEDED. slot 5
+  TOPO-WITNESS-W2 668b5c0e IS an ancestor -> already landed. slot 7
+  LP-FLUX-MEMO-1 f842b0f1 NOT an ancestor; RESULT status
+  LANDED_FIXTURES_GREEN_CENSUS_BOOKED not in LANDABLE_STATUSES -> no-land
+  (carried human decision); merge-tree CLEAN (cbed0c2b). slot 8
+  LP-MONO-BUDGET-1 merge 5ad0cb66 IS an ancestor -> already landed. No
+  merge, no RESULT filed, no ledger row.
+- UNBLOCK (step 3): none. 0 live workers; no IDLE/DEAD worker with a
+  QUESTION; no APIError 402. IDLE slots 6/9/10 are landed residue (6/10
+  commits 3cac6230/17aaadfe are ancestors; slot 9's worktree is GONE and
+  LP-L3-SIGN-TEST is registry-DONE, LANDED 191093a5) -> no
+  reset/re-dispatch.
+- REGISTRY HYGIENE (step 4): read-only. Histogram 414 DONE / 90 READY /
+  45 BLOCKED / 9 BOOKED / 7 SUPERSEDED / 2 WITHDRAWN over 567 rows (566
+  distinct); check_registry 566 good / 0 bad. 42 BLOCKED rows have all
+  needs landed but every one carries an explicit AUTHORED/BOOKED/
+  OWNER_BLOCKED hold -> no safe mechanical flip. The six READY
+  anchor-failers are H-8 semantic re-scopes (tree moved) -> no mechanical
+  edit; carried.
+- DISPATCH (step 5): `python loop/dispatch_ready.py --dry-run
+  --max-workers=4` then the real run -> dispatched 0; workers ~0/4. Only
+  anchor-failers (RG-23 / RG-9 / FHC-G16 [A1 48 vs 71, A2 1 vs 2] /
+  CORPUS-WAVE-3 / LP-PAR-2 / LP-GATE-S1) and dependency-blocked rows (the
+  DIAG/SEED chain behind the stale-READY LP-MONO-BUDGET-1;
+  LP-FLUX-CAND-1/ARM-1 behind MEMO-1; BD-SPLIT-1 behind LP-PAR-2/
+  LP-GATE-S1). No warm-build failure (no exit 101 / 0xc0000409).
+- STATE (step 6): replaced the [operator 2026-09-30T05:15Z] volatile block
+  with this cycle's measured [operator 2026-09-30T05:40Z] block. Traps/
+  history untouched.
+- REPORT (step 7): this entry. Committed the three loop deliverables.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, heartbeat/
+  watchdog/cargoq scripts, AWAY_MODE, or the pre-existing untracked tree
+  (benchmarks/**, loop/*.log, loop/baselines/**).
+- ESCALATIONS this cycle: no NEW judgment item; appended the carried
+  LP-FLUX-MEMO-1 land decision, the LP-ADM-2E land-or-close decision, the
+  stale-READY rows (LP-MONO-BUDGET-1 / TOPO-WITNESS-W2), the anchor
+  re-scopes, and the duplicate LP-SEED-DIAG-3 rows to
+  OPERATOR_ESCALATIONS.md.
+- Leaving: HEAD 1a4f00a0 + this bookkeeping commit; 0 live workers; 0
+  dispatches; heartbeat pid 35404; disk 15.63 GiB / RAM 4.55 GB free.
+  NEXT: a human flips LP-FLUX-MEMO-1 to DONE (or confirms
+  done_with_recorded_adaptation) and lands f842b0f1, then dispatch
+  LP-FLUX-CAND-1 / LP-FLUX-ARM-1; flip LP-MONO-BUDGET-1 to DONE to release
+  the DIAG/SEED chain; re-scope LP-PAR-2 / LP-GATE-S1; decide LP-ADM-2E.
+
