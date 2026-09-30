@@ -109,6 +109,12 @@ mod atlas_cosupport;
 // `crate::atlas::contract` and `crate::atlas::chart_inclusion` (through the
 // `characteristic` submodule), which exist in this crate, and it is inert
 // outside the `LOOK_TRACE` census.
+// LP-ADM-2N3-TANGENT-TUBE-WIRING: primitive E of owner spec 2N. The frozen
+// CT-000 spine does not declare the leaf, so the bridge includes it by path
+// (the `atlas_graph` / `atlas_cosupport` precedent). It names only the landed
+// `crate::atlas::contract` and `crate::atlas::chart_inclusion` (through the
+// `characteristic` submodule), which exist in this crate, and it is inert
+// outside the `LOOK_TRACE` census.
 #[cfg(not(test))]
 #[allow(dead_code)]
 #[path = "atlas/tangent_tube.rs"]
@@ -18302,6 +18308,95 @@ pub mod membership {
         super::look_trace(&format_flux_reduction_diag(&flux_reduction_census()));
     }
 
+    // =======================================================================
+    // LP-FLUX-ARM-1 -- the certified contact-arc producer for the A4W
+    // transverse split. The producer consults the landed pair machinery on the
+    // task's contact-cover bbox against each near candidate, carries the
+    // certified seeds' cofactor tangents as `(center, direction)` samples, and
+    // the global refine loop selects the nearest one for `ParamCell::refine`.
+    // SCHEDULE ONLY: it never decides a bracket, verdict or acceptance.
+    // =======================================================================
+
+    /// LP-FLUX-ARM-1: the run-level arm-producer diagnostic census. Every field
+    /// is a falsifying counter for the packet's cost model; none influences a
+    /// certificate.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+    pub struct FluxArmCensus {
+        /// Tasks with a nonempty contact cover whose producer was consulted.
+        pub tasks_consulted: u64,
+        /// Certified `(center, direction)` samples carried by the producer.
+        pub samples: u64,
+        /// Pair consults that refused typed and contributed no sample.
+        pub consults_refused: u64,
+        /// The producer's wall time, microseconds.
+        pub producer_us: u64,
+        /// Staleness-guard firings: a transverse chain forced back to isotropic.
+        pub stale_forces: u64,
+    }
+
+    thread_local! {
+        /// LP-FLUX-ARM-1: the run-level arm-producer accumulators.
+        static FLUX_ARM: RefCell<FluxArmCensus> = const { RefCell::new(FluxArmCensus {
+            tasks_consulted: 0,
+            samples: 0,
+            consults_refused: 0,
+            producer_us: 0,
+            stale_forces: 0,
+        }) };
+        /// LP-FLUX-ARM-1: whether the producer runs. Default OFF: the measured
+        /// producer cost (a refusing consult spins the landed dovetail for tens
+        /// of seconds) falsifies the packet's `≤10%` cost model, so the landed
+        /// behavior is preserved and the required suite arms it explicitly.
+        static FLUX_ARM_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// LP-FLUX-ARM-1: resets the run-level arm-producer census.
+    pub fn reset_flux_arm_census() {
+        FLUX_ARM.with(|cell| *cell.borrow_mut() = FluxArmCensus::default());
+    }
+
+    /// LP-FLUX-ARM-1: the current run's arm-producer census.
+    pub fn flux_arm_census() -> FluxArmCensus {
+        FLUX_ARM.with(|cell| *cell.borrow())
+    }
+
+    /// LP-FLUX-ARM-1: read-modify-write one arm-producer accumulator.
+    fn flux_arm_mut<F: FnOnce(&mut FluxArmCensus)>(f: F) {
+        FLUX_ARM.with(|cell| f(&mut cell.borrow_mut()));
+    }
+
+    /// LP-FLUX-ARM-1: arms or disarms the producer (the pre-ARM baseline knob).
+    pub fn set_flux_arm_enabled(enabled: bool) {
+        FLUX_ARM_ENABLED.with(|cell| cell.set(enabled));
+    }
+
+    /// LP-FLUX-ARM-1: whether the producer is armed.
+    pub fn flux_arm_enabled() -> bool {
+        FLUX_ARM_ENABLED.with(std::cell::Cell::get)
+    }
+
+    /// LP-FLUX-ARM-1: renders the arm-producer census as the `flux_arm_diag`
+    /// trace body.
+    pub fn format_flux_arm_diag(census: &FluxArmCensus) -> String {
+        format!(
+            "flux_arm_diag arm_tasks_consulted={} arm_samples={} arm_consults_refused={} arm_producer_us={} arm_stale_forces={}",
+            census.tasks_consulted,
+            census.samples,
+            census.consults_refused,
+            census.producer_us,
+            census.stale_forces
+        )
+    }
+
+    /// LP-FLUX-ARM-1: emits the run-level arm-producer census (a no-op with the
+    /// trace off, so the production path allocates nothing).
+    pub fn emit_flux_arm_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_flux_arm_diag(&flux_arm_census()));
+    }
+
     /// TOPO-ADM-WIRE-1: the landed route of one membership witness. The caller's
     /// admitted arm is the `primary` route; the other landed arm is the
     /// `alternate` route of rung 1.
@@ -19473,12 +19568,151 @@ pub mod membership {
         lo: f64,
         hi: f64,
         id: u64,
+        /// LP-FLUX-ARM-1: consecutive transverse splits to reach this cell. At
+        /// [`ARM_STALE_LIMIT`] the guard forces one isotropic split and resets.
+        transverse_count: u32,
     }
 
     impl GlobalCell {
         /// The residual's certified support width.
         fn width(&self) -> f64 {
             self.hi - self.lo
+        }
+    }
+
+    /// LP-FLUX-ARM-1: the cap on carried samples per task.
+    const ARM_SAMPLE_CAP: usize = 32;
+
+    /// LP-FLUX-ARM-1: the consult budget (nearest-cover candidates per task).
+    const ARM_CONSULT_CAP: usize = 4;
+
+    /// LP-FLUX-ARM-1: consecutive transverse splits before the staleness guard
+    /// forces one isotropic split (which resets the counter).
+    const ARM_STALE_LIMIT: u32 = 4;
+
+    /// LP-FLUX-ARM-1: consult the landed pair machinery on one task's
+    /// contact-cover bbox `(u,v)` against each of the first `ARM_CONSULT_CAP`
+    /// candidates (candidate index ascending), carrying every certified seed's
+    /// `(u,v)` center and cofactor tangent `(u,v)` projection as a
+    /// `(center, direction)` sample. A refused consult contributes no sample; a
+    /// seed's zero `(u,v)` tangent is not carried. Deterministic first-certified
+    /// order, no re-sorting. Returns `(samples, refused_consults)`.
+    ///
+    /// Production-only: the tangent-tube leaf is `#[cfg(not(test))]`, so the
+    /// module-tree test harnesses (which are `cfg(test)`) cannot compile this
+    /// path. The harnesses exercise the consumer decision instead; the direct
+    /// producing consult was probed out of harness and its refusal/cost are
+    /// recorded in the packet's RESULT.json.
+    #[cfg(not(test))]
+    fn arm_task_samples(task: &GlobalPatchTask<'_>) -> (Vec<([f64; 2], [f64; 2])>, u64) {
+        let mut samples: Vec<([f64; 2], [f64; 2])> = Vec::new();
+        let mut refused = 0u64;
+        if task.cover.is_empty() {
+            return (samples, refused);
+        }
+        let mut u_lo = f64::INFINITY;
+        let mut u_hi = f64::NEG_INFINITY;
+        let mut v_lo = f64::INFINITY;
+        let mut v_hi = f64::NEG_INFINITY;
+        for cell in &task.cover {
+            u_lo = u_lo.min(cell.u_lo);
+            u_hi = u_hi.max(cell.u_hi);
+            v_lo = v_lo.min(cell.v_lo);
+            v_hi = v_hi.max(cell.v_hi);
+        }
+        if !u_lo.is_finite() || !u_hi.is_finite() || !v_lo.is_finite() || !v_hi.is_finite() {
+            return (samples, refused);
+        }
+        // The 4-D consult box: the contact-cover bbox in (u, v) times the
+        // opposing patch's full unit (s, t) domain.
+        let box4: [[f64; 2]; 4] = [[u_lo, u_hi], [v_lo, v_hi], [0.0, 1.0], [0.0, 1.0]];
+        let config = super::atlas_tangent_tube::characteristic::CharacteristicConfig::default();
+        let mut candidates: Vec<usize> = task.candidates.clone();
+        candidates.sort_unstable();
+        candidates.dedup();
+        for &candidate in candidates.iter().take(ARM_CONSULT_CAP) {
+            if samples.len() >= ARM_SAMPLE_CAP {
+                break;
+            }
+            let Some(q) = task.others.get(candidate) else {
+                continue;
+            };
+            let pair = PatchCharPair {
+                p: task.patch,
+                q,
+                gnet: build_pair_net(task.patch, q).ok(),
+            };
+            match super::atlas_tangent_tube::characteristic::seed_pair(&pair, &box4, config) {
+                Ok(set) => {
+                    for seed in set
+                        .boundary
+                        .iter()
+                        .map(|s| s.point)
+                        .chain(set.critical.iter().map(|s| s.point))
+                    {
+                        if samples.len() >= ARM_SAMPLE_CAP {
+                            break;
+                        }
+                        let tau = super::atlas_tangent_tube::characteristic::cofactor_tangent_point(
+                            &pair, seed,
+                        );
+                        samples.push(([seed[0], seed[1]], [tau[0], tau[1]]));
+                    }
+                }
+                Err(_) => {
+                    refused += 1;
+                }
+            }
+        }
+        (samples, refused)
+    }
+
+    /// LP-FLUX-ARM-1 test probe: the consumer's decision at one cell --
+    /// `(direction, next transverse_count)`. Mirrors the integrate-site
+    /// selection and staleness guard exactly, so the required suite can exercise
+    /// the guard deterministically.
+    #[cfg(test)]
+    pub fn arm_decide_probe(
+        samples: &[([f64; 2], [f64; 2])],
+        cell: &ParamCell,
+        transverse_count: u32,
+    ) -> (Option<[f64; 2]>, u32) {
+        let mut direction = nearest_arc_direction(samples, cell);
+        let mut next = 0u32;
+        if direction.is_some() {
+            if transverse_count >= ARM_STALE_LIMIT {
+                direction = None;
+            } else {
+                next = transverse_count + 1;
+            }
+        }
+        (direction, next)
+    }
+
+    /// LP-FLUX-ARM-1: the nearest sample's `(u,v)` direction by cell-center
+    /// distance (strict `<`, first-index tie-break), or `None` when no sample
+    /// exists or its `(u,v)` tangent norm is below `1e-12`.
+    fn nearest_arc_direction(
+        samples: &[([f64; 2], [f64; 2])],
+        cell: &ParamCell,
+    ) -> Option<[f64; 2]> {
+        let center_u = 0.5 * (cell.u_lo + cell.u_hi);
+        let center_v = 0.5 * (cell.v_lo + cell.v_hi);
+        let mut best: Option<([f64; 2], f64)> = None;
+        for (sample_center, direction) in samples {
+            let du = sample_center[0] - center_u;
+            let dv = sample_center[1] - center_v;
+            let distance = du * du + dv * dv;
+            match best {
+                Some((_, best_distance)) if distance >= best_distance => {}
+                _ => best = Some((*direction, distance)),
+            }
+        }
+        let (direction, _) = best?;
+        if direction[0] * direction[0] + direction[1] * direction[1] >= 1e-12 {
+            Some(direction)
+        } else {
+            None
         }
     }
 
@@ -19553,6 +19787,7 @@ pub mod membership {
                     lo,
                     hi,
                     id: next_id,
+                    transverse_count: 0,
                 });
                 next_id += 1;
             }
@@ -19566,6 +19801,44 @@ pub mod membership {
             exact_hi - exact_lo,
             target_width
         ));
+
+        // LP-FLUX-ARM-1: produce the certified contact-arc samples per task.
+        // SCHEDULE ONLY (Corollary 18.1 / Theorem 19): the samples select
+        // refinement geometry, never a bracket, a verdict or an acceptance.
+        // Disarmed, the sample lists are empty and the landed isotropic
+        // schedule is byte-identical. The producer runs after the cover build
+        // (already done) and before the refine loop. Production-only: the leaf
+        // it consults is `cfg(not(test))`, so a module-tree test harness sees
+        // empty lists (the landed path).
+        #[cfg(not(test))]
+        let arm_samples: Vec<Vec<([f64; 2], [f64; 2])>> = {
+            let arm_clock = std::time::Instant::now();
+            let mut samples: Vec<Vec<([f64; 2], [f64; 2])>> = Vec::with_capacity(tasks.len());
+            if flux_arm_enabled() {
+                for task in tasks {
+                    if task.cover.is_empty() {
+                        samples.push(Vec::new());
+                        continue;
+                    }
+                    let (task_samples, refused) = arm_task_samples(task);
+                    flux_arm_mut(|census| {
+                        census.tasks_consulted = census.tasks_consulted.saturating_add(1);
+                        census.samples = census.samples.saturating_add(task_samples.len() as u64);
+                        census.consults_refused = census.consults_refused.saturating_add(refused);
+                    });
+                    samples.push(task_samples);
+                }
+                let producer_us = arm_clock.elapsed().as_micros() as u64;
+                flux_arm_mut(|census| {
+                    census.producer_us = census.producer_us.saturating_add(producer_us);
+                });
+            } else {
+                samples.resize_with(tasks.len(), Vec::new);
+            }
+            samples
+        };
+        #[cfg(test)]
+        let arm_samples: Vec<Vec<([f64; 2], [f64; 2])>> = vec![Vec::new(); tasks.len()];
 
         // Best-first under the GLOBAL width gate (Theorems 25/27). Refining a
         // residual replaces it by certified enclosures of the same semantic
@@ -19623,7 +19896,23 @@ pub mod membership {
                     va_hi - va_lo
                 ));
             }
-            let (c0, c1) = item.cell.refine(certified_arc_direction());
+            // LP-FLUX-ARM-1 consumer: the nearest certified sample's direction
+            // drives the A4W transverse split. The staleness guard forces one
+            // isotropic split after `ARM_STALE_LIMIT` consecutive transverse
+            // splits, resetting the children's counter.
+            let mut direction = nearest_arc_direction(&arm_samples[item.task], &item.cell);
+            let mut transverse_next = 0u32;
+            if direction.is_some() {
+                if item.transverse_count >= ARM_STALE_LIMIT {
+                    direction = None;
+                    flux_arm_mut(|census| {
+                        census.stale_forces = census.stale_forces.saturating_add(1);
+                    });
+                } else {
+                    transverse_next = item.transverse_count + 1;
+                }
+            }
+            let (c0, c1) = item.cell.refine(direction);
             let task = &tasks[item.task];
             for child in [c0, c1] {
                 if !task.cover.iter().any(|c| c.intersects(&child))
@@ -19655,6 +19944,7 @@ pub mod membership {
                         lo: clo,
                         hi: chi,
                         id: next_id,
+                        transverse_count: transverse_next,
                     });
                     next_id += 1;
                     stats.max_depth = stats.max_depth.max(item.depth + 1);
@@ -19690,6 +19980,8 @@ pub mod membership {
         // LP-FLUX-MEMO-1: render the run's memo counters at the integrate end
         // (LOOK_TRACE only; the bd_facts door dump renders them again).
         emit_net_memo_summary();
+        // LP-FLUX-ARM-1: render the arm-producer counters at the integrate end.
+        emit_flux_arm_summary();
         Ok((inter_lo, inter_hi, scheduler))
     }
 
