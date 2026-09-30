@@ -1,84 +1,77 @@
 # Autobuild loop - STATE
 
-[operator 2026-09-30T10:54Z] Read this file, then `loop/ORCHESTRATOR.md`,
+[operator 2026-09-30T12:12Z] Read this file, then `loop/ORCHESTRATOR.md`,
 then `python loop/slot_status.py`. HEAD on integration/kernel-bg:
-c19d5526 at entry (the 10:31Z operator commit, 14th cycle; unchanged this
-cycle). WHERE WE ARE: the operator runner is ACTIVE (RUNNER_DISABLED
-present); the main-session lock is ABSENT;
-ZERO workers live (8 FINISHED + 3 IDLE; cargoq ping {ok:true, queued:0,
-running:false}); 3 free slots. NO LANDING THIS CYCLE (the 15th static cycle;
-the board is unchanged since MEMO-1 finished): every FINISHED slot
-re-verified non-landable by command. Slot 0
-LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT status "done" (a landable token)
-and merge-tree CLEAN, BUT stop_conditions record `corpus_construct` "did
-fire as an honest envelope wall on both target rows ... a harness-envelope
-stop, not a typed refusal" -> done-when construct acceptance UNMET,
-design-class judgment, no-land (carried). Slot 1 TOPO-LOCAL-M1: status DONE
-(landable token) but merge-tree CONFLICTS (exit 1, bd_bridge.rs) and the
-registry note is SUPERSEDED by the landed TOPO-LOCAL-M12 -> no-land. Slot 2
-LP-DIAG-5 WITHDRAWN (=base, no work). Slot 3 TOPO-E4-ENTRY
-DONE_WITH_RECORDED_FAILED_FITNESS, registry SUPERSEDED. Slot 4
-TOPO-A12-ROLLE LOCAL_GREEN, registry SUPERSEDED. Slot 5 TOPO-WITNESS-W2
-MECHANISM_LANDED_CENSUS_PENDING; 668b5c0e IS an ancestor (landed; registry
-READY stale). Slot 7 LP-FLUX-MEMO-1 (commit f842b0f1, base 34e75d62)
-remains the one unlanded FINISHED worker; RESULT status
-LANDED_FIXTURES_GREEN_CENSUS_BOOKED is neither `done` nor
-`done_with_recorded_adaptation` (loop/dispatch_ready.py LANDABLE_STATUSES);
-done_when item `census_booked` is explicitly "NOT RUN in this worker
-environment" -> adjudication is semantic, carried; f842b0f1 is NOT an
-ancestor; merge-tree CLEAN (exit 0); a one-word human land decision releases
-LP-FLUX-CAND-1 + LP-FLUX-ARM-1. Slot 8 LP-MONO-BUDGET-1
+4c9ef6e7 at entry (the MAIN-SESSION commit that ADJUDICATED + LANDED
+LP-FLUX-MEMO-1 at merge 80410cb2, HEAD's parent; the main-session lock is
+released). WHERE WE ARE: THE WAVE IS MOVING AGAIN after 15 static
+operator cycles. LP-FLUX-MEMO-1 is DONE + LANDED (80410cb2; ledger row
+ACCEPTED, ts 2026-09-30T11:40Z). The operator runner is ACTIVE
+(RUNNER_DISABLED present); MAIN_SESSION_ACTIVE ABSENT; 2 workers LIVE
+(slot 6 = LP-FLUX-ARM-1, slot 7 = LP-FLUX-CAND-1; both WAITING_CARGO,
+events fresh ~8-10 min, rustc/cargo active - NOT stuck); 8 FINISHED
+(slots 0-5,8) + slot 9 IDLE + slot 10 stale (TOPO-ATLAS-A5 landed);
+cargoq ping {ok:true, queued:1, running:true}. NOTE: CAND-1 and ARM-1 are
+BOTH running in PARALLEL, which DEVIATES from the owner's serialized
+intent (AWAY_MODE 2026-09-29: "CAND-1 then ARM-1 ... the dispatcher
+serializes them"); both write bd_bridge.rs, so a merge conflict is
+possible when the first lands -> ESCALATED (the operator did NOT kill the
+live ARM-1 worker). NO LANDING THIS CYCLE: every FINISHED slot re-verified
+non-landable by command. Slot 0 LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT
+status "done" (a landable token) and merge-tree CLEAN (exit 0), BUT
+stop_conditions record `corpus_construct` "did fire as an honest envelope
+wall on both target rows ... a harness-envelope stop, not a typed
+refusal" -> done-when construct acceptance UNMET, design-class judgment,
+no-land (carried). Slot 1 TOPO-LOCAL-M1: status DONE (landable token) but
+merge-tree CONFLICTS (exit 1, bd_bridge.rs) and registry SUPERSEDED by the
+landed TOPO-LOCAL-M12 -> no-land. Slot 2 LP-DIAG-5 WITHDRAWN (=base, no
+work). Slot 3 TOPO-E4-ENTRY DONE_WITH_RECORDED_FAILED_FITNESS, registry
+SUPERSEDED. Slot 4 TOPO-A12-ROLLE LOCAL_GREEN, registry SUPERSEDED. Slot 5
+TOPO-WITNESS-W2 MECHANISM_LANDED_CENSUS_PENDING; 668b5c0e IS an ancestor
+(landed; registry READY stale). Slot 8 LP-MONO-BUDGET-1
 ALREADY_LANDED_REVERIFIED (merge 5ad0cb66 IS an ancestor; registry READY
-stale). Slots 6/10 IDLE with landed commits (3cac6230 / 17aaadfe are
-ancestors) and dead workers; slot 9 IDLE, worktree GONE
-(loop/slots/9/wt absent), LP-L3-SIGN-TEST registry-DONE (LANDED 191093a5)
--> no reset/re-dispatch.
-THE STALE-READY CHAIN (the single thing blocking dispatch; unchanged this
-cycle, re-verified): the DIAG/SEED chain is LANDED but its registry rows are
-READY with no `landed <sha>` marker, so `dispatch_ready.landed()` (status
-DONE OR the `landed <hex>` note marker) returns False and the dependency gate
-blocks every downstream row. Exactly 7 unique ids have an ACCEPTED LEDGER
-entry AND an ancestor merge AND no marker (all re-verified this cycle):
+stale). Slots 9/10 IDLE/stale over landed commits (LP-L3-SIGN-TEST landed
+191093a5; TOPO-ATLAS-A5 landed 17aaadfe/0d15d5e0) -> no reset/re-dispatch.
+THE STALE-READY CHAIN (unchanged this cycle, re-verified): the DIAG/SEED
+chain is LANDED but its registry rows are READY with no `landed <sha>`
+marker, so `dispatch_ready.landed()` (status DONE OR the `landed <hex>`
+note marker; loop/dispatch_ready.py:102/293-300) returns False and the
+dependency gate blocks every downstream row. Exactly 7 unique ids have an
+ACCEPTED LEDGER entry AND an ancestor merge AND no marker:
 LP-MONO-BUDGET-1 (5ad0cb66), LP-GATE-DIAG-1 (388272b1), LP-SEED-DIAG-2
-(57dbdcd4), LP-ORIGIN-EMIT-1 (0b8f38d9), LP-SEED-DIAG-3 (81eb7772; its
-registry row is DUPLICATED), LP-SEED-DIAG-4 (a001816e), LP-GATE-DIAG-5
-(80fe3232). Marking these releases LP-SEED-CERT-1 (the only
-genuinely-unlanded dependent: needs LP-SEED-DIAG-2 + LP-ORIGIN-EMIT-1). The
-reconciler is documented (loop/check_writeset.py annotate_registry: append a
-DONE row with note `landed <merge>`); the operator did NOT run it (appending
-registry rows for prior landings is not in the enumerated step-2/step-4
-mechanical set, and PACKETS.jsonl is outside the three-file operator
-allowlist) -> ESCALATED.
-STATE OF THE MACHINE, AS LEFT: cargoq UP (ping ok, queued 0, running
-false); heartbeat UP exactly ONE (pid 35404; no double-heartbeat this
-cycle); watchdog DOWN (0 python processes; known per AWAY_MODE 2026-09-29)
--> janitor live-slot guard blind, harmless with no workers live. Disk C:
-16.2 GiB free at exit (above the 15 GB goal; no janitor run this cycle).
-RAM 4.3 GB free (above 3 GB). Dispatch 0 this cycle: `dispatch_ready
---max-workers=4` dispatched 0, listing only anchor-failers
+(57dbdcd4), LP-ORIGIN-EMIT-1 (0b8f38d9), LP-SEED-DIAG-3 (81eb7772; row
+DUPLICATED), LP-SEED-DIAG-4 (a001816e), LP-GATE-DIAG-5 (80fe3232).
+Marking these releases LP-SEED-CERT-1 (needs LP-SEED-DIAG-2 +
+LP-ORIGIN-EMIT-1). The reconciler is documented
+(`loop/check_writeset.py annotate_registry`: append a DONE row with note
+`landed <merge>`); the operator did NOT run it (PACKETS.jsonl is outside
+the three-file operator allowlist) -> ESCALATED.
+STATE OF THE MACHINE, AS LEFT: cargoq UP (ping ok, queued 1, running
+true); heartbeat UP exactly ONE (pid 35404; my counting query
+self-matches, excluded); watchdog UP as a self-relaunched PAIR (pid 32988
+parent -> pid 14424 child, one script; prior cycles recorded it DOWN) ->
+janitor live-slot guard expected alive, but the operator did NOT run
+janitor with workers live (trap 8). Disk C: 6.33 GiB free at exit - BELOW
+the 15 GB goal (target-shared debug 5.29 GB + quick 6.77 GB grew under the
+two concurrent builds; janitor last logged 00:49 local) -> ESCALATED as a
+health risk; RAM 3.1 GB free (just above 3 GB). Dispatch 0 this cycle:
+`dispatch_ready --max-workers=4` dispatched 0 (slots: 11, 0
+dispatcher-counted running, 1 free); it listed only the anchor-failers
 (RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION,
-CORPUS-WAVE-3-EXTRACTION [their packet .md files are ABSENT from
-loop/packets/], FHC-G16-ADMISSION-PAIRS-NARROW [A1 48 vs 71, A2 1 vs 2 -
-the structures EXIST and grew], LP-PAR-2 [fn merge_partial_envelopes
-gone; cites absent loop/results/TOPO-PAR-1.json], LP-GATE-S1 [fn krawczyk /
-fn contract_square4 / FaceKey gone]) and dependency-blocked rows
-(LP-GATE-DIAG-1 -> SEED-DIAG chain on the stale-READY chain above;
-LP-FLUX-CAND-1/ARM-1 on MEMO-1; BD-SPLIT-1 on LP-PAR-2/LP-GATE-S1). No
-warm-build exit 101 / 0xc0000409. Registry: check_registry 566 good ids /
-0 bad; PACKETS.jsonl 567 rows / 90 READY; the BLOCKED rows re-checked
-(carried), none flippable (all carry explicit OWNER_BLOCKED / SUPERSEDED /
-BOOKED / AUTHORED holds; `dispatchable` only dispatches READY). NO registry
-flips and NO anchor rewrites this cycle (anchor-failers are H-8 semantic
-stops: packet absent / named structures gone / a narrowed class's own bare
-count).
-Next affordance: a HUMAN/ORCHESTRATOR appends the 7 `landed <merge>`
-registry rows above (releases LP-SEED-CERT-1), flips LP-FLUX-MEMO-1 to
-DONE (or confirms done_with_recorded_adaptation) and lands f842b0f1
-(releases LP-FLUX-CAND-1/ARM-1), then LP-FLUX-CAND-1, then LP-FLUX-ARM-1
-dispatch; re-scope LP-PAR-2 / LP-GATE-S1; re-author or close RG-23 / RG-9 /
-CORPUS-WAVE-3 (no packet file); decide LP-ADM-2E (status "done" but
-corpus_construct FIRED - land or close). Any merged-HEAD check MUST use
-the warm shared target (CARGO_TARGET_DIR=loop\target-shared), NOT
+CORPUS-WAVE-3-EXTRACTION [packet .md files ABSENT from loop/packets/],
+FHC-G16-ADMISSION-PAIRS-NARROW [A1 71 vs 48, A2 2 vs 1 - semantic],
+LP-PAR-2 [fn merge_partial_envelopes gone; cites absent
+loop/results/TOPO-PAR-1.json], LP-GATE-S1 [fn contract_square4 / FaceKey
+gone]) and the dependency-blocked rows (LP-GATE-DIAG-1 -> SEED-DIAG chain
+on the stale-READY chain; BD-SPLIT-1 on LP-PAR-2/LP-GATE-S1). No warm-build
+exit 101 / 0xc0000409. Registry: check_registry 566 good ids / 0 bad. NO
+registry flips and NO anchor rewrites this cycle (anchor-failers are H-8
+semantic stops).
+Next affordance: the human/orchestrator appends the 7 `landed <merge>`
+registry rows (releases LP-SEED-CERT-1) and re-scopes/closes the
+anchor-failers; the operator watches CAND-1/ARM-1 for the first landing
+(releases the next FLUX step) and watches disk. Any merged-HEAD check MUST
+use the warm shared target (CARGO_TARGET_DIR=loop\target-shared), NOT
 repo-root ./target.
 
 ### Session 64 (2026-09-29, in progress) - state

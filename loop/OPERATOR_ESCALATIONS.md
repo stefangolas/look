@@ -4617,3 +4617,71 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 - CARRIED stale-READY rows (human/orchestrator bookkeeping): TOPO-WITNESS-W2 status READY although 668b5c0e is an ancestor (census pending; do-not-redispatch); PACKETS.jsonl holds two READY LP-SEED-DIAG-3 rows. START FROM: loop/PACKETS.jsonl.
 - CARRIED (low severity): watchdog DOWN (0 `python.exe` processes matching `watchdog`; known per AWAY_MODE 2026-09-29, not relaunched) -> the janitor's live-slot guard is BLIND; harmless with 0 workers live this cycle. MAIN_SESSION_ACTIVE absent. Disk 16.2 GiB / RAM 4.28 GB free at exit. Heartbeat exactly ONE (pid 35404).
 - OPERATIONAL (not a judgment item; escalated for visibility): 15 consecutive operator cycles (05:15Z, 05:40Z, 06:06Z, 06:28Z, 06:56Z, 07:19Z, 07:44Z, 08:07Z, 08:31Z, 08:56Z, 09:19Z, 09:44Z, 10:07Z, 10:31Z, this 10:54Z) have produced zero landings and zero dispatches; the loop is fully stalled pending the human/orchestrator bookkeeping above. No operator action can break it without editing PACKETS.jsonl (outside the 3-file allowlist).
+
+
+## [operator 2026-09-30T12:12Z] cycle 16 escalations
+
+- **NEW - DISK BELOW GOAL (health).** Disk C: 6.33 GiB free (< 15 GB goal),
+  down from 16.2 GiB at 10:54Z; target-shared/debug (5.29 GB) + quick
+  (6.77 GB) grew under the two concurrent CAND-1/ARM-1 builds. janitor last
+  logged 2026-09-30 00:49 local. The operator did NOT run `janitor.py ensure`
+  because workers are live (trap 8: it reclaimed a LIVE slot target before).
+  START FROM: `python loop/janitor.py --help`; restart/confirm the watchdog
+  guard, then reclaim stale targets when no worker is building; or reduce
+  build concurrency. Risk: the 0x800705AF disk-crunch death zone.
+- **NEW - CAND-1 and ARM-1 BOTH RUNNING IN PARALLEL (deviates from owner
+  serialization intent).** AWAY_MODE 2026-09-29 says "When it lands:
+  LP-FLUX-CAND-1 then LP-FLUX-ARM-1 (BOTH write bd_bridge.rs - the
+  dispatcher serializes them, do not force parallel dispatch)." Slot 6
+  (ARM-1) and slot 7 (CAND-1) are BOTH live now, both branched from base
+  80410cb2. Risk: when the first lands, the second's bd_bridge.rs diff may
+  conflict (TOPO-LOCAL-M1 precedent). The operator did NOT kill the live,
+  progressing ARM-1 worker (charter: never kill a worker making progress).
+  START FROM: loop/slots/6/events.jsonl + loop/slots/7/events.jsonl;
+  loop/PACKETS.jsonl (ARM-1/CAND-1 both status READY, needs [] - the
+  serialization was not enforced by a `needs` edge). Owner/orchestrator
+  decision: let both run and adjudicate in order, or stop one.
+- **STALE-READY CHAIN (CARRIED, unchanged).** The DIAG/SEED chain is
+  LANDED but its `loop/PACKETS.jsonl` rows are `READY` with no `landed
+  <sha>` marker, so `dispatch_ready.landed()` is False and the dependency
+  gate blocks every downstream row. 7 unique ids = ACCEPTED LEDGER +
+  ancestor merge + no marker: LP-MONO-BUDGET-1 (5ad0cb66), LP-GATE-DIAG-1
+  (388272b1), LP-SEED-DIAG-2 (57dbdcd4), LP-ORIGIN-EMIT-1 (0b8f38d9),
+  LP-SEED-DIAG-3 (81eb7772; row DUPLICATED), LP-SEED-DIAG-4 (a001816e),
+  LP-GATE-DIAG-5 (80fe3232). Marking them releases LP-SEED-CERT-1.
+  Documented reconciler: `loop/check_writeset.py annotate_registry`
+  (append DONE row, note `landed <merge>`); NOT run (PACKETS.jsonl outside
+  the three-file operator allowlist). START FROM:
+  `loop/check_writeset.py annotate_registry`; `loop/PACKETS.jsonl`.
+- LP-ADM-2E-WITNESSES-REGION-FLUX LAND-OR-CLOSE DECISION (CARRIED). Slot 0
+  RESULT status "done" + merge-tree CLEAN (exit 0, re-run), BUT
+  stop_conditions `corpus_construct` FIRED ("an honest envelope wall on
+  both target rows ... a harness-envelope stop, not a typed refusal") ->
+  construct acceptance UNMET, design-class, NO-LAND. Land only if the owner
+  accepts the additive-inert change on analytic-regression evidence alone,
+  else close the row. START FROM: loop/slots/0/wt/RESULT.json;
+  loop/packets/LP-ADM-2E-WITNESSES-REGION-FLUX.md.
+- TOPO-LOCAL-M1 SUPERSESSION (CARRIED). Status DONE but merge-tree CONFLICTS
+  (exit 1, bd_bridge.rs, re-verified) AND registry SUPERSEDED by landed
+  TOPO-LOCAL-M12 -> no merge. Needs an orchestrator close/flip. START FROM:
+  `git merge-tree HEAD packet/TOPO-LOCAL-M1`; loop/PACKETS.jsonl.
+- FHC-G16 ANCHOR-RE-MEASURE TENSION (CARRIED). dispatch_ready: MISMATCH A1
+  expected 48, tree has 71; MISMATCH A2 expected 1, tree has 2. A2's bare
+  `unsupported_envelope` count is itself one of the narrowed classes ->
+  semantic scoping; NOT edited. START FROM:
+  loop/packets/FHC-G16-ADMISSION-PAIRS-NARROW.md:26-35;
+  `python loop/gen_packet.py --check loop/packets/FHC-G16-ADMISSION-PAIRS-NARROW.md`.
+- CARRIED anchor re-scope (H-8 semantic): LP-PAR-2 (fn merge_partial_envelopes
+  gone; cites absent loop/results/TOPO-PAR-1.json), LP-GATE-S1 (fn
+  contract_square4 / FaceKey gone), RG-9, RG-23, CORPUS-WAVE-3 (packet .md
+  files ABSENT) -> author the packet or close the registry row.
+- CARRIED stale-READY rows (bookkeeping): TOPO-WITNESS-W2 status READY
+  although 668b5c0e is an ancestor (census pending; do-not-redispatch);
+  PACKETS.jsonl holds two READY LP-SEED-DIAG-3 rows.
+- CARRIED (low severity): watchdog UP now but as a self-relaunched PAIR
+  (pid 32988 parent -> pid 14424 child); heartbeat exactly ONE (pid 35404);
+  MAIN_SESSION_ACTIVE absent.
+- STATUS: the 15-cycle zero-landing streak is BROKEN by the main session
+  (MEMO-1 landed at 11:40Z). This operator cycle produced 0 landings and 0
+  dispatches because none were mechanically available at measurement time;
+  the bound workers (CAND-1/ARM-1) are the wave now.

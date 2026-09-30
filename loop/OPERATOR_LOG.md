@@ -14872,3 +14872,58 @@ Leaving: slot 2 RUNNING (2N2R2, pid 10788); RI1B landed (HEAD 2b584591); RI1C-BO
   dispatches; heartbeat pid 35404; disk 16.2 GiB / RAM 4.28 GB free.
 
 
+
+
+## [operator 2026-09-30T12:12Z] cycle 16 - THE WAVE RESUMED (MEMO-1 landed by the main session; CAND-1/ARM-1 live)
+
+- HEALTH (step 1): cargoq UP (ping ok, queued 1, running true). Heartbeat
+  exactly ONE (pid 35404; my counting query self-matches, excluded).
+  Watchdog UP as a self-relaunched PAIR (pid 32988 parent -> pid 14424
+  child, one script) - prior cycles recorded it DOWN, so the janitor guard
+  is expected live (but the operator did NOT run janitor with workers live;
+  trap 8). Disk C: 6.33 GiB FREE - BELOW the 15 GB goal (target-shared
+  debug 5.29 GB + quick 6.77 GB grew under the two concurrent builds;
+  janitor last logged 00:49 local) -> ESCALATED. RAM 3.1 GB free (just
+  above 3 GB). MAIN_SESSION_ACTIVE absent.
+- BOARD: 2 LIVE workers (slot 6 LP-FLUX-ARM-1, slot 7 LP-FLUX-CAND-1; both
+  WAITING_CARGO, events fresh ~8-10 min, rustc/cargo active, NOT stuck); 8
+  FINISHED (slots 0-5,8; all re-verified non-landable); slot 9 IDLE and
+  slot 10 stale over landed commits; HEAD 4c9ef6e7 (= the MEMO-1
+  adjudication commit; parent 80410cb2 is the MEMO-1 merge).
+- LAND (step 2): 0. Re-verified by command: git merge-base --is-ancestor
+  539c9891 NOTMERGED / 4de89a6a NOTMERGED / 0f049673 MERGED / f06a11c3
+  NOTMERGED / a764428c NOTMERGED / 668b5c0e MERGED / f842b0f1 MERGED /
+  7f0f6ca1 MERGED / 17aaadfe MERGED / 3cac6230 MERGED. RESULT statuses:
+  slot0 "done" (merge-tree exit 0) BUT corpus_construct FIRED -> no-land;
+  slot1 DONE but merge-tree exit 1 (conflict) + SUPERSEDED -> no-land;
+  slot2 WITHDRAWN; slot3 DONE_WITH_RECORDED_FAILED_FITNESS; slot4
+  LOCAL_GREEN; slot5 MECHANISM_LANDED_CENSUS_PENDING; slot8
+  ALREADY_LANDED_REVERIFIED. Nothing newly landable.
+- UNBLOCK (step 3): no stuck worker. Slots 6/7 live and progressing;
+  slots 9/10 over landed commits (registry-DONE, do-not-redispatch); no
+  QUESTION / APIError 402 / no-RESULT-and-no-commit case. The operator did
+  NOT kill the live ARM-1 worker despite the parallel-dispatch deviation
+  (see escalation).
+- REGISTRY HYGIENE (step 4): read-only, no flips. check_registry 566 good
+  ids / 0 bad. The stale-READY chain (7 rows) is unchanged; fixing it
+  needs PACKETS.jsonl edits (outside the three-file allowlist) -> carried
+  escalation. Anchor-failers all H-8 semantic (RG-23/RG-9/CORPUS-WAVE-3
+  packet .md ABSENT; LP-PAR-2/LP-GATE-S1 structures gone; FHC-G16
+  A1 71 vs 48 / A2 2 vs 1 semantic).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0
+  (slots 11, 0 dispatcher-counted running, 1 free); listed only the
+  anchor-failers + the dependency-blocked rows (LP-GATE-DIAG-1 ->
+  SEED-DIAG chain; BD-SPLIT-1 on LP-PAR-2/LP-GATE-S1). No warm-build exit
+  101 / 0xc0000409.
+- STATE (step 6): rewrote the [operator 2026-09-30T10:54Z] volatile block
+  to this cycle's measured [operator 2026-09-30T12:12Z] block (HEAD
+  4c9ef6e7; 2 live + 8 FINISHED + 1 IDLE + slot10 stale; disk 6.33 GiB /
+  RAM 3.1 GB; MEMO-1 landed). Traps/Session-63/64 history untouched.
+- REPORT (step 7): this entry + the 16th-cycle escalation entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared,
+  heartbeat/watchdog/cargoq scripts, AWAY_MODE, or the pre-existing
+  untracked tree. Commit only the three allowlisted loop deliverables.
+- Note for the next operator: the main session landed MEMO-1 and released
+  the lock; CAND-1 + ARM-1 are now building. Watch for the first landing
+  and its adjudication; watch disk. The 15-static-cycle stall is OVER.
