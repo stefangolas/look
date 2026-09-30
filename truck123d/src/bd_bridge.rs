@@ -18475,9 +18475,31 @@ pub mod membership {
         F: FnMut(&ParamCell) -> Result<(f64, f64), BooleanVolumeRefusal>,
     {
         let components = clear_region_components(cells);
+        let mut adapted = |_index: usize, point: [f64; 2]| witness(point);
+        witness_components_flux(cells, &components, &mut adapted, cell_flux, fallback)
+    }
+
+    /// TOPO-ATLAS-COMPOSE-1: the shared one-witness-per-component core of
+    /// [`witness_clear_region_flux`] and [`witness_composed_region_flux`]. The
+    /// witness closure receives the representative cell's input index (so a
+    /// composed caller can recover the cell's patch) and the representative
+    /// point. Every counter, fallback and refusal path is identical to the
+    /// landed region witness; only the component partition is supplied.
+    fn witness_components_flux<W, C, F>(
+        cells: &[ParamCell],
+        components: &[Vec<usize>],
+        witness: &mut W,
+        cell_flux: &mut C,
+        fallback: &mut F,
+    ) -> Result<(f64, f64), BooleanVolumeRefusal>
+    where
+        W: FnMut(usize, [f64; 2]) -> MembershipVerdict,
+        C: FnMut(&ParamCell) -> Result<(f64, f64), BooleanVolumeRefusal>,
+        F: FnMut(&ParamCell) -> Result<(f64, f64), BooleanVolumeRefusal>,
+    {
         let mut lo = 0.0f64;
         let mut hi = 0.0f64;
-        for component in &components {
+        for component in components {
             region_witness_mut(|census| {
                 census.witness_calls_total = census.witness_calls_total.saturating_add(1);
                 census.regions = census.regions.saturating_add(1);
@@ -18486,7 +18508,7 @@ pub mod membership {
             let cell = &cells[representative];
             let u = 0.5 * (cell.u_lo + cell.u_hi);
             let v = 0.5 * (cell.v_lo + cell.v_hi);
-            match witness([u, v]) {
+            match witness(representative, [u, v]) {
                 MembershipVerdict::Inside => {
                     for &index in component {
                         let (clo, chi) = cell_flux(&cells[index])?;
@@ -18656,6 +18678,214 @@ pub mod membership {
             clear_flux(patch, cell, others_rows, options, admit_rational)
         };
         witness_clear_region_flux(cells, &mut witness, &mut cell_flux, &mut fallback)
+    }
+
+    /// TOPO-ATLAS-COMPOSE-1: one certified cross-patch seam (the second
+    /// adjacency certificate). Patches `patch_a` and `patch_b` share a
+    /// certified B-rep edge -- the edge is a certified boundary edge of BOTH
+    /// patches (`certified`) -- with the monotone parameter correspondence
+    /// `phi: [0, 1] -> [0, 1]`, `phi(x) = phi_scale * x + phi_shift`, between
+    /// the shared-edge boundary coordinates. `side_a`/`side_b` name which
+    /// boundary side of each patch's unit square carries the shared edge:
+    /// `0 = u_lo`, `1 = u_hi`, `2 = v_lo`, `3 = v_hi`. The correspondence maps
+    /// the `side_a` coordinate of patch `a` onto the `side_b` coordinate of
+    /// patch `b`.
+    #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+    pub struct CertifiedSeam {
+        /// The patch index carrying `side_a`.
+        pub patch_a: usize,
+        /// The patch index carrying `side_b`.
+        pub patch_b: usize,
+        /// The shared-edge side of `patch_a` (`0 = u_lo`, `1 = u_hi`,
+        /// `2 = v_lo`, `3 = v_hi`).
+        pub side_a: u8,
+        /// The shared-edge side of `patch_b`.
+        pub side_b: u8,
+        /// The affine correspondence scale `phi_scale`.
+        pub phi_scale: f64,
+        /// The affine correspondence shift `phi_shift`.
+        pub phi_shift: f64,
+        /// The certificate: the edge is a certified boundary edge of BOTH
+        /// patches. An uncertified seam never merges (no geometric assertion).
+        pub certified: bool,
+    }
+
+    /// The boundary coordinate span of `cell` on `side`: the `v` span for a
+    /// `u` side, the `u` span for a `v` side. `None` for an unknown side.
+    fn cell_edge_span(cell: &ParamCell, side: u8) -> Option<(f64, f64)> {
+        match side {
+            0 | 1 => Some((cell.v_lo, cell.v_hi)),
+            2 | 3 => Some((cell.u_lo, cell.u_hi)),
+            _ => None,
+        }
+    }
+
+    /// Whether `cell`'s boundary actually lies on `side` (the side coordinate is
+    /// exactly the unit-square boundary).
+    fn cell_edge_touches(cell: &ParamCell, side: u8) -> bool {
+        match side {
+            0 => cell.u_lo == 0.0,
+            1 => cell.u_hi == 1.0,
+            2 => cell.v_lo == 0.0,
+            3 => cell.v_hi == 1.0,
+            _ => false,
+        }
+    }
+
+    /// TOPO-ATLAS-COMPOSE-1: whether two clear cells are cross-adjacent through
+    /// one certified seam. Both cells must touch the seam's shared-edge side,
+    /// and the correspondence must carry one boundary segment onto a
+    /// POSITIVE-LENGTH overlap of the other. A corner-only touch (a
+    /// measure-zero overlap) never merges: a contact curve can pass through the
+    /// shared corner, so membership is not guaranteed constant across it
+    /// (Theorem 11 needs a connected clear subset). The seam's `certified` flag
+    /// carries the landed boundary-edge evidence that the edge is a certified
+    /// boundary edge of both patches.
+    fn seam_adjacent(
+        seam: &CertifiedSeam,
+        a: &ParamCell,
+        ia: usize,
+        b: &ParamCell,
+        ib: usize,
+        patch_of: &[usize],
+    ) -> bool {
+        if !seam.certified {
+            return false;
+        }
+        let pa = patch_of.get(ia).copied();
+        let pb = patch_of.get(ib).copied();
+        // Orient the pair so `a`/`b` are the seam's `patch_a`/`patch_b` sides.
+        let (cell_a, cell_b) = if pa == Some(seam.patch_a) && pb == Some(seam.patch_b) {
+            (a, b)
+        } else if pb == Some(seam.patch_a) && pa == Some(seam.patch_b) {
+            (b, a)
+        } else {
+            return false;
+        };
+        if !cell_edge_touches(cell_a, seam.side_a) || !cell_edge_touches(cell_b, seam.side_b) {
+            return false;
+        }
+        let (Some((alo, ahi)), Some((blo, bhi))) = (
+            cell_edge_span(cell_a, seam.side_a),
+            cell_edge_span(cell_b, seam.side_b),
+        ) else {
+            return false;
+        };
+        let mapped_lo = seam.phi_scale * alo + seam.phi_shift;
+        let mapped_hi = seam.phi_scale * ahi + seam.phi_shift;
+        let (lo, hi) = if mapped_lo <= mapped_hi {
+            (mapped_lo, mapped_hi)
+        } else {
+            (mapped_hi, mapped_lo)
+        };
+        hi > blo && lo < bhi
+    }
+
+    /// TOPO-ATLAS-COMPOSE-1: the connected components of a clear-cell set under
+    /// same-patch dyadic edge adjacency PLUS the certified cross-patch seams.
+    /// Two cells on different patches never merge by coordinate coincidence;
+    /// they merge only through a certified seam whose correspondence overlaps
+    /// their boundary segments with positive length. The union-find runs over
+    /// the canonical cell order (address, then patch), so the partition is
+    /// invariant to the input order (Lemma 2.2/4.3 determinism) and reduces to
+    /// [`clear_region_components`] exactly when every cell is on one patch and
+    /// no seam is supplied.
+    pub fn composed_region_components(
+        cells: &[ParamCell],
+        patch_of: &[usize],
+        seams: &[CertifiedSeam],
+    ) -> Vec<Vec<usize>> {
+        let n = cells.len();
+        if n == 0 {
+            return Vec::new();
+        }
+        let patch = |i: usize| patch_of.get(i).copied();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|&i, &j| {
+            cell_address_key(&cells[i])
+                .cmp(&cell_address_key(&cells[j]))
+                .then_with(|| patch(i).cmp(&patch(j)))
+        });
+        let mut parent: Vec<usize> = (0..n).collect();
+        fn find(parent: &mut [usize], mut x: usize) -> usize {
+            while parent[x] != x {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            x
+        }
+        for a in 0..n {
+            for b in (a + 1)..n {
+                let ia = order[a];
+                let ib = order[b];
+                let same_patch = patch(ia).is_some() && patch(ia) == patch(ib);
+                let adjacent = (same_patch && dyadic_edge_adjacent(&cells[ia], &cells[ib]))
+                    || seams
+                        .iter()
+                        .any(|seam| seam_adjacent(seam, &cells[ia], ia, &cells[ib], ib, patch_of));
+                if adjacent {
+                    let ra = find(&mut parent, a);
+                    let rb = find(&mut parent, b);
+                    if ra != rb {
+                        let (lo, hi) = if ra < rb { (ra, rb) } else { (rb, ra) };
+                        parent[hi] = lo;
+                    }
+                }
+            }
+        }
+        let mut by_root: std::collections::BTreeMap<usize, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for pos in 0..n {
+            let root = find(&mut parent, pos);
+            by_root.entry(root).or_default().push(order[pos]);
+        }
+        by_root.into_values().collect()
+    }
+
+    /// TOPO-ATLAS-COMPOSE-1: the composed region witness. Identical to
+    /// [`witness_clear_region_flux`] except that the component partition is the
+    /// cross-patch composed partition ([`composed_region_components`]) and the
+    /// witness closure receives the representative cell's input index, so a
+    /// caller can recover the cell's patch (`patch_of`) and evaluate membership
+    /// in the right parameter plane. One witness per merged component fixes the
+    /// whole component (Cor 11.1); an Indeterminate representative delegates
+    /// every member to the landed per-cell ladder.
+    #[allow(clippy::too_many_arguments)]
+    pub fn witness_composed_region_flux<W, C, F>(
+        cells: &[ParamCell],
+        patch_of: &[usize],
+        seams: &[CertifiedSeam],
+        witness: &mut W,
+        cell_flux: &mut C,
+        fallback: &mut F,
+    ) -> Result<(f64, f64), BooleanVolumeRefusal>
+    where
+        W: FnMut(usize, [f64; 2]) -> MembershipVerdict,
+        C: FnMut(&ParamCell) -> Result<(f64, f64), BooleanVolumeRefusal>,
+        F: FnMut(&ParamCell) -> Result<(f64, f64), BooleanVolumeRefusal>,
+    {
+        let components = composed_region_components(cells, patch_of, seams);
+        witness_components_flux(cells, &components, witness, cell_flux, fallback)
+    }
+
+    /// TOPO-ATLAS-COMPOSE-1: the composition edge that routes a per-pair gate's
+    /// certified-arc direction into the transverse-split arming. `Some(direction)`
+    /// arms the A4W thread-local consulted by `ParamCell::refine`
+    /// ([`arm_certified_arc_direction`]); `None` (or a zero direction) clears it,
+    /// restoring the landed isotropic schedule exactly. Returns whether a
+    /// direction was armed. The schedule is never a predicate: arming only
+    /// selects refinement geometry (Theorem 19).
+    pub fn set_gate_arc_direction(direction: Option<[f64; 2]>) -> bool {
+        match direction {
+            Some([du, dv]) if du != 0.0 || dv != 0.0 => {
+                arm_certified_arc_direction([du, dv]);
+                true
+            }
+            _ => {
+                clear_certified_arc_direction();
+                false
+            }
+        }
     }
 
     /// TOPO-ATLAS-A2: the four boundary-edge keys of one dyadic cell. Vertical
@@ -23385,6 +23615,18 @@ pub mod membership {
             // leaf-scale exclusion certificate runs BEFORE the leaf's face
             // solve, so most contact-candidate leaves never pay one.
             let leaves4 = leaf_boxes4(&leaves);
+            // TOPO-ATLAS-COMPOSE-1: the per-pair certified-arc arming gate.
+            // Over the certified broad-phase contact leaves, a domain whose
+            // graph form closes arms the arc's source-plane direction for the
+            // transverse-split schedule (Cor 18.1 through Theorem 8); when no
+            // domain certifies, the gate clears the direction and the landed
+            // isotropic schedule stands (Theorem 19). The schedule selects
+            // refinement geometry only, never a bracket or a verdict.
+            let arc_gate =
+                super::atlas_tangent_tube::characteristic::certified_arc_direction_from_domains(
+                    &adapter, &leaves4,
+                );
+            super::membership::set_gate_arc_direction(arc_gate);
             let mut sign_leaf_excluded = 0usize;
             let mut probe_leaf_ord = 0usize;
             let seeded = super::atlas_tangent_tube::characteristic::seed_pair_over_leaves(

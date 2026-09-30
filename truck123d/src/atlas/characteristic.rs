@@ -10742,6 +10742,65 @@ pub fn cofactor_tangent_point<P: CharacteristicPair>(pair: &P, point: Point4) ->
     tau_star_point(&jacobian)
 }
 
+// ---------------------------------------------------------------------------
+// TOPO-ATLAS-COMPOSE-1 -- the per-pair certified-arc arming gate (Corollary
+// 18.1 through Theorem 8, conservative by Theorem 19).
+//
+// The landed A3 arc machinery certifies a regular graph through a contact box.
+// This gate composes it with the A4W transverse-split schedule: it certifies a
+// regular arc box over each supplied contact domain, stitches the certified
+// segments with `continue_arcs`, and exposes the source-plane tangent direction
+// of the certified chain. The caller arms that direction through
+// `arm_certified_arc_direction` (`bd_bridge::membership::set_gate_arc_direction`);
+// when no arc certifies the gate returns `None` and the landed isotropic
+// schedule is untouched. The gate decides refinement geometry only, never a
+// bracket, a verdict or an acceptance (Theorem 19).
+// ---------------------------------------------------------------------------
+
+/// TOPO-ATLAS-COMPOSE-1: the source-plane tangent direction `(du, dv)` of a
+/// certified regular arc (the `(u, v)` components of the cofactor tangent at
+/// the arc's certified seed, normalized). `None` when the parameter-plane
+/// component degenerates (the arc runs entirely in `s`/`t`), so a caller never
+/// arms a zero direction.
+pub fn arc_plane_direction<P: CharacteristicPair>(pair: &P, arc: &RegularArc) -> Option<[f64; 2]> {
+    let tau = cofactor_tangent_point(pair, arc.seed);
+    let norm = (tau[0] * tau[0] + tau[1] * tau[1]).sqrt();
+    if norm > 0.0 && norm.is_finite() {
+        Some([tau[0] / norm, tau[1] / norm])
+    } else {
+        None
+    }
+}
+
+/// TOPO-ATLAS-COMPOSE-1: the per-pair certified-arc arming gate. Over the
+/// supplied contact domains (absolute pair boxes in `(u, v, s, t)` order),
+/// certifies a regular arc box per domain (Theorem 8), stitches the certified
+/// segments into one chain (`continue_arcs`, Theorem 17), and returns the
+/// parameter-plane direction of the first certified segment. A domain whose
+/// graph form does not close contributes no arc and no assertion; when no
+/// domain certifies -- or the certified segments do not continue -- the gate
+/// returns `None` (the landed isotropic schedule then stands, Cor 18.1 /
+/// Theorem 19).
+pub fn certified_arc_direction_from_domains<P: CharacteristicPair>(
+    pair: &P,
+    domains: &[Box4],
+) -> Option<[f64; 2]> {
+    let mut arcs = Vec::new();
+    for domain in domains {
+        if let Ok(arc) = certify_regular_arc(pair, domain) {
+            arcs.push(arc);
+        }
+    }
+    if arcs.is_empty() {
+        return None;
+    }
+    let chain = continue_arcs(&arcs).ok()?;
+    chain
+        .arcs
+        .first()
+        .and_then(|arc| arc_plane_direction(pair, arc))
+}
+
 /// TOPO-A12-ROLLE: a certified Rolle ladder verdict at one leaf.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RolleCertificate {
