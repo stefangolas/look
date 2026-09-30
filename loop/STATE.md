@@ -1,35 +1,37 @@
 # Autobuild loop - STATE
 
-[operator 2026-09-30T12:38Z] Read this file, then `loop/ORCHESTRATOR.md`,
-then `python loop/slot_status.py`. HEAD on integration/kernel-bg:
-5bf9335d at entry (the previous operator commit; NO new commits this
-cycle). WHERE WE ARE: the FLUX wave is STILL MOVING; no landing this
-cycle. LP-FLUX-MEMO-1 is DONE + LANDED (80410cb2, ancestor). 2 workers
-LIVE and PROGRESSING (slot 6 = LP-FLUX-ARM-1, slot 7 = LP-FLUX-CAND-1;
-both WAITING_CARGO, events fresh). cargoq server.log evidence this cycle:
-slot 7 `cargo test lp_flux_cand1` exit=0 (327s, 08:35:42 local); slot 6
-`cargo test lp_flux_arm1` exit=101 (764s then 657s) and is retrying with
-`--profile quick ... probe_tolerances` (worker iterating its own
-fixtures - NOT stuck, do NOT reap). Neither has written RESULT.json yet.
-MAIN SESSION DECISION (08:20 local, in ESCALATIONS): both stay RUNNING;
-when both FINISH merge CAND-1 first (bit-identity bar) then ARM-1
-(schedule-only bar); do NOT kill either, do NOT merge while both are
-live. 8 FINISHED (slots 0-5,8) + slot 9 IDLE + slot 10 stale. Ancestry
-re-verified this cycle by `git merge-base --is-ancestor`: ANCESTORS of
-HEAD = 668b5c0e, 17aaadfe, 0d15d5e0, 80410cb2, 5ad0cb66, 191093a5; NOT
-ancestors = 539c9891 (slot 0), 4de89a6a (slot 1). NO LANDING THIS CYCLE:
-every FINISHED slot re-verified non-landable. Slot 0 LP-ADM-2E: RESULT
-status "done" (landable token) but not an ancestor and
-`stop_conditions.corpus_construct` FIRED (honest envelope wall, not a
-typed refusal) -> done-when construct acceptance UNMET, design-class
-judgment, no-land (carried). Slot 1 TOPO-LOCAL-M1: status DONE but not an
-ancestor, merge CONFLICTS and registry SUPERSEDED by landed TOPO-LOCAL-M12
--> no-land. Slot 2 WITHDRAWN. Slot 3 DONE_WITH_RECORDED_FAILED_FITNESS
-(registry SUPERSEDED). Slot 4 LOCAL_GREEN (SUPERSEDED). Slot 5
-MECHANISM_LANDED_CENSUS_PENDING; 668b5c0e IS an ancestor (landed; registry
-READY stale). Slot 8 ALREADY_LANDED_REVERIFIED (5ad0cb66 ancestor). Slots
-9/10 IDLE/stale over landed commits (L3 191093a5; A5 17aaadfe/0d15d5e0) ->
-no reset/re-dispatch.
+[operator 2026-09-30T13:07Z] cycle 18. HEAD on integration/kernel-bg:
+4e5ddf9f at entry (the previous operator STATE-refresh commit; NO new
+commits this cycle). WHERE WE ARE: the FLUX wave is STILL MOVING; no
+landing this cycle. LP-FLUX-MEMO-1 is DONE + LANDED (80410cb2, ancestor).
+2 workers LIVE and PROGRESSING (slot 6 = LP-FLUX-ARM-1 pid 4716, slot 7 =
+LP-FLUX-CAND-1 pid 19904; both WAITING_CARGO; slot 7 events 08:56:15 local
+~11 min fresh, slot 6 events 08:30:38 ~37 min). cargoq server.log this
+cycle: slot 7 `cargo test lp_flux_cand1` exit=0 (327s, 08:35:42) - CAND-1
+suite GREEN; slot 6 `cargo test lp_flux_arm1` exit=101 twice (764s, 657s)
+and retrying `--profile quick ... probe_tolerances` (START 08:35:42, still
+running = worker iterating its own fixtures; NOT stuck, do NOT reap).
+Neither has written RESULT.json yet. MAIN SESSION DECISION (carried): both
+stay RUNNING; when both FINISH merge CAND-1 first (bit-identity bar) then
+ARM-1 (schedule-only bar); do NOT kill either, do NOT merge while both
+live. 8 FINISHED (slots 0-5,8) + slot 9 IDLE + slot 10 stale (slot-10 pid
+3332 in slot_status is a reused msedge.exe PID, not a worker). Ancestry
+re-verified this cycle by `git merge-base --is-ancestor`: ANCESTORS of HEAD
+= 0f049673 (slot 2 base), 668b5c0e (slot 5), 7f0f6ca1 (slot 8); NOT
+ancestors = 539c9891 (slot 0), 4de89a6a (slot 1), f06a11c3 (slot 3),
+a764428c (slot 4). NO LANDING THIS CYCLE: every FINISHED slot re-verified
+non-landable. Slot 0 LP-ADM-2E: RESULT status "done" (landable token) but
+not an ancestor and `stop_conditions.corpus_construct` FIRED (honest
+envelope wall, not a typed refusal) -> done-when construct acceptance
+UNMET, design-class judgment -> no-land (carried). Slot 1 TOPO-LOCAL-M1:
+status DONE but not an ancestor, merge CONFLICTS, registry SUPERSEDED by
+landed TOPO-LOCAL-M12 -> no-land. Slot 2 WITHDRAWN. Slot 3
+DONE_WITH_RECORDED_FAILED_FITNESS (LOCAL fitness FAILED, not a
+done_with_recorded_adaptation; registry SUPERSEDED). Slot 4 LOCAL_GREEN
+(SUPERSEDED). Slot 5 MECHANISM_LANDED_CENSUS_PENDING; 668b5c0e IS an
+ancestor (landed; registry READY stale). Slot 8 ALREADY_LANDED_REVERIFIED
+(7f0f6ca1 ancestor). Slots 9/10 IDLE/stale over landed commits -> no
+reset/re-dispatch.
 THE STALE-READY CHAIN (unchanged, re-verified): 7 unique ids have an
 ACCEPTED LEDGER entry AND an ancestor merge AND no `landed <sha>` marker
 (LP-MONO-BUDGET-1 5ad0cb66, LP-GATE-DIAG-1 388272b1, LP-SEED-DIAG-2
@@ -37,31 +39,28 @@ ACCEPTED LEDGER entry AND an ancestor merge AND no `landed <sha>` marker
 LP-SEED-DIAG-4 a001816e, LP-GATE-DIAG-5 80fe3232); `dispatch_ready`
 therefore blocks every downstream row (LP-SEED-CERT-1 etc.). The operator
 MAY NOT touch PACKETS.jsonl -> ESCALATED (carried).
-STATE OF THE MACHINE, AS LEFT: cargoq UP (ping {ok:true, queued:1,
-running:true}; server.log shows RAM-aware HOLD/RELEASE). heartbeat UP
-exactly ONE (pid 35404; counting query self-matches, excluded). watchdog
-UP as a self-relaunched PAIR (pid 32988 parent -> pid 14424 child;
-watchdog.lock = 14424) - prior cycles recorded it DOWN. MAIN_SESSION_ACTIVE
-ABSENT. HEALTH NOW RED ON TWO AXES: Disk C: 5.06 GiB free - BELOW the
-15 GB goal (falling ~0.1 GB/min; live targets slot 6 = 1.94 GB + slot 7 =
-1.62 GB; loop/target-shared = 13.54 GB; idle repo-root ./target = 3.96
-GB); RAM 2.82 GB free - BELOW the 3 GB floor (two concurrent builds;
-cargoq held a job at 2.86 GB). BOTH ESCALATED; operator did NOT reclaim or
-kill (charter: no MAY for target deletion; live workers must not be
+STATE OF THE MACHINE, AS LEFT: cargoq UP (ping {ok:true, queued:2,
+running:true}). heartbeat UP exactly ONE (pid 35404). watchdog UP as a
+self-relaunched PAIR (pid 32988 parent -> pid 14424 child; watchdog.lock =
+14424). MAIN_SESSION_ACTIVE ABSENT; AWAY_MODE armed (newest 2026-09-29
+22:50, full adjudication privileges). HEALTH RED ON TWO AXES: Disk C: 4.2
+GiB free - BELOW the 15 GB goal; RAM 0.9 GB free - BELOW the 3 GB floor
+(two concurrent builds running). BOTH ESCALATED; operator did NOT reclaim
+or kill (charter: no MAY for target deletion; live workers must not be
 touched). Dispatch 0 this cycle: `dispatch_ready --max-workers=4`
-dispatched 0 (slots: 11, 1 dispatcher-counted running, 1 free); it listed
-only write-set clashes with the RUNNING bd_bridge.rs rows (RG-23, RG-9,
-FHC-G16, CORPUS-WAVE-3, LP-PAR-2, LP-GATE-S1 - the prior anchor-failers
-are now shadowed by the clash) plus the stale-READY dependency chain
-(LP-GATE-DIAG-1, LP-SEED-DIAG-2/3/4, LP-ORIGIN-EMIT-1, LP-GATE-DIAG-5,
-LP-SEED-CERT-1, BD-SPLIT-1). No warm-build exit 101 / 0xc0000409.
-Registry: check_registry 566 good ids / 0 bad. NO registry flips and NO
-anchor rewrites (no mechanically-fixable anchor-failers surfaced).
+dispatched 0 (slots: 11, 0 dispatcher-counted running, 1 free); it listed
+anchor-failers (RG-23, RG-9, FHC-G16 [A1 48->71, A2 1->2], CORPUS-WAVE-3,
+LP-PAR-2, LP-GATE-S1) plus the stale-READY dependency chain (LP-GATE-DIAG-1,
+LP-SEED-DIAG-2/3/4, LP-ORIGIN-EMIT-1, LP-GATE-DIAG-5, LP-SEED-CERT-1,
+BD-SPLIT-1). No warm-build exit 101 / 0xc0000409. Registry: check_registry
+566 good ids / 0 bad. NO registry flips and NO anchor rewrites (the
+anchor-failers are semantic/re-scope or stale-structure and are shadowed by
+the live bd_bridge.rs write-set clash -> escalated, not touched).
 Next affordance: watch for CAND-1/ARM-1 RESULTs and the first landing
-(main-session integration order pinned above); the human/orchestrator must
-address disk+RAM and the 7 `landed <merge>` registry rows. Any merged-HEAD
-check MUST use the warm shared target (CARGO_TARGET_DIR=loop\target-shared),
-NOT repo-root ./target.
+(order pinned above); the human/orchestrator must address disk+RAM, the 7
+stale `landed <merge>` registry rows, and the anchor-failers. Any
+merged-HEAD check MUST use the warm shared target
+(CARGO_TARGET_DIR=loop\target-shared), NOT repo-root ./target.
 
 ### Session 64 (2026-09-29, in progress) - state
 

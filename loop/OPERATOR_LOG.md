@@ -14988,3 +14988,60 @@ Leaving: slot 2 RUNNING (2N2R2, pid 10788); RI1B landed (HEAD 2b584591); RI1C-BO
   first RESULT + landing and for DISK/RAM (both below floor - if a warm
   build fails 101/0xc0000409, only then clean that slots target per the
   charters RAM-zone rule). Escalations stand.
+
+## Cycle 18 - operator 2026-09-30T13:07Z
+
+- HEALTH SWEEP (step 1): `slot_status` board = 8 FINISHED (slots 0-5,8) +
+  slots 6/7 WAITING_CARGO (live) + slot 9 IDLE + slot 10 stale. cargoq
+  `curl /ping` {ok:true, queued:2, running:true}. Heartbeat exactly ONE
+  (pid 35404). Watchdog UP as a self-relaunched PAIR (pid 32988 -> 14424;
+  lock 14424). MAIN_SESSION_ACTIVE ABSENT; AWAY_MODE armed (newest
+  2026-09-29 22:50; full adjudication privileges). HEALTH RED: Disk C: 4.2
+  GiB free (< 15 GB goal); RAM 0.9 GB free (< 3 GB floor). Both escalated;
+  operator did NOT reclaim/kill (no MAY; live workers).
+- LAND (step 2): 0. Ancestry re-verified by `git merge-base --is-ancestor`
+  against HEAD 4e5ddf9f: ANCESTORS = 0f049673 (slot2 base), 668b5c0e
+  (slot5), 7f0f6ca1 (slot8); NOT ancestors = 539c9891 (slot0), 4de89a6a
+  (slot1), f06a11c3 (slot3), a764428c (slot4). slot0 status "done" but
+  corpus_construct FIRED -> done-when UNMET, design judgment -> no-land;
+  slot1 DONE but merge CONFLICTS + SUPERSEDED by TOPO-LOCAL-M12 -> no-land;
+  slot2 WITHDRAWN; slot3 DONE_WITH_RECORDED_FAILED_FITNESS (fitness FAILED,
+  not an adaptation); slot4 LOCAL_GREEN; slot5 MECHANISM_LANDED_CENSUS_PENDING
+  (668b5c0e ancestor = already landed); slot8 ALREADY_LANDED_REVERIFIED.
+  Nothing newly landable.
+- UNBLOCK (step 3): no stuck worker. Slots 6/7 live and progressing
+  (pids 4716/19904 ALIVE; cargoq server.log: slot7 lp_flux_cand1 exit=0
+  327s @08:35:42; slot6 lp_flux_arm1 exit=101 twice (764s,657s) then
+  `--profile quick ... probe_tolerances` START 08:35:42 still running = the
+  worker iterating its own fixtures, do NOT reap). No QUESTION / APIError
+  402 / no-RESULT-and-no-commit case. Slots 9/10 stale over landed commits
+  -> no reset/re-dispatch (slot10's reported pid 3332 is a reused
+  msedge.exe).
+- REGISTRY HYGIENE (step 4): read-only. `check_registry` 566 good ids / 0
+  bad. Stale-READY chain (7 rows) unchanged - needs PACKETS.jsonl edits
+  (outside the three-file allowlist) -> carried. No mechanically-fixable
+  anchor/lint failure: the anchor-failers are semantic/re-scope or stale
+  structure and are shadowed by the live bd_bridge.rs write-set clash.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0
+  (slots: 11, 0 dispatcher-counted running, 1 free); listed anchor-failers
+  (RG-23, RG-9, FHC-G16 A1 71/48 + A2 2/1, CORPUS-WAVE-3, LP-PAR-2,
+  LP-GATE-S1) + the stale-READY dependency chain (LP-GATE-DIAG-1,
+  LP-SEED-DIAG-2/3/4, LP-ORIGIN-EMIT-1, LP-GATE-DIAG-5, LP-SEED-CERT-1,
+  BD-SPLIT-1). No warm-build exit 101 / 0xc0000409.
+- STATE (step 6): rewrote the [operator 2026-09-30T12:38Z] volatile block
+  to the measured [operator 2026-09-30T13:07Z] block (HEAD 4e5ddf9f; 2
+  live + 8 FINISHED + 1 IDLE + slot10 stale; disk 4.2 GiB / RAM 0.9 GB;
+  CAND-1 suite green, ARM-1 iterating; health RED on both axes).
+  Traps/Session-63/64 history untouched.
+- REPORT (step 7): this entry + the cycle-18 escalation entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, repo-root
+  ./target, heartbeat/watchdog/cargoq scripts, AWAY_MODE, or the
+  pre-existing untracked tree. Commit only the three allowlisted loop
+  deliverables.
+- Note for the next operator: no landing/dispatch was mechanically
+  available this cycle either. The wave (CAND-1/ARM-1) is the only motion;
+  watch for the first RESULT + landing (merge CAND-1 first, then ARM-1, not
+  while both live). DISK and RAM are now deeper below floor (4.2 GiB /
+  0.9 GB) - escalate, do not reap; only clean a slot target if that build
+  dies 101/0xc0000409. Escalations stand.
