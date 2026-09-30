@@ -4796,3 +4796,31 @@ CYCLE 19 (operator 2026-09-30T13:32Z) - re-verified, no new items:
   CORPUS-WAVE-3 (packet .md absent), FHC-G16 (A1 71 vs 48, A2 2 vs 1).
   Author the packet or close the registry row; not mechanically fixable
   and not dispatchable while the clash is live.
+
+CYCLE 20 (operator 2026-09-30T14:00Z) - re-verified, no new items:
+- DISK RED (CARRIED, worsening): C: 5.48 GiB free vs the 15 GB goal with
+  two live builds + loop/target-shared (was 8.75 GiB at cycle 19). Operator
+  has no MAY to reclaim/delete targets while workers are live. START FROM:
+  `Get-PSDrive C`; `python loop/janitor.py` (read the dry-run only while
+  workers are live; STATE trap 8: never `janitor ensure` with workers
+  live).
+- RAM (transient RED at sweep, settled ABOVE floor): 2.12 GB at sweep
+  entry during the live builds (cargoq logged a RAM HOLD at 09:54:31),
+  3.84 GB free at report time vs the 3 GB floor. Warm builds may still die
+  101/0xc0000409 if RAM re-tightens (RAM-zone signature); only then clean
+  that slot's target per the charter rule.
+- STALE-READY CHAIN (CARRIED, bookkeeping): the same 7 ids with ACCEPTED
+  ledger + ancestor merge + no `landed <sha>` marker; PACKETS.jsonl is
+  outside the operator's three-file allowlist. START FROM:
+  `python loop/dispatch_ready.py --max-workers=4`; loop/PACKETS.jsonl.
+- SLOT 0 LP-ADM-2E (CARRIED): "done" token but corpus_construct FIRED ->
+  design-class judgment; no-land. START FROM:
+  loop/slots/0/wt/RESULT.json; `git merge-base --is-ancestor 539c9891 HEAD`.
+- TOPO-LOCAL-M1 (CARRIED): DONE but not an ancestor, merge CONFLICTS,
+  SUPERSEDED by landed TOPO-LOCAL-M12. START FROM:
+  `git merge-tree HEAD packet/TOPO-LOCAL-M1`; loop/PACKETS.jsonl.
+- ANCHOR-FAILERS (CARRIED, semantic/re-scope + shadowed by live
+  bd_bridge.rs write-set clash): LP-PAR-2, LP-GATE-S1, RG-9, RG-23,
+  CORPUS-WAVE-3 (packet .md absent), FHC-G16 (A1 71 vs 48, A2 2 vs 1).
+  Author the packet or close the registry row; not mechanically fixable
+  and not dispatchable while the clash is live.
