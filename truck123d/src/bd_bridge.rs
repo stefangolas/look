@@ -5810,6 +5810,7 @@ fn reset_cache_counters() {
     self::membership::reset_membership_escalation_census();
     self::membership::reset_region_witness_census();
     self::membership::reset_flux_reduction_census();
+    self::membership::reset_net_memo_census();
     self::membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
     FOLD_GRAPH_EDGES.with(|cell| cell.set(0));
@@ -16614,6 +16615,342 @@ pub mod membership {
         }
     }
 
+    // =======================================================================
+    // LP-FLUX-MEMO-1 -- the per-run restricted-net memo.
+    //
+    // `sub_net`/`sub_weight_net` are pure functions of `(patch, cell)` with
+    // absolute-knot blossoms, and the boolean refine loop re-derives the same
+    // shallow child restrictions from the root on every consultation. The memo
+    // replays the identical stored nets on a hit, so the answer is
+    // bit-identical by construction: no decision, bracket or certificate reads
+    // the memo.
+    //
+    // The memo is installed and restored per `integrate_patches_global` call
+    // (the `install_face_memo` guard pattern). A patch address is only a key
+    // inside that guard, so storage recycled between boolean ops can never read
+    // a stale net. A bounded entry cap falls through to recompute when full: a
+    // miss is slower, never different.
+    // =======================================================================
+
+    /// LP-FLUX-MEMO-1: the bounded entry cap of the active net memo (the
+    /// default; the suite may narrow it to force the cap).
+    const NET_MEMO_DEFAULT_CAP: usize = 1 << 20;
+
+    /// LP-FLUX-MEMO-1: the exact key of one restricted net: the patch's
+    /// identity plus the cell's four bit patterns. Cells are dyadic midpoints,
+    /// so equal cells share their `f64::to_bits()` keys exactly.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    struct NetMemoKey {
+        patch: usize,
+        u_lo: u64,
+        u_hi: u64,
+        v_lo: u64,
+        v_hi: u64,
+    }
+
+    impl NetMemoKey {
+        fn of(patch: &Patch, cell: &ParamCell) -> NetMemoKey {
+            NetMemoKey {
+                patch: patch as *const Patch as usize,
+                u_lo: cell.u_lo.to_bits(),
+                u_hi: cell.u_hi.to_bits(),
+                v_lo: cell.v_lo.to_bits(),
+                v_hi: cell.v_hi.to_bits(),
+            }
+        }
+    }
+
+    /// LP-FLUX-MEMO-1: one memoized restriction, with the numerator and the
+    /// weight channel stored lazily (a unit-weight patch never computes or
+    /// stores a weight net).
+    #[derive(Debug, Clone, Default)]
+    struct NetMemoEntry {
+        numerator: Option<Vec<[f64; 3]>>,
+        weights: Option<Vec<f64>>,
+    }
+
+    /// LP-FLUX-MEMO-1: the active per-run memo.
+    #[derive(Debug, Default)]
+    struct NetMemo {
+        entries: std::collections::HashMap<NetMemoKey, NetMemoEntry>,
+    }
+
+    /// LP-FLUX-MEMO-1: the run-level net-memo counters.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    pub struct NetMemoCensus {
+        /// Consultations answered from the memo.
+        pub hits: u64,
+        /// Consultations that recomputed (and stored, unless capped).
+        pub misses: u64,
+        /// Entries created in the active memo.
+        pub entries: u64,
+        /// Misses refused a store by the entry cap.
+        pub capped: u64,
+    }
+
+    thread_local! {
+        /// LP-FLUX-MEMO-1: the memo active for the current
+        /// `integrate_patches_global` call on this thread. `None` outside such
+        /// a call, so every unguarded path is byte-identical to the pre-packet
+        /// path and records no memo counters.
+        static ACTIVE_NET_MEMO: RefCell<Option<NetMemo>> = const { RefCell::new(None) };
+        /// LP-FLUX-MEMO-1: the run-level memo counters (reset per `bd_facts`).
+        static NET_MEMO_CENSUS: RefCell<NetMemoCensus> = const {
+            RefCell::new(NetMemoCensus {
+                hits: 0,
+                misses: 0,
+                entries: 0,
+                capped: 0,
+            })
+        };
+        /// LP-FLUX-MEMO-1: the test-visible off switch. When cleared, the memo
+        /// wrappers recompute directly (bit-identical, no counters).
+        static NET_MEMO_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// LP-FLUX-MEMO-1: the active entry cap (test-settable; default
+        /// [`NET_MEMO_DEFAULT_CAP`]).
+        static NET_MEMO_CAP: std::cell::Cell<usize> =
+            const { std::cell::Cell::new(NET_MEMO_DEFAULT_CAP) };
+    }
+
+    /// LP-FLUX-MEMO-1: restores the enclosing memo when the scoping call leaves
+    /// (including on unwind).
+    struct NetMemoGuard(Option<NetMemo>);
+
+    impl Drop for NetMemoGuard {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            ACTIVE_NET_MEMO.with(|slot| {
+                *slot.borrow_mut() = previous;
+            });
+        }
+    }
+
+    /// LP-FLUX-MEMO-1: installs a fresh per-run memo, saving (and later
+    /// restoring) any enclosing one so nested scopes stay correct.
+    fn install_net_memo() -> NetMemoGuard {
+        let previous = ACTIVE_NET_MEMO.with(|slot| slot.borrow_mut().replace(NetMemo::default()));
+        NetMemoGuard(previous)
+    }
+
+    /// LP-FLUX-MEMO-1: runs `f` with a fresh net memo installed and restored on
+    /// every exit. Production installs one per `integrate_patches_global` call;
+    /// this is the direct scoping entry the required suite uses.
+    pub fn with_net_memo<R>(f: impl FnOnce() -> R) -> R {
+        let _guard = install_net_memo();
+        f()
+    }
+
+    /// LP-FLUX-MEMO-1: whether a memo is currently installed.
+    fn net_memo_active() -> bool {
+        ACTIVE_NET_MEMO.with(|slot| slot.borrow().is_some())
+    }
+
+    /// LP-FLUX-MEMO-1: resets the run-level memo counters.
+    pub fn reset_net_memo_census() {
+        NET_MEMO_CENSUS.with(|cell| *cell.borrow_mut() = NetMemoCensus::default());
+    }
+
+    /// LP-FLUX-MEMO-1: the current run's memo counters.
+    pub fn net_memo_census() -> NetMemoCensus {
+        NET_MEMO_CENSUS.with(|cell| *cell.borrow())
+    }
+
+    /// LP-FLUX-MEMO-1: arms/clears the test-visible off switch.
+    pub fn set_net_memo_enabled(enabled: bool) {
+        NET_MEMO_ENABLED.with(|cell| cell.set(enabled));
+    }
+
+    /// LP-FLUX-MEMO-1: the off-switch state.
+    pub fn net_memo_enabled() -> bool {
+        NET_MEMO_ENABLED.with(std::cell::Cell::get)
+    }
+
+    /// LP-FLUX-MEMO-1: sets the active entry cap.
+    pub fn set_net_memo_cap(cap: usize) {
+        NET_MEMO_CAP.with(|cell| cell.set(cap));
+    }
+
+    /// LP-FLUX-MEMO-1: the active entry cap.
+    pub fn net_memo_cap() -> usize {
+        NET_MEMO_CAP.with(std::cell::Cell::get)
+    }
+
+    fn net_memo_record_hit() {
+        NET_MEMO_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.hits = census.hits.saturating_add(1);
+        });
+    }
+
+    fn net_memo_record_miss() {
+        NET_MEMO_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.misses = census.misses.saturating_add(1);
+        });
+    }
+
+    fn net_memo_record_entry() {
+        NET_MEMO_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.entries = census.entries.saturating_add(1);
+        });
+    }
+
+    fn net_memo_record_capped() {
+        NET_MEMO_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.capped = census.capped.saturating_add(1);
+        });
+    }
+
+    /// LP-FLUX-MEMO-1: the stored numerator of `key`, if present.
+    fn net_memo_lookup_numerator(key: &NetMemoKey) -> Option<Vec<[f64; 3]>> {
+        ACTIVE_NET_MEMO.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .and_then(|memo| memo.entries.get(key))
+                .and_then(|entry| entry.numerator.clone())
+        })
+    }
+
+    /// LP-FLUX-MEMO-1: the stored weight net of `key`, if present.
+    fn net_memo_lookup_weights(key: &NetMemoKey) -> Option<Vec<f64>> {
+        ACTIVE_NET_MEMO.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .and_then(|memo| memo.entries.get(key))
+                .and_then(|entry| entry.weights.clone())
+        })
+    }
+
+    fn net_memo_store_numerator(key: NetMemoKey, net: Vec<[f64; 3]>) {
+        let cap = net_memo_cap();
+        let mut created = false;
+        let mut capped = false;
+        ACTIVE_NET_MEMO.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            let Some(memo) = borrow.as_mut() else {
+                return;
+            };
+            if let Some(entry) = memo.entries.get_mut(&key) {
+                entry.numerator = Some(net);
+            } else if memo.entries.len() < cap {
+                memo.entries.insert(
+                    key,
+                    NetMemoEntry {
+                        numerator: Some(net),
+                        weights: None,
+                    },
+                );
+                created = true;
+            } else {
+                capped = true;
+            }
+        });
+        if created {
+            net_memo_record_entry();
+        }
+        if capped {
+            net_memo_record_capped();
+        }
+    }
+
+    fn net_memo_store_weights(key: NetMemoKey, weights: Vec<f64>) {
+        let cap = net_memo_cap();
+        let mut created = false;
+        let mut capped = false;
+        ACTIVE_NET_MEMO.with(|slot| {
+            let mut borrow = slot.borrow_mut();
+            let Some(memo) = borrow.as_mut() else {
+                return;
+            };
+            if let Some(entry) = memo.entries.get_mut(&key) {
+                entry.weights = Some(weights);
+            } else if memo.entries.len() < cap {
+                memo.entries.insert(
+                    key,
+                    NetMemoEntry {
+                        numerator: None,
+                        weights: Some(weights),
+                    },
+                );
+                created = true;
+            } else {
+                capped = true;
+            }
+        });
+        if created {
+            net_memo_record_entry();
+        }
+        if capped {
+            net_memo_record_capped();
+        }
+    }
+
+    /// LP-FLUX-MEMO-1: the unit-square predicate shared by the memo wrappers.
+    fn is_unit_cell(cell: &ParamCell) -> bool {
+        cell.u_lo == 0.0 && cell.u_hi == 1.0 && cell.v_lo == 0.0 && cell.v_hi == 1.0
+    }
+
+    /// LP-FLUX-MEMO-1: [`child_net`] through the active memo. The unit cell
+    /// keeps its landed root clone (and is not memoized); every other cell is
+    /// keyed by `(patch, cell)` bits. With no memo active or the off switch
+    /// cleared this is the unchanged direct `sub_net`.
+    fn memo_child_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {
+        if is_unit_cell(cell) {
+            return patch.data.clone();
+        }
+        if !net_memo_enabled() || !net_memo_active() {
+            return sub_net(patch, cell);
+        }
+        let key = NetMemoKey::of(patch, cell);
+        if let Some(net) = net_memo_lookup_numerator(&key) {
+            net_memo_record_hit();
+            return net;
+        }
+        net_memo_record_miss();
+        let net = sub_net(patch, cell);
+        net_memo_store_numerator(key, net.clone());
+        net
+    }
+
+    /// LP-FLUX-MEMO-1: [`child_weight_net`] through the active memo.
+    fn memo_child_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
+        if is_unit_cell(cell) {
+            return patch.weights.clone();
+        }
+        if !net_memo_enabled() || !net_memo_active() {
+            return sub_weight_net(patch, cell);
+        }
+        let key = NetMemoKey::of(patch, cell);
+        if let Some(weights) = net_memo_lookup_weights(&key) {
+            net_memo_record_hit();
+            return weights;
+        }
+        net_memo_record_miss();
+        let weights = sub_weight_net(patch, cell);
+        net_memo_store_weights(key, weights.clone());
+        weights
+    }
+
+    /// LP-FLUX-MEMO-1: renders the memo counters as the `net_memo_diag` trace
+    /// body.
+    pub fn format_net_memo_diag(census: &NetMemoCensus) -> String {
+        format!(
+            "net_memo_diag net_memo_hits={} net_memo_misses={} net_memo_entries={} net_memo_capped={}",
+            census.hits, census.misses, census.entries, census.capped
+        )
+    }
+
+    /// LP-FLUX-MEMO-1: emits the run-level memo counters (a no-op with the
+    /// trace off, so the production path allocates nothing).
+    pub fn emit_net_memo_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_net_memo_diag(&net_memo_census()));
+    }
+
     /// The exact child control net of `patch` over `cell` (the parent net for
     /// the unit cell). The Bernstein convex-hull property makes its component
     /// hull the tight certified enclosure of the patch image over the cell.
@@ -16677,10 +17014,10 @@ pub mod membership {
             return control_hull_of_patch(patch);
         }
         if patch.unit_weight() {
-            return hull_of(&child_net(patch, cell));
+            return hull_of(&memo_child_net(patch, cell));
         }
-        let num = child_net(patch, cell);
-        let w = child_weight_net(patch, cell);
+        let num = memo_child_net(patch, cell);
+        let w = memo_child_weight_net(patch, cell);
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         for (index, p) in num.iter().enumerate() {
@@ -16702,7 +17039,7 @@ pub mod membership {
     /// The tight control-hull enclosure of `P_u` over `cell` (the derivative
     /// control net of the exact child net).
     fn derivative_range_u(patch: &Patch, cell: &ParamCell) -> ([f64; 3], [f64; 3]) {
-        let net = child_net(patch, cell);
+        let net = memo_child_net(patch, cell);
         let rows = patch.rows;
         let cols = patch.cols;
         let factor = (rows - 1) as f64;
@@ -16723,7 +17060,7 @@ pub mod membership {
 
     /// The tight control-hull enclosure of `P_v` over `cell`.
     fn derivative_range_v(patch: &Patch, cell: &ParamCell) -> ([f64; 3], [f64; 3]) {
-        let net = child_net(patch, cell);
+        let net = memo_child_net(patch, cell);
         let rows = patch.rows;
         let cols = patch.cols;
         let factor = (cols - 1) as f64;
@@ -16751,7 +17088,7 @@ pub mod membership {
     /// cube. The derivatives are taken with respect to the child's own unit
     /// parameters.
     pub fn density_interval(patch: &Patch, cell: &ParamCell) -> Iv {
-        let net = child_net(patch, cell);
+        let net = memo_child_net(patch, cell);
         let (plo, phi) = hull_of(&net);
         let (dulo, duhi) = derivative_range_u(patch, cell);
         let (dvlo, dvhi) = derivative_range_v(patch, cell);
@@ -16801,7 +17138,7 @@ pub mod membership {
         if patch.unit_weight() {
             return base;
         }
-        let w = child_weight_net(patch, cell);
+        let w = memo_child_weight_net(patch, cell);
         let mut w_lo = f64::INFINITY;
         let mut w_hi = f64::NEG_INFINITY;
         for &value in &w {
@@ -19164,6 +19501,9 @@ pub mod membership {
         stats: &mut PhaseStats,
         admit_rational: bool,
     ) -> Result<(f64, f64, super::SchedulerStats), BooleanVolumeRefusal> {
+        // LP-FLUX-MEMO-1: install the per-run restricted-net memo for the whole
+        // refinement schedule; restored (to any enclosing memo) on every exit.
+        let _net_memo = install_net_memo();
         let mut exact_lo = 0.0f64;
         let mut exact_hi = 0.0f64;
         let mut frozen_lo = 0.0f64;
@@ -19347,6 +19687,9 @@ pub mod membership {
             global_width: (va_hi - va_lo) + (inter_hi - inter_lo),
             greedy_trace: trace,
         };
+        // LP-FLUX-MEMO-1: render the run's memo counters at the integrate end
+        // (LOOK_TRACE only; the bd_facts door dump renders them again).
+        emit_net_memo_summary();
         Ok((inter_lo, inter_hi, scheduler))
     }
 
@@ -27981,6 +28324,10 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     self::membership::emit_arc_atlas_summary();
     // TOPO-ATLAS-A4: the run-level flux-reduction census (LOOK_TRACE only).
     self::membership::emit_flux_reduction_summary();
+    // LP-FLUX-MEMO-1: the run-level restricted-net memo counters (LOOK_TRACE
+    // only). Emitted on the normal end-of-run dump so a killed run still keeps
+    // the integrate-end line.
+    self::membership::emit_net_memo_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
