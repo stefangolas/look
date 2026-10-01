@@ -4850,3 +4850,40 @@ CYCLE 21 (operator 2026-09-30T15:31Z) - re-verified, no new items:
   with the RUNNING slot 6 write set (bd_bridge.rs/probe_out); not
   dispatchable while ARM-1 is live. START FROM:
   `python loop/dispatch_ready.py --max-workers=4`.
+
+CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
+- DISK CRITICAL (NEW/WORSENED, top priority): C: free 1.1-1.6 GiB and
+  FALLING (5.8 GiB at cycle 21) - far below the 15 GB goal; `python
+  loop/janitor.py status` free 1.1 GB disk with 4.8 GB reclaimable in IDLE
+  slot 7 (3.8 GB wt/target + 1.0 GB target) and 3.4 GB live/guarded in slot
+  10. Operator has no MAY to delete targets while workers live and trap 8
+  forbids `janitor ensure` with workers live, so it did nothing. START
+  FROM: `python loop/janitor.py ensure --need 15` once slot 7 is idle (or
+  add disk); `python loop/janitor.py status`.
+- RAM BELOW FLOOR (CARRIED): free 1.7-2.0 GB < the cargoq 3.0 GB admission
+  gate, so the live SEED-CLOSE-1 / H7-RENDER-1 builds WAIT (and any new
+  scoped check will be held). Warm builds may die 101/0xc0000409 if RAM
+  tightens further (RAM-zone signature); only then clean that slot's target
+  per the charter rule. START FROM: `curl http://127.0.0.1:8231/stats`.
+- LP-ADM-2E-WITNESSES-REGION-FLUX (CARRIED, now slot 1 not slot 0): RESULT
+  status "done", commit cac34831 unmerged; merge-tree CLEAN but done-when
+  UNMET (cargoq environment block: no check/test, suite never compiled, no
+  fresh corpus door probe) and design-class -> no-land. START FROM:
+  loop/slots/1/wt/RESULT.json; `git merge-tree --write-tree HEAD
+  packet/LP-ADM-2E-WITNESSES-REGION-FLUX`.
+- STALE-READY CHAIN (CARRIED, bookkeeping): 7 ids (LP-MONO-BUDGET-1,
+  LP-GATE-DIAG-1, LP-SEED-DIAG-2/3/4, LP-ORIGIN-EMIT-1, LP-GATE-DIAG-5)
+  with ACCEPTED ledger + ancestor merge + no `landed <sha>` marker;
+  PACKETS.jsonl is outside the operator three-file allowlist. START FROM:
+  `python loop/dispatch_ready.py --max-workers=4`; loop/PACKETS.jsonl.
+- ANCHOR-FAILERS (CARRIED, semantic/re-scope): RG-23, RG-9, FHC-G16 (A1 71
+  vs 48, A2 2 vs 1), CORPUS-WAVE-3 (packet .md absent), LP-PAR-2, LP-GATE-S1
+  (referenced structure gone). Not mechanically fixable; re-scope or close
+  the registry row. START FROM: `python loop/dispatch_ready.py
+  --max-workers=4`; loop/PACKETS.jsonl.
+- SLOTS 5/8 RESET-REFUSED (CARRIED): stale READY rows TOPO-WITNESS-W2 /
+  LP-MONO-BUDGET-1 with dead pids (14244/19272) and no worktree; the
+  dispatcher refuses reset ("worker alive or cargoq wait active") - likely
+  stale residue. Rows are already landed/merged, so re-dispatch would be
+  wrong; left alone. START FROM: `python loop/dispatch_ready.py
+  --max-workers=4`; loop/slots/8/cargoq-wait.json (stale, 9/29).

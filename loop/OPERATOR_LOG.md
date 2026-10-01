@@ -15231,3 +15231,53 @@ main session (836bfc9d); ARM-1 live on slot 6.
   ./target, heartbeat/watchdog/cargoq scripts, AWAY_MODE, or the
   pre-existing untracked tree. Committed only the three allowlisted loop
   deliverables.
+
+[operator 2026-10-01T03:26Z] CYCLE 22 (runner restarted; first cycle since
+the 11:31 local instance) - FLUX wave landed; post-audit wave live
+(SEED-CLOSE-1 + H7-RENDER-1); DISK critically low.
+- HEALTH (step 1): slot_status = 2 LIVE (slot 0 SEED-CLOSE-1 pid 33976,
+  slot 10 H7-RENDER-1 pid 34484; both WAITING_CARGO, events 23:18/23:19
+  local), 1 FINISHED (slot 1 LP-ADM-2E, RESULT done, unmerged), 8 IDLE
+  (slots 2-9). cargoq ping {ok:true, queued:1, running:true} (a
+  `check --workspace --all-targets` held). HEARTBEAT exactly ONE (pid
+  35404). WATCHDOG DOWN (zero python matching `watchdog`; the cycle-21
+  pair 32988->14424 gone) - known per AWAY_MODE 2026-09-29.
+  MAIN_SESSION_ACTIVE ABSENT; AWAY_MODE armed (newest 2026-09-29 22:50).
+  HEALTH RED: Disk C: free 1.1-1.6 GiB and FALLING (cycle-21 read 5.8
+  GiB); `janitor status` free 1.1 GB disk / 1.7 GB RAM - reclaimable:
+  slot 7 idle 3.8 GB (wt/target) + 1.0 GB, slot 10 live 3.4 GB guarded.
+  RAM 1.7-2.0 GB, below the cargoq 3.0 GB floor. Operator did NOT
+  reclaim/kill (no MAY; live workers; trap 8).
+- LAND (step 2): 0. Only slot 1 has a RESULT. Ancestry: commit cac34831
+  is NOT an ancestor of HEAD 882d0691. `git merge-tree HEAD
+  packet/LP-ADM-2E-WITNESSES-REGION-FLUX` CLEAN (tree f0349d58, no
+  conflict). RESULT status "done" but done-when UNMET: worker recorded the
+  cargoq RAM-admission environment block (free RAM 0.6-1.8 GB < 3.0 GB
+  gate) -> done-when 1/2/4 never executed, the 596-line new suite never
+  compiled, corpus door probe not run (only projected from prior 2J/2I/2H
+  runs). Design-class -> no-land; ESCALATED (carried; same packet as the
+  cycle-20/21 slot-0 no-land).
+- UNBLOCK (step 3): no stuck worker. Slots 0/10 LIVE + PROGRESSING (worker
+  pids 33976/34484 alive; events mtime 23:18/23:19 local) - do NOT reap.
+  Slots 2-9 IDLE: 2 WITHDRAWN, 3/4 SUPERSEDED, 6/7 landed, 9 DONE; slots
+  5/8 hold already-landed stale READY rows with dead pids (14244/19272) and
+  no worktree - dispatcher reset-refused, left alone (not forced). No
+  QUESTION / APIError 402 / no-RESULT-no-commit case needing reset.
+- REGISTRY HYGIENE (step 4): read-only. check_registry 569 good ids / 0
+  bad. Anchor-failers RG-23, RG-9, FHC-G16 (A1 71 vs 48, A2 2 vs 1),
+  CORPUS-WAVE-3 (md absent), LP-PAR-2, LP-GATE-S1 (structure gone) are
+  semantic/re-scope -> escalated, not rewritten. Stale-READY 7-id chain
+  needs PACKETS.jsonl (outside allowlist) -> carried.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0
+  (slots: 11, 0 dispatcher-running, 8 free). All READY rows blocked
+  (anchor-failers + stale-READY dependency chain + reset-refused 5/8). No
+  warm-build exit 101 / 0xc0000409.
+- STATE (step 6): rewrote the volatile [operator ...] block to the measured
+  [operator 2026-10-01T03:26Z] cycle-22 block (HEAD 882d0691; 2 live + 1 finished + 8
+  idle; DISK RED; no landing/dispatch). Traps/Session-63/64/65 history
+  untouched.
+- REPORT (step 7): this entry + the cycle-22 escalation entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target dirs, heartbeat/
+  watchdog/cargoq scripts, AWAY_MODE, or the pre-existing untracked tree.
+  Committed only the three allowlisted loop deliverables.
