@@ -22332,6 +22332,14 @@ pub mod membership {
         pub stitch_micros: u64,
         /// LP-DIAG-1: the seed-stage pairs that certified (judgement 2).
         pub seed_certified_pairs: usize,
+        /// LP-SEED-CLOSE-1: the subset of
+        /// [`PairProjectionCensus::seed_certified_pairs`] whose certified seed
+        /// set was empty and whose emptiness was certified (the mechanical
+        /// certified-disjoint predicate held). Such a pair closes
+        /// `certified:curve_free`: the projection stage is skipped and it
+        /// contributes no fragments and no traces. Rendered on the
+        /// `trace_projection` door dump (trap 4).
+        pub seed_certified_curve_free_pairs: usize,
         /// LP-DIAG-1: the seed-stage pairs that refused typed (judgement 2).
         pub seed_refused_pairs: usize,
         /// LP-DIAG-1: the summed seed-stage wall over the certified pairs.
@@ -22648,6 +22656,7 @@ pub mod membership {
         acc.projection_micros += delta.projection_micros;
         acc.stitch_micros += delta.stitch_micros;
         acc.seed_certified_pairs += delta.seed_certified_pairs;
+        acc.seed_certified_curve_free_pairs += delta.seed_certified_curve_free_pairs;
         acc.seed_refused_pairs += delta.seed_refused_pairs;
         acc.seed_elapsed_us_certified_total += delta.seed_elapsed_us_certified_total;
         acc.seed_elapsed_us_refused_total += delta.seed_elapsed_us_refused_total;
@@ -22763,6 +22772,69 @@ pub mod membership {
             *acc.face_depth_hist.entry(depth).or_insert(0) += count;
         }
         acc.face_max_depth = acc.face_max_depth.max(delta.face_max_depth);
+    }
+
+    /// LP-SEED-CLOSE-1: the pair_ledger verdict token for a certified-disjoint
+    /// pair that closed curve-free (rendered like every other verdict on the
+    /// `pair_ledger` line).
+    pub const CURVE_FREE_VERDICT: &str = "certified:curve_free";
+
+    /// LP-SEED-CLOSE-1: the mechanical certified-disjoint predicate over one
+    /// pair's seed leaf census.
+    ///
+    /// An empty certified seed set is trustworthy ONLY when the emptiness is
+    /// CERTIFIED: no consumed leaf refused typed, and every consumed leaf is
+    /// accounted for by a certified exclusion (`leaf_exclusion` / the sign
+    /// certificate / `zero_free_component`). This is the landed `NoContactCurve`
+    /// accounting (`seed_leaf_excluded_certified == seed_leaf_boxes` with zero
+    /// refused leaves) expressed as the packet's
+    /// `seed_leaf_excluded_certified >= seed_leaf_boxes - seed_leaf_refused`
+    /// with `seed_leaf_refused == 0`. No new certificate is introduced: the
+    /// fields are the landed leaf-census counters.
+    pub fn seed_pair_is_certified_disjoint(
+        seed_leaf_boxes: usize,
+        seed_leaf_excluded_certified: usize,
+        seed_leaf_refused: usize,
+    ) -> bool {
+        seed_leaf_refused == 0
+            && seed_leaf_excluded_certified >= seed_leaf_boxes.saturating_sub(seed_leaf_refused)
+    }
+
+    /// LP-SEED-CLOSE-1: the certified-arm route of one candidate pair. A pair
+    /// whose certified seed set is empty AND whose emptiness is certified
+    /// closes `CurveFree` (skip the projection stage, contribute no fragments
+    /// and no traces); every other pair keeps the landed `Project` route, so
+    /// non-empty seeds and empty-but-uncertified pairs are byte-identical to the
+    /// landed flow.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SeedPairRoute {
+        /// Route the seed set into the landed tube + projection stages.
+        Project,
+        /// Close the pair certified curve-free; skip the projection stage.
+        CurveFree,
+    }
+
+    /// LP-SEED-CLOSE-1: decides the certified-arm route from the seed-set
+    /// emptiness and the pair's leaf census.
+    pub fn route_certified_seed_pair(
+        boundary_empty: bool,
+        critical_empty: bool,
+        seed_leaf_boxes: usize,
+        seed_leaf_excluded_certified: usize,
+        seed_leaf_refused: usize,
+    ) -> SeedPairRoute {
+        if boundary_empty
+            && critical_empty
+            && seed_pair_is_certified_disjoint(
+                seed_leaf_boxes,
+                seed_leaf_excluded_certified,
+                seed_leaf_refused,
+            )
+        {
+            SeedPairRoute::CurveFree
+        } else {
+            SeedPairRoute::Project
+        }
     }
 
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
@@ -24888,6 +24960,9 @@ pub mod membership {
             // LP-GATE-DIAG-1 Instrument 1: the final verdict label for the
             // ledger line (updated in the seed / projection refusal arms).
             let mut ledger_verdict = "transversal".to_string();
+            // LP-SEED-CLOSE-1: set when the certified arm closes the pair
+            // curve-free; it suppresses the tube + projection stages entirely.
+            let mut seed_curve_free = false;
             let seed = match seeded {
                 Ok((seeds, leaf_census)) => {
                     census.seed_leaf_boxes += leaf_census.seed_leaf_boxes;
@@ -24948,6 +25023,27 @@ pub mod membership {
                         leaf_census.ledger_parity_violations,
                     ));
                     census.seed_certified_pairs += 1;
+                    // LP-SEED-CLOSE-1: a certified seed set whose emptiness is
+                    // certified (every contact leaf exclusion-certified, none
+                    // refused) is a POSITIVE certified outcome. Close the pair
+                    // curve-free: skip the projection stage, contribute no
+                    // fragments and no traces, count it, and label the ledger
+                    // line `certified:curve_free`. A non-empty seed set, or an
+                    // empty-but-uncertified set, keeps the landed projection
+                    // route.
+                    if route_certified_seed_pair(
+                        seeds.boundary.is_empty(),
+                        seeds.critical.is_empty(),
+                        leaf_census.seed_leaf_boxes,
+                        leaf_census.seed_leaf_excluded_certified,
+                        leaf_census.seed_leaf_refused,
+                    ) == SeedPairRoute::CurveFree
+                    {
+                        census.seed_certified_curve_free_pairs += 1;
+                        census.seed_no_curve_pairs += 1;
+                        ledger_verdict = CURVE_FREE_VERDICT.to_string();
+                        seed_curve_free = true;
+                    }
                     census.seed_elapsed_us_certified_total += seed_elapsed;
                     // A certified seed set reached the loop-free early exit.
                     census.seed_prune_consults += 1;
@@ -25075,7 +25171,15 @@ pub mod membership {
                         &failure.refusal,
                         super::atlas_tangent_tube::characteristic::SeedRefusal::NoContactCurve
                     ) {
+                        // LP-SEED-CLOSE-1: an all-certified-empty pair is the
+                        // landed certified-disjoint class (every leaf carried a
+                        // certified exclusion, none refused). It is a POSITIVE
+                        // certified outcome, so it renders `certified:curve_free`
+                        // rather than a refusal; the projection stage was already
+                        // skipped by the `Err` route.
                         census.seed_no_curve_pairs += 1;
+                        census.seed_certified_curve_free_pairs += 1;
+                        ledger_verdict = CURVE_FREE_VERDICT.to_string();
                     } else {
                         census.seed_refused += 1;
                         census.seed_refused_pairs += 1;
@@ -25209,19 +25313,31 @@ pub mod membership {
             emit_stage("stage_tube_begin", tube_begin, tube_begin);
             let mut tube_us = 0u64;
             let mut projection_us = 0u64;
-            let projection = match seed {
-                Ok(seeds) => {
-                    let (result, tube, projection) =
-                        project_pair_tubes_staged(&adapter, &seeds, &config, started, tube_begin);
-                    tube_us = tube;
-                    projection_us = projection;
-                    Some(result)
-                }
-                Err(_) => {
-                    emit_stage("stage_tube_end", tube_begin, tube_begin);
-                    emit_stage("stage_projection_begin", tube_begin, tube_begin);
-                    emit_stage("stage_projection_end", tube_begin, tube_begin);
-                    None
+            let projection = if seed_curve_free {
+                // LP-SEED-CLOSE-1: the certified-disjoint pair contributes no
+                // fragments and no traces, so the projection stage is never
+                // consulted. The canonical stage sequence still completes with
+                // zero elapsed (the non-transversal convention).
+                emit_stage("stage_tube_end", tube_begin, tube_begin);
+                emit_stage("stage_projection_begin", tube_begin, tube_begin);
+                emit_stage("stage_projection_end", tube_begin, tube_begin);
+                None
+            } else {
+                match seed {
+                    Ok(seeds) => {
+                        let (result, tube, projection) = project_pair_tubes_staged(
+                            &adapter, &seeds, &config, started, tube_begin,
+                        );
+                        tube_us = tube;
+                        projection_us = projection;
+                        Some(result)
+                    }
+                    Err(_) => {
+                        emit_stage("stage_tube_end", tube_begin, tube_begin);
+                        emit_stage("stage_projection_begin", tube_begin, tube_begin);
+                        emit_stage("stage_projection_end", tube_begin, tube_begin);
+                        None
+                    }
                 }
             };
             census.tube_micros += tube_us;
@@ -26025,7 +26141,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_certified_curve_free_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} a3_absence_exits={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -26051,6 +26167,7 @@ pub mod membership {
                     census.projection_micros,
                     census.stitch_micros,
                     census.seed_certified_pairs,
+                    census.seed_certified_curve_free_pairs,
                     census.seed_refused_pairs,
                     census.seed_elapsed_us_certified_total,
                     census.seed_elapsed_us_refused_total,
