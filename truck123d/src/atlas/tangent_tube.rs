@@ -967,6 +967,205 @@ pub fn continue_trace<P: CharacteristicPair>(
 }
 
 // ---------------------------------------------------------------------------
+// LP-H7-RENDER-1 (Part B) -- the leaf-plane trace exits.
+//
+// The landed tracer constrains its domain to the global `[0,1]^4` and reports
+// at most one exit. The trace-exit bootstrap route needs the LEAF box as the
+// domain and BOTH crossings of a near-graze, each certified by arc bisection
+// with a branch ordering so overlapping exit enclosures stay distinguishable.
+// ---------------------------------------------------------------------------
+
+/// LP-H7-RENDER-1 (Part B): one certified leaf-plane trace exit: the leaf face
+/// crossed, the sealed exit anchor, its certified enclosure and the branch
+/// ordering (slab index / arc parameter), not just the box.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraceExitSeed {
+    /// The leaf face index `axis * 2 + side` (`side` 0 low, 1 high).
+    pub face: usize,
+    /// The certified exit anchor, absolute `(u, v, s, t)`.
+    pub point: Point4,
+    /// The certified enclosure of the crossing.
+    pub domain: [Interval; 4],
+    /// The branch ordering of this exit (distinct across an overlapping graze).
+    pub order: usize,
+}
+
+/// LP-H7-RENDER-1 (Part B): the outcome of one leaf-scoped two-direction trace.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct LeafTraceOutcome {
+    /// The certified exits, in branch (discovery) order.
+    pub exits: Vec<TraceExitSeed>,
+    /// Whether a straddling exit reach failed to seal at the bisection floor.
+    pub unresolved: bool,
+    /// The slabs certified over both directions.
+    pub slabs: usize,
+}
+
+/// The leaf-box exit face a reach crosses, if any: the landed [`exit_face`]
+/// logic against an explicit domain box.
+fn exit_face_in(reach: &[Interval; 4], domain: &[Interval; 4], margin: f64) -> Option<u8> {
+    for axis in 0..4 {
+        if reach[axis][1] > domain[axis][1] + margin {
+            return Some((axis * 2 + 1) as u8);
+        }
+        if reach[axis][0] < domain[axis][0] - margin {
+            return Some((axis * 2) as u8);
+        }
+    }
+    None
+}
+
+/// Whether a reach leaves an explicit domain box.
+fn outside_domain_in(box_: &[Interval; 4], domain: &[Interval; 4], margin: f64) -> bool {
+    (0..4).any(|k| box_[k][1] < domain[k][0] - margin || box_[k][0] > domain[k][1] + margin)
+}
+
+/// Whether a reach stays inside the margin-expanded explicit domain box.
+fn reach_within_in(reach: &[Interval; 4], domain: &[Interval; 4], margin: f64) -> bool {
+    (0..4).all(|k| reach[k][0] >= domain[k][0] - margin && reach[k][1] <= domain[k][1] + margin)
+}
+
+/// The landed [`bisect_exit`] against an explicit domain box. Returns the
+/// certified anchor, tangent, whether the exit sealed, and the sealed sub-slab's
+/// certified enclosure (the point box when nothing sealed).
+fn bisect_exit_in<P: CharacteristicPair>(
+    pair: &P,
+    anchor: Point4,
+    tangent: [f64; 4],
+    step: f64,
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> (Point4, [f64; 4], bool, [Interval; 4]) {
+    let mut try_step = step;
+    let mut exit_anchor = anchor;
+    let mut exit_tangent = tangent;
+    let mut enclosure = deg_box(&anchor);
+    let mut sealed = false;
+    for _ in 0..config.max_halvings {
+        try_step *= config.slab.h_shrink;
+        if !try_step.is_finite() || try_step < config.exit_bisection_floor {
+            break;
+        }
+        if let Ok(sub) = certify_slab(pair, anchor, tangent, try_step, &config.slab) {
+            exit_anchor = sub.anchor;
+            exit_tangent = sub.tangent;
+            enclosure = sub.certified;
+            if reach_within_in(&sub.reach, domain, config.slab.domain_margin) {
+                sealed = true;
+                break;
+            }
+        }
+    }
+    (exit_anchor, exit_tangent, sealed, enclosure)
+}
+
+/// The degenerate point box around a point.
+fn deg_box(point: &Point4) -> [Interval; 4] {
+    [deg(point[0]), deg(point[1]), deg(point[2]), deg(point[3])]
+}
+
+/// LP-H7-RENDER-1 (Part B): continues one certified INTERIOR seed along the
+/// contact one-manifold BOTH ways, constraining the trace to the LEAF box
+/// `domain` (not the global `[0,1]^4`), and certifying every leaf-plane exit by
+/// arc bisection. A near-graze yields two exits bracketing the dip, each sealed
+/// at the bisection floor, in branch order. An exit that cannot seal is the
+/// typed `unresolved` event (never silently dropped).
+pub fn continue_trace_leaf<P: CharacteristicPair>(
+    pair: &P,
+    seed: Point4,
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> LeafTraceOutcome {
+    let mut outcome = LeafTraceOutcome::default();
+    let Some(tau0) = cofactor_tangent(pair, seed) else {
+        outcome.unresolved = true;
+        return outcome;
+    };
+    for sign in [1.0_f64, -1.0] {
+        let mut current = seed;
+        let mut tau = scale4(tau0, sign);
+        let mut step = config.slab.h_max * 0.5;
+        let mut previous: Option<Slab> = None;
+        loop {
+            if outcome.slabs >= config.slab.max_slabs {
+                break;
+            }
+            let mut attempt = step;
+            let mut accepted: Option<Slab> = None;
+            let mut rank_deficient = false;
+            for _ in 0..config.max_halvings {
+                match certify_slab(pair, current, tau, attempt, &config.slab) {
+                    Ok(slab) => {
+                        accepted = Some(slab);
+                        break;
+                    }
+                    Err(SlabRejection::RankDeficient) => {
+                        rank_deficient = true;
+                        break;
+                    }
+                    Err(_) => {
+                        attempt *= config.slab.h_shrink;
+                        if attempt < config.slab.h_min {
+                            break;
+                        }
+                    }
+                }
+            }
+            if rank_deficient {
+                outcome.unresolved = true;
+                break;
+            }
+            let Some(slab) = accepted else {
+                break;
+            };
+            if outside_domain_in(&slab.reach, domain, config.slab.domain_margin) {
+                if let Some(prev) = previous.as_ref() {
+                    if let Some(face) = exit_face_in(&prev.reach, domain, config.slab.domain_margin)
+                    {
+                        let (exit_anchor, _exit_tangent, sealed, enclosure) = bisect_exit_in(
+                            pair,
+                            prev.start,
+                            prev.tangent,
+                            slab_step(prev),
+                            domain,
+                            config,
+                        );
+                        if sealed {
+                            let order = outcome.slabs * 2 + if sign > 0.0 { 1 } else { 0 };
+                            outcome.exits.push(TraceExitSeed {
+                                face: face as usize,
+                                point: exit_anchor,
+                                domain: enclosure,
+                                order,
+                            });
+                        } else {
+                            outcome.unresolved = true;
+                        }
+                    } else {
+                        outcome.unresolved = true;
+                    }
+                }
+                break;
+            }
+            let Some(next_tangent) = cofactor_tangent(pair, slab.anchor) else {
+                outcome.unresolved = true;
+                break;
+            };
+            let mut tangent = next_tangent;
+            if dot4(tangent, tau) < 0.0 {
+                tangent = scale4(tangent, -1.0);
+            }
+            tau = tangent;
+            current = slab.anchor;
+            step = grow_step(attempt, &slab, &config.slab);
+            outcome.slabs += 1;
+            previous = Some(slab);
+        }
+    }
+    outcome
+}
+
+// ---------------------------------------------------------------------------
 // Dual-plane projection.
 // ---------------------------------------------------------------------------
 

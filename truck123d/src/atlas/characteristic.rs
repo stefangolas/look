@@ -307,6 +307,11 @@ pub enum SeedRefusal {
     /// not equivalent to the quotient form there. A typed refusal at the
     /// boundary, never a runtime condition.
     NonpositiveWeight,
+    /// LP-H7-RENDER-1 (Part B): the trace-exit boundary route could not resolve
+    /// the tangential arrival: the bootstrap certified no root, or the
+    /// leaf-scoped trace hit a graze whose straddling reach could not be sealed
+    /// at the bisection floor. A typed refusal, never a silent drop.
+    TraceExitUnresolved,
     /// The bounded work budget was exhausted before the partition closed.
     BudgetExhausted,
 }
@@ -322,6 +327,7 @@ impl SeedRefusal {
             SeedRefusal::NoContactCurve => "no_contact_curve",
             SeedRefusal::NoZeroInCell { .. } => "no_zero_in_cell",
             SeedRefusal::NonpositiveWeight => "nonpositive_weight",
+            SeedRefusal::TraceExitUnresolved => "trace_exit_unresolved",
             SeedRefusal::BudgetExhausted => "budget_exhausted",
         }
     }
@@ -977,6 +983,25 @@ pub struct SeedCensus {
     /// leaf at `SPLIT_ROUTE_MAX_DEPTH = 3`.
     #[serde(default)]
     pub split_children_seeded: usize,
+    /// LP-H7-RENDER-1 (Part B): the trace-exit bootstrap route's attempts (one
+    /// per `boundary.nontransverse` leaf that reaches the last route). Appended
+    /// after the landed keys (append-only key order).
+    #[serde(default)]
+    pub trace_seed_attempts: usize,
+    /// LP-H7-RENDER-1 (Part B): the trace-exit bootstraps whose
+    /// `certify_direction_root` Krawczyk certified an interior root.
+    #[serde(default)]
+    pub trace_seed_certified: usize,
+    /// LP-H7-RENDER-1 (Part B): the certified exit seeds the leaf-scoped
+    /// traces emitted (the boundary seeds that replaced the face solves).
+    #[serde(default)]
+    pub trace_exit_seeds: usize,
+    /// LP-H7-RENDER-1 (Part B): the typed unresolved grazes (an exit whose
+    /// straddling reach could not be sealed at the bisection floor, or a
+    /// bootstrap that certified but produced no certifiable exit). Never a
+    /// silent drop.
+    #[serde(default)]
+    pub trace_exit_unresolved: usize,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -1131,6 +1156,10 @@ impl PartialEq for SeedCensus {
             && self.split_route_refused == other.split_route_refused
             && self.split_route_max_depth == other.split_route_max_depth
             && self.split_children_seeded == other.split_children_seeded
+            && self.trace_seed_attempts == other.trace_seed_attempts
+            && self.trace_seed_certified == other.trace_seed_certified
+            && self.trace_exit_seeds == other.trace_exit_seeds
+            && self.trace_exit_unresolved == other.trace_exit_unresolved
     }
 }
 
@@ -2359,6 +2388,104 @@ fn box_around_unclipped(point: &Point4, radius: f64) -> Box4 {
     ]
 }
 
+/// LP-H7-RENDER-1 (Part B): the trace-exit boundary route: the LAST route before
+/// the typed `BoundaryNontransverse` refusal, run AFTER the split route and the
+/// fold route refuse. It bootstraps an interior root of the direction-pinned
+/// system `Phi_d = (F, d^T (x - x_hat))` from the landed E4 float proposal
+/// (verbatim), certifies it with [`certify_direction_root`], and traces the
+/// certified arc BOTH ways across the LEAF box. The sealed exits replace the
+/// face solves for the whole leaf.
+///
+/// Returns `Some(result)` when the bootstrap certified AND the leaf trace sealed
+/// at least two exits; `None` when the leaf must keep its typed refusal (no E4
+/// net, a failed bootstrap, or a graze whose straddling reach could not seal).
+/// A float proposal never certifies; `d` is a frozen constant.
+///
+/// Production-only: the leaf-scoped tracer lives in the parent `tangent_tube`
+/// module, which the established `#[path]` spine harnesses do not carry (the
+/// `tangent_cone` pattern). Test builds keep the landed path; the required suite
+/// drives the leaf tracer directly and source-pins this wiring.
+#[cfg(not(test))]
+#[allow(clippy::result_large_err)]
+fn trace_exit_route<P: CharacteristicPair>(
+    pair: &P,
+    cell: &Box4,
+    face: usize,
+    _config: CharacteristicConfig,
+    census: &mut SeedCensus,
+) -> Option<Result<SeedSet, SeedFailure>> {
+    let _ = face;
+    census.trace_seed_attempts += 1;
+    // The single E4 proposal (the packet cost model: one proposal per eligible
+    // leaf). A pair without the E4 net is inert here, so every landed synthetic
+    // evaluator suite is byte-identical.
+    let start = box_midpoint(cell);
+    let Some(gradient) = pair.e4_gradient(start) else {
+        census.trace_exit_unresolved += 1;
+        return None;
+    };
+    let tau = tau_star_point(&gradient);
+    let mut norm = 0.0_f64;
+    for value in tau {
+        norm += value * value;
+    }
+    let norm = norm.sqrt();
+    if !(norm > 0.0) || !norm.is_finite() {
+        census.trace_exit_unresolved += 1;
+        return None;
+    }
+    let d = [tau[0] / norm, tau[1] / norm, tau[2] / norm, tau[3] / norm];
+    let Some((root, correction, _basin)) = e4_propose(pair, start) else {
+        census.trace_exit_unresolved += 1;
+        return None;
+    };
+    let mut bootstrap: Option<CriticalSeed> = None;
+    for radius in [derived_radius(correction), 1.0e-6_f64, 1.0e-4, 1.0e-2] {
+        let domain = box_around_unclipped(&root, radius);
+        if let Some(cert) = certify_direction_root(pair, d, start, &domain) {
+            bootstrap = Some(critical_seed_from_certificate(cert, d, SeedRoute::Minors));
+            break;
+        }
+    }
+    let Some(seed) = bootstrap else {
+        census.trace_exit_unresolved += 1;
+        return None;
+    };
+    census.trace_seed_certified += 1;
+    // The leaf-scoped two-direction trace. The domain is the LEAF box, so exits
+    // are detected at X's faces.
+    let continuation = super::ContinuationConfig::default();
+    let traced = super::continue_trace_leaf(pair, seed.point, cell, &continuation);
+    if traced.unresolved || traced.exits.len() < 2 {
+        census.trace_exit_unresolved += 1;
+        return None;
+    }
+    census.trace_exit_seeds += traced.exits.len();
+    let mut boundary: Vec<BoundarySeed> = Vec::new();
+    for exit in &traced.exits {
+        if boundary
+            .iter()
+            .any(|existing: &BoundarySeed| enclosures_intersect(&existing.domain, &exit.domain))
+        {
+            continue;
+        }
+        boundary.push(BoundarySeed {
+            face: exit.face,
+            point: exit.point,
+            domain: exit.domain,
+            edge_corner: false,
+        });
+    }
+    let critical = vec![seed];
+    census.boundary_seeds = boundary.len();
+    census.critical_seeds = critical.len();
+    Some(Ok(SeedSet {
+        boundary,
+        critical,
+        census: *census,
+    }))
+}
+
 /// The full per-carrier-cell seed stage: boundary seeds first, then the
 /// loop-free early exit, then the interior critical solve, then the
 /// exhaustiveness accounting (spec §6, §16).
@@ -2545,6 +2672,16 @@ fn seed_pair_inner_impl<P: CharacteristicPair>(
         // direction-pinned square system and split the leaf along a transverse
         // axis; a route that cannot certify keeps the landed typed refusal.
         if let Some(result) = fold_route_attempt(pair, cell, face, config, &mut census) {
+            return result;
+        }
+        // LP-H7-RENDER-1 (Part B): the trace-exit bootstrap route. The LAST
+        // route before the typed refusal: when the gauge-regime boundary solve
+        // cannot be pinned to the face system, certify the direction-pinned
+        // interior root and trace the arc across the leaf; the sealed exits
+        // replace the face solves. A route that cannot certify keeps the typed
+        // refusal (never a silent drop).
+        #[cfg(not(test))]
+        if let Some(result) = trace_exit_route(pair, cell, face, config, &mut census) {
             return result;
         }
         return Err(SeedFailure {
@@ -2862,7 +2999,7 @@ pub struct SeedCodeHistogram {
 }
 
 /// LP-TANGENT-ROUTE-1: the stable slug order of the histogram.
-const SEED_CODE_SLUGS: [&str; 8] = [
+const SEED_CODE_SLUGS: [&str; 9] = [
     "boundary_nontransverse",
     "seed_direction_unresolved",
     "pair_rank_floor_failed",
@@ -2870,6 +3007,7 @@ const SEED_CODE_SLUGS: [&str; 8] = [
     "no_contact_curve",
     "no_zero_in_cell",
     "nonpositive_weight",
+    "trace_exit_unresolved",
     "budget_exhausted",
 ];
 
@@ -3289,6 +3427,10 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
         .split_route_max_depth
         .max(source.split_route_max_depth);
     target.split_children_seeded += source.split_children_seeded;
+    target.trace_seed_attempts += source.trace_seed_attempts;
+    target.trace_seed_certified += source.trace_seed_certified;
+    target.trace_exit_seeds += source.trace_exit_seeds;
+    target.trace_exit_unresolved += source.trace_exit_unresolved;
     target.gate_max_depth = target.gate_max_depth.max(source.gate_max_depth);
     target.gate_smallest_width_bits = min_width_bits(
         target.gate_smallest_width_bits,
@@ -8222,6 +8364,62 @@ fn critical_seed_from_certificate(
         direction,
         route,
     }
+}
+
+/// LP-H7-RENDER-1 (Part B): certifies one root of the direction-pinned system
+/// `Phi_d = (F, d^T (x - x_hat))` over `domain` with the landed Krawczyk engine
+/// and the `psi_a` gauge row SWAPPED for the constant row `d^T` anchored at
+/// `x_hat`. The interval Jacobian is `pair.jacobian(domain)` plus the constant
+/// row `d`; the center is `[F(mid); d^T (mid - x_hat)]`.
+///
+/// Soundness for free: the strict contraction certifies a unique `p in B` with
+/// `F(p) = 0` AND `rank DF(p) = 3` AND `d^T tau(x) != 0` over the whole box (a
+/// `tau(x) in ker[DF; d^T]` would contradict nonsingularity). `d` is a frozen
+/// CONSTANT defining the system -- it is never itself certified. A spurious E4
+/// convergence is absorbed: no root in `B` => Krawczyk refuses, never a false
+/// seed.
+///
+/// LP-H7-RENDER-1 (Part B): exposed (`#[doc(hidden)]`) so the required suite can
+/// drive the certification directly; production reaches it through the
+/// trace-exit route.
+#[doc(hidden)]
+pub fn certify_direction_root<P: CharacteristicPair>(
+    pair: &P,
+    d: [f64; 4],
+    x_hat: Point4,
+    domain: &Box4,
+) -> Option<RootCertificate> {
+    let midpoint = box_midpoint(domain);
+    let center_f = pair.residual_interval(&point_box(&midpoint));
+    let secant = d[0] * (midpoint[0] - x_hat[0])
+        + d[1] * (midpoint[1] - x_hat[1])
+        + d[2] * (midpoint[2] - x_hat[2])
+        + d[3] * (midpoint[3] - x_hat[3]);
+    let center = [center_f[0], center_f[1], center_f[2], degenerate(secant)];
+    let jacobian3 = pair.jacobian(domain);
+    let mut jacobian = [[degenerate(0.0); 4]; 4];
+    for row in 0..3 {
+        for col in 0..4 {
+            jacobian[row][col] = jacobian3[row][col];
+        }
+    }
+    for col in 0..4 {
+        jacobian[3][col] = degenerate(d[col]);
+    }
+    let image = krawczyk4(&center, &jacobian, domain)?;
+    if !krawczyk_certifies(&image, domain) {
+        return None;
+    }
+    let mut root = [0.0_f64; 4];
+    for axis in 0..4 {
+        root[axis] = 0.5 * image[axis][0] + 0.5 * image[axis][1];
+    }
+    let enclosure = intersect_box(&image, domain).unwrap_or(image);
+    Some(RootCertificate {
+        root,
+        enclosure,
+        domain: *domain,
+    })
 }
 
 /// The `S_a` point value `[F(x), psi_a(x)]`.
