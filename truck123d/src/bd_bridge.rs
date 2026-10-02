@@ -69,6 +69,126 @@ use crate::python::binding::{EdgeSelectorRow, FilletBaseRow, FilletRefusal, Fill
 
 use self::membership::BooleanVolumeRefusal;
 
+// ---------------------------------------------------------------------------
+// LP-PAR-ENV-1 Part B -- the envelope-refusal attribution census.
+//
+// Every `Refusal::UnsupportedEnvelope(...)` construction site (the terminal
+// gate of the facade path) records a LOOK_TRACE-gated `envelope_refuse` line
+// through the `envelope_refuse!` macro, which captures the call site with
+// `file!():line!()`. The thread-local `EnvelopeCensus` folds the per-case
+// counts and the sites-hit map, rendered on the `envelope_diag` line at the
+// bd_facts end-of-run dump. All of it is additive and LOOK_TRACE-gated: with
+// the trace off no counter is touched and no line is emitted.
+// ---------------------------------------------------------------------------
+
+/// LP-PAR-ENV-1 Part B: the per-case/per-site envelope-refusal census.
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
+pub struct EnvelopeCensus {
+    /// The total envelope refusals recorded.
+    pub total: u64,
+    /// The per-`EnvelopeCase` counts (the debug token key), stable order.
+    pub per_case: std::collections::BTreeMap<String, u64>,
+    /// The per-construction-site counts (`file:line`), stable order.
+    pub sites: std::collections::BTreeMap<String, u64>,
+}
+
+thread_local! {
+    /// LP-PAR-ENV-1 Part B: the run's envelope-refusal census.
+    static ENVELOPE_CENSUS: std::cell::RefCell<EnvelopeCensus> =
+        const { std::cell::RefCell::new(EnvelopeCensus {
+            total: 0,
+            per_case: std::collections::BTreeMap::new(),
+            sites: std::collections::BTreeMap::new(),
+        }) };
+}
+
+/// LP-PAR-ENV-1 Part B: the stable rendering key of one envelope case.
+pub fn envelope_case_key(case: EnvelopeCase) -> String {
+    format!("{case:?}")
+}
+
+/// LP-PAR-ENV-1 Part B: the `LOOK_TRACE`-gated record seam every instrumented
+/// `UnsupportedEnvelope` site routes through. With the trace off this returns
+/// before touching the thread-local, so the production path is unchanged.
+pub fn record_envelope_refusal(site: &str, case: EnvelopeCase, detail: &str) {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    ENVELOPE_CENSUS.with(|cell| {
+        let mut census = cell.borrow_mut();
+        census.total = census.total.saturating_add(1);
+        *census.per_case.entry(envelope_case_key(case)).or_insert(0) += 1;
+        *census.sites.entry(site.to_string()).or_insert(0) += 1;
+    });
+    look_trace(&format!(
+        "envelope_refuse site={site} case={} detail={detail}",
+        envelope_case_key(case)
+    ));
+}
+
+/// LP-PAR-ENV-1 Part B: resets the per-run envelope census (tests and reuse).
+#[allow(dead_code)]
+pub fn reset_envelope_census() {
+    ENVELOPE_CENSUS.with(|cell| {
+        *cell.borrow_mut() = EnvelopeCensus::default();
+    });
+}
+
+/// LP-PAR-ENV-1 Part B: the current thread's envelope census snapshot.
+#[allow(dead_code)]
+pub fn envelope_census() -> EnvelopeCensus {
+    ENVELOPE_CENSUS.with(|cell| cell.borrow().clone())
+}
+
+/// LP-PAR-ENV-1 Part B: renders the census as the `envelope_diag` line body
+/// (stable key order via the `BTreeMap`s).
+pub fn format_envelope_diag(census: &EnvelopeCensus) -> String {
+    let cases = census
+        .per_case
+        .iter()
+        .map(|(key, count)| format!("{key}={count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sites = census
+        .sites
+        .iter()
+        .map(|(key, count)| format!("{key}={count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "envelope_diag total={} cases=[{}] sites=[{}]",
+        census.total, cases, sites
+    )
+}
+
+/// LP-PAR-ENV-1 Part B: emits the `envelope_diag` line on the bd_facts
+/// end-of-run dump (LOOK_TRACE only; a no-op with the trace off).
+pub fn emit_envelope_summary() {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    ENVELOPE_CENSUS.with(|cell| {
+        let census = cell.borrow();
+        if census.total > 0 {
+            look_trace(&format_envelope_diag(&census));
+        }
+    });
+}
+
+/// LP-PAR-ENV-1 Part B: records an already-constructed typed envelope refusal
+/// at a named site (captured with `file!():line!()`) before returning it. The
+/// refusal value is passed through unchanged, so no behavior moves; the
+/// `Refusal::UnsupportedEnvelope` construction stays visible at every site.
+macro_rules! envelope_refuse {
+    ($refusal:expr, $detail:expr) => {{
+        let refusal = $refusal;
+        if let Refusal::UnsupportedEnvelope(case) = &refusal {
+            record_envelope_refusal(concat!(file!(), ":", line!()), *case, $detail);
+        }
+        refusal
+    }};
+}
+
 // CT-220-INTEGRATE-FOLD: the CT-202 certified interaction graph. The CT-000
 // spine (`truck123d/src/atlas/mod.rs`) is frozen and does not declare this
 // Wave-2 leaf, so the fold integration includes it by path exactly as the
@@ -863,8 +983,9 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
                 full -= lathe_ring_volume(hole)?;
             }
             if full <= 0.0 {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
             if arc == 360.0 {
@@ -899,8 +1020,9 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             }
             let volume = geom.volume - hole_area * (geom.t_hi - geom.t_lo);
             if volume <= 0.0 {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
             Ok(volume)
@@ -1724,8 +1846,9 @@ fn sector_extents(r_min: f64, r_max: f64, theta0: f64, theta1: f64) -> (f64, f64
 /// a silent full revolution or a clamped arc.
 fn validate_lathe_arc(arc_deg: f64, start_deg: f64) -> Result<f64, Refusal> {
     if !arc_deg.is_finite() || arc_deg <= 0.0 || arc_deg > 360.0 || !start_deg.is_finite() {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     Ok(arc_deg)
@@ -1812,7 +1935,10 @@ pub struct SpanPoly3 {
 /// The typed refusal of a loft carrier whose smooth surface the recorded data
 /// does not determine (the open smooth carrier), never an approximation.
 fn open_smooth_loft() -> Refusal {
-    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+    envelope_refuse!(
+        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+        ""
+    )
 }
 
 /// The chord-length parameters of the 3-D samples.
@@ -2368,8 +2494,9 @@ fn spline_loop_spans(profile: &[ProfileEdge]) -> Result<Vec<SpanPoly3>, Refusal>
             ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. } | ProfileEdge::Arc { .. }
         )
     }) {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     let ring = orient_profile_ring(profile)?;
@@ -2401,8 +2528,9 @@ fn spline_loop_spans(profile: &[ProfileEdge]) -> Result<Vec<SpanPoly3>, Refusal>
             // Mixed conic/arc edges were rejected above; a lone circle or
             // ellipse returns early with its deterministic tessellation.
             ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. } | ProfileEdge::Arc { .. } => {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
         }
@@ -3829,8 +3957,9 @@ fn ellipse_from_edge(
     u = [u[0] - d * n[0], u[1] - d * n[1], u[2] - d * n[2]];
     let umag = v3_norm(u);
     if !(umag > 1.0e-12) {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     u = [u[0] / umag, u[1] / umag, u[2] / umag];
@@ -3964,7 +4093,10 @@ fn polygon_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     let verts = profile3_vertices(profile).ok_or_else(|| {
         // A spline profile edge is not flattenable to its sample polygon; the
         // recording arm keeps the samples and the fact arm refuses typed.
-        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+        envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
+        )
     })?;
     if verts.len() < 3 {
         return Err(Refusal::Empty);
@@ -4003,8 +4135,9 @@ fn polygon_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         max_gap = max_gap.max(gap);
     }
     if max_gap > seam_tol {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     // Right-hand area vector (the exact shoelace, bit-identical to the landed
@@ -4031,8 +4164,9 @@ fn polygon_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     for a in &verts {
         let rel = v3_sub(*a, origin);
         if v3_dot(rel, normal).abs() > planarity_tol {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     }
@@ -4075,8 +4209,9 @@ fn conic_frame(normal: [f64; 3], x_dir: [f64; 3]) -> Result<([f64; 3], [f64; 3])
     let u1 = [u0[0] - d * n[0], u0[1] - d * n[1], u0[2] - d * n[2]];
     let umag = v3_norm(u1);
     if !(umag > 1.0e-12) {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     let u = [u1[0] / umag, u1[1] / umag, u1[2] / umag];
@@ -4200,8 +4335,9 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
                 let a = start_angle.to_radians();
                 let b = arc_end_radians(*start_angle, *end_angle);
                 if !(b > a) {
-                    return Err(Refusal::UnsupportedEnvelope(
-                        EnvelopeCase::NonCanonicalCarrier,
+                    return Err(envelope_refuse!(
+                        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                        ""
                     ));
                 }
                 let start = arc_point(*center, *radius, u, v, a);
@@ -4233,8 +4369,9 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
             ProfileEdge::Spline { .. }
             | ProfileEdge::Circle { .. }
             | ProfileEdge::Ellipse { .. } => {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
         }
@@ -4249,8 +4386,9 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         let next = starts.get((i + 1) % count).ok_or(Refusal::Empty)?;
         let gap = v3_norm(v3_sub(*ends.get(i).ok_or(Refusal::Empty)?, *next));
         if !(gap <= seam_tol) {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     }
@@ -4264,8 +4402,9 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     for a in &verts {
         let rel = v3_sub(*a, origin);
         if v3_dot(rel, normal).abs() > planarity_tol {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     }
@@ -4352,8 +4491,9 @@ fn profile_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     }) {
         // A circle/ellipse edge mixed with other edges is not a recorded
         // section.
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     if profile
@@ -4362,8 +4502,9 @@ fn profile_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     {
         // A spline profile edge is not flattenable to its sample polygon; the
         // recording arm keeps the samples and the fact arm refuses typed.
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     if profile
@@ -4554,16 +4695,18 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
     if !matches!(kind, LoopKind::Polygon | LoopKind::Circle) {
         // An ellipse or line+arc section has no exact ruled-loft carrier: it is
         // not approximated by its chord polygon.
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     for loop3 in &loops {
         if loop3.verts.len() != count || loop3.kind != kind {
             // A matched ruled carrier needs equal vertex counts and a single
             // section kind (all polygon or all exact circle).
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     }
@@ -4591,8 +4734,9 @@ fn loft_seam_mismatch(sections: &LoftSections, closed: bool) -> Result<f64, Refu
         max_gap = max_gap.max(gap);
     }
     if max_gap > tol {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     Ok(max_gap)
@@ -4949,8 +5093,9 @@ fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, Refusal> {
         // parametrization, so its reflection is not representable as the same
         // row; refuse typed rather than record a mismatched net.
         SolidSpec::TrimPrism { .. } => {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
         SolidSpec::Loft { sections, closed } => SolidSpec::Loft {
@@ -5132,8 +5277,9 @@ fn node_carrier_class(node: &TreeNode) -> Result<CarrierClass, Refusal> {
         // fillet over one) is the depth-2 open cell and refuses typed.
         // (Arm restored by the orchestrator - the MONO-9 rewrite of the
         // adjacent Boolean arm dropped it. Merge 2026-09-11.)
-        TreeNode::Fillet { .. } => Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        TreeNode::Fillet { .. } => Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         )),
     }
 }
@@ -5165,7 +5311,10 @@ fn dispatch_boolean(node: &BooleanNode) -> Result<Option<SweptBooleanEvent>, Ref
                 refusal.case,
                 self::membership::work_spent()
             ));
-            Err(Refusal::UnsupportedEnvelope(refusal.case))
+            Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(refusal.case),
+                ""
+            ))
         }
     }
 }
@@ -6201,9 +6350,12 @@ fn top_blend(root: &TreeNode) -> Result<Option<BlendFacts>, Refusal> {
 fn fillet_base_part(fillet: &FilletNode) -> Result<&PartSpec, Refusal> {
     match fillet.base.as_ref() {
         TreeNode::Part { part } => Ok(part),
-        TreeNode::Group { .. } | TreeNode::Boolean { .. } | TreeNode::Fillet { .. } => Err(
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-        ),
+        TreeNode::Group { .. } | TreeNode::Boolean { .. } | TreeNode::Fillet { .. } => {
+            Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
+            ))
+        }
     }
 }
 
@@ -6224,8 +6376,9 @@ fn fillet_blend(fillet: &FilletNode) -> Result<BlendFacts, Refusal> {
             height: *height,
         },
         _ => {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     };
@@ -6251,7 +6404,10 @@ fn fillet_refusal_to_refusal(refusal: FilletRefusal) -> Refusal {
     match refusal {
         FilletRefusal::InvalidInput => Refusal::Empty,
         FilletRefusal::UnresolvableEdge | FilletRefusal::Blend(_) => {
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
+            )
         }
     }
 }
@@ -6891,10 +7047,16 @@ pub fn boolean_volume_refusal_to_refusal_spent(
         BooleanVolumeRefusal::TransversalityUncertified
         | BooleanVolumeRefusal::CoincidentSupportUncertified
         | BooleanVolumeRefusal::ExtremeSlabContaminated => {
-            Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred)
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred),
+                kind
+            )
         }
         BooleanVolumeRefusal::RationalWeights => {
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonPositiveNurbsWeight)
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonPositiveNurbsWeight),
+                kind
+            )
         }
         BooleanVolumeRefusal::MembershipIndeterminate => Refusal::NumericallyUnresolved {
             spent,
@@ -6912,7 +7074,10 @@ pub fn boolean_volume_refusal_to_refusal_spent(
         BooleanVolumeRefusal::NonRegularPatch
         | BooleanVolumeRefusal::MalformedPatch
         | BooleanVolumeRefusal::BooleanProductVolumeUnavailable => {
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                kind
+            )
         }
     };
     let witness = match &mapped {
@@ -7123,13 +7288,15 @@ fn is_fold_chain(node: &TreeNode) -> bool {
 /// union is constructed.
 fn boolean_fold_volume(node: &TreeNode) -> Result<membership::FoldVolumeCertificate, Refusal> {
     let Some((mode, operands)) = fold_operands(node) else {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     };
     if operands.len() < 2 {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     // The mode dispatch (judgement 4): the chained carrier consult the depth-1
@@ -7143,7 +7310,7 @@ fn boolean_fold_volume(node: &TreeNode) -> Result<membership::FoldVolumeCertific
         return Err(Refusal::Empty);
     };
     crate::facade::dispatch_swept_carrier_fold(*base_class, tool_classes, mode)
-        .map_err(|refusal| Refusal::UnsupportedEnvelope(refusal.case))?;
+        .map_err(|refusal| envelope_refuse!(Refusal::UnsupportedEnvelope(refusal.case), ""))?;
 
     let mut rows: Vec<Vec<crate::python::binding::VolumeRow>> = Vec::with_capacity(operands.len());
     for operand in &operands {
@@ -7321,12 +7488,18 @@ fn swept_refusal_to_refusal(stage: SweptAdmissionRefusal) -> Refusal {
     match stage {
         SweptAdmissionRefusal::ExtractionUnavailable
         | SweptAdmissionRefusal::SingularParametrization => {
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
+            )
         }
         SweptAdmissionRefusal::GraphNotInjective
         | SweptAdmissionRefusal::CoincidenceWithoutExactCarrier
         | SweptAdmissionRefusal::CoincidentSupportUncertified => {
-            Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred)
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred),
+                ""
+            )
         }
         SweptAdmissionRefusal::BudgetExhausted => Refusal::NumericallyUnresolved {
             spent: budget_spent(),
@@ -7973,9 +8146,12 @@ fn conic_loop_enclosure(section: &[ProfileEdge]) -> Result<[[f64; 3]; 2], Refusa
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for edge in section {
-        for seg in profile_edge_segments(edge)
-            .map_err(|_| Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier))?
-        {
+        for seg in profile_edge_segments(edge).map_err(|_| {
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
+            )
+        })? {
             for i in 0..seg.num.len() {
                 let point = seg.point(i);
                 for axis in 0..3 {
@@ -8993,8 +9169,9 @@ fn solid_mesh(solid: &SolidSpec, deflection: Option<f64>) -> Result<Vec<Triangle
             // single-ring cap fan, so a multi-contour revolution refuses typed
             // naming the case rather than emitting a fan that double-covers the
             // hole.
-            Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ))
         }
         SolidSpec::Prism {
@@ -9129,8 +9306,9 @@ fn prism_section_rings(
         for p in &h.verts {
             let rel = v3_sub(*p, origin);
             if v3_dot(rel, n).abs() > plane_tol {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
         }
@@ -9145,8 +9323,9 @@ fn prism_section_rings(
         let h2 = project_loop(&h, u, v);
         for p in &h2 {
             if !point_in_polygon(*p, &outer2, hit_tol) {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
         }
@@ -9154,8 +9333,9 @@ fn prism_section_rings(
             let o2 = project_loop(other, u, v);
             for p in &h2 {
                 if point_in_polygon(*p, &o2, hit_tol) {
-                    return Err(Refusal::UnsupportedEnvelope(
-                        EnvelopeCase::NonCanonicalCarrier,
+                    return Err(envelope_refuse!(
+                        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                        ""
                     ));
                 }
             }
@@ -9206,8 +9386,9 @@ fn prism_mesh_multi(
         let ov = &outer.verts;
         let hv = &hole.verts;
         if ov.len() != hv.len() || ov.len() < 3 {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
         let count = ov.len();
@@ -9345,7 +9526,10 @@ fn trim_prism_ring(
     trim_net: &[Vec<f64>],
 ) -> Result<Vec<ProfileEdge>, Refusal> {
     if !trim_net.is_empty() {
-        return Err(Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused));
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused),
+            ""
+        ));
     }
     if trim_curve.is_empty() {
         return Err(Refusal::Empty);
@@ -9366,8 +9550,9 @@ fn trim_prism_ring(
         let first = *trim_curve.first().ok_or(Refusal::Empty)?;
         let last = *trim_curve.last().ok_or(Refusal::Empty)?;
         if v3_norm(v3_sub(last, first)) > 1.0e-9 * (1.0 + scale) {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
         return Ok(vec![ProfileEdge::Spline {
@@ -9447,7 +9632,10 @@ fn mixed_trim_prism_ring(
         }
     }
     if points.len() < 2 {
-        return Err(Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused));
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused),
+            ""
+        ));
     }
     let mut matched = vec![false; profile.len()];
     let mut ring: Vec<ProfileEdge> = Vec::new();
@@ -9510,7 +9698,10 @@ fn trim_prism_spans(
     match spline_loop_spans(&ring) {
         Ok(spans) => Ok(spans),
         Err(Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)) => {
-            Err(Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused))
+            Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused),
+                ""
+            ))
         }
         Err(other) => Err(other),
     }
@@ -23157,6 +23348,84 @@ pub mod membership {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // LP-PAR-ENV-1 Part A -- the funnel's data-parallel width cap.
+    //
+    // The candidate-pair funnel (`run_pair_census`) ran on whatever the ambient
+    // rayon pool was, which oversubscribed the machine (~45 threads on a box
+    // with far fewer logical cores) and carried an unquantified scheduler wait
+    // term. The width is now bounded to `min(available_parallelism, cap)` with
+    // `cap = LOOK_FUNNEL_THREADS` (default = available_parallelism, so the
+    // env-unset path is behavior-preserving). The bound is installed as a
+    // scoped `ThreadPoolBuilder` around the funnel's parallel section; the
+    // global pool is never mutated. The cap is a compute allowance, never a
+    // certificate predicate: counters stay thread-count-independent by
+    // construction (the TOPO-PAR-1 ordered fold), so capping cannot change a
+    // verdict.
+    // -----------------------------------------------------------------------
+
+    /// LP-PAR-ENV-1: the funnel's effective data-parallel width,
+    /// `min(available_parallelism, LOOK_FUNNEL_THREADS-or-available)`.
+    pub fn funnel_thread_cap() -> usize {
+        let available = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        match std::env::var("LOOK_FUNNEL_THREADS") {
+            Ok(raw) => raw
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n > 0)
+                .map(|n| n.min(available))
+                .unwrap_or(available),
+            Err(_) => available,
+        }
+    }
+
+    /// LP-PAR-ENV-1: runs `f` on a scoped rayon pool of the capped width (the
+    /// landed TOPO-PAR-1 fixture-pool install precedent). If the pool cannot be
+    /// built the ambient pool is used unchanged, so production never fails on
+    /// the instrumentation.
+    fn with_funnel_pool<R: Send>(f: impl FnOnce() -> R + Send) -> R {
+        match rayon::ThreadPoolBuilder::new()
+            .num_threads(funnel_thread_cap())
+            .build()
+        {
+            Ok(pool) => pool.install(f),
+            Err(_) => f(),
+        }
+    }
+
+    /// LP-PAR-ENV-1: the `funnel_par_diag` body. `effective_parallelism` is the
+    /// summed per-pair wall over the funnel wall: the scheduler term as a
+    /// number (a value > logical cores is oversubscription).
+    pub fn format_funnel_par_diag(
+        threads_used: usize,
+        pair_wall_sum_us: u64,
+        funnel_wall_us: u64,
+    ) -> String {
+        let effective_parallelism = if funnel_wall_us == 0 {
+            0.0
+        } else {
+            pair_wall_sum_us as f64 / funnel_wall_us as f64
+        };
+        format!(
+            "funnel_par_diag threads_used={threads_used} pair_wall_sum_us={pair_wall_sum_us} funnel_wall_us={funnel_wall_us} effective_parallelism={effective_parallelism}"
+        )
+    }
+
+    /// LP-PAR-ENV-1: the funnel-end parallel-width roll-up (LOOK_TRACE-gated
+    /// through `look_trace`); returns the emitted line for a pinning caller.
+    pub fn emit_funnel_par_diag(
+        threads_used: usize,
+        pair_wall_sum_us: u64,
+        funnel_wall_us: u64,
+    ) -> String {
+        let line = format_funnel_par_diag(threads_used, pair_wall_sum_us, funnel_wall_us);
+        super::look_trace(&line);
+        line
+    }
+
     /// LP-E5-PAIR-CENSUS-PAR: run `count` per-pair bodies on the current rayon
     /// pool and fold the results back in CANDIDATE ORDER. `body(index)` returns
     /// the pair's census delta plus its `LOOK_TRACE` lines; the returned trace
@@ -23225,10 +23494,12 @@ pub mod membership {
         };
         {
             let flusher = std::sync::Mutex::new(&mut flusher);
-            (0..count).into_par_iter().for_each(|index| {
-                let work = body(index);
-                let mut guard = flusher.lock().expect("census flusher poisoned");
-                guard.complete(index, (work.census, work.trace));
+            with_funnel_pool(|| {
+                (0..count).into_par_iter().for_each(|index| {
+                    let work = body(index);
+                    let mut guard = flusher.lock().expect("census flusher poisoned");
+                    guard.complete(index, (work.census, work.trace));
+                });
             });
         }
         let Flusher {
@@ -25758,6 +26029,10 @@ pub mod membership {
                 started,
             );
         });
+        // LP-PAR-ENV-1 Part A: the pair's own total wall (`started` to
+        // completion). The per-pair deltas are summed by `merge_pair_census`
+        // into `pair_wall_us`, the funnel-end `pair_wall_sum_us`.
+        census.pair_wall_us = micros_since(started, std::time::Instant::now());
         PairCensusWork { census, trace }
     }
 
@@ -25780,6 +26055,8 @@ pub mod membership {
             // per-call roll-up (all zero), so the per-op sums stay total.
             let empty = PairProjectionCensus::default();
             let _ = emit_funnel_diag(&empty);
+            let _ =
+                emit_funnel_par_diag(funnel_thread_cap(), 0, started.elapsed().as_micros() as u64);
             return empty;
         };
         let a_hulls: Vec<super::atlas_bvh::HullBox> =
@@ -25815,6 +26092,11 @@ pub mod membership {
         // LP-AGG-1: the funnel call's end. Emit the one per-call `funnel_diag`
         // roll-up of the landed row-wide counters (LOOK_TRACE-gated).
         let _ = emit_funnel_diag(&census);
+        // LP-PAR-ENV-1 Part A: the funnel-end parallel-width roll-up. The
+        // summed per-pair wall over the funnel wall makes the scheduler
+        // oversubscription a number; the thread count is the capped width.
+        let funnel_wall_us = started.elapsed().as_micros() as u64;
+        let _ = emit_funnel_par_diag(funnel_thread_cap(), census.pair_wall_us, funnel_wall_us);
         census
     }
 
@@ -29522,7 +29804,10 @@ fn trim_binding_error_to_refusal(error: crate::python::binding::BindingError) ->
     match error {
         crate::python::binding::BindingError::Malformed(_) => Refusal::Empty,
         crate::python::binding::BindingError::Refusal(_) => {
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
+            )
         }
     }
 }
@@ -29535,8 +29820,9 @@ fn trim_binding_error_to_refusal(error: crate::python::binding::BindingError) ->
 /// section).
 fn trim_amount_guard(amount: f64) -> Result<(), Refusal> {
     if !amount.is_finite() || amount <= 0.0 {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     Ok(())
@@ -29580,6 +29866,10 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     // LP-FLUX-CAND-1: the run-level live-inheritance counters (LOOK_TRACE
     // only). Emitted on the normal end-of-run dump as well as the integrate end.
     self::membership::emit_cand_inherit_summary();
+    // LP-PAR-ENV-1 Part B: the run-level envelope-refusal attribution census
+    // (LOOK_TRACE only). Rendered on the end-of-run dump so the terminal gate
+    // is never dark (trap 4).
+    emit_envelope_summary();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
@@ -32988,7 +33278,7 @@ print(json.dumps([z_row, loft_row]))
         assert!(matches!(
             tree_facts(&node),
             Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::ContactReductionDeferred
+                EnvelopeCase::ContactReductionDeferred,
             ))
         ));
     }
