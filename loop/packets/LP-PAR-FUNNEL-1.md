@@ -1,7 +1,7 @@
-# WORK PACKET LP-PAR-FUNNEL-1 — cap the funnel's data-parallel width; make the scheduler term measurable
+﻿# WORK PACKET LP-PAR-FUNNEL-1 â€” cap the funnel's data-parallel width; make the scheduler term measurable
 
-Status: **READY** (authored 2026-09-30 at HEAD bea880c5). Class: design
-(perf + telemetry). Evidence: the H5 RIP-sampler batches — ~96% of
+Status: **SUPERSEDED** (folded into LP-PAR-ENV-1, 2026-10-01) (authored 2026-09-30 at HEAD bea880c5). Class: design
+(perf + telemetry). Evidence: the H5 RIP-sampler batches â€” ~96% of
 thread samples were foreign (wait/interpreter) across ~45 funnel
 threads on a machine with far fewer logical cores; pair `seed_diag`
 elapsed carries a queue-inflation term (candidate 230: 89.8s elapsed,
@@ -11,7 +11,7 @@ carries an unquantified scheduler term.
 ## Design (pre-made; the worker churns)
 
 1. **Find the parallel site.** The funnel's candidate-level data
-   parallelism (the ~45 threads — locate the rayon pool / spawn site
+   parallelism (the ~45 threads â€” locate the rayon pool / spawn site
    that owns it; the landed precedent is `cover_jobs`' rayon usage,
    bd_bridge.rs ~17550, and the TOPO-PAR-1 conventions).
 2. **The cap.** Bound the funnel's parallel width to
@@ -19,10 +19,10 @@ carries an unquantified scheduler term.
    `LOOK_FUNNEL_THREADS` (env-tunable; default = available_parallelism,
    i.e. BEHAVIOR-PRESERVING unless the env is set). Implementation via
    the landed rayon-pool pattern (a scoped ThreadPoolBuilder around the
-   funnel's parallel section) — never a global pool mutation.
+   funnel's parallel section) â€” never a global pool mutation.
 3. **The measurement.** A `funnel_par_diag` LOOK_TRACE line at the
    funnel end: `threads_used`, `pair_wall_sum_us`, `funnel_wall_us`,
-   `effective_parallelism = pair_wall_sum / funnel_wall` — the
+   `effective_parallelism = pair_wall_sum / funnel_wall` â€” the
    oversubscription term becomes a number.
 4. **Thread-count independence is the pass bar.** The landed invariant
    (TOPO-PAR-1: counters thread-count-independent by construction) must
@@ -30,7 +30,7 @@ carries an unquantified scheduler term.
    field, every typed outcome IDENTICAL across
    `LOOK_FUNNEL_THREADS=1,2,4,default`. If any counter varies with the
    cap, that is a latent nondeterminism the packet must FIX (order the
-   accumulation deterministically), not paper over — record which
+   accumulation deterministically), not paper over â€” record which
    counters were order-sensitive and the fix.
 5. **Scope guard.** No certification change, no schedule change, no
    counter semantics change beyond the new diag line. The cap is a
@@ -39,7 +39,7 @@ carries an unquantified scheduler term.
 
 ## Cost model
 
-If H-wait is right, capping does not speed the funnel by itself — it
+If H-wait is right, capping does not speed the funnel by itself â€” it
 makes the WAIT visible and bounded, and the fixture suite's
 `LOOK_FUNNEL_THREADS=1` run gives the true serial wall (the number the
 RAM-cap arithmetic has been missing). Predicted: effective_parallelism
@@ -57,16 +57,16 @@ the census sets the cap, the wall delta recorded).
 
 1. fmt green; `cargo check -p truck123d --locked --all-targets` green;
    qtest green; clippy clean on the diff. Known pre-existing failure:
-   `atlas_integrate_fold::two_cluster_union_decomposes_and_sums` — does
+   `atlas_integrate_fold::two_cluster_union_decomposes_and_sums` â€” does
    not block (recorded in the LEDGER).
 2. Fixtures in `tests/lp_par_funnel1.rs`: (i) counters identical across
    LOOK_FUNNEL_THREADS=1/2/default on a fixed pair set (the pass bar);
    (ii) funnel_par_diag renders and effective_parallelism is computed;
-   (iii) the cap is honored (threads_used <= cap); (iv) unset env ⇒
+   (iii) the cap is honored (threads_used <= cap); (iv) unset env â‡’
    byte-identical to landed behavior (equal-or-grown); (v) determinism.
 3. RESULT.json at the worktree root. COMMIT BEFORE writing RESULT.json.
    The RESULT.json `"status"` field MUST be exactly `"done"` (lowercase)
-   — the operator's landable-status list is closed. All cargo
+   â€” the operator's landable-status list is closed. All cargo
    invocations go through the queue (the `cargo` on PATH IS the queue
    shim). Do not invoke cargo by absolute path; do not unset the shim.
    Write RESULT.json at the WORKTREE ROOT, not loop/results/.
