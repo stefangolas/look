@@ -1,18 +1,59 @@
 # Autobuild loop - STATE
 
-Handoff written 2026-10-01 ~21:40 local (session 66, the reap-and-fold
-session). Read this file, then `loop/ORCHESTRATOR.md`, then
-`python loop/slot_status.py`. HEAD: `4bf3eccc` on integration/kernel-bg.
-Machinery at handoff: cargoq UP (pids 8444/29808, one logical server),
-**DISPATCH HEARTBEAT UP (pid 35404, cycling every 10 min since 9/29 —
-it IS the surviving operator: it reaps dead dispatches, archives diffs
-to `loop/slots/N/abandoned-*.patch` + `-untracked/`, and redispatches
-with no operator runner present)**, operator runner DOWN (RUNNER_DISABLED
-marker present, stale pid file), watchdog DOWN (no pid file). Disk
-6.6 GB — BELOW the 8 GB floor; the consumer is slot 0's LIVE build
-target — reclaim only after ARM-2 lands, never touch a live worktree.
-RAM ~4.8 GB. Slot 0 RUNNING LP-FLUX-ARM-2 (fresh worker since 20:31,
-events fresh); nothing else in flight.
+Handoff written 2026-10-02 ~15:20 local (session 66 close, the
+wave-complete-and-census session). Read this file, then
+`loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD:
+`6a797d6f` on integration/kernel-bg. Machinery at handoff: cargoq UP
+(pids 8444/29808), DISPATCH HEARTBEAT UP (pid 35404, cycling every
+10 min since 9/29 — it IS the surviving operator: it reaps dead
+dispatches, archives diffs to `loop/slots/N/abandoned-*.patch` +
+`-untracked/`, and redispatches), operator runner DOWN
+(RUNNER_DISABLED marker), watchdog DOWN. Disk ~19 GB, RAM ~4-5 GB.
+Slot 0 RUNNING LP-ENV-SPLINE-1 (worker 24072, dispatched 15:1x);
+LP-TRACE-EXIT-2 READY behind it (blocked by depends_on).
+
+## [main-session 2026-10-02T15:20Z] cycle 35 — TIER-1 WAVE COMPLETE (AGG-1, ARM-2, PAR-ENV-1), the decision census MEASURED, the follow-up wave dispatched
+
+- **THE WAVE IS LANDED.** LP-AGG-1 (`63a1dc93`→`49573e97`), LP-FLUX-ARM-2
+  (`c502b529`→`24a425ed`, attempt-2 worker completed overnight after
+  attempt-1's falsifier failed 91-1 pre-run), LP-PAR-ENV-1
+  (`6471887e`+`c35d8aa7`→`e2c211a2`, the fold, one clean attempt). All
+  merged-HEAD checks green; RESULTs/ledger/rows filed.
+- **THE DECISION CENSUS (LP-TIER1-WAVE-CENSUS, filed `fbca1564`,
+  `loop/results/CENSUS-TIER1-WAVE.json`):** f1/monocoque, 2 serial runs,
+  231.0s/216.2s, no ceiling (553s baseline is machine-state-confounded —
+  it was measured during the RAM-crunch days; seed_us 2272s vs 231s wall
+  ≈ 10x effective funnel parallelism). Determinism: structural counters
+  bit-identical across runs. THE ANSWERS:
+  1. **Die-hards: 75/75 still refuse, but the residual is now ONE
+     link.** trace_seed_attempts=165 = trace_seed_certified=165 (the
+     Krawczyk bootstrap certifies EVERY leaf) and trace_exit_seeds=0,
+     trace_exit_unresolved=165 — the exit bisection seals nothing.
+  2. **The terminal gate has a name:** envelope attribution read on the
+     first PAR-ENV-1 instrumented run — `NonCanonicalCarrier x7 at
+     bd_bridge.rs:4505` (spline profile edge in the prism-loop gate).
+  3. **The 84 close** (233 = 159 transversal + 84 certified + 75
+     refused) but `curve_free=0` — they certify via curve traces, not
+     the predicted curve-free class; classification reading owed.
+- **THE FOLLOW-UP WAVE (authored + registered + dispatched,
+  `6a797d6f`):** LP-ENV-SPLINE-1 RUNNING on slot 0 — exact planar
+  polynomial-spline profile edges (Bezier decomposition + closed-form
+  Green moments; RationalProfileSpline typed guard; falsifier =
+  chord-polygon area ≠ exact area; fixture (iv) is the program's FIRST
+  external ground truth). LP-TRACE-EXIT-2 READY behind it — the
+  exit_seal_diag reason histogram + attribution-scoped fix; the
+  certification chain is FROZEN (it certifies 165/165); all-graze
+  histogram => SPEC_GAP per DIAG-2, do not force. NOTE: the trace-exit
+  machinery lives in the ATLAS modules (characteristic.rs /
+  tangent_tube.rs), NOT bd_bridge.rs — the session-65 prose names were
+  not literal symbols; the packet's write set is the atlas files +
+  bd_bridge.rs render.
+- **Trap 11 (BOOKED rows never auto-dispatch):** dispatch_ready's row
+  loop requires status EXACTLY "READY"; BOOKED is a human-promotion
+  state. A booked packet whose deps landed silently never dispatches.
+  Also: dead-slot re-forks bypass row status entirely (SUPERSEDED rows
+  WERE re-forked from held slots on 10-01) — clear the slot binding,
+  not just the row, to retire a packet.
 
 ## [main-session 2026-10-01T21:40Z] cycle 34 — AGG-1 LANDED (63a1dc93 → 49573e97), the heartbeat-is-the-operator discovery, PAR-ENV-1 fold booked, ARM-2 fresh in slot 0
 
