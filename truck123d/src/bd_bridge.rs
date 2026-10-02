@@ -18722,9 +18722,28 @@ pub mod membership {
         static FLUX_ARM_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
+    thread_local! {
+        /// LP-FLUX-ARM-2: q-side cover builds (one per `(p, q)` candidate pair
+        /// per op). The q-side cover is cached beside the candidate, never
+        /// rebuilt per refinement; this counter is the cache fixture's
+        /// falsifier.
+        static FLUX_ARM_Q_COVER_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// LP-FLUX-ARM-2: records one q-side cover build.
+    fn record_arm_cover_build() {
+        FLUX_ARM_Q_COVER_BUILDS.with(|cell| cell.set(cell.get().saturating_add(1)));
+    }
+
+    /// LP-FLUX-ARM-2: the run's q-side cover build count.
+    pub fn flux_arm_q_cover_builds() -> u64 {
+        FLUX_ARM_Q_COVER_BUILDS.with(std::cell::Cell::get)
+    }
+
     /// LP-FLUX-ARM-1: resets the run-level arm-producer census.
     pub fn reset_flux_arm_census() {
         FLUX_ARM.with(|cell| *cell.borrow_mut() = FluxArmCensus::default());
+        FLUX_ARM_Q_COVER_BUILDS.with(|cell| cell.set(0));
     }
 
     /// LP-FLUX-ARM-1: the current run's arm-producer census.
@@ -19963,88 +19982,259 @@ pub mod membership {
     /// LP-FLUX-ARM-1: the cap on carried samples per task.
     const ARM_SAMPLE_CAP: usize = 32;
 
-    /// LP-FLUX-ARM-1: the consult budget (nearest-cover candidates per task).
-    const ARM_CONSULT_CAP: usize = 4;
+    /// LP-FLUX-ARM-2: the joint-box consult cap (the smallest-volume overlapping
+    /// cover-cell pairs consulted per task).
+    const ARM_JOINT_CAP: usize = 8;
 
     /// LP-FLUX-ARM-1: consecutive transverse splits before the staleness guard
     /// forces one isotropic split (which resets the counter).
     const ARM_STALE_LIMIT: u32 = 4;
 
-    /// LP-FLUX-ARM-1: consult the landed pair machinery on one task's
-    /// contact-cover bbox `(u,v)` against each of the first `ARM_CONSULT_CAP`
-    /// candidates (candidate index ascending), carrying every certified seed's
-    /// `(u,v)` center and cofactor tangent `(u,v)` projection as a
-    /// `(center, direction)` sample. A refused consult contributes no sample; a
-    /// seed's zero `(u,v)` tangent is not carried. Deterministic first-certified
-    /// order, no re-sorting. Returns `(samples, refused_consults)`.
-    ///
-    /// Production-only: the tangent-tube leaf is `#[cfg(not(test))]`, so the
-    /// module-tree test harnesses (which are `cfg(test)`) cannot compile this
-    /// path. The harnesses exercise the consumer decision instead; the direct
-    /// producing consult was probed out of harness and its refusal/cost are
-    /// recorded in the packet's RESULT.json.
-    #[cfg(not(test))]
-    fn arm_task_samples(task: &GlobalPatchTask<'_>) -> (Vec<([f64; 2], [f64; 2])>, u64) {
+    /// LP-FLUX-ARM-2: one overlapping `(pc, qc)` joint consult box with its
+    /// deterministic smallest-volume selection key. `pc` is a p-side contact
+    /// cover cell `(u, v)` and `qc` is a q-side cover cell `(s, t)`; the box is
+    /// the 4D product. At this CONTACT scale the landed seed machinery's
+    /// Krawczyk closes (LP-FLUX-ARM-1's domain-scale box refused).
+    struct ArmJointBox {
+        /// The 4D consult box `pc.(u,v) x qc.(s,t)`.
+        box4: [[f64; 2]; 4],
+        /// The joint volume `area(pc) * area(qc)`, the smallness key.
+        volume: f64,
+        /// The owning candidate index (into the task's `others`).
+        candidate: usize,
+        /// The `(pc index, qc index)` inside the pair's covers, the
+        /// deterministic tie-break.
+        pair_key: (usize, usize),
+    }
+
+    /// LP-FLUX-ARM-2: the overlapping joint consult boxes of one `(p, q)`
+    /// candidate pair. Every `(pc, qc)` whose control hulls OVERLAP defines the
+    /// 4D box `pc.(u,v) x qc.(s,t)`; the overlap test is the landed
+    /// [`ranges_separate_ranged`] negation, reused verbatim.
+    fn arm_pair_joint_boxes(
+        p: &Patch,
+        p_cover: &[ParamCell],
+        q: &Patch,
+        q_cover: &[ParamCell],
+        candidate: usize,
+    ) -> Vec<ArmJointBox> {
+        let mut boxes = Vec::new();
+        for (pc_index, pc) in p_cover.iter().enumerate() {
+            let (alo, ahi) = control_range(p, pc);
+            let p_area = (pc.u_hi - pc.u_lo).max(0.0) * (pc.v_hi - pc.v_lo).max(0.0);
+            for (qc_index, qc) in q_cover.iter().enumerate() {
+                if ranges_separate_ranged(alo, ahi, q, qc) {
+                    continue;
+                }
+                let q_area = (qc.u_hi - qc.u_lo).max(0.0) * (qc.v_hi - qc.v_lo).max(0.0);
+                boxes.push(ArmJointBox {
+                    box4: [
+                        [pc.u_lo, pc.u_hi],
+                        [pc.v_lo, pc.v_hi],
+                        [qc.u_lo, qc.u_hi],
+                        [qc.v_lo, qc.v_hi],
+                    ],
+                    volume: p_area * q_area,
+                    candidate,
+                    pair_key: (pc_index, qc_index),
+                });
+            }
+        }
+        boxes
+    }
+
+    /// LP-FLUX-ARM-2: the deterministic smallest-volume selection: the at most
+    /// [`ARM_JOINT_CAP`] boxes ordered by `(volume, candidate, pc index, qc
+    /// index)` ascending.
+    fn arm_select_joint_boxes(mut boxes: Vec<ArmJointBox>) -> Vec<ArmJointBox> {
+        boxes.sort_by(|a, b| {
+            a.volume
+                .total_cmp(&b.volume)
+                .then_with(|| a.candidate.cmp(&b.candidate))
+                .then_with(|| a.pair_key.cmp(&b.pair_key))
+        });
+        boxes.truncate(ARM_JOINT_CAP);
+        boxes
+    }
+
+    /// LP-FLUX-ARM-2: q's own contact cover against the single patch `[p]`,
+    /// computed with the landed [`cover_boxes`] at the cover depth. The
+    /// cover-build counter is bumped once per built cover: the q-side cover is
+    /// cached per `(p, q)` candidate pair, never rebuilt per refinement.
+    fn arm_q_cover(q: &Patch, p: &Patch, depth: u32) -> Option<Vec<ParamCell>> {
+        match cover_boxes(q, std::slice::from_ref(p), depth) {
+            Ok(cover) => {
+                record_arm_cover_build();
+                Some(cover)
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// LP-FLUX-ARM-2: the q-side covers of every candidate (ascending index,
+    /// deduplicated), each built once and cached for the op. A candidate whose
+    /// cover refuses contributes nothing.
+    fn arm_q_cover_cache(
+        patch: &Patch,
+        others: &[Patch],
+        candidates: &[usize],
+        depth: u32,
+    ) -> Vec<(usize, Vec<ParamCell>)> {
+        let mut ordered: Vec<usize> = candidates.to_vec();
+        ordered.sort_unstable();
+        ordered.dedup();
+        let mut cache = Vec::new();
+        for candidate in ordered {
+            let Some(q) = others.get(candidate) else {
+                continue;
+            };
+            if let Some(q_cover) = arm_q_cover(q, patch, depth) {
+                cache.push((candidate, q_cover));
+            }
+        }
+        cache
+    }
+
+    /// LP-FLUX-ARM-2: the caller-supplied seed consult. `consult(candidate,
+    /// box4)` returns the certified samples of one joint box (`Some`), or
+    /// `None` when the landed `seed_pair` refused typed. The production caller
+    /// wires the landed `PatchCharPair` adapter; the required suite wires its
+    /// own adapter (the module-tree harness supplies the tangent-tube leaf at
+    /// the crate root, not as a private bridge submodule).
+    fn arm_produce_with<F>(
+        patch: &Patch,
+        others: &[Patch],
+        candidates: &[usize],
+        cover: &[ParamCell],
+        depth: u32,
+        mut consult: F,
+    ) -> (Vec<([f64; 2], [f64; 2])>, u64)
+    where
+        F: FnMut(usize, &[[f64; 2]; 4]) -> Option<Vec<([f64; 2], [f64; 2])>>,
+    {
         let mut samples: Vec<([f64; 2], [f64; 2])> = Vec::new();
         let mut refused = 0u64;
-        if task.cover.is_empty() {
+        if cover.is_empty() {
             return (samples, refused);
         }
-        let mut u_lo = f64::INFINITY;
-        let mut u_hi = f64::NEG_INFINITY;
-        let mut v_lo = f64::INFINITY;
-        let mut v_hi = f64::NEG_INFINITY;
-        for cell in &task.cover {
-            u_lo = u_lo.min(cell.u_lo);
-            u_hi = u_hi.max(cell.u_hi);
-            v_lo = v_lo.min(cell.v_lo);
-            v_hi = v_hi.max(cell.v_hi);
+        let mut boxes: Vec<ArmJointBox> = Vec::new();
+        for (candidate, q_cover) in arm_q_cover_cache(patch, others, candidates, depth) {
+            let Some(q) = others.get(candidate) else {
+                continue;
+            };
+            boxes.extend(arm_pair_joint_boxes(patch, cover, q, &q_cover, candidate));
         }
-        if !u_lo.is_finite() || !u_hi.is_finite() || !v_lo.is_finite() || !v_hi.is_finite() {
-            return (samples, refused);
-        }
-        // The 4-D consult box: the contact-cover bbox in (u, v) times the
-        // opposing patch's full unit (s, t) domain.
-        let box4: [[f64; 2]; 4] = [[u_lo, u_hi], [v_lo, v_hi], [0.0, 1.0], [0.0, 1.0]];
-        let config = super::atlas_tangent_tube::characteristic::CharacteristicConfig::default();
-        let mut candidates: Vec<usize> = task.candidates.clone();
-        candidates.sort_unstable();
-        candidates.dedup();
-        for &candidate in candidates.iter().take(ARM_CONSULT_CAP) {
+        for joint in arm_select_joint_boxes(boxes) {
             if samples.len() >= ARM_SAMPLE_CAP {
                 break;
             }
-            let Some(q) = task.others.get(candidate) else {
-                continue;
-            };
-            let pair = PatchCharPair {
-                p: task.patch,
-                q,
-                gnet: build_pair_net(task.patch, q).ok(),
-            };
-            match super::atlas_tangent_tube::characteristic::seed_pair(&pair, &box4, config) {
-                Ok(set) => {
-                    for seed in set
-                        .boundary
-                        .iter()
-                        .map(|s| s.point)
-                        .chain(set.critical.iter().map(|s| s.point))
-                    {
+            match consult(joint.candidate, &joint.box4) {
+                Some(seeds) => {
+                    for sample in seeds {
                         if samples.len() >= ARM_SAMPLE_CAP {
                             break;
                         }
-                        let tau = super::atlas_tangent_tube::characteristic::cofactor_tangent_point(
-                            &pair, seed,
-                        );
-                        samples.push(([seed[0], seed[1]], [tau[0], tau[1]]));
+                        samples.push(sample);
                     }
                 }
-                Err(_) => {
-                    refused += 1;
-                }
+                None => refused += 1,
             }
         }
         (samples, refused)
+    }
+
+    /// LP-FLUX-ARM-2: the production joint-box producer. It caches each q-side
+    /// cover once per `(p, q)` candidate pair, selects the smallest overlapping
+    /// joint boxes, and consults the landed `characteristic::seed_pair` through
+    /// the unchanged `PatchCharPair` adapter. SCHEDULE ONLY: it never decides a
+    /// bracket, a verdict or an acceptance. A refused consult contributes
+    /// nothing.
+    #[cfg(not(test))]
+    fn arm_task_samples(
+        task: &GlobalPatchTask<'_>,
+        depth: u32,
+    ) -> (Vec<([f64; 2], [f64; 2])>, u64) {
+        let config = super::atlas_tangent_tube::characteristic::CharacteristicConfig::default();
+        arm_produce_with(
+            task.patch,
+            task.others,
+            &task.candidates,
+            &task.cover,
+            depth,
+            |candidate, box4| {
+                let q = task.others.get(candidate)?;
+                let pair = PatchCharPair {
+                    p: task.patch,
+                    q,
+                    gnet: build_pair_net(task.patch, q).ok(),
+                };
+                let set = super::atlas_tangent_tube::characteristic::seed_pair(&pair, box4, config)
+                    .ok()?;
+                let mut seeds = Vec::new();
+                for seed in set
+                    .boundary
+                    .iter()
+                    .map(|s| s.point)
+                    .chain(set.critical.iter().map(|s| s.point))
+                {
+                    let tau = super::atlas_tangent_tube::characteristic::cofactor_tangent_point(
+                        &pair, seed,
+                    );
+                    seeds.push(([seed[0], seed[1]], [tau[0], tau[1]]));
+                }
+                Some(seeds)
+            },
+        )
+    }
+
+    /// LP-FLUX-ARM-2 test hook: the joint-box producer over explicit parts with
+    /// a caller seed consult, so the required suite exercises the real cover
+    /// caching, joint-box selection and sample cap in the module-tree harness.
+    #[cfg(test)]
+    pub fn arm_produce_probe<F>(
+        patch: &Patch,
+        others: &[Patch],
+        candidates: &[usize],
+        cover: &[ParamCell],
+        depth: u32,
+        consult: F,
+    ) -> (Vec<([f64; 2], [f64; 2])>, u64)
+    where
+        F: FnMut(usize, &[[f64; 2]; 4]) -> Option<Vec<([f64; 2], [f64; 2])>>,
+    {
+        arm_produce_with(patch, others, candidates, cover, depth, consult)
+    }
+
+    /// LP-FLUX-ARM-2 test hook: the q-side cover cache (and its build count).
+    #[cfg(test)]
+    pub fn arm_q_cover_cache_probe(
+        patch: &Patch,
+        others: &[Patch],
+        candidates: &[usize],
+        depth: u32,
+    ) -> Vec<(usize, Vec<ParamCell>)> {
+        arm_q_cover_cache(patch, others, candidates, depth)
+    }
+
+    /// LP-FLUX-ARM-2 test hook: the p-side contact cover.
+    #[cfg(test)]
+    pub fn arm_cover_probe(patch: &Patch, others: &[Patch], depth: u32) -> Option<Vec<ParamCell>> {
+        cover_boxes(patch, others, depth).ok()
+    }
+
+    /// LP-FLUX-ARM-2 test hook: the deterministic joint-box selection over one
+    /// `(p, q)` pair, as `(box4, volume)` in selection order.
+    #[cfg(test)]
+    pub fn arm_joint_boxes_probe(
+        p: &Patch,
+        p_cover: &[ParamCell],
+        q: &Patch,
+        q_cover: &[ParamCell],
+    ) -> Vec<([[f64; 2]; 4], f64)> {
+        arm_select_joint_boxes(arm_pair_joint_boxes(p, p_cover, q, q_cover, 0))
+            .into_iter()
+            .map(|joint| (joint.box4, joint.volume))
+            .collect()
     }
 
     /// LP-FLUX-ARM-1 test probe: the consumer's decision at one cell --
@@ -20220,7 +20410,7 @@ pub mod membership {
                         samples.push(Vec::new());
                         continue;
                     }
-                    let (task_samples, refused) = arm_task_samples(task);
+                    let (task_samples, refused) = arm_task_samples(task, options.cover_depth);
                     flux_arm_mut(|census| {
                         census.tasks_consulted = census.tasks_consulted.saturating_add(1);
                         census.samples = census.samples.saturating_add(task_samples.len() as u64);
