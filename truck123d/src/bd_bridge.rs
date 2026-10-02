@@ -22655,6 +22655,68 @@ pub mod membership {
         pub trace_exit_unresolved: usize,
     }
 
+    // -----------------------------------------------------------------------
+    // LP-AGG-1 -- per-funnel-call summary lines: one `funnel_diag` roll-up per
+    // `pair_projection_census` invocation, decomposing the row-level aggregate
+    // into the per-call grain. Append-only: no landed key moves, no counter is
+    // recounted, and the line is LOOK_TRACE-gated through `look_trace`.
+    // -----------------------------------------------------------------------
+
+    thread_local! {
+        /// LP-AGG-1: the per-run monotonic funnel-call ordinal. A funnel call is
+        /// one invocation of the per-funnel-call census entry
+        /// (`pair_projection_census`); the door runs a build's boolean ops
+        /// serially, so the thread-local ordinal is stable within a run and
+        /// increments once per funnel call.
+        static FUNNEL_CALL_ORDINAL: Cell<u64> = const { Cell::new(0) };
+    }
+
+    /// LP-AGG-1: reserves the next funnel-call ordinal (`0, 1, 2, ...`). The
+    /// counter is thread-local (the build's ops are serial per the door), so the
+    /// ordinal is stable within a run.
+    pub fn next_funnel_call_ordinal() -> u64 {
+        FUNNEL_CALL_ORDINAL.with(|cell| {
+            let ordinal = cell.get();
+            cell.set(ordinal.saturating_add(1));
+            ordinal
+        })
+    }
+
+    /// LP-AGG-1: resets the funnel-call ordinal (tests and per-run reuse).
+    pub fn reset_funnel_call_ordinal() {
+        FUNNEL_CALL_ORDINAL.with(|cell| cell.set(0));
+    }
+
+    /// LP-AGG-1: renders one funnel call's roll-up as the `funnel_diag` trace
+    /// body. Every field is sourced from a landed [`PairProjectionCensus`]
+    /// counter at the funnel-call scope (no duplicated counting logic); the key
+    /// order is fixed and append-only (the door conventions).
+    pub fn format_funnel_diag(ordinal: u64, census: &PairProjectionCensus) -> String {
+        format!(
+            "funnel_diag op={ordinal} candidates={} hull_excluded={} seed_certified={} seed_certified_empty={} seed_refused={} refusal_codes={} seed_us={} projection_refused={} certified_curve_free={}",
+            census.candidate_pairs,
+            census.hull_gate_exits,
+            census.seed_certified_pairs,
+            census.seed_no_curve_pairs,
+            census.seed_refused_pairs,
+            format_seed_codes(&census.seed_codes),
+            census.seed_micros,
+            census.projection_refused,
+            census.seed_certified_curve_free_pairs,
+        )
+    }
+
+    /// LP-AGG-1: the end-of-funnel-call roll-up seam. Reserves the call's
+    /// ordinal, renders its line, and emits it through the landed
+    /// `LOOK_TRACE`-gated [`super::look_trace`] seam. Returns the emitted line
+    /// so a caller (or a test) can pin it; the production caller drops it.
+    pub fn emit_funnel_diag(census: &PairProjectionCensus) -> String {
+        let ordinal = next_funnel_call_ordinal();
+        let line = format_funnel_diag(ordinal, census);
+        super::look_trace(&line);
+        line
+    }
+
     /// LP-E5-PAIR-CENSUS-PAR: one candidate pair's per-pair work record: the
     /// census DELTA the pair body produced and the pair's `LOOK_TRACE` lines in
     /// their produced order. [`merge_pair_census`] folds the deltas per field
@@ -25524,7 +25586,11 @@ pub mod membership {
     pub fn pair_projection_census(a: &[VolumeRow], b: &[VolumeRow]) -> PairProjectionCensus {
         let started = std::time::Instant::now();
         let (Ok(a_parsed), Ok(b_parsed)) = (parse_row_set(a), parse_row_set(b)) else {
-            return PairProjectionCensus::default();
+            // LP-AGG-1: a funnel call that cannot parse still emits its one
+            // per-call roll-up (all zero), so the per-op sums stay total.
+            let empty = PairProjectionCensus::default();
+            let _ = emit_funnel_diag(&empty);
+            return empty;
         };
         let a_hulls: Vec<super::atlas_bvh::HullBox> =
             a_parsed.iter().map(patch_control_hull).collect();
@@ -25556,6 +25622,9 @@ pub mod membership {
         // (run_pair_census). The returned Vec is retained for the
         // byte-exact-order assertion surface, not re-printed here.
         let _ = &trace;
+        // LP-AGG-1: the funnel call's end. Emit the one per-call `funnel_diag`
+        // roll-up of the landed row-wide counters (LOOK_TRACE-gated).
+        let _ = emit_funnel_diag(&census);
         census
     }
 
