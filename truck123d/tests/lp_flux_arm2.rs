@@ -18,13 +18,13 @@
 //! `CharacteristicPair` adapter over the landed `Patch` pair).
 //!
 //! Bars (PACKET.md done-when 2):
-//! * (i)   a pair whose samples certify ONLY at cover scale (the ARM-1 consult
-//!         box too coarse) produces samples under the joint-box producer;
-//! * (ii)  the ARM-1 bars re-run green (bracket contains the analytic value,
-//!         ARM/pre-ARM overlap, 2-run determinism);
+//! * (i) a pair whose samples certify ONLY at cover scale (the ARM-1 consult
+//!   box too coarse) produces samples under the joint-box producer;
+//! * (ii) the ARM-1 bars re-run green (bracket contains the analytic value,
+//!   ARM/pre-ARM overlap, 2-run determinism);
 //! * (iii) the q-side cover caches once per `(p, q)` candidate pair;
-//! * (iv)  the unarmed path is byte-identical;
-//! * (v)   the joint-box sample selection is deterministic across runs.
+//! * (iv) the unarmed path is byte-identical;
+//! * (v) the joint-box sample selection is deterministic across runs.
 
 #![allow(
     clippy::indexing_slicing,
