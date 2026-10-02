@@ -22549,6 +22549,14 @@ pub mod membership {
         )
     }
 
+    /// LP-TRACE-EXIT-2: renders the per-pair trace-exit seal-reason histogram as
+    /// the `exit_seal_diag` trace body (a new head appended after the landed
+    /// `seed_route_diag`; the landed renderer's shape stays byte-identical).
+    /// `reasons` is the order-stable `reason=count,...` body.
+    pub fn format_exit_seal_diag(candidate: usize, reasons: &str) -> String {
+        format!("exit_seal_diag candidate={candidate} reasons={reasons}")
+    }
+
     /// LP-SEED-LEAF-ACCOUNTING: the per-pair leaf-accounting diagnostic. The
     /// landed [`SeedDiag`] shape and its renderers stay byte-identical (the
     /// LP-ADM-2P / LP-DIAG-1 contract), so the leaf counts ride alongside as
@@ -22968,6 +22976,12 @@ pub mod membership {
         /// The per-code seed-refusal histogram (LP-ADM-2P judgement 1),
         /// order-stable so the trace rendering is deterministic.
         pub seed_codes: std::collections::BTreeMap<&'static str, usize>,
+        /// LP-TRACE-EXIT-2: the per-reason histogram of the trace-exit route's
+        /// unresolved seal sites, mirrored componentwise from every consumed
+        /// leaf's [`super::atlas_tangent_tube::characteristic::SeedCensus`].
+        /// Order-stable so the `exit_seal_diag` / `trace_projection` rendering is
+        /// deterministic (the landed `seed_codes` pattern).
+        pub exit_seal_reasons: std::collections::BTreeMap<&'static str, usize>,
         /// The per-pair seed diagnostics with elapsed (LP-DIAG-1), covering
         /// both certified and refused pairs, in candidate order.
         pub seed_diags: Vec<TimedSeedDiag>,
@@ -23349,6 +23363,9 @@ pub mod membership {
         acc.seed_prune_consults += delta.seed_prune_consults;
         for (code, count) in delta.seed_codes {
             *acc.seed_codes.entry(code).or_insert(0) += count;
+        }
+        for (reason, count) in delta.exit_seal_reasons {
+            *acc.exit_seal_reasons.entry(reason).or_insert(0) += count;
         }
         acc.seed_diags.extend(delta.seed_diags);
         acc.tangency_separated += delta.tangency_separated;
@@ -25520,6 +25537,14 @@ pub mod membership {
         target.trace_seed_certified += source.trace_seed_certified;
         target.trace_exit_seeds += source.trace_exit_seeds;
         target.trace_exit_unresolved += source.trace_exit_unresolved;
+        // LP-TRACE-EXIT-2: the per-reason exit-seal histogram, componentwise and
+        // additively (the landed `seed_codes` / route-counter mirror pattern).
+        for reason in super::atlas_tangent_tube::characteristic::EXIT_SEAL_SLUGS {
+            let count = source.exit_seal_reasons.get(reason);
+            if count > 0 {
+                *target.exit_seal_reasons.entry(reason).or_insert(0) += count;
+            }
+        }
     }
 
     /// Runs the certified LP-ADM-2N3 tangent-tube chain over every transversal
@@ -25874,6 +25899,12 @@ pub mod membership {
                         leaf_census.seeds.fold_route_attempts,
                         leaf_census.seeds.fold_propose_attempts,
                     ));
+                    // LP-TRACE-EXIT-2: the pair's own exit-seal reason histogram,
+                    // emitted immediately (the per-pair-immediacy contract).
+                    super::look_trace(&format_exit_seal_diag(
+                        candidate_index,
+                        &leaf_census.seeds.exit_seal_reasons.render(),
+                    ));
                     super::look_trace(&format_phase_timer_diag(
                         candidate_index,
                         leaf_census.seeds.timers.face_us,
@@ -26029,6 +26060,12 @@ pub mod membership {
                         failure.census.seeds.split_route_certified,
                         failure.census.seeds.fold_route_attempts,
                         failure.census.seeds.fold_propose_attempts,
+                    ));
+                    // LP-TRACE-EXIT-2: the pair's own exit-seal reason histogram
+                    // (the refused arm), emitted immediately.
+                    super::look_trace(&format_exit_seal_diag(
+                        candidate_index,
+                        &failure.census.seeds.exit_seal_reasons.render(),
                     ));
                     super::look_trace(&format_phase_timer_diag(
                         candidate_index,
@@ -26977,7 +27014,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_certified_curve_free_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} split_route_attempts={} split_route_certified={} split_route_refused={} split_route_max_depth={} split_children_seeded={} fold_route_attempts={} fold_route_certified={} fold_route_refused={} fold_propose_attempts={} fold_propose_converged={} fold_propose_fallbacks={} trace_seed_attempts={} trace_seed_certified={} trace_exit_seeds={} trace_exit_unresolved={} a3_absence_exits={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_certified_curve_free_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} split_route_attempts={} split_route_certified={} split_route_refused={} split_route_max_depth={} split_children_seeded={} fold_route_attempts={} fold_route_certified={} fold_route_refused={} fold_propose_attempts={} fold_propose_converged={} fold_propose_fallbacks={} trace_seed_attempts={} trace_seed_certified={} trace_exit_seeds={} trace_exit_unresolved={} exit_seal_reasons={} a3_absence_exits={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -27081,6 +27118,7 @@ pub mod membership {
                     census.trace_seed_certified,
                     census.trace_exit_seeds,
                     census.trace_exit_unresolved,
+                    format_seed_codes(&census.exit_seal_reasons),
                     census.a3_absence_exits,
                 ));
             }

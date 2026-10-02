@@ -1002,6 +1002,13 @@ pub struct SeedCensus {
     /// silent drop.
     #[serde(default)]
     pub trace_exit_unresolved: usize,
+    /// LP-TRACE-EXIT-2: the per-reason histogram of the trace-exit route's
+    /// unresolved seal sites. Additive across leaves; mirrored componentwise
+    /// into the door census and rendered on the `exit_seal_diag` /
+    /// `trace_projection` paths. Appended after the landed keys (append-only
+    /// key order).
+    #[serde(default)]
+    pub exit_seal_reasons: ExitSealHistogram,
 }
 
 /// TOPO-GATE-1 / LP-DIAG-5: the per-leaf phase timers (the only wall-clock
@@ -1160,6 +1167,7 @@ impl PartialEq for SeedCensus {
             && self.trace_seed_certified == other.trace_seed_certified
             && self.trace_exit_seeds == other.trace_exit_seeds
             && self.trace_exit_unresolved == other.trace_exit_unresolved
+            && self.exit_seal_reasons == other.exit_seal_reasons
     }
 }
 
@@ -2388,6 +2396,19 @@ fn box_around_unclipped(point: &Point4, radius: f64) -> Box4 {
     ]
 }
 
+/// LP-TRACE-EXIT-2: counts one `trace_exit_unresolved` event by its typed
+/// reason and emits the LOOK_TRACE-gated `exit_seal_diag` line naming the site.
+/// Every increment site funnels through here so the histogram and the line
+/// cannot diverge.
+#[cfg(not(test))]
+fn note_trace_exit_unresolved(census: &mut SeedCensus, reason: super::ExitSealReason, site: &str) {
+    census.trace_exit_unresolved += 1;
+    census.exit_seal_reasons.record(reason.code());
+    if seed_probe_diag_enabled() {
+        eprintln!("exit_seal_diag reason={} site={}", reason.code(), site);
+    }
+}
+
 /// LP-H7-RENDER-1 (Part B): the trace-exit boundary route: the LAST route before
 /// the typed `BoundaryNontransverse` refusal, run AFTER the split route and the
 /// fold route refuse. It bootstraps an interior root of the direction-pinned
@@ -2421,7 +2442,11 @@ fn trace_exit_route<P: CharacteristicPair>(
     // evaluator suite is byte-identical.
     let start = box_midpoint(cell);
     let Some(gradient) = pair.e4_gradient(start) else {
-        census.trace_exit_unresolved += 1;
+        note_trace_exit_unresolved(
+            census,
+            super::ExitSealReason::Other,
+            "e4_gradient_unavailable",
+        );
         return None;
     };
     let tau = tau_star_point(&gradient);
@@ -2431,12 +2456,16 @@ fn trace_exit_route<P: CharacteristicPair>(
     }
     let norm = norm.sqrt();
     if !(norm > 0.0) || !norm.is_finite() {
-        census.trace_exit_unresolved += 1;
+        note_trace_exit_unresolved(
+            census,
+            super::ExitSealReason::Other,
+            "e4_tangent_degenerate",
+        );
         return None;
     }
     let d = [tau[0] / norm, tau[1] / norm, tau[2] / norm, tau[3] / norm];
     let Some((root, correction, _basin)) = e4_propose(pair, start) else {
-        census.trace_exit_unresolved += 1;
+        note_trace_exit_unresolved(census, super::ExitSealReason::Other, "e4_propose_failed");
         return None;
     };
     let mut bootstrap: Option<CriticalSeed> = None;
@@ -2448,7 +2477,11 @@ fn trace_exit_route<P: CharacteristicPair>(
         }
     }
     let Some(seed) = bootstrap else {
-        census.trace_exit_unresolved += 1;
+        note_trace_exit_unresolved(
+            census,
+            super::ExitSealReason::ContractionRefused,
+            "certify_direction_root",
+        );
         return None;
     };
     census.trace_seed_certified += 1;
@@ -2457,7 +2490,12 @@ fn trace_exit_route<P: CharacteristicPair>(
     let continuation = super::ContinuationConfig::default();
     let traced = super::continue_trace_leaf(pair, seed.point, cell, &continuation);
     if traced.unresolved || traced.exits.len() < 2 {
-        census.trace_exit_unresolved += 1;
+        let (reason, site) = if traced.unresolved {
+            (traced.reason, "continue_trace_leaf")
+        } else {
+            (super::ExitSealReason::OrderingEmpty, "exits_lt_2")
+        };
+        note_trace_exit_unresolved(census, reason, site);
         return None;
     }
     census.trace_exit_seeds += traced.exits.len();
@@ -3045,6 +3083,68 @@ impl SeedCodeHistogram {
     }
 }
 
+/// LP-TRACE-EXIT-2: the stable slug order of the exit-seal refusal histogram.
+/// Mirrors [`super::ExitSealReason::code`] so the record seam and the traced
+/// reasons agree name for name.
+pub const EXIT_SEAL_SLUGS: [&str; 6] = [
+    "straddle_min_width",
+    "straddle_after_budget",
+    "no_face_solution",
+    "ordering_empty",
+    "contraction_refused",
+    "other",
+];
+
+/// LP-TRACE-EXIT-2: the order-stable per-reason histogram over the trace-exit
+/// route's unresolved seal sites. A `Copy` fixed array (the slug set is closed),
+/// so [`SeedCensus`] keeps its `Copy` shape and the mirror into the door census
+/// is a componentwise additive fold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ExitSealHistogram {
+    counts: [usize; EXIT_SEAL_SLUGS.len()],
+}
+
+impl ExitSealHistogram {
+    /// Records one occurrence of `code` (an unknown slug is ignored).
+    pub fn record(&mut self, code: &str) {
+        if let Some(slot) = EXIT_SEAL_SLUGS.iter().position(|slug| *slug == code) {
+            self.counts[slot] += 1;
+        }
+    }
+
+    /// The count recorded for `code` (zero when never seen).
+    pub fn get(&self, code: &str) -> usize {
+        EXIT_SEAL_SLUGS
+            .iter()
+            .position(|slug| *slug == code)
+            .map(|slot| self.counts[slot])
+            .unwrap_or(0)
+    }
+
+    /// Whether no reason was recorded.
+    pub fn is_empty(&self) -> bool {
+        self.counts.iter().all(|count| *count == 0)
+    }
+
+    /// Adds `other` componentwise (the merge is additive, like every counter).
+    pub fn add_from(&mut self, other: &ExitSealHistogram) {
+        for (slot, count) in self.counts.iter_mut().zip(other.counts.iter()) {
+            *slot += *count;
+        }
+    }
+
+    /// The order-stable `reason=count,...` rendering (the LP-TRACE-EXIT-2 body).
+    pub fn render(&self) -> String {
+        EXIT_SEAL_SLUGS
+            .iter()
+            .zip(self.counts.iter())
+            .filter(|(_, count)| **count > 0)
+            .map(|(slug, count)| format!("{slug}={count}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
 /// LP-SEED-DOMAIN-WIRING: the pair-level refusal of the leaf-domain seed stage
 /// together with the leaf census that produced it.
 #[derive(Debug, Clone, PartialEq)]
@@ -3431,6 +3531,7 @@ fn accumulate_seed_census(target: &mut SeedCensus, source: &SeedCensus) {
     target.trace_seed_certified += source.trace_seed_certified;
     target.trace_exit_seeds += source.trace_exit_seeds;
     target.trace_exit_unresolved += source.trace_exit_unresolved;
+    target.exit_seal_reasons.add_from(&source.exit_seal_reasons);
     target.gate_max_depth = target.gate_max_depth.max(source.gate_max_depth);
     target.gate_smallest_width_bits = min_width_bits(
         target.gate_smallest_width_bits,

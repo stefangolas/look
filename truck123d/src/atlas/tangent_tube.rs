@@ -359,6 +359,48 @@ impl SlabRejection {
     }
 }
 
+/// LP-TRACE-EXIT-2: the typed reason the exit-sealing layer could not seal one
+/// leaf-plane crossing. The route's `trace_exit_unresolved` counters are
+/// attributed by this class so the histogram names the systematic cause rather
+/// than guessing (the packet's cost model).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExitSealReason {
+    /// No failure: the crossing sealed (the `TraceExitSeed` was emitted).
+    #[default]
+    None,
+    /// The bisection reached the step floor before a sub-slab stayed inside the
+    /// margin (a graze at the minimum interval width).
+    StraddleMinWidth,
+    /// The bisection exhausted its halving budget while still straddling the
+    /// exit face.
+    StraddleAfterBudget,
+    /// The straddling reach named no candidate domain face.
+    NoFaceSolution,
+    /// The direction produced no candidate crossing (the branch ordering was
+    /// empty before a seal).
+    OrderingEmpty,
+    /// The exit-time direction-pinned system was refused (`certify_direction_root`).
+    ContractionRefused,
+    /// A counted site outside the named classes (the literal site tag rides the
+    /// `exit_seal_diag` line).
+    Other,
+}
+
+impl ExitSealReason {
+    /// The stable machine slug of this reason (empty for [`ExitSealReason::None`]).
+    pub fn code(self) -> &'static str {
+        match self {
+            ExitSealReason::None => "",
+            ExitSealReason::StraddleMinWidth => "straddle_min_width",
+            ExitSealReason::StraddleAfterBudget => "straddle_after_budget",
+            ExitSealReason::NoFaceSolution => "no_face_solution",
+            ExitSealReason::OrderingEmpty => "ordering_empty",
+            ExitSealReason::ContractionRefused => "contraction_refused",
+            ExitSealReason::Other => "other",
+        }
+    }
+}
+
 /// The bounded configuration of the slab certificate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlabConfig {
@@ -999,6 +1041,10 @@ pub struct LeafTraceOutcome {
     pub unresolved: bool,
     /// The slabs certified over both directions.
     pub slabs: usize,
+    /// LP-TRACE-EXIT-2: the typed attribution of the first failed seal (the
+    /// `trace_exit_unresolved` reason class). [`ExitSealReason::None`] when
+    /// every attempted crossing sealed.
+    pub reason: ExitSealReason,
 }
 
 /// The leaf-box exit face a reach crosses, if any: the landed [`exit_face`]
@@ -1015,19 +1061,15 @@ fn exit_face_in(reach: &[Interval; 4], domain: &[Interval; 4], margin: f64) -> O
     None
 }
 
-/// Whether a reach leaves an explicit domain box.
-fn outside_domain_in(box_: &[Interval; 4], domain: &[Interval; 4], margin: f64) -> bool {
-    (0..4).any(|k| box_[k][1] < domain[k][0] - margin || box_[k][0] > domain[k][1] + margin)
-}
-
 /// Whether a reach stays inside the margin-expanded explicit domain box.
 fn reach_within_in(reach: &[Interval; 4], domain: &[Interval; 4], margin: f64) -> bool {
     (0..4).all(|k| reach[k][0] >= domain[k][0] - margin && reach[k][1] <= domain[k][1] + margin)
 }
 
 /// The landed [`bisect_exit`] against an explicit domain box. Returns the
-/// certified anchor, tangent, whether the exit sealed, and the sealed sub-slab's
-/// certified enclosure (the point box when nothing sealed).
+/// certified anchor, tangent, whether the exit sealed, the sealed sub-slab's
+/// certified enclosure (the point box when nothing sealed), and the typed
+/// LP-TRACE-EXIT-2 attribution of a failure.
 fn bisect_exit_in<P: CharacteristicPair>(
     pair: &P,
     anchor: Point4,
@@ -1035,15 +1077,17 @@ fn bisect_exit_in<P: CharacteristicPair>(
     step: f64,
     domain: &[Interval; 4],
     config: &ContinuationConfig,
-) -> (Point4, [f64; 4], bool, [Interval; 4]) {
+) -> (Point4, [f64; 4], bool, [Interval; 4], ExitSealReason) {
     let mut try_step = step;
     let mut exit_anchor = anchor;
     let mut exit_tangent = tangent;
     let mut enclosure = deg_box(&anchor);
     let mut sealed = false;
+    let mut reason = ExitSealReason::StraddleAfterBudget;
     for _ in 0..config.max_halvings {
         try_step *= config.slab.h_shrink;
         if !try_step.is_finite() || try_step < config.exit_bisection_floor {
+            reason = ExitSealReason::StraddleMinWidth;
             break;
         }
         if let Ok(sub) = certify_slab(pair, anchor, tangent, try_step, &config.slab) {
@@ -1052,11 +1096,12 @@ fn bisect_exit_in<P: CharacteristicPair>(
             enclosure = sub.certified;
             if reach_within_in(&sub.reach, domain, config.slab.domain_margin) {
                 sealed = true;
+                reason = ExitSealReason::None;
                 break;
             }
         }
     }
-    (exit_anchor, exit_tangent, sealed, enclosure)
+    (exit_anchor, exit_tangent, sealed, enclosure, reason)
 }
 
 /// The degenerate point box around a point.
@@ -1076,6 +1121,127 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
     domain: &[Interval; 4],
     config: &ContinuationConfig,
 ) -> LeafTraceOutcome {
+    let mut outcome = LeafTraceOutcome::default();
+    let Some(tau0) = cofactor_tangent(pair, seed) else {
+        outcome.unresolved = true;
+        outcome.reason = ExitSealReason::Other;
+        return outcome;
+    };
+    for sign in [1.0_f64, -1.0] {
+        let mut current = seed;
+        let mut tau = scale4(tau0, sign);
+        let mut step = config.slab.h_max * 0.5;
+        loop {
+            if outcome.slabs >= config.slab.max_slabs {
+                break;
+            }
+            let mut attempt = step;
+            let mut accepted: Option<Slab> = None;
+            let mut rank_deficient = false;
+            for _ in 0..config.max_halvings {
+                match certify_slab(pair, current, tau, attempt, &config.slab) {
+                    Ok(slab) => {
+                        accepted = Some(slab);
+                        break;
+                    }
+                    Err(SlabRejection::RankDeficient) => {
+                        rank_deficient = true;
+                        break;
+                    }
+                    Err(_) => {
+                        attempt *= config.slab.h_shrink;
+                        if attempt < config.slab.h_min {
+                            break;
+                        }
+                    }
+                }
+            }
+            if rank_deficient {
+                outcome.unresolved = true;
+                if outcome.reason == ExitSealReason::None {
+                    outcome.reason = ExitSealReason::Other;
+                }
+                break;
+            }
+            let Some(slab) = accepted else {
+                break;
+            };
+            // LP-TRACE-EXIT-2: the crossing is detected on the slab whose OWN
+            // certified reach straddles the leaf face. The landed layer waited
+            // for a fully-out reach and then named the face on the PREVIOUS
+            // slab, so a first step that left the (small) leaf box recorded no
+            // face at all and the exit silently fell to `exits.len() < 2`. The
+            // bisection then starts from this slab's start anchor (the last
+            // certified point, inside the face), shrinking its own step.
+            if let Some(face) = exit_face_in(&slab.reach, domain, config.slab.domain_margin) {
+                let (exit_anchor, _exit_tangent, sealed, enclosure, seal_reason) = bisect_exit_in(
+                    pair,
+                    slab.start,
+                    slab.tangent,
+                    slab_step(&slab),
+                    domain,
+                    config,
+                );
+                if sealed {
+                    let order = outcome.slabs * 2 + if sign > 0.0 { 1 } else { 0 };
+                    outcome.exits.push(TraceExitSeed {
+                        face: face as usize,
+                        point: exit_anchor,
+                        domain: enclosure,
+                        order,
+                    });
+                } else {
+                    outcome.unresolved = true;
+                    if outcome.reason == ExitSealReason::None {
+                        outcome.reason = seal_reason;
+                    }
+                }
+                break;
+            }
+            let Some(next_tangent) = cofactor_tangent(pair, slab.anchor) else {
+                outcome.unresolved = true;
+                if outcome.reason == ExitSealReason::None {
+                    outcome.reason = ExitSealReason::Other;
+                }
+                break;
+            };
+            let mut tangent = next_tangent;
+            if dot4(tangent, tau) < 0.0 {
+                tangent = scale4(tangent, -1.0);
+            }
+            tau = tangent;
+            current = slab.anchor;
+            step = grow_step(attempt, &slab, &config.slab);
+            outcome.slabs += 1;
+        }
+    }
+    // LP-TRACE-EXIT-2: a trace that terminated (budget, closure or a direction
+    // that never reached a face) without sealing two crossings is the
+    // `ordering_empty` class: the branch ordering produced no candidate seal.
+    if !outcome.unresolved && outcome.exits.len() < 2 && outcome.reason == ExitSealReason::None {
+        outcome.reason = ExitSealReason::OrderingEmpty;
+    }
+    outcome
+}
+
+/// LP-TRACE-EXIT-2: the PRE-fix exit detection, retained under `cfg(test)` so
+/// the required suite can demonstrate the formerly-unresolved die-hard fixture
+/// against the landed algorithm (the packet's before/after bar). The only
+/// difference from [`continue_trace_leaf`] is the exit arm: it waited for a
+/// fully-out reach (`legacy_outside`) and then named the face on the PREVIOUS
+/// slab, so a first step that left a small leaf box or a crossing whose
+/// previous reach stayed inside the margin was never sealed. Production never
+/// compiles or calls this.
+#[cfg(test)]
+pub fn continue_trace_leaf_legacy<P: CharacteristicPair>(
+    pair: &P,
+    seed: Point4,
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> LeafTraceOutcome {
+    fn legacy_outside(box_: &[Interval; 4], domain: &[Interval; 4], margin: f64) -> bool {
+        (0..4).any(|k| box_[k][1] < domain[k][0] - margin || box_[k][0] > domain[k][1] + margin)
+    }
     let mut outcome = LeafTraceOutcome::default();
     let Some(tau0) = cofactor_tangent(pair, seed) else {
         outcome.unresolved = true;
@@ -1118,18 +1284,19 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
             let Some(slab) = accepted else {
                 break;
             };
-            if outside_domain_in(&slab.reach, domain, config.slab.domain_margin) {
+            if legacy_outside(&slab.reach, domain, config.slab.domain_margin) {
                 if let Some(prev) = previous.as_ref() {
                     if let Some(face) = exit_face_in(&prev.reach, domain, config.slab.domain_margin)
                     {
-                        let (exit_anchor, _exit_tangent, sealed, enclosure) = bisect_exit_in(
-                            pair,
-                            prev.start,
-                            prev.tangent,
-                            slab_step(prev),
-                            domain,
-                            config,
-                        );
+                        let (exit_anchor, _exit_tangent, sealed, enclosure, _reason) =
+                            bisect_exit_in(
+                                pair,
+                                prev.start,
+                                prev.tangent,
+                                slab_step(prev),
+                                domain,
+                                config,
+                            );
                         if sealed {
                             let order = outcome.slabs * 2 + if sign > 0.0 { 1 } else { 0 };
                             outcome.exits.push(TraceExitSeed {
