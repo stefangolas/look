@@ -983,8 +983,9 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
                 full -= lathe_ring_volume(hole)?;
             }
             if full <= 0.0 {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
             if arc == 360.0 {
@@ -1019,8 +1020,9 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             }
             let volume = geom.volume - hole_area * (geom.t_hi - geom.t_lo);
             if volume <= 0.0 {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
             Ok(volume)
@@ -1844,8 +1846,9 @@ fn sector_extents(r_min: f64, r_max: f64, theta0: f64, theta1: f64) -> (f64, f64
 /// a silent full revolution or a clamped arc.
 fn validate_lathe_arc(arc_deg: f64, start_deg: f64) -> Result<f64, Refusal> {
     if !arc_deg.is_finite() || arc_deg <= 0.0 || arc_deg > 360.0 || !start_deg.is_finite() {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     Ok(arc_deg)
@@ -2491,8 +2494,9 @@ fn spline_loop_spans(profile: &[ProfileEdge]) -> Result<Vec<SpanPoly3>, Refusal>
             ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. } | ProfileEdge::Arc { .. }
         )
     }) {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     let ring = orient_profile_ring(profile)?;
@@ -2524,8 +2528,9 @@ fn spline_loop_spans(profile: &[ProfileEdge]) -> Result<Vec<SpanPoly3>, Refusal>
             // Mixed conic/arc edges were rejected above; a lone circle or
             // ellipse returns early with its deterministic tessellation.
             ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. } | ProfileEdge::Arc { .. } => {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
         }
@@ -3952,8 +3957,9 @@ fn ellipse_from_edge(
     u = [u[0] - d * n[0], u[1] - d * n[1], u[2] - d * n[2]];
     let umag = v3_norm(u);
     if !(umag > 1.0e-12) {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     u = [u[0] / umag, u[1] / umag, u[2] / umag];
@@ -4129,8 +4135,9 @@ fn polygon_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         max_gap = max_gap.max(gap);
     }
     if max_gap > seam_tol {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     // Right-hand area vector (the exact shoelace, bit-identical to the landed
@@ -4157,8 +4164,9 @@ fn polygon_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     for a in &verts {
         let rel = v3_sub(*a, origin);
         if v3_dot(rel, normal).abs() > planarity_tol {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     }
@@ -4201,8 +4209,9 @@ fn conic_frame(normal: [f64; 3], x_dir: [f64; 3]) -> Result<([f64; 3], [f64; 3])
     let u1 = [u0[0] - d * n[0], u0[1] - d * n[1], u0[2] - d * n[2]];
     let umag = v3_norm(u1);
     if !(umag > 1.0e-12) {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     let u = [u1[0] / umag, u1[1] / umag, u1[2] / umag];
@@ -4326,8 +4335,9 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
                 let a = start_angle.to_radians();
                 let b = arc_end_radians(*start_angle, *end_angle);
                 if !(b > a) {
-                    return Err(Refusal::UnsupportedEnvelope(
-                        EnvelopeCase::NonCanonicalCarrier,
+                    return Err(envelope_refuse!(
+                        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                        ""
                     ));
                 }
                 let start = arc_point(*center, *radius, u, v, a);
@@ -4359,8 +4369,9 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
             ProfileEdge::Spline { .. }
             | ProfileEdge::Circle { .. }
             | ProfileEdge::Ellipse { .. } => {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
         }
@@ -4375,8 +4386,9 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         let next = starts.get((i + 1) % count).ok_or(Refusal::Empty)?;
         let gap = v3_norm(v3_sub(*ends.get(i).ok_or(Refusal::Empty)?, *next));
         if !(gap <= seam_tol) {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     }
@@ -4390,8 +4402,9 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     for a in &verts {
         let rel = v3_sub(*a, origin);
         if v3_dot(rel, normal).abs() > planarity_tol {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     }
@@ -4478,8 +4491,9 @@ fn profile_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     }) {
         // A circle/ellipse edge mixed with other edges is not a recorded
         // section.
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     if profile
@@ -4488,8 +4502,9 @@ fn profile_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     {
         // A spline profile edge is not flattenable to its sample polygon; the
         // recording arm keeps the samples and the fact arm refuses typed.
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     if profile
@@ -4680,16 +4695,18 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
     if !matches!(kind, LoopKind::Polygon | LoopKind::Circle) {
         // An ellipse or line+arc section has no exact ruled-loft carrier: it is
         // not approximated by its chord polygon.
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     for loop3 in &loops {
         if loop3.verts.len() != count || loop3.kind != kind {
             // A matched ruled carrier needs equal vertex counts and a single
             // section kind (all polygon or all exact circle).
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     }
@@ -4717,8 +4734,9 @@ fn loft_seam_mismatch(sections: &LoftSections, closed: bool) -> Result<f64, Refu
         max_gap = max_gap.max(gap);
     }
     if max_gap > tol {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     Ok(max_gap)
@@ -5075,8 +5093,9 @@ fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, Refusal> {
         // parametrization, so its reflection is not representable as the same
         // row; refuse typed rather than record a mismatched net.
         SolidSpec::TrimPrism { .. } => {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
         SolidSpec::Loft { sections, closed } => SolidSpec::Loft {
@@ -5258,8 +5277,9 @@ fn node_carrier_class(node: &TreeNode) -> Result<CarrierClass, Refusal> {
         // fillet over one) is the depth-2 open cell and refuses typed.
         // (Arm restored by the orchestrator - the MONO-9 rewrite of the
         // adjacent Boolean arm dropped it. Merge 2026-09-11.)
-        TreeNode::Fillet { .. } => Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        TreeNode::Fillet { .. } => Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         )),
     }
 }
@@ -6356,8 +6376,9 @@ fn fillet_blend(fillet: &FilletNode) -> Result<BlendFacts, Refusal> {
             height: *height,
         },
         _ => {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
     };
@@ -7267,13 +7288,15 @@ fn is_fold_chain(node: &TreeNode) -> bool {
 /// union is constructed.
 fn boolean_fold_volume(node: &TreeNode) -> Result<membership::FoldVolumeCertificate, Refusal> {
     let Some((mode, operands)) = fold_operands(node) else {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     };
     if operands.len() < 2 {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     // The mode dispatch (judgement 4): the chained carrier consult the depth-1
@@ -9146,8 +9169,9 @@ fn solid_mesh(solid: &SolidSpec, deflection: Option<f64>) -> Result<Vec<Triangle
             // single-ring cap fan, so a multi-contour revolution refuses typed
             // naming the case rather than emitting a fan that double-covers the
             // hole.
-            Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ))
         }
         SolidSpec::Prism {
@@ -9282,8 +9306,9 @@ fn prism_section_rings(
         for p in &h.verts {
             let rel = v3_sub(*p, origin);
             if v3_dot(rel, n).abs() > plane_tol {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
         }
@@ -9298,8 +9323,9 @@ fn prism_section_rings(
         let h2 = project_loop(&h, u, v);
         for p in &h2 {
             if !point_in_polygon(*p, &outer2, hit_tol) {
-                return Err(Refusal::UnsupportedEnvelope(
-                    EnvelopeCase::NonCanonicalCarrier,
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    ""
                 ));
             }
         }
@@ -9307,8 +9333,9 @@ fn prism_section_rings(
             let o2 = project_loop(other, u, v);
             for p in &h2 {
                 if point_in_polygon(*p, &o2, hit_tol) {
-                    return Err(Refusal::UnsupportedEnvelope(
-                        EnvelopeCase::NonCanonicalCarrier,
+                    return Err(envelope_refuse!(
+                        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                        ""
                     ));
                 }
             }
@@ -9359,8 +9386,9 @@ fn prism_mesh_multi(
         let ov = &outer.verts;
         let hv = &hole.verts;
         if ov.len() != hv.len() || ov.len() < 3 {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
         let count = ov.len();
@@ -9522,8 +9550,9 @@ fn trim_prism_ring(
         let first = *trim_curve.first().ok_or(Refusal::Empty)?;
         let last = *trim_curve.last().ok_or(Refusal::Empty)?;
         if v3_norm(v3_sub(last, first)) > 1.0e-9 * (1.0 + scale) {
-            return Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier,
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
             ));
         }
         return Ok(vec![ProfileEdge::Spline {
@@ -29791,8 +29820,9 @@ fn trim_binding_error_to_refusal(error: crate::python::binding::BindingError) ->
 /// section).
 fn trim_amount_guard(amount: f64) -> Result<(), Refusal> {
     if !amount.is_finite() || amount <= 0.0 {
-        return Err(Refusal::UnsupportedEnvelope(
-            EnvelopeCase::NonCanonicalCarrier,
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            ""
         ));
     }
     Ok(())
@@ -33248,7 +33278,7 @@ print(json.dumps([z_row, loft_row]))
         assert!(matches!(
             tree_facts(&node),
             Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::ContactReductionDeferred
+                EnvelopeCase::ContactReductionDeferred,
             ))
         ));
     }
