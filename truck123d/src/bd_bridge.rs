@@ -2642,6 +2642,112 @@ fn spline_loop_bbox3(spans: &[SpanPoly3]) -> Result<[[f64; 3]; 2], Refusal> {
     Ok([min, max])
 }
 
+// LP-ENV-SPLINE-1: the exact planar polynomial-spline profile accumulator.
+//
+// `Edge.make_spline(points)` with no tangents/weights records a NON-RATIONAL
+// (polynomial) interpolating B-spline; the landed clamped-cubic reconstruction
+// (`spline_spans3`) decomposes it exactly into polynomial spans on `[0, 1]`.
+// For a planar polynomial curve `(x(u), y(u))` the Green's-theorem area
+// moment `0.5 int (x y' - y x') du` is exact in the power basis, so a
+// line+spline prism loop extends the landed `area_vec` arm exactly -- no
+// flattening, no samples-as-polygon. A weighted (rational) carrier or a
+// decomposition beyond the recorded segment budget refuses the named
+// `RationalProfileSpline` case instead of being approximated.
+
+/// LP-ENV-SPLINE-1: the recorded segment budget of one profile spline edge's
+/// exact polynomial decomposition (one cubic span per interpolation interval).
+/// A carrier whose decomposition would exceed this refuses the named
+/// `RationalProfileSpline` case rather than allocating an unbounded loop.
+const PROFILE_SPLINE_SEGMENT_CAP: usize = 4096;
+
+/// LP-ENV-SPLINE-1: the named refusal of an inexact-by-construction profile
+/// spline carrier. Distinct from the generic `NonCanonicalCarrier`: a
+/// polynomial spline edge is exactly decomposable, so a refusal here names a
+/// genuinely non-polynomial (rational/weighted) carrier or a decomposition
+/// that would exceed the recorded segment budget. Never approximated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileSplineRefusal {
+    /// The spline edge arrived weighted (rational), or its decomposition
+    /// exceeded the recorded segment budget.
+    RationalProfileSpline,
+}
+
+/// LP-ENV-SPLINE-1: the guard over one recorded spline edge's defining data.
+/// A weighted (rational) carrier (any weight differing from one) or an
+/// out-of-budget decomposition refuses the named `RationalProfileSpline`
+/// case; a polynomial carrier within budget is admitted.
+pub fn profile_spline_guard(
+    points: &[[f64; 3]],
+    weights: Option<&[f64]>,
+) -> Result<(), ProfileSplineRefusal> {
+    if let Some(weights) = weights {
+        if weights.len() != points.len()
+            || weights
+                .iter()
+                .any(|w| !w.is_finite() || (*w - 1.0).abs() > 1.0e-12)
+        {
+            return Err(ProfileSplineRefusal::RationalProfileSpline);
+        }
+    }
+    if points.len().saturating_sub(1) > PROFILE_SPLINE_SEGMENT_CAP {
+        return Err(ProfileSplineRefusal::RationalProfileSpline);
+    }
+    Ok(())
+}
+
+/// LP-ENV-SPLINE-1: the exact Green's-theorem half-area vector of one
+/// power-basis cubic span on `[0, 1]`. Exposed for the exactness fixture.
+#[allow(dead_code)]
+pub fn cubic_span_area_moment(x: [f64; 4], y: [f64; 4], z: [f64; 4]) -> [f64; 3] {
+    span_area_moment(&SpanPoly3 { x, y, z })
+}
+
+/// LP-ENV-SPLINE-1: the reconstructed power-basis spans `[x, y, z]` of a
+/// closed line+spline profile (the landed clamped-cubic convention). Exposed
+/// for the independent quadrature fixture.
+#[allow(dead_code)]
+pub fn profile_spline_power_spans(profile: &[ProfileEdge]) -> Result<Vec<[[f64; 4]; 3]>, Refusal> {
+    let spans = spline_loop_spans(profile)?;
+    Ok(spans.iter().map(|span| [span.x, span.y, span.z]).collect())
+}
+
+/// LP-ENV-SPLINE-1: the exact signed area vector of a closed line+spline
+/// profile.
+#[allow(dead_code)]
+pub fn profile_spline_area_vector(profile: &[ProfileEdge]) -> Result<[f64; 3], Refusal> {
+    let spans = spline_loop_spans(profile)?;
+    Ok(spline_loop_area_vector(&spans))
+}
+
+/// LP-ENV-SPLINE-1: the exact area of a closed line+spline profile.
+#[allow(dead_code)]
+pub fn profile_spline_area(profile: &[ProfileEdge]) -> Result<f64, Refusal> {
+    let area_vec = profile_spline_area_vector(profile)?;
+    let area = v3_norm(area_vec);
+    if !(area > 0.0) || !area.is_finite() {
+        return Err(Refusal::Empty);
+    }
+    Ok(area)
+}
+
+/// LP-ENV-SPLINE-1: the exact local AABB of a closed line+spline profile.
+#[allow(dead_code)]
+pub fn profile_spline_bbox(profile: &[ProfileEdge]) -> Result<[[f64; 3]; 2], Refusal> {
+    let spans = spline_loop_spans(profile)?;
+    spline_loop_bbox3(&spans)
+}
+
+/// LP-ENV-SPLINE-1: the exact prism volume over a closed profile (the landed
+/// `prism_geom` arm), exposed so the fixture can exercise the un-refused gate.
+#[allow(dead_code)]
+pub fn profile_prism_volume(
+    profile: &[ProfileEdge],
+    amount: f64,
+    both: bool,
+) -> Result<f64, Refusal> {
+    Ok(prism_geom(profile, amount, both)?.volume)
+}
+
 /// The binomial coefficient `C(n, k)` as an `f64` (exact for the small degrees
 /// this arm uses; `0` when `k > n`).
 fn binomial_f64(n: usize, k: usize) -> f64 {
@@ -4419,6 +4525,88 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     })
 }
 
+/// The exact closed planar loop of a line+spline profile (LP-ENV-SPLINE-1).
+/// Every spline edge is reconstructed to its polynomial (clamped-cubic) spans
+/// and the loop's Green's-theorem area vector, exact extrema and deterministic
+/// tessellation are accumulated exactly -- never a samples-as-polygon
+/// flattening. A weighted/rational spline edge or an out-of-budget
+/// decomposition refuses the named `RationalProfileSpline` case.
+fn spline_curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
+    for edge in profile {
+        if let ProfileEdge::Spline { points } = edge {
+            if profile_spline_guard(points, None).is_err() {
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    "RationalProfileSpline"
+                ));
+            }
+        }
+    }
+    let spans = spline_loop_spans(profile)?;
+    let area_vec = spline_loop_area_vector(&spans);
+    let mag = v3_norm(area_vec);
+    if !(mag > 0.0) || !mag.is_finite() {
+        return Err(Refusal::Empty);
+    }
+    let normal = [area_vec[0] / mag, area_vec[1] / mag, area_vec[2] / mag];
+    let bbox = spline_loop_bbox3(&spans)?;
+    let verts = sample_loop3(&spans);
+    if verts.len() < 3 {
+        return Err(Refusal::Empty);
+    }
+    let mut scale = 0.0f64;
+    for edge in profile {
+        match edge {
+            ProfileEdge::Line { a, b } => {
+                scale = scale.max(a[0].abs()).max(a[1].abs()).max(a[2].abs());
+                scale = scale.max(b[0].abs()).max(b[1].abs()).max(b[2].abs());
+            }
+            ProfileEdge::Spline { points } => {
+                for q in points {
+                    scale = scale.max(q[0].abs()).max(q[1].abs()).max(q[2].abs());
+                }
+            }
+            _ => {}
+        }
+    }
+    // The recorded defining points must be coplanar with the loop plane (the
+    // component-wise reconstruction stays in their affine hull).
+    let origin = *verts.first().ok_or(Refusal::Empty)?;
+    let planarity_tol = 1.0e-7 * (1.0 + scale);
+    let planar = |q: [f64; 3]| -> Result<(), Refusal> {
+        if v3_dot(v3_sub(q, origin), normal).abs() > planarity_tol {
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                ""
+            ));
+        }
+        Ok(())
+    };
+    for edge in profile {
+        match edge {
+            ProfileEdge::Line { a, b } => {
+                planar(*a)?;
+                planar(*b)?;
+            }
+            ProfileEdge::Spline { points } => {
+                for q in points {
+                    planar(*q)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(ProfileLoop {
+        verts,
+        normal,
+        area: mag,
+        scale,
+        circle: None,
+        bbox,
+        kind: LoopKind::Curved,
+    })
+}
+
 /// Builds and validates one closed planar profile.
 fn profile_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     // A single recorded circle edge is a whole section: build the exact conic
@@ -4500,12 +4688,11 @@ fn profile_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         .iter()
         .any(|edge| matches!(edge, ProfileEdge::Spline { .. }))
     {
-        // A spline profile edge is not flattenable to its sample polygon; the
-        // recording arm keeps the samples and the fact arm refuses typed.
-        return Err(envelope_refuse!(
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            ""
-        ));
+        // The exact planar polynomial-spline accumulator (LP-ENV-SPLINE-1):
+        // the recording arm keeps the samples and the fact arm integrates the
+        // true reconstructed curve exactly, never a samples-as-polygon
+        // flattening.
+        return spline_curved_loop(profile);
     }
     if profile
         .iter()
