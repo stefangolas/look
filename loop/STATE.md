@@ -1,12 +1,134 @@
 # Autobuild loop - STATE
 
-Handoff written 2026-10-01 (session 65, the audit-and-bootstrap session).
-Read this file, then `loop/ORCHESTRATOR.md`, then
-`python loop/slot_status.py`. HEAD: 72bf324b on integration/kernel-bg.
-Machinery at handoff: cargoq UP (pid 8444 — note: the WMI spawn method
-failed three times this session; `Start-Process -FilePath python
--ArgumentList ...server.py` works), operator runner UP (pid 35228),
-watchdog UP (14424), disk 11.3 GB, both slots IDLE, nothing in flight.
+Handoff written 2026-10-01 ~21:40 local (session 66, the reap-and-fold
+session). Read this file, then `loop/ORCHESTRATOR.md`, then
+`python loop/slot_status.py`. HEAD: `4bf3eccc` on integration/kernel-bg.
+Machinery at handoff: cargoq UP (pids 8444/29808, one logical server),
+**DISPATCH HEARTBEAT UP (pid 35404, cycling every 10 min since 9/29 —
+it IS the surviving operator: it reaps dead dispatches, archives diffs
+to `loop/slots/N/abandoned-*.patch` + `-untracked/`, and redispatches
+with no operator runner present)**, operator runner DOWN (RUNNER_DISABLED
+marker present, stale pid file), watchdog DOWN (no pid file). Disk
+6.6 GB — BELOW the 8 GB floor; the consumer is slot 0's LIVE build
+target — reclaim only after ARM-2 lands, never touch a live worktree.
+RAM ~4.8 GB. Slot 0 RUNNING LP-FLUX-ARM-2 (fresh worker since 20:31,
+events fresh); nothing else in flight.
+
+## [main-session 2026-10-01T21:40Z] cycle 34 — AGG-1 LANDED (63a1dc93 → 49573e97), the heartbeat-is-the-operator discovery, PAR-ENV-1 fold booked, ARM-2 fresh in slot 0
+
+- **LP-AGG-1 landed.** The OOM-frozen worker's worktree scoped-verified
+  GREEN (fmt 0; check --all-targets 0; lp_agg1 91-0 incl. the 5 required
+  tests), committed AS DELIVERED `63a1dc93`, merged --no-ff `49573e97`,
+  merged-HEAD checks green again, RESULT `loop/results/LP-AGG-1.json`,
+  LEDGER ACCEPTED, row DONE (`5be3996b`). The per-funnel-call
+  `funnel_diag` telemetry is IN: the decision census is now per-call
+  readable, not aggregate-confused.
+- **THE HEARTBEAT IS THE OPERATOR (trap 9).** `dispatch_heartbeat.ps1`
+  (pid 35404) has cycled every 10 min since 9/29 INDEPENDENT of the
+  operator runner. After the orchestrator reaped the two stalled
+  workers (~20:28), the heartbeat's next cycle archived both diffs and
+  reset+redispatched ARM-2 into slot 0 autonomously. NOTHING WAS LOST —
+  the archive (`loop/slots/N/abandoned-<ts>.patch` + `-untracked/`) is
+  the recovery path. Do not hand-redispatch a dead slot the heartbeat
+  can see; check the heartbeat log before assuming a slot was stolen.
+- **Zombie misdiagnosis paid (trap 10).** "CPU 0 + events frozen" was
+  NOT reliable: slot 2's worker was stepping at 15-25 min/step under
+  API-retry stalls and was ALIVE when reaped at 20:30 (step_starts at
+  20:02/20:17/20:35). Verify staleness over a 30+ min window against
+  events mtime AND cross-check archive timestamps before killing a
+  worker tree. Slot 0's worker genuinely was dead (one 33-min
+  zero-output direct-cargo timeout, then silence).
+- **ARM-2's first attempt DIED MID-IMPLEMENTATION and its falsifier
+  FAILED (91-1):** `joint_box_certifies_where_the_coarse_consult_box_refuses`
+  — the coarse all-parameter box certified where the packet requires
+  refusal; the worker froze before ever running the test. Adjudicated
+  NOT LANDABLE (never "commit as delivered" before the required tests
+  have actually RUN — AGG-1's commit-as-delivered was correct only
+  because the orchestrator ran its tests first). Archived at
+  `loop/slots/0/abandoned-20261001-202852.patch`; fresh worker
+  redispatched 20:31 and working.
+- **THE FOLD:** LP-PAR-FUNNEL-1 + LP-ENV-1 → **LP-PAR-ENV-1** (BOOKED,
+  depends_on ARM-2, `4bf3eccc`; anchors verified 61/59 envelope sites
+  at HEAD; the archived PAR-FUNNEL diff is referenced as a guide, base
+  1dbd62e3). Both parts are instrumentation-only with identical
+  `bd_bridge.rs` write sets; parts adjudicate independently. The
+  remaining wave is now TWO dispatches: ARM-2 (in flight) → PAR-ENV-1
+  (heartbeat dispatches when the clash clears) → census.
+- **Census readiness at HEAD:** trace-exit conversion on the 75
+  die-hards + the 84 curve-free closes + per-call attribution are
+  readable NOW; ARM-2's `arm_samples`/refinements and PAR-ENV-1's
+  `funnel_par_diag`/envelope attribution complete the four reads.
+  Partial census becomes possible the moment ARM-2 lands.
+
+## [main-session 2026-10-01T17:15Z] cycle 33 — AGG-1 finished UNVERIFIED (worker OOM-writ), PAR-FUNNEL-1 worker died mid-implementation, RAM collapsed to 0.86 GB, queue frozen
+
+Board at adjudication (all re-derived, not carried): slot 0 WAITING_CARGO
+(LP-FLUX-ARM-2, pid 14892), slot 10 WAITING_CARGO (LP-ENV-1, pid 28148), slot 1
+FINISHED LP-ADM-2E (carried no-land, unchanged), slot 3 FINISHED LP-AGG-1 with
+`wt/RESULT.json` status `done` but `verification: NOT_RUN`, slot 2 IDLE
+(LP-PAR-FUNNEL-1 dead worker, partial work in tree). HEAD unchanged at
+`1dbd62e3`. Disk 13.0 GB (janitor reclaimed ~6 GB from 6.96). RAM 0.86 GB free
+— BELOW the cargoq 3.0 floor, queue head is a held `cargo --version` with 6
+jobs queued, so NOTHING cargo can run until the machine gets RAM headroom.
+
+- **LP-AGG-1 (slot 3) is the skipped-commit-step class under an OOM writ.** The
+  worker finished the implementation (bd_bridge.rs +70: thread-local
+  FUNNEL_CALL_ORDINAL, `format_funnel_diag`/`emit_funnel_diag`, one
+  funnel_diag line per `pair_projection_census` return; NEW
+  `truck123d/tests/lp_agg1.rs`, 5 required tests) but its shell returned
+  `Out of memory` for EVERY command including `echo`, so no check ran and no
+  commit exists (`commit: null`, branch tip = base). It explicitly hands the
+  done-when and commit to the orchestrator. **NEXT SESSION: scoped-verify the
+  slot-3 worktree (fmt --check → check -p truck123d --all-targets → quick test
+  lp_agg1), then commit AS DELIVERED, merge --no-ff, run merged-HEAD scoped
+  checks, file RESULT to loop/results/LP-AGG-1.json, delete from repo root,
+  ledger + row DONE.** A `cargo fmt --all` (write) for this worktree is
+  already queued in cargoq (fmt --check had returned exit=1). DO NOT commit
+  before the scoped checks run.
+- **LP-PAR-FUNNEL-1 (slot 2) worker died mid-step at 12:03 local** (events
+  frozen between two step_starts; RAM-crunch kill class), leaving ONE partial
+  edit: `M truck123d/src/bd_bridge.rs` (178 insertions — the funnel-wall
+  per-job timing it announced in its last text). No RESULT, branch tip = base.
+  An orphan of this worker also submitted a `qcheck` into slot 2's wt at
+  12:15 (exit=101 OOM) before dying — no process drives slot 2 now. The packet
+  is write-set-clashed with AGG-1 anyway (both write bd_bridge.rs): **do not
+  redispatch until AGG-1 lands.** Options then: `--resume` the dead session
+  (`ses_f07dc9a66ffeEVZ92YwUJCc0BO`, recoverable from the slot events) to keep
+  its diagnosis, or reset (the reset archives the diff) and go fresh.
+- **cargoq pid clarification:** the server re-execs — pid 8444 (PyManager
+  python) is the PARENT, 29808 (pythoncore-3.14) owns port 8231. Both are one
+  logical server; killing either orphans/breaks the queue. netstat, not the
+  pid file, tells you who serves.
+- **Operator runner cycles that "exit code 1" after 4-30 min with 150-580 KB
+  logs are NORMAL exits** (they append to OPERATOR_LOG/ESCALATIONS). The
+  anomaly class is a ~800-byte log dying in seconds (12:06 cycle) — transient,
+  likely OOM; the 20-min cadence self-heals. Cycle 32 (15:44Z) dispatched
+  PAR-FUNNEL-1 into slot 2; nothing else dispatchable happened since.
+- Registry rows for all four Tier-1 packets still say READY (slots 0/3/10
+  hold them in flight) — rows lag reality as usual; slot truth wins.
+
+## [operator 2026-10-01T15:44Z] one-pass cycle 32
+
+**Where we are.** HEAD `1dbd62e3` on `integration/kernel-bg` (session-65
+STATE handoff). Live: 3 of 11 slots occupied - slot 2 RUNNING LP-PAR-FUNNEL-1
+(pid 40168, dispatched this cycle), slots 0 (LP-FLUX-ARM-2, pid 14892) and 10
+(LP-ENV-1, pid 28148) WAITING_CARGO. Slot 1 FINISHED
+LP-ADM-2E-WITNESSES-REGION-FLUX: RESULT `done`, commit `cac34831` NOT an
+ancestor, and the RESULT itself records that no done-when check ever ran (the
+cargoq RAM gate held every build) - NOT landable. Slots 3-9 IDLE holding
+withdrawn/superseded/DONE/stale-READY packets (carried residue). Nothing landed
+this cycle.
+
+**State of the machine, as left.** cargoq UP (pid 8444; ping ok, queued=3,
+running=true - recovered since cycle-31's dispatcher-DOWN report). Heartbeat
+exactly ONE (pid 35404). Watchdog DOWN (known, per AWAY_MODE 2026-09-29).
+MAIN_SESSION_ACTIVE absent; RUNNER_DISABLED marker present. HEALTH RED: RAM
+free 0.92 GB (below the cargoq 3.0 GB floor, so all cargo jobs HOLD and no
+landing verification can run) and disk C: 11.1 GB free (below the 15 GB goal,
+above the 8 GB new_slot floor). Carried: LP-ADM-2E no-land (design-class);
+anchor-failers RG-23/RG-9/FHC-G16/CORPUS-WAVE-3/LP-PAR-2/LP-GATE-S1; 45 BLOCKED
+rows with `needs` all landed (registry flip outside the operator allowlist).
+AWAY_MODE + FULL ADJUDICATION PRIVILEGES active (newest grant 2026-09-29).
 
 ### Session 65 (the audit-and-bootstrap session) - state at handoff
 
