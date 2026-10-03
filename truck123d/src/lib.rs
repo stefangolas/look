@@ -97,5 +97,10 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bd_bridge::bd_facts, m)?)?;
     m.add_function(wrap_pyfunction!(bd_bridge::bd_stl, m)?)?;
     m.add_function(wrap_pyfunction!(bd_bridge::bd_glb, m)?)?;
+    // LP-ARM-BLOSSOM-1 Part A: the flux-arm census knob. `door.py` calls
+    // `set_flux_arm_enabled(True)` after import when `LOOK_FLUX_ARM` is set,
+    // and *may* read `flux_arm_census()` for the run's producer counters.
+    m.add_function(wrap_pyfunction!(bd_bridge::py_set_flux_arm_enabled, m)?)?;
+    m.add_function(wrap_pyfunction!(bd_bridge::py_flux_arm_census, m)?)?;
     Ok(())
 }
