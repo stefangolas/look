@@ -1,6 +1,6 @@
-# WORK PACKET LP-BLOSSOM-SCRATCH-1 - thread persistent scratch through every hot blossom/sub_net call site; kill the allocating wrappers
+﻿# WORK PACKET LP-BLOSSOM-SCRATCH-1 - thread persistent scratch through every hot blossom/sub_net call site; kill the allocating wrappers
 
-Status: **READY** (authored 2026-10-03 at HEAD 0f7692e8). Class: design
+Status: **SUPERSEDED** (folded into LP-ARM-BLOSSOM-1, 2026-10-03) (authored 2026-10-03 at HEAD 0f7692e8). Class: design
 (perf; the RIP-attributed fix). Evidence: RIP-ATTRIBUTION-SEED-BLOCK
 (loop/rip_histogram.txt) - 2,247 in-module samples on the f1/monocoque
 funnel: `blossom_into` (bd_bridge.rs:14657-14659) = ~33%, Vec ALLOCATION

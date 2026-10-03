@@ -1,6 +1,6 @@
-# WORK PACKET LP-ARM-KNOB-1 - expose the flux-arm knob to the census surface; make the paired armed/unarmed measurement possible
+﻿# WORK PACKET LP-ARM-KNOB-1 - expose the flux-arm knob to the census surface; make the paired armed/unarmed measurement possible
 
-Status: **READY** (authored 2026-10-03 at HEAD a349ed37). Class: design
+Status: **SUPERSEDED** (folded into LP-ARM-BLOSSOM-1, 2026-10-03) (authored 2026-10-03 at HEAD a349ed37). Class: design
 (measurement enablement). Evidence: the ARM-2 packet's prescription
 "the required suite and the corpus census arm it explicitly" was never
 landed as a mechanism - `set_flux_arm_enabled` (bd_bridge.rs:19305) is
