@@ -4107,8 +4107,8 @@ enum SegKind {
 /// One exact curve segment of a non-polygon loft section, parameterized by
 /// `t in [0, 1]` over its recorded endpoint range. The ruled-loft side moment
 /// between two matched segments is integrated in closed form from this data.
-#[derive(Debug, Clone, Copy)]
-enum LoftSegment {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LoftSegment {
     /// A straight edge from `a` (`t = 0`) to `b` (`t = 1`).
     Line { a: [f64; 3], b: [f64; 3] },
     /// A circular arc `center + radius (cos(theta) u + sin(theta) v)` with
@@ -5538,7 +5538,7 @@ fn segment_pair_side_moment(s0: LoftSegment, s1: LoftSegment) -> f64 {
 }
 
 /// The point of one segment at `t in [0, 1]`.
-fn segment_point(seg: LoftSegment, t: f64) -> [f64; 3] {
+pub fn segment_point(seg: LoftSegment, t: f64) -> [f64; 3] {
     match seg {
         LoftSegment::Line { a, b } => [
             a[0] + t * (b[0] - a[0]),
@@ -5563,6 +5563,64 @@ fn segment_point(seg: LoftSegment, t: f64) -> [f64; 3] {
     }
 }
 
+/// LP-LOFT-MATCH-1: one exact segment split at the segment-local parameters
+/// `t0 <= t1` (both clamped to `[0, 1]`). A line split stays the same line; an
+/// arc split is the same circle swept over the sub-interval. Exact by
+/// construction: the split trajectory is the recorded trajectory restricted to
+/// a parameter sub-interval, never an approximation.
+fn split_segment(seg: LoftSegment, t0: f64, t1: f64) -> LoftSegment {
+    let t0 = t0.clamp(0.0, 1.0);
+    let t1 = t1.clamp(0.0, 1.0);
+    match seg {
+        LoftSegment::Line { a, b } => {
+            let point = |t: f64| -> [f64; 3] {
+                if t <= 0.0 {
+                    a
+                } else if t >= 1.0 {
+                    b
+                } else {
+                    [
+                        a[0] + t * (b[0] - a[0]),
+                        a[1] + t * (b[1] - a[1]),
+                        a[2] + t * (b[2] - a[2]),
+                    ]
+                }
+            };
+            LoftSegment::Line {
+                a: point(t0),
+                b: point(t1),
+            }
+        }
+        LoftSegment::Arc {
+            center,
+            radius,
+            u,
+            v,
+            a0,
+            a1,
+        } => {
+            let angle = |t: f64| -> f64 {
+                if t <= 0.0 {
+                    a0
+                } else if t >= 1.0 {
+                    a1
+                } else {
+                    a0 + t * (a1 - a0)
+                }
+            };
+            LoftSegment::Arc {
+                center,
+                radius,
+                u,
+                v,
+                a0: angle(t0),
+                a1: angle(t1),
+            }
+        }
+        LoftSegment::Ellipse { .. } => seg,
+    }
+}
+
 /// LP-LOFT-CARRIER-1: the named refusal of a loft stack whose sections cannot
 /// be matched into the exact per-segment ruled carrier (differing section
 /// kinds, an unequal or mismatched edge-kind sequence, or unmatched arc
@@ -5580,10 +5638,144 @@ fn segment_kinds(segs: &[LoftSegment]) -> Vec<SegKind> {
     segs.iter().map(|s| s.kind()).collect()
 }
 
+/// The exact arc length of one line+arc segment (`radius * |span|` for an arc).
+fn segment_arc_length(seg: LoftSegment) -> f64 {
+    match seg {
+        LoftSegment::Line { a, b } => v3_norm(v3_sub(b, a)),
+        LoftSegment::Arc { radius, a0, a1, .. } => radius * (a1 - a0).abs(),
+        LoftSegment::Ellipse { .. } => 0.0,
+    }
+}
+
+/// The normalized arc-length join parameters of one closed loop: the cumulative
+/// length fractions at every segment boundary, with exact `0` and `1` endpoints.
+/// `None` when the loop has no positive length.
+fn loop_join_fractions(segs: &[LoftSegment]) -> Option<Vec<f64>> {
+    let mut total = 0.0f64;
+    let mut fractions = Vec::with_capacity(segs.len() + 1);
+    fractions.push(0.0);
+    for seg in segs {
+        let length = segment_arc_length(*seg);
+        if !length.is_finite() || length < 0.0 {
+            return None;
+        }
+        total += length;
+        fractions.push(total);
+    }
+    if !(total > 0.0) || !total.is_finite() {
+        return None;
+    }
+    for fraction in fractions.iter_mut() {
+        *fraction /= total;
+    }
+    if let Some(last) = fractions.last_mut() {
+        *last = 1.0;
+    }
+    Some(fractions)
+}
+
+/// The index of the segment of a loop whose join interval contains `g`
+/// (the last boundary at or before `g`, with a small tolerance).
+fn segment_index_at(fractions: &[f64], g: f64) -> usize {
+    let n = fractions.len().saturating_sub(1);
+    let mut index = 0;
+    while index + 1 < n && fractions[index + 1] <= g + 1.0e-12 {
+        index += 1;
+    }
+    index
+}
+
+/// LP-LOFT-MATCH-1: the exact common substation of a stack of matched line+arc
+/// sections. Every station loop is parameterized by its normalized arc length
+/// from the recorded seam (the landed `loft_seam_mismatch` alignment): the
+/// join parameters are the cumulative arc-length fractions of the segment
+/// boundaries. The cross-station join set is the union of every station's join
+/// parameters and every station is split there. Splitting an arc at a
+/// parameter is exact (the same circle over a sub-interval) and splitting a
+/// line is exact, so every station then carries the SAME refined segment count
+/// and consecutive stations correspond 1:1. An already-matched stack (equal
+/// segment counts) is returned unchanged, which is the identity refinement.
+fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, Refusal> {
+    let mut counts = Vec::with_capacity(loops.len());
+    let mut fraction_sets: Vec<Vec<f64>> = Vec::with_capacity(loops.len());
+    for loop3 in loops {
+        let segs = loop3.segments.as_ref().ok_or(Refusal::Empty)?;
+        if segs.is_empty() {
+            return Err(Refusal::Empty);
+        }
+        counts.push(segs.len());
+        fraction_sets.push(loop_join_fractions(segs).ok_or(Refusal::Empty)?);
+    }
+    // Refinement of an already-matched stack is the identity (bit-identical).
+    if counts.windows(2).all(|window| window[0] == window[1]) {
+        return loops
+            .iter()
+            .map(|loop3| loop3.segments.as_ref().cloned().ok_or(Refusal::Empty))
+            .collect();
+    }
+    let mut joins: Vec<f64> = Vec::new();
+    for fractions in &fraction_sets {
+        joins.extend_from_slice(fractions);
+    }
+    joins.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    // Deduplicate the join parameters within a relative tolerance so a join
+    // shared by two stations appears once.
+    let tol = 1.0e-12;
+    let mut unique: Vec<f64> = Vec::with_capacity(joins.len());
+    for g in joins {
+        let duplicate = match unique.last() {
+            Some(last) => (g - *last).abs() <= tol,
+            None => false,
+        };
+        if !duplicate {
+            unique.push(g);
+        }
+    }
+    if unique.len() < 2 || unique[0] != 0.0 || unique[unique.len() - 1] != 1.0 {
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "LoftSectionMismatch"
+        ));
+    }
+    let mut out = Vec::with_capacity(loops.len());
+    for (loop3, fractions) in loops.iter().zip(fraction_sets.iter()) {
+        let segs = loop3.segments.as_ref().ok_or(Refusal::Empty)?;
+        let mut refined = Vec::with_capacity(unique.len() - 1);
+        for window in unique.windows(2) {
+            let g0 = window[0];
+            let g1 = window[1];
+            let index = segment_index_at(fractions, g0);
+            let span = fractions[index + 1] - fractions[index];
+            let (t0, t1) = if span > 0.0 {
+                (
+                    (g0 - fractions[index]) / span,
+                    (g1 - fractions[index]) / span,
+                )
+            } else {
+                (0.0, 1.0)
+            };
+            refined.push(split_segment(segs[index], t0, t1));
+        }
+        out.push(refined);
+    }
+    Ok(out)
+}
+
 /// The structural match guard of a loft stack. Polygon/circle stacks keep the
 /// landed equal-vertex-count rule; ellipse stacks must be single-ellipse
-/// sections; curved stacks must share the same edge-kind sequence and matched
-/// arc parameter directions. Anything else is `LoftSectionMismatch`.
+/// sections. A curved (line+arc) stack is admitted in two cases:
+///
+/// * equal segment counts: the landed rule, where the edge-kind sequence and
+///   the arc parameter directions must match exactly (the landed 1:1
+///   correspondence); this keeps every already-matched stack bit-identical;
+/// * unequal segment counts: LP-LOFT-MATCH-1, where the exact common
+///   substation (the union of the station join parameters) subdivides every
+///   station so the refined segments correspond 1:1. The landed trig-atom
+///   engine integrates any line/arc pair exactly, so the edge kinds need not
+///   match after refinement.
+///
+/// A stack mixing a polygon or ellipse station with line+arc stations still
+/// refuses typed. Anything else is `LoftSectionMismatch`.
 fn loft_match_guard(loops: &[ProfileLoop]) -> Result<(), LoftRefusal> {
     if loops.is_empty() {
         return Err(LoftRefusal::LoftSectionMismatch);
@@ -5613,25 +5805,50 @@ fn loft_match_guard(loops: &[ProfileLoop]) -> Result<(), LoftRefusal> {
             }
         }
         LoopKind::Curved => {
+            // Every station must carry an exact line+arc segment list. A
+            // spline section carries `segments = None` and has no elementary
+            // line/arc substation: refuse here (the executor routes it to the
+            // certified smooth-spline carrier instead).
+            let counts: Vec<usize> = loops
+                .iter()
+                .map(|loop3| {
+                    if loop3.kind != LoopKind::Curved {
+                        return Err(LoftRefusal::LoftSectionMismatch);
+                    }
+                    let segs = loop3
+                        .segments
+                        .as_ref()
+                        .ok_or(LoftRefusal::LoftSectionMismatch)?;
+                    if segs.is_empty() || segs.iter().any(|seg| seg.kind() == SegKind::Ellipse) {
+                        return Err(LoftRefusal::LoftSectionMismatch);
+                    }
+                    Ok(segs.len())
+                })
+                .collect::<Result<_, _>>()?;
             let first = loops[0]
                 .segments
                 .as_ref()
                 .ok_or(LoftRefusal::LoftSectionMismatch)?;
-            let first_kinds = segment_kinds(first);
-            for loop3 in loops {
-                let segs = loop3
-                    .segments
-                    .as_ref()
-                    .ok_or(LoftRefusal::LoftSectionMismatch)?;
-                if loop3.kind != LoopKind::Curved || segment_kinds(segs) != first_kinds {
-                    return Err(LoftRefusal::LoftSectionMismatch);
-                }
-                for (sa, sb) in first.iter().zip(segs.iter()) {
-                    if sa.kind() != sb.kind() {
+            if counts.iter().all(|&count| count == counts[0]) {
+                // The landed equal-count rule: the 1:1 correspondence is by
+                // segment index, so the edge-kind sequence and the arc
+                // parameter directions must match exactly.
+                let first_kinds = segment_kinds(first);
+                for loop3 in loops {
+                    let segs = loop3
+                        .segments
+                        .as_ref()
+                        .ok_or(LoftRefusal::LoftSectionMismatch)?;
+                    if segment_kinds(segs) != first_kinds {
                         return Err(LoftRefusal::LoftSectionMismatch);
                     }
-                    if sa.kind() == SegKind::Arc && sa.arc_direction() != sb.arc_direction() {
-                        return Err(LoftRefusal::LoftSectionMismatch);
+                    for (sa, sb) in first.iter().zip(segs.iter()) {
+                        if sa.kind() == SegKind::Arc
+                            && sb.kind() == SegKind::Arc
+                            && sa.arc_direction() != sb.arc_direction()
+                        {
+                            return Err(LoftRefusal::LoftSectionMismatch);
+                        }
                     }
                 }
             }
@@ -5656,7 +5873,7 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
     if sections.len() < 2 {
         return Err(Refusal::Empty);
     }
-    let loops: Vec<ProfileLoop> = sections
+    let mut loops: Vec<ProfileLoop> = sections
         .iter()
         .map(|s| profile_loop(s))
         .collect::<Result<_, _>>()?;
@@ -5666,6 +5883,21 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
             "LoftSectionMismatch"
         )
     })?;
+    // LP-LOFT-MATCH-1: an unequal-count line+arc stack is refined to its exact
+    // common substation here, so every downstream arm (volume, seam, mesh)
+    // sees the matched 1:1 refined segments. An equal-count stack is returned
+    // unchanged (identity refinement, bit-identical).
+    if loops[0].kind == LoopKind::Curved {
+        let refined = refine_curved_loops(&loops).map_err(|_| {
+            envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                "LoftSectionMismatch"
+            )
+        })?;
+        for (loop3, segments) in loops.iter_mut().zip(refined) {
+            loop3.segments = Some(segments);
+        }
+    }
     Ok(LoftSections { loops })
 }
 
@@ -5872,8 +6104,18 @@ pub fn loft_pair_side_moment(a: &[ProfileEdge], b: &[ProfileEdge]) -> Result<f64
             "LoftSectionMismatch"
         )
     })?;
-    let sa = loops[0].segments.as_ref().ok_or(Refusal::Empty)?;
-    let sb = loops[1].segments.as_ref().ok_or(Refusal::Empty)?;
+    // LP-LOFT-MATCH-1: a line+arc pair with unequal segment counts is refined
+    // to the exact common substation before the per-segment integration.
+    let refined: Vec<Vec<LoftSegment>> = if loops[0].kind == LoopKind::Curved {
+        refine_curved_loops(&loops)?
+    } else {
+        loops
+            .iter()
+            .map(|loop3| loop3.segments.as_ref().cloned().ok_or(Refusal::Empty))
+            .collect::<Result<_, _>>()?
+    };
+    let sa = refined.first().ok_or(Refusal::Empty)?;
+    let sb = refined.get(1).ok_or(Refusal::Empty)?;
     if sa.len() != sb.len() {
         return Err(Refusal::Empty);
     }
@@ -5882,6 +6124,34 @@ pub fn loft_pair_side_moment(a: &[ProfileEdge], b: &[ProfileEdge]) -> Result<f64
         total += segment_pair_side_moment(sa[i], sb[i]);
     }
     Ok(total)
+}
+
+/// LP-LOFT-MATCH-1: the exact common substation of a loft section stack,
+/// exposed for the exactness fixture. A matched line+arc stack is refined to
+/// the union of the station join parameters; any other carrier returns its
+/// landed segments unchanged.
+#[allow(dead_code)]
+pub fn loft_refined_segments(
+    sections: &[Vec<ProfileEdge>],
+) -> Result<Vec<Vec<LoftSegment>>, Refusal> {
+    let loops: Vec<ProfileLoop> = sections
+        .iter()
+        .map(|section| profile_loop(section))
+        .collect::<Result<_, _>>()?;
+    loft_match_guard(&loops).map_err(|_| {
+        envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "LoftSectionMismatch"
+        )
+    })?;
+    if loops[0].kind == LoopKind::Curved {
+        refine_curved_loops(&loops)
+    } else {
+        loops
+            .iter()
+            .map(|loop3| loop3.segments.as_ref().cloned().ok_or(Refusal::Empty))
+            .collect()
+    }
 }
 
 /// LP-LOFT-CARRIER-1: the structural match check of a section stack, exposed so
