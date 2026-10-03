@@ -15401,6 +15401,26 @@ pub mod membership {
             RefCell::new(NetSubdivScratch::default());
     }
 
+    /// LP-ARM-BLOSSOM-1 Part B: the caller-reused scratch of the hot LOCAL-1
+    /// consult path (`control_range`, `derivative_range_*`, `density_interval`,
+    /// `restricted_patch_range`, `restricted_patch_hessian`). The restricted
+    /// child nets are copied into these buffers instead of a fresh heap `Vec`
+    /// per consult, so the ~2M memo consults on the f1/monocoque funnel
+    /// allocate nothing after warmup. Same values in the same order: the
+    /// outputs are bit-identical by construction.
+    #[derive(Default)]
+    struct ConsultScratch {
+        net: Vec<[f64; 3]>,
+        weights: Vec<f64>,
+        deriv: Vec<[f64; 3]>,
+    }
+
+    thread_local! {
+        /// LP-ARM-BLOSSOM-1 Part B: the per-thread restricted-consult scratch.
+        static CONSULT_SCRATCH: RefCell<ConsultScratch> =
+            RefCell::new(ConsultScratch::default());
+    }
+
     /// LP-FLUX-MEMO-2: [`blossom`] writing its de Casteljau work vectors through
     /// caller-owned `work`/`next` scratch. Same window order and same
     /// arithmetic, so the returned control point is bit-identical by
@@ -15411,7 +15431,22 @@ pub mod membership {
         work: &mut Vec<[f64; 3]>,
         next: &mut Vec<[f64; 3]>,
     ) -> [f64; 3] {
+        // LP-ARM-BLOSSOM-1 Part B: size BOTH de Casteljau buffers to the full
+        // control list before the alternating `swap`. The landed MEMO-2 scratch
+        // only ever grew `next` to `values.len() - 1`, so the buffer that the
+        // swap left in `work` re-grew on the following call's
+        // `extend_from_slice`/`push` -- a per-consult `Vec` allocation that the
+        // RIP sampler attributed to this function. Reserving `values.len()` on
+        // both buffers removes it after one warmup growth. Capacities only, no
+        // arithmetic: the returned control point is bit-identical.
         work.clear();
+        if work.capacity() < values.len() {
+            work.reserve(values.len());
+        }
+        next.clear();
+        if next.capacity() < values.len() {
+            next.reserve(values.len());
+        }
         work.extend_from_slice(values);
         for &t in params {
             if work.len() < 2 {
@@ -15436,6 +15471,13 @@ pub mod membership {
     /// parameters `params` (`params.len() == values.len() - 1`), by the
     /// de Casteljau scheme. The result is the sub-patch control point over the
     /// blossom's parameter multiset.
+    ///
+    /// COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): it constructs fresh
+    /// `work`/`next` `Vec`s per call, so it survives only as a cold/one-shot and
+    /// test reference. The hot consult path threads the caller-owned
+    /// `work`/`next` scratch through [`blossom_into`] inside
+    /// [`sub_net_into_scratch`].
+    #[allow(dead_code)]
     fn blossom(values: &[[f64; 3]], params: &[f64]) -> [f64; 3] {
         let mut work: Vec<[f64; 3]> = Vec::new();
         let mut next: Vec<[f64; 3]> = Vec::new();
@@ -15528,6 +15570,10 @@ pub mod membership {
     /// The exact child control net of `patch` over the parameter `cell`
     /// (method item 1: "subdivide the patch domain into cells; exact child
     /// control nets"). Row-major `rows x cols`.
+    ///
+    /// COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): a fresh output `Vec`
+    /// per call. Hot callers use [`sub_net_into`]/[`CONSULT_SCRATCH`]; this
+    /// wrapper survives for cold/one-shot and test callers only.
     pub fn sub_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {
         let mut out = Vec::new();
         sub_net_into(patch, cell, &mut out);
@@ -15582,6 +15628,10 @@ pub mod membership {
     /// The exact child weight control net of `patch` over `cell`: the same de
     /// Casteljau subdivision applied to the scalar weight channel (the
     /// homogeneous placement/subdivision the FHC-G1 rational arm requires).
+    ///
+    /// COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): a fresh output `Vec`
+    /// per call. Hot callers use [`sub_weight_net_into`]; this wrapper survives
+    /// for cold/one-shot and test callers only.
     pub fn sub_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
         let mut out = Vec::new();
         sub_weight_net_into(patch, cell, &mut out);
@@ -15600,6 +15650,10 @@ pub mod membership {
 
     /// The exact child weight control net over `cell` (the parent net for the
     /// unit cell).
+    ///
+    /// COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): a fresh output `Vec`
+    /// per call. Hot callers use [`child_weight_net_into`]/[`CONSULT_SCRATCH`];
+    /// this wrapper survives for cold/one-shot and test callers only.
     pub fn child_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
         let mut out = Vec::new();
         child_weight_net_into(patch, cell, &mut out);
@@ -16357,6 +16411,12 @@ pub mod membership {
 
     /// The exact child patch over `cell` (the parent itself for the unit
     /// square), preserving the homogeneous planarity of the parent.
+    ///
+    /// COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): its callers (the
+    /// planar-flux router and the collapsed-fan apex path) consume an owned
+    /// `Patch`, not a borrowed net, so it is deliberately outside the
+    /// `CONSULT_SCRATCH` consult path and clones/allocates per call. It is not
+    /// reachable from `run_pair_census`.
     fn child_patch(patch: &Patch, cell: &ParamCell) -> Patch {
         if cell.u_lo == 0.0 && cell.u_hi == 1.0 && cell.v_lo == 0.0 && cell.v_hi == 1.0 {
             return patch.clone();
@@ -18321,37 +18381,69 @@ pub mod membership {
         });
     }
 
-    /// LP-FLUX-MEMO-1: the stored numerator of `key`, if present.
+    /// LP-ARM-BLOSSOM-1 Part B: copies the stored numerator of `key` into the
+    /// caller-owned `out` (capacity reused, no clone). `true` on a hit.
+    fn net_memo_lookup_numerator_into(key: &NetMemoKey, out: &mut Vec<[f64; 3]>) -> bool {
+        ACTIVE_NET_MEMO.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .and_then(|memo| memo.entries.get(key))
+                .and_then(|entry| entry.numerator.as_ref())
+                .map(|stored| {
+                    out.clear();
+                    out.extend_from_slice(stored);
+                })
+                .is_some()
+        })
+    }
+
+    /// LP-ARM-BLOSSOM-1 Part B: copies the stored weight net of `key` into the
+    /// caller-owned `out` (capacity reused, no clone). `true` on a hit.
+    fn net_memo_lookup_weights_into(key: &NetMemoKey, out: &mut Vec<f64>) -> bool {
+        ACTIVE_NET_MEMO.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .and_then(|memo| memo.entries.get(key))
+                .and_then(|entry| entry.weights.as_ref())
+                .map(|stored| {
+                    out.clear();
+                    out.extend_from_slice(stored);
+                })
+                .is_some()
+        })
+    }
+
+    /// LP-FLUX-MEMO-1 COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): the
+    /// stored numerator of `key` cloned into a fresh `Vec`. Kept for cold and
+    /// test callers only; the hot consult path uses
+    /// [`net_memo_lookup_numerator_into`].
+    #[allow(dead_code)]
     fn net_memo_lookup_numerator(key: &NetMemoKey) -> Option<Vec<[f64; 3]>> {
-        ACTIVE_NET_MEMO.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .and_then(|memo| memo.entries.get(key))
-                .and_then(|entry| entry.numerator.clone())
-        })
+        let mut out = Vec::new();
+        net_memo_lookup_numerator_into(key, &mut out).then_some(out)
     }
 
-    /// LP-FLUX-MEMO-1: the stored weight net of `key`, if present.
+    /// LP-FLUX-MEMO-1 COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): the
+    /// stored weight net of `key` cloned into a fresh `Vec`.
+    #[allow(dead_code)]
     fn net_memo_lookup_weights(key: &NetMemoKey) -> Option<Vec<f64>> {
-        ACTIVE_NET_MEMO.with(|slot| {
-            slot.borrow()
-                .as_ref()
-                .and_then(|memo| memo.entries.get(key))
-                .and_then(|entry| entry.weights.clone())
-        })
+        let mut out = Vec::new();
+        net_memo_lookup_weights_into(key, &mut out).then_some(out)
     }
 
-    /// LP-FLUX-MEMO-2: on a numerator miss, fills the entry's own storage
-    /// through [`sub_net_into`] (reusing capacity when the entry already
-    /// existed) and returns a clone for API stability. `None` when the store was
-    /// refused by the entry cap, so the caller computes directly.
-    fn net_memo_fill_numerator(
+    /// LP-ARM-BLOSSOM-1 Part B: on a numerator miss, fills the entry's own
+    /// storage through [`sub_net_into`] (reusing capacity when the entry already
+    /// existed) and copies it into the caller-owned `out` (capacity reused, no
+    /// clone). `false` when the store was refused by the entry cap or no memo is
+    /// active, so the caller computes directly.
+    fn net_memo_fill_numerator_into(
         key: NetMemoKey,
         patch: &Patch,
         cell: &ParamCell,
-    ) -> Option<Vec<[f64; 3]>> {
+        out: &mut Vec<[f64; 3]>,
+    ) -> bool {
         let cap = net_memo_cap();
-        let mut result = None;
+        let mut filled = false;
         let mut created = false;
         let mut capped = false;
         ACTIVE_NET_MEMO.with(|slot| {
@@ -18362,11 +18454,14 @@ pub mod membership {
             if let Some(entry) = memo.entries.get_mut(&key) {
                 let buffer = entry.numerator.get_or_insert_with(Vec::new);
                 sub_net_into(patch, cell, buffer);
-                result = entry.numerator.clone();
+                out.clear();
+                out.extend_from_slice(buffer);
+                filled = true;
             } else if memo.entries.len() < cap {
                 let mut buffer = Vec::new();
                 sub_net_into(patch, cell, &mut buffer);
-                let stored = buffer.clone();
+                out.clear();
+                out.extend_from_slice(&buffer);
                 memo.entries.insert(
                     key,
                     NetMemoEntry {
@@ -18375,7 +18470,7 @@ pub mod membership {
                     },
                 );
                 created = true;
-                result = Some(stored);
+                filled = true;
             } else {
                 capped = true;
             }
@@ -18386,14 +18481,31 @@ pub mod membership {
         if capped {
             net_memo_record_capped();
         }
-        result
+        filled
     }
 
-    /// LP-FLUX-MEMO-2: the weight-channel analogue of
-    /// [`net_memo_fill_numerator`], through [`sub_weight_net_into`].
-    fn net_memo_fill_weights(key: NetMemoKey, patch: &Patch, cell: &ParamCell) -> Option<Vec<f64>> {
+    /// LP-FLUX-MEMO-2 COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B):
+    /// `Some(clone)` for API stability, used only by cold/test callers.
+    #[allow(dead_code)]
+    fn net_memo_fill_numerator(
+        key: NetMemoKey,
+        patch: &Patch,
+        cell: &ParamCell,
+    ) -> Option<Vec<[f64; 3]>> {
+        let mut out = Vec::new();
+        net_memo_fill_numerator_into(key, patch, cell, &mut out).then_some(out)
+    }
+
+    /// LP-ARM-BLOSSOM-1 Part B: the weight-channel analogue of
+    /// [`net_memo_fill_numerator_into`], through [`sub_weight_net_into`].
+    fn net_memo_fill_weights_into(
+        key: NetMemoKey,
+        patch: &Patch,
+        cell: &ParamCell,
+        out: &mut Vec<f64>,
+    ) -> bool {
         let cap = net_memo_cap();
-        let mut result = None;
+        let mut filled = false;
         let mut created = false;
         let mut capped = false;
         ACTIVE_NET_MEMO.with(|slot| {
@@ -18404,11 +18516,14 @@ pub mod membership {
             if let Some(entry) = memo.entries.get_mut(&key) {
                 let buffer = entry.weights.get_or_insert_with(Vec::new);
                 sub_weight_net_into(patch, cell, buffer);
-                result = entry.weights.clone();
+                out.clear();
+                out.extend_from_slice(buffer);
+                filled = true;
             } else if memo.entries.len() < cap {
                 let mut buffer = Vec::new();
                 sub_weight_net_into(patch, cell, &mut buffer);
-                let stored = buffer.clone();
+                out.clear();
+                out.extend_from_slice(&buffer);
                 memo.entries.insert(
                     key,
                     NetMemoEntry {
@@ -18417,7 +18532,7 @@ pub mod membership {
                     },
                 );
                 created = true;
-                result = Some(stored);
+                filled = true;
             } else {
                 capped = true;
             }
@@ -18428,7 +18543,15 @@ pub mod membership {
         if capped {
             net_memo_record_capped();
         }
-        result
+        filled
+    }
+
+    /// LP-FLUX-MEMO-2 COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): the
+    /// weight-channel clone, used only by cold/test callers.
+    #[allow(dead_code)]
+    fn net_memo_fill_weights(key: NetMemoKey, patch: &Patch, cell: &ParamCell) -> Option<Vec<f64>> {
+        let mut out = Vec::new();
+        net_memo_fill_weights_into(key, patch, cell, &mut out).then_some(out)
     }
 
     /// LP-FLUX-MEMO-1: the unit-square predicate shared by the memo wrappers.
@@ -18440,43 +18563,70 @@ pub mod membership {
     /// keeps its landed root clone (and is not memoized); every other cell is
     /// keyed by `(patch, cell)` bits. With no memo active or the off switch
     /// cleared this is the unchanged direct `sub_net`.
-    fn memo_child_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {
+    /// LP-ARM-BLOSSOM-1 Part B: [`memo_child_net`] into caller-owned `out`,
+    /// copying the memo's stored net (capacity reused, no clone). Same hit/miss
+    /// accounting, same values in the same order.
+    fn memo_child_net_into(patch: &Patch, cell: &ParamCell, out: &mut Vec<[f64; 3]>) {
         if is_unit_cell(cell) {
-            return patch.data.clone();
+            out.clear();
+            out.extend_from_slice(&patch.data);
+            return;
         }
         if !net_memo_enabled() || !net_memo_active() {
-            return sub_net(patch, cell);
+            sub_net_into(patch, cell, out);
+            return;
         }
         let key = NetMemoKey::of(patch, cell);
-        if let Some(net) = net_memo_lookup_numerator(&key) {
+        if net_memo_lookup_numerator_into(&key, out) {
             net_memo_record_hit();
-            return net;
+            return;
         }
         net_memo_record_miss();
-        match net_memo_fill_numerator(key, patch, cell) {
-            Some(net) => net,
-            None => sub_net(patch, cell),
+        if !net_memo_fill_numerator_into(key, patch, cell, out) {
+            sub_net_into(patch, cell, out);
         }
     }
 
+    /// COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): a fresh `Vec` per
+    /// call, kept for cold/test callers only.
+    #[allow(dead_code)]
+    fn memo_child_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {
+        let mut out = Vec::new();
+        memo_child_net_into(patch, cell, &mut out);
+        out
+    }
+
     /// LP-FLUX-MEMO-1: [`child_weight_net`] through the active memo.
-    fn memo_child_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
+    /// LP-ARM-BLOSSOM-1 Part B: [`memo_child_weight_net`] into caller-owned
+    /// `out`, copying the memo's stored weight net (capacity reused, no clone).
+    fn memo_child_weight_net_into(patch: &Patch, cell: &ParamCell, out: &mut Vec<f64>) {
         if is_unit_cell(cell) {
-            return patch.weights.clone();
+            out.clear();
+            out.extend_from_slice(&patch.weights);
+            return;
         }
         if !net_memo_enabled() || !net_memo_active() {
-            return sub_weight_net(patch, cell);
+            sub_weight_net_into(patch, cell, out);
+            return;
         }
         let key = NetMemoKey::of(patch, cell);
-        if let Some(weights) = net_memo_lookup_weights(&key) {
+        if net_memo_lookup_weights_into(&key, out) {
             net_memo_record_hit();
-            return weights;
+            return;
         }
         net_memo_record_miss();
-        match net_memo_fill_weights(key, patch, cell) {
-            Some(weights) => weights,
-            None => sub_weight_net(patch, cell),
+        if !net_memo_fill_weights_into(key, patch, cell, out) {
+            sub_weight_net_into(patch, cell, out);
         }
+    }
+
+    /// COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): a fresh `Vec` per
+    /// call, kept for cold/test callers only.
+    #[allow(dead_code)]
+    fn memo_child_weight_net(patch: &Patch, cell: &ParamCell) -> Vec<f64> {
+        let mut out = Vec::new();
+        memo_child_weight_net_into(patch, cell, &mut out);
+        out
     }
 
     /// LP-FLUX-MEMO-1: renders the memo counters as the `net_memo_diag` trace
@@ -18600,15 +18750,32 @@ pub mod membership {
         super::look_trace(&format_cand_inherit_diag(&cand_inherit_census()));
     }
 
+    /// LP-ARM-BLOSSOM-1 Part B: [`child_net`] into caller-owned `out`, which
+    /// reuses its capacity across calls (allocation-free after warmup after the
+    /// call the unit cell clones nothing fresh). Same controls in the same
+    /// order, so the output is bit-identical to [`child_net`].
+    fn child_net_into(patch: &Patch, cell: &ParamCell, out: &mut Vec<[f64; 3]>) {
+        if cell.u_lo == 0.0 && cell.u_hi == 1.0 && cell.v_lo == 0.0 && cell.v_hi == 1.0 {
+            out.clear();
+            out.extend_from_slice(&patch.data);
+        } else {
+            sub_net_into(patch, cell, out);
+        }
+    }
+
     /// The exact child control net of `patch` over `cell` (the parent net for
     /// the unit cell). The Bernstein convex-hull property makes its component
     /// hull the tight certified enclosure of the patch image over the cell.
+    ///
+    /// COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): it allocates a fresh
+    /// output `Vec` per call, so it survives only for cold/one-shot and test
+    /// callers. The hot LOCAL-1 consult path threads
+    /// [`child_net_into`]/[`CONSULT_SCRATCH`] instead.
+    #[allow(dead_code)]
     fn child_net(patch: &Patch, cell: &ParamCell) -> Vec<[f64; 3]> {
-        if cell.u_lo == 0.0 && cell.u_hi == 1.0 && cell.v_lo == 0.0 && cell.v_hi == 1.0 {
-            patch.data.clone()
-        } else {
-            sub_net(patch, cell)
-        }
+        let mut out = Vec::new();
+        child_net_into(patch, cell, &mut out);
+        out
     }
 
     /// The component hull of a control net.
@@ -18663,69 +18830,85 @@ pub mod membership {
             return control_hull_of_patch(patch);
         }
         if patch.unit_weight() {
-            return hull_of(&memo_child_net(patch, cell));
+            return CONSULT_SCRATCH.with(|slot| {
+                let mut scratch = slot.borrow_mut();
+                memo_child_net_into(patch, cell, &mut scratch.net);
+                hull_of(&scratch.net)
+            });
         }
-        let num = memo_child_net(patch, cell);
-        let w = memo_child_weight_net(patch, cell);
-        let mut lo = [f64::INFINITY; 3];
-        let mut hi = [f64::NEG_INFINITY; 3];
-        for (index, p) in num.iter().enumerate() {
-            let Some(wi) = w.get(index).copied() else {
-                continue;
-            };
-            if wi == 0.0 || !wi.is_finite() {
-                continue;
+        CONSULT_SCRATCH.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let ConsultScratch { net, weights, .. } = &mut *slot;
+            memo_child_net_into(patch, cell, net);
+            memo_child_weight_net_into(patch, cell, weights);
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for (index, p) in net.iter().enumerate() {
+                let Some(wi) = weights.get(index).copied() else {
+                    continue;
+                };
+                if wi == 0.0 || !wi.is_finite() {
+                    continue;
+                }
+                for axis in 0..3 {
+                    let value = p[axis] / wi;
+                    lo[axis] = lo[axis].min(value);
+                    hi[axis] = hi[axis].max(value);
+                }
             }
-            for axis in 0..3 {
-                let value = p[axis] / wi;
-                lo[axis] = lo[axis].min(value);
-                hi[axis] = hi[axis].max(value);
-            }
-        }
-        (lo, hi)
+            (lo, hi)
+        })
     }
 
     /// The tight control-hull enclosure of `P_u` over `cell` (the derivative
     /// control net of the exact child net).
     fn derivative_range_u(patch: &Patch, cell: &ParamCell) -> ([f64; 3], [f64; 3]) {
-        let net = memo_child_net(patch, cell);
         let rows = patch.rows;
         let cols = patch.cols;
         let factor = (rows - 1) as f64;
-        let mut deriv = Vec::with_capacity(rows.saturating_sub(1) * cols);
-        for i in 0..(rows - 1) {
-            for j in 0..cols {
-                let a = net.get(i * cols + j).copied().unwrap_or([0.0; 3]);
-                let b = net.get((i + 1) * cols + j).copied().unwrap_or([0.0; 3]);
-                deriv.push([
-                    factor * (b[0] - a[0]),
-                    factor * (b[1] - a[1]),
-                    factor * (b[2] - a[2]),
-                ]);
+        CONSULT_SCRATCH.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let ConsultScratch { net, deriv, .. } = &mut *slot;
+            memo_child_net_into(patch, cell, net);
+            deriv.clear();
+            for i in 0..(rows - 1) {
+                for j in 0..cols {
+                    let a = net.get(i * cols + j).copied().unwrap_or([0.0; 3]);
+                    let b = net.get((i + 1) * cols + j).copied().unwrap_or([0.0; 3]);
+                    deriv.push([
+                        factor * (b[0] - a[0]),
+                        factor * (b[1] - a[1]),
+                        factor * (b[2] - a[2]),
+                    ]);
+                }
             }
-        }
-        hull_of(&deriv)
+            hull_of(deriv)
+        })
     }
 
     /// The tight control-hull enclosure of `P_v` over `cell`.
     fn derivative_range_v(patch: &Patch, cell: &ParamCell) -> ([f64; 3], [f64; 3]) {
-        let net = memo_child_net(patch, cell);
         let rows = patch.rows;
         let cols = patch.cols;
         let factor = (cols - 1) as f64;
-        let mut deriv = Vec::with_capacity(rows * cols.saturating_sub(1));
-        for i in 0..rows {
-            for j in 0..(cols - 1) {
-                let a = net.get(i * cols + j).copied().unwrap_or([0.0; 3]);
-                let b = net.get(i * cols + (j + 1)).copied().unwrap_or([0.0; 3]);
-                deriv.push([
-                    factor * (b[0] - a[0]),
-                    factor * (b[1] - a[1]),
-                    factor * (b[2] - a[2]),
-                ]);
+        CONSULT_SCRATCH.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let ConsultScratch { net, deriv, .. } = &mut *slot;
+            memo_child_net_into(patch, cell, net);
+            deriv.clear();
+            for i in 0..rows {
+                for j in 0..(cols - 1) {
+                    let a = net.get(i * cols + j).copied().unwrap_or([0.0; 3]);
+                    let b = net.get(i * cols + (j + 1)).copied().unwrap_or([0.0; 3]);
+                    deriv.push([
+                        factor * (b[0] - a[0]),
+                        factor * (b[1] - a[1]),
+                        factor * (b[2] - a[2]),
+                    ]);
+                }
             }
-        }
-        hull_of(&deriv)
+            hull_of(deriv)
+        })
     }
 
     /// The interval enclosure of the oriented density `g = (1/3) P . (P_u x P_v)`
@@ -18737,8 +18920,11 @@ pub mod membership {
     /// cube. The derivatives are taken with respect to the child's own unit
     /// parameters.
     pub fn density_interval(patch: &Patch, cell: &ParamCell) -> Iv {
-        let net = memo_child_net(patch, cell);
-        let (plo, phi) = hull_of(&net);
+        let (plo, phi) = CONSULT_SCRATCH.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            memo_child_net_into(patch, cell, &mut slot.net);
+            hull_of(&slot.net)
+        });
         let (dulo, duhi) = derivative_range_u(patch, cell);
         let (dvlo, dvhi) = derivative_range_v(patch, cell);
         let p = [
@@ -18787,13 +18973,17 @@ pub mod membership {
         if patch.unit_weight() {
             return base;
         }
-        let w = memo_child_weight_net(patch, cell);
-        let mut w_lo = f64::INFINITY;
-        let mut w_hi = f64::NEG_INFINITY;
-        for &value in &w {
-            w_lo = w_lo.min(value);
-            w_hi = w_hi.max(value);
-        }
+        let (w_lo, w_hi) = CONSULT_SCRATCH.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            memo_child_weight_net_into(patch, cell, &mut slot.weights);
+            let mut w_lo = f64::INFINITY;
+            let mut w_hi = f64::NEG_INFINITY;
+            for &value in &slot.weights {
+                w_lo = w_lo.min(value);
+                w_hi = w_hi.max(value);
+            }
+            (w_lo, w_hi)
+        });
         if w_lo <= 0.0 {
             return Iv {
                 lo: f64::NEG_INFINITY,
@@ -25074,11 +25264,15 @@ pub mod membership {
         let cell = outward_cell(u, v);
         let levels = restrict_levels(patch.rows, patch.cols);
         if !patch.unit_weight() {
-            let w = child_weight_net(patch, &cell);
             let mw = patch.weights.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
             let eps_w = extraction_epsilon(levels, mw);
-            let wmin = w.iter().copied().fold(f64::INFINITY, f64::min);
-            if !(wmin - eps_w > 0.0) {
+            let positive = CONSULT_SCRATCH.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                child_weight_net_into(patch, &cell, &mut slot.weights);
+                let wmin = slot.weights.iter().copied().fold(f64::INFINITY, f64::min);
+                wmin - eps_w > 0.0
+            });
+            if !positive {
                 return ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
             }
             // The rational tightening is the landed cleared route; return the
@@ -25250,10 +25444,15 @@ pub mod membership {
         census_patch(patch);
         let rows = patch.rows;
         let cols = patch.cols;
-        let net = child_net(patch, &cell);
-        let (uulo, uuhi) = second_difference_range(&net, rows, cols, 0);
-        let (uvlo, uvhi) = second_difference_range(&net, rows, cols, 1);
-        let (vvlo, vvhi) = second_difference_range(&net, rows, cols, 2);
+        let ((uulo, uuhi), (uvlo, uvhi), (vvlo, vvhi)) = CONSULT_SCRATCH.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            child_net_into(patch, &cell, &mut slot.net);
+            (
+                second_difference_range(&slot.net, rows, cols, 0),
+                second_difference_range(&slot.net, rows, cols, 1),
+                second_difference_range(&slot.net, rows, cols, 2),
+            )
+        });
         let p = rows.saturating_sub(1) as f64;
         let q = cols.saturating_sub(1) as f64;
         let levels = restrict_levels(rows, cols);
@@ -31291,6 +31490,34 @@ pub fn bd_glb(
         .map_err(|e| PyRuntimeError::new_err(format!("glb serialization failed: {e}"))),
         Err(refusal) => Err(refusal_to_pyerr(py, &refusal)),
     }
+}
+
+/// LP-ARM-BLOSSOM-1 Part A: the pyo3 export of the landed flux-arm producer
+/// knob. A pure re-export of `membership::set_flux_arm_enabled`, so the corpus
+/// census can arm the A4W producer from `door.py` (`LOOK_FLUX_ARM=1`) without
+/// a Rust rebuild. Unset keeps the landed disarmed-by-default behavior.
+#[pyfunction]
+#[pyo3(name = "set_flux_arm_enabled")]
+pub fn py_set_flux_arm_enabled(enabled: bool) {
+    self::membership::set_flux_arm_enabled(enabled);
+}
+
+/// LP-ARM-BLOSSOM-1 Part A: the pyo3 export of the run's arm-producer census
+/// as a plain dict (the falsifying counters of `flux_arm_diag` plus the
+/// q-side cover-build count). A pure re-export of the landed internals.
+#[pyfunction]
+#[pyo3(name = "flux_arm_census")]
+pub fn py_flux_arm_census(py: Python<'_>) -> PyResult<Py<pyo3::types::PyDict>> {
+    let census = self::membership::flux_arm_census();
+    let q_cover_builds = self::membership::flux_arm_q_cover_builds();
+    let dict = pyo3::types::PyDict::new(py);
+    dict.set_item("arm_tasks_consulted", census.tasks_consulted)?;
+    dict.set_item("arm_samples", census.samples)?;
+    dict.set_item("arm_consults_refused", census.consults_refused)?;
+    dict.set_item("arm_producer_us", census.producer_us)?;
+    dict.set_item("arm_stale_forces", census.stale_forces)?;
+    dict.set_item("arm_q_cover_builds", q_cover_builds)?;
+    Ok(dict.unbind())
 }
 
 /// Maps a typed kernel refusal to the mapped Python exception (the landed

@@ -93,6 +93,13 @@ def install_truck_alias():
     import truck123d
 
     _T123D = truck123d
+    # LP-ARM-BLOSSOM-1 Part A: the flux-arm census knob. `LOOK_FLUX_ARM=1`
+    # arms the A4W contact-arc producer through the pyo3 re-export BEFORE the
+    # measurement entry runs; unset (or any other value) leaves the landed
+    # disarmed default byte-identical. The census driver runs the row twice
+    # (armed + unarmed) and records `flux_arm_census()` for both.
+    if os.environ.get("LOOK_FLUX_ARM", "") not in ("", "0"):
+        truck123d.set_flux_arm_enabled(True)
     cadgen = types.ModuleType("cadgen")
     bd = _build_truck_module()
     cadgen.build123d = bd
