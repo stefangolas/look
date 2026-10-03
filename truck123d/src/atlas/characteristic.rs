@@ -2404,6 +2404,7 @@ fn box_around_unclipped(point: &Point4, radius: f64) -> Box4 {
 fn note_trace_exit_unresolved(census: &mut SeedCensus, reason: super::ExitSealReason, site: &str) {
     census.trace_exit_unresolved += 1;
     census.exit_seal_reasons.record(reason.code());
+    record_exit_seal_site(site);
     if seed_probe_diag_enabled() {
         eprintln!("exit_seal_diag reason={} site={}", reason.code(), site);
     }
@@ -2491,7 +2492,12 @@ fn trace_exit_route<P: CharacteristicPair>(
     let traced = super::continue_trace_leaf(pair, seed.point, cell, &continuation);
     if traced.unresolved || traced.exits.len() < 2 {
         let (reason, site) = if traced.unresolved {
-            (traced.reason, "continue_trace_leaf")
+            let site = if traced.site.is_empty() {
+                "continue_trace_leaf"
+            } else {
+                traced.site
+            };
+            (traced.reason, site)
         } else {
             (super::ExitSealReason::OrderingEmpty, "exits_lt_2")
         };
@@ -3098,7 +3104,9 @@ pub const EXIT_SEAL_SLUGS: [&str; 6] = [
 /// LP-TRACE-EXIT-2: the order-stable per-reason histogram over the trace-exit
 /// route's unresolved seal sites. A `Copy` fixed array (the slug set is closed),
 /// so [`SeedCensus`] keeps its `Copy` shape and the mirror into the door census
-/// is a componentwise additive fold.
+/// is a componentwise additive fold. LP-TRACE-EXIT-3 mirrors the *sites* into a
+/// thread-local [`ExitSealSiteCensus`] (the landed `EnvelopeCensus` pattern), so
+/// the reason histogram stays `Copy` while the dominant site is still named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ExitSealHistogram {
     counts: [usize; EXIT_SEAL_SLUGS.len()],
@@ -3143,6 +3151,51 @@ impl ExitSealHistogram {
             .collect::<Vec<_>>()
             .join(",")
     }
+}
+
+/// LP-TRACE-EXIT-3: the per-site histogram of the trace-exit route's unresolved
+/// seal sites. This is the landed `EnvelopeCensus` sites-map pattern: a
+/// thread-local census with a `sites: BTreeMap<String, u64>`, `Serialize` +
+/// `PartialEq`, recorded at every increment site (through
+/// [`note_trace_exit_unresolved`]) and folded into the door census. It is a
+/// `BTreeMap`, so it cannot live in the `Copy` [`SeedCensus`]; the thread-local
+/// keeps the seed census's `Copy` shape and the observable per-site attribution
+/// identical.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ExitSealSiteCensus {
+    /// The per-site counts, stable order (BTreeMap), merged componentwise.
+    #[serde(default)]
+    pub sites: std::collections::BTreeMap<String, u64>,
+}
+
+thread_local! {
+    /// LP-TRACE-EXIT-3: the current thread's per-site exit-seal census.
+    static EXIT_SEAL_SITE_CENSUS: std::cell::RefCell<ExitSealSiteCensus> =
+        std::cell::RefCell::new(ExitSealSiteCensus::default());
+}
+
+/// LP-TRACE-EXIT-3: records one unresolved seal `site` into the thread-local
+/// census (the `EnvelopeCensus::record_envelope_refusal` pattern).
+pub fn record_exit_seal_site(site: &str) {
+    EXIT_SEAL_SITE_CENSUS.with(|cell| {
+        *cell.borrow_mut().sites.entry(site.to_string()).or_insert(0) += 1;
+    });
+}
+
+/// LP-TRACE-EXIT-3: the current thread's per-site census snapshot.
+pub fn exit_seal_site_census() -> ExitSealSiteCensus {
+    EXIT_SEAL_SITE_CENSUS.with(|cell| cell.borrow().clone())
+}
+
+/// LP-TRACE-EXIT-3: drains the current thread's per-site counts (the per-pair
+/// snapshot seam; the next pair starts from an empty map).
+pub fn take_exit_seal_sites() -> std::collections::BTreeMap<String, u64> {
+    EXIT_SEAL_SITE_CENSUS.with(|cell| std::mem::take(&mut cell.borrow_mut().sites))
+}
+
+/// LP-TRACE-EXIT-3: resets the current thread's per-site census (tests/reuse).
+pub fn reset_exit_seal_site_census() {
+    EXIT_SEAL_SITE_CENSUS.with(|cell| *cell.borrow_mut() = ExitSealSiteCensus::default());
 }
 
 /// LP-SEED-DOMAIN-WIRING: the pair-level refusal of the leaf-domain seed stage

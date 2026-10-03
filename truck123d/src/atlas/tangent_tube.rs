@@ -1045,6 +1045,11 @@ pub struct LeafTraceOutcome {
     /// `trace_exit_unresolved` reason class). [`ExitSealReason::None`] when
     /// every attempted crossing sealed.
     pub reason: ExitSealReason,
+    /// LP-TRACE-EXIT-3: the stable site tag of the first failed seal (the
+    /// `exit_seal_diag` site vocabulary: `cofactor_tangent_seed`,
+    /// `rank_deficient`, `cofactor_tangent_anchor`, `bisect_exit_in`). Empty
+    /// when no seal failed (or when the caller supplies the ordering-empty tag).
+    pub site: &'static str,
 }
 
 /// The leaf-box exit face a reach crosses, if any: the landed [`exit_face`]
@@ -1125,6 +1130,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
     let Some(tau0) = cofactor_tangent(pair, seed) else {
         outcome.unresolved = true;
         outcome.reason = ExitSealReason::Other;
+        outcome.site = "cofactor_tangent_seed";
         return outcome;
     };
     for sign in [1.0_f64, -1.0] {
@@ -1144,9 +1150,20 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                         accepted = Some(slab);
                         break;
                     }
+                    // LP-TRACE-EXIT-3: a rank-deficient PREDICTOR is a detection
+                    // artifact, not a dead end. `certify_slab` evaluates the
+                    // Jacobian at `current + h tau`, which can leave the regular
+                    // manifold at a full step; shrinking the step walks the
+                    // predictor back toward the certified regular anchor. The
+                    // slab certificate is still required to accept, so
+                    // soundness is unchanged: a genuinely singular step keeps
+                    // shrinking and only refuses once it reaches `h_min`.
                     Err(SlabRejection::RankDeficient) => {
-                        rank_deficient = true;
-                        break;
+                        attempt *= config.slab.h_shrink;
+                        if !attempt.is_finite() || attempt < config.slab.h_min {
+                            rank_deficient = true;
+                            break;
+                        }
                     }
                     Err(_) => {
                         attempt *= config.slab.h_shrink;
@@ -1160,6 +1177,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                 outcome.unresolved = true;
                 if outcome.reason == ExitSealReason::None {
                     outcome.reason = ExitSealReason::Other;
+                    outcome.site = "rank_deficient";
                 }
                 break;
             }
@@ -1194,6 +1212,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                     outcome.unresolved = true;
                     if outcome.reason == ExitSealReason::None {
                         outcome.reason = seal_reason;
+                        outcome.site = "bisect_exit_in";
                     }
                 }
                 break;
@@ -1202,6 +1221,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                 outcome.unresolved = true;
                 if outcome.reason == ExitSealReason::None {
                     outcome.reason = ExitSealReason::Other;
+                    outcome.site = "cofactor_tangent_anchor";
                 }
                 break;
             };
