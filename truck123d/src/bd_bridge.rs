@@ -4093,6 +4093,115 @@ enum LoopKind {
     Curved,
 }
 
+/// The exact curve kind of one matched segment of a curved loft section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SegKind {
+    /// A straight edge.
+    Line,
+    /// A circular arc edge.
+    Arc,
+    /// A whole ellipse section (a single edge).
+    Ellipse,
+}
+
+/// One exact curve segment of a non-polygon loft section, parameterized by
+/// `t in [0, 1]` over its recorded endpoint range. The ruled-loft side moment
+/// between two matched segments is integrated in closed form from this data.
+#[derive(Debug, Clone, Copy)]
+enum LoftSegment {
+    /// A straight edge from `a` (`t = 0`) to `b` (`t = 1`).
+    Line { a: [f64; 3], b: [f64; 3] },
+    /// A circular arc `center + radius (cos(theta) u + sin(theta) v)` with
+    /// `theta = a0 + t (a1 - a0)`.
+    Arc {
+        center: [f64; 3],
+        radius: f64,
+        u: [f64; 3],
+        v: [f64; 3],
+        a0: f64,
+        a1: f64,
+    },
+    /// A whole ellipse `center + x_radius cos(theta) u + y_radius sin(theta) v`
+    /// with `theta = 2 pi t` (a single closed section edge).
+    Ellipse {
+        center: [f64; 3],
+        x_radius: f64,
+        y_radius: f64,
+        u: [f64; 3],
+        v: [f64; 3],
+    },
+}
+
+impl LoftSegment {
+    /// The segment's curve kind.
+    fn kind(self) -> SegKind {
+        match self {
+            LoftSegment::Line { .. } => SegKind::Line,
+            LoftSegment::Arc { .. } => SegKind::Arc,
+            LoftSegment::Ellipse { .. } => SegKind::Ellipse,
+        }
+    }
+
+    /// The orientation sign of an arc's angular span (`+1` CCW, `-1` CW); `0`
+    /// for the non-arc kinds. Corresponding arcs of a matched stack must share
+    /// this sign (the "matched parameter direction" check).
+    fn arc_direction(self) -> f64 {
+        match self {
+            LoftSegment::Arc { a0, a1, .. } => {
+                let span = a1 - a0;
+                if span > 0.0 {
+                    1.0
+                } else if span < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                }
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// The segment start point (`t = 0`).
+    fn start(self) -> [f64; 3] {
+        match self {
+            LoftSegment::Line { a, .. } => a,
+            LoftSegment::Arc {
+                center,
+                radius,
+                u,
+                v,
+                a0,
+                ..
+            } => arc_point(center, radius, u, v, a0),
+            LoftSegment::Ellipse {
+                center,
+                x_radius,
+                y_radius,
+                u,
+                v,
+            } => ellipse_point(center, x_radius, y_radius, u, v, 0.0),
+        }
+    }
+}
+
+/// The point of one ellipse at angle `theta`.
+fn ellipse_point(
+    center: [f64; 3],
+    x_radius: f64,
+    y_radius: f64,
+    u: [f64; 3],
+    v: [f64; 3],
+    theta: f64,
+) -> [f64; 3] {
+    let c = theta.cos();
+    let s = theta.sin();
+    [
+        center[0] + x_radius * c * u[0] + y_radius * s * v[0],
+        center[1] + x_radius * c * u[1] + y_radius * s * v[1],
+        center[2] + x_radius * c * u[2] + y_radius * s * v[2],
+    ]
+}
+
 /// A closed planar profile extracted from a recorded profile edge list: an
 /// all-line loop, an exact circle/ellipse section, or a line+arc loop.
 struct ProfileLoop {
@@ -4114,6 +4223,11 @@ struct ProfileLoop {
     bbox: [[f64; 3]; 2],
     /// The recorded loop kind (gates the exact loft arms).
     kind: LoopKind,
+    /// The exact per-edge curve segments of a curved (`line+arc`) section or
+    /// the single whole-ellipse segment of an ellipse section. `None` for a
+    /// polygon or circle section (whose exact carriers are already stored) and
+    /// for a spline loop (whose exact carrier is the polynomial-span arm).
+    segments: Option<Vec<LoftSegment>>,
 }
 
 /// The exact geometry of one recorded circle section: its centre, radius and
@@ -4443,6 +4557,7 @@ fn polygon_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         circle: None,
         bbox: [min, max],
         kind: LoopKind::Polygon,
+        segments: None,
     })
 }
 
@@ -4567,6 +4682,7 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     let mut scale = 0.0f64;
     let mut starts: Vec<[f64; 3]> = Vec::new();
     let mut ends: Vec<[f64; 3]> = Vec::new();
+    let mut loft_segments: Vec<LoftSegment> = Vec::new();
     for edge in profile {
         match edge {
             ProfileEdge::Line { a, b } => {
@@ -4576,6 +4692,7 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
                 starts.push(*a);
                 ends.push(*b);
                 verts.push(*a);
+                loft_segments.push(LoftSegment::Line { a: *a, b: *b });
                 let cross = v3_cross(*a, *b);
                 for axis in 0..3 {
                     area_vec[axis] += 0.5 * cross[axis];
@@ -4609,6 +4726,14 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
                 let end = arc_point(*center, *radius, u, v, b);
                 starts.push(start);
                 ends.push(end);
+                loft_segments.push(LoftSegment::Arc {
+                    center: *center,
+                    radius: *radius,
+                    u,
+                    v,
+                    a0: a,
+                    a1: b,
+                });
                 let contribution = arc_area_vector(*center, *radius, u, v, a, b);
                 for axis in 0..3 {
                     area_vec[axis] += contribution[axis];
@@ -4681,6 +4806,7 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         circle: None,
         bbox: [min, max],
         kind: LoopKind::Curved,
+        segments: Some(loft_segments),
     })
 }
 
@@ -4763,6 +4889,7 @@ fn spline_curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         circle: None,
         bbox,
         kind: LoopKind::Curved,
+        segments: None,
     })
 }
 
@@ -4800,6 +4927,7 @@ fn profile_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
             circle: Some(circle),
             bbox: [min, max],
             kind: LoopKind::Circle,
+            segments: None,
         });
     }
     // A single recorded ellipse edge is a whole section: the exact analytic
@@ -4828,6 +4956,13 @@ fn profile_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
             circle: None,
             bbox: ellipse_bbox(&ellipse),
             kind: LoopKind::Ellipse,
+            segments: Some(vec![LoftSegment::Ellipse {
+                center: ellipse.center,
+                x_radius: ellipse.x_radius,
+                y_radius: ellipse.y_radius,
+                u: ellipse.u,
+                v: ellipse.v,
+            }]),
         });
     }
     if profile.iter().any(|edge| {
@@ -5018,16 +5153,505 @@ fn side_patch_moment(a0: [f64; 3], a1: [f64; 3], b0: [f64; 3], b1: [f64; 3]) -> 
     acc / 12.0
 }
 
+// ---------------------------------------------------------------------------
+// LP-LOFT-CARRIER-1: the exact ruled-loft side moment for conic segments.
+//
+// The ruled patch between corresponding segments c0(t), c1(t) (t in [0, 1]) is
+// X(s, t) = (1 - s) c0(t) + s c1(t). With D = c1 - c0 its divergence-form side
+// moment is
+//   M = (1/3) int_0^1 [ c0.(c0' x D) + (1/2) c0.(D' x D) ] dt
+// (the D.(c0' x D) term vanishes identically). A line/arc/ellipse segment is a
+// finite sum of atoms `t^p cos(w t + phi)`, `t^p sin(w t + phi)` and `t^p`, so
+// the integrand is a finite sum of the same atoms with summed frequencies and
+// the integral is elementary. The engine expands and integrates those atoms in
+// closed form: no quadrature, no approximation.
+// ---------------------------------------------------------------------------
+
+/// One atom of the exact conic ruled-side integrand: `t^tp` (when `One`), or
+/// `t^tp` times `cos`/`sin` of `freq * t + phase`.
+#[derive(Clone, Copy)]
+enum TrigAtom {
+    One { tp: u32 },
+    Cos { tp: u32, freq: f64, phase: f64 },
+    Sin { tp: u32, freq: f64, phase: f64 },
+}
+
+impl TrigAtom {
+    fn tp(self) -> u32 {
+        match self {
+            TrigAtom::One { tp } | TrigAtom::Cos { tp, .. } | TrigAtom::Sin { tp, .. } => tp,
+        }
+    }
+}
+
+/// A scalar expression as a weighted sum of trig atoms.
+type TrigExpr = Vec<(f64, TrigAtom)>;
+
+/// A vector-valued expression (three scalar expressions).
+type VecExpr = [TrigExpr; 3];
+
+/// The product of two atoms, expanded by the product-to-sum identities.
+fn atom_mul(a: TrigAtom, b: TrigAtom) -> Vec<(f64, TrigAtom)> {
+    use TrigAtom::{Cos, One, Sin};
+    let tp = a.tp() + b.tp();
+    match (a, b) {
+        (One { .. }, One { .. }) => vec![(1.0, One { tp })],
+        (One { .. }, Cos { freq, phase, .. }) | (Cos { freq, phase, .. }, One { .. }) => {
+            vec![(1.0, Cos { tp, freq, phase })]
+        }
+        (One { .. }, Sin { freq, phase, .. }) | (Sin { freq, phase, .. }, One { .. }) => {
+            vec![(1.0, Sin { tp, freq, phase })]
+        }
+        (
+            Cos {
+                freq: w1,
+                phase: p1,
+                ..
+            },
+            Cos {
+                freq: w2,
+                phase: p2,
+                ..
+            },
+        ) => vec![
+            (
+                0.5,
+                Cos {
+                    tp,
+                    freq: w1 - w2,
+                    phase: p1 - p2,
+                },
+            ),
+            (
+                0.5,
+                Cos {
+                    tp,
+                    freq: w1 + w2,
+                    phase: p1 + p2,
+                },
+            ),
+        ],
+        (
+            Sin {
+                freq: w1,
+                phase: p1,
+                ..
+            },
+            Sin {
+                freq: w2,
+                phase: p2,
+                ..
+            },
+        ) => vec![
+            (
+                0.5,
+                Cos {
+                    tp,
+                    freq: w1 - w2,
+                    phase: p1 - p2,
+                },
+            ),
+            (
+                -0.5,
+                Cos {
+                    tp,
+                    freq: w1 + w2,
+                    phase: p1 + p2,
+                },
+            ),
+        ],
+        // sin(A) cos(B) = (1/2)[sin(A + B) + sin(A - B)].
+        (
+            Sin {
+                freq: w1,
+                phase: p1,
+                ..
+            },
+            Cos {
+                freq: w2,
+                phase: p2,
+                ..
+            },
+        ) => vec![
+            (
+                0.5,
+                Sin {
+                    tp,
+                    freq: w1 + w2,
+                    phase: p1 + p2,
+                },
+            ),
+            (
+                0.5,
+                Sin {
+                    tp,
+                    freq: w1 - w2,
+                    phase: p1 - p2,
+                },
+            ),
+        ],
+        // cos(A) sin(B) = (1/2)[sin(A + B) - sin(A - B)].
+        (
+            Cos {
+                freq: w1,
+                phase: p1,
+                ..
+            },
+            Sin {
+                freq: w2,
+                phase: p2,
+                ..
+            },
+        ) => vec![
+            (
+                0.5,
+                Sin {
+                    tp,
+                    freq: w1 + w2,
+                    phase: p1 + p2,
+                },
+            ),
+            (
+                -0.5,
+                Sin {
+                    tp,
+                    freq: w1 - w2,
+                    phase: p1 - p2,
+                },
+            ),
+        ],
+    }
+}
+
+fn expr_add(mut a: TrigExpr, b: TrigExpr) -> TrigExpr {
+    a.extend(b);
+    a
+}
+
+fn expr_neg(a: &TrigExpr) -> TrigExpr {
+    a.iter().map(|(c, at)| (-*c, *at)).collect()
+}
+
+fn expr_sub(a: &TrigExpr, b: &TrigExpr) -> TrigExpr {
+    expr_add(a.clone(), expr_neg(b))
+}
+
+fn expr_mul(a: &TrigExpr, b: &TrigExpr) -> TrigExpr {
+    let mut out = Vec::new();
+    for (ca, aa) in a {
+        for (cb, ab) in b {
+            for (c, at) in atom_mul(*aa, *ab) {
+                out.push((ca * cb * c, at));
+            }
+        }
+    }
+    out
+}
+
+fn vec_dot(a: &VecExpr, b: &VecExpr) -> TrigExpr {
+    let mut out: TrigExpr = Vec::new();
+    for i in 0..3 {
+        out = expr_add(out, expr_mul(&a[i], &b[i]));
+    }
+    out
+}
+
+fn vec_sub(a: &VecExpr, b: &VecExpr) -> VecExpr {
+    [
+        expr_sub(&a[0], &b[0]),
+        expr_sub(&a[1], &b[1]),
+        expr_sub(&a[2], &b[2]),
+    ]
+}
+
+fn vec_cross(a: &VecExpr, b: &VecExpr) -> VecExpr {
+    [
+        expr_sub(&expr_mul(&a[1], &b[2]), &expr_mul(&a[2], &b[1])),
+        expr_sub(&expr_mul(&a[2], &b[0]), &expr_mul(&a[0], &b[2])),
+        expr_sub(&expr_mul(&a[0], &b[1]), &expr_mul(&a[1], &b[0])),
+    ]
+}
+
+fn expr_push(e: &mut TrigExpr, c: f64, at: TrigAtom) {
+    if c != 0.0 {
+        e.push((c, at));
+    }
+}
+
+/// The antiderivative `int t^tp cos(w t + phi) dt` at `t`, by the exact
+/// integration-by-parts recurrence (`w != 0`).
+fn cos_antiderivative(tp: u32, w: f64, phi: f64, t: f64) -> f64 {
+    let th = w * t + phi;
+    let mut i_prev = th.sin() / w; // I_0
+    if tp == 0 {
+        return i_prev;
+    }
+    let mut j_prev = -th.cos() / w; // J_0 = int sin
+    for n in 1..=tp {
+        let tn = t.powi(n as i32);
+        let i_n = tn * th.sin() / w - (n as f64 / w) * j_prev;
+        let j_n = -tn * th.cos() / w + (n as f64 / w) * i_prev;
+        i_prev = i_n;
+        j_prev = j_n;
+    }
+    i_prev
+}
+
+/// The antiderivative `int t^tp sin(w t + phi) dt` at `t`, by the exact
+/// integration-by-parts recurrence (`w != 0`).
+fn sin_antiderivative(tp: u32, w: f64, phi: f64, t: f64) -> f64 {
+    let th = w * t + phi;
+    let mut j_prev = -th.cos() / w; // J_0
+    if tp == 0 {
+        return j_prev;
+    }
+    let mut i_prev = th.sin() / w; // I_0
+    for n in 1..=tp {
+        let tn = t.powi(n as i32);
+        let j_n = -tn * th.cos() / w + (n as f64 / w) * i_prev;
+        let i_n = tn * th.sin() / w - (n as f64 / w) * j_prev;
+        i_prev = i_n;
+        j_prev = j_n;
+    }
+    j_prev
+}
+
+fn integrate_atom(at: TrigAtom, t0: f64, t1: f64) -> f64 {
+    let poly = |tp: u32| (t1.powi(tp as i32 + 1) - t0.powi(tp as i32 + 1)) / (tp as f64 + 1.0);
+    match at {
+        TrigAtom::One { tp } => poly(tp),
+        TrigAtom::Cos { tp, freq, phase } => {
+            if freq.abs() < 1.0e-12 {
+                phase.cos() * poly(tp)
+            } else {
+                cos_antiderivative(tp, freq, phase, t1) - cos_antiderivative(tp, freq, phase, t0)
+            }
+        }
+        TrigAtom::Sin { tp, freq, phase } => {
+            if freq.abs() < 1.0e-12 {
+                phase.sin() * poly(tp)
+            } else {
+                sin_antiderivative(tp, freq, phase, t1) - sin_antiderivative(tp, freq, phase, t0)
+            }
+        }
+    }
+}
+
+fn integrate_expr(e: &TrigExpr, t0: f64, t1: f64) -> f64 {
+    e.iter()
+        .map(|(c, at)| c * integrate_atom(*at, t0, t1))
+        .sum()
+}
+
+/// The vector expression of one segment's point and its t-derivative.
+fn segment_exprs(seg: LoftSegment) -> (VecExpr, VecExpr) {
+    match seg {
+        LoftSegment::Line { a, b } => {
+            let mut p: VecExpr = [Vec::new(), Vec::new(), Vec::new()];
+            let mut d: VecExpr = [Vec::new(), Vec::new(), Vec::new()];
+            for i in 0..3 {
+                expr_push(&mut p[i], a[i], TrigAtom::One { tp: 0 });
+                expr_push(&mut p[i], b[i] - a[i], TrigAtom::One { tp: 1 });
+                expr_push(&mut d[i], b[i] - a[i], TrigAtom::One { tp: 0 });
+            }
+            (p, d)
+        }
+        LoftSegment::Arc {
+            center,
+            radius,
+            u,
+            v,
+            a0,
+            a1,
+        } => {
+            let freq = a1 - a0;
+            let ax = [radius * u[0], radius * u[1], radius * u[2]];
+            let bx = [radius * v[0], radius * v[1], radius * v[2]];
+            conic_exprs(center, ax, bx, freq, a0)
+        }
+        LoftSegment::Ellipse {
+            center,
+            x_radius,
+            y_radius,
+            u,
+            v,
+        } => {
+            let ax = [x_radius * u[0], x_radius * u[1], x_radius * u[2]];
+            let bx = [y_radius * v[0], y_radius * v[1], y_radius * v[2]];
+            conic_exprs(center, ax, bx, TAU, 0.0)
+        }
+    }
+}
+
+/// The point/derivative expressions of `center + cos(theta) ax + sin(theta) bx`
+/// with `theta = freq * t + phase`.
+fn conic_exprs(
+    center: [f64; 3],
+    ax: [f64; 3],
+    bx: [f64; 3],
+    freq: f64,
+    phase: f64,
+) -> (VecExpr, VecExpr) {
+    let mut p: VecExpr = [Vec::new(), Vec::new(), Vec::new()];
+    let mut d: VecExpr = [Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..3 {
+        expr_push(&mut p[i], center[i], TrigAtom::One { tp: 0 });
+        expr_push(&mut p[i], ax[i], TrigAtom::Cos { tp: 0, freq, phase });
+        expr_push(&mut p[i], bx[i], TrigAtom::Sin { tp: 0, freq, phase });
+        expr_push(
+            &mut d[i],
+            -freq * ax[i],
+            TrigAtom::Sin { tp: 0, freq, phase },
+        );
+        expr_push(
+            &mut d[i],
+            freq * bx[i],
+            TrigAtom::Cos { tp: 0, freq, phase },
+        );
+    }
+    (p, d)
+}
+
+/// The exact ruled side moment of one matched segment pair, integrated in
+/// closed form (the LP-LOFT-CARRIER-1 integral).
+fn exact_segment_side_moment(s0: LoftSegment, s1: LoftSegment) -> f64 {
+    let (c0, c0p) = segment_exprs(s0);
+    let (c1, c1p) = segment_exprs(s1);
+    let d = vec_sub(&c1, &c0);
+    let dp = vec_sub(&c1p, &c0p);
+    let t1 = vec_dot(&c0, &vec_cross(&c0p, &d));
+    let t3 = vec_dot(&c0, &vec_cross(&dp, &d));
+    let i1 = integrate_expr(&t1, 0.0, 1.0);
+    let i3 = integrate_expr(&t3, 0.0, 1.0);
+    (1.0 / 3.0) * (i1 + 0.5 * i3)
+}
+
+/// The side moment of one matched segment pair: the landed bilinear quad moment
+/// for a straight pair, the exact conic integral otherwise.
+fn segment_pair_side_moment(s0: LoftSegment, s1: LoftSegment) -> f64 {
+    match (s0, s1) {
+        (LoftSegment::Line { a: a0, b: a1 }, LoftSegment::Line { a: b0, b: b1 }) => {
+            side_patch_moment(a0, a1, b0, b1)
+        }
+        _ => exact_segment_side_moment(s0, s1),
+    }
+}
+
+/// The point of one segment at `t in [0, 1]`.
+fn segment_point(seg: LoftSegment, t: f64) -> [f64; 3] {
+    match seg {
+        LoftSegment::Line { a, b } => [
+            a[0] + t * (b[0] - a[0]),
+            a[1] + t * (b[1] - a[1]),
+            a[2] + t * (b[2] - a[2]),
+        ],
+        LoftSegment::Arc {
+            center,
+            radius,
+            u,
+            v,
+            a0,
+            a1,
+        } => arc_point(center, radius, u, v, a0 + t * (a1 - a0)),
+        LoftSegment::Ellipse {
+            center,
+            x_radius,
+            y_radius,
+            u,
+            v,
+        } => ellipse_point(center, x_radius, y_radius, u, v, TAU * t),
+    }
+}
+
+/// LP-LOFT-CARRIER-1: the named refusal of a loft stack whose sections cannot
+/// be matched into the exact per-segment ruled carrier (differing section
+/// kinds, an unequal or mismatched edge-kind sequence, or unmatched arc
+/// parameter directions). The frozen `EnvelopeCase` vocabulary has no distinct
+/// case, so the boundary keeps `NonCanonicalCarrier` and carries this name as
+/// the recorded detail. Never approximated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoftRefusal {
+    /// The section stack's curvature structure does not match.
+    LoftSectionMismatch,
+}
+
+/// The kind sequence of one section's exact segments.
+fn segment_kinds(segs: &[LoftSegment]) -> Vec<SegKind> {
+    segs.iter().map(|s| s.kind()).collect()
+}
+
+/// The structural match guard of a loft stack. Polygon/circle stacks keep the
+/// landed equal-vertex-count rule; ellipse stacks must be single-ellipse
+/// sections; curved stacks must share the same edge-kind sequence and matched
+/// arc parameter directions. Anything else is `LoftSectionMismatch`.
+fn loft_match_guard(loops: &[ProfileLoop]) -> Result<(), LoftRefusal> {
+    if loops.is_empty() {
+        return Err(LoftRefusal::LoftSectionMismatch);
+    }
+    match loops[0].kind {
+        LoopKind::Polygon | LoopKind::Circle => {
+            let kind = loops[0].kind;
+            let count = loops[0].verts.len();
+            for loop3 in loops {
+                if loop3.kind != kind || loop3.verts.len() != count {
+                    return Err(LoftRefusal::LoftSectionMismatch);
+                }
+            }
+        }
+        LoopKind::Ellipse => {
+            for loop3 in loops {
+                let segs = loop3
+                    .segments
+                    .as_ref()
+                    .ok_or(LoftRefusal::LoftSectionMismatch)?;
+                if loop3.kind != LoopKind::Ellipse
+                    || segs.len() != 1
+                    || segs[0].kind() != SegKind::Ellipse
+                {
+                    return Err(LoftRefusal::LoftSectionMismatch);
+                }
+            }
+        }
+        LoopKind::Curved => {
+            let first = loops[0]
+                .segments
+                .as_ref()
+                .ok_or(LoftRefusal::LoftSectionMismatch)?;
+            let first_kinds = segment_kinds(first);
+            for loop3 in loops {
+                let segs = loop3
+                    .segments
+                    .as_ref()
+                    .ok_or(LoftRefusal::LoftSectionMismatch)?;
+                if loop3.kind != LoopKind::Curved || segment_kinds(segs) != first_kinds {
+                    return Err(LoftRefusal::LoftSectionMismatch);
+                }
+                for (sa, sb) in first.iter().zip(segs.iter()) {
+                    if sa.kind() != sb.kind() {
+                        return Err(LoftRefusal::LoftSectionMismatch);
+                    }
+                    if sa.kind() == SegKind::Arc && sa.arc_direction() != sb.arc_direction() {
+                        return Err(LoftRefusal::LoftSectionMismatch);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A loft arm's per-section data validated for the exact ruled carrier.
 struct LoftSections {
     loops: Vec<ProfileLoop>,
 }
 
 /// Validates a loft section stack for the exact ruled carrier: every section
-/// must be a closed planar line loop, all sections must carry the same number
-/// of matched vertices, and consecutive sections must stack with their
-/// recorded winding normals (the gate below refuses a non-uniform or folded
-/// frame instead of approximating it).
+/// must be a closed planar loop of a matched structure (line polygon, exact
+/// circle, whole ellipse, or matched line+arc), all sections must carry the
+/// same matched structure, and consecutive sections must stack with their
+/// recorded winding normals (the gate refuses a non-uniform or folded frame
+/// instead of approximating it). A stack whose curvature structure does not
+/// match refuses typed with the named `LoftSectionMismatch` detail.
 fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal> {
     if sections.len() < 2 {
         return Err(Refusal::Empty);
@@ -5036,26 +5660,12 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
         .iter()
         .map(|s| profile_loop(s))
         .collect::<Result<_, _>>()?;
-    let count = loops[0].verts.len();
-    let kind = loops[0].kind;
-    if !matches!(kind, LoopKind::Polygon | LoopKind::Circle) {
-        // An ellipse or line+arc section has no exact ruled-loft carrier: it is
-        // not approximated by its chord polygon.
-        return Err(envelope_refuse!(
+    loft_match_guard(&loops).map_err(|_| {
+        envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            ""
-        ));
-    }
-    for loop3 in &loops {
-        if loop3.verts.len() != count || loop3.kind != kind {
-            // A matched ruled carrier needs equal vertex counts and a single
-            // section kind (all polygon or all exact circle).
-            return Err(envelope_refuse!(
-                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-                ""
-            ));
-        }
-    }
+            "LoftSectionMismatch"
+        )
+    })?;
     Ok(LoftSections { loops })
 }
 
@@ -5073,10 +5683,20 @@ fn loft_seam_mismatch(sections: &LoftSections, closed: bool) -> Result<f64, Refu
     let last = sections.loops.last().ok_or(Refusal::Empty)?;
     let scale = (first.scale).max(last.scale);
     let tol = 1e-7 * (1.0 + scale);
-    let n = first.verts.len();
+    let n = match first.segments.as_ref() {
+        Some(segs) => segs.len(),
+        None => first.verts.len(),
+    };
     let mut max_gap = 0.0f64;
     for i in 0..n {
-        let gap = v3_norm(v3_sub(first.verts[i], last.verts[i]));
+        // The matched structure stores one correspondence per segment (its
+        // start junction) for a conic/curved section and one per tessellated
+        // vertex for the landed polygon/circle sections.
+        let (pa, pb) = match (first.segments.as_ref(), last.segments.as_ref()) {
+            (Some(sa), Some(sb)) => (sa[i].start(), sb[i].start()),
+            _ => (first.verts[i], last.verts[i]),
+        };
+        let gap = v3_norm(v3_sub(pa, pb));
         max_gap = max_gap.max(gap);
     }
     if max_gap > tol {
@@ -5139,6 +5759,44 @@ fn circle_loft_volume(sections: &LoftSections, closed: bool) -> Result<f64, Refu
     Ok(total.abs())
 }
 
+/// The exact volume of a loft chain whose sections are matched conic/curved
+/// segments (a whole-ellipse stack or a line+arc stack). The ruled side surface
+/// between consecutive sections is integrated exactly per matched edge pair by
+/// [`segment_pair_side_moment`] and the two planar end caps contribute the same
+/// `(1/3) d A` divergence moment the polygon arm uses.
+fn exact_conic_loft_volume(sections: &LoftSections, closed: bool) -> Result<f64, Refusal> {
+    let n_sec = sections.loops.len();
+    let mut total = 0.0f64;
+    for j in 0..(n_sec - 1) {
+        let a = sections.loops[j].segments.as_ref().ok_or(Refusal::Empty)?;
+        let b = sections.loops[j + 1]
+            .segments
+            .as_ref()
+            .ok_or(Refusal::Empty)?;
+        if a.len() != b.len() {
+            return Err(envelope_refuse!(
+                Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                "LoftSectionMismatch"
+            ));
+        }
+        for i in 0..a.len() {
+            total += segment_pair_side_moment(a[i], b[i]);
+        }
+    }
+    if !closed {
+        let first = &sections.loops[0];
+        let last = sections.loops.last().ok_or(Refusal::Empty)?;
+        let d_first = v3_dot(first.normal, first.verts[0]);
+        let d_last = v3_dot(last.normal, last.verts[0]);
+        total += -(1.0 / 3.0) * first.area * d_first;
+        total += (1.0 / 3.0) * last.area * d_last;
+    }
+    if !total.is_finite() {
+        return Err(Refusal::Empty);
+    }
+    Ok(total.abs())
+}
+
 /// The exact volume of a loft chain. For an open chain the boundary is the
 /// ruled side surface between consecutive stations plus the two end caps; for
 /// a closed halo row the station list returns to its start and the side
@@ -5149,6 +5807,9 @@ fn circle_loft_volume(sections: &LoftSections, closed: bool) -> Result<f64, Refu
 fn loft_volume(sections: &LoftSections, closed: bool) -> Result<f64, Refusal> {
     if sections.loops.iter().all(|loop3| loop3.circle.is_some()) {
         return circle_loft_volume(sections, closed);
+    }
+    if sections.loops.iter().all(|loop3| loop3.segments.is_some()) {
+        return exact_conic_loft_volume(sections, closed);
     }
     let mut total = 0.0f64;
     let n_sec = sections.loops.len();
@@ -5189,6 +5850,51 @@ fn loft_volume(sections: &LoftSections, closed: bool) -> Result<f64, Refusal> {
         return Err(Refusal::Empty);
     }
     Ok(total.abs())
+}
+
+/// LP-LOFT-CARRIER-1: the exact ruled-loft volume of a section stack through
+/// the extended carrier (whole-ellipse and line+arc sections included),
+/// exposed for the exactness fixture.
+#[allow(dead_code)]
+pub fn loft_carrier_volume(sections: &[Vec<ProfileEdge>], closed: bool) -> Result<f64, Refusal> {
+    let validated = loft_sections(sections)?;
+    loft_volume(&validated, closed)
+}
+
+/// LP-LOFT-CARRIER-1: the exact ruled side-surface moment (no end caps) between
+/// two matched sections, exposed for the exactness fixture.
+#[allow(dead_code)]
+pub fn loft_pair_side_moment(a: &[ProfileEdge], b: &[ProfileEdge]) -> Result<f64, Refusal> {
+    let loops = vec![profile_loop(a)?, profile_loop(b)?];
+    loft_match_guard(&loops).map_err(|_| {
+        envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "LoftSectionMismatch"
+        )
+    })?;
+    let sa = loops[0].segments.as_ref().ok_or(Refusal::Empty)?;
+    let sb = loops[1].segments.as_ref().ok_or(Refusal::Empty)?;
+    if sa.len() != sb.len() {
+        return Err(Refusal::Empty);
+    }
+    let mut total = 0.0f64;
+    for i in 0..sa.len() {
+        total += segment_pair_side_moment(sa[i], sb[i]);
+    }
+    Ok(total)
+}
+
+/// LP-LOFT-CARRIER-1: the structural match check of a section stack, exposed so
+/// the exactness fixture can observe the named `LoftSectionMismatch` refusal
+/// directly.
+#[allow(dead_code)]
+pub fn loft_structure_mismatch(sections: &[Vec<ProfileEdge>]) -> Result<(), LoftRefusal> {
+    let loops: Vec<ProfileLoop> = sections
+        .iter()
+        .map(|s| profile_loop(s))
+        .collect::<Result<_, _>>()
+        .map_err(|_| LoftRefusal::LoftSectionMismatch)?;
+    loft_match_guard(&loops)
 }
 
 // ---------------------------------------------------------------------------
@@ -10172,33 +10878,95 @@ fn loft_mesh(sections: &[Vec<ProfileEdge>], closed: bool) -> Result<Vec<Triangle
     let validated = loft_sections(sections)?;
     let loops = &validated.loops;
     let mut out = Vec::new();
+    // A matched conic/curved stack re-samples every section with the same
+    // per-segment sample count so the corresponding mesh vertices line up even
+    // when the recorded arc spans (and hence the landed tessellation counts)
+    // differ. A polygon/circle stack keeps the landed vertex list unchanged.
+    let owns_segments = loops.iter().any(|loop3| loop3.segments.is_some());
+    let rings: Vec<Vec<[f64; 3]>> = if owns_segments {
+        loops
+            .iter()
+            .map(|loop3| matched_segment_ring(loop3, MESH_SEGMENTS))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let ring_at = |i: usize| -> &[[f64; 3]] {
+        if owns_segments {
+            &rings[i]
+        } else {
+            &loops[i].verts
+        }
+    };
     let seg_count = loops.len() - 1;
     for j in 0..seg_count {
-        let a = &loops[j];
-        let b = &loops[j + 1];
-        let n = a.verts.len();
+        let a = ring_at(j);
+        let b = ring_at(j + 1);
+        let n = a.len();
         for i in 0..n {
             let k = (i + 1) % n;
-            push_quad(&mut out, a.verts[i], a.verts[k], b.verts[k], b.verts[i]);
+            push_quad(&mut out, a[i], a[k], b[k], b[i]);
         }
     }
     if !closed {
-        let first = &loops[0];
-        let last = loops.last().ok_or(Refusal::Empty)?;
-        let c_first = loop_centroid(first);
-        let c_last = loop_centroid(last);
-        let n = first.verts.len();
+        let c_first = if owns_segments {
+            ring_centroid(&rings[0])
+        } else {
+            loop_centroid(&loops[0])
+        };
+        let last_index = loops.len() - 1;
+        let c_last = if owns_segments {
+            ring_centroid(&rings[last_index])
+        } else {
+            loop_centroid(&loops[last_index])
+        };
+        let first = ring_at(0);
+        let n = first.len();
         for i in 0..n {
             let j = (i + 1) % n;
-            push_tri(&mut out, c_first, first.verts[i], first.verts[j]);
+            push_tri(&mut out, c_first, first[i], first[j]);
         }
-        let n = last.verts.len();
+        let last = ring_at(last_index);
+        let n = last.len();
         for i in 0..n {
             let j = (i + 1) % n;
-            push_tri(&mut out, c_last, last.verts[i], last.verts[j]);
+            push_tri(&mut out, c_last, last[i], last[j]);
         }
     }
     Ok(out)
+}
+
+/// The matched mesh ring of one section: a fixed number of samples per exact
+/// segment for a conic/curved section, the landed tessellation otherwise.
+fn matched_segment_ring(loop3: &ProfileLoop, samples_per_segment: usize) -> Vec<[f64; 3]> {
+    match &loop3.segments {
+        Some(segs) => {
+            let n = samples_per_segment.max(1);
+            let mut out = Vec::with_capacity(segs.len() * n);
+            for seg in segs {
+                for k in 0..n {
+                    out.push(segment_point(*seg, k as f64 / n as f64));
+                }
+            }
+            out
+        }
+        None => loop3.verts.clone(),
+    }
+}
+
+/// The centroid of a mesh ring (the cap fan apex).
+fn ring_centroid(ring: &[[f64; 3]]) -> [f64; 3] {
+    if ring.is_empty() {
+        return [0.0; 3];
+    }
+    let mut c = [0.0f64; 3];
+    for v in ring {
+        c[0] += v[0];
+        c[1] += v[1];
+        c[2] += v[2];
+    }
+    let k = 1.0 / ring.len() as f64;
+    [c[0] * k, c[1] * k, c[2] * k]
 }
 
 fn loop_centroid(loop3: &ProfileLoop) -> [f64; 3] {
