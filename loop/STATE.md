@@ -1,12 +1,52 @@
 # Autobuild loop - STATE
 
-Handoff written 2026-10-02 ~20:10 local (session 66 close II, the
-exit-sealing-fix-and-second-census session). Read this file, then
-`loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD:
-`2b9ff1e4` on integration/kernel-bg. Machinery: cargoq UP, heartbeat
-UP (pid 35404), runner/watchdog DOWN (RUNNER_DISABLED marker). Disk
-~28 GB, RAM ~5 GB. NOTHING IN FLIGHT — all slots IDLE, no RESULT
-pending adjudication.
+Handoff written 2026-10-03 ~12:10 local (session 66 close III, the
+perf-redirection session). Read this file, then `loop/ORCHESTRATOR.md`,
+then `python loop/slot_status.py`. HEAD: `79585089` on
+integration/kernel-bg. Machinery: cargoq UP, heartbeat UP (pid 35404),
+runner/watchdog DOWN. Disk ~28 GB. NOTHING IN FLIGHT.
+
+## [main-session 2026-10-03T12:10Z] cycle 37 — TRACE-EXIT-3 landed (the wrap), NETSHAPE-1 measured (lever 1 VOID), third census: wall 129s, the facade walk continues
+
+- **LP-TRACE-EXIT-3 landed as THE EXIT-SEALING WRAP** (`3afb51a3`→
+  `bd14256e`, row DONE `52ffa3d1`): per-site exit_seal histogram +
+  crossing-slab (EXIT-2) + rank-deficient predictor fixes recorded as
+  ONE family. Attribution closed the design question WITHOUT a row run:
+  the census's own 165/165 bootstrap certifications exclude the
+  e4/bootstrap class from other=152 — the residual was entirely
+  trace-side detection. Both defects were the same bug shape: the
+  halving loop mis-naming rejections as terminal.
+- **LP-NETSHAPE-1 landed** (`234b68b5`→`72d05261`, row DONE
+  `d3a0ecbd`): 4,016 distinct monocoque patches, ALL single-span
+  polynomial, 97.2% bicubic 3×3, mean 15.6 control points.
+  **LEVER 1 VOID** (no spans to extract) and milliseconds-per-miss
+  cannot be subdivision arithmetic on 16-point nets. Perf levers
+  re-aimed: (a) the memo is CAPACITY-CAPPED — 155,860 evictions,
+  cross-pair reuse 44%; (b) T_eval (outward-rounded interval
+  evaluation of the cleared 4D form); (c) consultation glue.
+  THEORY sections 10/11 carry the formal statement + the owner's
+  lever ordering, amended by measurement.
+- **THIRD CENSUS (LP-TRACE-EXIT-3-CENSUS, filed `79585089`):**
+  wall 129.2s/129.1s both complete (394.5s → 3× faster; the aborting
+  rank-deficient chains were pure waste). Die-hards STILL 75/75, 0
+  sealed. Histogram moved: ordering_empty 13→70, other 152→95; per-site
+  mirror live: cofactor_tangent_seed=107, exits_lt_2=135,
+  rank_deficient=79.
+- **THE FACADE WALK:** the row now refuses at the LOFT carrier gate
+  (`NonCanonicalCarrier x7 @ bd_bridge.rs:5044` — ellipse/line+arc
+  sections have no exact ruled-loft carrier). The prism-spline gate
+  (4505) was ENV-SPLINE-1's fix; the monocoque is walking a CHAIN of
+  exact-carrier gates, one per census. Each is the same design decision
+  shape (exact contributions for one more profile class, never
+  approximation).
+- **NEXT QUEUE (unauthored unless noted):** (1) the loft carrier —
+  exact ruled loft between curved sections, or an ENV-SPLINE-1-shaped
+  decision per section class; (2) cofactor_tangent_seed dominance —
+  the top unresolved site (107); (3) memo eviction policy (155,860
+  capped) + T_eval profiling — the perf program per section 11 as
+  amended; (4) engine cover's first census row run (generalization
+  check); (5) the 84-close ledger-scoped rerun (READING-CURVE-FREE,
+  owed).
 
 ## [main-session 2026-10-02T20:10Z] cycle 36 — ENV-SPLINE-1 + TRACE-EXIT-2 landed, the second census: the residual is OTHER=152
 
