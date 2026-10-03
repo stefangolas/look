@@ -1,10 +1,46 @@
 # Autobuild loop - STATE
 
-Handoff written 2026-10-03 ~12:10 local (session 66 close III, the
-perf-redirection session). Read this file, then `loop/ORCHESTRATOR.md`,
-then `python loop/slot_status.py`. HEAD: `79585089` on
-integration/kernel-bg. Machinery: cargoq UP, heartbeat UP (pid 35404),
-runner/watchdog DOWN. Disk ~28 GB. NOTHING IN FLIGHT.
+Handoff written 2026-10-03 ~12:55 local (session 66 close IV). HEAD:
+`aeee81dc` on integration/kernel-bg. Machinery: cargoq UP, heartbeat
+UP (pid 35404). Disk ~26 GB, RAM ~5 GB. Slot 0 RUNNING
+LP-LOFT-CARRIER-1 (worker 31388; implementation written, verification
+in flight ~25 min in).
+
+## [main-session 2026-10-03T12:55Z] cycle 38 — the RIP attribution + two perf/measurement packets booked
+
+- **RIP-ATTRIBUTION-SEED-BLOCK filed (`0f7692e8`):** the untimed 96%
+  block attributed — `blossom_into` (de Casteljau inner loop,
+  bd_bridge.rs:14657-14659) ~33% of in-module samples + Vec allocation
+  machinery ~22%+. The allocating `blossom` wrapper (~14504) is still
+  on hot consult paths despite MEMO-2's scratch variant. Campaign
+  lessons: the door run is env-sensitive (a RIP run without
+  RAYON_NUM_THREADS=10 refused at admission — spline_loft*spline_loft,
+  phase admission) and detached orchestration loses the race against
+  the ~130s door — `loop/rip_inline2.py` is the working instrument;
+  the profiled pyd build (`[profile.profiled]`, TEMPORARY in
+  Cargo.toml — revert after the campaign) + llvm-mingw addr2line is
+  the symbolization path.
+- **LP-NETSHAPE-1 landed** (see cycle 37 note) and **the lever program
+  re-aimed**: THEORY section 11 lever 1 VOID (all 4,016 monocoque
+  patches single-span, mean 15.6 control points); levers re-aimed at
+  memo eviction policy (155,860 capped) + T_eval.
+- **THE FOLD (`aeee81dc`):** LP-ARM-KNOB-1 + LP-BLOSSOM-SCRATCH-1 →
+  **LP-ARM-BLOSSOM-1** (READY, depends_on LOFT-CARRIER-1). Part A: the
+  flux-arm census knob — ARM-2's "the corpus census arms it explicitly"
+  was never landed (pyo3 exports only 3 fns; the knob is
+  Rust-internal), so every census to date was DISARMED and ARM-2's
+  predicted refine cut is UNMEASURED; the knob (pyo3 export +
+  LOOK_FLUX_ARM door env, opt-in) + the paired armed/unarmed census
+  recipe. Part B: scratch-threading through hot blossom/sub_net call
+  sites with the FALSIFIABLE counter (re-profile alloc share ~22% →
+  <5% or the fix does not land). Trap 12: a packet prescription without
+  its mechanism ("the census arms it explicitly") is an unbooked
+  dependency — check that the knob the packet names is REACHABLE from
+  the harness before considering the packet landed.
+- **NEXT QUEUE:** LOFT-CARRIER-1 (running) → ARM-BLOSSOM-1 (auto) →
+  the paired armed/unarmed census + census 4 (monocoque) + engine
+  cover's first run → TRACE-EXIT-4 (cofactor_tangent_seed=107 /
+  exits_lt_2=135 attribution) → the 84-close ledger rerun (owed).
 
 ## [main-session 2026-10-03T12:10Z] cycle 37 — TRACE-EXIT-3 landed (the wrap), NETSHAPE-1 measured (lever 1 VOID), third census: wall 129s, the facade walk continues
 
