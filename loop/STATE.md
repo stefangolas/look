@@ -1,16 +1,44 @@
 # Autobuild loop - STATE
 
-Handoff written 2026-10-02 ~15:20 local (session 66 close, the
-wave-complete-and-census session). Read this file, then
+Handoff written 2026-10-02 ~20:10 local (session 66 close II, the
+exit-sealing-fix-and-second-census session). Read this file, then
 `loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD:
-`6a797d6f` on integration/kernel-bg. Machinery at handoff: cargoq UP
-(pids 8444/29808), DISPATCH HEARTBEAT UP (pid 35404, cycling every
-10 min since 9/29 — it IS the surviving operator: it reaps dead
-dispatches, archives diffs to `loop/slots/N/abandoned-*.patch` +
-`-untracked/`, and redispatches), operator runner DOWN
-(RUNNER_DISABLED marker), watchdog DOWN. Disk ~19 GB, RAM ~4-5 GB.
-Slot 0 RUNNING LP-ENV-SPLINE-1 (worker 24072, dispatched 15:1x);
-LP-TRACE-EXIT-2 READY behind it (blocked by depends_on).
+`2b9ff1e4` on integration/kernel-bg. Machinery: cargoq UP, heartbeat
+UP (pid 35404), runner/watchdog DOWN (RUNNER_DISABLED marker). Disk
+~28 GB, RAM ~5 GB. NOTHING IN FLIGHT — all slots IDLE, no RESULT
+pending adjudication.
+
+## [main-session 2026-10-02T20:10Z] cycle 36 — ENV-SPLINE-1 + TRACE-EXIT-2 landed, the second census: the residual is OTHER=152
+
+- **LP-ENV-SPLINE-1 landed** (`98e8a4d2`→`50abacce`, row DONE
+  `b7ce6ef2`): exact planar polynomial-spline profile moments (Bezier
+  decomposition + closed-form Green moments) un-refuse the
+  NonCanonicalCarrier@4505 facade gate; RationalProfileSpline typed
+  guard; lp_env_spline1 91-0. The f1-class terminal gate is exact now.
+- **LP-TRACE-EXIT-2 landed** (`d2f1ee4e`→`8f4d9210`, row DONE
+  `9571ab43`): exit_seal_diag reason histogram (mirrored to the door) +
+  the crossing-slab fix — a crossing that is the LAST certified slab
+  was never named (`exits.len()<2` => ordering_empty); fixture bar met
+  (a formerly-unresolved leaf seals a TraceExitSeed); certification
+  chain untouched; 741 insertions.
+- **THE SECOND CENSUS (LP-TRACE-EXIT-CENSUS, filed `2b9ff1e4`):**
+  run1 ceiling-killed 720s, run2 completed 394.5s; seed_us 3549s (up
+  from 2272s — the named exits now cost real bisection work).
+  **DIE-HARDS STILL 75/75, trace_exit_seeds=0.** The histogram reads
+  the row for the first time: `ordering_empty=13` (the fixed class; the
+  max_slabs=1 no-face source remains) and **`other=152` — the dominant
+  failure mode is none of the five named reasons**. The seed stage does
+  not close yet; the search space collapsed to one named-unknown class.
+  KNOWN GAP: the door mirror carries only the aggregate histogram — the
+  per-site tags for other=152 did not reach the dump.
+- **NEXT:** (1) LP-TRACE-EXIT-3 — per-site detail for the other=152
+  population (extend the mirror; the site tags exist at the increment
+  sites), attribute, fix per attribution, same BRANCH GUARD shape.
+  (2) The 84-close classification reading (curve_free=0 while 84
+  certify). (3) The un-refused facade means the NEXT census row run
+  reads prism facts — the row's own verdict may change from refused;
+  watch it. UNAUTHORED beyond: the ground-truth lever now exists
+  (ENV-SPLINE-1 fixture iv) — book the full-volume external validation.
 
 ## [main-session 2026-10-02T15:20Z] cycle 35 — TIER-1 WAVE COMPLETE (AGG-1, ARM-2, PAR-ENV-1), the decision census MEASURED, the follow-up wave dispatched
 
