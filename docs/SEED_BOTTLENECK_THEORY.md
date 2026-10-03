@@ -461,3 +461,49 @@ newton, Â§3) covers steps 2â€“3.
 rate, misses still dominate because each miss is real arithmetic over
 the full net â€” memo optimization alone cannot reduce the first-ask
 cost. Only levers 2 and 3 shrink N_consult and T_sub themselves.*
+
+## 11. The lever program, owner-ordered (2026-10-02 review of Â§10)
+
+*The owner's review of Â§10, recorded verbatim in substance; it corrects
+Â§10.5 and sets the measurement before the design.*
+
+The algorithm read: broad phase â†’ dyadic cover with separation tests â†
+per-pair recursive gate classifying 4D boxes as empty / trace-ready /
+residual â†’ route work (slab tracing, face solves, Krawczyk) on accepted
+leaves â†’ all-or-nothing verdict. Every stage sees a patch only through a
+net restricted to a cell, memoized by (patch, cell); the untimed 91% is
+the miss path of that lookup.
+
+The levers, in the order to try them:
+
+1. **Make a miss local instead of full-net.** 3,219 thread-seconds over
+   â‰¤1.2M misses is milliseconds per miss, which implies LARGE nets. If
+   the patches are low-degree B-splines with many spans, extract BÃ©zier
+   spans once per patch and align the top of the cover to knot lines;
+   every miss then touches (p+1)(q+1) points instead of rÂ·c â€” for
+   bicubic, three or more orders of magnitude on the dominant term. IF
+   they are single high-degree BÃ©zier patches this does not apply, and
+   parent-to-child subdivision is a CONSTANT factor (â‰ˆ5Ã—), not Î˜(local).
+   **This is an empirical question first: measure the net shapes.**
+2. **Carry the parent net down the recursion.** One de Casteljau pass
+   yields both children versus four passes from the root for an
+   arbitrary cell; the memo then serves only cross-pair reuse.
+3. **Don't subdivide for point-like queries.** Float Newton steps need
+   an f64 point evaluation, not a restricted net; Krawczyk boxes at
+   float roots are non-dyadic, so each is a guaranteed miss. Mean-value
+   form instead: midpoint point-evaluation + a second-derivative bound
+   cached on the enclosing dyadic cell â€” equally rigorous, no
+   subdivision.
+4. **Tighter exclusion, so fewer cells exist.** Axis-aligned hulls
+   shrink linearly with cell width; oriented slabs shrink quadratically
+   â€” regions away from the curve clear much shallower. Cuts both the
+   2.4M separation calls and the 42k contact cells.
+5. **Float-trace first, certify a tube.** Cost scales with arc length
+   rather than 4-volume. The largest structural win and the most work.
+6. **Fail fast outside census runs.** Admission is all-or-nothing; the
+   first definitive refusal can cancel the other 232 pairs.
+
+*Amendment to Â§10.5: lever 3 there (incremental restriction) is the
+constant-factor case of lever 2 here, not Î˜(local); the Î˜(local) claim
+belongs to knot-aligned span extraction in lever 1. Booked: measure
+before designing (LP-NETSHAPE-1).*
