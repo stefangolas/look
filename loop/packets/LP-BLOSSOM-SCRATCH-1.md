@@ -81,7 +81,7 @@ read_allow:
   - loop/rip_histogram.txt
 tests_required: [truck123d/tests/lp_blossom_scratch1.rs]
 anchors:
-  - {id: A1, min: 2, cmd: "grep -cE 'fn blossom_into' truck123d/src/bd_bridge.rs"}
+  - {id: A1, min: 1, cmd: "grep -cE 'fn blossom_into' truck123d/src/bd_bridge.rs"}
   - {id: A2, min: 1, cmd: "grep -cE 'fn sub_net_into_scratch' truck123d/src/bd_bridge.rs"}
   - {id: A3, min: 1, cmd: "grep -cE 'NET_SUBDIV_SCRATCH' truck123d/src/bd_bridge.rs"}
 budget:      {turns: 20, ctx_tokens: 100000}

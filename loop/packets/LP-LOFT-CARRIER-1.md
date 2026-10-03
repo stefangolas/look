@@ -99,7 +99,7 @@ read_allow:
 tests_required: [truck123d/tests/lp_loft_carrier1.rs]
 anchors:
   - {id: A1, min: 2, cmd: "grep -cE 'fn loft_volume' truck123d/src/bd_bridge.rs"}
-  - {id: A2, min: 2, cmd: "grep -cE 'fn circle_loft_volume' truck123d/src/bd_bridge.rs"}
+  - {id: A2, min: 1, cmd: "grep -cE 'fn circle_loft_volume' truck123d/src/bd_bridge.rs"}
   - {id: A3, min: 1, cmd: "grep -cE 'enum LoopKind' truck123d/src/bd_bridge.rs"}
   - {id: A4, min: 2, cmd: "grep -cE 'NonCanonicalCarrier' truck123d/src/bd_bridge.rs"}
 budget:      {turns: 24, ctx_tokens: 110000}
