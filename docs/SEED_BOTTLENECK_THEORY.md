@@ -377,3 +377,87 @@ supplies the split before the fix lands.
   becomes reachable once seeds flow.
 - The integration/arrangement stages have never executed on a real row;
   their cost is extrapolation, not measurement.
+
+## 10. The subdivision-consultation machinery (formal statement of the seed-stage cost)
+
+*Added 2026-10-02, after LP-TIER1-WAVE-CENSUS / LP-TRACE-EXIT-CENSUS. This
+section states the algorithm whose execution accounts for the untimed
+~91% of seed-stage wall (the "unnamed block" of the timing breakdown),
+with the measured constants of the f1/monocoque row.*
+
+### 10.1 Objects
+
+- A **patch** P is a tensor-product B-spline surface with control net
+  N âˆˆ â„^(rÃ—cÃ—3), r rows, c columns.
+- A **cell** C = [uâ‚€,uâ‚] Ã— [vâ‚€,vâ‚] âŠ‚ D is a parameter sub-box
+  (`ParamCell`).
+- The **restriction operator** `sub(N, C) â†’ N|C` is the de Casteljau
+  subdivision of N at the two knots (uâ‚âˆ’uâ‚€)/(1) in u and (vâ‚âˆ’vâ‚€) in v,
+  selecting the sub-net over C. `blossom(N, Î¸â‚..Î¸_{r+c})` is the exact
+  polar-form evaluation of one sub-net control point. Both are exact
+  rearrangements: the restricted patch P|C is *the same function*
+  restricted, with bit-identical coefficient arithmetic by construction
+  (`sub_net_into_scratch`, bd_bridge).
+- The **certified query** `Char(P, C)` is the outward-rounded interval
+  evaluation of the cleared contact form G (and Jacobians as needed)
+  over C from N|C: âŸ¦GâŸ§(C) âŠ‡ G(C), per Â§2. This is the *only* way the
+  pipeline observes a patch.
+
+### 10.2 The consultation loop
+
+For each candidate pair (p, q) of the row's pair census, the recursive
+certified gate (Â§5) executes, per contact leaf â„“ and per route step:
+
+1. **Key.** k = (id(p) or id(q), C).
+2. **Memo probe.** If k âˆˆ M (the per-run net memo), return M[k] in O(1).
+3. **Miss path.** N|C := sub(N_p, C) (cost T_sub), then
+   âŸ¦GâŸ§ := Eval(N|C) (cost T_eval), then the gate decision
+   (exclusion-certified / accepted / subdivided), then M[k] := N|C.
+4. **Recurse.** An accepted leaf spawns route work (slab tracing,
+   Krawczyk certification, exit bisection â€” each step issuing further
+   consultations per step 2).
+
+Every Krawczyk step, Newton step, slab reach, and face solve issues
+consultations; none of the named sub-timers (face/dovetail/krawczyk/
+newton, Â§3) covers steps 2â€“3.
+
+### 10.3 Cost model
+
+- T_sub = Î˜(rÂ·cÂ·(r+c)) floating de Casteljau work per miss
+  (two knot insertions over the full net) â€” memory traffic bound.
+- T_eval = Î˜(rÂ·c) outward-rounded interval arithmetic per miss.
+- T_hit = O(1) hash probe.
+- Total: T_seed â‰ˆ (N_consult âˆ’ H) Â· (T_sub + T_eval) + H Â· O(1)
+  + T_route, where H = memo hits, N_consult = total consultations,
+  T_route = the *named* route work (the 9% that has timers).
+
+### 10.4 Measured constants (f1/monocoque)
+
+| quantity | value |
+|---|---|
+| candidate pairs | 233 |
+| contact cells / cover leaves | 42,092 / 702 |
+| memo consultations (pre-MEMO-1 census) | ~1.2 M misses, 16.9:1 hit |
+| seed_us / wall (2nd census, run 2) | 3,549 s / 394.5 s (â‰ˆ 9Ã— parallel) |
+| named route work | â‰ˆ 330 s (9%) |
+| untimed block (misses + evaluators + glue) | â‰ˆ 3,219 s (91%) |
+
+### 10.5 The levers, in cost-model terms
+
+1. **Memo** (landed, MEMO-1/2): raises H; removed the allocator term of
+   T_sub (per-thread scratch, bit-identical arithmetic).
+2. **Consult-count reduction** (landed, ARM-2): shrinks N_consult â€”
+   joint cover-cell-scale consults, predicted refine count
+   28k â†’ 1â€“5k (up to ~5Ã— fewer subdivision chains).
+3. **Incremental restriction** (partially landed, TANGENT-ROUTE-3
+   "children re-seeded"): subdivide from the parent's restricted net
+   instead of the full patch â€” turns a child miss from T_sub into
+   Î˜(local refinement), the deepest cut available.
+4. **Make the work productive** (in flight, TRACE-EXIT-3): today the
+   block feeds a stage that ends in typed refusal; sealed exits convert
+   the same certified machinery into stitched output.
+
+*Statement of the obvious corollary, for the record: at 16.9:1 hit
+rate, misses still dominate because each miss is real arithmetic over
+the full net â€” memo optimization alone cannot reduce the first-ask
+cost. Only levers 2 and 3 shrink N_consult and T_sub themselves.*
