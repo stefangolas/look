@@ -77,6 +77,6 @@ tests_required: [truck123d/tests/lp_arm_knob1.rs]
 anchors:
   - {id: A1, min: 1, cmd: "grep -cE 'fn set_flux_arm_enabled' truck123d/src/bd_bridge.rs"}
   - {id: A2, min: 1, cmd: "grep -cE 'fn flux_arm_census' truck123d/src/bd_bridge.rs"}
-  - {id: A3, min: 1, cmd: "grep -cE 'LOOK_TRACE' corpus/ttc/door.py"}
+  - {id: A3, min: 1, cmd: "grep -cE 'LOOK_TRACE' loop/scripts/census_row_driver.py"}
 budget:      {turns: 14, ctx_tokens: 70000}
 ```
