@@ -175,6 +175,165 @@ pub fn emit_envelope_summary() {
     });
 }
 
+// ---------------------------------------------------------------------------
+// LP-NETSHAPE-1 -- the patch net-shape measurement probe.
+//
+// The seed-stage cost model (docs/SEED_BOTTLENECK_THEORY.md section 11) turns
+// on the recorded patches' span structure: low-degree multi-span B-splines
+// make a memo miss local (Bezier-span extraction, lever 1), while single
+// high-degree Bernstein patches make it a constant factor (parent-net
+// carrying, lever 2). No census recorded `r`, `c`, the degree or the span
+// counts of the admitted patch set, so this instrument emits one
+// `LOOK_TRACE`-gated `net_shape_diag` line per distinct patch, deduped by the
+// patch's canonical content digest. It is additive: with the trace off no
+// counter is touched and no line is emitted, so the production path is
+// byte-identical. No lever is designed or landed here.
+// ---------------------------------------------------------------------------
+
+/// LP-NETSHAPE-1: the recorded shape of one distinct patch net.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NetShapeRecord {
+    /// Control-net rows (`v`-indexed control points per column).
+    pub rows: usize,
+    /// Control-net columns.
+    pub cols: usize,
+    /// The `u`-degree (`rows - 1`).
+    pub deg_u: usize,
+    /// The `v`-degree (`cols - 1`).
+    pub deg_v: usize,
+    /// The number of source knot spans along `u` (one for a recorded
+    /// tensor-Bernstein patch).
+    pub spans_u: usize,
+    /// The number of source knot spans along `v`.
+    pub spans_v: usize,
+    /// Whether the recorded patch carries a non-unit weight channel.
+    pub rational: bool,
+    /// The control-point count `r * c`.
+    pub control_points: u64,
+}
+
+/// LP-NETSHAPE-1: the run's distinct-patch net-shape census, keyed by the
+/// patch's canonical content digest (stable order via the `BTreeMap`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NetShapeCensus {
+    /// One record per distinct patch, keyed by digest.
+    pub patches: std::collections::BTreeMap<u64, NetShapeRecord>,
+}
+
+impl NetShapeCensus {
+    /// The total control points across the distinct recorded patches.
+    #[allow(dead_code)]
+    pub fn total_control_points(&self) -> u64 {
+        self.patches
+            .values()
+            .fold(0u64, |acc, r| acc.saturating_add(r.control_points))
+    }
+
+    /// The number of distinct rational patches.
+    #[allow(dead_code)]
+    pub fn rational_patches(&self) -> u64 {
+        self.patches.values().filter(|r| r.rational).count() as u64
+    }
+}
+
+thread_local! {
+    /// LP-NETSHAPE-1: the current thread's distinct-patch net-shape census.
+    static NET_SHAPE_CENSUS: std::cell::RefCell<NetShapeCensus> =
+        const { std::cell::RefCell::new(NetShapeCensus {
+            patches: std::collections::BTreeMap::new(),
+        }) };
+}
+
+/// LP-NETSHAPE-1: the content digest of one recorded net. Folds the shape and
+/// every control-point/weight bit pattern in row-major order; the digest is
+/// stable for a fixed `std` and is used only to dedup emissions within a run.
+pub fn net_shape_digest(rows: usize, cols: usize, data: &[[f64; 3]], weights: &[f64]) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    hasher.write_usize(rows);
+    hasher.write_usize(cols);
+    for point in data {
+        for coordinate in point {
+            hasher.write_u64(coordinate.to_bits());
+        }
+    }
+    for weight in weights {
+        hasher.write_u64(weight.to_bits());
+    }
+    hasher.finish()
+}
+
+/// LP-NETSHAPE-1: the stable rendering of one `net_shape_diag` line:
+/// `net_shape_diag id=<digest> rows=<r> cols=<c> deg_u=<p> deg_v=<q>
+/// spans_u=<s_u> spans_v=<s_v> rational=<0|1>`.
+pub fn format_net_shape_diag(id: u64, record: &NetShapeRecord) -> String {
+    format!(
+        "net_shape_diag id={id} rows={} cols={} deg_u={} deg_v={} spans_u={} spans_v={} rational={}",
+        record.rows,
+        record.cols,
+        record.deg_u,
+        record.deg_v,
+        record.spans_u,
+        record.spans_v,
+        if record.rational { 1 } else { 0 }
+    )
+}
+
+/// LP-NETSHAPE-1: records one patch net shape at record time. `LOOK_TRACE`-gated
+/// and deduped by `id` (the canonical content digest): the first sight of a
+/// digest is counted and emitted; every repeat is a no-op. `spans_u`/`spans_v`
+/// are the source knot-span counts (a recorded tensor-Bernstein patch is a
+/// single span by construction); the degrees are read off the net shape.
+pub fn record_net_shape(
+    id: u64,
+    rows: usize,
+    cols: usize,
+    spans_u: usize,
+    spans_v: usize,
+    rational: bool,
+) {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    let record = NetShapeRecord {
+        rows,
+        cols,
+        deg_u: rows.saturating_sub(1),
+        deg_v: cols.saturating_sub(1),
+        spans_u,
+        spans_v,
+        rational,
+        control_points: (rows as u64).saturating_mul(cols as u64),
+    };
+    let first = NET_SHAPE_CENSUS.with(|cell| {
+        let mut census = cell.borrow_mut();
+        match census.patches.entry(id) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(record);
+                true
+            }
+            std::collections::btree_map::Entry::Occupied(_) => false,
+        }
+    });
+    if first {
+        look_trace(&format_net_shape_diag(id, &record));
+    }
+}
+
+/// LP-NETSHAPE-1: resets the current thread's net-shape census (tests and
+/// reuse).
+#[allow(dead_code)]
+pub fn reset_net_shape_census() {
+    NET_SHAPE_CENSUS.with(|cell| {
+        *cell.borrow_mut() = NetShapeCensus::default();
+    });
+}
+
+/// LP-NETSHAPE-1: the current thread's net-shape census snapshot.
+#[allow(dead_code)]
+pub fn net_shape_census() -> NetShapeCensus {
+    NET_SHAPE_CENSUS.with(|cell| cell.borrow().clone())
+}
+
 /// LP-PAR-ENV-1 Part B: records an already-constructed typed envelope refusal
 /// at a named site (captured with `file!():line!()`) before returning it. The
 /// refusal value is passed through unchanged, so no behavior moves; the
@@ -11430,6 +11589,8 @@ pub mod membership {
         if !row.orientation.is_finite() || row.orientation == 0.0 {
             return Err(MembershipRefusal::MalformedPatch);
         }
+        let digest = super::net_shape_digest(rows, cols, &data, &weights);
+        super::record_net_shape(digest, rows, cols, 1, 1, false);
         Ok(Patch {
             rows,
             cols,
@@ -11482,6 +11643,9 @@ pub mod membership {
         if !row.orientation.is_finite() || row.orientation == 0.0 {
             return Err(MembershipRefusal::MalformedPatch);
         }
+        let rational = weights.iter().any(|w| *w != 1.0);
+        let digest = super::net_shape_digest(rows, cols, &data, &weights);
+        super::record_net_shape(digest, rows, cols, 1, 1, rational);
         Ok(Patch {
             rows,
             cols,
@@ -11514,6 +11678,9 @@ pub mod membership {
         if !weights.iter().all(|w| w.is_finite() && *w > 0.0) {
             return None;
         }
+        let rational = weights.iter().any(|w| *w != 1.0);
+        let digest = super::net_shape_digest(rows, cols, &data, &weights);
+        super::record_net_shape(digest, rows, cols, 1, 1, rational);
         Some(Patch {
             rows,
             cols,
