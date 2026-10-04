@@ -175,6 +175,58 @@ pub fn emit_envelope_summary() {
     });
 }
 
+/// LP-REFINE-ATTRIB-1: the run's per-reason `loft_refuse_diag` census. Every
+/// refusal path of `refine_curved_loops` / `loft_sections` folds its sub-tag
+/// and the failing stack's shape in here, gated exactly like the
+/// `envelope_diag` census (`LOOK_TRACE` only; the test seam reads it).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LoftRefuseCensus {
+    /// The per-sub-tag counts, stable order.
+    pub reasons: std::collections::BTreeMap<String, u64>,
+    /// The distinct failing stack shapes, stable order.
+    pub shapes: std::collections::BTreeMap<String, u64>,
+}
+
+thread_local! {
+    /// LP-REFINE-ATTRIB-1: the current thread's loft-refuse census.
+    static LOFT_REFUSE_CENSUS: std::cell::RefCell<LoftRefuseCensus> =
+        const { std::cell::RefCell::new(LoftRefuseCensus {
+            reasons: std::collections::BTreeMap::new(),
+            shapes: std::collections::BTreeMap::new(),
+        }) };
+}
+
+/// LP-REFINE-ATTRIB-1: resets the current thread's loft-refuse census.
+#[allow(dead_code)]
+pub fn reset_loft_refuse_census() {
+    LOFT_REFUSE_CENSUS.with(|cell| *cell.borrow_mut() = LoftRefuseCensus::default());
+}
+
+/// LP-REFINE-ATTRIB-1: the current thread's loft-refuse census snapshot.
+#[allow(dead_code)]
+pub fn loft_refuse_census() -> LoftRefuseCensus {
+    LOFT_REFUSE_CENSUS.with(|cell| cell.borrow().clone())
+}
+
+/// LP-REFINE-ATTRIB-1: the stable rendering of the loft-refuse census.
+#[allow(dead_code)]
+pub fn format_loft_refuse_diag(census: &LoftRefuseCensus) -> String {
+    let reasons = census
+        .reasons
+        .iter()
+        .map(|(key, count)| format!("{key}={count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let shapes = census
+        .shapes
+        .iter()
+        .map(|(key, count)| format!("{key}={count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let total: u64 = census.reasons.values().sum();
+    format!("loft_refuse_diag total={total} reasons=[{reasons}] shapes=[{shapes}]")
+}
+
 // ---------------------------------------------------------------------------
 // LP-NETSHAPE-1 -- the patch net-shape measurement probe.
 //
@@ -4095,7 +4147,7 @@ fn spline_loft_mesh(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Triangle>, Refu
 /// (line + arc) section is answered by the prism arm but refuses typed in the
 /// loft arm rather than being approximated by its chord polygon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LoopKind {
+pub(crate) enum LoopKind {
     /// An all-straight-edge closed loop.
     Polygon,
     /// A single exact circle edge.
@@ -4294,38 +4346,38 @@ fn bezier_subsegment(control: &[[f64; 3]; 4], t0: f64, t1: f64) -> [[f64; 3]; 4]
 
 /// A closed planar profile extracted from a recorded profile edge list: an
 /// all-line loop, an exact circle/ellipse section, or a line+arc loop.
-struct ProfileLoop {
+pub(crate) struct ProfileLoop {
     /// The boundary vertices in order (no duplicated closing point). For a
     /// curved section this is the deterministic tessellation used by the mesh
     /// arm; the analytic arms use `circle`/`ellipse` or the exact edge data.
-    verts: Vec<[f64; 3]>,
+    pub(crate) verts: Vec<[f64; 3]>,
     /// `area_vec / |area_vec|`.
-    normal: [f64; 3],
+    pub(crate) normal: [f64; 3],
     /// The loop's exact signed area (`|area_vec|`; `pi r^2` for a circle
     /// section, `pi a b` for an ellipse section, the Green's-theorem sum for a
     /// line+arc loop).
-    area: f64,
+    pub(crate) area: f64,
     /// The loop scale (max absolute coordinate), used for tolerances.
-    scale: f64,
+    pub(crate) scale: f64,
     /// The exact circle carrier when this section is a single recorded circle.
-    circle: Option<CircleGeom>,
+    pub(crate) circle: Option<CircleGeom>,
     /// The exact local AABB of the loop (analytic for conics and arcs).
-    bbox: [[f64; 3]; 2],
+    pub(crate) bbox: [[f64; 3]; 2],
     /// The recorded loop kind (gates the exact loft arms).
-    kind: LoopKind,
+    pub(crate) kind: LoopKind,
     /// The exact per-edge curve segments of a curved (`line+arc`) section or
     /// the single whole-ellipse segment of an ellipse section. `None` for a
     /// polygon or circle section (whose exact carriers are already stored) and
     /// for a spline loop (whose exact carrier is the polynomial-span arm).
-    segments: Option<Vec<LoftSegment>>,
+    pub(crate) segments: Option<Vec<LoftSegment>>,
 }
 
 /// The exact geometry of one recorded circle section: its centre, radius and
 /// a deterministic right-handed in-plane basis `(u, v)` with `u x v == normal`.
 #[derive(Debug, Clone, Copy)]
-struct CircleGeom {
+pub(crate) struct CircleGeom {
     /// The circle centre.
-    center: [f64; 3],
+    pub(crate) center: [f64; 3],
     /// The circle radius.
     radius: f64,
     /// The first in-plane basis vector.
@@ -5821,6 +5873,55 @@ fn segment_index_at(fractions: &[f64], g: f64) -> usize {
     index
 }
 
+/// LP-REFINE-ATTRIB-1: the recorded shape of one loft stack, for the
+/// `loft_refuse_diag` line: the per-station kind token (`P` polygon, `C`
+/// circle, `E` ellipse, `U` curved) followed by the per-station exact segment
+/// count (`-` when the station carries no per-segment carrier list). One line
+/// therefore names the failing stack's shape.
+fn loft_stack_shape(loops: &[ProfileLoop]) -> String {
+    let kinds: String = loops
+        .iter()
+        .map(|loop3| match loop3.kind {
+            LoopKind::Polygon => 'P',
+            LoopKind::Circle => 'C',
+            LoopKind::Ellipse => 'E',
+            LoopKind::Curved => 'U',
+        })
+        .collect();
+    let counts: Vec<String> = loops
+        .iter()
+        .map(|loop3| match loop3.segments.as_ref() {
+            Some(segs) => segs.len().to_string(),
+            None => "-".to_string(),
+        })
+        .collect();
+    format!("kinds={kinds} counts=[{}]", counts.join(","))
+}
+
+/// LP-REFINE-ATTRIB-1: emits one `loft_refuse_diag` line ADJACENT to a refusal
+/// path of `refine_curved_loops` / `loft_sections`, naming the failure class
+/// (`reason`), the per-site evidence (`detail`) and the failing stack's
+/// recorded shape. `LOOK_TRACE`-gated: with the trace off this returns before
+/// building any string, so the production path allocates nothing (the landed
+/// `emit_net_memo_summary` pattern).
+fn emit_loft_refuse_diag(reason: &str, detail: &str, loops: &[ProfileLoop]) {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    let shape = loft_stack_shape(loops);
+    LOFT_REFUSE_CENSUS.with(|cell| {
+        let mut census = cell.borrow_mut();
+        *census.reasons.entry(reason.to_string()).or_insert(0) += 1;
+        *census.shapes.entry(shape.clone()).or_insert(0) += 1;
+    });
+    let line = if detail.is_empty() {
+        format!("loft_refuse_diag reason={reason} {shape}")
+    } else {
+        format!("loft_refuse_diag reason={reason} {detail} {shape}")
+    };
+    look_trace(&line);
+}
+
 /// LP-LOFT-MATCH-1: the exact common substation of a stack of matched line+arc
 /// sections. Every station loop is parameterized by its normalized arc length
 /// from the recorded seam (the landed `loft_seam_mismatch` alignment): the
@@ -5831,16 +5932,29 @@ fn segment_index_at(fractions: &[f64], g: f64) -> usize {
 /// line is exact, so every station then carries the SAME refined segment count
 /// and consecutive stations correspond 1:1. An already-matched stack (equal
 /// segment counts) is returned unchanged, which is the identity refinement.
-fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, Refusal> {
+pub(crate) fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, Refusal> {
     let mut counts = Vec::with_capacity(loops.len());
     let mut fraction_sets: Vec<Vec<f64>> = Vec::with_capacity(loops.len());
     for loop3 in loops {
-        let segs = loop3.segments.as_ref().ok_or(Refusal::Empty)?;
+        let segs = match loop3.segments.as_ref() {
+            Some(segs) => segs,
+            None => {
+                emit_loft_refuse_diag("segments_missing", "", loops);
+                return Err(Refusal::Empty);
+            }
+        };
         if segs.is_empty() {
+            emit_loft_refuse_diag("empty", "", loops);
             return Err(Refusal::Empty);
         }
         counts.push(segs.len());
-        fraction_sets.push(loop_join_fractions(segs).ok_or(Refusal::Empty)?);
+        match loop_join_fractions(segs) {
+            Some(fractions) => fraction_sets.push(fractions),
+            None => {
+                emit_loft_refuse_diag("join_fractions_none", "", loops);
+                return Err(Refusal::Empty);
+            }
+        }
     }
     // Refinement of an already-matched stack is the identity (bit-identical).
     if counts.windows(2).all(|window| window[0] == window[1]) {
@@ -5868,6 +5982,13 @@ fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, R
         }
     }
     if unique.len() < 2 || unique[0] != 0.0 || unique[unique.len() - 1] != 1.0 {
+        let detail = format!(
+            "unique_len={} unique_first={} unique_last={}",
+            unique.len(),
+            unique.first().copied().unwrap_or(f64::NAN),
+            unique.last().copied().unwrap_or(f64::NAN)
+        );
+        emit_loft_refuse_diag("join_span_degenerate", &detail, loops);
         return Err(envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
             "LoftSectionMismatch"
@@ -5882,6 +6003,16 @@ fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, R
             let g1 = window[1];
             let index = segment_index_at(fractions, g0);
             let span = fractions[index + 1] - fractions[index];
+            // LP-REFINE-ATTRIB-1 H3: name (but do not yet alter) a fraction that
+            // lands at/after the station's final join fraction or before its
+            // indexed start, i.e. the class that indexes the wrong segment.
+            let station_last = fractions.last().copied().unwrap_or(1.0);
+            if g0 > station_last + tol || g1 < fractions[index] - tol {
+                let detail = format!(
+                    "fraction={g0} next_fraction={g1} station_index={index} station_last={station_last}"
+                );
+                emit_loft_refuse_diag("index_out_of_range", &detail, loops);
+            }
             let (t0, t1) = if span > 0.0 {
                 (
                     (g0 - fractions[index]) / span,
@@ -6063,7 +6194,9 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
         .collect::<Option<Vec<usize>>>()
         .map(|counts| !counts.is_empty() && counts.windows(2).all(|w| w[0] == w[1]))
         .unwrap_or(false);
-    if loops[0].kind == LoopKind::Curved {
+    let kind0_curved = loops[0].kind == LoopKind::Curved;
+    let any_curved = loops.iter().any(|loop3| loop3.kind == LoopKind::Curved);
+    if kind0_curved {
         let refined = refine_curved_loops(&loops).map_err(|_| {
             envelope_refuse!(
                 Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
@@ -6077,12 +6210,21 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
     // Guard the REFINED structure: the family and winding checks run on the
     // refined loops, and the landed kind-sequence rule fires on the recorded
     // equal-count stacks exactly as it did pre-refinement.
-    loft_match_guard_refined(&loops, recorded_equal_counts).map_err(|_| {
-        envelope_refuse!(
+    if loft_match_guard_refined(&loops, recorded_equal_counts).is_err() {
+        // LP-REFINE-ATTRIB-1: name which gate produced the refusal. When station
+        // 0 is not curved the substation was skipped even though a later station
+        // is curved (H1: the station-0-only gate); when station 0 is curved the
+        // guard refused the refined structure (H1 mixed / H2 seam / H3 index).
+        if !kind0_curved && any_curved {
+            emit_loft_refuse_diag("refine_skipped_kind0_not_curved", "", &loops);
+        } else if kind0_curved {
+            emit_loft_refuse_diag("guard_refused_after_refine", "", &loops);
+        }
+        return Err(envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
             "LoftSectionMismatch"
-        )
-    })?;
+        ));
+    }
     Ok(LoftSections { loops })
 }
 
