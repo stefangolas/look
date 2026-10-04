@@ -175,6 +175,56 @@ pub fn emit_envelope_summary() {
     });
 }
 
+/// LP-MIRROR-HYG-1 Part A: emits the aggregate `loft_refuse_diag` census (the
+/// per-event `emit_loft_refuse_diag` lines exist, but the run-wide census was
+/// never mirrored on the end-of-run dump). LOOK_TRACE only; a no-op when empty
+/// or with the trace off.
+pub fn emit_loft_refuse_summary() {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    let census = loft_refuse_census();
+    if !census.reasons.is_empty() || !census.shapes.is_empty() {
+        look_trace(&format_loft_refuse_diag(&census));
+    }
+}
+
+/// LP-MIRROR-HYG-1 Part A (trap 13): the bd_facts end-of-run summaries, in
+/// their stable order. This is the single emitter both the normal end-of-run
+/// dump and the door-level refusal return paths call, so a run that REFUSES
+/// still carries the terminal census lines (`envelope_diag`, the
+/// `loft_refuse_diag` aggregate, the memo/route families). Extracting the
+/// sequence keeps the refusal-path order byte-identical to the end-of-run
+/// order; every callee is LOOK_TRACE-gated, so with the trace off this is a
+/// strict no-op.
+pub fn emit_end_of_run_summaries() {
+    self::membership::emit_membership_emit_summary();
+    self::membership::emit_membership_escalation_summary();
+    self::membership::emit_cover_work_summary();
+    self::membership::emit_phase0_summary();
+    self::membership::emit_local_eval_width_summary();
+    self::membership::emit_region_witness_summary();
+    self::membership::emit_arc_atlas_summary();
+    self::membership::emit_flux_reduction_summary();
+    self::membership::emit_net_memo_summary();
+    self::membership::emit_cand_inherit_summary();
+    emit_envelope_summary();
+    emit_loft_refuse_summary();
+}
+
+/// LP-MIRROR-HYG-1 Part A test seam: runs [`emit_end_of_run_summaries`] with
+/// the per-thread `LOOK_TRACE` capture armed (the landed `PAIR_TRACE` buffer
+/// [`look_trace`] honors) and returns the captured lines in order. Used by the
+/// required suite to prove the refusal path renders the summaries.
+#[cfg(test)]
+pub fn capture_end_of_run_summaries() -> Vec<String> {
+    PAIR_TRACE.with(|slot| {
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    emit_end_of_run_summaries();
+    PAIR_TRACE.with(|slot| slot.borrow_mut().take().unwrap_or_default())
+}
+
 /// LP-REFINE-ATTRIB-1: the run's per-reason `loft_refuse_diag` census. Every
 /// refusal path of `refine_curved_loops` / `loft_sections` folds its sub-tag
 /// and the failing stack's shape in here, gated exactly like the
@@ -24820,6 +24870,16 @@ pub mod membership {
         pub slab_rejected_discriminant: usize,
         /// The slab rejections by the componentwise C-TUBE verification.
         pub slab_rejected_componentwise: usize,
+        /// LP-MIRROR-HYG-1 Part C (trap 4): the slab rejections by the step
+        /// floor or rank deficiency. This counter was incremented on the
+        /// per-pair `PairTubeCensus` but never mirrored onto any diag line;
+        /// it is now lifted here and rendered on `trace_projection`.
+        pub slab_rejected_other: usize,
+        /// LP-MIRROR-HYG-1 Part C (trap 4): the summed certified continuation
+        /// steps over all pairs (from `PairTubeCensus::steps`). It was
+        /// accumulated per pair but never lifted or rendered; it is now
+        /// mirrored and rendered on `trace_projection`.
+        pub steps: usize,
         /// The traced contact curves.
         pub projected_traces: usize,
         /// The closed contact curves.
@@ -25263,9 +25323,11 @@ pub mod membership {
             .min(delta.r_selected_over_r_minus);
         acc.uncovered_seed_count += delta.uncovered_seed_count;
         acc.slabs_certified += delta.slabs_certified;
+        acc.steps += delta.steps;
         acc.slab_rejected_contraction += delta.slab_rejected_contraction;
         acc.slab_rejected_discriminant += delta.slab_rejected_discriminant;
         acc.slab_rejected_componentwise += delta.slab_rejected_componentwise;
+        acc.slab_rejected_other += delta.slab_rejected_other;
         acc.projected_traces += delta.projected_traces;
         acc.closed_loops += delta.closed_loops;
         acc.ambiguous_traces += delta.ambiguous_traces;
@@ -28336,11 +28398,13 @@ pub mod membership {
                         .min(projection.census.r_selected_over_r_minus);
                     census.uncovered_seed_count += projection.census.uncovered_seed_count;
                     census.slabs_certified += projection.census.slabs_certified;
+                    census.steps += projection.census.steps;
                     census.slab_rejected_contraction += projection.census.slab_rejected_contraction;
                     census.slab_rejected_discriminant +=
                         projection.census.slab_rejected_discriminant;
                     census.slab_rejected_componentwise +=
                         projection.census.slab_rejected_componentwise;
+                    census.slab_rejected_other += projection.census.slab_rejected_other;
                     census.projected_traces += projection.traces;
                     census.closed_loops += projection.closed_loops;
                     census.ambiguous_traces += projection.census.ambiguous_traces;
@@ -29135,7 +29199,7 @@ pub mod membership {
             {
                 let census = pair_projection_census(a, b);
                 super::look_trace(&format!(
-                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_certified_curve_free_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} split_route_attempts={} split_route_certified={} split_route_refused={} split_route_max_depth={} split_children_seeded={} fold_route_attempts={} fold_route_certified={} fold_route_refused={} fold_propose_attempts={} fold_propose_converged={} fold_propose_fallbacks={} trace_seed_attempts={} trace_seed_certified={} trace_exit_seeds={} trace_exit_unresolved={} exit_seal_reasons={} exit_seal_sites={} a3_absence_exits={}",
+                    "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} steps={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} slab_rejected_other={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_certified_curve_free_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} split_route_attempts={} split_route_certified={} split_route_refused={} split_route_max_depth={} split_children_seeded={} fold_route_attempts={} fold_route_certified={} fold_route_refused={} fold_propose_attempts={} fold_propose_converged={} fold_propose_fallbacks={} trace_seed_attempts={} trace_seed_certified={} trace_exit_seeds={} trace_exit_unresolved={} exit_seal_reasons={} exit_seal_sites={} a3_absence_exits={}",
                     census.candidate_pairs,
                     census.transversal,
                     census.seeds_certified,
@@ -29147,9 +29211,11 @@ pub mod membership {
                     census.r_selected_over_r_minus,
                     census.uncovered_seed_count,
                     census.slabs_certified,
+                    census.steps,
                     census.slab_rejected_contraction,
                     census.slab_rejected_discriminant,
                     census.slab_rejected_componentwise,
+                    census.slab_rejected_other,
                     census.projected_traces,
                     census.closed_loops,
                     census.ambiguous_traces,
@@ -32191,35 +32257,13 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     let facts_started = std::time::Instant::now();
     let outcome = crate::gil::with_kernel_gil_released(py, move || tree_facts(&tree));
     let facts_ms = facts_started.elapsed().as_secs_f64() * 1000.0;
-    // LP-DIAG-4: the run-level membership/emit aggregate (LOOK_TRACE only; a
-    // no-op with the trace off). The membership stage runs inside `tree_facts`.
-    self::membership::emit_membership_emit_summary();
-    // TOPO-ADM-WIRE-1: the run-level escalation counters (LOOK_TRACE only).
-    self::membership::emit_membership_escalation_summary();
-    // TOPO-ADM-WIRE-1 Phase 2: the run-level cover-work budget census.
-    self::membership::emit_cover_work_summary();
-    // TOPO-INTEGRATION-COST Phase 0: the admission stage timer/counter census.
-    self::membership::emit_phase0_summary();
-    // LP-PERF-INSTR-1: the returned-enclosure-width distribution (LOOK_TRACE
-    // only), rendered beside the route counters.
-    self::membership::emit_local_eval_width_summary();
-    // TOPO-ATLAS-A2: the run-level region-witness census (LOOK_TRACE only).
-    self::membership::emit_region_witness_summary();
-    // TOPO-ATLAS-A3: the run-level certified-arc/arrangement census (LOOK_TRACE only).
-    self::membership::emit_arc_atlas_summary();
-    // TOPO-ATLAS-A4: the run-level flux-reduction census (LOOK_TRACE only).
-    self::membership::emit_flux_reduction_summary();
-    // LP-FLUX-MEMO-1: the run-level restricted-net memo counters (LOOK_TRACE
-    // only). Emitted on the normal end-of-run dump so a killed run still keeps
-    // the integrate-end line.
-    self::membership::emit_net_memo_summary();
-    // LP-FLUX-CAND-1: the run-level live-inheritance counters (LOOK_TRACE
-    // only). Emitted on the normal end-of-run dump as well as the integrate end.
-    self::membership::emit_cand_inherit_summary();
-    // LP-PAR-ENV-1 Part B: the run-level envelope-refusal attribution census
-    // (LOOK_TRACE only). Rendered on the end-of-run dump so the terminal gate
-    // is never dark (trap 4).
-    emit_envelope_summary();
+    // LP-MIRROR-HYG-1 Part A: the run-level end-of-run census dump, in its
+    // stable order (LP-DIAG-4 membership/emit, TOPO-ADM-WIRE escalation,
+    // cover-work, Phase 0, LP-PERF-INSTR enclosure widths, TOPO-ATLAS A2/A3/A4,
+    // LP-FLUX-MEMO/CAND, LP-PAR-ENV envelope, LP-REFINE-ATTRIB loft-refuse).
+    // LOOK_TRACE only; a no-op with the trace off. The same helper renders on
+    // the door-level refusal return paths (trap 13).
+    emit_end_of_run_summaries();
     let cache_hit = facts_cache_hit_count() > 0;
     let patch_cache_hits = patch_cache_hit_count();
     let bracket_cache_hits = bracket_cache_hit_count();
@@ -32397,9 +32441,11 @@ pub fn bd_stl(
         let emit_end = self::membership::membership_emit_now_us();
         self::membership::emit_membership_emit_stage("stage_emit_end", emit_begin, emit_end);
         self::membership::record_emit_stage(emit_us);
-        self::membership::emit_membership_emit_summary();
-        self::membership::emit_membership_escalation_summary();
-        self::membership::emit_cover_work_summary();
+        // LP-MIRROR-HYG-1 Part A (trap 13): the STL door is a door-level
+        // refusal path (the mesh/seed stage refuses before the volume
+        // end-of-run dump), so render the SAME end-of-run summaries here. The
+        // refusal-site envelope/loft censuses are otherwise dark on this path.
+        emit_end_of_run_summaries();
     }
     let mesh_ms = mesh_started.elapsed().as_secs_f64() * 1000.0;
     let mesh_build_ms = phase_ms(&PHASE_MESH_NS);
@@ -32439,6 +32485,10 @@ pub fn bd_glb(
         write_tree_glb(&tree, &owned_path, deflection)
     });
     let mesh_ms = mesh_started.elapsed().as_secs_f64() * 1000.0;
+    // LP-MIRROR-HYG-1 Part A (trap 13): the GLB door is a door-level refusal
+    // path too; render the end-of-run summaries so a refusing render carries
+    // the terminal census instead of exiting dark.
+    emit_end_of_run_summaries();
     match outcome {
         Ok((parts, triangles)) => serde_json::to_string(
             &serde_json::json!({ "parts": parts, "triangles": triangles, "mesh_ms": mesh_ms }),

@@ -1137,10 +1137,15 @@ pub struct LeafTraceOutcome {
     /// entry evaluates AT the certified root, so this is `0.0`; the pre-fix
     /// proposal-evaluating fixture records the transport distance it skipped.
     pub seed_eval_distance: f64,
-    /// LP-TRACE-EXIT-4: the loud typed marker set when a zero cofactor tangent
-    /// AT the certified root contradicts the certificate's rank assertion. This
-    /// is a SOUNDNESS event, not a detection artifact: the route must refuse
-    /// the whole leaf rather than paper over a lying certificate.
+    /// LP-TRACE-EXIT-4: the loud typed marker set when the SLAB TRACER's
+    /// regular-tangent assumption fails at the certified root (the cofactor
+    /// tangent `tau*(J)` vanishes because `rank DF <= 2` there). This does NOT
+    /// contradict the certificate: `certify_direction_root` certifies an
+    /// isolated root of the *d-pinned* system, whose pinning row regularizes
+    /// it, so the certificate is sound even at a tangency -- it asserts the
+    /// rank of the PINNED system, not `rank DF = 3`. The marker is the tracer's
+    /// assumption failing; the route must refuse the whole leaf rather than
+    /// paper over the un-regularized degenerate tangent.
     pub soundness: Option<&'static str>,
     /// LP-TRACE-EXIT-4: the per-direction termination attribution (`+` then
     /// `-`), so an `exits_lt_2` leaf names WHICH direction failed and at what.
@@ -1419,16 +1424,18 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
 /// `certified_root` -- the certificate's point, exactly the landed
 /// `characteristic::critical_seed_from_certificate` output -- never at the
 /// float proposal `characteristic::e4_propose_point` returned. The certificate
-/// (`characteristic::certify_direction_root`) asserts `rank DF = 3` and
-/// `d^T tau != 0` over the whole certification box; that assertion is a
-/// statement about the box, so the seed tangent inherits the guarantee only
-/// when it is evaluated inside the box, at the certified root. The float
-/// proposal is a DIFFERENT point and may sit where the point Jacobian is
-/// numerically rank-deficient even though the certified root is not.
+/// (`characteristic::certify_direction_root`) certifies an isolated root of the
+/// *d-pinned* system: the pinning row regularizes it, so it is sound even at a
+/// tangency -- it asserts the rank of the PINNED system, not `rank DF = 3`. The
+/// tangent inherits a non-degeneracy guarantee only when it is evaluated inside
+/// the certification box, at the certified root. The float proposal is a
+/// DIFFERENT point and may sit where the point Jacobian is numerically
+/// rank-deficient even though the certified root is not.
 ///
-/// A `zero_norm` tangent AT the certified root is therefore a SOUNDNESS event,
-/// not a detection artifact: the certificate asserted non-degeneracy over a box
-/// containing that point. It refuses the whole route with the loud typed marker
+/// A `zero_norm` tangent AT the certified root therefore means the SLAB
+/// TRACER's regular-tangent assumption fails there (`rank DF <= 2`), NOT that
+/// the certificate lies: the certificate's rank statement is about the pinned
+/// system. It refuses the whole route with the loud typed marker
 /// `soundness = Some("certified_root_cofactor_zero")` and STOPs; the caller must
 /// not silently re-attribute it as a geometry failure.
 pub fn continue_trace_leaf_certified<P: CharacteristicPair>(
