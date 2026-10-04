@@ -507,3 +507,72 @@ The levers, in the order to try them:
 constant-factor case of lever 2 here, not Î˜(local); the Î˜(local) claim
 belongs to knot-aligned span extraction in lever 1. Booked: measure
 before designing (LP-NETSHAPE-1).*
+
+## 12. The branch-completeness theorem (owner proof review, 2026-10-03) — the formal target of the facade + die-hard chains
+
+*The owner reviewed the orchestrator's Lemma A/B formulation and returned
+the corrected statement. Recorded verbatim in substance; this is the
+formal target that the LOFT-MATCH chain (facade) and the TRACE-EXIT
+chain (die-hards) jointly converge on.*
+
+**Notation.** x = (u,v,s,t); A_i = DF with column i deleted; M_i = det A_i.
+Cert_i(Y x T) (pivot i): parametric Krawczyk — Y a 3-box in x_{-i}, T an
+interval in x_i, with y-hat in Y and preconditioner P such that the
+Krawczyk image maps into int Y. Three facts: F1 (Cert_i => A_i nonsingular,
+a unique arc y(tau) graphed over x_i); F2 (inclusion isotonicity in T —
+shrinking T is free, shrinking Y is not); F3 (ker DF is spanned by the
+signed minors (M1,-M2,M3,-M4); crossing face {x_a = c} transversally
+<=> M_a != 0).
+
+**The correction to the orchestrator's crux.** The face-crossing condition
+is the NONVANISHING OF ONE SPECIFIC MINOR M_a, not rank DF = 3: a fully
+regular point can have M_a = 0 (the arc grazes the face). The three
+tangential-arrival kinds: (1) rank 3, isolated M_a zero — a graze, an
+artifact of where the split plane sits; (2) rank 3, M_a identically zero
+along an arc (an isoparametric intersection in the face hyperplane); (3)
+rank < 3 — the surfaces are TANGENT. Only kind 3 is the intrinsic
+die-hard. Kinds 1-2 surface as die-hards today because slabs are CLIPPED
+to leaves; unclipped slabs (F1/F2 never mention leaves) dissolve them.
+
+**Verification against the landed code (orchestrator, 2026-10-03):**
+- (S) TRUE: `certify_slab_inner` (tangent_tube.rs ~686) is parametric
+  Krawczyk with pivot = the tangent direction: q = householder_complement
+  (tau), m = J.q, r_inv = inverse(m), y_n = r_inv.(-F(predictor)),
+  verify_c_tube certifies the curve enclosure {predictor + q.y : y in
+  enclosure} parametric over the step interval (F2 holds: the enclosure
+  is computed on the parent box; sub-intervals reuse it).
+- (V) TRUE structurally: the pair's residual/Jacobian enclosures come
+  from nets restricted to the QUERIED box (exact de Casteljau
+  rearrangement — the restricted patch IS the same function), so
+  enclosures are valid on the whole box. The leaf clipping is a CALLER
+  choice: `continue_trace_leaf`'s `domain` parameter, not an enclosure
+  limitation.
+- The gap to Lemma A's normal form: the landed seal
+  (`bisect_exit_in` -> TraceExitSeed{face, point, domain: [Interval;4],
+  order}) bisects in the ARC PARAMETER and states a 4D enclosure; Lemma A
+  wants the seal STATED pivot-a parametric: Cert_a(B_phi x T_B) with
+  pivot = the face axis. The re-statement is a small change to the
+  bisection (bisect on x_a over the face-adjacent interval) — machinery
+  landed, statement change owed.
+- The third leaf class (t) "contained in a single slab" is NEW: the
+  cover's stopping classes become (s) separation-certified or (t)
+  slab-contained, and the combined theorem gives
+  N_leaves = O(#slabs + level-k frontier) — arc length over slab scale,
+  NO vol4(D)/h^4 term. The 5-10x structural prediction, formalized.
+
+**Conditionals owed:** c_0 and rho for the landed
+ranges_separate_ranged margins and slab acceptance radius (hold under
+uniform transversality, unverified for the landed code); rank-deficient
+sites stay residual (the theorem covers D minus those boxes).
+
+**The requested structs (for restating A/A' in landed fields):**
+- `TraceExitSeed { face: usize (axis*2+side), point: Point4,
+  domain: [Interval;4], order: usize }` — the exit enclosure is the
+  `domain` box; to state Lemma A's normal form it must become
+  Cert_a(B_phi x T_B) with pivot a = face/2.
+- `continue_trace_leaf(pair, seed: Point4, domain: &[Interval;4],
+  config) -> LeafTraceOutcome` — precondition: `seed` is a Krawczyk-
+  certified interior point (`critical_seed_from_certificate`), `domain`
+  is the leaf box (the clipping to remove per this review). The outcome
+  carries exits, unresolved, reason/site/sub-tag (EXIT-2/3/4 telemetry),
+  seed_eval_distance.
