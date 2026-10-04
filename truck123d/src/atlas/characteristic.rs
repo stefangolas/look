@@ -8921,6 +8921,20 @@ fn det3(matrix: &[[Interval; 3]; 3]) -> Interval {
     iv_add(iv_sub(a, b), c)
 }
 
+/// LP-SLAB-CHAIN-1: whether the pivot-`axis` minor `M_axis` is sign-definite on
+/// the box `b` -- the carrying condition `M_a != 0` of Lemma A / fact F3. The
+/// signed minor is the landed interval `minor3`/`det3` computation on the pair's
+/// interval Jacobian restricted to `b`; sign-definite means the interval
+/// excludes zero, so the contact arc crosses the face `{x_axis = c}`
+/// TRANSVERSALLY throughout `b`. `b` is the pivot-`a` normal form `B_phi x T_B`
+/// (`axis` is the pivot).
+#[doc(hidden)]
+pub fn pivot_minor_sign_definite<P: CharacteristicPair>(pair: &P, b: &Box4, axis: usize) -> bool {
+    let (minor, _) = minor3(&pair.jacobian(b), axis);
+    let determinant = det3(&minor);
+    determinant[0] > 0.0 || determinant[1] < 0.0
+}
+
 /// The float `3 x 3` determinant.
 fn det3_point(matrix: &[[f64; 3]; 3]) -> f64 {
     matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
