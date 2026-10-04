@@ -1102,6 +1102,13 @@ pub struct TraceExitSeed {
     pub domain: [Interval; 4],
     /// The branch ordering of this exit (distinct across an overlapping graze).
     pub order: usize,
+    /// LP-SLAB-CHAIN-1: the pivot axis `a = face / 2` of the pivot-a parametric
+    /// seal `Cert_a(B_phi x T_B)`. `domain` carries the pivot-a normal form:
+    /// `domain[a]` is the pivot interval `T_B` (containing the face value
+    /// `c = x_a`) and `domain[other]` is the 3-box `B_phi` in the complement
+    /// coordinates. The carrying condition is `M_a != 0` on `B_phi` (the landed
+    /// [`characteristic::pivot_minor_sign_definite`]), NOT `rank DF = 3`.
+    pub pivot: usize,
 }
 
 /// LP-H7-RENDER-1 (Part B): the outcome of one leaf-scoped two-direction trace.
@@ -1363,6 +1370,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                         point: exit_anchor,
                         domain: enclosure,
                         order,
+                        pivot: (face as usize) / 2,
                     });
                 } else {
                     term = DirectionTermination::Unsealed;
@@ -1536,6 +1544,7 @@ pub fn continue_trace_leaf_legacy<P: CharacteristicPair>(
                                 point: exit_anchor,
                                 domain: enclosure,
                                 order,
+                                pivot: (face as usize) / 2,
                             });
                         } else {
                             outcome.unresolved = true;
@@ -1560,6 +1569,228 @@ pub fn continue_trace_leaf_legacy<P: CharacteristicPair>(
             outcome.slabs += 1;
             previous = Some(slab);
         }
+    }
+    outcome
+}
+
+// ---------------------------------------------------------------------------
+// LP-SLAB-CHAIN-1 -- the unclipped slab chain and the pivot-a parametric seal.
+//
+// The landed leaf-scoped tracer constrains its march to the LEAF box: on the
+// first reach that crosses a leaf face it stops and seals by bisecting the ARC
+// PARAMETER from an anchor that must stay inside the leaf. A graze or an
+// isoparametric arrival (tangential kinds 1-2 of THEORY section 12) then refuses
+// at the leaf clip even though the slab certificate (S) and the box-valid
+// enclosures (V) never mention the leaf. The unclipped chain below carries the
+// SAME slab march across leaf boundaries -- it does not stop at a leaf face --
+// and seals each crossing with the pivot-a parametric form
+// `Cert_a(B_phi x T_B)`, whose carrying condition is `M_a != 0` on `B_phi`
+// (F3), not `rank DF = 3`. The landed leaf-scoped variant is untouched.
+// ---------------------------------------------------------------------------
+
+/// LP-SLAB-CHAIN-1: the outcome of the unclipped slab chain.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ChainedTraceOutcome {
+    /// The pivot-a sealed leaf-boundary crossings, in discovery order.
+    pub exits: Vec<TraceExitSeed>,
+    /// The bootstrap count: one E4 proposal + `certify_direction_root` per
+    /// connected component of the contact curve. The chain walk covers the
+    /// branch from the single certified seed, so a one-component fixture
+    /// reports `1` (never one per leaf).
+    pub bootstrap_count: usize,
+    /// The leaf-boundary crossings the chain carried the curve across.
+    pub leaf_crossings: usize,
+    /// The certified slabs over both directions.
+    pub slabs: usize,
+    /// Whether a straddling crossing failed to seal (the typed residual).
+    pub unresolved: bool,
+    /// The typed attribution of the first failed seal.
+    pub reason: ExitSealReason,
+    /// The stable site tag of the first failed seal.
+    pub site: &'static str,
+    /// The per-direction termination attribution (`+` then `-`).
+    pub direction_terms: [DirectionTermination; 2],
+}
+
+/// LP-SLAB-CHAIN-1: the leaf face a certified slab step crosses. A TRANSVERSAL
+/// crossing is the endpoint flip of the certified anchor: `start` and `anchor`
+/// lie on opposite sides of a leaf face. A GRAZE/dip contained inside the step
+/// flips neither endpoint, so the tight certified enclosure is consulted as the
+/// fallback: it straddles the face exactly when the curve reaches it. The
+/// returned `(axis, side)` is the pivot-a face encoding (`face = axis * 2 +
+/// side`).
+fn leaf_face_crossed(slab: &Slab, leaf: &[Interval; 4]) -> Option<(usize, usize)> {
+    for axis in 0..4 {
+        let lo = leaf[axis][0];
+        let hi = leaf[axis][1];
+        let start_inside = slab.start[axis] >= lo && slab.start[axis] <= hi;
+        let end_inside = slab.anchor[axis] >= lo && slab.anchor[axis] <= hi;
+        if start_inside != end_inside {
+            let side = if end_inside {
+                if slab.start[axis] < lo { 0 } else { 1 }
+            } else if slab.anchor[axis] < lo {
+                0
+            } else {
+                1
+            };
+            return Some((axis, side));
+        }
+    }
+    for axis in 0..4 {
+        let certified = &slab.certified[axis];
+        if certified[0] < leaf[axis][0] && certified[1] > leaf[axis][0] {
+            return Some((axis, 0));
+        }
+        if certified[0] < leaf[axis][1] && certified[1] > leaf[axis][1] {
+            return Some((axis, 1));
+        }
+    }
+    None
+}
+
+/// LP-SLAB-CHAIN-1: seals one leaf-face crossing of `slab` in the pivot-a
+/// parametric normal form. The pivot is `a = face / 2`; `T_B` is the slab's
+/// certified pivot interval widened to contain the face value `c`, and `B_phi`
+/// is the certified complement 3-box. The seal is emitted only when the landed
+/// minor computation certifies `M_a != 0` on `B_phi` (the carrying condition);
+/// a zero minor is the tangential kind-3 residual and refuses the seal.
+fn seal_pivot<P: CharacteristicPair>(
+    pair: &P,
+    slab: &Slab,
+    leaf: &[Interval; 4],
+    axis: usize,
+    side: usize,
+    order: usize,
+) -> Option<TraceExitSeed> {
+    let c = if side == 0 {
+        leaf[axis][0]
+    } else {
+        leaf[axis][1]
+    };
+    let mut domain = slab.certified;
+    domain[axis] = [domain[axis][0].min(c), domain[axis][1].max(c)];
+    if !characteristic::pivot_minor_sign_definite(pair, &domain, axis) {
+        return None;
+    }
+    Some(TraceExitSeed {
+        face: axis * 2 + side,
+        point: slab.anchor,
+        domain,
+        order,
+        pivot: axis,
+    })
+}
+
+/// LP-SLAB-CHAIN-1: the unclipped continuation entry. It runs the landed
+/// two-direction slab march WITHOUT the leaf-box stopping constraint, carries
+/// the curve across leaf boundaries, and seals each crossing on the unclipped
+/// box with the pivot-a parametric certificate. The chain bootstraps ONCE (one
+/// direction initialisation from the certified seed -- one E4 proposal + one
+/// `certify_direction_root` per connected component in the production route),
+/// then follows the slabs; it never re-bootstraps at a leaf boundary.
+pub fn continue_trace_chained<P: CharacteristicPair>(
+    pair: &P,
+    seed: Point4,
+    leaf: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> ChainedTraceOutcome {
+    let mut outcome = ChainedTraceOutcome::default();
+    let tau0 = match cofactor_tangent_checked(pair, seed) {
+        Ok(tau) => tau,
+        Err(reason) => {
+            outcome.unresolved = true;
+            outcome.reason = ExitSealReason::Other;
+            outcome.site = match reason {
+                CofactorSeedFailure::ZeroNorm => "cofactor_tangent_seed:zero_norm",
+                CofactorSeedFailure::NonFinite => "cofactor_tangent_seed:non_finite",
+                CofactorSeedFailure::ComputationRefused => {
+                    "cofactor_tangent_seed:computation_refused"
+                }
+            };
+            return outcome;
+        }
+    };
+    outcome.bootstrap_count = 1;
+    for (dir_index, sign) in [1.0_f64, -1.0].into_iter().enumerate() {
+        let mut term = DirectionTermination::Budget;
+        let mut current = seed;
+        let mut tau = scale4(tau0, sign);
+        let mut step = config.slab.h_max * 0.5;
+        loop {
+            if outcome.slabs >= config.slab.max_slabs {
+                break;
+            }
+            let mut attempt = step;
+            let mut accepted: Option<Slab> = None;
+            let mut rank_deficient = false;
+            for _ in 0..config.max_halvings {
+                match certify_slab(pair, current, tau, attempt, &config.slab) {
+                    Ok(slab) => {
+                        accepted = Some(slab);
+                        break;
+                    }
+                    Err(SlabRejection::RankDeficient) => {
+                        attempt *= config.slab.h_shrink;
+                        if !attempt.is_finite() || attempt < config.slab.h_min {
+                            rank_deficient = true;
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        attempt *= config.slab.h_shrink;
+                        if attempt < config.slab.h_min {
+                            break;
+                        }
+                    }
+                }
+            }
+            if rank_deficient {
+                term = DirectionTermination::RankDeficient;
+                outcome.unresolved = true;
+                if outcome.reason == ExitSealReason::None {
+                    outcome.reason = ExitSealReason::Other;
+                    outcome.site = "rank_deficient";
+                }
+                break;
+            }
+            let Some(slab) = accepted else {
+                term = DirectionTermination::StepFloor;
+                break;
+            };
+            if outside_domain(&slab.reach, config.slab.domain_margin) {
+                // The chain reached the global domain edge: the projection-stage
+                // tracer owns that exit, so this direction terminates here.
+                term = DirectionTermination::Sealed;
+                break;
+            }
+            if let Some((axis, side)) = leaf_face_crossed(&slab, leaf) {
+                outcome.leaf_crossings += 1;
+                let order = outcome.slabs * 2 + if sign > 0.0 { 1 } else { 0 };
+                if let Some(exit) = seal_pivot(pair, &slab, leaf, axis, side, order) {
+                    outcome.exits.push(exit);
+                }
+                // Do NOT stop: the unclipped chain carries the curve into the
+                // adjacent leaf (the leaf clip is a caller choice, per (V)).
+            }
+            let Some(next_tangent) = cofactor_tangent(pair, slab.anchor) else {
+                term = DirectionTermination::TangentDegenerate;
+                outcome.unresolved = true;
+                if outcome.reason == ExitSealReason::None {
+                    outcome.reason = ExitSealReason::Other;
+                    outcome.site = "cofactor_tangent_anchor";
+                }
+                break;
+            };
+            let mut tangent = next_tangent;
+            if dot4(tangent, tau) < 0.0 {
+                tangent = scale4(tangent, -1.0);
+            }
+            tau = tangent;
+            current = slab.anchor;
+            step = grow_step(attempt, &slab, &config.slab);
+            outcome.slabs += 1;
+        }
+        outcome.direction_terms[dir_index] = term;
     }
     outcome
 }
