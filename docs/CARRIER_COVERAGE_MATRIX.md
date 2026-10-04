@@ -68,3 +68,38 @@ the cell, the wiring does not; named guard = refuses typed, honest.
 7. **LP-TRACE-EXIT-4** (RUNNING, parallel): the die-hard chain.
 8. **The degenerate-input census** (per carrier, after the walk
    completes): register 4b's generalization.
+
+## 1b. The COMPLETE construction enumeration (audited 2026-10-03, SolidSpec + TreeNode)
+
+The full recorded vocabulary - TreeNode = Part | Group | Boolean | Fillet;
+SolidSpec = the twelve carriers below. The section-1 matrix covered six;
+the audit found five more carriers and one tree op with unaudited
+coverage. This is the definitive construction list (serde-enforced:
+an unrecorded kind is a NAMED vocabulary gap, never silent).
+
+| carrier | facts coverage | audited? |
+|---|---|---|
+| Box | analytic, landed | presumed (primitive) |
+| Cylinder | analytic facts landed; RATIONAL-patch boundary = the boolean-flux blocker (register gap 1) | yes (register) |
+| Cone | analytic, landed | presumed (primitive) |
+| Sphere | analytic, landed | presumed (primitive) |
+| Torus | analytic, landed | presumed (primitive) |
+| Lathe | line+spline profile wedges, exact (rational segments in the swept admission) | yes (this audit) |
+| SectionLathe | multi-contour revolve, holes via negative flux | landed per doc; per-class audit owed |
+| Prism | the gate-1/2 walk (ENV-SPLINE-1, LOFT-CARRIER-1) | yes |
+| SectionPrism | multi-contour prism | UNAUDITED |
+| TrimPrism | the FHC-TRIM tensor-Bernstein 2-cycle | landed per register 4b; the fan-cap degenerate is its known open cell |
+| Loft | the gate-2/3/4 walk + MATCH-1/2 | yes |
+| Member | UNKNOWN - the swept-admission tests exercise it; exactness coverage unaudited | UNAUDITED |
+| Fillet (tree op) | blend-profile certificates (AUTHOR-EXT-FILLET-HALO), certified radius + edge count | landed; interaction with the exact-carrier matrix unaudited |
+| Boolean (tree op) | the certified funnel for unit-weight patches; rational-weight operands = register gap 1 | yes (register) |
+
+## 1c. The corrected audit conclusion
+
+The matrix's missing cells are NOT only loft-x-spline: SectionPrism,
+Member, and the Fillet-x-carrier interaction are unaudited carriers, and
+the analytic primitives' boolean interactions are the rational-flux
+blocker. The definitive per-carrier verification is EMPIRICAL (each
+carrier's census/facts on corpus rows) plus the source audit packets.
+The work breakdown (section 4) gains: LP-MEMBER-COVERAGE-1 and
+LP-SECTION-PRISM-1 (audits, cheap), slotted after census 5b.
