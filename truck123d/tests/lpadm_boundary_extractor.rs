@@ -408,19 +408,23 @@ fn single_solid_bracket_is_bit_identical_to_the_binding_path() {
 }
 
 #[test]
-fn closed_spline_loft_still_refuses_open_smooth_loft() {
+fn closed_spline_loft_is_admitted_by_the_exact_ruled_arm() {
+    // LP-LOFT-SPLINE-STATIONS-1: a closed spline-station chain now has an exact
+    // polynomial-Bezier ruled carrier (the same arm the open stack uses, with
+    // the caps suppressed), so the single-solid volume arm admits it rather
+    // than falling back to the smooth certificate that cannot close it.
+    let sections = vec![spline_square(0.0), spline_square(5.0)];
     let closed = bd_bridge::SolidSpec::Loft {
-        sections: vec![spline_square(0.0), spline_square(5.0)],
+        sections: sections.clone(),
         closed: true,
     };
-    assert!(
-        matches!(
-            bd_bridge::solid_volume(&closed),
-            Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::NonCanonicalCarrier
-            ))
-        ),
-        "a closed smooth loft has no smooth certificate and refuses typed"
+    let value = bd_bridge::solid_volume(&closed).expect("the closed spline loft is admitted");
+    let expected =
+        bd_bridge::loft_carrier_volume(&sections, true).expect("the exact ruled carrier");
+    assert_eq!(
+        value.to_bits(),
+        expected.to_bits(),
+        "the executor and the exact ruled arm agree bit-for-bit"
     );
 }
 

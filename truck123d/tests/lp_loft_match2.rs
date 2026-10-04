@@ -86,6 +86,7 @@ fn segment_length(seg: &LoftSegment) -> f64 {
         LoftSegment::Line { a, b } => v_norm(v_sub(*b, *a)),
         LoftSegment::Arc { radius, a0, a1, .. } => radius * (a1 - a0).abs(),
         LoftSegment::Ellipse { .. } => 0.0,
+        LoftSegment::Bezier { .. } => 0.0,
     }
 }
 
@@ -293,10 +294,12 @@ fn genuinely_unmatched_stack_still_refuses_typed() {
         loft_carrier_volume(&[circle_section(0.0, 1.0), rounded.clone()], false).is_err(),
         "a circle station mixed with line+arc refuses"
     );
-    // A spline section has no elementary substation at all.
+    // LP-LOFT-SPLINE-STATIONS-1: a pure spline stack is now admitted through
+    // the exact polynomial-Bezier atom path; a polygon station mixed with a
+    // spline station still has no common substation and refuses.
     assert!(
-        loft_carrier_volume(&[spline_section(0.0), spline_section(5.0)], false).is_err(),
-        "a spline stack refuses"
+        loft_carrier_volume(&[square(0.0), spline_section(5.0)], false).is_err(),
+        "a polygon/spline mixed stack refuses"
     );
 
     // The named refusal is observed through the structural helper.
