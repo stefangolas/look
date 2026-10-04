@@ -1,13 +1,122 @@
 ﻿# Autobuild loop - STATE
 
-Handoff written 2026-10-04 ~01:30 local (session 67 close — the
-diagnosis-delivered session). Read this file, then `loop/ORCHESTRATOR.md`,
-then `python loop/slot_status.py`. HEAD: `caa1f6c1` on
-integration/kernel-bg. Machinery: cargoq UP (8444/29808), heartbeat UP
-(pid 35404), runner/watchdog DOWN. Disk ~21 GB, RAM ~5-6 GB. Slots
-IDLE-clean except LP-SLAB-CHAIN-1's worker (slot 0, pid 28992,
-dispatched 01:1x — the theorem implementation, early reading phase).
-Both overnight packets ADJUDICATED AND LANDED (see cycle 39).
+Handoff written 2026-10-04 ~19:30 local (session 68 close — the
+measurement-session). Read this file, then `loop/ORCHESTRATOR.md`, then
+`python loop/slot_status.py`. HEAD: `231efc6d` on integration/kernel-bg.
+Machinery: cargoq UP, heartbeat UP (dispatches automatically — it
+dispatched MIRROR-HYG-1 on its own this cycle), runner/watchdog DOWN.
+Disk ~25 GB, RAM ~4-11 GB depending on Chrome. Slots: slot 0 RUNNING
+LP-MIRROR-HYG-1 (pid 30276, early phase), everything else IDLE-clean.
+
+## [main-session 2026-10-04T19:30Z] cycle 40 — THREE LANDINGS + census 7 both rows: the hull lever is DEAD, the memo eviction lever is FALSIFIED by A/B, the facade walk moved past the loft gate
+
+### Landings (all three adjudicated, merged-HEAD scoped checks green)
+
+1. **LP-SLAB-CHAIN-1** (worker `753c2034`, merge `41ed7cf3`): THEORY §12
+   core — `continue_trace_chained` (unclipped continuation, terminates
+   only at the global edge), the pivot-a parametric exit seal
+   (`TraceExitSeed.pivot = face/2`; `domain` carries Cert_a(B_phi x T_B);
+   carrying condition M_a != 0 asserted by the new
+   `pivot_minor_sign_definite` via landed minor3/det3 — NOT rank DF=3),
+   one bootstrap per connected component, soundness escalation
+   unchanged. Leaf-scoped path byte-identical. lp_slab_chain1 90-0.
+   **Kind-3 (genuine rank-2) remains the typed residual; the
+   build-or-bound owner decision is STILL OWED.**
+2. **LP-REFINE-ATTRIB-1** (worker `7a8fa508`, merge `3b249f83`): per-event
+   `loft_refuse_diag` sub-tags at every refine/loft refusal path.
+   **THE FINDING: the mono_tub 5928 class is CLOSED-BY-LANDING** — the
+   CENSUS-MATCH-2 7-event class was H1 `segments_missing` (spline
+   stations carried `segments: None` pre-5088c240), already un-refused
+   by LP-LOFT-SPLINE-STATIONS-1; the live census at 368d4895 shows ZERO
+   loft-site events. H2/H3 structurally unreachable. lp_refine_attrib1
+   90-0.
+3. **LP-PERF-INSTR-1** (worker `340d567e`, merge `7bb5b570`): the
+   measurement devices — memo miss classification
+   (stored/repeat-capped/first-capped, direct-mapped 2^20 shadow,
+   sum==misses asserted), hull_build_us/hull_exclusion_us on the
+   witness/hull census (ns-internal, exact through the parallel fold),
+   the LOCAL-1 enclosure-width log2 histogram
+   (`local_eval_width_diag`), `LOOK_NET_MEMO_CAP` A/B knob.
+   Instrumentation-only. lp_perf_instr1 94-0.
+
+**THE FACADE FRONTIER MOVED:** the monocoque row now refuses at
+`deviation_uncertified` (the certified-deviation Boolean gate) — the
+loft gate is gone. That is the next attribution target, NOT another
+carrier class.
+
+### Census 7 (both rows filed: CENSUS-7-MONOCOQUE.json, CENSUS-7-ENGINE-COVER.json)
+
+Monocoque 140.6/125.8s, 159 transversal + 84 certified + 75 refused
+(kind-3 die-hards unchanged). Engine cover 187.8/212.7s, 0/506.
+Determinism held both rows. THE MEASUREMENTS (the cycle-39 untimed
+block, now timed):
+
+- **HULL LEVER DEAD.** 15.8M exclusions = 18.1ms + 4.1ms builds
+  (monocoque); 19.5M = 45.9ms + 4.4ms (engine cover) — ~0.002% of the
+  ~1472s seed stage. The RIP residual hypothesis ("witness/hull
+  machinery untimed, big share") is WRONG. Oriented-slabs and any
+  hull-micro work do not price.
+- **MEMO EVICTION LEVER FALSIFIED BY A/B.** Baseline: cap fills
+  completely (1,048,576), 143,087/155,860 capped consults are REPEATS
+  on monocoque (92%); on engine cover 1,168,119/1,219,332 (96%) and
+  ~51% of ALL misses. `LOOK_NET_MEMO_CAP=8388608` on engine cover:
+  misses 2.27M → 1.20M, capped → 0, hits +1.07M — **wall 194.7s vs
+  187.8/212.7 baseline = ZERO WIN (within run variance).** The repeat
+  recomputes were cheap; the RIP blossom share lives in the FIRST-STORE
+  fills (unavoidable) and elsewhere, not in cap-bounce recompute. Do
+  not build an eviction policy.
+- **WIDTH HISTOGRAM: 0 SAMPLES ON BOTH ROWS** — the width recording
+  sites (LOCAL-1 restricted-route outputs) sit on a route the seed
+  stage never consults. Trap-12 class: the instrument is not reachable
+  from the live path. Lever 3 (mean-value queries) remains unrankable
+  until the width sites are re-placed onto the consulted eval path.
+- **The lever program re-aimed:** the surviving levers are (a) the
+  fill/alloc path itself (in-place/pooled de Casteljau fills — the
+  ~33% RIP share now reads as first-store fill cost), (b) width-site
+  re-placement (one small packet) then the enclosure-width read,
+  (c) the funnel's consultation count (2.16M/8.2M consults — algorithmic
+  reduction, not micro-opt).
+
+### Environment traps paid this cycle
+
+- **Chrome open = the 600-1500s census ceilings.** The PERF-INSTR-1
+  worker's scoped reads all ceilinged INCLUDING an unmodified baseline
+  control (the worker correctly falsified its own instrumentation); the
+  same runs completed in 126-213s with Chrome closed. A ceilinged census
+  on this machine now means "check what Chrome is doing" first.
+- **target/release was reclaimed mid-session** (janitor priority order)
+  — a `--skip-build` census run then fails with "no release
+  truck123d.dll found"; rebuild first (10.5 min warm-ish).
+- **dispatch_ready dry-run serialization fix** (`ad611aa6`): the dry-run
+  plan never updated `running_writes`, so two same-write-set READY
+  packets both appeared in the plan; the real path already serialized.
+- `[profile.profiled]` KEPT in Cargo.toml: the ARM-BLOSSOM falsifier
+  (alloc share 22% → <5%) still needs a RIP re-profile after the alloc
+  lever lands; revert when the perf chain closes.
+
+### NEXT QUEUE (in order)
+
+1. **Adjudicate MIRROR-HYG-1** (running, slot 0) — trap-13 fix (diag
+   summaries on the refusal path), the soundness-marker wording
+   restatement, the counter-mirror audit.
+2. **LP-WIDTH-REPLACE-1 (unauthored)** — re-place the enclosure-width
+   recording onto the consulted eval path (find where the 2.16M/8.2M
+   consults actually evaluate; the LOCAL-1 restricted-route outputs are
+   dead on both rows), then the width histogram read ranks the
+   mean-value/enclosure levers.
+3. **LP-ALLOC-FILL-1 (unauthored)** — the surviving perf lever: pooled/
+   in-place de Casteljau fills with the falsifiable counter (RIP alloc
+   share ~22-28% → <5% or it does not land; the profiled build stays).
+4. **deviation_uncertified attribution** — the monocoque row's terminal
+   gate walk continues (the exit_seal_diag pattern, recorder-side read
+   first).
+5. **Engine cover diagnosis** — 0/506 needs its own gate walk; the
+   census devices now render per-run, so its first instrumented refusal
+   read is cheap.
+6. **The tangential-traversal decision (owner):** build the kind-3
+   machinery or declare the documented capability boundary. Still owed.
+7. **The 84-close ledger rerun** (owed since session 65).
+
 
 ## [main-session 2026-10-04T01:30Z] cycle 39 — THE DIE-HARD DIAGNOSIS DELIVERED: the 75 are proven tangential contacts (rank DF <= 2 at certified roots); engine cover's first census (0/506); the theorem packet shipped
 
