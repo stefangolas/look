@@ -3820,6 +3820,19 @@ fn member_volume_bracket(
     ruled: bool,
 ) -> Result<(f64, f64, f64), Refusal> {
     let sections = member_sections(profile, stations)?;
+    // LP-LOFT-SPLINE-STATIONS-1: a smooth (non-ruled) member with more than two
+    // stations has no landed smooth carrier. A spline profile now has an exact
+    // ruled loft arm, so the smooth refusal is checked BEFORE the ruled fast
+    // path rather than only when that path refused (the landed behavior for the
+    // line/arc members is otherwise unchanged).
+    if !ruled
+        && sections.len() > 2
+        && profile
+            .iter()
+            .any(|edge| matches!(edge, ProfileEdge::Spline { .. }))
+    {
+        return Err(open_smooth_loft());
+    }
     if let Ok(validated) = loft_sections(&sections) {
         let value = loft_volume(&validated, false)?;
         return Ok((value, value, value));
@@ -4102,6 +4115,9 @@ enum SegKind {
     Arc,
     /// A whole ellipse section (a single edge).
     Ellipse,
+    /// A polynomial (non-rational) cubic Bezier edge (the LP-ENV-SPLINE-1
+    /// interpolating-spline decomposition).
+    Bezier,
 }
 
 /// One exact curve segment of a non-polygon loft section, parameterized by
@@ -4130,6 +4146,15 @@ pub enum LoftSegment {
         u: [f64; 3],
         v: [f64; 3],
     },
+    /// A polynomial (non-rational) cubic Bezier
+    /// `sum_k B_k(t) control[k]` on `t in [0, 1]`. This is the exact landed
+    /// LP-ENV-SPLINE-1 clamped-cubic decomposition of an interpolating spline
+    /// edge (one segment per reconstructed span); its atoms are the polynomial
+    /// subset `t^p` (`w = 0`) of the same trig-atom algebra.
+    Bezier {
+        /// The four degree-3 Bernstein controls.
+        control: [[f64; 3]; 4],
+    },
 }
 
 impl LoftSegment {
@@ -4139,6 +4164,7 @@ impl LoftSegment {
             LoftSegment::Line { .. } => SegKind::Line,
             LoftSegment::Arc { .. } => SegKind::Arc,
             LoftSegment::Ellipse { .. } => SegKind::Ellipse,
+            LoftSegment::Bezier { .. } => SegKind::Bezier,
         }
     }
 
@@ -4180,6 +4206,7 @@ impl LoftSegment {
                 u,
                 v,
             } => ellipse_point(center, x_radius, y_radius, u, v, 0.0),
+            LoftSegment::Bezier { control } => control[0],
         }
     }
 }
@@ -4200,6 +4227,69 @@ fn ellipse_point(
         center[1] + x_radius * c * u[1] + y_radius * s * v[1],
         center[2] + x_radius * c * u[2] + y_radius * s * v[2],
     ]
+}
+
+/// The point of one degree-3 polynomial Bezier at `t in [0, 1]`.
+fn bezier_point3(control: &[[f64; 3]; 4], t: f64) -> [f64; 3] {
+    let mt = 1.0 - t;
+    let b0 = mt * mt * mt;
+    let b1 = 3.0 * mt * mt * t;
+    let b2 = 3.0 * mt * t * t;
+    let b3 = t * t * t;
+    [
+        b0 * control[0][0] + b1 * control[1][0] + b2 * control[2][0] + b3 * control[3][0],
+        b0 * control[0][1] + b1 * control[1][1] + b2 * control[2][1] + b3 * control[3][1],
+        b0 * control[0][2] + b1 * control[1][2] + b2 * control[2][2] + b3 * control[3][2],
+    ]
+}
+
+/// The exact de Casteljau subdivision of one vector degree-3 Bernstein row at
+/// the local parameter `a`: the same polynomial restricted to `[0, a]` and
+/// `[a, 1]`, each reparameterized to `[0, 1]`.
+fn split_bezier3(control: &[[f64; 3]; 4], a: f64) -> ([[f64; 3]; 4], [[f64; 3]; 4]) {
+    let mut left = [[0.0f64; 3]; 4];
+    let mut right = [[0.0f64; 3]; 4];
+    for axis in 0..3 {
+        let row = [
+            control[0][axis],
+            control[1][axis],
+            control[2][axis],
+            control[3][axis],
+        ];
+        let (l, r) = split_bernstein3(&row, a);
+        for k in 0..4 {
+            left[k][axis] = l[k];
+            right[k][axis] = r[k];
+        }
+    }
+    (left, right)
+}
+
+/// The exact restriction of one Bezier segment to the local interval
+/// `[t0, t1]` (clamped), reparameterized to `[0, 1]`: pure de Casteljau, never
+/// resampled. A degenerate interval collapses to the constant point.
+fn bezier_subsegment(control: &[[f64; 3]; 4], t0: f64, t1: f64) -> [[f64; 3]; 4] {
+    let t0 = t0.clamp(0.0, 1.0);
+    let t1 = t1.clamp(0.0, 1.0);
+    if !(t1 > t0) {
+        let p = bezier_point3(control, t0);
+        return [p, p, p, p];
+    }
+    let right = if t0 > 0.0 {
+        split_bezier3(control, t0).1
+    } else {
+        *control
+    };
+    if t1 >= 1.0 {
+        return right;
+    }
+    let denom = 1.0 - t0;
+    let s = if denom > 0.0 {
+        ((t1 - t0) / denom).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    split_bezier3(&right, s).0
 }
 
 /// A closed planar profile extracted from a recorded profile edge list: an
@@ -4881,6 +4971,19 @@ fn spline_curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
             _ => {}
         }
     }
+    // LP-LOFT-SPLINE-STATIONS-1: the exact polynomial Bezier segment list of
+    // the reconstructed spans (one cubic Bezier per span, the landed
+    // LP-ENV-SPLINE-1 decomposition). This is the per-segment carrier the
+    // ruled-loft atom engine integrates and the common-substation refinement
+    // splits; the spline station now matches and refines like any landed
+    // Curved station, so the loft x spline cell is wired through the same
+    // closed-form algebra.
+    let segments: Vec<LoftSegment> = spans
+        .iter()
+        .map(|span| LoftSegment::Bezier {
+            control: span3_bernstein(span),
+        })
+        .collect();
     Ok(ProfileLoop {
         verts,
         normal,
@@ -4889,7 +4992,7 @@ fn spline_curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
         circle: None,
         bbox,
         kind: LoopKind::Curved,
-        segments: None,
+        segments: Some(segments),
     })
 }
 
@@ -5480,6 +5583,31 @@ fn segment_exprs(seg: LoftSegment) -> (VecExpr, VecExpr) {
             let bx = [y_radius * v[0], y_radius * v[1], y_radius * v[2]];
             conic_exprs(center, ax, bx, TAU, 0.0)
         }
+        LoftSegment::Bezier { control } => {
+            // The polynomial atoms `t^p` (`w = 0`): the power-basis coefficients
+            // of the cubic and the linear derivative.
+            let mut p: VecExpr = [Vec::new(), Vec::new(), Vec::new()];
+            let mut d: VecExpr = [Vec::new(), Vec::new(), Vec::new()];
+            for i in 0..3 {
+                let coeff = bernstein_to_power3(&[
+                    control[0][i],
+                    control[1][i],
+                    control[2][i],
+                    control[3][i],
+                ]);
+                for (k, c) in coeff.iter().enumerate() {
+                    expr_push(&mut p[i], *c, TrigAtom::One { tp: k as u32 });
+                }
+                for (k, c) in coeff.iter().enumerate().skip(1) {
+                    expr_push(
+                        &mut d[i],
+                        (k as f64) * *c,
+                        TrigAtom::One { tp: (k - 1) as u32 },
+                    );
+                }
+            }
+            (p, d)
+        }
     }
 }
 
@@ -5560,6 +5688,7 @@ pub fn segment_point(seg: LoftSegment, t: f64) -> [f64; 3] {
             u,
             v,
         } => ellipse_point(center, x_radius, y_radius, u, v, TAU * t),
+        LoftSegment::Bezier { control } => bezier_point3(&control, t),
     }
 }
 
@@ -5618,6 +5747,9 @@ fn split_segment(seg: LoftSegment, t0: f64, t1: f64) -> LoftSegment {
             }
         }
         LoftSegment::Ellipse { .. } => seg,
+        LoftSegment::Bezier { control } => LoftSegment::Bezier {
+            control: bezier_subsegment(&control, t0, t1),
+        },
     }
 }
 
@@ -5638,12 +5770,16 @@ fn segment_kinds(segs: &[LoftSegment]) -> Vec<SegKind> {
     segs.iter().map(|s| s.kind()).collect()
 }
 
-/// The exact arc length of one line+arc segment (`radius * |span|` for an arc).
+/// The exact intrinsic length of one segment: `radius * |span|` for an arc,
+/// the endpoint chord for a line or a Bezier spline span (the landed
+/// LP-ENV-SPLINE-1 clamped-cubic reconstruction is chord-length parameterized,
+/// so its span's own knot measure is exactly its endpoint chord).
 fn segment_arc_length(seg: LoftSegment) -> f64 {
     match seg {
         LoftSegment::Line { a, b } => v3_norm(v3_sub(b, a)),
         LoftSegment::Arc { radius, a0, a1, .. } => radius * (a1 - a0).abs(),
         LoftSegment::Ellipse { .. } => 0.0,
+        LoftSegment::Bezier { control } => v3_norm(v3_sub(control[3], control[0])),
     }
 }
 
@@ -5763,19 +5899,20 @@ fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, R
 
 /// The structural match guard of a loft stack. Polygon/circle stacks keep the
 /// landed equal-vertex-count rule; ellipse stacks must be single-ellipse
-/// sections. A curved (line+arc) stack is admitted in two cases:
+/// sections. A curved (line+arc or polynomial-spline) stack is admitted in two
+/// cases:
 ///
 /// * equal segment counts: the landed rule, where the edge-kind sequence and
 ///   the arc parameter directions must match exactly (the landed 1:1
 ///   correspondence); this keeps every already-matched stack bit-identical;
 /// * unequal segment counts: LP-LOFT-MATCH-1, where the exact common
 ///   substation (the union of the station join parameters) subdivides every
-///   station so the refined segments correspond 1:1. The landed trig-atom
-///   engine integrates any line/arc pair exactly, so the edge kinds need not
-///   match after refinement.
+///   station so the refined segments correspond 1:1. The landed atom engine
+///   integrates any line/arc/Bezier pair exactly (polynomial `t^p` and trig
+///   `cos/sin` atoms), so the edge kinds need not match after refinement.
 ///
-/// A stack mixing a polygon or ellipse station with line+arc stations still
-/// refuses typed. Anything else is `LoftSectionMismatch`.
+/// A stack mixing a polygon or ellipse station with line+arc/spline stations
+/// still refuses typed. Anything else is `LoftSectionMismatch`.
 fn loft_match_guard(loops: &[ProfileLoop]) -> Result<(), LoftRefusal> {
     loft_match_guard_impl(loops, None)
 }
@@ -5827,10 +5964,13 @@ fn loft_match_guard_impl(
             }
         }
         LoopKind::Curved => {
-            // Every station must carry an exact line+arc segment list. A
-            // spline section carries `segments = None` and has no elementary
-            // line/arc substation: refuse here (the executor routes it to the
-            // certified smooth-spline carrier instead).
+            // Every station must carry an exact per-segment carrier list: the
+            // landed line+arc decomposition, or the LP-LOFT-SPLINE-STATIONS-1
+            // polynomial Bezier decomposition of an interpolating spline
+            // station, or a refined mix of the two. The trig-atom engine
+            // integrates any pair (polynomial `t^p` and trig `cos/sin` atoms),
+            // so mixed polynomial-vs-trig pairs are admitted; a whole-ellipse
+            // segment never belongs to a Curved station and refuses here.
             let counts: Vec<usize> = loops
                 .iter()
                 .map(|loop3| {
@@ -33531,13 +33671,14 @@ print(json.dumps([z_row, loft_row]))
     #[test]
     fn loft_facts_match_recorded_reference_on_flip() {
         // The recorded reference for the equivalent line-loop prism is 5.0
-        // (the landed line-loft arm's exact value). The spline-section carrier
-        // flips from the analytic arm's typed refusal to the certified arm's
-        // answer, matching the reference exactly.
+        // (the landed line-loft arm's exact value). LP-LOFT-SPLINE-STATIONS-1:
+        // the spline-section carrier is now admitted by the exact polynomial
+        // Bezier ruled arm (no longer refused), and it still matches the
+        // reference exactly.
         let sections = vec![spline_square(0.0), spline_square(5.0)];
         assert!(
-            loft_sections(&sections).is_err(),
-            "the analytic line arm must refuse the spline carrier"
+            loft_sections(&sections).is_ok(),
+            "the analytic arm now admits the spline carrier exactly"
         );
         let facts = tree_facts(&part(
             SolidSpec::Loft {

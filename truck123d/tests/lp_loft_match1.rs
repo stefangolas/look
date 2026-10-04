@@ -269,6 +269,7 @@ fn lift(seg: LoftSegment) -> Seg {
             a1,
         },
         LoftSegment::Ellipse { .. } => unreachable!("line+arc fixtures only"),
+        LoftSegment::Bezier { .. } => unreachable!("line+arc fixtures only"),
     }
 }
 
@@ -511,6 +512,7 @@ fn segment_length_loft(seg: &LoftSegment) -> f64 {
         LoftSegment::Line { a, b } => v_norm(v_sub(*b, *a)),
         LoftSegment::Arc { radius, a0, a1, .. } => radius * (a1 - a0).abs(),
         LoftSegment::Ellipse { .. } => 0.0,
+        LoftSegment::Bezier { .. } => 0.0,
     }
 }
 

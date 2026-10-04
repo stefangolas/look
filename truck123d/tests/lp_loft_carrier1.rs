@@ -576,12 +576,18 @@ fn unmatched_section_structures_refuse_typed() {
         Err(LoftRefusal::LoftSectionMismatch)
     );
 
-    // A spline section has no exact per-segment carrier and never matches.
+    // LP-LOFT-SPLINE-STATIONS-1: a pure polynomial-spline stack now carries an
+    // exact per-segment (Bezier) carrier and matches; a polygon station mixed
+    // with a spline station still refuses (no common substation).
     let spline = vec![ProfileEdge::Spline {
         points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
     }];
     assert_eq!(
-        loft_structure_mismatch(&[spline.clone(), spline]),
+        loft_structure_mismatch(&[spline.clone(), spline.clone()]),
+        Ok(())
+    );
+    assert_eq!(
+        loft_structure_mismatch(&[square(0.0), spline]),
         Err(LoftRefusal::LoftSectionMismatch)
     );
 
