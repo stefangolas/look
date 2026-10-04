@@ -142,6 +142,13 @@ fn norm4(a: [f64; 4]) -> f64 {
     dot4(a, a).sqrt()
 }
 
+/// LP-TRACE-EXIT-4: the Euclidean distance between two pair points. Test-only:
+/// it measures the transport the pre-fix proposal-evaluating fixture skipped.
+#[cfg(test)]
+fn dist4(a: Point4, b: Point4) -> f64 {
+    norm4([a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]])
+}
+
 fn scale4(a: [f64; 4], s: f64) -> [f64; 4] {
     [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
 }
@@ -247,6 +254,71 @@ pub fn cofactor_tangent<P: CharacteristicPair>(pair: &P, point: Point4) -> Optio
         return None;
     }
     normalize4(tangent)
+}
+
+/// LP-TRACE-EXIT-4: the typed reason the cofactor tangent at the leaf-trace
+/// seed could not be built. The landed [`cofactor_tangent`] folds all three
+/// into a single `None`, so the `cofactor_tangent_seed` failure site could name
+/// the site but never the cause. The sub-tags are the packet's per-reason
+/// vocabulary (`zero_norm`, `non_finite`, `computation_refused`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CofactorSeedFailure {
+    /// Every signed `3 x 3` minor vanished: the point Jacobian has rank at most
+    /// two (a genuine geometry degeneracy, not a numerical one).
+    ZeroNorm,
+    /// The raw cofactor vector was nonzero but not finite (or its norm was not
+    /// finite): the point Jacobian is numerically degenerate.
+    NonFinite,
+    /// The cofactor computation was refused before it could run (the routed
+    /// certified root was unavailable). Reserved for the routing seam; the
+    /// point evaluator never returns it.
+    ComputationRefused,
+}
+
+impl CofactorSeedFailure {
+    /// The stable machine sub-tag of this failure.
+    pub fn code(self) -> &'static str {
+        match self {
+            CofactorSeedFailure::ZeroNorm => "zero_norm",
+            CofactorSeedFailure::NonFinite => "non_finite",
+            CofactorSeedFailure::ComputationRefused => "computation_refused",
+        }
+    }
+}
+
+/// LP-TRACE-EXIT-4: [`cofactor_tangent`] with the failure CAUSE preserved. The
+/// finite test is run before the zero test so a NaN/Inf minor is reported as
+/// `non_finite`, never as `zero_norm` (a NaN is not a zero).
+pub fn cofactor_tangent_checked<P: CharacteristicPair>(
+    pair: &P,
+    point: Point4,
+) -> Result<[f64; 4], CofactorSeedFailure> {
+    let jacobian = point_jacobian(pair, point);
+    let mut tangent = [0.0; 4];
+    let mut nonzero = false;
+    let mut finite = true;
+    for axis in 0..4 {
+        let determinant = det3(&minor3(&jacobian, axis));
+        let value = if axis % 2 == 0 {
+            determinant
+        } else {
+            -determinant
+        };
+        tangent[axis] = value;
+        if value != 0.0 {
+            nonzero = true;
+        }
+        if !value.is_finite() {
+            finite = false;
+        }
+    }
+    if !finite {
+        return Err(CofactorSeedFailure::NonFinite);
+    }
+    if !nonzero {
+        return Err(CofactorSeedFailure::ZeroNorm);
+    }
+    normalize4(tangent).ok_or(CofactorSeedFailure::NonFinite)
 }
 
 /// The fixed Householder complement `Q` of a unit tangent: the three columns of
@@ -1050,6 +1122,81 @@ pub struct LeafTraceOutcome {
     /// `rank_deficient`, `cofactor_tangent_anchor`, `bisect_exit_in`). Empty
     /// when no seal failed (or when the caller supplies the ordering-empty tag).
     pub site: &'static str,
+    /// LP-TRACE-EXIT-4: the sub-tag of a `cofactor_tangent_seed` failure
+    /// (`zero_norm`, `non_finite`, `computation_refused`). Empty otherwise.
+    pub seed_sub_tag: &'static str,
+    /// LP-TRACE-EXIT-4: the distance between the certified root and the point
+    /// at which the cofactor tangent was actually evaluated. The corrected
+    /// entry evaluates AT the certified root, so this is `0.0`; the pre-fix
+    /// proposal-evaluating fixture records the transport distance it skipped.
+    pub seed_eval_distance: f64,
+    /// LP-TRACE-EXIT-4: the loud typed marker set when a zero cofactor tangent
+    /// AT the certified root contradicts the certificate's rank assertion. This
+    /// is a SOUNDNESS event, not a detection artifact: the route must refuse
+    /// the whole leaf rather than paper over a lying certificate.
+    pub soundness: Option<&'static str>,
+    /// LP-TRACE-EXIT-4: the per-direction termination attribution (`+` then
+    /// `-`), so an `exits_lt_2` leaf names WHICH direction failed and at what.
+    pub direction_terms: [DirectionTermination; 2],
+    /// LP-TRACE-EXIT-4: the sealed exits contributed by each direction.
+    pub direction_exits: [usize; 2],
+}
+
+/// LP-TRACE-EXIT-4: why one leaf-trace direction's loop terminated. This is the
+/// per-direction attribution the `exits_lt_2` site previously lacked: a leaf
+/// that sealed fewer than two crossings can now say which direction stopped and
+/// whether it was a legitimate boundary reach, a budget, or a degeneracy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DirectionTermination {
+    /// The direction never ran (a seed tangent failed before the loop).
+    #[default]
+    NotRun,
+    /// The direction reached a leaf face and sealed its exit.
+    Sealed,
+    /// The direction reached a leaf face whose bisection could not seal.
+    Unsealed,
+    /// The slab budget was exhausted before a face was reached.
+    Budget,
+    /// No admissible slab could be certified (the halving reached `h_min`).
+    StepFloor,
+    /// A rank-deficient predictor survived every halving.
+    RankDeficient,
+    /// The cofactor tangent at an anchor vanished.
+    TangentDegenerate,
+    /// The trace closed on itself.
+    Closed,
+}
+
+impl DirectionTermination {
+    /// The stable machine slug of this termination.
+    pub fn code(self) -> &'static str {
+        match self {
+            DirectionTermination::NotRun => "not_run",
+            DirectionTermination::Sealed => "sealed",
+            DirectionTermination::Unsealed => "unsealed",
+            DirectionTermination::Budget => "budget",
+            DirectionTermination::StepFloor => "step_floor",
+            DirectionTermination::RankDeficient => "rank_deficient",
+            DirectionTermination::TangentDegenerate => "tangent_degenerate",
+            DirectionTermination::Closed => "closed",
+        }
+    }
+}
+
+impl LeafTraceOutcome {
+    /// LP-TRACE-EXIT-4: the order-stable per-direction termination rendering
+    /// (`d0:+:sealed,d1:-:budget`), the body of the `exits_lt_2` attribution.
+    pub fn direction_summary(&self) -> String {
+        self.direction_terms
+            .iter()
+            .enumerate()
+            .map(|(index, term)| {
+                let sign = if index == 0 { "+" } else { "-" };
+                format!("d{index}:{sign}:{}", term.code())
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    }
 }
 
 /// The leaf-box exit face a reach crosses, if any: the landed [`exit_face`]
@@ -1127,13 +1274,19 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
     config: &ContinuationConfig,
 ) -> LeafTraceOutcome {
     let mut outcome = LeafTraceOutcome::default();
-    let Some(tau0) = cofactor_tangent(pair, seed) else {
-        outcome.unresolved = true;
-        outcome.reason = ExitSealReason::Other;
-        outcome.site = "cofactor_tangent_seed";
-        return outcome;
+    let tau0 = match cofactor_tangent_checked(pair, seed) {
+        Ok(tau) => tau,
+        Err(failure) => {
+            outcome.unresolved = true;
+            outcome.reason = ExitSealReason::Other;
+            outcome.site = "cofactor_tangent_seed";
+            outcome.seed_sub_tag = failure.code();
+            return outcome;
+        }
     };
-    for sign in [1.0_f64, -1.0] {
+    for (dir_index, sign) in [1.0_f64, -1.0].into_iter().enumerate() {
+        let start_exits = outcome.exits.len();
+        let mut term = DirectionTermination::Budget;
         let mut current = seed;
         let mut tau = scale4(tau0, sign);
         let mut step = config.slab.h_max * 0.5;
@@ -1174,6 +1327,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                 }
             }
             if rank_deficient {
+                term = DirectionTermination::RankDeficient;
                 outcome.unresolved = true;
                 if outcome.reason == ExitSealReason::None {
                     outcome.reason = ExitSealReason::Other;
@@ -1182,6 +1336,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                 break;
             }
             let Some(slab) = accepted else {
+                term = DirectionTermination::StepFloor;
                 break;
             };
             // LP-TRACE-EXIT-2: the crossing is detected on the slab whose OWN
@@ -1201,6 +1356,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                     config,
                 );
                 if sealed {
+                    term = DirectionTermination::Sealed;
                     let order = outcome.slabs * 2 + if sign > 0.0 { 1 } else { 0 };
                     outcome.exits.push(TraceExitSeed {
                         face: face as usize,
@@ -1209,6 +1365,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                         order,
                     });
                 } else {
+                    term = DirectionTermination::Unsealed;
                     outcome.unresolved = true;
                     if outcome.reason == ExitSealReason::None {
                         outcome.reason = seal_reason;
@@ -1218,6 +1375,7 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
                 break;
             }
             let Some(next_tangent) = cofactor_tangent(pair, slab.anchor) else {
+                term = DirectionTermination::TangentDegenerate;
                 outcome.unresolved = true;
                 if outcome.reason == ExitSealReason::None {
                     outcome.reason = ExitSealReason::Other;
@@ -1234,6 +1392,10 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
             step = grow_step(attempt, &slab, &config.slab);
             outcome.slabs += 1;
         }
+        // LP-TRACE-EXIT-4: record this direction's termination and exit count
+        // so an `exits_lt_2` leaf names WHICH direction stopped and at what.
+        outcome.direction_terms[dir_index] = term;
+        outcome.direction_exits[dir_index] = outcome.exits.len() - start_exits;
     }
     // LP-TRACE-EXIT-2: a trace that terminated (budget, closure or a direction
     // that never reached a face) without sealing two crossings is the
@@ -1241,6 +1403,56 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
     if !outcome.unresolved && outcome.exits.len() < 2 && outcome.reason == ExitSealReason::None {
         outcome.reason = ExitSealReason::OrderingEmpty;
     }
+    outcome
+}
+
+/// LP-TRACE-EXIT-4: continues a leaf trace from the CERTIFIED root of the
+/// direction-pinned system. The cofactor tangent is evaluated AT
+/// `certified_root` -- the certificate's point, exactly the landed
+/// `characteristic::critical_seed_from_certificate` output -- never at the
+/// float proposal `characteristic::e4_propose_point` returned. The certificate
+/// (`characteristic::certify_direction_root`) asserts `rank DF = 3` and
+/// `d^T tau != 0` over the whole certification box; that assertion is a
+/// statement about the box, so the seed tangent inherits the guarantee only
+/// when it is evaluated inside the box, at the certified root. The float
+/// proposal is a DIFFERENT point and may sit where the point Jacobian is
+/// numerically rank-deficient even though the certified root is not.
+///
+/// A `zero_norm` tangent AT the certified root is therefore a SOUNDNESS event,
+/// not a detection artifact: the certificate asserted non-degeneracy over a box
+/// containing that point. It refuses the whole route with the loud typed marker
+/// `soundness = Some("certified_root_cofactor_zero")` and STOPs; the caller must
+/// not silently re-attribute it as a geometry failure.
+pub fn continue_trace_leaf_certified<P: CharacteristicPair>(
+    pair: &P,
+    certified_root: Point4,
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> LeafTraceOutcome {
+    let mut outcome = continue_trace_leaf(pair, certified_root, domain, config);
+    // The tangent was evaluated exactly AT the certified root: no transport.
+    outcome.seed_eval_distance = 0.0;
+    if outcome.site == "cofactor_tangent_seed" && outcome.seed_sub_tag == "zero_norm" {
+        outcome.soundness = Some("certified_root_cofactor_zero");
+    }
+    outcome
+}
+
+/// LP-TRACE-EXIT-4: the PRE-fix cofactor entry, retained under `cfg(test)` so
+/// the required suite can demonstrate the formerly-unresolved die-hard against
+/// the landed algorithm. It evaluates the cofactor tangent at the FLOAT
+/// PROPOSAL and records the distance to the certified root that production no
+/// longer transports. This is the before/after bar for site 1.
+#[cfg(test)]
+pub fn continue_trace_leaf_from_proposal<P: CharacteristicPair>(
+    pair: &P,
+    float_proposal: Point4,
+    certified_root: Point4,
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> LeafTraceOutcome {
+    let mut outcome = continue_trace_leaf(pair, float_proposal, domain, config);
+    outcome.seed_eval_distance = dist4(float_proposal, certified_root);
     outcome
 }
 

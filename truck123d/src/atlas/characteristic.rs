@@ -2488,20 +2488,43 @@ fn trace_exit_route<P: CharacteristicPair>(
     census.trace_seed_certified += 1;
     // The leaf-scoped two-direction trace. The domain is the LEAF box, so exits
     // are detected at X's faces.
+    //
+    // LP-TRACE-EXIT-4: the cofactor tangent is evaluated AT the certified root
+    // (`seed.point`, the `critical_seed_from_certificate` output), never at the
+    // float proposal `e4_propose` returned. The certificate asserts `d^T tau !=
+    // 0` over the whole box, so a `zero_norm` tangent at the certified point is
+    // not a detection artifact: it is a lying certificate (a soundness event).
+    // Refuse the whole route with the loud typed marker and STOP.
     let continuation = super::ContinuationConfig::default();
-    let traced = super::continue_trace_leaf(pair, seed.point, cell, &continuation);
+    let traced = super::continue_trace_leaf_certified(pair, seed.point, cell, &continuation);
+    if let Some(marker) = traced.soundness {
+        note_trace_exit_unresolved(census, super::ExitSealReason::Other, marker);
+        return None;
+    }
     if traced.unresolved || traced.exits.len() < 2 {
         let (reason, site) = if traced.unresolved {
-            let site = if traced.site.is_empty() {
-                "continue_trace_leaf"
-            } else {
-                traced.site
+            // LP-TRACE-EXIT-4: a `cofactor_tangent_seed` failure carries its
+            // per-reason sub-tag and the certified-root evaluation distance on
+            // the same `exit_seal_diag` site string (the landed door histogram
+            // machinery is unchanged -- it is a `BTreeMap<String, u64>`).
+            let site = match (traced.site, traced.seed_sub_tag) {
+                ("cofactor_tangent_seed", sub) if !sub.is_empty() => format!(
+                    "cofactor_tangent_seed:{sub}:eval_dist={:.3e}",
+                    traced.seed_eval_distance
+                ),
+                (site, _) if site.is_empty() => "continue_trace_leaf".to_string(),
+                (site, _) => site.to_string(),
             };
             (traced.reason, site)
         } else {
-            (super::ExitSealReason::OrderingEmpty, "exits_lt_2")
+            // LP-TRACE-EXIT-4: attribute WHICH direction sealed fewer than the
+            // two crossings the route requires, and at what it terminated.
+            (
+                super::ExitSealReason::OrderingEmpty,
+                format!("exits_lt_2:{}", traced.direction_summary()),
+            )
         };
-        note_trace_exit_unresolved(census, reason, site);
+        note_trace_exit_unresolved(census, reason, &site);
         return None;
     }
     census.trace_exit_seeds += traced.exits.len();
