@@ -99,7 +99,7 @@ write_allow:
   - truck123d/src/atlas/characteristic.rs
   - truck123d/src/atlas/tangent_tube.rs
   - truck123d/tests/lp_trace_exit4.rs
-  - probe_out/
+  - probe_out/trace_exit4/
   - loop/results/LP-TRACE-EXIT-4.json
 read_allow:
   - loop/results/CENSUS-LOFT-MATCH.json
