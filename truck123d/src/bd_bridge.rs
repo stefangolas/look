@@ -7615,6 +7615,7 @@ fn reset_cache_counters() {
     self::membership::reset_region_witness_census();
     self::membership::reset_flux_reduction_census();
     self::membership::reset_net_memo_census();
+    self::membership::reset_local_eval_width_census();
     self::membership::reset_cand_inherit_census();
     self::membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
@@ -13857,6 +13858,12 @@ pub mod membership {
         /// TOPO-WITNESS-W2: patch discharges the projected-hull line test
         /// removed from the 3D crossing scan (summed per cast).
         pub projected_hull_exclusions: u64,
+        /// LP-PERF-INSTR-1: accumulated wall clock of the projected-hull index
+        /// builds (the `projected_index_for` calls, cached or not).
+        pub hull_build_ns: u64,
+        /// LP-PERF-INSTR-1: accumulated wall clock of the projected-hull
+        /// exclusion/separation query loop (`Bvh::region_candidates`).
+        pub hull_exclusion_ns: u64,
     }
 
     impl Phase0Census {
@@ -13885,6 +13892,8 @@ pub mod membership {
             frontier_inherited_exclusions_calls: 0,
             projected_hull_builds: 0,
             projected_hull_exclusions: 0,
+            hull_build_ns: 0,
+            hull_exclusion_ns: 0,
         };
     }
 
@@ -14368,10 +14377,12 @@ pub mod membership {
     /// must dominate the surviving-patch count for the hierarchy to pay.
     pub fn format_projected_hull_diag(census: &Phase0Census) -> String {
         format!(
-            "witness_projected_diag projected_hull_builds={} projected_hull_exclusions={} classify_point_us={}",
+            "witness_projected_diag projected_hull_builds={} projected_hull_exclusions={} classify_point_us={} hull_build_us={} hull_exclusion_us={}",
             census.projected_hull_builds,
             census.projected_hull_exclusions,
             census.classify_point_ns / 1000,
+            census.hull_build_ns / 1000,
+            census.hull_exclusion_ns / 1000,
         )
     }
 
@@ -15268,27 +15279,35 @@ pub mod membership {
                 let index = match cache.iter().position(|entry| entry.key == key) {
                     Some(index) => index,
                     None => {
+                        // LP-PERF-INSTR-1: time the projected-hull index build.
+                        let build_started = std::time::Instant::now();
+                        let bvh = projected_index_for(patches, d);
+                        let build_ns =
+                            build_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
                         phase0_mut(|census| {
                             census.projected_hull_builds =
                                 census.projected_hull_builds.saturating_add(1);
+                            census.hull_build_ns = census.hull_build_ns.saturating_add(build_ns);
                         });
                         if cache.len() >= PROJECTED_HULL_CACHE_CAP {
                             cache.clear();
                         }
-                        cache.push(ProjectedHullEntry {
-                            key,
-                            bvh: projected_index_for(patches, d),
-                        });
+                        cache.push(ProjectedHullEntry { key, bvh });
                         cache.len() - 1
                     }
                 };
                 cache[index].bvh.region_candidates(region)
             })
         } else {
+            // LP-PERF-INSTR-1: time the uncached build at the build counter.
+            let build_started = std::time::Instant::now();
+            let bvh = projected_index_for(patches, d);
+            let build_ns = build_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
             phase0_mut(|census| {
                 census.projected_hull_builds = census.projected_hull_builds.saturating_add(1);
+                census.hull_build_ns = census.hull_build_ns.saturating_add(build_ns);
             });
-            projected_index_for(patches, d).region_candidates(region)
+            bvh.region_candidates(region)
         };
         ids.into_iter().map(|id| id as usize).collect()
     }
@@ -15422,11 +15441,21 @@ pub mod membership {
         }
         let iso_tol = ISOLATION_TOL * solid_scale(patches);
         let surviving = if projected {
+            // LP-PERF-INSTR-1: time the exclusion/separation query and charge
+            // it at the site that accounts the exclusions. The timer only
+            // accumulates on a query that actually discharged a patch
+            // (`timer > 0` iff `projected_hull_exclusions` grows).
+            let exclusion_started = std::time::Instant::now();
             let survivors = projected_survivors(patches, unit, point, true);
+            let exclusion_ns = exclusion_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+            let excluded = (patches.len() - survivors.len()) as u64;
             phase0_mut(|census| {
-                census.projected_hull_exclusions = census
-                    .projected_hull_exclusions
-                    .saturating_add((patches.len() - survivors.len()) as u64);
+                census.projected_hull_exclusions =
+                    census.projected_hull_exclusions.saturating_add(excluded);
+                if excluded > 0 {
+                    census.hull_exclusion_ns =
+                        census.hull_exclusion_ns.saturating_add(exclusion_ns);
+                }
             });
             Some(survivors)
         } else {
@@ -18738,7 +18767,11 @@ pub mod membership {
 
     /// LP-FLUX-MEMO-1: the bounded entry cap of the active net memo (the
     /// default; the suite may narrow it to force the cap).
-    const NET_MEMO_DEFAULT_CAP: usize = 1 << 20;
+    pub const NET_MEMO_DEFAULT_CAP: usize = 1 << 20;
+
+    /// LP-PERF-INSTR-1: the slot count of the direct-mapped miss-class shadow
+    /// table (`2^20`, a power of two so the slot is a hash bit mask).
+    pub const NET_MEMO_SHADOW_SLOTS: usize = 1 << 20;
 
     /// LP-FLUX-MEMO-1: the exact key of one restricted net: the patch's
     /// identity plus the cell's four bit patterns. Cells are dyadic midpoints,
@@ -18792,6 +18825,14 @@ pub mod membership {
         pub capped: u64,
         /// LP-FLUX-MEMO-2: the live install nesting depth at the read.
         pub depth: u64,
+        /// LP-PERF-INSTR-1: first-touch misses that created the entry (a later
+        /// re-consult of this key hits, so nothing was wasted).
+        pub miss_stored: u64,
+        /// LP-PERF-INSTR-1: misses the cap refused where this key was consulted
+        /// before in this run (a repeat consult the cap wasted).
+        pub miss_repeat_capped: u64,
+        /// LP-PERF-INSTR-1: misses the cap refused on a first-touch key.
+        pub miss_first_capped: u64,
     }
 
     thread_local! {
@@ -18810,8 +18851,25 @@ pub mod membership {
                 entries: 0,
                 capped: 0,
                 depth: 0,
+                miss_stored: 0,
+                miss_repeat_capped: 0,
+                miss_first_capped: 0,
             })
         };
+        /// LP-PERF-INSTR-1: the fixed-size direct-mapped shadow table that
+        /// classifies a capped miss as a repeat. One set flag per slot; the
+        /// slot is the low bits of the `NetMemoKey` hash. Sized once and
+        /// cleared at memo install, so it never grows and allocates nothing
+        /// per consultation.
+        static NET_MEMO_SHADOW: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
+        /// LP-PERF-INSTR-1: the opt-in `LOOK_NET_MEMO_CAP` override, parsed
+        /// once on first read (the `LOOK_FLUX_ARM` precedent). `None` means no
+        /// override: the explicit cap (or the landed default) applies.
+        static NET_MEMO_ENV_CAP: std::cell::Cell<Option<usize>> =
+            const { std::cell::Cell::new(None) };
+        /// LP-PERF-INSTR-1: whether the env override has been parsed.
+        static NET_MEMO_ENV_CAP_READ: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
         /// LP-FLUX-MEMO-1: the test-visible off switch. When cleared, the memo
         /// wrappers recompute directly (bit-identical, no counters).
         static NET_MEMO_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
@@ -18864,6 +18922,8 @@ pub mod membership {
                 }
             } else {
                 *borrow = Some(NetMemo::default());
+                // LP-PERF-INSTR-1: a fresh run owns a fresh shadow table.
+                net_memo_shadow_reset();
                 let previous_depth = NET_MEMO_DEPTH.with(|cell| {
                     let depth = cell.get();
                     cell.set(1);
@@ -18884,6 +18944,8 @@ pub mod membership {
     fn install_net_memo_fresh() -> NetMemoGuard {
         ACTIVE_NET_MEMO.with(|slot| {
             let previous = slot.borrow_mut().replace(NetMemo::default());
+            // LP-PERF-INSTR-1: a fresh scope owns a fresh shadow table.
+            net_memo_shadow_reset();
             let previous_depth = NET_MEMO_DEPTH.with(|cell| {
                 let depth = cell.get();
                 cell.set(1);
@@ -18920,6 +18982,7 @@ pub mod membership {
     /// LP-FLUX-MEMO-1: resets the run-level memo counters.
     pub fn reset_net_memo_census() {
         NET_MEMO_CENSUS.with(|cell| *cell.borrow_mut() = NetMemoCensus::default());
+        net_memo_shadow_reset();
     }
 
     /// LP-FLUX-MEMO-1: the current run's memo counters (with the live nesting
@@ -18945,9 +19008,80 @@ pub mod membership {
         NET_MEMO_CAP.with(|cell| cell.set(cap));
     }
 
-    /// LP-FLUX-MEMO-1: the active entry cap.
+    /// LP-PERF-INSTR-1: parses an opt-in `LOOK_NET_MEMO_CAP` value. A missing
+    /// value or an unparsable one yields `None` (the landed behavior). Pure, so
+    /// the required suite can pin the parse without mutating the process env.
+    pub fn parse_net_memo_cap_override(value: Option<&str>) -> Option<usize> {
+        value.and_then(|text| text.trim().parse::<usize>().ok())
+    }
+
+    /// LP-PERF-INSTR-1: the `LOOK_NET_MEMO_CAP` override, parsed once on the
+    /// first read. `None` when unset/unparsable (bit-identical behavior).
+    fn net_memo_env_cap() -> Option<usize> {
+        if NET_MEMO_ENV_CAP_READ.with(std::cell::Cell::get) {
+            return NET_MEMO_ENV_CAP.with(std::cell::Cell::get);
+        }
+        let parsed = match std::env::var("LOOK_NET_MEMO_CAP") {
+            Ok(text) => parse_net_memo_cap_override(Some(&text)),
+            Err(_) => None,
+        };
+        NET_MEMO_ENV_CAP.with(|cell| cell.set(parsed));
+        NET_MEMO_ENV_CAP_READ.with(|cell| cell.set(true));
+        parsed
+    }
+
+    /// LP-PERF-INSTR-1: clears the parsed env override so the next
+    /// [`net_memo_cap`] read re-parses (tests and reuse only).
+    pub fn reset_net_memo_env_cap() {
+        NET_MEMO_ENV_CAP.with(|cell| cell.set(None));
+        NET_MEMO_ENV_CAP_READ.with(|cell| cell.set(false));
+    }
+
+    /// LP-FLUX-MEMO-1: the active entry cap. LP-PERF-INSTR-1: an opt-in
+    /// `LOOK_NET_MEMO_CAP` override, parsed once, wins over the explicit setter.
     pub fn net_memo_cap() -> usize {
-        NET_MEMO_CAP.with(std::cell::Cell::get)
+        net_memo_env_cap().unwrap_or_else(|| NET_MEMO_CAP.with(std::cell::Cell::get))
+    }
+
+    /// LP-PERF-INSTR-1: clears the miss-class shadow table (called at memo
+    /// install and census reset). Allocates the fixed table once.
+    fn net_memo_shadow_reset() {
+        NET_MEMO_SHADOW.with(|slot| {
+            let mut table = slot.borrow_mut();
+            if table.len() != NET_MEMO_SHADOW_SLOTS {
+                *table = vec![false; NET_MEMO_SHADOW_SLOTS];
+            } else {
+                table.iter_mut().for_each(|set| *set = false);
+            }
+        });
+    }
+
+    /// LP-PERF-INSTR-1: the shadow slot of one key (the low hash bits).
+    fn net_memo_shadow_slot(key: &NetMemoKey) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        (hasher.finish() as usize) & (NET_MEMO_SHADOW_SLOTS - 1)
+    }
+
+    /// LP-PERF-INSTR-1: marks one key's shadow slot and reports whether it was
+    /// already set (a repeat consult).
+    fn net_memo_shadow_mark(key: &NetMemoKey) -> bool {
+        NET_MEMO_SHADOW.with(|slot| {
+            let mut table = slot.borrow_mut();
+            if table.len() != NET_MEMO_SHADOW_SLOTS {
+                return false;
+            }
+            let index = net_memo_shadow_slot(key);
+            let previous = table[index];
+            table[index] = true;
+            previous
+        })
+    }
+
+    /// LP-PERF-INSTR-1: the number of set shadow slots (tests: boundedness).
+    pub fn net_memo_shadow_set_count() -> u64 {
+        NET_MEMO_SHADOW.with(|slot| slot.borrow().iter().filter(|set| **set).count() as u64)
     }
 
     fn net_memo_record_hit() {
@@ -18975,6 +19109,30 @@ pub mod membership {
         NET_MEMO_CENSUS.with(|cell| {
             let mut census = cell.borrow_mut();
             census.capped = census.capped.saturating_add(1);
+        });
+    }
+
+    /// LP-PERF-INSTR-1: a miss that stored the entry (first touch, no waste).
+    fn net_memo_record_miss_stored() {
+        NET_MEMO_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.miss_stored = census.miss_stored.saturating_add(1);
+        });
+    }
+
+    /// LP-PERF-INSTR-1: a capped miss the cap wasted on a repeat key.
+    fn net_memo_record_miss_repeat_capped() {
+        NET_MEMO_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.miss_repeat_capped = census.miss_repeat_capped.saturating_add(1);
+        });
+    }
+
+    /// LP-PERF-INSTR-1: a capped miss on a first-touch key.
+    fn net_memo_record_miss_first_capped() {
+        NET_MEMO_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.miss_first_capped = census.miss_first_capped.saturating_add(1);
         });
     }
 
@@ -19074,9 +19232,15 @@ pub mod membership {
         });
         if created {
             net_memo_record_entry();
-        }
-        if capped {
+            net_memo_record_miss_stored();
+            net_memo_shadow_mark(&key);
+        } else if capped {
             net_memo_record_capped();
+            if net_memo_shadow_mark(&key) {
+                net_memo_record_miss_repeat_capped();
+            } else {
+                net_memo_record_miss_first_capped();
+            }
         }
         filled
     }
@@ -19136,9 +19300,15 @@ pub mod membership {
         });
         if created {
             net_memo_record_entry();
-        }
-        if capped {
+            net_memo_record_miss_stored();
+            net_memo_shadow_mark(&key);
+        } else if capped {
             net_memo_record_capped();
+            if net_memo_shadow_mark(&key) {
+                net_memo_record_miss_repeat_capped();
+            } else {
+                net_memo_record_miss_first_capped();
+            }
         }
         filled
     }
@@ -19231,8 +19401,15 @@ pub mod membership {
     /// depth (`net_memo_depth`).
     pub fn format_net_memo_diag(census: &NetMemoCensus) -> String {
         format!(
-            "net_memo_diag net_memo_hits={} net_memo_misses={} net_memo_entries={} net_memo_capped={} net_memo_depth={}",
-            census.hits, census.misses, census.entries, census.capped, census.depth
+            "net_memo_diag net_memo_hits={} net_memo_misses={} net_memo_entries={} net_memo_capped={} net_memo_depth={} net_memo_miss_stored={} net_memo_miss_repeat_capped={} net_memo_miss_first_capped={}",
+            census.hits,
+            census.misses,
+            census.entries,
+            census.capped,
+            census.depth,
+            census.miss_stored,
+            census.miss_repeat_capped,
+            census.miss_first_capped
         )
     }
 
@@ -20241,6 +20418,10 @@ pub mod membership {
         acc.projected_hull_exclusions = acc
             .projected_hull_exclusions
             .saturating_add(delta.projected_hull_exclusions);
+        acc.hull_build_ns = acc.hull_build_ns.saturating_add(delta.hull_build_ns);
+        acc.hull_exclusion_ns = acc
+            .hull_exclusion_ns
+            .saturating_add(delta.hull_exclusion_ns);
     }
 
     /// TOPO-PAR-1: the per-job stage-census delta `after - before`. Both reads
@@ -20297,6 +20478,10 @@ pub mod membership {
             projected_hull_exclusions: after
                 .projected_hull_exclusions
                 .saturating_sub(before.projected_hull_exclusions),
+            hull_build_ns: after.hull_build_ns.saturating_sub(before.hull_build_ns),
+            hull_exclusion_ns: after
+                .hull_exclusion_ns
+                .saturating_sub(before.hull_exclusion_ns),
         }
     }
 
@@ -25806,6 +25991,162 @@ pub mod membership {
         census_products((patch.rows.saturating_mul(patch.cols)) as u64);
     }
 
+    // ---------------------------------------------------------------------
+    // LP-PERF-INSTR-1 -- the enclosure-width distribution of the returned
+    // restricted-route intervals. Enclosure width is the cost model's per-op
+    // cost (it drives both the evaluation work and the downstream Krawczyk
+    // volume), so its distribution ranks the mean-value/enclosure levers. The
+    // histogram is diagnostic only: no verdict, bracket or schedule reads it.
+    // ---------------------------------------------------------------------
+
+    /// LP-PERF-INSTR-1: the number of log2 histogram buckets, spanning
+    /// `[2^-1074, 1]` (the subnormal floor up to one).
+    pub const LOCAL_EVAL_WIDTH_BUCKETS: usize = 64;
+
+    /// LP-PERF-INSTR-1: the run-level enclosure-width statistics. `buckets` is
+    /// a log2 histogram over the finite returned interval widths; `samples`
+    /// counts every recorded width (so `sum(buckets) == samples`); `sum` feeds
+    /// the mean; `min`/`max` are the extremes.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct LocalEvalWidthCensus {
+        pub buckets: [u64; LOCAL_EVAL_WIDTH_BUCKETS],
+        pub samples: u64,
+        pub sum: f64,
+        pub min: f64,
+        pub max: f64,
+    }
+
+    impl Default for LocalEvalWidthCensus {
+        fn default() -> Self {
+            LocalEvalWidthCensus {
+                buckets: [0; LOCAL_EVAL_WIDTH_BUCKETS],
+                samples: 0,
+                sum: 0.0,
+                min: f64::INFINITY,
+                max: 0.0,
+            }
+        }
+    }
+
+    thread_local! {
+        // A RefCell (not a Cell) so a record mutates the 64-bucket table in
+        // place instead of copying the whole struct on every width.
+        static LOCAL_EVAL_WIDTH_CENSUS: std::cell::RefCell<LocalEvalWidthCensus> =
+            const { std::cell::RefCell::new(LocalEvalWidthCensus {
+                buckets: [0; LOCAL_EVAL_WIDTH_BUCKETS],
+                samples: 0,
+                sum: 0.0,
+                min: f64::INFINITY,
+                max: 0.0,
+            }) };
+    }
+
+    /// LP-PERF-INSTR-1: zero the active thread's width census.
+    pub fn reset_local_eval_width_census() {
+        LOCAL_EVAL_WIDTH_CENSUS.with(|slot| *slot.borrow_mut() = LocalEvalWidthCensus::default());
+    }
+
+    /// LP-PERF-INSTR-1: the active thread's width census.
+    pub fn local_eval_width_census() -> LocalEvalWidthCensus {
+        LOCAL_EVAL_WIDTH_CENSUS.with(|slot| *slot.borrow())
+    }
+
+    /// LP-PERF-INSTR-1: the log2 bucket of one width. A non-finite or negative
+    /// width is not recorded (`None`). Widths at or above one land in the top
+    /// bucket; zero lands in the bottom.
+    fn local_eval_width_bucket(width: f64) -> Option<usize> {
+        if !width.is_finite() || width < 0.0 {
+            return None;
+        }
+        // The log2 floor of a positive finite f64, read from the raw exponent
+        // bits (no libm `log2`, whose subnormal path is very slow and is the
+        // common case at the certification floor).
+        let bits = width.to_bits();
+        let raw = ((bits >> 52) & 0x7ff) as i64;
+        let exponent = if raw == 0 {
+            let mantissa = (bits << 12) >> 12;
+            if mantissa == 0 {
+                -1074
+            } else {
+                -1074 + (63 - mantissa.leading_zeros() as i64)
+            }
+        } else {
+            raw - 1023
+        };
+        // 1075 exponent values (-1074..=0) over 64 buckets.
+        let magnitude = (-exponent).max(0) as usize;
+        let index = (magnitude * LOCAL_EVAL_WIDTH_BUCKETS) / 1075;
+        Some(index.min(LOCAL_EVAL_WIDTH_BUCKETS - 1))
+    }
+
+    /// LP-PERF-INSTR-1: records one returned enclosure width.
+    fn record_local_eval_width(width: f64) {
+        let Some(bucket) = local_eval_width_bucket(width) else {
+            return;
+        };
+        LOCAL_EVAL_WIDTH_CENSUS.with(|slot| {
+            let mut census = slot.borrow_mut();
+            census.buckets[bucket] = census.buckets[bucket].saturating_add(1);
+            census.samples = census.samples.saturating_add(1);
+            census.sum += width;
+            if width < census.min {
+                census.min = width;
+            }
+            if width > census.max {
+                census.max = width;
+            }
+        });
+    }
+
+    /// LP-PERF-INSTR-1: records the widths of a returned `[lo, hi]` range.
+    fn record_local_eval_range(lo: &[f64; 3], hi: &[f64; 3]) {
+        for axis in 0..3 {
+            record_local_eval_width(hi[axis] - lo[axis]);
+        }
+    }
+
+    /// LP-PERF-INSTR-1: records the widths of a returned interval triple.
+    fn record_local_eval_ivs(values: &[Iv; 3]) {
+        for value in values {
+            record_local_eval_width(value.hi - value.lo);
+        }
+    }
+
+    /// LP-PERF-INSTR-1: renders the width census as the `local_eval_width_diag`
+    /// line body. The histogram is a compact `bucket:count` list of the nonzero
+    /// buckets (the `hull_sep_hist` convention).
+    pub fn format_local_eval_width_diag(census: &LocalEvalWidthCensus) -> String {
+        let mut hist = String::new();
+        for (index, count) in census.buckets.iter().enumerate() {
+            if *count == 0 {
+                continue;
+            }
+            if !hist.is_empty() {
+                hist.push(',');
+            }
+            hist.push_str(&format!("{index}:{count}"));
+        }
+        let min = if census.samples == 0 { 0.0 } else { census.min };
+        let mean = if census.samples == 0 {
+            0.0
+        } else {
+            census.sum / census.samples as f64
+        };
+        format!(
+            "local_eval_width_diag local_eval_width_samples={} local_eval_width_min={:.17e} local_eval_width_mean={:.17e} local_eval_width_max={:.17e} local_eval_width_hist=[{}]",
+            census.samples, min, mean, census.max, hist
+        )
+    }
+
+    /// LP-PERF-INSTR-1: emits the run-level width census (a no-op with the
+    /// trace off, so the production path allocates nothing).
+    pub fn emit_local_eval_width_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_local_eval_width_diag(&local_eval_width_census()));
+    }
+
     /// LOCAL-1: the total de Casteljau level count of one tensor restriction (a
     /// `p`-level u-pass followed by a `q`-level v-pass).
     pub fn restrict_levels(rows: usize, cols: usize) -> usize {
@@ -25874,7 +26215,9 @@ pub mod membership {
             }
             // The rational tightening is the landed cleared route; return the
             // sound global enclosure after the positive-weight audit.
-            return patch_range(patch, u, v);
+            let range = patch_range(patch, u, v);
+            record_local_eval_range(&range.0, &range.1);
+            return range;
         }
         census_restrict();
         census_patch(patch);
@@ -25887,6 +26230,7 @@ pub mod membership {
             out_lo[axis] = down(lo[axis] - eps);
             out_hi[axis] = up(hi[axis] + eps);
         }
+        record_local_eval_range(&out_lo, &out_hi);
         (out_lo, out_hi)
     }
 
@@ -25908,14 +26252,16 @@ pub mod membership {
         let m = root_magnitude(patch);
         let p = patch.rows.saturating_sub(1) as f64;
         let (dlo, dhi) = derivative_range_u(patch, &cell);
-        std::array::from_fn(|axis| {
+        let result = std::array::from_fn(|axis| {
             let eps = extraction_epsilon(levels, m[axis]);
             let radius = 2.0 * p * eps / width;
             Iv {
                 lo: down(dlo[axis] / width - radius),
                 hi: up(dhi[axis] / width + radius),
             }
-        })
+        });
+        record_local_eval_ivs(&result);
+        result
     }
 
     /// LOCAL-1: the tight restricted `dP/dv` enclosure (the v-axis mirror).
@@ -25934,14 +26280,16 @@ pub mod membership {
         let m = root_magnitude(patch);
         let q = patch.cols.saturating_sub(1) as f64;
         let (dlo, dhi) = derivative_range_v(patch, &cell);
-        std::array::from_fn(|axis| {
+        let result = std::array::from_fn(|axis| {
             let eps = extraction_epsilon(levels, m[axis]);
             let radius = 2.0 * q * eps / width;
             Iv {
                 lo: down(dlo[axis] / width - radius),
                 hi: up(dhi[axis] / width + radius),
             }
-        })
+        });
+        record_local_eval_ivs(&result);
+        result
     }
 
     /// LOCAL-1: the hull of the `mode`-th second-difference control net of
@@ -26057,7 +26405,7 @@ pub mod membership {
         let d2u = du * du;
         let d2v = dv * dv;
         let duv = du * dv;
-        std::array::from_fn(|axis| {
+        let result = std::array::from_fn(|axis| {
             let eps = extraction_epsilon(levels, m[axis]);
             let ruu = 4.0 * p * (p - 1.0) * eps / d2u;
             let ruv = 4.0 * p * q * eps / duv;
@@ -26075,7 +26423,15 @@ pub mod membership {
                 hi: up(vvhi[axis] / d2v + rvv),
             };
             [[uu, uv], [uv, vv]]
-        })
+        });
+        for component in &result {
+            for row in component {
+                for entry in row {
+                    record_local_eval_width(entry.hi - entry.lo);
+                }
+            }
+        }
+        result
     }
 
     /// The interval enclosure of the patch second derivatives
@@ -31844,6 +32200,9 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     self::membership::emit_cover_work_summary();
     // TOPO-INTEGRATION-COST Phase 0: the admission stage timer/counter census.
     self::membership::emit_phase0_summary();
+    // LP-PERF-INSTR-1: the returned-enclosure-width distribution (LOOK_TRACE
+    // only), rendered beside the route counters.
+    self::membership::emit_local_eval_width_summary();
     // TOPO-ATLAS-A2: the run-level region-witness census (LOOK_TRACE only).
     self::membership::emit_region_witness_summary();
     // TOPO-ATLAS-A3: the run-level certified-arc/arrangement census (LOOK_TRACE only).
