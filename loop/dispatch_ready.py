@@ -926,6 +926,12 @@ def main():
         print(f"  {r['id']} -> slot {slot} ({branch})")
         if dry:
             acted += 1
+            # The dry-run plan must reflect the serialization a real run
+            # performs: without this, two same-write-set READY packets both
+            # appear in the plan and the plan lies (paid 2026-10-04: the
+            # dry-run showed LP-REFINE-ATTRIB-1 + LP-PERF-INSTR-1 both
+            # dispatched onto bd_bridge.rs).
+            running_writes |= writes
             continue
         shared_target = os.environ.get(
             "LOOK_SHARED_TARGET",
