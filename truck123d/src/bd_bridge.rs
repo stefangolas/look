@@ -5777,6 +5777,28 @@ fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, R
 /// A stack mixing a polygon or ellipse station with line+arc stations still
 /// refuses typed. Anything else is `LoftSectionMismatch`.
 fn loft_match_guard(loops: &[ProfileLoop]) -> Result<(), LoftRefusal> {
+    loft_match_guard_impl(loops, None)
+}
+
+/// LP-LOFT-MATCH-2: the match guard re-run on the REFINED line+arc structure.
+/// The recorded equal-count decision is supplied by the caller (it is a
+/// property of the *recorded* sections, which refinement can change), so the
+/// landed kind-sequence rule still fires exactly where it always did. When the
+/// recorded counts differ the substation has already produced the 1:1
+/// correspondence, so the refined edge-kind sequence need not match (the landed
+/// trig-atom engine integrates any line/arc pair); the family and winding
+/// checks run on the refined loops exactly as they ran on the raw ones.
+fn loft_match_guard_refined(
+    loops: &[ProfileLoop],
+    recorded_equal_counts: bool,
+) -> Result<(), LoftRefusal> {
+    loft_match_guard_impl(loops, Some(recorded_equal_counts))
+}
+
+fn loft_match_guard_impl(
+    loops: &[ProfileLoop],
+    kind_rule: Option<bool>,
+) -> Result<(), LoftRefusal> {
     if loops.is_empty() {
         return Err(LoftRefusal::LoftSectionMismatch);
     }
@@ -5829,26 +5851,37 @@ fn loft_match_guard(loops: &[ProfileLoop]) -> Result<(), LoftRefusal> {
                 .segments
                 .as_ref()
                 .ok_or(LoftRefusal::LoftSectionMismatch)?;
-            if counts.iter().all(|&count| count == counts[0]) {
-                // The landed equal-count rule: the 1:1 correspondence is by
-                // segment index, so the edge-kind sequence and the arc
-                // parameter directions must match exactly.
-                let first_kinds = segment_kinds(first);
-                for loop3 in loops {
-                    let segs = loop3
-                        .segments
-                        .as_ref()
-                        .ok_or(LoftRefusal::LoftSectionMismatch)?;
-                    if segment_kinds(segs) != first_kinds {
+            // The landed equal-count rule (the 1:1 correspondence is by segment
+            // index, so the edge-kind sequence must match) applies when the
+            // recorded sections already shared a segment count. LP-LOFT-MATCH-2:
+            // when the caller has refined an unequal recorded stack the
+            // substation itself supplies the 1:1 correspondence, so the refined
+            // edge-kind sequence need not match. The winding check (paired arcs
+            // must share their recorded parameter direction) runs on the loops
+            // exactly as it ran on the raw ones.
+            let require_kind_sequence =
+                kind_rule.unwrap_or_else(|| counts.iter().all(|&count| count == counts[0]));
+            let first_kinds = if require_kind_sequence {
+                Some(segment_kinds(first))
+            } else {
+                None
+            };
+            for loop3 in loops {
+                let segs = loop3
+                    .segments
+                    .as_ref()
+                    .ok_or(LoftRefusal::LoftSectionMismatch)?;
+                if let Some(kinds) = first_kinds.as_ref() {
+                    if segment_kinds(segs) != *kinds {
                         return Err(LoftRefusal::LoftSectionMismatch);
                     }
-                    for (sa, sb) in first.iter().zip(segs.iter()) {
-                        if sa.kind() == SegKind::Arc
-                            && sb.kind() == SegKind::Arc
-                            && sa.arc_direction() != sb.arc_direction()
-                        {
-                            return Err(LoftRefusal::LoftSectionMismatch);
-                        }
+                }
+                for (sa, sb) in first.iter().zip(segs.iter()) {
+                    if sa.kind() == SegKind::Arc
+                        && sb.kind() == SegKind::Arc
+                        && sa.arc_direction() != sb.arc_direction()
+                    {
+                        return Err(LoftRefusal::LoftSectionMismatch);
                     }
                 }
             }
@@ -5877,16 +5910,19 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
         .iter()
         .map(|s| profile_loop(s))
         .collect::<Result<_, _>>()?;
-    loft_match_guard(&loops).map_err(|_| {
-        envelope_refuse!(
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            "LoftSectionMismatch"
-        )
-    })?;
-    // LP-LOFT-MATCH-1: an unequal-count line+arc stack is refined to its exact
-    // common substation here, so every downstream arm (volume, seam, mesh)
-    // sees the matched 1:1 refined segments. An equal-count stack is returned
-    // unchanged (identity refinement, bit-identical).
+    // LP-LOFT-MATCH-2: refine FIRST, so the exact substation gets its chance
+    // before the match guard is asked whether the stack can be matched. The
+    // recorded equal-count decision is captured here: it is a property of the
+    // recorded sections (refinement changes the segment count), and the landed
+    // kind-sequence rule only makes sense when the recorded stations already
+    // shared their segment count. An already-matched (equal-count) stack is
+    // returned by the substation unchanged (identity refinement, bit-identical).
+    let recorded_equal_counts = loops
+        .iter()
+        .map(|loop3| loop3.segments.as_ref().map(Vec::len))
+        .collect::<Option<Vec<usize>>>()
+        .map(|counts| !counts.is_empty() && counts.windows(2).all(|w| w[0] == w[1]))
+        .unwrap_or(false);
     if loops[0].kind == LoopKind::Curved {
         let refined = refine_curved_loops(&loops).map_err(|_| {
             envelope_refuse!(
@@ -5898,6 +5934,15 @@ fn loft_sections(sections: &[Vec<ProfileEdge>]) -> Result<LoftSections, Refusal>
             loop3.segments = Some(segments);
         }
     }
+    // Guard the REFINED structure: the family and winding checks run on the
+    // refined loops, and the landed kind-sequence rule fires on the recorded
+    // equal-count stacks exactly as it did pre-refinement.
+    loft_match_guard_refined(&loops, recorded_equal_counts).map_err(|_| {
+        envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "LoftSectionMismatch"
+        )
+    })?;
     Ok(LoftSections { loops })
 }
 
