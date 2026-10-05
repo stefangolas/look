@@ -2489,16 +2489,27 @@ fn trace_exit_route<P: CharacteristicPair>(
     // The leaf-scoped two-direction trace. The domain is the LEAF box, so exits
     // are detected at X's faces.
     //
-    // LP-TRACE-EXIT-4: the cofactor tangent is evaluated AT the certified root
-    // (`seed.point`, the `critical_seed_from_certificate` output), never at the
-    // float proposal `e4_propose` returned. The certificate asserts `d^T tau !=
-    // 0` over the whole box, so a `zero_norm` tangent at the certified point is
-    // not a detection artifact: it is a lying certificate (a soundness event).
-    // Refuse the whole route with the loud typed marker and STOP.
+    // LP-TRACE-EXIT-4 / LP-CERT-FIXTURE-1: the cofactor tangent is evaluated AT
+    // the certified root (`seed.point`, the `critical_seed_from_certificate`
+    // output), never at the float proposal `e4_propose` returned. The
+    // certificate is the strict Krawczyk inclusion on the d-pinned system,
+    // which by the regularity corollary (Neumaier 1990; Rump 1983) makes
+    // `[DF; d^T]` nonsingular on the box and therefore proves `rank DF = 3`
+    // (hence `tau*(DF) != 0`) at the certified root. A `zero_norm` tangent
+    // there is NOT a lying certificate: it is the float point cofactor test
+    // collapsing a genuinely nonzero minor to exactly 0.0. The route still
+    // refuses conservatively with the loud typed marker and STOP.
     let continuation = super::ContinuationConfig::default();
     let traced = super::continue_trace_leaf_certified(pair, seed.point, cell, &continuation);
     if let Some(marker) = traced.soundness {
-        note_trace_exit_unresolved(census, super::ExitSealReason::Other, marker);
+        // LP-CERT-FIXTURE-1: tag the event with its issuing function so the
+        // door histogram counts `certified_root_cofactor_zero` per issuer.
+        let site = if traced.soundness_issuer.is_empty() {
+            marker.to_string()
+        } else {
+            format!("{marker}@{}", traced.soundness_issuer)
+        };
+        note_trace_exit_unresolved(census, super::ExitSealReason::Other, &site);
         return None;
     }
     if traced.unresolved || traced.exits.len() < 2 {
@@ -8549,12 +8560,16 @@ fn critical_seed_from_certificate(
 /// `x_hat`. The interval Jacobian is `pair.jacobian(domain)` plus the constant
 /// row `d`; the center is `[F(mid); d^T (mid - x_hat)]`.
 ///
-/// Soundness for free: the strict contraction certifies a unique `p in B` with
-/// `F(p) = 0` AND `rank DF(p) = 3` AND `d^T tau(x) != 0` over the whole box (a
-/// `tau(x) in ker[DF; d^T]` would contradict nonsingularity). `d` is a frozen
-/// CONSTANT defining the system -- it is never itself certified. A spurious E4
-/// convergence is absorbed: no root in `B` => Krawczyk refuses, never a false
-/// seed.
+/// Soundness for free: the strict inclusion `K(X) subset int(X)` certifies a
+/// unique `p in B` with `F(p) = 0`, and -- by the regularity corollary of the
+/// Krawczyk theorem (Neumaier, *Interval Methods for Systems of Equations*,
+/// 1990; Rump 1983; exercised in `docs/ADMISSION_WITNESS_REDUCTION_THEORY.md`,
+/// Corollary 3.1) -- every matrix in the interval Jacobian `S'(X)` is
+/// nonsingular, so the pinned Jacobian `[DF(p); d^T]` is regular and
+/// `rank DF(p) = 3` (a rank-`<= 2` `DF(p)` would force the `4 x 4` singular),
+/// i.e. `d^T tau(p) != 0` and `tau(p) != 0`. `d` is a frozen CONSTANT defining
+/// the system -- it is never itself certified. A spurious E4 convergence is
+/// absorbed: no root in `B` => Krawczyk refuses, never a false seed.
 ///
 /// LP-H7-RENDER-1 (Part B): exposed (`#[doc(hidden)]`) so the required suite can
 /// drive the certification directly; production reaches it through the
@@ -8597,6 +8612,123 @@ pub fn certify_direction_root<P: CharacteristicPair>(
         enclosure,
         domain: *domain,
     })
+}
+
+/// LP-CERT-FIXTURE-1: the six certification artifacts one
+/// `certified_root_cofactor_zero` event turns on, as raw data. Test-only
+/// instrumentation: no production decision reads it.
+#[cfg(test)]
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct CertFixtureArtifacts {
+    /// The certification box `X`.
+    pub domain: Box4,
+    /// The certified root (the midpoint of the Krawczyk image).
+    pub root: Point4,
+    /// The certified enclosure `K(X) intersect X` (`K(X)` when the intersection
+    /// is empty, which cannot happen under strict containment).
+    pub enclosure: Box4,
+    /// Whether `K(X) subset int(X)` held.
+    pub certified: bool,
+    /// The `4 x 4` interval Jacobian `S'(X) = [DF(X); d^T]`.
+    pub interval_jacobian: [[Interval; 4]; 4],
+    /// The componentwise midpoints of `S'(X)` (the preconditioner input).
+    pub midpoint_jacobian: [[f64; 4]; 4],
+    /// The preconditioner `C` (the float inverse of the midpoint Jacobian), or
+    /// the zero matrix when the midpoint Jacobian is singular.
+    pub preconditioner: [[f64; 4]; 4],
+    /// `det(C^-1)` = the determinant of the midpoint Jacobian, the condition
+    /// surrogate (near zero => the midpoint solve is ill-conditioned).
+    pub midpoint_det: f64,
+    /// The Krawczyk image `K(X)`.
+    pub image: [Interval; 4],
+    /// The per-axis containment margin `min(K_lo - X_lo, X_hi - K_hi)`; all
+    /// positive under strict containment.
+    pub margins: [f64; 4],
+}
+
+/// LP-CERT-FIXTURE-1: recomputes the `certify_direction_root` artifacts from
+/// the same private assembly and helpers, so the fixture can print the
+/// certification box, `S'(X)`, `C`, the midpoint determinant, `K(X)` and its
+/// margins. Test-only instrumentation; it makes no decision.
+#[cfg(test)]
+#[doc(hidden)]
+pub fn cert_fixture_artifacts<P: CharacteristicPair>(
+    pair: &P,
+    d: [f64; 4],
+    x_hat: Point4,
+    domain: &Box4,
+) -> CertFixtureArtifacts {
+    let midpoint = box_midpoint(domain);
+    let center_f = pair.residual_interval(&point_box(&midpoint));
+    let secant = d[0] * (midpoint[0] - x_hat[0])
+        + d[1] * (midpoint[1] - x_hat[1])
+        + d[2] * (midpoint[2] - x_hat[2])
+        + d[3] * (midpoint[3] - x_hat[3]);
+    let center = [center_f[0], center_f[1], center_f[2], degenerate(secant)];
+    let jacobian3 = pair.jacobian(domain);
+    let mut jacobian = [[degenerate(0.0); 4]; 4];
+    for row in 0..3 {
+        for col in 0..4 {
+            jacobian[row][col] = jacobian3[row][col];
+        }
+    }
+    for col in 0..4 {
+        jacobian[3][col] = degenerate(d[col]);
+    }
+    let midpoint_jacobian = midpoint_matrix4(&jacobian);
+    let preconditioner = inverse4(&midpoint_jacobian).unwrap_or([[0.0_f64; 4]; 4]);
+    let midpoint_det = det4_fixture(&midpoint_jacobian);
+    let image = krawczyk4(&center, &jacobian, domain).unwrap_or([degenerate(f64::NAN); 4]);
+    let certified = krawczyk_certifies(&image, domain);
+    let mut root = [0.0_f64; 4];
+    for axis in 0..4 {
+        root[axis] = 0.5 * image[axis][0] + 0.5 * image[axis][1];
+    }
+    let enclosure = intersect_box(&image, domain).unwrap_or(image);
+    let margins = std::array::from_fn(|axis| {
+        (image[axis][0] - domain[axis][0]).min(domain[axis][1] - image[axis][1])
+    });
+    CertFixtureArtifacts {
+        domain: *domain,
+        root,
+        enclosure,
+        certified,
+        interval_jacobian: jacobian,
+        midpoint_jacobian,
+        preconditioner,
+        midpoint_det,
+        image,
+        margins,
+    }
+}
+
+/// LP-CERT-FIXTURE-1: the float `4 x 4` determinant by cofactor expansion along
+/// the first row (test-only condition surrogate).
+#[cfg(test)]
+fn det4_fixture(m: &[[f64; 4]; 4]) -> f64 {
+    fn det3_fixture(m: &[[f64; 3]; 3]) -> f64 {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    }
+    let mut total = 0.0_f64;
+    for col in 0..4 {
+        let mut minor = [[0.0_f64; 3]; 3];
+        for row in 1..4 {
+            let mut c = 0usize;
+            for source in 0..4 {
+                if source == col {
+                    continue;
+                }
+                minor[row - 1][c] = m[row][source];
+                c += 1;
+            }
+        }
+        let sign = if col % 2 == 0 { 1.0 } else { -1.0 };
+        total += sign * m[0][col] * det3_fixture(&minor);
+    }
+    total
 }
 
 /// The `S_a` point value `[F(x), psi_a(x)]`.

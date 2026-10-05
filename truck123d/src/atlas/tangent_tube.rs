@@ -263,8 +263,14 @@ pub fn cofactor_tangent<P: CharacteristicPair>(pair: &P, point: Point4) -> Optio
 /// vocabulary (`zero_norm`, `non_finite`, `computation_refused`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CofactorSeedFailure {
-    /// Every signed `3 x 3` minor vanished: the point Jacobian has rank at most
-    /// two (a genuine geometry degeneracy, not a numerical one).
+    /// LP-CERT-FIXTURE-1: every FLOAT `3 x 3` determinant of the
+    /// midpoint-extracted point Jacobian evaluated to exactly `0.0`. This is a
+    /// float-precision event, NOT a proof of rank at most two: the point test
+    /// (four `det3(minor3(...))` over `iv_mid` entries) is a float-exact-zero
+    /// test, and a genuinely rank-three Jacobian whose minor falls below the
+    /// cancellation floor of the extracted entries rounds to exact zeros here.
+    /// The variant is near-tangency FLOAT evidence; the exact rank is not
+    /// decided by this test.
     ZeroNorm,
     /// The raw cofactor vector was nonzero but not finite (or its norm was not
     /// finite): the point Jacobian is numerically degenerate.
@@ -319,6 +325,19 @@ pub fn cofactor_tangent_checked<P: CharacteristicPair>(
         return Err(CofactorSeedFailure::ZeroNorm);
     }
     normalize4(tangent).ok_or(CofactorSeedFailure::NonFinite)
+}
+
+/// LP-CERT-FIXTURE-1: the four raw float `3 x 3` minors of the
+/// midpoint-extracted point Jacobian at `point` (the unsigned determinants,
+/// before normalization). This is the exact quantity [`cofactor_tangent_checked`]
+/// tests for `ZeroNorm`; the fixture prints it beside the interval enclosure so
+/// the float collapse is visible. Test-only instrumentation: no decision reads
+/// it.
+#[cfg(test)]
+#[doc(hidden)]
+pub fn point_cofactor_minors<P: CharacteristicPair>(pair: &P, point: Point4) -> [f64; 4] {
+    let jacobian = point_jacobian(pair, point);
+    std::array::from_fn(|axis| det3(&minor3(&jacobian, axis)))
 }
 
 /// The fixed Householder complement `Q` of a unit tangent: the three columns of
@@ -1137,16 +1156,25 @@ pub struct LeafTraceOutcome {
     /// entry evaluates AT the certified root, so this is `0.0`; the pre-fix
     /// proposal-evaluating fixture records the transport distance it skipped.
     pub seed_eval_distance: f64,
-    /// LP-TRACE-EXIT-4: the loud typed marker set when the SLAB TRACER's
-    /// regular-tangent assumption fails at the certified root (the cofactor
-    /// tangent `tau*(J)` vanishes because `rank DF <= 2` there). This does NOT
-    /// contradict the certificate: `certify_direction_root` certifies an
-    /// isolated root of the *d-pinned* system, whose pinning row regularizes
-    /// it, so the certificate is sound even at a tangency -- it asserts the
-    /// rank of the PINNED system, not `rank DF = 3`. The marker is the tracer's
-    /// assumption failing; the route must refuse the whole leaf rather than
-    /// paper over the un-regularized degenerate tangent.
+    /// LP-TRACE-EXIT-4 / LP-CERT-FIXTURE-1: the loud typed marker set when the
+    /// cofactor test at the certified root returns `zero_norm`. The certificate
+    /// (`certify_direction_root`) verifies the strict Krawczyk inclusion
+    /// `K(X) subset int(X)` of the d-pinned square system; by the regularity
+    /// corollary of the Krawczyk theorem (Neumaier 1990; Rump 1983) strict
+    /// inclusion makes every matrix in the interval Jacobian nonsingular, and a
+    /// rank-`<= 2` `DF` would force the pinned `4 x 4` `[DF; d^T]` singular.
+    /// The certificate therefore DOES prove `rank DF = 3` -- equivalently
+    /// `tau*(DF) != 0` -- at the certified root. `zero_norm` is the float point
+    /// test collapsing a genuinely nonzero minor to exactly `0.0`, not a
+    /// certificate contradiction and not a proven tangency. The tracer cannot
+    /// trust the collapsed tangent, so the route refuses the whole leaf rather
+    /// than paper over it.
     pub soundness: Option<&'static str>,
+    /// LP-CERT-FIXTURE-1: the function that issued the certificate whose root
+    /// produced the [`Self::soundness`] marker. Empty when no marker is set.
+    /// The landed issuer is [`CERTIFIED_ROOT_ISSUER`]; the tag lets the census
+    /// count `certified_root_cofactor_zero` events per issuing function.
+    pub soundness_issuer: &'static str,
     /// LP-TRACE-EXIT-4: the per-direction termination attribution (`+` then
     /// `-`), so an `exits_lt_2` leaf names WHICH direction failed and at what.
     pub direction_terms: [DirectionTermination; 2],
@@ -1419,25 +1447,36 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
     outcome
 }
 
-/// LP-TRACE-EXIT-4: continues a leaf trace from the CERTIFIED root of the
-/// direction-pinned system. The cofactor tangent is evaluated AT
-/// `certified_root` -- the certificate's point, exactly the landed
+/// LP-CERT-FIXTURE-1: the stable name of the landed certified-root issuer
+/// (`characteristic::certify_direction_root`). The `certified_root_cofactor_zero`
+/// audit (`trace_seed_certified = 165` in every monocoque census) found every
+/// leaf-trace seed certified through this one route, so the census can count the
+/// marker events per issuing function.
+pub const CERTIFIED_ROOT_ISSUER: &str = "certify_direction_root";
+
+/// LP-TRACE-EXIT-4 / LP-CERT-FIXTURE-1: continues a leaf trace from the
+/// CERTIFIED root of the direction-pinned system. The cofactor tangent is
+/// evaluated AT `certified_root` -- the certificate's point, exactly the landed
 /// `characteristic::critical_seed_from_certificate` output -- never at the
 /// float proposal `characteristic::e4_propose_point` returned. The certificate
-/// (`characteristic::certify_direction_root`) certifies an isolated root of the
-/// *d-pinned* system: the pinning row regularizes it, so it is sound even at a
-/// tangency -- it asserts the rank of the PINNED system, not `rank DF = 3`. The
-/// tangent inherits a non-degeneracy guarantee only when it is evaluated inside
-/// the certification box, at the certified root. The float proposal is a
-/// DIFFERENT point and may sit where the point Jacobian is numerically
+/// (`characteristic::certify_direction_root`) verifies the strict Krawczyk
+/// inclusion `K(X) subset int(X)` for the d-pinned square system. By the
+/// regularity corollary of the Krawczyk theorem (Neumaier 1990; Rump 1983)
+/// strict inclusion implies every matrix in the interval Jacobian is
+/// nonsingular; the pinned Jacobian is `[DF; d^T]`, and a rank-`<= 2` `DF` would
+/// make that `4 x 4` singular, so the certificate DOES prove `rank DF = 3` --
+/// equivalently `tau*(DF) != 0` -- at the certified root. The float proposal is
+/// a DIFFERENT point and may sit where the point Jacobian is numerically
 /// rank-deficient even though the certified root is not.
 ///
-/// A `zero_norm` tangent AT the certified root therefore means the SLAB
-/// TRACER's regular-tangent assumption fails there (`rank DF <= 2`), NOT that
-/// the certificate lies: the certificate's rank statement is about the pinned
-/// system. It refuses the whole route with the loud typed marker
+/// A `zero_norm` tangent AT the certified root is therefore NOT an exact rank
+/// statement: it is the float test (four `det3` of the midpoint-extracted
+/// `3 x 3` minors) collapsing a genuinely nonzero minor to exactly `0.0`. The
+/// exact rank is undetermined by that test, while the certificate proves it is
+/// three. It refuses the whole route with the loud typed marker
 /// `soundness = Some("certified_root_cofactor_zero")` and STOPs; the caller must
-/// not silently re-attribute it as a geometry failure.
+/// not silently re-attribute it as a geometry failure. The issuer is tagged in
+/// [`LeafTraceOutcome::soundness_issuer`].
 pub fn continue_trace_leaf_certified<P: CharacteristicPair>(
     pair: &P,
     certified_root: Point4,
@@ -1449,6 +1488,7 @@ pub fn continue_trace_leaf_certified<P: CharacteristicPair>(
     outcome.seed_eval_distance = 0.0;
     if outcome.site == "cofactor_tangent_seed" && outcome.seed_sub_tag == "zero_norm" {
         outcome.soundness = Some("certified_root_cofactor_zero");
+        outcome.soundness_issuer = CERTIFIED_ROOT_ISSUER;
     }
     outcome
 }
