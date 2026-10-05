@@ -8,8 +8,9 @@
 //! census lines.
 //!
 //! Part B: the `soundness`/`certified_root_cofactor_zero` doc wording is
-//! restated (the certificate is a sound statement about the *d-pinned* system;
-//! the marker means the SLAB TRACER's regular-tangent assumption fails), with
+//! restated by LP-CERT-FIXTURE-1 (strict Krawczyk inclusion plus the regularity
+//! corollary proves `rank DF = 3` at the certified root; the marker is the
+//! FLOAT point cofactor test collapsing, not a certificate contradiction), with
 //! the marker VALUE string left byte-identical.
 //!
 //! Part C: the counter-mirror audit -- every counter in the swept census
@@ -210,20 +211,26 @@ fn soundness_marker_wording_is_restated_and_value_pinned() {
         "the doc marker literal must stay byte-identical"
     );
 
-    // The restated prose: the certificate is sound about the d-pinned system;
-    // the marker is the tracer's regular-tangent assumption failing -- NOT a
-    // certificate contradiction.
+    // The corrected prose (LP-CERT-FIXTURE-1): strict Krawczyk inclusion plus
+    // the regularity corollary (Neumaier 1990; Rump 1983) proves `rank DF = 3`
+    // at the certified root, so a `zero_norm` is the FLOAT point test
+    // collapsing a genuinely nonzero minor -- not a certificate contradiction
+    // and not a proven tangency.
     assert!(
         !tube.contains("contradicts the certificate's rank assertion"),
         "the wrong 'contradicts the certificate' wording must be gone"
     );
     assert!(
-        tube.contains("rank of the PINNED system, not `rank DF = 3`"),
-        "the pinned-system rank precision must be stated"
+        !tube.contains("rank of the PINNED system, not `rank DF = 3`"),
+        "the incorrect pinned-rank hedge must be gone"
     );
     assert!(
-        tube.contains("SLAB TRACER's"),
-        "the marker must be attributed to the slab tracer's assumption"
+        tube.contains("Neumaier 1990; Rump 1983"),
+        "the certificate's rank proof must cite the regularity corollary"
+    );
+    assert!(
+        tube.contains("float test (four `det3`"),
+        "the marker must be attributed to the float cofactor test"
     );
 }
 
