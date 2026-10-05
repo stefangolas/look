@@ -1,12 +1,113 @@
 ﻿# Autobuild loop - STATE
 
-Handoff written 2026-10-04 ~19:30 local (session 68 close — the
-measurement-session). Read this file, then `loop/ORCHESTRATOR.md`, then
-`python loop/slot_status.py`. HEAD: `231efc6d` on integration/kernel-bg.
-Machinery: cargoq UP, heartbeat UP (dispatches automatically — it
-dispatched MIRROR-HYG-1 on its own this cycle), runner/watchdog DOWN.
-Disk ~25 GB, RAM ~4-11 GB depending on Chrome. Slots: slot 0 RUNNING
-LP-MIRROR-HYG-1 (pid 30276, early phase), everything else IDLE-clean.
+Handoff written 2026-10-05 ~01:00 local (session 69 close — the
+die-hard-class-broke session). Read this file, then
+`loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD:
+`a72bd6dd` on integration/kernel-bg. Machinery: cargoq UP, heartbeat
+UP (auto-dispatches; it refilled slots all session), runner/watchdog
+DOWN. Slots: slot 0 RUNNING LP-E4NET-READ-1 (worker alive via its
+child process; the claim's recorded wrapper pid is dead — the
+spawn-pid class, benign), BUDGET-READ-1 READY (held on the bd_bridge
+clash, auto-dispatches), everything else IDLE-clean.
+
+## [main-session 2026-10-05T01:00Z] cycle 41-44 — ELEVEN LANDINGS, CENSUS 8 BOTH ROWS: THE DIE-HARD CLASS BROKE (107 cofactor collapses -> 0), monocoque's terminal gate is the stage-F solver budget, engine cover's first gate is NAMED (e4_gradient_unavailable)
+
+### THE HEADLINE (census 8, both rows filed)
+
+Monocoque: seed_certified 84 -> **123**, seed_refused 75 -> **36**,
+projection_refused 84 -> **2**, **trace_exit_seeds 0 -> 202** (the
+first in program history), `certified_root_cofactor_zero` 107 ->
+**GONE**, wall 126-141s -> **79.2s**. The row refuses ONLY at
+`deviation_uncertified` = the **SOLVER_BUDGET** stage-F flux-scheduler
+refinement budget (statically: the marshalling of BudgetExceeded |
+RefinementBudgetExceeded | RationalFluxInconclusive, bd_bridge ~8770) —
+a budget decision, NOT a contact-stage problem. Engine cover: still
+0/506 but the first gate is NAMED: **`e4_gradient_unavailable` x9994**
+— `build_pair_net` refuses the pairs (gnet None -> no proposals, no
+bootstrap); monocoque's pairs build nets fine, so it is an admission
+predicate question.
+
+### THE LANDINGS (eleven, all adjudicated with merged-HEAD checks)
+
+Correctness chain: **SLAB-CHAIN-1** (THEORY §12 core: unclipped
+continuation + pivot-a seal), **CERT-FIXTURE-1** (owner STEP 1:
+certificate SOUND — strict containment => S'(X) regular => rank DF = 3
+on the box, Neumaier/Rump; the 107 events were the FLOAT cofactor
+collapsing; kind-3 tangency DOWNGRADED), **DIEHARD-TANGENT-1**
+(interval-cofactor fallback + ladder; NEGATIVE conversion honestly
+recorded — the interval floor sits ABOVE the true minors),
+**COFACOTOR-DD-1** (compensated double-double det3: floor ~1e-30;
+FALSIFIER PASSED — the affine pair converts at width ~6e-28 vs the
+interval 2.7e-15; now on the PRODUCTION seed path), **DISJOINT-ROUTE-1**
+(owner STEP 2: the 84 are NOT disjoint — certified non-empty seed sets
+refusing NoTrace, the same trace-stall population; routing fix
+REJECTED as a certificate-widening), **DIEHARD-DUMP-1** (the one-shot
+per-event characterization: compensated minors, stall ladders, pair
+identity, AND THE SURFACE EXPORTS — exact-rational-reconstructable,
+consumable by an outside CAS/agent; its trigger population vanished
+before it could observe it — the receipt instead of the instrument).
+Runtime chain: **PERF-INSTR-1** (miss classes, hull timers, width
+histogram, LOOK_NET_MEMO_CAP), **WIDTH-FOLD-1** (the thread-fold fix;
+discriminator CONFIRMED: 0 -> 1.02B width samples), **POINT-FORM-1**
+(the top lever: **2.78x wall** on the A/B, 173.6s -> 62.5s; the
+degenerate-cell fast path; LOOK_POINT_FORM=0 baseline), **MIRROR-HYG-1**
+(trap 13 closed: refusal-path diag summaries; soundness wording
+corrected), **REFINE-ATTRIB-1** (loft_refuse_diag; the 5928 gate was
+already closed by 5088c240).
+
+### THE PROGRAM'S DIAGNOSIS, REWRITTEN BY THIS SESSION
+
+1. The die-hard class is SOLVED in mechanism: certified-regular rank-3
+   points where the float cofactor (iv_mid + float det3) cancels
+   ~1e-17-scale minors; the compensated cofactor certifies the tangent;
+   the traces run. NOT tangency — the kind-3 build-or-bound decision is
+   OFF THE TABLE.
+2. The remaining monocoque residuals: 36 seed-refused (unattributed at
+   census 8), 10 `straddle_after_budget` exit stalls (bisection budget),
+   2 projection. Then the SOLVER_BUDGET terminal gate.
+3. The perf levers: hull DEAD (22-50ms), memo eviction DEAD (A/B, zero
+   wall win), point-form LANDED (2.78x). The remaining 277M genuine box
+   evaluations are the next perf read — AND the candidate correctness
+   lever if SOLVER_BUDGET is honest exhaustion (perf and correctness
+   merge at that gate).
+
+### IN FLIGHT + NEXT QUEUE
+
+1. **LP-E4NET-READ-1** (running, slot 0): build_pair_net's discarded
+   refusal reason, typed + histogrammed; the brief names ARBITRARY CAP
+   vs STRUCTURAL. The fix books from the brief.
+2. **LP-BUDGET-READ-1** (READY, held on the clash): the SOLVER_BUDGET
+   cell-level attribution (which kind, few-hard vs spread, factor to
+   closure, honest vs mis-sized).
+3. The residual-36 seed reasons: readable from census 8's seed_diag
+   stderr first; packet only if the read needs machinery.
+4. Census 9 (both rows) after the reads land + their fixes.
+5. Engine cover: the e4net fix is its unblocking move; expect its own
+   residual classes after.
+6. External validation (never done at volume) — schedule it before any
+   "done" claim; the surface exports from DIEHARD-DUMP-1 make an
+   independent oracle straightforward to feed.
+
+### TRAPS + DECISIONS PAID THIS SESSION
+
+- **The dispatch claim race**: two dispatch_ready invocations raced;
+  the PermissionError on the claim tmp was benign (the worker spawned;
+  the claim's recorded pid is a dead wrapper while the real worker
+  lives under a child — judge liveness by events growth, not the pid).
+- **Registry rows are appended manually** — LP-DIEHARD-DUMP-1 was
+  authored+amended+committed but never registered, and the dispatcher
+  silently skipped it. When authoring a packet, the registration append
+  is part of the same commit.
+- **Worker environments cannot stage the release pyd** (recorded on 4
+  packets now): census row runs are ORCHESTRATOR work on this host.
+  WMI-spawn the driver, poll the result file.
+- Chrome open = census ceilings (600-1500s); closed = 126-141s. Check
+  Chrome first when a run ceilings.
+- `[profile.profiled]` retained: the alloc-share re-profile (ARM-BLOSSOM
+  falsifier) is still owed after any alloc-side lever lands.
+- anchor drift: LP-E4NET-READ-1's first anchor targeted bd_bridge for a
+  string that lives in characteristic.rs — run gen_packet --check on
+  the REAL tree before dispatch (it caught it).
 
 ## [main-session 2026-10-04T19:30Z] cycle 40 — THREE LANDINGS + census 7 both rows: the hull lever is DEAD, the memo eviction lever is FALSIFIED by A/B, the facade walk moved past the loft gate
 
