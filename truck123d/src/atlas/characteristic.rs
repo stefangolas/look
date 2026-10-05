@@ -2505,8 +2505,13 @@ fn trace_exit_route<P: CharacteristicPair>(
     // a stall is attributed to `certified_interval_tangent`, and only when the
     // interval cofactor cannot certify within budget does the route refuse with
     // the loud typed marker and STOP.
+    // LP-COFACOTOR-DD-1: the compensated (double-double) cofactor is tried
+    // first in the `zero_norm` branch, before the interval fallback's dyadic
+    // ladder. The float and interval paths are unchanged; only a collapsed
+    // float minor now reaches the precision floor where the interval route
+    // could not certify.
     let continuation = super::ContinuationConfig::default();
-    let traced = super::continue_trace_leaf_certified_enclosed(
+    let traced = super::continue_trace_leaf_certified_enclosed_compensated(
         pair,
         seed.point,
         &seed.domain,

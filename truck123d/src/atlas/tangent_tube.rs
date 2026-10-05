@@ -406,6 +406,231 @@ fn interval_cofactor_tangent(jacobian: &[[Interval; 4]; 3]) -> [Interval; 4] {
     })
 }
 
+// ---------------------------------------------------------------------------
+// LP-COFACOTOR-DD-1: the compensated (error-free-transformation) determinant.
+//
+// The interval `det3_interval` above outward-rounds every product and sum, so
+// its enclosure of a minor carries a rounding floor of order `eps` times the
+// entry magnitude (interval amplification: the products and sums of interval
+// entries each widen multiplicatively). When the true minor is smaller than
+// that floor -- a collapsed-float seed, where the exact minor is below the
+// float cancellation floor -- the interval cofactor straddles zero on every
+// component and the dyadic ladder cannot separate it (LP-DIEHARD-TANGENT-1).
+//
+// This route evaluates the determinant with double-double (two-sum /
+// two-product) arithmetic instead. The six triple products of the `3 x 3`
+// determinant are accumulated exactly, leaving the value exact up to one final
+// rounding (~2^-104 relative on O(1) entries). The point minor is then enclosed
+// by the compensated center plus a rigorous first-order (mean-value) remainder
+// over the interval entry errors. The determinant is multilinear, so the mean
+// value form
+//
+//   det(M*) - det(m) = sum_ij (M*_ij - m_ij) * cofactor_ij(xi),   xi on [m, M*]
+//
+// is exact, and `|cofactor_ij(xi)|` is bounded over the entry box by the
+// absolute bound of the interval `2 x 2` cofactor.
+//
+// Rounding model. `two_sum` (Knuth) and `two_prod` (fused `mul_add`) are exact
+// for finite operands without overflow. Each double-double add/multiply then
+// rounds once at the low-word level (the standard Bailey `dd_real` algorithms),
+// so a chain of `O(1)` such operations carries an absolute error bounded by
+// `DD_ROUNDING_SCALE * eps^2 * magnitude`, with `eps = 2^-53` the unit roundoff
+// and `magnitude` a float upper bound on the sum of the absolute triple
+// products. [`det3_dd_residual`] returns that bound. The arithmetic is
+// deterministic and branch-free; no `fma` assumption beyond the landed
+// `RESTRICT_ETA` discipline (the same fused-residual use as `atlas::margin`).
+// ---------------------------------------------------------------------------
+
+/// The unit-roundoff square, the double-double rounding floor scale.
+const DD_EPS: f64 = f64::EPSILON * f64::EPSILON;
+
+/// Conservative constant multiplying `DD_EPS * magnitude` into an absolute
+/// double-double rounding bound (the standard algorithms need only a handful).
+const DD_ROUNDING_SCALE: f64 = 1024.0;
+
+/// A double-double value: the unevaluated sum `hi + lo`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DoubleDouble {
+    /// The high word.
+    pub hi: f64,
+    /// The low word; `|lo| <= ulp(hi) / 2` for a normalized pair.
+    pub lo: f64,
+}
+
+/// The exact rounding error of the sum `a + b` (Knuth two-sum).
+fn two_sum(a: f64, b: f64) -> (f64, f64) {
+    let sum = a + b;
+    let bv = sum - a;
+    let err = (a - (sum - bv)) + (b - bv);
+    (sum, err)
+}
+
+/// A branch-free two-sum that assumes `|a| >= |b|`.
+fn quick_two_sum(a: f64, b: f64) -> (f64, f64) {
+    let sum = a + b;
+    let err = b - (sum - a);
+    (sum, err)
+}
+
+/// The exact rounding error of the product `a * b` via the fused residual.
+fn two_prod(a: f64, b: f64) -> (f64, f64) {
+    let product = a * b;
+    let err = a.mul_add(b, -product);
+    (product, err)
+}
+
+impl DoubleDouble {
+    /// Wraps a single `f64` as a double-double (exact).
+    pub fn from_f64(x: f64) -> Self {
+        Self { hi: x, lo: 0.0 }
+    }
+
+    /// The nearest `f64` to the represented value.
+    pub fn value(self) -> f64 {
+        self.hi + self.lo
+    }
+
+    /// The additive inverse.
+    pub fn negated(self) -> Self {
+        Self {
+            hi: -self.hi,
+            lo: -self.lo,
+        }
+    }
+
+    /// The double-double sum (one low-word rounding).
+    pub fn add(self, other: Self) -> Self {
+        let (s1, mut s2) = two_sum(self.hi, other.hi);
+        let (t1, t2) = two_sum(self.lo, other.lo);
+        s2 += t1;
+        let (s1, mut s2) = quick_two_sum(s1, s2);
+        s2 += t2;
+        let (hi, lo) = quick_two_sum(s1, s2);
+        Self { hi, lo }
+    }
+
+    /// The double-double product (one low-word rounding).
+    pub fn mul(self, other: Self) -> Self {
+        let (p1, p2) = two_prod(self.hi, other.hi);
+        let p2 = p2 + (self.hi * other.lo + self.lo * other.hi);
+        let (hi, lo) = quick_two_sum(p1, p2);
+        Self { hi, lo }
+    }
+}
+
+/// The double-double triple product `a * b * c`.
+fn dd_triple(a: f64, b: f64, c: f64) -> DoubleDouble {
+    DoubleDouble::from_f64(a)
+        .mul(DoubleDouble::from_f64(b))
+        .mul(DoubleDouble::from_f64(c))
+}
+
+/// LP-COFACOTOR-DD-1: the `3 x 3` determinant in double-double arithmetic. The
+/// six triple products are accumulated exactly; the returned pair is the exact
+/// determinant up to the low-word rounding bound of [`det3_dd_residual`].
+pub fn det3_dd(matrix: &[[f64; 3]; 3]) -> DoubleDouble {
+    let mut acc = dd_triple(matrix[0][0], matrix[1][1], matrix[2][2]);
+    acc = acc.add(dd_triple(matrix[0][0], matrix[1][2], matrix[2][1]).negated());
+    acc = acc.add(dd_triple(matrix[0][1], matrix[1][0], matrix[2][2]).negated());
+    acc = acc.add(dd_triple(matrix[0][1], matrix[1][2], matrix[2][0]));
+    acc = acc.add(dd_triple(matrix[0][2], matrix[1][0], matrix[2][1]));
+    acc = acc.add(dd_triple(matrix[0][2], matrix[1][1], matrix[2][0]).negated());
+    acc
+}
+
+/// LP-COFACOTOR-DD-1: the rigorous absolute rounding bound on [`det3_dd`] for
+/// `matrix`: `DD_ROUNDING_SCALE * eps^2` times the sum of the absolute triple
+/// products, rounded up. Non-finite magnitudes return `f64::INFINITY` (the
+/// caller's interval then covers the whole line).
+pub fn det3_dd_residual(matrix: &[[f64; 3]; 3]) -> f64 {
+    let magnitude = matrix[0][0].abs() * matrix[1][1].abs() * matrix[2][2].abs()
+        + matrix[0][0].abs() * matrix[1][2].abs() * matrix[2][1].abs()
+        + matrix[0][1].abs() * matrix[1][0].abs() * matrix[2][2].abs()
+        + matrix[0][1].abs() * matrix[1][2].abs() * matrix[2][0].abs()
+        + matrix[0][2].abs() * matrix[1][0].abs() * matrix[2][1].abs()
+        + matrix[0][2].abs() * matrix[1][1].abs() * matrix[2][0].abs();
+    if !magnitude.is_finite() {
+        return f64::INFINITY;
+    }
+    next_up(DD_ROUNDING_SCALE * DD_EPS * magnitude)
+}
+
+/// LP-COFACOTOR-DD-1: the interval `(row, col)` cofactor of a `3 x 3` interval
+/// matrix: the signed `2 x 2` minor over the deleted row and column.
+fn cofactor2_interval(matrix: &[[Interval; 3]; 3], row: usize, col: usize) -> Interval {
+    let rows: Vec<usize> = (0..3).filter(|&r| r != row).collect();
+    let cols: Vec<usize> = (0..3).filter(|&c| c != col).collect();
+    let minor = iv_sub(
+        iv_mul(matrix[rows[0]][cols[0]], matrix[rows[1]][cols[1]]),
+        iv_mul(matrix[rows[0]][cols[1]], matrix[rows[1]][cols[0]]),
+    );
+    if (row + col).is_multiple_of(2) {
+        minor
+    } else {
+        [-minor[1], -minor[0]]
+    }
+}
+
+/// LP-COFACOTOR-DD-1: the rigorous interval enclosure of the signed `3 x 3`
+/// determinant of EVERY point matrix whose entries lie in `matrix`. The center
+/// is the exact double-double determinant of the entry midpoints; the radius is
+/// the double-double rounding bound plus the mean-value first-order remainder
+/// `sum_ij |half-width_ij| * |cofactor_ij|` over the interval cofactors. The
+/// result is outward-rounded.
+pub fn compensated_det3_interval(matrix: &[[Interval; 3]; 3]) -> Interval {
+    let midpoint: [[f64; 3]; 3] =
+        std::array::from_fn(|i| std::array::from_fn(|j| iv_mid(matrix[i][j])));
+    let center = det3_dd(&midpoint);
+    let (sum, residual) = two_sum(center.hi, center.lo);
+    let mut radius = next_up(det3_dd_residual(&midpoint) + residual.abs());
+    for i in 0..3 {
+        for j in 0..3 {
+            let half = (midpoint[i][j] - matrix[i][j][0])
+                .abs()
+                .max((matrix[i][j][1] - midpoint[i][j]).abs());
+            let bound = iv_abs_bound(cofactor2_interval(matrix, i, j));
+            radius = next_up(radius + next_up(half * bound));
+        }
+    }
+    [next_down(sum - radius), next_up(sum + radius)]
+}
+
+/// LP-COFACOTOR-DD-1: the compensated interval cofactor vector: the signed
+/// `3 x 3` minors through [`compensated_det3_interval`], with the same
+/// `(-1)^axis` sign convention as [`interval_cofactor_tangent`]. Every component
+/// encloses the exact signed minor at every point of the interval Jacobian's
+/// box, with a floor set by the double-double rounding rather than by interval
+/// amplification.
+fn compensated_cofactor_tangent(jacobian: &[[Interval; 4]; 3]) -> [Interval; 4] {
+    std::array::from_fn(|axis| {
+        let determinant = compensated_det3_interval(&minor3_interval(jacobian, axis));
+        if axis % 2 == 0 {
+            determinant
+        } else {
+            [-determinant[1], -determinant[0]]
+        }
+    })
+}
+
+/// LP-COFACOTOR-DD-1: the compensated-cofactor certification entry. Evaluates
+/// the compensated cofactor enclosure over `enclosure` (the certificate's root
+/// enclosure) and returns the certified direction when a component is
+/// sign-definite. Unlike [`interval_certified_tangent_over`] this is a single
+/// top-level evaluation: the dyadic ladder of the interval route stays for the
+/// residual (a compensation that still straddles at the top). `root` is unused
+/// (the compensation is evaluated over the whole enclosure), retained for
+/// signature parity with the landed interval fallback.
+#[doc(hidden)]
+pub fn compensated_certified_tangent_over<P: CharacteristicPair>(
+    pair: &P,
+    enclosure: &[Interval; 4],
+    _root: &Point4,
+) -> Option<[f64; 4]> {
+    let jacobian = pair.jacobian(enclosure);
+    let tau = compensated_cofactor_tangent(&jacobian);
+    certified_interval_direction(&tau).map(|(direction, _axis)| direction)
+}
+
 /// LP-DIEHARD-TANGENT-1: the certified tangent extracted from an interval
 /// cofactor enclosure. A component is SIGN-DEFINITE when its interval excludes
 /// zero; by the certificate's regularity (`rank DF = 3` on the whole box) the
@@ -1708,6 +1933,61 @@ pub fn continue_trace_leaf_certified_enclosed<P: CharacteristicPair>(
         }
     }
     outcome
+}
+
+/// LP-COFACOTOR-DD-1: [`continue_trace_leaf_certified_enclosed`] with the
+/// compensated cofactor tried before the interval fallback's dyadic ladder. On
+/// `zero_norm` the route first evaluates the four minors through the
+/// double-double cofactor ([`compensated_certified_tangent_over`]); a
+/// sign-definite component certifies the seed tangent exactly as the interval
+/// fallback does (the same `certified_interval_tangent` sub-tag). Only when the
+/// compensation still straddles zero does the landed interval route -- with its
+/// ladder -- run, and only on its budget exhaustion does the byte-identical
+/// `certified_root_cofactor_zero` marker fire. The float and interval paths are
+/// UNTOUCHED: the compensated evaluation activates only in the `zero_norm`
+/// branch, so every other path is byte-identical to the landed entry.
+pub fn continue_trace_leaf_certified_enclosed_compensated<P: CharacteristicPair>(
+    pair: &P,
+    certified_root: Point4,
+    certificate_enclosure: &[Interval; 4],
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> LeafTraceOutcome {
+    let mut outcome = continue_trace_leaf(pair, certified_root, domain, config);
+    // The tangent was evaluated exactly AT the certified root: no transport.
+    outcome.seed_eval_distance = 0.0;
+    if outcome.site == "cofactor_tangent_seed" && outcome.seed_sub_tag == "zero_norm" {
+        let tangent =
+            compensated_certified_tangent_over(pair, certificate_enclosure, &certified_root)
+                .or_else(|| {
+                    interval_certified_tangent_over(pair, certificate_enclosure, &certified_root)
+                });
+        if let Some(tangent) = tangent {
+            outcome =
+                continue_trace_leaf_with_tangent(pair, certified_root, tangent, domain, config);
+            outcome.seed_eval_distance = 0.0;
+            if outcome.unresolved || outcome.exits.len() < 2 {
+                outcome.site = "certified_interval_tangent";
+                outcome.seed_sub_tag = "certified_interval_tangent";
+            }
+        } else {
+            outcome.soundness = Some("certified_root_cofactor_zero");
+            outcome.soundness_issuer = CERTIFIED_ROOT_ISSUER;
+        }
+    }
+    outcome
+}
+
+/// LP-COFACOTOR-DD-1: the 4-argument production entry mirroring
+/// [`continue_trace_leaf_certified`]; the leaf domain stands in for the
+/// certificate enclosure.
+pub fn continue_trace_leaf_certified_compensated<P: CharacteristicPair>(
+    pair: &P,
+    certified_root: Point4,
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> LeafTraceOutcome {
+    continue_trace_leaf_certified_enclosed_compensated(pair, certified_root, domain, domain, config)
 }
 
 /// LP-TRACE-EXIT-4: the PRE-fix cofactor entry, retained under `cfg(test)` so
