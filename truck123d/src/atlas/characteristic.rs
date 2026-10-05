@@ -142,6 +142,81 @@ pub type Point4 = [f64; 4];
 /// A box in the four pair parameters `(u, v, s, t)`.
 pub type Box4 = [Interval; 4];
 
+/// LP-DIEHARD-DUMP-1: one patch's exact control net for the outside-analysis
+/// surface export. Every float is an exact value renderable as an exact
+/// rational; with `rank DF = 3` proven on the box the exported pair is the
+/// complete raw material for exact-rational outside analysis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiehardPatchNet {
+    /// The control-net row count.
+    pub rows: usize,
+    /// The control-net column count.
+    pub cols: usize,
+    /// The control points, row-major `rows * cols`.
+    pub control: Vec<[f64; 3]>,
+    /// The control weights, row-major `rows * cols`.
+    pub weights: Vec<f64>,
+    /// The parameter box `u x v` (or `s x t`).
+    pub box_uv: [Interval; 2],
+}
+
+/// LP-DIEHARD-DUMP-1: the two patches of one certified-root contact event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiehardSurface {
+    /// The `p`-side patch net (parameters `u, v`).
+    pub p: DiehardPatchNet,
+    /// The `q`-side patch net (parameters `s, t`).
+    pub q: DiehardPatchNet,
+    /// The certified root.
+    pub root: Point4,
+}
+
+impl DiehardSurface {
+    /// LP-DIEHARD-DUMP-1: the compact single-token rendering (no spaces, so it
+    /// rides one `surface=` value in the dump line). Control points and weights
+    /// are `|`-separated and components `,`-separated at full round-trip
+    /// precision.
+    pub fn render(&self) -> String {
+        fn f(x: f64) -> String {
+            if x == 0.0 {
+                "0".to_string()
+            } else {
+                format!("{x:e}")
+            }
+        }
+        fn net(prefix: &str, net: &DiehardPatchNet) -> String {
+            let control = net
+                .control
+                .iter()
+                .map(|p| format!("{},{},{}", f(p[0]), f(p[1]), f(p[2])))
+                .collect::<Vec<_>>()
+                .join("|");
+            let weights = net
+                .weights
+                .iter()
+                .map(|w| f(*w))
+                .collect::<Vec<_>>()
+                .join("|");
+            format!(
+                "{prefix}:rows={};cols={};box={},{},{},{};ctl={control};w={weights}",
+                net.rows,
+                net.cols,
+                f(net.box_uv[0][0]),
+                f(net.box_uv[0][1]),
+                f(net.box_uv[1][0]),
+                f(net.box_uv[1][1]),
+            )
+        }
+        let root = self
+            .root
+            .iter()
+            .map(|v| f(*v))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("{};{};root={root}", net("p", &self.p), net("q", &self.q))
+    }
+}
+
 /// The pair contact system `F : R^4 -> R^3` the characteristic seeds are built
 /// from.
 ///
@@ -247,6 +322,14 @@ pub trait CharacteristicPair {
     /// because the symbolic composition `g_m = L_tau^m g` needs the
     /// coefficients, not just their enclosures.
     fn polynomial_residual(&self) -> Option<[Poly4; 3]> {
+        None
+    }
+
+    /// LP-DIEHARD-DUMP-1: the exact two-patch surface export for the die-hard
+    /// dump, when the adapter owns the raw control nets. The default `None`
+    /// leaves the record's `surface` field `unavailable`; a synthetic test
+    /// adapter overrides it. INSTRUMENTATION ONLY: no decision path reads it.
+    fn diehard_surface(&self) -> Option<DiehardSurface> {
         None
     }
 }
@@ -3486,7 +3569,10 @@ fn seed_pair_over_leaves_configured(
     // leaf certifies it is the pair-level refusal, replacing the hardcoded
     // `SeedDirectionUnresolved` default that misdirected five rounds.
     let mut first_refusal: Option<SeedRefusal> = None;
-    for leaf in leaves {
+    for (_leaf_ordinal, leaf) in leaves.iter().enumerate() {
+        // LP-DIEHARD-DUMP-1: thread the leaf ordinal into the dump identity.
+        #[cfg(not(test))]
+        super::set_diehard_leaf(_leaf_ordinal as i64);
         census.seed_leaf_boxes += 1;
         match seed_one(leaf) {
             Ok(set) => {

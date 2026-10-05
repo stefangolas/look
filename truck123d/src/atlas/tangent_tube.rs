@@ -724,6 +724,312 @@ pub fn interval_certified_tangent_over<P: CharacteristicPair>(
     }
 }
 
+// ---------------------------------------------------------------------------
+// LP-DIEHARD-DUMP-1: the one-shot per-event die-hard characterization dump.
+//
+// INSTRUMENTATION ONLY. Each event is rendered to the LOOK_TRACE line stream
+// with a stable `diehard_dump` prefix, one line of `key=value` pairs. No
+// decision path reads the dump; every event outcome is byte-identical to the
+// pre-packet run, and the compensated evaluation at the dump site only reads
+// the same entries. The two trigger populations are the exit-seal sites:
+//
+//   * `zero_norm`  -- the float point cofactor collapsed to exactly zero and
+//     BOTH the compensated and interval enclosures straddled zero (the loud
+//     `certified_root_cofactor_zero` marker);
+//   * `step_floor` -- a march direction exhausted its halving budget without an
+//     admissible slab ([`DirectionTermination::StepFloor`]).
+//
+// The record carries the certificate context (root, root enclosure R, box
+// half-widths), the four compensated `3 x 3` minors as `(hi, lo)` double-double
+// pairs, the interval-Jacobian entry half-widths at the 1-ULP cell, and (stalls)
+// the halving ladder. The surface export rides
+// [`CharacteristicPair::diehard_surface`].
+// ---------------------------------------------------------------------------
+
+/// LP-DIEHARD-DUMP-1: the trigger class of one dump record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiehardTrigger {
+    /// The float point cofactor collapsed and neither enclosure certified.
+    ZeroNorm,
+    /// A march direction exhausted the halving budget at the step floor.
+    StepFloor,
+}
+
+impl DiehardTrigger {
+    /// The stable machine slug of this trigger.
+    pub fn code(self) -> &'static str {
+        match self {
+            DiehardTrigger::ZeroNorm => "zero_norm",
+            DiehardTrigger::StepFloor => "step_floor",
+        }
+    }
+}
+
+/// LP-DIEHARD-DUMP-1: the halving ladder of one direction's step-floor event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiehardLadder {
+    /// The attempted step sizes, in the order the halving loop took them.
+    pub attempts: Vec<f64>,
+    /// The reach width of the last accepted slab in this direction (zero when
+    /// no slab was accepted).
+    pub final_width: f64,
+    /// The dimensionless contraction product of the last accepted slab.
+    pub contraction: f64,
+}
+
+/// LP-DIEHARD-DUMP-1: one structured per-event dump record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiehardRecord {
+    /// The event class (`zero_norm` or `step_floor`).
+    pub trigger: DiehardTrigger,
+    /// The first candidate patch id, or `-1` when the atlas layer cannot see it.
+    pub pair_p: i64,
+    /// The second candidate patch id, or `-1` when the atlas layer cannot see it.
+    pub pair_q: i64,
+    /// The leaf ordinal within the pair's canonical leaf order, or `-1`.
+    pub leaf: i64,
+    /// The stall direction (`+1` / `-1`); zero for a seed collapse.
+    pub direction: i8,
+    /// The certified root.
+    pub root: Point4,
+    /// The certificate's root enclosure `R = K(X) inter X` (per-axis lo/hi).
+    pub enclosure: [Interval; 4],
+    /// The half-widths of the box `X`.
+    pub box_half: [f64; 4],
+    /// The four compensated `3 x 3` point minors as `(hi, lo)` pairs.
+    pub minors: [DoubleDouble; 4],
+    /// The interval-Jacobian entry half-widths at the 1-ULP cell.
+    pub jac_half: [[f64; 4]; 3],
+    /// The stall ladder (stall records only).
+    pub ladder: Option<DiehardLadder>,
+    /// The two-patch surface export, already rendered, when available.
+    pub surface: Option<String>,
+}
+
+/// LP-DIEHARD-DUMP-1: a round-trip float rendering (shortest representation).
+fn diehard_fmt(x: f64) -> String {
+    if x == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{x:e}")
+    }
+}
+
+impl DiehardRecord {
+    /// LP-DIEHARD-DUMP-1: the `diehard_dump`-prefixed `key=value` line.
+    pub fn render(&self) -> String {
+        let mut parts = Vec::new();
+        parts.push(format!("trigger={}", self.trigger.code()));
+        parts.push(format!("pair_p={}", self.pair_p));
+        parts.push(format!("pair_q={}", self.pair_q));
+        parts.push(format!("leaf={}", self.leaf));
+        parts.push(format!("dir={}", self.direction));
+        parts.push(format!(
+            "root={}",
+            self.root
+                .iter()
+                .map(|v| diehard_fmt(*v))
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+        for (axis, interval) in self.enclosure.iter().enumerate() {
+            parts.push(format!("r_lo{axis}={}", diehard_fmt(interval[0])));
+            parts.push(format!("r_hi{axis}={}", diehard_fmt(interval[1])));
+            parts.push(format!(
+                "box_half{axis}={}",
+                diehard_fmt(self.box_half[axis])
+            ));
+        }
+        for (axis, minor) in self.minors.iter().enumerate() {
+            parts.push(format!("minor{axis}_hi={}", diehard_fmt(minor.hi)));
+            parts.push(format!("minor{axis}_lo={}", diehard_fmt(minor.lo)));
+        }
+        for (row, row_values) in self.jac_half.iter().enumerate() {
+            for (col, value) in row_values.iter().enumerate() {
+                parts.push(format!("jac_half{row}_{col}={}", diehard_fmt(*value)));
+            }
+        }
+        if let Some(ladder) = &self.ladder {
+            parts.push(format!(
+                "ladder={}",
+                ladder
+                    .attempts
+                    .iter()
+                    .map(|v| diehard_fmt(*v))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ));
+            parts.push(format!("final_width={}", diehard_fmt(ladder.final_width)));
+            parts.push(format!("contraction={}", diehard_fmt(ladder.contraction)));
+        }
+        parts.push(format!(
+            "surface={}",
+            self.surface.as_deref().unwrap_or("unavailable")
+        ));
+        format!("diehard_dump {}", parts.join(" "))
+    }
+}
+
+/// LP-DIEHARD-DUMP-1: the per-event identity context (pair ids and leaf
+/// ordinal) the atlas layer threads into the dump. The ids are `-1` when the
+/// caller cannot see them (the atlas modules do not carry candidate indices).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DiehardIdentity {
+    pair_p: i64,
+    pair_q: i64,
+    leaf: i64,
+}
+
+impl Default for DiehardIdentity {
+    fn default() -> Self {
+        Self {
+            pair_p: -1,
+            pair_q: -1,
+            leaf: -1,
+        }
+    }
+}
+
+/// LP-DIEHARD-DUMP-1: the certificate context a stall record reads.
+#[derive(Debug, Clone, Copy)]
+struct DiehardContext {
+    root: Point4,
+    enclosure: [Interval; 4],
+    domain: [Interval; 4],
+}
+
+thread_local! {
+    /// The in-process record sink (test hook; empty in production).
+    static DIEHARD_RECORDS: std::cell::RefCell<Vec<String>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// Whether the in-process record sink is armed.
+    static DIEHARD_ARMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The current (pair_p, pair_q, leaf) identity context.
+    static DIEHARD_IDENTITY: std::cell::Cell<DiehardIdentity> = const {
+        std::cell::Cell::new(DiehardIdentity {
+            pair_p: -1,
+            pair_q: -1,
+            leaf: -1,
+        })
+    };
+    /// The current certificate context (set by the leaf-trace entries).
+    static DIEHARD_CONTEXT: std::cell::Cell<Option<DiehardContext>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// LP-DIEHARD-DUMP-1: whether the dump instrumentation is live on this thread.
+fn diehard_dump_active() -> bool {
+    DIEHARD_ARMED.with(|armed| armed.get()) || std::env::var_os("LOOK_TRACE").is_some()
+}
+
+/// LP-DIEHARD-DUMP-1: arms the in-process record sink (test hook).
+pub fn arm_diehard_dump() {
+    DIEHARD_ARMED.with(|armed| armed.set(true));
+    DIEHARD_RECORDS.with(|records| records.borrow_mut().clear());
+}
+
+/// LP-DIEHARD-DUMP-1: disarms and clears the sink and every context.
+pub fn reset_diehard_dump() {
+    DIEHARD_ARMED.with(|armed| armed.set(false));
+    DIEHARD_RECORDS.with(|records| records.borrow_mut().clear());
+    DIEHARD_IDENTITY.with(|identity| identity.set(DiehardIdentity::default()));
+    DIEHARD_CONTEXT.with(|context| context.set(None));
+}
+
+/// LP-DIEHARD-DUMP-1: the captured record lines (test hook).
+pub fn diehard_dump_records() -> Vec<String> {
+    DIEHARD_RECORDS.with(|records| records.borrow().clone())
+}
+
+/// LP-DIEHARD-DUMP-1: drains the captured record lines.
+pub fn take_diehard_dump_records() -> Vec<String> {
+    DIEHARD_RECORDS.with(|records| std::mem::take(&mut *records.borrow_mut()))
+}
+
+/// LP-DIEHARD-DUMP-1: sets the `(pair_p, pair_q, leaf)` identity context.
+pub fn set_diehard_identity(pair_p: i64, pair_q: i64, leaf: i64) {
+    DIEHARD_IDENTITY.with(|identity| {
+        identity.set(DiehardIdentity {
+            pair_p,
+            pair_q,
+            leaf,
+        })
+    });
+}
+
+/// LP-DIEHARD-DUMP-1: clears the identity context.
+pub fn clear_diehard_identity() {
+    DIEHARD_IDENTITY.with(|identity| identity.set(DiehardIdentity::default()));
+}
+
+/// LP-DIEHARD-DUMP-1: sets the leaf ordinal, preserving the pair identity
+/// (the characteristic leaf loop wires this).
+pub fn set_diehard_leaf(leaf: i64) {
+    DIEHARD_IDENTITY.with(|identity| {
+        let mut current = identity.get();
+        current.leaf = leaf;
+        identity.set(current);
+    });
+}
+
+/// LP-DIEHARD-DUMP-1: emits one record to the sink and, under `LOOK_TRACE`, to
+/// the stderr trace stream. No decision path reads it.
+pub fn emit_diehard_dump(record: &DiehardRecord) {
+    if !diehard_dump_active() {
+        return;
+    }
+    let line = record.render();
+    if DIEHARD_ARMED.with(|armed| armed.get()) {
+        DIEHARD_RECORDS.with(|records| records.borrow_mut().push(line.clone()));
+    }
+    if std::env::var_os("LOOK_TRACE").is_some() {
+        eprintln!("[trace] {line}");
+    }
+}
+
+/// LP-DIEHARD-DUMP-1: the interval-Jacobian entry half-widths over the 1-ULP
+/// cell centred on `root` (the enclosure-error scale of the point Jacobian).
+fn diehard_jacobian_halfwidths<P: CharacteristicPair>(pair: &P, root: Point4) -> [[f64; 4]; 3] {
+    let cell: [Interval; 4] = std::array::from_fn(|k| [next_down(root[k]), next_up(root[k])]);
+    let jacobian = pair.jacobian(&cell);
+    std::array::from_fn(|row| {
+        std::array::from_fn(|col| (jacobian[row][col][1] - jacobian[row][col][0]) * 0.5)
+    })
+}
+
+/// LP-DIEHARD-DUMP-1: the four compensated `3 x 3` point minors.
+fn diehard_compensated_minors<P: CharacteristicPair>(pair: &P, root: Point4) -> [DoubleDouble; 4] {
+    let jacobian = point_jacobian(pair, root);
+    std::array::from_fn(|axis| det3_dd(&minor3(&jacobian, axis)))
+}
+
+/// LP-DIEHARD-DUMP-1: assembles one record from the current identity context.
+fn diehard_record<P: CharacteristicPair>(
+    pair: &P,
+    trigger: DiehardTrigger,
+    root: Point4,
+    enclosure: &[Interval; 4],
+    domain: &[Interval; 4],
+    direction: i8,
+    ladder: Option<DiehardLadder>,
+) -> DiehardRecord {
+    let identity = DIEHARD_IDENTITY.with(|cell| cell.get());
+    DiehardRecord {
+        trigger,
+        pair_p: identity.pair_p,
+        pair_q: identity.pair_q,
+        leaf: identity.leaf,
+        direction,
+        root,
+        enclosure: *enclosure,
+        box_half: std::array::from_fn(|k| (domain[k][1] - domain[k][0]) * 0.5),
+        minors: diehard_compensated_minors(pair, root),
+        jac_half: diehard_jacobian_halfwidths(pair, root),
+        ladder,
+        surface: pair.diehard_surface().map(|surface| surface.render()),
+    }
+}
+
 /// The fixed Householder complement `Q` of a unit tangent: the three columns of
 /// the Householder reflection `H` that are not the reflected axis, in increasing
 /// column order. `Q` has orthonormal columns spanning `tau^perp`.
@@ -1730,6 +2036,9 @@ fn continue_trace_leaf_with_tangent<P: CharacteristicPair>(
         let mut current = seed;
         let mut tau = scale4(tau0, sign);
         let mut step = config.slab.h_max * 0.5;
+        let mut ladder_attempts: Vec<f64> = Vec::new();
+        let mut last_width = 0.0_f64;
+        let mut last_contraction = 0.0_f64;
         loop {
             if outcome.slabs >= config.slab.max_slabs {
                 break;
@@ -1737,7 +2046,11 @@ fn continue_trace_leaf_with_tangent<P: CharacteristicPair>(
             let mut attempt = step;
             let mut accepted: Option<Slab> = None;
             let mut rank_deficient = false;
+            ladder_attempts.clear();
             for _ in 0..config.max_halvings {
+                if diehard_dump_active() {
+                    ladder_attempts.push(attempt);
+                }
                 match certify_slab(pair, current, tau, attempt, &config.slab) {
                     Ok(slab) => {
                         accepted = Some(slab);
@@ -1777,8 +2090,30 @@ fn continue_trace_leaf_with_tangent<P: CharacteristicPair>(
             }
             let Some(slab) = accepted else {
                 term = DirectionTermination::StepFloor;
+                if let Some(context) = DIEHARD_CONTEXT.with(|cell| cell.get()) {
+                    let record = diehard_record(
+                        pair,
+                        DiehardTrigger::StepFloor,
+                        context.root,
+                        &context.enclosure,
+                        &context.domain,
+                        if sign > 0.0 { 1 } else { -1 },
+                        Some(DiehardLadder {
+                            attempts: std::mem::take(&mut ladder_attempts),
+                            final_width: last_width,
+                            contraction: last_contraction,
+                        }),
+                    );
+                    emit_diehard_dump(&record);
+                }
                 break;
             };
+            last_width = slab
+                .reach
+                .iter()
+                .map(|interval| interval[1] - interval[0])
+                .fold(0.0_f64, f64::max);
+            last_contraction = slab.l0;
             // LP-TRACE-EXIT-2: the crossing is detected on the slab whose OWN
             // certified reach straddles the leaf face. The landed layer waited
             // for a fully-out reach and then named the face on the PREVIOUS
@@ -1909,6 +2244,14 @@ pub fn continue_trace_leaf_certified_enclosed<P: CharacteristicPair>(
     domain: &[Interval; 4],
     config: &ContinuationConfig,
 ) -> LeafTraceOutcome {
+    // LP-DIEHARD-DUMP-1: publish the certificate context for the stall dump.
+    let previous_context = DIEHARD_CONTEXT.with(|cell| {
+        cell.replace(Some(DiehardContext {
+            root: certified_root,
+            enclosure: *certificate_enclosure,
+            domain: *domain,
+        }))
+    });
     let mut outcome = continue_trace_leaf(pair, certified_root, domain, config);
     // The tangent was evaluated exactly AT the certified root: no transport.
     outcome.seed_eval_distance = 0.0;
@@ -1928,10 +2271,20 @@ pub fn continue_trace_leaf_certified_enclosed<P: CharacteristicPair>(
                 outcome.seed_sub_tag = "certified_interval_tangent";
             }
         } else {
+            emit_diehard_dump(&diehard_record(
+                pair,
+                DiehardTrigger::ZeroNorm,
+                certified_root,
+                certificate_enclosure,
+                domain,
+                0,
+                None,
+            ));
             outcome.soundness = Some("certified_root_cofactor_zero");
             outcome.soundness_issuer = CERTIFIED_ROOT_ISSUER;
         }
     }
+    DIEHARD_CONTEXT.with(|cell| cell.set(previous_context));
     outcome
 }
 
@@ -1953,6 +2306,14 @@ pub fn continue_trace_leaf_certified_enclosed_compensated<P: CharacteristicPair>
     domain: &[Interval; 4],
     config: &ContinuationConfig,
 ) -> LeafTraceOutcome {
+    // LP-DIEHARD-DUMP-1: publish the certificate context for the stall dump.
+    let previous_context = DIEHARD_CONTEXT.with(|cell| {
+        cell.replace(Some(DiehardContext {
+            root: certified_root,
+            enclosure: *certificate_enclosure,
+            domain: *domain,
+        }))
+    });
     let mut outcome = continue_trace_leaf(pair, certified_root, domain, config);
     // The tangent was evaluated exactly AT the certified root: no transport.
     outcome.seed_eval_distance = 0.0;
@@ -1971,10 +2332,20 @@ pub fn continue_trace_leaf_certified_enclosed_compensated<P: CharacteristicPair>
                 outcome.seed_sub_tag = "certified_interval_tangent";
             }
         } else {
+            emit_diehard_dump(&diehard_record(
+                pair,
+                DiehardTrigger::ZeroNorm,
+                certified_root,
+                certificate_enclosure,
+                domain,
+                0,
+                None,
+            ));
             outcome.soundness = Some("certified_root_cofactor_zero");
             outcome.soundness_issuer = CERTIFIED_ROOT_ISSUER;
         }
     }
+    DIEHARD_CONTEXT.with(|cell| cell.set(previous_context));
     outcome
 }
 
