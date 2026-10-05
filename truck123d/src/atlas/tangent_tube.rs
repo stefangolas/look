@@ -340,6 +340,165 @@ pub fn point_cofactor_minors<P: CharacteristicPair>(pair: &P, point: Point4) -> 
     std::array::from_fn(|axis| det3(&minor3(&jacobian, axis)))
 }
 
+// ---------------------------------------------------------------------------
+// LP-DIEHARD-TANGENT-1: the interval cofactor fallback at collapsed seeds.
+//
+// The float point cofactor test (`cofactor_tangent_checked` -> `point_jacobian`
+// -> four float `det3`) can collapse a genuinely nonzero minor to exactly
+// `0.0` (`zero_norm`). The certificate (`certify_direction_root`) proves
+// `rank DF = 3` on its whole box, so the exact cofactor vector never vanishes
+// there. This fallback encloses the cofactor over the certificate's root
+// enclosure `R = K(X) inter X` with the landed interval cofactor
+// (`tangent::cofactor_tangent_interval`, re-derived here against the local
+// interval operators). A component whose interval EXCLUDES zero certifies a
+// nonzero tangent direction. When the whole enclosure still straddles zero the
+// dyadic ladder bisects the enclosure and descends into the root-containing
+// child, whose Jacobian enclosure is tighter.
+// ---------------------------------------------------------------------------
+
+/// LP-DIEHARD-TANGENT-1: the interval `3 x 3` minor of a `3 x 4` interval
+/// Jacobian deleting `axis` (mirrors `tangent::minor_interval`).
+fn minor3_interval(jacobian: &[[Interval; 4]; 3], axis: usize) -> [[Interval; 3]; 3] {
+    let mut minor = [[[0.0, 0.0]; 3]; 3];
+    for row in 0..3 {
+        let mut column = 0usize;
+        for source in 0..4 {
+            if source == axis {
+                continue;
+            }
+            minor[row][column] = jacobian[row][source];
+            column += 1;
+        }
+    }
+    minor
+}
+
+/// LP-DIEHARD-TANGENT-1: the outward-rounded interval `3 x 3` determinant
+/// (mirrors `tangent::det3_interval`, tangent.rs:143).
+fn det3_interval(m: &[[Interval; 3]; 3]) -> Interval {
+    let aei = iv_mul(
+        m[0][0],
+        iv_sub(iv_mul(m[1][1], m[2][2]), iv_mul(m[1][2], m[2][1])),
+    );
+    let bfh = iv_mul(
+        m[0][1],
+        iv_sub(iv_mul(m[1][0], m[2][2]), iv_mul(m[1][2], m[2][0])),
+    );
+    let cdg = iv_mul(
+        m[0][2],
+        iv_sub(iv_mul(m[1][0], m[2][1]), iv_mul(m[1][1], m[2][0])),
+    );
+    iv_add(iv_sub(aei, bfh), cdg)
+}
+
+/// LP-DIEHARD-TANGENT-1: the interval cofactor vector (the signed `3 x 3`
+/// minors) of a `3 x 4` interval Jacobian (mirrors
+/// `tangent::cofactor_tangent_interval`, tangent.rs:161). Every component
+/// encloses the exact signed minor at every point of the box.
+fn interval_cofactor_tangent(jacobian: &[[Interval; 4]; 3]) -> [Interval; 4] {
+    std::array::from_fn(|axis| {
+        let determinant = det3_interval(&minor3_interval(jacobian, axis));
+        if axis % 2 == 0 {
+            determinant
+        } else {
+            [-determinant[1], -determinant[0]]
+        }
+    })
+}
+
+/// LP-DIEHARD-TANGENT-1: the certified tangent extracted from an interval
+/// cofactor enclosure. A component is SIGN-DEFINITE when its interval excludes
+/// zero; by the certificate's regularity (`rank DF = 3` on the whole box) the
+/// exact cofactor is nonzero everywhere, so a sign-definite component certifies
+/// that the tangent direction never vanishes on the enclosure. The direction is
+/// the interval-midpoint cofactor pattern with the certified component's sign
+/// pinned. Returns the normalized direction and the certifying component index,
+/// or `None` when every component contains zero.
+pub fn certified_interval_direction(tau: &[Interval; 4]) -> Option<([f64; 4], usize)> {
+    for axis in 0..4 {
+        if tau[axis][0] > 0.0 || tau[axis][1] < 0.0 {
+            let sign = if tau[axis][0] > 0.0 { 1.0 } else { -1.0 };
+            let mut pattern = [
+                iv_mid(tau[0]),
+                iv_mid(tau[1]),
+                iv_mid(tau[2]),
+                iv_mid(tau[3]),
+            ];
+            pattern[axis] = sign * pattern[axis].abs();
+            if let Some(direction) = normalize4(pattern) {
+                return Some((direction, axis));
+            }
+        }
+    }
+    None
+}
+
+/// LP-DIEHARD-TANGENT-1: the dyadic-ladder budget in levels. The landed
+/// LP-TANGENT-ROUTE-3 split route caps at depth three; the ladder uses the same
+/// canonical depth.
+const INTERVAL_TANGENT_SPLIT_MAX_DEPTH: u32 = 3;
+
+/// LP-DIEHARD-TANGENT-1: the canonical widest axis of a 4-box, ties to the
+/// lowest index (the landed `split_route_attempt` / `widest_axis4` rule). With
+/// no face axis to exclude (a seed tangent is not a face solve) every axis is
+/// free.
+fn widest_free_axis4(domain: &[Interval; 4]) -> usize {
+    let mut axis = 0usize;
+    let mut best = iv_width(domain[0]);
+    for index in 1..4 {
+        let width = iv_width(domain[index]);
+        if width > best {
+            best = width;
+            axis = index;
+        }
+    }
+    axis
+}
+
+/// LP-DIEHARD-TANGENT-1: the interval-cofactor fallback and its dyadic ladder.
+///
+/// Evaluates the interval cofactor enclosure over `enclosure` (the certificate's
+/// root enclosure `R = K(X) inter X`, NOT the wider leaf domain). A sign-definite
+/// component certifies the tangent direction. When the whole enclosure still
+/// straddles zero the ladder bisects along the widest free axis and descends
+/// into the child that contains the certified root: the certificate proves
+/// `rank DF = 3` on the whole parent box, so the restriction to any child is
+/// automatically certified and the root remains a certified root (the child is
+/// "re-seeded through the same certified-root bootstrap" without a fresh
+/// Krawczyk pass). For a non-constant Jacobian the child's interval Jacobian is
+/// tighter, so the cofactor enclosure contracts. Returns `None` on budget
+/// exhaustion.
+#[doc(hidden)]
+pub fn interval_certified_tangent_over<P: CharacteristicPair>(
+    pair: &P,
+    enclosure: &[Interval; 4],
+    root: &Point4,
+) -> Option<[f64; 4]> {
+    let mut current = *enclosure;
+    let mut depth = 0u32;
+    loop {
+        let jacobian = pair.jacobian(&current);
+        let tau = interval_cofactor_tangent(&jacobian);
+        if let Some((direction, _axis)) = certified_interval_direction(&tau) {
+            return Some(direction);
+        }
+        if depth >= INTERVAL_TANGENT_SPLIT_MAX_DEPTH {
+            return None;
+        }
+        let axis = widest_free_axis4(&current);
+        let mid = iv_mid(current[axis]);
+        if !(current[axis][0] < mid && mid < current[axis][1]) {
+            return None;
+        }
+        let mut low = current;
+        let mut high = current;
+        low[axis][1] = mid;
+        high[axis][0] = mid;
+        current = if root[axis] <= mid { low } else { high };
+        depth += 1;
+    }
+}
+
 /// The fixed Householder complement `Q` of a unit tangent: the three columns of
 /// the Householder reflection `H` that are not the reflected axis, in increasing
 /// column order. `Q` has orthonormal columns spanning `tau^perp`.
@@ -1313,17 +1472,33 @@ pub fn continue_trace_leaf<P: CharacteristicPair>(
     domain: &[Interval; 4],
     config: &ContinuationConfig,
 ) -> LeafTraceOutcome {
-    let mut outcome = LeafTraceOutcome::default();
-    let tau0 = match cofactor_tangent_checked(pair, seed) {
-        Ok(tau) => tau,
+    match cofactor_tangent_checked(pair, seed) {
+        Ok(tau0) => continue_trace_leaf_with_tangent(pair, seed, tau0, domain, config),
         Err(failure) => {
+            let mut outcome = LeafTraceOutcome::default();
             outcome.unresolved = true;
             outcome.reason = ExitSealReason::Other;
             outcome.site = "cofactor_tangent_seed";
             outcome.seed_sub_tag = failure.code();
-            return outcome;
+            outcome
         }
-    };
+    }
+}
+
+/// LP-DIEHARD-TANGENT-1: the landed two-direction slab march from an explicit
+/// seed tangent `tau0`. [`continue_trace_leaf`] is the cofactor entry (it reads
+/// `tau0` from the float point test); the certified-seed fallback
+/// ([`continue_trace_leaf_certified_enclosed`]) supplies a tangent certified by
+/// the interval cofactor enclosure instead. The march, exit sealing and budgets
+/// are byte-identical to the landed entry.
+fn continue_trace_leaf_with_tangent<P: CharacteristicPair>(
+    pair: &P,
+    seed: Point4,
+    tau0: [f64; 4],
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> LeafTraceOutcome {
+    let mut outcome = LeafTraceOutcome::default();
     for (dir_index, sign) in [1.0_f64, -1.0].into_iter().enumerate() {
         let start_exits = outcome.exits.len();
         let mut term = DirectionTermination::Budget;
@@ -1473,9 +1648,16 @@ pub const CERTIFIED_ROOT_ISSUER: &str = "certify_direction_root";
 /// statement: it is the float test (four `det3` of the midpoint-extracted
 /// `3 x 3` minors) collapsing a genuinely nonzero minor to exactly `0.0`. The
 /// exact rank is undetermined by that test, while the certificate proves it is
-/// three. It refuses the whole route with the loud typed marker
-/// `soundness = Some("certified_root_cofactor_zero")` and STOPs; the caller must
-/// not silently re-attribute it as a geometry failure. The issuer is tagged in
+/// three.
+///
+/// LP-DIEHARD-TANGENT-1: the marker is now the LAST resort. On `zero_norm` the
+/// route first tries the interval cofactor fallback over the certificate's root
+/// enclosure ([`continue_trace_leaf_certified_enclosed`]); a sign-definite
+/// component certifies the seed tangent (`certified_interval_tangent`) and the
+/// trace runs. Only when the interval cofactor cannot certify a direction within
+/// the dyadic-ladder budget does the loud typed marker
+/// `soundness = Some("certified_root_cofactor_zero")` fire; the caller must not
+/// silently re-attribute it as a geometry failure. The issuer is tagged in
 /// [`LeafTraceOutcome::soundness_issuer`].
 pub fn continue_trace_leaf_certified<P: CharacteristicPair>(
     pair: &P,
@@ -1483,12 +1665,47 @@ pub fn continue_trace_leaf_certified<P: CharacteristicPair>(
     domain: &[Interval; 4],
     config: &ContinuationConfig,
 ) -> LeafTraceOutcome {
+    // The landed entry does not thread the certificate's enclosure, so the leaf
+    // domain stands in for it (the LP-CERT-FIXTURE-1 and LP-TRACE-EXIT-4
+    // fixtures exercise the fallback against the leaf box).
+    continue_trace_leaf_certified_enclosed(pair, certified_root, domain, domain, config)
+}
+
+/// LP-DIEHARD-TANGENT-1: [`continue_trace_leaf_certified`] with the
+/// certificate's root enclosure `R = K(X) inter X` threaded explicitly. The
+/// interval cofactor fallback and its dyadic ladder are evaluated over `R` (the
+/// certificate's enclosure, NOT the wider leaf `domain`); the trace itself is
+/// still clipped to `domain`. The float-success path is byte-identical: the
+/// fallback activates ONLY on `zero_norm`.
+pub fn continue_trace_leaf_certified_enclosed<P: CharacteristicPair>(
+    pair: &P,
+    certified_root: Point4,
+    certificate_enclosure: &[Interval; 4],
+    domain: &[Interval; 4],
+    config: &ContinuationConfig,
+) -> LeafTraceOutcome {
     let mut outcome = continue_trace_leaf(pair, certified_root, domain, config);
     // The tangent was evaluated exactly AT the certified root: no transport.
     outcome.seed_eval_distance = 0.0;
     if outcome.site == "cofactor_tangent_seed" && outcome.seed_sub_tag == "zero_norm" {
-        outcome.soundness = Some("certified_root_cofactor_zero");
-        outcome.soundness_issuer = CERTIFIED_ROOT_ISSUER;
+        if let Some(tangent) =
+            interval_certified_tangent_over(pair, certificate_enclosure, &certified_root)
+        {
+            // A sign-definite interval-cofactor component certified the seed
+            // tangent: run the landed march with it. The seed is
+            // `Interior`-equivalent with a certified direction; a stalled trace
+            // is attributed to the new `certified_interval_tangent` sub-tag.
+            outcome =
+                continue_trace_leaf_with_tangent(pair, certified_root, tangent, domain, config);
+            outcome.seed_eval_distance = 0.0;
+            if outcome.unresolved || outcome.exits.len() < 2 {
+                outcome.site = "certified_interval_tangent";
+                outcome.seed_sub_tag = "certified_interval_tangent";
+            }
+        } else {
+            outcome.soundness = Some("certified_root_cofactor_zero");
+            outcome.soundness_issuer = CERTIFIED_ROOT_ISSUER;
+        }
     }
     outcome
 }

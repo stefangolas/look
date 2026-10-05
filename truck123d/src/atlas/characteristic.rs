@@ -2497,10 +2497,22 @@ fn trace_exit_route<P: CharacteristicPair>(
     // `[DF; d^T]` nonsingular on the box and therefore proves `rank DF = 3`
     // (hence `tau*(DF) != 0`) at the certified root. A `zero_norm` tangent
     // there is NOT a lying certificate: it is the float point cofactor test
-    // collapsing a genuinely nonzero minor to exactly 0.0. The route still
-    // refuses conservatively with the loud typed marker and STOP.
+    // collapsing a genuinely nonzero minor to exactly 0.0.
+    //
+    // LP-DIEHARD-TANGENT-1: the certified root's enclosure `seed.domain` is
+    // threaded so the interval cofactor fallback can evaluate over `R = K(X)`
+    // (NOT the wider leaf `cell`); on a certified direction the trace runs and
+    // a stall is attributed to `certified_interval_tangent`, and only when the
+    // interval cofactor cannot certify within budget does the route refuse with
+    // the loud typed marker and STOP.
     let continuation = super::ContinuationConfig::default();
-    let traced = super::continue_trace_leaf_certified(pair, seed.point, cell, &continuation);
+    let traced = super::continue_trace_leaf_certified_enclosed(
+        pair,
+        seed.point,
+        &seed.domain,
+        cell,
+        &continuation,
+    );
     if let Some(marker) = traced.soundness {
         // LP-CERT-FIXTURE-1: tag the event with its issuing function so the
         // door histogram counts `certified_root_cofactor_zero` per issuer.
