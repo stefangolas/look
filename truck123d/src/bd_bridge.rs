@@ -26088,10 +26088,35 @@ pub mod membership {
     /// `[2^-1074, 1]` (the subnormal floor up to one).
     pub const LOCAL_EVAL_WIDTH_BUCKETS: usize = 64;
 
+    /// LP-POINT-FORM-1: the restricted-route enclosure call site behind one
+    /// recorded width. The discriminant is the `site_samples` index.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum WidthSite {
+        /// `restricted_patch_range`.
+        Range = 0,
+        /// `restricted_patch_derivative_u`.
+        DerivativeU = 1,
+        /// `restricted_patch_derivative_v`.
+        DerivativeV = 2,
+        /// `restricted_patch_hessian`.
+        Hessian = 3,
+    }
+
+    /// LP-POINT-FORM-1: the number of attributed enclosure sites.
+    pub const WIDTH_SITES: usize = 4;
+
     /// LP-PERF-INSTR-1: the run-level enclosure-width statistics. `buckets` is
     /// a log2 histogram over the finite returned interval widths; `samples`
     /// counts every recorded width (so `sum(buckets) == samples`); `sum` feeds
     /// the mean; `min`/`max` are the extremes.
+    ///
+    /// LP-POINT-FORM-1 attribution: `site_samples` partitions the width records
+    /// by call site (`range` / `derivative_u` / `derivative_v` / `hessian`);
+    /// `range_degenerate` / `range_non_degenerate` count the range records whose
+    /// outward cell was degenerate (a point query widened by 1-2 ULP) versus a
+    /// genuine box. This is what makes the folded census's zero-width share
+    /// attributable to the degenerate-cell population the point-form fast path
+    /// targets.
     #[derive(Debug, Clone, Copy, PartialEq)]
     pub struct LocalEvalWidthCensus {
         pub buckets: [u64; LOCAL_EVAL_WIDTH_BUCKETS],
@@ -26099,6 +26124,9 @@ pub mod membership {
         pub sum: f64,
         pub min: f64,
         pub max: f64,
+        pub site_samples: [u64; WIDTH_SITES],
+        pub range_degenerate: u64,
+        pub range_non_degenerate: u64,
     }
 
     impl Default for LocalEvalWidthCensus {
@@ -26109,6 +26137,9 @@ pub mod membership {
                 sum: 0.0,
                 min: f64::INFINITY,
                 max: 0.0,
+                site_samples: [0; WIDTH_SITES],
+                range_degenerate: 0,
+                range_non_degenerate: 0,
             }
         }
     }
@@ -26123,6 +26154,9 @@ pub mod membership {
                 sum: 0.0,
                 min: f64::INFINITY,
                 max: 0.0,
+                site_samples: [0; WIDTH_SITES],
+                range_degenerate: 0,
+                range_non_degenerate: 0,
             }) };
     }
 
@@ -26151,6 +26185,9 @@ pub mod membership {
                 sum: 0.0,
                 min: f64::INFINITY,
                 max: 0.0,
+                site_samples: [0; WIDTH_SITES],
+                range_degenerate: 0,
+                range_non_degenerate: 0,
             }) };
     }
 
@@ -26175,6 +26212,13 @@ pub mod membership {
         for (slot, add) in acc.buckets.iter_mut().zip(delta.buckets.iter()) {
             *slot = slot.saturating_add(*add);
         }
+        for (slot, add) in acc.site_samples.iter_mut().zip(delta.site_samples.iter()) {
+            *slot = slot.saturating_add(*add);
+        }
+        acc.range_degenerate = acc.range_degenerate.saturating_add(delta.range_degenerate);
+        acc.range_non_degenerate = acc
+            .range_non_degenerate
+            .saturating_add(delta.range_non_degenerate);
         acc.samples = acc.samples.saturating_add(delta.samples);
         acc.sum += delta.sum;
         if delta.min < acc.min {
@@ -26204,6 +26248,19 @@ pub mod membership {
         {
             *slot = a.saturating_sub(*b);
         }
+        for (slot, (a, b)) in delta
+            .site_samples
+            .iter_mut()
+            .zip(after.site_samples.iter().zip(before.site_samples.iter()))
+        {
+            *slot = a.saturating_sub(*b);
+        }
+        delta.range_degenerate = after
+            .range_degenerate
+            .saturating_sub(before.range_degenerate);
+        delta.range_non_degenerate = after
+            .range_non_degenerate
+            .saturating_sub(before.range_non_degenerate);
         delta.samples = after.samples.saturating_sub(before.samples);
         delta.sum = after.sum - before.sum;
         delta.min = if after.min < before.min {
@@ -26255,8 +26312,9 @@ pub mod membership {
         Some(index.min(LOCAL_EVAL_WIDTH_BUCKETS - 1))
     }
 
-    /// LP-PERF-INSTR-1: records one returned enclosure width.
-    fn record_local_eval_width(width: f64) {
+    /// LP-PERF-INSTR-1: records one returned enclosure width, attributed to
+    /// `site` (LP-POINT-FORM-1).
+    fn record_local_eval_width(width: f64, site: WidthSite) {
         let Some(bucket) = local_eval_width_bucket(width) else {
             return;
         };
@@ -26264,6 +26322,8 @@ pub mod membership {
             let mut census = slot.borrow_mut();
             census.buckets[bucket] = census.buckets[bucket].saturating_add(1);
             census.samples = census.samples.saturating_add(1);
+            census.site_samples[site as usize] =
+                census.site_samples[site as usize].saturating_add(1);
             census.sum += width;
             if width < census.min {
                 census.min = width;
@@ -26275,16 +26335,28 @@ pub mod membership {
     }
 
     /// LP-PERF-INSTR-1: records the widths of a returned `[lo, hi]` range.
-    fn record_local_eval_range(lo: &[f64; 3], hi: &[f64; 3]) {
+    /// LP-POINT-FORM-1: `degenerate` marks a range served on a degenerate
+    /// (point-query) outward cell, so the attribution can split the range
+    /// population.
+    fn record_local_eval_range(lo: &[f64; 3], hi: &[f64; 3], degenerate: bool) {
         for axis in 0..3 {
-            record_local_eval_width(hi[axis] - lo[axis]);
+            record_local_eval_width(hi[axis] - lo[axis], WidthSite::Range);
         }
+        LOCAL_EVAL_WIDTH_CENSUS.with(|slot| {
+            let mut census = slot.borrow_mut();
+            if degenerate {
+                census.range_degenerate = census.range_degenerate.saturating_add(1);
+            } else {
+                census.range_non_degenerate = census.range_non_degenerate.saturating_add(1);
+            }
+        });
     }
 
-    /// LP-PERF-INSTR-1: records the widths of a returned interval triple.
-    fn record_local_eval_ivs(values: &[Iv; 3]) {
+    /// LP-PERF-INSTR-1: records the widths of a returned interval triple,
+    /// attributed to `site` (LP-POINT-FORM-1).
+    fn record_local_eval_ivs(values: &[Iv; 3], site: WidthSite) {
         for value in values {
-            record_local_eval_width(value.hi - value.lo);
+            record_local_eval_width(value.hi - value.lo, site);
         }
     }
 
@@ -26314,15 +26386,35 @@ pub mod membership {
         )
     }
 
+    /// LP-POINT-FORM-1: renders the per-site attribution of the width census as
+    /// the `local_eval_width_site_diag` line body. The four `site_samples`
+    /// counts partition `samples` by call site; the two range counts split the
+    /// range site into degenerate (point-query outward cell) and
+    /// non-degenerate traffic. This is the attribution the point-form fast path
+    /// is scoped against.
+    pub fn format_local_eval_width_site_diag(census: &LocalEvalWidthCensus) -> String {
+        format!(
+            "local_eval_width_site_diag local_eval_width_site_range={} local_eval_width_site_derivative_u={} local_eval_width_site_derivative_v={} local_eval_width_site_hessian={} local_eval_width_range_degenerate={} local_eval_width_range_non_degenerate={}",
+            census.site_samples[WidthSite::Range as usize],
+            census.site_samples[WidthSite::DerivativeU as usize],
+            census.site_samples[WidthSite::DerivativeV as usize],
+            census.site_samples[WidthSite::Hessian as usize],
+            census.range_degenerate,
+            census.range_non_degenerate,
+        )
+    }
+
     /// LP-PERF-INSTR-1: emits the run-level width census (a no-op with the
     /// trace off, so the production path allocates nothing). LP-WIDTH-FOLD-1:
     /// renders the coordinator-folded census, not the bare calling-thread
-    /// thread-local.
+    /// thread-local. LP-POINT-FORM-1: also emits the per-site attribution line.
     pub fn emit_local_eval_width_summary() {
         if std::env::var_os("LOOK_TRACE").is_none() {
             return;
         }
-        super::look_trace(&format_local_eval_width_diag(&local_eval_width_fold()));
+        let folded = local_eval_width_fold();
+        super::look_trace(&format_local_eval_width_diag(&folded));
+        super::look_trace(&format_local_eval_width_site_diag(&folded));
     }
 
     /// LOCAL-1: the total de Casteljau level count of one tensor restriction (a
@@ -26371,6 +26463,310 @@ pub mod membership {
         }
     }
 
+    /// LP-POINT-FORM-1: whether `hi` sits at most two representable steps above
+    /// `lo` -- the 1-2 ULP outward-cell degeneracy test. An exact point query
+    /// has `lo == hi`; the [`outward_cell`] widening of a point query has
+    /// `hi == lo.next_up().next_up()`. Only finite cells qualify.
+    fn ulp_degenerate(lo: f64, hi: f64) -> bool {
+        lo.is_finite() && hi.is_finite() && hi <= lo.next_up().next_up()
+    }
+
+    /// LP-POINT-FORM-1: whether the OUTWARD cell is degenerate on both axes.
+    /// The fast path keys on this, not on exact width zero.
+    fn degenerate_cell(cell: &ParamCell) -> bool {
+        ulp_degenerate(cell.u_lo, cell.u_hi) && ulp_degenerate(cell.v_lo, cell.v_hi)
+    }
+
+    thread_local! {
+        // LP-POINT-FORM-1 test/audit seam: the point-form fast path defaults on.
+        // `None` means "read `LOOK_POINT_FORM` once on this thread" (production);
+        // `Some` is an explicit test/audit set. Per-thread, so it cannot perturb
+        // another test or the certification.
+        static POINT_FORM_ENABLED: std::cell::Cell<Option<bool>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    /// LP-POINT-FORM-1: the active thread's point-form fast-path toggle.
+    /// Production leaves it on; `LOOK_POINT_FORM=0` (or `false`) disables it,
+    /// which is how the census driver reads the pre-fast-path attribution
+    /// baseline.
+    pub fn point_form_enabled() -> bool {
+        POINT_FORM_ENABLED.with(|slot| {
+            if let Some(value) = slot.get() {
+                return value;
+            }
+            let value = std::env::var_os("LOOK_POINT_FORM")
+                .map_or(true, |raw| raw != "0" && raw != "false");
+            slot.set(Some(value));
+            value
+        })
+    }
+
+    /// LP-POINT-FORM-1 test/audit seam: sets the active thread's point-form
+    /// fast-path toggle (production leaves the `LOOK_POINT_FORM` default).
+    pub fn set_point_form_enabled(enabled: bool) {
+        POINT_FORM_ENABLED.with(|slot| slot.set(Some(enabled)));
+    }
+
+    /// LP-POINT-FORM-1: whether the degenerate-cell fast path is active for
+    /// `cell` on the active thread.
+    fn point_form_active(cell: &ParamCell) -> bool {
+        point_form_enabled() && degenerate_cell(cell)
+    }
+
+    /// LP-POINT-FORM-1: componentwise max `factor * |b - a|` of the u-direction
+    /// root coefficient differences. The derivative of a Bernstein polynomial is
+    /// a Bernstein polynomial with these differences as coefficients, so by the
+    /// convex-hull property this bounds `|dA/du|` over the WHOLE unit square --
+    /// hence over every sub-cell -- with no de Casteljau restriction. This is
+    /// the landed [`derivative_range_u`] coefficient-difference construction
+    /// evaluated on the root net (the pre-made certified bound).
+    fn root_difference_bound_u(data: &[[f64; 3]], rows: usize, cols: usize) -> [f64; 3] {
+        let mut bound = [0.0_f64; 3];
+        if rows < 2 {
+            return bound;
+        }
+        let factor = (rows - 1) as f64;
+        for i in 0..(rows - 1) {
+            for j in 0..cols {
+                let a = data.get(i * cols + j).copied().unwrap_or([0.0; 3]);
+                let b = data.get((i + 1) * cols + j).copied().unwrap_or([0.0; 3]);
+                for axis in 0..3 {
+                    bound[axis] = bound[axis].max((factor * (b[axis] - a[axis])).abs());
+                }
+            }
+        }
+        bound
+    }
+
+    /// The v-direction mirror of [`root_difference_bound_u`].
+    fn root_difference_bound_v(data: &[[f64; 3]], rows: usize, cols: usize) -> [f64; 3] {
+        let mut bound = [0.0_f64; 3];
+        if cols < 2 {
+            return bound;
+        }
+        let factor = (cols - 1) as f64;
+        for i in 0..rows {
+            for j in 0..(cols - 1) {
+                let a = data.get(i * cols + j).copied().unwrap_or([0.0; 3]);
+                let b = data.get(i * cols + (j + 1)).copied().unwrap_or([0.0; 3]);
+                for axis in 0..3 {
+                    bound[axis] = bound[axis].max((factor * (b[axis] - a[axis])).abs());
+                }
+            }
+        }
+        bound
+    }
+
+    /// LP-POINT-FORM-1: `max |factor * (w_{i+1,j} - w_{i,j})|` for the scalar
+    /// weight net (the u-direction mirror of the numerator bound).
+    fn root_weight_difference_bound_u(weights: &[f64], rows: usize, cols: usize) -> f64 {
+        let mut bound = 0.0_f64;
+        if rows < 2 {
+            return bound;
+        }
+        let factor = (rows - 1) as f64;
+        for i in 0..(rows - 1) {
+            for j in 0..cols {
+                let a = weights.get(i * cols + j).copied().unwrap_or(0.0);
+                let b = weights.get((i + 1) * cols + j).copied().unwrap_or(0.0);
+                bound = bound.max((factor * (b - a)).abs());
+            }
+        }
+        bound
+    }
+
+    /// The v-direction mirror of [`root_weight_difference_bound_u`].
+    fn root_weight_difference_bound_v(weights: &[f64], rows: usize, cols: usize) -> f64 {
+        let mut bound = 0.0_f64;
+        if cols < 2 {
+            return bound;
+        }
+        let factor = (cols - 1) as f64;
+        for i in 0..rows {
+            for j in 0..(cols - 1) {
+                let a = weights.get(i * cols + j).copied().unwrap_or(0.0);
+                let b = weights.get(i * cols + (j + 1)).copied().unwrap_or(0.0);
+                bound = bound.max((factor * (b - a)).abs());
+            }
+        }
+        bound
+    }
+
+    /// LP-POINT-FORM-1: componentwise max `factor |c - 2 b + a|` of the
+    /// u-direction root second differences (a Bernstein polynomial with these
+    /// coefficients bounds `|d2A/du2|` over the whole square).
+    fn root_second_bound_uu(data: &[[f64; 3]], rows: usize, cols: usize) -> [f64; 3] {
+        let mut bound = [0.0_f64; 3];
+        if rows < 3 {
+            return bound;
+        }
+        let factor = ((rows - 1) * (rows - 2)) as f64;
+        for i in 0..(rows - 2) {
+            for j in 0..cols {
+                let a = data.get(i * cols + j).copied().unwrap_or([0.0; 3]);
+                let b = data.get((i + 1) * cols + j).copied().unwrap_or([0.0; 3]);
+                let c = data.get((i + 2) * cols + j).copied().unwrap_or([0.0; 3]);
+                for axis in 0..3 {
+                    bound[axis] =
+                        bound[axis].max((factor * (c[axis] - 2.0 * b[axis] + a[axis])).abs());
+                }
+            }
+        }
+        bound
+    }
+
+    /// LP-POINT-FORM-1: componentwise max of the mixed root second differences
+    /// `(rows-1)(cols-1) |d - c - b + a|` (bounds `|d2A/du dv|`).
+    fn root_second_bound_uv(data: &[[f64; 3]], rows: usize, cols: usize) -> [f64; 3] {
+        let mut bound = [0.0_f64; 3];
+        if rows < 2 || cols < 2 {
+            return bound;
+        }
+        let factor = ((rows - 1) * (cols - 1)) as f64;
+        for i in 0..(rows - 1) {
+            for j in 0..(cols - 1) {
+                let a = data.get(i * cols + j).copied().unwrap_or([0.0; 3]);
+                let b = data.get((i + 1) * cols + j).copied().unwrap_or([0.0; 3]);
+                let c = data.get(i * cols + j + 1).copied().unwrap_or([0.0; 3]);
+                let d = data
+                    .get((i + 1) * cols + j + 1)
+                    .copied()
+                    .unwrap_or([0.0; 3]);
+                for axis in 0..3 {
+                    bound[axis] =
+                        bound[axis].max((factor * (d[axis] - c[axis] - b[axis] + a[axis])).abs());
+                }
+            }
+        }
+        bound
+    }
+
+    /// The v-direction mirror of [`root_second_bound_uu`].
+    fn root_second_bound_vv(data: &[[f64; 3]], rows: usize, cols: usize) -> [f64; 3] {
+        let mut bound = [0.0_f64; 3];
+        if cols < 3 {
+            return bound;
+        }
+        let factor = ((cols - 1) * (cols - 2)) as f64;
+        for i in 0..rows {
+            for j in 0..(cols - 2) {
+                let a = data.get(i * cols + j).copied().unwrap_or([0.0; 3]);
+                let b = data.get(i * cols + j + 1).copied().unwrap_or([0.0; 3]);
+                let c = data.get(i * cols + j + 2).copied().unwrap_or([0.0; 3]);
+                for axis in 0..3 {
+                    bound[axis] =
+                        bound[axis].max((factor * (c[axis] - 2.0 * b[axis] + a[axis])).abs());
+                }
+            }
+        }
+        bound
+    }
+
+    /// LP-POINT-FORM-1: certified magnitudes `(|P_u|, |P_v|)` over the whole
+    /// square. Unit weight is the root numerator difference bound. A rational
+    /// patch is the quotient bound `(|A_u| + |P|max |W_u|) / W_min`, with
+    /// `W_min` the smallest positive root weight (the weight net is a convex
+    /// combination of its controls) and `|P|max = max|A| / W_min`; both are
+    /// valid on the whole square, hence on every sub-cell.
+    fn point_derivative_bounds(patch: &Patch) -> ([f64; 3], [f64; 3]) {
+        let au = root_difference_bound_u(&patch.data, patch.rows, patch.cols);
+        let av = root_difference_bound_v(&patch.data, patch.rows, patch.cols);
+        if patch.unit_weight() {
+            return (au, av);
+        }
+        let wu = root_weight_difference_bound_u(&patch.weights, patch.rows, patch.cols);
+        let wv = root_weight_difference_bound_v(&patch.weights, patch.rows, patch.cols);
+        let wmin = patch.weights.iter().copied().fold(f64::INFINITY, f64::min);
+        let amax = root_magnitude(patch);
+        let mut du = [0.0_f64; 3];
+        let mut dv = [0.0_f64; 3];
+        for axis in 0..3 {
+            let pmax = amax[axis] / wmin;
+            du[axis] = (au[axis] + pmax * wu) / wmin;
+            dv[axis] = (av[axis] + pmax * wv) / wmin;
+        }
+        (du, dv)
+    }
+
+    /// LP-POINT-FORM-1: the certified point-form range enclosure for a
+    /// degenerate outward cell. `p = patch_eval` at the cell centre is the
+    /// point value; `eps = extraction_epsilon(levels, M)` is the landed
+    /// restriction-rounding radius, reused as the point-evaluation rounding
+    /// allowance (the Bernstein point sum's rounding is bounded by the same
+    /// kernel margin for the bicubic nets this route certifies);
+    /// `D_u hw_u + D_v hw_v` is the cell's own extent term with the certified
+    /// root derivative bound. For every `(x, y)` in the cell the mean-value
+    /// form gives `|P(x, y) - P(uc, vc)| <= D_u |x - uc| + D_v |y - vc| <=
+    /// D_u hw_u + D_v hw_v`, so the returned interval contains the true patch
+    /// image over the cell, widened outward at both ends.
+    fn point_form_range(patch: &Patch, cell: &ParamCell) -> ([f64; 3], [f64; 3]) {
+        let uc = 0.5 * (cell.u_lo + cell.u_hi);
+        let vc = 0.5 * (cell.v_lo + cell.v_hi);
+        let p = patch_eval(patch, uc, vc);
+        let hw_u = 0.5 * (cell.u_hi - cell.u_lo);
+        let hw_v = 0.5 * (cell.v_hi - cell.v_lo);
+        let levels = restrict_levels(patch.rows, patch.cols);
+        let m = root_magnitude(patch);
+        let (du, dv) = point_derivative_bounds(patch);
+        let mut lo = [0.0_f64; 3];
+        let mut hi = [0.0_f64; 3];
+        for axis in 0..3 {
+            let eps = extraction_epsilon(levels, m[axis]);
+            let radius = eps + du[axis] * hw_u + dv[axis] * hw_v;
+            lo[axis] = down(p[axis] - radius);
+            hi[axis] = up(p[axis] + radius);
+        }
+        (lo, hi)
+    }
+
+    /// LP-POINT-FORM-1: the certified point-form `dP/du` enclosure over a
+    /// degenerate outward cell. The landed point derivative at the centre is
+    /// widened by the landed rounding margin plus the second-order cell term
+    /// `D_uu hw_u + D_uv hw_v` from the certified root second-difference bound;
+    /// the mean-value form on `P_u` makes this contain the true `P_u` over the
+    /// cell.
+    fn point_form_derivative_u(patch: &Patch, cell: &ParamCell) -> [Iv; 3] {
+        let uc = 0.5 * (cell.u_lo + cell.u_hi);
+        let vc = 0.5 * (cell.v_lo + cell.v_hi);
+        let p = derivative_point_u(patch, uc, vc);
+        let hw_u = 0.5 * (cell.u_hi - cell.u_lo);
+        let hw_v = 0.5 * (cell.v_hi - cell.v_lo);
+        let levels = restrict_levels(patch.rows, patch.cols);
+        let m = root_magnitude(patch);
+        let duu = root_second_bound_uu(&patch.data, patch.rows, patch.cols);
+        let duv = root_second_bound_uv(&patch.data, patch.rows, patch.cols);
+        std::array::from_fn(|axis| {
+            let eps = extraction_epsilon(levels, m[axis]);
+            let radius = eps + duu[axis] * hw_u + duv[axis] * hw_v;
+            Iv {
+                lo: down(p[axis] - radius),
+                hi: up(p[axis] + radius),
+            }
+        })
+    }
+
+    /// The v-axis mirror of [`point_form_derivative_u`].
+    fn point_form_derivative_v(patch: &Patch, cell: &ParamCell) -> [Iv; 3] {
+        let uc = 0.5 * (cell.u_lo + cell.u_hi);
+        let vc = 0.5 * (cell.v_lo + cell.v_hi);
+        let p = derivative_point_v(patch, uc, vc);
+        let hw_u = 0.5 * (cell.u_hi - cell.u_lo);
+        let hw_v = 0.5 * (cell.v_hi - cell.v_lo);
+        let levels = restrict_levels(patch.rows, patch.cols);
+        let m = root_magnitude(patch);
+        let duv = root_second_bound_uv(&patch.data, patch.rows, patch.cols);
+        let dvv = root_second_bound_vv(&patch.data, patch.rows, patch.cols);
+        std::array::from_fn(|axis| {
+            let eps = extraction_epsilon(levels, m[axis]);
+            let radius = eps + duv[axis] * hw_u + dvv[axis] * hw_v;
+            Iv {
+                lo: down(p[axis] - radius),
+                hi: up(p[axis] + radius),
+            }
+        })
+    }
+
     /// LOCAL-1: the tight restricted patch range. Audit (a) widens the box;
     /// audit (b) restricts from the root net ([`child_net`]) directly, never a
     /// chained parent net; audit (c) refuses a rational patch whose restricted
@@ -26378,8 +26774,12 @@ pub mod membership {
     /// interval.
     pub fn restricted_patch_range(patch: &Patch, u: Iv, v: Iv) -> ([f64; 3], [f64; 3]) {
         let cell = outward_cell(u, v);
+        let degenerate = degenerate_cell(&cell);
         let levels = restrict_levels(patch.rows, patch.cols);
         if !patch.unit_weight() {
+            // The positive-weight audit and its refusal decision are the landed
+            // ones (unchanged): only the post-audit enclosure computation is
+            // switched for a degenerate cell.
             let mw = patch.weights.iter().fold(0.0_f64, |a, b| a.max(b.abs()));
             let eps_w = extraction_epsilon(levels, mw);
             let positive = CONSULT_SCRATCH.with(|slot| {
@@ -26391,10 +26791,23 @@ pub mod membership {
             if !positive {
                 return ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]);
             }
-            // The rational tightening is the landed cleared route; return the
-            // sound global enclosure after the positive-weight audit.
-            let range = patch_range(patch, u, v);
-            record_local_eval_range(&range.0, &range.1);
+            // LP-POINT-FORM-1: a degenerate cell is the direct quotient point
+            // value widened by the certified bound; a box uses the landed
+            // cleared global enclosure.
+            let range = if point_form_active(&cell) {
+                point_form_range(patch, &cell)
+            } else {
+                patch_range(patch, u, v)
+            };
+            record_local_eval_range(&range.0, &range.1, degenerate);
+            return range;
+        }
+        // LP-POINT-FORM-1: the point-form fast path skips the restriction and
+        // hull entirely for a degenerate outward cell, so the restriction
+        // counters are not touched.
+        if point_form_active(&cell) {
+            let range = point_form_range(patch, &cell);
+            record_local_eval_range(&range.0, &range.1, true);
             return range;
         }
         census_restrict();
@@ -26408,7 +26821,7 @@ pub mod membership {
             out_lo[axis] = down(lo[axis] - eps);
             out_hi[axis] = up(hi[axis] + eps);
         }
-        record_local_eval_range(&out_lo, &out_hi);
+        record_local_eval_range(&out_lo, &out_hi, false);
         (out_lo, out_hi)
     }
 
@@ -26424,6 +26837,14 @@ pub mod membership {
         if !(width > 0.0) {
             return [universal_iv(); 3];
         }
+        // LP-POINT-FORM-1: the point-form derivative skips the restriction (and
+        // its chain-rule division by the 1-ULP width, whose landed radius
+        // `2 p eps / width` is enormous there).
+        if point_form_active(&cell) {
+            let result = point_form_derivative_u(patch, &cell);
+            record_local_eval_ivs(&result, WidthSite::DerivativeU);
+            return result;
+        }
         census_restrict();
         census_patch(patch);
         let levels = restrict_levels(patch.rows, patch.cols);
@@ -26438,7 +26859,7 @@ pub mod membership {
                 hi: up(dhi[axis] / width + radius),
             }
         });
-        record_local_eval_ivs(&result);
+        record_local_eval_ivs(&result, WidthSite::DerivativeU);
         result
     }
 
@@ -26451,6 +26872,13 @@ pub mod membership {
         let width = cell.v_hi - cell.v_lo;
         if !(width > 0.0) {
             return [universal_iv(); 3];
+        }
+        // LP-POINT-FORM-1: the point-form derivative skips the restriction (and
+        // its chain-rule division by the 1-ULP width).
+        if point_form_active(&cell) {
+            let result = point_form_derivative_v(patch, &cell);
+            record_local_eval_ivs(&result, WidthSite::DerivativeV);
+            return result;
         }
         census_restrict();
         census_patch(patch);
@@ -26466,7 +26894,7 @@ pub mod membership {
                 hi: up(dhi[axis] / width + radius),
             }
         });
-        record_local_eval_ivs(&result);
+        record_local_eval_ivs(&result, WidthSite::DerivativeV);
         result
     }
 
@@ -26563,6 +26991,23 @@ pub mod membership {
         if !(du > 0.0) || !(dv > 0.0) {
             return std::array::from_fn(|_| universal());
         }
+        // LP-POINT-FORM-1: on a degenerate cell the second-difference control
+        // net over the 1-ULP outward cell IS the point second-difference value
+        // widened by the interval-basis rounding; the landed global
+        // second-difference evaluation supplies it with no de Casteljau
+        // restriction (and skips the landed `eps / width^2` radius, which is
+        // unusably wide at a 1-ULP width).
+        if point_form_active(&cell) {
+            let result = patch_hessian_global(patch, cell.u(), cell.v());
+            for component in &result {
+                for row in component {
+                    for entry in row {
+                        record_local_eval_width(entry.hi - entry.lo, WidthSite::Hessian);
+                    }
+                }
+            }
+            return result;
+        }
         census_restrict();
         census_patch(patch);
         let rows = patch.rows;
@@ -26605,7 +27050,7 @@ pub mod membership {
         for component in &result {
             for row in component {
                 for entry in row {
-                    record_local_eval_width(entry.hi - entry.lo);
+                    record_local_eval_width(entry.hi - entry.lo, WidthSite::Hessian);
                 }
             }
         }
