@@ -7666,6 +7666,7 @@ fn reset_cache_counters() {
     self::membership::reset_flux_reduction_census();
     self::membership::reset_net_memo_census();
     self::membership::reset_local_eval_width_census();
+    self::membership::reset_local_eval_width_fold();
     self::membership::reset_cand_inherit_census();
     self::membership::reset_cover_work_budget();
     FOLD_COMPONENTS.with(|cell| cell.set(0));
@@ -25651,20 +25652,29 @@ pub mod membership {
         // shrinks from the whole census to one in-order predecessor.
         struct Flusher {
             next: usize,
-            parked: Vec<Option<(PairProjectionCensus, Vec<String>)>>,
+            parked: Vec<Option<(PairProjectionCensus, Vec<String>, LocalEvalWidthCensus)>>,
             merged: PairProjectionCensus,
+            merged_width: LocalEvalWidthCensus,
             trace: Vec<String>,
         }
         impl Flusher {
-            fn complete(&mut self, index: usize, work: (PairProjectionCensus, Vec<String>)) {
+            fn complete(
+                &mut self,
+                index: usize,
+                work: (PairProjectionCensus, Vec<String>, LocalEvalWidthCensus),
+            ) {
                 let slot = &mut self.parked[index];
                 debug_assert!(slot.is_none(), "duplicate pair index {}", index);
                 *slot = Some(work);
-                while let Some((census, trace)) = self.parked[self.next].take() {
+                while let Some((census, trace, width)) = self.parked[self.next].take() {
                     // MIN-accumulated fields are handled inside
                     // merge_pair_census (min into acc), so the in-order fold
                     // matches the post-collect fold exactly.
                     merge_pair_census(&mut self.merged, census);
+                    // LP-WIDTH-FOLD-1: the width delta is folded in candidate
+                    // order beside the census merge (integer addition and the
+                    // running extremes are order-canonical).
+                    local_eval_width_accumulate(&mut self.merged_width, &width);
                     for line in &trace {
                         super::look_trace(line);
                     }
@@ -25685,23 +25695,36 @@ pub mod membership {
                 net_gap: f64::INFINITY,
                 ..PairProjectionCensus::default()
             },
+            merged_width: LocalEvalWidthCensus::default(),
             trace: Vec::new(),
         };
         {
             let flusher = std::sync::Mutex::new(&mut flusher);
             with_funnel_pool(|| {
                 (0..count).into_par_iter().for_each(|index| {
+                    // LP-WIDTH-FOLD-1: the same per-pair body point the landed
+                    // Phase 0 delta is captured at. The per-worker running
+                    // width census is snapshotted around the body; the delta
+                    // isolates this body's records on a reused rayon worker.
+                    let width_before = local_eval_width_census();
                     let work = body(index);
+                    let width_after = local_eval_width_census();
+                    let width_delta = local_eval_width_delta(&width_after, &width_before);
                     let mut guard = flusher.lock().expect("census flusher poisoned");
-                    guard.complete(index, (work.census, work.trace));
+                    guard.complete(index, (work.census, work.trace, width_delta));
                 });
             });
         }
         let Flusher {
             merged: mut census,
+            merged_width,
             trace,
             ..
         } = flusher;
+        // LP-WIDTH-FOLD-1: publish the candidate-ordered folded width census on
+        // this (coordinator) thread's run-level accumulator, so the end-of-run
+        // emit renders the workers' widths.
+        accumulate_local_eval_width_fold(&merged_width);
         census.candidate_pairs = count;
         if census.rank_floor_minimum.is_infinite() {
             census.rank_floor_minimum = 0.0;
@@ -26113,6 +26136,97 @@ pub mod membership {
         LOCAL_EVAL_WIDTH_CENSUS.with(|slot| *slot.borrow())
     }
 
+    // LP-WIDTH-FOLD-1: the run-level FOLDED width census. The raw
+    // [`LOCAL_EVAL_WIDTH_CENSUS`] above is per-thread and stays for direct
+    // callers (fixtures); in production the width records fire inside the
+    // per-pair rayon bodies, so a coordinator-side read of the raw
+    // thread-local stays empty. Each per-pair body reports a snapshot/delta
+    // (the landed Phase 0 fold mechanism) that the coordinator accumulates
+    // here, and [`emit_local_eval_width_summary`] renders THIS census.
+    thread_local! {
+        static LOCAL_EVAL_WIDTH_FOLD: std::cell::RefCell<LocalEvalWidthCensus> =
+            const { std::cell::RefCell::new(LocalEvalWidthCensus {
+                buckets: [0; LOCAL_EVAL_WIDTH_BUCKETS],
+                samples: 0,
+                sum: 0.0,
+                min: f64::INFINITY,
+                max: 0.0,
+            }) };
+    }
+
+    /// LP-WIDTH-FOLD-1: zero the run-level folded width census.
+    pub fn reset_local_eval_width_fold() {
+        LOCAL_EVAL_WIDTH_FOLD.with(|slot| *slot.borrow_mut() = LocalEvalWidthCensus::default());
+    }
+
+    /// LP-WIDTH-FOLD-1: the run-level folded width census snapshot.
+    pub fn local_eval_width_fold() -> LocalEvalWidthCensus {
+        LOCAL_EVAL_WIDTH_FOLD.with(|slot| *slot.borrow())
+    }
+
+    /// LP-WIDTH-FOLD-1: adds one per-body width delta into `acc`. `buckets`,
+    /// `samples` and `sum` are additive; `min`/`max` fold by running extremes
+    /// (the `INFINITY`/`0.0` sentinels are neutral). The width mirror of
+    /// [`phase0_accumulate`].
+    pub fn local_eval_width_accumulate(
+        acc: &mut LocalEvalWidthCensus,
+        delta: &LocalEvalWidthCensus,
+    ) {
+        for (slot, add) in acc.buckets.iter_mut().zip(delta.buckets.iter()) {
+            *slot = slot.saturating_add(*add);
+        }
+        acc.samples = acc.samples.saturating_add(delta.samples);
+        acc.sum += delta.sum;
+        if delta.min < acc.min {
+            acc.min = delta.min;
+        }
+        if delta.max > acc.max {
+            acc.max = delta.max;
+        }
+    }
+
+    /// LP-WIDTH-FOLD-1: the per-pair body delta `after - before`. Both reads
+    /// happen on the body's own thread, so the delta isolates exactly that
+    /// body's records even on a reused rayon worker. The additive fields
+    /// subtract; `min`/`max` use the running-extreme-since-snapshot rule: a
+    /// body contributes a new extreme only when it moved the thread-local
+    /// extreme, otherwise it contributes the neutral sentinel. The width
+    /// mirror of [`phase0_delta`].
+    pub fn local_eval_width_delta(
+        after: &LocalEvalWidthCensus,
+        before: &LocalEvalWidthCensus,
+    ) -> LocalEvalWidthCensus {
+        let mut delta = LocalEvalWidthCensus::default();
+        for (slot, (a, b)) in delta
+            .buckets
+            .iter_mut()
+            .zip(after.buckets.iter().zip(before.buckets.iter()))
+        {
+            *slot = a.saturating_sub(*b);
+        }
+        delta.samples = after.samples.saturating_sub(before.samples);
+        delta.sum = after.sum - before.sum;
+        delta.min = if after.min < before.min {
+            after.min
+        } else {
+            f64::INFINITY
+        };
+        delta.max = if after.max > before.max {
+            after.max
+        } else {
+            0.0
+        };
+        delta
+    }
+
+    /// LP-WIDTH-FOLD-1: folds one per-pair delta into the run-level folded
+    /// census on the calling (coordinator) thread.
+    pub fn accumulate_local_eval_width_fold(delta: &LocalEvalWidthCensus) {
+        LOCAL_EVAL_WIDTH_FOLD.with(|slot| {
+            local_eval_width_accumulate(&mut slot.borrow_mut(), delta);
+        });
+    }
+
     /// LP-PERF-INSTR-1: the log2 bucket of one width. A non-finite or negative
     /// width is not recorded (`None`). Widths at or above one land in the top
     /// bucket; zero lands in the bottom.
@@ -26201,12 +26315,14 @@ pub mod membership {
     }
 
     /// LP-PERF-INSTR-1: emits the run-level width census (a no-op with the
-    /// trace off, so the production path allocates nothing).
+    /// trace off, so the production path allocates nothing). LP-WIDTH-FOLD-1:
+    /// renders the coordinator-folded census, not the bare calling-thread
+    /// thread-local.
     pub fn emit_local_eval_width_summary() {
         if std::env::var_os("LOOK_TRACE").is_none() {
             return;
         }
-        super::look_trace(&format_local_eval_width_diag(&local_eval_width_census()));
+        super::look_trace(&format_local_eval_width_diag(&local_eval_width_fold()));
     }
 
     /// LOCAL-1: the total de Casteljau level count of one tensor restriction (a
