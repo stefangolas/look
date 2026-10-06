@@ -210,6 +210,7 @@ pub fn emit_end_of_run_summaries() {
     self::membership::emit_cand_inherit_summary();
     emit_envelope_summary();
     emit_loft_refuse_summary();
+    emit_e4net_summary();
 }
 
 /// LP-MIRROR-HYG-1 Part A test seam: runs [`emit_end_of_run_summaries`] with
@@ -275,6 +276,109 @@ pub fn format_loft_refuse_diag(census: &LoftRefuseCensus) -> String {
         .join(",");
     let total: u64 = census.reasons.values().sum();
     format!("loft_refuse_diag total={total} reasons=[{reasons}] shapes=[{shapes}]")
+}
+
+// ---------------------------------------------------------------------------
+// LP-E4NET-READ-1 -- the refused-pair-net attribution census.
+//
+// TOPO-E4-FLOATARM builds the exact cleared control net `gnet` per candidate
+// pair. `build_pair_net` returns a typed `PairNetRefusal` (`non_bicubic_pair`
+// / `pole_in_domain`), but every call site discards it with `.ok()`, so a
+// refused pair leaves the E4 float arm inert with no named cause. This census
+// names the cause: every refusal records a LOOK_TRACE-gated `e4net_diag` line
+// (the pair indices and the reason slug) and folds into a process-wide
+// histogram rendered on the bd_facts end-of-run dump. INSTRUMENTATION ONLY:
+// the net construction and its `Option` behavior are unchanged, and with the
+// trace off no counter is touched and no line is emitted.
+// ---------------------------------------------------------------------------
+
+/// LP-E4NET-READ-1: the run's per-reason refused-pair-net census.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct E4NetRefusalCensus {
+    /// The total refusals recorded.
+    pub total: u64,
+    /// The per-reason counts (the stable `PairNetRefusal` slug), stable order.
+    pub reasons: std::collections::BTreeMap<String, u64>,
+    /// The per-refusal-site counts (`file:line`), stable order.
+    pub sites: std::collections::BTreeMap<String, u64>,
+}
+
+fn e4net_census_handle() -> &'static Mutex<E4NetRefusalCensus> {
+    static E4NET_CENSUS: OnceLock<Mutex<E4NetRefusalCensus>> = OnceLock::new();
+    E4NET_CENSUS.get_or_init(|| Mutex::new(E4NetRefusalCensus::default()))
+}
+
+/// LP-E4NET-READ-1: records one refused pair net at a call site. `LOOK_TRACE`-
+/// gated exactly like the landed `record_envelope_refusal`: with the trace off
+/// this returns before touching the census, so the production path (the same
+/// `Option`) is unchanged.
+pub fn record_e4net_refusal(
+    reason: self::membership::PairNetRefusal,
+    pair_a: u64,
+    pair_b: u64,
+    site: &str,
+) {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    if let Ok(mut census) = e4net_census_handle().lock() {
+        census.total = census.total.saturating_add(1);
+        *census.reasons.entry(reason.code().to_string()).or_insert(0) += 1;
+        *census.sites.entry(site.to_string()).or_insert(0) += 1;
+    }
+    look_trace(&format!(
+        "e4net_diag pair=({pair_a},{pair_b}) reason={} site={site}",
+        reason.code()
+    ));
+}
+
+/// LP-E4NET-READ-1: resets the process-wide refused-net census (tests/reuse).
+#[allow(dead_code)]
+pub fn reset_e4net_census() {
+    if let Ok(mut census) = e4net_census_handle().lock() {
+        *census = E4NetRefusalCensus::default();
+    }
+}
+
+/// LP-E4NET-READ-1: the current refused-net census snapshot.
+#[allow(dead_code)]
+pub fn e4net_census() -> E4NetRefusalCensus {
+    e4net_census_handle()
+        .lock()
+        .map(|guard| (*guard).clone())
+        .unwrap_or_default()
+}
+
+/// LP-E4NET-READ-1: the stable rendering of the run-level histogram.
+pub fn format_e4net_diag(census: &E4NetRefusalCensus) -> String {
+    let reasons = census
+        .reasons
+        .iter()
+        .map(|(key, count)| format!("{key}={count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sites = census
+        .sites
+        .iter()
+        .map(|(key, count)| format!("{key}={count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "e4net_diag total={} reasons=[{}] sites=[{}]",
+        census.total, reasons, sites
+    )
+}
+
+/// LP-E4NET-READ-1: emits the aggregate histogram on the bd_facts end-of-run
+/// dump (LOOK_TRACE only; a no-op when empty or with the trace off).
+pub fn emit_e4net_summary() {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    let census = e4net_census();
+    if census.total > 0 {
+        look_trace(&format_e4net_diag(&census));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -22499,10 +22603,22 @@ pub mod membership {
             depth,
             |candidate, box4| {
                 let q = task.others.get(candidate)?;
+                let gnet = match build_pair_net(task.patch, q) {
+                    Ok(net) => Some(net),
+                    Err(refusal) => {
+                        super::record_e4net_refusal(
+                            refusal,
+                            candidate as u64,
+                            0,
+                            "arm_task_samples",
+                        );
+                        None
+                    }
+                };
                 let pair = PatchCharPair {
                     p: task.patch,
                     q,
-                    gnet: build_pair_net(task.patch, q).ok(),
+                    gnet,
                 };
                 let set = super::atlas_tangent_tube::characteristic::seed_pair(&pair, box4, config)
                     .ok()?;
@@ -28427,11 +28543,19 @@ pub mod membership {
                 return;
             };
             census.transversal += 1;
-            let adapter = PatchCharPair {
-                p,
-                q,
-                gnet: build_pair_net(p, q).ok(),
+            let gnet = match build_pair_net(p, q) {
+                Ok(net) => Some(net),
+                Err(refusal) => {
+                    super::record_e4net_refusal(
+                        refusal,
+                        index_a,
+                        index_b,
+                        "pair_projection_census_body",
+                    );
+                    None
+                }
             };
+            let adapter = PatchCharPair { p, q, gnet };
 
             // LP-DIAG-1 stage seed.
             let seed_begin = micros_since(started, std::time::Instant::now());
