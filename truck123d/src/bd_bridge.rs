@@ -226,6 +226,23 @@ pub fn capture_end_of_run_summaries() -> Vec<String> {
     PAIR_TRACE.with(|slot| slot.borrow_mut().take().unwrap_or_default())
 }
 
+/// LP-BUDGET-READ-1 test seam: runs `f` with the per-thread `LOOK_TRACE` capture
+/// buffer armed (the landed `PAIR_TRACE` buffer [`look_trace`] honors) and
+/// returns `f`'s result plus the captured lines in produced order.
+/// [`emit_solver_budget_diag`] stays `LOOK_TRACE`-gated, so with the trace off
+/// the returned lines never contain the diag (the no-op property).
+#[cfg(test)]
+pub fn with_trace_capture<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
+    PAIR_TRACE.with(|slot| {
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    let result = f();
+    let lines = PAIR_TRACE
+        .with(|slot| slot.borrow_mut().take())
+        .unwrap_or_default();
+    (result, lines)
+}
+
 /// LP-REFINE-ATTRIB-1: the run's per-reason `loft_refuse_diag` census. Every
 /// refusal path of `refine_curved_loops` / `loft_sections` folds its sub-tag
 /// and the failing stack's shape in here, gated exactly like the
@@ -1202,6 +1219,146 @@ pub struct SchedulerStats {
     /// The greedy pop order `[width, canonical_id]`, one entry per refinement
     /// step, truncated to the first `GREEDY_TRACE_CAP` steps.
     pub greedy_trace: Vec<[f64; 2]>,
+}
+
+/// LP-BUDGET-READ-1: one residual cell of the global scheduler's queue at a
+/// solver-budget terminal state. Identity is the patch task index plus the
+/// unit-square cell address; `depth` is the refinement count the cell's
+/// lineage spent and `[lo, hi]` its certified bracket contribution.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SolverBudgetCell {
+    /// The patch task index (the queue item's `task`).
+    pub task: usize,
+    /// The subdivision depth reached (the lineage's refinement count).
+    pub depth: u32,
+    /// The cell's certified lower bracket contribution.
+    pub lo: f64,
+    /// The cell's certified upper bracket contribution.
+    pub hi: f64,
+    /// The cell's lower `u` bound.
+    pub u_lo: f64,
+    /// The cell's upper `u` bound.
+    pub u_hi: f64,
+    /// The cell's lower `v` bound.
+    pub v_lo: f64,
+    /// The cell's upper `v` bound.
+    pub v_hi: f64,
+}
+
+impl SolverBudgetCell {
+    /// The cell's certified support width (`hi - lo`).
+    pub fn width(&self) -> f64 {
+        self.hi - self.lo
+    }
+}
+
+/// LP-BUDGET-READ-1: one patch's refinement spend at a solver-budget terminal
+/// state. `refinements` is the number of certified refinement steps the patch's
+/// cells burned; `frozen_width` is the summed width of its depth-frozen
+/// residuals (how much enclosure the spend failed to close).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SolverBudgetTask {
+    /// The patch task index.
+    pub task: usize,
+    /// The certified refinement steps charged to this patch.
+    pub refinements: u64,
+    /// The summed width of the patch's depth-frozen residual enclosures.
+    pub frozen_width: f64,
+}
+
+/// LP-BUDGET-READ-1: the terminal-state attribution of one solver-budget
+/// refusal. `kind` names which of the three `deviation_uncertified` kinds fired
+/// (`budget_exceeded`, `refinement_budget_exceeded`, or
+/// `rational_flux_inconclusive`); `reason` distinguishes a drained queue
+/// (`drained`) from a spent allowance (`exhausted`). The item is additive
+/// diagnostics only: it never influences a measured value or a verdict.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SolverBudgetDiag {
+    /// The refusal kind tag (`budget_exceeded` / `refinement_budget_exceeded` /
+    /// `rational_flux_inconclusive`).
+    pub kind: String,
+    /// `drained` (the residual queue emptied) or `exhausted` (the refinement
+    /// allowance was spent) or `inconclusive` (the rational tail did not close).
+    pub reason: String,
+    /// The certified refinement steps spent at the terminal state.
+    pub cells_refined: usize,
+    /// The refinement allowance at the terminal state.
+    pub max_cells: usize,
+    /// The subdivision depth ceiling.
+    pub max_depth: u32,
+    /// The global bracket width at the terminal state.
+    pub final_bracket: f64,
+    /// The target global bracket width the scheduler was closing toward.
+    pub target_width: f64,
+    /// The number of residual cells still queued at the terminal state.
+    pub queued: usize,
+    /// The number of residuals frozen at the depth ceiling.
+    pub frozen: usize,
+    /// The top-K residual cells by bracket contribution (widest first).
+    pub worst_cells: Vec<SolverBudgetCell>,
+    /// The top-K patches by refinement spend (largest first).
+    pub top_tasks: Vec<SolverBudgetTask>,
+}
+
+/// LP-BUDGET-READ-1: renders one terminal-state attribution as the
+/// `solver_budget_diag` line body. Every field is complete at the terminal
+/// state; the `worst_cells` and `top_tasks` lists are the bounded top-K, sorted
+/// widest/largest first, so the line is deterministic for a fixed run.
+pub fn format_solver_budget_diag(diag: &SolverBudgetDiag) -> String {
+    let worst = diag
+        .worst_cells
+        .iter()
+        .map(|cell| {
+            format!(
+                "{{task:{} depth:{} width:{:.17e} lo:{:.17e} hi:{:.17e} u:[{:.17e},{:.17e}] v:[{:.17e},{:.17e}]}}",
+                cell.task,
+                cell.depth,
+                cell.width(),
+                cell.lo,
+                cell.hi,
+                cell.u_lo,
+                cell.u_hi,
+                cell.v_lo,
+                cell.v_hi
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let tasks = diag
+        .top_tasks
+        .iter()
+        .map(|task| {
+            format!(
+                "{{task:{} refinements:{} frozen_width:{:.17e}}}",
+                task.task, task.refinements, task.frozen_width
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "solver_budget_diag kind={} reason={} cells_refined={} max_cells={} max_depth={} final_bracket={:.17e} target_width={:.17e} queued={} frozen={} worst_cells=[{}] top_tasks=[{}]",
+        diag.kind,
+        diag.reason,
+        diag.cells_refined,
+        diag.max_cells,
+        diag.max_depth,
+        diag.final_bracket,
+        diag.target_width,
+        diag.queued,
+        diag.frozen,
+        worst,
+        tasks
+    )
+}
+
+/// LP-BUDGET-READ-1: emits one terminal-state attribution on the
+/// `LOOK_TRACE`-gated stream. With the trace off this is a strict no-op (no
+/// line, no side effect), so the production path is byte-identical.
+pub fn emit_solver_budget_diag(diag: &SolverBudgetDiag) {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    look_trace(&format_solver_budget_diag(diag));
 }
 
 /// The measured facts of a submitted construction tree.
@@ -8885,6 +9042,26 @@ pub fn boolean_volume_refusal_to_refusal_spent(
             )
         }
     };
+    // LP-BUDGET-READ-1: the rational-tail inconclusive route has no residual
+    // queue, so its terminal attribution is rendered here at the marshalling
+    // choke point from the recorded spend. The scheduler and fold routes emit
+    // their richer contextual diags at their own refusal sites; this covers the
+    // third kind so every solver-budget refusal path renders the diag.
+    if matches!(refusal, BooleanVolumeRefusal::RationalFluxInconclusive) {
+        emit_solver_budget_diag(&SolverBudgetDiag {
+            kind: "rational_flux_inconclusive".to_string(),
+            reason: "inconclusive".to_string(),
+            cells_refined: spent.subdiv as usize,
+            max_cells: 0,
+            max_depth: spent.depth,
+            final_bracket: 0.0,
+            target_width: 0.0,
+            queued: 0,
+            frozen: 0,
+            worst_cells: Vec::new(),
+            top_tasks: Vec::new(),
+        });
+    }
     let witness = match &mapped {
         Refusal::NumericallyUnresolved { witness, .. } => match witness {
             UnresolvedWitness::UncertifiedContainment => "uncertified_containment",
@@ -22417,6 +22594,45 @@ pub mod membership {
         fn width(&self) -> f64 {
             self.hi - self.lo
         }
+
+        /// LP-BUDGET-READ-1: this residual as a terminal-state attribution cell
+        /// (the patch task index plus the unit-square cell address).
+        fn budget_cell(&self) -> super::SolverBudgetCell {
+            super::SolverBudgetCell {
+                task: self.task,
+                depth: self.depth,
+                lo: self.lo,
+                hi: self.hi,
+                u_lo: self.cell.u_lo,
+                u_hi: self.cell.u_hi,
+                v_lo: self.cell.v_lo,
+                v_hi: self.cell.v_hi,
+            }
+        }
+    }
+
+    /// LP-BUDGET-READ-1: the terminal-state attribution keeps at most this many
+    /// residual cells (widest first) so the diag line stays bounded.
+    const SOLVER_BUDGET_CELL_CAP: usize = 16;
+
+    /// LP-BUDGET-READ-1: the terminal-state attribution keeps at most this many
+    /// patches by refinement spend (largest first).
+    const SOLVER_BUDGET_TASK_CAP: usize = 16;
+
+    /// LP-BUDGET-READ-1: inserts `cell` into the bounded widest-first top-K.
+    /// Additive diagnostics only: called on the freeze path and at the terminal
+    /// state, it never changes a scheduler decision, budget or verdict.
+    fn push_solver_budget_cell(
+        worst: &mut Vec<super::SolverBudgetCell>,
+        cell: super::SolverBudgetCell,
+    ) {
+        let widest = worst.last().map(|c| c.width()).unwrap_or(f64::NEG_INFINITY);
+        if worst.len() >= SOLVER_BUDGET_CELL_CAP && cell.width() <= widest {
+            return;
+        }
+        worst.push(cell);
+        worst.sort_by(|a, b| b.width().total_cmp(&a.width()));
+        worst.truncate(SOLVER_BUDGET_CELL_CAP);
     }
 
     /// LP-FLUX-ARM-1: the cap on carried samples per task.
@@ -22767,6 +22983,14 @@ pub mod membership {
         let mut queue: Vec<GlobalCell> = Vec::new();
         let mut trace: Vec<[f64; 2]> = Vec::new();
         let mut next_id: u64 = 1;
+        // LP-BUDGET-READ-1: the terminal-state attribution ledger. `worst` keeps
+        // the bounded top-K of widest residual cells (depth-frozen ones plus, at
+        // the terminal state, the still-queued ones); the per-task vectors
+        // accumulate each patch's refinement spend and frozen enclosure width.
+        let mut worst: Vec<super::SolverBudgetCell> = Vec::new();
+        let mut task_refinements: Vec<u64> = vec![0; tasks.len()];
+        let mut task_frozen_width: Vec<f64> = vec![0.0; tasks.len()];
+        let mut frozen_cells: usize = 0;
         // TOPO-ATLAS-A2: one online clear-region label cache per patch task.
         // All clear cells of a patch are witnessed through it, so an
         // edge-adjacent cell reuses its component's certified verdict.
@@ -22899,6 +23123,51 @@ pub mod membership {
                 break;
             }
             if queue.is_empty() || stats.refinement >= options.max_cells {
+                // LP-BUDGET-READ-1: attribute the terminal state before
+                // refusing. `drained` is a queue that emptied while the global
+                // bracket still missed the target; `exhausted` is the spent
+                // refinement allowance. Every field is complete here.
+                let reason = if queue.is_empty() {
+                    "drained"
+                } else {
+                    "exhausted"
+                };
+                let mut terminal_cells = worst.clone();
+                for item in &queue {
+                    terminal_cells.push(item.budget_cell());
+                }
+                terminal_cells.sort_by(|a, b| b.width().total_cmp(&a.width()));
+                terminal_cells.truncate(SOLVER_BUDGET_CELL_CAP);
+                let mut top_tasks: Vec<super::SolverBudgetTask> = Vec::new();
+                for (task, &refinements) in task_refinements.iter().enumerate() {
+                    let frozen_width = task_frozen_width[task];
+                    if refinements > 0 || frozen_width > 0.0 {
+                        top_tasks.push(super::SolverBudgetTask {
+                            task,
+                            refinements,
+                            frozen_width,
+                        });
+                    }
+                }
+                top_tasks.sort_by(|a, b| {
+                    b.refinements
+                        .cmp(&a.refinements)
+                        .then_with(|| a.task.cmp(&b.task))
+                });
+                top_tasks.truncate(SOLVER_BUDGET_TASK_CAP);
+                super::emit_solver_budget_diag(&super::SolverBudgetDiag {
+                    kind: "refinement_budget_exceeded".to_string(),
+                    reason: reason.to_string(),
+                    cells_refined: stats.refinement,
+                    max_cells: options.max_cells,
+                    max_depth: options.max_depth,
+                    final_bracket: width,
+                    target_width,
+                    queued: queue.len(),
+                    frozen: frozen_cells,
+                    worst_cells: terminal_cells,
+                    top_tasks,
+                });
                 super::record_budget_spent(stats.refinement, stats.max_depth);
                 return Err(BooleanVolumeRefusal::RefinementBudgetExceeded);
             }
@@ -22925,9 +23194,13 @@ pub mod membership {
                 frozen_lo += item.lo;
                 frozen_hi += item.hi;
                 stats.contact_cells += 1;
+                frozen_cells += 1;
+                task_frozen_width[item.task] += item.width();
+                push_solver_budget_cell(&mut worst, item.budget_cell());
                 continue;
             }
             stats.refinement += 1;
+            task_refinements[item.task] += 1;
             charge_integration_work(1);
             if stats.refinement % 2000 == 0 {
                 super::look_trace(&format!(
@@ -30409,6 +30682,38 @@ pub mod membership {
                     rem_hi += hi;
                 }
                 if rem_hi - rem_lo > budget {
+                    // LP-BUDGET-READ-1: attribute the fold terminal state. The
+                    // single patch's unresolved `work` cells carry the bracket
+                    // contributions; `leaves` is the depth-frozen count.
+                    let reason = "exhausted";
+                    let mut terminal_cells: Vec<super::SolverBudgetCell> = work
+                        .iter()
+                        .map(|&(cell, depth, lo, hi)| super::SolverBudgetCell {
+                            task: operand.index,
+                            depth,
+                            lo,
+                            hi,
+                            u_lo: cell.u_lo,
+                            u_hi: cell.u_hi,
+                            v_lo: cell.v_lo,
+                            v_hi: cell.v_hi,
+                        })
+                        .collect();
+                    terminal_cells.sort_by(|a, b| b.width().total_cmp(&a.width()));
+                    terminal_cells.truncate(SOLVER_BUDGET_CELL_CAP);
+                    super::emit_solver_budget_diag(&super::SolverBudgetDiag {
+                        kind: "budget_exceeded".to_string(),
+                        reason: reason.to_string(),
+                        cells_refined: stats.refinement,
+                        max_cells: options.max_cells,
+                        max_depth: options.max_depth,
+                        final_bracket: rem_hi - rem_lo,
+                        target_width: budget,
+                        queued: work.len(),
+                        frozen: leaves.len(),
+                        worst_cells: terminal_cells,
+                        top_tasks: Vec::new(),
+                    });
                     super::record_budget_spent(stats.refinement, stats.max_depth);
                     return Err(BooleanVolumeRefusal::BudgetExceeded);
                 }
@@ -31067,6 +31372,22 @@ pub mod membership {
             return Err(BooleanVolumeRefusal::NonRegularPatch);
         }
         if width > target_width {
+            // LP-BUDGET-READ-1: the aggregate fold bracket missed the target
+            // after every operand patch drained (no residual queue survives at
+            // this level). Complete fields, empty cell lists.
+            super::emit_solver_budget_diag(&super::SolverBudgetDiag {
+                kind: "budget_exceeded".to_string(),
+                reason: "drained".to_string(),
+                cells_refined: stats.refinement,
+                max_cells: options.max_cells,
+                max_depth: options.max_depth,
+                final_bracket: width,
+                target_width,
+                queued: 0,
+                frozen: 0,
+                worst_cells: Vec::new(),
+                top_tasks: Vec::new(),
+            });
             super::record_budget_spent(stats.refinement, stats.max_depth);
             return Err(BooleanVolumeRefusal::BudgetExceeded);
         }
