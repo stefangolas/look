@@ -4429,23 +4429,61 @@ def run_entry(tree_src: str, module: str, entry: str, args: list) -> object:
     return result
 
 
-def _occ_volume(obj):
-    """The OCC-regime volume of ``obj``.
+def _occ_leaf_volume(shape):
+    """One representable OCC leaf's volume.
 
-    The recorded reference oracle is ``obj.volume`` -- build123d's default
-    ``BRepGProp`` non-adaptive Gauss measurement, which carries a
-    deterministic relative bias on spline surfaces of revolution. Setting
+    The recorded reference oracle is build123d's default ``BRepGProp``
+    non-adaptive Gauss measurement, which carries a deterministic relative
+    bias on spline surfaces of revolution. Setting
     ``LOOK_REFERENCE_CONVERGED`` selects the adaptive ``Eps`` overload, whose
     converged value is the exact surface integral (the reference-hygiene
-    re-record path; unset keeps every existing run byte-identical)."""
-    if ENGINE == "truck" or not os.environ.get("LOOK_REFERENCE_CONVERGED"):
-        return obj.volume
+    re-record path; unset keeps every existing leaf byte-identical)."""
+    if not os.environ.get("LOOK_REFERENCE_CONVERGED"):
+        return shape.volume
     from OCP.BRepGProp import BRepGProp
     from OCP.GProp import GProp_GProps
 
     props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(obj.wrapped, props, 1.0e-10, False, False)
+    BRepGProp.VolumeProperties_s(shape.wrapped, props, 1.0e-10, False, False)
     return float(props.Mass())
+
+
+def _occ_measure(obj):
+    """The OCC-regime volume of a recorded construction tree, plus the count
+    of leaves the OCC engine could not represent.
+
+    A COMPOSITE row is a recorded tree of group/union operations (the Falcon
+    Heavy assemblies are compounds of nested compound groups and parts). Its
+    OCC oracle is evaluated OVER THE TREE as the sum of the per-leaf OCC
+    volumes -- the recorded group semantics compose as union and a union of
+    solids measures as the sum of the leaves. A nested
+    ``build123d.Compound.volume`` measures only DIRECT solid children and so
+    answers 0 for the nested groups these rows use; that is the absent-oracle
+    defect this path closes. A leaf the OCC engine cannot measure is refused
+    typed and skipped, and the caller records the partial volume -- never a
+    silent zero. A single-solid row keeps the byte-identical ``obj.volume``.
+    """
+    if ENGINE == "truck":
+        return obj.volume, 0
+    try:
+        leaves = list(obj.solids())
+    except Exception:  # noqa: BLE001 - a shape with no solid selection
+        leaves = []
+    if not leaves or (len(leaves) == 1 and type(obj).__name__ != "Compound"):
+        return _occ_leaf_volume(obj), 0
+    total = 0.0
+    refused = 0
+    for leaf in leaves:
+        try:
+            total += _occ_leaf_volume(leaf)
+        except Exception:  # noqa: BLE001 - a refused leaf is skipped typed
+            refused += 1
+    return total, refused
+
+
+def _occ_volume(obj):
+    """The OCC-regime volume of ``obj`` (the composite path's scalar form)."""
+    return _occ_measure(obj)[0]
 
 
 def geometry_facts(obj) -> dict:
@@ -4459,7 +4497,12 @@ def geometry_facts(obj) -> dict:
     timings["solids_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
     t0 = time.perf_counter()
     try:
-        facts["volume"] = _occ_volume(obj)
+        volume, refused = _occ_measure(obj)
+        facts["volume"] = volume
+        if refused:
+            # The composite oracle's partial: the row records how many leaves
+            # the OCC engine refused rather than a silent zero (Done-when 1).
+            facts["volume_partial"] = refused
     except Exception as exc:  # noqa: BLE001
         facts["volume"] = f"err:{type(exc).__name__}"
     timings["volume_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
