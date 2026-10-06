@@ -4429,6 +4429,25 @@ def run_entry(tree_src: str, module: str, entry: str, args: list) -> object:
     return result
 
 
+def _occ_volume(obj):
+    """The OCC-regime volume of ``obj``.
+
+    The recorded reference oracle is ``obj.volume`` -- build123d's default
+    ``BRepGProp`` non-adaptive Gauss measurement, which carries a
+    deterministic relative bias on spline surfaces of revolution. Setting
+    ``LOOK_REFERENCE_CONVERGED`` selects the adaptive ``Eps`` overload, whose
+    converged value is the exact surface integral (the reference-hygiene
+    re-record path; unset keeps every existing run byte-identical)."""
+    if ENGINE == "truck" or not os.environ.get("LOOK_REFERENCE_CONVERGED"):
+        return obj.volume
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(obj.wrapped, props, 1.0e-10, False, False)
+    return float(props.Mass())
+
+
 def geometry_facts(obj) -> dict:
     facts = {}
     timings = {}
@@ -4440,7 +4459,7 @@ def geometry_facts(obj) -> dict:
     timings["solids_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
     t0 = time.perf_counter()
     try:
-        facts["volume"] = obj.volume
+        facts["volume"] = _occ_volume(obj)
     except Exception as exc:  # noqa: BLE001
         facts["volume"] = f"err:{type(exc).__name__}"
     timings["volume_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
