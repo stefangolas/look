@@ -21694,6 +21694,240 @@ pub mod membership {
         super::look_trace(&format_flux_arm_diag(&flux_arm_census()));
     }
 
+    // =======================================================================
+    // LP-CURVEFLUX-WIRE-1 -- the certified curve-flux scheduler leaf door.
+    //
+    // The curve-flux core (atlas/curve_flux.rs) reduces a patch's contact flux
+    // to a certified polynomial line integral whose width is the Stokes swap
+    // bound. This section wires that certified leaf into the global residual
+    // scheduler behind `LOOK_CURVE_FLUX` (unset = the landed cell path,
+    // byte-identical). A producer (the eligibility rule plus the core) installs
+    // one certified leaf per eligible task; the scheduler folds it into the
+    // exact accumulator INSTEAD of seeding that task's straddle-cell
+    // refinement. The leaf is never a refinement target: its bracket enters
+    // verbatim with its certified width. Non-eligible tasks keep the landed
+    // cell path; the two paths coexist per task. The production producer (the
+    // slab-chain lift into certified arc nodes) is the deferred escalation, so
+    // the installed-leaf list is empty in production and the landed path is
+    // byte-identical.
+    // =======================================================================
+
+    /// LP-CURVEFLUX-WIRE-1: the three pre-made eligibility conditions of one
+    /// patch task (PACKET.md design item 2). A task is eligible iff EVERY
+    /// condition holds; otherwise the landed cell path runs.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    pub struct CurveFluxEligibility {
+        /// Condition 1: every contact component bounding the patch's trim is
+        /// certified (the slab chain closed it).
+        pub component_certified: bool,
+        /// Condition 2: the pair's patches are unit-weight polynomial (this
+        /// packet's scope).
+        pub unit_weight_polynomial: bool,
+        /// Condition 3: the component's projected `(u, v)` boundary is a closed
+        /// loop or terminates on patch edges (the terminal-panel case).
+        pub boundary_closed_or_edge_terminal: bool,
+    }
+
+    impl CurveFluxEligibility {
+        /// The all-conditions-hold construction (the positive fixture).
+        pub fn certified_unit_weight_closed() -> CurveFluxEligibility {
+            CurveFluxEligibility {
+                component_certified: true,
+                unit_weight_polynomial: true,
+                boundary_closed_or_edge_terminal: true,
+            }
+        }
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: the named reason a task is not curve-flux eligible.
+    /// The landed cell path resumes; the refusal is never fatal.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum CurveFluxIneligibility {
+        /// The bounding contact components are not all certified.
+        ContactUncertified,
+        /// The pair is not unit-weight polynomial.
+        NonUnitWeightPolynomial,
+        /// The projected boundary is neither a closed loop nor edge-terminal.
+        OpenBoundary,
+    }
+
+    impl CurveFluxIneligibility {
+        /// The stable machine slug.
+        pub fn code(self) -> &'static str {
+            match self {
+                CurveFluxIneligibility::ContactUncertified => "contact_uncertified",
+                CurveFluxIneligibility::NonUnitWeightPolynomial => "non_unit_weight_polynomial",
+                CurveFluxIneligibility::OpenBoundary => "open_boundary",
+            }
+        }
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: the conservative eligibility rule. A pure predicate
+    /// over the three constructed conditions; a task that fails ANY condition
+    /// keeps the landed cell path. Checked in the packet's condition order.
+    pub fn curve_flux_eligible(facts: &CurveFluxEligibility) -> Result<(), CurveFluxIneligibility> {
+        if !facts.component_certified {
+            return Err(CurveFluxIneligibility::ContactUncertified);
+        }
+        if !facts.unit_weight_polynomial {
+            return Err(CurveFluxIneligibility::NonUnitWeightPolynomial);
+        }
+        if !facts.boundary_closed_or_edge_terminal {
+            return Err(CurveFluxIneligibility::OpenBoundary);
+        }
+        Ok(())
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: one installed certified curve-flux leaf: the task
+    /// it replaces, its eligibility facts, and the certified line-integral
+    /// bracket `[lo, hi]` (whose width is the swap bound).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct CurveFluxLeafInstall {
+        /// The patch-task index the leaf replaces.
+        pub task: usize,
+        /// The task's eligibility facts.
+        pub facts: CurveFluxEligibility,
+        /// The certified bracket of the patch's flux contribution.
+        pub bracket: [f64; 2],
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: the run-level curve-flux door census.
+    #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+    pub struct CurveFluxCensus {
+        /// Installed leaves consulted by the scheduler.
+        pub leaves_consulted: u64,
+        /// Leaves accepted (eligible) and folded into the exact accumulator.
+        pub leaves_folded: u64,
+        /// Leaves rejected by the eligibility rule (the landed path ran).
+        pub leaves_ineligible: u64,
+    }
+
+    thread_local! {
+        /// LP-CURVEFLUX-WIRE-1: the A/B knob. `None` means "read the
+        /// `LOOK_CURVE_FLUX` environment override"; `Some(flag)` is an explicit
+        /// test/embedder setting. Default OFF: the landed cell path.
+        static CURVE_FLUX_ENABLED: Cell<Option<bool>> = const { Cell::new(None) };
+        /// LP-CURVEFLUX-WIRE-1: the installed certified leaves, keyed by task
+        /// index. A bounded door; the production producer is the deferred
+        /// escalation, so it is empty in production and the landed path is
+        /// byte-identical.
+        static CURVE_FLUX_LEAVES: RefCell<Vec<CurveFluxLeafInstall>> =
+            const { RefCell::new(Vec::new()) };
+        /// LP-CURVEFLUX-WIRE-1: the run-level door census.
+        static CURVE_FLUX_CENSUS: RefCell<CurveFluxCensus> =
+            const { RefCell::new(CurveFluxCensus {
+                leaves_consulted: 0,
+                leaves_folded: 0,
+                leaves_ineligible: 0,
+            }) };
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: parses the `LOOK_CURVE_FLUX` gate. Only the exact
+    /// text `1` arms the path; anything else (including unset) leaves the
+    /// landed path. Pure, so the required suite can pin it.
+    pub fn parse_curve_flux_gate(value: Option<&str>) -> bool {
+        matches!(value, Some("1"))
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: sets the explicit A/B knob (`None` restores the
+    /// environment-driven default).
+    pub fn set_curve_flux_enabled(enabled: Option<bool>) {
+        CURVE_FLUX_ENABLED.with(|cell| cell.set(enabled));
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: whether the curve-flux path is armed.
+    pub fn curve_flux_enabled() -> bool {
+        CURVE_FLUX_ENABLED
+            .with(|cell| cell.get())
+            .unwrap_or_else(|| {
+                parse_curve_flux_gate(std::env::var("LOOK_CURVE_FLUX").ok().as_deref())
+            })
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: resets the installed leaves and the door census.
+    pub fn reset_curve_flux_door() {
+        CURVE_FLUX_LEAVES.with(|cell| cell.borrow_mut().clear());
+        CURVE_FLUX_CENSUS.with(|cell| *cell.borrow_mut() = CurveFluxCensus::default());
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: installs one certified leaf for a task (a producer
+    /// seam; the scheduler consumes it in task-index order).
+    pub fn install_curve_flux_leaf(leaf: CurveFluxLeafInstall) {
+        CURVE_FLUX_LEAVES.with(|cell| cell.borrow_mut().push(leaf));
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: the current run's curve-flux door census.
+    pub fn curve_flux_census() -> CurveFluxCensus {
+        CURVE_FLUX_CENSUS.with(|cell| *cell.borrow())
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: records an accepted (folded) leaf.
+    fn record_curve_flux_fold() {
+        CURVE_FLUX_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.leaves_consulted += 1;
+            census.leaves_folded += 1;
+        });
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: records an ineligible leaf.
+    fn record_curve_flux_ineligible() {
+        CURVE_FLUX_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            census.leaves_consulted += 1;
+            census.leaves_ineligible += 1;
+        });
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: folds one certified leaf bracket into the exact
+    /// accumulator. The bracket enters verbatim: its width is the certified
+    /// swap bound, never a refinement target.
+    pub fn fold_curve_flux_bracket(exact_lo: &mut f64, exact_hi: &mut f64, bracket: [f64; 2]) {
+        *exact_lo += bracket[0];
+        *exact_hi += bracket[1];
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: the scheduler's leaf door for task `index`. Returns
+    /// the certified bracket to fold when the task carries an ELIGIBLE leaf;
+    /// `None` (and the landed path) otherwise.
+    fn curve_flux_task_leaf(index: usize) -> Option<[f64; 2]> {
+        let leaf = CURVE_FLUX_LEAVES.with(|cell| {
+            cell.borrow()
+                .iter()
+                .find(|leaf| leaf.task == index)
+                .copied()
+        })?;
+        match curve_flux_eligible(&leaf.facts) {
+            Ok(()) => {
+                record_curve_flux_fold();
+                Some(leaf.bracket)
+            }
+            Err(_) => {
+                record_curve_flux_ineligible();
+                None
+            }
+        }
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: renders the door census as the `curve_flux_diag`
+    /// trace body.
+    pub fn format_curve_flux_diag(census: &CurveFluxCensus) -> String {
+        format!(
+            "curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={}",
+            census.leaves_consulted, census.leaves_folded, census.leaves_ineligible
+        )
+    }
+
+    /// LP-CURVEFLUX-WIRE-1: emits the door census (a no-op with the trace off,
+    /// so the production path allocates nothing).
+    pub fn emit_curve_flux_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_curve_flux_diag(&curve_flux_census()));
+    }
+
     /// TOPO-ADM-WIRE-1: the landed route of one membership witness. The caller's
     /// admitted arm is the `primary` route; the other landed arm is the
     /// `alternate` route of rung 1.
@@ -23319,6 +23553,19 @@ pub mod membership {
                     Vec::new(),
                 )
             };
+            // LP-CURVEFLUX-WIRE-1: the certified curve-flux leaf door. When
+            // armed and this task carries an eligible certified leaf, the
+            // patch's flux contribution enters the exact accumulator with its
+            // certified width and no straddle cell is seeded. With the knob
+            // unset (or no installed leaf) this is a strict no-op: the landed
+            // path.
+            if curve_flux_enabled() {
+                if let Some(bracket) = curve_flux_task_leaf(index) {
+                    fold_curve_flux_bracket(&mut exact_lo, &mut exact_hi, bracket);
+                    stats.clear_cells += 1;
+                    continue;
+                }
+            }
             if !task.cover.iter().any(|c| c.intersects(&seed)) || seed_cleared {
                 let (lo, hi) = region_cache_clear_flux(
                     task.patch,
@@ -23636,6 +23883,8 @@ pub mod membership {
         emit_cand_inherit_summary();
         // LP-FLUX-ARM-1: render the arm-producer counters at the integrate end.
         emit_flux_arm_summary();
+        // LP-CURVEFLUX-WIRE-1: render the curve-flux leaf-door counters.
+        emit_curve_flux_summary();
         Ok((inter_lo, inter_hi, scheduler))
     }
 

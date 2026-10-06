@@ -755,6 +755,43 @@ pub fn curve_flux_integral(panels: &[CurvePanel], g: &Integrand) -> ([f64; 2], F
     )
 }
 
+/// LP-CURVEFLUX-WIRE-1: one certified curve-flux leaf contribution. The
+/// scheduler's bracket algebra accepts it as a leaf whose width is the Stokes
+/// swap bound, NEVER a refinement target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CurveFluxLeaf {
+    /// The outward line-integral bracket `[line_lo - swap, line_hi + swap]`.
+    pub bracket: [f64; 2],
+    /// The proof attached to the certified flux.
+    pub proof: FluxProof,
+}
+
+impl CurveFluxLeaf {
+    /// The certified contribution's lower end.
+    pub fn lo(&self) -> f64 {
+        self.bracket[0]
+    }
+
+    /// The certified contribution's upper end.
+    pub fn hi(&self) -> f64 {
+        self.bracket[1]
+    }
+
+    /// The certified contribution's width (the swap bound plus the line
+    /// bracket's own double-double width).
+    pub fn width(&self) -> f64 {
+        self.bracket[1] - self.bracket[0]
+    }
+}
+
+/// LP-CURVEFLUX-WIRE-1: builds the certified leaf the scheduler folds. This is
+/// the wiring entry: the panel list and integrand in, the certified bracket and
+/// its proof out, with no tolerance decision.
+pub fn curve_flux_leaf(panels: &[CurvePanel], g: &Integrand) -> CurveFluxLeaf {
+    let (bracket, proof) = curve_flux_integral(panels, g);
+    CurveFluxLeaf { bracket, proof }
+}
+
 /// The Green line integral `oint G dv`, `G = int_0^u g ds`, accumulated in
 /// double-double. Returns the nearest `f64` and a rigorous error bound.
 fn line_integral(panels: &[CurvePanel], g: &Integrand) -> (f64, f64) {
