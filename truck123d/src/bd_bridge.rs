@@ -1593,6 +1593,8 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             .map_err(trim_binding_error_to_refusal)
         }
         SolidSpec::Loft { sections, closed } => {
+            // LP-TUBESHELL-READ-1: the tube-shell attribution seam (facts path).
+            emit_tube_shell_diag(sections, None);
             // The landed analytic ruled arm stays the fast path for the class
             // it already certifies (V5: bit-identical). A spline-section
             // carrier falls to the certified smooth arm; a closed halo chain
@@ -10923,6 +10925,61 @@ pub(crate) type Triangle = [f64; 9];
 /// The angular resolution of the mesh (fixed, deterministic).
 const MESH_SEGMENTS: usize = 64;
 
+/// LP-TUBESHELL-READ-1: the closed-form area deficit of a regular
+/// `segments`-gon inscribed in its circumscribing circle, measured against that
+/// circle: `1 - N/(2pi) sin(2pi/N)`. This is the per-ring chord deficit H1
+/// predicts for a circular tube section carried as an inscribed polygon. A
+/// degenerate (fewer than three) segment count contributes no deficit.
+pub fn predicted_chord_deficit(segments: usize) -> f64 {
+    if segments < 3 {
+        return 0.0;
+    }
+    let n = segments as f64;
+    1.0 - (n / TAU) * (TAU / n).sin()
+}
+
+/// LP-TUBESHELL-READ-1: the `LOOK_TRACE`-gated `tubesweep_diag` seam. Emits one
+/// line per segmented sweep/tube carrier with the angular segment count, the
+/// requested mesh deflection (if any), the swept ring count and the closed-form
+/// chord deficit that segment count predicts. INSTRUMENTATION ONLY: with the
+/// trace off this returns before building a string; with it on the line is a
+/// pure side effect (no geometry, carrier, mesh or verdict changes).
+pub fn emit_tubesweep_diag(segments: usize, deflection: Option<f64>, ring_count: usize) {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    let deflection = match deflection {
+        Some(value) => format!("{value}"),
+        None => "none".to_string(),
+    };
+    look_trace(&format!(
+        "tubesweep_diag segments={segments} deflection={deflection} ring_count={ring_count} predicted_chord_deficit={}",
+        predicted_chord_deficit(segments)
+    ));
+}
+
+/// LP-TUBESHELL-READ-1: emits the per-tube-shell diag for a Loft whose every
+/// section is a single exact circle edge (the `bd.sweep(Circle(r), spline)`
+/// tube carrier). The angular segment count is the landed `MESH_SEGMENTS`
+/// tessellation the extraction/flux path consumes; the ring count is the number
+/// of recorded stations swept (the ruled-loft path resolution). A section stack
+/// that is not an all-single-circle tube emits nothing, so the seam is a strict
+/// no-op for every other carrier.
+fn emit_tube_shell_diag(sections: &[Vec<ProfileEdge>], deflection: Option<f64>) {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    if sections.len() < 2 {
+        return;
+    }
+    let is_tube = sections
+        .iter()
+        .all(|section| matches!(section.as_slice(), [ProfileEdge::Circle { .. }]));
+    if is_tube {
+        emit_tubesweep_diag(MESH_SEGMENTS, deflection, sections.len());
+    }
+}
+
 /// Angular segments for a circular sweep of `radius` under the requested
 /// linear deflection: the chord sagitta `r(1 - cos(pi/n))` stays within the
 /// deflection. `None` keeps the landed fixed `MESH_SEGMENTS` (the
@@ -11210,7 +11267,11 @@ fn solid_mesh(solid: &SolidSpec, deflection: Option<f64>) -> Result<Vec<Triangle
             .map(|facts| facts.mesh)
             .map_err(trim_binding_error_to_refusal)
         }
-        SolidSpec::Loft { sections, closed } => loft_mesh(sections, *closed),
+        SolidSpec::Loft { sections, closed } => {
+            // LP-TUBESHELL-READ-1: the tube-shell attribution seam (mesh path).
+            emit_tube_shell_diag(sections, deflection);
+            loft_mesh(sections, *closed)
+        }
         SolidSpec::Member {
             profile, stations, ..
         } => member_mesh(&member_sections(profile, stations)?),
@@ -12299,6 +12360,7 @@ fn sweep_ring_mesh(ring: &[[f64; 2]], segments: usize) -> Result<Vec<Triangle>, 
             return Err(Refusal::Empty);
         }
     }
+    emit_tubesweep_diag(segments, None, ring.len());
     let mut out = Vec::new();
     for ring_index in 0..ring.len() {
         let next = (ring_index + 1) % ring.len();
@@ -12348,6 +12410,7 @@ fn sweep_ring_mesh_arc(
         }
     }
     let segments = arc_segments(arc, segments_full);
+    emit_tubesweep_diag(segments, None, ring.len());
     let mut out = Vec::new();
     let closed = ring.iter().chain(ring.iter().take(1));
     let mut previous: Option<[f64; 2]> = None;
