@@ -7116,12 +7116,117 @@ fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, Refusal> {
     Ok(reflected)
 }
 
-/// The world bounding box of one placed solid: rotate the local bbox corners
-/// by the recorded frame (or by the pure-z `rz` when no frame was recorded),
-/// reflect the rotated corners about the coordinate plane (when the mirror arm
-/// recorded one), then translate by the recorded origin. The AABB of the 8
-/// placed corners is the exact world bbox under the orthonormal placement.
+/// The world bounding box of one placed solid.
+///
+/// LP-BBOX-CARRIER-1: the attributed carrier class (a placed cylinder) is
+/// tightened to its EXACT analytic world AABB; every other carrier keeps the
+/// landed rotated-local-AABB path byte-identically. On the `LOOK_TRACE` stream
+/// one `bbox_carrier_diag` line is emitted per contributing carrier, per axis
+/// and side, carrying the used extent, the exact `occ` extent, the hull extent
+/// and the signed delta, so the bbox derivation is attributable from data.
 fn part_world_bbox(part: &PartSpec) -> Result<[[f64; 3]; 2], Refusal> {
+    let hull = part_world_bbox_hull(part)?;
+    let exact = exact_carrier_world_bbox(part);
+    let used = exact.unwrap_or(hull);
+    if std::env::var_os("LOOK_TRACE").is_some() {
+        emit_bbox_carrier_diag(part, &hull, exact.as_ref(), &used);
+    }
+    Ok(used)
+}
+
+/// LP-BBOX-CARRIER-1: the exact world AABB of a placed CYLINDER. The landed
+/// local-bbox-corner rotation is a sound but loose enclosure; a cylinder of
+/// half-length `h/2`, radius `r` and world axis unit vector `n` attains, on
+/// world axis `i`, the extent `(h/2)*|n_i| + r*sqrt(1 - n_i^2)` (at the rim),
+/// so the exact AABB follows in closed form. `None` for every other carrier
+/// class, whose rotated-AABB hull stays the certified bound.
+fn exact_carrier_world_bbox(part: &PartSpec) -> Option<[[f64; 3]; 2]> {
+    let (radius, height, axis) = match &part.solid {
+        SolidSpec::Cylinder {
+            radius,
+            height,
+            axis,
+        } => (*radius, *height, axis.as_str()),
+        _ => return None,
+    };
+    if !(radius.is_finite() && height.is_finite()) || radius <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let local_axis = match axis {
+        "x" => [1.0, 0.0, 0.0],
+        "y" => [0.0, 1.0, 0.0],
+        _ => [0.0, 0.0, 1.0],
+    };
+    let rotated = match part.rotation {
+        Some(rotation) => rotation.apply(local_axis),
+        None => {
+            let rz = part.rz.to_radians();
+            if rz == 0.0 {
+                local_axis
+            } else {
+                let (sin, cos) = rz.sin_cos();
+                [
+                    local_axis[0] * cos - local_axis[1] * sin,
+                    local_axis[0] * sin + local_axis[1] * cos,
+                    local_axis[2],
+                ]
+            }
+        }
+    };
+    let axis_dir = match part.mirror.as_deref() {
+        Some(plane) => mirror_point(rotated, plane),
+        None => rotated,
+    };
+    let center = [part.x, part.y, part.z];
+    let half_length = 0.5 * height;
+    let mut min = [0.0f64; 3];
+    let mut max = [0.0f64; 3];
+    for (i, (min_i, max_i)) in min.iter_mut().zip(max.iter_mut()).enumerate() {
+        let n = axis_dir[i].abs().min(1.0);
+        let radial = (1.0 - n * n).max(0.0).sqrt();
+        let half = half_length * n + radius * radial;
+        *min_i = center[i] - half;
+        *max_i = center[i] + half;
+    }
+    Some([min, max])
+}
+
+/// LP-BBOX-CARRIER-1: the `LOOK_TRACE` attribution line per contributing
+/// carrier, per axis and side. `extent`/`occ`/`delta` are the used extent, the
+/// exact analytic extent and their signed difference; `hull` carries the
+/// landed rotated-local-AABB extent so the pre-fix over-approximation stays
+/// visible after the exact derivation lands.
+fn emit_bbox_carrier_diag(
+    part: &PartSpec,
+    hull: &[[f64; 3]; 2],
+    exact: Option<&[[f64; 3]; 2]>,
+    used: &[[f64; 3]; 2],
+) {
+    let source = part.label.as_deref().unwrap_or("<unlabeled>");
+    let carrier = format!("{:?}", solid_carrier_class(&part.solid));
+    for axis in 0..3 {
+        let axis_name = ["x", "y", "z"][axis];
+        for (side, corner) in [("min", 0usize), ("max", 1usize)] {
+            let extent = used[corner][axis];
+            let hull_extent = hull[corner][axis];
+            let occ = match exact {
+                Some(e) => e[corner][axis],
+                None => hull_extent,
+            };
+            let delta = extent - occ;
+            look_trace(&format!(
+                "bbox_carrier_diag axis={axis_name} side={side} source={source} carrier={carrier} extent={extent:e} occ={occ:e} delta={delta:e} hull={hull_extent:e}"
+            ));
+        }
+    }
+}
+
+/// The landed hull path: rotate the local bbox corners by the recorded frame
+/// (or by the pure-z `rz` when no frame was recorded), reflect the rotated
+/// corners about the coordinate plane (when the mirror arm recorded one), then
+/// translate by the recorded origin. The AABB of the 8 placed corners is the
+/// sound world bound under the orthonormal placement.
+fn part_world_bbox_hull(part: &PartSpec) -> Result<[[f64; 3]; 2], Refusal> {
     let local = solid_local_bbox(&part.solid)?;
     let frame = part.rotation;
     let rz = part.rz.to_radians();
