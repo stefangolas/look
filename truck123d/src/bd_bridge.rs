@@ -13388,6 +13388,103 @@ pub mod membership {
         })
     }
 
+    /// LP-E4NET-DEG-1: exact Bernstein degree elevation of one patch's control
+    /// net to `target_rows x target_cols` control points, applied independently
+    /// per axis. A target below the patch's current count in an axis is a no-op
+    /// in that axis, so the map is idempotent and monotone (it never lowers a
+    /// degree and a second raise to the same target is a clone).
+    ///
+    /// The elevation is the standard convex-combination insertion rule, one
+    /// degree at a time: a length-`L` control row `b_0..b_{L-1}` becomes the
+    /// length-`L+1` row with `b'_0 = b_0`, `b'_L = b_{L-1}` and
+    /// `b'_i = (i/L) b_{i-1} + (1 - i/L) b_i` for `1 <= i < L`. Every new
+    /// control is a convex combination of the old ones, so the represented
+    /// rational Bernstein surface is unchanged up to floating-point rounding,
+    /// and a strictly positive weight net elevates to a strictly positive
+    /// weight net (elevation cannot introduce a pole). The weight channel is
+    /// elevated by the same rule, so a rational patch stays the same rational
+    /// surface. The orientation is carried through unchanged.
+    ///
+    /// RIGOR CONTRACT: this is a float PROPOSAL transform only. The elevated
+    /// patch and the E4 cleared net composed from it remain float proposal
+    /// surfaces; elevation certifies nothing and weakens no certificate. Every
+    /// certification obligation (sign, containment, transversality, root
+    /// enclosure) stays with the landed interval / Krawczyk machinery, which
+    /// consumes the ORIGINAL control net rather than this one. Elevation is not
+    /// a restriction-enclosure widening and must never be read as one.
+    pub fn patch_degree_raise(patch: &Patch, target_rows: usize, target_cols: usize) -> Patch {
+        let target_rows = patch.rows.max(target_rows);
+        let target_cols = patch.cols.max(target_cols);
+        if target_rows == patch.rows && target_cols == patch.cols {
+            return patch.clone();
+        }
+        let mut rows = patch.rows;
+        let mut cols = patch.cols;
+        let mut data = patch.data.clone();
+        let mut weights = patch.weights.clone();
+        // Raise the u (row) degree one step at a time, column by column.
+        while rows < target_rows {
+            let next = rows + 1;
+            let mut next_data = vec![[0.0f64; 3]; next * cols];
+            let mut next_weights = vec![0.0f64; next * cols];
+            for j in 0..cols {
+                next_data[j] = data[j];
+                next_weights[j] = weights[j];
+                for i in 1..rows {
+                    let t = i as f64 / rows as f64;
+                    let lo = data[(i - 1) * cols + j];
+                    let hi = data[i * cols + j];
+                    next_data[i * cols + j] = [
+                        t * lo[0] + (1.0 - t) * hi[0],
+                        t * lo[1] + (1.0 - t) * hi[1],
+                        t * lo[2] + (1.0 - t) * hi[2],
+                    ];
+                    next_weights[i * cols + j] =
+                        t * weights[(i - 1) * cols + j] + (1.0 - t) * weights[i * cols + j];
+                }
+                next_data[rows * cols + j] = data[(rows - 1) * cols + j];
+                next_weights[rows * cols + j] = weights[(rows - 1) * cols + j];
+            }
+            rows = next;
+            data = next_data;
+            weights = next_weights;
+        }
+        // Raise the v (column) degree one step at a time, row by row.
+        while cols < target_cols {
+            let next = cols + 1;
+            let mut next_data = vec![[0.0f64; 3]; rows * next];
+            let mut next_weights = vec![0.0f64; rows * next];
+            for i in 0..rows {
+                next_data[i * next] = data[i * cols];
+                next_weights[i * next] = weights[i * cols];
+                for j in 1..cols {
+                    let t = j as f64 / cols as f64;
+                    let lo = data[i * cols + (j - 1)];
+                    let hi = data[i * cols + j];
+                    next_data[i * next + j] = [
+                        t * lo[0] + (1.0 - t) * hi[0],
+                        t * lo[1] + (1.0 - t) * hi[1],
+                        t * lo[2] + (1.0 - t) * hi[2],
+                    ];
+                    next_weights[i * next + j] =
+                        t * weights[i * cols + (j - 1)] + (1.0 - t) * weights[i * cols + j];
+                }
+                next_data[i * next + cols] = data[i * cols + cols - 1];
+                next_weights[i * next + cols] = weights[i * cols + cols - 1];
+            }
+            cols = next;
+            data = next_data;
+            weights = next_weights;
+        }
+        Patch {
+            rows,
+            cols,
+            data,
+            weights,
+            orientation: patch.orientation,
+        }
+    }
+
     /// The coordinate-wise enclosure of the numerator net `A` over the
     /// parameter box `u x v` (the interval-Bernstein sum `sum B_i(u) B_j(v)
     /// A_ij`).
@@ -27799,8 +27896,37 @@ pub mod membership {
         Ok(PairNet { dims, data })
     }
 
-    /// TOPO-E4-FLOATARM: [`pair_net_from_raw`] over two landed patches.
+    /// TOPO-E4-FLOATARM / LP-E4NET-DEG-1: [`pair_net_from_raw`] over two landed
+    /// patches. A pair whose nets are not both already degree `(3, 3)` is first
+    /// degree-elevated with [`patch_degree_raise`] to the pair's component-wise
+    /// maximum control count, and the landed composition then runs unchanged on
+    /// the elevated nets. Elevation is exact up to floating-point rounding, so
+    /// the composed proposal net is the same cleared contact system; an
+    /// already-bicubic pair is passed through untouched and its net stays
+    /// byte-identical.
+    ///
+    /// The elevation arm covers the source-span case the E4 composition was
+    /// landed for: a patch whose `u` (row) axis already carries the cubic
+    /// profile degree and whose `v` (column) axis is lower (engine cover's
+    /// degree `(3, 1)` `4x2` spline-loft patches). The `u` axis is the source
+    /// profile axis, so a pair that would require raising the `u` count (a
+    /// patch whose row degree is not 3) is OUTSIDE the elevation arm and keeps
+    /// its landed typed refusal; likewise a component-wise maximum that is not
+    /// `(4, 4)` (a degree above 3 cannot be lowered, and a maximum below 3 has
+    /// no common bicubic target). Both stay reported as
+    /// [`PairNetRefusal::NonBicubicPair`].
     pub fn build_pair_net(a: &Patch, b: &Patch) -> Result<PairNet, PairNetRefusal> {
+        // The pair's component-wise maximum control count.
+        let target_rows = a.rows.max(b.rows);
+        let target_cols = a.cols.max(b.cols);
+        // The landed composition needs the cubic class in both axes, and the
+        // elevation arm only adds `v` controls: the `u` count must already be
+        // 4 (the source profile degree).
+        if target_rows != 4 || target_cols != 4 || a.rows != 4 || b.rows != 4 {
+            return Err(PairNetRefusal::NonBicubicPair);
+        }
+        let a = patch_degree_raise(a, target_rows, target_cols);
+        let b = patch_degree_raise(b, target_rows, target_cols);
         pair_net_from_raw(
             a.rows, a.cols, &a.data, &a.weights, b.rows, b.cols, &b.data, &b.weights,
         )
