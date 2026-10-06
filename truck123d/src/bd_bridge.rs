@@ -1300,10 +1300,33 @@ pub struct SolverBudgetDiag {
     pub top_tasks: Vec<SolverBudgetTask>,
 }
 
+/// LP-DEPTH-LIFT-1: the scheduler's landed depth ceiling. This is the value the
+/// global residual scheduler shipped with (CT-100); `LOOK_SCHED_MAX_DEPTH`
+/// overrides it for measurement and rollout only. With the environment unset the
+/// default path consumes exactly this constant, so it is byte-identical.
+pub const LANDED_SCHED_MAX_DEPTH: u32 = 12;
+
+/// LP-DEPTH-LIFT-1: the scheduler depth ceiling after the optional
+/// `LOOK_SCHED_MAX_DEPTH` override. Only the ceiling constant's source changes:
+/// an unset (or unparsable) environment yields [`LANDED_SCHED_MAX_DEPTH`], so the
+/// default path is unchanged. The knob never touches the freeze path, the drain
+/// logic or any verdict rule; it only bounds how deep a residual may refine.
+pub fn sched_max_depth() -> u32 {
+    match std::env::var("LOOK_SCHED_MAX_DEPTH") {
+        Ok(raw) => raw.trim().parse::<u32>().unwrap_or(LANDED_SCHED_MAX_DEPTH),
+        Err(_) => LANDED_SCHED_MAX_DEPTH,
+    }
+}
+
 /// LP-BUDGET-READ-1: renders one terminal-state attribution as the
 /// `solver_budget_diag` line body. Every field is complete at the terminal
 /// state; the `worst_cells` and `top_tasks` lists are the bounded top-K, sorted
 /// widest/largest first, so the line is deterministic for a fixed run.
+///
+/// LP-DEPTH-LIFT-1: the line additionally renders `depth_ceil`, the depth
+/// ceiling the scheduler actually applied for this terminal state (the per-call
+/// option, which the environment override feeds). The census reads it directly
+/// so a raised ceiling is visible without re-deriving it from `max_depth`.
 pub fn format_solver_budget_diag(diag: &SolverBudgetDiag) -> String {
     let worst = diag
         .worst_cells
@@ -1336,11 +1359,12 @@ pub fn format_solver_budget_diag(diag: &SolverBudgetDiag) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "solver_budget_diag kind={} reason={} cells_refined={} max_cells={} max_depth={} final_bracket={:.17e} target_width={:.17e} queued={} frozen={} worst_cells=[{}] top_tasks=[{}]",
+        "solver_budget_diag kind={} reason={} cells_refined={} max_cells={} max_depth={} depth_ceil={} final_bracket={:.17e} target_width={:.17e} queued={} frozen={} worst_cells=[{}] top_tasks=[{}]",
         diag.kind,
         diag.reason,
         diag.cells_refined,
         diag.max_cells,
+        diag.max_depth,
         diag.max_depth,
         diag.final_bracket,
         diag.target_width,
@@ -16054,7 +16078,7 @@ pub mod membership {
         fn default() -> Self {
             BooleanVolumeOptions {
                 relative_tolerance: 1.0e-4,
-                max_depth: 12,
+                max_depth: super::sched_max_depth(),
                 cover_depth: 4,
                 separation_depth: 14,
                 // LP-MONO-BUDGET-1: the fixture-proven admission cell budget
