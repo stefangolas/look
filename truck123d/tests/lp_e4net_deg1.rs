@@ -312,7 +312,7 @@ fn post_fix_histogram_split_and_determinism() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn elevated_admission_is_deterministic() {
+fn e4net_deg1_elevated_admission_is_deterministic() {
     let first = build_pair_net(&deg_3_1(), &unit_bicubic()).expect("admits");
     let second = build_pair_net(&deg_3_1(), &unit_bicubic()).expect("admits");
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
