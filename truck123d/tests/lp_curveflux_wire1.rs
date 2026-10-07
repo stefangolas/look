@@ -547,7 +547,10 @@ fn files_fixture_evidence() {
         let _ = std::fs::write(directory.join("wire1_fixtures.json"), report);
         let _ = std::fs::write(
             directory.join("curve_flux_diag.txt"),
-            format!("curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={}\n", census.leaves_consulted, census.leaves_folded, census.leaves_ineligible),
+            format!(
+                "curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={}\n",
+                census.leaves_consulted, census.leaves_folded, census.leaves_ineligible
+            ),
         );
     }
 }
