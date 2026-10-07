@@ -22236,17 +22236,48 @@ pub mod membership {
         pub components: Option<Vec<PairFluxComponent>>,
     }
 
-    /// LP-ELIGIBILITY-BRIDGE-1: assembles one patch task's eligibility facts
-    /// from its candidate pairs (ascending candidate order) and installs the
-    /// folded leaf when eligible. The three conditions are the door's:
-    /// `component_certified` = every candidate pair certified a lift;
-    /// `unit_weight_polynomial` = the patch and every candidate other are
-    /// exactly unit weight; `boundary_closed_or_edge_terminal` = every lifted
-    /// component is closed or edge-terminal. The bracket is the componentwise
-    /// sum of the pairs' component brackets in ascending (candidate, component)
-    /// order (deterministic: the pair census is parallel but folded in candidate
-    /// order). A task with no candidate pair is NOT installed: the landed clear
-    /// path owns it (a zero trim bracket would weaken the certificate).
+    /// LP-SEPARATED-RECORDS-1: the certified no-contact record of one pair.
+    ///
+    /// A certified-separated pair carries an EMPTY component list: it
+    /// contributes no contact curve and therefore no trim-flux bracket. The
+    /// four (and only four) certificates that emit it are, exhaustively:
+    ///
+    /// 1. the certified hull-separation gate (`hull_separated`);
+    /// 2. the SSI `Disjoint` verdict with empty leaves;
+    /// 3. the depth-0 sign-definite close (`seed_sign_pairs_closed`);
+    /// 4. the LP-SEED-CLOSE-1 curve-free close (`seed_curve_free`, both its
+    ///    certified-empty `Ok` route and the `NoContactCurve` `Err` route).
+    ///
+    /// This is deliberately distinct from `components: None`, which is an
+    /// uncertified (refused / timeout / unreached) pair and BLOCKS its task's
+    /// eligibility through condition 1. A no-contact record is ONLY ever
+    /// emitted on a certificate, NEVER on a refusal.
+    pub fn no_contact_flux_record(index_a: u64, index_b: u64) -> PairFluxRecord {
+        PairFluxRecord {
+            index_a,
+            index_b,
+            components: Some(Vec::new()),
+        }
+    }
+
+    /// LP-ELIGIBILITY-BRIDGE-1 / LP-SEPARATED-RECORDS-1: assembles one patch
+    /// task's eligibility facts from its candidate pairs (ascending candidate
+    /// order) and installs the folded leaf when eligible. The three conditions
+    /// are the door's: `component_certified` = every candidate pair certified
+    /// (`Some`), either by carrying contact components or by a certified
+    /// no-contact record; `unit_weight_polynomial` = the patch and every
+    /// candidate other are exactly unit weight;
+    /// `boundary_closed_or_edge_terminal` = every lifted component is closed or
+    /// edge-terminal. The bracket is the componentwise sum of the pairs'
+    /// component brackets in ascending (candidate, component) order
+    /// (deterministic: the pair census is parallel but folded in candidate
+    /// order).
+    ///
+    /// LP-SEPARATED-RECORDS-1: a task whose concatenated component set is EMPTY
+    /// (all candidates certified-separated) is NOT installed: the landed clear
+    /// path owns it at the unit cell (a zero trim bracket would silently zero
+    /// the patch's contribution). A task with no candidate pair and a task with
+    /// a refused (`None`) candidate are likewise NOT installed.
     pub fn install_curve_flux_task(
         task: usize,
         unit_weight_polynomial: bool,
@@ -22267,11 +22298,25 @@ pub mod membership {
         };
         curve_flux_eligible(&facts)?;
         let mut bracket = [0.0_f64; 2];
+        let mut component_count = 0usize;
         for components in candidates.iter().flatten() {
             for component in components {
                 bracket[0] += component.bracket[0];
                 bracket[1] += component.bracket[1];
+                component_count += 1;
             }
+        }
+        // LP-SEPARATED-RECORDS-1 soundness trap: a task whose concatenated
+        // component set is EMPTY has only certified-separated candidates. Its
+        // trim region is either the whole unit square (patch inside the others)
+        // or empty (outside); the curve-flux core does not decide which, and
+        // folding a zero bracket would silently ZERO the patch's contribution.
+        // Such a task gets NO leaf installed: the landed path resolves it in
+        // one clear evaluation at the unit cell (the region cache), seeding no
+        // straddle cells, so nothing is lost. The fold fires only on tasks with
+        // at least one real contact component.
+        if component_count == 0 {
+            return Ok(bracket);
         }
         install_curve_flux_leaf(CurveFluxLeafInstall {
             task,
@@ -29796,6 +29841,15 @@ pub mod membership {
             census.hull_us = hull_us;
             if hull_separated {
                 census.hull_gate_exits += 1;
+                // LP-SEPARATED-RECORDS-1 certificate 1/4: the certified
+                // hull-separation gate (`hull_separated`). A hull-excluded pair
+                // carries no contact curve, so when armed it records an EMPTY
+                // component list instead of blocking its task through `None`.
+                if curve_flux_enabled() {
+                    census
+                        .flux_records
+                        .push(no_contact_flux_record(index_a, index_b));
+                }
                 // The pair never reaches the SSI/leaf cover: complete the
                 // canonical stage sequence with zero elapsed (the
                 // non-transversal convention) and return the census delta.
@@ -29854,6 +29908,15 @@ pub mod membership {
             // convention).
             if let Some((component, bound)) = sign_closed {
                 census.seed_sign_pairs_closed += 1;
+                // LP-SEPARATED-RECORDS-1 certificate 3/4: the depth-0
+                // sign-definite close (`seed_sign_pairs_closed`). A sign-closed
+                // pair certifies it carries no contact curve; when armed it
+                // records an EMPTY component list instead of blocking.
+                if curve_flux_enabled() {
+                    census
+                        .flux_records
+                        .push(no_contact_flux_record(index_a, index_b));
+                }
                 super::look_trace(&format_sign_diag(candidate_index, "0", component, bound));
                 for name in STAGE_ORDER.iter().skip(1) {
                     emit_stage(name, ssi_end, ssi_end);
@@ -29881,6 +29944,15 @@ pub mod membership {
                     CandidateSsiVerdict::Refused(refusal) => format!("refused:{refusal:?}"),
                     CandidateSsiVerdict::TransversalIntersection { .. } => unreachable!(),
                 };
+                // LP-SEPARATED-RECORDS-1 certificate 2/4: the SSI `Disjoint`
+                // verdict with empty leaves (certified emptiness). A `Refused`
+                // verdict is NOT a certificate: it stays uncertified (no record
+                // -> `None`) and blocks its task through condition 1.
+                if matches!(&verdict, CandidateSsiVerdict::Disjoint) && curve_flux_enabled() {
+                    census
+                        .flux_records
+                        .push(no_contact_flux_record(index_a, index_b));
+                }
                 for name in STAGE_ORDER.iter().skip(1) {
                     emit_stage(name, ssi_end, ssi_end);
                 }
@@ -30386,6 +30458,11 @@ pub mod membership {
             // slab chain. `None` = the pair did not certify a lift.
             let mut flux_components: Option<Vec<PairFluxComponent>> = None;
             let projection = if seed_curve_free {
+                // LP-SEPARATED-RECORDS-1 certificate 4/4 (the `Ok` route): the
+                // LP-SEED-CLOSE-1 certified curve-free close (`seed_curve_free`)
+                // certifies the pair carries no contact curve. When armed it
+                // records an EMPTY component list instead of blocking.
+                flux_components = Some(Vec::new());
                 // LP-SEED-CLOSE-1: the certified-disjoint pair contributes no
                 // fragments and no traces, so the projection stage is never
                 // consulted. The canonical stage sequence still completes with
@@ -30405,7 +30482,19 @@ pub mod membership {
                         flux_components = lifted;
                         Some(result)
                     }
-                    Err(_) => {
+                    Err(failure) => {
+                        // LP-SEPARATED-RECORDS-1 certificate 4/4 (the `Err`
+                        // route): a seed refusal typed `NoContactCurve` is the
+                        // same LP-SEED-CLOSE-1 certified-disjoint certificate
+                        // (all-certified-empty) reached through the `Err` arm.
+                        // When armed it records an EMPTY component list too;
+                        // every other refusal stays uncertified (`None`).
+                        if matches!(
+                            &failure.refusal,
+                            super::atlas_tangent_tube::characteristic::SeedRefusal::NoContactCurve
+                        ) {
+                            flux_components = Some(Vec::new());
+                        }
                         emit_stage("stage_tube_end", tube_begin, tube_begin);
                         emit_stage("stage_projection_begin", tube_begin, tube_begin);
                         emit_stage("stage_projection_end", tube_begin, tube_begin);
