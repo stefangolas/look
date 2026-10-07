@@ -1,14 +1,129 @@
 ﻿# Autobuild loop - STATE
 
-Handoff written 2026-10-05 ~21:30 local (session 70, mid-wave). Read
-this file, then `loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`.
-HEAD: `81093089` on integration/kernel-bg. Machinery: cargoq UP,
-heartbeat UP. Slots: 0=LP-TUBESHELL-READ-1, 10=LP-CURVEFLUX-1,
-2=LP-ORACLE-COMPOSITES-1 (all running); BBOX-CARRIER-1 held on the
-bd_bridge clash (auto-dispatches). The corpus sweep map: 44/54 rows
-mapped (14 constructed; 11 ceilings; 11 facts_mismatch -> Part A
-diagnosed; 5 envelope -> Part B attributed; 2 budget-gate; 8 hypercar
-spawn failures -> ORACLE-COMPOSITES-1 re-pass).
+Handoff written 2026-10-06 ~00:30 local (session 70 close, the
+22-landing session). Read this file, then `loop/ORCHESTRATOR.md`, then
+`python loop/slot_status.py`. HEAD: `1033a4fd` on integration/kernel-bg.
+Machinery: cargoq UP, heartbeat UP. Slots: ALL IDLE-CLEAN — the board is
+EMPTY, everything dispatched this session landed and adjudicated. Disk
+~24 GB free (target-shared was reclaimed; the next worker warm-builds
+~10 min). RAM ~4.5 GB with Chrome open.
+
+## [main-session 2026-10-06T00:30Z] session 70 close — 22 LANDINGS: the die-hard class broken AND closed at the mechanism level, the corpus mapped 54/54, the curve-flux core landed, monocoque is ONE bridge packet from constructed
+
+### THE SESSION IN NUMBERS
+
+- **22 landings**, every one adjudicated with merged-HEAD checks.
+- Monocoque: 84 -> **123 certified pairs**; 75+84 refused -> **36+2**;
+  certified exit seeds **0 -> 202**; `certified_root_cofactor_zero`
+  107 -> **0** (mechanism proven + fixed); wall 553s first-completion ->
+  **79.2s**.
+- Engine cover: first gate **CLOSED** (non_bicubic 512 -> 0 via exact
+  degree elevation); next gate named in the brief.
+- Corpus: **54/54 rows mapped**, every refusal class named; **14 rows
+  construct outright**; the failure modes collapsed into 4 fix classes
+  (budget gate, e4net admission [FIXED], envelope carrier cell,
+  tube()-carrier fidelity [FIXED]).
+- External validation BEGAN: converged-OCC vs certified-kernel
+  agreements at 2.5e-9/8.1e-7 (2 regenerated rows), 9.2e-5/3.4e-6 (2
+  composite rows), and **1e-8..1e-10 on 4 tube() rows** after the
+  carrier-fidelity fix.
+- Perf: point-form fast path **2.78x wall**; the width census
+  0 -> 1.02B samples (thread-fold fix); dead levers proven dead
+  (hull 22-50ms, memo-eviction A/B zero win, depth-lift falsified at
+  1.37x-width/1.46x-cells per level, mean-value form dropped per the
+  owner's rate-correction note).
+
+### THE SESSION'S CENTRAL DISCOVERIES (do not re-derive)
+
+1. **The die-hards were never tangential.** CERT-FIXTURE-1 proved the
+   Krawczyk certificate implies S'(X) regular (rank DF = 3 on the box,
+   Neumaier/Rump); the 107 cofactor collapses were the FLOAT point
+   cofactor cancelling ~1e-17 minors. COFACOTOR-DD-1 moved the
+   certification floor to ~1e-30 (compensated double-double det3) and
+   census 8 confirmed the corpus conversion. The kind-3
+   build-or-bound decision is OFF THE TABLE.
+2. **The 84 "projection-refused" pairs are the same population as the
+   75** — certified non-empty seed sets whose traces refuse NoTrace.
+   One class, one fix.
+3. **The flux stage's cost is the TRIMMING-STRADDLE cells**
+   (owner's note, confirmed on the real row by BUDGET-READ-1: the
+   queue DRAINS, 12,218 frozen at the depth ceiling, the count
+   allowance untouched; the depth lift falsified). The fix is the
+   curve-flux dimension reduction (adopted from the owner's note;
+   mean-value form dropped — the hull's excess is ALREADY O(h^2),
+   Garloff).
+4. **The tube() under-integration is a CARRIER-FIDELITY gap**: the
+   swept shell is the ruled loft between 3-5 defining stations (no
+   path resampling); SWEEP-RESAMPLE-1's adaptive sagitta-bound
+   resampling closed 4 of 5 rows to 1e-8..1e-10.
+5. The seed-stage bottleneck has MIGRATED: after the session's wins
+   the wall is dominated by the SERIAL membership/flux stage (69%
+   mono, 97% EC) — exactly what the curve-flux wave attacks.
+
+### THE FOUR-PACKET WAVE (all landed, all adjudicated)
+
+TUBESHELL-READ-1 (the tube() attribution: chord-deficit falsified, the
+driver is 3-5-station path coarseness), CURVEFLUX-1 (the certified
+curve-flux core: atlas/curve_flux.rs, four contracts
+CurvePanel/TubeCert/curve_flux_panels/curve_flux_integral, reuse map
+honored BY CALL, the Green reduction exact in double-double, the
+Stokes swap bound, fixtures 8-0 incl. the convergence ladder),
+ORACLE-COMPOSITES-1 (composite-oracle support; mvac+vehicle within
+band; engine_prototype a genuine tube()-class divergence; the 8
+hypercar spawn failures fixed + re-passed), BBOX-CARRIER-1 (the
+thrust_structure bbox: H1 confirmed — the rotated-AABB hull was loose;
+the exact rim extent (h/2)|n_i| + r sqrt(1-n_i^2) landed for
+SolidSpec::Cylinder; volume bit-identical), SWEEP-RESAMPLE-1 (the
+tube() fix: 4/5 rows closed at 1e-8..1e-10), CURVEFLUX-WIRE-1 (the
+scheduler wiring behind LOOK_CURVE_FLUX; the honest escalation below).
+
+### IMMEDIATE PLANS (in order)
+
+1. **AUTHOR + DISPATCH the eligibility-producer bridge** — the ONE
+   named piece between monocoque and constructed: a
+   TubeFragment -> CertifiedComponent bridge that populates the
+   scheduler's installed-leaf list from the slab-chain output
+   (CURVEFLUX-WIRE-1's escalation; the wiring itself is landed behind
+   LOOK_CURVE_FLUX=1). With the bridge, the validation run expects
+   monocoque to CONSTRUCT.
+2. **Census 9**: monocoque (constructed verdict expected post-bridge),
+   engine cover (post-elevation full read — its next gate is named in
+   the E4NET-DEG-1 brief), airbox (the shared budget gate).
+3. **The hypercar envelope family** (9-11 rows at
+   E_UNSUPPORTED_ENVELOPE): the constructive-carrier cell — one
+   carrier fix sweeps the family; the Part B attribution names the
+   register entry.
+4. **The 11 ceilings**: full-ceiling runs once the above land
+   (mechanical).
+5. **External validation at scale**: the converged-OCC path works;
+   extend to every row (the 3-oracle start generalizes).
+6. **The DD soundness lemma** (half a page, owed since COFACOTOR-DD-1).
+7. **The curve-flux scheduler wiring for the rational case** (Gauss-
+   Legendre in ball arithmetic — the note's step; NOT urgent while
+   the corpus is unit-weight).
+
+### TRAPS + ANOMALIES THIS SESSION
+
+- **The LSP diagnostics channel injected fabricated packet content**
+  during authoring (a fake packet mixing real artifacts with
+  non-sequitur paths). UNTRUSTED CHANNEL — author only from verified
+  data. Recorded in STATE; unexplained.
+- **The registry-row flip is part of landing** — missed twice
+  (DUMP registration, CORPUS-RESIDUALS flip); the flip+ledger commit
+  accompanies every merge.
+- **A worker that commits-then-dies gets orphaned by the heartbeat's
+  auto-reset** (it checks RESULTs, not slot-branch commits) — check
+  the slot branch log before re-fork; recover with a ref.
+- **Worker environments cannot stage the release pyd** (4 packets
+  recorded): census row runs are ORCHESTRATOR work on this host.
+- **rustfmt OOM'd** during the WIRE-1 fmt pass (RAM ~4.5 GB with
+  Chrome open); the write partially landed. Re-run fmt after RAM
+  frees.
+- **The dispatch claim post-spawn bookkeeping can fail benignly**
+  (PermissionError/FAILED after the worker spawned) — judge worker
+  liveness by events growth, not the dispatch outcome line.
+- Chrome open = census ceilings; `[profile.profiled]` retained until
+  the alloc-share re-profile lands.
 
 ## [main-session 2026-10-05T21:30Z] cycles 45-47 — the computed-fix wave + the corpus map + the curve-flux wave dispatched
 
