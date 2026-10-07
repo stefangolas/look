@@ -475,10 +475,11 @@ fn reuse_map_anchors_are_the_landed_machinery() {
     assert!(tangent_tube.contains("fn det3_dd"));
     assert!(tangent_tube.contains("fn det3_dd_residual"));
     assert!(characteristic.contains("fn pivot_minor_sign_definite"));
-    // The additive door: the curve-flux module is NOT registered by the frozen
-    // spine, and the scheduler / bd_bridge edit is the follow-on packet.
+    // LP-ELIGIBILITY-BRIDGE-1: the additive door registered the curve-flux
+    // leaf in the CT-500 registration block (the module now resolves in the
+    // production crate). The `#[path]` harness is otherwise untouched.
     let spine = include_str!("../src/atlas/mod.rs");
-    assert!(!spine.contains("curve_flux"));
+    assert!(spine.contains("pub mod curve_flux;"));
 }
 
 // ---------------------------------------------------------------------------

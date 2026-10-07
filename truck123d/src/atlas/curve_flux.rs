@@ -74,7 +74,8 @@ use crate::atlas::characteristic::{
 };
 use crate::atlas::contract::{next_down, next_up};
 use crate::atlas::tangent_tube::{
-    DoubleDouble, Interval, cofactor_tangent, compensated_det3_interval, det3_dd, det3_dd_residual,
+    DoubleDouble, Interval, TraceOutcome, cofactor_tangent, compensated_det3_interval, det3_dd,
+    det3_dd_residual,
 };
 
 /// A rational upper bound on `pi` (`355/113 > pi`), so the strip correction
@@ -234,6 +235,139 @@ impl CertifiedComponent {
     pub fn orientation(&self) -> f64 {
         self.oriented_area
     }
+}
+
+/// LP-ELIGIBILITY-BRIDGE-1: the landed edge-terminal tolerance scale. A node
+/// whose projected `(u, v)` coordinate lies within this of `0` or `1` is on the
+/// patch-domain edge.
+pub const CURVE_FLUX_EDGE_TOLERANCE: f64 = 1.0e-12;
+
+/// LP-ELIGIBILITY-BRIDGE-1: the signed shoelace sign of the projected anchor
+/// polyline `(anchors[i][0], anchors[i][1])`. The closing edge is always
+/// included (the component walk is a cycle); a degenerate polyline is `0.0`.
+fn anchors_oriented_area_sign(anchors: &[Point4]) -> f64 {
+    if anchors.len() < 3 {
+        return 0.0;
+    }
+    let mut double_area = 0.0_f64;
+    for (index, point) in anchors.iter().enumerate() {
+        let next = anchors[(index + 1) % anchors.len()];
+        double_area += point[0] * next[1] - next[0] * point[1];
+    }
+    if double_area > 0.0 {
+        1.0
+    } else if double_area < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// LP-ELIGIBILITY-BRIDGE-1: the eligibility producer's lift. Consumes the
+/// certified slab chain ([`TraceOutcome`]) and returns one [`CertifiedComponent`]
+/// or `None` when the trace is not liftable.
+///
+/// The escalation's "TubeFragment -> CertifiedComponent" names the POPULATION
+/// (the certified slab-chain output), not the 2-D `TubeFragment` type: the
+/// projected fragments discarded the 4-D enclosures that
+/// [`CertifiedArcNode::domain`] carries, so the lift reads the slabs directly.
+///
+/// One node per slab. `point` is the float midpoint of the slab's `certified`
+/// box and `domain` that box verbatim (the 4-D enclosure the panel ladder's
+/// Krawczyk test needs). `direction` is the landed cofactor gauge recomputed at
+/// the midpoint; a midpoint with no cofactor tangent refuses the whole lift
+/// (`None`), never dropping a node silently. `lambda` is the node's ordinal
+/// position over the anchor sequence (`i / (n - 1)`, uniform in `[0, 1]`): the
+/// panel ladder re-fits against the pair and re-certifies with the Krawczyk
+/// tube test, so this is a proposer, not a certificate. `pivot` is the axis of
+/// the slab's WIDEST `certified` interval (a tie takes the lowest axis); it is
+/// bookkeeping for the exit-seal correspondence and is not consumed by the
+/// panel ladder. `closed` is the trace's closure and `oriented_area` is the
+/// sign of the projected anchors' shoelace area (`+1` / `-1`, `0.0` degenerate).
+pub fn certified_component_from_trace<P: CharacteristicPair>(
+    pair: &P,
+    trace: &TraceOutcome,
+) -> Option<CertifiedComponent> {
+    let certified: Vec<[Interval; 4]> = trace.slabs.iter().map(|slab| slab.certified).collect();
+    certified_component_from_enclosures(
+        pair,
+        &trace.anchors,
+        &certified,
+        trace.closed,
+        trace.ambiguous,
+    )
+}
+
+/// LP-ELIGIBILITY-BRIDGE-1: the lift over the raw certified enclosures. This is
+/// the copy-neutral seam [`certified_component_from_trace`] wraps; it lets the
+/// `bd_bridge` producer lift the very same slab-chain output without naming the
+/// module-private [`TraceOutcome`] value.
+pub fn certified_component_from_enclosures<P: CharacteristicPair>(
+    pair: &P,
+    anchors: &[Point4],
+    certified: &[[Interval; 4]],
+    closed: bool,
+    ambiguous: bool,
+) -> Option<CertifiedComponent> {
+    if ambiguous || anchors.is_empty() || certified.len() < 2 {
+        return None;
+    }
+    let count = certified.len();
+    let mut nodes = Vec::with_capacity(count);
+    for (index, slab) in certified.iter().enumerate() {
+        let mut point = [0.0_f64; 4];
+        for axis in 0..4 {
+            point[axis] = 0.5 * (slab[axis][0] + slab[axis][1]);
+        }
+        let direction = cofactor_tangent(pair, point)?;
+        let pivot = (0..4).fold(0usize, |best, axis| {
+            let width = slab[axis][1] - slab[axis][0];
+            let best_width = slab[best][1] - slab[best][0];
+            if width > best_width { axis } else { best }
+        });
+        let lambda = index as f64 / (count as f64 - 1.0);
+        nodes.push(CertifiedArcNode {
+            lambda,
+            point,
+            domain: *slab,
+            direction,
+            pivot,
+        });
+    }
+    Some(CertifiedComponent {
+        nodes,
+        closed,
+        lambda_range: [0.0, 1.0],
+        oriented_area: anchors_oriented_area_sign(anchors),
+    })
+}
+
+/// LP-ELIGIBILITY-BRIDGE-1: the producer's per-trace flux facts. Lifts the
+/// trace, fits and certifies the panels against `pair`, and returns
+/// `(bracket, closed, edge_terminal)` where `bracket` is the certified
+/// trim-flux line integral of `g = 1`. `None` = not liftable or the panel ladder
+/// refused typed (the caller marks the pair uncertified).
+pub fn curve_flux_component_facts<P: CharacteristicPair>(
+    pair: &P,
+    trace: &TraceOutcome,
+) -> Option<([f64; 2], bool, bool)> {
+    if trace.ambiguous || trace.anchors.is_empty() || trace.slabs.len() < 2 {
+        return None;
+    }
+    let component = certified_component_from_trace(pair, trace)?;
+    let panels = curve_flux_panels(pair, &component, &PanelConfig::default()).ok()?;
+    let bracket = curve_flux_integral(&panels, &Integrand::constant(1.0)).0;
+    let edge_terminal = !component.closed
+        && component.nodes.iter().any(|node| {
+            let u = node.point[0];
+            let v = node.point[1];
+            let on_edge = |coordinate: f64| {
+                coordinate.abs() <= CURVE_FLUX_EDGE_TOLERANCE
+                    || (coordinate - 1.0).abs() <= CURVE_FLUX_EDGE_TOLERANCE
+            };
+            on_edge(u) || on_edge(v)
+        });
+    Some((bracket, component.closed, edge_terminal))
 }
 
 /// The bounded configuration of the panel ladder.
