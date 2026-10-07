@@ -79,6 +79,12 @@ scheduler wiring behind LOOK_CURVE_FLUX; the honest escalation below).
 
 ### IMMEDIATE PLANS (in order)
 
+0. **The never-seen coverage inventory** — `docs/COVERAGE_GAPS_NEVERSEEN.md`
+   (written 2026-10-06): the six never-exercised regions (3 unaudited
+   carriers, the degenerate census, fillet x carrier, UN_SHIPPED loft
+   cells, depth>1 decision, rational prism profiles) with sizes and
+   priority order. Persisted there because this file rots; that one
+   doesn't. P1 surveys fill idle slots behind the bridge.
 1. **AUTHOR + DISPATCH the eligibility-producer bridge** — the ONE
    named piece between monocoque and constructed: a
    TubeFragment -> CertifiedComponent bridge that populates the
