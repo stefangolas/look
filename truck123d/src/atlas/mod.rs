@@ -64,6 +64,25 @@ pub mod homogeneous;
 #[cfg(not(test))]
 pub mod tangent;
 
+// LP-ELIGIBILITY-BRIDGE-1 (additive): the certified curve-flux leaf.
+// Same `cfg(not(test))` adaptation as the rest of the CT-500
+// registration, so the established `#[path]` spine harnesses
+// (lp_curveflux1, lp_curveflux_wire1) stay unmodified.
+#[cfg(not(test))]
+pub mod curve_flux;
+// LP-ELIGIBILITY-BRIDGE-1 dependency registration: `curve_flux` imports
+// `crate::atlas::tangent_tube` and `crate::atlas::characteristic` (its
+// certified slab chain and cofactor gauge), neither of which the frozen
+// CT-000 spine declared. Registering the tangent-tube leaf and its
+// characteristic submodule here only makes those landed imports resolve
+// in the production crate; the `bd_bridge`-private `#[path]` copy is
+// unchanged, so no solver path or artifact moves.
+#[cfg(not(test))]
+#[allow(dead_code, clippy::duplicate_mod)]
+pub mod tangent_tube;
+#[cfg(not(test))]
+pub use tangent_tube::characteristic;
+
 pub use contract::{
     CandidatePair, CoSupportAnswer, CoSupportOracle, ConstructionIdentity, ConstructionSubtree,
     FallbackCell, FallbackCellResidual, Orientation, PlacedConstruction, PrecisionTag,

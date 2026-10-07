@@ -618,7 +618,7 @@ mod atlas_cosupport;
 // `characteristic` submodule), which exist in this crate, and it is inert
 // outside the `LOOK_TRACE` census.
 #[cfg(not(test))]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::duplicate_mod)]
 #[path = "atlas/tangent_tube.rs"]
 mod atlas_tangent_tube;
 
@@ -22197,6 +22197,90 @@ pub mod membership {
         *exact_hi += bracket[1];
     }
 
+    // =======================================================================
+    // LP-ELIGIBILITY-BRIDGE-1 -- the eligibility PRODUCER.
+    //
+    // The curve-flux core's door (above) consumes installed leaves but the
+    // production producer did not exist, so the installed-leaf list was empty.
+    // The producer lifts the certified slab chain (`atlas::curve_flux`) into
+    // `CertifiedComponent`s, fits and certifies the panel ladder, and installs
+    // one eligible leaf per patch task. Armed-only; unset = the landed path.
+    // =======================================================================
+
+    /// LP-ELIGIBILITY-BRIDGE-1: one lifted component's producer facts.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct PairFluxComponent {
+        /// The per-component certified trim-flux bracket (the door folds the
+        /// componentwise SUM over the task's pairs).
+        pub bracket: [f64; 2],
+        /// The component's closed-loop flag.
+        pub closed: bool,
+        /// Whether the component is open but terminates on the patch-domain
+        /// edge (`closed || edge_terminal` is condition 3).
+        pub edge_terminal: bool,
+    }
+
+    /// LP-ELIGIBILITY-BRIDGE-1: the per-candidate-pair producer record. It is
+    /// carried through the parallel pair census's deterministic fold (the
+    /// landed `merge_pair_census` append contract). `components` is `None` when
+    /// the pair is uncertified for eligibility (did not reach the projection,
+    /// or a seed / projection / panel-ladder refusal); `Some` when it certified,
+    /// possibly empty (a certified-separated / curve-free pair).
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct PairFluxRecord {
+        /// The source operand-A patch index.
+        pub index_a: u64,
+        /// The source operand-B patch index.
+        pub index_b: u64,
+        /// The pair's lifted component facts, or `None` when uncertified.
+        pub components: Option<Vec<PairFluxComponent>>,
+    }
+
+    /// LP-ELIGIBILITY-BRIDGE-1: assembles one patch task's eligibility facts
+    /// from its candidate pairs (ascending candidate order) and installs the
+    /// folded leaf when eligible. The three conditions are the door's:
+    /// `component_certified` = every candidate pair certified a lift;
+    /// `unit_weight_polynomial` = the patch and every candidate other are
+    /// exactly unit weight; `boundary_closed_or_edge_terminal` = every lifted
+    /// component is closed or edge-terminal. The bracket is the componentwise
+    /// sum of the pairs' component brackets in ascending (candidate, component)
+    /// order (deterministic: the pair census is parallel but folded in candidate
+    /// order). A task with no candidate pair is NOT installed: the landed clear
+    /// path owns it (a zero trim bracket would weaken the certificate).
+    pub fn install_curve_flux_task(
+        task: usize,
+        unit_weight_polynomial: bool,
+        candidates: &[Option<Vec<PairFluxComponent>>],
+    ) -> Result<[f64; 2], CurveFluxIneligibility> {
+        let component_certified = !candidates.is_empty() && candidates.iter().all(Option::is_some);
+        let boundary_closed_or_edge_terminal = candidates.iter().all(|candidate| {
+            candidate.as_ref().is_some_and(|components| {
+                components
+                    .iter()
+                    .all(|component| component.closed || component.edge_terminal)
+            })
+        });
+        let facts = CurveFluxEligibility {
+            component_certified,
+            unit_weight_polynomial,
+            boundary_closed_or_edge_terminal,
+        };
+        curve_flux_eligible(&facts)?;
+        let mut bracket = [0.0_f64; 2];
+        for components in candidates.iter().flatten() {
+            for component in components {
+                bracket[0] += component.bracket[0];
+                bracket[1] += component.bracket[1];
+            }
+        }
+        install_curve_flux_leaf(CurveFluxLeafInstall {
+            task,
+            facts,
+            bracket,
+        });
+        Ok(bracket)
+    }
+
     /// LP-CURVEFLUX-WIRE-1: the scheduler's leaf door for task `index`. Returns
     /// the certified bracket to fold when the task carries an ELIGIBLE leaf;
     /// `None` (and the landed path) otherwise.
@@ -26078,6 +26162,10 @@ pub mod membership {
     /// tree under `cfg(test)`).
     #[derive(Debug, Clone, PartialEq, Default)]
     pub struct PairProjectionCensus {
+        /// LP-ELIGIBILITY-BRIDGE-1: the per-candidate-pair curve-flux producer
+        /// records, appended by the deterministic candidate-order fold. Empty
+        /// when the producer is disarmed.
+        pub flux_records: Vec<PairFluxRecord>,
         /// The CT-200 BVH candidate-pair count.
         pub candidate_pairs: usize,
         /// Candidate pairs certified transversal by the landed 2B verdict.
@@ -26548,6 +26636,10 @@ pub mod membership {
     /// `candidate_pairs` is a row-wide fact set once by [`run_pair_census`], so
     /// it is deliberately absent here.
     pub fn merge_pair_census(acc: &mut PairProjectionCensus, delta: PairProjectionCensus) {
+        // LP-ELIGIBILITY-BRIDGE-1: the producer records fold by append, in
+        // candidate order (the caller feeds deltas in candidate order), so the
+        // folded record list is thread-count-independent.
+        acc.flux_records.extend(delta.flux_records);
         acc.transversal += delta.transversal;
         acc.seeds_certified += delta.seeds_certified;
         acc.seed_refused += delta.seed_refused;
@@ -28785,6 +28877,46 @@ pub mod membership {
     }
 
     #[cfg(not(test))]
+    impl crate::atlas::characteristic::CharacteristicPair for PatchCharPair<'_> {
+        // LP-ELIGIBILITY-BRIDGE-1: the eligibility producer's curve-flux core
+        // is the REGISTERED atlas leaf, whose `CharacteristicPair` is a
+        // different nominal trait from this bridge's private `#[path]` copy.
+        // This adapter delegates the six required evaluations to the landed
+        // private implementation, so the panel ladder certifies against the
+        // exact same patch evaluation the seed/trace stages use.
+        fn residual(&self, point: [f64; 4]) -> [f64; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::residual(
+                self, point,
+            )
+        }
+        fn residual_interval(&self, box_: &[[f64; 2]; 4]) -> [[f64; 2]; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::residual_interval(
+                self, box_,
+            )
+        }
+        fn jacobian(&self, box_: &[[f64; 2]; 4]) -> [[[f64; 2]; 4]; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::jacobian(
+                self, box_,
+            )
+        }
+        fn hessian(&self, box_: &[[f64; 2]; 4]) -> [[[[f64; 2]; 4]; 4]; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::hessian(
+                self, box_,
+            )
+        }
+        fn normal_p(&self, u: [f64; 2], v: [f64; 2]) -> [[f64; 2]; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::normal_p(
+                self, u, v,
+            )
+        }
+        fn normal_q(&self, s: [f64; 2], t: [f64; 2]) -> [[f64; 2]; 3] {
+            <Self as super::atlas_tangent_tube::characteristic::CharacteristicPair>::normal_q(
+                self, s, t,
+            )
+        }
+    }
+
+    #[cfg(not(test))]
     impl super::atlas_tangent_tube::characteristic::CharacteristicPair for PatchCharPair<'_> {
         fn residual(&self, x: [f64; 4]) -> [f64; 3] {
             let p = patch_eval(self.p, x[0], x[1]);
@@ -29173,9 +29305,11 @@ pub mod membership {
         >,
         u64,
         u64,
+        Option<Vec<PairFluxComponent>>,
     )
     where
-        P: super::atlas_tangent_tube::characteristic::CharacteristicPair,
+        P: super::atlas_tangent_tube::characteristic::CharacteristicPair
+            + crate::atlas::characteristic::CharacteristicPair,
     {
         use super::atlas_tangent_tube::{
             PairTubeCensus, PairTubeFailure, PairTubeProjection, ProjectionPlane, SeedKind,
@@ -29284,6 +29418,65 @@ pub mod membership {
         let projection_end = micros_since(started, std::time::Instant::now());
         emit_stage("stage_projection_end", projection_begin, projection_end);
 
+        // LP-ELIGIBILITY-BRIDGE-1: the armed producer lifts every non-empty
+        // non-ambiguous trace and certifies its panel ladder. The per-component
+        // brackets are the certified trim-flux contributions; a panel-ladder
+        // refusal marks the pair uncertified for eligibility (typed, counted,
+        // never silent). Disarmed, no allocation and the landed path is
+        // byte-identical.
+        let flux_components = if curve_flux_enabled() {
+            let mut components = Vec::new();
+            let mut certified = true;
+            for trace in &traces {
+                if trace.ambiguous || trace.anchors.is_empty() || trace.slabs.len() < 2 {
+                    continue;
+                }
+                let certified_boxes: Vec<[crate::atlas::tangent_tube::Interval; 4]> =
+                    trace.slabs.iter().map(|slab| slab.certified).collect();
+                match crate::atlas::curve_flux::certified_component_from_enclosures(
+                    pair,
+                    &trace.anchors,
+                    &certified_boxes,
+                    trace.closed,
+                    trace.ambiguous,
+                ) {
+                    Some(component) => match crate::atlas::curve_flux::curve_flux_panels(
+                        pair,
+                        &component,
+                        &crate::atlas::curve_flux::PanelConfig::default(),
+                    ) {
+                        Ok(panels) => {
+                            let bracket = crate::atlas::curve_flux::curve_flux_integral(
+                                &panels,
+                                &crate::atlas::curve_flux::Integrand::constant(1.0),
+                            )
+                            .0;
+                            let edge_terminal = !component.closed
+                                && component.nodes.iter().any(|node| {
+                                    let on_edge = |coordinate: f64| {
+                                        coordinate.abs()
+                                            <= crate::atlas::curve_flux::CURVE_FLUX_EDGE_TOLERANCE
+                                            || (coordinate - 1.0).abs()
+                                                <= crate::atlas::curve_flux::CURVE_FLUX_EDGE_TOLERANCE
+                                    };
+                                    on_edge(node.point[0]) || on_edge(node.point[1])
+                                });
+                            components.push(PairFluxComponent {
+                                bracket,
+                                closed: component.closed,
+                                edge_terminal,
+                            });
+                        }
+                        Err(_) => certified = false,
+                    },
+                    None => certified = false,
+                }
+            }
+            if certified { Some(components) } else { None }
+        } else {
+            None
+        };
+
         if census.traces == 0 {
             return (
                 Err(PairTubeFailure {
@@ -29292,6 +29485,7 @@ pub mod membership {
                 }),
                 tube_us,
                 projection_us,
+                flux_components,
             );
         }
         if uncovered > 0 {
@@ -29302,6 +29496,7 @@ pub mod membership {
                 }),
                 tube_us,
                 projection_us,
+                flux_components,
             );
         }
         (
@@ -29313,6 +29508,7 @@ pub mod membership {
             }),
             tube_us,
             projection_us,
+            flux_components,
         )
     }
 
@@ -30185,6 +30381,10 @@ pub mod membership {
             emit_stage("stage_tube_begin", tube_begin, tube_begin);
             let mut tube_us = 0u64;
             let mut projection_us = 0u64;
+            // LP-ELIGIBILITY-BRIDGE-1: the armed producer's per-pair component
+            // facts, lifted by `project_pair_tubes_staged` from the certified
+            // slab chain. `None` = the pair did not certify a lift.
+            let mut flux_components: Option<Vec<PairFluxComponent>> = None;
             let projection = if seed_curve_free {
                 // LP-SEED-CLOSE-1: the certified-disjoint pair contributes no
                 // fragments and no traces, so the projection stage is never
@@ -30197,11 +30397,12 @@ pub mod membership {
             } else {
                 match seed {
                     Ok(seeds) => {
-                        let (result, tube, projection) = project_pair_tubes_staged(
+                        let (result, tube, projection, lifted) = project_pair_tubes_staged(
                             &adapter, &seeds, &config, started, tube_begin,
                         );
                         tube_us = tube;
                         projection_us = projection;
+                        flux_components = lifted;
                         Some(result)
                     }
                     Err(_) => {
@@ -30260,6 +30461,16 @@ pub mod membership {
                     census.cells_loop_free_pruned += failure.census.cells_loop_free_pruned;
                 }
                 None => {}
+            }
+            // LP-ELIGIBILITY-BRIDGE-1: record the pair's producer facts when
+            // armed. The record is appended in candidate order (this body runs
+            // before the fold), so the merged list is deterministic.
+            if curve_flux_enabled() {
+                census.flux_records.push(PairFluxRecord {
+                    index_a,
+                    index_b,
+                    components: flux_components.take(),
+                });
             }
             let stitch_end = micros_since(started, std::time::Instant::now());
             emit_stage("stage_stitch_end", stitch_begin, stitch_end);
@@ -31262,6 +31473,70 @@ pub mod membership {
             }
         };
         super::look_trace("cover end; integrate begin");
+        // LP-ELIGIBILITY-BRIDGE-1: the eligibility producer. When armed, run
+        // the per-pair census (which lifts every certified slab chain behind
+        // `curve_flux_enabled()`), assemble each patch task's eligibility facts
+        // and install one leaf per eligible task BEFORE the residual scheduler
+        // consumes it. Unset = no census, no allocation, the landed path.
+        #[cfg(not(test))]
+        {
+            if curve_flux_enabled() {
+                let flux_census = pair_projection_census(a, b);
+                let mut records: Vec<&PairFluxRecord> = flux_census.flux_records.iter().collect();
+                records.sort_by(|left, right| {
+                    (left.index_a, left.index_b).cmp(&(right.index_a, right.index_b))
+                });
+                let lookup = |index_a: u64, index_b: u64| -> Option<Vec<PairFluxComponent>> {
+                    records
+                        .binary_search_by(|record| {
+                            (record.index_a, record.index_b).cmp(&(index_a, index_b))
+                        })
+                        .ok()
+                        .and_then(|slot| records[slot].components.clone())
+                };
+                // The task order is the cover-job order: A-kept patches then
+                // B-kept patches. Rebuild each patch's ascending candidate list
+                // from the retained `all_candidates` (the cover build consumed
+                // the `a_candidate_sets` copies).
+                let mut a_cands: Vec<Vec<usize>> = vec![Vec::new(); a_parsed.len()];
+                let mut b_cands: Vec<Vec<usize>> = vec![Vec::new(); b_parsed.len()];
+                for &(index_a, index_b) in &all_candidates {
+                    if let Some(slot) = a_cands.get_mut(index_a as usize) {
+                        slot.push(index_b as usize);
+                    }
+                    if let Some(slot) = b_cands.get_mut(index_b as usize) {
+                        slot.push(index_a as usize);
+                    }
+                }
+                let mut task = 0usize;
+                for &index in &a_kept {
+                    let patch = &a_parsed[index];
+                    let candidates: Vec<Option<Vec<PairFluxComponent>>> = a_cands[index]
+                        .iter()
+                        .map(|&candidate| lookup(index as u64, candidate as u64))
+                        .collect();
+                    let unit_weight = patch.unit_weight()
+                        && a_cands[index]
+                            .iter()
+                            .all(|&candidate| b_parsed[candidate].unit_weight());
+                    let _ = install_curve_flux_task(task, unit_weight, &candidates);
+                    task += 1;
+                }
+                for &index in &b_kept {
+                    let patch = &b_parsed[index];
+                    let candidates: Vec<Option<Vec<PairFluxComponent>>> = b_cands[index]
+                        .iter()
+                        .map(|&candidate| lookup(candidate as u64, index as u64))
+                        .collect();
+                    let unit_weight = patch.unit_weight()
+                        && b_cands[index]
+                            .iter()
+                            .all(|&candidate| a_parsed[candidate].unit_weight());
+                    let _ = install_curve_flux_task(task, unit_weight, &candidates);
+                    task += 1;
+                }
+            }
+        }
         let (inter_lo, inter_hi, scheduler) = integrate_patches_global(
             &tasks,
             va_lo,
