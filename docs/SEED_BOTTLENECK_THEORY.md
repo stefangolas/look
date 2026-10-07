@@ -576,3 +576,105 @@ sites stay residual (the theorem covers D minus those boxes).
   is the leaf box (the clipping to remove per this review). The outcome
   carries exits, unresolved, reason/site/sub-tag (EXIT-2/3/4 telemetry),
   seed_eval_distance.
+
+## 13. The compensated cofactor certification: the soundness lemma
+(owed since LP-COFACOTOR-DD-1, landed `4e62a42d`; written 2026-10-06)
+
+### 13.1 The claim
+
+**Lemma (compensated mean-value determinant enclosure).** Let
+`X = [lo, hi]` be an interval `3 x 3` entry box, `m` its entrywise
+midpoint, and `M*` any real matrix with entries in `X`. Define
+
+- `c = det3_dd(m)`, the double-double determinant,
+- `eps_res = det3_dd_residual(m) = 1024 * eps^2 * S(m)`, where
+  `eps = 2^-53` and `S(m)` is the sum of the absolute triple products,
+- `R = sum_ij hw_ij * sup_{Y in X} |cofactor_ij(Y)|`, where
+  `hw_ij` is the half-width of entry `(i, j)` and `cofactor_ij` is the
+  signed `2 x 2` minor of the deleted row/column,
+
+all accumulated with outward rounding (`next_up`/`next_down`, the
+landed discipline). Then the interval
+
+    [c - eps_res - R, c + eps_res + R]   (each endpoint outward-rounded)
+
+contains `det(M*)` for every `M* in X`. This is
+`compensated_det3_interval` (tangent_tube.rs); its
+`compensated_cofactor_tangent` lifts it to the signed cofactor vector,
+and `compensated_certified_tangent_over` is the certification entry.
+
+### 13.2 Proof
+
+The enclosure decomposes into three independent bounds; the lemma is
+the sum of their soundness arguments.
+
+**(a) The mean-value bound is exact, not truncated.** Let
+`g(t) = det(m + t(M* - m))`, `t in [0, 1]`. Then
+`g(1) - g(0) = integral_0^1 g'(t) dt`, and by the chain rule and the
+multilinearity of the determinant (degree one in each entry, so the
+partial derivative in entry `(i, j)` is exactly `cofactor_ij`,
+independent of that entry),
+
+    g'(t) = sum_ij (M*_ij - m_ij) * cofactor_ij(m + t(M* - m)).
+
+No second-order terms are discarded: the identity is exact for every
+`t`, and the only inequality used is `|integral g'| <= integral |g'|`.
+The segment `m + t(M* - m)` lies in `X` (box convexity), so
+`sup over the segment <= sup over X`, which the code bounds by the
+interval `2 x 2` minor `cofactor2_interval` - a valid over-enclosure
+because the cofactor is a degree-2 polynomial in the remaining entries
+and outward-rounded interval arithmetic over-encloses every polynomial
+of its interval inputs. This yields the `R` term.
+
+**(b) The double-double center is exact up to one bounded rounding.**
+`two_sum` (Knuth) is an error-free transformation: for finite
+non-overflowing operands, `sum + err = a + b` exactly. `two_prod` is
+exact via one fused multiply-add residual (the landed RESTRICT_ETA
+discipline; no double-rounding assumption beyond one `fma`). The six
+triple products are accumulated through `DoubleDouble::add`/`mul`,
+each carrying one low-word rounding of relative scale `eps^2` against
+the running magnitude, so
+
+    |c - det(m)| <= 1024 * eps^2 * S(m) = eps_res,
+
+with `S(m)` itself evaluated in float over absolute values (an upper
+bound by the triangle inequality) and the final scalar rounding of the
+`(hi, lo)` pair into one float captured explicitly (the code's
+`two_sum(center.hi, center.lo)` residual is added into the radius).
+The constant 1024 dominates the handful of low-word roundings the
+Bailey `dd_real` chains perform; it is conservative, not tight.
+Overflow makes `det3_dd_residual` return `INFINITY`, in which case the
+enclosure covers the whole line - trivially sound.
+
+**(c) Outward rounding.** Every accumulation step is `next_up`ped and
+the endpoints are `next_down`/`next_up`ped, so no step can shrink the
+interval. Any unsoundness would have to enter through (a) or (b), both
+excluded above. (a) + (b) + (c) prove the lemma. QED.
+
+### 13.3 What the lemma does and does not claim
+
+It claims ONLY that the enclosure is sound and that its floor is set
+by `eps^2`-scale double-double rounding plus the honest first-order
+width `R`, NOT by the interval-amplification floor (`eps * entry
+magnitude`) of the naive interval determinant. It does NOT claim
+`rank DF = 3` on the box - that regularity is the certificate's own
+content (CERT-FIXTURE-1: strict Krawczyk containment implies
+`S'(X)` regular, Neumaier/Rump). The composition is: the certificate
+guarantees some exact minor is nonzero on the box; the lemma
+guarantees the compensated enclosure is tight enough to SEE its sign
+wherever the true minor exceeds the `eps^2`-scale floor plus `R`.
+Sign-definiteness of one component then certifies a nonvanishing
+tangent direction on the enclosure (`certified_interval_direction`).
+
+### 13.4 The floor, operationally
+
+On the CERT-FIXTURE-1 affine pair (exact minors ~5.5e-17): the
+interval route's enclosure straddles at half-width ~2.7e-15 (the
+amplification floor sits ABOVE the true minors); the compensated
+route converts at width ~6e-28 (FALSIFIER PASSED, ledger
+LP-COFACOTOR-DD-1). The 107 `certified_root_cofactor_zero`
+collapses were the FLOAT cofactor cancelling ~1e-17-scale minors at
+certified-regular rank-3 points - a float-representation defect, not
+tangency (session 70, discovery 1). The certification floor is now
+`~1e-30`: below it, a pair still refusing is a genuine
+rank-deficient (kind-3) typed residual, not an arithmetic artifact.
