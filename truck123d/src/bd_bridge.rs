@@ -6633,21 +6633,330 @@ fn circle_pair_side_moment(a: &CircleGeom, b: &CircleGeom) -> f64 {
 /// ruled side surface between consecutive sections is integrated exactly by
 /// the trigonometric quadrature and the two planar end caps contribute the
 /// same `(1/3) n . c A` divergence moment the polygon arm uses.
+///
+/// LP-SWEEP-RESAMPLE-1: the recorded circle stations of a `bd.sweep(Circle(r),
+/// spline)` carrier are the spline path's DEFINING stations, so the ruled side
+/// surface is the chord approximation of the true swept tube along the path.
+/// The carrier is resampled along the exact reconstructed spline (ENV-SPLINE-1
+/// polynomial spans) at the adaptive sagitta-bound density before the
+/// integration (see [`resample_sweep_circles`]); a straight or unsupported path
+/// keeps the recorded stations bit-for-bit.
 fn circle_loft_volume(sections: &LoftSections, closed: bool) -> Result<f64, Refusal> {
-    let n_sec = sections.loops.len();
+    let recorded: Vec<CircleGeom> = sections
+        .loops
+        .iter()
+        .map(|loop3| loop3.circle.ok_or(Refusal::Empty))
+        .collect::<Result<_, _>>()?;
+    let circles = resample_sweep_circles(&recorded, closed)?;
+    let n_sec = circles.len();
     let mut total = 0.0f64;
     for j in 0..(n_sec - 1) {
-        let a = sections.loops[j].circle.ok_or(Refusal::Empty)?;
-        let b = sections.loops[j + 1].circle.ok_or(Refusal::Empty)?;
-        total += circle_pair_side_moment(&a, &b);
+        total += circle_pair_side_moment(&circles[j], &circles[j + 1]);
     }
     if !closed {
-        let first = &sections.loops[0];
-        let last = sections.loops.last().ok_or(Refusal::Empty)?;
-        let ca = first.circle.ok_or(Refusal::Empty)?;
-        let cb = last.circle.ok_or(Refusal::Empty)?;
-        total += -(1.0 / 3.0) * first.area * v3_dot(ca.normal(), ca.center);
-        total += (1.0 / 3.0) * last.area * v3_dot(cb.normal(), cb.center);
+        let first = &circles[0];
+        let last = &circles[n_sec - 1];
+        total += -(1.0 / 3.0) * circle_area(first) * v3_dot(first.normal(), first.center);
+        total += (1.0 / 3.0) * circle_area(last) * v3_dot(last.normal(), last.center);
+    }
+    if !total.is_finite() {
+        return Err(Refusal::Empty);
+    }
+    Ok(total.abs())
+}
+
+/// LP-SWEEP-RESAMPLE-1: the sane cap on the total number of adaptively
+/// resampled path stations one swept carrier may emit. A path whose
+/// sagitta-bound subdivision would exceed this is trimmed deterministically to
+/// the cap (the residual along-path deviation is then part of the carrier's
+/// comparison band).
+const SWEEP_RESAMPLE_MAX: usize = 16384;
+
+/// LP-SWEEP-RESAMPLE-1: the certified sagitta tolerance of the adaptive path
+/// resampling, as a fraction of the swept section's radius. The deviation bound
+/// of a ruled sub-segment is the sagitta `|c''| h^2 / 8` computed from the
+/// path's second derivative over the sample interval; the station density is
+/// chosen so that bound stays within
+/// `SWEEP_RESAMPLE_TOLERANCE_FRACTION * radius`. This is the declared
+/// approximation parameter of the resampled sweep carrier, exactly as
+/// `sweep_segments(radius, deflection)` declares the ring approximation.
+const SWEEP_RESAMPLE_TOLERANCE_FRACTION: f64 = 1.0e-6;
+
+/// The area of one exact circle section (`pi r^2`).
+fn circle_area(circle: &CircleGeom) -> f64 {
+    std::f64::consts::PI * circle.radius * circle.radius
+}
+
+/// The unit vector of `a`, or `None` when it is degenerate.
+fn unit3(a: [f64; 3]) -> Option<[f64; 3]> {
+    let mag = v3_norm(a);
+    if mag.is_finite() && mag > 1.0e-12 {
+        Some([a[0] / mag, a[1] / mag, a[2] / mag])
+    } else {
+        None
+    }
+}
+
+/// The power-basis derivative `c'(u)` of one reconstructed 3-D span.
+fn span3_derivative(span: &SpanPoly3, u: f64) -> [f64; 3] {
+    [
+        span.x[1] + u * (2.0 * span.x[2] + 3.0 * u * span.x[3]),
+        span.y[1] + u * (2.0 * span.y[2] + 3.0 * u * span.y[3]),
+        span.z[1] + u * (2.0 * span.z[2] + 3.0 * u * span.z[3]),
+    ]
+}
+
+/// The power-basis second derivative `c''(u)` of one reconstructed 3-D span.
+fn span3_second_derivative(span: &SpanPoly3, u: f64) -> [f64; 3] {
+    [
+        2.0 * span.x[2] + 6.0 * u * span.x[3],
+        2.0 * span.y[2] + 6.0 * u * span.y[3],
+        2.0 * span.z[2] + 6.0 * u * span.z[3],
+    ]
+}
+
+/// LP-SWEEP-RESAMPLE-1: the adaptive subdivision count of one reconstructed
+/// span. The sub-segment sagitta of a curve with curvature `kappa` and
+/// sub-segment arc length `h` is bounded by `kappa h^2 / 8`; with `h = L / n`
+/// over the span's arc length `L`, `n = L sqrt(kappa / (8 tol))` keeps the
+/// bound within `tol`. The span length and the maximum curvature are estimated
+/// by fixed-order sampling (deterministic).
+fn sweep_span_subdivisions(span: &SpanPoly3, tolerance: f64) -> usize {
+    const SAMPLES: usize = 16;
+    if !tolerance.is_finite() || !(tolerance > 0.0) {
+        return 1;
+    }
+    let mut length = 0.0f64;
+    let mut previous = eval_span3(span, 0.0);
+    for k in 1..=SAMPLES {
+        let u = k as f64 / SAMPLES as f64;
+        let point = eval_span3(span, u);
+        length += v3_norm(v3_sub(point, previous));
+        previous = point;
+    }
+    let mut max_curvature = 0.0f64;
+    for k in 0..=SAMPLES {
+        let u = k as f64 / SAMPLES as f64;
+        let d1 = span3_derivative(span, u);
+        let d2 = span3_second_derivative(span, u);
+        let speed = v3_norm(d1);
+        if speed > 1.0e-12 {
+            let curvature = v3_norm(v3_cross(d1, d2)) / (speed * speed * speed);
+            if curvature.is_finite() {
+                max_curvature = max_curvature.max(curvature);
+            }
+        }
+    }
+    if !(length > 0.0) || !(max_curvature > 0.0) {
+        return 1;
+    }
+    let count = length * (max_curvature / (8.0 * tolerance)).sqrt();
+    if !count.is_finite() {
+        return 1;
+    }
+    (count.ceil() as usize).clamp(1, SWEEP_RESAMPLE_MAX)
+}
+
+/// LP-SWEEP-RESAMPLE-1: the per-interval adaptive subdivision counts of the
+/// reconstructed path through `samples`, trimmed deterministically (largest
+/// count first) so the total station count stays within
+/// [`SWEEP_RESAMPLE_MAX`].
+fn sweep_path_counts(samples: &[[f64; 3]], tolerance: f64) -> Result<Vec<usize>, Refusal> {
+    let spans = spline_spans3(samples)?;
+    let mut counts: Vec<usize> = spans
+        .iter()
+        .map(|span| sweep_span_subdivisions(span, tolerance))
+        .collect();
+    let mut total: usize = 1 + counts.iter().sum::<usize>();
+    while total > SWEEP_RESAMPLE_MAX {
+        let mut largest = 0usize;
+        for (index, &count) in counts.iter().enumerate() {
+            if count > counts[largest] {
+                largest = index;
+            }
+        }
+        if counts[largest] <= 1 {
+            break;
+        }
+        counts[largest] -= 1;
+        total -= 1;
+    }
+    Ok(counts)
+}
+
+/// LP-SWEEP-RESAMPLE-1: the adaptive number of stations (including endpoints)
+/// the resampling emits for the path through `samples` at `tolerance`. A
+/// straight path keeps the recorded station count; a tight curve emits more, up
+/// to [`SWEEP_RESAMPLE_MAX`]. Exposed for the resampling fixture.
+#[allow(dead_code)]
+pub fn sweep_path_station_count(samples: &[[f64; 3]], tolerance: f64) -> usize {
+    match sweep_path_counts(samples, tolerance) {
+        Ok(counts) => 1 + counts.iter().sum::<usize>(),
+        Err(_) => samples.len(),
+    }
+}
+
+/// LP-SWEEP-RESAMPLE-1: the parallel-transport `x` axis at each station, by the
+/// fixed-order double-reflection discipline the recording arm fixes (parallel
+/// transport, never Frenet). `reference` seeds the first frame; each later
+/// frame reflects the carried reference and the previous tangent across the
+/// station chord. This keeps the ruled correspondence free of spurious twist.
+fn parallel_transport_x(
+    stations: &[[f64; 3]],
+    directions: &[[f64; 3]],
+    reference: [f64; 3],
+) -> Vec<[f64; 3]> {
+    let count = stations.len();
+    let mut zs: Vec<[f64; 3]> = Vec::with_capacity(count);
+    for direction in directions {
+        zs.push(unit3(*direction).unwrap_or([0.0, 0.0, 1.0]));
+    }
+    let project = |vector: [f64; 3], z: [f64; 3]| -> [f64; 3] {
+        let d = v3_dot(vector, z);
+        [
+            vector[0] - d * z[0],
+            vector[1] - d * z[1],
+            vector[2] - d * z[2],
+        ]
+    };
+    let reflect = |vector: [f64; 3], axis: [f64; 3], axis_len2: f64| -> [f64; 3] {
+        let scale = 2.0 * v3_dot(axis, vector) / axis_len2;
+        [
+            vector[0] - scale * axis[0],
+            vector[1] - scale * axis[1],
+            vector[2] - scale * axis[2],
+        ]
+    };
+    let mut xs: Vec<[f64; 3]> = Vec::with_capacity(count);
+    if count == 0 {
+        return xs;
+    }
+    let mut r = reference;
+    let mut previous_z = zs[0];
+    let mut x = unit3(project(r, zs[0])).unwrap_or_else(|| perp_unit(zs[0]));
+    xs.push(x);
+    for i in 1..count {
+        let chord = v3_sub(stations[i], stations[i - 1]);
+        let chord_len2 = v3_dot(chord, chord);
+        let mut reflected = r;
+        if chord_len2 > 0.0 {
+            let reflected_ref = reflect(r, chord, chord_len2);
+            let reflected_z = reflect(previous_z, chord, chord_len2);
+            let axis = v3_sub(zs[i], reflected_z);
+            let axis_len2 = v3_dot(axis, axis);
+            if axis_len2 > 0.0 {
+                reflected = reflect(reflected_ref, axis, axis_len2);
+            }
+        }
+        x = unit3(project(reflected, zs[i])).unwrap_or_else(|| perp_unit(zs[i]));
+        xs.push(x);
+        r = x;
+        previous_z = zs[i];
+    }
+    xs
+}
+
+/// LP-SWEEP-RESAMPLE-1: the adaptive sagitta tolerance of one sweep carrier:
+/// [`SWEEP_RESAMPLE_TOLERANCE_FRACTION`] times its largest section radius.
+fn sweep_resample_tolerance(circles: &[CircleGeom]) -> f64 {
+    let mut radius = 0.0f64;
+    for circle in circles {
+        radius = radius.max(circle.radius);
+    }
+    SWEEP_RESAMPLE_TOLERANCE_FRACTION * radius
+}
+
+/// LP-SWEEP-RESAMPLE-1: resample the recorded circle stations of a sweep
+/// carrier along the exact reconstructed path spline (the ENV-SPLINE-1
+/// clamped-cubic decomposition through the recorded centres) at the adaptive
+/// sagitta-bound density.
+///
+/// The resampled swept surface is an APPROXIMATION of the true spline-path
+/// tube: each ruled sub-segment deviates from the true path by at most the
+/// sagitta bound `|c''| h^2 / 8 <= tolerance`, where the tolerance is
+/// [`SWEEP_RESAMPLE_TOLERANCE_FRACTION`] times the section radius. That
+/// deviation is carried in the fact's comparison band, exactly as the ring
+/// `deflection` parameter already is. A straight path (every span collapses to
+/// one subdivision) returns the recorded circles bit-for-bit; a closed halo
+/// chain is left on the recorded stations. The frames are the recording arm's
+/// fixed-order double-reflection parallel transport, so the ruled
+/// correspondence has no spurious twist.
+fn resample_sweep_circles(
+    recorded: &[CircleGeom],
+    closed: bool,
+) -> Result<Vec<CircleGeom>, Refusal> {
+    if recorded.len() < 2 || closed {
+        return Ok(recorded.to_vec());
+    }
+    let centers: Vec<[f64; 3]> = recorded.iter().map(|circle| circle.center).collect();
+    let tolerance = sweep_resample_tolerance(recorded);
+    let counts = match sweep_path_counts(&centers, tolerance) {
+        Ok(counts) => counts,
+        Err(_) => return Ok(recorded.to_vec()),
+    };
+    if counts.iter().all(|&count| count <= 1) {
+        return Ok(recorded.to_vec());
+    }
+    let spans = spline_spans3(&centers)?;
+    let start_direction = unit3(span3_derivative(&spans[0], 0.0)).unwrap_or(recorded[0].normal());
+    let mut stations: Vec<[f64; 3]> = Vec::new();
+    let mut directions: Vec<[f64; 3]> = Vec::new();
+    let mut radii: Vec<f64> = Vec::new();
+    stations.push(recorded[0].center);
+    directions.push(start_direction);
+    radii.push(recorded[0].radius);
+    for i in 0..spans.len() {
+        let count = counts[i];
+        let fallback = *directions.last().unwrap_or(&start_direction);
+        for k in 1..=count {
+            let u = k as f64 / count as f64;
+            let point = eval_span3(&spans[i], u);
+            let direction = unit3(span3_derivative(&spans[i], u)).unwrap_or(fallback);
+            let radius = recorded[i].radius + (recorded[i + 1].radius - recorded[i].radius) * u;
+            stations.push(point);
+            directions.push(direction);
+            radii.push(radius);
+        }
+    }
+    let xs = parallel_transport_x(&stations, &directions, recorded[0].u);
+    let mut out = Vec::with_capacity(stations.len());
+    for i in 0..stations.len() {
+        let z = directions[i];
+        let x = xs[i];
+        out.push(CircleGeom {
+            center: stations[i],
+            radius: radii[i],
+            u: x,
+            v: v3_cross(z, x),
+        });
+    }
+    Ok(out)
+}
+
+/// LP-SWEEP-RESAMPLE-1: the recorded (NON-resampled) exact ruled-loft volume of
+/// an all-circle section stack, exposed so the resampling fixture can contrast
+/// the coarse carrier with the adaptive production arm ([`circle_loft_volume`]).
+#[allow(dead_code)]
+pub fn swept_circle_loft_volume_recorded(
+    sections: &[Vec<ProfileEdge>],
+    closed: bool,
+) -> Result<f64, Refusal> {
+    let validated = loft_sections(sections)?;
+    let circles: Vec<CircleGeom> = validated
+        .loops
+        .iter()
+        .map(|loop3| loop3.circle.ok_or(Refusal::Empty))
+        .collect::<Result<_, _>>()?;
+    let n_sec = circles.len();
+    let mut total = 0.0f64;
+    for j in 0..(n_sec - 1) {
+        total += circle_pair_side_moment(&circles[j], &circles[j + 1]);
+    }
+    if !closed {
+        let first = &circles[0];
+        let last = &circles[n_sec - 1];
+        total += -(1.0 / 3.0) * circle_area(first) * v3_dot(first.normal(), first.center);
+        total += (1.0 / 3.0) * circle_area(last) * v3_dot(last.normal(), last.center);
     }
     if !total.is_finite() {
         return Err(Refusal::Empty);
