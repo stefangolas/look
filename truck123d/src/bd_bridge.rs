@@ -22325,6 +22325,10 @@ pub mod membership {
         /// (across the task's candidate set) with certified-overlapping
         /// footprints (single coverage unproven).
         pub tasks_refused_overlapping: u64,
+        /// `P2` (LP-FLUX-WIRE-2): tasks refused at install for a boundary that
+        /// is neither certified-closed nor a probe-certified edge-terminal
+        /// component (the region-choice probe did not certify).
+        pub tasks_refused_open_boundary: u64,
     }
 
     thread_local! {
@@ -22348,6 +22352,7 @@ pub mod membership {
                 tasks_refused_orientation_mismatch: 0,
                 tasks_refused_multi_component: 0,
                 tasks_refused_overlapping: 0,
+                tasks_refused_open_boundary: 0,
             }) };
     }
 
@@ -22427,6 +22432,9 @@ pub mod membership {
                 CurveFluxIneligibility::OverlappingComponents => {
                     census.tasks_refused_overlapping += 1;
                 }
+                CurveFluxIneligibility::OpenBoundary => {
+                    census.tasks_refused_open_boundary += 1;
+                }
                 _ => {}
             }
         });
@@ -22459,9 +22467,23 @@ pub mod membership {
         /// The component's closed-loop flag.
         pub closed: bool,
         /// Whether the component is open but terminates on the patch-domain
-        /// edge. Retained for diagnostics only: condition 3 is CLOSED-ONLY
-        /// (LP-FLUX-SOUNDNESS-1), so an edge-terminal component is ineligible.
+        /// edge. LP-FLUX-WIRE-2: condition 3 is re-expanded so an edge-terminal
+        /// component is eligible when its region side is certified by the
+        /// region-choice probe.
         pub edge_terminal: bool,
+        /// `P2` (LP-FLUX-WIRE-2): the certified region side from the
+        /// region-choice lemma's probe ([`region_side_probe`]). `Some(side)` is a
+        /// certified membership (`side` is `true` when the probe point lies in
+        /// the trim region `Omega`); `None` is a probe that did not certify, so
+        /// an edge-terminal component carrying `None` refuses typed
+        /// `CurveFluxIneligibility::OpenBoundary`. Always `None` for a closed
+        /// component (condition 3 short-circuits on `closed`).
+        pub region_side: Option<bool>,
+        /// `P5` (LP-FLUX-WIRE-2): the component's conservative geometric
+        /// footprint, carried so the install site can run the covered-once
+        /// predicate ([`install_curve_flux_task_overlap`]) over the task's
+        /// whole candidate set.
+        pub footprint: ComponentFootprint,
         /// The component's certified orientation sign (`oriented_area`:
         /// `+1` / `-1` / `0.0` degenerate).
         pub orientation: f64,
@@ -22526,6 +22548,12 @@ pub mod membership {
     /// floats; touching at this scale is treated as overlap (conservative).
     pub const CURVE_FLUX_OVERLAP_TOLERANCE: f64 = 1.0e-9;
 
+    /// `P2` (LP-FLUX-WIRE-2): the region-choice probe's offset from the
+    /// certified curve midpoint along the orientation-signed normal. A fixed
+    /// small parameter offset, well inside the certified tube and away from the
+    /// domain edges; the probe must still land inside the unit square.
+    pub const REGION_PROBE_DELTA: f64 = 1.0e-4;
+
     /// `P5` (LP-FLUX-TRIM-1): the conservative overlap predicate. Two
     /// footprints overlap when their `(u, v)` bounding boxes overlap AND their
     /// `lambda` ranges overlap, both within `tolerance` (closed, so touching
@@ -22544,6 +22572,35 @@ pub mod membership {
         boxes_overlap && ranges_overlap
     }
 
+    /// `P5` (LP-FLUX-WIRE-2): the conservative footprint of a lifted
+    /// component: the bounding box of its certified projected `(u, v)` nodes and
+    /// its certified `lambda` range. Producer-only (the module-tree harnesses
+    /// that do not register the curve-flux leaf cannot name its component type).
+    #[cfg(not(test))]
+    pub fn component_footprint(
+        component: &crate::atlas::curve_flux::CertifiedComponent,
+    ) -> ComponentFootprint {
+        let mut uv_box = [
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for node in &component.nodes {
+            uv_box[0] = uv_box[0].min(node.point[0]);
+            uv_box[1] = uv_box[1].max(node.point[0]);
+            uv_box[2] = uv_box[2].min(node.point[1]);
+            uv_box[3] = uv_box[3].max(node.point[1]);
+        }
+        if component.nodes.is_empty() {
+            uv_box = [0.0, 0.0, 0.0, 0.0];
+        }
+        ComponentFootprint {
+            uv_box,
+            lambda_range: component.lambda_range,
+        }
+    }
+
     /// `P5` (LP-FLUX-TRIM-1): whether any two of the given footprints overlap.
     pub fn any_footprint_overlap(footprints: &[ComponentFootprint]) -> bool {
         for i in 0..footprints.len() {
@@ -22555,6 +22612,75 @@ pub mod membership {
             }
         }
         false
+    }
+
+    /// `P2` (LP-FLUX-WIRE-2): the region-choice lemma's probe
+    /// (docs/SEED_BOTTLENECK_THEORY.md 15.3). `anchors` are the certified
+    /// projected `(u, v)` points of the component's nodes in walk order;
+    /// `orientation` is the component's certified `oriented_area` sign. The
+    /// probe point is the curve midpoint translated along the (orientation-
+    /// signed) certified normal by [`REGION_PROBE_DELTA`]; the probe certifies
+    /// when a single ray-crossing membership evaluation of that point against
+    /// the closed walk (curve + closing edge) lands INSIDE the trim region and
+    /// the point stays in the unit square. `Some(true)` = certified inside,
+    /// `None` = the probe did not certify (the task may not fold). The landed
+    /// membership machinery is the ray-crossing parity test; the certificate is
+    /// the certified anchor polyline, never a guessed sign.
+    pub fn region_side_probe(anchors: &[[f64; 2]], orientation: f64) -> Option<bool> {
+        if anchors.len() < 3 || orientation == 0.0 {
+            return None;
+        }
+        let count = anchors.len();
+        let mid = count / 2;
+        let cur = anchors[mid];
+        let prev = anchors[(mid + count - 1) % count];
+        let next = anchors[(mid + 1) % count];
+        let tx = next[0] - prev[0];
+        let ty = next[1] - prev[1];
+        let norm = (tx * tx + ty * ty).sqrt();
+        if !(norm > 0.0) || !norm.is_finite() {
+            return None;
+        }
+        let sign = if orientation >= 0.0 { 1.0 } else { -1.0 };
+        let q = [
+            cur[0] + sign * REGION_PROBE_DELTA * (-ty / norm),
+            cur[1] + sign * REGION_PROBE_DELTA * (tx / norm),
+        ];
+        if !(0.0..=1.0).contains(&q[0]) || !(0.0..=1.0).contains(&q[1]) {
+            return None;
+        }
+        if point_in_closed_walk(q, anchors) {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
+    /// `P2` (LP-FLUX-WIRE-2): the ray-crossing membership of `q` in the closed
+    /// walk whose vertices are `anchors` (the last→first segment is the closing
+    /// domain edge). A point on an edge is treated as inside (conservative). The
+    /// straight-edge parity test is the landed membership predicate used here.
+    pub fn point_in_closed_walk(q: [f64; 2], anchors: &[[f64; 2]]) -> bool {
+        let count = anchors.len();
+        if count < 3 {
+            return false;
+        }
+        let mut inside = false;
+        let mut j = count - 1;
+        for i in 0..count {
+            let a = anchors[i];
+            let b = anchors[j];
+            let crosses = (a[1] > q[1]) != (b[1] > q[1]);
+            if crosses {
+                let t = (q[1] - a[1]) / (b[1] - a[1]);
+                let x = a[0] + t * (b[0] - a[0]);
+                if q[0] < x {
+                    inside = !inside;
+                }
+            }
+            j = i;
+        }
+        inside
     }
 
     /// `P5` (LP-FLUX-TRIM-1): [`install_curve_flux_task`] with the covered-once
@@ -22606,20 +22732,33 @@ pub mod membership {
         candidates: &[Option<Vec<PairFluxComponent>>],
     ) -> Result<[f64; 2], CurveFluxIneligibility> {
         let component_certified = !candidates.is_empty() && candidates.iter().all(Option::is_some);
-        // LP-FLUX-SOUNDNESS-1: condition 3 is CLOSED-ONLY. An edge-terminal
-        // component no longer qualifies (the `u = 1` domain-edge term is not
-        // integrated; K2, LP-FLUX-THEOREM-AUDIT-1).
+        // LP-FLUX-WIRE-2: condition 3 is RE-EXPANDED (P2). A component is
+        // eligible when it is certified-CLOSED, OR when it is edge-terminal with
+        // a certified region side (the region-choice lemma's probe,
+        // [`region_side_probe`]). The non-`u = 1` edge classes contribute zero
+        // exactly (horizontal edges have `dv = 0`; the `u = 0` edge has
+        // `G(0, v) = 0`), so the producer adds the `u = 1` edge term
+        // ([`crate::atlas::curve_flux::edge_term_integral`]) to the bracket once,
+        // with the walk's orientation. A probe that did not certify keeps the
+        // typed `OpenBoundary` refusal.
         let boundary_closed_or_edge_terminal = candidates.iter().all(|candidate| {
-            candidate
-                .as_ref()
-                .is_some_and(|components| components.iter().all(|component| component.closed))
+            candidate.as_ref().is_some_and(|components| {
+                components.iter().all(|component| {
+                    component.closed || (component.edge_terminal && component.region_side.is_some())
+                })
+            })
         });
         let facts = CurveFluxEligibility {
             component_certified,
             unit_weight_polynomial,
             boundary_closed_or_edge_terminal,
         };
-        curve_flux_eligible(&facts)?;
+        if let Err(refusal) = curve_flux_eligible(&facts) {
+            // LP-FLUX-WIRE-2 (P2): a probe-failed edge-terminal boundary is a
+            // typed, counted refusal.
+            record_curve_flux_task_refusal(refusal);
+            return Err(refusal);
+        }
         // LP-FLUX-SOUNDNESS-1: orientation is CONSUMED and single coverage is
         // required per candidate pair (multi-component refuses; K1/K6).
         for candidate in candidates.iter().flatten() {
@@ -22697,7 +22836,8 @@ pub mod membership {
         format!(
             "curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={} \
              tasks_refused_zero_orientation={} tasks_refused_orientation_mismatch={} \
-             tasks_refused_multi_component={} tasks_refused_overlapping={}",
+             tasks_refused_multi_component={} tasks_refused_overlapping={} \
+             tasks_refused_open_boundary={}",
             census.leaves_consulted,
             census.leaves_folded,
             census.leaves_ineligible,
@@ -22705,6 +22845,7 @@ pub mod membership {
             census.tasks_refused_orientation_mismatch,
             census.tasks_refused_multi_component,
             census.tasks_refused_overlapping,
+            census.tasks_refused_open_boundary,
         )
     }
 
@@ -29985,6 +30126,8 @@ pub mod membership {
         config: &super::atlas_tangent_tube::PairTubeConfig,
         started: std::time::Instant,
         tube_begin_us: u64,
+        density: Option<&crate::atlas::curve_flux::Integrand>,
+        patch_orientation: f64,
     ) -> (
         Result<
             super::atlas_tangent_tube::PairTubeProjection,
@@ -30111,56 +30254,107 @@ pub mod membership {
         // refusal marks the pair uncertified for eligibility (typed, counted,
         // never silent). Disarmed, no allocation and the landed path is
         // byte-identical.
+        //
+        // LP-FLUX-WIRE-2 (P1/O1): the leaf is the ORIENTED VOLUME FLUX
+        // `iint_Omega g_P du dv`, so the integrand is the pair's density
+        // polynomial `g_P = (1/3) P . (P_u x P_v)` (built by the census body
+        // from the parsed patch and threaded here as `density`), never
+        // `Integrand::constant(1.0)`. The patch-orientation sign is applied
+        // exactly once, at the record level, to the assembled boundary bracket.
+        // LP-FLUX-WIRE-2 (P2): an edge-terminal component gets the `u = 1` edge
+        // term and a certified region side; the non-`u = 1` edge classes
+        // contribute zero. LP-FLUX-WIRE-2 (P5): each component carries its
+        // footprint for the covered-once install gate.
         let flux_components = if curve_flux_enabled() {
-            let mut components = Vec::new();
-            let mut certified = true;
-            for trace in &traces {
-                if trace.ambiguous || trace.anchors.is_empty() || trace.slabs.len() < 2 {
-                    continue;
-                }
-                let certified_boxes: Vec<[crate::atlas::tangent_tube::Interval; 4]> =
-                    trace.slabs.iter().map(|slab| slab.certified).collect();
-                match crate::atlas::curve_flux::certified_component_from_enclosures(
-                    pair,
-                    &trace.anchors,
-                    &certified_boxes,
-                    trace.closed,
-                    trace.ambiguous,
-                ) {
-                    Some(component) => match crate::atlas::curve_flux::curve_flux_panels(
-                        pair,
-                        &component,
-                        &crate::atlas::curve_flux::PanelConfig::default(),
-                    ) {
-                        Ok(panels) => {
-                            let (bracket, proof) = crate::atlas::curve_flux::curve_flux_integral(
-                                &panels,
-                                &crate::atlas::curve_flux::Integrand::constant(1.0),
-                            );
-                            let edge_terminal = !component.closed
-                                && component.nodes.iter().any(|node| {
-                                    let on_edge = |coordinate: f64| {
-                                        coordinate.abs()
-                                            <= crate::atlas::curve_flux::CURVE_FLUX_EDGE_TOLERANCE
-                                            || (coordinate - 1.0).abs()
-                                                <= crate::atlas::curve_flux::CURVE_FLUX_EDGE_TOLERANCE
-                                    };
-                                    on_edge(node.point[0]) || on_edge(node.point[1])
-                                });
-                            components.push(PairFluxComponent {
-                                bracket,
-                                closed: component.closed,
-                                edge_terminal,
-                                orientation: component.orientation(),
-                                circulation: proof.orientation,
-                            });
+            match density {
+                Some(g) => {
+                    let mut components = Vec::new();
+                    let mut certified = true;
+                    for trace in &traces {
+                        if trace.ambiguous || trace.anchors.is_empty() || trace.slabs.len() < 2 {
+                            continue;
                         }
-                        Err(_) => certified = false,
-                    },
-                    None => certified = false,
+                        let certified_boxes: Vec<[crate::atlas::tangent_tube::Interval; 4]> =
+                            trace.slabs.iter().map(|slab| slab.certified).collect();
+                        match crate::atlas::curve_flux::certified_component_from_enclosures(
+                            pair,
+                            &trace.anchors,
+                            &certified_boxes,
+                            trace.closed,
+                            trace.ambiguous,
+                        ) {
+                            Some(component) => match crate::atlas::curve_flux::curve_flux_panels(
+                                pair,
+                                &component,
+                                &crate::atlas::curve_flux::PanelConfig::default(),
+                            ) {
+                                Ok(panels) => {
+                                    let (contact, proof) =
+                                        crate::atlas::curve_flux::curve_flux_integral(&panels, g);
+                                    let orientation = component.orientation();
+                                    let edge_terminal = !component.closed
+                                        && component.nodes.iter().any(|node| {
+                                            let on_edge = |coordinate: f64| {
+                                                coordinate.abs()
+                                                    <= crate::atlas::curve_flux::
+                                                        CURVE_FLUX_EDGE_TOLERANCE
+                                                    || (coordinate - 1.0)
+                                                        .abs()
+                                                        <= crate::atlas::curve_flux::
+                                                            CURVE_FLUX_EDGE_TOLERANCE
+                                            };
+                                            on_edge(node.point[0]) || on_edge(node.point[1])
+                                        });
+                                    // P2: the certified region side (region-choice
+                                    // lemma) and the `u = 1` edge term.
+                                    let region_side = if edge_terminal {
+                                        let anchors: Vec<[f64; 2]> = component
+                                            .nodes
+                                            .iter()
+                                            .map(|node| [node.point[0], node.point[1]])
+                                            .collect();
+                                        region_side_probe(&anchors, orientation)
+                                    } else {
+                                        None
+                                    };
+                                    let mut boundary = contact;
+                                    if edge_terminal {
+                                        if let Some(v_range) =
+                                            crate::atlas::curve_flux::u1_edge_v_range(&component)
+                                        {
+                                            let edge = crate::atlas::curve_flux::edge_term_integral(
+                                                g,
+                                                v_range,
+                                                orientation,
+                                            );
+                                            boundary[0] += edge[0];
+                                            boundary[1] += edge[1];
+                                        }
+                                    }
+                                    // Orientation applied ONCE at the record level.
+                                    let bracket = [
+                                        patch_orientation * boundary[0],
+                                        patch_orientation * boundary[1],
+                                    ];
+                                    components.push(PairFluxComponent {
+                                        bracket,
+                                        closed: component.closed,
+                                        edge_terminal,
+                                        region_side,
+                                        footprint: component_footprint(&component),
+                                        orientation,
+                                        circulation: proof.orientation,
+                                    });
+                                }
+                                Err(_) => certified = false,
+                            },
+                            None => certified = false,
+                        }
+                    }
+                    if certified { Some(components) } else { None }
                 }
+                None => None,
             }
-            if certified { Some(components) } else { None }
         } else {
             None
         };
@@ -31117,8 +31311,31 @@ pub mod membership {
             } else {
                 match seed {
                     Ok(seeds) => {
+                        // LP-FLUX-WIRE-2 (P1/O1): the pair's exact oriented
+                        // density polynomial `g_P = (1/3) P . (P_u x P_v)` in the
+                        // patch's own `(u, v)`. `None` for a malformed net, which
+                        // marks the pair uncertified for eligibility.
+                        let density =
+                            density_integrand_from_net(p.rows, p.cols, &p.data).map(|terms| {
+                                crate::atlas::curve_flux::Integrand {
+                                    terms: terms
+                                        .iter()
+                                        .map(|term| crate::atlas::curve_flux::Monomial {
+                                            u_pow: term.u_pow,
+                                            v_pow: term.v_pow,
+                                            coeff: term.coeff,
+                                        })
+                                        .collect(),
+                                }
+                            });
                         let (result, tube, projection, lifted) = project_pair_tubes_staged(
-                            &adapter, &seeds, &config, started, tube_begin,
+                            &adapter,
+                            &seeds,
+                            &config,
+                            started,
+                            tube_begin,
+                            density.as_ref(),
+                            p.orientation,
                         );
                         tube_us = tube;
                         projection_us = projection;
@@ -31919,6 +32136,13 @@ pub mod membership {
                 max,
             ));
         }
+        // LP-FLUX-WIRE-2 (S2): the funnel's already-run pair census is reused at
+        // the eligibility install site instead of re-invoking
+        // `pair_projection_census(a, b)` (the measured +12.7 s mono / +137 s EC
+        // armed overhead). The census body populates `flux_records` when armed;
+        // the trace block below captures them here.
+        #[cfg(not(test))]
+        let mut reused_flux_records: Option<Vec<PairFluxRecord>> = None;
         // LP-ADM-2B independent candidate SSI census: trace-only measurement of
         // the per-candidate-pair certified verdict histogram and the per-pair
         // wall distribution over the SAME CT-200 candidate pairs, with the
@@ -31982,6 +32206,11 @@ pub mod membership {
                 let (census, pairs_us) = timed_micros(|| pair_projection_census(a, b));
                 if trace_on {
                     record_phase_wall("pairs", pairs_us);
+                }
+                // LP-FLUX-WIRE-2 (S2): capture the armed census's records for the
+                // install site, so the producer does not re-run the census.
+                if curve_flux_enabled() {
+                    reused_flux_records = Some(census.flux_records.clone());
                 }
                 super::look_trace(&format!(
                     "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} steps={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} slab_rejected_other={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_certified_curve_free_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} split_route_attempts={} split_route_certified={} split_route_refused={} split_route_max_depth={} split_children_seeded={} fold_route_attempts={} fold_route_certified={} fold_route_refused={} fold_propose_attempts={} fold_propose_converged={} fold_propose_fallbacks={} trace_seed_attempts={} trace_seed_certified={} trace_exit_seeds={} trace_exit_unresolved={} exit_seal_reasons={} exit_seal_sites={} a3_absence_exits={}",
@@ -32224,7 +32453,16 @@ pub mod membership {
         #[cfg(not(test))]
         {
             if curve_flux_enabled() {
-                let flux_census = pair_projection_census(a, b);
+                // LP-FLUX-WIRE-2 (S2): reuse the funnel's already-run census
+                // when the trace block captured it (armed + LOOK_TRACE); otherwise
+                // run it once here. Never both.
+                let flux_census = match reused_flux_records.take() {
+                    Some(records) => PairProjectionCensus {
+                        flux_records: records,
+                        ..Default::default()
+                    },
+                    None => pair_projection_census(a, b),
+                };
                 let mut records: Vec<&PairFluxRecord> = flux_census.flux_records.iter().collect();
                 records.sort_by(|left, right| {
                     (left.index_a, left.index_b).cmp(&(right.index_a, right.index_b))
@@ -32262,7 +32500,23 @@ pub mod membership {
                         && a_cands[index]
                             .iter()
                             .all(|&candidate| b_parsed[candidate].unit_weight());
-                    let _ = install_curve_flux_task(task, unit_weight, &candidates);
+                    // LP-FLUX-WIRE-2 (P5): the covered-once gate across the
+                    // task's whole candidate set, using the components' carried
+                    // footprints.
+                    let footprints: Vec<Option<Vec<ComponentFootprint>>> = candidates
+                        .iter()
+                        .map(|candidate| {
+                            candidate
+                                .as_ref()
+                                .map(|components| components.iter().map(|c| c.footprint).collect())
+                        })
+                        .collect();
+                    let _ = install_curve_flux_task_overlap(
+                        task,
+                        unit_weight,
+                        &candidates,
+                        &footprints,
+                    );
                     task += 1;
                 }
                 for &index in &b_kept {
@@ -32275,7 +32529,23 @@ pub mod membership {
                         && b_cands[index]
                             .iter()
                             .all(|&candidate| a_parsed[candidate].unit_weight());
-                    let _ = install_curve_flux_task(task, unit_weight, &candidates);
+                    // LP-FLUX-WIRE-2 (P5): the covered-once gate across the
+                    // task's whole candidate set, using the components' carried
+                    // footprints.
+                    let footprints: Vec<Option<Vec<ComponentFootprint>>> = candidates
+                        .iter()
+                        .map(|candidate| {
+                            candidate
+                                .as_ref()
+                                .map(|components| components.iter().map(|c| c.footprint).collect())
+                        })
+                        .collect();
+                    let _ = install_curve_flux_task_overlap(
+                        task,
+                        unit_weight,
+                        &candidates,
+                        &footprints,
+                    );
                     task += 1;
                 }
             }

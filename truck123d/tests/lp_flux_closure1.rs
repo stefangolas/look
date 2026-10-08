@@ -92,9 +92,9 @@ use atlas::tangent_tube::{
 };
 
 use bd_bridge::membership::{
-    BooleanVolumeCertificate, BooleanVolumeOptions, CurveFluxCensus, CurveFluxIneligibility,
-    PairFluxComponent, certify_boolean_volume, curve_flux_census, install_curve_flux_task,
-    reset_curve_flux_door, set_curve_flux_enabled,
+    BooleanVolumeCertificate, BooleanVolumeOptions, ComponentFootprint, CurveFluxCensus,
+    CurveFluxIneligibility, PairFluxComponent, certify_boolean_volume, curve_flux_census,
+    install_curve_flux_task, reset_curve_flux_door, set_curve_flux_enabled,
 };
 use python::binding::VolumeRow;
 
@@ -344,11 +344,20 @@ fn certificate_bits(c: &BooleanVolumeCertificate) -> [u64; 8] {
     ]
 }
 
+fn default_footprint() -> ComponentFootprint {
+    ComponentFootprint {
+        uv_box: [0.0, 1.0, 0.0, 1.0],
+        lambda_range: [0.0, 1.0],
+    }
+}
+
 fn eligibility_component(closed: bool) -> PairFluxComponent {
     PairFluxComponent {
         bracket: [0.0, 0.0],
         closed,
         edge_terminal: false,
+        region_side: None,
+        footprint: default_footprint(),
         orientation: 1.0,
         circulation: 1.0,
     }

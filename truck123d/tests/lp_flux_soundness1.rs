@@ -7,7 +7,9 @@
 //! with no single-coverage proof, and used an unguarded length constant. This
 //! suite exercises the amendment:
 //!
-//! * (i)   an edge-terminal component refuses `OpenBoundary` (closed-only);
+//! * (i)   an edge-terminal component WITHOUT a certified region side refuses
+//!         `OpenBoundary` (LP-FLUX-WIRE-2 P2: the arm is probe-gated, not
+//!         closed-only);
 //! * (ii)  an orientation-mismatched component refuses `OrientationMismatch`;
 //! * (iii) a zero-orientation component refuses `ZeroOrientation`;
 //! * (iv)  a two-component candidate pair refuses `MultiComponent`;
@@ -85,9 +87,9 @@ use atlas::curve_flux::{
 use atlas::tangent_tube::{Slab, TraceOutcome};
 
 use bd_bridge::membership::{
-    BooleanVolumeCertificate, BooleanVolumeOptions, CurveFluxCensus, CurveFluxIneligibility,
-    PairFluxComponent, certify_boolean_volume, curve_flux_census, install_curve_flux_task,
-    reset_curve_flux_door, set_curve_flux_enabled,
+    BooleanVolumeCertificate, BooleanVolumeOptions, ComponentFootprint, CurveFluxCensus,
+    CurveFluxIneligibility, PairFluxComponent, certify_boolean_volume, curve_flux_census,
+    install_curve_flux_task, reset_curve_flux_door, set_curve_flux_enabled,
 };
 use python::binding::VolumeRow;
 
@@ -323,36 +325,73 @@ fn certificate_bits(c: &BooleanVolumeCertificate) -> [u64; 8] {
     ]
 }
 
+fn default_footprint() -> ComponentFootprint {
+    ComponentFootprint {
+        uv_box: [0.0, 1.0, 0.0, 1.0],
+        lambda_range: [0.0, 1.0],
+    }
+}
+
 fn component_of(facts: ([f64; 2], bool, bool, f64, f64)) -> PairFluxComponent {
     PairFluxComponent {
         bracket: facts.0,
         closed: facts.1,
         edge_terminal: facts.2,
+        region_side: None,
+        footprint: default_footprint(),
         orientation: facts.3,
         circulation: facts.4,
     }
 }
 
 // ---------------------------------------------------------------------------
-// (i) edge-terminal is no longer eligible (closed-only).
+// (i) edge-terminal is probe-gated (LP-FLUX-WIRE-2 P2 re-expansion).
 // ---------------------------------------------------------------------------
 
 #[test]
-fn edge_terminal_component_refuses_closed_only() {
+fn edge_terminal_component_refuses_without_a_certified_region_side() {
+    // LP-FLUX-WIRE-2: the positive edge-terminal arm needs a certified region
+    // side (the region-choice probe). Without it, the typed OpenBoundary refusal
+    // stands.
     reset_curve_flux_door();
     set_curve_flux_enabled(Some(true));
     let component = PairFluxComponent {
         bracket: [0.0, 0.0],
         closed: false,
         edge_terminal: true,
+        region_side: None,
+        footprint: default_footprint(),
         orientation: 1.0,
         circulation: 1.0,
     };
     let refusal = install_curve_flux_task(0, true, &[Some(vec![component])])
-        .expect_err("an edge-terminal component is not certified-closed");
+        .expect_err("an edge-terminal component without a certified region side refuses");
     assert_eq!(refusal, CurveFluxIneligibility::OpenBoundary);
     assert_eq!(refusal.code(), "open_boundary");
     assert_eq!(curve_flux_census().leaves_folded, 0);
+    set_curve_flux_enabled(None);
+    reset_curve_flux_door();
+}
+
+#[test]
+fn edge_terminal_component_with_region_side_installs() {
+    // LP-FLUX-WIRE-2 P2: with a certified region side the edge-terminal arm is
+    // eligible (the producer has already folded the u = 1 edge term into the
+    // bracket).
+    reset_curve_flux_door();
+    set_curve_flux_enabled(Some(true));
+    let component = PairFluxComponent {
+        bracket: [0.25, 0.25],
+        closed: false,
+        edge_terminal: true,
+        region_side: Some(true),
+        footprint: default_footprint(),
+        orientation: 1.0,
+        circulation: 1.0,
+    };
+    let installed = install_curve_flux_task(0, true, &[Some(vec![component])])
+        .expect("a probe-certified edge-terminal component is eligible");
+    assert_eq!(installed, [0.25, 0.25]);
     set_curve_flux_enabled(None);
     reset_curve_flux_door();
 }
@@ -369,6 +408,8 @@ fn orientation_mismatch_refuses() {
         bracket: [0.0, 0.0],
         closed: true,
         edge_terminal: false,
+        region_side: None,
+        footprint: default_footprint(),
         orientation: 1.0,
         circulation: -1.0,
     };
@@ -393,6 +434,8 @@ fn zero_orientation_refuses() {
         bracket: [0.0, 0.0],
         closed: true,
         edge_terminal: false,
+        region_side: None,
+        footprint: default_footprint(),
         orientation: 0.0,
         circulation: 1.0,
     };
@@ -417,6 +460,8 @@ fn two_components_on_one_pair_refuse() {
         bracket: [0.5, 0.5],
         closed: true,
         edge_terminal: false,
+        region_side: None,
+        footprint: default_footprint(),
         orientation: 1.0,
         circulation: 1.0,
     };
@@ -424,6 +469,8 @@ fn two_components_on_one_pair_refuse() {
         bracket: [0.25, 0.25],
         closed: true,
         edge_terminal: false,
+        region_side: None,
+        footprint: default_footprint(),
         orientation: -1.0,
         circulation: -1.0,
     };

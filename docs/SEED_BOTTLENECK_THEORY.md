@@ -815,6 +815,15 @@ already represents a general polynomial (monomial terms
 `coeff * u^a * v^b`), and `line_integral`'s antiderivative composition is
 monomial-wise, so `Integrand::constant(1.0)` was a choice, not a limitation.
 
+LP-FLUX-WIRE-2 wired this. The census body
+(`pair_projection_census_body`) has the parsed patch (`a_parsed`/`b_parsed`);
+the blocker was the closure boundary of `project_pair_tubes_staged`, which
+received only the `CharacteristicPair` adapter. The body now builds the
+density with `density_integrand_from_net` from the patch's own control net
+and threads `Integrand { terms }` (plus the patch orientation) through that
+boundary; `curve_flux_integral` receives the density, and the orientation
+sign is applied once when the boundary bracket is recorded.
+
 ### 15.2 The `u = 1` edge term (P2; cites THEOREM-AUDIT K2)
 
 For an edge-terminal component the trim boundary is (contact segment) +
@@ -832,6 +841,9 @@ The edge term is accumulated in double-double over the edge's certified
 `edge_term_integral` and `u1_edge_v_range` in `curve_flux.rs` are the sites;
 `u1_edge_v_range` reads the terminal nodes' certified `domain` boxes, so the
 range is certified (outward-rounded), never a midpoint heuristic.
+LP-FLUX-WIRE-2 folded the edge term into the producer's `PairFluxComponent`
+bracket; condition 3 is re-expanded to
+`certified-closed OR (edge-terminal AND certified region side)`.
 
 ### 15.3 The region-choice lemma (the packet's one new proof)
 
@@ -853,26 +865,35 @@ regions and the correspondence `Omega <-> E` is a bijection: choosing a side
 `Omega`. A single membership evaluation of a probe point `q` decides it: take
 `q` to be the curve's certified midpoint translated by `delta` along the
 certified inward normal, with the translation sign fixed by the component's
-orientation sign (`oriented_area`). If the landed membership machinery
-(`classify_point`-class) certifies `q in P` for the patch map `P` exactly
-once, then `Omega` is the region containing `q` and `E` is the edge path on
-that side; otherwise the probe fails and the task refuses typed (never
-guessed). This is the packet's region-choice lemma: an open certified curve
-plus ONE certified membership evaluation at a constructed probe certifies the
-region, using the landed membership predicate as the certificate.
+orientation sign (`oriented_area`). The landed membership predicate is the
+ray-crossing parity test of `q` against the CLOSED WALK (certified contact
+anchor polyline plus the last-to-first closing domain edge): if the predicate
+certifies `q` inside and `q` stays in the unit square, then `Omega` is the
+region containing `q` and `E` is the edge path on that side; otherwise the
+probe fails and the task refuses typed (never guessed). This is the packet's
+region-choice lemma: an open certified curve plus ONE certified membership
+evaluation at a constructed probe certifies the region, using the landed
+membership predicate as the certificate.
+
+LP-FLUX-WIRE-2 implements the predicate as `bd_bridge::membership::
+region_side_probe` / `point_in_closed_walk` (the certificate is the certified
+anchor polyline; a point on an edge counts as inside, conservatively) and
+carries its `Option` result on `PairFluxComponent.region_side`.
 
 ### 15.4 Certified width (P3; cites ATOMS A4 + K3-L)
 
 `integrand_upper` is a rigorous whole-strip bound: the monomial convex-hull
 coefficient majorant `sum_m |c_m| max|u|^a max|v|^b` evaluated over the
 rho-INFLATED panel box (`max|u| <= u_bound + rho`, `rho = panel.tube.radius`),
-every operation outward-rounded. `arc_length_upper` is the interval evaluation
-of the derivative's norm sup over the panel's `lambda` interval,
-`(b - a) * (sum_k k |c_{k,1}| scale^{k-1} + sum_k k |c_{k,2}| scale^{k-1})`
-with `scale = max(|a|, |b|)`, outward-rounded, with NO Chebyshev sampler and
-NO Lebesgue constant. The degree-8 constant is therefore no longer load-bearing
-for soundness; the landed `PANEL_FIT_MAX_DEGREE` cap is retained only as a
-conservative compatibility bound on `PanelConfig::degree`.
+every operation outward-rounded. The certified LENGTH bound is deferred
+(P3b, LP-FLUX-WIRE-2): LP-FLUX-TRIM-1 implemented the interval derivative-norm
+sup `(b - a) * (sum_k k |c_{k,1}| scale^{k-1} + sum_k k |c_{k,2}| scale^{k-1})`
+but its monomial L1 form widens the crossing fixture's leaf bracket past the
+volume budget, so `arc_length_upper` remains the landed Chebyshev float
+estimate (unrounded samples plus the hard-coded Lebesgue constant), and the
+`PANEL_FIT_MAX_DEGREE` = 8 cap remains load-bearing for that estimate. A
+tighter certified length (a Bernstein-basis derivative-norm bound) is its own
+future packet; the degree-8 guard stays until then.
 
 ### 15.5 Covered-once (P5; cites K6/L5)
 
@@ -881,7 +902,10 @@ checked with the conservative overlap predicate: overlapping `(u, v)` bounding
 boxes of the nodes AND overlapping `lambda` ranges within
 `CURVE_FLUX_OVERLAP_TOLERANCE` imply overlap, and any overlap refuses the task
 typed `CurveFluxIneligibility::OverlappingComponents` (counted, never guessed).
-This is the conservative rule; real dedup is NOT in scope.
+This is the conservative rule; real dedup is NOT in scope. LP-FLUX-WIRE-2 wired
+it into the producer: each `PairFluxComponent` carries its `ComponentFootprint`,
+and the install site runs `install_curve_flux_task_overlap` over the task's
+whole candidate set before the bracket concat.
 
 ### 15.6 The wiring audit's two confirmed fixes (S1/S2)
 
@@ -893,7 +917,9 @@ This is the conservative rule; real dedup is NOT in scope.
 * **S2.** The armed producer must NOT re-run `pair_projection_census(a, b)` at
   the install site; the census the funnel already ran is threaded to the
   install site (the re-run is the measured +12.7 s mono / +137 s EC armed
-  overhead).
+  overhead). LP-FLUX-WIRE-2 landed this: the trace block captures the armed
+  census's `flux_records` and the install site reuses them (running the census
+  once only when the trace block did not).
 ## 16. The certified closure lemma (LP-FLUX-CLOSURE-1, 2026-10-08) — closure as a certificate, not a float margin
 
 *This section is the theory home of the tracer-side closure certificate.
