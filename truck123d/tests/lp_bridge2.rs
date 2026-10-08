@@ -312,11 +312,13 @@ fn run_crossing() -> (BooleanVolumeCertificate, CurveFluxCensus) {
     (certificate, census)
 }
 
-fn component_of(facts: ([f64; 2], bool, bool)) -> PairFluxComponent {
+fn component_of(facts: ([f64; 2], bool, bool, f64, f64)) -> PairFluxComponent {
     PairFluxComponent {
         bracket: facts.0,
         closed: facts.1,
         edge_terminal: facts.2,
+        orientation: facts.3,
+        circulation: facts.4,
     }
 }
 
@@ -369,7 +371,7 @@ fn separated_candidate(certificate: NoContactCertificate) -> Option<Vec<PairFlux
     no_contact_flux_record(0, 1).components
 }
 
-fn model_contact() -> ([f64; 2], bool, bool) {
+fn model_contact() -> ([f64; 2], bool, bool, f64, f64) {
     let pair = CirclePair::model();
     let trace = trace_circle(&pair, 48, true);
     curve_flux_component_facts(&pair, &trace).expect("the model component facts certify")

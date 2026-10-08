@@ -685,3 +685,101 @@ certified-regular rank-3 points - a float-representation defect, not
 tangency (session 70, discovery 1). The certification floor is now
 `~1e-30`: below it, a pair still refusing is a genuine
 rank-deficient (kind-3) typed residual, not an arithmetic artifact.
+
+## 14. The certified curve-flux theorem, AS LANDED (2026-10-06; amendment LP-FLUX-SOUNDNESS-1, evidence LP-FLUX-THEOREM-AUDIT-1)
+
+*This section is the theory home of the landed curve-flux core
+(`truck123d/src/atlas/curve_flux.rs`) and its eligibility bridge
+(`truck123d/src/bd_bridge.rs`). It states what the landed code actually
+certifies, and names the open cells that block the fold from re-opening.
+The audit (LP-FLUX-THEOREM-AUDIT-1, 22 verdicts) is the evidence; this
+section is the anchor for the packets that close the open cells.*
+
+### 14.1 The Green reduction
+
+Green's theorem in patch parameter space gives
+
+```text
+iint_Omega g du dv = oint_{dOmega} G dv,   G(u, v) = int_0^u g(s, v) ds,
+```
+
+because `d(G dv) = g du dv`. The derivation is line-by-line correct and
+the base point of `G` is immaterial on a CLOSED boundary (changing it
+adds `oint phi(v) dv = 0`). The landed `line_integral` builds the
+antiderivative `c/(a+1) u^{a+1} v^b`, composes
+`G(u(lambda), v(lambda)) v'(lambda)`, and integrates monomials via
+`(b^p - a^p)/p`: exactly `oint G dv`.
+
+### 14.2 Eligibility is CLOSED-ONLY
+
+`dOmega` is the contact arcs PLUS the patch domain-edge segments. `G dv`
+vanishes on the horizontal edges (`dv = 0`) and on `u = 0`
+(`G(0, v) = 0`), but NOT on a vertical edge at `u != 0` - in particular
+`u = 1`, whose term `int_0^1 G(1, v) dv` is integrated nowhere. The
+landed eligibility rule therefore admits ONLY certified-CLOSED
+components (the `boundary_closed_or_edge_terminal` field narrowed to mean
+certified-closed; an edge-terminal component refuses typed
+`CurveFluxIneligibility::OpenBoundary`). The concrete counterexample from
+the audit: `g = 1`, `G = u`, `Omega = [0,1] x [0, 1/2]` with the contact
+the horizontal top edge; the contact integral is `0` but the true value
+`1/2` lives entirely on the dropped `u = 1` edge.
+
+### 14.3 The strip bound and the degree guard
+
+The curve-to-panel swap is bounded by Stokes on the strip,
+
+```text
+| oint_c G dv - oint_c~ G dv | <= sup|g| * strip_area(c, c~),
+```
+
+with `strip_area` majorized by `sum_i (2 L_i rho_i + pi rho_i^2)` and
+`swap_bound = next_up(sup_g * strip_area)`; the bracket is outward. The
+landed `arc_length_upper` samples the derivative at Chebyshev nodes and
+multiplies a hard-coded Lebesgue constant asserted safe only up to degree
+`PANEL_FIT_MAX_DEGREE` = 8; a panel request above that degree refuses
+typed `TubeRefusal::PanelFit` rather than applying an unguarded constant.
+`PanelConfig::default()` is degree 3, so production is unaffected.
+
+### 14.4 The orientation contract
+
+Each component carries a certified `oriented_area` sign (`+1` / `-1` /
+`0.0` degenerate). The consumer requires BOTH that the sign be nonzero
+AND that the panel line integral's circulation sign match it; a
+zero-orientation component refuses typed
+`CurveFluxIneligibility::ZeroOrientation`, and a sign disagreement
+refuses typed `CurveFluxIneligibility::OrientationMismatch`. Single
+coverage (a point covered exactly once) is the K6 open cell below; until
+it lands, a candidate pair carrying 2+ components refuses typed
+`CurveFluxIneligibility::MultiComponent`.
+
+### 14.5 The NAMED OPEN CELLS and the three re-opening prerequisites
+
+The landed fold is sound-by-construction: on real rows it refuses (typed
+and counted) rather than folding a wrong number. The fold re-opens ONLY
+when all THREE of the following land as their own booked packets; it is
+never re-opened by loosening the refusals above.
+
+1. **The domain-edge term (K2).** Integrate `oint G dv` over the
+   vertical patch-domain edges (notably `u = 1`), so edge-terminal
+   boundaries become certified and the closed-only restriction lifts.
+2. **The multi-seed overlap / dedup analysis (K6).** Prove single
+   coverage of the contact curve before a pair may sum 2+ components;
+   the current over-refusal of genuinely disjoint multi-piece boundaries
+   is the honest price.
+3. **A certified `sup|g|` AND a certified length bound (A4 / K3-L,
+   LP-AUDIT-ATOMS-1).** The landed `integrand_upper` is a monomial
+   majorant over the NOMINAL panel box, not a rho-inflated whole-strip
+   bound rounded once, and the Stokes swap consumes it, so bracket widths
+   can be UNDER-reported even on closed components; the landed
+   `arc_length_upper` is a float estimate (unrounded samples, hard-coded
+   constant). Both must become certified before the fold may re-open.
+
+### 14.6 The honesty contract (K5)
+
+The line integral is NOT an exact-real computation. The double-double
+accumulation is exact to its low-word rounding, and the reported error
+bounds only that accumulation; the panel-node composition (`G`, `v'`,
+the closed-form monomial differences) is plain `f64` and is NOT in the
+error term. The module doc of `curve_flux.rs` states this as a
+declared-approximation contract (the SWEEP-RESAMPLE-1 pattern), replacing
+the earlier "EXACT polynomial integration" claim.
