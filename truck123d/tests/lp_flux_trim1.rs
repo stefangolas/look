@@ -102,6 +102,11 @@ fn closed_component(bracket: [f64; 2]) -> PairFluxComponent {
         bracket,
         closed: true,
         edge_terminal: false,
+        region_side: None,
+        footprint: ComponentFootprint {
+            uv_box: [0.0, 1.0, 0.0, 1.0],
+            lambda_range: [0.0, 1.0],
+        },
         orientation: 1.0,
         circulation: 1.0,
     }

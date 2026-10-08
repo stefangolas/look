@@ -89,9 +89,9 @@ use atlas::curve_flux::{certified_component_from_trace, curve_flux_component_fac
 use atlas::tangent_tube::{Slab, TraceOutcome};
 
 use bd_bridge::membership::{
-    BooleanVolumeCertificate, BooleanVolumeOptions, CurveFluxCensus, CurveFluxIneligibility,
-    PairFluxComponent, certify_boolean_volume, curve_flux_census, install_curve_flux_task,
-    no_contact_flux_record, reset_curve_flux_door, set_curve_flux_enabled,
+    BooleanVolumeCertificate, BooleanVolumeOptions, ComponentFootprint, CurveFluxCensus,
+    CurveFluxIneligibility, PairFluxComponent, certify_boolean_volume, curve_flux_census,
+    install_curve_flux_task, no_contact_flux_record, reset_curve_flux_door, set_curve_flux_enabled,
 };
 use python::binding::VolumeRow;
 
@@ -312,11 +312,20 @@ fn run_crossing() -> (BooleanVolumeCertificate, CurveFluxCensus) {
     (certificate, census)
 }
 
+fn default_footprint() -> ComponentFootprint {
+    ComponentFootprint {
+        uv_box: [0.0, 1.0, 0.0, 1.0],
+        lambda_range: [0.0, 1.0],
+    }
+}
+
 fn component_of(facts: ([f64; 2], bool, bool, f64, f64)) -> PairFluxComponent {
     PairFluxComponent {
         bracket: facts.0,
         closed: facts.1,
         edge_terminal: facts.2,
+        region_side: None,
+        footprint: default_footprint(),
         orientation: facts.3,
         circulation: facts.4,
     }
