@@ -48,15 +48,29 @@ discovered.
    census: thread the merged census (or its flux_records) to the
    install site instead of re-invoking.
 5. **The mandated-suite contract updates (THE point of this
-   packet's write allow).** `lp_bridge1.rs` / `lp_bridge2.rs` /
-   `lp_flux_soundness1.rs` pin the OLD contract (PairFluxComponent
-   struct literals, closed-only condition 3, no region_side). Update
-   them to the NEW contract: struct literals gain the new fields,
-   condition-3 assertions flip to the re-expanded rule, and each
-   changed assertion gets a one-line comment citing this packet.
-   These are contract updates, not gate-loosening: the edge-terminal
-   arm goes from REFUSED to certified-probe-gated, and the refusal
-   fixtures for probe-failure/overlap stay refusals.
+   packet's write allow).** The FULL pin set, enumerated mechanically
+   (`grep -rl 'PairFluxComponent {' truck123d/tests`, per the first
+   attempt's SPEC_GAP stop — 16 sites across FIVE suites):
+   `lp_bridge1.rs` (3), `lp_bridge2.rs` (2), `lp_flux_closure1.rs`
+   (2), `lp_flux_soundness1.rs` (7), `lp_flux_trim1.rs` (2). ALL
+   FIVE are in write_allow. Update them to the NEW contract: struct
+   literals gain the new fields, condition-3 assertions flip to the
+   re-expanded rule, and each changed assertion gets a one-line
+   comment citing this packet. These are contract updates, not
+   gate-loosening: the edge-terminal arm goes from REFUSED to
+   certified-probe-gated, and the refusal fixtures for
+   probe-failure/overlap stay refusals.
+6. **The O1 fixture's reachability, decided honestly (the first
+   attempt's second stop condition).** The producer is
+   `cfg(not(test))`; a true producer-vs-straddle end-to-end fixture
+   is NOT worker-testable. Therefore: the worker's fixture (i) is
+   the HELPER-LEVEL identity (`density_integrand_from_net`'s
+   bracket == the straddle path's certified bracket for the same
+   constructed task input); the END-TO-END producer-vs-straddle
+   agreement is the ORCHESTRATOR's armed census read (the
+   bracket-agreement check is already in the validation section) —
+   it is the authoritative O1 verification and is recorded as such
+   in the ledger.
 6. **P3b stays deferred (recorded, not forgotten).** The certified
    length bound's monomial L1 form widens brackets past the volume
    budget (TRIM-1's finding). The degree-8 guard stays. A tighter
@@ -109,6 +123,8 @@ write_allow:
   - truck123d/tests/lp_bridge1.rs
   - truck123d/tests/lp_bridge2.rs
   - truck123d/tests/lp_flux_soundness1.rs
+  - truck123d/tests/lp_flux_trim1.rs
+  - truck123d/tests/lp_flux_closure1.rs
   - docs/SEED_BOTTLENECK_THEORY.md
   - probe_out/flux_wire2/
   - loop/results/LP-FLUX-WIRE-2.json
