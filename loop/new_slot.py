@@ -96,16 +96,26 @@ def main():
     # through. Session 50: the janitor is the FIRST response, not a manual
     # step - reclaim known-safe caches (never a live slot's target; the
     # process-scan detection is authoritative), then re-check, then refuse.
+    # Session 71: a --no-warm (class: survey) slot writes no target/ at all -
+    # its cost is the worktree checkout (~1-2 GB) - so the floor scales down
+    # to 3 GB instead of the warm-build floor. The 8 GB floor exists FOR the
+    # warm burst; gating a read-only survey on it blocks surveys on disk the
+    # slot will never use (paid 2026-10-08: three audit surveys held behind
+    # the floor while the machine sat above 7.5 GB).
+    effective_floor = args.min_free_gb
+    if args.no_warm and effective_floor > 3.0:
+        effective_floor = 3.0
     free_gb = shutil.disk_usage('C:\\').free / 2**30
-    if free_gb < args.min_free_gb:
+    if free_gb < effective_floor:
         jan = subprocess.run(
             [sys.executable, str(REPO_ROOT / 'loop' / 'janitor.py'),
-             'ensure', '--need', str(args.min_free_gb)],
+             'ensure', '--need', str(effective_floor)],
             capture_output=True, text=True)
         print(jan.stdout.strip() or jan.stderr.strip())
         free_gb = shutil.disk_usage('C:\\').free / 2**30
-    if free_gb < args.min_free_gb:
-        sys.exit(f"new_slot: {free_gb:.1f} GB free on C:, below the {args.min_free_gb:.1f} GB floor. "
+    if free_gb < effective_floor:
+        sys.exit(f"new_slot: {free_gb:.1f} GB free on C:, below the {effective_floor:.1f} GB floor "
+                 f"({'no-warm survey floor' if args.no_warm else 'warm-build floor'}). "
                   "Run the janitor (see docs §7.2) before creating or warming a slot.")
 
     # The branch a fresh or reset slot forks from. In normal use this is

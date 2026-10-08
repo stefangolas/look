@@ -945,9 +945,26 @@ def main():
         # slot the original order stands: reset-only guards liveness,
         # then new_slot re-forks the branch.
         fresh_slot = not os.path.isdir(slot_wt)
+        # Session 71: a class:survey packet never runs cargo - warm its slot
+        # with --no-warm (new_slot's own recommendation) so survey dispatches
+        # cost the worktree only and trip the 3 GB no-warm floor instead of
+        # the 8 GB warm-build floor (paid: three audit surveys held on the
+        # floor while the machine sat above 7.5 GB).
+        survey_class = False
+        try:
+            with open(pk, encoding="utf-8") as _fh:
+                for _line in _fh:
+                    if _line.strip().startswith("class:"):
+                        survey_class = "survey" in _line.split(":", 1)[1].lower()
+                        break
+        except OSError:
+            pass
+        ns_args = [sys.executable, os.path.join(ROOT, "loop", "new_slot.py"),
+                   "--slot", str(slot), "--branch", branch]
+        if survey_class:
+            ns_args.append("--no-warm")
         if fresh_slot:
-            ns = sh([sys.executable, os.path.join(ROOT, "loop", "new_slot.py"),
-                     "--slot", str(slot), "--branch", branch],
+            ns = sh(ns_args,
                     env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
             if ns.returncode != 0:
                 print(f"  {r['id']}: new_slot FAILED (fresh slot {slot}):\n"
@@ -965,8 +982,7 @@ def main():
             release_claim(r["id"])
             continue
         if not fresh_slot:
-            ns = sh([sys.executable, os.path.join(ROOT, "loop", "new_slot.py"),
-                     "--slot", slot, "--branch", branch],
+            ns = sh(ns_args,
                     env={**os.environ, "LOOK_SHARED_TARGET": shared_target})
             if ns.returncode != 0:
                 print(f"  {r['id']}: new_slot FAILED:\n{ns.stderr[-300:]}")

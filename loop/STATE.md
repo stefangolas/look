@@ -1015,3 +1015,17 @@ producer path had zero install telemetry (`let _ =` discards every
 verdict; census counters are thread-locals that never reach the run
 counters; the diag emits only on the success path - trap 13 again),
 and armed-but-zero-fold burns real wall (+12.7s mono, +137s EC).
+
+### HARNESS CHANGE (2026-10-08, session 71): survey slots no longer trip the warm-build disk floor
+
+dispatch_ready never passed new_slot's --no-warm, so class:survey
+dispatches (which never run cargo) were gated by the 8 GB floor sized
+for the ~2.5 GB warm-build burst - three audit surveys (LIFT, DOOR,
+SOUNDNESS) sat held while the machine sat at 7.5-8 GB free. Evidence
+that forced it: new_slot.py's own --no-warm help text ("warming costs
+~5.6 min and ~1 GB for nothing") plus the audit wave actually blocked.
+CHANGE: dispatch_ready parses the packet's class: and passes --no-warm
+for surveys; new_slot scales the floor to 3 GB for --no-warm slots
+(their cost is the worktree checkout, not a target/). The warm-build
+floor is unchanged for coding packets. Watched: the next survey
+dispatch must show "NOT warmed" in new_slot's output.
