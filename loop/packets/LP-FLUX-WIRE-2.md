@@ -119,7 +119,7 @@ read_allow:
   - loop/results/ATTRIB-36-SEED-UNRESOLVED.json
 tests_required: [truck123d/tests/lp_wire2.rs]
 anchors:
-  - {id: W1, min: 1, cmd: "grep -cE 'fn density_integrand_from_net' truck123d/src/atlas/curve_flux.rs"}
+  - {id: W1, min: 1, cmd: "grep -cE 'fn density_integrand_from_net' truck123d/src/bd_bridge.rs"}
   - {id: W2, min: 1, cmd: "grep -cE 'fn install_curve_flux_task' truck123d/src/bd_bridge.rs"}
   - {id: W3, min: 1, cmd: "grep -cE 'fn pair_projection_census_body' truck123d/src/bd_bridge.rs"}
   - {id: W4, min: 1, cmd: "grep -cE 'PANEL_FIT_MAX_DEGREE' truck123d/src/atlas/curve_flux.rs"}
