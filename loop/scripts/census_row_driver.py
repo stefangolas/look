@@ -46,7 +46,20 @@ DOOR = REPO / "corpus" / "ttc" / "door.py"
 CORPUS = REPO / "corpus" / "ttc"
 MANIFEST = CORPUS / "MANIFEST.json"
 
-WALL_CLOCK_KEYS = {"tube_us"}  # excluded from the bit-identity check by design
+WALL_CLOCK_KEYS = {
+    # the original pair-census wall key
+    "tube_us",
+    # LP-SCHED-TIMERS-1: the phase_wall_diag keys (wall-clock by construction;
+    # excluded from the bit-identity check).
+    "pairs_us",
+    "scheduler_us",
+    "membership_us",
+    "emit_us",
+    "cover_us",
+    "queue_us",
+    "queue_consult_us",
+    "phase_wall_us",
+}
 
 
 def arg_value(flag, default):
