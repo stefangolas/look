@@ -894,3 +894,74 @@ This is the conservative rule; real dedup is NOT in scope.
   the install site; the census the funnel already ran is threaded to the
   install site (the re-run is the measured +12.7 s mono / +137 s EC armed
   overhead).
+## 16. The certified closure lemma (LP-FLUX-CLOSURE-1, 2026-10-08) — closure as a certificate, not a float margin
+
+*This section is the theory home of the tracer-side closure certificate.
+It is a corollary of the landed section-12 branch-chaining (Lemma A/A'),
+not new math, and it writes down what the landed `TraceOutcome.closed`
+heuristic is NOT. The evidence for the amendment is the LP-AUDIT-LIFT-1
+L6 MISMATCH: `TraceOutcome.closed` is the margin-expanded containment of
+a float Newton anchor in a certified reach box (`domain_margin` 0.05), a
+heuristic that flowed verbatim into `CertifiedComponent.closed` and so
+into SOUNDNESS-1's closed-only eligibility as if certified.*
+
+### 16.1 The claim
+
+The slab chain certifies the branch uniquely from node to node: section
+12's parametric Krawczyk tube `Cert_a(B_phi x T_B)` covers the
+continuation, so a single branch is carried across the walk's slabs. Let
+`K(X_end)` be the certified box of the final slab and `K(X_0)` the
+certified box of the first slab (both are the landed `Slab.certified`
+C-TUBE enclosures, `K(X) = K(Y)`-verified and hence the same certificate
+object the exit seal starts from). If `K(X_end) cap K(X_0)` is non-empty
+under outward rounding, then the branch returns to its start
+neighborhood, and the curve closes through the glued certificate chain.
+This is the closure lemma.
+
+The lemma carries one proviso: the walk's covered arcs must be unique
+(the covered-once rule). That proviso is NOT proved here; it is the
+component-level overlap predicate booked to LP-FLUX-TRIM-1 (section 15 /
+the K6 dedup analysis). The certificate therefore asserts the geometric
+return to the start neighborhood, not single coverage; a component that
+also passes TRIM-1's overlap predicate is a fully certified closed trim
+boundary.
+
+### 16.2 The landed statement
+
+The landed implementation keeps `TraceOutcome.closed` as the heuristic
+(a SCHEDULING fact for the projection, stitched-fragment and census
+consumers) and adds the certificate as ADDITIVE telemetry, so the disarmed
+path is byte-identical and every existing consumer is unchanged:
+
+- `TraceOutcome::closure_certificate() -> ClosureCertificate` is
+  `ClosedCertified` exactly when `closed` holds, the chain is unambiguous
+  (`!ambiguous` and `slabs.len() >= 2`), and
+  `certified_boxes_meet(first.certified, last.certified)`; otherwise the
+  heuristic `closed` is `ClosedHeuristic`, and `!closed` is `Open`.
+- `certified_boxes_meet(a, b)` is the outward-rounded non-empty
+  intersection: `next_down(max lo) <= next_up(min hi)` on every axis, so
+  an honest gap survives as disjoint (the near-miss is not certified).
+- `TraceOutcome::eligible_closed()` is the eligibility mapping: the
+  heuristic folds to `false` (`ClosedHeuristic` may exist as a component;
+  it just cannot close a trim boundary). The same certificate and mapping
+  are surfaced on `CertifiedComponent`
+  (`closure_certificate` / `eligible_closed`, derived from
+  `nodes[i].domain`, the lift's copy of `Slab.certified`).
+
+The certificate is cheap and computed on demand rather than stored, so no
+`TraceOutcome` / `CertifiedComponent` literal changes and the frozen
+suites (`lp_bridge1`, `lp_bridge2`, `lp_flux_soundness1`,
+`lp_curveflux1`, `lp_curveflux_wire1`) are untouched.
+
+### 16.3 What the lemma does and does not claim
+
+It claims ONLY that the certified intersection of the first and final
+slab boxes is a sufficient certificate of the return to the start
+neighborhood, given the section-12 chain and the covered-once proviso. It
+does NOT claim single coverage (TRIM-1 owns that), and it does NOT
+tighten or loosen any tube certificate. The census counters that split
+`ClosedCertified` from `ClosedHeuristic` on real rows are the
+orchestrator's post-merge measurement (with TRIM-1), and are the first
+honest measurement of how much of a real model's trim boundary is
+certifiably closed; that split feeds the construct-probability estimate
+directly.

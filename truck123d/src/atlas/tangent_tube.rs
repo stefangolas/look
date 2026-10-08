@@ -130,6 +130,19 @@ fn exit_face(reach: &[Interval; 4], margin: f64) -> Option<u8> {
     None
 }
 
+/// LP-FLUX-CLOSURE-1: the outward-rounded non-empty intersection of two
+/// certified boxes `K(X_end)` and `K(X_0)`. `true` only when every axis's
+/// intersection interval is non-empty under outward rounding at both endpoints
+/// (`next_down(lo) <= next_up(hi)`), so an honest gap survives as disjoint. This
+/// is the certificate's closure predicate (theory section 16), not a heuristic.
+pub fn certified_boxes_meet(a: &[Interval; 4], b: &[Interval; 4]) -> bool {
+    (0..4).all(|k| {
+        let lo = a[k][0].max(b[k][0]);
+        let hi = a[k][1].min(b[k][1]);
+        next_down(lo) <= next_up(hi)
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Linear algebra over the 3-D complement coordinates.
 // ---------------------------------------------------------------------------
@@ -1556,6 +1569,71 @@ pub struct TraceOutcome {
     /// verification and stayed inside the domain. `false` is an HONEST unsealed
     /// exit: the march exhausted the bisection floor short of the face.
     pub exit_certified: bool,
+}
+
+/// LP-FLUX-CLOSURE-1: the closure fact of one trace, a corollary of the landed
+/// section-12 branch-chaining. `closed` alone is the margin-expanded heuristic
+/// (a scheduling fact); this three-state certificate separates the heuristic
+/// from a certified return to the start neighborhood.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClosureCertificate {
+    /// The trace did not close.
+    Open,
+    /// The landed margin-expanded closure only: `closed` is set but the
+    /// `K(X_end) cap K(X_0)` intersection is empty (or the chain is ambiguous).
+    ClosedHeuristic,
+    /// The certified closure: the final slab's certified box `K(X_end)` meets
+    /// the first slab's certified box `K(X_0)`, outward-rounded, with an
+    /// unambiguous chain. Only this state may close a trim boundary.
+    ClosedCertified,
+}
+
+impl ClosureCertificate {
+    /// Whether this is the certified closure (the only eligibility-bearing one).
+    pub fn is_certified(self) -> bool {
+        matches!(self, ClosureCertificate::ClosedCertified)
+    }
+
+    /// The stable machine sub-tag of this closure fact.
+    pub fn code(self) -> &'static str {
+        match self {
+            ClosureCertificate::Open => "open",
+            ClosureCertificate::ClosedHeuristic => "closed_heuristic",
+            ClosureCertificate::ClosedCertified => "closed_certified",
+        }
+    }
+}
+
+impl TraceOutcome {
+    /// LP-FLUX-CLOSURE-1: the trace's closure certificate, computed on demand
+    /// (the flag is cheap and is not stored, so every existing `TraceOutcome`
+    /// literal is unchanged). A trace is `ClosedCertified` exactly when the
+    /// heuristic `closed` holds, the chain is unambiguous, and the final slab's
+    /// certified box `K(X_end)` meets the first slab's certified box `K(X_0)`
+    /// outward-rounded ([`certified_boxes_meet`]); an empty intersection is the
+    /// heuristic-only [`ClosureCertificate::ClosedHeuristic`].
+    pub fn closure_certificate(&self) -> ClosureCertificate {
+        if !self.closed {
+            return ClosureCertificate::Open;
+        }
+        if self.ambiguous || self.slabs.len() < 2 {
+            return ClosureCertificate::ClosedHeuristic;
+        }
+        let (Some(first), Some(last)) = (self.slabs.first(), self.slabs.last()) else {
+            return ClosureCertificate::ClosedHeuristic;
+        };
+        if certified_boxes_meet(&first.certified, &last.certified) {
+            ClosureCertificate::ClosedCertified
+        } else {
+            ClosureCertificate::ClosedHeuristic
+        }
+    }
+
+    /// LP-FLUX-CLOSURE-1: the eligibility-facing closure: only a certified
+    /// closure may close a trim boundary. The heuristic folds to `false`.
+    pub fn eligible_closed(&self) -> bool {
+        self.closure_certificate().is_certified()
+    }
 }
 
 fn grow_step(used: f64, slab: &Slab, config: &SlabConfig) -> f64 {
