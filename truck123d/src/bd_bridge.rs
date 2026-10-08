@@ -22102,6 +22102,11 @@ pub mod membership {
     }
 
     /// LP-CURVEFLUX-WIRE-1: the run-level curve-flux door census.
+    ///
+    /// LP-FLUX-INSTALL-AUDIT-1 Part A: the census additionally carries the
+    /// per-task install verdicts (item 1) and the per-component classification
+    /// (item 2). Every field is an ordered additive fold, so two armed runs
+    /// produce a bit-identical histogram.
     #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
     pub struct CurveFluxCensus {
         /// Installed leaves consulted by the scheduler.
@@ -22110,6 +22115,31 @@ pub mod membership {
         pub leaves_folded: u64,
         /// Leaves rejected by the eligibility rule (the landed path ran).
         pub leaves_ineligible: u64,
+        /// LP-FLUX-INSTALL-AUDIT-1 Part A item 1: tasks whose leaf installed.
+        pub installed: u64,
+        /// Tasks blocked by condition 1 (an uncertified / `None` candidate).
+        pub cond1_blocked: u64,
+        /// Tasks blocked by condition 2 (a non-unit-weight polynomial).
+        pub cond2_blocked: u64,
+        /// Tasks blocked by condition 3 (an open, non-edge-terminal component).
+        pub cond3_blocked: u64,
+        /// Eligible tasks whose concatenated component set was EMPTY (no leaf).
+        pub empty_set_skipped: u64,
+        /// Tasks with no candidate pair at all.
+        pub no_candidates: u64,
+        /// LP-FLUX-INSTALL-AUDIT-1 Part A item 2: lifted components that are
+        /// closed loops.
+        pub components_closed: u64,
+        /// Lifted components that are open and terminate on the domain edge.
+        pub components_edge_terminal: u64,
+        /// Lifted components that are open and interior (`!closed && !edge`).
+        pub components_interior_open: u64,
+        /// Panel ladders refused `TubeRefusal::PanelFit`.
+        pub panels_panel_fit: u64,
+        /// Panel ladders refused `TubeRefusal::KrawczykOpen`.
+        pub panels_krawczyk_open: u64,
+        /// Panel ladders refused `TubeRefusal::RankDeficient`.
+        pub panels_rank_deficient: u64,
     }
 
     thread_local! {
@@ -22129,6 +22159,18 @@ pub mod membership {
                 leaves_consulted: 0,
                 leaves_folded: 0,
                 leaves_ineligible: 0,
+                installed: 0,
+                cond1_blocked: 0,
+                cond2_blocked: 0,
+                cond3_blocked: 0,
+                empty_set_skipped: 0,
+                no_candidates: 0,
+                components_closed: 0,
+                components_edge_terminal: 0,
+                components_interior_open: 0,
+                panels_panel_fit: 0,
+                panels_krawczyk_open: 0,
+                panels_rank_deficient: 0,
             }) };
     }
 
@@ -22283,6 +22325,114 @@ pub mod membership {
         unit_weight_polynomial: bool,
         candidates: &[Option<Vec<PairFluxComponent>>],
     ) -> Result<[f64; 2], CurveFluxIneligibility> {
+        install_curve_flux_task_verdict(task, unit_weight_polynomial, candidates).1
+    }
+
+    /// LP-FLUX-INSTALL-AUDIT-1 Part A item 1: the typed per-task install
+    /// verdict. It names exactly which of the install conditions (or the empty
+    /// concatenated component set) decided the task, so the caller no longer
+    /// discards the producer's outcome.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum CurveFluxInstallVerdict {
+        /// The task was eligible and installed a leaf.
+        Installed,
+        /// Condition 1 blocked: at least one candidate pair was uncertified
+        /// (`None`).
+        Cond1Blocked,
+        /// Condition 2 blocked: the patch (or a candidate) is not unit weight.
+        Cond2Blocked,
+        /// Condition 3 blocked: a lifted component is open and interior.
+        Cond3Blocked,
+        /// The task was eligible but its concatenated component set was empty
+        /// (all candidates certified-separated): no leaf installs.
+        EmptySetSkipped,
+        /// The task had no candidate pair at all.
+        NoCandidates,
+    }
+
+    impl CurveFluxInstallVerdict {
+        /// The stable machine slug of this verdict.
+        pub fn code(self) -> &'static str {
+            match self {
+                CurveFluxInstallVerdict::Installed => "installed",
+                CurveFluxInstallVerdict::Cond1Blocked => "cond1_blocked",
+                CurveFluxInstallVerdict::Cond2Blocked => "cond2_blocked",
+                CurveFluxInstallVerdict::Cond3Blocked => "cond3_blocked",
+                CurveFluxInstallVerdict::EmptySetSkipped => "empty_set_skipped",
+                CurveFluxInstallVerdict::NoCandidates => "no_candidates",
+            }
+        }
+    }
+
+    /// LP-FLUX-INSTALL-AUDIT-1 Part A item 1: records one task's typed install
+    /// verdict into the run-level census. Pure addition (the count depends only
+    /// on the constructed facts), so the fold is order-independent and
+    /// bit-identical across runs.
+    pub fn record_curve_flux_verdict(verdict: CurveFluxInstallVerdict) {
+        CURVE_FLUX_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            match verdict {
+                CurveFluxInstallVerdict::Installed => census.installed += 1,
+                CurveFluxInstallVerdict::Cond1Blocked => census.cond1_blocked += 1,
+                CurveFluxInstallVerdict::Cond2Blocked => census.cond2_blocked += 1,
+                CurveFluxInstallVerdict::Cond3Blocked => census.cond3_blocked += 1,
+                CurveFluxInstallVerdict::EmptySetSkipped => census.empty_set_skipped += 1,
+                CurveFluxInstallVerdict::NoCandidates => census.no_candidates += 1,
+            }
+        });
+    }
+
+    /// LP-FLUX-INSTALL-AUDIT-1 Part A item 1: classifies one task against the
+    /// install conditions WITHOUT observing the result side effects. The
+    /// precedence mirrors `curve_flux_eligible` exactly (certified, then unit
+    /// weight, then boundary), with the empty candidate list split out as
+    /// `NoCandidates` and the empty concatenated component set as
+    /// `EmptySetSkipped`.
+    pub fn classify_curve_flux_install(
+        unit_weight_polynomial: bool,
+        candidates: &[Option<Vec<PairFluxComponent>>],
+    ) -> CurveFluxInstallVerdict {
+        if candidates.is_empty() {
+            return CurveFluxInstallVerdict::NoCandidates;
+        }
+        if candidates.iter().any(Option::is_none) {
+            return CurveFluxInstallVerdict::Cond1Blocked;
+        }
+        if !unit_weight_polynomial {
+            return CurveFluxInstallVerdict::Cond2Blocked;
+        }
+        if candidates
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|component| !(component.closed || component.edge_terminal))
+        {
+            return CurveFluxInstallVerdict::Cond3Blocked;
+        }
+        if candidates
+            .iter()
+            .flatten()
+            .all(|components| components.is_empty())
+        {
+            return CurveFluxInstallVerdict::EmptySetSkipped;
+        }
+        CurveFluxInstallVerdict::Installed
+    }
+
+    /// LP-FLUX-INSTALL-AUDIT-1 Part A item 1: the typed-verdict install. Returns
+    /// the verdict and the landed `Result` (the signature [`install_curve_flux_task`]
+    /// exposes to the landed fixtures), and records the verdict into the census.
+    #[allow(clippy::type_complexity)]
+    pub fn install_curve_flux_task_verdict(
+        task: usize,
+        unit_weight_polynomial: bool,
+        candidates: &[Option<Vec<PairFluxComponent>>],
+    ) -> (
+        CurveFluxInstallVerdict,
+        Result<[f64; 2], CurveFluxIneligibility>,
+    ) {
+        let verdict = classify_curve_flux_install(unit_weight_polynomial, candidates);
         let component_certified = !candidates.is_empty() && candidates.iter().all(Option::is_some);
         let boundary_closed_or_edge_terminal = candidates.iter().all(|candidate| {
             candidate.as_ref().is_some_and(|components| {
@@ -22296,7 +22446,10 @@ pub mod membership {
             unit_weight_polynomial,
             boundary_closed_or_edge_terminal,
         };
-        curve_flux_eligible(&facts)?;
+        record_curve_flux_verdict(verdict);
+        if let Err(reason) = curve_flux_eligible(&facts) {
+            return (verdict, Err(reason));
+        }
         let mut bracket = [0.0_f64; 2];
         let mut component_count = 0usize;
         for components in candidates.iter().flatten() {
@@ -22316,14 +22469,14 @@ pub mod membership {
         // straddle cells, so nothing is lost. The fold fires only on tasks with
         // at least one real contact component.
         if component_count == 0 {
-            return Ok(bracket);
+            return (CurveFluxInstallVerdict::EmptySetSkipped, Ok(bracket));
         }
         install_curve_flux_leaf(CurveFluxLeafInstall {
             task,
             facts,
             bracket,
         });
-        Ok(bracket)
+        (CurveFluxInstallVerdict::Installed, Ok(bracket))
     }
 
     /// LP-CURVEFLUX-WIRE-1: the scheduler's leaf door for task `index`. Returns
@@ -22352,9 +22505,66 @@ pub mod membership {
     /// trace body.
     pub fn format_curve_flux_diag(census: &CurveFluxCensus) -> String {
         format!(
-            "curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={}",
-            census.leaves_consulted, census.leaves_folded, census.leaves_ineligible
+            "curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={} installed={} cond1_blocked={} cond2_blocked={} cond3_blocked={} empty_set_skipped={} no_candidates={} components_closed={} components_edge_terminal={} components_interior_open={} panels_panel_fit={} panels_krawczyk_open={} panels_rank_deficient={}",
+            census.leaves_consulted,
+            census.leaves_folded,
+            census.leaves_ineligible,
+            census.installed,
+            census.cond1_blocked,
+            census.cond2_blocked,
+            census.cond3_blocked,
+            census.empty_set_skipped,
+            census.no_candidates,
+            census.components_closed,
+            census.components_edge_terminal,
+            census.components_interior_open,
+            census.panels_panel_fit,
+            census.panels_krawczyk_open,
+            census.panels_rank_deficient,
         )
+    }
+
+    /// LP-FLUX-INSTALL-AUDIT-1 Part A item 2: folds the per-pair component
+    /// classification of one funnel call into the run-level curve-flux census.
+    /// Additive only, so the fold is thread-count- and order-independent.
+    pub fn fold_curve_flux_component_census(census: &PairProjectionCensus) {
+        CURVE_FLUX_CENSUS.with(|cell| {
+            let mut run = cell.borrow_mut();
+            run.components_closed += census.flux_components_closed as u64;
+            run.components_edge_terminal += census.flux_components_edge_terminal as u64;
+            run.components_interior_open += census.flux_components_interior_open as u64;
+            run.panels_panel_fit += census.flux_panel_panel_fit as u64;
+            run.panels_krawczyk_open += census.flux_panel_krawczyk_open as u64;
+            run.panels_rank_deficient += census.flux_panel_rank_deficient as u64;
+        });
+    }
+
+    /// LP-FLUX-INSTALL-AUDIT-1 Part B: the `LOOK_FLUX_DUMP=<path>` hook. When
+    /// the variable is set, the producer appends one line per candidate pair
+    /// (the lift inputs' classification and the lifted components' output
+    /// brackets) to that path. Unset, nothing is written and the path is
+    /// byte-identical.
+    pub fn flux_dump_path() -> Option<std::path::PathBuf> {
+        std::env::var_os("LOOK_FLUX_DUMP").map(std::path::PathBuf::from)
+    }
+
+    /// LP-FLUX-INSTALL-AUDIT-1 Part B: appends one `flux_dump` line to the armed
+    /// path (`LOOK_FLUX_DUMP`). A no-op when unset.
+    pub fn flux_dump_line(line: &str) {
+        let Some(path) = flux_dump_path() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "{line}");
+        }
     }
 
     /// LP-CURVEFLUX-WIRE-1: emits the door census (a no-op with the trace off,
@@ -26211,6 +26421,24 @@ pub mod membership {
         /// records, appended by the deterministic candidate-order fold. Empty
         /// when the producer is disarmed.
         pub flux_records: Vec<PairFluxRecord>,
+        /// LP-FLUX-INSTALL-AUDIT-1 Part A item 2: lifted components that are
+        /// closed loops.
+        pub flux_components_closed: usize,
+        /// LP-FLUX-INSTALL-AUDIT-1 Part A item 2: lifted components that are
+        /// open and terminate on the patch-domain edge.
+        pub flux_components_edge_terminal: usize,
+        /// LP-FLUX-INSTALL-AUDIT-1 Part A item 2: lifted components that are
+        /// open and interior (`!closed && !edge_terminal`).
+        pub flux_components_interior_open: usize,
+        /// LP-FLUX-INSTALL-AUDIT-1 Part A item 2: panel ladders refused
+        /// `TubeRefusal::PanelFit`.
+        pub flux_panel_panel_fit: usize,
+        /// LP-FLUX-INSTALL-AUDIT-1 Part A item 2: panel ladders refused
+        /// `TubeRefusal::KrawczykOpen`.
+        pub flux_panel_krawczyk_open: usize,
+        /// LP-FLUX-INSTALL-AUDIT-1 Part A item 2: panel ladders refused
+        /// `TubeRefusal::RankDeficient`.
+        pub flux_panel_rank_deficient: usize,
         /// The CT-200 BVH candidate-pair count.
         pub candidate_pairs: usize,
         /// Candidate pairs certified transversal by the landed 2B verdict.
@@ -26685,6 +26913,12 @@ pub mod membership {
         // candidate order (the caller feeds deltas in candidate order), so the
         // folded record list is thread-count-independent.
         acc.flux_records.extend(delta.flux_records);
+        acc.flux_components_closed += delta.flux_components_closed;
+        acc.flux_components_edge_terminal += delta.flux_components_edge_terminal;
+        acc.flux_components_interior_open += delta.flux_components_interior_open;
+        acc.flux_panel_panel_fit += delta.flux_panel_panel_fit;
+        acc.flux_panel_krawczyk_open += delta.flux_panel_krawczyk_open;
+        acc.flux_panel_rank_deficient += delta.flux_panel_rank_deficient;
         acc.transversal += delta.transversal;
         acc.seeds_certified += delta.seeds_certified;
         acc.seed_refused += delta.seed_refused;
@@ -29338,6 +29572,7 @@ pub mod membership {
     /// equal by the stage-counter suite.
     #[cfg(not(test))]
     fn project_pair_tubes_staged<P>(
+        component_census: &mut PairProjectionCensus,
         pair: &P,
         seeds: &super::atlas_tangent_tube::characteristic::SeedSet,
         config: &super::atlas_tangent_tube::PairTubeConfig,
@@ -29506,13 +29741,32 @@ pub mod membership {
                                     };
                                     on_edge(node.point[0]) || on_edge(node.point[1])
                                 });
+                            // LP-FLUX-INSTALL-AUDIT-1 Part A item 2: classify
+                            // the lifted component. `closed` wins; otherwise the
+                            // edge-terminal point test decides.
+                            if component.closed {
+                                component_census.flux_components_closed += 1;
+                            } else if edge_terminal {
+                                component_census.flux_components_edge_terminal += 1;
+                            } else {
+                                component_census.flux_components_interior_open += 1;
+                            }
                             components.push(PairFluxComponent {
                                 bracket,
                                 closed: component.closed,
                                 edge_terminal,
                             });
                         }
-                        Err(_) => certified = false,
+                        Err(refusal) => {
+                            // LP-FLUX-INSTALL-AUDIT-1 Part A item 2: count the
+                            // typed panel-ladder refusal by its stable slug.
+                            match refusal.code() {
+                                "panel_fit" => component_census.flux_panel_panel_fit += 1,
+                                "krawczyk_open" => component_census.flux_panel_krawczyk_open += 1,
+                                _ => component_census.flux_panel_rank_deficient += 1,
+                            }
+                            certified = false;
+                        }
                     },
                     None => certified = false,
                 }
@@ -30475,7 +30729,12 @@ pub mod membership {
                 match seed {
                     Ok(seeds) => {
                         let (result, tube, projection, lifted) = project_pair_tubes_staged(
-                            &adapter, &seeds, &config, started, tube_begin,
+                            &mut census,
+                            &adapter,
+                            &seeds,
+                            &config,
+                            started,
+                            tube_begin,
                         );
                         tube_us = tube;
                         projection_us = projection;
@@ -30555,6 +30814,36 @@ pub mod membership {
             // armed. The record is appended in candidate order (this body runs
             // before the fold), so the merged list is deterministic.
             if curve_flux_enabled() {
+                // LP-FLUX-INSTALL-AUDIT-1 Part B: the per-pair `LOOK_FLUX_DUMP`
+                // hook. It reports the pair's classification and the lifted
+                // components' exact output brackets; it reads no decision.
+                if flux_dump_path().is_some() {
+                    let components = match flux_components.as_ref() {
+                        Some(components) => components
+                            .iter()
+                            .map(|component| {
+                                format!(
+                                    "[{:.17e},{:.17e};closed={};edge_terminal={}]",
+                                    component.bracket[0],
+                                    component.bracket[1],
+                                    component.closed,
+                                    component.edge_terminal
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(","),
+                        None => "none".to_string(),
+                    };
+                    flux_dump_line(&format!(
+                        "flux_dump a={index_a} b={index_b} closed={} edge_terminal={} interior_open={} panel_fit={} krawczyk_open={} rank_deficient={} components=[{components}]",
+                        census.flux_components_closed,
+                        census.flux_components_edge_terminal,
+                        census.flux_components_interior_open,
+                        census.flux_panel_panel_fit,
+                        census.flux_panel_krawczyk_open,
+                        census.flux_panel_rank_deficient,
+                    ));
+                }
                 census.flux_records.push(PairFluxRecord {
                     index_a,
                     index_b,
@@ -31015,7 +31304,25 @@ pub mod membership {
         Ok(report)
     }
 
+    /// LP-FLUX-INSTALL-AUDIT-1 Part A item 3: emits the run-level
+    /// `curve_flux_diag` on EVERY exit path of the boolean-volume funnel. The
+    /// envelope over the inner implementation (success, refusal and the
+    /// scheduler's exhaustion return all funnel through here) closes the trap-13
+    /// class where the refusal path was exactly where the diag was missing. With
+    /// `LOOK_TRACE` unset [`emit_curve_flux_summary`] is a strict no-op, so the
+    /// disarmed path stays byte-identical.
     fn certify_boolean_volume_impl(
+        a: &[VolumeRow],
+        b: &[VolumeRow],
+        options: &BooleanVolumeOptions,
+        admit_rational: bool,
+    ) -> Result<BooleanVolumeCertificate, BooleanVolumeRefusal> {
+        let outcome = certify_boolean_volume_impl_inner(a, b, options, admit_rational);
+        emit_curve_flux_summary();
+        outcome
+    }
+
+    fn certify_boolean_volume_impl_inner(
         a: &[VolumeRow],
         b: &[VolumeRow],
         options: &BooleanVolumeOptions,
@@ -31571,6 +31878,10 @@ pub mod membership {
         {
             if curve_flux_enabled() {
                 let flux_census = pair_projection_census(a, b);
+                // LP-FLUX-INSTALL-AUDIT-1 Part A item 2/3: the per-component
+                // classification folded from the pair census reaches the
+                // run-level curve-flux census (and thus the diag).
+                fold_curve_flux_component_census(&flux_census);
                 let mut records: Vec<&PairFluxRecord> = flux_census.flux_records.iter().collect();
                 records.sort_by(|left, right| {
                     (left.index_a, left.index_b).cmp(&(right.index_a, right.index_b))
@@ -31608,7 +31919,11 @@ pub mod membership {
                         && a_cands[index]
                             .iter()
                             .all(|&candidate| b_parsed[candidate].unit_weight());
-                    let _ = install_curve_flux_task(task, unit_weight, &candidates);
+                    // LP-FLUX-INSTALL-AUDIT-1 Part A item 1: consume the typed
+                    // verdict instead of discarding the install outcome. The
+                    // verdict is recorded into the run census by the producer.
+                    let (_verdict, _outcome) =
+                        install_curve_flux_task_verdict(task, unit_weight, &candidates);
                     task += 1;
                 }
                 for &index in &b_kept {
@@ -31621,7 +31936,10 @@ pub mod membership {
                         && b_cands[index]
                             .iter()
                             .all(|&candidate| a_parsed[candidate].unit_weight());
-                    let _ = install_curve_flux_task(task, unit_weight, &candidates);
+                    // LP-FLUX-INSTALL-AUDIT-1 Part A item 1: consume the typed
+                    // verdict instead of discarding the install outcome.
+                    let (_verdict, _outcome) =
+                        install_curve_flux_task_verdict(task, unit_weight, &candidates);
                     task += 1;
                 }
             }
