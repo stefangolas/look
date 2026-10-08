@@ -20705,6 +20705,178 @@ pub mod membership {
         })
     }
 
+    /// `P1` (LP-FLUX-TRIM-1): the binomial coefficient `C(n, k)`.
+    fn binom(n: usize, k: usize) -> f64 {
+        if k > n {
+            return 0.0;
+        }
+        let mut result = 1.0_f64;
+        for i in 0..k {
+            result = result * (n - i) as f64 / (i + 1) as f64;
+        }
+        result
+    }
+
+    /// `P1` (LP-FLUX-TRIM-1): the power-basis coefficients of the Bernstein
+    /// basis `B_{i, n}(t)` (`out[k]` is the coefficient of `t^k`).
+    fn bernstein_power(n: usize, i: usize) -> Vec<f64> {
+        let mut out = vec![0.0_f64; n + 1];
+        for k in i..=n {
+            let sign = if (k - i) % 2 == 0 { 1.0 } else { -1.0 };
+            out[k] = sign * binom(n, i) * binom(n - i, k - i);
+        }
+        out
+    }
+
+    /// A bivariate `f64` polynomial in the power basis, `coeffs[u][v]`.
+    type Poly2 = Vec<Vec<f64>>;
+
+    fn poly2_zero(du: usize, dv: usize) -> Poly2 {
+        vec![vec![0.0_f64; dv + 1]; du + 1]
+    }
+
+    fn poly2_mul(a: &Poly2, b: &Poly2) -> Poly2 {
+        let mut out = poly2_zero(a.len() - 1 + b.len() - 1, a[0].len() - 1 + b[0].len() - 1);
+        for (i, row) in a.iter().enumerate() {
+            for (j, av) in row.iter().enumerate() {
+                for (k, brow) in b.iter().enumerate() {
+                    for (l, bv) in brow.iter().enumerate() {
+                        out[i + k][j + l] += av * bv;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn poly2_deriv_u(a: &Poly2) -> Poly2 {
+        if a.len() <= 1 {
+            return vec![vec![0.0_f64; a[0].len()]];
+        }
+        (1..a.len())
+            .map(|i| a[i].iter().map(|value| value * i as f64).collect())
+            .collect()
+    }
+
+    fn poly2_deriv_v(a: &Poly2) -> Poly2 {
+        a.iter()
+            .map(|row| {
+                (1..row.len())
+                    .map(|j| row[j] * j as f64)
+                    .collect::<Vec<f64>>()
+            })
+            .collect()
+    }
+
+    /// `P1` (LP-FLUX-TRIM-1): one term of the exact density polynomial, the
+    /// `bd_bridge`-local shape that converts to the curve-flux core's
+    /// `Monomial` (the core type is `cfg(not(test))`-registered in the spine, so
+    /// the construction stays testable here).
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct DensityTerm {
+        /// The power of `u`.
+        pub u_pow: u32,
+        /// The power of `v`.
+        pub v_pow: u32,
+        /// The coefficient.
+        pub coeff: f64,
+    }
+
+    /// `P1` (LP-FLUX-TRIM-1): the exact oriented-density polynomial
+    /// `g(u, v) = (1/3) P . (P_u x P_v)` of a UNIT-WEIGHT Bezier patch, as its
+    /// monomial terms over the patch's own `(u, v)` parameters.
+    /// `data[i * cols + j]` is the `(i, j)` control point (Bernstein degree
+    /// `(rows - 1, cols - 1)`). The construction mirrors `density_interval`'s
+    /// homogeneous form restricted to the pair's sub-system: the cross product
+    /// of the parameter derivatives against the map, in the power basis. `None`
+    /// for a malformed net.
+    pub fn density_integrand_from_net(
+        rows: usize,
+        cols: usize,
+        data: &[[f64; 3]],
+    ) -> Option<Vec<DensityTerm>> {
+        if rows == 0 || cols == 0 || data.len() < rows * cols {
+            return None;
+        }
+        let bu: Vec<Vec<f64>> = (0..rows).map(|i| bernstein_power(rows - 1, i)).collect();
+        let bv: Vec<Vec<f64>> = (0..cols).map(|j| bernstein_power(cols - 1, j)).collect();
+        // The three coordinate polynomials in the power basis.
+        let mut p: [Poly2; 3] = [
+            poly2_zero(rows - 1, cols - 1),
+            poly2_zero(rows - 1, cols - 1),
+            poly2_zero(rows - 1, cols - 1),
+        ];
+        for i in 0..rows {
+            for j in 0..cols {
+                let point = data[i * cols + j];
+                for k in 0..=rows - 1 {
+                    for l in 0..=cols - 1 {
+                        let weight = bu[i][k] * bv[j][l];
+                        for axis in 0..3 {
+                            p[axis][k][l] += weight * point[axis];
+                        }
+                    }
+                }
+            }
+        }
+        let pu = [
+            poly2_deriv_u(&p[0]),
+            poly2_deriv_u(&p[1]),
+            poly2_deriv_u(&p[2]),
+        ];
+        let pv = [
+            poly2_deriv_v(&p[0]),
+            poly2_deriv_v(&p[1]),
+            poly2_deriv_v(&p[2]),
+        ];
+        // P . (P_u x P_v): the exact componentwise polynomial difference.
+        let cross = [
+            poly2_sub(&poly2_mul(&pu[1], &pv[2]), &poly2_mul(&pu[2], &pv[1])),
+            poly2_sub(&poly2_mul(&pu[2], &pv[0]), &poly2_mul(&pu[0], &pv[2])),
+            poly2_sub(&poly2_mul(&pu[0], &pv[1]), &poly2_mul(&pu[1], &pv[0])),
+        ];
+        let mut scalar = poly2_zero(
+            p[0].len() - 1 + cross[0].len() - 1,
+            p[0][0].len() - 1 + cross[0][0].len() - 1,
+        );
+        for axis in 0..3 {
+            let term = poly2_mul(&p[axis], &cross[axis]);
+            for (k, row) in term.iter().enumerate() {
+                for (l, value) in row.iter().enumerate() {
+                    scalar[k][l] += value;
+                }
+            }
+        }
+        let mut terms = Vec::new();
+        for (k, row) in scalar.iter().enumerate() {
+            for (l, value) in row.iter().enumerate() {
+                let coeff = value / 3.0;
+                if coeff != 0.0 {
+                    terms.push(DensityTerm {
+                        u_pow: k as u32,
+                        v_pow: l as u32,
+                        coeff,
+                    });
+                }
+            }
+        }
+        Some(terms)
+    }
+
+    fn poly2_sub(a: &Poly2, b: &Poly2) -> Poly2 {
+        let du = a.len().max(b.len());
+        let dv = a[0].len().max(b[0].len());
+        let mut out = poly2_zero(du - 1, dv - 1);
+        for k in 0..du {
+            for l in 0..dv {
+                let av = a.get(k).and_then(|row| row.get(l)).copied().unwrap_or(0.0);
+                let bv = b.get(k).and_then(|row| row.get(l)).copied().unwrap_or(0.0);
+                out[k][l] = av - bv;
+            }
+        }
+        out
+    }
+
     /// The interval cross product.
     fn cross_iv(a: [Iv; 3], b: [Iv; 3]) -> [Iv; 3] {
         [
@@ -22076,6 +22248,12 @@ pub mod membership {
         /// proven (K6, LP-FLUX-THEOREM-AUDIT-1), so summing them could double
         /// the bracket; such a pair is conservatively ineligible.
         MultiComponent,
+        /// `P5` (LP-FLUX-TRIM-1): two components across the task's whole
+        /// candidate set carry certified-overlapping `(u, v)` bounding boxes AND
+        /// overlapping `lambda` ranges, so the contact curve may be covered
+        /// twice and summing would double the bracket. The conservative rule;
+        /// real dedup is out of scope.
+        OverlappingComponents,
     }
 
     impl CurveFluxIneligibility {
@@ -22088,6 +22266,7 @@ pub mod membership {
                 CurveFluxIneligibility::ZeroOrientation => "zero_orientation",
                 CurveFluxIneligibility::OrientationMismatch => "orientation_mismatch",
                 CurveFluxIneligibility::MultiComponent => "multi_component",
+                CurveFluxIneligibility::OverlappingComponents => "overlapping_components",
             }
         }
     }
@@ -22139,6 +22318,10 @@ pub mod membership {
         /// LP-FLUX-SOUNDNESS-1: tasks refused at install for a candidate pair
         /// carrying 2+ components (single coverage unproven).
         pub tasks_refused_multi_component: u64,
+        /// `P5` (LP-FLUX-TRIM-1): tasks refused at install for two components
+        /// (across the task's candidate set) with certified-overlapping
+        /// footprints (single coverage unproven).
+        pub tasks_refused_overlapping: u64,
     }
 
     thread_local! {
@@ -22161,6 +22344,7 @@ pub mod membership {
                 tasks_refused_zero_orientation: 0,
                 tasks_refused_orientation_mismatch: 0,
                 tasks_refused_multi_component: 0,
+                tasks_refused_overlapping: 0,
             }) };
     }
 
@@ -22236,6 +22420,9 @@ pub mod membership {
                 }
                 CurveFluxIneligibility::MultiComponent => {
                     census.tasks_refused_multi_component += 1;
+                }
+                CurveFluxIneligibility::OverlappingComponents => {
+                    census.tasks_refused_overlapping += 1;
                 }
                 _ => {}
             }
@@ -22318,6 +22505,77 @@ pub mod membership {
             index_b,
             components: Some(Vec::new()),
         }
+    }
+
+    /// `P5` (LP-FLUX-TRIM-1): a component's conservative geometric footprint,
+    /// used for the covered-once overlap check. `uv_box` is `[u_lo, u_hi, v_lo,
+    /// v_hi]` over the component's certified nodes; `lambda_range` is the
+    /// component's arc-parameter range.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct ComponentFootprint {
+        /// The `(u, v)` bounding box `[u_lo, u_hi, v_lo, v_hi]`.
+        pub uv_box: [f64; 4],
+        /// The component's arc-parameter range.
+        pub lambda_range: [f64; 2],
+    }
+
+    /// `P5` tolerance: the overlap predicate's scale. The certified boxes are
+    /// floats; touching at this scale is treated as overlap (conservative).
+    pub const CURVE_FLUX_OVERLAP_TOLERANCE: f64 = 1.0e-9;
+
+    /// `P5` (LP-FLUX-TRIM-1): the conservative overlap predicate. Two
+    /// footprints overlap when their `(u, v)` bounding boxes overlap AND their
+    /// `lambda` ranges overlap, both within `tolerance` (closed, so touching
+    /// counts as overlap - conservative).
+    pub fn footprints_overlap(
+        a: &ComponentFootprint,
+        b: &ComponentFootprint,
+        tolerance: f64,
+    ) -> bool {
+        let boxes_overlap = a.uv_box[0] <= b.uv_box[1] + tolerance
+            && b.uv_box[0] <= a.uv_box[1] + tolerance
+            && a.uv_box[2] <= b.uv_box[3] + tolerance
+            && b.uv_box[2] <= a.uv_box[3] + tolerance;
+        let ranges_overlap = a.lambda_range[0] <= b.lambda_range[1] + tolerance
+            && b.lambda_range[0] <= a.lambda_range[1] + tolerance;
+        boxes_overlap && ranges_overlap
+    }
+
+    /// `P5` (LP-FLUX-TRIM-1): whether any two of the given footprints overlap.
+    pub fn any_footprint_overlap(footprints: &[ComponentFootprint]) -> bool {
+        for i in 0..footprints.len() {
+            for j in (i + 1)..footprints.len() {
+                if footprints_overlap(&footprints[i], &footprints[j], CURVE_FLUX_OVERLAP_TOLERANCE)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// `P5` (LP-FLUX-TRIM-1): [`install_curve_flux_task`] with the covered-once
+    /// overlap gate. `footprints` is parallel to `candidates` (same order,
+    /// `Some` per certified pair's component footprints); before summing, every
+    /// pair of components across the task's whole candidate set is checked for
+    /// certified-overlap and any overlap refuses typed
+    /// ([`CurveFluxIneligibility::OverlappingComponents`], counted, never
+    /// guessed). Real dedup is OUT of scope: this is the conservative rule.
+    pub fn install_curve_flux_task_overlap(
+        task: usize,
+        unit_weight_polynomial: bool,
+        candidates: &[Option<Vec<PairFluxComponent>>],
+        footprints: &[Option<Vec<ComponentFootprint>>],
+    ) -> Result<[f64; 2], CurveFluxIneligibility> {
+        let mut all: Vec<ComponentFootprint> = Vec::new();
+        for entry in footprints.iter().flatten() {
+            all.extend(entry.iter().copied());
+        }
+        if any_footprint_overlap(&all) {
+            record_curve_flux_task_refusal(CurveFluxIneligibility::OverlappingComponents);
+            return Err(CurveFluxIneligibility::OverlappingComponents);
+        }
+        install_curve_flux_task(task, unit_weight_polynomial, candidates)
     }
 
     /// LP-ELIGIBILITY-BRIDGE-1 / LP-SEPARATED-RECORDS-1: assembles one patch
@@ -22436,13 +22694,14 @@ pub mod membership {
         format!(
             "curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={} \
              tasks_refused_zero_orientation={} tasks_refused_orientation_mismatch={} \
-             tasks_refused_multi_component={}",
+             tasks_refused_multi_component={} tasks_refused_overlapping={}",
             census.leaves_consulted,
             census.leaves_folded,
             census.leaves_ineligible,
             census.tasks_refused_zero_orientation,
             census.tasks_refused_orientation_mismatch,
             census.tasks_refused_multi_component,
+            census.tasks_refused_overlapping,
         )
     }
 
