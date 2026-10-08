@@ -79,7 +79,16 @@ scheduler wiring behind LOOK_CURVE_FLUX; the honest escalation below).
 
 ### IMMEDIATE PLANS (in order)
 
-0. **The never-seen coverage inventory** — `docs/COVERAGE_GAPS_NEVERSEEN.md`
+0. **The row-unblocking roadmap** —
+   docs/ROW_UNBLOCKING_ROADMAP.md (written 2026-10-08): the
+   per-cluster path to every enrolled row constructing-or-declared
+   (mono/EC/airbox fold path, details/sidepods, chassis, aero
+   decision, ceilings, the arrangement program for the staged rows,
+   the five owner decision points, and the five operating rules).
+   Companion: docs/COVERAGE_GAPS_NEVERSEEN.md (the never-exercised
+   classes). TRIM-1/CLOSURE-1 status lives in this file and the
+   ledger, not there.
+0b. **The never-seen coverage inventory** — `docs/COVERAGE_GAPS_NEVERSEEN.md`
    (written 2026-10-06): the six never-exercised regions (3 unaudited
    carriers, the degenerate census, fillet x carrier, UN_SHIPPED loft
    cells, depth>1 decision, rational prism profiles) with sizes and
