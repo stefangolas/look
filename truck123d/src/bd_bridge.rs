@@ -208,6 +208,9 @@ pub fn emit_end_of_run_summaries() {
     self::membership::emit_flux_reduction_summary();
     self::membership::emit_net_memo_summary();
     self::membership::emit_cand_inherit_summary();
+    // LP-SCHED-TIMERS-1: the one per-run phase-wall summary (wall-clock keys
+    // excluded from the census determinism bar).
+    self::membership::emit_phase_wall_diag();
     emit_envelope_summary();
     emit_loft_refuse_summary();
     emit_e4net_summary();
@@ -24041,6 +24044,10 @@ pub mod membership {
         let mut task_refinements: Vec<u64> = vec![0; tasks.len()];
         let mut task_frozen_width: Vec<f64> = vec![0.0; tasks.len()];
         let mut frozen_cells: usize = 0;
+        // LP-SCHED-TIMERS-1: the local stage clocks (the queue loop wall and
+        // its consultation sub-stage) and the LOOK_TRACE gate read once.
+        let trace_on = std::env::var_os("LOOK_TRACE").is_some();
+        let mut queue_consult_us: u64 = 0;
         // TOPO-ATLAS-A2: one online clear-region label cache per patch task.
         // All clear cells of a patch are witnessed through it, so an
         // edge-adjacent cell reuses its component's certified verdict.
@@ -24172,6 +24179,7 @@ pub mod membership {
         // Best-first under the GLOBAL width gate (Theorems 25/27). Refining a
         // residual replaces it by certified enclosures of the same semantic
         // contribution; only the global acceptance test is consulted.
+        let queue_started = std::time::Instant::now();
         loop {
             let mut contact_lo = frozen_lo;
             let mut contact_hi = frozen_hi;
@@ -24231,6 +24239,34 @@ pub mod membership {
                     worst_cells: terminal_cells,
                     top_tasks,
                 });
+                // LP-SCHED-TIMERS-1: the queue loop and its consultation
+                // sub-stage close at the exhaustion exit, and the run-level
+                // frozen-width histogram plus the top frozen-width tasks are
+                // rendered here (measurement only; trap 13 keeps the tail).
+                if trace_on {
+                    record_phase_wall("queue", queue_started.elapsed().as_micros() as u64);
+                    record_phase_wall("queue_consult", queue_consult_us);
+                    let mut width_tasks: Vec<super::SolverBudgetTask> = Vec::new();
+                    for (task, &frozen_width) in task_frozen_width.iter().enumerate() {
+                        if frozen_width > 0.0 {
+                            width_tasks.push(super::SolverBudgetTask {
+                                task,
+                                refinements: task_refinements[task],
+                                frozen_width,
+                            });
+                        }
+                    }
+                    width_tasks.sort_by(|a, b| {
+                        b.frozen_width
+                            .total_cmp(&a.frozen_width)
+                            .then_with(|| a.task.cmp(&b.task))
+                    });
+                    width_tasks.truncate(SOLVER_BUDGET_TASK_CAP);
+                    super::look_trace(&format_frozen_width_diag(
+                        &frozen_width_histogram(),
+                        &width_tasks,
+                    ));
+                }
                 super::record_budget_spent(stats.refinement, stats.max_depth);
                 return Err(BooleanVolumeRefusal::RefinementBudgetExceeded);
             }
@@ -24259,6 +24295,9 @@ pub mod membership {
                 stats.contact_cells += 1;
                 frozen_cells += 1;
                 task_frozen_width[item.task] += item.width();
+                if trace_on {
+                    record_frozen_width(item.width());
+                }
                 push_solver_budget_cell(&mut worst, item.budget_cell());
                 continue;
             }
@@ -24318,6 +24357,9 @@ pub mod membership {
                 // With the inheritance disarmed this is the pre-packet
                 // full-rescan path verbatim.
                 cand_inherit_record_root_total(task.candidates.len());
+                // LP-SCHED-TIMERS-1: the consultation sub-stage clock (the
+                // is_clear / inherited-live candidate decision).
+                let consult_started = std::time::Instant::now();
                 let (cleared, child_live) = if cand_inherit_enabled() {
                     if item.live.is_empty() {
                         cand_inherit_record_skipped_clear();
@@ -24347,6 +24389,10 @@ pub mod membership {
                         Vec::new(),
                     )
                 };
+                if trace_on {
+                    queue_consult_us = queue_consult_us
+                        .saturating_add(consult_started.elapsed().as_micros() as u64);
+                }
                 if cleared {
                     let (clo, chi) = region_cache_clear_flux(
                         task.patch,
@@ -24375,6 +24421,12 @@ pub mod membership {
                     stats.max_depth = stats.max_depth.max(item.depth + 1);
                 }
             }
+        }
+        // LP-SCHED-TIMERS-1: the queue loop and its consultation sub-stage close
+        // at the acceptance exit (the exhaustion exit records above).
+        if trace_on {
+            record_phase_wall("queue", queue_started.elapsed().as_micros() as u64);
+            record_phase_wall("queue_consult", queue_consult_us);
         }
 
         // TOPO-ATLAS-A5: compose the atlas pre-pass with the landed admission
@@ -25342,11 +25394,10 @@ pub mod membership {
         }
         let begin = membership_emit_now_us();
         emit_membership_emit_stage("stage_membership_begin", begin, begin);
-        let started = std::time::Instant::now();
-        let outcome = certify_boolean_volume_impl(a, b, options, admit_rational);
-        let elapsed_us = started.elapsed().as_micros() as u64;
-        let end = membership_emit_now_us();
-        emit_membership_emit_stage("stage_membership_end", begin, end);
+        let (outcome, elapsed_us) =
+            timed_micros(|| certify_boolean_volume_impl(a, b, options, admit_rational));
+        emit_stage_local("stage_membership_end", begin, elapsed_us);
+        record_phase_wall("membership", elapsed_us);
         let cells_certified = match &outcome {
             Ok(certificate) => certificate.clear_cells as u64,
             Err(_) => 0,
@@ -26285,6 +26336,249 @@ pub mod membership {
             return;
         }
         super::look_trace(&membership_emit_counters().format());
+    }
+
+    // -----------------------------------------------------------------------
+    // LP-SCHED-TIMERS-1 -- real serial-stage timers, the frozen-width histogram
+    // and the one per-run `phase_wall_diag` summary.
+    //
+    // The DIAG-4 `stage_membership_*` / `stage_emit_*` boundaries were
+    // whole-run wrappers (begin_us=0 -> run-end): they could not see the stage
+    // they name (trap 12). This section wraps the cover build, the serial
+    // best-first queue (and its consultation sub-stage), the pair census, the
+    // membership funnel and the mesh emit with LOCAL clocks, folds them into a
+    // run-level `PhaseWallCounters`, and renders ONE `phase_wall_diag` line per
+    // run. Every phase is LOOK_TRACE-gated; the run summary is emitted from
+    // `emit_end_of_run_summaries` on every exit path (success, typed refusal,
+    // scheduler exhaustion; trap 13), so a ceiling kill leaves a usable tail.
+    // It also records the frozen-cell bracket-width histogram (the landed
+    // LOCAL_EVAL_WIDTH_FOLD delta pattern) and the top frozen-width tasks at an
+    // exhaustion/refusal.
+    //
+    // INSTRUMENTATION ONLY: timers wrap, never gate; the histogram observes,
+    // never decides. With LOOK_TRACE off no clock is read, no counter moves and
+    // no line is emitted, so disarmed and armed runs are verdict-identical.
+    // -----------------------------------------------------------------------
+
+    /// LP-SCHED-TIMERS-1: the canonical phase order of `phase_wall_diag`.
+    pub const PHASE_WALL_ORDER: [&str; 7] = [
+        "pairs",
+        "scheduler",
+        "membership",
+        "emit",
+        "cover",
+        "queue",
+        "queue_consult",
+    ];
+
+    /// LP-SCHED-TIMERS-1: the run-level per-phase wall accumulators, in
+    /// microseconds. Every field is additive over the run's boolean nodes.
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
+    pub struct PhaseWallCounters {
+        pub pairs_us: u64,
+        pub scheduler_us: u64,
+        pub membership_us: u64,
+        pub emit_us: u64,
+        pub cover_us: u64,
+        pub queue_us: u64,
+        pub queue_consult_us: u64,
+    }
+
+    impl PhaseWallCounters {
+        /// LP-SCHED-TIMERS-1: the accumulated microseconds of one phase name.
+        pub fn phase_us(&self, phase: &str) -> u64 {
+            match phase {
+                "pairs" => self.pairs_us,
+                "scheduler" => self.scheduler_us,
+                "membership" => self.membership_us,
+                "emit" => self.emit_us,
+                "cover" => self.cover_us,
+                "queue" => self.queue_us,
+                "queue_consult" => self.queue_consult_us,
+                _ => 0,
+            }
+        }
+
+        fn record(&mut self, phase: &str, us: u64) {
+            match phase {
+                "pairs" => self.pairs_us = self.pairs_us.saturating_add(us),
+                "scheduler" => self.scheduler_us = self.scheduler_us.saturating_add(us),
+                "membership" => self.membership_us = self.membership_us.saturating_add(us),
+                "emit" => self.emit_us = self.emit_us.saturating_add(us),
+                "cover" => self.cover_us = self.cover_us.saturating_add(us),
+                "queue" => self.queue_us = self.queue_us.saturating_add(us),
+                "queue_consult" => self.queue_consult_us = self.queue_consult_us.saturating_add(us),
+                _ => {}
+            }
+        }
+
+        /// LP-SCHED-TIMERS-1: renders the one per-run `phase_wall_diag` line.
+        /// Wall-clock seconds; the exact digits are excluded from the census
+        /// determinism bar (the harness `WALL_CLOCK_KEYS`).
+        pub fn format(&self) -> String {
+            let mut out = String::from("phase_wall_diag");
+            for phase in PHASE_WALL_ORDER {
+                out.push_str(&format!(
+                    " {phase}={:.6}s",
+                    self.phase_us(phase) as f64 / 1_000_000.0
+                ));
+            }
+            out
+        }
+    }
+
+    thread_local! {
+        static PHASE_WALL: std::cell::Cell<PhaseWallCounters> =
+            const { std::cell::Cell::new(PhaseWallCounters {
+                pairs_us: 0,
+                scheduler_us: 0,
+                membership_us: 0,
+                emit_us: 0,
+                cover_us: 0,
+                queue_us: 0,
+                queue_consult_us: 0,
+            }) };
+    }
+
+    /// LP-SCHED-TIMERS-1: zero the run-level phase-wall accumulators.
+    pub fn reset_phase_wall_counters() {
+        PHASE_WALL.with(|cell| cell.set(PhaseWallCounters::default()));
+    }
+
+    /// LP-SCHED-TIMERS-1: the run-level phase-wall snapshot.
+    pub fn phase_wall_counters() -> PhaseWallCounters {
+        PHASE_WALL.with(std::cell::Cell::get)
+    }
+
+    /// LP-SCHED-TIMERS-1: folds one stage wall time (microseconds) into the
+    /// run-level phase accumulator. Callers gate on LOOK_TRACE.
+    pub fn record_phase_wall(phase: &str, us: u64) {
+        PHASE_WALL.with(|cell| {
+            let mut counters = cell.get();
+            counters.record(phase, us);
+            cell.set(counters);
+        });
+    }
+
+    /// LP-SCHED-TIMERS-1: times one stage body against a LOCAL clock and returns
+    /// `(output, elapsed_us)`. The local clock is what makes a stage boundary
+    /// measure only its own work (the trap-12 correction).
+    pub fn timed_micros<R>(f: impl FnOnce() -> R) -> (R, u64) {
+        let started = std::time::Instant::now();
+        let out = f();
+        (out, started.elapsed().as_micros() as u64)
+    }
+
+    /// LP-SCHED-TIMERS-1: emits both boundaries of one stage with an exact local
+    /// interval (`end = begin + elapsed`), so `end_us - begin_us == elapsed_us`
+    /// regardless of the run clock. `LOOK_TRACE`-gated by the caller.
+    pub fn emit_stage_local(name: &'static str, begin_us: u64, elapsed_us: u64) {
+        let end_us = begin_us.saturating_add(elapsed_us);
+        super::look_trace(&format_stage_timing(&StageTiming {
+            name,
+            begin_us,
+            end_us,
+        }));
+    }
+
+    /// LP-SCHED-TIMERS-1: emits the one per-run `phase_wall_diag` summary. A
+    /// no-op with LOOK_TRACE off; called from `emit_end_of_run_summaries` on
+    /// every exit path (trap 13).
+    pub fn emit_phase_wall_diag() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&phase_wall_counters().format());
+    }
+
+    /// LP-SCHED-TIMERS-1: the run-level frozen-cell bracket-width histogram.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct FrozenWidthHistogram {
+        /// The log2 buckets, the landed [`local_eval_width_bucket`] partition.
+        pub buckets: [u64; LOCAL_EVAL_WIDTH_BUCKETS],
+        /// The total frozen cells recorded.
+        pub total: u64,
+        /// The summed frozen bracket width.
+        pub sum: f64,
+    }
+
+    impl Default for FrozenWidthHistogram {
+        fn default() -> Self {
+            FrozenWidthHistogram {
+                buckets: [0; LOCAL_EVAL_WIDTH_BUCKETS],
+                total: 0,
+                sum: 0.0,
+            }
+        }
+    }
+
+    impl FrozenWidthHistogram {
+        /// LP-SCHED-TIMERS-1: renders the histogram as a `frozen_width_diag`
+        /// line body (stable bucket order).
+        pub fn format(&self) -> String {
+            let buckets = self
+                .buckets
+                .iter()
+                .map(|count| count.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "frozen_width_diag total={} sum={:.9} buckets=[{}]",
+                self.total, self.sum, buckets
+            )
+        }
+    }
+
+    thread_local! {
+        static FROZEN_WIDTH: std::cell::RefCell<FrozenWidthHistogram> =
+            const { std::cell::RefCell::new(FrozenWidthHistogram {
+                buckets: [0; LOCAL_EVAL_WIDTH_BUCKETS],
+                total: 0,
+                sum: 0.0,
+            }) };
+    }
+
+    /// LP-SCHED-TIMERS-1: resets the run-level frozen-width histogram.
+    pub fn reset_frozen_width_histogram() {
+        FROZEN_WIDTH.with(|slot| *slot.borrow_mut() = FrozenWidthHistogram::default());
+    }
+
+    /// LP-SCHED-TIMERS-1: the run-level frozen-width histogram snapshot.
+    pub fn frozen_width_histogram() -> FrozenWidthHistogram {
+        FROZEN_WIDTH.with(|slot| *slot.borrow())
+    }
+
+    /// LP-SCHED-TIMERS-1: records one frozen residual cell's bracket width into
+    /// the run-level histogram. A non-finite or negative width is ignored.
+    pub fn record_frozen_width(width: f64) {
+        let Some(bucket) = local_eval_width_bucket(width) else {
+            return;
+        };
+        FROZEN_WIDTH.with(|slot| {
+            let mut hist = slot.borrow_mut();
+            hist.buckets[bucket] = hist.buckets[bucket].saturating_add(1);
+            hist.total = hist.total.saturating_add(1);
+            hist.sum += width;
+        });
+    }
+
+    /// LP-SCHED-TIMERS-1: renders the run-level frozen histogram plus the top-K
+    /// tasks by frozen-width sum (the BUDGET-READ task vectors).
+    pub fn format_frozen_width_diag(
+        hist: &FrozenWidthHistogram,
+        top: &[super::SolverBudgetTask],
+    ) -> String {
+        let tasks = top
+            .iter()
+            .map(|task| {
+                format!(
+                    "{{task:{} frozen_width:{:.9}}}",
+                    task.task, task.frozen_width
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("{} top_tasks=[{}]", hist.format(), tasks)
     }
 
     /// The row-wide LP-ADM-2N3 tangent-tube census.
@@ -31141,6 +31435,8 @@ pub mod membership {
             b_parsed.len()
         ));
         let mut stats = PhaseStats::default();
+        // LP-SCHED-TIMERS-1: the LOOK_TRACE gate for the stage timers read once.
+        let trace_on = std::env::var_os("LOOK_TRACE").is_some();
         // LP-FLUX-MEMO-2: install the per-op restricted-net memo for the WHOLE
         // boolean-operation funnel -- the volume/broad-phase work, the membership
         // cover stage and the residual integration below. The install is
@@ -31421,7 +31717,13 @@ pub mod membership {
             // runs without LOOK_TRACE and the production verdict is untouched.
             #[cfg(not(test))]
             {
-                let census = pair_projection_census(a, b);
+                // LP-SCHED-TIMERS-1: the parallel pair census is the run's
+                // `pairs` phase (begin at first pair start, end at last stitch
+                // end -- the census is that whole pass).
+                let (census, pairs_us) = timed_micros(|| pair_projection_census(a, b));
+                if trace_on {
+                    record_phase_wall("pairs", pairs_us);
+                }
                 super::look_trace(&format!(
                     "trace_projection candidate_pairs={} transversal={} seeds_certified={} seed_refused={} boundary_seeds={} critical_seeds={} cells_loop_free_pruned={} rank_floor_minimum={} r_selected_over_r_minus={} uncovered_seed_count={} slabs_certified={} steps={} slab_rejected_contraction={} slab_rejected_discriminant={} slab_rejected_componentwise={} slab_rejected_other={} projected_traces={} closed_loops={} ambiguous_traces={} projection_refused={} fragments={} stitched_components={} tube_us={} seed_us={} projection_us={} stitch_us={} seed_certified_pairs={} seed_certified_curve_free_pairs={} seed_refused_pairs={} seed_elapsed_us_certified_total={} seed_elapsed_us_refused_total={} seed_leaf_boxes={} seed_leaf_excluded={} seed_leaf_excluded_certified={} seed_leaf_refused={} seed_no_curve_pairs={} seed_sign_pairs_closed={} seed_sign_leaf_excluded={} seed_prune_consults={} seed_codes={} tangency_separated={} tangency_certified={} tangency_ambiguous={} tangency_conditioning_cells={} newton_probe_pairs={} newton_probe_found={} leaf_boxes={} hull_sep_hist={} hull_sep_never={} hull_gate_exits={} face_interval_nodes={} face_interval_capped={} face_newton_proposals={} face_newton_converged={} face_newton_containment_failed={} e4_newton_proposals={} e4_newton_converged={} e4_proposal_basin={} e4_newton_proposals_bypass={} e4_newton_proposals_rleaf={} nlt_consults={} nlt_passed={} boundary_roots_certified={} gate_nodes={} gate_empty={} gate_trace={} gate_residual={} gate_face_solves={} gate_face_cache_hits={} gate_max_depth={} gate_smallest_width_bits={} gate_dodge_candidates={} gate_dodge_rounds={} gate_dodge_budget_refusals={} gate_totality_records={} gate_totality_violations={} fold_leaves={} p2_pairings={} edge_exclusions={} t3a_assertions={} graph_vertices={} graph_dangling={} gate_residual_edge_meets_z={} face_us={} dovetail_us={} contraction_us={} krawczyk_us={} newton_us={} prune_us={} hull_us={} split_route_attempts={} split_route_certified={} split_route_refused={} split_route_max_depth={} split_children_seeded={} fold_route_attempts={} fold_route_certified={} fold_route_refused={} fold_propose_attempts={} fold_propose_converged={} fold_propose_fallbacks={} trace_seed_attempts={} trace_seed_certified={} trace_exit_seeds={} trace_exit_unresolved={} exit_seal_reasons={} exit_seal_sites={} a3_absence_exits={}",
                     census.candidate_pairs,
@@ -31633,6 +31935,9 @@ pub mod membership {
         })();
         let cover_spent = work_spent().saturating_sub(work_before);
         let cover_elapsed_us = cover_started.elapsed().as_micros() as u64;
+        if trace_on {
+            record_phase_wall("cover", cover_elapsed_us);
+        }
         let tasks = match cover_outcome {
             Ok(tasks) => {
                 record_cover_work_budget(requested_work, granted_work, cover_spent, false);
@@ -31716,15 +32021,24 @@ pub mod membership {
                 }
             }
         }
-        let (inter_lo, inter_hi, scheduler) = integrate_patches_global(
-            &tasks,
-            va_lo,
-            va_hi,
-            target_width,
-            options,
-            &mut stats,
-            admit_rational,
-        )?;
+        // LP-SCHED-TIMERS-1: the global residual scheduler stage. The local
+        // clock records on every exit (accept and refusal), so a refused run
+        // still attributes the scheduler wall.
+        let (integrate_outcome, scheduler_us) = timed_micros(|| {
+            integrate_patches_global(
+                &tasks,
+                va_lo,
+                va_hi,
+                target_width,
+                options,
+                &mut stats,
+                admit_rational,
+            )
+        });
+        if trace_on {
+            record_phase_wall("scheduler", scheduler_us);
+        }
+        let (inter_lo, inter_hi, scheduler) = integrate_outcome?;
         super::look_trace("integrate end");
         super::record_scheduler_stats(&scheduler);
 
@@ -34774,9 +35088,12 @@ pub fn bd_stl(
     });
     let emit_us = mesh_started.elapsed().as_micros() as u64;
     if emit_armed {
-        let emit_end = self::membership::membership_emit_now_us();
-        self::membership::emit_membership_emit_stage("stage_emit_end", emit_begin, emit_end);
+        // LP-SCHED-TIMERS-1: the emit boundary now carries a LOCAL interval
+        // (`end = begin + emit_us`), so `end_us - begin_us` measures only the
+        // mesh write (the trap-12 correction).
+        self::membership::emit_stage_local("stage_emit_end", emit_begin, emit_us);
         self::membership::record_emit_stage(emit_us);
+        self::membership::record_phase_wall("emit", emit_us);
         // LP-MIRROR-HYG-1 Part A (trap 13): the STL door is a door-level
         // refusal path (the mesh/seed stage refuses before the volume
         // end-of-run dump), so render the SAME end-of-run summaries here. The
