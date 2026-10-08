@@ -87,6 +87,19 @@ This is the conservative rule; real dedup is NOT in scope. Fixture:
 two synthetic traces over one boundary refuse; two disjoint
 components pass.
 
+**5. The wiring audit's two confirmed fixes (cites
+LP-FLUX-INSTALL-AUDIT-1 S1/S2 - its real-trace fixture is the
+falsifier).** (a) S1: the edge-terminal CLASSIFICATION test changes
+from the 1e-12 point test to the CERTIFIED-BOX test - a component is
+edge-terminal iff a terminal node's certified box reaches the domain
+edge (outward-rounded; the fixture's boxes span [0, 2u] where the
+point test saw 1e-6). The 1e-12 point test is deleted or demoted to
+a fast pre-filter that can only over-include. (b) S2: the armed
+producer must NOT re-run `pair_projection_census(a, b)` at the
+install site - reuse the census the funnel already ran (thread the
+already-merged census to the install site; the re-run is the
+measured +12.7s mono / +137s EC armed overhead).
+
 ## Scope guards
 
 - Soundness only: every refusal added here is typed and counted;
