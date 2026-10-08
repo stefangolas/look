@@ -22032,8 +22032,13 @@ pub mod membership {
         /// Condition 2: the pair's patches are unit-weight polynomial (this
         /// packet's scope).
         pub unit_weight_polynomial: bool,
-        /// Condition 3: the component's projected `(u, v)` boundary is a closed
-        /// loop or terminates on patch edges (the terminal-panel case).
+        /// Condition 3 (LP-FLUX-SOUNDNESS-1, CLOSED-ONLY): every component of
+        /// every candidate pair is certified-CLOSED. The name is retained for
+        /// compatibility but the meaning NARROWED from "closed-or-edge-
+        /// terminal": a domain-edge-terminal component is now INELIGIBLE,
+        /// because the core integrates the contact arcs only and the `u = 1`
+        /// domain-edge term `int G(1, v) dv` does not exist yet (K2,
+        /// LP-FLUX-THEOREM-AUDIT-1).
         pub boundary_closed_or_edge_terminal: bool,
     }
 
@@ -22057,8 +22062,20 @@ pub mod membership {
         ContactUncertified,
         /// The pair is not unit-weight polynomial.
         NonUnitWeightPolynomial,
-        /// The projected boundary is neither a closed loop nor edge-terminal.
+        /// The projected boundary is not certified-CLOSED (LP-FLUX-SOUNDNESS-1:
+        /// narrowed from "neither closed nor edge-terminal" to "not
+        /// certified-closed"; the domain-edge term is not integrated yet).
         OpenBoundary,
+        /// A component declares no orientation (`oriented_area == 0.0`), so the
+        /// integral's sign cannot be tied to a certified walk.
+        ZeroOrientation,
+        /// The panel line integral's circulation sign disagrees with the
+        /// component's certified `oriented_area` sign.
+        OrientationMismatch,
+        /// A candidate pair carries 2+ components. Single coverage is not yet
+        /// proven (K6, LP-FLUX-THEOREM-AUDIT-1), so summing them could double
+        /// the bracket; such a pair is conservatively ineligible.
+        MultiComponent,
     }
 
     impl CurveFluxIneligibility {
@@ -22068,6 +22085,9 @@ pub mod membership {
                 CurveFluxIneligibility::ContactUncertified => "contact_uncertified",
                 CurveFluxIneligibility::NonUnitWeightPolynomial => "non_unit_weight_polynomial",
                 CurveFluxIneligibility::OpenBoundary => "open_boundary",
+                CurveFluxIneligibility::ZeroOrientation => "zero_orientation",
+                CurveFluxIneligibility::OrientationMismatch => "orientation_mismatch",
+                CurveFluxIneligibility::MultiComponent => "multi_component",
             }
         }
     }
@@ -22110,6 +22130,15 @@ pub mod membership {
         pub leaves_folded: u64,
         /// Leaves rejected by the eligibility rule (the landed path ran).
         pub leaves_ineligible: u64,
+        /// LP-FLUX-SOUNDNESS-1: tasks refused at install for a component whose
+        /// `oriented_area` is zero.
+        pub tasks_refused_zero_orientation: u64,
+        /// LP-FLUX-SOUNDNESS-1: tasks refused at install for a panel circulation
+        /// sign that disagrees with the component orientation.
+        pub tasks_refused_orientation_mismatch: u64,
+        /// LP-FLUX-SOUNDNESS-1: tasks refused at install for a candidate pair
+        /// carrying 2+ components (single coverage unproven).
+        pub tasks_refused_multi_component: u64,
     }
 
     thread_local! {
@@ -22129,6 +22158,9 @@ pub mod membership {
                 leaves_consulted: 0,
                 leaves_folded: 0,
                 leaves_ineligible: 0,
+                tasks_refused_zero_orientation: 0,
+                tasks_refused_orientation_mismatch: 0,
+                tasks_refused_multi_component: 0,
             }) };
     }
 
@@ -22189,6 +22221,27 @@ pub mod membership {
         });
     }
 
+    /// LP-FLUX-SOUNDNESS-1: records one typed install-time refusal. The task
+    /// never installs a leaf, so the scheduler's `leaves_ineligible` counter
+    /// cannot observe it; the three refusal classes are counted here instead.
+    fn record_curve_flux_task_refusal(reason: CurveFluxIneligibility) {
+        CURVE_FLUX_CENSUS.with(|cell| {
+            let mut census = cell.borrow_mut();
+            match reason {
+                CurveFluxIneligibility::ZeroOrientation => {
+                    census.tasks_refused_zero_orientation += 1;
+                }
+                CurveFluxIneligibility::OrientationMismatch => {
+                    census.tasks_refused_orientation_mismatch += 1;
+                }
+                CurveFluxIneligibility::MultiComponent => {
+                    census.tasks_refused_multi_component += 1;
+                }
+                _ => {}
+            }
+        });
+    }
+
     /// LP-CURVEFLUX-WIRE-1: folds one certified leaf bracket into the exact
     /// accumulator. The bracket enters verbatim: its width is the certified
     /// swap bound, never a refinement target.
@@ -22216,8 +22269,15 @@ pub mod membership {
         /// The component's closed-loop flag.
         pub closed: bool,
         /// Whether the component is open but terminates on the patch-domain
-        /// edge (`closed || edge_terminal` is condition 3).
+        /// edge. Retained for diagnostics only: condition 3 is CLOSED-ONLY
+        /// (LP-FLUX-SOUNDNESS-1), so an edge-terminal component is ineligible.
         pub edge_terminal: bool,
+        /// The component's certified orientation sign (`oriented_area`:
+        /// `+1` / `-1` / `0.0` degenerate).
+        pub orientation: f64,
+        /// The panel line integral's circulation sign. Must match `orientation`
+        /// or the task refuses typed.
+        pub circulation: f64,
     }
 
     /// LP-ELIGIBILITY-BRIDGE-1: the per-candidate-pair producer record. It is
@@ -22267,11 +22327,12 @@ pub mod membership {
     /// (`Some`), either by carrying contact components or by a certified
     /// no-contact record; `unit_weight_polynomial` = the patch and every
     /// candidate other are exactly unit weight;
-    /// `boundary_closed_or_edge_terminal` = every lifted component is closed or
-    /// edge-terminal. The bracket is the componentwise sum of the pairs'
-    /// component brackets in ascending (candidate, component) order
-    /// (deterministic: the pair census is parallel but folded in candidate
-    /// order).
+    /// `boundary_closed_or_edge_terminal` = every lifted component is
+    /// certified-CLOSED (LP-FLUX-SOUNDNESS-1: the edge-terminal arm was removed
+    /// when the `u = 1` domain-edge term proved absent). The bracket is the
+    /// componentwise sum of the pairs' component brackets in ascending
+    /// (candidate, component) order (deterministic: the pair census is parallel
+    /// but folded in candidate order).
     ///
     /// LP-SEPARATED-RECORDS-1: a task whose concatenated component set is EMPTY
     /// (all candidates certified-separated) is NOT installed: the landed clear
@@ -22284,12 +22345,13 @@ pub mod membership {
         candidates: &[Option<Vec<PairFluxComponent>>],
     ) -> Result<[f64; 2], CurveFluxIneligibility> {
         let component_certified = !candidates.is_empty() && candidates.iter().all(Option::is_some);
+        // LP-FLUX-SOUNDNESS-1: condition 3 is CLOSED-ONLY. An edge-terminal
+        // component no longer qualifies (the `u = 1` domain-edge term is not
+        // integrated; K2, LP-FLUX-THEOREM-AUDIT-1).
         let boundary_closed_or_edge_terminal = candidates.iter().all(|candidate| {
-            candidate.as_ref().is_some_and(|components| {
-                components
-                    .iter()
-                    .all(|component| component.closed || component.edge_terminal)
-            })
+            candidate
+                .as_ref()
+                .is_some_and(|components| components.iter().all(|component| component.closed))
         });
         let facts = CurveFluxEligibility {
             component_certified,
@@ -22297,6 +22359,26 @@ pub mod membership {
             boundary_closed_or_edge_terminal,
         };
         curve_flux_eligible(&facts)?;
+        // LP-FLUX-SOUNDNESS-1: orientation is CONSUMED and single coverage is
+        // required per candidate pair (multi-component refuses; K1/K6).
+        for candidate in candidates.iter().flatten() {
+            if candidate.len() > 1 {
+                record_curve_flux_task_refusal(CurveFluxIneligibility::MultiComponent);
+                return Err(CurveFluxIneligibility::MultiComponent);
+            }
+            for component in candidate {
+                if component.orientation == 0.0 {
+                    record_curve_flux_task_refusal(CurveFluxIneligibility::ZeroOrientation);
+                    return Err(CurveFluxIneligibility::ZeroOrientation);
+                }
+                if component.circulation == 0.0
+                    || component.orientation.signum() != component.circulation.signum()
+                {
+                    record_curve_flux_task_refusal(CurveFluxIneligibility::OrientationMismatch);
+                    return Err(CurveFluxIneligibility::OrientationMismatch);
+                }
+            }
+        }
         let mut bracket = [0.0_f64; 2];
         let mut component_count = 0usize;
         for components in candidates.iter().flatten() {
@@ -22352,8 +22434,15 @@ pub mod membership {
     /// trace body.
     pub fn format_curve_flux_diag(census: &CurveFluxCensus) -> String {
         format!(
-            "curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={}",
-            census.leaves_consulted, census.leaves_folded, census.leaves_ineligible
+            "curve_flux_diag leaves_consulted={} leaves_folded={} leaves_ineligible={} \
+             tasks_refused_zero_orientation={} tasks_refused_orientation_mismatch={} \
+             tasks_refused_multi_component={}",
+            census.leaves_consulted,
+            census.leaves_folded,
+            census.leaves_ineligible,
+            census.tasks_refused_zero_orientation,
+            census.tasks_refused_orientation_mismatch,
+            census.tasks_refused_multi_component,
         )
     }
 
@@ -29491,11 +29580,10 @@ pub mod membership {
                         &crate::atlas::curve_flux::PanelConfig::default(),
                     ) {
                         Ok(panels) => {
-                            let bracket = crate::atlas::curve_flux::curve_flux_integral(
+                            let (bracket, proof) = crate::atlas::curve_flux::curve_flux_integral(
                                 &panels,
                                 &crate::atlas::curve_flux::Integrand::constant(1.0),
-                            )
-                            .0;
+                            );
                             let edge_terminal = !component.closed
                                 && component.nodes.iter().any(|node| {
                                     let on_edge = |coordinate: f64| {
@@ -29510,6 +29598,8 @@ pub mod membership {
                                 bracket,
                                 closed: component.closed,
                                 edge_terminal,
+                                orientation: component.orientation(),
+                                circulation: proof.orientation,
                             });
                         }
                         Err(_) => certified = false,

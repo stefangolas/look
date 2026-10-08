@@ -1,6 +1,6 @@
 //! LP-CURVEFLUX-1 — the certified curve-flux core: panel fitting + Krawczyk
-//! tube certification + exact polynomial line integration + the Stokes swap
-//! bound.
+//! tube certification + double-double polynomial line integration + the Stokes
+//! swap bound.
 //!
 //! # The dimension reduction
 //!
@@ -15,8 +15,9 @@
 //!
 //! because `d(G dv) = g du dv` exactly. The boundary integral's trim component
 //! is the `(u,v)` projection of the ALREADY-CERTIFIED contact curve. Over a
-//! polynomial panel approximation the line integral is EXACT polynomial
-//! integration; the curve-to-panel swap is bounded by Stokes on the strip,
+//! polynomial panel the line integral is accumulated in double-double, exact
+//! to the low-word rounding of that accumulation (K5, LP-FLUX-THEOREM-AUDIT-1);
+//! the curve-to-panel swap is bounded by Stokes on the strip,
 //!
 //! ```text
 //! | oint_c G dv - oint_c~ G dv | <= sup|g| * strip_area(c, c~).
@@ -48,9 +49,52 @@
 //! * **Terminal panels** are pinned on the exit-seal coordinates: a
 //!   [`CertifiedArcNode`] carries the certified enclosure and the pivot`a`
 //!   correspondence.
-//! * **Orientation.** One certified sign per component; a point covered exactly
-//!   once rules out double traversal. [`CurvePanel`]s inherit the component's
-//!   `oriented_area` sign.
+//! * **Orientation.** One certified sign per component. The consumer
+//!   (`bd_bridge::install_curve_flux_task`) requires the component's
+//!   `oriented_area` to be nonzero and the panel line integral's circulation
+//!   sign ([`FluxProof::orientation`]) to MATCH it; a mismatch refuses the task
+//!   typed, never a silently wrong sign (K1, LP-FLUX-THEOREM-AUDIT-1).
+//!
+//! # The approximation contract (K5)
+//!
+//! The line integral is NOT an exact-real computation. The double-double
+//! accumulation is exact to its low-word rounding, and `exact_lo` / `exact_hi`
+//! bound only that accumulation. The panel-node composition (the antiderivative
+//! `G`, the polynomial product `G * v'`, and the closed-form monomial
+//! differences) is plain `f64` and is NOT carried in the error term, so the
+//! bracket bounds the double-double accumulation, not the exact line integral of
+//! the true certified boundary. The Stokes swap bound is separate and
+//! outward-rounded. This is the declared-approximation contract of the
+//! SWEEP-RESAMPLE-1 precedent, replacing the earlier "EXACT polynomial
+//! integration" claim.
+//!
+//! # Eligibility is CLOSED-ONLY (K2)
+//!
+//! The Green reduction `iint_Omega g du dv = oint_dOmega G dv` is over the
+//! CLOSED boundary `dOmega`, which is the contact arcs PLUS the patch
+//! domain-edge segments. `G dv` vanishes on the horizontal edges (`dv = 0`) and
+//! on `u = 0` (`G(0, v) = 0`), but NOT on a vertical edge at `u != 0` - in
+//! particular `u = 1`, whose term `int G(1, v) dv` is not integrated anywhere
+//! here. A domain-edge-terminal component is therefore INELIGIBLE: the fold
+//! admits only certified-CLOSED components, so
+//! `boundary_closed_or_edge_terminal` now means certified-closed.
+//!
+//! # Re-opening prerequisites (all three owed)
+//!
+//! The fold re-opens only when its own packets land; it is never re-opened by
+//! loosening the refusals above. The three named open cells are:
+//!
+//! 1. **The domain-edge term (K2).** Integrate `oint G dv` over the vertical
+//!    patch-domain edges (notably `u = 1`), so edge-terminal boundaries become
+//!    certified.
+//! 2. **The multi-seed overlap / dedup analysis (K6).** Establish single
+//!    coverage of the contact curve before a pair may sum 2+ components; until
+//!    then a pair with 2+ components refuses typed (`MultiComponent`).
+//! 3. **A certified `sup|g|` and a certified length bound (A4 / K3-L).** The
+//!    landed `integrand_upper` is a monomial majorant over the nominal panel
+//!    box, not a rho-inflated whole-strip bound, and the landed
+//!    `arc_length_upper` uses an unrounded Chebyshev sampler, so bracket widths
+//!    can be under-reported even on closed components.
 //!
 //! # Scope guard
 //!
@@ -93,6 +137,13 @@ const DD_FLOOR: f64 = 1.0e-30;
 /// by outward-rounded Krawczyk (the interval rounding width is comparable to
 /// the box). The true deviation is smaller, so the floor is conservative.
 const RHO_FLOOR: f64 = 1.0e-9;
+
+/// LP-FLUX-SOUNDNESS-1 (K3-L, LP-FLUX-THEOREM-AUDIT-1): the largest panel
+/// degree for which [`arc_length_upper`]'s Chebyshev Lebesgue constant is
+/// asserted safe. A panel request above this refuses [`TubeRefusal::PanelFit`]
+/// rather than applying an unguarded constant. `PanelConfig::default()` is
+/// degree 3, so production is unaffected.
+pub const PANEL_FIT_MAX_DEGREE: usize = 8;
 
 // ---------------------------------------------------------------------------
 // Contract 1 — the panel and its certified tube.
@@ -171,7 +222,11 @@ pub struct TubeCert {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TubeRefusal {
     /// The Chebyshev-node Vandermonde system was singular (the panel fit did
-    /// not exist at this degree).
+    /// not exist at this degree), OR the requested degree exceeds
+    /// [`PANEL_FIT_MAX_DEGREE`]: [`arc_length_upper`]'s Chebyshev Lebesgue
+    /// constant is asserted safe only up to that degree (K3-L,
+    /// LP-FLUX-THEOREM-AUDIT-1), so a higher request refuses here rather than
+    /// applying an unguarded constant.
     PanelFit,
     /// A panel failed the Krawczyk tube test; the ladder splits the panel and
     /// retries.
@@ -342,21 +397,23 @@ pub fn certified_component_from_enclosures<P: CharacteristicPair>(
     })
 }
 
-/// LP-ELIGIBILITY-BRIDGE-1: the producer's per-trace flux facts. Lifts the
-/// trace, fits and certifies the panels against `pair`, and returns
-/// `(bracket, closed, edge_terminal)` where `bracket` is the certified
-/// trim-flux line integral of `g = 1`. `None` = not liftable or the panel ladder
-/// refused typed (the caller marks the pair uncertified).
+/// LP-ELIGIBILITY-BRIDGE-1 / LP-FLUX-SOUNDNESS-1: the producer's per-trace flux
+/// facts. Lifts the trace, fits and certifies the panels against `pair`, and
+/// returns `(bracket, closed, edge_terminal, orientation, circulation)` where
+/// `bracket` is the certified trim-flux line integral of `g = 1`, `orientation`
+/// is the component's certified `oriented_area` sign, and `circulation` is the
+/// panel integral's own sign. `None` = not liftable or the panel ladder refused
+/// typed (the caller marks the pair uncertified).
 pub fn curve_flux_component_facts<P: CharacteristicPair>(
     pair: &P,
     trace: &TraceOutcome,
-) -> Option<([f64; 2], bool, bool)> {
+) -> Option<([f64; 2], bool, bool, f64, f64)> {
     if trace.ambiguous || trace.anchors.is_empty() || trace.slabs.len() < 2 {
         return None;
     }
     let component = certified_component_from_trace(pair, trace)?;
     let panels = curve_flux_panels(pair, &component, &PanelConfig::default()).ok()?;
-    let bracket = curve_flux_integral(&panels, &Integrand::constant(1.0)).0;
+    let (bracket, proof) = curve_flux_integral(&panels, &Integrand::constant(1.0));
     let edge_terminal = !component.closed
         && component.nodes.iter().any(|node| {
             let u = node.point[0];
@@ -367,7 +424,13 @@ pub fn curve_flux_component_facts<P: CharacteristicPair>(
             };
             on_edge(u) || on_edge(v)
         });
-    Some((bracket, component.closed, edge_terminal))
+    Some((
+        bracket,
+        component.closed,
+        edge_terminal,
+        component.orientation(),
+        proof.orientation,
+    ))
 }
 
 /// The bounded configuration of the panel ladder.
@@ -416,6 +479,9 @@ pub fn curve_flux_panels<P: CharacteristicPair>(
     config: &PanelConfig,
 ) -> Result<Vec<CurvePanel>, TubeRefusal> {
     if component.nodes.is_empty() {
+        return Err(TubeRefusal::PanelFit);
+    }
+    if config.degree > PANEL_FIT_MAX_DEGREE {
         return Err(TubeRefusal::PanelFit);
     }
     let mut panels = config.panels.max(1);
@@ -839,6 +905,11 @@ impl Integrand {
 
 /// The proof attached to a certified curve flux: the double-double line value,
 /// its outward bracket, and the Stokes swap bound.
+///
+/// Approximation contract (K5, LP-FLUX-THEOREM-AUDIT-1): `exact` / `exact_lo` /
+/// `exact_hi` bound the double-double accumulation of the panel line integral;
+/// the panel-node composition feeding that accumulation is plain `f64` and is
+/// NOT in the error term. This is not an exact-real line integral.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FluxProof {
     /// The line integral's nearest `f64` (`sum_panels oint G dv`).
@@ -853,7 +924,9 @@ pub struct FluxProof {
     pub sup_g: f64,
     /// The total strip area majorant `sum_i (2 L_i rho_i + pi rho_i^2)`.
     pub strip_area: f64,
-    /// The component orientation sign.
+    /// The panel line integral's circulation sign (as read by
+    /// [`orientation_of`]). The consumer requires it to MATCH the component's
+    /// `oriented_area` sign, or the task refuses typed.
     pub orientation: f64,
 }
 
@@ -1010,9 +1083,17 @@ fn strip_area(panels: &[CurvePanel]) -> f64 {
 /// bounded by the Chebyshev-node sampling of the (degree `p - 1`) derivative
 /// times the Lebesgue constant of the nodes. This is tight and cancellation-free
 /// (unlike the raw monomial coefficient sum, which inflates with the degree).
+///
+/// K3-L honesty: this is a FLOAT ESTIMATE, not a certified bound. The samples
+/// are plain `f64` with no per-sample outward rounding, and the Lebesgue
+/// constant is asserted safe only up to degree [`PANEL_FIT_MAX_DEGREE`]
+/// (guarded at [`curve_flux_panels`]). The single final `next_up` covers only
+/// the last multiply. A certified length bound is a named re-opening
+/// prerequisite (see the module doc).
 fn arc_length_upper(panel: &CurvePanel) -> f64 {
-    /// A safe Lebesgue constant for the Chebyshev nodes up to degree 8.
-    const LEBESGUE: f64 = 4.0;
+    /// A safe Lebesgue constant for the Chebyshev nodes up to degree
+    /// [`PANEL_FIT_MAX_DEGREE`] (8); guarded at [`curve_flux_panels`] (K3-L).
+    const ARC_LENGTH_LEBESGUE: f64 = 4.0;
     let [a, b] = panel.lambda_range;
     let span = (b - a).abs();
     let nodes = panel.coeffs.len();
@@ -1025,7 +1106,7 @@ fn arc_length_upper(panel: &CurvePanel) -> f64 {
         let speed = derivative[0].abs() + derivative[1].abs();
         max_speed = max_speed.max(speed);
     }
-    next_up(span * LEBESGUE * max_speed)
+    next_up(span * ARC_LENGTH_LEBESGUE * max_speed)
 }
 
 /// The component orientation sign read from the panels' area moment.

@@ -348,11 +348,13 @@ fn run_crossing() -> (BooleanVolumeCertificate, CurveFluxCensus) {
     (certificate, census)
 }
 
-fn component_of(facts: ([f64; 2], bool, bool)) -> PairFluxComponent {
+fn component_of(facts: ([f64; 2], bool, bool, f64, f64)) -> PairFluxComponent {
     PairFluxComponent {
         bracket: facts.0,
         closed: facts.1,
         edge_terminal: facts.2,
+        orientation: facts.3,
+        circulation: facts.4,
     }
 }
 
@@ -467,6 +469,21 @@ fn refusal_side_installs_nothing() {
     assert_eq!(uncertified, CurveFluxIneligibility::ContactUncertified);
     assert_eq!(uncertified.code(), "contact_uncertified");
     assert_eq!(curve_flux_census().leaves_folded, 0);
+
+    // LP-FLUX-SOUNDNESS-1 (closed-only): the model above is closed and stays
+    // eligible; the FLIPPED assertion is that an edge-terminal component (open
+    // but touching the patch edge) is now ineligible - the `u = 1` edge term is
+    // not integrated, so such a component would fold a wrong number.
+    let edge_terminal = PairFluxComponent {
+        bracket: [0.0, 0.0],
+        closed: false,
+        edge_terminal: true,
+        orientation: 1.0,
+        circulation: 1.0,
+    };
+    let open = install_curve_flux_task(2, true, &[Some(vec![edge_terminal])])
+        .expect_err("an edge-terminal component is not certified-closed");
+    assert_eq!(open, CurveFluxIneligibility::OpenBoundary);
 
     set_curve_flux_enabled(None);
     reset_curve_flux_door();
