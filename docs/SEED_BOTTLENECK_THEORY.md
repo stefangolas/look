@@ -588,7 +588,11 @@ midpoint, and `M*` any real matrix with entries in `X`. Define
 
 - `c = det3_dd(m)`, the double-double determinant,
 - `eps_res = det3_dd_residual(m) = 1024 * eps^2 * S(m)`, where
-  `eps = 2^-53` and `S(m)` is the sum of the absolute triple products,
+  `eps = 2^-52` (f64::EPSILON, the machine epsilon; an earlier draft
+  said 2^-53 - the unit roundoff - while the code uses the larger
+  f64::EPSILON, which is the MORE conservative bound; corrected per
+  LP-AUDIT-DDLEMMA-1 D3.C) and `S(m)` is the sum of the absolute
+  triple products,
 - `R = sum_ij hw_ij * sup_{Y in X} |cofactor_ij(Y)|`, where
   `hw_ij` is the half-width of entry `(i, j)` and `cofactor_ij` is the
   signed `2 x 2` minor of the deleted row/column,
@@ -629,11 +633,14 @@ of its interval inputs. This yields the `R` term.
 **(b) The double-double center is exact up to one bounded rounding.**
 `two_sum` (Knuth) is an error-free transformation: for finite
 non-overflowing operands, `sum + err = a + b` exactly. `two_prod` is
-exact via one fused multiply-add residual (the landed RESTRICT_ETA
-discipline; no double-rounding assumption beyond one `fma`). The six
+exact via one fused multiply-add residual (one `fma`, no
+double-rounding; per LP-AUDIT-DDLEMMA-1 D5.GAP: the tree's
+RESTRICT_ETA constant is a geometric margin, NOT an fma discipline -
+an earlier citation here propagated that unchecked). The six
 triple products are accumulated through `DoubleDouble::add`/`mul`,
 each carrying one low-word rounding of relative scale `eps^2` against
-the running magnitude, so
+the running magnitude (per D2.C: `mul` discards three eps^2-scale
+terms, all sound-side against the residual bound), so
 
     |c - det(m)| <= 1024 * eps^2 * S(m) = eps_res,
 

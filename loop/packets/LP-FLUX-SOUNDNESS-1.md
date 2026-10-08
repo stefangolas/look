@@ -94,6 +94,17 @@ booked program.
    still installs end-to-end (the golden path stays green); (vii)
    disarmed byte-identity.
 
+8. **A4 joins the prerequisites (LP-AUDIT-ATOMS-1).** The audit found
+   integrand_upper is a monomial majorant over the NOMINAL panel
+   box, not rho-inflated and rounded once - neither rigorous nor a
+   whole-strip bound - and the Stokes swap consumes it, so bracket
+   widths can be UNDER-reported even on closed components. Until the
+   certified-width program lands, the fold re-opening requires THREE
+   named prerequisites, not two: (a) the edge term (K2), (b) the
+   overlap/dedup analysis (K6), (c) the certified sup|g| + certified
+   length bound (A4/K3-L). State this in the section-14 doc and in
+   the module doc.
+
 ## Validation (ORCHESTRATOR, not the worker)
 
 Post-merge: mono + EC armed. EXPECTED: zero leaves fold (real rows
