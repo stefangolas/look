@@ -118,8 +118,8 @@ use crate::atlas::characteristic::{
 };
 use crate::atlas::contract::{next_down, next_up};
 use crate::atlas::tangent_tube::{
-    DoubleDouble, Interval, TraceOutcome, cofactor_tangent, compensated_det3_interval, det3_dd,
-    det3_dd_residual,
+    ClosureCertificate, DoubleDouble, Interval, TraceOutcome, certified_boxes_meet,
+    cofactor_tangent, compensated_det3_interval, det3_dd, det3_dd_residual,
 };
 
 /// A rational upper bound on `pi` (`355/113 > pi`), so the strip correction
@@ -289,6 +289,35 @@ impl CertifiedComponent {
     /// The signed orientation (`0.0` when the component declares none).
     pub fn orientation(&self) -> f64 {
         self.oriented_area
+    }
+
+    /// LP-FLUX-CLOSURE-1: the component's closure certificate, derived from its
+    /// node boxes (`nodes[i].domain` is the slab certified box `K(X_i)`, copied
+    /// verbatim by the lift). A component is `ClosedCertified` exactly when it
+    /// is `closed` and `K(X_end)` meets `K(X_0)` outward-rounded; the
+    /// margin-expanded `closed` flag alone is [`ClosureCertificate::ClosedHeuristic`].
+    pub fn closure_certificate(&self) -> ClosureCertificate {
+        if !self.closed {
+            return ClosureCertificate::Open;
+        }
+        if self.nodes.len() < 2 {
+            return ClosureCertificate::ClosedHeuristic;
+        }
+        let (Some(first), Some(last)) = (self.nodes.first(), self.nodes.last()) else {
+            return ClosureCertificate::ClosedHeuristic;
+        };
+        if certified_boxes_meet(&first.domain, &last.domain) {
+            ClosureCertificate::ClosedCertified
+        } else {
+            ClosureCertificate::ClosedHeuristic
+        }
+    }
+
+    /// LP-FLUX-CLOSURE-1: the lift's eligibility mapping. `ClosedHeuristic`
+    /// folds to `false` (the component may still exist; it just cannot close a
+    /// trim boundary); only a certified closure is `true`.
+    pub fn eligible_closed(&self) -> bool {
+        self.closure_certificate().is_certified()
     }
 }
 
