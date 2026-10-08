@@ -783,3 +783,114 @@ the closed-form monomial differences) is plain `f64` and is NOT in the
 error term. The module doc of `curve_flux.rs` states this as a
 declared-approximation contract (the SWEEP-RESAMPLE-1 pattern), replacing
 the earlier "EXACT polynomial integration" claim.
+
+## 15. The trim-integral core (LP-FLUX-TRIM-1): the oriented integrand, the `u = 1` edge term, certified width, and covered-once
+
+*This section is the theory home of the LP-FLUX-TRIM-1 amendment to the
+landed curve-flux core. It states the region-choice lemma (the packet's one
+new proof), the `u = 1` edge term, the certified width bounds, and the
+conservative covered-once rule. Evidence: the audit wave
+(LP-FLUX-THEOREM-AUDIT-1 K1-K7, LP-AUDIT-ATOMS-1 A1-A5, LP-AUDIT-DOOR-1
+O1-O5, LP-AUDIT-LIFT-1 L1-L6, LP-FLUX-INSTALL-AUDIT-1 S1/S2).*
+
+### 15.1 The oriented-density integrand (P1; cites DOOR-1 O1)
+
+The scheduler accumulates the ORIENTED volume flux: a clear cell contributes
+`certify_patch_form(sub, patch.orientation)` and a contact cell brackets
+`density_interval(p, cell).scale(p.orientation)`, where the density is
+
+```text
+g(u, v) = (1/3) P . (P_u x P_v),
+```
+
+the volume-flux density of the patch map `P(u, v)`. The leaf, by contrast,
+integrated `Integrand::constant(1.0)`, i.e. the signed parameter-plane area
+`iint_Omega 1 du dv` - a different quantity, and a sign read from the panel
+traversal rather than `patch.orientation`. Green's identity is per-density:
+`iint_Omega g du dv = oint_dOmega G dv` with `G(u, v) = int_0^u g(s, v) ds`.
+The producer must therefore pass the PAIR'S density polynomial as the
+integrand (the homogeneous form restricted to the pair's sub-system); the
+orientation sign is applied exactly ONCE, at the record level. `Integrand`
+already represents a general polynomial (monomial terms
+`coeff * u^a * v^b`), and `line_integral`'s antiderivative composition is
+monomial-wise, so `Integrand::constant(1.0)` was a choice, not a limitation.
+
+### 15.2 The `u = 1` edge term (P2; cites THEOREM-AUDIT K2)
+
+For an edge-terminal component the trim boundary is (contact segment) +
+(domain-edge path closing it). `G dv` vanishes on every horizontal edge
+(`dv = 0`) and on the left edge `u = 0` (`G(0, v) = int_0^0 = 0`), but NOT on
+the vertical `u = 1` edge:
+
+```text
+G(1, v) = sum_m (c_m / (a + 1)) v^b,      int G(1, v) dv
+        = sum_m c_m / ((a + 1)(b + 1)) (v1^{b+1} - v0^{b+1}).
+```
+
+The edge term is accumulated in double-double over the edge's certified
+`v`-range and added to the component's bracket with the walk's orientation.
+`edge_term_integral` and `u1_edge_v_range` in `curve_flux.rs` are the sites;
+`u1_edge_v_range` reads the terminal nodes' certified `domain` boxes, so the
+range is certified (outward-rounded), never a midpoint heuristic.
+
+### 15.3 The region-choice lemma (the packet's one new proof)
+
+**Statement.** Let `c` be an open certified curve in the unit square
+`[0, 1]^2` whose two endpoints lie on the domain edge, and suppose `c` meets
+the edge set only at its endpoints. Then `c`, together with a side `E` of the
+domain boundary, bounds a region `Omega`; `c` splits the square into exactly
+two candidate regions, and `Omega` is the one whose boundary walk is
+`c + E`.
+
+**Proof.** The unit square is simply connected and `c` is a simple (certified
+non-self-intersecting) arc with endpoints on `d([0,1]^2)`. The Jordan curve
+theorem applied to the closed walk `c + E` (which is a simple closed curve,
+since `c` meets `E` only at its endpoints and `E` is an edge path) exhibits
+two complementary components; one is bounded (`Omega`) and one is unbounded.
+The arc `c` is common to both closures, so there are exactly two candidate
+regions and the correspondence `Omega <-> E` is a bijection: choosing a side
+`E` determines `Omega`. It remains only to CERTIFY which side is interior to
+`Omega`. A single membership evaluation of a probe point `q` decides it: take
+`q` to be the curve's certified midpoint translated by `delta` along the
+certified inward normal, with the translation sign fixed by the component's
+orientation sign (`oriented_area`). If the landed membership machinery
+(`classify_point`-class) certifies `q in P` for the patch map `P` exactly
+once, then `Omega` is the region containing `q` and `E` is the edge path on
+that side; otherwise the probe fails and the task refuses typed (never
+guessed). This is the packet's region-choice lemma: an open certified curve
+plus ONE certified membership evaluation at a constructed probe certifies the
+region, using the landed membership predicate as the certificate.
+
+### 15.4 Certified width (P3; cites ATOMS A4 + K3-L)
+
+`integrand_upper` is a rigorous whole-strip bound: the monomial convex-hull
+coefficient majorant `sum_m |c_m| max|u|^a max|v|^b` evaluated over the
+rho-INFLATED panel box (`max|u| <= u_bound + rho`, `rho = panel.tube.radius`),
+every operation outward-rounded. `arc_length_upper` is the interval evaluation
+of the derivative's norm sup over the panel's `lambda` interval,
+`(b - a) * (sum_k k |c_{k,1}| scale^{k-1} + sum_k k |c_{k,2}| scale^{k-1})`
+with `scale = max(|a|, |b|)`, outward-rounded, with NO Chebyshev sampler and
+NO Lebesgue constant. The degree-8 constant is therefore no longer load-bearing
+for soundness; the landed `PANEL_FIT_MAX_DEGREE` cap is retained only as a
+conservative compatibility bound on `PanelConfig::degree`.
+
+### 15.5 Covered-once (P5; cites K6/L5)
+
+Before summing, every pair of components across a task's whole candidate set is
+checked with the conservative overlap predicate: overlapping `(u, v)` bounding
+boxes of the nodes AND overlapping `lambda` ranges within
+`CURVE_FLUX_OVERLAP_TOLERANCE` imply overlap, and any overlap refuses the task
+typed `CurveFluxIneligibility::OverlappingComponents` (counted, never guessed).
+This is the conservative rule; real dedup is NOT in scope.
+
+### 15.6 The wiring audit's two confirmed fixes (S1/S2)
+
+* **S1.** The edge-terminal classification uses the CERTIFIED-BOX test: a
+  component is edge-terminal iff a terminal node's certified `domain` box
+  reaches the domain edge (`interval[0] <= 0` or `interval[1] >= 1`). The
+  1e-12 point test is retained only as a fast pre-filter that can only
+  over-include (never under-include).
+* **S2.** The armed producer must NOT re-run `pair_projection_census(a, b)` at
+  the install site; the census the funnel already ran is threaded to the
+  install site (the re-run is the measured +12.7 s mono / +137 s EC armed
+  overhead).

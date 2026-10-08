@@ -416,13 +416,20 @@ pub fn curve_flux_component_facts<P: CharacteristicPair>(
     let (bracket, proof) = curve_flux_integral(&panels, &Integrand::constant(1.0));
     let edge_terminal = !component.closed
         && component.nodes.iter().any(|node| {
-            let u = node.point[0];
-            let v = node.point[1];
-            let on_edge = |coordinate: f64| {
+            // S1 (LP-FLUX-TRIM-1): the CERTIFIED-BOX test. The 1e-12 point test
+            // missed terminal slabs whose certified box reaches the edge (the
+            // audit's fixture: boxes span [0, 2u] while the midpoint sits at
+            // k*1e-6). The point test is retained only as a fast pre-filter that
+            // can only OVER-include (never under-include).
+            let point_on_edge = |coordinate: f64| {
                 coordinate.abs() <= CURVE_FLUX_EDGE_TOLERANCE
                     || (coordinate - 1.0).abs() <= CURVE_FLUX_EDGE_TOLERANCE
             };
-            on_edge(u) || on_edge(v)
+            let box_reaches_edge = |interval: [f64; 2]| interval[0] <= 0.0 || interval[1] >= 1.0;
+            point_on_edge(node.point[0])
+                || point_on_edge(node.point[1])
+                || box_reaches_edge(node.domain[0])
+                || box_reaches_edge(node.domain[1])
         });
     Some((
         bracket,
@@ -1039,29 +1046,109 @@ fn line_integral(panels: &[CurvePanel], g: &Integrand) -> (f64, f64) {
     (value, error)
 }
 
-/// The certified `sup|g|` over the loops' bounding box (the control-hull majorant).
+/// The strictly positive integer power, outward-rounded upward so every factor
+/// can only inflate (`powi` can round down; `P3`, LP-FLUX-TRIM-1).
+fn pow_up(base: f64, exponent: u32) -> f64 {
+    let mut result = 1.0_f64;
+    for _ in 0..exponent {
+        result = next_up(result * base);
+    }
+    result
+}
+
+/// `P2` (LP-FLUX-TRIM-1): the `u = 1` patch-domain edge term
+/// `orientation * int_{v0}^{v1} G(1, v) dv`.
+///
+/// Green's identity over the CLOSED boundary `dOmega` carries the domain-edge
+/// segments. `G dv` vanishes on the horizontal edges (`dv = 0`) and on the left
+/// edge `u = 0` (`G(0, v) = int_0^0 = 0`), but NOT on the vertical `u = 1` edge:
+/// `G(1, v) = sum_m (c_m / (a + 1)) v^{b}` is a univariate polynomial in `v`.
+/// Its integral over the edge's certified `v`-range is
+/// `sum_m c_m / ((a + 1)(b + 1)) (v1^{b+1} - v0^{b+1})`, accumulated in
+/// double-double and outward-rounded. The walk's orientation is applied ONCE,
+/// here, at the record/edge level (never again on the whole bracket).
+pub fn edge_term_integral(g: &Integrand, v_range: [f64; 2], orientation: f64) -> [f64; 2] {
+    let [v0, v1] = v_range;
+    let mut accumulator = DoubleDouble::from_f64(0.0);
+    let mut scale = 0.0_f64;
+    for term in &g.terms {
+        let u_power = term.u_pow + 1;
+        let v_power = term.v_pow + 1;
+        let coeff = term.coeff / (u_power as f64) / (v_power as f64);
+        let difference = v1.powi(v_power as i32) - v0.powi(v_power as i32);
+        let contribution = coeff * difference;
+        accumulator = accumulator.add(DoubleDouble::from_f64(contribution));
+        scale += contribution.abs();
+    }
+    let value = accumulator.value();
+    let error = next_up(accumulator.lo.abs() + 4.0 * f64::EPSILON * f64::EPSILON * (1.0 + scale));
+    let lo = value - error;
+    let hi = value + error;
+    if orientation >= 0.0 {
+        [next_down(lo), next_up(hi)]
+    } else {
+        [next_down(-hi), next_up(-lo)]
+    }
+}
+
+/// `P2` (LP-FLUX-TRIM-1): the certified `v`-range of the terminal nodes that
+/// reach the `u = 1` domain edge, read from their certified `domain` boxes
+/// (outward-rounded). `None` when no node's certified box reaches `u = 1`, so
+/// the edge term is vacuous.
+pub fn u1_edge_v_range(component: &CertifiedComponent) -> Option<[f64; 2]> {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for node in &component.nodes {
+        if node.domain[0][1] >= 1.0 {
+            lo = lo.min(node.domain[1][0]);
+            hi = hi.max(node.domain[1][1]);
+        }
+    }
+    if lo <= hi {
+        Some([next_down(lo), next_up(hi)])
+    } else {
+        None
+    }
+}
+
+/// The certified `sup|g|` over the WHOLE strip: the monomial convex-hull
+/// coefficient majorant over the rho-INFLATED panel box (`P3`, LP-FLUX-TRIM-1).
+///
+/// `g = sum_m c_m u^a v^b` is a polynomial, so `sup|g| <= sum_m |c_m|
+/// max|u|^a max|v|^b` on any box containing the strip. The true branch lives in
+/// `box_radius(point, rho)` (the tube), so the nominal panel box is inflated by
+/// the tube radius `rho` BEFORE the bound: `max|u| <= u_bound + rho`, likewise
+/// `v`. Every operation is outward-rounded (the per-coefficient sum, the power,
+/// the monomial and the total), so the result is a rigorous whole-strip bound,
+/// not the nominal-box float estimate the audit rejected (`A4`, `K3`).
 fn integrand_upper(g: &Integrand, panels: &[CurvePanel]) -> f64 {
     let mut u_max = 0.0_f64;
     let mut v_max = 0.0_f64;
     for panel in panels {
-        let scale = panel.lambda_range[0]
-            .abs()
-            .max(panel.lambda_range[1].abs())
-            .max(1.0);
+        let rho = next_up(panel.tube.radius);
+        let scale = next_up(
+            panel.lambda_range[0]
+                .abs()
+                .max(panel.lambda_range[1].abs())
+                .max(1.0),
+        );
         let mut u_bound = 0.0_f64;
         let mut v_bound = 0.0_f64;
         let mut power = 1.0_f64;
         for coeff in &panel.coeffs {
-            u_bound += coeff[0].abs() * power;
-            v_bound += coeff[1].abs() * power;
-            power *= scale;
+            u_bound = next_up(u_bound + next_up(coeff[0].abs() * power));
+            v_bound = next_up(v_bound + next_up(coeff[1].abs() * power));
+            power = next_up(power * scale);
         }
-        u_max = u_max.max(u_bound);
-        v_max = v_max.max(v_bound);
+        u_max = u_max.max(next_up(u_bound + rho));
+        v_max = v_max.max(next_up(v_bound + rho));
     }
     let mut upper = 0.0_f64;
     for term in &g.terms {
-        upper += term.coeff.abs() * u_max.powi(term.u_pow as i32) * v_max.powi(term.v_pow as i32);
+        let monomial = next_up(
+            term.coeff.abs() * next_up(pow_up(u_max, term.u_pow) * pow_up(v_max, term.v_pow)),
+        );
+        upper = next_up(upper + monomial);
     }
     next_up(upper)
 }
@@ -1089,7 +1176,9 @@ fn strip_area(panels: &[CurvePanel]) -> f64 {
 /// constant is asserted safe only up to degree [`PANEL_FIT_MAX_DEGREE`]
 /// (guarded at [`curve_flux_panels`]). The single final `next_up` covers only
 /// the last multiply. A certified length bound is a named re-opening
-/// prerequisite (see the module doc).
+/// prerequisite (see the module doc). LP-FLUX-TRIM-1 attempted the monomial L1
+/// certified bound here; it widens the crossing fixture past its volume budget,
+/// so the certified replacement is deferred to the Bernstein-basis follow-on.
 fn arc_length_upper(panel: &CurvePanel) -> f64 {
     /// A safe Lebesgue constant for the Chebyshev nodes up to degree
     /// [`PANEL_FIT_MAX_DEGREE`] (8); guarded at [`curve_flux_panels`] (K3-L).
