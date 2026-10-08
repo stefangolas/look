@@ -999,3 +999,19 @@ transverse-axis repair; degenerate "cusps" are flat tangencies â€” where
 Ï„* â‰  0, C is smooth); Â§9 open items (the per-call aggregation split â€”
 AGG-1 addresses it; the projection stage; integration/arrangement
 unexecuted).
+
+### TRAP (2026-10-06, paid three times in one day): the last-fix fallacy
+
+Three consecutive packets (WIRE-1 -> BRIDGE-1 -> SEPARATED-RECORDS-1)
+each landed green synthetic fixtures while BOTH real rows stayed
+bit-identical to disarmed. Each round declared "the last thing to
+fix" and authored the next amendment from a static read. The rule
+now in force: **a producer that installs nothing on real geometry
+gets INSTRUMENTED before it gets amended** - LP-FLUX-INSTALL-AUDIT-1
+(slot 0) is that packet; the next fix is authored from its audit
+table (per-task install verdicts, per-component classification,
+real-trace fixture), never from a hunch. Secondary findings: the
+producer path had zero install telemetry (`let _ =` discards every
+verdict; census counters are thread-locals that never reach the run
+counters; the diag emits only on the success path - trap 13 again),
+and armed-but-zero-fold burns real wall (+12.7s mono, +137s EC).
