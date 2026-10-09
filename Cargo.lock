@@ -2265,6 +2265,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "truck-epistemics"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "truck-evidence"
 version = "0.1.0"
 dependencies = [
