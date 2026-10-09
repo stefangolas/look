@@ -12,38 +12,40 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
-## [operator 2026-10-09T11:35Z] - cycle status (measured)
+## [operator 2026-10-09T12:02Z] - cycle status (measured)
 
 Board: heartbeat 1 (pid 6840; the 2nd process-scan match is this shell's own
 command line); watchdog 2 (pids 32276 -> child 29424, ONE logical launcher+child,
 not killed per charter); cargoq UP (`/ping` ok: queued 0, running false); disk
-**4.3 GB free (BELOW the 15 GB floor; CRITICAL, flat vs 4.46 GB one cycle ago)**;
-RAM 4.1 GB free (> 3 GB floor). HEAD `2dacaf5a` on integration/kernel-bg.
+**4.46 GB free (BELOW the 15 GB floor; CRITICAL, +0.16 GB vs 4.30 GB one cycle
+ago)**; RAM 4.17 GB free (> 3 GB floor). HEAD `05a7e56e` on integration/kernel-bg.
 AWAY_MODE active (newest grant 2026-10-09 ~01:30, full adjudication privileges).
 IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent. Substrate idle. Slots:
 0/1/10/2/3/5/6 FINISHED, 4 DEAD (stale pid 27412, confirmed not alive), 7/8/9 IDLE.
 
-- NO landing this cycle (9th consecutive no-landing cycle). Re-verified
+- NO landing this cycle (10th consecutive no-landing cycle). Re-verified
   independently: slots 3 (BC-040, be2f910d), 5 (LP-AUDIT-LIFT-1, 18156c57),
   6 (LP-AUDIT-DOOR-1, f7a74185) tips are ALL ancestors of HEAD; slot 0
   (BC-SHIM-1 @ bf50b736) is NOT an ancestor, but 3cbcb728 IS (the merged
-  duplicate carrier; the range adds only the RESULT file) - registry
-  DONE/LANDED; slot 1 (LP-ADM-2E) RESULT done at the wt root but its scoped
-  checks were never run (cac34831 not an ancestor; ~9-day-stale branch; registry
-  READY) - carried, human ruling; slots 10/2 (BC-020/030) RESULT SPEC_GAP.
+  duplicate carrier) - registry DONE/LANDED; slot 1 (LP-ADM-2E) RESULT done at
+  the wt root but its scoped checks were never run (cac34831 not an ancestor;
+  ~9-day-stale branch; registry READY) - carried, human ruling; slots 10/2
+  (BC-020/030) RESULT SPEC_GAP.
 - NO unblock. 0 live workers. Slot 4 DEAD (pid 27412 confirmed not alive). Slots
-  7/8/9 IDLE terminal residues (their packets' results already filed under
-  loop/results/).
-- Registry hygiene: NO BLOCKED->READY flip (the dep-ready-but-shown rows are
-  parked old-program SUSPENDED/WITHDRAWN). `check_registry` 628 good / 0 bad.
-  `packet_lint` clean on BC-010/020/030. `gen_packet --check BC-010` fails A5
-  (`LOOK_NEVER_REFUSE` absent from loop/scripts/census_row_driver.py = H-8
-  described-structure-gone; symbol only in corpus/ttc/door.py) - human re-scope.
+  7/8/9 IDLE terminal (registry rows DONE / WITHDRAWN / DONE - no re-dispatch).
+- Registry hygiene: NO BLOCKED->READY flip. The 24 dep-ready BLOCKED rows are
+  deliberately parked - LP-CW1/ LP-W2/ LP-W3 census-construct rows HELD by owner
+  2026-09-19; TOPO-2/6 + TOPO-LOCAL-M1 BOOKED-BLOCKED; RT-1/2 + MONO-10 case
+  packet UNAUTHORED; RDEF-M4 + BG-CK-SPLINE-CENSUS booking/adjudication-gated.
+  `check_registry` 628 good / 0 bad. `packet_lint` clean on BC-010/020/030.
+  `gen_packet --check BC-010` fails A5 (`LOOK_NEVER_REFUSE` absent from
+  loop/scripts/census_row_driver.py = H-8 described-structure-gone) - human
+  re-scope; BC-020/030/040 checks hold.
 - ESCALATED - carried (no new judgment item): **BC-020** + **BC-030** SPEC_GAP
   (frozen BC-SHIM-1 `SplineSsiEntry` seam spline x analytic vs required spline x
   spline; BC-020 additionally needs an unfrozen spline carrier whose enum ripple
   exceeds write_allow); **BC-010** anchor A5 re-scope; **LP-ADM-2E** carried;
-  BC-SHIM-1 slot-0 duplicate residue; **disk CRITICAL 4.3 GB** (below floor).
+  BC-SHIM-1 slot-0 duplicate residue; **disk CRITICAL 4.46 GB** (below floor).
 - DISPATCH: `dispatch_ready --max-workers=4` -> **dispatched 0** (11 slots, 0
   running, 7 free; BC-010 anchor-refused at the dispatcher's own gate "MISMATCH
   A5: floor 1, tree has 0"; BC-020/030 held; old-program rows blocked-on-needs).

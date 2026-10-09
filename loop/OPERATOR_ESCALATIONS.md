@@ -5313,6 +5313,31 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     not in census_row_driver.py; H-8 described-structure-gone); BC-SHIM-1 slot-0
     duplicate residue (bf50b736; registry DONE/LANDED 3cbcb728).
 
+## [operator 2026-10-09T12:02Z] cycle escalations (10th consecutive no-landing cycle)
+
+(1) DISK still CRITICAL - 4.46 GB free C: (+0.16 GB vs 4.30 GB one cycle ago).
+    ~10.5 GB BELOW the 15 GB floor and only ~1.5 GB above cargoq's MIN_FREE_GB=3.0
+    job guard; any warm build/check can cross the guard and stall dispatch and
+    scoped checks. cargoq IS idle now (running false) and no
+    worker/supervisor/census process is running. NOT trimmed here (target
+    trimming is not on the operator MAY list). Human action: reclaim
+    loop/target-shared debug/incremental ("the disk whale") or widen C:. START
+    FROM loop/target-shared and loop/cargoq/server.py MIN_FREE_GB.
+(2) LP-ADM-2E-WITNESSES-REGION-FLUX (slot 1) - the only non-merged FINISHED-DONE
+    work. RESULT status=done (wt root) but its scoped done-when checks were NEVER
+    run, the registry row is READY (not DONE), and the branch tip cac34831 is
+    2026-09-30 (~9 days stale). Merging without the scoped checks passing would
+    violate the hard limit. Human ruling needed: run the scoped checks at merged
+    HEAD and land, or withdraw/rebranch. START FROM loop/slots/1/wt/RESULT.json
+    and packet LP-ADM-2E-WITNESSES-REGION-FLUX.
+(3) carried, unchanged (no new judgment item): BC-020 SPEC_GAP (slot 10) + BC-030
+    SPEC_GAP (slot 2) - both stopped before any code change on the frozen
+    BC-SHIM-1 SplineSsiEntry seam (spline x analytic) vs the required spline x
+    spline tracer; BC-020 additionally needs an unfrozen spline carrier whose
+    enum ripple exceeds write_allow; BC-010 anchor A5 re-scope (LOOK_NEVER_REFUSE
+    not in census_row_driver.py; H-8 described-structure-gone); BC-SHIM-1 slot-0
+    duplicate residue (bf50b736; registry DONE/LANDED 3cbcb728).
+
 ## [operator 2026-10-09T10:43Z] cycle escalations (7th consecutive no-landing cycle)
 
 (1) DISK still CRITICAL - 4.5 GB free C: (flat vs 4.53 GB one cycle ago). ~10.5
