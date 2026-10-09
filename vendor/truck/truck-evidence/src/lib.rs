@@ -111,6 +111,12 @@ pub mod sphere;
 /// BG-ENC-002-TORUS: the carrier impl. Scaffolded empty; the packet fills it.
 pub mod torus;
 
+pub use contact::spline_pair::{
+    dispatch_spline_spline_ssi, set_spline_spline_ssi_entry, spline_spline_ssi_entry,
+    take_spline_spline_ssi_entry, Periodicity, SplineCertifiedBox, SplineFaceCarrier,
+    SplineFaceCarrierDefect, SplinePairComponent, SplinePairNode, SplinePairOutcome,
+    SplinePairTerminal, SplineSplineSetError, SplineSplineSsiEntry,
+};
 pub use deviation::{certify_deviation, ParamMap};
 pub use enclosure::{Box3, DirCone, EnclosureCurve, EnclosureSurface, Interval};
 pub use truck_base::evidence::{Budget, Certificate, Certified, Outcome, Refusal};

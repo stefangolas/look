@@ -2278,6 +2278,8 @@ version = "0.1.0"
 dependencies = [
  "inari",
  "proptest",
+ "serde",
+ "serde_json",
  "truck-base",
  "truck-geometry",
  "truck-geotrait",
