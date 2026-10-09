@@ -74,6 +74,12 @@ pub mod decorators;
 /// with first-class analytic carriers, owned by this crate.
 pub mod canonical;
 
+/// BC-SHIM-1B: the spline face carrier (`SplineFaceCarrier` + `Periodicity`),
+/// a geometry type moved down from truck-evidence to break the dependency
+/// cycle BC-020 caught (evidence depends on geometry; geometry cannot name
+/// evidence types).
+pub mod spline_carrier;
+
 /// BG-SOL-P0-REC: the structural recognizer (a witness, not a type).
 /// Scaffolded empty; the packet fills it.
 pub mod recognize;
