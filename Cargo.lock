@@ -2445,6 +2445,7 @@ dependencies = [
  "truck-base",
  "truck-certified",
  "truck-epistemics",
+ "truck-evidence",
 ]
 
 [[package]]
