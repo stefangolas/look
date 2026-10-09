@@ -290,6 +290,113 @@ _SWALLOWED_REFUSAL = None
 _NEVER_REFUSE = os.environ.get("LOOK_NEVER_REFUSE", "") not in ("", "0")
 _OP_TRACE: list = []
 
+# BC-SHIM-2A: the authoring-layer DRY-TRACE. `LOOK_DRY_TRACE=1` records every
+# op where it is CALLED (the alias layer), before any kernel dispatch, and
+# short-circuits the boolean verbs to a typed skip marker. The op inventory is
+# an AUTHORING-LAYER fact: a row whose first boolean hangs in the kernel volume
+# funnel never refuses and so never appears at the refusal boundary -- the
+# blindness BC-010 found (empty `op_trace` at the first boolean). The dry trace
+# cannot be blind: the ops are recorded at the call site, no funnel runs, and
+# the constructive verbs still build their data rows so later call structure is
+# preserved. Off by default: the unset record and behavior are byte-identical.
+_DRY_TRACE = os.environ.get("LOOK_DRY_TRACE", "") not in ("", "0")
+_TRACE_BUILD_BUDGET_S = 5.0
+
+
+def _dry_trace_active():
+    """True when the authoring-layer dry trace is armed (`LOOK_DRY_TRACE=1`)."""
+    return os.environ.get("LOOK_DRY_TRACE", "") not in ("", "0")
+
+
+def _never_refuse_active():
+    """True when either trace mode is armed (the op trace is attached then)."""
+    return _NEVER_REFUSE or _dry_trace_active()
+
+
+def _declared_type(value):
+    """The DECLARED type name of one traced argument -- never geometry."""
+    if value is None:
+        return "None"
+    if isinstance(value, _SkipMarker):
+        return "skip_marker"
+    if isinstance(value, _Part):
+        solid = getattr(value, "_solid", None)
+        if isinstance(solid, dict) and solid.get("kind"):
+            return "_Part(%s)" % solid["kind"]
+        return "_Part"
+    if isinstance(value, _Shape):
+        return type(value).__name__
+    if isinstance(value, (list, tuple)):
+        return "[%s]" % ",".join(_declared_type(item) for item in value)
+    return type(value).__name__
+
+
+def _trace_context():
+    """The (call_depth, call_site_module) of the authoring-layer call.
+
+    `call_depth` counts the door frames between `_trace_op` and the first
+    non-door frame; `call_site_module` is that frame's module (the corpus
+    module that invoked the op). Pure data, never geometry."""
+    try:
+        frame = sys._getframe(2)
+    except ValueError:
+        return 0, None
+    depth = 0
+    while frame is not None and frame.f_globals.get("__name__") == __name__:
+        depth += 1
+        frame = frame.f_back
+    module = frame.f_globals.get("__name__") if frame is not None else None
+    return depth, module
+
+
+def _trace_op(verb, args=()):
+    """Append one authoring-layer op event at the call site.
+
+    Records `{verb, arg_types, call_depth, call_site_module}` where `arg_types`
+    are DECLARED types (e.g. ``["_Part(loft)", "skip_marker"]``), never
+    geometry. A no-op unless the dry trace is armed (``LOOK_NEVER_REFUSE``
+    alone keeps its old refusal-only meaning), so the unset alias is
+    byte-identical. This is the ONE choke point every solid-producing and probe
+    entry point routes through (the judgement recorded in BC-SHIM-2A)."""
+    if not _dry_trace_active():
+        return
+    depth, module = _trace_context()
+    _OP_TRACE.append({
+        "verb": verb,
+        "arg_types": [_declared_type(arg) for arg in args],
+        "call_depth": depth,
+        "call_site_module": module,
+    })
+
+
+def _authoring_build(verb):
+    """Wrap one constructive verb: record the op, then build in dry trace.
+
+    In dry trace the build still runs (its data row feeds later call
+    structure) under a soft 5 s budget; exceeding it records a note and the
+    trace completes anyway. With the trace unset the wrapper is the identity."""
+    def decorate(fn):
+        def wrapper(*args, **kwargs):
+            _trace_op(verb, args)
+            if not _dry_trace_active():
+                return fn(*args, **kwargs)
+            started = time.perf_counter()
+            result = fn(*args, **kwargs)
+            elapsed = time.perf_counter() - started
+            if elapsed > _TRACE_BUILD_BUDGET_S:
+                _OP_TRACE.append({
+                    "verb": verb,
+                    "note": "constructive build exceeded the 5s dry-trace budget; recorded and continued",
+                    "slow_s": round(elapsed, 3),
+                })
+            return result
+
+        wrapper.__name__ = getattr(fn, "__name__", verb)
+        wrapper.__doc__ = fn.__doc__
+        return wrapper
+
+    return decorate
+
 
 def _refusal_trace_event(exc, verb=None, carrier=None, phase=None, code=None):
     """One typed skip marker: verb, carrier, phase, refusal code, client site."""
@@ -317,8 +424,8 @@ def _refusal_trace_event(exc, verb=None, carrier=None, phase=None, code=None):
 
 
 def _record_op_trace(exc, verb=None, carrier=None, phase=None, code=None):
-    """Append one refusal trace event (no-op unless never-refuse is armed)."""
-    if not _NEVER_REFUSE:
+    """Append one refusal trace event (no-op unless a trace mode is armed)."""
+    if not _never_refuse_active():
         return
     _OP_TRACE.append(_refusal_trace_event(exc, verb, carrier, phase, code))
 
@@ -1051,7 +1158,12 @@ class Edge:
     def wrapped(self):
         # An OCC probe of a kernel-engine curve row cannot be served: refuse
         # typed (never pass `None` into OCP, which dies as an untyped
-        # TypeError). Mirrors the placed-row `_Shape.wrapped` refusal.
+        # TypeError). Mirrors the placed-row `_Shape.wrapped` refusal. In dry
+        # trace the probe is answered from the declared carrier instead so the
+        # authoring trace is never interrupted by a probe.
+        _trace_op("obox", (self,))
+        if _dry_trace_active():
+            return _certified_bbox_carrier(_DECLARED_SKIP_BBOX).wrapped
         _refuse(
             "an OCC probe of a kernel-engine row is not a kernel-engine row",
             code="E_NOT_A_KERNEL_ROW",
@@ -1623,7 +1735,11 @@ class Wire:
     @property
     def wrapped(self):
         # An OCC probe of a kernel-engine wire row cannot be served: refuse
-        # typed, never pass `None` into OCP.
+        # typed, never pass `None` into OCP. In dry trace the probe is answered
+        # from the declared carrier instead.
+        _trace_op("obox", (self,))
+        if _dry_trace_active():
+            return _certified_bbox_carrier(_DECLARED_SKIP_BBOX).wrapped
         _refuse(
             "an OCC probe of a kernel-engine row is not a kernel-engine row",
             code="E_NOT_A_KERNEL_ROW",
@@ -1735,6 +1851,11 @@ class Face:
         there is still no 2D boolean machinery here. Anything the recording
         arm cannot express (a multi-contour sketch, a non-coplanar or
         degenerate tool) refuses typed with `E_NESTING_INVALID`."""
+        _trace_op(verb, (self, other))
+        if _dry_trace_active():
+            # BC-SHIM-2A: the planar profile boolean is recorded and skipped
+            # like every other boolean verb; the region algebra stays data.
+            return _SkipMarker(verb)
         mode = _REGION_BOOLEAN_MODES.get(verb)
         if mode is None or not isinstance(other, Face):
             _refuse(
@@ -1825,11 +1946,13 @@ class Face:
         # `BRepBndLib.Add_s`. The recorded boundary is replayed into the
         # installed OCC kernel so the probe is served from the carrier's own
         # defining data; an edge outside the recorded vocabulary refuses typed.
+        _trace_op("obox", (self,))
         return self._occ_face().wrapped
 
     @property
     def area(self):
         """The exact area of the recorded planar region (OCC-evaluated)."""
+        _trace_op("volume", (self,))
         return float(self._occ_face().area)
 
     def bounding_box(self):
@@ -1838,6 +1961,7 @@ class Face:
         `BRepBndLib.Add_s` bounds the B-spline control net (the documented
         N>2 control-net enclosure); OCC parity with the executor's own
         enclosure is a diagnostic, never a gate."""
+        _trace_op("bbox", (self,))
         return _occ_bounding_box(self._occ_face())
 
     def __iter__(self):
@@ -2321,7 +2445,12 @@ class _Shape:
         (a fact carrier, never a geometry consultation). A row the certificate
         cannot answer refuses TYPED, naming the missing fact.
         """
+        _trace_op("obox", (self,))
         facts = self._facts()
+        if _dry_trace_active():
+            # BC-SHIM-2A: no kernel row runs in dry trace; the declared extent
+            # is the recorded-point box so a bounds gate sees the row's data.
+            return _certified_bbox_carrier(facts["bbox"]).wrapped
         if not _certificate_constructive(facts):
             _refuse(
                 "an OCC probe of a kernel-engine row is not a kernel-engine row: "
@@ -2334,6 +2463,11 @@ class _Shape:
         return _certified_bbox_carrier(facts["bbox"]).wrapped
 
     def _facts(self):
+        # BC-SHIM-2A: in dry trace the probes answer from the declared recorded
+        # extent -- the op inventory is an authoring-layer fact and no kernel
+        # funnel runs.
+        if _dry_trace_active():
+            return _declared_shape_facts(self)
         # FHC-G5: the OCC-probe path (`wrapped` / `is_valid` / `volume`) is the
         # one the corpus builders swallow. Record the typed refusal before the
         # caller's bare `except Exception` can lose it.
@@ -2350,9 +2484,11 @@ class _Shape:
 
     @property
     def volume(self):
+        _trace_op("volume", (self,))
         return float(self._facts()["volume"])
 
     def bounding_box(self):
+        _trace_op("bbox", (self,))
         mn, mx = self._facts()["bbox"]
         return _BoundingBox(Vector(mn), Vector(mx))
 
@@ -2362,6 +2498,7 @@ class _Shape:
 
         Answers from the row's own facts row, never an OCC ``BRepCheck``; a row
         the facts cannot measure is not valid."""
+        _trace_op("validity", (self,))
         try:
             facts = self._facts()
         except Exception:
@@ -2437,6 +2574,16 @@ class _Shape:
         is the recorded open composition cell and refuses typed naming
         ``BooleanResultOperand`` (depth-1 only).
         """
+        _trace_op(verb or mode, (self, other))
+        if _dry_trace_active():
+            # BC-SHIM-2A: the boolean is an authoring-layer fact. Record it and
+            # return the typed skip marker; no kernel dispatch runs. This covers
+            # the operator forms (__sub__/__add__/__and__) and the fused/cut/
+            # intersect methods at the ONE boolean choke point. A marker folded
+            # into another boolean grows its declared tool count so a corpus
+            # face-count guard advances as a real fuse would.
+            base_count = self.tool_count if isinstance(self, _SkipMarker) else 0
+            return _SkipMarker(verb or mode, tool_count=base_count + 1)
         if not isinstance(other, _Shape):
             _refuse(
                 "a boolean operand outside a kernel-engine row is not a kernel-engine row",
@@ -2482,6 +2629,184 @@ class _Shape:
         for tool in tools:
             result = result._boolean(tool, "intersect", verb="intersect")
         return result
+
+
+# The declared extent a skip marker answers `obox`/`wrapped` with. It is pure
+# data (a unit box at the origin), never measured geometry: the dry trace
+# answers probes declaratively so no kernel row runs.
+_DECLARED_SKIP_BBOX = ((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0))
+
+
+def _collect_declared_points(node, sink):
+    """Collect recorded coordinate triples from a solid descriptor (data only).
+
+    Walks the recorded ``_solid`` dict/list tree; a numeric list of length two
+    or three is a recorded point (a 3-D point, or a lathe ``(radius, axial)``
+    pair padded with z=0). Used to derive a DECLARED extent in dry trace so a
+    probe never consults the kernel."""
+    if isinstance(node, dict):
+        for value in node.values():
+            _collect_declared_points(value, sink)
+    elif isinstance(node, (list, tuple)):
+        if node and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in node
+        ) and len(node) in (2, 3):
+            sink.append([
+                float(node[0]),
+                float(node[1]),
+                float(node[2]) if len(node) == 3 else 0.0,
+            ])
+            return
+        for value in node:
+            _collect_declared_points(value, sink)
+
+
+def _declared_recorded_bbox(solid):
+    """The declared extent of one solid descriptor from its recorded points."""
+    sink = []
+    _collect_declared_points(solid, sink)
+    if not sink:
+        return _DECLARED_SKIP_BBOX
+    lo = tuple(min(point[i] for point in sink) for i in range(3))
+    hi = tuple(max(point[i] for point in sink) for i in range(3))
+    return (lo, hi)
+
+
+def _declared_shape_facts(shape):
+    """The DECLARED facts of one constructed row in dry trace (no kernel).
+
+    `volume` is 0.0 and the bracket is degenerate: a constructed-but-not-
+    boolean row is not claimed as a certified body, so downstream authoring
+    falls through its optional validity gates without a kernel row. The bbox is
+    the recorded-point extent, so a bounds gate still sees the row's own
+    recorded data."""
+    bbox = _declared_recorded_bbox(getattr(shape, "_solid", None))
+    return {
+        "solid_count": 1,
+        "volume": 0.0,
+        "volume_bracket": [0.0, 0.0],
+        "bbox": [list(bbox[0]), list(bbox[1])],
+    }
+
+
+class _SkipMarker(_Shape):
+    """A typed skip marker: the dry-trace answer of a boolean/composition op.
+
+    It carries the verb that produced it and answers every probe from declared
+    values, so a row keeps authoring past a boolean the kernel would never be
+    asked to run: `is_valid_shape` -> True, `volume` -> a positive declared
+    value (the corpus's validity rule needs a constructive body), `wrapped` ->
+    a declared box. Any later op that consumes the marker records the op with
+    ``skip_marker`` in `arg_types`, so the call structure downstream of a
+    skipped boolean is still enumerated.
+
+    `tool_count` is the number of operands folded into the marker; the declared
+    `wrapped` compound grows with it so a corpus face-count guard
+    (``_fuse_proud``) sees the fold advance exactly as a real fuse would."""
+
+    def __init__(self, verb, tool_count=1):
+        self.verb = verb
+        self.tool_count = int(tool_count)
+        self.label = ""
+        self.color = None
+        self._type_name = "SkipMarker"
+
+    def _node(self):
+        return {"skip_marker": self.verb}
+
+    def _facts(self):
+        return {
+            "solid_count": 1,
+            "volume": 1.0,
+            "volume_bracket": [0.0, 1.0],
+            "bbox": [list(_DECLARED_SKIP_BBOX[0]), list(_DECLARED_SKIP_BBOX[1])],
+        }
+
+    @property
+    def wrapped(self):
+        _trace_op("obox", (self,))
+        count = max(self.tool_count, 1)
+        if count == 1:
+            return _certified_bbox_carrier(_DECLARED_SKIP_BBOX).wrapped
+        import build123d as occ
+
+        boxes = [
+            _certified_bbox_carrier(
+                ((4.0 * i - 1.0, -1.0, -1.0), (4.0 * i + 1.0, 1.0, 1.0))
+            )
+            for i in range(count)
+        ]
+        return occ.Compound(children=boxes).wrapped
+
+    @property
+    def is_valid(self):
+        _trace_op("validity", (self,))
+        return True
+
+    def solids(self):
+        return [self]
+
+    def __repr__(self):
+        return "SkipMarker(%s)" % self.verb
+
+
+# ---------------------------------------------------------------------------
+# BC-SHIM-2A: the authoring-layer probe entry points. These mirror the corpus
+# `surfaces` probe names (`obox` / `is_valid_shape` / `repair` / `volume` /
+# `bbox` / `validity`) at the alias layer: each records itself and, when handed
+# a skip marker, answers from the marker instead of a kernel row. With the dry
+# trace unset they are plain pass-throughs, so the alias behavior is unchanged.
+# ---------------------------------------------------------------------------
+
+
+def obox(shape):
+    """The authoring-layer `obox` probe: records + answers a declared box."""
+    _trace_op("obox", (shape,))
+    if isinstance(shape, _SkipMarker):
+        return _DECLARED_SKIP_BBOX
+    box = shape.bounding_box()
+    return (tuple(box.min.to_tuple()), tuple(box.max.to_tuple()))
+
+
+def bbox(shape):
+    """The authoring-layer `bbox` probe: records + answers a declared box."""
+    _trace_op("bbox", (shape,))
+    if isinstance(shape, _SkipMarker):
+        return _DECLARED_SKIP_BBOX
+    box = shape.bounding_box()
+    return (tuple(box.min.to_tuple()), tuple(box.max.to_tuple()))
+
+
+def volume(shape):
+    """The authoring-layer `volume` probe (a marker answers 0.0)."""
+    _trace_op("volume", (shape,))
+    if isinstance(shape, _SkipMarker):
+        return 0.0
+    return shape.volume
+
+
+def validity(shape):
+    """The authoring-layer `validity` probe (a marker answers True)."""
+    _trace_op("validity", (shape,))
+    if isinstance(shape, _SkipMarker):
+        return True
+    return shape.is_valid
+
+
+def is_valid_shape(shape):
+    """The authoring-layer `is_valid_shape` probe (a marker answers True)."""
+    _trace_op("is_valid_shape", (shape,))
+    if isinstance(shape, _SkipMarker):
+        return True
+    return shape.is_valid
+
+
+def repair(shape, precision=1e-4, max_tolerance=1e-2):
+    """The authoring-layer `repair` probe (a marker is returned unchanged)."""
+    _trace_op("repair", (shape,))
+    if isinstance(shape, _SkipMarker):
+        return shape
+    return shape
 
 
 class _Part(_Shape):
@@ -2859,6 +3184,7 @@ class Compound(_Shape):
     """build123d ``Compound``: a group of child construction rows."""
 
     def __init__(self, obj=None, children=None, label=""):
+        _trace_op("group", (obj, children))
         self.label = label
         self.color = None
         self._type_name = "Compound"
@@ -3018,6 +3344,7 @@ def Torus(major_radius, minor_radius, major_angle=360.0, mode=None, **kwargs):
     )
 
 
+@_authoring_build("revolve")
 def revolve(shape, axis=None, revolution_arc=360.0, start_angle=0.0, **kwargs):
     """build123d ``revolve(shape, axis, revolution_arc)``.
 
@@ -3803,7 +4130,7 @@ def _extrude_multi_contour(contours, amount, both):
         part = _PrismBoolean(
             [list(ring) for ring in contours], "subtract", _num(amount), both
         )
-        if _T123D is not None:
+        if _T123D is not None and not _dry_trace_active():
             _kernel_facts(
                 part._node(),
                 verb="extrude",
@@ -3838,7 +4165,7 @@ def _extrude_multi_contour(contours, amount, both):
             "both": bool(both),
         }
     )
-    if _T123D is not None:
+    if _T123D is not None and not _dry_trace_active():
         _kernel_facts(
             part._node(),
             verb="extrude",
@@ -3849,6 +4176,7 @@ def _extrude_multi_contour(contours, amount, both):
     return part
 
 
+@_authoring_build("extrude")
 def extrude(shape, amount, both=False, mode=None, **kwargs):
     """build123d ``extrude(face, amount, both)``: the recording arm for a
     closed planar profile swept along its own plane normal.
@@ -3867,7 +4195,7 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
         # first arm that knows it. The recorded BooleanOp is dispatched at
         # record time exactly like any other boolean row.
         part = shape._with_amount(_num(amount), both)
-        if _T123D is not None:
+        if _T123D is not None and not _dry_trace_active():
             _kernel_facts(
                 part._node(),
                 verb="extrude",
@@ -3929,7 +4257,7 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
             "tolerance": 1.0e-3,
         }
     )
-    if _T123D is not None:
+    if _T123D is not None and not _dry_trace_active():
         _kernel_facts(
             part._node(),
             verb="extrude",
@@ -3940,6 +4268,7 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
     return part
 
 
+@_authoring_build("sweep")
 def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     """build123d ``sweep(section, path)``: the sweep recording arm.
 
@@ -3966,6 +4295,7 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     return _loft_row(sections, closed)
 
 
+@_authoring_build("loft")
 def loft(*sections, ruled=False, mode=None, closed=False, **kwargs):
     """build123d ``loft(sections, ruled=...)``: the recording arm.
 
@@ -4020,7 +4350,7 @@ def _loft_row(sections, closed):
     if closed and len(sections) < 2:
         _refuse("a closed loft chain needs at least two recorded sections")
     part = _Part({"kind": "loft", "closed": bool(closed), "sections": sections})
-    if closed and _T123D is not None and sections[0] != sections[-1]:
+    if closed and _T123D is not None and not _dry_trace_active() and sections[0] != sections[-1]:
         _kernel_facts(
             part._node(),
             verb="loft",
@@ -4067,6 +4397,9 @@ def fillet(edges, radius, **kwargs):
     valid outcome: the corpus's ``safe_fillet`` ladder then returns the part
     unchanged). A blend the kernel cannot close refuses typed, never
     approximates."""
+    _trace_op("fillet", (edges,))
+    if _dry_trace_active():
+        return _SkipMarker("fillet")
     edge_list = list(edges)
     if edge_list and hasattr(edge_list[0], "_base"):
         base = edge_list[0]._base
@@ -4195,6 +4528,7 @@ def _mirror_row(part, axis):
     return out
 
 
+@_authoring_build("mirror")
 def mirror(shape, about=None, mode=None, **kwargs):
     """build123d ``mirror(shape, about)``: the recording arm.
 
@@ -4207,6 +4541,10 @@ def mirror(shape, about=None, mode=None, **kwargs):
     unchanged. A mirror about any non-coordinate carrier refuses typed.
     """
     axis = None
+    if isinstance(shape, _SkipMarker):
+        # BC-SHIM-2A: a mirrored skip marker stays a marker; the composition is
+        # an authoring-layer fact and no kernel row is touched.
+        return _SkipMarker("mirror")
     if isinstance(about, Plane):
         axis = {"xz": "y", "yz": "x", "xy": "z"}.get(getattr(about, "name", None))
     if axis is None:
@@ -4753,7 +5091,7 @@ def _finalize_record(record):
     """BC-SHIM-2: attach the optional never-refuse trace and the pyd assertion.
 
     Both are opt-in, so the unset record is byte-identical to the landed one."""
-    if _NEVER_REFUSE:
+    if _never_refuse_active():
         record["op_trace"] = list(_OP_TRACE)
     if os.environ.get("LOOK_RECORD_PYD"):
         record["pyd_module_file"] = _pyd_module_file()

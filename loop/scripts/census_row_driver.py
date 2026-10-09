@@ -70,6 +70,32 @@ STABLE_COUNTER_EXCLUSIONS = frozenset(WALL_CLOCK_KEYS) | {
     "ledger_notes",
 }
 
+# BC-SHIM-2A: the authoring-layer dry-trace verb classes. The driver records
+# per-row counts and, when `--dry-trace` is set (LOOK_DRY_TRACE=1 in the door),
+# asserts the trace is non-empty: the blindness BC-010 found (a boolean that
+# hangs in the kernel funnel never refuses, so the refusal-boundary trace was
+# empty) fails the harness here instead of returning an empty survey.
+BOOLEAN_VERBS = frozenset({"cut", "fuse", "intersect", "subtract", "union"})
+COMPOSITION_VERBS = frozenset({"mirror", "group"})
+PROBE_VERBS = frozenset(
+    {"obox", "is_valid_shape", "repair", "volume", "bbox", "validity"}
+)
+
+
+def summarize_op_trace(entries):
+    """Per-row counts over the authoring-layer op trace.
+
+    `ops_total` is every recorded op; `booleans` / `compositions` / `probes`
+    are the verb-class counts. Never raises: a missing/odd trace is zero."""
+    entries = entries or []
+    verbs = [e.get("verb") for e in entries if isinstance(e, dict)]
+    return {
+        "ops_total": len(entries),
+        "booleans": sum(1 for verb in verbs if verb in BOOLEAN_VERBS),
+        "compositions": sum(1 for verb in verbs if verb in COMPOSITION_VERBS),
+        "probes": sum(1 for verb in verbs if verb in PROBE_VERBS),
+    }
+
 
 def arg_value(flag, default):
     if flag in sys.argv:
@@ -267,7 +293,7 @@ def parse_door_stdout(stdout):
         return None, "no JSON object in stdout"
 
 
-def probe_row(row, row_id, ceiling, stage_dir, tag):
+def probe_row(row, row_id, ceiling, stage_dir, tag, dry_trace=False):
     stl = stage_dir / (row_id.replace("/", "__") + "_" + tag + ".stl")
     stackdump = stage_dir / f"stack_{row_id.replace('/', '__')}_{tag}.txt"
     cmd = [
@@ -275,10 +301,16 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
         row["tree"], row["module"], row["entry"],
         json.dumps(row.get("args", [])), str(stl),
     ]
-    env = door_env(ceiling, stage_dir, stackdump, extra_env={
+    extra_env = {
         # BC-SHIM-2 Part B: give the door the row identity for fixture.json.
         "LOOK_FIXTURE_ROW": row_id,
-    })
+    }
+    if dry_trace:
+        # BC-SHIM-2A: the BC-010 path arms the authoring-layer dry trace in
+        # the door, so the op inventory is recorded at the call site (no
+        # boolean funnel, no ceiling) and the blindness check applies.
+        extra_env["LOOK_DRY_TRACE"] = "1"
+    env = door_env(ceiling, stage_dir, stackdump, extra_env=extra_env)
     try:
         proc, wall = run(cmd, cwd=CORPUS, env=env, timeout=ceiling + 120.0)
         timed_out = False
@@ -323,6 +355,7 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
         "operands": (door_record or {}).get("operands"),
         "fixture": (door_record or {}).get("fixture"),
         "op_trace": (door_record or {}).get("op_trace"),
+        "op_trace_counts": summarize_op_trace((door_record or {}).get("op_trace")),
         "ledger_notes": (door_record or {}).get("ledger_notes"),
         "pyd_module_file": (door_record or {}).get("pyd_module_file"),
         "stackdump_path": str(stackdump) if stackdump.is_file() else None,
@@ -472,6 +505,10 @@ def main() -> int:
     ceiling = float(arg_value("--ceiling", "600"))
     runs_n = int(arg_value("--runs", "2"))
     skip_build = "--skip-build" in sys.argv
+    # BC-SHIM-2A: the census driver's BC-010 path. `--dry-trace` sets
+    # LOOK_DRY_TRACE=1 in the door (authoring-layer op trace, no boolean
+    # funnel) and enforces the blindness check below.
+    dry_trace = "--dry-trace" in sys.argv
 
     with open(MANIFEST, encoding="utf-8") as fh:
         manifest = {r["id"]: r for r in json.load(fh)["rows"]}
@@ -512,7 +549,9 @@ def main() -> int:
     runs = []
     for index in range(1, runs_n + 1):
         print(f"door run {index}/{runs_n}: {row_id} ({int(ceiling)} s cap) ...", flush=True)
-        record = probe_row(row, row_id, ceiling, stage_dir, f"run{index}")
+        record = probe_row(
+            row, row_id, ceiling, stage_dir, f"run{index}", dry_trace=dry_trace
+        )
         runs.append(record)
         print(
             f"  run {index}: rc={record['returncode']} wall={record['wall_s']}s "
@@ -537,6 +576,20 @@ def main() -> int:
     verdict = derived["verdict"]
     facts_verdict = derived["facts_verdict"]
     facts_detail = derived["facts_detail"]
+
+    # BC-SHIM-2A: the blindness check. In dry-trace mode the op inventory is an
+    # authoring-layer fact and MUST be non-empty; an empty trace means the
+    # instrument is blind and the run fails the harness instead of returning an
+    # empty survey.
+    op_trace_entries = first.get("op_trace") or []
+    op_trace_counts = summarize_op_trace(op_trace_entries)
+    blindness_failure = bool(dry_trace) and not op_trace_entries
+    if blindness_failure:
+        print(
+            "DRY-TRACE BLINDNESS CHECK FAILED: LOOK_DRY_TRACE=1 but op_trace is "
+            "empty; failing the harness rather than returning an empty survey.",
+            flush=True,
+        )
 
     if verdict == "ceiling":
         # Owner directive 2026-09-14: a ceiling hit is a CEILING verdict
@@ -604,6 +657,8 @@ def main() -> int:
         "pyd_staging": pyd_staging,
         "pyd_module_file": first.get("pyd_module_file"),
         "verdict": verdict,
+        "dry_trace": dry_trace,
+        "op_trace_counts": op_trace_counts,
         "not_built_check": derived["not_built_check"],
         "ledger_notes": derived["ledger_notes"],
         "op_trace": derived["op_trace"],
@@ -626,6 +681,10 @@ def main() -> int:
         with open(run["stderr_path"], "w", encoding="utf-8") as fh:
             fh.write(run.get("stderr_full") or "")
     print(f"wrote {out_path} (verdict={verdict})", flush=True)
+
+    if blindness_failure:
+        # BC-SHIM-2A: an empty dry trace is a harness failure, not a survey.
+        return 5
 
     return {
         "constructed": 0,
