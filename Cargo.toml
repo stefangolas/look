@@ -12,6 +12,7 @@ members = [
     "vendor/truck/truck-base",
     "vendor/truck/truck-certified",
     "vendor/truck/truck-derivers",
+    "vendor/truck/truck-epistemics",
     "vendor/truck/truck-evidence",
     "vendor/truck/truck-geometry",
     "vendor/truck/truck-geotrait",
