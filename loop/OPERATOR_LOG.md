@@ -16168,3 +16168,59 @@ fixtures, logs) from the in-session program; left untouched and NOT committed.
   action. Disk is the standing live risk.
 - Leaving: HEAD 0d465167 + this bookkeeping commit; 0 live workers; 0 dispatches;
   heartbeat pid 6840; disk 4.38 GB / RAM 4.44 GB free.
+
+## 2026-10-09 10:20 UTC (operator cycle)
+
+Board at start: 0 RUNNING / 0 landed-this-cycle. Slots 0/1/10/2/3/5/6 FINISHED,
+4 DEAD (stale pid 27412), 7/8/9 IDLE. HEAD `1a3ff6d7` integration/kernel-bg.
+
+Health sweep:
+- cargoq UP (`/ping` ok: queued 0, running false). Substrate idle: NO
+  worker/census/supervisor/overnight Python process observed.
+- heartbeat exactly 1 (pid 6840; the second process-scan match was this shell's
+  own command line - self-match trap). Watchdog 2 pids (32276 -> child 29424,
+  one logical launcher+child; not killed) - advisory, functional.
+- Disk **4.53 GB free** C: (BELOW the 15 GB floor; ~1.5 GB above cargoq's
+  MIN_FREE_GB=3.0 job guard - CRITICAL, flat vs 4.38 GB one cycle ago). RAM 4.34
+  GB free (> 3 GB floor).
+- AWAY_MODE active (newest grant 2026-10-09 ~01:30, full adjudication
+  privileges). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Actions (steps 1-7):
+- LANDING (step 2): nothing landable. Re-verified every FINISHED slot by command:
+  slot 3 BC-040 commit be2f910d ANCESTOR (merged 0d7a1930); slots 5/6 commits
+  18156c57/f7a74185 ANCESTOR; slot 0 BC-SHIM-1 bf50b736 NOT an ancestor BUT `git
+  diff 3cbcb728 bf50b736` = only `loop/results/BC-SHIM-1.json` (+45) and 3cbcb728
+  IS an ancestor -> the duplicate carrier (registry DONE/LANDED), not landable
+  work; slot 1 LP-ADM-2E cac34831 NOT an ancestor, RESULT done but registry row
+  READY + needs amended + branch ~9 days stale -> carried, human ruling; slots
+  10/2 BC-020/030 ee6965ef = base, RESULT SPEC_GAP -> do not land.
+- UNBLOCK (step 3): none. Slots 4/7/8/9 event tails are normal worker `stop`
+  (step_finish reason=stop), no QUESTION; slot-4 pid 27412 confirmed dead.
+- REGISTRY (step 4): no BLOCKED->READY flip. The 45 BLOCKED rows whose needs
+  read "landed" carry owner gates (owner-CANCELLED / HELD(owner) / "scope
+  decision needed from the owner" / parked old programs); reactivating is a
+  human call, not a dep-driven unblock. `check_registry` 628 good / 0 bad.
+  `packet_lint` clean on BC-010/020/030/040. BC-010 A5 anchor is H-8
+  described-structure-gone (see escalations) - NOT the routine re-measure ritual.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0 (11 slots,
+  0 running, 7 free; 8 slot-assigned rows blocked-on-needs; BC-010 anchor-refused
+  at the dispatcher's own gate; held BC-020/030 SPEC_GAP claims skipped). No
+  warm-build exit 101 / 0xc0000409. cargoq idle.
+- STATE (step 6): REPLACED the [operator 2026-10-09T09:56Z] volatile block with
+  this cycle's measured [operator 2026-10-09T10:20Z] block (HEAD 1a3ff6d7; disk
+  4.53 GB). Traps/history untouched.
+- REPORT (step 7): this entry + the 10:20Z escalation entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, heartbeat/
+  watchdog/cargoq scripts, AWAY_MODE, or the pre-existing working-tree edits
+  (AGENTS.md, Cargo.toml, loop/OPERATOR_CHARTER.md, loop/ORCHESTRATOR.md,
+  loop/dispatch_ready.py - session/orchestrator edits, left intact). Committed
+  only the three allowlisted loop deliverables.
+- ESCALATIONS: no NEW judgment item; all carried (disk CRITICAL; BC-020/030
+  SPEC_GAP; BC-010 A5 re-scope; LP-ADM-2E; BC-SHIM-1 slot-0 duplicate).
+- Note for the next operator: 6th consecutive no-landing cycle; the BC wave is
+  stalled on human decisions (BC-010 re-scope, BC-020/030 seam), not on operator
+  action. Disk is the standing live risk.
+- Leaving: HEAD 1a3ff6d7 + this bookkeeping commit; 0 live workers; 0 dispatches;
+  heartbeat pid 6840; disk 4.53 GB / RAM 4.34 GB free.

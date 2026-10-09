@@ -5244,3 +5244,24 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     REGION-FLUX (slot 1, RESULT done but registry READY + ~9-day-stale branch;
     human ruling); BC-SHIM-1 slot-0 duplicate residue (bf50b736; registry
     DONE/LANDED 3cbcb728).
+
+## [operator 2026-10-09T10:20Z] cycle escalations (6th consecutive no-landing cycle)
+
+(1) DISK still CRITICAL - 4.53 GB free C: (flat vs 4.38 GB one cycle ago). ~10.5
+    GB BELOW the 15 GB floor and only ~1.5 GB above cargoq's MIN_FREE_GB=3.0 job
+    guard; any warm build/check can cross the guard and stall all dispatch and
+    scoped checks. The named reclaim is loop/target-shared's debug/incremental
+    (STATE: "the disk whale"; trim is safe ONLY when cargoq is idle - cargoq IS
+    idle now, running false; and no worker/supervisor/census process is running).
+    NOT trimmed here (target trimming is not on the operator MAY list). Human
+    action: reclaim target-shared debug/incremental or widen C:. START FROM
+    loop/target-shared and loop/cargoq/server.py MIN_FREE_GB.
+(2) carried, unchanged (no new judgment item): BC-020 SPEC_GAP (slot 10) + BC-030
+    SPEC_GAP (slot 2) - both stopped before any code change on the frozen
+    BC-SHIM-1 SplineSsiEntry seam (spline x analytic) vs the required spline x
+    spline tracer; BC-020 additionally needs an unfrozen spline carrier whose
+    enum ripple exceeds write_allow; BC-010 anchor A5 re-scope (LOOK_NEVER_REFUSE
+    not in census_row_driver.py; H-8 described-structure-gone); LP-ADM-2E-
+    WITNESSES-REGION-FLUX (slot 1, RESULT done but registry READY + ~9-day-stale
+    branch; human ruling); BC-SHIM-1 slot-0 duplicate residue (bf50b736; registry
+    DONE/LANDED 3cbcb728).
