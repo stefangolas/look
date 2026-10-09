@@ -30588,6 +30588,177 @@ pub mod membership {
         }
     }
 
+    /// BC-030 (S1): the curve-terminal classification predicate shared by the
+    /// production producer and the BC-030 suite.
+    ///
+    /// A non-closed component is edge-terminal when a node's projected point is
+    /// within [`crate::atlas::curve_flux::CURVE_FLUX_EDGE_TOLERANCE`] of a
+    /// patch-domain edge, OR when a node's certified parameter box reaches the
+    /// domain boundary (the certified-box test). The point test is retained
+    /// only as a fast over-including pre-filter: it can turn `false` into
+    /// `true`, never the reverse, so the predicate never under-includes a
+    /// terminal slab. This is exactly the test `curve_flux_component_facts`
+    /// performs (`atlas/curve_flux.rs`), factored so the two cannot drift.
+    #[cfg(not(test))]
+    pub fn edge_terminal_by_certified_box(
+        component: &crate::atlas::curve_flux::CertifiedComponent,
+    ) -> bool {
+        if component.closed {
+            return false;
+        }
+        let tolerance = crate::atlas::curve_flux::CURVE_FLUX_EDGE_TOLERANCE;
+        component.nodes.iter().any(|node| {
+            let point_on_edge = |coordinate: f64| {
+                coordinate.abs() <= tolerance || (coordinate - 1.0).abs() <= tolerance
+            };
+            let box_reaches_edge = |interval: [f64; 2]| interval[0] <= 0.0 || interval[1] >= 1.0;
+            point_on_edge(node.point[0])
+                || point_on_edge(node.point[1])
+                || box_reaches_edge(node.domain[0])
+                || box_reaches_edge(node.domain[1])
+        })
+    }
+
+    /// BC-030: the carrier-addressed PUBLIC spline x spline pair-trace entry.
+    ///
+    /// The 2026-10-09 SPEC_GAP adjudication (spec C3 amendment 2) sanctioned
+    /// exactly this seam: a `pub` entry over the two landed [`Patch`] carriers
+    /// that wraps the crate-private `PatchCharPair` adapter (its
+    /// `CharacteristicPair` impl is reused VERBATIM) and drives the landed
+    /// tracer (`seed_pair` + `project_pair_tubes`). No residual / Jacobian /
+    /// Hessian is re-derived. The trace outcomes map to the frozen seam's curve
+    /// form (`truck_evidence::SplinePairOutcome`), so `spline_ssi.rs` is a thin
+    /// carrier-to-carrier conversion over this entry.
+    ///
+    /// `#[cfg(not(test))]` mirrors the private adapter it wraps: the in-crate
+    /// module-tree harnesses see the total `cfg(test)` arm below; the
+    /// `truck123d` integration suite links the library without `cfg(test)` and
+    /// exercises the engine.
+    #[cfg(not(test))]
+    pub fn trace_patch_pair(a: &Patch, b: &Patch) -> truck_evidence::SplinePairOutcome {
+        use truck_evidence::SplinePairOutcome;
+        let gnet = match build_pair_net(a, b) {
+            Ok(net) => Some(net),
+            Err(refusal) => {
+                // The E4 net is an optional accelerator (verbatim the seed
+                // stage): a non-bicubic pair stays on the landed evaluator
+                // route, recorded exactly as the production seed stage records.
+                super::record_e4net_refusal(refusal, 0, 0, "trace_patch_pair");
+                None
+            }
+        };
+        let adapter = PatchCharPair { p: a, q: b, gnet };
+        let cell = [[0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]];
+        let seeds = match super::atlas_tangent_tube::characteristic::seed_pair(
+            &adapter,
+            &cell,
+            super::atlas_tangent_tube::characteristic::CharacteristicConfig::default(),
+        ) {
+            Ok(seeds) => seeds,
+            Err(failure) => {
+                return SplinePairOutcome::Unresolved {
+                    witness: format!("seed_refused:{}", failure.refusal.code()),
+                    location: "truck123d::bd_bridge::membership::trace_patch_pair::seed"
+                        .to_string(),
+                };
+            }
+        };
+        match super::atlas_tangent_tube::project_pair_tubes(
+            &adapter,
+            &seeds,
+            &super::atlas_tangent_tube::PairTubeConfig::default(),
+        ) {
+            Ok(projection) => spline_outcome_from_projection(projection),
+            Err(failure) => SplinePairOutcome::Unresolved {
+                witness: format!("trace_refused:{}", failure.refusal.code()),
+                location: "truck123d::bd_bridge::membership::trace_patch_pair::project".to_string(),
+            },
+        }
+    }
+
+    /// BC-030: the `cfg(test)` arm of [`trace_patch_pair`]. The private
+    /// `PatchCharPair` (and therefore the tracer) is `#[cfg(not(test))]`, so the
+    /// in-crate module-tree harnesses get the typed unresolved baseline; they
+    /// are not the BC-030 geometry suite.
+    #[cfg(test)]
+    pub fn trace_patch_pair(_a: &Patch, _b: &Patch) -> truck_evidence::SplinePairOutcome {
+        truck_evidence::SplinePairOutcome::Unresolved {
+            witness: "trace_patch_pair is unavailable under cfg(test)".to_string(),
+            location: "truck123d::bd_bridge::membership::trace_patch_pair".to_string(),
+        }
+    }
+
+    /// BC-030: maps one landed dual-plane projection to the frozen seam's
+    /// component vocabulary. `project_pair_tubes` emits two fragments per
+    /// non-empty trace (`Uv` then `St`); the `(u, v)` and `(s, t)` vertices are
+    /// the same anchors in the same order, so a component is their zip. The
+    /// sanctioned entry returns projected fragments rather than the raw certified
+    /// slabs, so the per-node certified box is `None` (the seam box is optional).
+    #[cfg(not(test))]
+    fn spline_outcome_from_projection(
+        projection: super::atlas_tangent_tube::PairTubeProjection,
+    ) -> truck_evidence::SplinePairOutcome {
+        use truck_evidence::{SplinePairComponent, SplinePairOutcome};
+        let mut components: Vec<SplinePairComponent> = Vec::new();
+        let mut uv: Option<super::atlas_tangent_tube::TubeFragment> = None;
+        for fragment in projection.fragments {
+            match fragment.plane {
+                super::atlas_tangent_tube::ProjectionPlane::Uv => uv = Some(fragment),
+                super::atlas_tangent_tube::ProjectionPlane::St => {
+                    if let Some(uv_fragment) = uv.take() {
+                        components.push(component_from_planes(&uv_fragment, &fragment));
+                    }
+                }
+            }
+        }
+        if components.is_empty() {
+            return SplinePairOutcome::Unresolved {
+                witness: "no certified trace".to_string(),
+                location: "truck123d::bd_bridge::membership::trace_patch_pair".to_string(),
+            };
+        }
+        SplinePairOutcome::Curves(components)
+    }
+
+    /// One seam component from the paired projected planes.
+    #[cfg(not(test))]
+    fn component_from_planes(
+        uv: &super::atlas_tangent_tube::TubeFragment,
+        st: &super::atlas_tangent_tube::TubeFragment,
+    ) -> truck_evidence::SplinePairComponent {
+        use truck_evidence::{SplinePairComponent, SplinePairNode, SplinePairTerminal};
+        let mut nodes = Vec::with_capacity(uv.vertices.len().min(st.vertices.len()));
+        for (a, b) in uv.vertices.iter().zip(st.vertices.iter()) {
+            nodes.push(SplinePairNode {
+                a: (a[0], a[1]),
+                b: (b[0], b[1]),
+                certified_box: None,
+            });
+        }
+        let closed = uv.closed;
+        let terminals = if closed {
+            Vec::new()
+        } else if let (Some(first), Some(last)) = (nodes.first(), nodes.last()) {
+            vec![
+                SplinePairTerminal {
+                    a: first.a,
+                    b: first.b,
+                },
+                SplinePairTerminal {
+                    a: last.a,
+                    b: last.b,
+                },
+            ]
+        } else {
+            Vec::new()
+        };
+        SplinePairComponent {
+            nodes,
+            closed,
+            terminals,
+        }
+    }
+
     /// The landed 2C stitched-component count over the projected fragments
     /// (distinct certified construction provenance per fragment, so no join is
     /// fabricated by proximity).
@@ -30863,19 +31034,15 @@ pub mod membership {
                                     let (contact, proof) =
                                         crate::atlas::curve_flux::curve_flux_integral(&panels, g);
                                     let orientation = component.orientation();
-                                    let edge_terminal = !component.closed
-                                        && component.nodes.iter().any(|node| {
-                                            let on_edge = |coordinate: f64| {
-                                                coordinate.abs()
-                                                    <= crate::atlas::curve_flux::
-                                                        CURVE_FLUX_EDGE_TOLERANCE
-                                                    || (coordinate - 1.0)
-                                                        .abs()
-                                                        <= crate::atlas::curve_flux::
-                                                            CURVE_FLUX_EDGE_TOLERANCE
-                                            };
-                                            on_edge(node.point[0]) || on_edge(node.point[1])
-                                        });
+                                    // S1 (LP-FLUX-TRIM-1, BC-030 house rule): the
+                                    // CERTIFIED-BOX test, the same predicate the
+                                    // uncalled `curve_flux_component_facts`
+                                    // carries. The 1e-12 point test missed terminal
+                                    // slabs whose certified box reaches the edge
+                                    // (the audit fixture: boxes span [0, 2u] while
+                                    // the midpoint sits at k*1e-6). Classification
+                                    // only; the disarmed path is byte-identical.
+                                    let edge_terminal = edge_terminal_by_certified_box(&component);
                                     // P2: the certified region side (region-choice
                                     // lemma) and the `u = 1` edge term.
                                     let region_side = if edge_terminal {

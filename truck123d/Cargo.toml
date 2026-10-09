@@ -62,6 +62,13 @@ truck-certified = { path = "../vendor/truck/truck-certified" }
 # enters it. Named here because the consumer cannot `use` a workspace member
 # without a direct edge.
 truck-epistemics = { path = "../vendor/truck/truck-epistemics" }
+# BC-030: the ONE sanctioned manifest edge of the 2026-10-09 SPEC_GAP
+# adjudication (spec C3 amendment 2, the C2 precedent). The frozen spline x
+# spline SSI seam (`SplineSplineSsiEntry`, `SplinePairOutcome`, `Budget`)
+# lives in truck-evidence; `spline_ssi.rs` is its truck123d implementation,
+# so the trait can finally be named. Exactly this one line; no other edge is
+# added.
+truck-evidence = { path = "../vendor/truck/truck-evidence" }
 
 [dev-dependencies]
 # auto-initialize only for the test build (embedded interpreter in tests).

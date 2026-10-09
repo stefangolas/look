@@ -49,6 +49,7 @@ mod gil;
 mod glb_emit;
 mod marshal;
 mod python;
+mod spline_ssi;
 mod tables;
 
 #[cfg(test)]
@@ -68,6 +69,17 @@ pub use marshal::{
 };
 pub use python::PyTruckSolid;
 pub use tables::{AmphoraTable, TeapotTable, WaterslideTable};
+
+// BC-030: the spline x spline SSI seam surface. The frozen trait / vocabulary
+// live in `truck-evidence` (the sanctioned 2026-10-09 manifest edge); the
+// backend implementation lives in `spline_ssi`. The carrier-addressed
+// pair-trace entry and the curve-terminal predicate are re-exported so the
+// `bc030_spline_ssi` integration suite can reach the private `bd_bridge`
+// module's landed machinery without a `#[path]` module-tree copy.
+pub use bd_bridge::membership::{Patch, patch_from_nets};
+#[cfg(not(test))]
+pub use bd_bridge::membership::{edge_terminal_by_certified_box, trace_patch_pair};
+pub use spline_ssi::{TracerSplineSsiBackend, register_default_spline_ssi_backend};
 
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
@@ -102,5 +114,10 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // and *may* read `flux_arm_census()` for the run's producer counters.
     m.add_function(wrap_pyfunction!(bd_bridge::py_set_flux_arm_enabled, m)?)?;
     m.add_function(wrap_pyfunction!(bd_bridge::py_flux_arm_census, m)?)?;
+    // BC-030: the binding-init hook registers the default spline x spline SSI
+    // backend (the tracer; `LOOK_SSI_BACKEND=ssi4` registers the descoped arm's
+    // empty slot). Registration is set-once, so a re-import is a harmless
+    // refusal rather than a panic.
+    let _ = spline_ssi::register_default_spline_ssi_backend();
     Ok(())
 }
