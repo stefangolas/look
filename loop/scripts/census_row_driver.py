@@ -61,6 +61,15 @@ WALL_CLOCK_KEYS = {
     "phase_wall_us",
 }
 
+# BC-SHIM-2: the verdict vocabulary adds payload keys that are NOT deterministic
+# census counters (the new verdict check and the kernel ledger notes). They join
+# the exclusion list so the determinism bar never compares notes payload (the
+# TIMERS-1 trap: an unexcluded new key fails every determinism check).
+STABLE_COUNTER_EXCLUSIONS = frozenset(WALL_CLOCK_KEYS) | {
+    "not_built_check",
+    "ledger_notes",
+}
+
 
 def arg_value(flag, default):
     if flag in sys.argv:
@@ -111,7 +120,24 @@ def stage_pyd(dll, stage_dir):
     return pyd, sha
 
 
-def door_env(ceiling, stage_dir, stackdump):
+def stage_pyd_on_pythonpath(env, stage_dir):
+    """Prepend the staged-pyd dir to ``PYTHONPATH`` (NOT merely ``PATH``).
+
+    BC-SHIM-2 Part D. PATH-prepend alone is wrong: the interpreter's stdlib
+    directory ships a stale ``truck123d.pyd`` (the Sep-16 build), and an
+    ``import truck123d`` searches the stdlib/site dirs that sit on ``sys.path``
+    ahead of any bare ``PATH`` entry, so the stale binary silently wins (the
+    spec s10 staging trap). A ``PYTHONPATH`` entry is searched *before* the
+    stdlib/site dirs, so the freshly staged pyd is the one imported.
+    """
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(stage_dir)] + ([existing] if existing else [])
+    )
+    return env
+
+
+def door_env(ceiling, stage_dir, stackdump, extra_env=None):
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["LOOK_TRACE"] = "1"
@@ -136,11 +162,60 @@ def door_env(ceiling, stage_dir, stackdump):
     # Owner directive 2026-09-14 (door.py): a ceiling kill must leave a
     # call-stack dump behind so the slow path is diagnosable, not silent.
     env["LOOK_DOOR_STACKDUMP"] = str(stackdump)
-    env["PYTHONPATH"] = os.pathsep.join(
-        [str(stage_dir)] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])
-    )
+    # BC-SHIM-2 Part D: make the door log the truck123d module it imported.
+    env["LOOK_RECORD_PYD"] = "1"
+    stage_pyd_on_pythonpath(env, stage_dir)
     env["PATH"] = os.pathsep.join([str(stage_dir), env.get("PATH", "")])
+    if extra_env:
+        env.update(extra_env)
     return env
+
+
+def probe_pyd_import(stage_dir):
+    """BC-SHIM-2 Part D startup assertion: log which ``truck123d`` the staged
+    PYTHONPATH resolves to in a fresh interpreter and assert it is the staged
+    pyd, so a stale-pyd run is diagnosable from the run record alone."""
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    stage_pyd_on_pythonpath(env, stage_dir)
+    env["PATH"] = os.pathsep.join([str(stage_dir), env.get("PATH", "")])
+    code = (
+        "import json\n"
+        "try:\n"
+        "    import truck123d\n"
+        "    print(json.dumps({'ok': True, 'file': getattr(truck123d, '__file__', None)}))\n"
+        "except Exception as exc:\n"
+        "    print(json.dumps({'ok': False, 'error': type(exc).__name__ + ': ' + str(exc)}))\n"
+    )
+    expected = str(stage_dir / "truck123d.pyd")
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", code], env=env, capture_output=True,
+            text=True, timeout=180.0,
+        )
+    except Exception as exc:  # noqa: BLE001 - a probe never fails the harness
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                "expected": expected, "pythonpath": env["PYTHONPATH"],
+                "asserted": False}
+    try:
+        info = json.loads(proc.stdout.strip().splitlines()[-1])
+    except Exception:  # noqa: BLE001
+        info = {"ok": False,
+                "error": (proc.stderr or proc.stdout or "no output")[-400:]}
+    info["expected"] = expected
+    info["pythonpath"] = env["PYTHONPATH"]
+    info["asserted"] = bool(info.get("ok")) and os.path.normcase(
+        info.get("file") or ""
+    ) == os.path.normcase(expected)
+    return info
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def parse_tokens(body):
@@ -200,7 +275,10 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
         row["tree"], row["module"], row["entry"],
         json.dumps(row.get("args", [])), str(stl),
     ]
-    env = door_env(ceiling, stage_dir, stackdump)
+    env = door_env(ceiling, stage_dir, stackdump, extra_env={
+        # BC-SHIM-2 Part B: give the door the row identity for fixture.json.
+        "LOOK_FIXTURE_ROW": row_id,
+    })
     try:
         proc, wall = run(cmd, cwd=CORPUS, env=env, timeout=ceiling + 120.0)
         timed_out = False
@@ -222,6 +300,10 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
     stack_text = None
     if stackdump.is_file():
         stack_text = stackdump.read_text(encoding="utf-8", errors="replace")[-4000:]
+    # BC-SHIM-2 Part A: the result STL hash the not_built check compares. The
+    # driver computes it from the row's own export, so the check works even
+    # when the fixture dump flag is unset.
+    result_stl_sha256 = file_sha256(stl) if stl.is_file() else None
     return {
         "row": row_id,
         "tag": tag,
@@ -237,6 +319,12 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
         "trace_projection": projection,
         "counters": counters,
         "facts": (door_record or {}).get("facts"),
+        "result_stl_sha256": result_stl_sha256,
+        "operands": (door_record or {}).get("operands"),
+        "fixture": (door_record or {}).get("fixture"),
+        "op_trace": (door_record or {}).get("op_trace"),
+        "ledger_notes": (door_record or {}).get("ledger_notes"),
+        "pyd_module_file": (door_record or {}).get("pyd_module_file"),
         "stackdump_path": str(stackdump) if stackdump.is_file() else None,
         "stackdump_tail": stack_text,
         "stderr_tail": (stderr or "")[-1200:],
@@ -247,7 +335,7 @@ def probe_row(row, row_id, ceiling, stage_dir, tag):
 def stable_counters(record):
     return {
         k: v for k, v in (record.get("counters") or {}).items()
-        if k not in WALL_CLOCK_KEYS
+        if k not in STABLE_COUNTER_EXCLUSIONS
     }
 
 
@@ -296,6 +384,85 @@ def check_facts(door_facts, reference):
     return "match", detail
 
 
+def not_built_check(record):
+    """BC-SHIM-2 Part A: does the result mesh equal one of an operand's meshes?
+
+    The kernel's boolean result path emits the base operand's mesh for an
+    un-built node (verified 2026-10-09: ``append_node_mesh`` returns the base
+    operand for any Boolean node), so a "green" boolean row can ship the uncut
+    skin. The comparison is hash-only: the result STL's sha256 against each
+    operand mesh hash. Operand hashes come from the door's per-run export; when
+    the operands were not exported they come from the fixture manifest recorded
+    on the run record (never a directory listing)."""
+    result_sha = record.get("result_stl_sha256")
+    operands = record.get("operands") or []
+    operand_hashes = [
+        op.get("sha256") for op in operands
+        if isinstance(op, dict) and op.get("sha256")
+    ]
+    if not operand_hashes:
+        fixture = record.get("fixture") or {}
+        operand_hashes = [
+            op.get("sha256") for op in (fixture.get("operands") or [])
+            if isinstance(op, dict) and op.get("sha256")
+        ]
+    match = None
+    if result_sha and operand_hashes:
+        match = result_sha in operand_hashes
+    return {
+        "result_sha256": result_sha,
+        "operands": operand_hashes,
+        "match": match,
+    }
+
+
+def derive_verdict(first, others, reference):
+    """BC-SHIM-2 Part A: the C4 verdict vocabulary, in contract order.
+
+    ``ceiling`` / ``nondeterministic`` / ``facts_mismatch`` keep their landed
+    semantics; ``refused`` gains ``refusal_property`` / ``refusal_where``;
+    ``not_built`` and ``constructed_with_notes`` are new. Verdicts are exactly:
+    constructed, constructed_with_notes, not_built, refused, ceiling,
+    nondeterministic, facts_mismatch (snake_case JSON contract)."""
+    derived = {
+        "not_built_check": None,
+        "ledger_notes": None,
+        "op_trace": first.get("op_trace"),
+        "refusal_property": None,
+        "refusal_where": None,
+    }
+    if first.get("door_ok") is None and first.get("hit_ceiling"):
+        derived["verdict"] = "ceiling"
+    elif first.get("door_ok") is not True:
+        refusal = first.get("door_refusal_payload") or {}
+        derived["refusal_property"] = (
+            refusal.get("payload") if refusal.get("payload") is not None
+            else refusal.get("verb") or refusal.get("carrier")
+        )
+        derived["refusal_where"] = refusal.get("client_site")
+        derived["verdict"] = "refused"
+    elif any(stable_counters(first) != stable_counters(r) for r in others):
+        derived["verdict"] = "nondeterministic"
+    else:
+        check = not_built_check(first)
+        derived["not_built_check"] = check
+        if check.get("match"):
+            derived["verdict"] = "not_built"
+        else:
+            notes = first.get("ledger_notes")
+            if notes:
+                derived["ledger_notes"] = notes
+                derived["verdict"] = "constructed_with_notes"
+            else:
+                derived["verdict"] = "constructed"
+    facts_verdict, facts_detail = check_facts(first.get("facts"), reference or {})
+    derived["facts_verdict"] = facts_verdict
+    derived["facts_detail"] = facts_detail
+    if derived["verdict"] == "constructed" and facts_verdict == "mismatch":
+        derived["verdict"] = "facts_mismatch"
+    return derived
+
+
 def main() -> int:
     row_id = arg_value("--row", None)
     if not row_id:
@@ -329,6 +496,19 @@ def main() -> int:
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(REPO), capture_output=True, text=True).stdout.strip()
     print(f"staged {dll} -> {pyd} (sha256 {pyd_sha256[:16]}..., HEAD {head[:8]})", flush=True)
 
+    # BC-SHIM-2 Part D startup assertion: prove the staged pyd is what a fresh
+    # interpreter on the staging PYTHONPATH actually imports (the stale Sep-16
+    # stdlib pyd trap, spec s10).
+    pyd_staging = probe_pyd_import(stage_dir)
+    print(
+        f"pyd import assertion: asserted={pyd_staging.get('asserted')} "
+        f"file={pyd_staging.get('file')}",
+        flush=True,
+    )
+    # BC-SHIM-2 Part B: fixture.json identity the door cannot know on its own.
+    os.environ["LOOK_FIXTURE_HEAD"] = head
+    os.environ["LOOK_FIXTURE_PYD_SHA256"] = pyd_sha256
+
     runs = []
     for index in range(1, runs_n + 1):
         print(f"door run {index}/{runs_n}: {row_id} ({int(ceiling)} s cap) ...", flush=True)
@@ -344,10 +524,24 @@ def main() -> int:
     first = runs[0]
     others = runs[1:]
 
-    # Ceiling kill (owner directive 2026-09-14: a ceiling hit is a CEILING
-    # verdict booking a faster solver, never a silent retry): the run died
-    # at the cap with no door record. The stackdump is the evidence.
-    if first["door_ok"] is None and first["hit_ceiling"]:
+    # Facts vs reference (recorded under the row's own tolerances).
+    reference = None
+    if row.get("reference"):
+        ref_path = CORPUS / "reference" / row["reference"]
+        if ref_path.is_file():
+            reference = json.loads(ref_path.read_text(encoding="utf-8"))
+
+    # BC-SHIM-2 Part A: the C4 verdict vocabulary (single derivation point, so
+    # the unit smoke can exercise every class on a synthetic run record).
+    derived = derive_verdict(first, others, reference or {})
+    verdict = derived["verdict"]
+    facts_verdict = derived["facts_verdict"]
+    facts_detail = derived["facts_detail"]
+
+    if verdict == "ceiling":
+        # Owner directive 2026-09-14: a ceiling hit is a CEILING verdict
+        # booking a faster solver, never a silent retry; the run died at the
+        # cap with no door record. The stackdump is the evidence.
         print("CEILING VERDICT: the run hit the timeout cap with no door record.", flush=True)
         for r in runs:
             print(
@@ -356,22 +550,19 @@ def main() -> int:
             )
             if r["stackdump_tail"]:
                 print(r["stackdump_tail"], flush=True)
-        verdict = "ceiling"
-
-    # Typed refusal / non-ok door record: report and STOP (exit 2). No retry.
-    elif first["door_ok"] is not True:
+    elif verdict == "refused":
+        # Typed refusal / non-ok door record: report and STOP (exit 2). No retry.
         print("TYPED REFUSAL / non-ok door record; full payload:", flush=True)
         print(json.dumps({
             "row": row_id,
             "refusal_code": first["door_refusal_code"],
+            "refusal_property": derived["refusal_property"],
+            "refusal_where": derived["refusal_where"],
             "payload": first["door_refusal_payload"],
             "counters": first["counters"],
             "stderr_tail": first["stderr_tail"],
         }, indent=2), flush=True)
-        verdict = "refused"
-
-    # Determinism bar: enforced HERE, hard.
-    elif any(stable_counters(first) != stable_counters(r) for r in others):
+    elif verdict == "nondeterministic":
         print("DETERMINISM BAR FAILED: counters differ across runs:", flush=True)
         for r in others:
             delta = {
@@ -380,21 +571,15 @@ def main() -> int:
                 if stable_counters(first).get(k) != stable_counters(r).get(k)
             }
             print(json.dumps(delta, indent=2), flush=True)
-        verdict = "nondeterministic"
-
-    else:
-        verdict = "constructed"
-
-    # Facts vs reference (recorded under the row's own tolerances).
-    reference = None
-    if row.get("reference"):
-        ref_path = CORPUS / "reference" / row["reference"]
-        if ref_path.is_file():
-            reference = json.loads(ref_path.read_text(encoding="utf-8"))
-    facts_verdict, facts_detail = check_facts(first.get("facts"), reference or {})
-    if verdict == "constructed" and facts_verdict == "mismatch":
+    elif verdict == "not_built":
+        print(
+            "NOT_BUILT VERDICT: the result mesh equals an operand mesh "
+            "(uncut skin shipped):",
+            flush=True,
+        )
+        print(json.dumps(derived["not_built_check"], indent=2), flush=True)
+    elif verdict == "facts_mismatch":
         print(f"FACTS MISMATCH vs reference: {json.dumps(facts_detail, indent=2)}", flush=True)
-        verdict = "facts_mismatch"
 
     results = {
         "id": result_id,
@@ -406,16 +591,24 @@ def main() -> int:
         "row_config": {k: row.get(k) for k in ("tree", "module", "entry", "args", "reference")},
         "method": (
             "census_row_driver (2B recipe): release build -p truck123d --locked via the "
-            "cargoq shim, cdylib staged as truck123d.pyd (sha256 + HEAD recorded), SERIAL "
-            "door runs from corpus/ttc with LOOK_TRACE=1, ONE fresh python per run, the "
-            "row run TWICE, counters bit-identical excluding wall-clock keys enforced by "
-            "the driver. Door, corpus/ttc and vendor/truck unmodified. The driver reports; "
-            "the packet worker adjudicates."
+            "cargoq shim, cdylib staged as truck123d.pyd on PYTHONPATH (sha256 + HEAD "
+            "recorded; import assertion logged), SERIAL door runs from corpus/ttc with "
+            "LOOK_TRACE=1, ONE fresh python per run, the row run TWICE, counters "
+            "bit-identical excluding wall-clock and notes keys enforced by the driver. "
+            "Door, corpus/ttc and vendor/truck unmodified. The driver reports; the packet "
+            "worker adjudicates."
         ),
         "build": build,
         "staged_pyd": str(pyd),
         "pyd_sha256": pyd_sha256,
+        "pyd_staging": pyd_staging,
+        "pyd_module_file": first.get("pyd_module_file"),
         "verdict": verdict,
+        "not_built_check": derived["not_built_check"],
+        "ledger_notes": derived["ledger_notes"],
+        "op_trace": derived["op_trace"],
+        "refusal_property": derived["refusal_property"],
+        "refusal_where": derived["refusal_where"],
         "facts_verdict": facts_verdict,
         "facts_detail": facts_detail,
         "wall_s": first["wall_s"],
@@ -436,11 +629,13 @@ def main() -> int:
 
     return {
         "constructed": 0,
+        "constructed_with_notes": 0,
         "refused": 2,
         "nondeterministic": 3,
         "facts_mismatch": 4,
         "harness_error": 5,
         "ceiling": 6,
+        "not_built": 7,
     }[verdict]
 
 
