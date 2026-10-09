@@ -5114,3 +5114,45 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     read_allow. Fix = re-point A5 to corpus/ttc/door.py (expect 2) and add it
     to read_allow, or re-scope A5 to a driver-side symbol. Packet semantic
     change -> human. START FROM loop/packets/BC-010.md anchors (A5).
+
+## [operator 2026-10-09T06:00Z]
+
+(1) BC-020 (slot 10) RESULT SPEC_GAP — DO NOT LAND; shim-contract decision.
+    Owner must freeze the concrete spline face carrier in BC-SHIM-1 (e.g. a
+    `BoundedStratum::Spline { surface: BSplineSurface<Vector4>, ... }` arm per
+    the sweep_lift precedent, or a `CanonicalCarrier::Spline` /
+    `CanonicalCarrierWitness::ExactSpline` arm with its periodicity field), AND
+    widen write_allow to every exhaustive CanonicalSurface/CanonicalCarrier/
+    CanonicalCarrierWitness match it ripples into (at minimum
+    vendor/truck/truck-evidence/src/contact/{mod.rs,implicit2d.rs,instrument.rs};
+    also truck-certified, truck-modeling, truck-shapeops sites) with the
+    fallback arm pre-decided, AND pre-decide the degenerate-refusal type
+    (recognize_surface returns CanonicalCarrierWitness, no error channel; the
+    defect vocabulary SplineAdmissionRefusal lives in truck-certified).
+    Stopped BEFORE any code change; no vendor file left modified. START FROM
+    loop/slots/10/wt/RESULT.json (the four deviations) and loop/packets/BC-020.md.
+
+(2) BC-030 (slot 2) RESULT SPEC_GAP — DO NOT LAND; seam amendment decision.
+    The frozen `SplineSsiEntry::certify_spline_box` seam is spline×analytic and
+    returns one certified root per call; BC-030's tracer backend is
+    spline×spline (PatchCharPair) returning polylines with per-node boxes, so
+    the two are inexpressible through the seam (a trait widening = owner
+    decision, not a local edit). Also the ssi4 A/B arm is analytic-only
+    (RestrictedChart is Plane/Sphere/Cylinder/CircularSweep) and cannot consume
+    the two-spline crossing_pair fixture. Options: amend the C3 seam to carry a
+    second BSplineSurface and return traced nodes + connectivity, or re-scope
+    BC-030 to the spline×analytic class and record the 159 mono pairs as out of
+    band; and either narrow the fixture comparison to spline×plane/sphere/
+    cylinder or make ssi4 spline-capable. Task 4 (the certified-box edge fix at
+    bd_bridge.rs, self-contained) could be re-authored as its own packet.
+    Stopped BEFORE any code change. START FROM loop/slots/2/wt/RESULT.json and
+    loop/packets/BC-030.md.
+
+(3) BC-SHIM-1 (slot 0) duplicate re-dispatch — advisory, no action. The
+    heartbeat re-dispatched the already-landed BC-SHIM-1 after its merge but
+    before the registry flip; the redundant worker finished with worker commit
+    bf50b736 (base 3cbcb728 + only a duplicate loop/results/BC-SHIM-1.json,
+    identical to the filed one). Not an ancestor of HEAD; deliberately NOT
+    landed (it would land nothing but a duplicate result file). Registry row is
+    DONE/LANDED 3cbcb728 so the dispatcher skips it. Left as residue; the
+    registry-flip race is the root cause (harness item, not this operator's).

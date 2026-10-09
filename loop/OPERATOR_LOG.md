@@ -15918,3 +15918,33 @@ Actions:
   and was left running (charter bars killing a live worker).
 - Left alone: slots 4/7/8/9 terminal residues; carried anchor-failers and the
   45 BLOCKED old-program rows.
+
+## [operator 2026-10-09T06:00Z]
+
+Board: slots 0/1/10/2/5/6 FINISHED, slot 3 WAITING_CARGO/RUNNING (BC-040,
+pid 43208), slots 4 DEAD / 7/8/9 IDLE (old program). heartbeat 1 (pid 6840);
+watchdog 2 (32276/29424, lock 29424 - advisory, not killed); cargoq UP
+(`/ping` queued 0, running true); disk 16.4 GB free; RAM 3.6 GB free (both
+near the charter floors). HEAD a35a9445 on integration/kernel-bg (unchanged).
+AWAY_MODE active (newest grant 2026-10-09 ~01:30, full adjudication
+privileges). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Actions:
+- LANDED: none. No FINISHED slot held a landable DONE result this cycle.
+- ADJUDICATED + ESCALATED (do not land): BC-020 (slot 10) SPEC_GAP and BC-030
+  (slot 2) SPEC_GAP, both shim/seam owner decisions (details in
+  OPERATOR_ESCALATIONS [operator 2026-10-09T06:00Z]). Their claims stay held
+  so the dispatcher does not re-run them before re-authoring.
+- Noted: BC-SHIM-1 (slot 0) is the heartbeat's redundant re-dispatch of an
+  already-landed packet (worker bf50b736 = base 3cbcb728 + duplicate result
+  file); not landed, benign race residue.
+- No BLOCKED->READY flips needed in the BC wave; BC-010 anchor A5 remains a
+  human re-scope (carried escalation).
+- DISPATCH: `dispatch_ready --max-workers=4` -> dispatched 0 (BC-040 already
+  claimed/running; BC-010 refused by the anchor gate; BC-020/030 claims held;
+  rest of READY board is the suspended old program). No warm-build failures.
+- STATE.md operator block rewritten (06:00Z) to the measured board.
+
+Escalations filed: BC-020 SPEC_GAP; BC-030 SPEC_GAP; BC-010 anchor A5
+(carried); BC-SHIM-1 slot-0 duplicate (advisory). Carried unchanged:
+LP-ADM-2E-WITNESSES-REGION-FLUX and the anchor-failers / 45 BLOCKED rows.
