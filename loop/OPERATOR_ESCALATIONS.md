@@ -5266,6 +5266,26 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     branch; human ruling); BC-SHIM-1 slot-0 duplicate residue (bf50b736; registry
     DONE/LANDED 3cbcb728).
 
+## [operator 2026-10-09T11:35Z] cycle escalations (9th consecutive no-landing cycle)
+
+(1) DISK still CRITICAL - 4.3 GB free C: (flat vs 4.46 GB one cycle ago). ~10.7
+    GB BELOW the 15 GB floor and only ~1.3 GB above cargoq's MIN_FREE_GB=3.0 job
+    guard; any warm build/check can cross the guard and stall all dispatch and
+    scoped checks. Named reclaim: loop/target-shared debug/incremental (STATE
+    "the disk whale"); trim is safe ONLY when cargoq is idle (cargoq IS idle now,
+    running false) - but target trimming is NOT on the operator MAY list. Human
+    action: reclaim target-shared or widen C:. START FROM loop/target-shared and
+    loop/cargoq/server.py MIN_FREE_GB.
+(2) carried, unchanged (no new judgment item): BC-020 SPEC_GAP (slot 10) +
+    BC-030 SPEC_GAP (slot 2) - both stopped before any code change on the frozen
+    BC-SHIM-1 SplineSsiEntry seam (spline x analytic) vs the required spline x
+    spline tracer; BC-020 additionally needs an unfrozen spline carrier whose
+    enum ripple exceeds write_allow; BC-010 anchor A5 re-scope (LOOK_NEVER_REFUSE
+    not in census_row_driver.py; H-8 described-structure-gone); LP-ADM-2E (slot
+    1, RESULT done but registry READY + ~9-day-stale branch + scoped checks never
+    run; human ruling); BC-SHIM-1 slot-0 duplicate residue (bf50b736; registry
+    DONE/LANDED 3cbcb728).
+
 ## [operator 2026-10-09T11:08Z] cycle escalations (8th consecutive no-landing cycle)
 
 (1) DISK still CRITICAL - 4.46 GB free C: (flat vs 4.5 GB one cycle ago). ~10.5
