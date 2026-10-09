@@ -4,12 +4,13 @@
 definitions, axioms, and lemmas ending in the shipping predicate, so that an
 external auditor can verify formal correctness offline. The auditor receives
 this document, FS (`docs/FORMAL_SYSTEM_BREP_GENERATION.md` — the axiom base),
-and the T1–T9 deliverables (`docs/BC_THEORY_PROBLEMS.md`) as they complete.
-Every lemma carries a discharge status: PROVEN (discharged by landed,
-audited machinery), OPEN-T# (a T-problem in flight), or OPEN-UNBOOKED (a
-slot the roadmap needs that no T-problem yet covers — the audit's most
-valuable finds). The pipeline stages are maps; the lemmas are their fidelity
-obligations; the master theorem composes them.*
+the T1–T9 deliverables (`docs/BC_THEORY_PROBLEMS.md`), and the corrected
+theory notes (`docs/BC_THEORY_NOTES_T1_T9.md`) as they complete. Every lemma
+carries a discharge status: PROVEN (discharged by landed, audited machinery),
+OPEN-T# (a T-problem in flight), or OPEN-UNBOOKED (a slot the roadmap needs
+that no T-problem yet covers — the audit's most valuable finds). The pipeline
+stages are maps; the lemmas are their fidelity obligations; the master
+theorem composes them.*
 
 ---
 
@@ -292,16 +293,18 @@ it lands.
 
 ---
 
-# Part II � The two-tier obligation architecture (blast-radius epistemics)
+# Part II — The two-tier obligation architecture (blast-radius epistemics)
 
 *Added 2026-10-09. This part formalizes the obligation split adopted from the
 soundness-contract document ("Certified regularized Boolean operations"
 v1.0): which pipeline obligations are REQUIRED (rigid tier) and which are
 REPORTED (relaxed tier), assigned by blast radius rather than convenience,
 with the theorems that make the split epistemically load-bearing. Numbering
-R0�R8 continues the Part I lemmas; the master theorem MT and lemmas L0�L9
+R0–R8 continues the Part I lemmas; the master theorem MT and lemmas L0–L9
 retain their meaning. The external auditor audits Part I (the frame) and
-Part II (the tier architecture) together.*
+Part II (the tier architecture) together. AMENDED 2026-10-09 per the
+corrected T-notes (T5.7/E2): R2's coverage hypothesis is load-bearing and
+the preview claim is stated at its verified scope.*
 
 ## R0. Definitions
 
@@ -310,31 +313,31 @@ one combinatorial choice the classification stage makes: a contact's class
 (crossing vs tangential), a fragment's material-side bits, a coincident
 pair's state, a seed's label. The *recorded decision function* D maps every
 site to the value the pipeline actually applied. The *true decision
-function* D*(x~) maps every site to the value the exact material semantics
-(FS �12/�13) would produce for the perturbed tuple x~. Both are total on
-the sites the pipeline visited; D* is defined only relative to x~.
+function* D*(x̃) maps every site to the value the exact material semantics
+(FS §12/§13) would produce for the perturbed tuple x̃. Both are total on
+the sites the pipeline visited; D* is defined only relative to x̃.
 
-**R0.2 (located region).** `reg(s)` ? R� is the set of points whose
+**R0.2 (located region).** `reg(s)` ⊆ R³ is the set of points whose
 delivered material value is governed by site s: for a local side decision,
 the fragment it classifies (with its boundary); for a seed, the fragments
 of its certified connected adjacency component (computable from the parity
 graph by reachability); for a contact-class decision, the fragments whose
 parity edges depend on it. `reg` is computable from the pipeline's own
-graph structures � no geometry is needed beyond what the pipeline already
+graph structures — no geometry is needed beyond what the pipeline already
 built.
 
 **R0.3 (H1, machinery exactness given decisions).** The pipeline is a
-deterministic function ?: (x~, D) ? B_out, and if D = D*(x~) then
-B_out = op(x~) exactly (the regularized boolean of x~ per FS �13).
+deterministic function Π: (x̃, D) → B_out, and if D = D*(x̃) then
+B_out = op(x̃) exactly (the regularized boolean of x̃ per FS §13).
 *Discharge: this is Part I's L3 (splitter combinatorial exactness) + L4
-(propagation correctness) + L5 (assembly gates) composed � i.e., the
+(propagation correctness) + L5 (assembly gates) composed — i.e., the
 machinery adds nothing and loses nothing when its decisions are correct.
 Discharged by A4 for canonical pairs and, for spline pairs, by the same
 machinery's surface-blindness (the 2026-10-09 audit) plus T3's event
 contract. This is a hypothesis with its own audit trail, not an axiom.*
 
 **R0.4 (consumed vs terminal).** Build the dependency graph of stage
-outputs. A quantity is **terminal** if no geometric stage consumes it � it
+outputs. A quantity is **terminal** if no geometric stage consumes it — it
 is only measured, rendered, or reported (volume, area, flux brackets, the
 render mesh). A quantity is **consumed** if some later geometric stage
 takes it as input (seeds, curves, fragments, labels, carriers). The *blast
@@ -344,73 +347,94 @@ value can change as a result.
 **R0.5 (the no-feedback prohibition).** No decision site may read a
 reported (terminal) quantity. Decisions consume only rigid-tier certified
 inputs and the carriers. (This is the "measurements never gate" rule of
-�2A/P4 � restated here because R4's proof consumes it.)
+§2A/P4 — restated here because R4's proof consumes it.)
 
 ## R1. Theorem (conditional exactness of the delivered object)
 
 *Hypotheses:* H1 (R0.3); every consumed intermediate carries a rigid-tier
-certificate valid for ONE tuple x~ (certified decisions: proofs with
+certificate valid for ONE tuple x̃ (certified decisions: proofs with
 margin; snapped decisions: verified under the single global snap witness
-q* with x~ = x(q*) per BCS-07 � the joint-admissibility rule is what makes
+q* with x̃ = x(q*) per BCS-07 — the joint-admissibility rule is what makes
 all snapped decisions reference the SAME tuple).
 
-**Claim.** B_out = ?(x~, D) � the delivered solid is EXACTLY the boolean
-of x~ under the recorded decision function D. Equivalently:
-B_out = op(x~) composed with the recorded decisions � i.e., wherever the
-delivered object could differ from the true boolean of x~, it differs only
-because D differs from D*(x~), and those sites are exactly the non-
-certified ones in the ledger.
+**Claim.** B_out = Π(x̃, D) — the delivered solid is EXACTLY the boolean
+of x̃ under the recorded decision function D. Equivalently: B_out = op(x̃)
+composed with the recorded decisions — i.e., wherever the delivered object
+could differ from the true boolean of x̃, it differs only because D differs
+from D*(x̃), and those sites are exactly the non-certified ones in the
+ledger.
 
-*Proof.* ? is deterministic given (x~, D) (H1). The rigid-tier
+*Proof.* Π is deterministic given (x̃, D) (H1). The rigid-tier
 certificates establish that every consumed intermediate entering the
-classification stage equals its value under (x~, D) � certified decisions
-carry their own proofs; snapped decisions are exact decisions of x~ by
+classification stage equals its value under (x̃, D) — certified decisions
+carry their own proofs; snapped decisions are exact decisions of x̃ by
 the witness construction. The classification, splitting, and assembly
 stages then compute op restricted to the decisions D. No other error
 channel exists: carriers are exact (L0/L1), the split is parametric-exact
-on the given curves (L3), the assembly is combinatorial (L5). ?
+on the given curves (L3), the assembly is combinatorial (L5). ∎
 
 *What this buys.* The delivered object's relationship to truth is reduced
 to a FINITE, ENUMERATED set: the sites where D is unproven. Nothing else
 in the pipeline can be wrong (modulo H1's own audit trail).
 
-## R2. Theorem (located-gap completeness � the ledger is a complete error account)
+## R2. Theorem (located-gap completeness — conditional on verified coverage)
 
-*Hypotheses:* R1's hypotheses; reg computable (R0.2).
+*Hypotheses:* R1's hypotheses; reg computable (R0.2); **and verified
+coverage of the interaction domains (S6's coverage frontier with no
+pending leaves over every relevant pair domain — the ArrangementComplete
+hypothesis at whatever strength the tier claims).**
 
-**Claim.** The set-theoretic disagreement between the delivered object and
-the true boolean of x~,
-`E = { x : x ? B_out ? op(x~) }`,
+**CORRECTED 2026-10-09 per the T-notes (T5.7/E2): the coverage hypothesis
+is load-bearing and was missing from the first statement.** A missing
+branch of the arrangement has NO visited decision site — enumerating float
+decisions does not account for geometry the pipeline never discovered. The
+theorem below is therefore conditional on the cover; at the preview tier
+(coverage reported, not enforced) the claim weakens exactly as E2 states:
+the ledger lists the unproven decisions *and* the unresolved coverage
+obligations encountered, and no exhaustive spatial error claim follows
+from the decision list alone. The `localized preview` upgrade (a verified
+uncertainty envelope or material enclosures S⁻ ⊆ S* ⊆ S⁺) is the optional
+capability that restores a spatial error claim without full certification.
+
+**Claim (under the coverage hypothesis).** The set-theoretic disagreement
+between the delivered object and the true boolean of x̃,
+`E = { x : x ∈ B_out △ op(x̃) }`,
 satisfies
-`E ? ? { reg(s) : s is a float-decided site } ? ? { reg(s) : s is
+`E ⊆ ⋃ { reg(s) : s is a float-decided site } ∪ ⋃ { reg(s) : s is
 certified/snapped and its certificate is invalid }`.
 In words: **every point where the delivered object can differ from truth
 lies in the located region of a decision the ledger lists as unproven (or
-whose certificate fails � which the independent checker catches).**
+whose certificate fails — which the independent checker catches) — within
+the covered domains.**
 
-*Proof.* Take x ? E, and let f be the material-relevant fragment (or
+*Proof.* Take x ∈ E, and let f be the material-relevant fragment (or
 coincident-support stratum) containing x in its interior; if x lies on a
 fragment boundary, take any adjacent fragment whose interior value at the
-boundary disagrees � such a fragment exists because the two solids' bound-
+boundary disagrees — such a fragment exists because the two solids' bound-
 aries coincide except at governed fragments (L3: the boundary geometry is
 decision-independent; only labels differ). The material value of B_out at
 interior points of f is determined by f's label under D; the value of
-op(x~) by its label under D*(x~). Since x ? E, the labels differ, so some
-site s in f's dependency set has D(s) ? D*(x~)(s). By H1's contrapositive
+op(x̃) by its label under D*(x̃). Since x ∈ E, the labels differ, so some
+site s in f's dependency set has D(s) ≠ D*(x̃)(s). By H1's contrapositive
 applied per site: if EVERY site in f's dependency set were certified or
-snapped (with valid certificates, all referencing x~), the propagated label
-would equal D*(x~)(f) � the propagation theorem (A4: CLS-PROP-001) transfers
+snapped (with valid certificates, all referencing x̃), the propagated label
+would equal D*(x̃)(f) — the propagation theorem (A4: CLS-PROP-001) transfers
 per-site correctness to per-fragment labels, and the seed/adjacency
 structure of `reg` is exactly the dependency set. Therefore at least one
 site in f's dependency set is float-decided or has an invalid certificate,
-and x ? reg(s) for that site (f ? reg(s) by R0.2). ?
+and x ∈ reg(s) for that site (f ⊆ reg(s) by R0.2). The coverage hypothesis
+is what guarantees f exists for every x — an uncovered region's material
+value was never decided, so its points are accounted by the reported
+coverage obligations, not by decision sites. ∎
 
-*What this buys � the epistemic payoff.* The ledger's float-decision list
-is not "problems we noticed": it is a PROVABLY COMPLETE account of where
-the delivered object can disagree with the truth. Every point of possible
-error is addressed by a listed site. This is the precise sense in which
-the relaxed tier makes "a constrained claim about the delivered geometry":
-the claim is conditional exactness with a complete located-gap account.
+*What this buys — the epistemic payoff.* Under verified coverage, the
+ledger's float-decision list is a PROVABLY COMPLETE account of where the
+delivered object can disagree with the truth. At preview tier, the claim
+is: conditional exactness, complete located-gap account OVER THE VERIFIED
+COVERAGE, and located unresolved-coverage obligations for the rest. The
+upgraded `localized preview` adds a verified uncertainty envelope. This is
+the precise sense in which the relaxed tier makes "a constrained claim
+about the delivered geometry".
 
 ## R3. Theorem (the certified tier)
 
@@ -418,12 +442,12 @@ If, in addition to R1's hypotheses, every decision site is certified or
 snapped (no float sites), and the BCS-10 obligation set holds
 (ArrangementComplete, topology class, representation fidelity), then the
 delivered object satisfies the unconditional master claim of Part I's MT /
-BCS-10: B_out = rep(op(x~)) with d_H = t_rep and ambient isotopy.
+BCS-10: B_out = rep(op(x̃)) with d_H ≤ τ_rep and ambient isotopy.
 
-*Proof.* With no float sites, D = D*(x~) on all sites (certified: proofs
-for x~; snapped: exact decisions of x~ by the single witness), so R2's
-disagreement set is empty and B_out = op(x~) exactly; the representation
-obligations then apply (BCS-10's proof, cited not repeated). ?
+*Proof.* With no float sites, D = D*(x̃) on all sites (certified: proofs
+for x̃; snapped: exact decisions of x̃ by the single witness), so R2's
+disagreement set is empty and B_out = op(x̃) exactly; the representation
+obligations then apply (BCS-10's proof, cited not repeated). ∎
 
 ## R4. Theorem (terminal containment)
 
@@ -433,34 +457,34 @@ value; the delivered geometry B_out is unchanged.
 *Proof.* By R0.4, no geometric stage consumes a terminal quantity; by
 R0.5, no decision reads one. Hence terminal computation is post-hoc
 measurement of the already-fixed B_out: the reported value is
-V^ = V(B_out) + e with the geometry independent of e. ?
+V̂ = V(B_out) + e with the geometry independent of e. ∎
 
 *Corollary (why the demoted funnel was safe).* The certified volume
 bracket, the flux panels, and every measurement certificate are terminal:
 their absence or error cannot corrupt the geometry. The 48.8 s membership
-stage certified a terminal quantity � which is precisely why it could be
+stage certified a terminal quantity — which is precisely why it could be
 demoted without touching the construction's soundness.
 
 ## R5. Proposition (unbounded amplification for consumed intermediates)
 
 For any amplification factor M > 0 there exists a configuration (a consumed
 curve, a tangency-adjacent grazing contact) and a perturbation of that
-consumed curve of magnitude d such that the delivered solid's volume
-changes by more than M�d.
+consumed curve of magnitude δ such that the delivered solid's volume
+changes by more than M·δ.
 
 *Construction (sketch).* Take a trim curve that runs parallel to a domain
-boundary at distance e for arclength L (a long grazing contact � the
+boundary at distance ε for arclength L (a long grazing contact — the
 corpus's 2.7 m skin supplies arbitrary L), with the material on the
-boundary side. A perturbation d > e of the curve away from the boundary
-flips a strip of volume � L�(d - e)�h (h the strip's effective height);
-choosing L > M�d/(d - e)/h gives volume change > M�d. The same
+boundary side. A perturbation δ > ε of the curve away from the boundary
+flips a strip of volume ≈ L·(δ − ε)·h (h the strip's effective height);
+choosing L > M·δ/(δ − ε)/h gives volume change > M·δ. The same
 construction at a near-tangency flips a keep/discard decision with O(1)
-material consequence for O(d) curve error. ?
+material consequence for O(δ) curve error. ∎
 
 *Consequence.* Consumed intermediates have UNBOUNDED amplification:
 no bound on the curve error translates into a bound on the result error
 without the downstream certificates. This proposition is the proof of the
-tier assignment's asymmetry � it is why seeds/curves/snaps are rigid
+tier assignment's asymmetry — it is why seeds/curves/snaps are rigid
 (R5) while terminal quantities may be reported (R4). The two classes are
 not a convention; they are separated by this theorem.
 
@@ -474,6 +498,7 @@ not a convention; they are separated by this theorem.
 | P1 combinatorial gates | **required** | consumed; cheap (combinatorial); detects catastrophic failure |
 | no-feedback rule (R0.5) | **required** | R4's truth condition |
 | machinery exactness H1 | **required** (hypothesis, audited) | R1/R2's basis |
+| coverage frontier maintenance | **required as reported** | R2's hypothesis; unreported coverage holes invalidate the preview claim silently |
 | volume bracket / flux panels | reported | terminal (R4); no consumer in the delivered claim |
 | ArrangementComplete enforcement | reported (ledger w/ located unknowns) | terminal at preview tier; required at certified tier |
 | ambient-isotopy map + gluing | reported at preview tier | P3's certified form; required only for the certified tier |
@@ -482,24 +507,39 @@ not a convention; they are separated by this theorem.
 
 ## R7. The tier rules (D7's final form)
 
-1. **Preview tier (empirically verified construction).** Claim: R1 + R2 �
-   "B_out is exactly the boolean of the recorded perturbed tuple x~ under
-   the recorded decisions; the complete set of points where it can differ
-   from truth is the located float-decision list; every consumed
-   intermediate is certified." Ship condition: the empirical outcome test
-   (closed solid, volume within ~1% of OCC, render match) AND the
-   ledger's float list reviewable.
-2. **Certified tier.** Claim: R3 � additionally no float sites, full
-   BCS-10 obligations. Reached by upgrading float sites (each is an
-   addressed work item), not by re-shipping.
-3. **The materiality rule for individual float sites.** A float decision
+**ONE pipeline, ONE code path.** The "tiers" are not construction variants:
+every row runs the identical stages. The tier is the CLAIM LEVEL derived
+from the ledger after the run — the grade each decision actually received
+on that input. The only machinery that differs is post-hoc certificate
+computation (volume bracket, isotopy map, checkers), which never feeds
+back (R0.5).
+
+1. **Preview tier (empirically verified construction).** Claim: R1 + R2 at
+   reported coverage — "B_out is exactly the boolean of the recorded
+   perturbed tuple x̃ under the recorded decisions; within the verified
+   coverage, the complete set of points where it can differ from truth is
+   the located float-decision list; every consumed intermediate is
+   certified; unresolved-coverage obligations are listed." Ship condition:
+   the empirical outcome test (closed solid, volume within ~1% of OCC,
+   render match) AND the ledger reviewable (float list + coverage
+   obligations).
+2. **Localized preview (optional upgrade).** Adds a verified uncertainty
+   envelope or material enclosures S⁻ ⊆ S* ⊆ S⁺ (E2) — a spatial error
+   claim without full certification. Booked as optional capability, not
+   automatic.
+3. **Certified tier.** Claim: R3 — additionally no float sites, coverage
+   enforced, full BCS-10 obligations. Reached by upgrading float sites and
+   discharging coverage (each is an addressed work item), not by
+   re-shipping.
+4. **The materiality rule for individual float sites.** A float decision
    whose located region's worst-case impact is below consumer materiality
    may ship in the preview tier; above materiality it must be certified,
    snapped, or refused located. (Worst-case impact is estimable from
-   reg(s)'s extent and the local geometry � a reported quantity.)
-4. **Never**: a preview claiming the certified tier; a decision reading a
-   reported quantity; an unlocated unproven decision (a float decision
-   without its reg(s) is a bug in the refusal/ledger machinery).
+   reg(s)'s extent and the local geometry — itself a reported quantity,
+   never a gate.)
+5. **Never**: a preview claiming the certified tier; a decision reading a
+   reported quantity; an unlocated unproven decision; a coverage hole
+   absent from the ledger.
 
 ## R8. Audit checklist for Part II
 
@@ -511,20 +551,26 @@ not a convention; they are separated by this theorem.
    graph reachability) over-approximates the true governed set; an
    under-approximation would punch holes in R2.
 3. **The single-tuple composition**: verify every snapped decision's
-   certificate references the SAME x~ (the joint-admissibility gate); one
-   per-pair witness breaks R1's hypothesis silently.
+   certificate references the SAME x̃ (the joint-admissibility gate); one
+   per-pair witness breaks R1's hypothesis silently. (The T-notes' T5.1
+   correction — independent existential witnesses do not compose — is the
+   same point from the witness side.)
 4. **The no-feedback rule's enforcement**: grep the decision path for any
    read of a reported quantity (volume, brackets, panel results); R4 dies
    if one exists.
 5. **R2's boundary case**: fragment-boundary points and coincident
    supports; verify the "take an adjacent disagreeing fragment" step
    covers them.
-6. **The materiality estimator** (R7.3): confirm the worst-case impact
-   estimate for reg(s) is itself a REPORTED quantity (it must not gate �
+6. **The coverage hypothesis's bookkeeping**: verify the coverage frontier
+   (S6) is actually maintained and its pending leaves are LEDGERED at
+   preview tier — the corrected R2 makes unledgered coverage holes the
+   one silent failure mode left.
+7. **The materiality estimator** (R7.4): confirm the worst-case impact
+   estimate for reg(s) is itself a REPORTED quantity (it must not gate —
    it only selects which tier a site ships in, which is policy, not
    geometry).
-7. **Cross-check against the soundness-contract document**: this Part II
-   is the formalization of its �10 "preview separately labeled
-   uncertified" � verify nothing here contradicts BCS-10's obligations
-   for the certified tier, and that the Required/Reported split (R6)
-   maps onto its �14 obligations list.
+8. **Cross-check against the corrected T-notes**: R2's amendment, R7's
+   single-pipeline statement, and the Required/Reported split (R6) must
+   agree with T5.7/E2/E3 of `docs/BC_THEORY_NOTES_T1_T9.md`; the notes'
+   E4 corruption cases are the acceptance fixtures for the tier
+   machinery.
