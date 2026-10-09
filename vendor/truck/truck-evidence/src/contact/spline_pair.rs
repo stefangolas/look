@@ -6,11 +6,13 @@
 //! — its carrier is analytic on one side — and extending the canonical
 //! `CanonicalCarrier` enum to admit spline faces would ripple across the 254
 //! matcher sites in 12+ files. The decision frozen here is a SELF-CONTAINED
-//! carrier + seam pair in `truck-evidence`, beside the landed spline × analytic
-//! seam (same crate, same registry pattern, zero ripple):
+//! seam in `truck-evidence`, beside the landed spline × analytic seam (same
+//! crate, same registry pattern, zero ripple); its carrier moved to
+//! `truck-geometry` at BC-SHIM-1B (the dependency cycle BC-020 caught):
 //!
-//! - [`SplineFaceCarrier`] — a spline face: the corpus loft's own clamped
-//!   homogeneous `BSplineSurface<Vector4>` plus its periodicity and tolerance;
+//! - [`SplineFaceCarrier`] — a spline face (from `truck_geometry::spline_carrier`):
+//!   the corpus loft's own clamped homogeneous `BSplineSurface<Vector4>` plus
+//!   its periodicity and tolerance;
 //! - [`SplineSplineSsiEntry`] — the dependency-inverted entry trait whose impl
 //!   lives OUTSIDE this crate (the door crate `truck-certified` owns the tracer
 //!   and `truck123d` implements it at BC-030); `truck-shapeops` consumes only
@@ -37,90 +39,8 @@
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use truck_base::cgmath64::Vector4;
 use truck_base::evidence::{Budget, Refusal};
-use truck_geometry::nurbs::BSplineSurface;
-
-/// The periodicity of a spline face along its two parameter directions.
-///
-/// A face is `Open` (neither direction wraps), `ClosedU` / `ClosedV` (one
-/// direction wraps), or `ClosedUV` (both wrap). The flag is carried by the
-/// carrier so an admission stage downstream can decide whether a seam edge
-/// exists and which direction it runs along.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Periodicity {
-    /// Neither parameter direction wraps.
-    Open,
-    /// The `u` parameter direction wraps.
-    ClosedU,
-    /// The `v` parameter direction wraps.
-    ClosedV,
-    /// Both parameter directions wrap.
-    ClosedUV,
-}
-
-/// Why a [`SplineFaceCarrier`] was refused at construction.
-///
-/// The constructor names the defect precisely, so a caller can report which
-/// control point or which tolerance failed admission without re-deriving it.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SplineFaceCarrierDefect {
-    /// A control point was non-finite. `index` is the row-major index of the
-    /// offending point in the flattened control net.
-    NonFiniteControlPoint {
-        /// The row-major index of the non-finite control point.
-        index: usize,
-    },
-    /// The tolerance was non-positive or non-finite; the carrier was refused.
-    NonPositiveTolerance {
-        /// The offending tolerance value, verbatim.
-        tolerance: f64,
-    },
-}
-
-/// A spline face: the corpus loft's clamped homogeneous
-/// `BSplineSurface<Vector4>`, beside its periodicity and tolerance.
-///
-/// This is the spline sibling of a canonical `BoundedStratum::Face`: the
-/// surface form is exactly the one `extract_patches` and the landed spline ×
-/// analytic seam already speak (a clamped homogeneous B-spline surface), so no
-/// representation change is introduced at the boolean boundary.
-#[derive(Clone, Debug)]
-pub struct SplineFaceCarrier {
-    /// The spline surface carrier (the corpus loft's clamped homogeneous form).
-    pub surface: BSplineSurface<Vector4>,
-    /// The periodicity of the face along its parameter directions.
-    pub periodicity: Periodicity,
-    /// The face tolerance (strictly positive and finite).
-    pub tolerance: f64,
-}
-
-impl SplineFaceCarrier {
-    /// The refusing constructor.
-    ///
-    /// Refuses a non-finite control point or a non-positive (or non-finite)
-    /// tolerance, naming the defect. Every control point of the flattened net
-    /// is checked, so a partially bad net cannot slip through.
-    pub fn try_new(
-        surface: BSplineSurface<Vector4>,
-        periodicity: Periodicity,
-        tolerance: f64,
-    ) -> Result<Self, SplineFaceCarrierDefect> {
-        if !tolerance.is_finite() || tolerance <= 0.0 {
-            return Err(SplineFaceCarrierDefect::NonPositiveTolerance { tolerance });
-        }
-        for (index, cp) in surface.control_points().iter().flatten().enumerate() {
-            if !cp.x.is_finite() || !cp.y.is_finite() || !cp.z.is_finite() || !cp.w.is_finite() {
-                return Err(SplineFaceCarrierDefect::NonFiniteControlPoint { index });
-            }
-        }
-        Ok(Self {
-            surface,
-            periodicity,
-            tolerance,
-        })
-    }
-}
+use truck_geometry::spline_carrier::SplineFaceCarrier;
 
 /// A per-node certified parameter box: the enclosure the tracer certifies about
 /// one intersection node, on both faces.

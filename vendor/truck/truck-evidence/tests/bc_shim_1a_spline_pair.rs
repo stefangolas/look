@@ -1,6 +1,8 @@
-//! BC-SHIM-1A contract tests: the spline × spline carrier's refusing
-//! constructors, the set-once registry semantics, the empty-slot typed
-//! baseline, and a `SplinePairComponent` serde fixture round-trip.
+//! BC-SHIM-1A contract tests: the set-once registry semantics, the empty-slot
+//! typed baseline, and a `SplinePairComponent` serde fixture round-trip. The
+//! spline face carrier's refusing-constructor test moved to
+//! `truck-geometry/tests/bc_shim_1b_spline_carrier.rs` with the carrier itself
+//! (BC-SHIM-1B).
 //!
 //! No tracer is called: the seam is exercised as the frozen contract only (the
 //! impl lives outside `truck-evidence`; BC-030 implements it).
@@ -11,12 +13,12 @@ use std::sync::Mutex;
 use serde_json::{from_str, to_string};
 use truck_base::cgmath64::Vector4;
 use truck_evidence::contact::spline_pair::{
-    self, Periodicity, SplineCertifiedBox, SplineFaceCarrier, SplineFaceCarrierDefect,
-    SplinePairComponent, SplinePairNode, SplinePairOutcome, SplinePairTerminal,
-    SplineSplineSsiEntry,
+    self, SplineCertifiedBox, SplinePairComponent, SplinePairNode, SplinePairOutcome,
+    SplinePairTerminal, SplineSplineSsiEntry,
 };
 use truck_evidence::{set_spline_spline_ssi_entry, take_spline_spline_ssi_entry, Budget};
 use truck_geometry::nurbs::{BSplineSurface, KnotVec};
+use truck_geometry::spline_carrier::{Periodicity, SplineFaceCarrier};
 
 /// Serializes the registry tests (the registry is process-global).
 static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
@@ -37,34 +39,6 @@ fn flat_patch() -> BSplineSurface<Vector4> {
             ],
         ],
     )
-}
-
-#[test]
-fn spline_face_carrier_refusing_constructors() {
-    // A finite patch with a strictly positive tolerance is admitted.
-    let carrier = SplineFaceCarrier::try_new(flat_patch(), Periodicity::Open, 1e-6)
-        .expect("a finite bilinear patch with a positive tolerance is admitted");
-    assert_eq!(carrier.periodicity, Periodicity::Open);
-    assert_eq!(carrier.tolerance, 1e-6); // H-3: dyadic-exact literal round-trip
-
-    // A non-finite control point refuses, naming the defect and the index
-    // (the flattened row-major index of the point at net position (1, 1)).
-    let mut bad = flat_patch();
-    *bad.control_point_mut(1, 1) = Vector4::new(f64::NAN, 0.0, 0.0, 1.0);
-    assert!(matches!(
-        SplineFaceCarrier::try_new(bad, Periodicity::Open, 1e-6),
-        Err(SplineFaceCarrierDefect::NonFiniteControlPoint { index: 3 })
-    ));
-
-    // A non-positive tolerance refuses, naming the defect.
-    assert!(matches!(
-        SplineFaceCarrier::try_new(flat_patch(), Periodicity::ClosedU, 0.0),
-        Err(SplineFaceCarrierDefect::NonPositiveTolerance { .. })
-    ));
-    assert!(matches!(
-        SplineFaceCarrier::try_new(flat_patch(), Periodicity::ClosedUV, -1.0),
-        Err(SplineFaceCarrierDefect::NonPositiveTolerance { .. })
-    ));
 }
 
 /// A minimal registered entry, used only to prove the registry's semantics.
