@@ -422,9 +422,16 @@ volume as a cross-check (does the constructed volume land inside it?).
   Result<Certified<T> | Delivered<T>, LocatedRefusal>`. Old APIs wrap it;
   no existing site changes. The property catalogue is P1–P5 (§2 of the
   epistemics plan; restated in D5).
-- **C3 — the B-spline lift seam** (S3): `SplineSsiEntry` in truck-evidence
+- **C3 — the B-spline lift seam** (S3): `SplineSplineSsiEntry` in truck-evidence
   implemented over the atlas tracer (the door crate owns the tracer; the
   trait seam lets shapeops call it). Follows the `sweep_lift.rs` pattern.
+  **Amended 2026-10-09 (BC-030 SPEC_GAP):** the implementing crate reaches
+  the seam through a SECOND sanctioned manifest edge,
+  `truck123d -> truck-evidence`, mirroring the recorded C2
+  `truck123d -> truck-certified` edge precedent (added once, one line,
+  never extended without a spec amendment). The alternative — re-export
+  through truck-certified, which already depends on truck-evidence — was
+  rejected: nameability-by-reexport hides the real dependency.
 - **C4 — the census verdict vocabulary** (S0, harness): `constructed` /
   `constructed-with-notes` (ledger notes: snapped decisions with η,
   float-decided P2 decisions located, per D7) /
