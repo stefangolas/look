@@ -88,20 +88,54 @@ observation):**
    `mono_tub`/`mono_halo`): status unknown. List the operations first.
 
 **Next actions (outcome-linked, in order):**
-0. **LAUNCHED 2026-10-09 ~01:05 local (session 72, owner-directed).**
-   The packet set is dispatching: **BC-SHIM-1 (slot 0) and BC-SHIM-2
-   (slot 10) RUNNING** at base d231fbe2; wave-1 packets
-   (BC-010/020/030/040) authored, registered with needs edges, dispatch
-   when the shims land (BC-030/BC-040 serialize on bd_bridge.rs). The
-   in-session exception is RETIRED (owner launch authorization); the six
-   old READY rows are SUSPENDED. Operator runner + heartbeat + watchdog
-   relaunched (pids 23568 / 6840 / 32276); AWAY_MODE armed with the
-   overnight context and the taken decisions D4 (0.1 mm budgets) / D5
-   (default policy) / D7 (PROVISIONAL: FloatDecided permitted →
-   `constructed_with_notes`, revisit at I2) / D6 (outcome test = spec
-   §4 five clauses). Morning session: adjudicate shim RESULTs, run I1's
-   capability probe after wave-1 lands, recalibrate BC-050/BC-060 from
-   the probe, measure the η distribution against D4 at I2.
+0. **SESSION-72 HANDOFF (2026-10-09 ~19:30 local).** The BC program is in
+   wave 1 with the theory layer complete. READ IN ORDER: this OUTCOME
+   block, docs/BOOLEAN_CONSTRUCTION_BUILD_SPEC.md (governing spec,
+   decisions D1-D7 taken), docs/BOOLEAN_CONSTRUCTION_PACKET_SET.md
+   (packet graph + s9 reuse map), docs/BC_THEORY_PROBLEMS.md (original
+   T-problems), docs/BC_THEORY_NOTES_T1_T9.md (the external theory
+   worker CORRECTED conditional theorems - the authoritative theory;
+   note T5.7/E2 which CORRECTED Part II R2 of the roadmap theory:
+   located-gap completeness is conditional on verified coverage), and
+   docs/BC_ROADMAP_THEORY.md (Parts I+II - the audit skeleton).
+
+   LANDED: BC-SHIM-1 (C1 types), BC-SHIM-2 (harness: not_built +
+   fixtures + trace), BC-SHIM-1A (spline x spline seam), BC-SHIM-1B
+   (carrier moved to truck-geometry - the dependency-cycle fix),
+   BC-SHIM-2A (dry-trace instrument fix), BC-040 (the policy door:
+   boolean_with_policy live, volume demoted to P4, deviation_uncertified
+   retired on the new path).
+
+   RUNNING NOW (HEAD 2f55e7b7): BC-SHIM-1C (slot 2 - identity/cache/
+   frontier/ParamTrace types from the T-notes S3-S6/T3.1) and BC-020
+   (slot 10 - recognition lift). QUEUED: BC-030 (slot-cycled; T9 gate
+   noted - ssi4 arm descoped, tracer-only + edge fix expected, its
+   previous commit 381cf61f carries the edge fix), BC-010 (unheld - 2A
+   landed). FOLD APPLIED (owner-approved): BC-080 folded into BC-070
+   (operands + chain, one packet; removes the designed door.py I3
+   amendment). Theory notes T1-T9 delivered by the external worker and
+   committed - the remaining theory work is AUDITING them (offline, no
+   repo needed) and implementing the proved certificates.
+
+   NEXT SESSION ORDERS, IN ORDER:
+   1. Adjudicate 1C/020 landings (scoped checks per charter; the
+      SPEC_GAP-slot reset trap is documented in OPERATOR_ESCALATIONS and
+      below).
+   2. After 020+030 land: run I1 - the capability probe (spline x spline
+      curves through boolean_with_policy on the mono skin/cavity fixture;
+      measure curve fitness for trimming; emit stage walls). I1
+      recalibrates BC-050 authoring.
+   3. Author BC-050/BC-060 packets from T1/T2/T3/T4/T5 (the design is
+      discharged - implement the given theorems) + dispatch 2-wide.
+   4. BC-070 authors post-I2 with the FOLDED scope (operands + chain;
+      T6 batching may collapse the 16-fold to one grouped fuse).
+   5. Watch: the INSERTION_TOL (0.01mm) vs tau_in (0.1mm) reconciliation
+      (roadmap theory audit item 1) - a real open finding.
+   6. Traps paid this session are in OPERATOR_ESCALATIONS + spec s10:
+      stale slot metadata (worker.packet/attempt.json) defeats redispatch
+      on committed-SPEC_GAP slots; claim files must be released; anchors
+      drift after carrier moves; Add-Content corrupts Unicode (use
+      Write); the disk whale regrows daily (janitor first).
 1. ~~Confirm the gap by looking.~~ DONE (session 72): both renders
    exist under `probe_out/2026-10-09_construction/`; the picture
    confirms the code read.
