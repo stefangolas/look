@@ -432,6 +432,20 @@ volume as a cross-check (does the constructed volume land inside it?).
   never extended without a spec amendment). The alternative — re-export
   through truck-certified, which already depends on truck-evidence — was
   rejected: nameability-by-reexport hides the real dependency.
+  **Amended 2026-10-09 (BC-030 SPEC_GAP attempt 2, orchestrator
+  adjudication):** the tracer backend is reached through a
+  carrier-addressed PUBLIC pair-trace entry added in truck123d —
+  `pub fn` over two `SplineFaceCarrier`/`BSplineSurface<Vector4>` —
+  wrapping the LANDED `PatchCharPair` machinery (`patch_from_nets` is
+  the public carrier→`Patch` constructor; the `CharacteristicPair` impl
+  is reused verbatim; NO residual/Jacobian/Hessian re-derivation). The
+  `ssi4` comparison arm is DESCOPED per the T9 gate (RestrictedChart
+  admits only plane/sphere/cylinder/circular-sweep, never a general
+  spline carrier): the packet records the restriction, it does not
+  implement the arm. Real-row dump observables (LOOK_FLUX_DUMP
+  comparisons) are ORCHESTRATOR adjudication work, not worker
+  done-when (workers cannot stage the release pyd — the
+  LP-ADM-2N3 precedent).
 - **C4 — the census verdict vocabulary** (S0, harness): `constructed` /
   `constructed-with-notes` (ledger notes: snapped decisions with η,
   float-decided P2 decisions located, per D7) /
