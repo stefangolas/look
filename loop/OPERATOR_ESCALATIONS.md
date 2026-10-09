@@ -5338,6 +5338,45 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     not in census_row_driver.py; H-8 described-structure-gone); BC-SHIM-1 slot-0
     duplicate residue (bf50b736; registry DONE/LANDED 3cbcb728).
 
+## [operator 2026-10-09T13:20Z] cycle escalations (13th consecutive no-landing cycle)
+
+(1) RESOLVED this cycle (by the morning session, not the operator): the prior
+    cycle's "UNCOMMITTED OWNER WORK AT RISK" item. The in-session-edit-exception
+    harness (dispatch_ready `in_session_scope`/`in_session_clash` + the
+    charter/AGENTS/ORCHESTRATOR exception text) is now COMMITTED at 7df1bcec.
+    `git status` no longer shows AGENTS.md/Cargo.toml/charter/ORCHESTRATOR/
+    dispatch_ready.py modified. Nothing at risk.
+(2) RESOLVED this cycle: the BC-010 anchor A5 escalation. The morning session
+    re-scoped BC-010 (commit 23da41ca) so A5 now anchors door.py where
+    LOOK_NEVER_REFUSE actually landed; `gen_packet --check BC-010` exit 0 (A5=2).
+    No operator action.
+(3) DISK RESOLVED: C: free is now 17.51 GB (>15 GB floor), up from 4.36 GB
+    CRITICAL one cycle ago. No reclaim needed.
+(4) NEW - RAM below floor: 2.58 GB free (< the 3 GB health floor and ~0.4 GB
+    below cargoq's MIN_FREE_GB=3.0 job guard). cargoq is idle and the two live
+    workers (BC-010 slot 0, BC-SHIM-1A slot 3) remain queued; a workspace warm
+    build at this level is the documented 0xc0000409 RAM-zone. Human action:
+    free memory (close surplus opencode/desktop processes) before the next
+    dispatch wave, or accept the queueing. START FROM `look doctor --json`.
+(5) LP-ADM-2E-WITNESSES-REGION-FLUX (slot 1) - carried, unchanged. The only
+    non-merged FINISHED-DONE work. RESULT status=done (wt root) but its scoped
+    done-when checks were NEVER run (cargoq 3 GB RAM gate at dispatch; no
+    pass/fail claimed), the registry row is SUSPENDED, and the branch tip
+    cac34831 is 2026-09-30 (~9-day stale). Merging without the scoped checks
+    passing would violate the hard limit. Human ruling needed: run the scoped
+    checks at merged HEAD and land, or withdraw/rebranch. START FROM
+    loop/slots/1/wt/RESULT.json and packet LP-ADM-2E-WITNESSES-REGION-FLUX.
+(6) BC-020/BC-030 - re-scoped status (carried). The morning session re-scoped
+    both to the NEW BC-SHIM-1A seam (spline x spline), so their old
+    slot-10/slot-2 SPEC_GAP results are now stale residue of a superseded packet
+    version. Registry rows are READY, gated on BC-SHIM-1A (RUNNING, slot 3).
+    Their `gen_packet --check` MISMATCH is the not-yet-created anchor file
+    vendor/truck/truck-evidence/src/contact/spline_pair.rs (a dependency-ordering
+    artifact, NOT a stale anchor). NOT re-scoped and NOT re-landed by the
+    operator; no human action unless BC-SHIM-1A itself stops. START FROM
+    loop/slots/10/wt/RESULT.json + loop/slots/2/wt/RESULT.json if adjudicating
+    the residue.
+
 ## [operator 2026-10-09T12:02Z] cycle escalations (10th consecutive no-landing cycle)
 
 (1) DISK still CRITICAL - 4.46 GB free C: (+0.16 GB vs 4.30 GB one cycle ago).

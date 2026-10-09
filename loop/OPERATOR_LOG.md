@@ -16568,3 +16568,53 @@ floor); RAM 4.0 GB free (>3 GB). HEAD addac1bd.
   while MAIN_SESSION_ACTIVE is absent -> at risk of loss. All else carried.
 - Leaving: HEAD addac1bd + this bookkeeping commit; 0 live workers; 0 dispatches;
   heartbeat pid 6840; disk 4.36 GB / RAM 4.0 GB free.
+
+## [operator 2026-10-09T13:20Z] cycle report (13th consecutive no-landing cycle)
+
+Board: 11 slots (2 running, 5 free); 0 landable; heartbeat 1 (pid 6840); watchdog
+2 (pids 32276 -> 29424, one logical launcher+child); cargoq UP (`/ping` queued 0,
+running false); disk C: 17.51 GB free (RECOVERED, >15 GB floor; was 4.36 GB
+CRITICAL last cycle); RAM 2.58 GB free (BELOW the 3 GB floor). HEAD 23da41ca.
+- HEALTH (step 1): heartbeat exactly 1 (the 2nd scan match is a shell self-match);
+  watchdog alive (launcher+child, one logical); disk/RAM above/below floors as
+  above. The morning session was active since the 12:55Z cycle.
+- LAND (step 2): none. `git merge-base --is-ancestor`: BC-040 (be2f910d),
+  LP-AUDIT-LIFT-1 (18156c57), LP-AUDIT-DOOR-1 (f7a74185) tips are ancestors of
+  HEAD. The only non-merged FINISHED-DONE work is slot 1 LP-ADM-2E (cac34831
+  NOT an ancestor, RESULT done): done-when scoped checks NEVER run (cargoq 3 GB
+  RAM gate; no pass/fail claimed), base 2026-09-30 ~9-day stale, registry
+  SUSPENDED -> NO-LAND, carried. Slots 10/2 BC-020/030 RESULT SPEC_GAP (not DONE
+  -> no-land). No skipped-commit (AWAY_MODE) residue: slot 1's branch carries a
+  real worker commit (not base).
+- UNBLOCK (step 3): none. 0 stuck live workers. Slots 0/3 RUNNING fresh (base
+  7df1bcec / 23da41ca) and progressing. Slot 4 DEAD (pid 27412; registry
+  SUPERSEDED - terminal). Slots 7/8/9 IDLE terminal (DONE/WITHDRAWN/DONE).
+- REGISTRY (step 4): no BLOCKED->READY flip. 45 BLOCKED; 20 have all deps landed
+  but all are owner-held/booked (LP-CW1/W2/W3 constructs HELD 2026-09-19; TOR-C;
+  DEF-SEEDRAY-B; DEF-TESS-ANALYTIC-SEAM; BG-CK-SPLINE-CENSUS). `check_registry`
+  629 good / 0 bad. `packet_lint` clean on BC-SHIM-1A/010/020/030 (exit 0).
+  `gen_packet --check`: BC-SHIM-1A + BC-010 PASS (exit 0) - the BC-010 A5
+  escalation is RESOLVED by the morning re-scope (LOOK_NEVER_REFUSE now anchored
+  in door.py). BC-020/030 MISMATCH (H-8) because they anchor a grep on
+  `vendor/truck/truck-evidence/src/contact/spline_pair.rs`, a file BC-SHIM-1A
+  (RUNNING) will create - a dependency-ordering artifact, NOT a stale anchor; NOT
+  re-measured (expect=0 would encode "structure gone" wrongly).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0** (11
+  slots, 2 running, 5 free; all 8 slot-assigned candidates blocked on unmet needs;
+  BC-020/030 dependency-gated on BC-SHIM-1A). No warm-build failures (no exit 101
+  / 0xc0000409). cargoq idle.
+- STATE (step 6): REPLACED the [operator 2026-10-09T12:55Z] volatile block with
+  this cycle's measured [operator 2026-10-09T13:20Z] block (HEAD 23da41ca; disk
+  17.51 GB; RAM 2.58 GB). Traps/history sections untouched.
+- REPORT (step 7): this entry + the 13:20Z escalation entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl, LEDGER.jsonl,
+  loop/results/, slot worktrees, target-shared, the janitor/target trim (not on
+  the operator MAY list), heartbeat/watchdog/cargoq scripts, AWAY_MODE, or any
+  packet/owner file. Committed only the three allowlisted loop deliverables.
+- ESCALATIONS: LP-ADM-2E carried (human ruling). RESOLVED this cycle by the
+  morning session: the uncommitted owner harness (now commit 7df1bcec) and the
+  BC-010 anchor A5 re-scope. NEW note: RAM 2.58 GB free below the 3 GB floor.
+  Disk CRITICAL resolved (17.51 GB).
+- Leaving: HEAD 23da41ca + this bookkeeping commit; 2 live workers (BC-010 slot 0,
+  BC-SHIM-1A slot 3); 0 dispatches; heartbeat pid 6840; disk 17.51 GB / RAM
+  2.58 GB free.
