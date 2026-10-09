@@ -51,10 +51,23 @@ observation):**
    `mono_tub`/`mono_halo`): status unknown. List the operations first.
 
 **Next actions (outcome-linked, in order):**
-1. **Confirm the gap by looking.** Emit and render the row's current mesh with
-   `look` (standard views), next to the OCC reference shape. Record both
-   images. If booleans turn out to be constructed after all, stop and
-   re-plan.
+0. **LAUNCHED 2026-10-09 ~01:05 local (session 72, owner-directed).**
+   The packet set is dispatching: **BC-SHIM-1 (slot 0) and BC-SHIM-2
+   (slot 10) RUNNING** at base d231fbe2; wave-1 packets
+   (BC-010/020/030/040) authored, registered with needs edges, dispatch
+   when the shims land (BC-030/BC-040 serialize on bd_bridge.rs). The
+   in-session exception is RETIRED (owner launch authorization); the six
+   old READY rows are SUSPENDED. Operator runner + heartbeat + watchdog
+   relaunched (pids 23568 / 6840 / 32276); AWAY_MODE armed with the
+   overnight context and the taken decisions D4 (0.1 mm budgets) / D5
+   (default policy) / D7 (PROVISIONAL: FloatDecided permitted →
+   `constructed_with_notes`, revisit at I2) / D6 (outcome test = spec
+   §4 five clauses). Morning session: adjudicate shim RESULTs, run I1's
+   capability probe after wave-1 lands, recalibrate BC-050/BC-060 from
+   the probe, measure the η distribution against D4 at I2.
+1. ~~Confirm the gap by looking.~~ DONE (session 72): both renders
+   exist under `probe_out/2026-10-09_construction/`; the picture
+   confirms the code read.
 2. **Owner confirms Article I's outcome test** if it needs any wording change.
    The owner has already stated precision is out of scope, so this is a
    quick confirmation, not a blocker for step 3's experiment design.
