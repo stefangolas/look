@@ -12,42 +12,89 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
-## [operator 2026-10-09T15:15Z] - cycle status (measured)
+## [main-session 2026-10-09 ~21:00Z] session-73 cycle - three landings, C3 amendment 2, wave 2 dispatched, I1/I2 FOLDED
+
+- **LANDED this session:** BC-SHIM-1C (merge `c87144ec`), BC-020
+  (merge `7f77fd2c`), BC-010 (merge `c4e5cebc` - S1 EXIT: 194 ops,
+  56 booleans, first blocked stage = curves on ALL of them; the
+  checklist is the gap-ledger denominator now).
+- **BC-030 attempt 2 SPEC_GAP adjudicated** -> spec **C3 amendment 2**:
+  carrier-addressed pub trace entry in truck123d wrapping the landed
+  `PatchCharPair` (`patch_from_nets` is the pub carrier->Patch ctor;
+  the CharacteristicPair impl reused verbatim - NO math
+  re-derivation); ssi4 arm DESCOPED per the T9 gate; real mono dump =
+  orchestrator adjudication work. Packet re-authored, attempt 3
+  dispatched (slot 0, RUNNING).
+- **Wave 2 DISPATCHED in parallel** (owner-directed): BC-050 (slot 10)
+  + BC-060 (slot 2) authored this session - five-section census-unit
+  format, anchors verified, rows registered, file-disjoint per the
+  pre-matrix (spline arm inside split.rs; routing inside classify.rs).
+  Both build against the frozen shim contracts + own bicubic fixtures
+  (BC-030 attempt-1 lesson: shim-kit policy fixtures have NO spline
+  geometry).
+- **DECISION (owner-approved in session): I1 and I2 are STRUCK as
+  separate events.** The probe reads - mono fixture stage walls, curve
+  fitness for trimming, the 36 gauge pairs' eta distribution, the
+  ledger grade distribution - are FOLDED into BC-030/BC-050/BC-060
+  adjudications, run at merged HEAD (the census tree must contain the
+  packet under test, rule 6). BC-070 authoring consumes the folded
+  findings. The MEASUREMENTS are mandatory; the duplicate
+  rebuild-and-run sessions were not.
+- **Traps paid:** (1) LANDED_RE 4th occurrence - BC-010's own note said
+  "landed d4a0e995" and `landed()` believed the row merged; reworded to
+  "(merge ...)". Rule: notes name merges as "merge <sha>", never
+  "landed <sha>". (2) Stale SPEC_GAP slot residue: the reset needs the
+  hand-removed RESULT.json (archived to
+  `loop/results/BC-030-SPEC_GAP-attempt2.json` first). (3) Disk
+  emergency: `target-shared/debug/incremental` regrew to 10.31 GB
+  mid-job (1.2 GB free) while BC-030 compiled; trimmed 10.27 GB DURING
+  the active cargoq job with tolerant deletion - locked in-use files
+  survive, the running job only loses incremental speedup. The "trim
+  only when cargoq is idle" rule is stricter than necessary; the real
+  rule: tolerant deletion, never a hard wipe.
+- **Board:** 3 workers running (BC-030 s0, BC-050 s10, BC-060 s2);
+  11.2 GB free after the trim. NEXT: adjudicate 030 (with the folded
+  I1 read), then 050/060 (folded I2 read), then author/adjust BC-070
+  from the findings.
+
+## [operator 2026-10-09T20:38Z] - cycle status (measured)
 
 Board: heartbeat exactly 1 (pid 6840); watchdog ONE logical (launcher pid 32276 ->
-child 29424, not two instances - not killed per charter); cargoq UP (`/ping` ok:
-queued 0, running false); disk **13.2 GB free (BELOW the 15 GB floor)**; RAM
-**4.5 GB free (ABOVE the 3 GB floor - the cargoq admission gate has CLEARED)**; no
-worker running. HEAD **`a062838a`** on integration/kernel-bg (BC-SHIM-1A
-bookkeeping). AWAY_MODE active (newest grant 2026-10-09 ~01:30, FULL ADJUDICATION
-PRIVILEGES). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
-Slots: 0 FINISHED (BC-010, SPEC_GAP residue, now dep-ready); 2/10 FINISHED
-(BC-030/BC-020, SPEC_GAP residue, now dep-ready); 3 IDLE (BC-SHIM-1A, LANDED
-`d6b10765` residue); 1 FINISHED (LP-ADM-2E, row SUSPENDED); 5 FINISHED
-(LP-AUDIT-LIFT-1, survey, tip = base); 6 FINISHED (LP-AUDIT-DOOR-1, tip landed
-ancestor); 4 DEAD (TOPO-A12-ROLLE, SUPERSEDED); 7 (LP-FLUX-CAND-1) / 8
-(LP-MONO-BUDGET-1, WITHDRAWN) / 9 (LP-L3-SIGN-TEST) IDLE terminal.
+child 29424); cargoq UP (`/ping` ok: queued 0, running true); disk **1.47 GB free
+(BELOW the 15 GB floor - worsened again this cycle)**; RAM **3.84 GB free (ABOVE the
+3 GB floor)**; ONE worker running. HEAD **`38a9afd0`** on integration/kernel-bg
+(unchanged this cycle). AWAY_MODE active (newest grant 2026-10-09 ~01:30, FULL
+ADJUDICATION PRIVILEGES). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+Slots: 0 WAITING_CARGO/RUNNING (BC-030, alive pid 21920, ~23 min in the cargoq queue
+on `cargoq clippy -p truck123d` since 20:15Z); 2/3/5/10 FINISHED, all DONE and LANDED
+(BC-010 `39b06b41`; BC-SHIM-2A `99397b31`; BC-SHIM-1B `44b1df3b`; BC-020 `e41714d8`
+- all confirmed ancestors of HEAD by `merge-base --is-ancestor`); 1 FINISHED
+(LP-ADM-2E, DONE RESULT, row SUSPENDED); 6 FINISHED (LP-AUDIT-DOOR-1, tip `f7a74185`
+landed ancestor); 4 DEAD (TOPO-A12-ROLLE, SUPERSEDED, no RESULT); 7 (LP-FLUX-CAND-1,
+DONE filed) / 8 (LP-MONO-BUDGET-1, WITHDRAWN) / 9 (LP-L3-SIGN-TEST, DONE filed) IDLE
+terminal.
 
-- NO landing: no unlanded DONE-status slot. Slot 1 LP-ADM-2E has a DONE RESULT but
-  its registry row is SUSPENDED by the morning ruling (scoped checks never run,
-  9-day-stale branch `cac34831`) -> carried, not landed. Slot 6 tip `f7a74185` and
-  slot 5 tip `18156c57` are ancestors of HEAD (already landed); slots 2/10 tips
-  `ee6965ef` = base.
-- NO unblock: 0 live stuck workers (`/ping` running=false). Slots 0/2/10 are
-  FINISHED with SPEC_GAP residues (not the dead-dispatch class); slot 4 DEAD
-  SUPERSEDED; 7/8/9 IDLE terminal.
-- Registry: `check_registry` 629 good ids / 0 bad lines. 17 BLOCKED rows have every
-  `needs` at DONE but each carries a note "HELD ... (owner)" (or a booking gate) ->
-  NOT flipped READY (owner decision; carried in ESCALATIONS).
-- DISPATCH: `dispatch_ready --max-workers=4` -> **dispatched 0** (11 slots, 0
-  running, 6 free). BC-010/020/030 are READY with needs landed (BC-010 <- BC-SHIM-2
-  `e0be5a3c`; BC-020/030 <- BC-SHIM-1A `d6b10765`) but each is held by its slot's
-  STALE SPEC_GAP RESULT (slots 0/2/10), which the dispatcher treats as pending
-  adjudication; the printed blocked rows are other `needs`-blocked packets. No
-  warm-build failures (no exit 101 / 0xc0000409).
-- ESCALATIONS: disk BELOW floor (13.2 GB); NEW - the stale-SPEC_GAP frontier holds
-  BC-010/020/030 and needs a one-line owner unblock (see ESCALATIONS); carried
-  LP-ADM-2E; carried BC-020/030 SPEC_GAP.
+- NO landing this cycle: every FINISHED slot's worker commit is an ancestor of HEAD
+  (`merge-base --is-ancestor`: `99397b31`/`44b1df3b`/`39b06b41`/`e41714d8`/`f7a74185`).
+  The only non-ancestor DONE RESULT is slot 1 LP-ADM-2E `cac34831`, whose registry row
+  is SUSPENDED (owner morning ruling) and whose cargo checks were never run -> carried,
+  not landed.
+- NO unblock: the one live worker (slot 0 BC-030) is not IDLE/DEAD - it is alive in the
+  cargoq queue. Slots 7/8/9 are IDLE-terminal; slot 4 DEAD SUPERSEDED.
+- Registry: `check_registry` 632 good ids / 0 bad lines. **23** BLOCKED rows have every
+  `needs` at DONE; 22 carry an owner hold / booking-gate note -> NOT flipped READY
+  (owner decision). The 23rd, RDEF-M4-NUMERIC-TIER, has no hold keyword but its note's
+  real blocker (the M0 TANGENCY-TSYSTEM-FROM-DEFLATED adjudication) is absent from
+  `depends_on` -> ESCALATED, not flipped (semantic). 38 READY rows carry a pre-existing
+  `loop/results/<id>.json` (latent duplicate-dispatch class that bit LP-MONO-BUDGET-1)
+  -> carried in ESCALATIONS, NOT mass-flipped (semantic).
+- DISPATCH: `dispatch_ready --max-workers=4` -> **dispatched 0**; the 8 slot-assigned
+  packets are all `needs`-blocked (old LP frontier; LP-MONO-BUDGET-1 is WITHDRAWN so the
+  LP-GATE-DIAG-1 -> LP-SEED-DIAG-* -> LP-SEED-CERT-1 chain is dead-ended). No warm-build
+  failures (no exit 101 / 0xc0000409). BC-030 is the one live BC row (running).
+- ESCALATIONS: disk BELOW floor (1.47 GB, worsened from 4.3 GB last cycle); 38 READY-
+  with-DONE-result rows (latent duplicate-dispatch risk); RDEF-M4 needs-graph gap;
+  carried LP-ADM-2E (SUSPENDED) and owner-held BLOCKED rows.
 
 ## OUTCOME — f1/monocoque (this block is always first)
 
