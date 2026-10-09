@@ -16032,3 +16032,44 @@ Note (not escalated): the working tree carries uncommitted non-operator changes
 (AGENTS.md, Cargo.toml, loop/ORCHESTRATOR.md, loop/dispatch_ready.py, probe_out
 fixtures) from the in-session program; left untouched (outside the operator MAY
 list) and NOT committed.
+
+## [operator 2026-10-09T09:03Z]
+
+Board: heartbeat 1 (pid 6840); watchdog 2 (32276/29424, advisory duplicate -
+not killed per charter); cargoq UP (/ping ok: queued 0, running false); disk
+3.74 GB free (BELOW the 15 GB floor; only 0.74 GB above cargoq's 3.0 GB job
+guard - CRITICAL); RAM 4.28 GB free (> 3 GB floor); HEAD 6e583a8f on
+integration/kernel-bg. AWAY_MODE active (newest grant 2026-10-09 ~01:30, full
+adjudication privileges). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+Slots: 0/1/10/2/3/5/6 FINISHED, 4 DEAD, 7/8/9 IDLE.
+
+Actions:
+- LANDED: BC-040 (slot 3) - the policy door (boolean_with_policy C2 over the
+  canonical evaluation, volume demoted to P4 reported/never-gating,
+  LocatedRefusal marshaled to the door record; old path byte-identical). Worker
+  be2f910d; merge 0d7a1930 --no-ff; filing 6e583a8f. Found the merge LEFT
+  STAGED-UNCOMMITTED in the root worktree (MERGE_HEAD=be2f910d) by a killed
+  predecessor operator instance; verified the staged tree equals be2f910d and
+  ran the packet done-when scoped checks at merged HEAD: cargo check -p truck123d
+  --locked --all-targets exit 0; cargo test -p truck123d --locked --test
+  bc040_policy_door 94/0; --test lp_bridge1 92/0; --test lp_bridge2 91/0. Then
+  concluded the merge, filed loop/results/BC-040.json, appended the ledger row
+  (ACCEPTED, commit be2f910d, merge 0d7a1930), flipped PACKETS.jsonl BC-040 ->
+  DONE (LANDED 0d7a1930), and released the dispatch claim. Recorded deviation:
+  the additive truck123d -> truck-epistemics dep edge (in the RESULT).
+- UNBLOCKED: none. Slots 4/7/8/9 terminal residues (TOPO-A12-ROLLE SUPERSEDED;
+  LP-FLUX-CAND-1 DONE; LP-MONO-BUDGET-1 WITHDRAWN; LP-L3-SIGN-TEST DONE).
+- REGISTRY: no BLOCKED->READY flip executed (old-program reactivation is a human
+  call; carried). No anchor re-measure.
+- DISPATCH: dispatch_ready --max-workers=4 -> dispatched 0 (7 slots free; 8
+  slot-assigned packets blocked-on-needs; BC-010 anchor-refused A5; 1 stale claim
+  held). No warm-build failures.
+- STATE.md operator block rewritten (09:03Z) to the measured board.
+
+Escalations filed: disk CRITICAL (3.74 GB free, 0.74 GB above cargoq's 3.0 GB
+guard). Carried unchanged: BC-020 SPEC_GAP, BC-030 SPEC_GAP, BC-010 anchor A5,
+BC-SHIM-1 slot-0 duplicate, LP-ADM-2E-WITNESSES-REGION-FLUX.
+
+Note (not escalated): the root worktree carries uncommitted non-operator changes
+(AGENTS.md, Cargo.toml, loop/ORCHESTRATOR.md, loop/dispatch_ready.py, probe_out
+fixtures, logs) from the in-session program; left untouched and NOT committed.

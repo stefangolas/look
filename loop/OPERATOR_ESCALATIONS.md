@@ -5179,3 +5179,21 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     (b) BC-020 SPEC_GAP, BC-030 SPEC_GAP, BC-010 anchor A5, BC-SHIM-1 slot-0
         duplicate, LP-ADM-2E-WITNESSES-REGION-FLUX: unchanged, all carried
         exactly as filed at 06:00Z/06:30Z. Nothing re-adjudicated this cycle.
+
+[operator 2026-10-09T09:03Z] (5) DISK CRITICAL - 3.74 GB free C: (was 10.8 GB at
+    06:55Z; the fall resumed and accelerated with the BC-040 finish/build). Only
+    0.74 GB above cargoq's MIN_FREE_GB=3.0 job guard - the next warm
+    build/check will likely be refused or push below the guard, stalling all
+    dispatch and scoped checks. The named reclaim is loop/target-shared's
+    debug/incremental (STATE: "the disk whale"; trim is safe ONLY when cargoq is
+    idle - cargoq IS idle now, running false). NOT trimmed here (target trimming
+    is not on the operator MAY list). Human action: reclaim target-shared
+    debug/incremental or widen C:. START FROM loop/target-shared and
+    loop/cargoq/server.py MIN_FREE_GB.
+
+[operator 2026-10-09T09:03Z] (6) HARNESS - operator killed mid-landing left the
+    root worktree in a MERGE state (BC-040 staged-uncommitted, MERGE_HEAD=be2f910d,
+    uncommitted). This operator recovered it cleanly, but a future kill between
+    merge and commit leaves the tree merge-locked for the next instance. Human:
+    consider a land_packet post-check / the timeout budget vs the ~4 min scope
+    checks. START FROM this cycle's OPERATOR_LOG entry and loop/operator_runner.ps1.

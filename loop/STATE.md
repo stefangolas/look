@@ -12,60 +12,50 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
-## [operator 2026-10-09T06:55Z] — cycle status (measured)
+## [operator 2026-10-09T09:03Z] - cycle status (measured)
 
-Board: heartbeat **1** (pid 6840; a "2" count is the query command line itself
-matching `dispatch_heartbeat`, not a second process), watchdog 2 (pids
-32276/29424; lock 29424 — advisory duplicate, not killed per charter), cargoq UP
-(`/ping` ok: queued 0, running true), disk **10.8 GB free (BELOW the 15 GB
-floor; roughly flat this cycle, not falling — the BC-040 build has stopped
-growing it; carried escalation)**, RAM 4.1 GB free (above the 3 GB floor; the
-dispatch 101/0xc0000409 RAM-zone signature still applies). HEAD `4a314020` on
-integration/kernel-bg (unchanged). Slots: 3 WAITING_CARGO/RUNNING (**BC-040**,
-pid 43208, alive), 0/1/10/2/5/6 FINISHED, 4 DEAD, 7/8/9 IDLE. Landed this
-cycle: **NONE** (third consecutive).
+Board: heartbeat 1 (pid 6840); watchdog 2 (pids 32276/29424 - advisory
+duplicate, not killed per charter); cargoq UP (`/ping` ok: queued 0, running
+false); disk **3.74 GB free (BELOW the 15 GB floor and only 0.74 GB above
+cargoq's MIN_FREE_GB=3.0 job guard - CRITICAL; the fall from the prior cycle's
+10.8 GB resumed with the BC-040 finish/build via the shared target)**; RAM
+4.28 GB free (> 3 GB floor). HEAD `6e583a8f` on integration/kernel-bg. AWAY_MODE
+active (newest grant 2026-10-09 ~01:30, full adjudication privileges).
+IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent. Slots: 0/1/10/2/3/5/6
+FINISHED, 4 DEAD, 7/8/9 IDLE.
 
-- LANDED this cycle: **NONE.** No FINISHED slot held a landable DONE result.
-  The BC shims landed last cycle (BC-SHIM-1 3cbcb728, BC-SHIM-2 e0be5a3c). The
-  only DONE-class FINISHED residues are duplicates/old-program: **BC-SHIM-1**
-  (slot 0) is the heartbeat's redundant re-dispatch of the already-landed
-  packet (worker commit bf50b736 = base 3cbcb728 + a duplicate
-  `loop/results/BC-SHIM-1.json`; not an ancestor of HEAD, not landed — benign,
-  self-correcting race residue); LP-AUDIT-DOOR-1 (slot 6) already LANDED;
-  LP-AUDIT-LIFT-1 (slot 5) is a survey (survey_filed, not a landing).
-- ESCALATED — do NOT land (shim/seam owner decisions, see OPERATOR_ESCALATIONS):
-  **BC-020** (slot 10) RESULT **SPEC_GAP** — recognition must admit
-  `BSplineSurface`, but the concrete spline face carrier was never frozen in
-  BC-SHIM-1; adding a `CanonicalSurface` arm is an exhaustive-match ripple into
-  files outside write_allow (truck-evidence contact/{mod,implicit2d,instrument},
-  plus certified/modeling/shapeops). **BC-030** (slot 2) RESULT **SPEC_GAP** —
-  the frozen `SplineSsiEntry` seam is spline×analytic and returns a single root,
-  so it cannot express BC-030's spline×spline tracer backend nor consume the
-  `crossing_pair` (two-spline) fixture. Both stopped BEFORE any code change
-  (FSSI-000-CONTRACT precedent); their claims stay held against duplicate
-  re-dispatch until re-authored.
-- UNBLOCKED: **none.** Slots 4/7/8/9 are terminal old-program residues
-  (TOPO-A12-ROLLE SUPERSEDED - its orphan pid 27412 survived the watchdog's
-  kill_tree at 02:25:29 but is now gone; LP-FLUX-CAND-1 / LP-L3-SIGN-TEST DONE;
-  LP-MONO-BUDGET-1 WITHDRAWN, restart budget exhausted) — redispatch would
-  re-run superseded or already merged work. Slot 3 (BC-040) is alive.
-- Registry hygiene: no BLOCKED→READY flip executed. In the BC wave BC-020/030/040
-  are already READY; 21 old-program BLOCKED rows now have DONE needs
-  (LP-ADM-2N2R2-TIGHTENING / LP-M2-TANGENCY-ARM landed) but stay deliberately
-  parked - reactivating the old program is a human call, not an operator flip.
-  **BC-010** still fails `gen_packet --check` A5
-  (`grep -cE 'LOOK_NEVER_REFUSE' loop/scripts/census_row_driver.py`: floor 1,
-  tree 0) — a semantic re-scope (re-point A5 to `corpus/ttc/door.py`, expect 2,
-  and add it to read_allow), carried and human-gated.
-- DISPATCH: `dispatch_ready --max-workers=4` → **dispatched 0.** BC-040 is
-  already claimed/running; BC-010 is refused by the dispatcher's own anchor
-  gate; BC-020/030 claims are held by their pending RESULTs; the rest of the
-  READY board is the suspended old program. No warm-build failures to clean.
-- Carried (semantic, unchanged): **LP-ADM-2E-WITNESSES-REGION-FLUX** (slot 1)
-  RESULT `done` but 226+ commits behind integration HEAD and never compiled —
-  suspended-program artifact, human ruling required; the anchor-failers
-  (FHC-G16, LP-PAR-2, LP-GATE-S1, RG-23, RG-9, CORPUS-WAVE-3); and the 45
-  BLOCKED old-program rows (deliberately not flipped).
+- LANDED this cycle: **BC-040** (slot 3), the policy door. `boolean_with_policy`
+  (C2) over the landed canonical evaluation, volume demoted to P4 (reported,
+  never gating), `LocatedRefusal` marshaled to the door record; old path
+  byte-identical. Worker `be2f910d` (finished after the 06:55Z cycle); merge
+  `0d7a1930` --no-ff; filing `6e583a8f`. **A killed predecessor operator had left
+  the merge staged-uncommitted in the root worktree (MERGE_HEAD=be2f910d); this
+  operator verified the staged tree equals be2f910d and concluded it.** Scoped
+  checks GREEN at merged HEAD: `cargo check -p truck123d --locked --all-targets`
+  exit 0; `bc040_policy_door` 94/0; `lp_bridge1` 92/0; `lp_bridge2` 91/0. RESULT
+  filed to loop/results/BC-040.json; ledger row ACCEPTED/merge 0d7a1930; registry
+  row DONE (LANDED 0d7a1930); dispatch claim released. Recorded deviation:
+  additive `truck123d -> truck-epistemics` dep edge. BC-020/030 (SPEC_GAP) are
+  not BC-040's registry needs, so it landed independently.
+- NO other landing. Slot 0 (BC-SHIM-1) is the heartbeat's redundant re-dispatch
+  duplicate (bf50b736); slot 6 (LP-AUDIT-DOOR-1) already LANDED; slot 5
+  (LP-AUDIT-LIFT-1) survey_filed; slot 1 (LP-ADM-2E) done but ~12.3k min stale
+  and uncompiled (carried, human ruling).
+- ESCALATED - do NOT land: **BC-020** (slot 10) / **BC-030** (slot 2) RESULT
+  **SPEC_GAP** (shim/seam owner decisions; both stopped before any code change -
+  spline face carrier not frozen in BC-SHIM-1; `SplineSsiEntry` seam is
+  spline x analytic and cannot express BC-030's spline x spline tracer nor consume
+  the two-spline `crossing_pair` fixture). Carried. Disk below floor now CRITICAL
+  (see above). BC-010 anchor A5 still fails (human re-scope, carried).
+- UNBLOCKED: **none.** Slots 4/7/8/9 terminal residues (TOPO-A12-ROLLE
+  SUPERSEDED; LP-FLUX-CAND-1 DONE; LP-MONO-BUDGET-1 WITHDRAWN; LP-L3-SIGN-TEST
+  DONE) - redispatch would re-run superseded/done work.
+- Registry hygiene: no BLOCKED->READY flip executed (old-program reactivation is
+  a human call; carried). No anchor re-measure performed.
+- DISPATCH: `dispatch_ready --max-workers=4` -> **dispatched 0**; 7 slots free,
+  8 slot-assigned packets all blocked-on-needs; BC-010 refused by the anchor gate
+  (A5). 1 stale claim noted (the held BC-020/030 SPEC_GAP class). No warm-build
+  failures.
 
 ## OUTCOME — f1/monocoque (this block is always first)
 
