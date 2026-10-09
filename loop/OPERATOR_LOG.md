@@ -16115,3 +16115,56 @@ LP-ADM-2E-WITNESSES-REGION-FLUX. No new judgment items.
 Note (not escalated): the root worktree carries uncommitted non-operator changes
 (AGENTS.md, Cargo.toml, loop/ORCHESTRATOR.md, loop/dispatch_ready.py, probe_out
 fixtures, logs) from the in-session program; left untouched and NOT committed.
+
+## [operator 2026-10-09T09:56Z] cycle - 5th no-landing cycle (BC-040 still the last landing)
+
+- HEALTH (step 1): slot_status 7 FINISHED (0,1,10,2,3,5,6) + 1 DEAD (4) + 3 IDLE
+  (7,8,9); 0 running. cargoq ping {ok:true, queued:0, running:false}. Heartbeat
+  exactly ONE (pid 6840; a raw `dispatch_heartbeat.ps1` filter self-matches this
+  shell, corrected count = 1). Watchdog UP as an advisory PAIR (pids 32276/29424;
+  not killed - the singleton rule applies only to the heartbeat). Disk C: 4.38 GB
+  free - BELOW the 15 GB floor and only ~1.4 GB above cargoq's MIN_FREE_GB=3.0
+  job guard -> still CRITICAL, flat vs 4.36 GB last cycle. RAM 4.44 GB free
+  (> 3 GB floor). HEAD 0d465167 on integration/kernel-bg. IN_SESSION_EDITS
+  absent; MAIN_SESSION_ACTIVE absent; AWAY_MODE present (newest grant 2026-10-09
+  ~01:30 = FULL ADJUDICATION PRIVILEGES; verification bar unchanged).
+- LAND (step 2): 0. Re-verified by command: `git merge-base --is-ancestor` -
+  be2f910d/18156c57/f7a74185/900c6f11/6e266bfe all IN HEAD (landed); bf50b736
+  (slot 0 BC-SHIM-1) and cac34831 (slot 1 LP-ADM-2E) NOT in HEAD. Slot 0 is the
+  known duplicate: bf50b736 = 3cbcb728 + ONE commit that only adds
+  loop/results/BC-SHIM-1.json, and 3cbcb728 IS an ancestor of HEAD; registry row
+  DONE/LANDED -> NO-LAND. Slot 1 RESULT status "done" but the registry row is
+  READY (not DONE, changed R5 deps) and the branch tip is 2026-09-30 (~9 days
+  stale) -> NO-LAND, carried. Slots 2/10 SPEC_GAP; 3/5/6 already merged/landed.
+  No merge, no RESULT filed, no ledger row, no registry flip, no claim released.
+- UNBLOCK (step 3): none. 0 live workers. Slot 4 DEAD (pid 27412 confirmed not
+  alive) - registry SUPERSEDED. Slots 7/8/9 IDLE - registry DONE / WITHDRAWN /
+  DONE; every events.jsonl tail is a normal worker `stop`, no open QUESTION, no
+  APIError 402, no no-RESULT-and-no-commit case on an open packet. No
+  reset/redispatch (would re-run superseded/done work).
+- REGISTRY HYGIENE (step 4): read-only, no flips. `check_registry` 628 good ids
+  / 0 bad. 45 BLOCKED rows; the current BC wave has none - the flippable-needs
+  rows are all parked old-program rows (LP/TOPO/TTC/BG/DEF/RDEF/RT), so
+  reactivation is a human call. `packet_lint` clean on BC-010/020/030/040 +
+  LP-ADM-2E. `gen_packet --check BC-010` fails only A5 (floor 1, tree 0,
+  LOOK_NEVER_REFUSE not in census_row_driver.py) - H-8 described-structure-gone,
+  NOT routine drift -> not re-measured.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0 (11 slots,
+  0 running, 7 free; 8 slot-assigned rows blocked-on-needs; BC-010 anchor-refused
+  by the dispatcher's own gate; held BC-020/030 SPEC_GAP claims skipped). No
+  warm-build exit 101 / 0xc0000409. cargoq idle.
+- STATE (step 6): rewrote the [operator 2026-10-09T09:30Z] volatile block to
+  this cycle's measured [operator 2026-10-09T09:56Z] block (HEAD 0d465167; disk
+  4.38 GB). Traps/history untouched.
+- REPORT (step 7): this entry + the 09:56Z escalation entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, heartbeat/
+  watchdog/cargoq scripts, AWAY_MODE, or the pre-existing untracked tree.
+  Committed only the three allowlisted loop deliverables.
+- ESCALATIONS: no NEW judgment item; all carried (disk CRITICAL; BC-020/030
+  SPEC_GAP; BC-010 A5 re-scope; LP-ADM-2E; BC-SHIM-1 slot-0 duplicate).
+- Note for the next operator: 5th consecutive no-landing cycle; the BC wave is
+  stalled on human decisions (BC-010 re-scope, BC-020/030 seam), not on operator
+  action. Disk is the standing live risk.
+- Leaving: HEAD 0d465167 + this bookkeeping commit; 0 live workers; 0 dispatches;
+  heartbeat pid 6840; disk 4.38 GB / RAM 4.44 GB free.
