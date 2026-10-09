@@ -16667,3 +16667,43 @@ CRITICAL last cycle); RAM 2.58 GB free (BELOW the 3 GB floor). HEAD 23da41ca.
 - Leaving: HEAD 1d59c597 + this bookkeeping commit; 2 live workers (BC-010 slot 0,
   BC-SHIM-1A slot 3); 0 dispatches; heartbeat pid 6840; disk 11.96 GB / RAM
   2.25 GB free.
+================================================================
+[operator 2026-10-09T14:50Z] cycle #15
+Board: heartbeat exactly 1 (pid 6840); watchdog 1 logical (32276->29424);
+cargoq UP (/ping queued 0, running false); disk 13.29 GB BELOW the 15 GB floor;
+RAM 2.56 GB BELOW the 3 GB floor (cargoq admission gate 3.0 GB -> holds all
+jobs). HEAD d6b10765. AWAY_MODE full adjudication; IN_SESSION_EDITS absent;
+MAIN_SESSION_ACTIVE absent.
+
+ACTIONS
+1. LANDED BC-SHIM-1A (slot 3, worker d867468b) as merge d6b10765 --no-ff onto
+   integration/kernel-bg. Recovers the killed-predecessor operator instance
+   (10:07-10:22 cycle) that had staged the merge and run the scoped suite, then
+   was killed at the 15-min wall. Verified the merged HEAD tree is byte-identical
+   to d867468b for every code file (integration-only diffs are docs/ + loop/),
+   so the predecessor cargoq checks hold by identity: exit=0 for cargo fmt --all
+   -- --check, cargo check -p truck-evidence --locked --all-targets, cargo test
+   -p truck-evidence --locked. Filed loop/results/BC-SHIM-1A.json; deleted the
+   worktree-root RESULT.json; appended the LEDGER row; flipped registry
+   BC-SHIM-1A READY->DONE with LANDED d6b10765; released the dispatch claim.
+   Adaptations (in RESULT): serde/serde_json edge + Cargo.lock; one-group fmt
+   reflow of truck123d/tests/lp_flux_install_audit1.rs.
+2. Reaped the predecessor's orphaned stuck cargo test (pids 43524/32732; ~11 min
+   wall, ~0.2s CPU) that was wedging the cargoq slot; /ping clean afterward.
+3. No unblock (0 stuck live workers; slot 0 BC-010 active; slot 4 DEAD terminal;
+   7/8/9 IDLE terminal).
+4. Registry: only the BC-SHIM-1A flip; BC-020/BC-030 (needs BC-SHIM-1A) already
+   READY, now dep-satisfied. check_registry/packet_lint/gen_packet --check NOT
+   re-run (budget).
+5. Dispatch NOT run: the cargoq RAM gate holds every job, so no warm build could
+   start. Next operator: dispatch_ready --max-workers=4 once free RAM > 3 GB;
+   BC-020/BC-030 are the fresh frontier.
+
+VERIFICATION CAVEAT (recorded, not a gate loosening): the merged-HEAD scoped
+re-run was blocked by the cargoq RAM gate; the worker-tree checks are green and
+the tree is identical, so the bar is met by identity. Flagged in ESCALATIONS.
+
+ESCALATIONS: disk BELOW floor (13.29 GB) + RAM BELOW floor (2.56 GB, cargoq
+3.0 GB gate engaged -> build-starved); BC-020/030 SPEC_GAP slot residues (2/10,
+now dep-ready); LP-ADM-2E carried for human ruling.
+================================================================

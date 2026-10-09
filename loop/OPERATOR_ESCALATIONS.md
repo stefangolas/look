@@ -5476,3 +5476,17 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     enum ripple exceeds write_allow; BC-010 anchor A5 re-scope (LOOK_NEVER_REFUSE
     not in census_row_driver.py; H-8 described-structure-gone); BC-SHIM-1 slot-0
     duplicate residue (bf50b736; registry DONE/LANDED 3cbcb728).
+[operator 2026-10-09T14:50Z] BUILD-STARVED: free RAM 2.56 GB is below the cargoq
+admission gate (CARGOQ_MIN_FREE_GB=3.0), so the queue HOLDS every cargo job - no
+verification/build can start, and disk is 13.29 GB (below the 15 GB floor). The
+BC-SHIM-1A merged-HEAD scoped re-run could not be executed for this reason; the
+landing relies on the byte-identical worker-tree checks (cargoq server.log, all
+exit=0). Start from: `curl http://127.0.0.1:8231/ping` and `Get-PSDrive C`. Human
+action if it persists: free RAM (close Chrome/extra hosts) and/or prune slot
+target dirs.
+
+[operator 2026-10-09T14:50Z] BC-020 + BC-030 (slots 2/10) hold stale SPEC_GAP
+residues from the pre-BC-SHIM-1A era; they were re-scoped by 23da41ca and are now
+dep-satisfied (BC-SHIM-1A landed d6b10765). They are the fresh dispatch frontier
+once the cargoq RAM gate clears. Start from: `python loop/dispatch_ready.py
+--max-workers=4`.

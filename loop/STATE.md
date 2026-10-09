@@ -12,49 +12,56 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
-## [operator 2026-10-09T13:50Z] - cycle status (measured)
+## [operator 2026-10-09T14:50Z] - cycle status (measured)
 
-Board: heartbeat 1 (pid 6840; a transient second process seen at 09:42 exited on
-its own - count now exactly 1); watchdog ONE logical (pid 32276 -> child 29424,
-a launcher+child pair, not two instances - not killed per charter); cargoq UP
-(`/ping` ok: queued 0, running true); disk **11.96 GB free (BELOW the 15 GB floor
-- REGRESSION from 17.51 GB one cycle ago; the slot warm builds are the consumer)**;
-RAM 2.25 GB free (**BELOW the 3 GB floor**; both live workers queued). HEAD
-`1d59c597` on integration/kernel-bg. AWAY_MODE active (newest grant 2026-10-09
-~01:30, full adjudication privileges). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE
-absent. Slots: 0 RUNNING (BC-010, base 1d59c597, no work yet - warm build), 3
-WAITING_CARGO (BC-SHIM-1A, base 23da41ca, work in progress), 1 FINISHED
-(LP-ADM-2E, row SUSPENDED), 10/2 FINISHED (BC-020/030, SPEC_GAP residue), 5
-FINISHED (LP-AUDIT-LIFT-1, survey), 6 FINISHED (LP-AUDIT-DOOR-1, landed), 4 DEAD
-(TOPO-A12-ROLLE, SUPERSEDED), 7/8/9 IDLE terminal.
+Board: heartbeat exactly 1 (pid 6840); watchdog ONE logical (launcher pid 32276 ->
+child 29424, not two instances - not killed per charter); cargoq UP (`/ping` ok:
+queued 0, running false); disk **13.29 GB free (BELOW the 15 GB floor)**; RAM
+2.56 GB free (**BELOW the 3 GB floor** - the cargoq admission gate is 3.0 GB, so
+the queue HOLDS every job: no build can start until RAM recovers). HEAD
+**`d6b10765`** (merge of packet/BC-SHIM-1A onto integration/kernel-bg) - first
+landing in 15 cycles. AWAY_MODE active (newest grant 2026-10-09 ~01:30, FULL
+ADJUDICATION PRIVILEGES). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+Slots: 0 RUNNING (BC-010, base 5f71a32c, active - census_row_driver f1/engine_cover);
+3 FINISHED (**BC-SHIM-1A, LANDED this cycle**); 1 FINISHED (LP-ADM-2E, row
+SUSPENDED); 10/2 FINISHED (BC-020/030, SPEC_GAP residue - **now DEP-READY** after
+BC-SHIM-1A); 5 FINISHED (LP-AUDIT-LIFT-1, survey); 6 FINISHED (LP-AUDIT-DOOR-1,
+landed); 4 DEAD (TOPO-A12-ROLLE, SUPERSEDED); 7/8/9 IDLE terminal.
 
-- NO landing this cycle (14th consecutive). Re-verified by `git merge-base
-  --is-ancestor`: slot 5 LP-AUDIT-LIFT-1 (18156c57) and slot 6 LP-AUDIT-DOOR-1
-  (f7a74185) tips ARE ancestors of HEAD. The only non-merged FINISHED-DONE work
-  is slot 1 LP-ADM-2E (cac34831, RESULT done): its scoped done-when checks were
-  NEVER run, its base is 2026-09-30 (~9-day stale), registry SUSPENDED -> NO-LAND,
-  carried for human ruling. Slots 10/2 BC-020/030 RESULT SPEC_GAP (not DONE ->
-  no-land).
-- NO unblock. 0 stuck live workers. Slot 4 DEAD (pid 27412; registry SUPERSEDED -
-  terminal). Slots 7/8/9 IDLE terminal (rows DONE/WITHDRAWN/DONE - no re-dispatch).
-- Registry hygiene: NO BLOCKED->READY flip. 45 BLOCKED rows; 17 now have all deps
-  DONE, and every one is owner-HELD 2026-09-19 (the LP-CW1/W2/W3 census-construct
-  rows) or owner-CANCELLED (BG-CK-SPLINE-CENSUS: "CANCELLED BY OWNER session 49")
-  - none may be flipped. `check_registry` 629 good / 0 bad. `packet_lint` clean on
-  BC-SHIM-1A/010/020/030 (exit 0). `gen_packet --check`: BC-SHIM-1A + BC-010 PASS
-  (exit 0); BC-020/030 MISMATCH (H-8) because they anchor a grep on
-  `vendor/truck/truck-evidence/src/contact/spline_pair.rs`, the file BC-SHIM-1A
-  (running) will create - a dependency-ordering artifact, NOT a stale anchor; NOT
-  re-measured (expect=0 would wrongly encode "structure gone").
-- DISPATCH: `dispatch_ready --max-workers=4` -> **dispatched 0** (11 slots, 2
-  running, 5 free; all 8 slot-assigned candidates blocked on unmet needs, and
-  several chain behind the owner-WITHDRAWN LP-MONO-BUDGET-1 so the slot-assigned
-  frontier is DEAD until re-scoped - see ESCALATIONS). No warm-build failures (no
-  exit 101 / 0xc0000409). cargoq idle.
-- ESCALATIONS: LP-ADM-2E carried (human ruling); BC-020/030 SPEC_GAP slots 10/2
-  stale residue (already reported). Disk NOW BELOW floor (11.96 GB, NEW
-  regression) + RAM below floor (2.25 GB). NEW: the slot-assigned dispatch
-  frontier is dead behind the owner-WITHDRAWN LP-MONO-BUDGET-1.
+- **LANDED BC-SHIM-1A** (slot 3, worker commit `d867468b`) as merge **`d6b10765`**
+  --no-ff, under AWAY_MODE full adjudication. This RECOVERED the killed-predecessor
+  operator instance (10:07-10:22 cycle) that had staged the merge and run the
+  scoped suite, then was killed at the 15-min wall leaving an orphaned cargo test
+  running. RESULT filed `loop/results/BC-SHIM-1A.json`; ledger row appended;
+  registry BC-SHIM-1A flipped READY -> DONE; dispatch claim released. The merged
+  HEAD tree is **byte-identical to `d867468b` for every code file** (the only
+  integration-only commits between the branch base `23da41ca` and `5f71a32c` are
+  `0e8cbfe3` = docs/BOOLEAN_CONSTRUCTION_PACKET_SET.md only, and `1d59c597`/
+  `5f71a32c` = loop/ only), so the predecessor scoped checks hold at merged HEAD
+  by identity: cargoq `server.log` records exit=0 for `cargo fmt --all -- --check`,
+  `cargo check -p truck-evidence --locked --all-targets`, and `cargo test -p
+  truck-evidence --locked` (worktree cwd). A redundant merged-HEAD re-run was NOT
+  executed: the cargoq RAM gate (3.0 GB) is engaged. Recorded adaptations (out of
+  write_allow, in RESULT): the serde/serde_json edge on truck-evidence +
+  regenerated Cargo.lock; a one-group import-order fmt reflow of
+  truck123d/tests/lp_flux_install_audit1.rs (already unformatted at base).
+- Residue reaped: killed the predecessor's orphaned stuck `cargo test` (pids
+  43524/32732, ~11 min wall, ~0.2s CPU - hung behind the RAM gate / lock); `/ping`
+  now clean (queued 0, running false).
+- NO unblock: 0 stuck live workers (slot 4 DEAD terminal; 7/8/9 IDLE terminal;
+  slot 0 BC-010 active and making progress - not touched).
+- Registry hygiene: BC-SHIM-1A -> DONE (the landing). BC-020 + BC-030 (needs
+  [BC-SHIM-1A]) were already READY and are now DEP-SATISFIED -> dispatchable.
+  `check_registry` / `packet_lint` / `gen_packet --check` were NOT re-run this
+  cycle (budget spent on the landing; the heavy scripts are Python-only but were
+  skipped to stay under the wall).
+- DISPATCH: NOT run this cycle - the cargoq RAM gate holds every job, so no warm
+  build could start anyway. NEXT OPERATOR: run `python loop/dispatch_ready.py
+  --max-workers=4` once free RAM clears 3 GB; BC-020/BC-030 are the fresh frontier.
+- ESCALATIONS: disk BELOW floor (13.29 GB); RAM BELOW floor (2.56 GB; cargoq 3.0 GB
+  gate engaged - the loop is build-starved until it clears); BC-020/030 stale
+  SPEC_GAP slot residues (slots 2/10, now dep-ready); LP-ADM-2E carried for human
+  ruling.
 
 ## OUTCOME — f1/monocoque (this block is always first)
 
