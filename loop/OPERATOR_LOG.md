@@ -16073,3 +16073,45 @@ BC-SHIM-1 slot-0 duplicate, LP-ADM-2E-WITNESSES-REGION-FLUX.
 Note (not escalated): the root worktree carries uncommitted non-operator changes
 (AGENTS.md, Cargo.toml, loop/ORCHESTRATOR.md, loop/dispatch_ready.py, probe_out
 fixtures, logs) from the in-session program; left untouched and NOT committed.
+
+## [operator 2026-10-09T09:30Z]
+
+Board: heartbeat 1 (pid 6840); watchdog 2 (32276/29424, advisory duplicate -
+not killed per charter); cargoq UP (/ping ok: queued 0, running false); disk
+4.36 GB free (BELOW the 15 GB floor; ~1.4 GB above cargoq's 3.0 GB guard - still
+CRITICAL, up slightly from 3.74 GB last cycle); RAM 4.41 GB free (> 3 GB floor);
+HEAD 6e583a8f on integration/kernel-bg. AWAY_MODE active (newest grant
+2026-10-09 ~01:30, full adjudication privileges). IN_SESSION_EDITS absent;
+MAIN_SESSION_ACTIVE absent. Slots: 0/1/10/2/3/5/6 FINISHED, 4 DEAD (stale pid
+27412 confirmed not alive), 7/8/9 IDLE.
+
+Actions:
+- LANDED: none. Slot 3 (BC-040) already merged 0d7a1930 (last cycle). Slot 0
+  (BC-SHIM-1 @ bf50b736) verified a DUPLICATE: not an ancestor of HEAD;
+  `git diff --stat daed15af bf50b736` shows only already-represented loop
+  bookkeeping (ledger/registry/STATE/wave packets), and the packet is registry
+  DONE/LANDED 3cbcb728 - NOT landed. Slot 1 (LP-ADM-2E) RESULT done but scoped
+  checks unrun and the branch ~8.5 days stale (carried, human ruling) - NOT landed.
+- UNBLOCKED: none. Slots 4/7/8/9 terminal residues (TOPO-A12-ROLLE SUPERSEDED;
+  LP-FLUX-CAND-1 DONE; LP-MONO-BUDGET-1 WITHDRAWN; LP-L3-SIGN-TEST DONE).
+- REGISTRY: no BLOCKED->READY flip (17 old-program rows with all-DONE needs;
+  reactivating the parked program is a human call). packet_lint clean on
+  BC-010/020/030/040 and LP-ADM-2E; check_registry 628 good ids / 0 bad. No
+  anchor re-measure (BC-010 A5 is a described-structure-gone H-8 stop, not
+  routine drift). Re-confirmed A5: LOOK_NEVER_REFUSE lives in
+  corpus/ttc/door.py:285/290/321/4756, NOT loop/scripts/census_row_driver.py as
+  the anchor greps.
+- DISPATCH: dispatch_ready --max-workers=4 -> dispatched 0 (11 slots, 0 running,
+  7 free; 8 slot-assigned packets blocked-on-needs; BC-010 anchor-refused by the
+  dispatcher's own gate; the held BC-020/030 SPEC_GAP claims skipped). No
+  warm-build failures.
+- STATE.md operator block rewritten (09:30Z) to the measured board.
+
+Escalations filed: disk still CRITICAL (4.36 GB free, ~1.4 GB above cargoq's
+3.0 GB guard - carried status update). Carried unchanged: BC-020 SPEC_GAP,
+BC-030 SPEC_GAP, BC-010 anchor A5, BC-SHIM-1 slot-0 duplicate,
+LP-ADM-2E-WITNESSES-REGION-FLUX. No new judgment items.
+
+Note (not escalated): the root worktree carries uncommitted non-operator changes
+(AGENTS.md, Cargo.toml, loop/ORCHESTRATOR.md, loop/dispatch_ready.py, probe_out
+fixtures, logs) from the in-session program; left untouched and NOT committed.

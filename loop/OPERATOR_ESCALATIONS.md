@@ -5197,3 +5197,30 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     merge and commit leaves the tree merge-locked for the next instance. Human:
     consider a land_packet post-check / the timeout budget vs the ~4 min scope
     checks. START FROM this cycle's OPERATOR_LOG entry and loop/operator_runner.ps1.
+
+[operator 2026-10-09T09:30Z] (7) DISK still CRITICAL - 4.36 GB free C: (was 3.74
+    GB at 09:03Z). Still ~10.6 GB BELOW the 15 GB floor and only ~1.4 GB above
+    cargoq's MIN_FREE_GB=3.0 job guard; not falling this cycle but any warm
+    build/check can cross the guard and stall all dispatch and scoped checks. The
+    named reclaim is loop/target-shared's debug/incremental (STATE: "the disk
+    whale"; trim is safe ONLY when cargoq is idle - cargoq IS idle now, running
+    false). NOT trimmed here (target trimming is not on the operator MAY list).
+    Human action: reclaim target-shared debug/incremental or widen C:. START FROM
+    loop/target-shared and loop/cargoq/server.py MIN_FREE_GB.
+
+[operator 2026-10-09T09:30Z] carried items, status update (no new judgment item):
+    (a) BC-020 SPEC_GAP (slot 10), BC-030 SPEC_GAP (slot 2): unchanged, both
+        stopped BEFORE any code change on the frozen BC-SHIM-1 seam (SplineSsiEntry
+        is spline x analytic) vs the required spline x spline tracer; BC-020 also
+        needs an unfrozen spline carrier type whose enum ripple reaches files
+        outside write_allow. Re-author/owner decisions are enumerated in each
+        RESULT on the slot.
+    (b) BC-010 anchor A5: unchanged - the READY packet's A5 greps LOOK_NEVER_REFUSE
+        in loop/scripts/census_row_driver.py (floor 1, tree 0); the symbol exists
+        only in corpus/ttc/door.py, so the anchor targets the wrong file. Needs a
+        human re-scope (H-8 described-structure-gone, NOT the routine re-measure
+        ritual). The dispatcher's own gate refuses BC-010.
+    (c) BC-SHIM-1 slot-0 duplicate: unchanged residue (bf50b736, not an ancestor of
+        HEAD; registry row DONE/LANDED 3cbcb728 so the dispatcher skips it).
+    (d) LP-ADM-2E-WITNESSES-REGION-FLUX (slot 1): unchanged; RESULT done but scoped
+        checks unverified and the branch ~8.5 days stale; carried for a human ruling.
