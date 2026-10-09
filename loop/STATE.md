@@ -9,6 +9,247 @@ ARMED CENSUS attempt 2 (pid 42472, `loop/census_decisive2.ps1`) —
 mono DONE (filed), EC DONE (filed) — both adjudicated below; the
 census driver may still be finishing its second determinism runs.
 
+**READ THE OUTCOME block below first, then the owner-review block.**
+Everything after them is history and diagnostics.
+
+## OUTCOME — f1/monocoque (this block is always first)
+
+**Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
+kernel does not construct boolean geometry.** Verified by code read AND by
+render (observation session 72): OCC reproduces the mono reference
+bit-identically (volume 634,804,090.918, 6,971 tris); the kernel constructs
+and renders the skin operand alone (365,568 tris, volume 738.8e6 vs OCC
+736.2e6, 0.37%) — a smooth closed skin, no cockpit opening, no rim, no
+bosses. Artifacts: `probe_out/2026-10-09_construction/{ref_occ_views.png,
+kernel_skin_views.png, monocoque_truck.json, skin_operand_truck_head.json}`.
+The kernel's would-be boolean output IS that skin.
+- `bd_bridge.rs` `top_volume_bracket_uncached`: a Swept x Swept boolean goes
+  to `admit_swept_pair`, which returns only a volume certificate.
+- `dispatch_boolean` only classifies the carrier pair.
+- `append_node_mesh` / `append_node_mesh_cached`: "A routed boolean row's
+  mesh is its base operand's mesh".
+- `truck123d` has no shapeops dependency.
+
+Even with every refusal cleared, today's door would emit the uncut skin.
+
+**Picture vs last session:** DONE (session 72). Both images exist under
+`probe_out/2026-10-09_construction/`; the picture confirms the code read.
+
+**Outcome gap list (draft, to be confirmed by the first session's
+observation):**
+1. **Boolean result construction.** Trim each operand's faces along the
+   traced intersection curves, classify the kept and discarded pieces,
+   assemble the shell, emit its mesh. Blocks every cut and fuse in the row.
+   Not built.
+2. **Intersection curves for every contact.** Substrate EXISTS (CENSUS-
+   DECISIVE2: 233 candidate pairs, 123 with certified seeds, 534 projected
+   traces, 14 closed loops, 1,068 fragments, 656 stitched components).
+   36 pairs are seed-refused, 2 projection-refused. Curve-end
+   classification is wrong on the production path (S1, owner-review
+   block). Fitness *for trimming* has never been tested.
+3. **Row composition** (mirror, group, the remaining fuse operations in
+   `mono_tub`/`mono_halo`): status unknown. List the operations first.
+
+**Next actions (outcome-linked, in order):**
+1. **Confirm the gap by looking.** Emit and render the row's current mesh with
+   `look` (standard views), next to the OCC reference shape. Record both
+   images. If booleans turn out to be constructed after all, stop and
+   re-plan.
+2. **Owner confirms Article I's outcome test** if it needs any wording change.
+   The owner has already stated precision is out of scope, so this is a
+   quick confirmation, not a blocker for step 3's experiment design.
+3. **First build experiment (spec step S3/S4, in-session, experiment
+   observables):** one real skin/cavity patch pair from the 123
+   seed-certified pairs. Trim both faces along their traced curve in plain
+   floating point, emit the piece, render it. The pre-registered outcomes
+   are about whether the curves are fit for trimming: closed or reaching
+   the edges, accurate, consistent between the two operands. Fixture: dump
+   the pair from the real row. (S4 also folds in the S1 certified-box edge
+   fix — without it, "fit for trimming" is unmeasurable: 0 closed / 302
+   open is the point-test artifact.)
+4. Scale from that result. Gap list item 1 grows into the full cut; item 2's
+   36 refused pairs get work only if the render shows they matter.
+
+**Working mode (owner, 2026-10-09):** `loop/IN_SESSION_EDITS` is ACTIVE.
+- **Program:** boolean construction for monocoque and engine cover —
+  **the governing spine document is now
+  `docs/BOOLEAN_CONSTRUCTION_BUILD_SPEC.md`** (S0–S9 critical path, the
+  construction predicate, contracts C1–C4, merge bar, manifest; written
+  session 72 at the owner's direction; the overarching goal is to SHIP the
+  two rows). The epistemics plan remains as diagnosis + S9 backlog.
+  (`docs/BOOLEAN_REFUSAL_EPISTEMICS_PLAN.md` header updated to point at
+  the spec.)
+- **Branch:** `session/boolean-construction`.
+- **Scope:** truck123d, door.py, census_row_driver, and the shapeops,
+  modeling, geometry, evidence and meshalgo crates.
+- **Rules:** AGENTS.md § "In-session kernel edits".
+- **Loop effect:** the dispatcher holds overlapping packets, and the operator
+  does not touch the branch.
+- **Operational traps paid (session 72):** session door runs must stage the
+  fresh pyd on `PYTHONPATH` (the stdlib dir holds a stale Sep-16 pyd that
+  wins over `PATH` prepends); the flux producer + `LOOK_FLUX_DUMP` need
+  `LOOK_CURVE_FLUX=1` beyond `LOOK_TRACE=1`; `look.exe` builds to
+  `loop\target-shared\quick\look.exe` via `cargo qbuild` (~33 min cold).
+
+Minimal path for the two rows (plan §5, trimmed to what they need):
+1. Volume becomes reported (not gating), and the census fails if a boolean's
+   output equals an operand.
+2. Phases 4–7.
+3. Chained booleans (both rows chain; the door refuses depth > 1 today).
+4. Whatever extra carriers the fuses need, added as refusals name them.
+
+**Suspended (no outcome link):** the gauge-rotation
+probe, covered-once dedup, the P3b certified-length rework, and the curve-flux
+fold program. They serve the volume certificate, which is not part of the
+outcome. Each may be re-proposed only with an outcome link.
+
+## [owner-review 2026-10-09] COURSE CORRECTION — the gap ledger, three corrections, gated next actions
+
+*(Written before the OUTCOME block. Its bracket ledger is now a DIAGNOSTIC,
+not the scoreboard. Its next actions are SUPERSEDED by the OUTCOME block above
+wherever they conflict. Its corrections and harness proposals stand.)*
+
+### THE GAP LEDGER (diagnostic only)
+
+| row | bracket | target | gap | Δ since 2026-10-05 |
+|---|---|---|---|---|
+| f1/monocoque | 1.26456470207929611e6 | 4.01382308343058248e4 | 31.5x | **0** (bit-identical; frozen 12,218, cells 29,874) |
+| f1/engine_cover | 7.60657995561355352e6 | (see diag) | — | **0** (bit-identical; frozen 25,565, cells 181,885) |
+
+About ten ACCEPTED packets landed between BUDGET-READ-1 (2026-10-05) and
+CENSUS-DECISIVE2 (2026-10-09). None moved either row's bracket by one bit.
+That is the fact this program has to start from.
+
+What the monocoque width looks like (CENSUS-DECISIVE2 `frozen_width_diag`,
+`solver_budget_diag`):
+- The widths sum exactly to the bracket (1,264,564.70), so the ledger is
+  additive and complete.
+- **The width is spread out.** The 16 widest tasks (8 mirror pairs:
+  1261/1548 29.7k, 1303/1508 28.9k, 2976/3172 27.1k, 1291/1496 24.5k, …) hold
+  only about 31% of it. Each single pair is already about 1.5x the entire
+  target. Constructing needs about 97% of the width removed, so a fix that
+  covers a subset of tasks cannot flip the row.
+- **The uncertainty is membership, not precision.** Every worst cell reads
+  `lo = -w, hi = 0` exactly: the cell either counts fully or not at all.
+- **The worst cells stack along the v = 0 patch edge**, in adjacent v-rows
+  (v ∈ [0, 0.0625]). That is not yet explained. Render it before
+  theorizing (ORCHESTRATOR rule 8).
+
+### CORRECTIONS TO THE SESSION-71 ENTRY (each verified against source/data)
+
+1. **S1 is NOT fixed on the production path.** The certified-box
+   edge test exists only in `atlas/curve_flux.rs`
+   `curve_flux_component_facts`, which has **no production caller**. The
+   producer that builds `PairFluxComponent` (bd_bridge.rs, the
+   `let edge_terminal = !component.closed && component.nodes.iter().any(…)`
+   block) still uses the 1e-12 POINT test. That block feeds `region_side`
+   (the u=1 edge term) and condition 3. Real-data symptom: the
+   1,834-record mono dump (`probe_out/flux_dump_decisive/flux_dump.txt`)
+   totals **edge_terminal = 0, interior_open = 3,770, closed = 150**. An
+   intersection curve of two patches cannot end in the interior of both
+   except at degenerate points, so "a genuinely open curve, correctly
+   typed" is almost certainly a misclassification.
+   **[CORRECTED session 72: that dump file is POLLUTED —
+   `census_decisive2.ps1` pointed BOTH rows (mono, engine_cover, ×2 runs
+   each) at ONE append-mode file. True mono at HEAD (fresh pyd,
+   LOOK_CURVE_FLUX=1): 159 unique pairs (= 123 seed-certified + 36
+   seed-refused), 0 closed, 0 edge_terminal, 302 interior_open, 41 pairs
+   panel-refused (`krawczyk_open`). EC is 759 pairs. The 918/150 figures
+   above are mono+EC mixed. Dump:
+   `probe_out/2026-10-09_construction/flux_dump_head3.txt`.]**
+2. **"Fully attributed" counts tasks, not width.** The verdict table
+   (no_candidates 3,484 / cond1 114 / overlapping 42 / empty 20 / open
+   2+2) has never been joined to frozen width. No artifact says how much
+   of the 1.26e6 sits on the 156 cond1+overlap tasks. The claim that the
+   gauge probe plus dedup is "the path to constructing" has no headroom
+   number. It is a hypothesis, not a measured plan. It is also not "zero new
+   theory": the roadmap sizes covered-once/arrangement at 2–3 packets plus a
+   lemma.
+3. **Instrument defects found in the decisive runs:**
+   - The TIMERS-1 frozen-width log2 histogram puts all 12,218 cells in
+     bucket 0, though cell widths range from about 1 to 300. The bucketing
+     is broken. Per ORCHESTRATOR rule 3, a degenerate instrument has
+     failed.
+   - Decisive-1's expected read `fold_leaves` is the T3 topology-fold
+     counter (`atlas/characteristic.rs`), not curve-flux installs.
+   - Task ids (a_kept-then-b_kept order) cannot be joined to the dump's
+     (a, b) patch indices from census output alone. The join needs a
+     task→patch map in the diag.
+   - The 66s vs 531s wall difference is mostly machine state (the same
+     HEAD did 52s on the second run). Do not credit S2 with it.
+
+### NEXT ACTIONS — REPLACES the session-71 list's order (items there are now hypotheses)
+
+0. **The gap-ledger probe (observation, read-only on the kernel, survey or
+   orchestrator):** on HEAD, emit for monocoque (and EC):
+   - every frozen cell (task, patch side+index, u, v, width);
+   - each task's install verdict;
+   - for cond3/open components, the terminal slabs' certified boxes.
+
+   Deliver:
+   - (a) width by install verdict, summing to 1,264,564.70. This is the
+     **headroom number** for the gauge probe and for dedup.
+   - (b) width on tasks with **no contact candidates**. Any width there is
+     out of curve-flux's reach entirely.
+   - (c) a render of frozen cells on the monocoque patches.
+   - (d) the widest mirror pairs dumped as **real-task cargo fixtures**
+     (ORCHESTRATOR rule 7).
+1. **Wire the S1 certified-box test into the production producer**, as a
+   packet in the new five-section format. L-chain observable: dump
+   edge_terminal count. Pre-registered: (i) edge_terminal rises to most of
+   the 3,770 → the classification was the artifact, re-read cond3 and
+   overlap; (ii) it stays near 0 → real traces stop short of patch edges.
+   That is a tracer and exit-seal finding: check `straddle_after_budget`
+   exits and terminal-slab boxes.
+2. **Only then:** the gauge-rotation probe and/or covered-once dedup, each
+   with a claim in width units taken from 0(a), and a packet budget
+   (proposed: curve-flux line gets 3 packets to first Δbracket > 0, then
+   mandatory re-diagnosis).
+3. Fix the frozen-width histogram bucketing and add the task→patch map to
+   the diag. Small; fold it into item 0 or 1.
+
+### HARNESS PROPOSALS (owner-review; none built yet — each is small)
+
+1. **land_packet / ledger flip refuses unless the packet SHA is an ancestor of
+   integration HEAD.** This makes the missed-merge class mechanically
+   impossible instead of a rule to remember.
+2. **census_row_driver preflight.** Two checks:
+   - `--expect-packets <sha…>`: ancestor check, refuse if any is missing.
+   - `--expect-diag <name…>`: after the run, exit nonzero if any named diag
+     line is absent.
+
+   Also record free RAM and whether Chrome is running next to every wall
+   time, so wall numbers stop needing archaeology.
+3. **A standing gap-ledger emitter.** One diag line per run, stable schema:
+   gap, target, width by cause class, width by install verdict, task→patch
+   map, summing exactly. Prefer it over a new ad-hoc `*_diag` per packet;
+   bd_bridge.rs already carries about 60 diag line types. Retire per-packet
+   diags when their hypothesis is settled.
+4. **Ledger effect fields.** Each LEDGER row for a row-targeted packet
+   records `predicted_delta` and `observed_delta` in gap units, plus
+   `broken_link`. The ledger has about 480 ACCEPTED and 3 REJECTED; it
+   records contract compliance, so make it record effect too.
+5. **The skipped-commit class (6 occurrences)**: commit for the worker in
+   run_packet post-flight, as this session already proposed.
+6. **Correctness censuses on the `quick` profile** after one A/B run
+   confirming bit-identical brackets and counters against release. Release
+   stays the only source of timing numbers (AGENTS.md). This cuts the
+   ~645s release build out of every observation.
+7. **Real-task fixture dump** (`LOOK_TASK_DUMP=<task ids>` writes serialized
+   patch pairs plus the expected per-cell outcome). This removes "workers
+   cannot run real rows" as a constraint.
+
+### OPEN QUESTION FOR THE OWNER (blocks nothing above, matters for the plan)
+
+The green-row predicate (Annex C, `docs/MONO_CLOSURE_BOOKING.md`) makes a
+certified volume bracket of width ≤ target a construction gate. That came
+from the owner's words "The certification stamp is not useful", read as
+"the kernel's own certificates are the certification". Monocoque's refusal
+is `deviation_uncertified` at admission. The boolean is refused because the
+volume bracket did not converge, not because the solid could not be built.
+Confirm that a certified volume bracket is a requirement for "constructs".
+If it is not, a large part of this program is optional.
+
 ## [main-session 2026-10-09] session 71 — the audit wave found four wrong-number classes, the soundness+prerequisite program landed, the missed-merge recovery, and the fold's zero-install is now FULLY ATTRIBUTED (mono: 114 gauge-cascade + 42 overlap; EC: 206 + 154)
 
 ### THE SESSION IN ONE PARAGRAPH
@@ -37,7 +278,8 @@ counted.
 
 The original wiring was wrong in layers: condition-1 None semantics
 (fixed, SEPARATED-RECORDS-1), the 1e-12 point test vs certified boxes
-(S1, fixed in TRIM-1/WIRE-2), closed-only refusing everything
+(S1, fixed in TRIM-1/WIRE-2 — **[CORRECTED by owner-review: fixed only in
+the unused helper; the production producer still uses the point test]**), closed-only refusing everything
 (by design, SOUNDNESS-1), then the four wrong-number classes (fixed
 by WIRE-2/CLOSURE-1). What remained at session end is NOT wiring:
 114/206 tasks are blocked by genuinely uncertified pairs (gauge
@@ -141,7 +383,7 @@ are the roadmap's next two packets, both scoped in
   interaction the recovery merge changed. One more clean run
   classifies it; do not book perf claims off decisive-1.
 
-### NEXT ACTIONS (in order — the critical path is two small packets)
+### NEXT ACTIONS (SUPERSEDED in order by the owner-review block above — items 1-2 are hypotheses gated on its item 0 headroom number)
 
 1. **The gauge-rotation probe packet** (~150-300 LOC,
    characteristic.rs/tangent_tube.rs): at gauge-degenerate seeds,
