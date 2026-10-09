@@ -87,6 +87,7 @@ use atlas::curve_flux::{
 use atlas::tangent_tube::{Slab, TraceOutcome};
 
 use bd_bridge::membership::{
+    ComponentFootprint,
     BooleanVolumeCertificate, BooleanVolumeOptions, CurveFluxInstallVerdict, PairFluxComponent,
     PairProjectionCensus, certify_boolean_volume, classify_curve_flux_install, curve_flux_census,
     fold_curve_flux_component_census, install_curve_flux_task_verdict, no_contact_flux_record,
@@ -249,17 +250,27 @@ fn trace_circle(pair: &CirclePair, count: usize, closed: bool) -> TraceOutcome {
     }
 }
 
-fn model_contact() -> ([f64; 2], bool, bool) {
+fn model_contact() -> ([f64; 2], bool, bool, f64, f64) {
     let pair = CirclePair::model();
     let trace = trace_circle(&pair, 48, true);
     curve_flux_component_facts(&pair, &trace).expect("the model component facts certify")
 }
 
-fn component_of(facts: ([f64; 2], bool, bool)) -> PairFluxComponent {
+fn component_of(facts: ([f64; 2], bool, bool, f64, f64)) -> PairFluxComponent {
     PairFluxComponent {
         bracket: facts.0,
         closed: facts.1,
         edge_terminal: facts.2,
+        // LP-FLUX-WIRE-2 fields: the facts carry the component's real
+        // orientation and circulation; the footprint stays neutral (this
+        // audit's classification uses closed/edge_terminal only).
+        region_side: None,
+        footprint: ComponentFootprint {
+            uv_box: [0.0, 0.0, 0.0, 0.0],
+            lambda_range: [0.0, 0.0],
+        },
+        orientation: facts.3,
+        circulation: facts.4,
     }
 }
 
@@ -433,14 +444,22 @@ fn real_trace_fixture_classifies_as_captured() {
         "S1: the terminal certified box reaches the edge"
     );
 
-    // The captured classification, exactly as the dump shows it.
+    // The classification, under the CURRENT contract: LP-FLUX-WIRE-2 item 5a
+    // (S1) replaced the 1e-12 point test with the certified-box test, so the
+    // component whose boxes reach the edge now reads edge_terminal = true
+    // (the audit capture recorded the superseded point-test result, false).
+    // Condition 3 no longer refuses on this alone: the component is
+    // edge-terminal and proceeds to the certified region probe.
     let facts = curve_flux_component_facts(&pair, &trace).expect("the fixture facts certify");
     assert!(!facts.1, "captured: not closed");
-    assert_eq!(
-        facts.2, point_edge_terminal,
-        "captured: the landed edge_terminal flag is the point test"
+    assert!(
+        facts.2,
+        "S1 fixed: the landed edge_terminal flag is the certified-box test"
     );
-    assert!(!facts.2, "captured: condition 3 refuses this component");
+    assert_ne!(
+        facts.2, point_edge_terminal,
+        "point test vs certified-box test disagree on this fixture (the S1 finding)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -457,6 +476,13 @@ fn verdict_counters_count_constructed_failures() {
         bracket: [0.0, 0.0],
         closed: false,
         edge_terminal: false,
+        region_side: None,
+        footprint: ComponentFootprint {
+            uv_box: [0.0, 0.0, 0.0, 0.0],
+            lambda_range: [0.0, 0.0],
+        },
+        orientation: 1.0,
+        circulation: 1.0,
     };
     let empty = no_contact_flux_record(0, 1).components.expect("a record");
 
