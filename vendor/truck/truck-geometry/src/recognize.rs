@@ -29,6 +29,8 @@
 )]
 
 use crate::prelude::*;
+use crate::spline_carrier::{Periodicity, SplineFaceCarrier, SplineFaceCarrierDefect};
+use truck_base::evidence::{EnvelopeCase, Refusal};
 use truck_base::param_map::ParamMap;
 
 /// A canonical analytic curve carrier: the analytic arms of `Curve`.
@@ -280,6 +282,111 @@ fn exact_surface(carrier: CanonicalSurface) -> CanonicalCarrierWitness {
             u: ParamMap::IDENTITY,
             v: ParamMap::IDENTITY,
         },
+    }
+}
+
+/// The smallest strictly-positive gap between consecutive knots of `knots`
+/// that lies inside the active domain `[T_degree, T_{n-1}]`; `0.0` when the
+/// knot vector carries no positive active span (a zero-length knot span).
+fn min_positive_active_span(knots: &[f64], degree: usize) -> f64 {
+    let Some(&lo) = knots.get(degree) else {
+        return 0.0;
+    };
+    let Some(hi_idx) = knots.len().checked_sub(degree + 1) else {
+        return 0.0;
+    };
+    let Some(&hi) = knots.get(hi_idx) else {
+        return 0.0;
+    };
+    let mut best = f64::INFINITY;
+    for window in knots.windows(2) {
+        if let [a, b] = window {
+            if *a >= lo && *b <= hi && *b > *a {
+                best = best.min(*b - *a);
+            }
+        }
+    }
+    if best.is_finite() && best > 0.0 {
+        best
+    } else {
+        0.0
+    }
+}
+
+/// Whether the `u` parameter direction wraps: the knot vector is unclamped (a
+/// periodic representation) or the two `u` boundary control curves coincide
+/// (a clamped closed seam).
+fn u_wraps(surface: &BSplineSurface<Vector4>) -> bool {
+    if !surface.uknot_vec().is_clamped(surface.udegree()) {
+        return true;
+    }
+    match (
+        surface.control_points().first(),
+        surface.control_points().last(),
+    ) {
+        (Some(first), Some(last)) if surface.control_points().len() > 1 => first == last,
+        _ => false,
+    }
+}
+
+/// Whether the `v` parameter direction wraps (the mirror of [`u_wraps`]).
+fn v_wraps(surface: &BSplineSurface<Vector4>) -> bool {
+    if !surface.vknot_vec().is_clamped(surface.vdegree()) {
+        return true;
+    }
+    surface.control_points().iter().all(
+        |row| matches!((row.first(), row.last()), (Some(f), Some(l)) if row.len() > 1 && f == l),
+    )
+}
+
+/// The periodicity flag of a reboxed spline surface, read off its own
+/// structure: each direction wraps when its knot vector is unclamped or its
+/// seam control curves coincide.
+fn spline_periodicity(surface: &BSplineSurface<Vector4>) -> Periodicity {
+    match (u_wraps(surface), v_wraps(surface)) {
+        (false, false) => Periodicity::Open,
+        (true, false) => Periodicity::ClosedU,
+        (false, true) => Periodicity::ClosedV,
+        (true, true) => Periodicity::ClosedUV,
+    }
+}
+
+/// Recognize the spline face carrier of a stored surface (BC-020, the
+/// recognition lift).
+///
+/// `recognize_surface` answers the canonical analytic question and leaves every
+/// spline `Unrecognized`; this function is its spline sibling. It reboxes the
+/// stored surface without approximation: a `Surface::BSplineSurface` is lifted
+/// to its clamped homogeneous `BSplineSurface<Vector4>` and a
+/// `Surface::NurbsSurface` is converted by the same homogeneous form (its
+/// weights are absorbed into the `w` component, no separate Nurbs arm). The
+/// reboxed carrier keeps the surface's own knot structure (periodicity) and a
+/// knot-span-derived tolerance. Every other `Surface` variant is a typed
+/// non-spline refusal; the `SplineFaceCarrier`'s own refusing constructor names
+/// a non-finite control point or a non-positive (zero-length-span) tolerance.
+pub fn recognize_spline_surface(s: &Surface) -> std::result::Result<SplineFaceCarrier, Refusal> {
+    let surface = match s {
+        Surface::BSplineSurface(bsp) => BSplineSurface::<Vector4>::lift_up(bsp.clone()),
+        Surface::NurbsSurface(nurbs) => nurbs.clone().into_non_rationalized(),
+        _ => {
+            return Err(Refusal::UnsupportedEnvelope(
+                EnvelopeCase::NonCanonicalCarrier,
+            ));
+        }
+    };
+    let periodicity = spline_periodicity(&surface);
+    let (udegree, vdegree) = surface.degrees();
+    let tolerance = min_positive_active_span(surface.uknot_vec().as_slice(), udegree).min(
+        min_positive_active_span(surface.vknot_vec().as_slice(), vdegree),
+    );
+    match SplineFaceCarrier::try_new(surface, periodicity, tolerance) {
+        Ok(carrier) => Ok(carrier),
+        Err(SplineFaceCarrierDefect::NonFiniteControlPoint { .. }) => Err(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+        ),
+        Err(SplineFaceCarrierDefect::NonPositiveTolerance { .. }) => {
+            Err(Refusal::UnsupportedEnvelope(EnvelopeCase::ChartDegenerate))
+        }
     }
 }
 
