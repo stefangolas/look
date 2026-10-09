@@ -12,53 +12,49 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
-## [operator 2026-10-09T13:20Z] - cycle status (measured)
+## [operator 2026-10-09T13:50Z] - cycle status (measured)
 
-Board: heartbeat 1 (pid 6840); watchdog 2 (pids 32276 -> child 29424, ONE logical
-launcher+child, not killed per charter); cargoq UP (`/ping` ok: queued 0, running
-false); disk **17.51 GB free (RECOVERED - was 4.36 GB CRITICAL one cycle ago; now
-above the 15 GB floor)**; RAM 2.58 GB free (**BELOW the 3 GB floor** - cargoq
-holds jobs; cargoq idle this cycle). HEAD `23da41ca` on integration/kernel-bg.
-AWAY_MODE active (newest grant 2026-10-09 ~01:30, full adjudication privileges).
-IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent. Slots: 0 RUNNING (BC-010,
-base 7df1bcec), 3 RUNNING (BC-SHIM-1A, base 23da41ca, work in progress), 1
-FINISHED (LP-ADM-2E), 10/2 FINISHED (BC-020/030, SPEC_GAP), 5 FINISHED
-(LP-AUDIT-LIFT-1), 6 FINISHED (LP-AUDIT-DOOR-1), 4 DEAD (TOPO-A12-ROLLE,
-SUPERSEDED), 7/8/9 IDLE terminal.
+Board: heartbeat 1 (pid 6840; a transient second process seen at 09:42 exited on
+its own - count now exactly 1); watchdog ONE logical (pid 32276 -> child 29424,
+a launcher+child pair, not two instances - not killed per charter); cargoq UP
+(`/ping` ok: queued 0, running true); disk **11.96 GB free (BELOW the 15 GB floor
+- REGRESSION from 17.51 GB one cycle ago; the slot warm builds are the consumer)**;
+RAM 2.25 GB free (**BELOW the 3 GB floor**; both live workers queued). HEAD
+`1d59c597` on integration/kernel-bg. AWAY_MODE active (newest grant 2026-10-09
+~01:30, full adjudication privileges). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE
+absent. Slots: 0 RUNNING (BC-010, base 1d59c597, no work yet - warm build), 3
+WAITING_CARGO (BC-SHIM-1A, base 23da41ca, work in progress), 1 FINISHED
+(LP-ADM-2E, row SUSPENDED), 10/2 FINISHED (BC-020/030, SPEC_GAP residue), 5
+FINISHED (LP-AUDIT-LIFT-1, survey), 6 FINISHED (LP-AUDIT-DOOR-1, landed), 4 DEAD
+(TOPO-A12-ROLLE, SUPERSEDED), 7/8/9 IDLE terminal.
 
-- MORNING SESSION since the 12:55Z cycle: committed the in-session-edit harness
-  (7df1bcec - RESOLVES the prior cycle's "uncommitted owner work at risk"
-  escalation) and authored/re-scoped the wave (23da41ca): NEW packet BC-SHIM-1A
-  (spline x spline SSI seam), BC-010 anchor A5 re-scoped to door.py (RESOLVES
-  that escalation), BC-020/030 re-scoped to the frozen BC-SHIM-1A seam.
-  Dispatched BC-010 (slot 0) + BC-SHIM-1A (slot 3); both RUNNING.
-- NO landing this cycle (13th consecutive). Re-verified by `git merge-base
-  --is-ancestor`: BC-040 (be2f910d), LP-AUDIT-LIFT-1 (18156c57), LP-AUDIT-DOOR-1
-  (f7a74185) tips are ancestors of HEAD. The only non-merged FINISHED-DONE work
+- NO landing this cycle (14th consecutive). Re-verified by `git merge-base
+  --is-ancestor`: slot 5 LP-AUDIT-LIFT-1 (18156c57) and slot 6 LP-AUDIT-DOOR-1
+  (f7a74185) tips ARE ancestors of HEAD. The only non-merged FINISHED-DONE work
   is slot 1 LP-ADM-2E (cac34831, RESULT done): its scoped done-when checks were
-  NEVER run (cargoq 3 GB RAM gate; no pass/fail claimed), its base is 2026-09-30
-  (~9-day stale), registry SUSPENDED -> NO-LAND, carried for human ruling.
-  Slots 10/2 BC-020/030 RESULT SPEC_GAP (not DONE -> no-land).
+  NEVER run, its base is 2026-09-30 (~9-day stale), registry SUSPENDED -> NO-LAND,
+  carried for human ruling. Slots 10/2 BC-020/030 RESULT SPEC_GAP (not DONE ->
+  no-land).
 - NO unblock. 0 stuck live workers. Slot 4 DEAD (pid 27412; registry SUPERSEDED -
   terminal). Slots 7/8/9 IDLE terminal (rows DONE/WITHDRAWN/DONE - no re-dispatch).
-- Registry hygiene: NO BLOCKED->READY flip. 45 BLOCKED rows; 20 have all deps
-  landed but all are owner-held/booked (LP-CW1/W2/W3 census-construct rows HELD
-  2026-09-19; TOR-C; DEF-SEEDRAY-B; DEF-TESS-ANALYTIC-SEAM; BG-CK-SPLINE-CENSUS).
-  `check_registry` 629 good / 0 bad. `packet_lint` clean on
-  BC-SHIM-1A/010/020/030. `gen_packet --check`: BC-SHIM-1A + BC-010 PASS (exit 0);
-  BC-020/030 MISMATCH (H-8) because they anchor a grep on
-  `vendor/truck/truck-evidence/src/contact/spline_pair.rs`, a file BC-SHIM-1A
+- Registry hygiene: NO BLOCKED->READY flip. 45 BLOCKED rows; 17 now have all deps
+  DONE, and every one is owner-HELD 2026-09-19 (the LP-CW1/W2/W3 census-construct
+  rows) or owner-CANCELLED (BG-CK-SPLINE-CENSUS: "CANCELLED BY OWNER session 49")
+  - none may be flipped. `check_registry` 629 good / 0 bad. `packet_lint` clean on
+  BC-SHIM-1A/010/020/030 (exit 0). `gen_packet --check`: BC-SHIM-1A + BC-010 PASS
+  (exit 0); BC-020/030 MISMATCH (H-8) because they anchor a grep on
+  `vendor/truck/truck-evidence/src/contact/spline_pair.rs`, the file BC-SHIM-1A
   (running) will create - a dependency-ordering artifact, NOT a stale anchor; NOT
-  re-measured (expect=0 would be wrong).
+  re-measured (expect=0 would wrongly encode "structure gone").
 - DISPATCH: `dispatch_ready --max-workers=4` -> **dispatched 0** (11 slots, 2
-  running, 5 free; all 8 slot-assigned candidates blocked on unmet needs;
-  BC-020/030 dependency-gated on BC-SHIM-1A). No warm-build failures (no exit
-  101 / 0xc0000409). cargoq idle.
-- ESCALATIONS: LP-ADM-2E carried (human ruling); BC-020/030 residual SPEC_GAP
-  slots 10/2 are stale residue (registry rows READY, gated on BC-SHIM-1A; the
-  re-scope gives their old SPEC_GAP a not-yet-landed dependency - no re-land).
-  Disk RESOLVED. NEW note: RAM 2.58 GB free, below the 3 GB floor (cargoq holds
-  jobs; both live workers remain queued).
+  running, 5 free; all 8 slot-assigned candidates blocked on unmet needs, and
+  several chain behind the owner-WITHDRAWN LP-MONO-BUDGET-1 so the slot-assigned
+  frontier is DEAD until re-scoped - see ESCALATIONS). No warm-build failures (no
+  exit 101 / 0xc0000409). cargoq idle.
+- ESCALATIONS: LP-ADM-2E carried (human ruling); BC-020/030 SPEC_GAP slots 10/2
+  stale residue (already reported). Disk NOW BELOW floor (11.96 GB, NEW
+  regression) + RAM below floor (2.25 GB). NEW: the slot-assigned dispatch
+  frontier is dead behind the owner-WITHDRAWN LP-MONO-BUDGET-1.
 
 ## OUTCOME — f1/monocoque (this block is always first)
 

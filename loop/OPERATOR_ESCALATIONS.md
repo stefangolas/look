@@ -5337,6 +5337,23 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     enum ripple exceeds write_allow; BC-010 anchor A5 re-scope (LOOK_NEVER_REFUSE
     not in census_row_driver.py; H-8 described-structure-gone); BC-SHIM-1 slot-0
     duplicate residue (bf50b736; registry DONE/LANDED 3cbcb728).
+(5) NEW - the slot-assigned DISPATCH FRONTIER is structurally dead. All 8
+    slot-assigned READY packets (BD-SPLIT-1, LP-GATE-DIAG-1, LP-SEED-DIAG-2,
+    LP-ORIGIN-EMIT-1, LP-SEED-CERT-1, LP-SEED-DIAG-3, LP-SEED-DIAG-4,
+    LP-GATE-DIAG-5) are needs-blocked, and the chain's root LP-MONO-BUDGET-1 is
+    owner-WITHDRAWN, so nothing on the frontier can ever become dispatchable.
+    Every previous operator cycle since the boolean-construction pivot has
+    dispatched 0 for this reason. No operator action fixes it (needs edges point
+    at WITHDRAWN/SUPERSEDED rows). Owner: re-scope, re-point the needs, or
+    withdraw the dead LP seed/gate chain; alternatively author slot-assignments
+    for the boolean-construction S9 backlog. START FROM `python loop/slot_status.py`
+    and the BLOCKED rows in `loop/PACKETS.jsonl`.
+(6) NEW - disk 11.96 GB free is now BELOW the 15 GB floor (regressed
+    from 17.51 GB in one cycle; RAM 2.25 GB is also below the 3 GB floor). The
+    consumer is the slot warm-build `target/` trees; the target-trim is NOT on the
+    operator MAY list. Owner: authorize the documented target-shared trim
+    (`loop/janitor.py` / the trim scripts) while cargoq is idle, or accept the
+    floor breach. START FROM `python loop/janitor.py --help`.
 
 ## [operator 2026-10-09T13:20Z] cycle escalations (13th consecutive no-landing cycle)
 
