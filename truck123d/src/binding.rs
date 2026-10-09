@@ -443,6 +443,81 @@ pub fn binding_trim_facts(py: Python<'_>, row_json: &str) -> PyResult<String> {
 }
 
 // ===========================================================================
+// BC-040 — the policy door record.
+//
+// The C2 `boolean_with_policy` outcome marshaled to the door's record shape: a
+// `Delivered` rides as ok with its `PropertyLedger`; a `LocatedRefusal` rides
+// with property + where + magnitude + required + cause + resolution. The
+// old-path marshaling (`boolean_dispatch`, `volume_facts`) is untouched, so the
+// old-path door record stays byte-identical.
+// ===========================================================================
+
+/// One policy-door boolean row: two recorded operands, the mode and the policy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyBooleanRow {
+    /// The base operand node.
+    pub a: crate::bd_bridge::TreeNode,
+    /// The boolean mode.
+    pub mode: ModeValue,
+    /// The tool operand node.
+    pub b: crate::bd_bridge::TreeNode,
+    /// The policy governing the operation.
+    pub policy: truck_epistemics::Policy,
+}
+
+/// The door record of one policy-door boolean outcome.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolicyDoorRecord {
+    /// Always `true` on the delivered path; present so the record is
+    /// self-describing.
+    pub ok: bool,
+    /// `delivered` | `certified` | `refused`.
+    pub verdict: &'static str,
+    /// The evidence ledger of a delivered outcome.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ledger: Option<truck_epistemics::PropertyLedger>,
+    /// The located refusal of a refused outcome.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<truck_epistemics::LocatedRefusal>,
+}
+
+/// The door record of one boolean row through the C2 policy entry. A
+/// `Delivered` outcome rides as `ok` with its ledger in the record; a
+/// `LocatedRefusal` rides with property + where + magnitude + resolution.
+pub fn policy_boolean_record(row: &PolicyBooleanRow) -> Result<String, BindingError> {
+    match crate::bd_bridge::canonical_boolean_with_policy(&row.a, row.mode, &row.b, &row.policy) {
+        Ok(truck_epistemics::Outcome::Delivered(delivered)) => to_json(&PolicyDoorRecord {
+            ok: true,
+            verdict: "delivered",
+            ledger: Some(delivered.ledger),
+            refusal: None,
+        }),
+        Ok(truck_epistemics::Outcome::Certified(_)) => to_json(&PolicyDoorRecord {
+            ok: true,
+            verdict: "certified",
+            ledger: None,
+            refusal: None,
+        }),
+        Err(refusal) => to_json(&PolicyDoorRecord {
+            ok: false,
+            verdict: "refused",
+            ledger: None,
+            refusal: Some(refusal),
+        }),
+    }
+}
+
+/// The pyo3 export of [`policy_boolean_record`].
+#[pyfunction]
+pub fn binding_policy_boolean(py: Python<'_>, row_json: &str) -> PyResult<String> {
+    let row: PolicyBooleanRow = serde_json::from_str(row_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid policy boolean row JSON: {e}")))?;
+    policy_boolean_record(&row).map_err(|e| to_pyerr(py, e))
+}
+
+// ===========================================================================
 // AUTHOR-EXT-FILLET-HALO — the fillet recording arm.
 //
 // The base solid's recorded carrier data plus the recorded edge selectors are

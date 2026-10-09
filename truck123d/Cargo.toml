@@ -56,6 +56,12 @@ truck-base = { path = "../vendor/truck/truck-base" }
 # impls stay in truck-certified; binding.rs reaches the impls through the
 # stabilized facade's public entry points. No funnel code moves.
 truck-certified = { path = "../vendor/truck/truck-certified" }
+# BC-040: the boolean-construction epistemics contract shim (C1 types + C2
+# trait). The policy door (`boolean_with_policy`) is typed against this frozen
+# bottom-of-graph crate (BC-SHIM-1); no solver code moves and no geometry type
+# enters it. Named here because the consumer cannot `use` a workspace member
+# without a direct edge.
+truck-epistemics = { path = "../vendor/truck/truck-epistemics" }
 
 [dev-dependencies]
 # auto-initialize only for the test build (embedded interpreter in tests).

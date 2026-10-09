@@ -9378,6 +9378,343 @@ fn boolean_product_volume(boolean: &BooleanNode) -> Result<f64, Refusal> {
     boolean_product_volume_certified(boolean).map_err(boolean_volume_refusal_to_refusal)
 }
 
+// ---------------------------------------------------------------------------
+// BC-040 -- the policy door over the canonical boolean path (C2).
+//
+// The build-spec s2A/s5 boundary discipline: the canonical x canonical cell
+// (`dispatch_swept_carrier_boolean` -> `CanonicalLanded`) is wrapped with the
+// frozen [`truck_epistemics::BooleanWithPolicy`] entry. No numerical solver
+// changes: the existing evaluation runs unchanged and its measured volume
+// becomes a P4 ledger fact (reported, never gating). P1 rides the existing
+// validity gate; a P1 failure is a `LocatedRefusal{P1, invariant}`. A swept
+// pair that is not yet wired (BC-020/BC-030) refuses LOCATED at P2 with the
+// honest stage, and the Policy's `required_p2_grade` (D7) is consulted. This
+// is additive: the old entry points are untouched and stay byte-identical.
+// ---------------------------------------------------------------------------
+
+/// The zero-sized carrier of the C2 policy-door entry for the canonical
+/// boolean path. Implements the frozen trait; consumers call
+/// [`canonical_boolean_with_policy`] (or the trait method) directly. `dead_code`
+/// is allowed because the wrapper is constructed by the policy-door tests and
+/// the follow-on BC-070 chaining work, not by the lib itself yet.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CanonicalBooleanPolicy;
+
+impl truck_epistemics::BooleanWithPolicy<crate::facade::ModeValue, TreeNode>
+    for CanonicalBooleanPolicy
+{
+    fn boolean_with_policy(
+        &self,
+        a: &TreeNode,
+        op: crate::facade::ModeValue,
+        b: &TreeNode,
+        policy: &truck_epistemics::Policy,
+    ) -> Result<truck_epistemics::Outcome<TreeNode>, truck_epistemics::LocatedRefusal> {
+        canonical_boolean_with_policy(a, op, b, policy)
+    }
+}
+
+/// The C2 entry over the canonical boolean path.
+///
+/// Wraps `boolean_product_volume_certified` (no numerical change) and adds the
+/// boundary discipline: the carrier admission consult, the P1 validity gate,
+/// the P4 volume ledger fact, and the D7 grade consult. Volume uncertainty is
+/// recorded, never gating: the new path always delivers when P1/P2 hold. The
+/// `LocatedRefusal` error is the frozen C1 shape (build spec s5), so the size
+/// lint is allowed rather than changing the contract.
+#[allow(clippy::result_large_err)]
+pub fn canonical_boolean_with_policy(
+    a: &TreeNode,
+    op: crate::facade::ModeValue,
+    b: &TreeNode,
+    policy: &truck_epistemics::Policy,
+) -> Result<truck_epistemics::Outcome<TreeNode>, truck_epistemics::LocatedRefusal> {
+    use truck_epistemics as ep;
+
+    let node = BooleanNode {
+        mode: op,
+        a: Box::new(a.clone()),
+        b: Box::new(b.clone()),
+    };
+
+    // The facade routing is the existing canonical dispatch. A swept pair
+    // cannot run until BC-020/BC-030 wire the spline pipeline: refuse it
+    // LOCATED (P2), never with the borrowed volume label.
+    let base = node_carrier_class(a).map_err(|refusal| {
+        p2_located(
+            "operand carrier class unavailable",
+            format!("resolve the operand carrier class (dispatch: {refusal:?})"),
+            None,
+        )
+    })?;
+    let tool = node_carrier_class(b).map_err(|refusal| {
+        p2_located(
+            "operand carrier class unavailable",
+            format!("resolve the operand carrier class (dispatch: {refusal:?})"),
+            None,
+        )
+    })?;
+    match crate::facade::dispatch_swept_carrier_boolean(base, tool, op) {
+        BooleanPairVerdict::CanonicalLanded => {}
+        BooleanPairVerdict::Routed(_) => {
+            return Err(p2_located(
+                "spline boolean pipeline not wired",
+                "land BC-020/BC-030".to_string(),
+                None,
+            ));
+        }
+        BooleanPairVerdict::Refused(refusal) => {
+            return Err(p2_located(
+                "carrier pair refused by the admission consult",
+                format!("admit the carrier pair (envelope case {:?})", refusal.case),
+                None,
+            ));
+        }
+    }
+
+    // P1: the existing validity gate; at this granularity the FS s1.1
+    // wedge-non-degeneracy invariant of each operand solid.
+    check_p1_operand(a, ep::OperandSide::A)?;
+    check_p1_operand(b, ep::OperandSide::B)?;
+
+    // P2 decision grade: the canonical pair is decided by the landed canonical
+    // machinery. When the measured volume certificate closes it is CERTIFIED;
+    // an uncertified volume leaves the decision FLOAT-decided (recorded, D7).
+    let volume = boolean_product_volume_certified(&node);
+    let (grade, margin, p4_magnitude) = match &volume {
+        Ok(value) => (ep::P2Grade::Certified, Some(0.0), Some(*value)),
+        Err(_) => (ep::P2Grade::FloatDecided, None, None),
+    };
+
+    // D7: consult the policy's required P2 grade.
+    consult_required_p2_grade(policy, &grade)?;
+
+    let ledger = canonical_policy_ledger(grade, margin, p4_magnitude);
+    Ok(ep::Outcome::Delivered(ep::Delivered {
+        value: TreeNode::Boolean { boolean: node },
+        ledger,
+    }))
+}
+
+/// BC-040: the unchanged old canonical boolean volume path, exposed for the
+/// policy door's bit-identity check (`// H-3`). `dead_code` is allowed because
+/// the bit-identity check lives in the policy-door tests.
+#[allow(dead_code)]
+pub fn canonical_boolean_volume(boolean: &BooleanNode) -> Result<f64, Refusal> {
+    boolean_product_volume(boolean)
+}
+
+/// A located refusal with all fields filled (build spec s5: a refusal that
+/// cannot fill every field is a bug). The fields are constructed directly so
+/// the non-empty cause/resolution guarantee is discharged here.
+fn located_refusal(
+    property: truck_epistemics::PropertyId,
+    kind: truck_epistemics::RefusalKind,
+    side: truck_epistemics::OperandSide,
+    magnitude: Option<f64>,
+    cause: String,
+    resolution: String,
+) -> truck_epistemics::LocatedRefusal {
+    truck_epistemics::LocatedRefusal {
+        property,
+        kind,
+        where_: truck_epistemics::RefusalLocation {
+            side,
+            face: None,
+            patch_pair: None,
+            at: truck_epistemics::LocationBox::World {
+                min: (0.0, 0.0, 0.0),
+                max: (0.0, 0.0, 0.0),
+            },
+        },
+        magnitude,
+        required: None,
+        cause,
+        resolution,
+    }
+}
+
+/// The located P2 refusal: unresolved at a named internal stage (`cause`), with
+/// the resolution that would settle it.
+fn p2_located(
+    cause: &str,
+    resolution: String,
+    magnitude: Option<f64>,
+) -> truck_epistemics::LocatedRefusal {
+    located_refusal(
+        truck_epistemics::PropertyId::P2,
+        truck_epistemics::RefusalKind::NumericallyUnresolved {
+            witness: truck_epistemics::NumericalWitness {
+                stage: "carrier_admission".to_string(),
+                witness: cause.to_string(),
+            },
+        },
+        truck_epistemics::OperandSide::Output,
+        magnitude,
+        cause.to_string(),
+        resolution,
+    )
+}
+
+/// The located P1 validity refusal naming the failed FS s1.1 invariant.
+fn p1_located(
+    side: truck_epistemics::OperandSide,
+    invariant: &str,
+    cause: String,
+) -> truck_epistemics::LocatedRefusal {
+    located_refusal(
+        truck_epistemics::PropertyId::P1,
+        truck_epistemics::RefusalKind::InvalidSolid {
+            invariant: invariant.to_string(),
+        },
+        side,
+        None,
+        cause,
+        format!("repair the operand so the {invariant} invariant holds (FS s1.1)"),
+    )
+}
+
+/// The P1 validity gate: every operand solid must be non-degenerate. The
+/// existing evaluation's validity substrate is the FS s1.1 invariants; at the
+/// canonical granularity a non-positive or non-finite volume is the
+/// wedge-non-degeneracy failure.
+#[allow(clippy::result_large_err)]
+fn check_p1_operand(
+    node: &TreeNode,
+    side: truck_epistemics::OperandSide,
+) -> Result<(), truck_epistemics::LocatedRefusal> {
+    match node {
+        TreeNode::Part { part } => {
+            let volume = solid_volume(&part.solid).map_err(|refusal| {
+                p1_located(
+                    side,
+                    "domain_boundary_correspondence",
+                    format!("operand solid did not measure: {refusal:?}"),
+                )
+            })?;
+            if volume.is_finite() && volume > 0.0 {
+                Ok(())
+            } else {
+                Err(p1_located(
+                    side,
+                    "wedge_non_degeneracy",
+                    "operand solid is degenerate (non-positive or non-finite volume)".to_string(),
+                ))
+            }
+        }
+        TreeNode::Group { group, .. } => {
+            for child in group {
+                check_p1_operand(child, side)?;
+            }
+            Ok(())
+        }
+        TreeNode::Boolean { boolean } => {
+            check_p1_operand(&boolean.a, side)?;
+            check_p1_operand(&boolean.b, side)
+        }
+        TreeNode::Fillet { fillet } => check_p1_operand(&fillet.base, side),
+    }
+}
+
+/// D7: a decision whose grade is below the policy's required grade refuses
+/// LOCATED at P2, naming the grade gap.
+#[allow(clippy::result_large_err)]
+fn consult_required_p2_grade(
+    policy: &truck_epistemics::Policy,
+    grade: &truck_epistemics::P2Grade,
+) -> Result<(), truck_epistemics::LocatedRefusal> {
+    use truck_epistemics as ep;
+    let satisfied = match policy.required_p2_grade {
+        ep::P2GradeRequirement::CertifiedMinimum => matches!(grade, ep::P2Grade::Certified),
+        // SnappedAllowed: Snapped and (provisionally per D7) FloatDecided ship.
+        ep::P2GradeRequirement::SnappedAllowed => true,
+    };
+    if satisfied {
+        Ok(())
+    } else {
+        Err(located_refusal(
+            ep::PropertyId::P2,
+            ep::RefusalKind::NumericallyUnresolved {
+                witness: ep::NumericalWitness {
+                    stage: "p2_grade".to_string(),
+                    witness: format!("{grade:?} below {:?}", policy.required_p2_grade),
+                },
+            },
+            ep::OperandSide::Output,
+            None,
+            "p2 decision grade below the policy requirement".to_string(),
+            "record a certified p2 decision or relax required_p2_grade".to_string(),
+        ))
+    }
+}
+
+/// The per-property ledger of one canonical policy-door delivery. P4 carries
+/// the measured float volume (reported, never gating); the `budget` field
+/// carries the same certified value because on the canonical path the certified
+/// volume is that float value (a degenerate bracket the float lands inside).
+fn canonical_policy_ledger(
+    grade: truck_epistemics::P2Grade,
+    margin: Option<f64>,
+    p4_magnitude: Option<f64>,
+) -> truck_epistemics::PropertyLedger {
+    use truck_epistemics as ep;
+    let not_checked = |property| ep::PropertyRecord {
+        property,
+        status: ep::PropertyStatus::NotChecked,
+        magnitude: None,
+        budget: None,
+    };
+    let mut properties = [
+        not_checked(ep::PropertyId::P1),
+        not_checked(ep::PropertyId::P2),
+        not_checked(ep::PropertyId::P3),
+        not_checked(ep::PropertyId::P4),
+        not_checked(ep::PropertyId::P5),
+    ];
+    properties[ep::PropertyId::P1.index()] = ep::PropertyRecord {
+        property: ep::PropertyId::P1,
+        status: ep::PropertyStatus::Certified,
+        magnitude: None,
+        budget: None,
+    };
+    properties[ep::PropertyId::P2.index()] = ep::PropertyRecord {
+        property: ep::PropertyId::P2,
+        status: match grade {
+            ep::P2Grade::Certified => ep::PropertyStatus::Certified,
+            _ => ep::PropertyStatus::Reported,
+        },
+        magnitude: margin,
+        budget: None,
+    };
+    properties[ep::PropertyId::P4.index()] = ep::PropertyRecord {
+        property: ep::PropertyId::P4,
+        status: ep::PropertyStatus::Reported,
+        magnitude: p4_magnitude,
+        budget: p4_magnitude,
+    };
+    ep::PropertyLedger {
+        properties,
+        decisions: vec![ep::DecisionRecord {
+            location: ep::DecisionLocation {
+                side: ep::OperandSide::Output,
+                face: 0,
+                patch: 0,
+                at: ep::LocationBox::Param {
+                    u: (0.0, 0.0),
+                    v: (0.0, 0.0),
+                },
+            },
+            grade,
+            margin,
+        }],
+        tau_in_charged: 0.0,
+        chain_steps: Vec::new(),
+        tau_rep_achieved: None,
+        isotopy_discharged: false,
+    }
+}
+
 /// LP-ADM-1B (judgement 0/4): the LP-ADM-1 section-19 stage and kind of one
 /// certified funnel refusal. Every stage names itself -- EXTRACTION /
 /// WEIGHT_HULL / SEAM / TRANSVERSALITY / MEMBERSHIP / SOLVER_BUDGET -- and the
