@@ -12,12 +12,48 @@ them.
 
 ## Kernel program law
 
-Kernel code changes only through the packet / worker / `verify.py` loop (see
-`loop/ORCHESTRATOR.md`); `vendor/truck/**` is off-limits to direct editing. The
-pyo3 binding translation over the stabilized facade is booked and deferred
+Kernel code changes through the packet / worker / `verify.py` loop (see
+`loop/ORCHESTRATOR.md`), and `vendor/truck/**` is off-limits to direct editing,
+**except** under an active in-session exception (below). The pyo3 binding
+translation over the stabilized facade is booked and deferred
 behind the CG core. The approved kernel design is
 `docs/CONSTRUCTIVE_GEOMETRY_PLAN.md`; current program status lives in
 `loop/STATE.md` — never in this file.
+
+### In-session kernel edits (owner-authorized exception, 2026-10-09)
+
+Design-heavy, cross-crate or exploratory kernel work may be done directly in an
+interactive session instead of through packets, when `loop/IN_SESSION_EDITS`
+exists. That file is the setting. It names the program, the branch, and the
+`scope:` paths that may be edited directly. While it exists, the dispatcher
+holds every packet whose write set overlaps the scope. Only the owner creates
+it, changes its scope, or revokes it (delete the file to end the exception).
+Inside the scope:
+
+- **Branch.** Work on the branch the file names, cut from
+  `integration/kernel-bg`. Never commit to `main`. Commit each working step,
+  with what changed, why, and the test evidence in the message.
+- **Real geometry first, tests continuously.** Before changing behavior,
+  build a real-geometry fixture (e.g. a dumped monocoque patch pair) that a
+  plain `cargo test` loads. Run the narrow tests on every step with the
+  `quick` profile. Never batch testing to the end.
+- **Merge bar.** Before merging into `integration/kernel-bg`:
+  - `cargo fmt --all -- --check`
+  - `cargo check --locked --all-targets`
+  - the affected crates' tests
+  - a real-row census at each milestone (cut constructed, chaining,
+    fuses), with the result recorded in `loop/STATE.md`
+  - the GPU smoke test when rendering paths change
+- **House rules still hold.** Never loosen a gate to get green. Do not
+  update golden images or performance claims to pass. Keep
+  `truck_base::evidence` frozen; add new vocabulary in an evidence-layer
+  crate. Use `target/release/` only for recorded performance numbers.
+- **Stay in scope.** An edit outside `scope:` goes through a packet, or
+  through an owner-approved scope change recorded in STATE.
+- **Leave a record.** Each session appends a STATE entry: what changed, the
+  commit SHAs, the outcome check, and what is next. Mechanical, repeatable
+  follow-ons (porting a proven pattern across many sites, adding similar
+  carriers) go back to packets.
 
 ## Use look efficiently
 

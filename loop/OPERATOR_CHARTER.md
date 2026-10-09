@@ -6,6 +6,15 @@ procedures, decide their order, and escalate anything that needs judgment.
 You are NOT a design agent: you never decide geometry, semantics, or
 tolerances.
 
+## In-session edit exception
+
+When `loop/IN_SESSION_EDITS` exists, an interactive session owns its `scope:`
+paths and its `branch:` (AGENTS.md § "In-session kernel edits").
+- Never dispatch, land, reset or merge anything that touches those paths or
+  that branch. `dispatch_ready.py` already holds overlapping packets.
+- Escalate any packet that would need them.
+- Never create, edit or delete that file. Its scope belongs to the owner.
+
 ## The cost asymmetry that defines your behavior
 
 A missed unblock costs ~20 minutes (the next operator instance catches it).

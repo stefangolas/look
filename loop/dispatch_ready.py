@@ -610,8 +610,45 @@ def derive_state(row, landed_ids):
             "SUPERSEDED": "SUPERSEDED", "DONE": "LANDED"}.get(status, "READY")
 
 
+IN_SESSION_FILE = os.path.join(ROOT, "loop", "IN_SESSION_EDITS")
+
+
+def _scope_norm(path):
+    # Write sets mix repo-relative paths (truck123d/...) with vendor-relative
+    # ones (truck-shapeops/...) and globs; compare on one normalized prefix.
+    p = path.replace("\\", "/").strip()
+    if p.startswith("vendor/truck/"):
+        p = p[len("vendor/truck/"):]
+    return p.split("*", 1)[0]
+
+
+def in_session_scope():
+    """The `scope:` prefixes of loop/IN_SESSION_EDITS, or [] when no
+    owner-authorized in-session edit exception is active (AGENTS.md)."""
+    try:
+        with open(IN_SESSION_FILE, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    return [_scope_norm(line.split(":", 1)[1]) for line in lines
+            if line.strip().startswith("scope:") and line.split(":", 1)[1].strip()]
+
+
+def in_session_clash(writes, scope=None):
+    """Write-set entries that overlap the active in-session edit scope."""
+    scope = in_session_scope() if scope is None else scope
+    held = []
+    for w in writes:
+        n = _scope_norm(w)
+        if any(n.startswith(s) or s.startswith(n) for s in scope if s):
+            held.append(w)
+    return sorted(held)
+
+
 def dispatchable(row, state, landed_ids, assigned, dead, running_writes):
     if state != "READY":
+        return False
+    if in_session_clash(row.get("writes", [])):
         return False
     if row["id"] in assigned or row["id"] in dead:
         return False
@@ -897,6 +934,11 @@ def main():
         if clash:
             print(f"  {r['id']}: write-set clash with a RUNNING row: "
                   f"{sorted(clash)[:2]}")
+            continue
+        held = in_session_clash(writes)
+        if held:
+            print(f"  {r['id']}: in-session scope holds {held[:2]} "
+                  f"(loop/IN_SESSION_EDITS)")
             continue
         pk = os.path.join(ROOT, "loop", "packets", r["id"] + ".md")
         chk = sh([sys.executable, os.path.join(ROOT, "loop",

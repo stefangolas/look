@@ -52,10 +52,175 @@ N coding agents do NOT mean N concurrent Rust builds — the agents'
 expensive spike phases serialize globally while their inspect/reason/
 edit phases run fully parallel.
 
+## In-session mode (2026-10-09, owner-authorized)
+
+When `loop/IN_SESSION_EDITS` exists, its scope is edited directly in session,
+on its branch, under AGENTS.md § "In-session kernel edits". Packets are not
+dispatched into that scope; the dispatcher holds them.
+
+**When to use packets instead:** for well-specified, mechanical, parallelizable
+work whose design is already proven. "The worker churns rather than designs."
+Design-heavy, cross-crate or exploratory work belongs in session. It needs a
+tight edit → real-geometry test → look loop, and workers cannot run real rows.
+The experiment discipline below applies to in-session work too: state the
+claim, the causal chain, and the outcome table before a change, and check it
+on the real fixture after.
+
+## Packets are experiments (2026-10-09, owner-directed — wins over older packet guidance)
+
+**Why this exists.** From 2026-10-05 to 2026-10-09 about ten packets
+(WIRE-1, BRIDGE-1, SEPARATED-RECORDS-1, SOUNDNESS-1, TRIM-1, CLOSURE-1,
+TIMERS-1, WIRE-2, INSTALL-AUDIT-1 recovery, …) all landed ACCEPTED with green
+fixtures. Over the same window monocoque's bracket stayed bit-identical at
+`1.26456470207929611e6` with 12,218 frozen cells, against a target of
+`4.01e4`. Each round ended with "the next packet is the last piece", and each
+null result was diagnosed afterwards by reading code. The loop was measuring
+whether code met its contract. It was not measuring whether the hypothesis
+about the geometry was true. A packet must produce knowledge even when its
+code changes nothing.
+
+### 1. The scoreboard is the outcome check; ledgers decompose it
+
+The scoreboard is the **outcome check**: the rendered row against its
+reference, plus the gap list. A *quantitative ledger* is a tool for
+one gap-list item. It is a quantity that decomposes additively and is shown to
+move with the outcome. Example of a ledger and of a trap: the volume funnel's
+`final_bracket` against `target_width`, summed over frozen cells. It was a
+faithful ledger for a goal the owner never had.
+
+- Every census, report and STATE headline **leads with the gap**: "bracket
+  1.26e6 / target 4.01e4 (31.5x), Δ since last census: 0". Write it before any
+  counter.
+- The ledger attributes width to cause classes, and the classes must sum to
+  the total. Width you cannot attribute is a line item of its own, and it has
+  to shrink too.
+- **Activity counters are diagnostics, never progress.** Examples: seeds
+  certified, cofactor collapses, fold attempts, tasks classified. A counter
+  moving is progress only if the ledger moves with it.
+- Count **width, not tasks**. "114 tasks cond1_blocked" says nothing about
+  reachability until it is stated as "X of 1.26e6 width sits on those tasks".
+
+### 2. Headroom before mechanism
+
+Before authoring a fix, measure: **if this mechanism worked perfectly on
+everything it is eligible for, what does the gap become?** That is the width
+owned by eligible cells, measured on real data.
+
+- If the headroom number is still above target, the packet is **not "the
+  fix"**. Book it as partial, with its predicted share, or widen the
+  mechanism's scope first.
+- A row passes only when nearly all of the width is removed. On monocoque that
+  is about 97%. A mechanism gated by narrow eligibility will show zero row
+  effect until it covers nearly everything, so say so up front.
+
+### 3. Every row-targeted packet carries five sections
+
+Add these to the packet, in this order, before Done-when:
+
+1. **Claim, in gap units.** For example: "removes ≥ X width on tasks T;
+   bracket ≤ Y".
+2. **Causal chain.** The links L1…Ln that must all hold for the claim to come
+   true. Example (curve-flux): L1 frozen width sits on trim-straddle cells →
+   L2 those tasks have certified contact components → L3 the components pass
+   eligibility → L4 a leaf is installed on the production path → L5 the
+   cells' width leaves the bracket.
+3. **One observable per link**, emitted by the production path on real
+   geometry, in width units wherever possible. Name the exact counter or diag
+   field, and grep the source to confirm that field measures that link (see
+   rule 6).
+4. **A pre-registered outcome table.** For each link that can break, give
+   what the break means about the *geometry or the theory*, and the next move.
+   Example: "L3 breaks with components open and edge_terminal = 0 → either the
+   edge classification is wrong or traces stop short of patch edges; next:
+   check the certified boxes of terminal slabs." Write it before the run.
+5. **Real-data run.** The packet runs its observables on real geometry
+   *before* it is adjudicated. Use a dumped real-task fixture (rule 7) or an
+   orchestrator row run, done inside the packet's adjudication, not batched
+   into a later census.
+
+**Done-when for a row-targeted packet includes:** "the outcome table has a
+row filled from real data, quoting the observables." Green fixtures remain
+required for soundness, but they are **evidence of wiring, never of effect**.
+A packet whose code works but whose L-chain broke is still a success *if the
+table tells you which link broke and what that says about the geometry*. It is
+filed `LANDED-FALSIFIED` (or `MEASURED`) and gets no "progress" headline.
+
+Survey and instrumentation packets follow the same shape. Their claim is "this
+observable exists and reads N on real data". An instrument that prints a
+degenerate value (all cells in one bucket, zero samples, a counter that cannot
+be incremented on this path) has **failed**, whatever its tests say.
+
+### 4. The stopping rule
+
+- **An outcome outside the pre-registered table** means the model of the
+  problem is wrong. Stop building on that line. The next packet is
+  observation: dump, render, cross-tabulate. It is never another amendment.
+- **Two consecutive packets on one line of attack with Δgap = 0 and no
+  in-table explanation** suspends the line. Write a half-page re-diagnosis in
+  STATE (what the line assumed, which link failed, what is now believed)
+  before any further dispatch on it.
+- Every line of attack has a **packet budget**, written in STATE when the line
+  opens (e.g. "curve-flux: 4 packets to first Δgap > 0"). If the budget runs
+  out, re-plan; do not extend it silently.
+
+### 5. Language discipline
+
+Never write "decisive", "final fix", "the last piece", "ONE packet from
+constructed", "zero new theory" or "the X era is over" unless a headroom
+number supports it, and quote the number next to the phrase. A plan step is a
+*hypothesis* until its link observable has read on real data; label it that
+way. The next orchestrator reads STATE as authoritative. Inflated prose
+becomes the next session's false premise. That is how "monocoque is ONE bridge
+packet from constructed" (2026-10-06) survived three null rounds.
+
+### 6. Observable integrity (each of these failed in session 71)
+
+- **Check that the counter measures your link.** Decisive-1's expected read
+  was `fold_leaves > 0`. That counter is the T3 topology fold in
+  `atlas/characteristic.rs`, not curve-flux installs
+  (`CurveFluxCensus.installed`). A success could not have shown.
+- **Check that the census tree contains the packets under test.** Run
+  `git merge-base --is-ancestor <packet-sha> HEAD` for every packet the census
+  is meant to evaluate, before launching it. Decisive-1 ran without
+  INSTALL-AUDIT-1 (filed DONE, never merged).
+- **Check that the expected diag lines appear.** If the census expects
+  `curve_flux_diag`, a run with zero such lines is a harness failure, not a
+  result.
+- **Test the production path, not the helper.** A fix that is reachable only
+  through a helper or test door is not landed. The packet names the production
+  call site, and the observable must come from it. Session 71: S1's
+  certified-box test landed in `curve_flux::curve_flux_component_facts`, which
+  has no production caller. The producer in `bd_bridge.rs` still used the
+  1e-12 point test, and the real dump read edge_terminal = 0 across 3,770
+  open components.
+
+### 7. Real geometry belongs inside the worker loop
+
+"Workers cannot stage the release pyd" is a harness defect, not a law. For
+any row the program targets, the orchestrator keeps **real-task fixtures**:
+serialized patch pairs / tasks dumped from the row (start with the widest
+mirror pairs, e.g. monocoque tasks 1261/1548, 29.7k width each). A plain
+`cargo test` can load them in seconds, so workers measure their L-chain on
+real geometry without a pyd, Python, or a release build. The full-row census
+then *confirms* a known effect instead of being the first contact with
+reality. Until a row has fixtures, its row-targeted packets include an
+orchestrator row run in their adjudication (rule 3.5).
+
+### 8. Look at the geometry
+
+`look` is a renderer. When a ledger's width cannot be explained by the
+current model, render it before theorizing: frozen cells coloured by width on
+the row's patches, components coloured by classification. Ask "Is the width
+along intersection curves, along patch seams, or spread over areas?" A
+picture answers that in one look, and it decides which mechanism class can
+work at all.
+
 ## The one-sentence version
 
 Dispatch a packet to a worker, poll until it finishes, verify it mechanically,
 adjudicate the verdict, merge or redispatch, record it, pick the next one.
+For a row-targeted packet, the verdict includes its outcome-table row from
+real data (see "Packets are experiments" above).
 
 ## The loop, concretely
 
@@ -254,6 +419,11 @@ docs names only the outer one and reclaims less than half of what is there.
 
 ## Rules that are not negotiable
 
+- **A row does not flip DONE without its merge SHA**, and that SHA must be
+  an ancestor of integration HEAD (`git merge-base --is-ancestor`). A
+  `merge: PENDING` ledger entry is a blocking TODO. LP-FLUX-INSTALL-AUDIT-1
+  was filed DONE and orphaned for 11 hours, and the decisive census ran
+  without it.
 - **Never loosen a gate to get green.** Not a widened tolerance, not an
   `#[ignore]`, not a deleted assertion, not an `#[allow]` without justification.
   If a gate is wrong, fix the gate and say so in the commit; if it is right,
@@ -624,7 +794,12 @@ the world — that happens once, at the end.
 ## What a session should leave behind
 
 Rewrite `loop/STATE.md` — it is the next session's only cold-start read, and it
-being stale is the failure mode that matters most. It said "no packet has been
+being stale is the failure mode that matters most. **Its first content after
+the handoff paragraph is the OUTCOME block**. That
+block holds the outcome-check result at HEAD, what changed in the picture,
+the outcome gap list, and the open lines of attack with their packet budgets
+spent and remaining and each line's current broken link. Landings and counters
+come after it. It said "no packet has been
 dispatched" while two were in flight. Record what is running, what landed, what
 is next, and every trap you paid for with the reason it cost something.
 

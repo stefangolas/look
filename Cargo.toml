@@ -140,3 +140,13 @@ codegen-units = 256
 # debug_assertions are UNTOUCHED (they remain on for dev/test semantics).
 [profile.test]
 debug = "line-tables-only"
+
+# TEMPORARY diagnostic profile (LP-NETSHAPE-1 follow-up / section 11 profiling):
+# release semantics + line tables + unstripped, for native RIP symbolization.
+# Revert after the attribution campaign; recorded perf numbers come from
+# [profile.release] (stripped) per the AGENTS.md invariant.
+[profile.profiled]
+inherits = "release"
+strip = false
+debug = "line-tables-only"
+
