@@ -87,11 +87,10 @@ use atlas::curve_flux::{
 use atlas::tangent_tube::{Slab, TraceOutcome};
 
 use bd_bridge::membership::{
-    ComponentFootprint,
-    BooleanVolumeCertificate, BooleanVolumeOptions, CurveFluxInstallVerdict, PairFluxComponent,
-    PairProjectionCensus, certify_boolean_volume, classify_curve_flux_install, curve_flux_census,
-    fold_curve_flux_component_census, install_curve_flux_task_verdict, no_contact_flux_record,
-    reset_curve_flux_door, set_curve_flux_enabled,
+    BooleanVolumeCertificate, BooleanVolumeOptions, ComponentFootprint, CurveFluxInstallVerdict,
+    PairFluxComponent, PairProjectionCensus, certify_boolean_volume, classify_curve_flux_install,
+    curve_flux_census, fold_curve_flux_component_census, install_curve_flux_task_verdict,
+    no_contact_flux_record, reset_curve_flux_door, set_curve_flux_enabled,
 };
 use bd_bridge::with_trace_capture;
 use python::binding::VolumeRow;

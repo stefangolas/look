@@ -91,6 +91,10 @@ pub mod singular;
 /// seam through which the funnel reaches the certified restricted-pair engine
 /// (a `truck-certified` construction no boolean crate can name).
 pub mod solver_entry;
+/// BC-SHIM-1A: the spline × spline SSI seam — the PARALLEL spline carrier path
+/// (`SplineFaceCarrier` + `SplineSplineSsiEntry`) beside the landed spline ×
+/// analytic seam, with zero `CanonicalCarrier` ripple.
+pub mod spline_pair;
 
 /// One boundary stratum of a solid, lifted to the canonical-carrier level.
 ///
