@@ -10,7 +10,8 @@
 #![deny(clippy::unwrap_used)]
 
 use crate::nurbs::BSplineSurface;
-use truck_base::cgmath64::Vector4;
+use std::ops::Bound;
+use truck_base::cgmath64::{Point3, Vector4};
 
 /// The periodicity of a spline face along its two parameter directions.
 ///
@@ -91,4 +92,72 @@ impl SplineFaceCarrier {
             tolerance,
         })
     }
+
+    /// The active parameter rectangle `((u0, u1), (v0, v1))` of the carrier's
+    /// surface. The splitter's spline arm (`truck-shapeops`) reads this to
+    /// build the parametric arrangement of a traced trim curve; the carrier
+    /// itself stays the exact homogeneous form.
+    pub fn parameter_box(&self) -> ((f64, f64), (f64, f64)) {
+        let (ur, vr) = self.surface.parameter_range();
+        (bound_pair(ur), bound_pair(vr))
+    }
+
+    /// Whether every homogeneous control-point weight is equal, so the carrier
+    /// is non-rational and dehomogenizes exactly.
+    ///
+    /// A rational carrier (varying weights) has no exact
+    /// `BSplineSurface<Point3>` image of its control net; [`Self::to_point_surface`]
+    /// is then the projection of the net, not the rational surface, and callers
+    /// that need exactness refuse first.
+    pub fn is_non_rational(&self) -> bool {
+        let mut weights = self
+            .surface
+            .control_points()
+            .iter()
+            .flatten()
+            .map(|cp| cp.w);
+        match weights.next() {
+            // H-3: exact weight equality is the non-rationality test, dimensionless
+            Some(first) => weights.all(|w| w == first),
+            None => true,
+        }
+    }
+
+    /// The world-space (dehomogenized) surface: each homogeneous control point
+    /// is divided by its weight.
+    ///
+    /// Exact iff [`Self::is_non_rational`]; for a rational carrier this is the
+    /// projection of the control net (a representable approximate carrier, not
+    /// the exact rational surface).
+    pub fn to_point_surface(&self) -> BSplineSurface<Point3> {
+        let (uknot, vknot) = self.surface.knot_vecs();
+        let net = self
+            .surface
+            .control_points()
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|cp| {
+                        // H-3: dimensionless weight guard; zero falls back to 1
+                        let w = if cp.w == 0.0 { 1.0 } else { cp.w };
+                        Point3::new(cp.x / w, cp.y / w, cp.z / w)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        BSplineSurface::new((uknot.clone(), vknot.clone()), net)
+    }
+}
+
+/// The finite `(lo, hi)` pair of a [`ParameterRange`](truck_geotrait::ParametricSurface::ParameterRange).
+fn bound_pair(range: (Bound<f64>, Bound<f64>)) -> (f64, f64) {
+    let lo = match range.0 {
+        Bound::Included(x) | Bound::Excluded(x) => x,
+        Bound::Unbounded => f64::NEG_INFINITY,
+    };
+    let hi = match range.1 {
+        Bound::Included(x) | Bound::Excluded(x) => x,
+        Bound::Unbounded => f64::INFINITY,
+    };
+    (lo, hi)
 }

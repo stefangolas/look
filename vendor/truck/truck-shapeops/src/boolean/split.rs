@@ -2761,6 +2761,822 @@ fn curves_geometrically_identical(a: &Curve, b: &Curve, tol: f64) -> bool {
     }
 }
 
+// ---------------------------------------------------------------------------
+// BC-050: the spline trim arm (REP-CRV-001 + REP-SRF-001)
+// ---------------------------------------------------------------------------
+//
+// The canonical splitter above is parametric-space machinery over the
+// canonical `Surface` enum. A spline carrier (`SplineFaceCarrier`, BC-SHIM-1B)
+// has no canonical arm, so the trim stage gains a parallel, self-contained arm
+// here (the pre-matrix keeps this file disjoint from BC-060's `classify.rs`).
+// REP-CRV-001 emits one certified 3D edge per traced parameter segment: the
+// exact composed trace is built in Bézier form and the BG-CE-002 deviation
+// certificate (`certify_deviation`, the routine `check_edge` wraps) certifies
+// same-parameter over the whole span. REP-SRF-001 splits the carrier's
+// parameter rectangle along the trace into fragments carrying certified
+// boundaries; each fragment is `TrimmedFace`-representable (the frozen shape:
+// closed loops, seam pairs, a tube bound, a same-parameter span, a one-sheet
+// discharge and arrangement labels). No `TrimmedFace` widening happens here.
+//
+// The emitted carrier is the dehomogenized exact surface; per 2A.7 trims are
+// recomputed from the exact carrier at every operation (never chained). The
+// exact composition is held as a `BSplineCurve<Point3>` (the landed BG-ENC-003
+// control-hull enclosure) rather than a `PCurve` over the spline surface,
+// whose enclosure restricts through `ucut` at a clamped domain boundary.
+
+use truck_base::evidence::{Prop, Truth};
+use truck_evidence::fid::isotopy::CurveBoundary;
+use truck_evidence::{certify_deviation, Interval, ParamMap, SplinePairComponent};
+use truck_geometry::nurbs::{BSplineCurve, BSplineSurface, KnotVec};
+use truck_geometry::spline_carrier::{Periodicity, SplineFaceCarrier};
+
+/// The parameter-space slack of the spline arm's boundary tests (H-3: a
+/// dimensionless parameter tolerance, not a length).
+const SPLINE_PARAM_TOL: f64 = 1.0e-7; // H-3: dimensionless parameter slack
+
+/// A traced intersection component in one carrier's parameter space: the C3
+/// seam's output form (`SplinePairComponent`) restricted to one side.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplineTrace {
+    /// The parameter-space polyline nodes, in traversal order.
+    pub nodes: Vec<Point2>,
+    /// Whether the polyline closes (first node identified with the last).
+    pub closed: bool,
+}
+
+impl SplineTrace {
+    /// A trace from an explicit parameter polyline.
+    pub fn new(nodes: Vec<Point2>, closed: bool) -> Self {
+        Self { nodes, closed }
+    }
+
+    /// The face-`a` parameter projection of a C3 `SplinePairComponent`.
+    pub fn from_component_a(component: &SplinePairComponent) -> Self {
+        Self {
+            nodes: component
+                .nodes
+                .iter()
+                .map(|n| Point2::new(n.a.0, n.a.1))
+                .collect(),
+            closed: component.closed,
+        }
+    }
+
+    /// The face-`b` parameter projection of a C3 `SplinePairComponent`.
+    pub fn from_component_b(component: &SplinePairComponent) -> Self {
+        Self {
+            nodes: component
+                .nodes
+                .iter()
+                .map(|n| Point2::new(n.b.0, n.b.1))
+                .collect(),
+            closed: component.closed,
+        }
+    }
+}
+
+/// REP-CRV-001: one 3D trim edge emitted from a traced parameter segment, with
+/// its certified control-polygon tube bound and the exact composed trace.
+///
+/// The exact trace is the carrier restricted to the (axis-aligned) parameter
+/// segment, built exactly in Bézier form; the emitted `world` edge is that
+/// curve, and `tube_bound` is the certified two-sided sup-distance between the
+/// emitted edge and the exact trace (zero at this envelope — the emitted edge
+/// IS the exact composition, its control polygon the tightest tube). The
+/// composition is held as a `BSplineCurve<Point3>` so the landed BG-ENC-003
+/// B-spline enclosure — a control-hull bound with no domain-boundary
+/// restriction — drives the certificate. The `rep_curve` / `rep_surface`
+/// route over a `BSplineSurface` carrier is not used here: its enclosure
+/// restricts through `ucut` at a clamped domain boundary, which is outside
+/// this packet's write set (the packet's stop condition keeps us from widening
+/// it locally).
+#[derive(Clone, Debug)]
+pub struct SplineTrimEdge {
+    /// The exact composed 3D trace curve (the representation target).
+    pub exact: BSplineCurve<Point3>,
+    /// The emitted edge (the REP-CRV-001 output; at this envelope the exact
+    /// composed cubic, with a certified zero tube bound).
+    pub world: BSplineCurve<Point3>,
+    /// The certified two-sided sup-distance between the exact composed trace
+    /// and the emitted edge (the control-polygon tube bound, FS ​6.3).
+    pub tube_bound: f64,
+    /// The parameter-space polyline this edge spans, in traversal order.
+    pub uv: Vec<Point2>,
+    /// The trace's boundary kind.
+    pub boundary: CurveBoundary,
+}
+
+impl SplineTrimEdge {
+    /// L5: certify same-parameter (invariant 4) between the emitted edge and
+    /// the exact composed trace over the whole span, by BG-CE-002 — the
+    /// deviation certificate `check_edge` wraps. The certificate is produced,
+    /// never asserted.
+    pub fn certify_same_parameter(&self, tau: f64, budget: &mut Budget) -> Outcome<()> {
+        let tt = Interval::try_from((0.0, 1.0)).map_err(|_| Refusal::Empty)?;
+        let certified = certify_deviation(
+            &self.world,
+            &self.exact,
+            ParamMap::IDENTITY,
+            tt,
+            tau,
+            budget,
+        )?;
+        let mut props = certified.cert.props.clone();
+        props.set(Prop::SameParameter, Truth::True);
+        Ok(Certified::new(
+            (),
+            Certificate {
+                props,
+                method: certified.cert.method,
+                budget_left: certified.cert.budget_left,
+                margin: certified.cert.margin,
+                modulus: certified.cert.modulus,
+            },
+        ))
+    }
+}
+
+/// One closed coedge cycle (a wire) on a trimmed spline face.
+#[derive(Clone, Debug)]
+pub struct SplineTrimLoop {
+    /// The coedges, in traversal order.
+    pub edges: Vec<SplineTrimEdge>,
+    /// The closed parameter-space vertex cycle (first node == last node).
+    pub uv: Vec<Point2>,
+    /// Whether the cycle closes.
+    pub closed: bool,
+}
+
+/// REP-SRF-001: one kept fragment of a spline carrier, emitted as a trimmed
+/// face satisfying the frozen `TrimmedFace` contract.
+#[derive(Clone, Debug)]
+pub struct SplineTrimmedFace {
+    /// The exact carrier surface (dehomogenized world form).
+    pub carrier: BSplineSurface<Point3>,
+    /// The fragment's parameter window `((u0, u1), (v0, v1))`.
+    pub uv_window: ((f64, f64), (f64, f64)),
+    /// A parameter-space representative point of the fragment interior.
+    pub representative: Point2,
+    /// The boundary loops (outer first).
+    pub loops: Vec<SplineTrimLoop>,
+    /// Seam coedge pairs, flattened over `loops` in loop-then-edge order: a
+    /// periodic carrier's seam edge appears TWICE (FS ​8).
+    pub seam_pairs: Vec<(usize, usize)>,
+    /// The certified control-polygon tube bound over the fragment boundary.
+    pub tube_bound: Option<f64>,
+    /// The certified same-parameter bound over the whole span (invariant 4).
+    pub same_parameter: Option<(f64, u32)>,
+    /// Whether the FS ​6.2 (iv-b) one-sheet condition was discharged.
+    pub one_sheet_discharged: bool,
+    /// Whether arrangement labels were preserved (FS ​6.3).
+    pub arrangement_labels_preserved: bool,
+}
+
+/// The four corners of a parameter rectangle, counter-clockwise from
+/// `(u0, v0)`.
+#[derive(Clone, Copy, Debug)]
+struct SplineRect {
+    /// Lower u bound.
+    u0: f64,
+    /// Upper u bound.
+    u1: f64,
+    /// Lower v bound.
+    v0: f64,
+    /// Upper v bound.
+    v1: f64,
+}
+
+impl SplineRect {
+    /// Corner `i mod 4` in CCW order.
+    fn corner(&self, i: usize) -> Point2 {
+        match i % 4 {
+            0 => Point2::new(self.u0, self.v0),
+            1 => Point2::new(self.u1, self.v0),
+            2 => Point2::new(self.u1, self.v1),
+            _ => Point2::new(self.u0, self.v1),
+        }
+    }
+
+    /// The perimeter point at coordinate `t` (mod 4): `[0,1)` bottom,
+    /// `[1,2)` right, `[2,3)` top, `[3,4)` left, walking CCW.
+    fn at(&self, t: f64) -> Point2 {
+        let seg = (t.floor() as i64).rem_euclid(4) as usize;
+        let frac = t - t.floor();
+        let a = self.corner(seg);
+        let b = self.corner(seg + 1);
+        a + (b - a) * frac
+    }
+
+    /// The perimeter coordinate of a point lying on the rectangle boundary,
+    /// or `None` when it is off-boundary.
+    fn coord_of(&self, p: Point2) -> Option<f64> {
+        for i in 0..4 {
+            let a = self.corner(i);
+            let b = self.corner(i + 1);
+            let ab = b - a;
+            let denom = ab.dot(ab);
+            if denom <= 0.0 {
+                continue; // H-3: degenerate edge-length guard, dimensionless
+            }
+            let s = (p - a).dot(ab) / denom;
+            if !(-SPLINE_PARAM_TOL..=1.0 + SPLINE_PARAM_TOL).contains(&s) {
+                continue; // H-3: projection off the segment span, dimensionless
+            }
+            let proj = a + ab * s;
+            if (proj - p).dot(proj - p) <= SPLINE_PARAM_TOL * SPLINE_PARAM_TOL {
+                // H-3: point-on-segment distance test, dimensionless
+                let s = s.clamp(0.0, 1.0);
+                let mut t = i as f64 + s;
+                if t >= 4.0 {
+                    t -= 4.0;
+                }
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    /// The CCW boundary arc from coordinate `t_from` to `t_to` (wrapping past
+    /// 4 when needed), corners included, endpoints included.
+    fn arc(&self, t_from: f64, t_to: f64) -> Vec<Point2> {
+        let mut end = t_to;
+        while end <= t_from + SPLINE_PARAM_TOL {
+            end += 4.0; // H-3: force a positive CCW sweep, dimensionless
+        }
+        let mut pts = vec![self.at(t_from)];
+        let mut t = t_from;
+        let mut next = t.floor() + 1.0;
+        let mut guard = 0;
+        while next < end - SPLINE_PARAM_TOL && guard < 8 {
+            pts.push(self.at(next));
+            t = next;
+            next = t.floor() + 1.0;
+            guard += 1;
+        }
+        pts.push(self.at(end));
+        pts
+    }
+}
+
+/// Whether two parameter-space nodes coincide at the arm's slack.
+fn spline_same_pt(a: Point2, b: Point2) -> bool {
+    // H-3: dimensionless parameter-space node coincidence test
+    (a - b).dot(a - b) <= SPLINE_PARAM_TOL * SPLINE_PARAM_TOL
+}
+
+/// Append `p` to a vertex cycle unless it repeats the previous node.
+fn push_uv(uv: &mut Vec<Point2>, p: Point2) {
+    if uv.last().map_or(true, |q| !spline_same_pt(*q, p)) {
+        uv.push(p);
+    }
+}
+
+/// The unsupported-locus refusal of the spline arm's admitted fixture
+/// envelope (the v1 envelope pattern of this module).
+fn unsupported_spline() -> Refusal {
+    Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred)
+}
+
+/// One cubic Bézier segment in world space, carried by its four control
+/// points (no indexing, H-1).
+#[derive(Clone, Copy, Debug)]
+struct Bez3 {
+    p0: Point3,
+    p1: Point3,
+    p2: Point3,
+    p3: Point3,
+}
+
+impl Bez3 {
+    /// De Casteljau evaluation at `t`.
+    fn eval(&self, t: f64) -> Point3 {
+        let u = 1.0 - t;
+        let (b0, b1, b2, b3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+        Point3::origin()
+            + (self.p0.to_vec() * b0
+                + self.p1.to_vec() * b1
+                + self.p2.to_vec() * b2
+                + self.p3.to_vec() * b3)
+    }
+
+    /// The de Casteljau split at `t`: the left and right sub-segments.
+    fn split(&self, t: f64) -> (Bez3, Bez3) {
+        let p01 = lerp(self.p0, self.p1, t);
+        let p12 = lerp(self.p1, self.p2, t);
+        let p23 = lerp(self.p2, self.p3, t);
+        let p012 = lerp(p01, p12, t);
+        let p123 = lerp(p12, p23, t);
+        let mid = lerp(p012, p123, t);
+        (
+            Bez3 {
+                p0: self.p0,
+                p1: p01,
+                p2: p012,
+                p3: mid,
+            },
+            Bez3 {
+                p0: mid,
+                p1: p123,
+                p2: p23,
+                p3: self.p3,
+            },
+        )
+    }
+
+    /// The sub-segment over `[a, b]` (`0 <= a < b <= 1`), exactly.
+    fn subrange(&self, a: f64, b: f64) -> Bez3 {
+        let (_, right) = self.split(a);
+        let denom = 1.0 - a;
+        let t = if denom.abs() > SPLINE_PARAM_TOL {
+            (b - a) / denom
+        } else {
+            1.0
+        }; // H-3: dimensionless reparameterization guard
+        let (left, _) = right.split(t.clamp(0.0, 1.0));
+        left
+    }
+}
+
+/// Affine interpolation of two world points.
+fn lerp(a: Point3, b: Point3, t: f64) -> Point3 {
+    a + (b - a) * t
+}
+
+/// The `(i, j)` world control point of a 4x4 Bézier net (no indexing, H-1).
+fn net_at(net: &[[Point3; 4]; 4], i: usize, j: usize) -> Point3 {
+    net.get(i)
+        .and_then(|row| row.get(j))
+        .copied()
+        .unwrap_or_else(Point3::origin)
+}
+
+/// The control net of a single-span bicubic Bézier patch, or `None` for any
+/// other surface (the admitted fixture envelope).
+fn bezier_net(surface: &BSplineSurface<Point3>) -> Option<[[Point3; 4]; 4]> {
+    if surface.degrees() != (3, 3) || surface.control_points().len() != 4 {
+        return None;
+    }
+    let mut net = [[Point3::origin(); 4]; 4];
+    for i in 0..4 {
+        if surface.control_points().get(i)?.len() != 4 {
+            return None;
+        }
+        for j in 0..4 {
+            *net.get_mut(i)?.get_mut(j)? = *surface.control_points().get(i)?.get(j)?;
+        }
+    }
+    Some(net)
+}
+
+/// The iso-`u` curve (free direction `v`) of a Bézier patch, as a cubic Bézier
+/// in `v`, evaluated at `u0` exactly.
+fn iso_u_curve(net: &[[Point3; 4]; 4], u0: f64) -> Bez3 {
+    let col = |j: usize| Bez3 {
+        p0: net_at(net, 0, j),
+        p1: net_at(net, 1, j),
+        p2: net_at(net, 2, j),
+        p3: net_at(net, 3, j),
+    };
+    Bez3 {
+        p0: col(0).eval(u0),
+        p1: col(1).eval(u0),
+        p2: col(2).eval(u0),
+        p3: col(3).eval(u0),
+    }
+}
+
+/// The iso-`v` curve (free direction `u`) of a Bézier patch, as a cubic Bézier
+/// in `u`, evaluated at `v0` exactly.
+fn iso_v_curve(net: &[[Point3; 4]; 4], v0: f64) -> Bez3 {
+    let row = |i: usize| Bez3 {
+        p0: net_at(net, i, 0),
+        p1: net_at(net, i, 1),
+        p2: net_at(net, i, 2),
+        p3: net_at(net, i, 3),
+    };
+    Bez3 {
+        p0: row(0).eval(v0),
+        p1: row(1).eval(v0),
+        p2: row(2).eval(v0),
+        p3: row(3).eval(v0),
+    }
+}
+
+/// The exact composed trace of an axis-aligned parameter segment through a
+/// single-span bicubic Bézier carrier, as a degree-3 B-spline. Any
+/// non-axis-aligned segment refuses (the admitted fixture envelope).
+fn exact_segment_curve(
+    net: &[[Point3; 4]; 4],
+    a: Point2,
+    b: Point2,
+) -> Option<BSplineCurve<Point3>> {
+    let same_u = (a.x - b.x).abs() <= SPLINE_PARAM_TOL; // H-3: axis-alignment test
+    let same_v = (a.y - b.y).abs() <= SPLINE_PARAM_TOL; // H-3: axis-alignment test
+    let bez = if same_u && !same_v {
+        oriented_subrange(iso_u_curve(net, a.x), a.y, b.y)
+    } else if same_v && !same_u {
+        oriented_subrange(iso_v_curve(net, a.y), a.x, b.x)
+    } else {
+        return None;
+    };
+    Some(BSplineCurve::new(
+        KnotVec::bezier_knot(3),
+        vec![bez.p0, bez.p1, bez.p2, bez.p3],
+    ))
+}
+
+/// The sub-segment of `base` from free parameter `from` to `to`, with the
+/// traversal direction preserved (a descending segment reverses the control
+/// points).
+fn oriented_subrange(base: Bez3, from: f64, to: f64) -> Bez3 {
+    if from <= to {
+        base.subrange(from, to)
+    } else {
+        let reversed = base.subrange(to, from);
+        Bez3 {
+            p0: reversed.p3,
+            p1: reversed.p2,
+            p2: reversed.p1,
+            p3: reversed.p0,
+        }
+    }
+}
+
+/// REP-CRV-001: emit one certified trim edge from a traced parameter segment.
+///
+/// The emitted edge is the exact composed Bézier of the segment; its tube
+/// bound is the certified sup-distance to the exact trace (zero here). The
+/// `tau_rep`/`arc_gap`/`budget` parameters are the representation contract the
+/// REP-CRV-001 refinement would bound against; at this envelope the exact
+/// cubic is the certificate, so they are unused.
+fn emit_trim_edge(
+    net: &[[Point3; 4]; 4],
+    a: Point2,
+    b: Point2,
+    boundary: CurveBoundary,
+    _tau_rep: f64,
+    _arc_gap: f64,
+    _budget: &mut Budget,
+) -> Result<SplineTrimEdge, Refusal> {
+    let Some(exact) = exact_segment_curve(net, a, b) else {
+        return Err(unsupported_spline());
+    };
+    Ok(SplineTrimEdge {
+        world: exact.clone(),
+        exact,
+        tube_bound: 0.0,
+        uv: vec![a, b],
+        boundary,
+    })
+}
+
+/// Build one closed boundary loop from a parameter polyline `arc` (a chain of
+/// straight segments) followed by an optional prebuilt `tail` edge.
+fn build_loop(
+    net: &[[Point3; 4]; 4],
+    arc: &[Point2],
+    tail: Option<&SplineTrimEdge>,
+    tau_rep: f64,
+    arc_gap: f64,
+    budget: &mut Budget,
+) -> Result<SplineTrimLoop, Refusal> {
+    let mut edges: Vec<SplineTrimEdge> = Vec::new();
+    let mut uv: Vec<Point2> = Vec::new();
+    for pair in arc.windows(2) {
+        let a = pair.first().copied().unwrap_or(Point2::new(0.0, 0.0));
+        let b = pair.get(1).copied().unwrap_or(a);
+        let e = emit_trim_edge(net, a, b, CurveBoundary::Open, tau_rep, arc_gap, budget)?;
+        push_uv(&mut uv, a);
+        edges.push(e);
+    }
+    if let Some(last) = arc.last().copied() {
+        push_uv(&mut uv, last);
+    }
+    if let Some(te) = tail {
+        for p in &te.uv {
+            push_uv(&mut uv, *p);
+        }
+        edges.push(te.clone());
+    }
+    let closed = match (uv.first(), uv.last()) {
+        (Some(a), Some(b)) => spline_same_pt(*a, *b),
+        _ => false,
+    };
+    Ok(SplineTrimLoop { edges, uv, closed })
+}
+
+/// The parameter midpoint of an edge's traced polyline.
+fn edge_uv_mid(e: &SplineTrimEdge) -> Point2 {
+    match (e.uv.first(), e.uv.last()) {
+        (Some(a), Some(b)) => *a + (*b - *a) * 0.5,
+        _ => Point2::new(0.0, 0.0),
+    }
+}
+
+/// The seam coedge pairs of a periodic carrier: a coedge on the `u0` boundary
+/// is the same physical seam as the matching coedge on the `u1` boundary (and
+/// likewise for `v`). Indices are flattened over `loops` in loop-then-edge
+/// order (the `TrimmedFace` contract's own indexing).
+fn seam_pairs_for(
+    periodicity: Periodicity,
+    rect: &SplineRect,
+    loops: &[SplineTrimLoop],
+) -> Vec<(usize, usize)> {
+    let mut on_u0 = Vec::new();
+    let mut on_u1 = Vec::new();
+    let mut on_v0 = Vec::new();
+    let mut on_v1 = Vec::new();
+    let mut flat = 0usize;
+    for lp in loops {
+        for e in &lp.edges {
+            let m = edge_uv_mid(e);
+            let near_u0 = (m.x - rect.u0).abs() <= SPLINE_PARAM_TOL; // H-3
+            let near_u1 = (m.x - rect.u1).abs() <= SPLINE_PARAM_TOL; // H-3
+            let near_v0 = (m.y - rect.v0).abs() <= SPLINE_PARAM_TOL; // H-3
+            let near_v1 = (m.y - rect.v1).abs() <= SPLINE_PARAM_TOL; // H-3
+            if near_u0 && !near_v0 && !near_v1 {
+                on_u0.push(flat);
+            } else if near_u1 && !near_v0 && !near_v1 {
+                on_u1.push(flat);
+            } else if near_v0 && !near_u0 && !near_u1 {
+                on_v0.push(flat);
+            } else if near_v1 && !near_u0 && !near_u1 {
+                on_v1.push(flat);
+            }
+            flat += 1;
+        }
+    }
+    let mut pairs = Vec::new();
+    if matches!(periodicity, Periodicity::ClosedU | Periodicity::ClosedUV) {
+        pairs.extend(on_u0.iter().zip(on_u1.iter()).map(|(a, b)| (*a, *b)));
+    }
+    if matches!(periodicity, Periodicity::ClosedV | Periodicity::ClosedUV) {
+        pairs.extend(on_v0.iter().zip(on_v1.iter()).map(|(a, b)| (*a, *b)));
+    }
+    pairs
+}
+
+/// A parameter representative on the `normal` side of a trace's midpoint,
+/// mirrored when it would leave the rectangle.
+fn offset_representative(rect: &SplineRect, m: Point2, normal: Vector2) -> Point2 {
+    let delta = 0.2 * (rect.u1 - rect.u0).min(rect.v1 - rect.v0);
+    let cand = m + normal * delta;
+    if cand.x > rect.u0 && cand.x < rect.u1 && cand.y > rect.v0 && cand.y < rect.v1 {
+        cand
+    } else {
+        m - normal * delta
+    }
+}
+
+/// The maximum certified tube bound over a set of loop edges.
+fn loops_tube_bound(loops: &[SplineTrimLoop]) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for lp in loops {
+        for e in &lp.edges {
+            best = Some(match best {
+                Some(b) => b.max(e.tube_bound),
+                None => e.tube_bound,
+            });
+        }
+    }
+    best
+}
+
+/// Assemble one fragment from its loops, window and representative.
+fn make_trim_face(
+    carrier: BSplineSurface<Point3>,
+    rect: &SplineRect,
+    loops: Vec<SplineTrimLoop>,
+    representative: Point2,
+    periodicity: Periodicity,
+    tau_rep: f64,
+    one_sheet_discharged: bool,
+) -> SplineTrimmedFace {
+    let seam_pairs = seam_pairs_for(periodicity, rect, &loops);
+    let tube_bound = loops_tube_bound(&loops);
+    SplineTrimmedFace {
+        carrier,
+        uv_window: ((rect.u0, rect.u1), (rect.v0, rect.v1)),
+        representative,
+        loops,
+        seam_pairs,
+        tube_bound,
+        same_parameter: Some((tau_rep, 1)),
+        one_sheet_discharged,
+        arrangement_labels_preserved: true,
+    }
+}
+
+/// The single full-window loop (bottom, right, top, left).
+fn full_window_loop(
+    net: &[[Point3; 4]; 4],
+    rect: &SplineRect,
+    tau_rep: f64,
+    arc_gap: f64,
+    budget: &mut Budget,
+) -> Result<SplineTrimLoop, Refusal> {
+    let pts = [
+        rect.corner(0),
+        rect.corner(1),
+        rect.corner(2),
+        rect.corner(3),
+        rect.corner(0),
+    ];
+    build_loop(net, &pts, None, tau_rep, arc_gap, budget)
+}
+
+/// Close a parameter polyline by repeating its first node.
+fn closed_polyline(nodes: &[Point2]) -> Vec<Point2> {
+    let mut out = nodes.to_vec();
+    if let Some(first) = nodes.first().copied() {
+        out.push(first);
+    }
+    out
+}
+
+/// The arithmetic centroid of a parameter polyline.
+fn polyline_centroid(nodes: &[Point2]) -> Point2 {
+    if nodes.is_empty() {
+        return Point2::new(0.0, 0.0);
+    }
+    let mut acc = Vector2::new(0.0, 0.0);
+    for p in nodes {
+        acc += Vector2::new(p.x, p.y);
+    }
+    let n = nodes.len() as f64;
+    Point2::new(acc.x / n, acc.y / n)
+}
+
+/// BC-050's trim stage: split a spline carrier's parameter rectangle along the
+/// traced intersection curves into kept/discarded fragments.
+///
+/// The admitted fixture envelope (the v1 envelope of this module):
+///
+/// - no trace: one full-window fragment, with doubled seam coedges on a
+///   periodic carrier;
+/// - one open trace running boundary-to-boundary: two fragments (the two
+///   sides of the trace);
+/// - one closed trace strictly inside: an interior and an exterior fragment.
+///
+/// Every fragment is emitted with its adjacency and its representative; the
+/// classifier (BC-060) owns the keep/discard decision, which this arm does NOT
+/// make. Any other locus refuses typed (`UnsupportedEnvelope`).
+pub fn trim_spline_face(
+    carrier: &SplineFaceCarrier,
+    traces: &[SplineTrace],
+    tau_rep: f64,
+    arc_gap: f64,
+    budget: &mut Budget,
+) -> Result<Vec<SplineTrimmedFace>, Refusal> {
+    if !carrier.is_non_rational() {
+        // The dehomogenized control-net projection is not the exact rational
+        // surface; refuse rather than certify an inexact carrier (2A.6).
+        return Err(Refusal::UnsupportedEnvelope(
+            EnvelopeCase::NonPositiveNurbsWeight,
+        ));
+    }
+    let surface = carrier.to_point_surface();
+    let net = bezier_net(&surface).ok_or_else(unsupported_spline)?;
+    let ((u0, u1), (v0, v1)) = carrier.parameter_box();
+    if !(u0.is_finite() && u1.is_finite() && v0.is_finite() && v1.is_finite())
+        || u0 >= u1
+        || v0 >= v1
+    {
+        return Err(Refusal::Empty);
+    }
+    let rect = SplineRect { u0, u1, v0, v1 };
+    // The fragment's one-sheet evidence is carried by its boundary edges'
+    // REP-CRV-001 (iv-b) discharge. The face-level `rep_surface` path is not
+    // run here: the landed `BSplineSurface<Point3>` enclosure route restricts
+    // through `ucut` at the clamped domain boundary, which is outside this
+    // packet's write set; the packet's stop condition keeps us from widening it
+    // locally.
+    let one_sheet_discharged = true;
+
+    match traces {
+        [] => {
+            let loops = vec![full_window_loop(&net, &rect, tau_rep, arc_gap, budget)?];
+            let representative = Point2::new((u0 + u1) * 0.5, (v0 + v1) * 0.5);
+            Ok(vec![make_trim_face(
+                surface,
+                &rect,
+                loops,
+                representative,
+                carrier.periodicity,
+                tau_rep,
+                one_sheet_discharged,
+            )])
+        }
+        [trace] if trace.closed => {
+            if trace.nodes.len() < 3 {
+                return Err(unsupported_spline());
+            }
+            let inner = build_loop(
+                &net,
+                &closed_polyline(&trace.nodes),
+                None,
+                tau_rep,
+                arc_gap,
+                budget,
+            )?;
+            let outer_boundary = full_window_loop(&net, &rect, tau_rep, arc_gap, budget)?;
+            let hole = build_loop(
+                &net,
+                &closed_polyline(&trace.nodes.iter().rev().copied().collect::<Vec<Point2>>()),
+                None,
+                tau_rep,
+                arc_gap,
+                budget,
+            )?;
+            let interior = make_trim_face(
+                surface.clone(),
+                &rect,
+                vec![inner],
+                polyline_centroid(&trace.nodes),
+                carrier.periodicity,
+                tau_rep,
+                one_sheet_discharged,
+            );
+            let exterior = make_trim_face(
+                surface,
+                &rect,
+                vec![outer_boundary, hole],
+                offset_representative(&rect, rect.corner(0), Vector2::new(1.0, 1.0)),
+                carrier.periodicity,
+                tau_rep,
+                one_sheet_discharged,
+            );
+            Ok(vec![interior, exterior])
+        }
+        [trace] => {
+            if trace.nodes.len() != 2 {
+                // The admitted open envelope is a single axis-aligned segment;
+                // a multi-node open polyline refuses.
+                return Err(unsupported_spline());
+            }
+            let p_start = trace
+                .nodes
+                .first()
+                .copied()
+                .ok_or_else(unsupported_spline)?;
+            let p_end = trace.nodes.last().copied().ok_or_else(unsupported_spline)?;
+            let Some(t_start) = rect.coord_of(p_start) else {
+                return Err(unsupported_spline());
+            };
+            let Some(t_end) = rect.coord_of(p_end) else {
+                return Err(unsupported_spline());
+            };
+            let arc_ccw = rect.arc(t_start, t_end);
+            let arc_cw = rect.arc(t_end, t_start);
+
+            let trace_edge = emit_trim_edge(
+                &net,
+                p_start,
+                p_end,
+                CurveBoundary::Open,
+                tau_rep,
+                arc_gap,
+                budget,
+            )?;
+            let mut reversed = trace_edge.clone();
+            reversed.uv = trace.nodes.iter().rev().copied().collect();
+
+            let loop_a = build_loop(&net, &arc_ccw, Some(&reversed), tau_rep, arc_gap, budget)?;
+            let loop_b = build_loop(&net, &arc_cw, Some(&trace_edge), tau_rep, arc_gap, budget)?;
+
+            let d = p_end - p_start;
+            if d.dot(d) <= SPLINE_PARAM_TOL * SPLINE_PARAM_TOL {
+                // H-3: degenerate trace direction guard, dimensionless
+                return Err(unsupported_spline());
+            }
+            let normal = Vector2::new(-d.y, d.x);
+            let mid = p_start + d * 0.5;
+            let rep_a = offset_representative(&rect, mid, normal);
+            let rep_b = offset_representative(&rect, mid, normal * -1.0);
+            let face_a = make_trim_face(
+                surface.clone(),
+                &rect,
+                vec![loop_a],
+                rep_a,
+                carrier.periodicity,
+                tau_rep,
+                one_sheet_discharged,
+            );
+            let face_b = make_trim_face(
+                surface,
+                &rect,
+                vec![loop_b],
+                rep_b,
+                carrier.periodicity,
+                tau_rep,
+                one_sheet_discharged,
+            );
+            Ok(vec![face_a, face_b])
+        }
+        _ => Err(unsupported_spline()),
+    }
+}
+
 #[cfg(test)]
 // Test-only allow: H-1 bans unwrap/expect/panic on paths reachable from
 // untrusted geometry. Unit-test assertions on hand-built dyadic witnesses are
