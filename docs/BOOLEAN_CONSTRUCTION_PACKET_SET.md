@@ -260,8 +260,10 @@ No two workers design the same public type â€” the shim rule.
 ## 8. Risks carried into the packets
 
 - **BC-050 is the widest estimate** (trimmed spline faces in a
-  canonical-first splitter). Mitigation already built in: the probe (I1)
-  runs before either wave-2 packet is authored in detail, and the
+  canonical-first splitter). **REVISED DOWN by the 2026-10-09 reuse audit
+  (Â§9): the splitter is parametric and surface-agnostic; the canonical
+  dependence concentrates in three insertion points.** The probe (I1)
+  still runs before wave-2 packet texts are finalized, and the
   `TrimmedFace` freeze keeps BC-050/BC-060 from coupling.
 - **The ssi4-vs-tracer backend choice** (BC-030) is an experiment, not a
   commitment: the seam admits both; the fixture kit + the real mono dump
@@ -277,3 +279,88 @@ No two workers design the same public type â€” the shim rule.
 - **A wave packet whose outcome lands outside its pre-registered table**
   stops its line: observation packet next, never an unplanned amendment
   (ORCHESTRATOR Â§4).
+
+## 9. Reuse map (audit 2026-10-09, morning session — command-verified against the tree)
+
+The shapeops boolean pipeline is **already surface-agnostic where it
+matters**. The canonical dependence concentrates in three narrow
+insertion points, and every one has a landed precedent to copy.
+
+### 9.1 What is reusable as-is (no spline work needed)
+
+- **split.rs (4,154 lines)**: the splitter is parametric-space machinery
+  (`PolylineCurve<Point2>` loops, clipping, periodic unwrapping,
+  containment screens). Only 4 `Surface::` mentions in the whole file.
+  `split_fragments(shell_a, shell_b, events, tol) -> FragmentMesh`
+  consumes `ContactEvent`s and is surface-blind.
+- **classify.rs parity propagation**: seed-and-propagate over the
+  adjacency graph, `Same`/`Flip` parities, connected components —
+  surface-independent.
+- **decide_and_assemble + `Solid::try_new` + homology gates**: generic
+  over `Face<Point3, Curve, Surface>`.
+- **broadphase.rs** (CFP-009 uniform grid): generic AABB pair screen.
+- **`boolean()` entry** (assemble.rs:71): op dispatch, self-pair
+  rewrite (`boolean_certified_operands`), empty-solid handling,
+  multi-component refusal — all reusable for BC-070.
+- **truck-meshalgo**: tessellates faces via their own surfaces — no
+  per-type work expected (BC-090 verifies).
+- **`facet_sweep<S: SpineCurve>` + `facet_sweep_certified`**
+  (truck-modeling): generic over the spine curve; BC-080's paths (rim
+  bead polyline, hoop arch) implement/adapt `SpineCurve`.
+
+### 9.2 The three insertion points (each with a landed precedent)
+
+1. **`BoundedStratum`** (truck-evidence `contact/mod.rs`) — add a
+   `Spline { carrier: SplineFaceCarrier }` arm. PRECEDENT: the landed
+   BIE-006 `Sweep` arm did exactly this for `SpineFrameSweep` ("recipe
+   once, realized window... instead of the `Unrecognized` refusal").
+2. **`lift_faces` / `lift_edges` / `contact` / `emit_contact`**
+   (assemble.rs) — the spline arm: BC-020's `recognize_spline_surface`
+   at the lift boundary; the spline x spline seam (BC-030) inside
+   `emit_contact`, mapping traced curves onto
+   `ContactLocus::ValidatedBranchCover` — the EXISTING container for
+   non-exactly-solvable loci (`BranchCover { points, singular_boxes,
+   unresolved_boxes }`, produced by gff's `cover_branch` over
+   `ImplicitField` pairs). The atlas tracer's chained certified boxes
+   are exactly a branch cover.
+3. **`require_canonical_carriers` + `surface_ray_crossings`**
+   (classify.rs:574/:608) — widen the gate for the spline route and add
+   the ray-vs-B-spline oracle. THE ONE NEW ALGORITHM. Options,
+   pre-ranked: (a) route spline shells through `classify_from_cells`
+   (see 9.3) so no ray oracle is needed on that path; (b) implement
+   CLS-SEED-001's certified interval separation against the spline
+   patch.
+
+### 9.3 The classification precedent (BC-060's shape)
+
+`classify_from_cells` (sweep_lift.rs, BIE-006) ALREADY classifies a
+non-canonical shell without the canonical ray gate: fragment bits seeded
+from arrangement-cell containment (a region representative tested against
+the OTHER solid's closure), parity propagation unchanged, "the classifier
+logic itself is not edited". Splines reuse this route: the cells are the
+(u, v) arrangement of the traced intersection curves on each face, which
+the tracer already produces.
+
+### 9.4 The output-emission precedent (BC-050's shape)
+
+`windowed_sweep_face` (sweep_lift.rs:134) emits kept fragments as faces
+whose carrier is a WINDOWED version of the same carrier — "ASSEMBLE emits
+output faces directly, no new surface type". The spline equivalent: a
+kept fragment emits as a windowed/sub-surfaced B-spline face (knot
+insertion to the trim box) carrying trim loops per the shim's
+`TrimmedFace`; `fragment_provenance` (§8.3 identity rows) is reusable
+as-is.
+
+### 9.5 Revised estimates (supersedes the §2 table's ranges for these)
+
+| packet | was | now | why |
+|---|---|---|---|
+| BC-050 | 1,500–4,000 | **800–2,000** | lift arm + contact arm + locus mapping + windowed emission; the splitter itself is reused |
+| BC-060 | 800–1,800 | **500–1,200** | route to `classify_from_cells` + the ray-oracle decision + grades |
+| BC-070 | 600–1,200 | 600–1,200 | unchanged (wiring; `boolean()` already composes the pipeline) |
+| BC-080 | 500–1,200 | 400–1,000 | `SpineCurve` adapters |
+
+BC-030 gains one design option to pre-register: if spline faces can
+present an `ImplicitField` view, `cover_branch` consumes them directly
+and the certified contact machinery is reusable wholesale; the tracer's
+tangent-tube machinery is the fallback. The I1 probe measures both.
