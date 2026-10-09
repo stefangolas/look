@@ -56,14 +56,17 @@ identical geometry facts; wall time is recorded but never asserted.
 from __future__ import annotations
 
 import faulthandler
+import hashlib
 import importlib
 import json
 import math
 import os
+import shutil
 import struct
 import sys
 import time
 import types
+from pathlib import Path
 
 DOOR_VERSION = "1"
 TRUCK_DOOR_VERSION = "3"
@@ -246,6 +249,7 @@ def _augment_refusal(exc, verb=None, carrier=None, phase=None, via=None):
                     exc.refusal_code = code
     except Exception:
         pass
+    _record_op_trace(exc, verb=verb, carrier=carrier, phase=phase)
     return exc
 
 
@@ -275,6 +279,48 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
 # ---------------------------------------------------------------------------
 
 _SWALLOWED_REFUSAL = None
+
+
+# BC-SHIM-2 Part C: the never-refuse trace mode (OBSERVATION ONLY).
+# `LOOK_NEVER_REFUSE=1` makes the alias layer record every refusal as a trace
+# event on the run record. The existing refusal path is wrapped, not replaced:
+# a raising site still raises, a swallowed site still swallows, and the run
+# continues exactly where it already did. The flag defaults off, so the unset
+# record is byte-identical.
+_NEVER_REFUSE = os.environ.get("LOOK_NEVER_REFUSE", "") not in ("", "0")
+_OP_TRACE: list = []
+
+
+def _refusal_trace_event(exc, verb=None, carrier=None, phase=None, code=None):
+    """One typed skip marker: verb, carrier, phase, refusal code, client site."""
+    payload = getattr(exc, "payload", None)
+    if code is None:
+        code = getattr(exc, "refusal_code", None)
+    if code is None and isinstance(payload, dict):
+        code = REFUSAL_CODES.get(payload.get("case"))
+    if verb is None:
+        verb = getattr(exc, "verb", None)
+    if carrier is None:
+        carrier = getattr(exc, "carrier", None)
+    if phase is None:
+        phase = getattr(exc, "phase", None)
+        if phase is None and isinstance(payload, dict):
+            phase = REFUSAL_PHASES.get(payload.get("case"))
+    return {
+        "kind": type(exc).__name__,
+        "verb": verb,
+        "carrier": carrier,
+        "phase": phase,
+        "refusal_code": code,
+        "client_site": getattr(exc, "client_site_via", None),
+    }
+
+
+def _record_op_trace(exc, verb=None, carrier=None, phase=None, code=None):
+    """Append one refusal trace event (no-op unless never-refuse is armed)."""
+    if not _NEVER_REFUSE:
+        return
+    _OP_TRACE.append(_refusal_trace_event(exc, verb, carrier, phase, code))
 
 
 def _record_swallowed_refusal(exc):
@@ -318,6 +364,7 @@ def _refuse(message, code=None, verb=None, carrier=None, phase=None):
         exc.carrier = carrier
     if phase is not None:
         exc.phase = phase
+    _record_op_trace(exc, verb=verb, carrier=carrier, phase=phase, code=exc.refusal_code)
     raise exc
 
 
@@ -4529,6 +4576,191 @@ def triangle_count(stl_path: str) -> int:
     return struct.unpack("<I", count)[0]
 
 
+# ---------------------------------------------------------------------------
+# BC-SHIM-2 Part B: the real-task fixture dump tooling.
+#
+# Env-gated by `LOOK_DUMP_FIXTURES=<dir>`. A successful build writes into
+# <dir>: `operands/` (one STL per top-level operand of the row's FIRST
+# boolean op), `result.stl`, and `fixture.json` (schema bc_fixture_row.v1).
+# The consumer contract reads ONLY fixture.json - never directory listings.
+# The hook lives here (the shared export-path helper) so both engines call it;
+# it is a pure additive path, so the flag-unset export stays byte-identical.
+# ---------------------------------------------------------------------------
+
+
+def _pyd_module_file():
+    """The truck123d module the door process actually imported (post-import)."""
+    module = sys.modules.get("truck123d")
+    return getattr(module, "__file__", None) if module is not None else None
+
+
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _pyd_sha256():
+    module_file = _pyd_module_file()
+    if module_file and os.path.isfile(module_file):
+        return _file_sha256(module_file)
+    return None
+
+
+def _find_first_boolean(node):
+    """The first `{mode, a, b}` boolean op in a recorded node tree (or None)."""
+    if isinstance(node, dict):
+        boolean = node.get("boolean")
+        if isinstance(boolean, dict):
+            return boolean
+        group = node.get("group")
+        if isinstance(group, list):
+            for child in group:
+                found = _find_first_boolean(child)
+                if found is not None:
+                    return found
+    elif isinstance(node, list):
+        for child in node:
+            found = _find_first_boolean(child)
+            if found is not None:
+                return found
+    return None
+
+
+def _operand_name(node, index):
+    part = node.get("part") if isinstance(node, dict) else None
+    if isinstance(part, dict) and part.get("label"):
+        return str(part["label"])
+    return f"operand_{index}"
+
+
+def _dump_fixture_row(obj, stl_path, deflection=None):
+    """Write the fixture dir for one successful row when LOOK_DUMP_FIXTURES is
+    set; return the recorded operand rows (or None when the flag is unset)."""
+    dump_dir = os.environ.get("LOOK_DUMP_FIXTURES")
+    if not dump_dir:
+        return None
+    dump = Path(dump_dir)
+    (dump / "operands").mkdir(parents=True, exist_ok=True)
+    result_path = dump / "result.stl"
+    shutil.copyfile(stl_path, result_path)
+    result_sha = _file_sha256(result_path)
+    operands = []
+    boolean = _find_first_boolean(obj._node()) if ENGINE == "truck" else None
+    if boolean is not None:
+        for index, key in enumerate(("a", "b")):
+            operand_node = boolean.get(key)
+            name = _operand_name(operand_node, index)
+            file_name = f"operand_{index}_{name}.stl"
+            op_path = dump / "operands" / file_name
+            try:
+                _T123D.bd_stl(json.dumps(operand_node), str(op_path), deflection)
+                operands.append({
+                    "name": name,
+                    "file": f"operands/{file_name}",
+                    "sha256": _file_sha256(op_path),
+                    "triangles": triangle_count(str(op_path)),
+                })
+            except Exception as exc:  # noqa: BLE001 - report, never fail the row
+                operands.append({
+                    "name": name,
+                    "file": None,
+                    "sha256": None,
+                    "error": type(exc).__name__,
+                })
+    fixture = {
+        "schema": "bc_fixture_row.v1",
+        "row": os.environ.get("LOOK_FIXTURE_ROW"),
+        "head": os.environ.get("LOOK_FIXTURE_HEAD"),
+        "pyd_sha256": os.environ.get("LOOK_FIXTURE_PYD_SHA256") or _pyd_sha256(),
+        "operands": operands,
+        "result": {"file": "result.stl", "sha256": result_sha},
+    }
+    with open(dump / "fixture.json", "w", encoding="utf-8") as fh:
+        json.dump(fixture, fh, indent=2)
+    return fixture
+
+
+# The `VolumeRow` serde form (numerator grid, weight grid, orientation sign);
+# the real `bc_fixture.v1` patch dump needs the kernel-side hook, which is not
+# landed, so the door emits the control points it can reach via the alias layer.
+def _collect_control_points(node, sink):
+    if isinstance(node, list):
+        for item in node:
+            _collect_control_points(item, sink)
+        return
+    if not isinstance(node, dict):
+        return
+    part = node.get("part")
+    if isinstance(part, dict) and isinstance(part.get("solid"), dict):
+        solid = part["solid"]
+        if solid.get("kind") in ("section_prism", "loft", "lathe"):
+            sink.append({"kind": solid.get("kind"), "solid": solid})
+    group = node.get("group")
+    if isinstance(group, list):
+        for child in group:
+            _collect_control_points(child, sink)
+    boolean = node.get("boolean")
+    if isinstance(boolean, dict):
+        _collect_control_points(boolean.get("a"), sink)
+        _collect_control_points(boolean.get("b"), sink)
+
+
+def _patch_width(patch):
+    points = []
+    solid = patch.get("solid") or {}
+    for edge in solid.get("profile") or []:
+        if isinstance(edge, dict):
+            points.extend(edge.get("points") or [])
+    for section in solid.get("sections") or []:
+        if isinstance(section, dict):
+            points.extend(section.get("points") or [])
+    xs = [p[0] for p in points if isinstance(p, (list, tuple)) and len(p) == 3]
+    ys = [p[1] for p in points if isinstance(p, (list, tuple)) and len(p) == 3]
+    if not xs:
+        return 0.0
+    return max(max(xs) - min(xs), max(ys) - min(ys))
+
+
+def _dump_fixture_patches(obj, path):
+    """Emit the `bc_fixture.v1` patch data reachable without kernel changes.
+
+    Widest mirror-pair patches first. The kernel's granular VolumeRow dump hook
+    is absent, so the fallback records the recorded sections' control points.
+    """
+    sink = []
+    try:
+        _collect_control_points(obj._node(), sink)
+    except Exception:  # noqa: BLE001 - a dump must never fail the run
+        sink = []
+    sink.sort(key=_patch_width, reverse=True)
+    payload = {
+        "schema": "bc_fixture.v1",
+        "engine": ENGINE,
+        "format": "control_points_fallback",
+        "note": ("kernel VolumeRow patch dump hook absent; recording the "
+                 "sections' control points via the alias layer"),
+        "patches": sink,
+    }
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2)
+    return payload
+
+
+def _finalize_record(record):
+    """BC-SHIM-2: attach the optional never-refuse trace and the pyd assertion.
+
+    Both are opt-in, so the unset record is byte-identical to the landed one."""
+    if _NEVER_REFUSE:
+        record["op_trace"] = list(_OP_TRACE)
+    if os.environ.get("LOOK_RECORD_PYD"):
+        record["pyd_module_file"] = _pyd_module_file()
+    return record
+
+
+
 def _truck_export_stl(obj, stl_path: str, deflection=None) -> None:
     """Export one construction tree as a binary STL through the native
     executor (the truck regime's deterministic tessellation). `deflection`
@@ -4639,7 +4871,7 @@ def main() -> int:
                 "message": "need tree module entry args stl",
             },
         }
-        json.dump(record, sys.stdout, indent=2)
+        json.dump(_finalize_record(record), sys.stdout, indent=2)
         return 1
     tree_src = argv[0]
     module = argv[1]
@@ -4656,6 +4888,11 @@ def main() -> int:
         i = argv.index("--deflection")
         deflection = float(argv[i + 1])
         del argv[i : i + 2]
+    patches_path = None
+    if "--dump-fixture-patches" in argv:
+        i = argv.index("--dump-fixture-patches")
+        patches_path = argv[i + 1]
+        del argv[i : i + 2]
     door_version = TRUCK_DOOR_VERSION if ENGINE == "truck" else DOOR_VERSION
 
     t0 = time.time()
@@ -4671,7 +4908,7 @@ def main() -> int:
             "module": module,
             "error": _error_record(exc, module=module, entry=entry),
         }
-        json.dump(record, sys.stdout, indent=2)
+        json.dump(_finalize_record(record), sys.stdout, indent=2)
         return 1
 
     built = time.time() - t0
@@ -4697,8 +4934,17 @@ def main() -> int:
             "module": module,
             "error": _error_record(exc, module=module, entry=entry),
         }
-        json.dump(record, sys.stdout, indent=2)
+        json.dump(_finalize_record(record), sys.stdout, indent=2)
         return 1
+
+    # BC-SHIM-2 Part B: the fixture dump rides the shared export path, after a
+    # successful build, and is entirely env-gated (no-op when unset).
+    fixture = _dump_fixture_row(obj, stl_path, deflection)
+    if patches_path:
+        try:
+            _dump_fixture_patches(obj, patches_path)
+        except Exception as exc:  # noqa: BLE001 - a dump must never fail the row
+            pass
 
     record = {
         "schema": "ttc_door_run.v2",
@@ -4715,12 +4961,16 @@ def main() -> int:
             "triangles": triangle_count(stl_path),
         },
     }
+    if fixture is not None:
+        record["fixture"] = fixture
+        record["operands"] = fixture["operands"]
+        record["stl_sha256"] = fixture["result"]["sha256"]
     if stackdump:
         try:
             faulthandler.cancel_dump_traceback_later()
         except Exception:  # noqa: BLE001 - watchdog already fired or absent
             pass
-    json.dump(record, sys.stdout, indent=2)
+    json.dump(_finalize_record(record), sys.stdout, indent=2)
     return 0
 
 
