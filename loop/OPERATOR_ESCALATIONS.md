@@ -5490,3 +5490,50 @@ residues from the pre-BC-SHIM-1A era; they were re-scoped by 23da41ca and are no
 dep-satisfied (BC-SHIM-1A landed d6b10765). They are the fresh dispatch frontier
 once the cargoq RAM gate clears. Start from: `python loop/dispatch_ready.py
 --max-workers=4`.
+
+[operator 2026-10-09T15:15Z] NEW (6) - THE FRONTIER IS HELD BY STALE SPEC_GAP
+RESIDUES. BC-010 (slot 0), BC-020 (slot 10) and BC-030 (slot 2) are READY with
+every `needs` landed (BC-010 <- BC-SHIM-2 e0be5a3c; BC-020/BC-030 <- BC-SHIM-1A
+d6b10765), but each slot's worktree still holds the worker's SPEC_GAP RESULT.json
+from the pre-BC-SHIM-1A attempt. dispatch_ready treats a FINISHED slot whose RESULT
+matches the packet as PENDING ADJUDICATION (assigned), so it silently skips them:
+`dispatch_ready --max-workers=4` printed "dispatched 0" (the RAM gate that held
+the queue in the prior cycle has CLEARED this cycle: 4.5 GB free). The AWAY_MODE
+2026-10-09 ~01:30 note pre-authorizes exactly this frontier ("BC-020 + BC-030 are
+the fresh dispatch frontier"; BC-SHIM-1A "resolves the BC-020/BC-030 SPEC_GAPs")
+and ORCHESTRATOR.md doctrine ("Fix the spec and the packet, then redispatch")
+matches the landed re-scope 23da41ca. The operator did NOT clear the residues:
+resetting a SPEC_GAP slot / deleting its RESULT.json is a re-booking decision
+outside the charter MAY list (step 2 routes SPEC_GAP to escalation), so this is
+the operator's confidence boundary. OWNER/SESSION UNBLOCK (preserve the SPEC_GAP
+evidence first):
+  # 1. preserve evidence
+  Copy-Item loop/slots/0/wt/RESULT.json  loop/results/BC-010.SPEC_GAP.json
+  Copy-Item loop/slots/2/wt/RESULT.json  loop/results/BC-030.SPEC_GAP.json
+  Copy-Item loop/slots/10/wt/RESULT.json loop/results/BC-020.SPEC_GAP.json
+  # 2. reset the three slots to a clean fork of the packet branch
+  python loop/run_packet.py --slot 0  --reset-only --packet loop/packets/BC-010.md
+  python loop/run_packet.py --slot 2  --reset-only --packet loop/packets/BC-030.md
+  python loop/run_packet.py --slot 10 --reset-only --packet loop/packets/BC-020.md
+  # 3. remove the stale worktree RESULTs so the slots classify dead, then dispatch
+  Remove-Item loop/slots/0/wt/RESULT.json, loop/slots/2/wt/RESULT.json, loop/slots/10/wt/RESULT.json
+  python loop/dispatch_ready.py --max-workers=4
+Start from `python loop/slot_status.py` and `loop/slots/{0,2,10}/wt/RESULT.json`.
+
+[operator 2026-10-09T15:15Z] CARRIED (1) disk BELOW the 15 GB floor: 13.2 GB free
+(was 13.29 GB). The prior cycle's RAM sub-floor (2.56 GB vs the cargoq 3.0 GB
+gate) has CLEARED this cycle (4.5 GB) - the queue is no longer build-starved.
+Human action if disk persists: prune slot target dirs / close extra hosts. Start
+from `Get-PSDrive C` and `curl http://127.0.0.1:8231/ping`.
+
+[operator 2026-10-09T15:15Z] CARRIED (3) LP-ADM-2E-WITNESSES-REGION-FLUX (slot 1):
+registry row SUSPENDED by the 2026-10-09 morning ruling; RESULT status=done but
+its scoped checks were never run and branch cac34831 is 9 days stale. Human ruling
+needed: re-verify and land, or leave suspended. Start from
+loop/slots/1/wt/RESULT.json.
+
+[operator 2026-10-09T15:15Z] CARRIED (4) BC-020/030 SPEC_GAP (slots 2/10) and
+BC-010 anchor A5 (slot 0): the same pre-BC-SHIM-1A residues as item (6); and the
+owner-HELD BLOCKED rows (17 rows have every `needs` at DONE but each note says
+"HELD ... (owner)", or a booking gate) remain unflipped pending the owner's
+unblock condition.
