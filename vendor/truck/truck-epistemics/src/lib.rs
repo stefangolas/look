@@ -6,8 +6,12 @@
 //!   [`Outcome`], [`Delivered`], [`LocatedRefusal`], [`RefusalKind`]),
 //!   per `docs/BOOLEAN_CONSTRUCTION_BUILD_SPEC.md` s5 and s2A;
 //! - **C2** the entry point signature ([`BooleanWithPolicy`]);
-//! - **C3** the [`TrimmedFace`] representation (the wave-2 shared type); and
-//! - a synthetic fixture kit under `fixtures/` (`bc_fixture.v1`).
+//! - **C3** the [`TrimmedFace`] representation (the wave-2 shared type);
+//! - a synthetic fixture kit under `fixtures/` (`bc_fixture.v1`); and
+//! - **BC-SHIM-1C** the S3/S4/S5/S6 and T3.1 infrastructure: [`RootKey`],
+//!   [`CarrierRef`], [`DecisionKey`], [`EvidenceLedger`], [`CoverageFrontier`]
+//!   and [`ParamTrace`] (see the [`identity`], [`coverage`] and
+//!   [`param_trace`] modules).
 //!
 //! It ships **no solver bodies**, only frozen types, refusing constructors and
 //! fixtures with machine-checked ground truths. `truck_base::evidence` is
@@ -26,10 +30,25 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod coverage;
 pub mod fixture;
+pub mod identity;
+pub mod param_trace;
 
+pub use coverage::{
+    CertificateRef, CoverageError, CoverageFrontier, CoveringPartition, ModelRef, Region,
+    RegionState,
+};
 pub use fixture::{
     BcFixture, BezierPatch, CoincidentSupport, Expected, ExpectedOutcome, SCHEMA_V1, Scenario,
+};
+pub use identity::{
+    CarrierRef, CarrierRefInvalid, DecisionEvidence, DecisionKey, DecisionKind, EvidenceLedger,
+    ParamWindow, RootKey, WINDOW_PROVENANCE_PREFIX,
+};
+pub use param_trace::{
+    ClosureEvidence, CoverageReference, EventId, InlineSpan, JointNode, LiftedChartTransition,
+    NodeEnclosure, PairKey, ParamTrace, SpanOrSpanReference, UnresolvedObligation,
 };
 
 // ---------------------------------------------------------------------------
