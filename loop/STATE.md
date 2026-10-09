@@ -12,15 +12,18 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
-## [operator 2026-10-09T06:00Z] — cycle status (measured)
+## [operator 2026-10-09T06:55Z] — cycle status (measured)
 
-Board: heartbeat 1 (pid 6840), watchdog 2 (pids 32276/29424; lock 29424 —
-advisory duplicate, not killed per charter), cargoq UP (`/ping` ok: queued 0,
-running true), disk 16.4 GB free, RAM 3.6 GB free (both near the charter
-floors; the dispatch 101/0xc0000409 RAM-zone signature applies). HEAD
-`a35a9445` on integration/kernel-bg (unchanged this cycle). Slots: 3
-WAITING_CARGO/RUNNING (**BC-040**, pid 43208), 0/1/10/2/5/6 FINISHED, 4 DEAD,
-7/8/9 IDLE.
+Board: heartbeat **1** (pid 6840; a "2" count is the query command line itself
+matching `dispatch_heartbeat`, not a second process), watchdog 2 (pids
+32276/29424; lock 29424 — advisory duplicate, not killed per charter), cargoq UP
+(`/ping` ok: queued 0, running true), disk **10.8 GB free (BELOW the 15 GB
+floor; roughly flat this cycle, not falling — the BC-040 build has stopped
+growing it; carried escalation)**, RAM 4.1 GB free (above the 3 GB floor; the
+dispatch 101/0xc0000409 RAM-zone signature still applies). HEAD `4a314020` on
+integration/kernel-bg (unchanged). Slots: 3 WAITING_CARGO/RUNNING (**BC-040**,
+pid 43208, alive), 0/1/10/2/5/6 FINISHED, 4 DEAD, 7/8/9 IDLE. Landed this
+cycle: **NONE** (third consecutive).
 
 - LANDED this cycle: **NONE.** No FINISHED slot held a landable DONE result.
   The BC shims landed last cycle (BC-SHIM-1 3cbcb728, BC-SHIM-2 e0be5a3c). The
@@ -42,11 +45,15 @@ WAITING_CARGO/RUNNING (**BC-040**, pid 43208), 0/1/10/2/5/6 FINISHED, 4 DEAD,
   (FSSI-000-CONTRACT precedent); their claims stay held against duplicate
   re-dispatch until re-authored.
 - UNBLOCKED: **none.** Slots 4/7/8/9 are terminal old-program residues
-  (TOPO-A12-ROLLE SUPERSEDED; LP-FLUX-CAND-1 / LP-L3-SIGN-TEST DONE;
-  LP-MONO-BUDGET-1 WITHDRAWN) — redispatch would re-run superseded or already
-  merged work. Slot 3 (BC-040) is alive and correctly serialized after BC-030.
-- Registry hygiene: no BLOCKED→READY flip needed in the BC wave (BC-020/030/040
-  already READY with needs met). **BC-010** still fails `gen_packet --check` A5
+  (TOPO-A12-ROLLE SUPERSEDED - its orphan pid 27412 survived the watchdog's
+  kill_tree at 02:25:29 but is now gone; LP-FLUX-CAND-1 / LP-L3-SIGN-TEST DONE;
+  LP-MONO-BUDGET-1 WITHDRAWN, restart budget exhausted) — redispatch would
+  re-run superseded or already merged work. Slot 3 (BC-040) is alive.
+- Registry hygiene: no BLOCKED→READY flip executed. In the BC wave BC-020/030/040
+  are already READY; 21 old-program BLOCKED rows now have DONE needs
+  (LP-ADM-2N2R2-TIGHTENING / LP-M2-TANGENCY-ARM landed) but stay deliberately
+  parked - reactivating the old program is a human call, not an operator flip.
+  **BC-010** still fails `gen_packet --check` A5
   (`grep -cE 'LOOK_NEVER_REFUSE' loop/scripts/census_row_driver.py`: floor 1,
   tree 0) — a semantic re-scope (re-point A5 to `corpus/ttc/door.py`, expect 2,
   and add it to read_allow), carried and human-gated.

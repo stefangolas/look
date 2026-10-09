@@ -15948,3 +15948,87 @@ Actions:
 Escalations filed: BC-020 SPEC_GAP; BC-030 SPEC_GAP; BC-010 anchor A5
 (carried); BC-SHIM-1 slot-0 duplicate (advisory). Carried unchanged:
 LP-ADM-2E-WITNESSES-REGION-FLUX and the anchor-failers / 45 BLOCKED rows.
+
+## [operator 2026-10-09T06:30Z]
+
+Board: heartbeat 1 (pid 6840); watchdog 2 (32276/29424, lock 29424 — advisory,
+not killed); cargoq UP (`/ping` queued 0, running true); disk 11.1 GB free
+(BELOW the 15 GB floor, falling ~0.2-0.3 GB/min — NEW watch item, escalated);
+RAM 4.2 GB free (> 3 GB floor); HEAD 4a314020 on integration/kernel-bg
+(unchanged). AWAY_MODE active (newest grant 2026-10-09 ~01:30, full
+adjudication privileges). IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+Slots: 3 WAITING_CARGO/RUNNING (BC-040, pid 43208), 0/1/10/2/5/6 FINISHED,
+4 DEAD, 7/8/9 IDLE.
+
+Actions:
+- LANDED: none. No FINISHED slot held a landable DONE result (same as 06:00Z).
+  BC-020 (slot 10) / BC-030 (slot 2) are SPEC_GAP and already escalated;
+  BC-SHIM-1 (slot 0) is the heartbeat's redundant re-dispatch duplicate
+  (bf50b736); LP-AUDIT-DOOR-1 (slot 6) already LANDED; LP-AUDIT-LIFT-1 (slot 5)
+  survey_filed; LP-ADM-2E (slot 1) done but uncompiled/stale (carried).
+- UNBLOCKED: none. Slots 4/7/8/9 terminal residues. slot 4's orphan pid 27412
+  (watchdog kill_tree survivor at 02:25:29) is now gone; no kill needed and no
+  redispatch (TOPO-A12-ROLLE SUPERSEDED). slot 8 restart budget exhausted
+  (LP-MONO-BUDGET-1 WITHDRAWN). slot 3 alive.
+- REGISTRY: `gen_packet --check-all` timed out (>120s) with no output — skipped
+  (BC-wave rows are covered by the dispatcher's own anchor gate). No
+  BLOCKED->READY flip executed: 21 old-program BLOCKED rows now have DONE needs
+  (LP-ADM-2N2R2-TIGHTENING / LP-M2-TANGENCY-ARM) but reactivating the parked
+  old program is a human call (recorded, not escalated again). BC-010 A5 still
+  anchor-fails (carried human re-scope).
+- DISPATCH: `dispatch_ready --max-workers=4` -> dispatched 0; dry-run identical
+  (slot-assigned candidates all blocked; BC-010 anchor-refused). No warm-build
+  failures.
+- STATE.md operator block rewritten (06:30Z) to the measured board.
+
+Escalations filed: disk below floor + falling (new). Carried unchanged:
+BC-020 SPEC_GAP, BC-030 SPEC_GAP, BC-010 anchor A5, BC-SHIM-1 slot-0 duplicate,
+LP-ADM-2E-WITNESSES-REGION-FLUX.
+
+## [operator 2026-10-09T06:55Z]
+
+Board: heartbeat 1 (pid 6840; a "2" count is the query command line itself
+matching the string — verified by listing, only one real heartbeat process);
+watchdog 2 (32276/29424, lock 29424 — advisory duplicate, not killed per
+charter); cargoq UP (`/ping` queued 0, running true); disk 10.8 GB free (BELOW
+the 15 GB floor, roughly flat this cycle — the BC-040 build stopped growing it;
+escalation carried); RAM 4.1 GB free (> 3 GB floor; the dispatch
+101/0xc0000409 RAM-zone signature still applies); HEAD 4a314020 on
+integration/kernel-bg (unchanged). AWAY_MODE active (newest grant 2026-10-09
+~01:30, full adjudication privileges). IN_SESSION_EDITS absent;
+MAIN_SESSION_ACTIVE absent. Slots: 3 WAITING_CARGO/RUNNING (BC-040, pid 43208,
+alive, events mtime 2.6 min), 0/1/10/2/5/6 FINISHED, 4 DEAD, 7/8/9 IDLE.
+
+Actions:
+- LANDED: none (third consecutive). No FINISHED slot held a landable DONE
+  result. BC-020 (slot 10)/BC-030 (slot 2) are SPEC_GAP (already escalated);
+  BC-SHIM-1 (slot 0) is the heartbeat's duplicate re-dispatch (worker commit
+  bf50b736 = base 3cbcb728 + a duplicate result file); LP-AUDIT-DOOR-1 (slot 6)
+  already LANDED; LP-AUDIT-LIFT-1 (slot 5) survey_filed (a survey, not a
+  landing); LP-ADM-2E (slot 1) done but uncompiled/stale (carried). AWAY_MODE
+  skipped-commit extension checked: no slot sits in the (branch at base, no
+  worker commit, dirty worktree, RESULT DONE) class.
+- UNBLOCKED: none. Slots 4/7/8/9 are terminal residues (TOPO-A12-ROLLE
+  SUPERSEDED, registry says so; LP-FLUX-CAND-1 / LP-L3-SIGN-TEST registry DONE;
+  LP-MONO-BUDGET-1 WITHDRAWN) — redispatch would re-run superseded/done work.
+  Slot 3 (BC-040) alive and progressing, correctly untouched.
+- ANCHORS (step 4): `gen_packet --check` on the four BC-wave packets —
+  BC-020/030/040 all hold (only WARNs for the paths they will create); BC-010
+  A5 MISMATCH (floor 1, tree 0) carried as the human re-scope. `packet_lint` on
+  BC-010/020/030/040: all clean. No BLOCKED->READY flip executed: 21 old-program
+  BLOCKED rows have DONE needs but reactivating the parked old program is a
+  human call.
+- DISPATCH: `dispatch_ready --max-workers=4` -> dispatched 0; workers now 1/4.
+  BC-040 claimed/running; BC-010 anchor-refused by the dispatcher's own gate;
+  BC-020/030 claims held by their pending RESULTs; the rest of the slot-assigned
+  board is blocked on unmet needs. No warm-build failures to clean.
+- STATE.md operator block rewritten (06:55Z) to the measured board.
+
+Escalations filed: none new. Carried: disk below the 15 GB floor (10.8 GB, now
+flat rather than falling); BC-020 SPEC_GAP; BC-030 SPEC_GAP; BC-010 anchor A5;
+BC-SHIM-1 slot-0 duplicate; LP-ADM-2E-WITNESSES-REGION-FLUX.
+
+Note (not escalated): the working tree carries uncommitted non-operator changes
+(AGENTS.md, Cargo.toml, loop/ORCHESTRATOR.md, loop/dispatch_ready.py, probe_out
+fixtures) from the in-session program; left untouched (outside the operator MAY
+list) and NOT committed.

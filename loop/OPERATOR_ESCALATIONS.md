@@ -5156,3 +5156,26 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     landed (it would land nothing but a duplicate result file). Registry row is
     DONE/LANDED 3cbcb728 so the dispatcher skips it. Left as residue; the
     registry-flip race is the root cause (harness item, not this operator's).
+
+[operator 2026-10-09T06:30Z] (4) DISK below the charter floor — WATCH.
+    Free C: measured 11.1 GB at 06:30Z, down from 16.4 GB one cycle earlier
+    (~0.2-0.3 GB/min; the watchdog logged 16.4->15.1->14.1->13.3 across
+    02:14-02:24). Consistent with the slot-3 BC-040 cargo build filling its
+    target dir; no runaway process identified, and the worker is alive and
+    progressing so it was NOT killed. At this rate the volume reaches zero in
+    ~40-50 min. Human action: size the slot targets
+    (Get-ChildItem loop/slots/*/target, loop/target-shared -Recurse |
+    Measure-Object Length -Sum) and reclaim stale slot target dirs if the build
+    does not stop growing. START FROM loop/watchdog.log (HEARTBEAT disk lines)
+    and loop/slots/3/target.
+
+[operator 2026-10-09T06:55Z] — carried items, status update (no new judgment item):
+    (a) DISK still BELOW the 15 GB floor but the fall has STOPPED: free C: 10.8
+        GB (was 11.1 GB at 06:30Z), flat over the cycle, so the 06:30Z alarm's
+        "reaches zero in 40-50 min" did not occur — the BC-040 build has stopped
+        growing its target. No trim performed (cargoq is busy building BC-040;
+        the target-shared trim is only safe with cargoq idle). Reassess after
+        BC-040 finishes.
+    (b) BC-020 SPEC_GAP, BC-030 SPEC_GAP, BC-010 anchor A5, BC-SHIM-1 slot-0
+        duplicate, LP-ADM-2E-WITNESSES-REGION-FLUX: unchanged, all carried
+        exactly as filed at 06:00Z/06:30Z. Nothing re-adjudicated this cycle.
