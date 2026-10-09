@@ -24,6 +24,12 @@ truck-geotrait = { version = "0.4.0", path = "../truck-geotrait" }
 truck-stepio = { version = "0.3.0", path = "../truck-stepio", optional = true }
 truck-evidence = { version = "0.1.0", path = "../truck-evidence" }
 truck-modeling = { version = "0.6.0", path = "../truck-modeling" }
+# BC-060 SPEC_GAP amendment (build spec s5 boundary-discipline): ONE additive
+# edge truck-shapeops -> truck-epistemics (acyclic; the C2/C3 precedent). The
+# classifier consumes the C1 vocabulary (grades, DecisionRecord,
+# PropertyLedger, Policy.tau_in, RefusalKind); the boundary discipline forbids
+# re-collapsing that consumption at a crate seam. Added once, never extended.
+truck-epistemics = { version = "0.1.0", path = "../truck-epistemics" }
 
 [dev-dependencies]
 rand = "0.10.2"
