@@ -28,7 +28,8 @@
 
 use super::split::{
     create_parameter_boundary, near_pt, point_segment_distance, region_contains,
-    region_representative, AdjacencyParity, FragmentMesh, FragmentOrigin,
+    region_representative, AdjacencyParity, Fragment, FragmentAdjacency, FragmentMesh,
+    FragmentOrigin,
 };
 use itertools::Itertools;
 use rustc_hash::FxHashMap as HashMap;
@@ -37,7 +38,13 @@ use truck_base::evidence::{
     Budget, Certificate, Certified, ContradictionWitness, EnvelopeCase, Margin, Method, Modulus,
     Prop, PropMap, Refusal, Truth, UnresolvedWitness,
 };
+use truck_epistemics::{
+    DecisionLocation, DecisionRecord, Delivered, LocatedRefusal, LocationBox, NumericalWitness,
+    OperandSide, P2Grade, Policy, PropertyId, PropertyLedger, PropertyRecord, PropertyStatus,
+    RefusalKind, RefusalLocation,
+};
 use truck_evidence::Outcome;
+use truck_evidence::SplineCertifiedBox;
 use truck_geometry::canonical::{Curve, Surface};
 use truck_geometry::specifieds::Torus;
 use truck_geotrait::{
@@ -1312,6 +1319,659 @@ fn numerically_unresolved() -> Refusal {
         spent: Budget::new(0, 0, 0),
         witness: UnresolvedWitness::UncertifiedContainment,
     }
+}
+
+// ---------------------------------------------------------------------------
+// BC-060 — the spline-pair decision route: FS §12 classification with graded
+// decisions and joint snap clusters (TAN-SNAP-001).
+//
+// The route reuses the landed classifier's parity-propagation structure
+// (build_adjacency_list + connected_components + seed-and-propagate + full
+// non-tree verification, as in classify_fragments); it does NOT edit the
+// analytic classifier. The spline pair's seeds are consumed from the C3 trace
+// outcome (BC-030's seed machinery) instead of the canonical ray oracle, and
+// every decision is graded into the C1 ledger.
+// ---------------------------------------------------------------------------
+
+/// The contact order of one contact arc (FS §12, FS §9.2): the axis that
+/// decides whether traversing the arc flips fragment membership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactOrder {
+    /// A transversal crossing; `multiplicity` is the contact order. An odd
+    /// multiplicity flips membership, an even one does not (FS §12).
+    Transversal {
+        /// The contact order (a positive integer; a simple crossing is `1`).
+        multiplicity: u32,
+    },
+    /// A tangential contact (even order): the arc NEVER flips membership
+    /// (FS §12).
+    Tangential,
+}
+
+impl ContactOrder {
+    /// The FS §12 flip parity: a crossing flips membership iff its contact
+    /// order is odd; a tangential arc never flips.
+    pub fn flips_membership(self) -> bool {
+        match self {
+            ContactOrder::Transversal { multiplicity } => multiplicity & 1 == 1,
+            ContactOrder::Tangential => false,
+        }
+    }
+
+    /// The certified margin of the contact-order classification: the order's
+    /// distance from the opposite parity class (an integer order sits at least
+    /// one step from the parity boundary). Always strictly positive.
+    pub fn certified_margin(self) -> f64 {
+        match self {
+            ContactOrder::Transversal { multiplicity } => multiplicity.max(1) as f64,
+            ContactOrder::Tangential => 2.0,
+        }
+    }
+}
+
+/// A certified seed of one parity-graph component, consumed from the C3 trace
+/// outcome (BC-030's seed machinery). The CLS-SEED theorem requires one
+/// certified seed per component.
+#[derive(Clone, Copy, Debug)]
+pub struct CertifiedSeed {
+    /// The fragment index the seed certifies.
+    pub fragment: usize,
+    /// The certified inside/out bit.
+    pub bit: bool,
+    /// The certified seed margin (strictly positive for a certified seed).
+    pub margin: f64,
+    /// The certified parameter box the trace provides about this seed, when it
+    /// does (the interval-separation route); `None` falls back to the
+    /// transversal-minor test.
+    pub box_: Option<SplineCertifiedBox>,
+    /// The two carrier normals at the seed, when the trace provides them (the
+    /// transversal-minor admissibility fallback).
+    pub normals: Option<(Vector3, Vector3)>,
+}
+
+/// The admissibility certificate of one seed (CLS-SEED-001, spec 2A.5.4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SeedCertificate {
+    /// Interval separation: the seed's certified box is separated from every
+    /// trace box by a strictly positive margin.
+    IntervalSeparated {
+        /// The certified separation margin.
+        margin: f64,
+    },
+    /// The trace provided no certified boxes; the transversal-minor test
+    /// (`||n_a × n_b||`, T4.5) certifies a non-degenerate contact.
+    TransversalMinor {
+        /// The certified transversal minor `||n_a × n_b||`.
+        minor: f64,
+    },
+}
+
+/// The transversal-minor test of a contact: `||n_a × n_b|| > 0` certifies the
+/// two carriers meet transversally (T4.5's contact-side normal relation).
+pub fn transversal_minor(n_a: Vector3, n_b: Vector3) -> f64 {
+    n_a.cross(n_b).magnitude()
+}
+
+/// The dimensionless floor on a certified transversal minor (H-3): below this
+/// the two normals are treated as parallel and the seed is inadmissible.
+const TRANSVERSAL_MINOR_FLOOR: f64 = 1.0e-9; // H-3: dimensionless minor floor
+
+/// The separation gap between two certified parameter boxes in ONE face's
+/// chart: `> 0` iff the boxes are disjoint (the gap is then the separation).
+fn param_box_gap(s: ((f64, f64), (f64, f64)), t: ((f64, f64), (f64, f64))) -> f64 {
+    let ((su0, su1), (sv0, sv1)) = s;
+    let ((tu0, tu1), (tv0, tv1)) = t;
+    let gap_u = (su0 - tu1).max(tu0 - su1);
+    let gap_v = (sv0 - tv1).max(tv0 - sv1);
+    gap_u.max(gap_v)
+}
+
+/// The separation gap between two certified boxes: the gap in whichever face
+/// chart separates them (both charts describe the same 3-D contact).
+fn spline_box_gap(s: &SplineCertifiedBox, t: &SplineCertifiedBox) -> f64 {
+    let ga = param_box_gap(s.a, t.a);
+    let gb = param_box_gap(s.b, t.b);
+    ga.max(gb)
+}
+
+/// The admissibility certificate of one seed: interval separation where the
+/// trace provides certified boxes, else the transversal-minor test the trace
+/// outcome provides; `None` means no admissible seed for the component.
+pub fn seed_admissibility(
+    seed: &CertifiedSeed,
+    trace_boxes: &[SplineCertifiedBox],
+) -> Option<SeedCertificate> {
+    if let Some(seed_box) = seed.box_ {
+        if !trace_boxes.is_empty() {
+            let mut margin = f64::INFINITY;
+            let mut separated = true;
+            for t in trace_boxes {
+                let gap = spline_box_gap(&seed_box, t);
+                if gap <= 0.0 {
+                    // H-3: touching or overlapping boxes are not separated
+                    separated = false;
+                    break;
+                }
+                margin = margin.min(gap);
+            }
+            if separated && margin.is_finite() {
+                return Some(SeedCertificate::IntervalSeparated { margin });
+            }
+            return None;
+        }
+    }
+    if let Some((n_a, n_b)) = seed.normals {
+        let minor = transversal_minor(n_a, n_b);
+        if minor > TRANSVERSAL_MINOR_FLOOR {
+            return Some(SeedCertificate::TransversalMinor { minor });
+        }
+    }
+    None
+}
+
+/// One member of a joint snap constraint set: a near-degenerate fragment pair
+/// and its certified gap `eta` (TAN-SNAP-001, FS §5).
+#[derive(Clone, Copy, Debug)]
+pub struct SnapPair {
+    /// The first fragment index of the pair.
+    pub lhs: usize,
+    /// The second fragment index of the pair.
+    pub rhs: usize,
+    /// The certified gap to exact degeneracy (strictly positive).
+    pub eta: f64,
+}
+
+/// The joint snap gate verdict (TAN-SNAP-001 + FS §5 admissibility).
+#[derive(Clone, Debug, PartialEq)]
+pub enum SnapVerdict {
+    /// No snap was proposed (an empty constraint set, or every gap exactly
+    /// zero — an exact degeneracy needs no promotion).
+    NotRequired,
+    /// The whole constraint set is within `tau_in` and jointly admissible: the
+    /// cluster snaps as ONE certified cluster with the recorded eta.
+    Snapped {
+        /// The charged gap (the cluster maximum).
+        eta: f64,
+        /// The cluster members, ascending and deduplicated.
+        members: Vec<usize>,
+    },
+    /// The joint gate failed: `SnapClusterInadmissible` (never snap partially).
+    Inadmissible,
+    /// A pair's gap exceeds `tau_in`: `SnapExceedsBackwardBudget { eta }`.
+    ExceedsBudget {
+        /// The offending gap.
+        eta: f64,
+    },
+}
+
+/// The joint snap gate (TAN-SNAP-001, FS §5): a non-empty constraint set whose
+/// every gap is `<= tau_in` and which is jointly admissible snaps as ONE
+/// cluster; a gap above `tau_in` refuses `SnapExceedsBackwardBudget`; a
+/// non-admissible set refuses `SnapClusterInadmissible`. Never a sequential
+/// pairwise snap.
+pub fn joint_snap_cluster(pairs: &[SnapPair], tau_in: f64, admissible: bool) -> SnapVerdict {
+    if pairs.is_empty() {
+        return SnapVerdict::NotRequired;
+    }
+    let mut eta_max = 0.0_f64;
+    for pair in pairs {
+        if pair.eta > tau_in {
+            // H-3: gap above the backward budget
+            return SnapVerdict::ExceedsBudget { eta: pair.eta };
+        }
+        if pair.eta > eta_max {
+            eta_max = pair.eta;
+        }
+    }
+    if eta_max <= 0.0 {
+        // H-3: an exact degeneracy is already exact; no promotion is charged
+        return SnapVerdict::NotRequired;
+    }
+    if !admissible {
+        return SnapVerdict::Inadmissible;
+    }
+    let mut members: Vec<usize> = Vec::with_capacity(pairs.len() * 2);
+    for pair in pairs {
+        members.push(pair.lhs);
+        members.push(pair.rhs);
+    }
+    members.sort_unstable();
+    members.dedup();
+    SnapVerdict::Snapped {
+        eta: eta_max,
+        members,
+    }
+}
+
+/// The material state (FS §13.1) across a fragment's carrier: `0` is void and
+/// any nonzero value is material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MaterialState {
+    /// The material state on the negative side of the carrier normal.
+    pub minus: u8,
+    /// The material state on the positive side of the carrier normal.
+    pub plus: u8,
+}
+
+/// FS §13.1 selection: keep a fragment iff `m_R⁻ != m_R⁺`, and orient it toward
+/// `m_R = 0`. Returns `Some(true)` when the stored orientation already points
+/// toward the void (`m_R⁺ = 0`), `Some(false)` when it must be inverted
+/// (`m_R⁻ = 0`), and `None` when the fragment is discarded
+/// (`m_R⁻ == m_R⁺`). This is the primitive the n-ary fuse (BC-070) reuses.
+pub fn material_state_keep(state: MaterialState) -> Option<bool> {
+    if state.minus == state.plus {
+        return None;
+    }
+    Some(state.plus == 0)
+}
+
+/// The decision inputs lifted from the C3 trace outcome for one spline pair.
+#[derive(Clone, Debug, Default)]
+pub struct SplineDecisionTrace {
+    /// The certified seeds (`CLS-SEED`; one per parity-graph component).
+    pub seeds: Vec<CertifiedSeed>,
+    /// The certified boxes the trace provides (interval separation). Empty
+    /// falls back to the per-seed transversal-minor test.
+    pub trace_boxes: Vec<SplineCertifiedBox>,
+    /// The contact order of each `Flip` adjacency, parallel to
+    /// [`FragmentMesh::adjacency`]. A missing entry defaults to a simple
+    /// transversal crossing (`Transversal { multiplicity: 1 }`).
+    pub contact_orders: Vec<ContactOrder>,
+    /// The joint snap constraint set (TAN-SNAP-001); empty means no snap.
+    pub snaps: Vec<SnapPair>,
+    /// Whether the joint snap gate admits the cluster (FS §5). Ignored when
+    /// `snaps` is empty.
+    pub snap_cluster_admissible: bool,
+}
+
+/// The flip bit of the `index`-th adjacency from the trace's contact order.
+fn adjacency_flip(mesh: &FragmentMesh, trace: &SplineDecisionTrace, index: usize) -> bool {
+    match mesh.adjacency.get(index).map(|adj| adj.parity) {
+        Some(AdjacencyParity::Flip) => trace
+            .contact_orders
+            .get(index)
+            .copied()
+            .unwrap_or(ContactOrder::Transversal { multiplicity: 1 })
+            .flips_membership(),
+        _ => false,
+    }
+}
+
+/// The location of the decision on the `index`-th fragment.
+fn fragment_decision_location(mesh: &FragmentMesh, index: usize, tol: f64) -> DecisionLocation {
+    let (side, face, at) = match mesh.fragments.get(index) {
+        Some(fragment) => {
+            let (side, face) = match fragment.origin {
+                FragmentOrigin::A { parent } => (OperandSide::A, parent as u32),
+                FragmentOrigin::B { parent } => (OperandSide::B, parent as u32),
+            };
+            (side, face, fragment_location_box(fragment, tol))
+        }
+        None => (OperandSide::A, 0u32, zero_param_box()),
+    };
+    DecisionLocation {
+        side,
+        face,
+        patch: index as u32,
+        at,
+    }
+}
+
+/// The parameter box of a fragment face, or the zero box when the boundary
+/// inversion cannot certify one.
+fn fragment_location_box(fragment: &Fragment, tol: f64) -> LocationBox {
+    match super::sweep_lift::face_parameter_box(&fragment.face, tol) {
+        Some(((u_lo, u_hi), (v_lo, v_hi))) => LocationBox::Param {
+            u: (u_lo, u_hi),
+            v: (v_lo, v_hi),
+        },
+        None => zero_param_box(),
+    }
+}
+
+/// The degenerate zero parameter box (a located decision with no certifiable
+/// box).
+fn zero_param_box() -> LocationBox {
+    LocationBox::Param {
+        u: (0.0, 0.0),
+        v: (0.0, 0.0),
+    }
+}
+
+/// A located refusal built from non-empty cause/resolution (spec §5: a refusal
+/// that cannot fill every field is a bug; the inputs here are constant and
+/// non-empty, so construction always succeeds).
+fn located_refusal(
+    property: PropertyId,
+    kind: RefusalKind,
+    where_: RefusalLocation,
+    magnitude: Option<f64>,
+    required: Option<f64>,
+    cause: &str,
+    resolution: &str,
+) -> LocatedRefusal {
+    match LocatedRefusal::new(
+        property,
+        kind.clone(),
+        where_,
+        magnitude,
+        required,
+        cause,
+        resolution,
+    ) {
+        Ok(refusal) => refusal,
+        Err(_) => LocatedRefusal {
+            property,
+            kind,
+            where_,
+            magnitude,
+            required,
+            cause: cause.to_string(),
+            resolution: resolution.to_string(),
+        },
+    }
+}
+
+/// The `NumericallyUnresolved` located refusal for a component with no
+/// admissible seed (preview tier: the typed refusal is the record).
+fn seed_unresolved_refusal(mesh: &FragmentMesh, index: usize, tol: f64) -> LocatedRefusal {
+    let location = fragment_decision_location(mesh, index, tol);
+    located_refusal(
+        PropertyId::P2,
+        RefusalKind::NumericallyUnresolved {
+            witness: NumericalWitness {
+                stage: "classify_spline_pair::seed".to_string(),
+                witness: "no admissible seed on the component".to_string(),
+            },
+        },
+        RefusalLocation {
+            side: location.side,
+            face: Some(location.face),
+            patch_pair: Some((index as u32, index as u32)),
+            at: location.at,
+        },
+        None,
+        None,
+        "no certified seed could be admitted for this parity-graph component",
+        "supply a certified seed box (interval separation) or the contact normals \
+         (transversal minor) from the trace",
+    )
+}
+
+/// The `Contradictory` located refusal naming the offending arc.
+fn contradictory_refusal(mesh: &FragmentMesh, adj: &FragmentAdjacency, tol: f64) -> LocatedRefusal {
+    let location = fragment_decision_location(mesh, adj.lhs, tol);
+    located_refusal(
+        PropertyId::P2,
+        RefusalKind::Contradictory {
+            witness: format!(
+                "classification cycle disagrees at arc {} -> {}",
+                adj.lhs, adj.rhs
+            ),
+        },
+        RefusalLocation {
+            side: location.side,
+            face: Some(location.face),
+            patch_pair: Some((adj.lhs as u32, adj.rhs as u32)),
+            at: location.at,
+        },
+        None,
+        None,
+        "two verified parity paths disagree on one fragment's membership",
+        "inspect the offending arc's contact order; a genuine cycle disagreement is \
+         an adjudication outcome, not a bug",
+    )
+}
+
+/// The `SnapExceedsBackwardBudget` located refusal with eta recorded.
+fn snap_budget_refusal(eta: f64, policy: &Policy) -> LocatedRefusal {
+    located_refusal(
+        PropertyId::P2,
+        RefusalKind::SnapExceedsBackwardBudget { eta },
+        RefusalLocation {
+            side: OperandSide::Output,
+            face: None,
+            patch_pair: None,
+            at: zero_param_box(),
+        },
+        Some(eta),
+        Some(policy.tau_in),
+        "a spline-pair snap gap exceeds tau_in",
+        "widen the policy tau_in (an owner decision) or resolve the pair numerically",
+    )
+}
+
+/// The `SnapClusterInadmissible` located refusal (the joint gate failed).
+fn snap_cluster_refusal(policy: &Policy) -> LocatedRefusal {
+    located_refusal(
+        PropertyId::P2,
+        RefusalKind::SnapClusterInadmissible,
+        RefusalLocation {
+            side: OperandSide::Output,
+            face: None,
+            patch_pair: None,
+            at: zero_param_box(),
+        },
+        None,
+        Some(policy.tau_in),
+        "the joint snap gate refused the cluster",
+        "fall back to the numeric path; never snap partially (spec 2A.5.3)",
+    )
+}
+
+/// The BC-060 spline-pair decision route.
+///
+/// FS §12 classification over a split fragment mesh, with every P2 decision
+/// graded into the C1 ledger:
+///
+/// - one certified seed per parity-graph component, consumed from the C3 trace
+///   outcome and admitted by interval separation (or the transversal-minor
+///   test); a component with no admissible seed refuses `NumericallyUnresolved`
+///   located;
+/// - bits propagated across the adjacency graph with the FS §12 flip parity (a
+///   contact arc flips iff the contact order is odd, so a tangential arc never
+///   flips);
+/// - every non-tree edge verified; a disagreement refuses `Contradictory`
+///   naming the arc;
+/// - a near-degenerate contact within `tau_in` snaps as ONE joint cluster
+///   (`Snapped`); a gap above `tau_in` refuses `SnapExceedsBackwardBudget`; a
+///   failed joint gate refuses `SnapClusterInadmissible`;
+/// - each fragment's membership and each arc's parity is recorded as a
+///   `DecisionRecord` (certified seed, snapped cluster, or float-decided
+///   propagation), each located.
+pub fn classify_spline_pair(
+    mesh: &FragmentMesh,
+    trace: &SplineDecisionTrace,
+    policy: &Policy,
+    tol: f64,
+) -> Result<Delivered<FragmentClassification>, LocatedRefusal> {
+    // 1. The joint snap gate (TAN-SNAP-001, FS §5) precedes the decisions.
+    let snap_eta =
+        match joint_snap_cluster(&trace.snaps, policy.tau_in, trace.snap_cluster_admissible) {
+            SnapVerdict::NotRequired => None,
+            SnapVerdict::Snapped { eta, .. } => Some(eta),
+            SnapVerdict::ExceedsBudget { eta } => {
+                return Err(snap_budget_refusal(eta, policy));
+            }
+            SnapVerdict::Inadmissible => {
+                return Err(snap_cluster_refusal(policy));
+            }
+        };
+
+    let n = mesh.fragments.len();
+    let adjacency = build_adjacency_list(mesh);
+    let components = connected_components(&adjacency, n);
+
+    // The per-neighbor FS §12 flip bits, from the trace's contact orders.
+    let mut flip_adjacency: Vec<Vec<(usize, bool)>> = (0..n).map(|_| Vec::new()).collect();
+    for (index, adj) in mesh.adjacency.iter().enumerate() {
+        let flips = adjacency_flip(mesh, trace, index);
+        if let Some(list) = flip_adjacency.get_mut(adj.lhs) {
+            list.push((adj.rhs, flips));
+        }
+        if let Some(list) = flip_adjacency.get_mut(adj.rhs) {
+            list.push((adj.lhs, flips));
+        }
+    }
+
+    // 2. One certified seed per component, admitted by interval separation or
+    // the transversal minor; propagate from it.
+    let mut bits: Vec<Option<bool>> = vec![None; n];
+    let mut seed_cert: Vec<Option<SeedCertificate>> = vec![None; n];
+    let mut is_seed: Vec<bool> = vec![false; n];
+
+    for comp in &components {
+        let mut chosen: Option<(usize, bool, SeedCertificate)> = None;
+        for seed in &trace.seeds {
+            if !comp.contains(&seed.fragment) {
+                continue;
+            }
+            if let Some(cert) = seed_admissibility(seed, &trace.trace_boxes) {
+                chosen = Some((seed.fragment, seed.bit, cert));
+                break;
+            }
+        }
+        let Some((seed_frag, seed_bit, cert)) = chosen else {
+            let first = comp.first().copied().unwrap_or(0);
+            return Err(seed_unresolved_refusal(mesh, first, tol));
+        };
+        if let Some(slot) = bits.get_mut(seed_frag) {
+            *slot = Some(seed_bit);
+        }
+        if let Some(slot) = seed_cert.get_mut(seed_frag) {
+            *slot = Some(cert);
+        }
+        if let Some(slot) = is_seed.get_mut(seed_frag) {
+            *slot = true;
+        }
+
+        let mut stack: Vec<usize> = vec![seed_frag];
+        while let Some(u) = stack.pop() {
+            let u_bit = match bits.get(u).copied().flatten() {
+                Some(bit) => bit,
+                None => continue,
+            };
+            let neighbors = match flip_adjacency.get(u) {
+                Some(neighbors) => neighbors.clone(),
+                None => continue,
+            };
+            for (v, flips) in neighbors {
+                if matches!(bits.get(v).copied(), Some(None)) {
+                    let v_bit = u_bit ^ flips;
+                    if let Some(slot) = bits.get_mut(v) {
+                        *slot = Some(v_bit);
+                    }
+                    stack.push(v);
+                }
+            }
+        }
+    }
+
+    // 3. Verify EVERY adjacency edge (tree edges included); the first violation
+    // in `mesh.adjacency` order refuses, naming the arc.
+    for (index, adj) in mesh.adjacency.iter().enumerate() {
+        let flips = adjacency_flip(mesh, trace, index);
+        let lhs_bit = bits.get(adj.lhs).copied().flatten();
+        let rhs_bit = bits.get(adj.rhs).copied().flatten();
+        let implied_rhs = lhs_bit.map(|bit| bit ^ flips);
+        let consistent = match (rhs_bit, implied_rhs) {
+            (Some(rhs), Some(implied)) => rhs == implied,
+            _ => true,
+        };
+        if !consistent {
+            return Err(contradictory_refusal(mesh, adj, tol));
+        }
+    }
+
+    let inside_other: Vec<bool> = bits.iter().map(|bit| bit.unwrap_or(false)).collect();
+
+    // 4. Grade every decision into the C1 ledger.
+    let mut decisions: Vec<DecisionRecord> = Vec::with_capacity(n + mesh.adjacency.len());
+    for index in 0..n {
+        let location = fragment_decision_location(mesh, index, tol);
+        let (grade, margin) = if let Some(eta) = snap_eta {
+            (P2Grade::Snapped { eta }, None)
+        } else if is_seed.get(index).copied().unwrap_or(false) {
+            match seed_cert.get(index).copied().flatten() {
+                Some(SeedCertificate::IntervalSeparated { margin }) => {
+                    (P2Grade::Certified, Some(margin))
+                }
+                Some(SeedCertificate::TransversalMinor { minor }) => {
+                    (P2Grade::Certified, Some(minor))
+                }
+                None => (P2Grade::FloatDecided, None),
+            }
+        } else {
+            (P2Grade::FloatDecided, None)
+        };
+        decisions.push(DecisionRecord {
+            location,
+            grade,
+            margin,
+        });
+    }
+    for (index, adj) in mesh.adjacency.iter().enumerate() {
+        let location = fragment_decision_location(mesh, adj.lhs, tol);
+        let order = trace
+            .contact_orders
+            .get(index)
+            .copied()
+            .unwrap_or(ContactOrder::Transversal { multiplicity: 1 });
+        let (grade, margin) = match snap_eta {
+            Some(eta) => (P2Grade::Snapped { eta }, None),
+            None => (P2Grade::Certified, Some(order.certified_margin())),
+        };
+        decisions.push(DecisionRecord {
+            location,
+            grade,
+            margin,
+        });
+    }
+
+    let properties: [PropertyRecord; 5] = [
+        PropertyRecord {
+            property: PropertyId::P1,
+            status: PropertyStatus::NotChecked,
+            magnitude: None,
+            budget: None,
+        },
+        PropertyRecord {
+            property: PropertyId::P2,
+            status: PropertyStatus::Certified,
+            magnitude: None,
+            budget: Some(policy.tau_in),
+        },
+        PropertyRecord {
+            property: PropertyId::P3,
+            status: PropertyStatus::NotChecked,
+            magnitude: None,
+            budget: Some(policy.tau_rep),
+        },
+        PropertyRecord {
+            property: PropertyId::P4,
+            status: PropertyStatus::Reported,
+            magnitude: None,
+            budget: None,
+        },
+        PropertyRecord {
+            property: PropertyId::P5,
+            status: PropertyStatus::NotChecked,
+            magnitude: None,
+            budget: Some(policy.tau_col),
+        },
+    ];
+
+    Ok(Delivered {
+        value: FragmentClassification { inside_other },
+        ledger: PropertyLedger {
+            properties,
+            decisions,
+            tau_in_charged: snap_eta.unwrap_or(0.0),
+            chain_steps: Vec::new(),
+            tau_rep_achieved: None,
+            isotopy_discharged: false,
+        },
+    })
 }
 
 #[cfg(test)]

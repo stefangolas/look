@@ -2381,6 +2381,7 @@ dependencies = [
  "rustc-hash 2.1.3",
  "serde_json",
  "truck-base",
+ "truck-epistemics",
  "truck-evidence",
  "truck-geometry",
  "truck-geotrait",
