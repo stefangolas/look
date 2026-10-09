@@ -457,6 +457,13 @@ produces, transforms, or consumes a boolean `Outcome`, wherever it lives**
 (kernel, bridge, binding marshaling, door mapping, census verdict) — and no
 other refusal site. Otherwise honest `LocatedRefusal`s get re-collapsed at
 the boundary and the borrowed-label failure recurs one layer out.
+**Amended 2026-10-09 (BC-060 SPEC_GAP):** the ONE additive manifest edge
+`truck-shapeops -> truck-epistemics` is sanctioned (the C2/C3 precedent;
+acyclic — truck-epistemics names no geometry type). The classifier
+*consumes* the C1 vocabulary (grades, DecisionRecord, PropertyLedger,
+Policy.tau_in, RefusalKind); the boundary discipline forbids re-collapsing
+that consumption at a crate seam. Added once, one line, never extended
+without a spec amendment.
 
 ## 6. The critical path
 
