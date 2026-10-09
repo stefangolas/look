@@ -16521,3 +16521,50 @@ MAIN_SESSION_ACTIVE absent.
   is LP-ADM-2E (slot 1), needing a human ruling.
 - Leaving: HEAD e86d952c + this bookkeeping commit; 0 live workers; 0
   dispatches; heartbeat pid 6840; disk 4.38 GB / RAM 4.04 GB free.
+
+## [operator 2026-10-09T12:55Z] cycle report (12th consecutive no-landing cycle)
+
+Board: 11 slots (0 running, 7 free); 0 landable; heartbeat 1 (pid 6840);
+watchdog 2 (pids 32276 -> 29424, one logical launcher+child); cargoq UP
+(`/ping` queued 0, running false); disk C: 4.36 GB free (CRITICAL, <15 GB
+floor); RAM 4.0 GB free (>3 GB). HEAD addac1bd.
+- LAND (step 2): none. Independent re-verification via
+  `git merge-base --is-ancestor`: BC-040 (be2f910d), LP-AUDIT-LIFT-1 (18156c57),
+  LP-AUDIT-DOOR-1 (f7a74185) are all ancestors of HEAD; BC-SHIM-1 (bf50b736) is
+  a duplicate carrier (3cbcb728 = the landed one, ancestor; registry
+  DONE/LANDED); BC-020/030 RESULT SPEC_GAP (not DONE -> no-land); LP-ADM-2E
+  (cac34831) RESULT done but scoped done-when checks never run + ~9-day-stale
+  base -> no-land, carried. No non-DONE/non-SPEC_GAP RESULT among FINISHED slots.
+- UNBLOCK (step 3): none. 0 live workers. Slot 4 DEAD (pid 27412 not alive;
+  registry SUPERSEDED). Slots 7/8/9 IDLE terminal (registry LP-FLUX-CAND-1
+  DONE/LANDED, LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE/LANDED) - no
+  reset/redispatch (would re-run landed/superseded work).
+- REGISTRY (step 4): no BLOCKED->READY flip. 45 BLOCKED; ~25 with non-empty deps
+  all landed but all owner-held/booked/superseded (LP-CW1/W2/W3 constructs
+  owner-HELD 2026-09-19; TOPO-2/6 + TOPO-LOCAL-M1 BOOKED-BLOCKED; RT-1/2 +
+  MONO-10 UNAUTHORED; RDEF-M4 + BG-CK-SPLINE-CENSUS gated; the rest are deps==[]
+  rows blocked for non-dep reasons). `check_registry` 628 good / 0 bad.
+  `packet_lint` clean on BC-010/020/030/040 (exit 0). `gen_packet --check BC-010`
+  fails A5 (H-8; LOOK_NEVER_REFUSE lives in corpus/ttc/door.py, not
+  loop/scripts/census_row_driver.py) - carried semantic re-scope; BC-020/030/040
+  checks hold.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0** (11
+  slots, 0 running, 7 free; BC-010 anchor-refused at the dispatcher's gate
+  "MISMATCH A5: floor 1, tree has 0"; 8 slot-assigned old-program rows
+  blocked-on-needs; BC-020/030 held by their FINISHED slots 10/2 SPEC_GAP
+  residue). No warm-build failures (no exit 101 / 0xc0000409). cargoq idle.
+- STATE (step 6): REPLACED the [operator 2026-10-09T12:27Z] volatile block with
+  this cycle's measured [operator 2026-10-09T12:55Z] block (HEAD addac1bd; disk
+  4.36 GB). Traps/history sections untouched.
+- REPORT (step 7): this entry + the 12:55Z escalation entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl, LEDGER.jsonl,
+  loop/results/, slot worktrees, target-shared, the janitor/target trim (not on
+  the operator MAY list), heartbeat/watchdog/cargoq scripts, AWAY_MODE, or the
+  pre-existing uncommitted working-tree edits. Committed only the three
+  allowlisted loop deliverables.
+- ESCALATIONS: NEW item filed - the uncommitted owner work in the MAIN worktree
+  (AGENTS.md, Cargo.toml, loop/OPERATOR_CHARTER.md, loop/ORCHESTRATOR.md,
+  loop/dispatch_ready.py; the in-session-edit-exception harness) is in no commit
+  while MAIN_SESSION_ACTIVE is absent -> at risk of loss. All else carried.
+- Leaving: HEAD addac1bd + this bookkeeping commit; 0 live workers; 0 dispatches;
+  heartbeat pid 6840; disk 4.36 GB / RAM 4.0 GB free.

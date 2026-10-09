@@ -5383,3 +5383,40 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
     WITNESSES-REGION-FLUX (slot 1, RESULT done but registry READY + ~9-day-stale
     branch; human ruling); BC-SHIM-1 slot-0 duplicate residue (bf50b736; registry
     DONE/LANDED 3cbcb728).
+
+## [operator 2026-10-09T12:55Z] cycle escalations (12th consecutive no-landing cycle)
+
+(1) DISK still CRITICAL - 4.36 GB free C: (flat vs 4.38 GB one cycle ago). ~10.6
+    GB BELOW the 15 GB floor and only ~1.4 GB above cargoq's MIN_FREE_GB=3.0 job
+    guard; any warm build/check can cross the guard and stall dispatch and
+    scoped checks. cargoq IS idle now (running false) and no
+    worker/supervisor/census process is running. Named reclaim: loop/target-shared
+    debug/incremental ("the disk whale"); trim is safe ONLY when cargoq is idle -
+    but target trimming is NOT on the operator MAY list. Human action: reclaim
+    target-shared or widen C:. START FROM loop/target-shared and
+    loop/cargoq/server.py MIN_FREE_GB.
+(2) NEW - UNCOMMITTED OWNER WORK AT RISK in the MAIN worktree. `git status`
+    shows ` M AGENTS.md`, ` M Cargo.toml`, ` M loop/OPERATOR_CHARTER.md`,
+    ` M loop/ORCHESTRATOR.md`, ` M loop/dispatch_ready.py` (mtime 2026-10-09
+    01:33-01:34 local), while MAIN_SESSION_ACTIVE is absent and HEAD contains
+    none of them (`git show HEAD:AGENTS.md` has 0 IN_SESSION_EDITS hits). This is
+    the 2026-10-09 in-session-edit-exception harness (dispatch_ready's
+    `in_session_scope`/`in_session_clash` + the charter/AGENTS exception text);
+    it lives ONLY in the working tree and would be lost by any checkout/reset/
+    hard clean. The operator may not commit outside its three-file allowlist.
+    Human/main session: commit these files (a single harness commit) so the
+    mechanism is durable. START FROM `git status`; `git diff -- loop/dispatch_ready.py`.
+(3) LP-ADM-2E-WITNESSES-REGION-FLUX (slot 1) - the only non-merged FINISHED-DONE
+    work. RESULT status=done (wt root) but its scoped done-when checks were NEVER
+    run, the registry row is READY (not DONE), and the branch tip cac34831 is
+    2026-09-30 (~9 days stale; 226 commits behind per the 05:10Z entry). Merging
+    without the scoped checks passing would violate the hard limit. Human ruling
+    needed: run the scoped checks at merged HEAD and land, or withdraw/rebranch.
+    START FROM loop/slots/1/wt/RESULT.json and packet LP-ADM-2E-WITNESSES-REGION-FLUX.
+(4) carried, unchanged (no new judgment item): BC-020 SPEC_GAP (slot 10) + BC-030
+    SPEC_GAP (slot 2) - both stopped before any code change on the frozen
+    BC-SHIM-1 SplineSsiEntry seam (spline x analytic) vs the required spline x
+    spline tracer; BC-020 additionally needs an unfrozen spline carrier whose
+    enum ripple exceeds write_allow; BC-010 anchor A5 re-scope (LOOK_NEVER_REFUSE
+    not in census_row_driver.py; H-8 described-structure-gone); BC-SHIM-1 slot-0
+    duplicate residue (bf50b736; registry DONE/LANDED 3cbcb728).
