@@ -12,6 +12,43 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
+## [operator 2026-10-09T05:38Z] — cycle status (measured)
+
+Board: heartbeat 1 (pid 6840), watchdog 2 (pids 32276/29424; lock 29424 —
+advisory duplicate, not killed per charter), cargoq UP (`/ping` ok), disk
+18.4 GB free, RAM 5.0 GB free. HEAD now `ee6965ef` on integration/kernel-bg
+(cycle started at 13b27d52).
+
+- LANDED this cycle (AWAY_MODE full adjudication; merged-HEAD scoped checks
+  green): **BC-SHIM-2** (harness shim; 4b977f0d → merge `e0be5a3c`;
+  py_compile + unit smoke 17/17) and **BC-SHIM-1** (truck-epistemics contract
+  crate; daed15af → merge `3cbcb728`; `cargo check -p truck-epistemics
+  --locked --all-targets` exit 0, shim_contract 15/15). Ledger ACCEPTED rows,
+  registry rows DONE + LANDED note, results filed, bookkeeping commit
+  `ee6965ef`. A pre-existing untracked `[profile.profiled]` block in Cargo.toml
+  blocked the SHIM-1 merge; stashed, merged, restored (still uncommitted, not
+  mine).
+- UNBLOCKED + DISPATCHED: BC-010/020/030/040 needs now met. **BC-020** →
+  slot 10, **BC-030** → slot 2, both at base ee6965e. **BC-040** held on the
+  bd_bridge.rs write-set clash with BC-030 (correct serialization).
+- HELD / ESCALATED: **BC-010** fails `gen_packet --check`: anchor A5 greps
+  `loop/scripts/census_row_driver.py` for `LOOK_NEVER_REFUSE` (0 hits) — the
+  structure lives in `corpus/ttc/door.py` (2 hits), which is not in the
+  packet's read_allow. Packet re-scope needed (see OPERATOR_ESCALATIONS).
+- NOT landed (carried, unchanged): **LP-ADM-2E-WITNESSES-REGION-FLUX** (slot 1)
+  — RESULT `done` but commit cac34831 is 226+ commits behind and never
+  compiled; suspended-program artifact. Human ruling required.
+- RACE (self-correcting, logged): the heartbeat re-dispatched **BC-SHIM-1**
+  (slot 0) after the merge but before the registry flip; that redundant worker
+  is live and was LEFT RUNNING (charter bars killing a live worker).
+- Left alone (terminal residues): slots 4/7/8/9 — old-program IDLE/DEAD
+  (TOPO-A12-ROLLE SUPERSEDED, pid 27412 dead; LP-FLUX-CAND-1 /
+  LP-MONO-BUDGET-1 / LP-L3-SIGN-TEST already merged). Redispatch would re-run
+  superseded work.
+- Carried (semantic): the anchor-failers (FHC-G16, LP-PAR-2, LP-GATE-S1,
+  RG-23, RG-9, CORPUS-WAVE-3) and the 45 BLOCKED old-program rows (suspended
+  program; deliberately not flipped).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

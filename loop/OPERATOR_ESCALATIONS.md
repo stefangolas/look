@@ -4887,3 +4887,230 @@ CYCLE 22 (operator 2026-10-01T03:26Z) - re-verified + one new RED:
   stale residue. Rows are already landed/merged, so re-dispatch would be
   wrong; left alone. START FROM: `python loop/dispatch_ready.py
   --max-workers=4`; loop/slots/8/cargoq-wait.json (stale, 9/29).
+- LP-H7-RENDER-1 (NEW, cycle 24): RESULT status "done", commit 14b4b831
+  unmerged, design-class NO-LAND. A required done-when check is not green: the
+  full `cargo qtest` never exits 0 (disk/linking exhaustion; 16 pre-existing
+  CAD/Python deviation_uncertified binaries) and the packet's end-to-end
+  production E4 flow fixture is absent (trace_exit_route is cfg(not(test)));
+  the post-adjustment `--all-targets` check was blocked by ENOSPC. Needs a
+  human decision: re-run the done-when scoped checks at merged HEAD (with disk
+  headroom) and rule the pre-existing failures acceptable, or re-scope the
+  missing end-to-end fixture. START FROM: loop/slots/10/wt/RESULT.json;
+  `git merge-tree --write-tree HEAD packet/LP-H7-RENDER-1`.
+- LOOP DISPATCH-STALLED (NEW, cycle 24): the Tier-1 wave cannot dispatch until
+  the three finished RESULTs are adjudicated - LP-FLUX-ARM-2 and LP-AGG-1 need
+  LP-H7-RENDER-1 to land; LP-ENV-1 and LP-PAR-FUNNEL-1 need LP-SEED-CLOSE-1 to
+  land. All three are design-class no-land (SEED-CLOSE-1 contradicted premise;
+  ADM-2E unverified done-when; H7 partial qtest). No operator action can
+  advance the loop. START FROM: `python loop/dispatch_ready.py
+  --max-workers=4`; loop/STATE.md cycle-24 block.
+- CYCLE 25 (2026-10-01T09:27Z), all CARRIED from cycle 24 - no operator action
+  can advance the loop: (1) LP-SEED-CLOSE-1 no-land - its own pass criterion
+  is unachievable under its premise (packet semantic fault; packet .md line
+  83-89 vs census); (2) LP-H7-RENDER-1 no-land - partial qtest + no
+  end-to-end E4 fixture; (3) LP-ADM-2E no-land - unverified done-when; (4) the
+  Tier-1 wave (LP-FLUX-ARM-2/LP-ENV-1/LP-PAR-FUNNEL-1/LP-AGG-1) is
+  dispatch-blocked behind those three. Additionally CARRIED: anchor-failers
+  RG-23/RG-9/FHC-G16/CORPUS-WAVE-3/LP-PAR-2/LP-GATE-S1 (semantic/re-scope; the
+  anchor ritual would edit PACKETS.jsonl, outside the operator allowlist);
+  stale-READY 7-id chain; reset-refused slots 5/8 (stale cargoq-wait.json in
+  slots 1/7/8); and DISK C: 2.93 GiB free, far below the 15 GB goal (now
+  reclaimable - no live worker: `python loop/janitor.py ensure --need 15`).
+  START FROM: loop/slots/0/wt/RESULT.json; loop/slots/10/wt/RESULT.json;
+  loop/packets/LP-SEED-CLOSE-1.md; `python loop/dispatch_ready.py
+  --max-workers=4`; loop/STATE.md cycle-25 block.
+- CYCLE 26 (2026-10-01T10:09Z), all CARRIED unchanged from cycles 24-25 - no
+  operator action can advance the loop: (1) LP-SEED-CLOSE-1 no-land - its own
+  pass criterion is unachievable under its premise (packet semantic fault);
+  (2) LP-H7-RENDER-1 no-land - partial qtest + no end-to-end E4 fixture;
+  (3) LP-ADM-2E no-land - unverified done-when; (4) the Tier-1 wave
+  (LP-FLUX-ARM-2/LP-ENV-1/LP-PAR-FUNNEL-1/LP-AGG-1) dispatch-blocked behind
+  those three; (5) anchor-failers RG-23/RG-9/FHC-G16/CORPUS-WAVE-3/LP-PAR-2/
+  LP-GATE-S1 (semantic/re-scope; anchor ritual would edit PACKETS.jsonl,
+  outside the operator allowlist); (6) stale-READY 7-id chain; (7)
+  reset-refused slots 5/8 (stale cargoq-wait.json); (8) DISK C: 2.93 GiB free,
+  far below the 15 GB goal, now reclaimable (no live worker): `python
+  loop/janitor.py ensure --need 15`. START FROM: loop/STATE.md cycle-26 block;
+  `python loop/dispatch_ready.py --max-workers=4`.
+- CYCLE 27 (2026-10-01T12:49Z), all CARRIED unchanged from cycles 24-26 - no
+  operator action can advance the loop: (1) LP-SEED-CLOSE-1 no-land - its own
+  pass criterion is unachievable under its premise (packet semantic fault);
+  (2) LP-H7-RENDER-1 no-land - partial qtest + no end-to-end E4 fixture;
+  (3) LP-ADM-2E no-land - unverified done-when; (4) the Tier-1 wave
+  (LP-FLUX-ARM-2/LP-ENV-1/LP-PAR-FUNNEL-1/LP-AGG-1) dispatch-blocked behind
+  those three; (5) anchor-failers RG-23/RG-9/FHC-G16/CORPUS-WAVE-3/LP-PAR-2/
+  LP-GATE-S1 (semantic/re-scope; anchor ritual would edit PACKETS.jsonl,
+  outside the operator allowlist); (6) stale-READY 7-id chain; (7)
+  reset-refused slots 5/8 (stale cargoq-wait.json); (8) NEW: DISK is no longer
+  a blocker - C: recovered to 25.87 GiB free, above the 15 GB goal (the old
+  disk escalation is RESOLVED); the live constraint is the cargoq RAM floor
+  (free RAM 2.03 GiB < 3.0 GB), which HOLDS all cargo jobs - a human should
+  free RAM (close resident desktop apps / the 4 held cargoq fmt clients) before
+  any adjudication build. START FROM: loop/STATE.md cycle-27 block;
+  `python loop/dispatch_ready.py --max-workers=4`.
+- CYCLE 28 (2026-10-01T13:28Z), all CARRIED unchanged from cycles 24-27 - no
+  operator action can advance the loop: (1) LP-SEED-CLOSE-1 no-land - its own
+  pass criterion is unachievable under its premise (packet semantic fault); its
+  required suite did pass at the worktree (lp_seed_close1 exit 0, 09:19), so
+  the block is the design ruling, not a check; (2) LP-H7-RENDER-1 no-land -
+  partial qtest + no end-to-end E4 fixture; (3) LP-ADM-2E no-land - unverified
+  done-when; (4) the Tier-1 wave (LP-FLUX-ARM-2/LP-ENV-1/LP-PAR-FUNNEL-1/
+  LP-AGG-1) dispatch-blocked behind those three; (5) anchor-failers
+  RG-23/RG-9/FHC-G16/CORPUS-WAVE-3/LP-PAR-2/LP-GATE-S1 (semantic/re-scope;
+  anchor ritual would edit PACKETS.jsonl, outside the operator allowlist);
+  (6) stale-READY 7-id chain; (7) reset-refused slots 5/8 (no worktree); (8)
+  the live constraint is the cargoq RAM floor (free RAM 1.7 GiB < 3.0 GB),
+  which HOLDS all cargo jobs - a human should free RAM (close resident desktop
+  apps / the queued cargoq clients) before any adjudication build. Disk is
+  healthy (C: 17.4 GiB free). START FROM: loop/STATE.md cycle-28 block;
+  loop/slots/0/wt/RESULT.json; loop/slots/10/wt/RESULT.json;
+  loop/packets/LP-SEED-CLOSE-1.md; `python loop/dispatch_ready.py
+  --max-workers=4`.
+
+- CYCLE 29 (2026-10-01T14:10Z) - NEW: the main session merged LP-SEED-CLOSE-1
+  (09d462f8, 09:34 local) and LP-H7-RENDER-1 (b6e5330b, 09:53 local) into
+  integration/kernel-bg (HEAD b6e5330b), but the landings are UNBOOKKEPT and
+  their merged-HEAD check is not green. Evidence: PACKETS.jsonl rows both still
+  status READY (no LANDED note); Select-String LEDGER.jsonl for either id =
+  none; loop/results/LP-SEED-CLOSE-1.json and LP-H7-RENDER-1.json do not exist;
+  `cargo check -p truck123d --locked --all-targets` (the merged-HEAD
+  integration check, cwd slots/10/wt) launched 09:53:59 is HELD by cargoq on
+  the RAM floor (free RAM 1.72 GB < 3.0; h7_integration_check.log empty).
+  WORKER-BATTERY EVIDENCE (branch tips, green): loop/close1_battery.log
+  lp_seed_close1 92/0; loop/h7_battery.log lp_h7_render1 91/0 + lp_trace_seed1
+  7/0; server.log shows fmt exit 0 and check --all-targets exit 0 at slots 0/10
+  (08:52-09:01). CONSEQUENCE: because dispatch_ready.py's landed() gates on
+  status=="done"/LANDED note, the Tier-1 wave stays DISPATCH-BLOCKED
+  (LP-FLUX-ARM-2 + LP-AGG-1 -> LP-H7-RENDER-1; LP-ENV-1 + LP-PAR-FUNNEL-1 ->
+  LP-SEED-CLOSE-1); dispatch `--max-workers=4` = 0. WHAT A HUMAN SHOULD DO:
+  free RAM above 3 GB so cargoq runs the held merged-HEAD check; if green, file
+  loop/results/LP-SEED-CLOSE-1.json and LP-H7-RENDER-1.json (from the slot
+  worktree RESULTs; both status "done"), append the two LEDGER.jsonl rows, flip
+  both PACKETS.jsonl rows to DONE with a LANDED <merge-sha> note, and release
+  the two dispatch claims. START FROM: loop/STATE.md cycle-29 block;
+  loop/slots/0/wt/RESULT.json; loop/slots/10/wt/RESULT.json;
+  loop/cargoq/server.log; `python loop/dispatch_ready.py --max-workers=4`.
+  Note LP-SEED-CLOSE-1's RESULT records an honest_deviation (its headline
+  census 84 -> ~0 is unachievable under its certified-disjoint precondition);
+  the main session already accepted this by merging (see the 09d462f8 message).
+- CYCLE 29 CARRIED unchanged: (1) LP-ADM-2E no-land - done-when UNMET;
+  (2) anchor-failers RG-23/RG-9/FHC-G16/CORPUS-WAVE-3/LP-PAR-2/LP-GATE-S1;
+  (3) stale-READY dependency chain (LP-GATE-DIAG-1/LP-SEED-DIAG-*/...);
+  (4) reset-refused slots 5/8 (no worktree); (5) the cargoq RAM floor holds all
+  cargo jobs (free RAM ~1.5 GB < 3.0) - a human should free RAM.
+
+- CYCLE 30 (2026-10-01T14:44Z) - UPDATE to the cycle-29 landing escalation: the
+  blocker "merged-HEAD check not green" is RESOLVED. The main session's
+  integration check `cargo check -p truck123d --locked --all-targets` (cwd
+  C:\Users\stefa\look, at HEAD b6e5330b) COMPLETED exit 0 at 10:34:37
+  (loop/h7_integration_check.log, last line "Finished `dev` profile ... in
+  10m 17s"), and both worker batteries are green (close1_battery.log
+  lp_seed_close1 92/0; h7_battery.log lp_h7_render1 91/0 + lp_trace_seed1 7/0).
+  The ONLY remaining blocker is the UNBOOKKEPT landings. The operator did NOT
+  complete them: (a) the bookkeeping edits (PACKETS.jsonl, LEDGER.jsonl,
+  loop/results/) are outside the operator three-file allowlist - step-2
+  bookkeeping is tied to a landing the operator itself performs, and the
+  AWAY_MODE skipped-commit extension does not apply because commits 8cb432e8
+  (SEED-CLOSE-1) and 14b4b831 (H7-RENDER-1) already exist; (b) the MAIN SESSION
+  IS LIVE (opencode pid 13368 from 09-30 21:19; it launched the check at 10:24)
+  and owns this adjudication - the operator must not race it. WHAT A HUMAN / THE
+  MAIN SESSION SHOULD DO: file loop/results/LP-SEED-CLOSE-1.json and
+  LP-H7-RENDER-1.json (from loop/slots/0/wt/RESULT.json and
+  loop/slots/10/wt/RESULT.json, both status "done"), append the two LEDGER.jsonl
+  rows, flip both PACKETS.jsonl rows to DONE with a LANDED <merge-sha> note
+  (SEED-CLOSE-1 -> 09d462f8; H7-RENDER-1 -> b6e5330b), and release the two
+  dispatch claims; the Tier-1 wave (ARM-2/ENV-1/PAR-FUNNEL-1/AGG-1) then
+  unblocks. START FROM: loop/STATE.md cycle-30 block; loop/cargoq/server.log;
+  loop/h7_integration_check.log; `python loop/dispatch_ready.py --max-workers=4`.
+- CYCLE 30 CARRIED / NEW: (1) HEALTH DEGRADED - Disk C: free 14.06 GB (<15 GB
+  goal) and RAM free 1.33 GB (< the cargoq 3.0 GB floor, so all cargo jobs are
+  HELD); a human should free RAM and disk before any adjudication build. (2) 41
+  PACKETS.jsonl rows are status BLOCKED with `needs`+`depends_on` all landed;
+  flipping them READY is a registry edit outside the operator allowlist and is
+  risky with a live main session (they are long-dormant TOPO/CW1/W2/W3/TTC/BG-*
+  rows, likely owner-held) -> the orchestrator should retire or flip them.
+  (3) Slots 2-9 IDLE terminal hold WITHDRAWN/SUPERSEDED/DONE/stale-READY
+  packets; no reset/redispatch performed (would re-run landed or superseded
+  work) -> the orchestrator should retire the stale slots. (4) anchor-failers
+  unchanged: RG-23/RG-9/FHC-G16 (A1 71 vs 48, A2 2 vs 1)/CORPUS-WAVE-3
+  (md absent)/LP-PAR-2/LP-GATE-S1 (structure gone -> re-scope). (5) LP-ADM-2E
+  no-land unchanged (commit cac34831 not an ancestor; done-when UNMET).
+  (6) watchdog DOWN (known per AWAY_MODE 2026-09-29) - the janitor's live-slot
+  guard is BLIND; harmless with 0 workers live this cycle.
+- CYCLE 31 (2026-10-01T15:13Z) - SUBSTRATE RED + dispatcher appears DOWN, and
+  the Tier-1 wave that just unblocked cannot dispatch. (1) `curl
+  http://127.0.0.1:8231/ping` FAILED (connection refused; netstat shows no
+  listener on 8231; no python cargoq/server process). The heartbeat is alive
+  (pid 35404) but the dispatcher/cargoq is DOWN -> fresh-process dispatch and
+  warm builds are impossible until it is back. HUMAN/ORCHESTRATOR: restart the
+  dispatcher/cargoq (START FROM loop/cargoq/server.py; tail
+  loop/cargoq/server.log - last line 10:34:37) and the ping endpoint. (2) HEALTH
+  RED: RAM free 1.60 GB (< cargoq 3.0 GB floor) and disk C: free 9.03 GB
+  (<15 GB goal); one PowerShell invocation died with 0x800705AF (paging). Free
+  RAM above 3 GB and disk above 15 GB before adjudicating/landing. (3)
+  dispatch_ready.py --max-workers=4 TIMED OUT (>120 s) on the RAM floor after
+  re-forking slot 0 to branch packet/LP-FLUX-ARM-2 (base, no work); the stale
+  claim was released and run_packet reset-only reports slot 0 clean - but the
+  stray slot-0 branch left by the interrupted dispatch should be inspected
+  before ARM-2 is dispatched (the detached/branch-held-HEAD class). (4) LP-ADM-2E
+  no-land unchanged (cac34831 not an ancestor; done-when UNMET; design-class) -
+  still needs a human done-when ruling. (5) CARRIED: 45 BLOCKED rows with
+  needs+depends_on landed (registry flip outside the operator allowlist), stale
+  slots 2-9, and the anchor-failers RG-23/RG-9/FHC-G16/CORPUS-WAVE-3/LP-PAR-2/
+  LP-GATE-S1. NOTE: the two cycle-30 landings ARE now fully bookkept (main
+  session commit 72bf324b at 11:05:52 local; results + LEDGER + registry DONE)
+  and the Tier-1 wave is dispatch-ready once the substrate is back.
+
+## [operator 2026-10-01T15:44Z] CYCLE 32 - substrate RECOVERED but HEALTH RED (RAM 0.92 GB) blocks all landing verification; LP-ADM-2E still no-land
+
+(1) HEALTH RED CARRIED, now the binding constraint: RAM free 0.92 GB (< cargoq
+    3.0 GB floor, so every cargo job is HELD and NO scoped check / merge
+    verification can run) and disk C: 11.1 GB (<15 GB goal; above the 8 GB
+    new_slot floor). A human/orchestrator should free RAM (>3 GB) and disk
+    (>15 GB) before any landing; START FROM `look doctor --json` or Task
+    Manager; the recurring consumers are loop/target-shared and the slot target
+    dirs. This is why cycle 32 landed nothing.
+(2) SUBSTRATE RECOVERED (informational): cargoq is back UP (pid 8444; ping ok,
+    queued 3, running true), reversing cycle-31's dispatcher-DOWN report. The
+    heartbeat is up (pid 35404); the watchdog is still DOWN (known per AWAY_MODE
+    2026-09-29).
+(3) LP-ADM-2E-WITNESSES-REGION-FLUX (slot 1) NO-LAND unchanged: RESULT status
+    `done` but commit cac34831 is NOT an ancestor of HEAD 1dbd62e3 and the RESULT
+    records that no done-when check ever ran (cargoq RAM gate). Design-class;
+    needs a human done-when ruling. START FROM loop/slots/1/wt/RESULT.json
+    (done_when + honest_negatives).
+(4) CARRIED anchor-failers (semantic/re-scope, re-measured NOTHING):
+    RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION,
+    CORPUS-WAVE-3-EXTRACTION (packet files absent); FHC-G16-ADMISSION-PAIRS-
+    NARROW (A1 48->71, A2 1->2 tree drift); LP-PAR-2 (dangling result cite +
+    structure gone); LP-GATE-S1 (contract_square4/FaceKey gone). Also 45 BLOCKED
+    rows with needs landed (PACKETS.jsonl flip outside the operator allowlist)
+    and stale slots 3-9.
+
+## [operator 2026-10-09T05:10Z]
+(1) LP-ADM-2E-WITNESSES-REGION-FLUX (slot 1) NO-LAND (carried + strengthened):
+    RESULT status `done`, but commit cac34831 is 226 commits behind integration
+    HEAD (merge-base 55300a51; bd_bridge.rs churned +7498/-553 since), never
+    compiled, and belongs to the suspended volume-certificate program (STATE
+    "Suspended (no outcome link)"). Merging would need conflict resolution plus
+    a first-ever compilation. Human ruling: land-with-verification vs discard.
+    START FROM loop/slots/1/wt/RESULT.json (done_when + honest_negatives).
+(2) CARRIED anchor-failers (semantic/re-scope, re-measured NOTHING):
+    RG-23-CERTIFIED-ENTRY-WIRING, RG-9-REFLECT-SOLID-PRODUCTION,
+    CORPUS-WAVE-3-EXTRACTION (packet files absent); FHC-G16-ADMISSION-PAIRS-
+    NARROW (A1 48->71, A2 1->2); LP-PAR-2 (dangling result cite + structure
+    gone); LP-GATE-S1 (contract_square4/FaceKey gone). Also 45 BLOCKED rows with
+    needs landed (PACKETS.jsonl flip outside the operator allowlist) and stale
+    slots 4/7/8/9.
+(3) Watchdog duplicate (advisory): two watchdog.py procs (32276, 29424); the
+    lock file holds 29424. Not killed (charter mandates a singleton only for the
+    heartbeat). If double-reaping is ever suspected, kill 32276.
+
+## [operator 2026-10-09T05:38Z]
+(1) BC-010 ANCHOR A5 RE-SCOPE. `gen_packet --check` fails A5 (floor 1, tree 0):
+    `grep -cE 'LOOK_NEVER_REFUSE' loop/scripts/census_row_driver.py`. The
+    never-refuse instrument landed by BC-SHIM-2 lives in `corpus/ttc/door.py`
+    (2 hits), not the census driver, and door.py is not in the packet's
+    read_allow. Fix = re-point A5 to corpus/ttc/door.py (expect 2) and add it
+    to read_allow, or re-scope A5 to a driver-side symbol. Packet semantic
+    change -> human. START FROM loop/packets/BC-010.md anchors (A5).
