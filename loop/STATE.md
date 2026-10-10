@@ -12,6 +12,127 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
+## [main-session 2026-10-10 ~13:30Z] HANDOFF - the wiring era: 7 rows construct, one legacy call-site remains, mono's verdict one packet away
+
+**HEAD: `ce2fb611` on integration/kernel-bg. Machinery: cargoq UP;
+operator + heartbeat + watchdog STOPPED (owner instruction 2026-10-09
+- the main session ran the loop manually; restart =
+`loop/watchdog.py` launcher+child + `dispatch_heartbeat.ps1` +
+`operator_runner.ps1`, WMI-spawned). Board: all BC-program packets
+DONE except BC-077 (READY - dispatch freely) and BC-090/BC-110.
+Disk ~12 GB (trim the incremental cache when it squeezes - tolerant
+deletion, see traps).**
+
+### THE OUTCOME (lead with it)
+
+**The §4 outcome test on f1/monocoque: still FAILED, but the failure
+moved.** Pre-wiring (BC-090-RUN at 83cb5b0c) and post-wiring
+(BC-090-RUN2 at 57a4b9f7) BOTH refuse `deviation_uncertified` with
+kappa.subdiv=29874 (mono's exact frozen cells). BC-076 routed the
+tree-walk's bracket path (`top_volume_bracket_uncached` Boolean arm ->
+C2 entry / fuse_nary / boolean_chain; dead-code warnings GONE at
+compile; 96+91+91+92+91 tests green) - but mono's refusal comes from a
+**SECOND legacy volume call-site**: the volume/facts PROBE path (the
+row scripts call `volume`; a volume request on an unconstructed
+Boolean node reaches `boolean_product_volume`/the retired
+`deviation_uncertified` producers directly, not through the routed
+bracket path). **ONE amendment remains: route/demote the volume-probe
+call-site exactly as BC-076 did the bracket path (pattern proven,
+diff small), then re-run the section-4.** That is the one packet
+between HEAD and mono's true verdict.
+
+### THE WIRED CENSUS (SWEEP-WIRED, real funnel at 57a4b9f7, 120s ceiling)
+
+- **7 of 27 f1 rows CONSTRUCT** (real funnel, rc=0): beam_wing,
+  drs_flap, front_wing, halo (zero booleans) **+ 3 NEW UNBLOCKED:
+  diffuser (5.2s), floor (15.4s), rear_wing (39.3s)** - refused at
+  baseline, constructing through the wired pipeline now.
+- **16 rows hit the 120s ceiling** (corners, cockpit, EC, nose,
+  power_unit, steering_rack, suspensions, track_rods, drs_actuator):
+  the real funnel is 10-100x slower than dry-trace (EC alone 247-569s)
+  - these need 600-900s re-runs; their verdicts are UNKNOWN, not
+  refusals. The 120s ceiling was calibrated for dry-trace - sweep
+  config fix, not a row failure.
+- **Rows refusing E_UNSUPPORTED_ENVELOPE at the admission layer**
+  (fast, <20s): airbox, details, drivetrain (BC-105 fixed its script;
+  the kernel refusal is now visible), sidepods, monocoque (63s - the
+  volume-probe site), hypercar__aero (101s). These die BEFORE
+  boolean work - admission/envelope diagnosis next.
+- hypercar: most rows ceiling'd or refused - the analytic-lift gaps
+  (torus/cone/revolve branches) are hypercar-central as predicted.
+- Artifacts: `loop/results/SWEEP-WIRED-*.json` + `BC-090-RUN2.json`;
+  baseline `SWEEP-BC-*.json` (at e7d3edb0, dry-trace) preserved.
+  Timing: membership 49.8s dominates the walls; the eval-width
+  histogram mass sits at 2^0-2^3 with 6.8% at 2^63 (the hull-width
+  class - a post-wiring cost item).
+
+### LANDED THIS SESSION (all merges ancestors of HEAD)
+
+BC-010 (census, S1 exit) -> BC-020 (recognition) -> BC-030 (the seam +
+S1 fix on the production path) -> BC-050 (trim) -> BC-060 (classify) ->
+BC-070 (chains/n-ary/T6 batching) -> BC-075 (marshal TreeNode) ->
+BC-076 (THE WIRING) -> BC-105 (row-glue instrument + script fixes) ->
+BC-100 (MEASURED - EC's own section-4 run, honest refusal filed:
+kappa.subdiv=181885 = EC's cells, same shared blocker) ->
+BC-SHIM-1C. Every stage of the spline boolean pipeline is LANDED and
+TESTED; 461 wiring/pinning tests green at the BC-076 adjudication.
+
+### NEXT ORDERS, IN ORDER
+
+1. **BC-078 (author + dispatch): the volume-probe wiring** - find the
+   legacy volume call-sites reachable from the executor's
+   facts/volume-probe path (`boolean_product_volume`,
+   `boolean_volume_refusal_to_refusal_spent` - spec 2A.8 names the
+   retired producers) and route/demote them exactly as BC-076 did
+   (P4 bracket, never gating). Evidence: BC-090-RUN2's refusal
+   payload (kappa/subdiv counters = the legacy funnel ran on a volume
+   request). Then re-run mono's section-4 (ceiling 900, 2 runs) -
+   `loop/scripts/census_wired.py` is the harness (section-4 block).
+2. **Re-census the 16 ceiling'd rows at 900s** (the script is
+   resumable - raise the per-row ceiling for rows whose SWEEP-WIRED
+   record says hit_ceiling=true).
+3. **BC-077 (READY, authored)**: dispatch - the coverage-frontier
+   recorder (the D7 verdict's bookkeeping half).
+4. **Diagnose with the BC-105 instrument**: the SkipMarker rows
+   (corners/details/hinge/hyp-suspension_front) and cockpit's loft
+   failure (diffuser and floor now CONSTRUCT - their loft failures
+   WERE the wiring) - markers name their swallowed refusals now.
+5. **Then the re-proposable suspended probes** (gauge-rotation,
+   covered-once) with the measured per-row links from the 900s
+   re-census.
+
+### TRAPS PAID THIS SESSION (new ones only - the archive has the rest)
+
+1. **Overnight-runner python gates must run IN THE WORKTREE** (the
+   Rust gates used cwd=wt correctly; the python gates ran from the
+   repo root where unmerged test files don't exist - BC-105 was
+   refused for a runner defect, worker innocent).
+2. **The incremental trim vs the worker inner loop are in direct
+   conflict**: each trim makes every worker check cold (30-45 min
+   instead of ~1 min). Trim only between worker runs, or only stale
+   package dirs. Also mid-day trims left an incremental dir
+   inconsistent (cargo os error 3, `dep-graph.part.bin` move failure)
+   - repair = delete the affected package dirs, recompile.
+3. **RESULT notes char-list serialization bug** (BC-076's worker): a
+   string notes field serialized as a list of single chars. The
+   summary stayed coherent; the orchestrator's own checks were the
+   verdict anyway (RESULT is a claim).
+4. **The sweep ceiling must match the funnel**: 120s was calibrated
+   for dry-trace; the real funnel ceilings 33/40 rows. Set the
+   ceiling from the funnel's measured walls (EC 247-569s).
+5. **LANDED_RE 4th occurrence** (BC-010's note said "landed <sha>"
+   - reworded). Notes say "merge <sha>", never "landed <sha>".
+
+### WORKING MODE
+
+IN_SESSION_EDITS absent; packet loop governs. dispatch_ready is the
+dispatch authority; BC-077 is READY and self-gates on nothing (076
+landed) - dispatch it first, then BC-078 when authored. The §4-class
+runs are ORCHESTRATOR work (census_row_driver, no dry-trace, fresh
+release pyd - `loop/scripts/census_wired.py` is the harness). Owner
+review pending on all adjudications this session: every verdict is in
+loop/LEDGER.jsonl with gates recorded.
+
 ## [main-session 2026-10-09 ~21:00Z] session-73 cycle - three landings, C3 amendment 2, wave 2 dispatched, I1/I2 FOLDED
 
 - **LANDED this session:** BC-SHIM-1C (merge `c87144ec`), BC-020
