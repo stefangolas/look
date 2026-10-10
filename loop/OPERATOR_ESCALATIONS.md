@@ -5629,3 +5629,11 @@ Cause remains the target-shared debug/incremental whale; the trim is safe when c
 is idle (currently NOT idle - BC-077's test + 2 warm builds). Human/orchestrator: run
 loop/janitor.py / the target trim before the next heavy dispatch. START FROM
 loop/janitor.py and loop/target-shared/.
+
+[operator 2026-10-10T21:25Z] CARRIED (cycle #20, no new items): the three open
+items stand unchanged - (1) BC-090 SPEC_GAP (slot 0, `93b34587` not merged; the
+f1/monocoque first-boolean refusal is likely stale post-BC-076 - re-run per cycle
+#19's START-FROM); (2) BO-010 (slot 5) vs BC-077 (slot 10) concurrent
+`truck123d/src/bd_bridge.rs` writes (AWAY hold not encoded as `needs`); (3) disk
+BELOW the 15 GB floor, now 8.93 GB free (recovering). No new escalation this cycle.
+START FROM loop/OPERATOR_ESCALATIONS.md (the 2026-10-10T21:00Z has the details).

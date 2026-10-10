@@ -429,6 +429,50 @@ DONE) IDLE-terminal.
   BC-077 lands, but `dispatch_ready` is per-packet-claim based (no write-set
   serialization; `check_writeset` guards landing, not dispatch) and ran it (NEW).
 
+## [operator 2026-10-10T21:25Z] - cycle status (measured)
+
+Board: heartbeat exactly 1 (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732); cargoq UP (`/ping` ok: queued 3, running true); disk
+**8.93 GB free (BELOW the 15 GB floor, still recovering)**; RAM **3.10 GB
+free (ABOVE the 3 GB floor, tight)**; HEAD **`eaef4030`** on
+integration/kernel-bg (the prior operator cycle's bookkeeping commit; base
+`688aea62`, the boolean-buildout spine, unchanged beneath it). AWAY_MODE
+active (newest grant 2026-10-10 evening, FULL ADJUDICATION PRIVILEGES);
+IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Slots: 10 WAITING_CARGO (BC-077, alive pid 12660; cargoq-wait updated
+17:21 local); 2 WAITING_CARGO (BO-020, alive pid 17720); 5 WAITING_CARGO
+(BO-010, alive pid 24880; events updated 17:23 local) - all three alive in
+the cargoq queue, forked at base 688aea62. 0 FINISHED (BC-090, RESULT
+**spec_gap**, commit `93b34587` NOT an ancestor, NOT landed); 1 FINISHED
+(LP-ADM-2E, DONE RESULT `cac34831` NOT an ancestor, row **SUSPENDED**);
+3 FINISHED (BC-SHIM-2A `99397b31`) and 6 FINISHED (LP-AUDIT-DOOR-1
+`f7a74185`) - worker tips confirmed ancestors of HEAD by
+`merge-base --is-ancestor`; 4 DEAD (TOPO-A12-ROLLE, SUPERSEDED, no RESULT);
+7 (LP-FLUX-CAND-1, DONE) / 8 (LP-MONO-BUDGET-1, WITHDRAWN) / 9
+(LP-L3-SIGN-TEST, DONE) IDLE-terminal.
+
+- NO landing this cycle: the only FINISHED slot with a non-ancestor worker
+  commit AND a landable RESULT is slot 1 LP-ADM-2E (DONE but row
+  **SUSPENDED** by the 2026-10-09 morning ruling; cargo checks never run,
+  done-when UNVERIFIED) -> carried/escalated. Slot 0 BC-090 `93b34587` is
+  RESULT status **spec_gap** (f1/monocoque's first boolean refuses
+  `E_UNSUPPORTED_ENVELOPE` / `deviation_uncertified`) -> not landable,
+  carried in ESCALATIONS. BC-SHIM-2A / LP-AUDIT-DOOR-1 already ancestors.
+- DISPATCH: `dispatch_ready --max-workers=4` -> dispatched **0**; all 8
+  slot-assigned packets `needs`-blocked on the old LP frontier
+  (LP-MONO-BUDGET-1 WITHDRAWN). No warm-build failures (no exit 101 /
+  0xc0000409). BC-077 (s10) / BO-020 (s2) / BO-010 (s5) already running.
+- NO unblock: no slot is IDLE/DEAD-with-work; 4/7/8/9 are terminal
+  (SUPERSEDED / DONE / WITHDRAWN / DONE); 2/5/10 alive in the cargoq queue.
+- REGISTRY: `check_registry` green; no mechanically BLOCKED->READY flip -
+  every BLOCKED row with resolved `needs` is deliberately held (owner hold /
+  BOOKED / SUSPENDED / SPEC_GAP: DEF-SPINEFRAME-GRAZE, LP-SEED-COST-PROBE,
+  RDEF-M4, RDEF-M5, MONO-10).
+- ESCALATIONS: BC-090 SPEC_GAP (CARRIED); BO-010 vs BC-077 concurrent
+  `truck123d/src/bd_bridge.rs` writes (CARRIED); disk BELOW the 15 GB floor
+  (CARRIED, recovering).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

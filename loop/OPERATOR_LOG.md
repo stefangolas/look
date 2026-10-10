@@ -16890,3 +16890,52 @@ MAIN_SESSION_ACTIVE absent.
 - Leaving: HEAD 688aea62; 3 live workers (BC-077 s10, BO-020 s2, BO-010 s5);
   heartbeat pid 12580; disk 9.42 GB / RAM 3.70 GB free.
 ================================================================
+[operator 2026-10-10T21:25Z] cycle #20 - no landing/unblock; dispatch 0; BC-077 +
+BO-010 + BO-020 all alive in the cargoq queue; disk still below floor. One pass,
+steps 1-7 in order.
+Board: heartbeat exactly 1 (pid 12580, dispatch_heartbeat.ps1); watchdog alive
+(pid 33732); cargoq UP (`/ping` ok: queued 3, running true); disk 8.93 GB BELOW
+the 15 GB floor (still recovering); RAM 3.10 GB ABOVE the 3 GB floor (tight);
+HEAD eaef4030 on integration/kernel-bg (the cycle-#19 bookkeeping commit; base
+688aea62 unchanged beneath). AWAY_MODE active (newest grant 2026-10-10 evening,
+FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+1. HEALTH (step 1): ONE heartbeat (pid 12580) and ONE watchdog (pid 33732) - the
+   apparent count of 2 was this sweep's own matching shell. cargoq /ping ok
+   (queued 3, running true). Disk 8.93 GB BELOW the 15 GB floor (CARRIED); RAM
+   3.10 GB above the 3 GB floor.
+2. LAND (step 2): NO landing. `merge-base --is-ancestor` against HEAD: 99397b31
+   (BC-SHIM-2A) and f7a74185 (LP-AUDIT-DOOR-1) ARE ancestors (already landed);
+   93b34587 (slot 0 BC-090) and cac34831 (slot 1 LP-ADM-2E) are NOT. BC-090's
+   RESULT status is spec_gap -> not landable (escalated/carried). LP-ADM-2E's
+   RESULT status is DONE but its registry row is SUSPENDED (2026-10-09 morning
+   ruling) and its done-when cargo checks never ran -> not landed, carried.
+   No skipped-commit residue touches the AWAY_MODE extension this cycle.
+3. UNBLOCK (step 3): NO action. No slot is IDLE/DEAD-with-work: 4 SUPERSEDED;
+   7/8/9 IDLE-terminal (DONE / WITHDRAWN / DONE); 2/5/10 alive in the cargoq
+   queue (events/cargoq-wait updated within the last ~16 min).
+4. REGISTRY (step 4): statuses DONE=486/READY=82/BLOCKED=45/SUPERSEDED=11/
+   BOOKED=9/SUSPENDED=7/WITHDRAWN=4; check_registry green. Every BLOCKED row with
+   resolved `needs` is deliberately held (DEF-SPINEFRAME-GRAZE r1 SPEC_GAP ->
+   re-aimed at R2; LP-SEED-COST-PROBE "Keep BLOCKED"; RDEF-M4 needs the M0
+   conflict adjudication; RDEF-M5 owner-inputs; MONO-10 owner R3 ruling) -> NO
+   mechanical BLOCKED->READY flip. No anchor/lint failures surfaced.
+5. DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0; the 8
+   slot-assigned packets are all `needs`-blocked on the old LP frontier
+   (LP-MONO-BUDGET-1 WITHDRAWN). No warm-build failures (no exit 101 /
+   0xc0000409). BC-077 (s10) / BO-020 (s2) / BO-010 (s5) already running.
+6. STATE (step 6): inserted a new [operator 2026-10-10T21:25Z] volatile block
+   above the OUTCOME block (board + HEAD eaef4030 + disk 8.93 GB + 3 running).
+   Traps/history untouched.
+7. REPORT (step 7): this entry + escalations (all CARRIED).
+
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl, LEDGER.jsonl,
+  loop/results/, slot worktrees, target-shared, claims, heartbeat/watchdog/cargoq
+  scripts, AWAY_MODE, operator_runner, or any packet/owner file. Only STATE.md and
+  this log edited.
+- ESCALATIONS: BC-090 SPEC_GAP (CARRIED - capability gap, likely stale post-BC-076);
+  BO-010 vs BC-077 concurrent bd_bridge.rs writes (CARRIED - AWAY hold not encoded
+  in `needs`); disk BELOW floor (CARRIED, recovering).
+- Leaving: HEAD eaef4030; 3 live workers (BC-077 s10, BO-020 s2, BO-010 s5);
+  heartbeat pid 12580 + watchdog pid 33732; disk 8.93 GB / RAM 3.10 GB free.
+================================================================
