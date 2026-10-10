@@ -133,6 +133,49 @@ release pyd - `loop/scripts/census_wired.py` is the harness). Owner
 review pending on all adjudications this session: every verdict is in
 loop/LEDGER.jsonl with gates recorded.
 
+### FULL-F1 RENDER PATH + OWNER DIRECTIVES (2026-10-10, evening session)
+
+- **OWNER DIRECTIVE: no 600s+ row runs.** The 120s ceiling is a
+  standing cap. Consequence (the three-way verdict doctrine): every
+  row's census result is COMPLETE information at 120s -
+  `constructed` / typed-located refusal / `ceiling` - and ceiling is
+  a MEASURED result ("this row's real funnel exceeds 120s"), i.e. the
+  performance work queue in seconds, not a missing verdict. Do not
+  raise the cap to chase a verdict; drop the runtime instead.
+- **The synthesis (what the corpus taught us):** the 40-row corpus
+  was blocked by FOUR independent, now-measured causes - the marshal
+  vocabulary (blocked even zero-boolean rows: diffuser/floor), the
+  boolean wiring (rear_wing proves the chain end to end), row-script
+  defects (3 fixed by BC-105), admission/envelope gaps (open). The
+  constructive core (loft/sweep/mirror/group/mesh) was never broken;
+  the new pipeline reuses ~85-90% of the pre-BC machinery.
+- **The full-F1 render critical path:** BC-078 (volume-probe wiring,
+  the last correctness blocker) -> BC-077 (coverage recorder,
+  authored) -> the 120s re-census post-078 (three-way split of all 27
+  rows) -> the typed-refusal queue (admission/envelope rows: airbox,
+  details, sidepods, drivetrain; cockpit's loft - bounded packets) ->
+  **the speed queue = the honest long pole**: 16 rows exceed 120s,
+  membership dominates (49.8s of mono's 63s), the eval-width
+  histogram (277M evals, 71% at 2^2, 6.8% at 2^63 hull class) points
+  at the T-notes reduction list (hierarchical exclusion,
+  chart/branch reuse via the landed EvidenceLedger, fewer ray seeds)
+  as the optimization menu -> render (constructed rows tessellate and
+  emit; the assembly groups into the car).
+- **Hypercar = a separate family**: zero rows construct; the blockers
+  are the analytic-lift branch gaps (torus/cone/revolve), script
+  fixes, and admission arms - its own packet family, sized by the
+  same re-census.
+- **Commercial note (owner session 2026-10-10, from the strategy
+  discussion):** the kernel's defensible intersection = free-form CAD
+  geometry + bounded uncertainty + certified answers + audit trail.
+  Strongest product fits identified: EV battery pack
+  compression/clearance certificates, gear-mesh backlash over
+  temperature (AGMA/ISO boxes are the on-ramp), AM as-built
+  certificates, thermal-fit certification generally. The meta-rule:
+  enter where the customer's acceptance criterion is already a
+  geometric predicate - never where it merely contains one. Full
+  discussion in this session's history; not yet a program doc.
+
 ## [main-session 2026-10-09 ~21:00Z] session-73 cycle - three landings, C3 amendment 2, wave 2 dispatched, I1/I2 FOLDED
 
 - **LANDED this session:** BC-SHIM-1C (merge `c87144ec`), BC-020
