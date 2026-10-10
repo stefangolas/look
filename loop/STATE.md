@@ -387,6 +387,48 @@ terminal.
   with-DONE-result rows (latent duplicate-dispatch risk); RDEF-M4 needs-graph gap;
   carried LP-ADM-2E (SUSPENDED) and owner-held BLOCKED rows.
 
+## [operator 2026-10-10T21:00Z] - cycle status (measured)
+
+Board: heartbeat exactly 1 (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732); cargoq UP (`/ping` ok: queued 0, running true); disk
+**9.42 GB free (BELOW the 15 GB floor, but RECOVERING from 1.47 GB on
+2026-10-09)**; RAM **3.70 GB free (ABOVE the 3 GB floor)**; HEAD
+**`688aea62`** on integration/kernel-bg (the boolean-buildout spine).
+AWAY_MODE active (newest grant 2026-10-10 evening, FULL ADJUDICATION
+PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Slots: 10 WAITING_CARGO (BC-077, alive pid 12660, `cargoq test -p truck123d
+--test bc077_coverage`; 332 insertions staged in its worktree); **2 RUNNING
+BO-020** (pid 17720); **5 RUNNING BO-010** (pid 24880) - both forked at base
+688aea62 and dispatched this cycle by the heartbeat/dispatch. 0 FINISHED
+(BC-090, RESULT **spec_gap**, NOT landed); 1 FINISHED (LP-ADM-2E, DONE
+RESULT, row **SUSPENDED**); 3 FINISHED (BC-SHIM-2A `99397b31`) and 6 FINISHED
+(LP-AUDIT-DOOR-1 `f7a74185`) - worker tips confirmed ancestors of HEAD by
+`merge-base --is-ancestor`; 4 DEAD (TOPO-A12-ROLLE, SUPERSEDED, no RESULT);
+7 (LP-FLUX-CAND-1) / 8 (LP-MONO-BUDGET-1, WITHDRAWN) / 9 (LP-L3-SIGN-TEST,
+DONE) IDLE-terminal.
+
+- NO landing this cycle: the only FINISHED slots with a non-ancestor worker
+  commit are slot 0 BC-090 (`93b34587`, RESULT status **spec_gap** - the first
+  boolean of f1/monocoque refuses `E_UNSUPPORTED_ENVELOPE` / 
+  `deviation_uncertified`, a capability no BC packet delivered) and slot 1
+  LP-ADM-2E (`cac34831`, RESULT status DONE but row **SUSPENDED** by the
+  2026-10-09 morning ruling, cargo checks never run) -> both carried/escalated,
+  not landed. BC-076's `d800f2c3` is a mid-branch commit; BC-076 landed via
+  `8ede1b5c` / merge `6729ed1e` (LEDGER ACCEPTED).
+- DISPATCH: `dispatch_ready --max-workers=4` -> dispatched **1** (BO-010 ->
+  slot 5); BO-020 was already running on slot 2 (heartbeat). No warm-build
+  failures (no exit 101 / 0xc0000409). 8 slot-assigned packets remain
+  `needs`-blocked on the old LP frontier (LP-MONO-BUDGET-1 WITHDRAWN).
+- NO unblock: no live slot is IDLE/DEAD-with-work; 4/7/8/9 are terminal
+  (SUPERSEDED / DONE / WITHDRAWN / DONE).
+- ESCALATIONS: BC-090 spec_gap (NEW, not previously filed); disk below floor
+  (CARRIED, recovering); **possible `truck123d/src/bd_bridge.rs` overlap** BO-010
+  (slot 5) vs BC-077 (slot 10) - both `needs: []`, both forked at 688aea62, both
+  write `bd_bridge.rs`; the AWAY_MODE note said BO-010 was to be HELD until
+  BC-077 lands, but `dispatch_ready` is per-packet-claim based (no write-set
+  serialization; `check_writeset` guards landing, not dispatch) and ran it (NEW).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

@@ -16845,3 +16845,48 @@ adjudication; IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
 - Leaving: HEAD 38a9afd0; 1 live worker (slot 0 BC-030); heartbeat pid 6840; disk
   1.47 GB / RAM 3.84 GB free.
 ================================================================
+[operator 2026-10-10T21:00Z] cycle #19 - no landing/unblock; 1 dispatch (BO-010);
+BC-077 + BO-020 already running; disk recovering but still below floor. One pass,
+steps 1-7 in order.
+Board: heartbeat exactly 1 (pid 12580, dispatch_heartbeat.ps1); watchdog alive
+(pid 33732); cargoq UP (`/ping` ok: queued 0, running true); disk 9.42 GB BELOW
+the 15 GB floor (recovering from 1.47 GB on 2026-10-09); RAM 3.70 GB ABOVE the
+3 GB floor. HEAD 688aea62 on integration/kernel-bg. AWAY_MODE active (newest grant
+2026-10-10 evening; FULL ADJUDICATION PRIVILEGES). IN_SESSION_EDITS absent;
+MAIN_SESSION_ACTIVE absent.
+
+1. HEALTH (step 1): all above. Exactly one heartbeat (no double-heartbeat race);
+   watchdog alive; disk below floor -> CARRIED escalation; RAM above floor.
+2. LAND (step 2): 0 landed. merge-base --is-ancestor: 99397b31 (BC-SHIM-2A),
+   44b1df3b (BC-SHIM-1B), f7a74185 (LP-AUDIT-DOOR-1) all ancestors of HEAD. The
+   only FINISHED slots with a non-ancestor worker commit: slot 0 BC-090 93b34587
+   (RESULT status spec_gap -> NOT landable, escalated) and slot 1 LP-ADM-2E
+   cac34831 (RESULT status DONE but row SUSPENDED; cargo checks never run -> not
+   landed, carried). BC-076 landed via 8ede1b5c / merge 6729ed1e (its slot's
+   d800f2c3 is a mid-branch commit).
+3. UNBLOCK (step 3): no action. slot 4 TOPO-A12-ROLLE SUPERSEDED (no RESULT);
+   7 LP-FLUX-CAND-1 / 8 LP-MONO-BUDGET-1 (WITHDRAWN) / 9 LP-L3-SIGN-TEST (DONE)
+   are IDLE-terminal; not reset/redistributed.
+4. REGISTRY (step 4): check_registry 643 good ids / 0 bad lines. No mechanically
+   BLOCKED->READY flip done this cycle (the known BLOCKED-all-DONE set is the
+   owner-HELD / carried group from cycle #18; re-derivation would be semantic).
+5. DISPATCH (step 5): dispatch_ready --max-workers=4 -> dispatched 1 (BO-010 ->
+   slot 5, pid 24880); BO-020 already running slot 2 (pid 17720, heartbeat);
+   BC-077 running slot 10 (pid 12660). No warm-build failures. NOTE: BO-010 was
+   dispatched despite the AWAY_MODE note that it be HELD until BC-077 lands -
+   both write truck123d/src/bd_bridge.rs at base 688aea62 -> NEW escalation.
+6. STATE (step 6): inserted a new [operator 2026-10-10T21:00Z] volatile block
+   above the OUTCOME block (board + HEAD 688aea62 + disk 9.42 GB + 3 running).
+   Traps/history untouched.
+7. REPORT (step 7): this entry + escalations (BC-090 spec_gap NEW; disk CARRIED;
+   BO-010/BC-077 bd_bridge.rs overlap NEW).
+
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl, LEDGER.jsonl,
+  loop/results/, slot worktrees, target-shared, claims, heartbeat/watchdog/cargoq
+  scripts, AWAY_MODE, operator_runner, or any packet/owner file.
+- ESCALATIONS: BC-090 SPEC_GAP (capability gap, likely stale after BC-076);
+   disk BELOW floor (9.42 GB, recovering); BO-010 vs BC-077 concurrent
+  bd_bridge.rs writes (AWAY hold not encoded in `needs`).
+- Leaving: HEAD 688aea62; 3 live workers (BC-077 s10, BO-020 s2, BO-010 s5);
+  heartbeat pid 12580; disk 9.42 GB / RAM 3.70 GB free.
+================================================================

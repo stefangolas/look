@@ -5597,3 +5597,35 @@ all-needs-DONE row without a hold note, is broken out separately above.)
 target-shared debug/incremental whale; trim is safe when cargoq is idle. Human/
 orchestrator: run the janitor/target trim before the next heavy dispatch. START FROM
 loop/janitor.py and loop/target-shared/.
+
+[operator 2026-10-10T21:00Z] NEW (1) BC-090 (slot 0) SPEC_GAP - likely STALE: the
+f1/monocoque section-4 outcome run refuses at the FIRST boolean
+(E_UNSUPPORTED_ENVELOPE / deviation_uncertified, carrier spline_loft*spline_loft,
+kappa.subdiv=29874), a capability no BC packet delivered (RESULT.json status
+spec_gap, commit 93b34587, NOT merged into integration/kernel-bg). That RESULT was
+measured at merged HEAD 1ee0c490, BEFORE BC-076 (THE WIRING, merge 6729ed1e) retired
+deviation_uncertified on the tree path, and the HANDOFF notes a SECOND legacy
+volume-probe call-site remains -> the refusal is plausibly superseded. This is the
+orchestrator's run ("the run IS the packet"), so re-run it rather than adjudicate it.
+Human/orchestrator: at HEAD 688aea62 (after BC-077/BO-010 land, per build order) run
+`python loop/scripts/census_row_driver.py --row f1/monocoque --id BC-090 --ceiling 600
+--runs 2`, then reconcile the row. START FROM loop/results/BC-090.json and
+loop/slots/0/wt/RESULT.json.
+
+[operator 2026-10-10T21:00Z] NEW (2) WRITE-SET OVERLAP BO-010 vs BC-077: BO-010
+(slot 5, pid 24880) and BC-077 (slot 10, pid 12660) were both dispatched forked at
+base 688aea62 and BOTH write `truck123d/src/bd_bridge.rs`. The AWAY_MODE 2026-10-10
+note says BO-010 is "held on bd_bridge.rs until BC-077 lands", but BO-010's registry
+`needs` is [] (the hold was never encoded) and `dispatch_ready` has no write-set
+serialization (claims are per-packet; `check_writeset` guards landing, not dispatch),
+so BO-010 ran. Two branches editing one file from one base may merge uncleanly at
+landing. Human/orchestrator: land BC-077 first then rebase/verify BO-010 (or hand-merge);
+consider encoding the hold as `needs: [BC-077]` or adding a dispatcher write-set guard.
+START FROM loop/PACKETS.jsonl (BO-010 row) and loop/slots/5/wt.
+
+[operator 2026-10-10T21:00Z] CARRIED (3) disk BELOW the 15 GB floor but RECOVERING:
+9.42 GB free (was 1.47 GB at 2026-10-09T20:38Z; 10.5 GB after the 2026-10-10 trim).
+Cause remains the target-shared debug/incremental whale; the trim is safe when cargoq
+is idle (currently NOT idle - BC-077's test + 2 warm builds). Human/orchestrator: run
+loop/janitor.py / the target trim before the next heavy dispatch. START FROM
+loop/janitor.py and loop/target-shared/.
