@@ -5537,3 +5537,63 @@ BC-010 anchor A5 (slot 0): the same pre-BC-SHIM-1A residues as item (6); and the
 owner-HELD BLOCKED rows (17 rows have every `needs` at DONE but each note says
 "HELD ... (owner)", or a booking gate) remain unflipped pending the owner's
 unblock condition.
+
+[operator 2026-10-09T19:50Z] CARRIED (1) disk BELOW the 15 GB floor: 4.34 GB free
+(worsened from 13.2 GB). ~505 GB of the ~510 GB drive is used; the repo itself is
+~22 GB (loop/target-shared 11 GB, loop total 20 GB). NOT trimmed here (target
+trimming / janitor is not on the operator MAY list). Human action: reclaim
+loop/target-shared debug/incremental while cargoq is idle, or widen C:. START FROM
+`Get-PSDrive C`, `Get-ChildItem -Directory -Force`, and loop/cargoq/server.py
+MIN_FREE_GB.
+
+[operator 2026-10-09T19:50Z] NEW (37) READY rows whose loop/results/<id>.json
+already exists with a DONE-type status (BIE-003-CARRIER; PB-002/004/006/007/008/
+009/010/012/013/014; BREP-001A-PIPELINE-CORRECTNESS; CFP-008-STAGNATION;
+DEF-VENDOR-FIXTURES; DEF-FILLET-IDENTITY; DEF-SPINEFRAME-GRAZE-R2;
+BG-KV2-207B-TRACER-REST; TTC-EXECUTOR-BINDING; TTC-TIMING-FH/MONO; PB-011C;
+ADM-001/002/L1/L2/L3/L4; REF-RECORD-HYPERCAR; SWEEP-PATH; TRIM-EXTRUDE-CTOR;
+MONO-1-DATA-ROWS; SOLVER-CHECKER; LP-GATE-DIAG-1; LP-SEED-DIAG-2/4;
+LP-GATE-DIAG-5). This is the stale-result / duplicate-dispatch class that already
+re-dispatched LP-MONO-BUDGET-1 (worker report loop/slots/8/events.jsonl);
+LP-MONO-BUDGET-1 is now WITHDRAWN. The dispatcher did not act on them this cycle
+(not slot-assigned), but any future slot-assignment would re-dispatch completed
+work. Human/orchestrator: reconcile these rows to DONE or clear the stale results.
+START FROM loop/PACKETS.jsonl, loop/results/, and loop/slots/8/events.jsonl.
+
+[operator 2026-10-09T19:50Z] RESOLVED (6) the stale-SPEC_GAP frontier: BC-010 and
+BC-020 landed (HEAD 38a9afd0), BC-030 re-authored and now RUNNING (slot 0). The
+15:15Z unblock recipe is no longer needed.
+
+[operator 2026-10-09T19:50Z] CARRIED (3) LP-ADM-2E-WITNESSES-REGION-FLUX (slot 1):
+unchanged; registry row SUSPENDED, RESULT status=done, scoped checks never run,
+branch cac34831 ~9 days stale. Human ruling: re-verify and land, or leave suspended.
+
+[operator 2026-10-09T19:50Z] CARRIED (4) owner-HELD BLOCKED rows: 18 rows have
+every `needs` at DONE but each note is "HELD ... (owner)", a booking gate, or an
+owner cancellation -> not flipped pending the owner's unblock condition.
+
+[operator 2026-10-09T20:38Z] NEW (1) RDEF-M4-NUMERIC-TIER is BLOCKED with its only
+dependency RDEF-M3-WITNESS-TIER at DONE, and its note names a real blocker that is
+NOT in the graph: "Requires the TANGENCY-TSYSTEM-FROM-DEFLATED conflict adjudication
+(M0)". So it is not mechanically flippable READY despite needs being satisfied.
+Human/orchestrator: add the M0 adjudication to depends_on (or record the hold) so the
+blocked-vs-ready state is honest. START FROM loop/PACKETS.jsonl (RDEF-M4 row) and
+loop/packets/RDEF-M4-NUMERIC-TIER.md.
+
+[operator 2026-10-09T20:38Z] CARRIED (38, was 37) READY rows whose
+loop/results/<id>.json already exists with a DONE-type status. Same stale-result /
+duplicate-dispatch class that re-dispatched LP-MONO-BUDGET-1 (now WITHDRAWN); the
+dispatcher did not act on them this cycle (not slot-assigned). Human/orchestrator:
+reconcile to DONE or clear the stale results. START FROM loop/PACKETS.jsonl and
+loop/results/.
+
+[operator 2026-10-09T20:38Z] CARRIED (22, was 18) owner-HELD BLOCKED rows: every
+`needs` at DONE but each note is "HELD ... (owner)", a booking gate, or an owner
+cancellation -> not flipped pending the owner's unblock condition. (RDEF-M4, the one
+all-needs-DONE row without a hold note, is broken out separately above.)
+
+[operator 2026-10-09T20:38Z] CARRIED disk BELOW the 15 GB floor and worsening:
+1.47 GB free (was 4.34 GB at 19:50Z; 13.2 GB before that). Known cause: the
+target-shared debug/incremental whale; trim is safe when cargoq is idle. Human/
+orchestrator: run the janitor/target trim before the next heavy dispatch. START FROM
+loop/janitor.py and loop/target-shared/.

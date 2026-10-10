@@ -16748,3 +16748,100 @@ ACTIONS
 - Leaving: HEAD a062838a + this bookkeeping commit; 0 live workers; 0 dispatches;
   heartbeat pid 6840; disk 13.2 GB / RAM 4.5 GB free.
 ================================================================
+[operator 2026-10-09T19:50Z] cycle #17 - BC frontier landed, BC-030 running; no
+landing/unblock/dispatch needed. One pass, steps 1-7 in order.
+Board: heartbeat exactly 1 (pid 6840); watchdog ONE logical (launcher 32276 ->
+child 29424); cargoq UP (`/ping` ok: queued 0, running true); disk 4.34 GB BELOW
+the 15 GB floor (worsened from 13.2); RAM 4.03 GB ABOVE the 3 GB floor; 1 worker
+running. HEAD 38a9afd0 (BC-010 bookkeeping) on integration/kernel-bg. AWAY_MODE
+full adjudication; IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+1. LAND (step 2): 0 landed BY ME, nothing remained. Every FINISHED slot's worker
+   commit is an ancestor of HEAD (merge-base --is-ancestor exit 0): 99397b31
+   (BC-SHIM-2A), 44b1df3b (BC-SHIM-1B), 39b06b41 (BC-010), e41714d8 (BC-020),
+   f7a74185 (LP-AUDIT-DOOR-1) - all already landed since the 15:15Z cycle
+   (BC-SHIM-1C c87144ec, BC-020 7f77fd2c, BC-010 c4e5cebc/38a9afd0). The only
+   non-ancestor DONE RESULT is slot 1 LP-ADM-2E cac34831, whose registry row is
+   SUSPENDED by the morning ruling -> NO-LAND / carried (unchanged).
+2. UNBLOCK (step 3): none needed. The single live worker is slot 0 BC-030
+   (WAITING_CARGO, pid 21920 alive, actively running `cargo test -p truck123d
+   --test bc030_spline_ssi`), progressing - not reaped. Slots 7/8/9 IDLE-terminal
+   (LP-FLUX-CAND-1 DONE filed, LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE
+   filed); slot 4 DEAD SUPERSEDED (pid 27412 gone). No QUESTION / APIError 402 /
+   no-RESULT-no-commit case.
+3. REGISTRY HYGIENE (step 4): check_registry 632 good ids / 0 bad lines. 18
+   BLOCKED rows have every `needs` at DONE but each carries a "HELD (owner)" /
+   booking-gate / owner-cancelled note -> NOT flipped READY (owner decision). 37
+   READY rows carry a pre-existing loop/results/<id>.json (the stale-result /
+   duplicate-dispatch class that bit LP-MONO-BUDGET-1) -> NEW escalation, NOT
+   mass-flipped (semantic). `gen_packet --check-all` runs cargo and TIMED OUT
+   (>120 s) - not completed this cycle; the live BC-030 row dispatched cleanly.
+4. DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0 (11 slots,
+   1 running, 8 free); the 8 slot-assigned packets are all needs-blocked (old LP
+   frontier). No warm-build failures (no exit 101 / 0xc0000409). No READY BC packet
+   remains (BC-030 running, BC-040 DONE, BC-050/060 not yet authored).
+5. STATE (step 6): REPLACED the stale [operator 2026-10-09T15:15Z] volatile block
+   with this cycle's measured [operator 2026-10-09T19:50Z] block (HEAD moved
+   a062838a -> 38a9afd0; BC-SHIM-1C/020/010 landed since; BC-030 RUNNING; disk
+   4.3 GB). Traps/history untouched.
+6. REPORT (step 7): this entry + escalations (disk carried worse; NEW 37 READY;
+   LP-ADM-2E carried; owner-held rows carried).
+
+- RESOLVED since last cycle: the stale-SPEC_GAP frontier is CLEARED (BC-010 and
+  BC-020 landed, BC-030 re-authored and now RUNNING).
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl, LEDGER.jsonl,
+  loop/results/, slot worktrees, target-shared, claims, heartbeat/watchdog/cargoq
+  scripts, AWAY_MODE, or any packet/owner file.
+- ESCALATIONS: disk BELOW floor (4.34 GB); NEW 37 READY-with-result rows; carried
+  LP-ADM-2E + owner-held BLOCKED rows.
+- Leaving: HEAD 38a9afd0 + this bookkeeping commit; 1 live worker (slot 0 BC-030);
+  heartbeat pid 6840; disk 4.34 GB / RAM 4.03 GB free.
+================================================================
+[operator 2026-10-09T20:38Z] cycle #18 - no landing/unblock/dispatch needed; disk
+worsened below floor. One pass, steps 1-7 in order.
+Board: heartbeat exactly 1 (pid 6840); watchdog ONE logical (launcher 32276 ->
+child 29424); cargoq UP (`/ping` ok: queued 0, running true); disk 1.47 GB BELOW
+the 15 GB floor (worsened from 4.34); RAM 3.84 GB ABOVE the 3 GB floor; 1 worker
+running. HEAD 38a9afd0 (unchanged) on integration/kernel-bg. AWAY_MODE full
+adjudication; IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+1. LAND (step 2): 0 landed. Every FINISHED slot's worker commit is an ancestor of
+   HEAD (merge-base --is-ancestor exit 0): 99397b31 (BC-SHIM-2A), 44b1df3b
+   (BC-SHIM-1B), 39b06b41 (BC-010), e41714d8 (BC-020), f7a74185 (LP-AUDIT-DOOR-1).
+   The only non-ancestor DONE RESULT is slot 1 LP-ADM-2E cac34831, row SUSPENDED by
+   the morning ruling and cargo checks never run -> NO-LAND / carried (unchanged).
+2. UNBLOCK (step 3): none needed. The single live worker is slot 0 BC-030
+   (WAITING_CARGO, pid 21920 alive, holding on `cargoq clippy -p truck123d` since
+   20:15Z), progressing - not reaped. Slots 7/8/9 IDLE-terminal (LP-FLUX-CAND-1
+   DONE filed; LP-MONO-BUDGET-1 WITHDRAWN; LP-L3-SIGN-TEST DONE filed); slot 4 DEAD
+   SUPERSEDED (pid 27412 gone). No QUESTION / APIError 402 / no-RESULT-no-commit.
+3. REGISTRY HYGIENE (step 4): check_registry 632 good ids / 0 bad lines. 23 BLOCKED
+   rows have every `needs` at DONE; 22 carry a "HELD (owner)" / booking-gate /
+   owner-cancelled note -> NOT flipped READY (owner decision). The 23rd,
+   RDEF-M4-NUMERIC-TIER, has no hold keyword but its note names the real blocker (the
+   M0 TANGENCY-TSYSTEM-FROM-DEFLATED adjudication) that is absent from depends_on ->
+   NEW escalation, not flipped (semantic). 38 READY rows carry a pre-existing
+   loop/results/<id>.json (stale-result / duplicate-dispatch class) -> carried.
+   `gen_packet --check-all` was not completed (runs cargo, timed out >120 s last
+   cycle); no anchor re-measure was warranted this cycle.
+4. DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0; the 8
+   slot-assigned packets are all needs-blocked (old LP frontier; LP-MONO-BUDGET-1
+   WITHDRAWN dead-ends the LP-GATE-DIAG-1 -> LP-SEED-DIAG-* -> LP-SEED-CERT-1 chain).
+   No warm-build failures (no exit 101 / 0xc0000409). BC-030 is the one live BC row.
+5. STATE (step 6): REPLACED the [operator 2026-10-09T19:50Z] volatile block with
+   this cycle's [operator 2026-10-09T20:38Z] block (HEAD unchanged 38a9afd0; disk
+   4.34 -> 1.47 GB; BLOCKED-all-DONE 18 -> 23; READY-with-result 37 -> 38). Traps /
+   history untouched.
+6. REPORT (step 7): this entry + escalations (disk carried worse; NEW RDEF-M4
+   needs-graph gap; 38 READY-with-result carried; LP-ADM-2E carried; owner-held rows
+   carried).
+
+- NO change on the board: still 1 live worker (BC-030), no landings, 0 dispatches.
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl, LEDGER.jsonl,
+  loop/results/, slot worktrees, target-shared, claims, heartbeat/watchdog/cargoq
+  scripts, AWAY_MODE, or any packet/owner file.
+- ESCALATIONS: disk BELOW floor (1.47 GB); 38 READY-with-result rows; RDEF-M4
+  needs-graph gap; carried LP-ADM-2E + owner-held BLOCKED rows.
+- Leaving: HEAD 38a9afd0; 1 live worker (slot 0 BC-030); heartbeat pid 6840; disk
+  1.47 GB / RAM 3.84 GB free.
+================================================================

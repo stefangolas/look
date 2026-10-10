@@ -66,6 +66,161 @@ The experiment discipline below applies to in-session work too: state the
 claim, the causal chain, and the outcome table before a change, and check it
 on the real fixture after.
 
+## The assembly map: the global view is mechanical too (2026-10-10, owner-directed — wins over older packet and STATE guidance)
+
+**Why this exists.** The loop runs local work mechanically: packets have
+contracts, lint, verify gates and a ledger, and that part succeeds. The
+global view has had none of that. It lived in prose (build specs, STATE
+handoffs) and in each session's memory. The BC program shows the cost.
+BC-020/030/050/060/070/076 all landed ACCEPTED. The tracer
+(`dispatch_spline_spline_ssi`), trim (`trim_spline_face`) and classify
+(`classify_spline_pair`) have no production caller. The door has no operand
+B-reps and still emits `boolean.a` as every Boolean's mesh. Meanwhile STATE
+said "every stage LANDED and TESTED; one call-site from mono's verdict". The
+spec's integration steps (I1–I3), the only steps that connected stages, were
+struck, and nothing noticed. Rust's `dead_code` never flags a `pub fn` in a
+library crate, so islands produce no warning. Full review:
+STATE.md, entry "[review 2026-10-10 - a message from Claude]".
+
+The rule: **a pipeline's wiring is a checked artifact, not a narrative.
+Link status is computed by a script, never written by hand, and no prose
+(STATE, packet, RESULT, ledger note) may claim a level the checker has not
+printed.**
+
+### 1. One assembly map per pipeline
+
+`loop/assembly/<pipeline>.yaml` is the machine-readable form of the build
+spec's Assembly section. The spec's prose refers to link IDs. Each map
+declares:
+
+- `entry`: the production entry point the real row runs (for mono, the
+  truck123d door's tree build -> mesh emission);
+- `fixture`: a plain `cargo test` that loads real operands and runs from
+  `entry` (AGENTS.md "real geometry first"; rule 7 below);
+- `links`: each with `id`, `caller` and `callee` (fully qualified symbols),
+  `seam` (the type crossing it), and `post` (what the link must observably do
+  on real data, e.g. "each touched face splits into >= 2 fragments");
+- `outcome`: the pipeline's end-to-end predicate.
+
+```yaml
+pipeline: mono-construct
+entry: truck123d door: build tree -> emit mesh
+fixture: truck123d/tests/assembly_mono.rs
+links:
+  - id: L4-trim
+    caller: truck_shapeops::boolean::split::split_fragments
+    callee: truck_shapeops::boolean::split::trim_spline_face
+    seam: SplineTrace -> SplineTrimmedFace -> FragmentMesh
+    post: "touched faces each split into >= 2 fragments"
+outcome: "emitted mesh != every operand mesh && Solid::try_new ok && the row's own guards pass"
+```
+
+### 2. Verification levels, set only by the checker
+
+`python loop/assembly/check.py <pipeline>` derives each link's level:
+
+| Level | Meaning | Check |
+|---|---|---|
+| 0 declared | in the map | parses |
+| 1 exists | caller and callee symbols exist | source scan / rust-analyzer |
+| 2 called | the caller's body calls the callee | static: LSP outgoing calls or source scan |
+| 3 executes | the callee runs when the fixture runs from `entry` | dynamic: `cargo llvm-cov` (quick profile) function coverage |
+| 4 does its job | `post` holds on real data | seam probe records (s3) evaluated against `post` |
+| 5 outcome | `outcome` holds | the fixture's final assertion |
+
+The pipeline's level is its weakest link. A "constructed", "wired" or
+"landed on the path" claim needs the level printed next to it.
+
+### 3. Seam probes, not more diagnostics
+
+A `seam!("L4-trim", fragments = n, face = id)` macro behind a cargo feature
+(`assembly-probe`, compiled out by default) appends one JSON record per
+crossing to the run file. The checker evaluates `post` against those
+records. Probes measure what crosses between stages. The existing
+diagnostics measure activity inside a stage, which is how a funnel can burn
+budget while nothing downstream exists. New per-packet `*_diag` lines need
+a reason the seam probes cannot give. Put the macro in a new small crate or
+in truck123d; `truck_base::evidence` stays frozen.
+
+### 4. Skeleton first
+
+A new pipeline's first milestone is **every link at level 3 or higher**,
+using the crudest parts that work: stubs, float implementations (e.g.
+truck's legacy `and`/`or` behind the Boolean link), a mesh emitted from
+whatever the result is. Only then do certified or optimized stages get
+built, and each one **replaces** a link that already executes. Never build
+a stage that is not already on a running path. A stage that must be built
+before its caller exists is a declared island (s5), and the map names the
+link that will connect it.
+
+### 5. Gates (the checker's output is binding)
+
+- **packet_lint**: every outcome-targeted packet declares `links: [...]`
+  and `target_level`. Its `write_allow` includes the link's caller file,
+  or the packet declares `island: true` plus the connecting link ID. A
+  packet titled "wiring" must flip a link to level >= 3.
+- **verify.py**: fails on a new `pub fn` that is unreachable from any
+  declared `entry` and not named in any map, unless the packet declares it
+  an island.
+- **land_packet**: runs the checker before and after. It refuses ACCEPTED
+  if any link's level drops, or if the target link misses its target
+  level. The ledger row records `levels_before`, `levels_after`,
+  `predicted_delta`, `observed_delta` and `broken_link`.
+- **dispatch_ready**: refuses packets with no link. It holds new island
+  packets while the pipeline is below level 3, or while more than N
+  islands are open.
+- **Integration steps cannot be struck.** They can only be replaced by a
+  link packet with a target level. (The 2026-10-09 striking of I1/I2 is the
+  precedent this forbids.)
+
+### 6. Session start and STATE
+
+- First command of every session: `python loop/assembly/check.py --all`.
+  Its table (links x levels, pipeline level, open islands) is the top of
+  STATE.md, generated, never hand-edited. Prose sits below it and may not
+  contradict it.
+- Verify the top claim of STATE against the code before acting on it
+  ("The one rule that catches most of it", below, applies to STATE first).
+- At each milestone, run a fresh-context, read-only audit (no STATE in
+  context) that traces `entry` to the output and diffs what it finds
+  against the map.
+
+### 7. Glossary (binding in packets, STATE and ledger notes)
+
+- **landed**: merged into integration. Says nothing about execution.
+- **wired**: level >= 3 on the pipeline's fixture.
+- **working**: level >= 4.
+- **constructed** (a row): level 5, with the outcome self-checks below.
+
+### 8. Outcome self-checks (no external oracle required)
+
+A row's outcome predicate uses checks on the result itself:
+
+- the emitted mesh differs from every operand's mesh;
+- `Solid::try_new` accepts the result;
+- face counts move as the row script expects (`_fuse_proud`'s tripwire);
+- the result's bounding box sits inside the operands' (a cut inside its
+  base's box; a fuse inside the union of the boxes);
+- the row script's own guards pass (`is_valid_shape`, `_fuse_proud`).
+
+An unknown is a failure, never a pass: a missing hash or a missing probe
+record makes the verdict `unverified`. **No reference kernel and no volume
+value is ever a gate** (owner directive 2026-10-10). Volume is reported on
+request only. Look at the render with `look` at each milestone.
+
+### Build status of this machinery (update as pieces land)
+
+Not built yet: the maps, `check.py`, the probe macro, the coverage hook,
+and all five gates. Build order:
+
+1. `mono.yaml` + `check.py` levels 0–2. Static only, runs today, no kernel
+   change.
+2. The mono fixture + coverage hook + `seam!` (levels 3–4), alongside S3.
+3. Gates, once the checker's output has been trusted for a few runs.
+
+Until a gate exists, the orchestrator applies it by hand at adjudication
+and says so in the ledger note.
+
 ## Packets are experiments (2026-10-09, owner-directed — wins over older packet guidance)
 
 **Why this exists.** From 2026-10-05 to 2026-10-09 about ten packets
@@ -486,6 +641,15 @@ which is the only reason a flash-class model landed it in one attempt.
 
 Leave exactly one judgement to the worker if you must, name it explicitly, and
 require the reasoning in `RESULT.json` notes so a reviewer sees it.
+
+**Every packet names its callers (2026-10-10).** Add a "Callers" section.
+It names the assembly-map link the packet completes, the production caller
+(file:line) that will invoke the new code, and whether that caller is in
+this packet's write set. If it is not, the packet is an island: say so,
+and name the link packet that connects it. Write this section from a
+traced call chain (`entry` to the output), never from STATE's prose. BC-076
+cited spec sections 2A.4/2A.8/D1/D4/D5 and no caller file:line, and wired
+the wrong path.
 
 **A write set has to cover the ripple, not just the edit.** BG-NUM-001-FILLET
 changed one function's signature and was rejected by V1 for touching its only

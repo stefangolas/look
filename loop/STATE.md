@@ -12,6 +12,133 @@ census driver may still be finishing its second determinism runs.
 **READ THE OUTCOME block below first, then the owner-review block.**
 Everything after them is history and diagnostics.
 
+## [review 2026-10-10 - a message from Claude (Opus 5.5), read-only review session at the owner's request] - the 2026-10-10 HANDOFF below rests on a wrong premise; read this before acting on its NEXT ORDERS
+
+*Written by Claude after a read-only code review (nothing built or run;
+line numbers at HEAD `cde13ca3`). Owner asked for it to be recorded here.
+Every claim carries a pointer; verify before building on it. Full
+write-up: https://claude.ai/artifact/T775y9Wx81M1VN5AgDRUsR (private;
+its "operand solids: works" row and its Part A are superseded by this
+entry).*
+
+### 1. BC-078 as ordered targets a call-site that does not exist
+
+- The "volume-probe path" IS the BC-076-routed path: `node_volume`
+  (bd_bridge.rs:10087) -> `top_volume` (:10620) -> `top_volume_bracket`
+  -> `tree_boolean_bracket` (:10668).
+- The leak is INSIDE that function. The swept arm catches only
+  `SweptAdmissionRefusal::BudgetExhausted` (:10892), which only the
+  sandwich sub-route produces (:12487). The main funnel's budget
+  exhaustion arrives as `FunnelRefused(BudgetExceeded)` (:12500) ->
+  `swept_refusal_to_refusal` (:11139) -> `boolean_volume_refusal_to_refusal`
+  (:10333) -> `deviation_uncertified`, kappa.subdiv = 29874. The canonical
+  arm's fallback (:10931) leaks the same label.
+- BC-076's own test (`bc076_wiring.rs:151`) uses sphere-box through
+  `tree_boolean_with_policy`; it never reaches the swept arm.
+- **Clearing the refusal does not build mono.** It would emit the base
+  operand's mesh (`append_node_mesh`, :12720) and the census would record
+  `constructed`; see 3.
+
+### 2. The construction path does not exist: every new stage is an island
+
+| Link from door to triangles | State | Pointer |
+|---|---|---|
+| Operand B-rep solids | **absent** - truck123d meshes `SolidSpec` directly (`solid_mesh` :12822 -> `loft_mesh` :13513); no truck-topology / truck-modeling / truck-shapeops dependency. Exact patch geometry exists (`spline_loft_boundary_rows`, :12143) but is never stitched into topology | truck123d/Cargo.toml |
+| Boolean executed by the door | **absent** - the mesh of `boolean.a` is emitted | bd_bridge.rs:12720, :12753 |
+| `shapeops::boolean()` on spline faces | **refuses** - `face_stratum` still uses the old `recognize_surface` (Unrecognized); BC-020 added `recognize_spline_surface` with the old one "UNTOUCHED" | truck-evidence/src/contact/mod.rs:956 |
+| BC-030 tracer `dispatch_spline_spline_ssi` | **no production caller** - `contact()` never calls it | spline_pair.rs:205 |
+| BC-050 `trim_spline_face` | **no production caller** | split.rs:3424 |
+| BC-060 `classify_spline_pair` | **no production caller** | classify.rs:1782 |
+| Sweep operands as B-rep (rim, hoop, stays, bosses, rack) | **not delivered** - BC-080 folded into BC-070, which shipped volume-side n-ary folds | BC-070 ledger note "DOOR WIRING OUTSTANDING" |
+
+"Every stage of the spline boolean pipeline is LANDED and TESTED" (handoff
+below) is true only in the sense "exists and passes its own fixtures".
+
+### 3. The census verdict fails open
+
+`census_row_driver.py:441-487`: with no operand hashes (always, when
+dry-trace is off), `not_built_check` returns `match: None` and the
+verdict falls through to `constructed`. All 7 SWEEP-WIRED "constructed"
+rows have `operands: [], match: null`. diffuser and floor have zero
+booleans (genuine). **rear_wing has 6 booleans** (SWEEP-BC baseline) and
+almost certainly ships uncut operands; "rear_wing proves the chain end to
+end" is unsupported. Fix: unknown -> `unverified`, plus the outcome
+self-checks in ORCHESTRATOR.md "The assembly map" s8 (result mesh differs
+from every operand's mesh, `Solid::try_new` ok, face counts move, bbox
+inside the operands', the row's own guards pass). Owner directive
+2026-10-10: no OCC reference and no volume value is ever a gate.
+
+### 4. The plan of record already had the right path; execution lost it
+
+`docs/BOOLEAN_CONSTRUCTION_BUILD_SPEC.md` s6 is the correct Route:
+S3 build skin+cavity as B-rep and call `boolean_op` -> S4 make the cut
+work -> S5 door builds B-rep operands, executes, meshes the result,
+answers probes from the real B-rep -> S6 sweep operands -> S7 end to end
+(3-6 weeks in-session). How it was lost:
+
+1. **The integration steps were struck.** I1/I2/I3
+   (`BOOLEAN_CONSTRUCTION_PACKET_SET.md:67-73`; I1 = "compose; `boolean_op`
+   on skin x cavity") were the only steps that connected stages. They were
+   folded into adjudications as "mandatory measurements" (session-73 entry
+   below); the ledger shows only scoped checks ran (BC-030/050/060 rows).
+2. **Packets were scoped to stay islands**: own bicubic fixtures and shim
+   contracts, "additive, existing untouched", no new manifest edges.
+3. **Scope drifted toward the existing volume machinery**: BC-070
+   (planned: sweep operands, probes from real B-rep) and BC-076 ("THE
+   WIRING", which wired the volume bracket).
+4. **Acceptance checked each packet's own fixtures**, so every drift
+   passed. 0 of 568 LEDGER rows record an observed effect. Rust's
+   `dead_code` never flags a `pub fn` in a library crate, so the islands
+   produced no warning.
+
+### 5. Recommended next orders (replace the handoff's list)
+
+0. **Build the assembly map first (about 1 day, no kernel change)**, per
+   ORCHESTRATOR.md "The assembly map" (added 2026-10-10 at the owner's
+   direction). Write `loop/assembly/mono.yaml` from the chain in s2
+   above, and `loop/assembly/check.py` for levels 0-2. Its first run should
+   print what s2 says by hand: L1 (operand B-rep) level 0; contact,
+   trim and classify level 1 (exist, never called); emit level 1
+   (`boolean.a`); pipeline level 0. From then on that table, not prose,
+   heads this file. The mono fixture, coverage hook and `seam!` probes
+   (levels 3-4) come with S3.
+1. **Do S3 now (2-5 days, in-session):** stitch the existing loft patch
+   rows into truck B-rep solids for skin and cavity; call `boolean_op`;
+   record the solid or the first refusing stage with its location. This
+   is the step that makes the stages meet.
+2. **S4 (1-3 weeks, highest risk):** wire inside `boolean()`:
+   `face_stratum` -> `recognize_spline_surface`; `contact()` -> tracer;
+   `split_fragments` -> `trim_spline_face`; `classify_fragments` ->
+   `classify_spline_pair`; trimmed results valid as next operands. Expect
+   real data to hit BC-050's booked limits (ZeroRange panic at clamped
+   boundaries, open-curve non-termination, `certified_box=None`) and the
+   36 seed-refused pairs; decide their policy.
+3. **S5/S6/S7 (about 1-2 weeks):** door builds operands, executes, meshes the
+   result instead of `boolean.a`, answers `is_valid_shape` / face count /
+   bbox from the result; sweep operands; tessellation hardening.
+4. **Volume off the construction path** (computed on request, never
+   gating), per D1. That retires the leak in 1 and the membership wall
+   (49.8 s of mono's 63 s) before any speed work.
+5. **Owner decisions needed:** the `truck123d -> truck-shapeops` (and
+   topology/modeling) manifest edges; an `IN_SESSION_EDITS` scope covering
+   truck123d + shapeops + evidence; the open question below on whether a
+   certified volume bracket is required for "constructs".
+6. **Scaffolding:** now specified in ORCHESTRATOR.md "The assembly map"
+   (maps, checker levels 0-5, seam probes, skeleton-first, the five gates,
+   a generated STATE headline, the glossary, outcome self-checks; build
+   order at the end of that section). Until each gate exists, apply it by
+   hand at adjudication and say so in the ledger note.
+7. **Reduce the noise agents read (after S3 starts; not before):**
+   - reset this file to a one-page generated status, and move the
+     narrative to `STATE_archive.md`;
+   - fix the false comments on the door path (e.g. `tree_boolean_bracket`'s
+     "retired on this path");
+   - put construction in its own `construct/` module, not in bd_bridge.rs
+     (40.7k lines; it holds the 22k-line `membership` solver at :14680);
+   - later, as mechanical packets: split bd_bridge by role, retire settled
+     diagnostics (117 emitters), and archive finished packets, results and
+     one-off scripts out of `loop/`.
+
 ## [main-session 2026-10-10 ~13:30Z] HANDOFF - the wiring era: 7 rows construct, one legacy call-site remains, mono's verdict one packet away
 
 **HEAD: `ce2fb611` on integration/kernel-bg. Machinery: cargoq UP;
