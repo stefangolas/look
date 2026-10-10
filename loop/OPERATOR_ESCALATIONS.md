@@ -5721,3 +5721,16 @@ as `needs`; both forked at 688aea62 with no commit yet). (5) LP-ADM-2E
 DONE-but-SUSPENDED (slot 1 `cac34831` not merged; verification bar unmet).
 (6) RDEF-M4-NUMERIC-TIER needs-graph gap (BLOCKED with all needs DONE but no
 hold keyword; real blocker absent from `needs`).
+[operator 2026-10-10T23:41Z] LANDED BC-077 (merge 98f9bcd0, worker
+1cb4c868) - the coverage-frontier recorder. DISK-FLOOR escalation RESOLVED:
+disk recovered to 38.7 GB free (was 9.63 GB). RAM-FLOOR escalation at the
+boundary (3.0 GB free). NEW/UPGRADED: (4) BO-010 (slot 5, alive) forked at
+688aea62 and BC-077 is now MERGED - BO-010's `truck123d/src/bd_bridge.rs`
+edits will conflict at its merge; the next operator/landing must reconcile
+against the BC-077 delta (tree_boolean_with_coverage, CoverageVerdict,
+CoverageRecorder, realization_coverage). START FROM `git show 98f9bcd0 --
+truck123d/src/bd_bridge.rs` and loop/packets/BO-010.md. CARRIED: (3) BC-090
+SPEC_GAP (slot 0 `93b34587` not merged; re-run per the post-BC-076 START-FROM
+after the wave settles); (5) LP-ADM-2E DONE-but-SUSPENDED (slot 1 `cac34831`
+not merged; verification bar unmet); (6) RDEF-M4-NUMERIC-TIER needs-graph gap
+(BLOCKED with all needs DONE but no hold keyword).

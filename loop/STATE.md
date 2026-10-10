@@ -697,6 +697,54 @@ landed); 1 FINISHED (LP-ADM-2E, DONE RESULT `cac34831` NOT an ancestor, row
   concurrent `truck123d/src/bd_bridge.rs` writes (CARRIED); LP-ADM-2E
   DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED).
 
+## [operator 2026-10-10T23:41Z] - cycle status (measured)
+
+Board: heartbeat exactly 1 (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); cargoq UP (`/ping` ok: queued 1, running
+true); disk **38.7 GB free (RECOVERED - well ABOVE the 15 GB floor; up from
+9.63 GB last cycle - the target-shared whale was trimmed/released between
+cycles)**; RAM **~3.0 GB free (AT the 3 GB floor, up from ~2.67 GB)**; HEAD
+**`e444d253`** on integration/kernel-bg (this cycle: merge `98f9bcd0` BC-077 +
+filing `e444d253`). AWAY_MODE active (newest grant 2026-10-10 evening, FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Slots: **10 IDLE (BC-077 LANDED this cycle - was WAITING_CARGO)**; 2
+WAITING_CARGO (BO-020, alive pid 17720; events <1 min old); 5 WAITING_CARGO
+(BO-010, alive pid 24880; ~78 min) - both worker pids ALIVE holding
+`cargoq-wait.json` under the RAM admission gate, forked at base 688aea62 with
+`git=(=base, no work)`. 0 FINISHED (BC-090, RESULT **spec_gap**, `93b34587`
+NOT an ancestor, NOT landed); 1 FINISHED (LP-ADM-2E, DONE `cac34831` NOT an
+ancestor, row **SUSPENDED**); 3 (BC-SHIM-2A `99397b31`) / 6 (LP-AUDIT-DOOR-1
+`f7a74185`) already **ancestors**. 4 DEAD (TOPO-A12-ROLLE, **SUPERSEDED**);
+7/8/9 IDLE-terminal.
+
+- **LANDED BC-077 (slot 10)**: the coverage-frontier recorder. `merge --no-ff`
+  as **`98f9bcd0`** (worker `1cb4c868`, base `688aea62`); RESULT filed
+  `loop/results/BC-077.json`; ledger row appended (ACCEPTED, fault NONE);
+  PACKETS.jsonl row READY -> **DONE** (+ landed note); dispatch claim released.
+  **Verification: done-when scoped checks hold at merged HEAD by BYTE-IDENTITY**
+  - `git diff 688aea62..HEAD` touches `loop/` only (zero `truck123d` bytes), so
+  the merged truck123d tree equals the worker commit (`git diff HEAD packet/BC-077
+  -- truck123d/` empty). The redundant merged-HEAD re-run was skipped under the
+  cargoq RAM floor (free RAM 3.04 GB; two live waiters) - the documented
+  BC-SHIM-1A identity-adjudication condition. Worker's suites: bc077_coverage
+  92/92, bc076_wiring 91/91, bc075_marshal 91/91.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched **0**; all
+  8 slot-assigned packets `needs`-blocked on the old LP frontier (BD-SPLIT-1 on
+  LP-PAR-2/LP-GATE-S1; LP-GATE-DIAG-1 -> LP-SEED-DIAG chain, rooted at
+  LP-MONO-BUDGET-1 **WITHDRAWN**). No warm-build failures (no 101/0xc0000409).
+- NO unblock: no slot IDLE/DEAD-with-work; 4/7/8/9 terminal; 2/5 alive holding
+  cargoq leases. No 402 / no QUESTION.
+- REGISTRY (step 4): `check_registry` green (643 good ids / 0 bad lines). The
+  17 BLOCKED rows whose `needs` are all DONE each carry an owner-**HELD** note
+  -> NO mechanical BLOCKED->READY flip.
+- ESCALATIONS: **disk RECOVERED to 38.7 GB (above floor)** and **RAM at 3.0 GB
+  (boundary)** - the disk/RAM-floor escalations of the last cycles are
+  RESOLVED/downgraded this cycle. BC-090 SPEC_GAP (CARRIED); **BO-010 vs landed
+  BC-077 `truck123d/src/bd_bridge.rs` - now MATERIALIZED** (BO-010 forked at
+  688aea62, BC-077 now merged; BO-010's merge will conflict -> reconcile);
+  LP-ADM-2E DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
