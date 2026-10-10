@@ -2583,7 +2583,7 @@ class _Shape:
             # intersect methods at the ONE boolean choke point. A marker folded
             # into another boolean grows its declared tool count so a corpus
             # face-count guard advances as a real fuse would.
-            base_count = self.tool_count if isinstance(self, _Shape) else 0
+            base_count = getattr(self, "tool_count", 0)
             return _SkipMarker(verb or mode, tool_count=base_count + 1)
         if not isinstance(other, _Shape):
             _refuse(
@@ -2629,7 +2629,7 @@ class _Shape:
             return self
         _trace_op("fuse", (self,) + tuple(tools))
         if _dry_trace_active():
-            base_count = self.tool_count if isinstance(self, _Shape) else 0
+            base_count = getattr(self, "tool_count", 0)
             return _SkipMarker("fuse", tool_count=base_count + len(tools))
         for tool in tools:
             if not isinstance(tool, _Shape):
