@@ -61,6 +61,11 @@ use truck_certified::construct::patches::{PatchParent, TensorBernsteinPatch};
 use truck_certified::construct::volume_facts::{VolumeOptions, certify_patch_form};
 use truck_certified::kernel::patch::IBox2;
 use truck_epistemics::BooleanWithPolicy as _;
+// BC-077: the landed S6 coverage-frontier vocabulary the recorder consumes.
+use truck_epistemics::{
+    CertificateRef, CoverageError, CoverageFrontier, CoveringPartition, LocationBox, ModelRef,
+    Region, RegionState,
+};
 
 use crate::facade::{BooleanPairVerdict, CarrierClass, SweptBooleanEvent};
 use crate::glb_emit::{GlbMesh, SrgbColor};
@@ -10771,6 +10776,22 @@ pub fn tree_boolean_with_policy(
     node: &TreeNode,
     policy: &truck_epistemics::Policy,
 ) -> Result<truck_epistemics::Outcome<TreeNode>, truck_epistemics::LocatedRefusal> {
+    let (outcome, _coverage) = tree_boolean_with_coverage(node, policy)?;
+    Ok(outcome)
+}
+
+/// BC-077: the wired tree-walk Boolean execution WITH its coverage-frontier
+/// record. The routing is exactly [`tree_boolean_with_policy`]; additionally it
+/// maintains ONE [`CoverageFrontier`] for the realization AT the execution site
+/// (S3's RootKey identity governs; never a global frontier) and renders the D7
+/// coverage verdict. Report-only: the frontier shapes the verdict label, never
+/// the geometry (R0.5/R6).
+#[allow(clippy::result_large_err)]
+pub fn tree_boolean_with_coverage(
+    node: &TreeNode,
+    policy: &truck_epistemics::Policy,
+) -> Result<(truck_epistemics::Outcome<TreeNode>, CoverageVerdict), truck_epistemics::LocatedRefusal>
+{
     let TreeNode::Boolean { boolean } = node else {
         return Err(p2_located(
             "tree walk expects a boolean node",
@@ -10787,16 +10808,16 @@ pub fn tree_boolean_with_policy(
             let tools: Vec<TreeNode> = operands[1..].iter().map(|n| (**n).clone()).collect();
             let outcome = fuse_nary(&base, &tools, policy)?;
             record_tree_walk(|stats| stats.grouped_fuse_executions += 1);
-            return Ok(truck_epistemics::Outcome::Delivered(
-                truck_epistemics::Delivered {
-                    value: outcome.node,
-                    ledger: canonical_policy_ledger(
-                        truck_epistemics::P2Grade::Certified,
-                        Some(0.0),
-                        outcome.fold_volume,
-                    ),
-                },
-            ));
+            let delivered = truck_epistemics::Outcome::Delivered(truck_epistemics::Delivered {
+                value: outcome.node,
+                ledger: canonical_policy_ledger(
+                    truck_epistemics::P2Grade::Certified,
+                    Some(0.0),
+                    outcome.fold_volume,
+                ),
+            });
+            let coverage = coverage_verdict_of(node, &delivered);
+            return Ok((delivered, coverage));
         }
         let (base, steps) = chain_of(node).ok_or_else(|| {
             p2_located(
@@ -10810,7 +10831,9 @@ pub fn tree_boolean_with_policy(
             stats.chain_executions += 1;
             stats.chain_steps += steps.len() as u32;
         });
-        return Ok(truck_epistemics::Outcome::Delivered(delivered));
+        let outcome = truck_epistemics::Outcome::Delivered(delivered);
+        let coverage = coverage_verdict_of(node, &outcome);
+        return Ok((outcome, coverage));
     }
     // A depth-1 swept pair is the landed funnel arm; the C2 entry refuses the
     // not-yet-wired spline pipeline, so consult it first and propagate its
@@ -10834,7 +10857,309 @@ pub fn tree_boolean_with_policy(
     let outcome =
         CanonicalBooleanPolicy.boolean_with_policy(&boolean.a, boolean.mode, &boolean.b, policy)?;
     record_tree_walk(|stats| stats.policy_executions += 1);
-    Ok(outcome)
+    let coverage = coverage_verdict_of(node, &outcome);
+    Ok((outcome, coverage))
+}
+
+// ---------------------------------------------------------------------------
+// BC-077 -- the coverage-frontier recorder: R2's preview-tier bookkeeping.
+//
+// R6 requires coverage maintenance "required as reported" and the corrected R2
+// makes the preview tier's `constructed_with_notes` claim depend on the
+// coverage obligations being named (R8 audit item 6). This section maintains
+// ONE `CoverageFrontier` per boolean realization (per TreeNode boolean row), at
+// the BC-076-routed execution site, over the realized pair domains: regions
+// enter Pending, become Solved on a certified chart or Excluded on a certified
+// exclusion (the landed S6 vocabulary). A split rides the verified-partition
+// token (`CoveringPartition::verify`), so a split without a verified union is a
+// typed refusal, never a shortcut. Region ids derive from the canonical
+// recorded order (T6.4), never an address or hash order. Report-only: the
+// frontier shapes the verdict LABEL, never the geometry (R0.5/R6).
+// ---------------------------------------------------------------------------
+
+/// BC-077: the coverage verdict label (D7's preview tier; R2/R6). A frontier
+/// with pending regions is NOT `constructed`; it is `constructed_with_notes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverageVerdictLabel {
+    /// The frontier is complete (no pending leaves): the preview claim holds.
+    Constructed,
+    /// Pending regions remain; their obligations are named in the notes.
+    ConstructedWithNotes,
+}
+
+/// BC-077: the coverage half of a D7 verdict: the label, the serialized
+/// obligations (the pending regions) and the terminal states, plus the
+/// frontier they were rendered from. This is the list the
+/// `constructed_with_notes` claim requires (R2/R6, R8 audit item 6).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CoverageVerdict {
+    /// The preview-tier label.
+    pub label: CoverageVerdictLabel,
+    /// The census notes: one deterministic line per pending region (the
+    /// obligations) then one per terminal state.
+    pub notes: Vec<String>,
+    /// The frontier this verdict was rendered from.
+    pub frontier: CoverageFrontier,
+}
+
+// The verdict accessors are the fixture kit's read surface (BC-077); the lib
+// renders the verdict through `tree_boolean_with_coverage`.
+#[allow(dead_code)]
+impl CoverageVerdict {
+    /// Whether the frontier is complete (`constructed`).
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        matches!(self.label, CoverageVerdictLabel::Constructed)
+    }
+
+    /// The pending obligations, in frontier order.
+    #[must_use]
+    pub fn obligations(&self) -> Vec<String> {
+        self.frontier
+            .pending()
+            .iter()
+            .map(|region| format!("pending region {}", region.id))
+            .collect()
+    }
+}
+
+/// BC-077: the per-realization coverage recorder. One instance per boolean
+/// realization; it owns the S6 [`CoverageFrontier`] and renders the verdict.
+/// Every split rides [`CoveringPartition::verify`], so a split without a
+/// verified union is a typed refusal, never a shortcut.
+#[derive(Debug, Clone, Default)]
+pub struct CoverageRecorder {
+    frontier: CoverageFrontier,
+    next_id: u64,
+}
+
+impl CoverageRecorder {
+    /// A fresh, empty recorder.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add a Pending leaf region and return its canonical id. Ids follow the
+    /// canonical recorded order (T6.4): the first region is `0`, then `1`, ...
+    pub fn insert_pending(&mut self, domain: LocationBox) -> u64 {
+        self.insert(domain, RegionState::Pending)
+    }
+
+    /// Add a terminal leaf region and return its canonical id.
+    pub fn insert_terminal(&mut self, domain: LocationBox, state: RegionState) -> u64 {
+        self.insert(domain, state)
+    }
+
+    fn insert(&mut self, domain: LocationBox, state: RegionState) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.frontier.insert(Region { id, domain, state });
+        id
+    }
+
+    /// Split the pending `region` into the children of a VERIFIED covering
+    /// partition. `union_check` is the caller's obligation (S6): the split
+    /// refuses typed when the children do not cover the parent, so a split
+    /// without a verified union can never enter the frontier.
+    pub fn split_verified<F>(
+        &mut self,
+        region: u64,
+        children: Vec<Region>,
+        union_check: F,
+    ) -> Result<(), CoverageError>
+    where
+        F: FnOnce(&Region, &[Region]) -> bool,
+    {
+        let parent = self
+            .frontier
+            .pending()
+            .iter()
+            .find(|r| r.id == region)
+            .cloned()
+            .ok_or(CoverageError::UnknownRegion(region))?;
+        let partition = CoveringPartition::verify(&parent, children, union_check)?;
+        self.frontier.split(region, partition)
+    }
+
+    /// Certify the pending `region` with a single terminal child (the same
+    /// domain under its final state): the degenerate verified partition whose
+    /// union check is the region identity.
+    pub fn certify(&mut self, region: u64, state: RegionState) -> Result<(), CoverageError> {
+        let domain = self
+            .frontier
+            .pending()
+            .iter()
+            .find(|r| r.id == region)
+            .map(|r| r.domain)
+            .ok_or(CoverageError::UnknownRegion(region))?;
+        self.split_verified(
+            region,
+            vec![Region {
+                id: region,
+                domain,
+                state,
+            }],
+            |parent, children| children.len() == 1 && children[0].domain == parent.domain,
+        )
+    }
+
+    /// The owned frontier.
+    #[allow(dead_code)]
+    #[must_use]
+    pub fn frontier(&self) -> &CoverageFrontier {
+        &self.frontier
+    }
+
+    /// The coverage verdict of the current frontier.
+    #[must_use]
+    pub fn verdict(&self) -> CoverageVerdict {
+        coverage_verdict_from(&self.frontier)
+    }
+}
+
+/// BC-077: the coverage verdict of one boolean realization, computed through
+/// the BC-076-routed execution under the default construction policy. This is
+/// the D7 preview-tier coverage half R2/R6 requires be reported.
+#[allow(dead_code)]
+#[allow(clippy::result_large_err)]
+pub fn realization_coverage(
+    node: &TreeNode,
+) -> Result<CoverageVerdict, truck_epistemics::LocatedRefusal> {
+    let policy = default_construction_policy();
+    let (_outcome, coverage) = tree_boolean_with_coverage(node, &policy)?;
+    Ok(coverage)
+}
+
+/// BC-077: the realized interaction domain of one boolean pair: the
+/// axis-aligned intersection of the two operand world boxes. `None` when the
+/// operand boxes are disjoint (no interaction domain).
+fn realized_pair_domain(node: &TreeNode) -> Option<LocationBox> {
+    let TreeNode::Boolean { boolean } = node else {
+        return None;
+    };
+    let a = node_world_bbox(&boolean.a).ok()?;
+    let b = node_world_bbox(&boolean.b).ok()?;
+    let mut lo = [0.0f64; 3];
+    let mut hi = [0.0f64; 3];
+    for i in 0..3 {
+        lo[i] = a[0][i].max(b[0][i]);
+        hi[i] = a[1][i].min(b[1][i]);
+        if lo[i] > hi[i] {
+            return None;
+        }
+    }
+    Some(LocationBox::World {
+        min: (lo[0], lo[1], lo[2]),
+        max: (hi[0], hi[1], hi[2]),
+    })
+}
+
+/// BC-077: the terminal state a delivered realization's ledger certifies, or
+/// Pending when the P2 decision is float-decided (the coverage obligation). A
+/// certified empty result is a certified exclusion (no material).
+fn coverage_state_of(outcome: &truck_epistemics::Outcome<TreeNode>) -> RegionState {
+    use truck_epistemics::{PropertyId, PropertyStatus};
+    match outcome {
+        truck_epistemics::Outcome::Certified(_) => RegionState::Solved(ModelRef(0)),
+        truck_epistemics::Outcome::Delivered(delivered) => {
+            let p2 = delivered.ledger.properties[PropertyId::P2.index()];
+            let p4 = delivered.ledger.properties[PropertyId::P4.index()];
+            if p2.status != PropertyStatus::Certified {
+                RegionState::Pending
+            } else if p4.magnitude.is_some_and(|volume| volume == 0.0) {
+                // A certified empty result is a certified exclusion. // H-3
+                RegionState::Excluded(CertificateRef(0))
+            } else {
+                RegionState::Solved(ModelRef(0))
+            }
+        }
+    }
+}
+
+/// BC-077: render the coverage verdict of one realized boolean row from its
+/// routed execution outcome. Region ids are the canonical recorded order
+/// (T6.4); a disjoint pair is a certified-empty interaction (an exclusion).
+fn coverage_verdict_of(
+    node: &TreeNode,
+    outcome: &truck_epistemics::Outcome<TreeNode>,
+) -> CoverageVerdict {
+    let mut recorder = CoverageRecorder::new();
+    match realized_pair_domain(node) {
+        Some(domain) => {
+            let root = recorder.insert_pending(domain);
+            let state = coverage_state_of(outcome);
+            if !matches!(state, RegionState::Pending) {
+                let _ = recorder.certify(root, state);
+            }
+        }
+        None => {
+            // Disjoint operands: there is no interaction domain; the realized
+            // region is a certified exclusion carrying no material.
+            if let Ok(bbox) = node_world_bbox(node) {
+                let domain = LocationBox::World {
+                    min: (bbox[0][0], bbox[0][1], bbox[0][2]),
+                    max: (bbox[1][0], bbox[1][1], bbox[1][2]),
+                };
+                recorder.insert_terminal(domain, RegionState::Excluded(CertificateRef(0)));
+            }
+        }
+    }
+    recorder.verdict()
+}
+
+/// BC-077: render a frontier as the D7 coverage verdict. Deterministic: the
+/// pending obligations first (in frontier order), then the terminal states.
+fn coverage_verdict_from(frontier: &CoverageFrontier) -> CoverageVerdict {
+    let label = if frontier.is_complete() {
+        CoverageVerdictLabel::Constructed
+    } else {
+        CoverageVerdictLabel::ConstructedWithNotes
+    };
+    let mut notes = Vec::with_capacity(frontier.pending().len() + frontier.terminal().len());
+    for region in frontier.pending() {
+        notes.push(format!(
+            "pending region {} at {}",
+            region.id,
+            format_coverage_domain(&region.domain)
+        ));
+    }
+    for region in frontier.terminal() {
+        notes.push(format!(
+            "terminal region {} {} at {}",
+            region.id,
+            coverage_state_token(&region.state),
+            format_coverage_domain(&region.domain)
+        ));
+    }
+    CoverageVerdict {
+        label,
+        notes,
+        frontier: frontier.clone(),
+    }
+}
+
+/// BC-077: the stable token of a region's state (for the census notes).
+fn coverage_state_token(state: &RegionState) -> &'static str {
+    match state {
+        RegionState::Excluded(_) => "excluded",
+        RegionState::Solved(_) => "solved",
+        RegionState::Pending => "pending",
+    }
+}
+
+/// BC-077: the deterministic rendering of a coverage domain.
+fn format_coverage_domain(domain: &LocationBox) -> String {
+    match domain {
+        LocationBox::World { min, max } => format!(
+            "world[{:e},{:e},{:e}..{:e},{:e},{:e}]",
+            min.0, min.1, min.2, max.0, max.1, max.2
+        ),
+        LocationBox::Param { u, v } => {
+            format!("param[u{:e},{:e};v{:e},{:e}]", u.0, u.1, v.0, v.1)
+        }
+    }
 }
 
 /// BC-076: the volume-fact arm of the wired tree-walk. Returns the node's
