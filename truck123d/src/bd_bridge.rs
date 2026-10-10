@@ -60,6 +60,7 @@ use truck_base::evidence::{Budget, EnvelopeCase, Refusal, UnresolvedWitness};
 use truck_certified::construct::patches::{PatchParent, TensorBernsteinPatch};
 use truck_certified::construct::volume_facts::{VolumeOptions, certify_patch_form};
 use truck_certified::kernel::patch::IBox2;
+use truck_epistemics::BooleanWithPolicy as _;
 
 use crate::facade::{BooleanPairVerdict, CarrierClass, SweptBooleanEvent};
 use crate::glb_emit::{GlbMesh, SrgbColor};
@@ -9443,10 +9444,9 @@ fn boolean_product_volume(boolean: &BooleanNode) -> Result<f64, Refusal> {
 
 /// The zero-sized carrier of the C2 policy-door entry for the canonical
 /// boolean path. Implements the frozen trait; consumers call
-/// [`canonical_boolean_with_policy`] (or the trait method) directly. `dead_code`
-/// is allowed because the wrapper is constructed by the policy-door tests and
-/// the follow-on BC-070 chaining work, not by the lib itself yet.
-#[allow(dead_code)]
+/// [`canonical_boolean_with_policy`] (or the trait method) directly. BC-076
+/// routes the tree-walk's canonical Boolean execution through this entry, so
+/// the wrapper is now used by the lib itself.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CanonicalBooleanPolicy;
 
@@ -9546,10 +9546,9 @@ pub fn canonical_boolean_with_policy(
     }))
 }
 
-/// BC-040: the unchanged old canonical boolean volume path, exposed for the
-/// policy door's bit-identity check (`// H-3`). `dead_code` is allowed because
-/// the bit-identity check lives in the policy-door tests.
-#[allow(dead_code)]
+/// BC-040: the unchanged old canonical boolean volume path. It is the C2
+/// entry's product-volume oracle and BC-076's canonical volume fallback, and
+/// the policy-door tests pin its bit-identity.
 pub fn canonical_boolean_volume(boolean: &BooleanNode) -> Result<f64, Refusal> {
     boolean_product_volume(boolean)
 }
@@ -10082,7 +10081,9 @@ pub fn operand_carrier_class(node: &TreeNode) -> Result<crate::facade::CarrierCl
 }
 
 /// The measured (bracket-midpoint) volume of one node under the landed fold
-/// and product machinery. Exposed for the BC-070 fixture kit.
+/// and product machinery. Exposed for the BC-070 fixture kit; the lib routes
+/// through `top_volume` directly.
+#[allow(dead_code)]
 pub fn node_volume(node: &TreeNode) -> Result<f64, Refusal> {
     top_volume(node)
 }
@@ -10109,6 +10110,9 @@ pub struct NaryFuseOutcome {
     pub binary_traversals: u32,
     /// The grouped fold volume (bracket midpoint), when measurable.
     pub fold_volume: Option<f64>,
+    /// BC-076: the grouped fold's certified volume bracket, when measurable.
+    /// This is the P4 (reported, never gating) fact the tree-walk reads.
+    pub fold_bracket: Option<[f64; 2]>,
     /// The T6 batching plan over the tools.
     pub batch: BatchPlan,
     /// The joint kept-fragment vector (FS s13.1) of the tool list.
@@ -10134,23 +10138,38 @@ pub fn fuse_nary(
         ));
     }
     // P2 admission: every operand's carrier class must resolve (the same
-    // consult the per-pair entry runs).
-    let _ = operand_carrier_class(base).map_err(|refusal| {
+    // consult the per-pair entry runs). BC-076: the grouped fuse then validates
+    // its tool set through the facade-level grouped routing (BC-070), the mirror
+    // of this bridge entry. A pair the facade keeps outside the funnel keeps
+    // its typed refusal.
+    let base_class = operand_carrier_class(base).map_err(|refusal| {
         p2_located(
             "grouped fuse base carrier class unavailable",
             format!("resolve the base carrier class (dispatch: {refusal:?})"),
             None,
         )
     })?;
+    let mut tool_classes = Vec::with_capacity(tools.len());
     for tool in tools {
-        let _ = operand_carrier_class(tool).map_err(|refusal| {
+        let class = operand_carrier_class(tool).map_err(|refusal| {
             p2_located(
                 "grouped fuse tool carrier class unavailable",
                 format!("resolve the tool carrier class (dispatch: {refusal:?})"),
                 None,
             )
         })?;
+        tool_classes.push(class);
     }
+    crate::facade::dispatch_fuse_tools(base_class, &tool_classes).map_err(|refusal| {
+        p2_located(
+            "grouped fuse refused by the facade admission consult",
+            format!(
+                "admit the grouped tool set (envelope case {:?})",
+                refusal.case
+            ),
+            None,
+        )
+    })?;
     let node = fold_binary_tree(base, tools, crate::facade::ModeValue::Add);
     let envelopes = tool_envelopes(tools).map_err(|refusal| {
         p2_located(
@@ -10173,13 +10192,23 @@ pub fn fuse_nary(
         })
         .collect();
     let kept_fragments = union_kept_fragments(&inside);
-    let fold_volume = top_volume(&node).ok();
+    // The grouped fold volume fact is the landed non-recursive same-mode fold
+    // evaluator (never `top_volume`, which would recurse through this entry).
+    let fold_certificate = boolean_fold_volume(&node);
+    let fold_bracket = fold_certificate
+        .as_ref()
+        .ok()
+        .map(|certificate| [certificate.bracket_lo, certificate.bracket_hi]);
+    let fold_volume = fold_bracket.map(|[lo, hi]| {
+        if lo == hi { lo } else { 0.5 * (lo + hi) } // H-3 midpoint of the fold bracket
+    });
     Ok(NaryFuseOutcome {
         node,
         grouped_execution: true,
         traversal_count: 1,
         binary_traversals: batch.binary_traversals,
         fold_volume,
+        fold_bracket,
         batch,
         kept_fragments,
     })
@@ -10630,22 +10659,13 @@ fn top_volume_bracket_uncached(node: &TreeNode) -> Result<[f64; 2], Refusal> {
             let volume = solid_volume(&part.solid)?;
             Ok([volume, volume])
         }
-        TreeNode::Boolean { boolean } => {
-            if is_fold_chain(node) {
-                // MONO-9: a chained composition is the compound-indicator fold;
-                // no intermediate union is constructed.
-                let certificate = boolean_fold_volume(node)?;
-                Ok([certificate.bracket_lo, certificate.bracket_hi])
-            } else if funnel_pair(boolean)? {
-                match admit_swept_pair(boolean) {
-                    Ok(certificate) => Ok([certificate.bracket_lo, certificate.bracket_hi]),
-                    Err(stage) => Err(swept_refusal_to_refusal(stage)),
-                }
-            } else {
-                let volume = boolean_product_volume(boolean)?;
-                Ok([volume, volume])
-            }
-        }
+        // BC-076: the tree-walk's Boolean execution is WIRED. A nested Boolean
+        // routes through the BC-070 grouped n-ary fuse (a same-mode Add fold,
+        // one grouped execution) or the BC-070 chain entry; a depth-1 pair
+        // routes through the C2 policy entry on the canonical cell and the
+        // landed funnel arm on the swept cell. `deviation_uncertified` is
+        // retired on this path (D1/BC-040).
+        TreeNode::Boolean { boolean } => tree_boolean_bracket(node, boolean),
         // A fillet row's interval-valued volume fact is its base part's
         // (the blend is a local certificate on the base).
         TreeNode::Fillet { fillet } => {
@@ -10668,6 +10688,353 @@ fn top_volume_bracket_uncached(node: &TreeNode) -> Result<[f64; 2], Refusal> {
         }
         // A skip marker has no certified volume bracket.
         TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BC-076 -- THE WIRING: the tree-walk's Boolean execution routes through the
+// C2 policy entry (a depth-1 canonical pair), the BC-070 grouped n-ary fuse (a
+// same-mode Add fold, the door's multi-arg fuse) and the BC-070 chain entry (a
+// Boolean of a Boolean, with the per-step margin ledger). The retired volume
+// label `deviation_uncertified` is unreachable on this path (build spec 2A.4;
+// D1/BC-040: a volume budget exhaustion is a P4 report, never a gate).
+// ---------------------------------------------------------------------------
+
+/// BC-076: the default construction policy at the wiring site (D4/D5; no new
+/// policy plumbing -- the tree-walk carries the default).
+pub fn default_construction_policy() -> truck_epistemics::Policy {
+    truck_epistemics::Policy::default_construction()
+}
+
+thread_local! {
+    /// BC-076: the calling thread's tree-walk routing counters (the observable
+    /// the wiring tests report). Thread-local so parallel walks never interleave.
+    static TREE_WALK_STATS: std::cell::Cell<TreeWalkStats> =
+        const { std::cell::Cell::new(TreeWalkStats::ZERO) };
+}
+
+/// BC-076: the tree-walk's routing counters, the observable of the wiring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TreeWalkStats {
+    /// Depth-1 canonical pairs routed through the C2 policy entry.
+    pub policy_executions: u32,
+    /// Grouped n-ary fuses routed through `fuse_nary` (one grouped execution).
+    pub grouped_fuse_executions: u32,
+    /// Chains routed through `boolean_chain`.
+    pub chain_executions: u32,
+    /// Chain steps recorded across every `boolean_chain` call.
+    pub chain_steps: u32,
+}
+
+impl TreeWalkStats {
+    /// The all-zero stats (the thread-local initial value).
+    pub const ZERO: Self = Self {
+        policy_executions: 0,
+        grouped_fuse_executions: 0,
+        chain_executions: 0,
+        chain_steps: 0,
+    };
+}
+
+/// BC-076: resets the calling thread's tree-walk counters (tests and reuse).
+pub fn reset_tree_walk_stats() {
+    TREE_WALK_STATS.with(|slot| slot.set(TreeWalkStats::ZERO));
+}
+
+/// BC-076: the calling thread's tree-walk counters.
+pub fn tree_walk_stats() -> TreeWalkStats {
+    TREE_WALK_STATS.with(|slot| slot.get())
+}
+
+fn record_tree_walk(f: impl FnOnce(&mut TreeWalkStats)) {
+    TREE_WALK_STATS.with(|slot| {
+        let mut stats = slot.get();
+        f(&mut stats);
+        slot.set(stats);
+    });
+}
+
+/// BC-076: the wired tree-walk Boolean execution. Routes one recorded
+/// `TreeNode::Boolean` through the new path under `policy`:
+///
+/// - a depth-1 canonical pair through the C2 [`CanonicalBooleanPolicy`] entry;
+/// - a same-mode `Add` fold (the door's multi-arg fuse) through the BC-070
+///   grouped [`fuse_nary`] (one grouped execution);
+/// - any other nested Boolean through the BC-070 [`boolean_chain`] (the
+///   per-step margin ledger; `CompositionMarginExhausted` names the step).
+///
+/// A swept-carrier pair is the landed funnel arm (BC-030's descope discipline):
+/// the C2 entry refuses the not-yet-wired spline pipeline with the same typed
+/// P2 refusal the face keeps, so the walker consults it and propagates it.
+#[allow(clippy::result_large_err)]
+pub fn tree_boolean_with_policy(
+    node: &TreeNode,
+    policy: &truck_epistemics::Policy,
+) -> Result<truck_epistemics::Outcome<TreeNode>, truck_epistemics::LocatedRefusal> {
+    let TreeNode::Boolean { boolean } = node else {
+        return Err(p2_located(
+            "tree walk expects a boolean node",
+            "submit a TreeNode::Boolean row".to_string(),
+            None,
+        ));
+    };
+    if is_fold_chain(node) {
+        if let Some((mode, operands)) = fold_operands(node)
+            && mode == crate::facade::ModeValue::Add
+            && operands.len() >= 3
+        {
+            let base = (*operands[0]).clone();
+            let tools: Vec<TreeNode> = operands[1..].iter().map(|n| (**n).clone()).collect();
+            let outcome = fuse_nary(&base, &tools, policy)?;
+            record_tree_walk(|stats| stats.grouped_fuse_executions += 1);
+            return Ok(truck_epistemics::Outcome::Delivered(
+                truck_epistemics::Delivered {
+                    value: outcome.node,
+                    ledger: canonical_policy_ledger(
+                        truck_epistemics::P2Grade::Certified,
+                        Some(0.0),
+                        outcome.fold_volume,
+                    ),
+                },
+            ));
+        }
+        let (base, steps) = chain_of(node).ok_or_else(|| {
+            p2_located(
+                "boolean chain shape is not left-associated",
+                "record the chain as a left-associated fold".to_string(),
+                None,
+            )
+        })?;
+        let delivered = boolean_chain(&base, &steps, policy)?;
+        record_tree_walk(|stats| {
+            stats.chain_executions += 1;
+            stats.chain_steps += steps.len() as u32;
+        });
+        return Ok(truck_epistemics::Outcome::Delivered(delivered));
+    }
+    // A depth-1 swept pair is the landed funnel arm; the C2 entry refuses the
+    // not-yet-wired spline pipeline, so consult it first and propagate its
+    // typed refusal (BC-030's sweep-lift precedent).
+    let class = |n: &TreeNode| {
+        node_carrier_class(n).map_err(|refusal| {
+            p2_located(
+                "operand carrier class unavailable",
+                format!("resolve the operand carrier class (dispatch: {refusal:?})"),
+                None,
+            )
+        })
+    };
+    if class(&boolean.a)?.is_funnel_carrier() || class(&boolean.b)?.is_funnel_carrier() {
+        return Err(p2_located(
+            "spline boolean pipeline not wired",
+            "land BC-020/BC-030".to_string(),
+            None,
+        ));
+    }
+    let outcome =
+        CanonicalBooleanPolicy.boolean_with_policy(&boolean.a, boolean.mode, &boolean.b, policy)?;
+    record_tree_walk(|stats| stats.policy_executions += 1);
+    Ok(outcome)
+}
+
+/// BC-076: the volume-fact arm of the wired tree-walk. Returns the node's
+/// certified volume bracket from the routed execution. The construction routes
+/// through the new path; the volume fact is the P4 report (never gating), so a
+/// swept pair whose certified admission exhausts its budget still constructs,
+/// bounded by the operands' own certified volumes.
+fn tree_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 2], Refusal> {
+    let policy = default_construction_policy();
+    if is_fold_chain(node) {
+        // Task 2: a same-mode Add fold is the door's multi-arg fuse: ONE
+        // grouped execution through the BC-070 entry.
+        if let Some((mode, operands)) = fold_operands(node)
+            && mode == crate::facade::ModeValue::Add
+            && operands.len() >= 3
+        {
+            let base = (*operands[0]).clone();
+            let tools: Vec<TreeNode> = operands[1..].iter().map(|n| (**n).clone()).collect();
+            let outcome = fuse_nary(&base, &tools, &policy)
+                .map_err(|refusal| located_refusal_to_refusal(&refusal))?;
+            record_tree_walk(|stats| stats.grouped_fuse_executions += 1);
+            return outcome.fold_bracket.ok_or_else(|| {
+                envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                    "grouped fuse volume unavailable"
+                )
+            });
+        }
+        // Task 3: every other nested Boolean is a chain. Route it through the
+        // BC-070 chain entry (the per-step margin ledger names a failing step),
+        // then read the volume fact from the landed non-recursive fold evaluator.
+        if let Some((base, steps)) = chain_of(node) {
+            let _ = boolean_chain(&base, &steps, &policy)
+                .map_err(|refusal| located_refusal_to_refusal(&refusal))?;
+            record_tree_walk(|stats| {
+                stats.chain_executions += 1;
+                stats.chain_steps += steps.len() as u32;
+            });
+        }
+        return match boolean_fold_volume(node) {
+            Ok(certificate) => Ok([certificate.bracket_lo, certificate.bracket_hi]),
+            Err(Refusal::NumericallyUnresolved {
+                witness: UnresolvedWitness::DeviationUncertified,
+                ..
+            }) => fold_budget_bracket(node),
+            Err(other) => Err(other),
+        };
+    }
+    let base_class = node_carrier_class(&boolean.a)?;
+    let tool_class = node_carrier_class(&boolean.b)?;
+    if funnel_pair(boolean)? {
+        // A swept x swept pair: the landed admission. A budget exhaustion is a
+        // P4 report, never a gate: a coarse certified bracket bounds the result
+        // and the construction proceeds (`deviation_uncertified` is retired).
+        return match admit_swept_pair(boolean) {
+            Ok(certificate) => Ok([certificate.bracket_lo, certificate.bracket_hi]),
+            Err(SweptAdmissionRefusal::BudgetExhausted) => swept_budget_bracket(boolean),
+            Err(stage) => Err(swept_refusal_to_refusal(stage)),
+        };
+    }
+    if base_class.is_funnel_carrier() || tool_class.is_funnel_carrier() {
+        // The mixed cell keeps the landed canonical-product extraction arm
+        // (the WAVE-3 revolved-lathe x canonical route).
+        let volume = boolean_product_volume(boolean)?;
+        return Ok([volume, volume]);
+    }
+    // A canonical x canonical pair routes through the C2 policy entry. Its P4
+    // ledger carries the measured float volume (reported, never gating).
+    let outcome = tree_boolean_with_policy(node, &policy)
+        .map_err(|refusal| located_refusal_to_refusal(&refusal))?;
+    let volume = match &outcome {
+        truck_epistemics::Outcome::Delivered(delivered) => {
+            delivered.ledger.properties[truck_epistemics::PropertyId::P4.index()].magnitude
+        }
+        truck_epistemics::Outcome::Certified(_) => None,
+    };
+    match volume {
+        Some(value) => Ok([value, value]),
+        // A canonical pair whose product-volume certificate did not close still
+        // has the landed product arm's typed refusal for the volume FACT.
+        None => canonical_boolean_volume(boolean).map(|value| [value, value]),
+    }
+}
+
+/// BC-076: the flattened left-associated chain of one nested Boolean:
+/// `(base, [step_1, ..., step_n])`, or `None` when the tree is right-nested
+/// (not the door's recorded shape). Each step's margin is the tool's own
+/// certified measured volume (a strictly positive, geometry-derived stability
+/// scale); a tool that cannot be measured contributes an infinite margin so
+/// the topological gate never fires spuriously.
+fn chain_of(node: &TreeNode) -> Option<(TreeNode, Vec<BooleanChainStep>)> {
+    let mut reversed: Vec<(crate::facade::ModeValue, TreeNode)> = Vec::new();
+    let mut current = node;
+    while let TreeNode::Boolean { boolean } = current {
+        if matches!(*boolean.b, TreeNode::Boolean { .. }) {
+            return None;
+        }
+        reversed.push((boolean.mode, (*boolean.b).clone()));
+        current = &boolean.a;
+    }
+    if reversed.is_empty() {
+        return None;
+    }
+    let base = current.clone();
+    reversed.reverse();
+    let steps = reversed
+        .into_iter()
+        .map(|(mode, tool)| BooleanChainStep {
+            mode,
+            margin: top_volume(&tool).unwrap_or(f64::INFINITY),
+            tool,
+            epsilon: None,
+            tau_in_consumed: 0.0,
+        })
+        .collect();
+    Some((base, steps))
+}
+
+/// BC-076: a sound coarse volume bracket for a `Swept x Swept` pair whose
+/// certified admission exhausted its budget. `A \ B` is contained in `A`,
+/// `A u B` is at most `V(A) + V(B)`, and `A n B` is at most `min(V(A), V(B))`,
+/// so the operands' own certified volumes bound the result. P4 is reported,
+/// never gating; the construction proceeds.
+fn swept_budget_bracket(boolean: &BooleanNode) -> Result<[f64; 2], Refusal> {
+    let a = top_volume(&boolean.a)?;
+    let b = top_volume(&boolean.b)?;
+    let (lo, hi) = match boolean.mode {
+        crate::facade::ModeValue::Subtract => ((a - b).max(0.0), a.max(0.0)),
+        crate::facade::ModeValue::Add => (a.max(b), (a + b).max(0.0)),
+        crate::facade::ModeValue::Intersect => (0.0, a.min(b).max(0.0)),
+    };
+    if lo.is_finite() && hi.is_finite() && lo <= hi {
+        Ok([lo, hi])
+    } else {
+        Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "coarse swept volume bracket unavailable"
+        ))
+    }
+}
+
+/// BC-076: the coarse bounds of a nested fold whose certified fold volume
+/// exhausted its budget. Every operand is a part, so the union is at least the
+/// largest operand and at most their sum; a subtract folds down from the base;
+/// an intersect is at most the smallest operand. P4 is reported, never gating.
+fn fold_budget_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
+    let Some((mode, operands)) = fold_operands(node) else {
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "folded volume bracket unavailable"
+        ));
+    };
+    let mut volumes = Vec::with_capacity(operands.len());
+    for operand in operands {
+        volumes.push(top_volume(operand)?);
+    }
+    let Some((base, tools)) = volumes.split_first() else {
+        return Err(Refusal::Empty);
+    };
+    let sum: f64 = volumes.iter().sum();
+    let (lo, hi) = match mode {
+        crate::facade::ModeValue::Add => {
+            (tools.iter().fold(*base, |acc, v| acc.max(*v)), sum.max(0.0))
+        }
+        crate::facade::ModeValue::Subtract => ((*base - tools.iter().sum::<f64>()).max(0.0), *base),
+        crate::facade::ModeValue::Intersect => {
+            (0.0, tools.iter().fold(*base, |acc, v| acc.min(*v)))
+        }
+    };
+    if lo.is_finite() && hi.is_finite() && lo <= hi {
+        Ok([lo, hi])
+    } else {
+        Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "folded volume bracket unavailable"
+        ))
+    }
+}
+
+/// BC-076: maps a new-path `LocatedRefusal` onto the executor's frozen refusal
+/// vocabulary, honestly. A chain margin failure is `CompositionMarginExhausted`
+/// (naming the stage); every carrier/admission refusal is the non-canonical
+/// carrier case. Nothing maps onto the retired volume label
+/// `UnresolvedWitness::DeviationUncertified`.
+fn located_refusal_to_refusal(refusal: &truck_epistemics::LocatedRefusal) -> Refusal {
+    use truck_epistemics::{PropertyId, RefusalKind};
+    match (&refusal.property, &refusal.kind) {
+        (_, RefusalKind::CompositionMarginExhausted) => {
+            Refusal::CompositionMarginExhausted(truck_base::evidence::MarginWitness {
+                stage: "boolean_chain",
+            })
+        }
+        (PropertyId::P1, _) => envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "operand invalid solid"
+        ),
+        _ => envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "carrier admission refused"
+        ),
     }
 }
 
@@ -36766,9 +37133,12 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     reset_cache_counters();
     reset_phase_timers();
     self::membership::reset_work_budget();
+    reset_tree_walk_stats();
     let facts_started = std::time::Instant::now();
     let outcome = crate::gil::with_kernel_gil_released(py, move || tree_facts(&tree));
     let facts_ms = facts_started.elapsed().as_secs_f64() * 1000.0;
+    // BC-076: the tree-walk's routing counters, the observable of the wiring.
+    let walk = tree_walk_stats();
     // LP-MIRROR-HYG-1 Part A: the run-level end-of-run census dump, in its
     // stable order (LP-DIAG-4 membership/emit, TOPO-ADM-WIRE escalation,
     // cover-work, Phase 0, LP-PERF-INSTR enclosure widths, TOPO-ATLAS A2/A3/A4,
@@ -36824,6 +37194,20 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
                 map.insert(
                     "boolean_events".to_string(),
                     serde_json::json!(facts.boolean_events),
+                );
+            }
+            // BC-076: the tree-walk routing counters (the wiring observable).
+            if walk != TreeWalkStats::ZERO
+                && let Some(map) = value.as_object_mut()
+            {
+                map.insert(
+                    "bc076_wiring".to_string(),
+                    serde_json::json!({
+                        "policy_executions": walk.policy_executions,
+                        "grouped_fuse_executions": walk.grouped_fuse_executions,
+                        "chain_executions": walk.chain_executions,
+                        "chain_steps": walk.chain_steps,
+                    }),
                 );
             }
             let fold = facts.fold;
