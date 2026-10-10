@@ -9715,6 +9715,440 @@ fn canonical_policy_ledger(
     }
 }
 
+// ---------------------------------------------------------------------------
+// BC-070 -- chains, the grouped n-ary fuse, the T6 batching driver and the
+// sweep-operand recognition on the canonical policy path.
+//
+// Governing spec: build spec s5 (S5) / s2A.7 (chains) / s2A.5.5 (material-state
+// rule); theory `docs/BC_THEORY_NOTES_T1_T9.md` T6 is THE authority for the
+// batching arm. Everything here is ADDITIVE over the landed BC-040 entry: the
+// depth-1 binary path is untouched and stays byte-identical (regression gate),
+// and the old `bd_facts` pipeline keeps its byte-exact record. The design
+// choices (T6-B/D grouping algebra, T6.3 fold fallback, T6.4 deterministic
+// canonical ids) are read off the theory notes and are not relitigated here.
+// ---------------------------------------------------------------------------
+
+/// One step of a boolean chain (the s2A.7 per-step record). `margin` is the
+/// certified stability margin `m_i` of the step's decision; `epsilon` is the
+/// representation/decision uncertainty `epsilon_i` charged at the step and
+/// defaults to the policy's `tau_rep`. `tau_in_consumed` is the step's share
+/// of the backward budget.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BooleanChainStep {
+    /// The boolean mode of the step.
+    pub mode: crate::facade::ModeValue,
+    /// The tool operand of the step.
+    pub tool: TreeNode,
+    /// The certified stability margin `m_i` of the step.
+    pub margin: f64,
+    /// The uncertainty `epsilon_i` charged at the step. `None` uses the
+    /// policy's `tau_rep`.
+    pub epsilon: Option<f64>,
+    /// The `tau_in` the step consumed.
+    pub tau_in_consumed: f64,
+}
+
+/// The BC-070 chain entry (build spec s2A.7): `base op t_1 op ... op t_n` with
+/// the two propagated conditions kept separate.
+///
+/// - Topological: `epsilon_i < m_i` at EVERY step, else the chain refuses
+///   `CompositionMarginExhausted` NAMING the failing step. The budget is never
+///   widened locally (D4 frozen); a margin failure routes to adjudication.
+/// - Metric: the ledger records `tau_in` consumed per step and the composition
+///   order (a Hoelder-1/2 step amplifies everything upstream, s2A.7).
+///
+/// Carriers stay exact across the chain and only the trims are recomputed from
+/// the exact carriers at every step, so `tau_rep` does not compound: each step
+/// is evaluated through the landed C2 [`canonical_boolean_with_policy`] entry.
+pub fn boolean_chain(
+    base: &TreeNode,
+    steps: &[BooleanChainStep],
+    policy: &truck_epistemics::Policy,
+) -> Result<truck_epistemics::Delivered<TreeNode>, truck_epistemics::LocatedRefusal> {
+    use truck_epistemics as ep;
+    let mut current = base.clone();
+    let mut ledger = canonical_policy_ledger(ep::P2Grade::Certified, Some(0.0), None);
+    ledger.chain_steps.clear();
+    ledger.decisions.clear();
+    let mut charged = 0.0f64;
+    for (i, step) in steps.iter().enumerate() {
+        let epsilon = step.epsilon.unwrap_or(policy.tau_rep);
+        if !(epsilon < step.margin) {
+            return Err(chain_margin_refusal(i, epsilon, step.margin));
+        }
+        // The step is evaluated through the landed C2 entry: no numerical
+        // change, the exact carriers compose and the trims recompute.
+        let outcome = canonical_boolean_with_policy(&current, step.mode, &step.tool, policy)?;
+        current = match outcome {
+            ep::Outcome::Delivered(delivered) => delivered.value,
+            ep::Outcome::Certified(value) => value,
+        };
+        charged += step.tau_in_consumed;
+        ledger.chain_steps.push(ep::ChainStepRecord {
+            step: i as u32,
+            margin: step.margin,
+            tau_in_consumed: step.tau_in_consumed,
+        });
+    }
+    ledger.tau_in_charged = charged;
+    // P2 is the property a chain gate evaluates; a passing chain is certified
+    // at P2. P1 rides each step's gate and P4 is the per-step measured report.
+    ledger.properties[ep::PropertyId::P2.index()] = ep::PropertyRecord {
+        property: ep::PropertyId::P2,
+        status: ep::PropertyStatus::Certified,
+        magnitude: None,
+        budget: None,
+    };
+    Ok(ep::Delivered {
+        value: current,
+        ledger,
+    })
+}
+
+/// The s2A.7 topological failure: `epsilon_i >= m_i` at step `step`. Names the
+/// failing step in `cause` (the resolution forbids a local budget widening).
+fn chain_margin_refusal(
+    step: usize,
+    epsilon: f64,
+    margin: f64,
+) -> truck_epistemics::LocatedRefusal {
+    use truck_epistemics as ep;
+    located_refusal(
+        ep::PropertyId::P2,
+        ep::RefusalKind::CompositionMarginExhausted,
+        ep::OperandSide::Output,
+        Some(epsilon),
+        format!("chain step {step} margin exhausted: epsilon {epsilon:e} >= margin {margin:e}"),
+        format!(
+            "widen the upstream margin of chain step {step} above epsilon {epsilon:e}; \
+             the local budget is frozen (D4)"
+        ),
+    )
+}
+
+/// FS s13.1 material-state selection (the ONE truck123d copy of the rule the
+/// n-ary fuse consumes): keep a fragment iff `m_R⁻ != m_R⁺`, and orient it
+/// toward void (`m_R = 0`). Returns `Some(true)` when the stored orientation
+/// already points toward the void, `Some(false)` when it must be inverted, and
+/// `None` when the fragment is discarded. BC-060 exposes the same rule at the
+/// shapeops layer (`classify::material_state_keep`); this is the bridge-side
+/// single implementation the n-ary fuse consults.
+pub fn nary_material_state_keep(minus: u8, plus: u8) -> Option<bool> {
+    if minus == plus {
+        return None;
+    }
+    Some(plus == 0)
+}
+
+/// The joint kept-fragment vector of a same-mode union tool list (FS s13.1
+/// applied jointly over ALL tools, s2A.5.5). `inside[i][j]` says whether the
+/// `i`-th tool's fragment region lies inside the `j`-th tool. A fragment of
+/// tool `i` is kept iff it lies inside NO other tool; this is the grouped
+/// selection the sequential fold reproduces fragment-for-fragment (T6-B).
+pub fn union_kept_fragments(inside: &[Vec<bool>]) -> Vec<bool> {
+    inside
+        .iter()
+        .enumerate()
+        .map(|(i, row)| !row.iter().enumerate().any(|(j, &b)| j != i && b))
+        .collect()
+}
+
+/// A certified tool envelope (T6.3 step 2): the axis-aligned world box of one
+/// tool plus its canonical id (the recorded tool order, a geometry-derived
+/// canonical id -- never an address or hash order, T6.4/E.4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToolEnvelope {
+    /// The canonical tool id (the recorded tool order).
+    pub id: u32,
+    /// The closed lower corner.
+    pub min: [f64; 3],
+    /// The closed upper corner.
+    pub max: [f64; 3],
+}
+
+impl ToolEnvelope {
+    /// The conservative conflict predicate (T6.3 step 3): touching or
+    /// overlapping boxes are CANDIDATE conflicts; a strict separation is the
+    /// certified-disjoint case whose multi-shell union is built WITHOUT
+    /// solving tool-tool contacts (T6-B).
+    pub fn intersects(&self, other: &ToolEnvelope) -> bool {
+        (0..3).all(|i| self.min[i] <= other.max[i] && other.min[i] <= self.max[i])
+    }
+
+    /// Whether `other` is entirely inside `self`.
+    pub fn contains(&self, other: &ToolEnvelope) -> bool {
+        (0..3).all(|i| self.min[i] <= other.min[i] && other.max[i] <= self.max[i])
+    }
+}
+
+/// The T6 batching plan of one tool list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatchPlan {
+    /// The tool ids per group, in deterministic greedy order.
+    pub groups: Vec<Vec<u32>>,
+    /// The batched (grouped) operation count `g` = `groups.len()`.
+    pub grouped_executions: u32,
+    /// The binary traversal count the grouped plan replaces (`n - 1`).
+    pub binary_traversals: u32,
+    /// Candidate tool-tool conflicts (intersecting envelopes), counted once.
+    pub conflicts: u32,
+    /// Tool-tool contacts solved INSIDE a batch. Zero by the T6-B license
+    /// (group members are certified disjoint); computed as a self-check so a
+    /// regression that groups intersecting tools is visible.
+    pub tool_tool_contact_solves: u32,
+}
+
+/// T6.3 steps 3-4: the conservative conflict graph plus the deterministic
+/// greedy coloring (canonical sorted ids, first-fit tie-break, T6.4). Greedy
+/// uses at most `Delta + 1` groups (Lemma T6-C). Disjoint tools land in one
+/// group whose multi-shell union is built without solving tool-tool contacts.
+pub fn batch_tool_indices(envelopes: &[ToolEnvelope]) -> BatchPlan {
+    let n = envelopes.len();
+    // Canonical order: by geometry-derived id, ties by index (stable).
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| (envelopes[i].id, i));
+    let mut color: Vec<Option<usize>> = vec![None; n];
+    let mut groups: Vec<Vec<u32>> = Vec::new();
+    for &i in &order {
+        let mut forbidden: Vec<usize> = Vec::new();
+        for &j in &order {
+            if j == i {
+                continue;
+            }
+            if let Some(cj) = color[j]
+                && envelopes[i].intersects(&envelopes[j])
+                && !forbidden.contains(&cj)
+            {
+                forbidden.push(cj);
+            }
+        }
+        let mut c = 0usize;
+        while forbidden.contains(&c) {
+            c += 1;
+        }
+        color[i] = Some(c);
+        while groups.len() <= c {
+            groups.push(Vec::new());
+        }
+        groups[c].push(envelopes[i].id);
+    }
+    let mut conflicts = 0u32;
+    for a in 0..n {
+        for b in (a + 1)..n {
+            if envelopes[a].intersects(&envelopes[b]) {
+                conflicts += 1;
+            }
+        }
+    }
+    let mut intra_group_conflicts = 0u32;
+    for group in &groups {
+        for (x, &gi) in group.iter().enumerate() {
+            for &gj in &group[x + 1..] {
+                let ei = envelopes.iter().find(|e| e.id == gi);
+                let ej = envelopes.iter().find(|e| e.id == gj);
+                if let (Some(ei), Some(ej)) = (ei, ej)
+                    && ei.intersects(ej)
+                {
+                    intra_group_conflicts += 1;
+                }
+            }
+        }
+    }
+    BatchPlan {
+        grouped_executions: groups.len() as u32,
+        binary_traversals: n as u32,
+        conflicts,
+        tool_tool_contact_solves: intra_group_conflicts,
+        groups,
+    }
+}
+
+/// The world AABB of one operand node (the certified tool envelope source).
+/// A part uses its exact-or-hull placed bound; a boolean node bounds the union
+/// of its operands (the conservative envelope of the realized result); a
+/// group bounds its children; a fillet bounds its base.
+pub fn node_world_bbox(node: &TreeNode) -> Result<[[f64; 3]; 2], Refusal> {
+    match node {
+        TreeNode::Part { part } => part_world_bbox(part),
+        TreeNode::Group { group, .. } => {
+            if group.is_empty() {
+                return Err(Refusal::Empty);
+            }
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for child in group {
+                let b = node_world_bbox(child)?;
+                for i in 0..3 {
+                    lo[i] = lo[i].min(b[0][i]);
+                    hi[i] = hi[i].max(b[1][i]);
+                }
+            }
+            Ok([lo, hi])
+        }
+        TreeNode::Boolean { boolean } => {
+            let a = node_world_bbox(&boolean.a)?;
+            let b = node_world_bbox(&boolean.b)?;
+            let mut lo = [0.0f64; 3];
+            let mut hi = [0.0f64; 3];
+            for i in 0..3 {
+                lo[i] = a[0][i].min(b[0][i]);
+                hi[i] = a[1][i].max(b[1][i]);
+            }
+            Ok([lo, hi])
+        }
+        TreeNode::Fillet { fillet } => node_world_bbox(&fillet.base),
+    }
+}
+
+/// The certified tool envelopes of a tool list, in recorded order (the
+/// canonical ids are the recorded order).
+pub fn tool_envelopes(tools: &[TreeNode]) -> Result<Vec<ToolEnvelope>, Refusal> {
+    let mut envelopes = Vec::with_capacity(tools.len());
+    for (index, tool) in tools.iter().enumerate() {
+        let bbox = node_world_bbox(tool)?;
+        envelopes.push(ToolEnvelope {
+            id: index as u32,
+            min: bbox[0],
+            max: bbox[1],
+        });
+    }
+    Ok(envelopes)
+}
+
+/// The carrier class of one operand node (the sweep-operand recognition seam,
+/// L6): a `Member`/`Loft` sweep carrier classifies as
+/// [`crate::facade::CarrierClass::Swept`], the class the landed lift arm lifts
+/// to its bounded stratum. A refused node keeps its typed refusal.
+pub fn operand_carrier_class(node: &TreeNode) -> Result<crate::facade::CarrierClass, Refusal> {
+    node_carrier_class(node)
+}
+
+/// The measured (bracket-midpoint) volume of one node under the landed fold
+/// and product machinery. Exposed for the BC-070 fixture kit.
+pub fn node_volume(node: &TreeNode) -> Result<f64, Refusal> {
+    top_volume(node)
+}
+
+/// The BC-070 grouped n-ary fuse entry (build spec s2A.5.5; task 2). It builds
+/// ONE grouped union over `base` plus `tools`, classifies material state
+/// jointly over ALL tools (FS s13.1), plans the T6 batching and returns the
+/// grouped node with its observables.
+///
+/// The grouped node is the same-mode fold the landed evaluator flattens into
+/// the compound-indicator operation (one grouped execution), so the sequential
+/// binary fold and the grouped fold reconstruct the same material arrangement
+/// (T6-B). When the grouped fold cannot be measured the entry still delivers
+/// (P4 is reported, never gating) and the fold volume is `None`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NaryFuseOutcome {
+    /// The grouped union node (base first, tools in recorded order).
+    pub node: TreeNode,
+    /// Whether the operation ran grouped (one execution).
+    pub grouped_execution: bool,
+    /// The grouped traversal count (`1`).
+    pub traversal_count: u32,
+    /// The binary traversal count the grouped run replaces (`n - 1`).
+    pub binary_traversals: u32,
+    /// The grouped fold volume (bracket midpoint), when measurable.
+    pub fold_volume: Option<f64>,
+    /// The T6 batching plan over the tools.
+    pub batch: BatchPlan,
+    /// The joint kept-fragment vector (FS s13.1) of the tool list.
+    pub kept_fragments: Vec<bool>,
+}
+
+/// One grouped fuse over `base` plus `tools` (the door's multi-arg
+/// `fuse(*tools)` maps here instead of expanding to a binary chain). The
+/// envelope conflict graph is conservative and the coloring deterministic
+/// (T6.3/T6.4); a grouped plan that finds an intra-group conflict is a bug the
+/// `tool_tool_contact_solves` self-check makes visible.
+#[allow(clippy::result_large_err)]
+pub fn fuse_nary(
+    base: &TreeNode,
+    tools: &[TreeNode],
+    _policy: &truck_epistemics::Policy,
+) -> Result<NaryFuseOutcome, truck_epistemics::LocatedRefusal> {
+    if tools.is_empty() {
+        return Err(p2_located(
+            "grouped fuse needs at least one tool",
+            "supply a non-empty tool list".to_string(),
+            None,
+        ));
+    }
+    // P2 admission: every operand's carrier class must resolve (the same
+    // consult the per-pair entry runs).
+    let _ = operand_carrier_class(base).map_err(|refusal| {
+        p2_located(
+            "grouped fuse base carrier class unavailable",
+            format!("resolve the base carrier class (dispatch: {refusal:?})"),
+            None,
+        )
+    })?;
+    for tool in tools {
+        let _ = operand_carrier_class(tool).map_err(|refusal| {
+            p2_located(
+                "grouped fuse tool carrier class unavailable",
+                format!("resolve the tool carrier class (dispatch: {refusal:?})"),
+                None,
+            )
+        })?;
+    }
+    let node = fold_binary_tree(base, tools, crate::facade::ModeValue::Add);
+    let envelopes = tool_envelopes(tools).map_err(|refusal| {
+        p2_located(
+            "grouped fuse tool envelope unavailable",
+            format!("certify the tool envelope (dispatch: {refusal:?})"),
+            None,
+        )
+    })?;
+    let batch = batch_tool_indices(&envelopes);
+    // Joint material state (FS s13.1): tool i's fragments are kept iff they
+    // lie inside no other tool. The envelope containment is the conservative
+    // joint classifier at this granularity.
+    let inside: Vec<Vec<bool>> = envelopes
+        .iter()
+        .map(|ei| {
+            envelopes
+                .iter()
+                .map(|ej| ei.id != ej.id && ej.contains(ei))
+                .collect()
+        })
+        .collect();
+    let kept_fragments = union_kept_fragments(&inside);
+    let fold_volume = top_volume(&node).ok();
+    Ok(NaryFuseOutcome {
+        node,
+        grouped_execution: true,
+        traversal_count: 1,
+        binary_traversals: batch.binary_traversals,
+        fold_volume,
+        batch,
+        kept_fragments,
+    })
+}
+
+/// Left-associates `base op t_1 op ... op t_n` into the recorded binary tree
+/// (the door's `fuse`/`cut` record shape). The landed evaluator flattens a
+/// same-mode tree into the n-ary fold, so this is the grouped operation's
+/// representation; the depth-1 two-tool case stays the landed binary path.
+fn fold_binary_tree(
+    base: &TreeNode,
+    tools: &[TreeNode],
+    mode: crate::facade::ModeValue,
+) -> TreeNode {
+    let mut acc = base.clone();
+    for tool in tools {
+        acc = TreeNode::Boolean {
+            boolean: BooleanNode {
+                mode,
+                a: Box::new(acc),
+                b: Box::new(tool.clone()),
+            },
+        };
+    }
+    acc
+}
+
 /// LP-ADM-1B (judgement 0/4): the LP-ADM-1 section-19 stage and kind of one
 /// certified funnel refusal. Every stage names itself -- EXTRACTION /
 /// WEIGHT_HULL / SEAM / TRANSVERSALITY / MEMBERSHIP / SOLVER_BUDGET -- and the

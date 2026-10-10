@@ -314,6 +314,20 @@ pub fn dispatch_swept_carrier_fold(
     Ok(events)
 }
 
+/// BC-070 task 2: the facade-level grouped fuse routing. The door's multi-arg
+/// `fuse(*tools)` maps to ONE grouped operation instead of a binary chain: the
+/// base carrier combines with every tool through the landed per-pair admission
+/// and the routed event list is returned in recorded tool order. This is the
+/// facade mirror of `bd_bridge::fuse_nary` (the n-ary entry that owns the
+/// actual grouping and material-state classification); canonical operands
+/// record no routed row, exactly as [`dispatch_swept_carrier_fold`].
+pub fn dispatch_fuse_tools(
+    base: CarrierClass,
+    tools: &[CarrierClass],
+) -> Result<Vec<SweptBooleanEvent>, SweptBooleanRefusal> {
+    dispatch_swept_carrier_fold(base, tools, ModeValue::Add)
+}
+
 /// The carrier class a solid-producing op yields, or `None` for an op that
 /// does not change the current solid's carrier. `profile` is the class of the
 /// current sketch/profile carrier (a spline profile makes a revolve/loft
