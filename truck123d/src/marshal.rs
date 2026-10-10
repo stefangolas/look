@@ -682,7 +682,16 @@ pub fn door_case_of_construct_refusal(refusal: ConstructRefusal) -> DoorCase {
 /// The stable machine slug of one door refusal case (FHC-G7). The single
 /// authoritative code table; `corpus/ttc/door.py` mirrors it as data. An
 /// unknown case degrades to the envelope slug rather than inventing a code.
+///
+/// BC-075: a construction-tree vocabulary gap (a node shape the marshal
+/// vocabulary does not hold) is its OWN class, `E_VOCABULARY_GAP`, so the
+/// boundary never collapses a genuinely unknown shape into the borrowed
+/// `E_UNSUPPORTED_ENVELOPE`. The payload `case` carries the serde diagnostic
+/// after the `vocabulary gap` prefix.
 pub fn refusal_code_for_case(case: &str) -> &'static str {
+    if case.starts_with("vocabulary gap") {
+        return "E_VOCABULARY_GAP";
+    }
     match case {
         "empty" => "E_EMPTY",
         "unsupported_envelope" => "E_UNSUPPORTED_ENVELOPE",
