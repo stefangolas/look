@@ -1108,8 +1108,17 @@ pub struct FilletNode {
 }
 
 /// A node of the submitted construction tree: either one placed solid (a
-/// part), a group (a compound) of child nodes, or one recorded boolean row, in
-/// script order.
+/// part), a group (a compound) of child nodes, one recorded boolean row (the
+/// two-operand cell; a grouped n-ary fuse is recorded as the same-mode
+/// left-associated fold of these cells, BC-070), one recorded fillet row, or
+/// one dry-trace skip marker, in script order.
+///
+/// Consumers: classification, facts arithmetic and meshing all read this tree.
+/// Every variant is either consumed by a consumer or refused TYPED there; a
+/// node kind is never silently skipped. A `SkipMarker` records that the
+/// authoring-layer dry trace (BC-SHIM-2A) suppressed the kernel row for a
+/// boolean/composition verb, so it carries no geometry and every geometric
+/// consumer refuses it typed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum TreeNode {
@@ -1143,6 +1152,28 @@ pub enum TreeNode {
         /// The recorded fillet row.
         fillet: FilletNode,
     },
+    /// One dry-trace skip marker (BC-SHIM-2A): the typed stand-in a recorded
+    /// boolean/composition verb leaves when the authoring-layer dry trace
+    /// suppresses the kernel row. The value is the recorded verb, carried
+    /// client-verbatim. The marker has no geometry; the marshal accepts the
+    /// shape so the dry-trace tree no longer collapses into a vocabulary gap,
+    /// and every geometric consumer refuses it typed rather than skipping it.
+    SkipMarker {
+        /// The recorded verb whose dry-trace result the marker stands in for.
+        skip_marker: String,
+    },
+}
+
+/// The typed refusal of a geometric consumer handed a dry-trace skip marker
+/// (BC-SHIM-2A). The marker records that the kernel row was skipped, so it
+/// carries no geometry: classification, facts arithmetic, bbox evaluation,
+/// extraction and meshing all refuse it typed here rather than silently
+/// skipping it (the silent-skip class is a known wrong-count generator).
+fn skip_marker_refusal() -> Refusal {
+    envelope_refuse!(
+        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+        "a dry-trace skip marker carries no kernel geometry"
+    )
 }
 
 /// The certified blend fact of a single fillet top node (AUTHOR-EXT-FILLET-HALO):
@@ -7684,6 +7715,8 @@ fn node_carrier_class(node: &TreeNode) -> Result<CarrierClass, Refusal> {
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
             ""
         )),
+        // A skip marker records a suppressed kernel row: it has no carrier.
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -7748,6 +7781,9 @@ fn collect_boolean_events(
             fillet_base_part(fillet)?;
             collect_boolean_events(&fillet.base, events)
         }
+        // A skip marker is not a recorded boolean row: it records that the row
+        // was suppressed in the dry trace, so there is no event to collect.
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -8227,6 +8263,10 @@ impl CanonicalHash for TreeNode {
             TreeNode::Fillet { fillet } => {
                 hash_tag(state, 3);
                 fillet.canonical_hash(state);
+            }
+            TreeNode::SkipMarker { skip_marker } => {
+                hash_tag(state, 4);
+                skip_marker.canonical_hash(state);
             }
         }
     }
@@ -8761,6 +8801,7 @@ fn fillet_base_part(fillet: &FilletNode) -> Result<&PartSpec, Refusal> {
                 ""
             ))
         }
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -8841,6 +8882,7 @@ fn top_metadata(
         }
         TreeNode::Boolean { .. } => Ok((None, None, None)),
         TreeNode::Fillet { .. } => Ok((None, None, None)),
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -8864,6 +8906,7 @@ fn child_row_facts(node: &TreeNode) -> Result<RowFacts, Refusal> {
         }
         TreeNode::Boolean { .. } => (None, None),
         TreeNode::Fillet { .. } => (None, None),
+        TreeNode::SkipMarker { .. } => (None, None),
     };
     Ok(RowFacts {
         label,
@@ -8911,6 +8954,8 @@ fn top_seam_mismatch(root: &TreeNode) -> Result<Option<f64>, Refusal> {
             top_seam_mismatch(&fillet.base)
         }
         TreeNode::Group { .. } => Ok(None),
+        // A skip marker has no loft seam to certify.
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -8993,6 +9038,8 @@ fn count_union_uncached(node: &TreeNode, out: &mut CountUnion) -> Result<(), Ref
             }
             Ok(())
         }
+        // A skip marker carries no geometry to count or bound.
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -9138,10 +9185,12 @@ fn node_box_patches(
             _ => Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable),
         },
         // A fillet as a boolean operand is the recorded open composition cell
-        // (FilletNode depth-1 discipline): refuse typed, never recurse.
+        // (FilletNode depth-1 discipline): refuse typed, never recurse. A skip
+        // marker has no patch rows at all.
         TreeNode::Fillet { .. } | TreeNode::Boolean { .. } | TreeNode::Group { .. } => {
             Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable)
         }
+        TreeNode::SkipMarker { .. } => Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable),
     }
 }
 
@@ -9614,6 +9663,13 @@ fn check_p1_operand(
             check_p1_operand(&boolean.b, side)
         }
         TreeNode::Fillet { fillet } => check_p1_operand(&fillet.base, side),
+        // A skip marker is not a solid operand: the FS s1.1 validity invariant
+        // cannot be discharged.
+        TreeNode::SkipMarker { skip_marker } => Err(p1_located(
+            side,
+            "domain_boundary_correspondence",
+            format!("operand is a dry-trace skip marker ({skip_marker}), not a solid"),
+        )),
     }
 }
 
@@ -9997,6 +10053,8 @@ pub fn node_world_bbox(node: &TreeNode) -> Result<[[f64; 3]; 2], Refusal> {
             Ok([lo, hi])
         }
         TreeNode::Fillet { fillet } => node_world_bbox(&fillet.base),
+        // A skip marker has no world bound.
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -10608,6 +10666,8 @@ fn top_volume_bracket_uncached(node: &TreeNode) -> Result<[f64; 2], Refusal> {
             }
             Ok([lo, hi])
         }
+        // A skip marker has no certified volume bracket.
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -11884,6 +11944,8 @@ fn extract_patches_uncached(row: &TreeNode) -> Result<Vec<(Patch, i8)>, SweptAdm
             // the recorded open composition cell and is not extracted.
             return Err(SweptAdmissionRefusal::ExtractionUnavailable);
         }
+        // A skip marker carries no extractable carrier.
+        TreeNode::SkipMarker { .. } => return Err(SweptAdmissionRefusal::ExtractionUnavailable),
     };
     let sign = placement_det_sign(part);
     let mut extracted = Vec::new();
@@ -12295,6 +12357,9 @@ fn append_node_mesh(
             }
             Ok(())
         }
+        // A skip marker has no mesh; emitting nothing would be the silent-skip
+        // class, so the mesh consumer refuses it typed.
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -12326,6 +12391,7 @@ fn append_node_mesh_cached(
             }
             Ok(())
         }
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -13758,6 +13824,7 @@ fn collect_node_payloads(
             }
             Ok(())
         }
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
 }
 
@@ -36612,26 +36679,44 @@ fn parse_tree(tree_json: &str) -> Result<TreeNode, String> {
     serde_json::from_str(tree_json).map_err(|error| error.to_string())
 }
 
-/// Maps a construction-tree parse failure to the typed `Refused` exception,
-/// carrying the serde diagnostic (the vocabulary gap) in the payload `case`
-/// and the exception message. Never a bare `Exception`, never a silent
-/// generic refusal.
-fn parse_error_to_pyerr(py: Python<'_>, message: &str) -> PyErr {
-    let payload = crate::marshal::RefusedPayload {
+/// The marshaled payload of a construction-tree vocabulary gap (BC-075): the
+/// typed, distinct refusal for a node shape the marshal vocabulary does not
+/// hold. The serde diagnostic rides the payload `case` (so the exception
+/// message names the unknown shape) and `reason`, and `envelope` names the gap
+/// class. This is the honest refusal; it is never the borrowed
+/// `E_UNSUPPORTED_ENVELOPE` (`marshal::refusal_code_for_case` maps the
+/// `vocabulary gap` prefix to `E_VOCABULARY_GAP`).
+pub fn vocabulary_gap_payload(message: &str) -> crate::marshal::RefusedPayload {
+    crate::marshal::RefusedPayload {
         case: format!("vocabulary gap: {message}"),
         envelope: Some("vocabulary_gap".to_string()),
         stage: None,
         prop: None,
         left: None,
         right: None,
-        reason: None,
+        reason: Some(message.to_string()),
         certificate: None,
         bound: None,
         allowed: None,
-    };
+    }
+}
+
+/// Maps a construction-tree parse failure to the typed `Refused` exception,
+/// carrying the serde diagnostic (the vocabulary gap) in the payload `case`
+/// and the exception message, and the distinct `E_VOCABULARY_GAP` refusal code
+/// on the exception. Never a bare `Exception`, never a silent generic refusal,
+/// and never a borrowed `E_UNSUPPORTED_ENVELOPE` label.
+fn parse_error_to_pyerr(py: Python<'_>, message: &str) -> PyErr {
+    let payload = vocabulary_gap_payload(message);
     let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
     match python::marshal_refused(py, &payload_json) {
-        Ok(value) => PyErr::from_value(value.bind(py).clone()),
+        Ok(value) => {
+            let bound = value.bind(py);
+            let code = crate::marshal::refusal_code_for_case(&payload.case);
+            let _ = bound.setattr("refusal_code", code);
+            let _ = bound.setattr("typed", true);
+            PyErr::from_value(bound.clone())
+        }
         Err(error) => error,
     }
 }
