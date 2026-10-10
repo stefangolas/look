@@ -5637,3 +5637,69 @@ f1/monocoque first-boolean refusal is likely stale post-BC-076 - re-run per cycl
 `truck123d/src/bd_bridge.rs` writes (AWAY hold not encoded as `needs`); (3) disk
 BELOW the 15 GB floor, now 8.93 GB free (recovering). No new escalation this cycle.
 START FROM loop/OPERATOR_ESCALATIONS.md (the 2026-10-10T21:00Z has the details).
+
+[operator 2026-10-10T21:51Z] CARRIED (cycle #21, no new items): the three open
+items stand unchanged - (1) BC-090 SPEC_GAP (slot 0, `93b34587` not merged; the
+f1/monocoque first-boolean refusal is likely stale post-BC-076 - re-run per cycle
+#19's START-FROM); (2) BO-010 (slot 5) vs BC-077 (slot 10) concurrent
+`truck123d/src/bd_bridge.rs` writes (AWAY hold not encoded as `needs`); (3) disk
+BELOW the 15 GB floor and WORSENING, now **5.4 GB free** (was 8.93 GB at 21:25Z,
+9.42 GB at 21:00Z - trending down again; the target-shared debug/incremental
+whale). cargoq is NOT idle (2 queued) so the trim should wait for a quiet window.
+START FROM loop/OPERATOR_ESCALATIONS.md (the 2026-10-10T21:00Z entries have the
+details) and loop/janitor.py.
+
+[operator 2026-10-10T22:14Z] CRITICAL NEW (disk+RAM): disk free **1.32 GB**
+(BELOW the 15 GB floor; COLLAPSED from 5.4 GB at 21:51Z, 8.93 GB at 21:25Z,
+9.42 GB at 21:00Z - a fast decline, likely the 3 concurrent cargo builds) and
+RAM now **2.5 GB** free (BELOW the 3 GB floor; was 3.19 GB at 21:51Z). The
+volume is 473.4 GB used; `loop/target-shared` is 16.62 GB (debug 14.81 GB, of
+which `debug/incremental` is 8.54 GB). The 3 live workers' builds
+(BC-077 s10, BO-020 s2, BO-010 s5) may hit the disk-full / RAM-zone signature
+(exit 101 / 0xc0000409). The operator did NOT trim and did NOT run janitor:
+cargoq is NOT idle (2 queued), and `janitor.py ensure` reclaims by first
+killing worker language servers (RAM) - both outside this operator's MAY list,
+and the prior incremental-trim-during-build incident (cargo os error 3,
+inconsistent dep-graph) argues for a quiet window. Human/orchestrator: in a
+quiet window run `python loop/janitor.py ensure --need 8` (it honors live-slot
+guards) and/or trim `loop/target-shared/debug/incremental` tolerantly (never a
+hard wipe); delay the 120s-cap re-census until disk recovers.
+START FROM loop/janitor.py, loop/target-shared/, and STATE
+[operator 2026-10-10T22:14Z].
+
+[operator 2026-10-10T22:14Z] CARRIED (cycle #22): the prior items stand -
+(1) BC-090 SPEC_GAP (slot 0, `93b34587` not merged; f1/monocoque first-boolean
+refusal likely stale post-BC-076 - re-run per cycle #19 START-FROM);
+(2) BO-010 (slot 5) vs BC-077 (slot 10) concurrent
+`truck123d/src/bd_bridge.rs` writes (AWAY hold not encoded as `needs`);
+(3) LP-ADM-2E (slot 1) DONE-but-**SUSPENDED** with done-when cargo checks never
+run (verification bar unmet -> not landable). NEW this cycle:
+RDEF-M4-NUMERIC-TIER's real blocker (the M0 TANGENCY-SYSTEM-FROM-DEFLATED
+adjudication) is absent from its `needs` (BLOCKED with all needs DONE but no
+hold keyword). START FROM loop/OPERATOR_ESCALATIONS.md.
+
+[operator 2026-10-10T22:35Z] CARRIED+UPDATED (cycle #23): (1) **disk BELOW the
+15 GB floor but RECOVERED to 13.5 GB free** (from the 1.32 GB CRITICAL collapse
+at 22:14Z; 473 GB used) - the target-shared debug/incremental whale remains the
+cause; cargoq is NOT idle (3 queued) so the tolerant trim (`loop/janitor.py
+ensure --need 8`, which honors live-slot guards) should wait a quiet window.
+(2) **RAM BELOW the 3 GB floor at ~2.0 GB free** (WORSENED from 2.5 GB at 22:14Z;
+was 3.19 GB at 21:51Z) - the 3 concurrent cargo builds + resident apps; the RAM
+admission gate will hold builds. Human/orchestrator: reclaim RAM only in a quiet
+window (janitor touches worker language servers). START FROM loop/janitor.py and
+loop/target-shared/. (3) BC-090 SPEC_GAP (slot 0, `93b34587` not merged; the
+f1/monocoque first-boolean refusal is likely stale post-BC-076 - re-run per cycle
+#19 START-FROM after BC-077/BO-010 land). (4) BO-010 (slot 5) vs BC-077 (slot 10)
+concurrent `truck123d/src/bd_bridge.rs` writes (AWAY hold not encoded as `needs`;
+both forked at 688aea62 with no commit yet). (5) LP-ADM-2E DONE-but-SUSPENDED
+(verification bar unmet). (6) RDEF-M4-NUMERIC-TIER needs-graph gap.
+
+[operator 2026-10-10T22:35Z] NEW (machinery, recovered): cycles #21 (21:51Z) and
+#22 (22:14Z) wrote their STATE.md/OPERATOR_LOG.md/OPERATOR_ESCALATIONS.md deltas
+but never committed them (`git status` showed ` M` on all three; HEAD's newest
+operator commit was `6468e09b` = 21:25Z). This cycle (#23) committed both
+deltas together. This is the 2026-09-10T11:57Z "cycle-ends-before-its-commit"
+class recurring: worth a look at the operator runner's kill-at-15 vs
+finish-under-12 budget (the killed instance most likely landed after its report
+writes but before its commit). START FROM loop/operator_runner.ps1 and the
+OPERATOR_LOG 21:51Z/22:14Z entries (both read as complete).

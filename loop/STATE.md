@@ -473,6 +473,176 @@ the cargoq queue, forked at base 688aea62. 0 FINISHED (BC-090, RESULT
   `truck123d/src/bd_bridge.rs` writes (CARRIED); disk BELOW the 15 GB floor
   (CARRIED, recovering).
 
+## [operator 2026-10-10T21:51Z] - cycle status (measured)
+
+Board: heartbeat exactly 1 (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732); cargoq UP (`/ping` ok: queued 2, running true); disk
+**5.4 GB free (BELOW the 15 GB floor, WORSENING from 8.93 GB last cycle)**;
+RAM **3.19 GB free (ABOVE the 3 GB floor, tight)**; HEAD **`6468e09b`** on
+integration/kernel-bg (the prior operator cycle's bookkeeping commit; base
+`688aea62`, the boolean-buildout spine, unchanged beneath it). AWAY_MODE
+active (newest grant 2026-10-10 evening, FULL ADJUDICATION PRIVILEGES);
+IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Slots: 10 WAITING_CARGO (BC-077, alive pid 12660); 2 WAITING_CARGO (BO-020,
+alive pid 17720); 5 WAITING_CARGO (BO-010, alive pid 24880) - all three
+alive and progressing in the cargoq queue (worker procs + cargoq check procs
+alive; events / `cargoq-wait.json` advancing), forked at base 688aea62. 0
+FINISHED (BC-090, RESULT **spec_gap**, commit `93b34587` NOT an ancestor,
+NOT landed); 1 FINISHED (LP-ADM-2E, DONE RESULT `cac34831` NOT an ancestor,
+row **SUSPENDED**); 3 FINISHED (BC-SHIM-2A `99397b31`) and 6 FINISHED
+(LP-AUDIT-DOOR-1 `f7a74185`) - worker tips confirmed ancestors of HEAD by
+`merge-base --is-ancestor`; 4 DEAD (TOPO-A12-ROLLE, SUPERSEDED, no RESULT);
+7 (LP-FLUX-CAND-1, DONE) / 8 (LP-MONO-BUDGET-1, WITHDRAWN) / 9
+(LP-L3-SIGN-TEST, DONE) IDLE-terminal.
+
+- NO landing this cycle: the only FINISHED slot with a non-ancestor worker
+  commit AND a landable RESULT is slot 1 LP-ADM-2E (DONE but row
+  **SUSPENDED** by the 2026-10-09 morning ruling; cargo checks never run,
+  done-when UNVERIFIED) -> carried. Slot 0 BC-090 `93b34587` is RESULT
+  status **spec_gap** (f1/monocoque's first boolean refuses
+  `E_UNSUPPORTED_ENVELOPE` / `deviation_uncertified`) -> not landable,
+  carried. BC-SHIM-2A / LP-AUDIT-DOOR-1 already ancestors. No skipped-commit
+  residue for the AWAY extension.
+- DISPATCH: `dispatch_ready --max-workers=4` -> dispatched **0**; all 8
+  slot-assigned packets `needs`-blocked on the old LP frontier
+  (LP-MONO-BUDGET-1 WITHDRAWN -> LP-GATE-DIAG-1 -> LP-SEED-DIAG chain). No
+  warm-build failures (no exit 101 / 0xc0000409). BC-077 (s10) / BO-020 (s2)
+  / BO-010 (s5) already running.
+- NO unblock: no slot is IDLE/DEAD-with-work; 4/7/8/9 terminal
+  (SUPERSEDED / DONE / WITHDRAWN / DONE); 2/5/10 alive and progressing in
+  the cargoq queue (WAITING_CARGO).
+- REGISTRY: `check_registry` green; no mechanically BLOCKED->READY flip -
+  every BLOCKED row with resolved `needs` carries an explicit owner-hold /
+  booking-gate note (DEF-TESS-ANALYTIC-SEAM, BG-CK-SPLINE-CENSUS, TOR-C,
+  DEF-SEEDRAY-B, and the LP-CW1/W2/W3 census-construct rows).
+- ESCALATIONS: BC-090 SPEC_GAP (CARRIED); BO-010 vs BC-077 concurrent
+  `truck123d/src/bd_bridge.rs` writes (CARRIED); disk BELOW the 15 GB floor
+  and **WORSENING, now 5.4 GB** (CARRIED - see OPERATOR_ESCALATIONS).
+
+## [operator 2026-10-10T22:14Z] - cycle status (measured)
+
+Board: heartbeat exactly 1 (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732); cargoq UP (`/ping` ok: queued 2, running true); disk
+**1.32 GB free (BELOW the 15 GB floor and CRITICAL - COLLAPSED from 5.4 GB
+last cycle; 1.32/473 GB used)**; RAM **2.5 GB free (BELOW the 3 GB floor)**;
+HEAD **`6468e09b`** on integration/kernel-bg (the prior operator cycle's
+bookkeeping commit; base `688aea62`, the boolean-buildout spine, unchanged
+beneath it). AWAY_MODE active (newest grant 2026-10-10 evening, FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Slots: 10 RUNNING (BC-077, alive pid 12660, `cargoq check -p truck123d
+--locked --all-targets` since 1791667298; events 5 min old); 2 WAITING_CARGO
+(BO-020, alive pid 17720, `cargoq check -p truck-shapeops --locked
+--all-targets`); 5 WAITING_CARGO (BO-010, alive pid 24880, `cargoq check -p
+truck123d --locked --all-targets` since 1791667402; last event 48 min old,
+worker alive and waiting on the queue, NOT stalled) - all three forked at base
+688aea62 and alive in the cargoq queue. 0 FINISHED (BC-090, RESULT
+**spec_gap**, commit `93b34587` NOT an ancestor, NOT landed); 1 FINISHED
+(LP-ADM-2E, DONE RESULT `cac34831` NOT an ancestor, row **SUSPENDED**;
+done-when cargo checks never ran); 3 FINISHED (BC-SHIM-2A `99397b31`) and 6
+FINISHED (LP-AUDIT-DOOR-1 `f7a74185`, exec COMPLETE) - worker tips confirmed
+ancestors of HEAD by `merge-base --is-ancestor`; 4 DEAD (TOPO-A12-ROLLE,
+SUPERSEDED, RESULT archived); 7 (LP-FLUX-CAND-1, DONE) / 8 (LP-MONO-BUDGET-1,
+WITHDRAWN) / 9 (LP-L3-SIGN-TEST, DONE) IDLE-terminal.
+
+- NO landing this cycle: the only FINISHED slot with a non-ancestor worker
+  commit AND a landable RESULT is slot 1 LP-ADM-2E (DONE, but the row is
+  **SUSPENDED** by the 2026-10-09 morning ruling and its done-when cargo checks
+  never ran, so the verification bar is NOT met) -> carried/escalated. Slot 0
+  BC-090 `93b34587` is RESULT status **spec_gap** -> not landable, carried.
+  BC-SHIM-2A / LP-AUDIT-DOOR-1 already ancestors. No skipped-commit residue
+  for the AWAY extension this cycle.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched **0**; the
+  8 slot-assigned packets are all `needs`-blocked on the old LP frontier
+  (LP-MONO-BUDGET-1 WITHDRAWN -> LP-GATE-DIAG-1 -> LP-SEED-DIAG chain). No
+  warm-build failures (no exit 101 / 0xc0000409). NOTE: dispatch_ready
+  reports "1 running" though slots 2/5/10 are alive - it counts active cargo
+  work, not resident waiters; BC-077 (s10) / BO-020 (s2) / BO-010 (s5) are all
+  live.
+- NO unblock: no slot is IDLE/DEAD-with-work; 4/7/8/9 terminal
+  (SUPERSEDED / DONE / WITHDRAWN / DONE); 2/5/10 alive the cargoq queue.
+- REGISTRY: `check_registry` green (643 good ids / 0 bad lines). 22 BLOCKED
+  rows have every `needs` at DONE, but each carries an owner-hold / booking
+  note (BG-CK-SPLINE-CENSUS, RT-1/RT-2, MONO-10, the LP-CW1/W2/W3 and
+  LP-W2 hypercar census-construct rows) -> NO mechanical BLOCKED->READY flip.
+  RDEF-M4-NUMERIC-TIER has no hold keyword but its real blocker (the M0
+  TANGENCY-TSYSTEM-FROM-DEFLATED adjudication) is absent from `needs` ->
+  carried in ESCALATIONS, not flipped.
+- ESCALATIONS: **disk CRITICAL, 1.32 GB free (COLLAPSED from 5.4 GB last
+  cycle)** and **RAM now BELOW floor (2.5 GB)** - the target-shared
+  debug/incremental whale (8.54 GB incremental of 14.81 GB debug in the
+  16.62 GB target-shared); cargoq is NOT idle (2 queued) so the trim must wait
+  a quiet window and RAM-reclaim kills worker language servers (not this
+  operator's to do). BC-090 SPEC_GAP (CARRIED); BO-010 vs BC-077 concurrent
+  `truck123d/src/bd_bridge.rs` writes (CARRIED).
+
+## [operator 2026-10-10T22:35Z] - cycle status (measured)
+
+Board: heartbeat exactly 1 (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732); cargoq UP (`/ping` ok: queued 3, running true); disk
+**13.5 GB free (BELOW the 15 GB floor but RECOVERED from the 1.32 GB CRITICAL
+collapse last cycle)**; RAM **~2.0 GB free (BELOW the 3 GB floor; worsened from
+2.5 GB last cycle)**; HEAD **`6468e09b`** on integration/kernel-bg (base
+`688aea62`, the boolean-buildout spine, unchanged beneath it). AWAY_MODE active
+(newest grant 2026-10-10 evening, FULL ADJUDICATION PRIVILEGES);
+IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Slots: 10 WAITING_CARGO (BC-077, alive pid 12660; events 13.3 min old); 2
+WAITING_CARGO (BO-020, alive pid 17720; events 11.7 min old); 5 WAITING_CARGO
+(BO-010, alive pid 24880; events 13.8 min old) - all three alive and holding a
+fresh cargoq lease (worker is blocked on a `cargoq check`, not stalled), forked
+at base 688aea62 with `git=(=base, no work)`. 0 FINISHED (BC-090, RESULT
+**spec_gap**, commit `93b34587` NOT an ancestor, NOT landed); 1 FINISHED
+(LP-ADM-2E, DONE RESULT `cac34831` NOT an ancestor, row **SUSPENDED**; done-when
+cargo checks never ran); 3 FINISHED (BC-SHIM-2A `99397b31`) and 6 FINISHED
+(LP-AUDIT-DOOR-1 `f7a74185`, exec COMPLETE) - worker tips confirmed ancestors of
+HEAD by `merge-base --is-ancestor`; 4 DEAD (TOPO-A12-ROLLE, row **SUPERSEDED**,
+no RESULT); 7 (LP-FLUX-CAND-1, DONE) / 8 (LP-MONO-BUDGET-1, **WITHDRAWN**) / 9
+(LP-L3-SIGN-TEST, DONE) IDLE-terminal.
+
+- NO landing this cycle: the only FINISHED slot with a non-ancestor worker
+  commit AND a landable RESULT is slot 1 LP-ADM-2E (DONE, but the row is
+  **SUSPENDED** by the 2026-10-09 morning ruling and its done-when cargo checks
+  never ran, so the verification bar is NOT met) -> carried/escalated. Slot 0
+  BC-090 `93b34587` is RESULT status **spec_gap** (f1/monocoque's first boolean
+  refuses `E_UNSUPPORTED_ENVELOPE` / `deviation_uncertified`) -> not landable,
+  carried. BC-SHIM-2A / LP-AUDIT-DOOR-1 already ancestors. No skipped-commit
+  residue for the AWAY extension this cycle (slots 2/5/10 are RUNNING, not
+  finished; 3/6 are already landed).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched **0**; the
+  8 slot-assigned packets are all `needs`-blocked on the old LP frontier
+  (LP-MONO-BUDGET-1 WITHDRAWN -> LP-GATE-DIAG-1 -> LP-SEED-DIAG chain). No
+  warm-build failures (no exit 101 / 0xc0000409). NOTE: dispatch_ready reports
+  "0 running, 4 free" - it counts active cargo work, not resident cargoq
+  waiters; BC-077 (s10) / BO-020 (s2) / BO-010 (s5) are all live.
+- NO unblock: no slot is IDLE/DEAD-with-work; 4/7/8/9 terminal (SUPERSEDED /
+  DONE / WITHDRAWN / DONE, confirmed against the registry); 2/5/10 alive holding
+  cargoq leases (WAITING_CARGO). No 402 / no QUESTION / no RESULT-less
+  dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (643 good ids / 0 bad lines). 39
+  BLOCKED rows have every `needs` at DONE, but each carries an owner-hold /
+  BOOKED / SUSPENDED / SPEC_GAP note (BG-CK-SPLINE-CENSUS, RT-1/RT-2, MONO-10,
+  the LP-CW1/W2/W3 and LP-W2 census-construct rows, TTC-*-VENDOR, TOPO-LOCAL-*)
+  -> NO mechanical BLOCKED->READY flip. RDEF-M4-NUMERIC-TIER has no hold keyword
+  but its real blocker (the M0 TANGENCY-SYSTEM-FROM-DEFLATED adjudication) is
+  absent from `needs` -> carried in ESCALATIONS, not flipped. `gen_packet
+  --check-all` did not finish inside the ~110s sweep window (heavy, as prior
+  cycles noted); no anchor/lint failure surfaced by the rows examined.
+- MACHINERY GAP (recovered): cycles #21 (21:51Z) and #22 (22:14Z) wrote
+  STATE.md/OPERATOR_LOG.md/OPERATOR_ESCALATIONS.md but **never committed them**
+  (working tree showed ` M` on all three; HEAD's newest operator commit was
+  `6468e09b` = 21:25Z). This cycle's commit carries both deltas (the
+  2026-09-10T11:57Z "cycle-ends-before-its-commit" class, second known
+  occurrence).
+- ESCALATIONS: **disk BELOW the 15 GB floor but RECOVERED to 13.5 GB** (from the
+  1.32 GB collapse); **RAM BELOW the 3 GB floor (~2.0 GB, worsened from 2.5 GB)**
+  - the target-shared debug/incremental whale; cargoq is NOT idle (3 queued) so
+  the trim must wait a quiet window and RAM-reclaim kills worker language
+  servers (not this operator's to do). BC-090 SPEC_GAP (CARRIED); BO-010 vs
+  BC-077 concurrent `truck123d/src/bd_bridge.rs` writes (CARRIED); LP-ADM-2E
+  DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

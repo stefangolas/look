@@ -16939,3 +16939,156 @@ FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE abse
 - Leaving: HEAD eaef4030; 3 live workers (BC-077 s10, BO-020 s2, BO-010 s5);
   heartbeat pid 12580 + watchdog pid 33732; disk 8.93 GB / RAM 3.10 GB free.
 ================================================================
+[operator 2026-10-10T21:51Z] cycle #21 - one pass, steps 1-7 in order.
+Board: heartbeat exactly 1 (pid 12580); watchdog alive (pid 33732); cargoq
+UP (`/ping` ok: queued 2, running true); disk **5.4 GB free BELOW the 15 GB
+floor (WORSENING from 8.93 GB)**; RAM 3.19 GB free ABOVE the 3 GB floor
+(tight); HEAD 6468e09b on integration/kernel-bg (base 688aea62 unchanged
+beneath). AWAY_MODE active (newest grant 2026-10-10 evening, FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+1. HEALTH (step 1): ONE heartbeat (pid 12580) + ONE watchdog (pid 33732).
+   cargoq /ping ok (queued 2, running true). Disk 5.4 GB free -> BELOW the
+   15 GB floor (CARRIED, worsening). RAM 3.19 GB free -> above the 3 GB floor.
+2. LAND (step 2): NO landing. `merge-base --is-ancestor`: 99397b31
+   (BC-SHIM-2A) and f7a74185 (LP-AUDIT-DOOR-1) ARE ancestors (already
+   landed); 93b34587 (slot 0 BC-090) and cac34831 (slot 1 LP-ADM-2E) are NOT.
+   BC-090's RESULT status is spec_gap -> not landable (carried). LP-ADM-2E's
+   RESULT status is DONE but its registry row is SUSPENDED (2026-10-09
+   morning ruling) and its done-when cargo checks never ran -> not landed,
+   carried. No skipped-commit residue touches the AWAY extension this cycle.
+3. UNBLOCK (step 3): NO action. No slot is IDLE/DEAD-with-work: 4
+   SUPERSEDED (TOPO-A12-ROLLE); 7/8/9 IDLE-terminal (DONE / WITHDRAWN /
+   DONE); 2/5/10 WAITING_CARGO and alive (worker pids 17720 / 24880 / 12660
+   + cargoq check procs alive; events / cargoq-wait.json advancing).
+4. REGISTRY (step 4): `check_registry` green. Every BLOCKED row with
+   resolved `needs` carries an explicit owner-hold / booking-gate note
+   (DEF-TESS-ANALYTIC-SEAM, BG-CK-SPLINE-CENSUS, TOR-C, DEF-SEEDRAY-B, and
+   the LP-CW1/W2/W3 census-construct rows) -> NO mechanical BLOCKED->READY
+   flip. `gen_packet.py --check-all` did not finish inside the sweep window
+   (heavy); no anchor/lint failure surfaced by the rows examined.
+5. DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0; the
+   8 slot-assigned packets are all `needs`-blocked on the old LP frontier
+   (LP-MONO-BUDGET-1 WITHDRAWN -> LP-GATE-DIAG-1 -> LP-SEED-DIAG chain). No
+   warm-build failures (no exit 101 / 0xc0000409). BC-077 (s10) / BO-020
+   (s2) / BO-010 (s5) already running.
+6. STATE (step 6): inserted the new [operator 2026-10-10T21:51Z] volatile
+   block above the OUTCOME block. Traps/history untouched.
+7. REPORT (step 7): this entry + escalations (all CARRIED).
+
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, claims,
+  heartbeat/watchdog/cargoq scripts, AWAY_MODE, operator_runner, or any
+  packet/owner file. Only STATE.md, this log, and ESCALATIONS edited.
+- ESCALATIONS: BC-090 SPEC_GAP (CARRIED); BO-010 vs BC-077 concurrent
+  bd_bridge.rs writes (CARRIED); disk BELOW floor and WORSENING (CARRIED).
+- Leaving: HEAD 6468e09b; 3 live workers (BC-077 s10, BO-020 s2, BO-010 s5);
+  heartbeat pid 12580 + watchdog pid 33732; disk 5.4 GB / RAM 3.19 GB free.
+================================================================
+[operator 2026-10-10T22:14Z] cycle #22 - one pass, steps 1-7 in order.
+Board: heartbeat exactly 1 (pid 12580); watchdog alive (pid 33732); cargoq
+UP (`/ping` ok: queued 2, running true); disk **1.32 GB free BELOW the 15 GB
+floor - COLLAPSED from 5.4 GB last cycle (CRITICAL)**; RAM 2.5 GB free BELOW
+the 3 GB floor; HEAD 6468e09b on integration/kernel-bg (base 688aea62
+unchanged beneath). AWAY_MODE active (newest grant 2026-10-10 evening, FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+1. HEALTH (step 1): ONE heartbeat (pid 12580) + ONE watchdog (pid 33732).
+   cargoq /ping ok (queued 2, running true). Disk 1.32 GB free -> BELOW the
+   15 GB floor, COLLAPSED (CARRIED, now CRITICAL). RAM 2.5 GB free -> BELOW
+   the 3 GB floor (NEW). loop/target-shared 16.62 GB (debug 14.81,
+   debug/incremental 8.54).
+2. LAND (step 2): NO landing. `merge-base --is-ancestor`: 99397b31 (BC-SHIM-2A)
+   and f7a74185 (LP-AUDIT-DOOR-1) ARE ancestors; 93b34587 (slot 0 BC-090) and
+   cac34831 (slot 1 LP-ADM-2E) are NOT. BC-090 RESULT status spec_gap -> not
+   landable. LP-ADM-2E RESULT status DONE but the row is SUSPENDED and its
+   done-when cargo checks never ran (verification bar unmet) -> not landed.
+   No skipped-commit residue for the AWAY extension.
+3. UNBLOCK (step 3): NO action. No slot is IDLE/DEAD-with-work: 4 SUPERSEDED;
+   7/8/9 IDLE-terminal (DONE/WITHDRAWN/DONE); 2/5/10 alive in the cargoq queue
+   (worker pids 17720/24880/12660 all ALIVE; slot 5's last event 48 min old but
+   its worker is alive awaiting a `cargoq check`, cargoq-wait.json present -
+   not stalled). No 402 / no question / no RESULT-less dead-with-work slot.
+4. REGISTRY (step 4): `check_registry` green (643 good / 0 bad). 22 BLOCKED rows
+   have all `needs` DONE but each carries an owner-hold/booking note -> NO
+   mechanical BLOCKED->READY flip. RDEF-M4-NUMERIC-TIER (no hold keyword) has
+   its real blocker (M0 adjudication) absent from `needs` -> carried.
+5. DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0; all 8
+   slot-assigned packets `needs`-blocked on the old LP frontier
+   (LP-MONO-BUDGET-1 WITHDRAWN -> LP-GATE-DIAG-1 -> LP-SEED-DIAG chain). No
+   warm-build failures. (dispatch_ready reports "1 running"; slots 2/5/10 are
+   live but waiting - it counts active cargo work, not resident waiters.)
+6. STATE (step 6): inserted the new [operator 2026-10-10T22:14Z] volatile block
+   above the OUTCOME block. Traps/history untouched.
+7. REPORT (step 7): this entry + escalations.
+
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, claims,
+  heartbeat/watchdog/cargoq scripts, AWAY_MODE, operator_runner, janitor, or any
+  packet/owner file. Only STATE.md, this log, and ESCALATIONS edited.
+- ESCALATIONS: **disk CRITICAL 1.32 GB + RAM below floor (2.5 GB) - NEW
+  severity**; BC-090 SPEC_GAP (CARRIED); BO-010 vs BC-077 concurrent
+  bd_bridge.rs writes (CARRIED); RDEF-M4 needs-graph gap (CARRIED);
+  LP-ADM-2E DONE-but-SUSPENDED (CARRIED).
+- Leaving: HEAD 6468e09b; 3 live workers (BC-077 s10, BO-020 s2, BO-010 s5);
+  heartbeat pid 12580 + watchdog pid 33732; disk 1.32 GB / RAM 2.5 GB free.
+================================================================
+[operator 2026-10-10T22:35Z] cycle #23 - one pass, steps 1-7 in order.
+Board: heartbeat exactly 1 (pid 12580); watchdog alive (pid 33732); cargoq
+UP (`/ping` ok: queued 3, running true); disk **13.5 GB free - BELOW the 15 GB
+floor but RECOVERED from the 1.32 GB CRITICAL collapse last cycle**; RAM
+**~2.0 GB free BELOW the 3 GB floor (worsened from 2.5 GB)**; HEAD 6468e09b on
+integration/kernel-bg (base 688aea62 unchanged beneath). AWAY_MODE active
+(newest grant 2026-10-10 evening, FULL ADJUDICATION PRIVILEGES);
+IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+1. HEALTH (step 1): ONE heartbeat (pid 12580) + ONE watchdog (pid 33732).
+   cargoq /ping ok (queued 3, running true). Disk 13.5 GB free -> BELOW the
+   15 GB floor but recovered from 1.32 GB. RAM ~2.0 GB free -> BELOW the
+   3 GB floor (worsened).
+2. LAND (step 2): NO landing. `merge-base --is-ancestor`: 99397b31
+   (BC-SHIM-2A) and f7a74185 (LP-AUDIT-DOOR-1) ARE ancestors (already
+   landed); 93b34587 (slot 0 BC-090) and cac34831 (slot 1 LP-ADM-2E) are NOT.
+   BC-090's RESULT status is spec_gap -> not landable. LP-ADM-2E's RESULT
+   status is DONE but its registry row is SUSPENDED (2026-10-09 morning
+   ruling) and its done-when cargo checks never ran (verification bar unmet)
+   -> not landed, carried. No skipped-commit residue for the AWAY extension
+   (slots 2/5/10 are RUNNING; 3/6 already landed).
+3. UNBLOCK (step 3): NO action. No slot is IDLE/DEAD-with-work: slot 4
+   TOPO-A12-ROLLE row SUPERSEDED; slots 7 (LP-FLUX-CAND-1 DONE) / 8
+   (LP-MONO-BUDGET-1 WITHDRAWN) / 9 (LP-L3-SIGN-TEST DONE) IDLE-terminal
+   (confirmed against the registry); slots 2/5/10 WAITING_CARGO and alive
+   (worker pids 17720 / 24880 / 12660 hold fresh cargoq leases; events
+   11.7 / 13.8 / 13.3 min old - not stalled). No 402 / no QUESTION.
+4. REGISTRY (step 4): `check_registry` green (643 good ids / 0 bad lines).
+   39 BLOCKED rows have all `needs` at DONE; each carries an owner-hold /
+   BOOKED / SUSPENDED / SPEC_GAP note -> NO mechanical BLOCKED->READY flip.
+   RDEF-M4-NUMERIC-TIER (no hold keyword) has its real blocker (M0
+   TANGENCY-SYSTEM-FROM-DEFLATED adjudication) absent from `needs` -> carried.
+   `gen_packet --check-all` did not finish inside the ~110s sweep window
+   (heavy); no anchor/lint failure surfaced by the rows examined.
+5. DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0; the
+   8 slot-assigned packets are all `needs`-blocked on the old LP frontier
+   (LP-MONO-BUDGET-1 WITHDRAWN -> LP-GATE-DIAG-1 -> LP-SEED-DIAG chain). No
+   warm-build failures (no exit 101 / 0xc0000409). BC-077 (s10) / BO-020 (s2)
+   / BO-010 (s5) already running.
+6. STATE (step 6): inserted the new [operator 2026-10-10T22:35Z] volatile block
+   above the OUTCOME block. Traps/history untouched.
+7. REPORT (step 7): this entry + escalations.
+
+- MACHINERY GAP (recovered): cycles #21 (21:51Z) and #22 (22:14Z) wrote
+  STATE.md/OPERATOR_LOG.md/OPERATOR_ESCALATIONS.md but never committed them
+  (`git status`: ` M` on all three; HEAD's newest operator commit was
+  6468e09b = 21:25Z). This cycle's commit carries both deltas (the
+  2026-09-10T11:57Z cycle-ends-before-its-commit class).
+- Did NOT touch: vendor/**, corpus, packet semantics, PACKETS.jsonl,
+  LEDGER.jsonl, loop/results/, slot worktrees, target-shared, claims,
+  heartbeat/watchdog/cargoq scripts, AWAY_MODE, operator_runner, janitor, or any
+  packet/owner file. Only STATE.md, this log, and ESCALATIONS edited.
+- ESCALATIONS: disk BELOW floor but RECOVERED to 13.5 GB (CARRIED, improved);
+  RAM BELOW floor ~2.0 GB (CARRIED, WORSENED); BC-090 SPEC_GAP (CARRIED);
+  BO-010 vs BC-077 concurrent bd_bridge.rs writes (CARRIED); LP-ADM-2E
+  DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED).
+- Leaving: HEAD 6468e09b; 3 live workers (BC-077 s10, BO-020 s2, BO-010 s5);
+  heartbeat pid 12580 + watchdog pid 33732; disk 13.5 GB / RAM ~2.0 GB free.
+================================================================
