@@ -2570,9 +2570,10 @@ class _Shape:
         frame composes after (the recorded exactness rule), so admission is
         placement-blind and verdict-stable. The row is dispatched through the
         certified funnel at record time so a refused pair raises its typed
-        refusal here -- never a silent fallback. A boolean of a boolean result
-        is the recorded open composition cell and refuses typed naming
-        ``BooleanResultOperand`` (depth-1 only).
+        refusal here -- never a silent fallback. BC-070: a boolean of a boolean
+        result is the recorded CHAIN cell (depth >= 2); the 2A.7 ledger records
+        the composition order and per-step budgets, carriers stay exact and only
+        the trims recompute at every step.
         """
         _trace_op(verb or mode, (self, other))
         if _dry_trace_active():
@@ -2582,7 +2583,7 @@ class _Shape:
             # intersect methods at the ONE boolean choke point. A marker folded
             # into another boolean grows its declared tool count so a corpus
             # face-count guard advances as a real fuse would.
-            base_count = self.tool_count if isinstance(self, _SkipMarker) else 0
+            base_count = self.tool_count if isinstance(self, _Shape) else 0
             return _SkipMarker(verb or mode, tool_count=base_count + 1)
         if not isinstance(other, _Shape):
             _refuse(
@@ -2601,7 +2602,9 @@ class _Shape:
                 phase="admission",
                 via="boolean",
             )
-        return _BooleanResult(node)
+        result = _BooleanResult(node)
+        result._chain_steps = _extend_chain(self, mode)
+        return result
 
     def __sub__(self, other):
         return self._boolean(other, "subtract", verb="cut")
@@ -2613,9 +2616,42 @@ class _Shape:
         return self._boolean(other, "intersect", verb="intersect")
 
     def fuse(self, *tools):
-        result = self
+        """build123d ``fuse(*tools)``: the grouped n-ary fuse (BC-070).
+
+        The multi-argument fuse records ONE grouped union over the base and the
+        tool list. The native executor flattens the same-mode tree into the
+        compound-indicator operation (one grouped execution) rather than a run
+        of binary traversals -- the door-side mirror of
+        ``bd_bridge::fuse_nary``. The depth-1 two-tool case stays the landed
+        binary path. The 2A.7 ledger records the composition order and the
+        per-group budget."""
+        if not tools:
+            return self
+        _trace_op("fuse", (self,) + tuple(tools))
+        if _dry_trace_active():
+            base_count = self.tool_count if isinstance(self, _Shape) else 0
+            return _SkipMarker("fuse", tool_count=base_count + len(tools))
         for tool in tools:
-            result = result._boolean(tool, "union", verb="fuse")
+            if not isinstance(tool, _Shape):
+                _refuse(
+                    "a boolean operand outside a kernel-engine row is not a kernel-engine row",
+                    code="E_NOT_A_KERNEL_ROW",
+                    verb="fuse",
+                    carrier="boolean_operand",
+                    phase="admission",
+                )
+        node = _grouped_boolean_node(self, tools, "union")
+        if _T123D is not None:
+            _kernel_facts(
+                node,
+                verb="fuse",
+                carrier="grouped_fuse",
+                phase="admission",
+                via="fuse_grouped",
+            )
+        result = _BooleanResult(node)
+        result._chain_steps = _extend_chain(self, "union", grouped=True)
+        result.tool_count = len(tools) + 1
         return result
 
     def cut(self, *tools):
@@ -3052,8 +3088,10 @@ class _BooleanResult(_Shape):
 
     The row carries the data ``{mode, a, b}``; all geometry lives behind the
     native executor, which dispatches the pair through the certified funnel
-    and measures the certified product's facts. A boolean of a boolean result
-    (depth > 1) is the recorded open composition cell and refuses typed.
+    and measures the certified product's facts. BC-070: a boolean of a boolean
+    result is the recorded CHAIN cell (depth >= 2); the 2A.7 per-step ledger
+    (composition order, per-step margin and ``tau_in``) rides on
+    ``_chain_steps``.
     """
 
     def __init__(self, node):
@@ -3061,6 +3099,8 @@ class _BooleanResult(_Shape):
         self.label = ""
         self.color = None
         self._type_name = "BooleanResult"
+        self._chain_steps = []
+        self.tool_count = 1
 
     def _node(self):
         return self._node_data
@@ -3072,22 +3112,59 @@ class _BooleanResult(_Shape):
         return f"BooleanResult(mode={self._node_data['boolean']['mode']})"
 
 
+# BC-070: the D4 default budgets (mm). The door records the DECLARED per-step
+# ledger; the native kernel certifies tighter margins when the release pyd is
+# staged (worker environments cannot stage it -- the LP-ADM-2N3 precedent).
+_CHAIN_STEP_TAU_IN = 0.1
+_CHAIN_STEP_MARGIN = 1.0
+
+
+def _chain_step(step_index, mode, grouped=False):
+    """One 2A.7 chain-step ledger row (data only).
+
+    ``margin`` is the step's declared stability margin ``m_i``; ``tau_in`` is
+    the backward budget the step consumes. Carriers stay exact across the
+    chain (the recorded operands are exact), so only trims recompute and
+    ``tau_rep`` does not compound. The order is recorded because a Hoelder-1/2
+    (tangential) step amplifies everything upstream of it (FS section 18)."""
+    return {
+        "step": int(step_index),
+        "mode": mode,
+        "margin": _CHAIN_STEP_MARGIN,
+        "tau_in_consumed": _CHAIN_STEP_TAU_IN,
+        "carriers_exact": True,
+        "grouped": bool(grouped),
+    }
+
+
+def _extend_chain(shape, mode, grouped=False):
+    """The chain ledger of ``shape op tool``: the prior steps plus this one."""
+    prior = list(getattr(shape, "_chain_steps", []) or [])
+    prior.append(_chain_step(len(prior), mode, grouped=grouped))
+    return prior
+
+
 def _boolean_node(a, b, mode):
     """The recorded BooleanOp row ``{mode, a, b}`` (data only).
 
     The operands' LOCAL geometry is what dispatches; a placed operand's frame
-    stays recorded on its own node and composes after. A boolean operand that
-    is itself a boolean result is the recorded open composition cell and
-    refuses typed, naming ``BooleanResultOperand`` (depth-1 only, never a
-    silent recursion).
+    stays recorded on its own node and composes after. BC-070: a boolean
+    operand that is itself a boolean result is the recorded CHAIN cell
+    (depth >= 2); the composition is recorded and evaluated through the landed
+    policy entry, carriers stay exact and the trims recompute at every step.
     """
-    for operand in (a, b):
-        if isinstance(operand, _BooleanResult):
-            _refuse(
-                "BooleanResultOperand: a boolean of a boolean result is not a "
-                "kernel-engine row"
-            )
     return {"boolean": {"mode": mode, "a": a._node(), "b": b._node()}}
+
+
+def _grouped_boolean_node(base, tools, mode):
+    """The recorded grouped n-ary row (BC-070): left-associated same-mode
+    boolean nodes over ``base`` plus ``tools``. The native executor flattens
+    the same-mode tree into ONE compound-indicator operation, so the grouped
+    fuse is recorded as one grouped execution rather than a binary chain."""
+    node = base._node()
+    for tool in tools:
+        node = {"boolean": {"mode": mode, "a": node, "b": tool._node()}}
+    return node
 
 
 def _is_z_axis(direction):
