@@ -10897,9 +10897,17 @@ fn tree_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 
     }
     if base_class.is_funnel_carrier() || tool_class.is_funnel_carrier() {
         // The mixed cell keeps the landed canonical-product extraction arm
-        // (the WAVE-3 revolved-lathe x canonical route).
-        let volume = boolean_product_volume(boolean)?;
-        return Ok([volume, volume]);
+        // (the WAVE-3 revolved-lathe x canonical route). Its budget exhaustion
+        // is a P4 report too: a coarse sound bracket bounds the result and the
+        // retired label never rides the tree path.
+        return match boolean_product_volume(boolean) {
+            Ok(volume) => Ok([volume, volume]),
+            Err(Refusal::NumericallyUnresolved {
+                witness: UnresolvedWitness::DeviationUncertified,
+                ..
+            }) => swept_budget_bracket(boolean),
+            Err(other) => Err(other),
+        };
     }
     // A canonical x canonical pair routes through the C2 policy entry. Its P4
     // ledger carries the measured float volume (reported, never gating).
