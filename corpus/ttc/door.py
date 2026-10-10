@@ -438,6 +438,51 @@ def _record_swallowed_refusal(exc):
     return exc
 
 
+def _swallowed_refusal_payload():
+    """The first swallowed typed refusal as a skip-marker payload (BC-105).
+
+    The never-refuse dry trace answers a boolean with a `_SkipMarker` instead
+    of running the kernel construct it would otherwise dispatch; the construct
+    refusal a door-side probe already swallowed -- the ACTUAL finding -- was
+    recorded in the FHC-G5 slot. This reads that slot once and answers
+    ``{verb, refusal_code, refusal_message, client_site}`` so the marker (and
+    its op_trace entry) names the refusal instead of discarding it. Answers
+    ``None`` when nothing has been swallowed."""
+    exc = _SWALLOWED_REFUSAL
+    if exc is None:
+        return None
+    payload = getattr(exc, "payload", None)
+    code = getattr(exc, "refusal_code", None)
+    if code is None and isinstance(payload, dict):
+        code = REFUSAL_CODES.get(payload.get("case"))
+    return {
+        "verb": getattr(exc, "verb", None),
+        "refusal_code": code,
+        "refusal_message": str(exc),
+        "client_site": getattr(exc, "client_site_via", None),
+    }
+
+
+def _record_marker_refusal(marker):
+    """Record a skip marker's swallowed refusal on its op_trace entry (BC-105).
+
+    The op entry for the marker-producing op was appended just before the
+    marker was built (the one choke point ``_trace_op``); annotate it in place.
+    A marker built without an immediately preceding op of the same verb (the
+    `mirror` arm) appends its own minimal event so the payload is never lost."""
+    if not _dry_trace_active() or marker.refusal is None:
+        return
+    last = _OP_TRACE[-1] if _OP_TRACE else None
+    if last is not None and last.get("verb") == marker.verb and "refusal" not in last:
+        last["refusal"] = marker.refusal
+        return
+    _OP_TRACE.append({
+        "verb": marker.verb,
+        "arg_types": [],
+        "refusal": marker.refusal,
+    })
+
+
 def _carrier_name(shape):
     """The recorded carrier-class name of one door row (data only)."""
     solid = getattr(shape, "_solid", None)
@@ -841,6 +886,22 @@ class _Frame:
             return _place_edges(self, [other])[0]
         if other is None:
             return None
+        if isinstance(other, _SkipMarker) and other.refusal is not None:
+            # BC-105: a placement of a swallowed-refusal marker names the
+            # refusal the dry trace discarded, not just the marker's own type.
+            refusal = other.refusal
+            raise TypeError(
+                "cannot place a %s with %r: the marker swallowed a %s refusal "
+                "(%s) at %s: %s"
+                % (
+                    other._type_name,
+                    self,
+                    refusal.get("refusal_code"),
+                    refusal.get("verb"),
+                    refusal.get("client_site"),
+                    refusal.get("refusal_message"),
+                )
+            )
         raise TypeError(f"cannot place a {type(other).__name__} with {self!r}")
 
 
@@ -2738,7 +2799,12 @@ class _SkipMarker(_Shape):
 
     `tool_count` is the number of operands folded into the marker; the declared
     `wrapped` compound grows with it so a corpus face-count guard
-    (``_fuse_proud``) sees the fold advance exactly as a real fuse would."""
+    (``_fuse_proud``) sees the fold advance exactly as a real fuse would.
+
+    BC-105: `refusal` carries the swallowed typed refusal the never-refuse path
+    discarded -- ``{verb, refusal_code, refusal_message, client_site}`` from the
+    FHC-G5 slot, or ``None`` when nothing was swallowed -- so a downstream
+    placement of the marker names the actual finding instead of a bare type."""
 
     def __init__(self, verb, tool_count=1):
         self.verb = verb
@@ -2746,6 +2812,8 @@ class _SkipMarker(_Shape):
         self.label = ""
         self.color = None
         self._type_name = "SkipMarker"
+        self.refusal = _swallowed_refusal_payload()
+        _record_marker_refusal(self)
 
     def _node(self):
         return {"skip_marker": self.verb}
@@ -2783,6 +2851,10 @@ class _SkipMarker(_Shape):
         return [self]
 
     def __repr__(self):
+        if self.refusal is not None:
+            return "SkipMarker(%s, refusal_code=%s)" % (
+                self.verb, self.refusal.get("refusal_code")
+            )
         return "SkipMarker(%s)" % self.verb
 
 
