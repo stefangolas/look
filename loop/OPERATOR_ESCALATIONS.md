@@ -5703,3 +5703,21 @@ class recurring: worth a look at the operator runner's kill-at-15 vs
 finish-under-12 budget (the killed instance most likely landed after its report
 writes but before its commit). START FROM loop/operator_runner.ps1 and the
 OPERATOR_LOG 21:51Z/22:14Z entries (both read as complete).
+
+[operator 2026-10-10T23:00Z] CARRIED+UPDATED (cycle #24): (1) **disk BELOW the
+15 GB floor at 9.63 GB free - REGRESSED from 13.5 GB at 22:35Z** (the
+target-shared debug/incremental whale keeps re-growing between trims; cargoq is
+NOT idle - 3 queued - so the tolerant trim `loop/janitor.py ensure --need 8`
+must wait a quiet window). Human/orchestrator: run the trim in a quiet window;
+START FROM loop/janitor.py and loop/target-shared/. (2) **RAM BELOW the 3 GB
+floor at ~2.67 GB free** (up from ~2.0 GB at 22:35Z) - the 3 concurrent cargo
+builds + resident apps; the cargoq RAM admission gate is holding worker builds
+(slots 2/5/10 all in `cargoq-wait`). START FROM loop/janitor.py /
+loop/target-shared/. (3) BC-090 SPEC_GAP (slot 0, `93b34587` not merged; the
+f1/monocoque first-boolean refusal is likely stale post-BC-076 - re-run per
+cycle #19 START-FROM after BC-077/BO-010 land). (4) BO-010 (slot 5) vs BC-077
+(slot 10) concurrent `truck123d/src/bd_bridge.rs` writes (AWAY hold not encoded
+as `needs`; both forked at 688aea62 with no commit yet). (5) LP-ADM-2E
+DONE-but-SUSPENDED (slot 1 `cac34831` not merged; verification bar unmet).
+(6) RDEF-M4-NUMERIC-TIER needs-graph gap (BLOCKED with all needs DONE but no
+hold keyword; real blocker absent from `needs`).

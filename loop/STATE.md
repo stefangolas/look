@@ -643,6 +643,60 @@ no RESULT); 7 (LP-FLUX-CAND-1, DONE) / 8 (LP-MONO-BUDGET-1, **WITHDRAWN**) / 9
   BC-077 concurrent `truck123d/src/bd_bridge.rs` writes (CARRIED); LP-ADM-2E
   DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED).
 
+## [operator 2026-10-10T23:00Z] - cycle status (measured)
+
+Board: heartbeat exactly 1 (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); cargoq UP (`/ping` ok: queued 3, running
+true); disk **9.63 GB free (BELOW the 15 GB floor; DOWN from 13.5 GB last
+cycle - the target-shared debug/incremental whale keeps re-growing between
+trims)**; RAM **~2.67 GB free (BELOW the 3 GB floor; slightly up from ~2.0 GB
+last cycle)**; HEAD **`7e8a5789`** on integration/kernel-bg (the 22:35Z
+operator commit; base `688aea62`, the boolean-buildout spine, unchanged
+beneath). AWAY_MODE active (newest grant 2026-10-10 evening, FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Slots: 10 WAITING_CARGO (BC-077, alive pid 12660; events 1.8 min old); 2
+WAITING_CARGO (BO-020, alive pid 17720; events 36.3 min old); 5 WAITING_CARGO
+(BO-010, alive pid 24880; events 38.3 min old) - all three worker pids ALIVE
+holding `cargoq-wait.json` (blocked on a cargoq lease under the RAM admission
+gate, not stalled), forked at base 688aea62 with `git=(=base, no work)`. 0
+FINISHED (BC-090, RESULT **spec_gap**, commit `93b34587` NOT an ancestor, NOT
+landed); 1 FINISHED (LP-ADM-2E, DONE RESULT `cac34831` NOT an ancestor, row
+**SUSPENDED**; done-when cargo checks never ran); 3 FINISHED (BC-SHIM-2A
+`99397b31`) and 6 FINISHED (LP-AUDIT-DOOR-1 `f7a74185`) - both confirmed
+**ancestors of HEAD** by `merge-base --is-ancestor` (already landed). 4 DEAD
+(TOPO-A12-ROLLE, row **SUPERSEDED**, no RESULT); 7 (LP-FLUX-CAND-1, DONE) / 8
+(LP-MONO-BUDGET-1, **WITHDRAWN**) / 9 (LP-L3-SIGN-TEST, DONE) IDLE-terminal.
+
+- NO landing this cycle: the only FINISHED slot with a non-ancestor worker
+  commit AND a landable RESULT is slot 1 LP-ADM-2E (DONE, but the row is
+  **SUSPENDED** by the 2026-10-09 morning ruling and its done-when cargo checks
+  never ran, so the verification bar is NOT met) -> carried/escalated. Slot 0
+  BC-090 `93b34587` is RESULT status **spec_gap** -> not landable, carried.
+  BC-SHIM-2A / LP-AUDIT-DOOR-1 already ancestors. No skipped-commit residue for
+  the AWAY extension (slots 2/5/10 RUNNING; 3/6 already landed).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched **0**; the
+  8 slot-assigned packets are all `needs`-blocked on the old LP frontier
+  (BD-SPLIT-1 on LP-PAR-2/LP-GATE-S1; LP-GATE-DIAG-1 -> LP-SEED-DIAG chain,
+  rooted at LP-MONO-BUDGET-1 **WITHDRAWN**). No warm-build failures (no exit
+  101 / 0xc0000409). dispatch_ready reports "1 running, 4 free" - it counts
+  active cargo work, not resident cargoq waiters (BC-077/BO-020/BO-010 live).
+- NO unblock: no slot is IDLE/DEAD-with-work; 4/7/8/9 terminal (SUPERSEDED /
+  DONE / WITHDRAWN / DONE, confirmed against the registry); 2/5/10 alive holding
+  cargoq leases. No 402 / no QUESTION / no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (643 good ids / 0 bad lines). 17
+  BLOCKED rows have every `needs` at DONE (the LP-CW1/W2/W3 census-construct
+  batch, BG-CK-SPLINE-CENSUS) but each carries an owner-**HELD** note (e.g.
+  "HELD 2026-09-19 (owner): ... unblock after LEAF-ACCOUNTING + RES-POLY land")
+  -> NO mechanical BLOCKED->READY flip. `gen_packet --check-all` not run this
+  cycle (heavy, prior cycles' ~110s window); no anchor/lint failure surfaced.
+- ESCALATIONS: **disk BELOW the 15 GB floor at 9.63 GB, DOWN from 13.5 GB**
+  (regression; the target-shared debug/incremental whale; cargoq is NOT idle -
+  3 queued - so the tolerant trim must wait a quiet window); **RAM BELOW the
+  3 GB floor (~2.67 GB)**; BC-090 SPEC_GAP (CARRIED); BO-010 vs BC-077
+  concurrent `truck123d/src/bd_bridge.rs` writes (CARRIED); LP-ADM-2E
+  DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
