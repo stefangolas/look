@@ -2465,6 +2465,56 @@ FINISHED (RESULT **spec_gap** `93b34587` - held); 1 LP-ADM-2E FINISHED (RESULT d
   LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
   BG-CK-SPLINE-CENSUS row-hygiene. RAM/disk floors CLEAR.
 
+## [operator 2026-10-11T17:10Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 21488, `dispatch_heartbeat.ps1`); watchdog alive (pid 26428,
+`watchdog.py`); operator_runner alive (pid 13128, matches `loop/operator_runner.pid`); cargoq UP and
+**IDLE** (`/ping` ok: **queued 0, running false**); disk **36.1 GB free (above the 15 GB floor)**; RAM
+**~4.3 GB free (above the 3 GB floor)**; HEAD **`6828ef4d`** (cycle entry; = the 16:47Z operator
+bookkeeping commit) on integration/kernel-bg. AWAY_MODE active (newest grant 2026-10-11 ~09:15 local;
+FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: none.**
+
+Slots: **2 BO-061 FINISHED** (RESULT `status: done` / `done_tier: GREEN` / commit **`a05faf01`** (base
+`8043d6da`), NOT an ancestor -> merge CLEAN, **carried/escalated**: the only intervening `truck123d`
+change is the BO-066 test file `truck123d/tests/planar_region_boolean.rs`, so byte-identity is broken
+and the merged-HEAD done-when check is the ~32-min `cargo check -p truck123d --locked --all-targets`
+-> un-runnable in the 12-min operator budget); **3 BO-065 FINISHED** (RESULT `status: done` /
+`done_tier: GREEN` / commit **`9a4c7610`** (base `e3f4f848`), NOT an ancestor -> merge CLEAN, same
+~32-min merged-HEAD check -> **carried/escalated**); 0 BC-090 FINISHED (RESULT **spec_gap**
+`93b34587` - held); 1 LP-ADM-2E FINISHED (RESULT done but row **SUSPENDED**); 10 BO-060 FINISHED
+(merge `0b53d72c` ancestor / row READY - two-tier LOCAL_GREEN, DONE flip waits for the real-pair
+sweep); 5 BO-066 landed-residue (tip `9714db03` ancestor); 6 LP-AUDIT-DOOR-1 LANDED (`f7a74185`
+ancestor); 4 DEAD (TOPO-A12-ROLLE row **SUPERSEDED**; worker logged "complete"); 7/8/9
+IDLE-terminal-residue (LP-FLUX-CAND-1 DONE / LP-MONO-BUDGET-1 WITHDRAWN / LP-L3-SIGN-TEST DONE).
+**0 live workers.**
+
+- NO landing (step 2): BO-061 and BO-065 are the only non-ancestor FINISHED slots with a landable
+  DONE RESULT; **both merge CLEAN (re-verified this cycle)**, both blocked only by the
+  un-runnable-in-budget merged-HEAD scoped check -> **NOT half-landed** (BO-010 precedent). 0/1 held
+  per RESULT/row status; 6 already LANDED; 10 BO-060 two-tier; BO-066 already merged. No
+  skipped-commit residue (AWAY extension not needed).
+- NO unblock (step 3): 0 live workers; slot 4 SUPERSEDED; 5/7/8/9 terminal (branches ancestors):
+  LP-FLUX-CAND-1 merge `836bfc9d`, LP-L3-SIGN-TEST merge `191093a5`. No QUESTION, no APIError 402, no
+  RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (**656 good / 0 bad**). Statuses: **DONE 494 / READY 86 /
+  BLOCKED 45** (SUPERSEDED 11 / SUSPENDED 7 / BOOKED 9 / WITHDRAWN 4). Of the BLOCKED rows, **17 have
+  a non-empty `needs` fully resolved** (LP-CW1/LP-W2/LP-W3 census-constructs + BG-CK-SPLINE-CENSUS) -
+  each carries an explicit owner-HELD/CANCELLED note -> **NO mechanical BLOCKED->READY flip**. Frontier
+  `packet_lint` on BO-060/061/062/063/064/065/066/070/080 -> clean (only BO-060 `TEST_PATH_OWNERSHIP`
+  WARN: in-place amendment of the landed `bo060_classify.rs`, benign); nothing authored since `e3f4f848`
+  -> no anchor re-measure.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; ~0/4 (5 free)**. Frontier
+  dep-blocked: BO-062/064 <- BO-061 (unlanded); BO-063/070/080 <- BO-060 (two-tier held) + BO-061; old
+  LP frontier rooted at LP-MONO-BUDGET-1 **WITHDRAWN**. No warm-build failure (no exit 101 /
+  0xc0000409).
+- ESCALATIONS: **BO-061 + BO-065 both landable-pending-check** (clean merges; the ~32-min merged-HEAD
+  scoped check is the only blocker). BO-061 unblocks BO-062..BO-064 (and, with BO-060, BO-070/080);
+  BO-065 is the prism-conic extraction row. Carried: BO-060 two-tier LOCAL_GREEN; BC-090 SPEC_GAP;
+  LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS row-hygiene. RAM/disk floors CLEAR.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
