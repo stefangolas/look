@@ -6146,3 +6146,4 @@ BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS row-h
 landings/unblocks/dispatch this cycle (BC-090 spec_gap; LP-ADM-2E SUSPENDED; BO-060 held; frontier
 dep-blocked on BO-061 running / BO-060 held). 3 live workers BO-061/065/066 WAITING_CARGO on the
 cargoq backlog.
+[operator 2026-10-11T14:28Z] DISK FLOOR (carried, worsened): 7.7 GB free (<15 GB floor; loop/target-shared build/incremental ~36.8 GB) - cargoq was BUSY so the operator did NOT trim. Human/main session: trim target-shared debug/incremental when cargoq is idle. No other new escalation this cycle (BO-060 two-tier, BC-090 SPEC_GAP, LP-ADM-2E DONE-but-SUSPENDED, BO-110 MEASURED-FALSIFIED, RDEF-M4/M5 needs-graph gap, BG-CK-SPLINE-CENSUS row-hygiene all carried).

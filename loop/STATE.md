@@ -2118,6 +2118,58 @@ terminal-residue. **3 live workers** (heartbeat-dispatched).
   BG-CK-SPLINE-CENSUS row-hygiene. MAIN-SESSION CARRY: adjudicate BO-061/065/066 on landing, then the
   authored chain BO-062..BO-070/080 in dependency order; BO-060 DONE flip on the real-pair sweep tier.
 
+## [operator 2026-10-11T14:28Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 21488, `dispatch_heartbeat.ps1`); watchdog alive (pid 26428,
+`watchdog.py`); operator_runner alive (pid 13128, matches `loop/operator_runner.pid`); cargoq UP
+(`/ping` ok: **queued 1, running true**); disk **7.7 GB free (BELOW the 15 GB floor - CARRIED, and
+worsened from the 8.72 GB carried at 14:04Z; cargoq BUSY so the trim was NOT run)**; RAM **~3.5 GB
+free (ABOVE the 3 GB floor)**; HEAD **`b5b5325c`** on integration/kernel-bg (this cycle's BO-066
+landing + bookkeeping; cycle entry HEAD was `7043af57`). AWAY_MODE active (newest grant 2026-10-11
+~09:15 local; FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent;
+`.git/MERGE_HEAD` absent.
+
+**LANDED THIS CYCLE: BO-066** (region boolean mode transitions, door-side; worker branch
+`packet/BO-066` `4bac51ea` impl + `da889c30`/`9714db03` RESULT; **merge `9b5794a5`**, bookkeeping
+**`b5b5325c`**) by the operator under AWAY_MODE full adjudication. `_PrismBoolean._extend` finalizes
+the current fold and opens a new one on a mode change (sequential same-mode region booleans);
+same-mode extends byte-identical; the mixed-mode chain draws the pre-registered kernel refusal
+E_UNSUPPORTED_ENVELOPE / region_boolean / verb extrude. VERIFICATION BAR by BYTE-IDENTITY:
+`git diff --name-only e3f4f848..HEAD` = **loop/ only** (no commit touched corpus or truck123d);
+clean merge (`merge-tree` exit 0); merged-HEAD write-set tree == worker tip (`git diff HEAD
+packet/BO-066 -- corpus/ttc/door.py truck123d/tests/planar_region_boolean.rs` empty); worker gates
+green (planar_region_boolean 6 passed; py_compile door.py; rustfmt). Registry **BO-066 -> DONE**,
+ledger row appended, RESULT filed `loop/results/BO-066.json`. Also re-checked: **BO-010 row is
+DONE** with the LANDED merge `9f8626db` note and the scoped-checks PASS verdict
+(`loop/bo010_landing_verdict.txt`) - the AWAY_MODE line-9 bookkeeping was already completed by the
+main session. BO-060 `0b53d72c`/merge `373f30bb` remain ancestors; row stays **READY** per the
+two-tier rule.
+
+Slots: **0 BC-090 FINISHED** (RESULT **spec_gap** - held); **1 LP-ADM-2E FINISHED** (RESULT done but
+row **SUSPENDED**); **2 BO-061 / 3 BO-065 WAITING_CARGO** (live workers); 4 DEAD (TOPO-A12-ROLLE row
+**SUPERSEDED**, pid gone); **5 BO-066 FINISHED -> landed this cycle**; 6 LP-AUDIT-DOOR-1 LANDED; 7 IDLE
+(LP-FLUX-CAND-1 row DONE) / 8 IDLE (LP-MONO-BUDGET-1 row **WITHDRAWN**) / 9 IDLE (LP-L3-SIGN-TEST row
+DONE) terminal-residue; 10 BO-060 FINISHED (two-tier held). **2 live workers** (BO-061/065).
+
+- NO unblock (step 3): no IDLE/DEAD-with-work slot; BO-061/065 alive (not disturbed); 0/1/10 held per
+  RESULT status. No QUESTION, no APIError 402, no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): 657 rows, **DONE 494 / BLOCKED 45 / READY 87** (SUPERSEDED 11/SUSPENDED 7/BOOKED
+  9/WITHDRAWN 4). BLOCKED = 38 all-needs-landed all owner-held + 3 awaiting unlanded needs
+  (DEF-TESS-ANALYTIC-SEAM, DEF-SEEDRAY-B, TOR-C) + the 4 unflagged (DEF-SPINEFRAME-GRAZE SPEC_GAP
+  re-aimed R2, RDEF-M4-NUMERIC-TIER M0-adjudication-pending, LP-DIAG-2-STACK-SAMPLER "do NOT
+  redispatch", LP-SEED-COST-PROBE "Keep BLOCKED") which carry explicit hold notes in prose ->
+  **NO mechanical BLOCKED->READY flip**.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; workers ~2/4** (frontier
+  dep-blocked: BO-062/BO-064 need BO-061 running; BO-063/BO-070/BO-080 need BO-060 held two-tier;
+  old LP frontier rooted at LP-MONO-BUDGET-1 **WITHDRAWN**; BO-061/065 slot-assigned). No warm-build
+  failure (no exit 101 / 0xc0000409).
+- ESCALATIONS: no delta beyond the **disk floor now 7.7 GB** (worsened from 8.72 GB; `loop/target-shared`
+  build/incremental; trim only when cargoq idle - BUSY now). Carried: BO-060 two-tier LOCAL_GREEN;
+  BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph
+  gap; BG-CK-SPLINE-CENSUS row-hygiene. MAIN-SESSION CARRY: BO-066 re-census of hypercar/suspension_front
+  (link L-region-mode-fold) once the chain settles, then the authored chain BO-062..BO-070/080 in
+  dependency order; BO-060 DONE flip on the real-pair sweep tier.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
