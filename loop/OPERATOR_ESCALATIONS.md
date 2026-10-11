@@ -6178,3 +6178,18 @@ BO-060, BO-070/080). Carried: DISK 7.87 GB free on C: is BELOW the 15 GB charter
 cargoq was BUSY this cycle, NO trim run). BO-060 stays two-tier READY; BC-090 SPEC_GAP; LP-ADM-2E
 DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS
 row-hygiene. 1 live worker BO-065 WAITING_CARGO on the cargoq backlog.
+[operator 2026-10-11T16:02Z] BO-061 (slot 2) carried with NEW HARD EVIDENCE. The merge is CLEAN
+(`git merge-tree --write-tree HEAD packet/BO-061` exit 0) and the RESULT is done/GREEN (a05faf01,
+base 8043d6da), but byte-identity is broken by the intervening truck123d commit 4bac51ea (BO-066),
+and `loop/cargoq/server.log` shows the identical `cargo check -p truck123d --locked --all-targets`
+took 1916 s (~32 min) in BO-061's own slot. The merged-HEAD done-when scoped check (that check + the
+4 named suites bo061_probe_policy/bo010_honesty/bc076_wiring/bo110_cover_perf) is un-runnable inside
+the 12-min operator budget / 15-min runner kill -> NOT half-landed. A longer-budget/main session:
+`git merge --no-ff packet/BO-061`, run the scoped checks at merged HEAD, then file
+loop/results/BO-061.json + ledger row + registry DONE + release the dispatch claim
+(`python -c "import sys; sys.path.insert(0,'loop'); import dispatch_ready as d; d.release_claim('BO-061')"`).
+Landing it unblocks BO-062/063/064 (and, with BO-060, BO-070/080). Carried: DISK 7.17 GB free on C:
+is BELOW the 15 GB floor (loop/target-shared build/incremental; trim loop/trim_incremental.ps1 only
+when cargoq is idle - cargoq was BUSY this cycle, NO trim). BO-060 two-tier READY; BC-090 SPEC_GAP;
+LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
+BG-CK-SPLINE-CENSUS row-hygiene. 1 live worker BO-065 WAITING_CARGO.

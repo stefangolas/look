@@ -18631,3 +18631,52 @@ absent; MAIN_SESSION_ACTIVE absent; .git/MERGE_HEAD absent.
   longer-budget/main session lands BO-061 (clean merge; run the scoped check at merged HEAD), then the
   authored chain BO-062..BO-070/080 in dependency order; BO-060 DONE flip on the real-pair sweep tier;
   trim target-shared when cargoq idle.
+## [operator 2026-10-11T16:02Z]
+
+1. HEALTH (step 1): heartbeat exactly **1** (pid 21488, `dispatch_heartbeat.ps1`; the only other
+   match was my own query command); watchdog alive (pid 26428, `watchdog.py`); operator_runner alive
+   (pid 13128, matches `loop/operator_runner.pid`); cargoq UP (`/ping` ok: queued 0, running true);
+   disk **7.17 GB free** (BELOW the 15 GB floor - CARRIED; cargoq BUSY so NO trim); RAM **3.37 GB
+   free** (above the 3 GB floor). HEAD **0d0ea938** (cycle entry) on integration/kernel-bg. AWAY_MODE
+   active (newest grant 2026-10-11 ~09:15 local; FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS
+   absent; MAIN_SESSION_ACTIVE absent; `.git/MERGE_HEAD` absent.
+2. LAND (step 2): none. Only non-ancestor FINISHED slot with a landable DONE RESULT is slot 2
+   BO-061 (`a05faf01`, base `8043d6da`): `merge-base --is-ancestor a05faf01 HEAD` = 1 (not landed);
+   `merge-tree --write-tree HEAD packet/BO-061` exit 0 (CLEAN). BUT `git log 8043d6da..HEAD --
+   truck123d` = the intervening BO-066 commit `4bac51ea`, so byte-identity fails; and
+   `loop/cargoq/server.log` records the identical `cargo check -p truck123d --locked --all-targets`
+   at **1916 s (~32 min)** in BO-061's own slot -> the merged-HEAD scoped check cannot fit the 12-min
+   budget -> carried/escalated, NOT half-landed. Other FINISHED slots fail a bar: 0 BC-090 spec_gap
+   (`93b34587`); 1 LP-ADM-2E done-but-SUSPENDED; 10 BO-060 two-tier held (merge `373f30bb` is an
+   ancestor); 6 LP-AUDIT-DOOR-1 already LANDED (`f7a74185` ancestor); BO-066 already merged
+   (`9b5794a5` ancestor). No skipped-commit residue (AWAY extension not needed).
+3. UNBLOCK (step 3): none. Slot 3 BO-065 WAITING_CARGO (pids 7716 + 31080 alive; its `cargo check
+   -p truck123d --all-targets` started 11:39:02, a ~32-min job, rustc pid 20888 active - progressing,
+   NOT disturbed); slot 4 DEAD and SUPERSEDED (TOPO-A12-ROLLE row SUPERSEDED by TOPO-E4-A12-LEAF;
+   worker finished long ago, pid 27412 gone, stale `worker.pid`); 5/7/8/9 terminal-residue
+   (BO-066 landed / LP-FLUX-CAND-1 DONE / LP-MONO-BUDGET-1 WITHDRAWN / LP-L3-SIGN-TEST DONE). No
+   QUESTION, no APIError 402, no RESULT-less dead-with-work slot.
+4. REGISTRY (step 4): `check_registry` green (656 good / 0 bad). 657 rows -> DONE 494 / READY 87 /
+   BLOCKED 45 / SUPERSEDED 11 / SUSPENDED 7 / BOOKED 9 / WITHDRAWN 4. BLOCKED-with-all-needs-DONE =
+   17 rows (LP-CW1/LP-W2/LP-W3 census-constructs + BG-CK-SPLINE-CENSUS); each carries an explicit
+   owner HELD/CANCELLED note -> NO mechanical BLOCKED->READY flip. Frontier `packet_lint` on
+   BO-061/062/063/064/065/066/070/080 -> all clean; nothing authored since e3f4f848, so no anchor
+   re-measure needed.
+5. DISPATCH (step 5): `dispatch_ready --max-workers=4` -> dispatched 0; ~0/4 (5 free). Frontier
+   dep-blocked (BO-062/064 <- BO-061 unlanded; BO-063/070/080 <- BO-060 two-tier + BO-061; old LP
+   frontier rooted at LP-MONO-BUDGET-1 WITHDRAWN). No warm-build failure (no exit 101 / 0xc0000409).
+6. STATE (step 6): inserted the [operator 2026-10-11T16:02Z] block above the OUTCOME block; traps and
+   history untouched.
+7. REPORT (step 7): this entry + the 16:02Z OPERATOR_ESCALATIONS BO-061 carry; then commit STATE +
+   this log + OPERATOR_ESCALATIONS (only those three tracked files staged).
+- Did NOT touch: vendor/**, packet semantics, AWAY_MODE, ORCHESTRATOR.md, IN_SESSION_EDITS,
+  operator_runner, heartbeat, watchdog, opencode.json, probe_out, loop/RUNNER_DISABLED, target-shared
+  (no trim while cargoq busy).
+- Board: running 1 (BO-065) / landed (this cycle) 0 / blocked-with-all-needs-resolved 17 (all
+  owner-held or superseded). Landed set (ancestors of HEAD): BO-020/040/050/030/110/010 + BO-060
+  merge 373f30bb + BO-066 9b5794a5.
+- Leaving: HEAD 0d0ea938 (+ this STATE/log/escalations commit) on integration/kernel-bg; heartbeat
+  pid 21488 + watchdog pid 26428 + runner pid 13128 alive; 1 live worker (BO-065). NEXT = a
+  longer-budget/main session lands BO-061 (clean merge; ~32-min scoped check at merged HEAD), then the
+  authored chain BO-062..BO-070/080 in dependency order; BO-060 DONE flip on the real-pair sweep
+  tier; trim target-shared when cargoq idle.
