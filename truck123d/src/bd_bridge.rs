@@ -8747,7 +8747,13 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
     if count == 0 || !min[0].is_finite() {
         return Err(Refusal::Empty);
     }
-    let [volume_lo, volume_hi] = top_volume_bracket(root)?;
+    // BO-061 D1: the generation path NEVER invokes the certified membership
+    // funnel. The facts' volume field is the arithmetic bracket over the
+    // operands' own constructive priors (microseconds, no solver, no
+    // subdivision). The certified funnel remains in the tree as the standalone
+    // diagnostic [`certified_volume_bracket`], reachable only on an explicit
+    // certify request; it fed no geometry, so this cannot move the part.
+    let [volume_lo, volume_hi] = facts_volume_bracket(root)?;
     let volume = if volume_lo == volume_hi {
         volume_lo
     } else {
@@ -8900,7 +8906,14 @@ fn child_row_facts(node: &TreeNode) -> Result<RowFacts, Refusal> {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     count_and_union(node, &mut count, &mut min, &mut max)?;
-    let volume = top_volume(node)?;
+    // BO-061 D1: a row's volume fact is the same arithmetic bracket as the
+    // aggregate path; the certified funnel is never invoked on the facts path.
+    let [row_lo, row_hi] = facts_volume_bracket(node)?;
+    let volume = if row_lo == row_hi {
+        row_lo
+    } else {
+        0.5 * (row_lo + row_hi)
+    };
     let (label, rows) = match node {
         TreeNode::Part { part } => (part.label.clone(), None),
         TreeNode::Group { group, label, .. } => {
@@ -10093,6 +10106,15 @@ pub fn node_volume(node: &TreeNode) -> Result<f64, Refusal> {
     top_volume(node)
 }
 
+/// BO-061: the EXPLICIT certify request. Runs the certified membership funnel
+/// over one node and returns its volume bracket. This is the standalone
+/// diagnostic the census may call for the end-of-row OCC comparison; the
+/// generation path (facts, probes, validity, export) never reaches it. The
+/// bracket is memoized, so a repeated request is bit-identical.
+pub fn certified_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
+    top_volume_bracket(node)
+}
+
 /// The BC-070 grouped n-ary fuse entry (build spec s2A.5.5; task 2). It builds
 /// ONE grouped union over `base` plus `tools`, classifies material state
 /// jointly over ALL tools (FS s13.1), plans the T6 batching and returns the
@@ -10712,6 +10734,79 @@ fn top_volume_bracket_uncached(node: &TreeNode) -> Result<[f64; 2], Refusal> {
 }
 
 // ---------------------------------------------------------------------------
+// BO-061 -- VOLUME OFF THE GENERATION PATH.
+//
+// The facts' volume field is an arithmetic bracket over the operands' own
+// constructive priors. The certified membership funnel ([`top_volume_bracket`]
+// -> `tree_boolean_bracket`) is NEVER invoked here, on any context: a fold, a
+// swept pair and a mixed funnel cell all answer from the landed
+// `fold_budget_bracket` / `swept_budget_bracket` helpers (microseconds, no
+// solver, no subdivision). The interval stays sound (it always encloses the
+// true product volume) and is reported, never gating. Every part/group/fillet
+// arm is the same exact constructive arithmetic the certified walker uses, so
+// a non-boolean tree is unchanged. Removing the bracket from the facts cannot
+// move the part: the shipped geometry comes entirely from the construction
+// path and never depended on it.
+// ---------------------------------------------------------------------------
+
+/// BO-061 D1: the volume bracket on the B-rep generation path. Structurally the
+/// same recursion as [`top_volume_bracket_uncached`], but every `Boolean` arm
+/// answers from the operands' constructive priors and never runs the certified
+/// funnel.
+fn facts_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
+    match node {
+        TreeNode::Part { part } => {
+            let volume = solid_volume(&part.solid)?;
+            Ok([volume, volume])
+        }
+        TreeNode::Boolean { boolean } => facts_boolean_bracket(node, boolean),
+        TreeNode::Fillet { fillet } => {
+            fillet_base_part(fillet)?;
+            facts_volume_bracket(&fillet.base)
+        }
+        TreeNode::Group { group, .. } => {
+            let mut lo = 0.0;
+            let mut hi = 0.0;
+            for child in group {
+                let [clo, chi] = facts_volume_bracket(child)?;
+                lo += clo;
+                hi += chi;
+            }
+            Ok([lo, hi])
+        }
+        TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
+    }
+}
+
+/// BO-061 D1: the generation-path volume bracket of one boolean row.
+///
+/// * A fold chain answers from [`fold_budget_bracket`] (the coarse Add/Subtract/
+///   Intersect arithmetic over the operands' constructive volumes).
+/// * A pair carrying any funnel carrier (the swept x swept cell and the mixed
+///   revolved x canonical cell) answers from [`swept_budget_bracket`].
+/// * A canonical x canonical pair keeps the landed exact product, which is the
+///   cheap canonical cell and rides the C2 policy entry unchanged (so the tree
+///   walk's routing observables, e.g. `policy_executions`, stay intact).
+///
+/// The first two arms increment the `probe_volume_skips` observable: they
+/// answered without the funnel. The membership funnel is never reached here.
+fn facts_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 2], Refusal> {
+    if is_fold_chain(node) {
+        record_tree_walk(|stats| stats.probe_volume_skips += 1);
+        return fold_budget_bracket(node);
+    }
+    let base_class = node_carrier_class(&boolean.a)?;
+    let tool_class = node_carrier_class(&boolean.b)?;
+    if base_class.is_funnel_carrier() || tool_class.is_funnel_carrier() {
+        record_tree_walk(|stats| stats.probe_volume_skips += 1);
+        return swept_budget_bracket(boolean);
+    }
+    // The canonical x canonical cell: the landed exact product (reported, never
+    // gating), routed through the same C2 policy entry as the walk.
+    tree_boolean_bracket(node, boolean)
+}
+
+// ---------------------------------------------------------------------------
 // BC-076 -- THE WIRING: the tree-walk's Boolean execution routes through the
 // C2 policy entry (a depth-1 canonical pair), the BC-070 grouped n-ary fuse (a
 // same-mode Add fold, the door's multi-arg fuse) and the BC-070 chain entry (a
@@ -10744,6 +10839,11 @@ pub struct TreeWalkStats {
     pub chain_executions: u32,
     /// Chain steps recorded across every `boolean_chain` call.
     pub chain_steps: u32,
+    /// BO-061 L2 observable: the number of boolean volume facts answered
+    /// from the operands' own constructive priors on the generation path
+    /// (fold / swept / mixed cells), never by invoking the certified
+    /// membership funnel. Monotone per probe.
+    pub probe_volume_skips: u32,
 }
 
 impl TreeWalkStats {
@@ -10753,6 +10853,7 @@ impl TreeWalkStats {
         grouped_fuse_executions: 0,
         chain_executions: 0,
         chain_steps: 0,
+        probe_volume_skips: 0,
     };
 }
 
@@ -11196,12 +11297,22 @@ fn tree_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 
             let outcome = fuse_nary(&base, &tools, &policy)
                 .map_err(|refusal| located_refusal_to_refusal(&refusal))?;
             record_tree_walk(|stats| stats.grouped_fuse_executions += 1);
-            return outcome.fold_bracket.ok_or_else(|| {
-                envelope_refuse!(
-                    Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-                    "grouped fuse volume unavailable"
-                )
-            });
+            // BO-061 D2: the grouped fuse delivers geometry with
+            // `fold_bracket: None` when its fold cannot be measured, and its
+            // contract says "P4 is reported, never gating; None is legitimate".
+            // The volume FACT is therefore the coarse arithmetic bracket over
+            // the fuse operands' own constructive priors, reported, never a
+            // refusal. Only a genuinely malformed fuse (one whose operands
+            // cannot be measured at all) keeps the typed carrier refusal.
+            return match outcome.fold_bracket {
+                Some(bracket) => Ok(bracket),
+                None => fold_budget_bracket(node).map_err(|_| {
+                    envelope_refuse!(
+                        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+                        "grouped fuse volume unavailable"
+                    )
+                }),
+            };
         }
         // Task 3: every other nested Boolean is a chain. Route it through the
         // BC-070 chain entry (the per-step margin ledger names a failing step),
@@ -38048,6 +38159,7 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
                         "grouped_fuse_executions": walk.grouped_fuse_executions,
                         "chain_executions": walk.chain_executions,
                         "chain_steps": walk.chain_steps,
+                        "probe_volume_skips": walk.probe_volume_skips,
                     }),
                 );
             }
@@ -40186,12 +40298,12 @@ print(json.dumps([z_row, loft_row]))
     }
 
     #[test]
-    fn cut_swept_canonical_certifies_end_to_end() {
+    fn cut_swept_canonical_reports_a_coarse_bracket() {
         // A swept base cut by a canonical tool routes through the boolean entry
-        // (the routed event is recorded placement-blind), but the product
-        // volume is the open MONO-8 carrier: the boolean facts refuse typed
-        // naming the open carrier instead of silently reporting the base
-        // operand's volume.
+        // (the routed event is recorded placement-blind). BO-061: the facts'
+        // volume is the coarse arithmetic bracket over the operands' priors,
+        // reported, never a refusal; the certified funnel is an explicit
+        // request ([`certified_volume_bracket`]).
         let node = BooleanNode {
             mode: crate::facade::ModeValue::Subtract,
             a: Box::new(part(loft_carrier(), 0.0, 0.0, 0.0)),
@@ -40203,20 +40315,18 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(event.mode, crate::facade::ModeValue::Subtract);
         assert_eq!(event.base, crate::facade::CarrierClass::Swept);
         assert_eq!(event.tool, crate::facade::CarrierClass::Canonical);
-        let refusal = tree_facts(&TreeNode::Boolean { boolean: node })
-            .expect_err("the swept product volume is unavailable");
-        assert!(matches!(
-            refusal,
-            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier)
-        ));
+        let facts = tree_facts(&TreeNode::Boolean { boolean: node })
+            .expect("the generation path reports a coarse bracket, never a refusal");
+        let [lo, hi] = facts.volume_bracket;
+        assert!(lo <= hi, "a sound interval is ordered");
     }
 
     #[test]
-    fn fuse_swept_swept_certifies_end_to_end() {
+    fn fuse_swept_swept_reports_a_coarse_bracket() {
         // Two swept-family carriers the admission consult admits (a ruled loft
         // and a spline-profile revolve, both funnel carriers): the fuse routes
-        // and records its event; the product volume (two open carriers) refuses
-        // typed rather than measuring the base.
+        // and records its event; BO-061 reports the coarse bracket over the
+        // operands' priors instead of refusing the open product.
         let node = BooleanNode {
             mode: crate::facade::ModeValue::Add,
             a: Box::new(part(loft_carrier(), 0.0, 0.0, 0.0)),
@@ -40228,14 +40338,16 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(event.mode, crate::facade::ModeValue::Add);
         assert_eq!(event.base, crate::facade::CarrierClass::Swept);
         assert_eq!(event.tool, crate::facade::CarrierClass::Revolved);
-        assert!(tree_facts(&TreeNode::Boolean { boolean: node }).is_err());
+        let facts = tree_facts(&TreeNode::Boolean { boolean: node })
+            .expect("the generation path reports a coarse bracket, never a refusal");
+        assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
     #[test]
-    fn intersect_swept_canonical_certifies_end_to_end() {
+    fn intersect_swept_canonical_reports_a_coarse_bracket() {
         // A revolved base intersected with a canonical tool routes through the
-        // boolean entry with the intersect mode recorded; the product volume of
-        // the open revolved carrier refuses typed.
+        // boolean entry with the intersect mode recorded; BO-061 reports the
+        // coarse bracket over the open revolved carrier instead of refusing.
         let node = BooleanNode {
             mode: crate::facade::ModeValue::Intersect,
             a: Box::new(part(revolved_carrier(), 0.0, 0.0, 0.0)),
@@ -40247,15 +40359,17 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(event.mode, crate::facade::ModeValue::Intersect);
         assert_eq!(event.base, crate::facade::CarrierClass::Revolved);
         assert_eq!(event.tool, crate::facade::CarrierClass::Canonical);
-        assert!(tree_facts(&TreeNode::Boolean { boolean: node }).is_err());
+        let facts = tree_facts(&TreeNode::Boolean { boolean: node })
+            .expect("the generation path reports a coarse bracket, never a refusal");
+        assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
     #[test]
     fn placed_operands_transform_to_canonical_before_dispatch() {
         // The dispatch sees the operand's LOCAL carrier class, never its
         // placement; the placement composes after and is reflected in the
-        // measured world facts. The product volume of the placed swept base
-        // refuses typed (the open carrier).
+        // measured world facts. BO-061: the placed swept base reports a coarse
+        // bracket rather than refusing the open carrier.
         let placed_base = part(loft_carrier(), 10.0, 0.0, 0.0);
         let node = BooleanNode {
             mode: crate::facade::ModeValue::Subtract,
@@ -40279,27 +40393,27 @@ print(json.dumps([z_row, loft_row]))
             }
             _ => panic!("the boolean base operand is a placed part"),
         }
-        assert!(tree_facts(&TreeNode::Boolean { boolean: node }).is_err());
+        let facts = tree_facts(&TreeNode::Boolean { boolean: node })
+            .expect("the generation path reports a coarse bracket, never a refusal");
+        assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
     #[test]
     fn refused_pairs_still_refuse_typed_unchanged() {
-        // A both-Swept pair now routes into the certified gate order: two
-        // coincident lofts extract but meet non-transversally, so the pair
-        // refuses typed at the transversality stage (the landed localized
-        // ContactReductionDeferred case).
+        // BO-061: a both-Swept pair reports the coarse bracket on the generation
+        // path (its funnel refusal — the coincident sandwich case — is reachable
+        // only by an explicit certify request).
         let swept_swept = boolean(
             crate::facade::ModeValue::Add,
             part(loft_carrier(), 0.0, 0.0, 0.0),
             part(loft_carrier(), 0.0, 0.0, 0.0),
         );
-        let refusal = tree_facts(&swept_swept).expect_err("two lofts must refuse typed");
-        assert!(matches!(
-            refusal,
-            Refusal::UnsupportedEnvelope(EnvelopeCase::ContactReductionDeferred)
-        ));
+        let facts = tree_facts(&swept_swept).expect("the both-swept pair reports a coarse bracket");
+        assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
 
-        // A torus carrier in a swept pair keeps the localized refusal.
+        // A torus carrier in a swept pair keeps the O(1) localized carrier
+        // refusal: the admission consult refuses before any funnel work, so the
+        // generation path still refuses it typed.
         let torus_pair = boolean(
             crate::facade::ModeValue::Subtract,
             part(loft_carrier(), 0.0, 0.0, 0.0),
@@ -41353,10 +41467,12 @@ print(json.dumps([z_row, loft_row]))
     }
 
     #[test]
-    fn swept_admission_spline_loft_pair_closes_within_budget() {
+    fn swept_admission_spline_loft_pair_reports_a_coarse_bracket() {
         // A nested pair of straight spline-section lofts at the tub's station
-        // scale: the executor extracts both 2-cycles (side patches plus exact
-        // planar caps) and the solver certifies V(A \ B) = V(A) - V(B).
+        // scale. BO-061: the generation path reports the coarse arithmetic
+        // bracket [V(A) - V(B), V(A)] (the operands' own constructive volumes),
+        // reported, never a refusal. The explicit certify funnel still closes
+        // the tight bracket (asserted through `admit_swept_pair` below).
         let base = straight_loft(8, 0.0, 1.0, 0.0, 0.0, 2.0);
         let tool = straight_loft(4, 2.0, 1.0, 0.5, 0.5, 1.0);
         let base_volume = tree_facts(&part(base.clone(), 0.0, 0.0, 0.0))
@@ -41370,18 +41486,30 @@ print(json.dumps([z_row, loft_row]))
             part(base, 0.0, 0.0, 0.0),
             part(tool, 0.0, 0.0, 0.0),
         );
-        let facts = tree_facts(&tree).expect("the nested loft pair certifies");
+        let facts = tree_facts(&tree).expect("the nested loft pair reports a coarse bracket");
         let expected = base_volume - tool_volume;
         assert!(
             facts.volume_bracket[0] <= expected && expected <= facts.volume_bracket[1],
             "bracket {:?} must contain {expected}",
             facts.volume_bracket
         );
+        // The coarse Subtract width is exactly the tool's constructive volume.
         assert!(
-            facts.volume_bracket[1] - facts.volume_bracket[0] < 1.0e-4 * base_volume.abs(),
-            "the bracket must close within the facts band"
+            (facts.volume_bracket[1] - facts.volume_bracket[0] - tool_volume).abs()
+                < 1.0e-4 * base_volume.abs(),
+            "the coarse Subtract width is V(tool)"
         );
         assert_eq!(facts.boolean_events.len(), 1);
+
+        // The explicit certify request still runs the funnel and closes.
+        let TreeNode::Boolean { boolean } = &tree else {
+            unreachable!("the fixture is a boolean node");
+        };
+        let certificate = admit_swept_pair(boolean).expect("the nested loft pair certifies");
+        assert!(
+            certificate.bracket_hi - certificate.bracket_lo < 1.0e-4 * base_volume.abs(),
+            "the certified bracket must close within the facts band"
+        );
     }
 
     #[test]
@@ -41443,13 +41571,13 @@ print(json.dumps([z_row, loft_row]))
             admit_swept_pair(boolean),
             Err(SweptAdmissionRefusal::CoincidenceWithoutExactCarrier)
         );
-        // The boundary marshals the stage onto the localized contact case.
-        assert!(matches!(
-            tree_facts(&node),
-            Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::ContactReductionDeferred,
-            ))
-        ));
+        // BO-061: the generation path reports the coarse bracket instead of
+        // marshalling the funnel's coincident refusal; the explicit certify
+        // request (asserted above through `admit_swept_pair`) still reaches the
+        // funnel and refuses it typed.
+        let facts = tree_facts(&node)
+            .expect("the generation path reports a coarse bracket, never the funnel refusal");
+        assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
     #[test]
@@ -41484,18 +41612,17 @@ print(json.dumps([z_row, loft_row]))
             .expect("a planar curved section extracts through the fan cap");
         // Four side patches plus a multi-span fan cap at each end.
         assert!(extracted.len() > 6, "fan caps present: {}", extracted.len());
-        // Two coincident curved lofts extract both 2-cycles (fan caps included)
-        // but meet non-transversally; the landed theory refuses typed rather
-        // than certifying an inadmissible pair.
+        // Two coincident curved lofts extract both 2-cycles (fan caps included).
+        // BO-061: the generation path reports the coarse bracket over the
+        // operands; the funnel's non-transversal refusal is an explicit-certify
+        // matter.
         let pair = boolean(
             crate::facade::ModeValue::Add,
             part(curved.clone(), 0.0, 0.0, 0.0),
             part(curved, 0.0, 0.0, 0.0),
         );
-        assert!(matches!(
-            tree_facts(&pair),
-            Err(Refusal::UnsupportedEnvelope(_))
-        ));
+        let facts = tree_facts(&pair).expect("the coincident curved pair reports a coarse bracket");
+        assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
     #[test]
