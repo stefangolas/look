@@ -10385,6 +10385,21 @@ pub fn boolean_volume_refusal_to_refusal_spent(
     mapped
 }
 
+/// BO-010 / BC-076: whether one funnel refusal kind is a budget-kind
+/// indeterminacy -- exactly the kinds
+/// [`boolean_volume_refusal_to_refusal_spent`] maps to the retired
+/// `deviation_uncertified` witness. On the tree path a budget-kind exhaustion is
+/// a P4 report, never a gate, so [`tree_boolean_bracket`] demotes it to the
+/// coarse certified bracket instead of letting the retired label ride the walk.
+fn is_budget_funnel_kind(kind: membership::BooleanVolumeRefusal) -> bool {
+    matches!(
+        kind,
+        membership::BooleanVolumeRefusal::BudgetExceeded
+            | membership::BooleanVolumeRefusal::RefinementBudgetExceeded
+            | membership::BooleanVolumeRefusal::RationalFluxInconclusive
+    )
+}
+
 /// Flattens a same-mode boolean tree into its recorded operand list (base
 /// first, then every tool in recorded order). A nested boolean of a DIFFERENT
 /// mode stays a leaf: it is the open composition cell and its extraction
@@ -11217,6 +11232,14 @@ fn tree_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 
         return match admit_swept_pair(boolean) {
             Ok(certificate) => Ok([certificate.bracket_lo, certificate.bracket_hi]),
             Err(SweptAdmissionRefusal::BudgetExhausted) => swept_budget_bracket(boolean),
+            // BO-010: the main funnel's budget exhaustion does not arrive as
+            // `BudgetExhausted` (the sandwich sub-route); it arrives as a
+            // `FunnelRefused` carrying the underlying budget kind. Demote that
+            // kind to the same coarse certified bracket so the retired
+            // `deviation_uncertified` label never rides the tree path.
+            Err(SweptAdmissionRefusal::FunnelRefused(kind)) if is_budget_funnel_kind(kind) => {
+                swept_budget_bracket(boolean)
+            }
             Err(stage) => Err(swept_refusal_to_refusal(stage)),
         };
     }
@@ -11247,8 +11270,17 @@ fn tree_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 
     match volume {
         Some(value) => Ok([value, value]),
         // A canonical pair whose product-volume certificate did not close still
-        // has the landed product arm's typed refusal for the volume FACT.
-        None => canonical_boolean_volume(boolean).map(|value| [value, value]),
+        // has the landed product arm's typed refusal for the volume FACT. BO-010:
+        // a budget-kind refusal is demoted to the same coarse certified bracket
+        // as the swept arm, so the retired label never rides this fallback either.
+        None => match canonical_boolean_volume(boolean) {
+            Ok(value) => Ok([value, value]),
+            Err(Refusal::NumericallyUnresolved {
+                witness: UnresolvedWitness::DeviationUncertified,
+                ..
+            }) => swept_budget_bracket(boolean),
+            Err(other) => Err(other),
+        },
     }
 }
 

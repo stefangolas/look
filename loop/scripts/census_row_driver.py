@@ -304,6 +304,14 @@ def probe_row(row, row_id, ceiling, stage_dir, tag, dry_trace=False):
     extra_env = {
         # BC-SHIM-2 Part B: give the door the row identity for fixture.json.
         "LOOK_FIXTURE_ROW": row_id,
+        # BO-010 L1: arm the door's operand dump on EVERY census run so the
+        # record carries the operand hashes `not_built_check` compares. Without
+        # it the check is undecided and the census used to fail open. A per-run
+        # temp dir keeps runs from sharing operands.
+        "LOOK_DUMP_FIXTURES": tempfile.mkdtemp(
+            prefix=f"fixture_{row_id.replace('/', '__')}_{tag}_",
+            dir=str(stage_dir),
+        ),
     }
     if dry_trace:
         # BC-SHIM-2A: the BC-010 path arms the authoring-layer dry trace in
@@ -454,9 +462,12 @@ def derive_verdict(first, others, reference):
 
     ``ceiling`` / ``nondeterministic`` / ``facts_mismatch`` keep their landed
     semantics; ``refused`` gains ``refusal_property`` / ``refusal_where``;
-    ``not_built`` and ``constructed_with_notes`` are new. Verdicts are exactly:
-    constructed, constructed_with_notes, not_built, refused, ceiling,
-    nondeterministic, facts_mismatch (snake_case JSON contract)."""
+    ``not_built``, ``constructed_with_notes`` and ``unverified`` are new.
+    ``unverified`` is the honest verdict when the operand hashes are absent, so
+    the census can no longer fail open into ``constructed``. Verdicts are
+    exactly: constructed, constructed_with_notes, not_built, unverified,
+    refused, ceiling, nondeterministic, facts_mismatch (snake_case JSON
+    contract)."""
     derived = {
         "not_built_check": None,
         "ledger_notes": None,
@@ -479,15 +490,21 @@ def derive_verdict(first, others, reference):
     else:
         check = not_built_check(first)
         derived["not_built_check"] = check
-        if check.get("match"):
+        if check.get("match") is True:
             derived["verdict"] = "not_built"
-        else:
+        elif check.get("match") is False:
             notes = first.get("ledger_notes")
             if notes:
                 derived["ledger_notes"] = notes
                 derived["verdict"] = "constructed_with_notes"
             else:
                 derived["verdict"] = "constructed"
+        else:
+            # BO-010 L3: no operand hashes (the dump did not fire, or the row
+            # has no boolean operand) means the result mesh cannot be compared
+            # against its operands. Never fail open: record the honest
+            # `unverified` verdict instead of `constructed`.
+            derived["verdict"] = "unverified"
     facts_verdict, facts_detail = check_facts(first.get("facts"), reference or {})
     derived["facts_verdict"] = facts_verdict
     derived["facts_detail"] = facts_detail
@@ -689,6 +706,9 @@ def main() -> int:
     return {
         "constructed": 0,
         "constructed_with_notes": 0,
+        # BO-010: an unverifiable row is not a green run and not a refusal; it
+        # gets a distinct exit so the orchestrator can see the honesty fix.
+        "unverified": 8,
         "refused": 2,
         "nondeterministic": 3,
         "facts_mismatch": 4,
