@@ -6286,3 +6286,23 @@ BO-062/063/064 (and, with BO-060, BO-070/080); BO-065 is the prism-conic extract
 CARRIED: BO-060 two-tier LOCAL_GREEN (DONE flip waits for the real-pair sweep); BC-090 SPEC_GAP;
 LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
 BG-CK-SPLINE-CENSUS row-hygiene. Disk 36.1 GB / RAM ~4.3 GB floors CLEAR; 0 live workers.
+
+[operator 2026-10-11T18:18Z] CARRY (no change): **BO-061 + BO-065 are both landable-pending-check.**
+(1) BO-061 (slot 2; RESULT done/GREEN; commit `a05faf01`, base `8043d6da`; `git merge-tree --write-tree
+HEAD packet/BO-061` exit 0, clean tree `eab64fba`; write-set `truck123d/src/bd_bridge.rs` +
+`truck123d/tests/bo061_probe_policy.rs` byte-identical at merged HEAD, but whole-crate byte-identity is
+broken by BO-066's landed test `truck123d/tests/planar_region_boolean.rs` - the SOLE intervening
+`truck123d` change in `8043d6da..HEAD`; `cargo check -p truck123d --locked --all-targets` = 1916 s in its
+own slot). (2) BO-065 (slot 3; RESULT done/GREEN; commit `9a4c7610`, base `e3f4f848`; merge-tree exit 0,
+clean tree `202c23de`; same shape; same check = 1926 s). Both write truck123d/src/bd_bridge.rs, so land
+them in series (dispatcher-enforced): a longer-budget/main session runs `git merge --no-ff packet/BO-061`,
+then BO-061's done-when scoped checks at merged HEAD (bo061_probe_policy / bo010_honesty / bc076_wiring /
+bo110_cover_perf), then file loop/results/BO-061.json + ledger row + registry DONE + release the dispatch
+claim (`python -c "import sys; sys.path.insert(0,'loop'); import dispatch_ready as d; d.release_claim('BO-061')"`),
+then BO-065 (`packet/BO-065`; checks bo065_prism_conic / bo030_stitch). BO-061 unblocks BO-062/063/064
+(and, with BO-060, BO-070/080); BO-065 is the prism-conic extraction row. Everything else CARRIED: BO-060
+two-tier LOCAL_GREEN (DONE flip waits for the real-pair sweep); BC-090 SPEC_GAP; LP-ADM-2E
+DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS
+row-hygiene. Disk 36.3 GB / RAM ~4.3 GB floors CLEAR; 0 live workers. NOTE (working tree): three
+uncommitted main-session artifacts (loop/AWAY_MODE +1 line, loop/ORCHESTRATOR.md + section 9,
+opencode.json +1) persist uncommitted - not the operator's to commit, left intact.
