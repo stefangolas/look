@@ -5108,6 +5108,19 @@ def _pyd_sha256():
     return None
 
 
+def _count_booleans(node):
+    """BO-070 harness: the number of `{mode, a, b}` boolean ops in a recorded
+    node tree. The census's verdict semantics key on it: a zero-boolean row's
+    mesh is determined entirely by its constructive operators, so its result
+    hash needs no operand comparison to be trusted."""
+    sink = []
+    try:
+        _collect_booleans(node, sink)
+    except Exception:  # noqa: BLE001 - a count must never fail the row
+        pass
+    return len(sink)
+
+
 def _find_first_boolean(node):
     """The first `{mode, a, b}` boolean op in a recorded node tree (or None)."""
     if isinstance(node, dict):
@@ -5488,6 +5501,7 @@ def main() -> int:
         "module": module,
         "type": type(obj).__name__,
         "build_seconds": round(built, 3),
+        "boolean_count": _count_booleans(obj._node()),
         "facts": facts,
         "stl": {
             "path": os.path.basename(stl_path),

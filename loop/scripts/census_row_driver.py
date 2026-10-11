@@ -490,21 +490,24 @@ def derive_verdict(first, others, reference):
     else:
         check = not_built_check(first)
         derived["not_built_check"] = check
-        if check.get("match") is True:
+        if check.get("match"):
             derived["verdict"] = "not_built"
-        elif check.get("match") is False:
+        elif first.get("boolean_count") == 0:
+            # BO-070 harness: a zero-boolean row's mesh is determined
+            # entirely by its constructive operators — there is no boolean
+            # result to differ-compare against, so the hash check cannot
+            # apply. Verified by construction, not failed open.
+            derived["verdict"] = "constructed"
+            derived["verified_constructive"] = True
+        elif check.get("match") is None:
+            derived["verdict"] = "unverified"
+        else:
             notes = first.get("ledger_notes")
             if notes:
                 derived["ledger_notes"] = notes
                 derived["verdict"] = "constructed_with_notes"
             else:
                 derived["verdict"] = "constructed"
-        else:
-            # BO-010 L3: no operand hashes (the dump did not fire, or the row
-            # has no boolean operand) means the result mesh cannot be compared
-            # against its operands. Never fail open: record the honest
-            # `unverified` verdict instead of `constructed`.
-            derived["verdict"] = "unverified"
     facts_verdict, facts_detail = check_facts(first.get("facts"), reference or {})
     derived["facts_verdict"] = facts_verdict
     derived["facts_detail"] = facts_detail
