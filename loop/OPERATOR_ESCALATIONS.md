@@ -6269,3 +6269,20 @@ serializes them). BO-061 unblocks BO-062/063/064 (and, with BO-060, BO-070/080);
 prism-conic extraction row. Everything else CARRIED: BO-060 two-tier LOCAL_GREEN; BC-090 SPEC_GAP;
 LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
 BG-CK-SPLINE-CENSUS row-hygiene. Disk 36.1 GB / RAM 4.3 GB floors CLEAR; 0 live workers.
+
+[operator 2026-10-11T17:56Z] CARRY (no change): **BO-061 + BO-065 are both landable-pending-check.**
+(1) BO-061 (slot 2; RESULT done/GREEN; commit `a05faf01`, base `8043d6da`; `git merge-tree --write-tree
+HEAD packet/BO-061` exit 0; write-set `truck123d/src/bd_bridge.rs` + `truck123d/tests/bo061_probe_policy.rs`
+byte-identical at merged HEAD, but whole-crate byte-identity is broken by BO-066's landed test
+`truck123d/tests/planar_region_boolean.rs`; `cargo check -p truck123d --locked --all-targets` = 1916 s in
+its own slot). (2) BO-065 (slot 3; RESULT done/GREEN; commit `9a4c7610`, base `e3f4f848`; merge-tree exit
+0; same shape; same check = 1926 s). Both write truck123d/src/bd_bridge.rs, so land them in series
+(dispatcher-enforced): run each packet's done-when scoped checks at merged HEAD (BO-061:
+bo061_probe_policy / bo010_honesty / bc076_wiring / bo110_cover_perf; BO-065: bo065_prism_conic /
+bo030_stitch), then file loop/results/<ID>.json + ledger row + registry DONE + release the dispatch claim
+(`python -c "import sys; sys.path.insert(0,'loop'); import dispatch_ready as d; d.release_claim('BO-061')"`).
+A longer-budget/main session command to start from: `git merge --no-ff packet/BO-061`. BO-061 unblocks
+BO-062/063/064 (and, with BO-060, BO-070/080); BO-065 is the prism-conic extraction row. Everything else
+CARRIED: BO-060 two-tier LOCAL_GREEN (DONE flip waits for the real-pair sweep); BC-090 SPEC_GAP;
+LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
+BG-CK-SPLINE-CENSUS row-hygiene. Disk 36.1 GB / RAM ~4.3 GB floors CLEAR; 0 live workers.
