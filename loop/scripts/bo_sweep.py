@@ -27,6 +27,9 @@ def log(msg):
 def run(cmd, timeout=7200):
     env = dict(os.environ)
     env["PATH"] = str(REPO / "loop" / "cargoq") + os.pathsep + env.get("PATH", "")
+    # The shared target is the healthy one (every worker used it; the
+    # repo-root target carries stale/corrupt gnullvm std metadata).
+    env["CARGO_TARGET_DIR"] = str(REPO / "loop" / "target-shared")
     t0 = time.time()
     p = subprocess.run(cmd, cwd=str(REPO), env=env, capture_output=True, text=True,
                        timeout=timeout)
