@@ -2515,6 +2515,62 @@ IDLE-terminal-residue (LP-FLUX-CAND-1 DONE / LP-MONO-BUDGET-1 WITHDRAWN / LP-L3-
   LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
   BG-CK-SPLINE-CENSUS row-hygiene. RAM/disk floors CLEAR.
 
+## [operator 2026-10-11T17:34Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 21488, `dispatch_heartbeat.ps1`); watchdog alive (pid 26428,
+`watchdog.py`); operator_runner alive (pid 13128, matches `loop/operator_runner.pid`); cargoq UP and
+**IDLE** (`/ping` ok: **queued 0, running false**); disk **36.1 GB free (above the 15 GB floor)**; RAM
+**~4.3 GB free (above the 3 GB floor)**; HEAD **`edc0c633`** (cycle entry; = the 17:10Z operator
+bookkeeping commit) on integration/kernel-bg. AWAY_MODE active (newest grant 2026-10-11 ~09:15 local;
+FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: none.**
+
+Slots: **2 BO-061 FINISHED** (RESULT `status: done` / `done_tier: GREEN` / commit **`a05faf01`** (base
+`8043d6da`), NOT an ancestor; merge CLEAN; write-set **byte-identical at merged HEAD** — merge-tree
+tree vs `a05faf01` over `truck123d/src/bd_bridge.rs` + `truck123d/tests/bo061_probe_policy.rs` is
+EMPTY, because HEAD's `bd_bridge.rs` still equals the branch base blob `5272114f`). **But** the
+whole-crate byte-identity shortcut is BROKEN: the sole intervening `truck123d` change is BO-066's
+landed test file `truck123d/tests/planar_region_boolean.rs`, so per ORCHESTRATOR.md:654-659 the
+operator MUST run its own merged-HEAD scoped check; `loop/cargoq/server.log` measures that exact check
+(`cargo check -p truck123d --locked --all-targets`) at **1916 s (~32 min, cold)** -> over the 12-min
+operator budget -> **carried/escalated, NOT half-landed**); **3 BO-065 FINISHED** (RESULT `done` /
+`GREEN` / commit **`9a4c7610`** (base `e3f4f848`), NOT an ancestor; merge CLEAN; write-set
+byte-identical; same shape; the same merged-HEAD check measured **1926 s** in its own slot ->
+**carried/escalated**); 0 BC-090 FINISHED (RESULT **spec_gap** `93b34587` - held); 1 LP-ADM-2E
+FINISHED (RESULT done but row **SUSPENDED**); 10 BO-060 FINISHED (merge `0b53d72c` ancestor / row
+READY - two-tier LOCAL_GREEN, DONE flip waits for the real-pair sweep); 5 BO-066 landed-residue (tip
+`9714db03` ancestor); 6 LP-AUDIT-DOOR-1 LANDED (`f7a74185` ancestor); 4 DEAD (TOPO-A12-ROLLE row
+**SUPERSEDED**; worker pid 27412 **absent** this cycle; logged "complete"); 7/8/9 IDLE-terminal-residue
+(LP-FLUX-CAND-1 DONE / LP-MONO-BUDGET-1 **WITHDRAWN** / LP-L3-SIGN-TEST DONE). **0 live workers.**
+
+- NOTE (mechanical finding this cycle): BO-061/065's merged-HEAD *write-set* byte-identity DOES hold
+  (verified by `git diff <merge-tree-tree> <worker-tip> -- <write-set>` = empty); what fails is the
+  ledger's stronger "no commit in base..HEAD touched the crate" clause, broken by an API-free
+  door-driven test file (its only `use`s are `std`). The gate is NOT loosened: the operator's own
+  merged-HEAD scoped check remains required at every merge, and it does not fit the budget.
+- NO landing (step 2): BO-061 and BO-065 are the only non-ancestor FINISHED slots with a landable
+  DONE RESULT; both merge CLEAN, both blocked only by the un-runnable-in-budget merged-HEAD scoped
+  check -> NOT half-landed (BO-010 precedent). 0/1 held per RESULT/row status; 6 already LANDED; 10
+  BO-060 two-tier; BO-066 already merged. No skipped-commit residue (AWAY extension not needed).
+- NO unblock (step 3): 0 live workers; slot 4 SUPERSEDED; 5/7/8/9 terminal. No QUESTION, no APIError
+  402, no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (**656 good / 0 bad**). Statuses (657 rows): **DONE 494 /
+  READY 87 / BLOCKED 45** (SUPERSEDED 11 / BOOKED 9 / SUSPENDED 7 / WITHDRAWN 4). Of the BLOCKED rows,
+  **42 have `needs` all DONE (or empty)** - every one carries an explicit owner-HELD / BOOKED /
+  SUPERSEDED note -> **NO mechanical BLOCKED->READY flip**. Nothing authored since `e3f4f848` -> no
+  anchor re-measure.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; ~0/4 (5 free)**. Frontier
+  dep-blocked: BO-062/064 <- BO-061 (unlanded); BO-063/070/080 <- BO-060 (two-tier held) + BO-061; old
+  LP frontier rooted at LP-MONO-BUDGET-1 **WITHDRAWN**. No warm-build failure (no exit 101 /
+  0xc0000409).
+- ESCALATIONS: **BO-061 + BO-065 both landable-pending-check** (clean merges; write-set byte-identical;
+  the only blocker is the ~32-min merged-HEAD scoped check, over the operator budget). BO-061 unblocks
+  BO-062..BO-064 (and, with BO-060, BO-070/080); BO-065 is the prism-conic extraction row. Carried:
+  BO-060 two-tier LOCAL_GREEN; BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; BO-110
+  MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS row-hygiene. RAM/disk floors
+  CLEAR.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

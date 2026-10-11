@@ -6247,3 +6247,25 @@ BO-062/063/064 (and, with BO-060, BO-070/080); BO-065 is the prism-conic extract
 is unchanged and CARRIED: BO-060 two-tier (DONE flip waits for the real-pair sweep); BC-090 SPEC_GAP;
 LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
 BG-CK-SPLINE-CENSUS row-hygiene. Disk floor 36.1 GB and RAM ~4.3 GB - both CLEAR. 0 live workers.
+[operator 2026-10-11T17:34Z] CARRY (no change; NEW mechanical finding). **BO-061 + BO-065 are both
+landable-pending-check.** New evidence this cycle: their merged-HEAD WRITE-SET is *byte-identical* -
+`git diff <merge-tree-tree> <worker-tip> -- <write-set>` is EMPTY for both (BO-061: `a05faf01`, base
+`8043d6da`, write set `truck123d/src/bd_bridge.rs` + `truck123d/tests/bo061_probe_policy.rs`; BO-065:
+`9a4c7610`, base `e3f4f848`, same `bd_bridge.rs` + `truck123d/tests/bo065_prism_conic.rs`; HEAD
+`bd_bridge.rs` blob `5272114f` equals both branch bases, so the merge carries the worker's exact
+bytes). Both merges are conflict-free (`git merge-tree --write-tree HEAD packet/BO-061` and
+`.../BO-065` exit 0). The ONLY reason byte-identity is not usable is the ledger's crate-level clause:
+BO-066's landed test `truck123d/tests/planar_region_boolean.rs` is the sole intervening `truck123d`
+change, and ORCHESTRATOR.md:654-659 requires the operator's OWN merged-HEAD scoped check at every
+merge. `loop/cargoq/server.log` measures that exact check (`cargo check -p truck123d --locked
+--all-targets`) at **1916 s** (BO-061 slot) and **1926 s** (BO-065 slot) ~= 32 min cold -> over the
+12-min operator budget / 15-min runner kill -> NOT half-landed. A longer-budget/main session:
+`git merge --no-ff packet/BO-061`, run BO-061's done-when scoped checks at merged HEAD
+(bo061_probe_policy / bo010_honesty / bc076_wiring / bo110_cover_perf), then file
+loop/results/BO-061.json + ledger row + registry DONE + release the dispatch claim
+(`python -c "import sys; sys.path.insert(0,'loop'); import dispatch_ready as d; d.release_claim('BO-061')"`);
+then BO-065 (`packet/BO-065`; checks bo065_prism_conic / bo030_stitch) after it (bd_bridge.rs
+serializes them). BO-061 unblocks BO-062/063/064 (and, with BO-060, BO-070/080); BO-065 is the
+prism-conic extraction row. Everything else CARRIED: BO-060 two-tier LOCAL_GREEN; BC-090 SPEC_GAP;
+LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
+BG-CK-SPLINE-CENSUS row-hygiene. Disk 36.1 GB / RAM 4.3 GB floors CLEAR; 0 live workers.
