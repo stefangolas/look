@@ -1367,6 +1367,58 @@ frontier, BO-050 likewise); 5 (BO-010 residue) / 7 (LP-FLUX-CAND-1, DONE) / 8
   not the cover - for the post-BO-050 sweep); RDEF-M4/M5 needs-graph gap;
   BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene).
 
+## [operator 2026-10-11T06:15Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1` - verified by
+filtering `-File ...dispatch_heartbeat.ps1`; a bare CommandLine match on
+`dispatch_heartbeat` ALSO matches the query's own shell, a false "2" - see
+OPERATOR_LOG); watchdog alive (pid 33732, `watchdog.py`); operator_runner alive
+(pid 24276); cargoq UP (`/ping` ok: queued 1, running true - a slot fmt); disk
+**24.22 GB free (ABOVE the 15 GB floor)**; RAM **~2.98 GB free (BELOW the 3 GB
+floor)**; HEAD **`6a090274`** on integration/kernel-bg (the 05:53Z operator
+bookkeeping commit; no engine commit this cycle). AWAY_MODE active (newest grant
+2026-10-11 ~01:00 local; FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent;
+MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: none.** Every FINISHED slot fails a landability bar: slot 0
+BC-090 RESULT **spec_gap** (`93b34587` NOT an ancestor - carried); slot 1
+LP-ADM-2E RESULT **done** (`cac34831` NOT an ancestor) but row **SUSPENDED** and
+done-when cargo checks never ran (bar NOT met - carried); slot 10 BO-060 RESULT
+**done** (`0b53d72c` NOT an ancestor) but two-tier `done_tier: LOCAL_GREEN` holds
+the DONE flip for the post-BO-050 real-pair integration sweep (**NOT landable** -
+carried). Slot 6 LP-AUDIT-DOOR-1 (`f7a74185`) is an **ancestor** of HEAD (landed).
+No skipped-commit residue for the AWAY extension.
+
+Slots: **2 BO-030 RUNNING** (WAITING_CARGO, pid 23784; alive, editing
+`bo030_stitch.rs` - NOT disturbed); **3 BO-050 RUNNING** (WAITING_CARGO, pid
+10752; alive, grepping truck-topology wire/shell - NOT disturbed) - both forked
+at base `9645188d`; 5 (BO-010 residue) / 7 (LP-FLUX-CAND-1 DONE) / 8
+(LP-MONO-BUDGET-1 WITHDRAWN) / 9 (LP-L3-SIGN-TEST DONE) IDLE-terminal; 4 DEAD
+(TOPO-A12-ROLLE, row **SUPERSEDED**, pid gone); 0/1/10 FINISHED (carried/held per
+above).
+
+- NO unblock (step 3): slots 2/3 alive and progressing (fresh tool-call events,
+  cargoq-wait on `fmt --all`); 4 SUPERSEDED; 5/7/8/9 terminal. No QUESTION, no
+  APIError 402, no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (**648 good ids / 0 bad lines**).
+  Scan of BLOCKED rows whose every `needs` is DONE: **17** (the LP-CW1/W2/W3
+  census-construct batch + BG-CK-SPLINE-CENSUS) - each carries an owner
+  HOLD/CANCELLED note -> NO mechanical BLOCKED->READY flip. Nothing authored since
+  the 05:30Z green frontier pass; `gen_packet --check-all` not re-run (heavy).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; workers
+  ~2/4**. Frontier dep-blocked: old LP frontier rooted at LP-MONO-BUDGET-1
+  **WITHDRAWN** (BD-SPLIT-1, LP-GATE-DIAG-1 chain); BO-110/BO-040 landed;
+  BO-060 held (two-tier); BC-090 held pending re-author; BO-030/BO-050 already
+  running. No warm-build failure (no exit 101 / 0xc0000409).
+- ESCALATIONS (all CARRIED, no new delta): **RAM ~2.98 GB free BELOW the 3 GB
+  floor** (cargoq admission gate owns it); BO-060 NOT landable (two-tier
+  LOCAL_GREEN); BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; **BO-110
+  MEASURED-FALSIFIED** (aim the fast path at classify_point / cell_flux, not the
+  cover - for the post-BO-050 sweep); RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene). MAIN-SESSION
+  CARRY: archive the fixture operand JSONs the BO-010 dump emits to
+  truck123d/tests/fixtures/ (outside the operator's 3-file edit limit).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
