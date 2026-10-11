@@ -2682,6 +2682,57 @@ LP-AUDIT-DOOR-1 LANDED (`f7a74185` ancestor); 4 DEAD (TOPO-A12-ROLLE row **SUPER
   MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS row-hygiene. RAM/disk floors
   CLEAR.
 
+## [operator 2026-10-11T18:45Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 21488, `dispatch_heartbeat.ps1`; the 2nd `Get-CimInstance`
+match is the query's own command line, excluded); watchdog alive (pid 26428, `watchdog.py`);
+operator_runner alive (pid 13128, matches `loop/operator_runner.pid`); cargoq UP and **IDLE**
+(`/ping` ok: **queued 0, running false**); disk **38,906,175,488 B (~36.2 GB free, above the 15 GB
+floor)**; RAM **~4.29 GB free (above the 3 GB floor)**; HEAD **`a4a1c419`** (the 18:18Z operator
+bookkeeping commit) on integration/kernel-bg. AWAY_MODE active (newest grant 2026-10-11 ~09:15 local;
+FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent. NOTE: the working
+tree carries the three uncommitted main-session artifacts (`loop/AWAY_MODE` +1 line,
+`loop/ORCHESTRATOR.md` + section 9, `opencode.json` +1) - not this operator's to commit; left intact.
+
+**LANDED THIS CYCLE: none.**
+
+Slots: **2 BO-061 FINISHED** (RESULT `done` / `GREEN` / commit **`a05faf01`** (base `8043d6da`), NOT an
+ancestor; merge-tree CLEAN `016cb001`), **3 BO-065 FINISHED** (RESULT `done` / `GREEN` / commit
+**`9a4c7610`** (base `e3f4f848`), NOT an ancestor; merge-tree CLEAN `ad3f23a1`). Both blocked solely by
+the un-runnable-in-budget merged-HEAD scoped check (ORCHESTRATOR.md:654-659; `loop/cargoq/server.log`
+measures `cargo check -p truck123d --locked --all-targets` at **1916 s** (BO-061) / **1926 s** (BO-065)
+~32 min vs the 12-min operator budget) -> **carried/escalated, NOT half-landed** (BO-010 precedent).
+0 BC-090 FINISHED (RESULT **spec_gap** `93b34587` NOT an ancestor - held); 1 LP-ADM-2E FINISHED (RESULT
+done `cac34831` NOT an ancestor, row **SUSPENDED**); 10 BO-060 FINISHED (merge `0b53d72c` **ancestor** /
+row READY - two-tier LOCAL_GREEN, DONE flip waits for the real-pair sweep); 5 BO-066 landed-residue
+(tip `9714db03` ancestor); 6 LP-AUDIT-DOOR-1 LANDED (`f7a74185` ancestor); 4 DEAD (TOPO-A12-ROLLE row
+**SUPERSEDED**; worker pid 27412 **ABSENT**); 7/8/9 IDLE-terminal-residue (LP-FLUX-CAND-1 DONE /
+LP-MONO-BUDGET-1 **WITHDRAWN** / LP-L3-SIGN-TEST DONE). **0 live workers.**
+
+- HARD EVIDENCE for the carry (re-measured this cycle): BO-061/065's merged-HEAD *write-set* byte-identity
+  HOLDS (`git merge-tree --write-tree HEAD packet/BO-{061,065}` both return a single clean tree OID
+  `016cb001` / `ad3f23a1`, exit 0); the merged-HEAD `cargo check -p truck123d --locked --all-targets`
+  does not fit the budget (1916 s / 1926 s measured in the slots' own cargoq). The gate is NOT loosened.
+- NO landing (step 2): BO-061 and BO-065 are the only non-ancestor FINISHED slots with a landable DONE
+  RESULT; both merge CLEAN, both blocked only by the un-runnable-in-budget check -> NOT half-landed.
+  No skipped-commit residue (AWAY skip-commit extension not needed).
+- NO unblock (step 3): 0 live workers; slot 4 SUPERSEDED (pid 27412 absent); 5/7/8/9 terminal. No
+  QUESTION, no APIError 402, no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (**656 good / 0 bad**). No mechanical BLOCKED->READY flip:
+  the needs-resolved BLOCKED rows all carry an explicit OWNER_BLOCKED / HELD / BOOKED / SUPERSEDED /
+  authored note (BG-AUD-FIX-004 OWNER_BLOCKED, MONO-10 owner-challenge, RDEF-M4/M5 semantic
+  missing-needs, LP-DIAG-2-STACK-SAMPLER / LP-SEED-COST-PROBE authored). Frontier `dispatch_ready`
+  preflight (gen_packet --check + packet_lint) clean on the slot-assigned set.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; ~0/4 (5 free)**. Frontier
+  dep-blocked: BO-062/064 <- BO-061 (unlanded); BO-063/070/080 <- BO-060 (two-tier held) + BO-061;
+  old LP frontier rooted at LP-MONO-BUDGET-1 **WITHDRAWN**. No warm-build failure (no exit 101 /
+  0xc0000409).
+- ESCALATIONS: **BO-061 + BO-065 both landable-pending-check** (CARRIED; clean merges, write-set
+  byte-identical, the only blocker is the ~32-min merged-HEAD scoped check over the operator budget).
+  BO-061 unblocks BO-062/063/064 (and, with BO-060, BO-070/080). Carried: BO-060 two-tier LOCAL_GREEN;
+  BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph
+  gap; BG-CK-SPLINE-CENSUS row-hygiene. RAM/disk floors CLEAR.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
