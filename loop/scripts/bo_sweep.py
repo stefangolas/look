@@ -30,6 +30,10 @@ def run(cmd, timeout=7200):
     # The shared target is the healthy one (every worker used it; the
     # repo-root target carries stale/corrupt gnullvm std metadata).
     env["CARGO_TARGET_DIR"] = str(REPO / "loop" / "target-shared")
+    # The combined two-package --all-targets check OOMs rustc (measured:
+    # 'memory allocation failed' ICEs at ~4 GB free RAM). The workers ran
+    # per-package checks all night on this machine - match that.
+    env["CARGO_BUILD_JOBS"] = "2"
     t0 = time.time()
     p = subprocess.run(cmd, cwd=str(REPO), env=env, capture_output=True, text=True,
                        timeout=timeout)
@@ -43,8 +47,10 @@ def run(cmd, timeout=7200):
 def main():
     log("=== composed battery at HEAD ===")
     rc = 0
-    rc |= run(["cargo", "check", "-p", "truck123d", "-p", "truck-shapeops",
-               "--locked", "--all-targets"], timeout=5400)
+    rc |= run(["cargo", "check", "-p", "truck123d", "--locked",
+               "--all-targets"], timeout=5400)
+    rc |= run(["cargo", "check", "-p", "truck-shapeops", "--locked",
+               "--all-targets"], timeout=5400)
     if rc == 0:
         for suite in ("bo010_honesty", "bo030_stitch", "bo110_cover_perf",
                       "bo060_consumers", "bc076_wiring"):
