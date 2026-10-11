@@ -13102,6 +13102,112 @@ fn place_part_triangles(part: &PartSpec, local: &[Triangle]) -> Vec<Triangle> {
     placed
 }
 
+// ---------------------------------------------------------------------------
+// BO-060 D2/D3 -- the boolean result realization seam.
+//
+// The pipeline's consumers are wired here: a boolean whose result has been
+// realized (a [`ResultGeometry`]: the assembled canonical solid plus its
+// world-space triangle soup) is emitted as the boolean row's mesh (D2) and its
+// plain facts are consulted by the facts path (D3). The realization is
+// produced by the wired pipeline at the integration sweep; until a result is
+// recorded for a node the emit leg keeps the landed base-operand behavior
+// bit-for-bit, so single-tool recordings and existing renders are unchanged.
+// ---------------------------------------------------------------------------
+
+/// The process-wide memo of realized boolean results, keyed by the boolean
+/// node's canonical content key. Pure lookup; hash iteration order never
+/// reaches an output.
+#[cfg(not(test))]
+fn realized_result_memo() -> &'static Mutex<HashMap<ContentKey, crate::bo020_shim::ResultGeometry>>
+{
+    static MEMO: OnceLock<Mutex<HashMap<ContentKey, crate::bo020_shim::ResultGeometry>>> =
+        OnceLock::new();
+    MEMO.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// BO-060 D2: records the realized result geometry of a boolean node. Called by
+/// the wired pipeline (D2) when a boolean row is executed into a canonical
+/// solid; the recorded soup is what the emit leg then tessellates out.
+#[cfg(not(test))]
+pub fn record_realized_result(node: &TreeNode, geometry: crate::bo020_shim::ResultGeometry) {
+    if let Some(key) = content_key(node) {
+        lock_memo(realized_result_memo()).insert(key, geometry);
+    }
+}
+
+/// The realized result of a node, when one has been recorded.
+#[cfg(not(test))]
+#[must_use]
+pub fn realized_result_of(node: &TreeNode) -> Option<crate::bo020_shim::ResultGeometry> {
+    let key = content_key(node)?;
+    lock_memo(realized_result_memo()).get(&key).cloned()
+}
+
+/// BO-060 D2 probe seam: the emitted world-space triangle soup of a tree,
+/// exactly the path [`write_tree_stl`] meshes. A realized boolean result is
+/// emitted as the boolean row's mesh.
+pub fn tree_mesh_triangles(
+    root: &TreeNode,
+    deflection: Option<f64>,
+) -> Result<Vec<[f64; 9]>, Refusal> {
+    tree_mesh(root, deflection)
+}
+
+/// BO-060 D3: the plain facts of an emitted result geometry. Faces and validity
+/// come from the canonical solid; the volume (P4, REPORTED, never gating) is
+/// the divergence-theorem volume of the world triangle soup; the bbox is the
+/// soup's.
+#[cfg(not(test))]
+#[must_use]
+pub fn result_facts(
+    geometry: &crate::bo020_shim::ResultGeometry,
+) -> crate::bo020_shim::ResultFacts {
+    use truck_topology::shell::ShellCondition;
+    let faces: usize = geometry
+        .solid
+        .boundaries()
+        .iter()
+        .map(|shell| shell.face_iter().count())
+        .sum();
+    let valid = !geometry.solid.boundaries().is_empty()
+        && geometry
+            .solid
+            .boundaries()
+            .iter()
+            .all(|shell| shell.shell_condition() == ShellCondition::Closed);
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    let mut volume = 0.0f64;
+    for tri in &geometry.triangles {
+        for vertex in 0..3 {
+            let p = [tri[vertex * 3], tri[vertex * 3 + 1], tri[vertex * 3 + 2]];
+            for axis in 0..3 {
+                if p[axis] < min[axis] {
+                    min[axis] = p[axis];
+                }
+                if p[axis] > max[axis] {
+                    max[axis] = p[axis];
+                }
+            }
+        }
+        let a = [tri[0], tri[1], tri[2]];
+        let b = [tri[3], tri[4], tri[5]];
+        let c = [tri[6], tri[7], tri[8]];
+        let cross = [
+            (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+            (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+        ];
+        volume += (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0;
+    }
+    crate::bo020_shim::ResultFacts {
+        faces,
+        valid,
+        volume_p4: Some(volume.abs()),
+        bbox: [min, max],
+    }
+}
+
 fn append_node_mesh(
     node: &TreeNode,
     out: &mut Vec<Triangle>,
@@ -13113,10 +13219,16 @@ fn append_node_mesh(
             out.extend(place_part_triangles(part, &local));
             Ok(())
         }
-        // A routed boolean row's mesh is its base operand's mesh; the
-        // dispatch validates the pair.
+        // BO-060 D2: a realized boolean row emits its RESULT soup (the assembled
+        // solid's triangulation), not the base operand's. Until the wired
+        // pipeline records a result the landed base-operand behavior stands.
         TreeNode::Boolean { boolean } => {
             dispatch_boolean(boolean)?;
+            #[cfg(not(test))]
+            if let Some(geometry) = realized_result_of(node) {
+                out.extend(geometry.triangles);
+                return Ok(());
+            }
             append_node_mesh(&boolean.a, out, deflection)
         }
         // A fillet row's mesh is its base part's mesh (the blend certificate
@@ -13151,6 +13263,11 @@ fn append_node_mesh_cached(
         }
         TreeNode::Boolean { boolean } => {
             dispatch_boolean(boolean)?;
+            #[cfg(not(test))]
+            if let Some(geometry) = realized_result_of(node) {
+                out.extend(geometry.triangles);
+                return Ok(());
+            }
             append_node_mesh_cached(&boolean.a, out, deflection, cache)
         }
         TreeNode::Fillet { fillet } => {
@@ -14586,6 +14703,24 @@ fn collect_node_payloads(
         }
         TreeNode::Boolean { boolean } => {
             dispatch_boolean(boolean)?;
+            // BO-060 D2: a realized boolean row contributes its RESULT soup as
+            // one identity-placed payload; until a result is recorded the landed
+            // base-operand collection stands.
+            #[cfg(not(test))]
+            if let Some(geometry) = realized_result_of(node) {
+                out.push(LeafMesh {
+                    label: None,
+                    color: None,
+                    local: std::rc::Rc::new(geometry.triangles),
+                    spec_key: Vec::new(),
+                    deflection: deflection.map(f64::to_bits),
+                    matrix: [
+                        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0,
+                        1.0,
+                    ],
+                });
+                return Ok(());
+            }
             collect_node_payloads(&boolean.a, deflection, cache, out)
         }
         TreeNode::Fillet { fillet } => collect_node_payloads(&fillet.base, deflection, cache, out),

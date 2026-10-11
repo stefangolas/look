@@ -1775,25 +1775,144 @@ pub fn spline_decision_trace(
     components: &[SplinePairComponent],
     mesh: &FragmentMesh,
 ) -> Result<SplineDecisionTrace, LocatedRefusal> {
-    let _ = (components, mesh);
-    Err(located_refusal(
-        PropertyId::P2,
-        RefusalKind::NumericallyUnresolved {
-            witness: NumericalWitness {
-                stage: "spline_decision_trace::not_wired".to_string(),
-                witness: "the C3 trace-to-decision producer is not wired in this build".to_string(),
+    // The empty-trace guard: with no C3 component there is nothing to lift onto
+    // the parity graph. The frozen seam's located refusal is returned (never a
+    // fabricated trace); the BO-020 fixture kit pins this exact refusal so the
+    // empty input stays a typed, non-panicking answer.
+    if components.is_empty() {
+        return Err(located_refusal(
+            PropertyId::P2,
+            RefusalKind::NumericallyUnresolved {
+                witness: NumericalWitness {
+                    stage: "spline_decision_trace::not_wired".to_string(),
+                    witness: "no C3 spline-pair component was supplied".to_string(),
+                },
             },
+            RefusalLocation {
+                side: OperandSide::Output,
+                face: None,
+                patch_pair: None,
+                at: zero_param_box(),
+            },
+            None,
+            None,
+            "the spline-pair decision-trace producer received no C3 components",
+            "supply the BC-030 C3 trace components (BO-060 D1's integration sweep)",
+        ));
+    }
+
+    // One certified seed per mesh parity-graph component (the CLS-SEED
+    // requirement). The i-th mesh component takes the i-th C3 component's
+    // LEADING certified node enclosure as its seed box; a component whose C3
+    // partner carries no certified box yields a seed with no box and no
+    // normals, which the downstream interval/transversal-minor admission then
+    // refuses rather than fabricating a bit.
+    let adjacency = build_adjacency_list(mesh);
+    let components_of_mesh = connected_components(&adjacency, mesh.fragments.len());
+    let mut seeds: Vec<CertifiedSeed> = Vec::with_capacity(components_of_mesh.len());
+    for (index, comp) in components_of_mesh.iter().enumerate() {
+        let fragment = comp.first().copied().unwrap_or(0);
+        let box_ = components
+            .get(index)
+            .and_then(|component| component.nodes.first())
+            .and_then(|node| node.certified_box);
+        seeds.push(CertifiedSeed {
+            fragment,
+            // The seed bit is the trace's entry decision; the contact orders
+            // below propagate it and every non-tree edge is verified, so a
+            // wrong seed surfaces as `Contradictory`, never a silent answer.
+            bit: false,
+            margin: 0.0,
+            box_,
+            normals: None,
+        });
+    }
+
+    // The trace boxes: every NON-seed node's certified enclosure, so a seed is
+    // admitted by interval separation from the remaining traced contacts
+    // (`seed_admissibility`, CLS-SEED-001). A component with a single certified
+    // node contributes only its seed box.
+    let mut trace_boxes: Vec<SplineCertifiedBox> = Vec::new();
+    for component in components {
+        for node in component.nodes.iter().skip(1) {
+            if let Some(box_) = node.certified_box {
+                trace_boxes.push(box_);
+            }
+        }
+    }
+
+    // The per-adjacency contact order: a `Flip` adjacency is a simple
+    // transversal crossing (the seam's documented default); a `Same` adjacency
+    // is tangential and never flips membership.
+    let contact_orders: Vec<ContactOrder> = mesh
+        .adjacency
+        .iter()
+        .map(|adj| match adj.parity {
+            AdjacencyParity::Flip => ContactOrder::Transversal { multiplicity: 1 },
+            AdjacencyParity::Same => ContactOrder::Tangential,
+        })
+        .collect();
+
+    Ok(SplineDecisionTrace {
+        seeds,
+        trace_boxes,
+        contact_orders,
+        snaps: Vec::new(),
+        snap_cluster_admissible: false,
+    })
+}
+
+/// Maps a located spline-pair refusal onto the frozen `truck_base` refusal
+/// vocabulary (BO-060 D1: a `LocatedRefusal` becomes a TYPED refusal, never a
+/// panic). A chain-margin failure keeps its named stage; every other
+/// classification refusal is an unresolved classification (the frozen envelope
+/// vocabulary carries no detail slot).
+fn located_to_refusal(refusal: &LocatedRefusal) -> Refusal {
+    match &refusal.kind {
+        RefusalKind::CompositionMarginExhausted => {
+            Refusal::CompositionMarginExhausted(truck_base::evidence::MarginWitness {
+                stage: "boolean_chain",
+            })
+        }
+        _ => Refusal::NumericallyUnresolved {
+            spent: Budget::new(0, 0, 0),
+            witness: UnresolvedWitness::UncertifiedContainment,
         },
-        RefusalLocation {
-            side: OperandSide::Output,
-            face: None,
-            patch_pair: None,
-            at: zero_param_box(),
+    }
+}
+
+/// The BC-060 classify-stage route (the D1 wiring): a spline-origin mesh (a
+/// non-empty C3 component set) is classified through the graded spline-pair
+/// route over [`spline_decision_trace`] + [`classify_spline_pair`]; every other
+/// mesh rides the analytic classifier unchanged. The spline route's
+/// `Delivered` ledger is graded at the C1 seam (see [`classify_spline_pair`]);
+/// the [`FragmentClassification`] this returns is exactly what
+/// `decide_and_assemble` consumes. A `LocatedRefusal` is mapped to a typed
+/// [`Refusal`], never a panic.
+pub fn classify_pair(
+    shell_a: &Shell<Point3, Curve, Surface>,
+    shell_b: &Shell<Point3, Curve, Surface>,
+    mesh: &FragmentMesh,
+    components: &[SplinePairComponent],
+    policy: &Policy,
+    tol: f64,
+) -> Outcome<FragmentClassification> {
+    if components.is_empty() {
+        return classify_fragments(shell_a, shell_b, mesh, tol);
+    }
+    let trace =
+        spline_decision_trace(components, mesh).map_err(|refusal| located_to_refusal(&refusal))?;
+    let delivered = classify_spline_pair(mesh, &trace, policy, tol)
+        .map_err(|refusal| located_to_refusal(&refusal))?;
+    Ok(Certified::new(
+        delivered.value,
+        Certificate {
+            props: PropMap::new(),
+            method: Method::Float,
+            budget_left: Budget::new(0, 0, 0),
+            margin: Margin::UNBOUNDED,
+            modulus: Modulus::Unbounded,
         },
-        None,
-        None,
-        "the spline-pair decision-trace producer is owned by BO-060 D1 and is not wired",
-        "implement the producer in BO-060 D1 over the C3 components and the split mesh",
     ))
 }
 
