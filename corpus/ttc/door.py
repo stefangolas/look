@@ -3062,15 +3062,21 @@ class _PrismBoolean(_Part):
     extrusion commutes with the planar boolean. The crossing/outside planar
     region is therefore recorded as the BooleanOp of the operand prisms, which
     the kernel certifies through the landed funnel; there is no 2D clipping.
-    The row places like a part (the frame composes onto every operand); a
-    further same-mode operand extends the recorded fold, and a mixed-mode
-    composition refuses typed. The extrusion amount is supplied by `extrude`,
-    which is the first arm that knows the swept length."""
+    The row places like a part (the frame composes onto every operand).
+
+    L-region-mode-fold: a further same-mode operand extends the recorded fold
+    (byte-identical to the old binary BooleanOp); a MODE-TRANSITIONING operand
+    finalizes the current fold and opens a new fold seeded with it, so a
+    mixed-mode planar region composition records as a sequential chain of
+    same-mode region booleans -- left-associative, matching build123d's
+    ``cut``/``add`` order. The extrusion amount is supplied by `extrude`, which
+    is the first arm that knows the swept length."""
 
     def __init__(self, contours, mode, amount=None, both=False):
         super().__init__(None)
         self._contours = [list(ring) for ring in contours]
         self._mode = mode
+        self._folded = []
         self._amount = amount
         self._both = bool(both)
 
@@ -3090,24 +3096,26 @@ class _PrismBoolean(_Part):
                 carrier="region_boolean",
                 phase="admission",
             )
-        if mode != self._mode:
-            _refuse(
-                "a mixed-mode planar region composition is not a kernel-engine "
-                "row",
-                code="E_UNSUPPORTED_ENVELOPE",
-                verb="boolean",
-                carrier="region_boolean",
-                phase="admission",
-            )
         out = self._copy()
         if isinstance(other, _PrismBoolean):
-            out._contours = self._contours + [
-                list(ring) for ring in other._contours
-            ]
+            other_contours = other._contours
         else:
+            other_contours = other.contours
+        if mode == self._mode:
             out._contours = self._contours + [
-                list(ring) for ring in other.contours
+                list(ring) for ring in other_contours
             ]
+            return out
+        # L-region-mode-fold: a mixed-mode planar region composition records as
+        # a sequential chain of same-mode region folds. Finalize the current
+        # fold (the recorded region boolean so far) and open a new fold seeded
+        # with it; the chain binds left-associatively, matching build123d's
+        # cut/add order.
+        out._folded = self._folded + [
+            (self._mode, [list(ring) for ring in self._contours])
+        ]
+        out._contours = [list(ring) for ring in other_contours]
+        out._mode = mode
         return out
 
     def __sub__(self, other):
@@ -3130,31 +3138,40 @@ class _PrismBoolean(_Part):
                 phase="admission",
             )
         frame = _part_frame(self)
-        operands = []
-        for ring in self._contours:
-            # Each operand is the extruded planar section recorded as the
-            # landed `section_prism` carrier (the exact boundary ring swept
-            # along its plane normal). The kernel extracts the outer prism's
-            # patch 2-cycle from the same landed prism/loft machinery.
-            part = _Part(
-                {
-                    "kind": "section_prism",
-                    "profile": [_edge3(edge) for edge in ring],
-                    "holes": [],
-                    "amount": self._amount,
-                    "both": self._both,
-                }
-            )
-            if frame is not None:
-                part = _apply_frame_to_part(part, frame)
-            operands.append(part._node())
-        node = operands[0]
-        for operand in operands[1:]:
-            node = {"boolean": {"mode": self._mode, "a": node, "b": operand}}
+        folds = self._folded + [(self._mode, self._contours)]
+        node = None
+        for mode, contours in folds:
+            for ring in contours:
+                # Each operand is the extruded planar section recorded as the
+                # landed `section_prism` carrier (the exact boundary ring swept
+                # along its plane normal). The kernel extracts the outer prism's
+                # patch 2-cycle from the same landed prism/loft machinery.
+                part = _Part(
+                    {
+                        "kind": "section_prism",
+                        "profile": [_edge3(edge) for edge in ring],
+                        "holes": [],
+                        "amount": self._amount,
+                        "both": self._both,
+                    }
+                )
+                if frame is not None:
+                    part = _apply_frame_to_part(part, frame)
+                operand = part._node()
+                if node is None:
+                    node = operand
+                else:
+                    node = {
+                        "boolean": {"mode": mode, "a": node, "b": operand}
+                    }
         return node
 
     def _copy(self):
         out = _PrismBoolean(self._contours, self._mode, self._amount, self._both)
+        out._folded = [
+            (mode, [list(ring) for ring in contours])
+            for mode, contours in self._folded
+        ]
         out._x, out._y, out._z = self._x, self._y, self._z
         out._rz = self._rz
         out._rot = self._rot
