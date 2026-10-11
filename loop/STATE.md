@@ -2256,6 +2256,61 @@ FINISHED (two-tier held). **2 live workers** (BO-061/065).
   (link L-region-mode-fold); BO-060 DONE flip on the real-pair sweep tier; trim target-shared when
   cargoq idle.
 
+## [operator 2026-10-11T15:39Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 21488, `dispatch_heartbeat.ps1`); watchdog alive (pid 26428,
+`watchdog.py`); operator_runner alive (pid 13128, matches `loop/operator_runner.pid`); cargoq UP
+(`/ping` ok: **queued 0, running true**); disk **7.87 GB free (BELOW the 15 GB floor - CARRIED;
+cargoq BUSY so NO trim)**; RAM **3.66 GB free (above the 3 GB floor)**; HEAD **`6ebc0a99`** (cycle
+entry; integration/kernel-bg). AWAY_MODE active (newest grant 2026-10-11 ~09:15 local; FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent; `.git/MERGE_HEAD`
+absent.
+
+**LANDED THIS CYCLE: none.** Slot 2 **BO-061 became FINISHED mid-cycle** (worker done; events final
+`step_finish reason=stop`): RESULT `status: done`, `done_tier: GREEN`, commit **`a05faf01`** (base
+`8043d6da`), NOT an ancestor of HEAD -> **mechanically landable in principle, but carried/escalated:
+byte-identity is BROKEN**. HEAD contains an intervening `truck123d` commit since BO-061's base
+(`4bac51ea` "BO-066: region boolean mode transitions record as sequential folds"), so the merged
+crate tree differs from the worker's verified tree and the merged-HEAD done-when scoped check
+(`cargo check -p truck123d --locked --all-targets` + the 4 named suites
+bo061_probe_policy/bo010_honesty/bc076_wiring/bo110_cover_perf, historically ~15-32 min) exceeds the
+12-min operator budget / 15-min runner kill -> NOT half-landed (the BO-010 precedent).
+`merge-tree --write-tree HEAD packet/BO-061` is clean (exit 0), so the merge itself is mechanical;
+only the verification cost blocks it.
+
+Slots: **2 BO-061 FINISHED** (RESULT done/GREEN, `a05faf01` NOT ancestor - carried, see above); **3
+BO-065 WAITING_CARGO** (pid 7716 alive, holding a cargoq lease; events ~40 min old = a long cargo
+run, NOT stalled - NOT disturbed); 0 BC-090 FINISHED (RESULT **spec_gap** `93b34587` - held); 1
+LP-ADM-2E FINISHED (RESULT done but row **SUSPENDED**); 5 BO-066 landed-residue; 6 LP-AUDIT-DOOR-1
+LANDED (`f7a74185` ancestor); 4 DEAD (TOPO-A12-ROLLE row **SUPERSEDED**, pid 27412 gone); 7
+(LP-FLUX-CAND-1 DONE) / 8 (LP-MONO-BUDGET-1 WITHDRAWN) / 9 (LP-L3-SIGN-TEST DONE)
+IDLE-terminal-residue. **1 live worker** (BO-065).
+
+- NO landing (step 2): BO-061 is the only non-ancestor FINISHED slot with a landable DONE RESULT; it
+  is carried for the budget reason above (its merge is clean). 0/1/10 held per RESULT/row status; 6
+  already LANDED; BO-066 already merged. No skipped-commit residue (AWAY extension not needed).
+- NO unblock (step 3): BO-065 alive and holding a cargoq lease (WAITING_CARGO, not IDLE/DEAD-with-
+  work); 4 SUPERSEDED; 7/8/9 terminal. No QUESTION, no APIError 402, no RESULT-less dead-with-work
+  slot.
+- REGISTRY (step 4): `check_registry` green (**656 good / 0 bad**). 657 rows: **DONE 494 / READY 87 /
+  BLOCKED 45** (SUPERSEDED 11 / SUSPENDED 7 / BOOKED 9 / WITHDRAWN 4). BLOCKED-with-all-needs-DONE =
+  42; 35 carry an owner HELD/CANCELLED/SUSPENDED note; the 7 keyword-less remainder (BG-AUD-FIX-004
+  OWNER_BLOCKED, DEF-SPINEFRAME-GRAZE, MONO-10 render gap, RDEF-M4/M5 needs-graph gap,
+  LP-DIAG-2-STACK-SAMPLER, LP-SEED-COST-PROBE) each name a real design/owner blocker absent from
+  `needs` -> **NO mechanical BLOCKED->READY flip** (semantic; carried). No READY row surfaced a
+  failing anchor/fixable lint this cycle; `gen_packet --check-all` not re-run (heavy).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; workers 0/4 (5 free)**.
+  Frontier dep-blocked: BO-062/064 <- BO-061 (unlanded); BO-063/070/080 <- BO-060 (two-tier held) +
+  BO-061; old LP frontier rooted at LP-MONO-BUDGET-1 **WITHDRAWN**. No warm-build failure (no exit
+  101 / 0xc0000409).
+- ESCALATIONS: **NEW - BO-061 (slot 2) landable-pending-check: its merge is CLEAN, but byte-identity
+  is broken by the intervening BO-066 `truck123d` commit `4bac51ea`; the merged-HEAD scoped check
+  (~15-32 min) exceeds the operator budget -> a longer-budget session must land it** (it unblocks
+  BO-062..BO-064 and, with BO-060, BO-070/080). Carried: disk 7.87 GB < 15 GB floor
+  (`loop/target-shared`; trim only when cargoq idle); BO-060 two-tier LOCAL_GREEN; BC-090 SPEC_GAP;
+  LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS row-hygiene.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

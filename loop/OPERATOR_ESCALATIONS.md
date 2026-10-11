@@ -6163,3 +6163,18 @@ BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS row-h
 landings/unblocks/dispatch this cycle (BC-090 spec_gap; LP-ADM-2E SUSPENDED; BO-060 held; BO-066 already
 landed; frontier dep-blocked on BO-061 running / BO-060 held). 2 live workers BO-061/065 WAITING_CARGO
 on the cargoq backlog.
+
+[operator 2026-10-11T15:39Z] NEW: **BO-061 (slot 2) is landable-pending-check.** Its merge is CLEAN
+(`git merge-tree --write-tree HEAD packet/BO-061` exit 0); RESULT status `done` / `done_tier: GREEN` /
+commit a05faf01 (base 8043d6da); scoped write set is truck123d only. Byte-identity is BROKEN because
+HEAD contains an intervening `truck123d` commit `4bac51ea` (BO-066: region boolean mode transitions),
+so the merged-HEAD done-when scoped check (`cargo check -p truck123d --locked --all-targets` + the
+four named suites bo061_probe_policy/bo010_honesty/bc076_wiring/bo110_cover_perf) MUST be run, and it
+takes ~15-32 min - over the operator's 12-min budget. A longer-budget/main session should: `git merge
+--no-ff packet/BO-061`, run the scoped checks at merged HEAD, then file loop/results/BO-061.json +
+ledger row + registry DONE + release the dispatch claim. Landing it unblocks BO-062/063/064 (and, with
+BO-060, BO-070/080). Carried: DISK 7.87 GB free on C: is BELOW the 15 GB charter floor
+(loop/target-shared build/incremental; trim loop/trim_incremental.ps1 only when cargoq is idle -
+cargoq was BUSY this cycle, NO trim run). BO-060 stays two-tier READY; BC-090 SPEC_GAP; LP-ADM-2E
+DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS
+row-hygiene. 1 live worker BO-065 WAITING_CARGO on the cargoq backlog.

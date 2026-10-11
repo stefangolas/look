@@ -18587,3 +18587,47 @@ absent; MAIN_SESSION_ACTIVE absent; .git/MERGE_HEAD absent.
   session adjudicates BO-061/065 on landing, then the authored chain BO-062..BO-070/080 in dependency
   order; BO-066 re-census of hypercar/suspension_front; BO-060 DONE flip on the real-pair sweep tier;
   trim target-shared when cargoq idle.
+
+## [operator 2026-10-11T15:39Z]
+1. HEALTH: heartbeat 1 (pid 21488, `dispatch_heartbeat.ps1`); watchdog 1 (pid 26428, `watchdog.py`);
+   operator_runner alive (pid 13128); cargoq UP (`/ping` ok: queued 0, running true); disk **7.87 GB
+   free (< 15 GB floor, CARRIED; cargoq BUSY -> NO trim)**; RAM **3.66 GB (above floor)**; HEAD
+   **6ebc0a99** on integration/kernel-bg; AWAY_MODE active (newest 2026-10-11 ~09:15 local, FULL
+   ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent; MERGE_HEAD absent.
+2. LAND (step 2): none. Slot 2 BO-061 turned FINISHED mid-cycle: RESULT status done / done_tier GREEN
+   / commit a05faf01 (base 8043d6da), NOT an ancestor. Adjudicated: `merge-tree --write-tree HEAD
+   packet/BO-061` exit 0 (clean merge), BUT `git log 8043d6da..HEAD -- truck123d` shows an intervening
+   commit 4bac51ea (BO-066), so byte-identity does NOT hold and the merged-HEAD scoped check (cargo
+   check -p truck123d --all-targets + bo061/bo010/bc076/bo110 suites, ~15-32 min) exceeds the 12-min
+   budget -> carried/escalated, NOT half-landed (the BO-010 precedent). All other FINISHED slots fail
+   a bar: 0 BC-090 spec_gap (93b34587); 1 LP-ADM-2E done-but-SUSPENDED; 10 BO-060 two-tier held; 6
+   LP-AUDIT-DOOR-1 already LANDED; BO-066 already an ancestor. No skipped-commit residue (AWAY
+   extension not needed).
+3. UNBLOCK (step 3): none. Slot 3 BO-065 WAITING_CARGO (pid 7716 alive, holding a cargoq lease;
+   events ~40 min = a long cargo run, not stalled). Slot 4 DEAD/SUPERSEDED (pid 27412 gone). 7/8/9
+   terminal. No QUESTION / no APIError 402 / no RESULT-less dead-with-work slot.
+4. REGISTRY (step 4): `check_registry` green (656 good / 0 bad). 657 rows (DONE 494 / READY 87 /
+   BLOCKED 45 / SUPERSEDED 11 / SUSPENDED 7 / BOOKED 9 / WITHDRAWN 4). BLOCKED-with-all-needs-DONE 42;
+   35 owner-held + 7 keyword-less (BG-AUD-FIX-004 OWNER_BLOCKED, DEF-SPINEFRAME-GRAZE, MONO-10, RDEF-
+   M4/M5, LP-DIAG-2-STACK-SAMPLER, LP-SEED-COST-PROBE) design/needs-graph blockers -> NO mechanical
+   flip. `gen_packet --check-all` not re-run (heavy; nothing authored since the 15:12Z pass).
+5. DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; workers 0/4 (5 free)**.
+   Frontier dep-blocked (BO-062/064 <- BO-061 unlanded; BO-063/070/080 <- BO-060 two-tier + BO-061; LP
+   frontier rooted at LP-MONO-BUDGET-1 WITHDRAWN). No warm-build 101 / 0xc0000409.
+6. STATE (step 6): inserted the [operator 2026-10-11T15:39Z] block above the OUTCOME block; traps and
+   history untouched.
+7. REPORT (step 7): this entry + the 15:39Z OPERATOR_ESCALATIONS BO-061 carry; then commit STATE +
+   this log + OPERATOR_ESCALATIONS (only those three tracked files staged).
+- Did NOT touch: vendor/**, packet semantics, AWAY_MODE, ORCHESTRATOR.md, IN_SESSION_EDITS,
+  operator_runner, heartbeat, watchdog, opencode.json, probe_out, loop/RUNNER_DISABLED, target-shared
+  (no trim while cargoq busy).
+- Board: running 1 (BO-065) / landed (this cycle) 0 / blocked 42 (all owner-held or needs-graph).
+- ESCALATIONS delta: NEW BO-061 landable-pending-check (clean merge, byte-identity broken by the
+  intervening BO-066 commit 4bac51ea; the merged-HEAD scoped check exceeds the operator budget).
+  Carried: disk floor 7.87 GB; BO-060 two-tier; BC-090 SPEC_GAP; LP-ADM-2E SUSPENDED; BO-110
+  MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS row-hygiene.
+- Leaving: HEAD 6ebc0a99 (+ this STATE/log/escalations commit) on integration/kernel-bg; heartbeat
+  pid 21488 + watchdog pid 26428 + runner pid 13128 alive; 1 live worker (BO-065). NEXT = a
+  longer-budget/main session lands BO-061 (clean merge; run the scoped check at merged HEAD), then the
+  authored chain BO-062..BO-070/080 in dependency order; BO-060 DONE flip on the real-pair sweep tier;
+  trim target-shared when cargoq idle.
