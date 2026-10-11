@@ -16367,6 +16367,17 @@ pub mod membership {
         /// LP-PERF-INSTR-1: accumulated wall clock of the projected-hull
         /// exclusion/separation query loop (`Bvh::region_candidates`).
         pub hull_exclusion_ns: u64,
+        /// BO-110 M3: the per-direction-attempt histogram of `classify_point`
+        /// certificates, indexed by the certificate's attempt count (the index
+        /// is the retry count, clamped to `RETRY_BOUND`). Diagnostic only: it
+        /// feeds no decision and never changes a certificate. A fixed array
+        /// keeps the census `Copy`/`Eq` so the ordered per-job fold is unchanged.
+        pub classify_attempt_hist: [u64; 9],
+        /// BO-110 M3: the projected-survivor histogram of `cast_ray_with`: one
+        /// count per projected query, bucketed `{0, 1, 2-4, 5-8, >8}` survivors.
+        /// Diagnostic only, same `Copy`/`Eq` fold contract as the attempt
+        /// histogram.
+        pub projected_survivor_hist: [u64; 5],
     }
 
     impl Phase0Census {
@@ -16397,6 +16408,8 @@ pub mod membership {
             projected_hull_exclusions: 0,
             hull_build_ns: 0,
             hull_exclusion_ns: 0,
+            classify_attempt_hist: [0; 9],
+            projected_survivor_hist: [0; 5],
         };
     }
 
@@ -16411,6 +16424,7 @@ pub mod membership {
     /// TOPO-INTEGRATION-COST Phase 0: resets the run-level stage census.
     pub fn reset_phase0_census() {
         PHASE0.with(|cell| cell.set(Phase0Census::ZERO));
+        reset_cover_tree_census();
     }
 
     /// TOPO-INTEGRATION-COST Phase 0: the current run's stage census.
@@ -16513,6 +16527,141 @@ pub mod membership {
             self.from_parent = self.from_parent.saturating_add(other.from_parent);
             self.from_root = self.from_root.saturating_add(other.from_root);
         }
+    }
+
+    // =======================================================================
+    // BO-110 -- the cover subdivision tree. Wave 1: cell-tree exclusion.
+    //
+    // The cover is a deterministic subdivision of the parameter square. A node
+    // whose cell's control-range separation certifies clear (the same
+    // certificate class `is_clear` already uses, reused at the internal node)
+    // prunes its whole subtree: no child is evaluated, no child contributes a
+    // witness or a bracket. The traversal order is fixed (right child first,
+    // matching the landed LIFO stack), so the kept cover is bit-identical to
+    // the flat traversal. This census is diagnostic only and never a
+    // certificate predicate.
+    // =======================================================================
+
+    /// BO-110: the number of prune-depth buckets in [`CoverTreeCensus`].
+    pub const PRUNE_DEPTH_BUCKETS: usize = 16;
+
+    /// BO-110: the run-level cover-tree census: the pruned-subtree counts, the
+    /// prune-depth histogram, and the cover batch's effective parallelism. A
+    /// fixed-shape `Copy`/`Eq` record, so it folds by integer addition exactly
+    /// like [`Phase0Census`]. Diagnostic only.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct CoverTreeCensus {
+        /// Subtrees pruned on a certified-clear parent cell (zero descendant
+        /// evaluations).
+        pub subtrees_pruned: u64,
+        /// Prunes at depth 0: the unit root itself certified clear, so the whole
+        /// cover has zero evaluations.
+        pub pruned_before_first_eval: u64,
+        /// The prune-depth histogram (`prune_depth_hist[d]` counts prunes at
+        /// bucket `d`; depth `>= PRUNE_DEPTH_BUCKETS-1` saturates the last).
+        pub prune_depth_hist: [u64; PRUNE_DEPTH_BUCKETS],
+        /// Cover jobs executed across the run's batches (one per kept patch).
+        pub cover_jobs: u64,
+        /// The summed per-job cover wall (microseconds).
+        pub cover_job_wall_sum_us: u64,
+        /// The summed batch wall (microseconds), the funnel-width denominator.
+        pub cover_batch_wall_us: u64,
+        /// The active pool width the batch ran on.
+        pub cover_threads_used: u64,
+    }
+
+    impl CoverTreeCensus {
+        /// The zeroed census (a `const` so the thread-local needs no lazy init).
+        pub const ZERO: CoverTreeCensus = CoverTreeCensus {
+            subtrees_pruned: 0,
+            pruned_before_first_eval: 0,
+            prune_depth_hist: [0; PRUNE_DEPTH_BUCKETS],
+            cover_jobs: 0,
+            cover_job_wall_sum_us: 0,
+            cover_batch_wall_us: 0,
+            cover_threads_used: 0,
+        };
+    }
+
+    impl Default for CoverTreeCensus {
+        fn default() -> Self {
+            CoverTreeCensus::ZERO
+        }
+    }
+
+    thread_local! {
+        /// BO-110: the run-level cover-tree census.
+        static COVER_TREE: Cell<CoverTreeCensus> = const { Cell::new(CoverTreeCensus::ZERO) };
+    }
+
+    /// BO-110: resets the run-level cover-tree census.
+    pub fn reset_cover_tree_census() {
+        COVER_TREE.with(|cell| cell.set(CoverTreeCensus::ZERO));
+    }
+
+    /// BO-110: the current run's cover-tree census.
+    pub fn cover_tree_census() -> CoverTreeCensus {
+        COVER_TREE.with(Cell::get)
+    }
+
+    /// BO-110: read-modify-write one cover-tree accumulator.
+    fn cover_tree_mut<F: FnOnce(&mut CoverTreeCensus)>(f: F) {
+        COVER_TREE.with(|cell| {
+            let mut census = cell.get();
+            f(&mut census);
+            cell.set(census);
+        });
+    }
+
+    /// BO-110: the prune-depth bucket of one node depth.
+    pub fn prune_depth_bucket(depth: u32) -> usize {
+        (depth as usize).min(PRUNE_DEPTH_BUCKETS - 1)
+    }
+
+    /// BO-110: records one pruned subtree at `depth`.
+    fn record_subtree_pruned(depth: u32) {
+        cover_tree_mut(|census| {
+            census.subtrees_pruned = census.subtrees_pruned.saturating_add(1);
+            if depth == 0 {
+                census.pruned_before_first_eval = census.pruned_before_first_eval.saturating_add(1);
+            }
+            if let Some(slot) = census.prune_depth_hist.get_mut(prune_depth_bucket(depth)) {
+                *slot = slot.saturating_add(1);
+            }
+        });
+    }
+
+    /// BO-110: renders the cover-tree census as the `cover_tree_diag` trace body.
+    pub fn format_cover_tree_diag(census: &CoverTreeCensus) -> String {
+        let effective = if census.cover_batch_wall_us == 0 {
+            0.0
+        } else {
+            census.cover_job_wall_sum_us as f64 / census.cover_batch_wall_us as f64
+        };
+        let hist = census
+            .prune_depth_hist
+            .iter()
+            .map(|count| count.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "cover_tree_diag subtrees_pruned={} pruned_before_first_eval={} prune_depth_hist=[{hist}] cover_jobs={} cover_job_wall_sum_us={} cover_batch_wall_us={} cover_threads_used={} cover_effective_parallelism={effective:.6}",
+            census.subtrees_pruned,
+            census.pruned_before_first_eval,
+            census.cover_jobs,
+            census.cover_job_wall_sum_us,
+            census.cover_batch_wall_us,
+            census.cover_threads_used,
+        )
+    }
+
+    /// BO-110: emits the run-level cover-tree census (a no-op with the trace
+    /// off, so the production path allocates nothing).
+    pub fn emit_cover_tree_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        super::look_trace(&format_cover_tree_diag(&cover_tree_census()));
     }
 
     /// LP-GATE-DIAG-1: the fan-out bucket of one cover cell's consultation
@@ -16847,7 +16996,7 @@ pub mod membership {
     /// (the driver's wall-clock-key convention); every work key is an exact
     /// counter.
     pub fn format_phase0_diag(census: &Phase0Census) -> String {
-        format!(
+        let mut line = format!(
             "cover_phase0_diag cover_us={} is_clear_us={} ranges_separate_us={} restriction_us={} classify_point_us={} classify_rational_us={} cell_flux_us={} clear_flux_us={} escalation_us={} cover_cells={} cover_leaves={} separation_cap_hits={} ranges_separate_calls={} is_clear_calls={} classify_calls={} classify_rational_calls={} classify_retry_attempts={} witness_parse_cache_hits={} witness_parse_cache_misses={} frontier_nodes_visited_calls={} frontier_inherited_exclusions_calls={}",
             census.cover_ns / 1000,
             census.is_clear_ns / 1000,
@@ -16870,7 +17019,43 @@ pub mod membership {
             census.witness_parse_cache_misses,
             census.frontier_nodes_visited_calls,
             census.frontier_inherited_exclusions_calls,
-        )
+        );
+        // BO-110 M3: the two diagnostic histograms ride the `cover_phase0_diag`
+        // line (as the packet requires). Every key ends in `_calls` so the
+        // landed suffix contract (`lp_topo_integration_cost`) is preserved.
+        for (bucket, count) in census.classify_attempt_hist.iter().enumerate() {
+            line.push_str(&format!(" classify_attempt_hist_{bucket}_calls={count}"));
+        }
+        for (index, key) in [
+            "projected_survivor_hist_0_calls",
+            "projected_survivor_hist_1_calls",
+            "projected_survivor_hist_2_4_calls",
+            "projected_survivor_hist_5_8_calls",
+            "projected_survivor_hist_gt8_calls",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let count = census
+                .projected_survivor_hist
+                .get(index)
+                .copied()
+                .unwrap_or(0);
+            line.push_str(&format!(" {key}={count}"));
+        }
+        line
+    }
+
+    /// BO-110 M3: the projected-survivor histogram bucket of one projected query.
+    /// Diagnostic only.
+    fn projected_survivor_bucket(survivors: usize) -> usize {
+        match survivors {
+            0 => 0,
+            1 => 1,
+            2..=4 => 2,
+            5..=8 => 3,
+            _ => 4,
+        }
     }
 
     /// TOPO-WITNESS-W2: renders the projected-hull counters as the
@@ -16897,6 +17082,7 @@ pub mod membership {
         }
         super::look_trace(&format_phase0_diag(&phase0_census()));
         super::look_trace(&format_projected_hull_diag(&phase0_census()));
+        super::look_trace(&format_cover_tree_diag(&cover_tree_census()));
     }
 
     /// The hierarchy-cache entry cap (the number of distinct patch sets whose
@@ -17952,12 +18138,20 @@ pub mod membership {
             let survivors = projected_survivors(patches, unit, point, true);
             let exclusion_ns = exclusion_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
             let excluded = (patches.len() - survivors.len()) as u64;
+            let survivor_count = survivors.len();
             phase0_mut(|census| {
                 census.projected_hull_exclusions =
                     census.projected_hull_exclusions.saturating_add(excluded);
                 if excluded > 0 {
                     census.hull_exclusion_ns =
                         census.hull_exclusion_ns.saturating_add(exclusion_ns);
+                }
+                // BO-110 M3: the projected-survivor histogram (diagnostic only).
+                if let Some(slot) = census
+                    .projected_survivor_hist
+                    .get_mut(projected_survivor_bucket(survivor_count))
+                {
+                    *slot = slot.saturating_add(1);
                 }
             });
             Some(survivors)
@@ -18094,6 +18288,13 @@ pub mod membership {
             census.classify_retry_attempts = census
                 .classify_retry_attempts
                 .saturating_add(certificate.attempts as u64);
+            // BO-110 M3: the per-direction-attempt histogram (diagnostic only).
+            if let Some(slot) = census
+                .classify_attempt_hist
+                .get_mut(certificate.attempts.min(RETRY_BOUND))
+            {
+                *slot = slot.saturating_add(1);
+            }
         });
         certificate
     }
@@ -22827,6 +23028,15 @@ pub mod membership {
     /// The contact cover of `p` against `others`: the parameter cells whose
     /// images can meet a boundary patch, refined to `depth`. Any cell outside
     /// the cover is certifiably clear (method item 2).
+    ///
+    /// BO-110 M1: the traversal is now the explicit subdivision tree. A node
+    /// whose cell certifies clear against the whole opposing set prunes its
+    /// subtree (the same `is_clear` certificate class the flat traversal used at
+    /// every node), so a pruned subtree contributes zero further evaluations and
+    /// zero leaves. The fixed child order (right child first, matching the
+    /// landed LIFO stack) keeps the kept cover bit-identical to the flat
+    /// traversal, and the prune is recorded in [`CoverTreeCensus`] only (never a
+    /// predicate).
     fn cover_boxes(
         p: &Patch,
         others: &[Patch],
@@ -22835,22 +23045,7 @@ pub mod membership {
         let started = std::time::Instant::now();
         let outcome = (|| -> Result<Vec<ParamCell>, MembershipRefusal> {
             let mut cover = Vec::new();
-            let mut stack: Vec<(ParamCell, u32)> = vec![(ParamCell::unit(), 0)];
-            while let Some((cell, d)) = stack.pop() {
-                phase0_mut(|census| {
-                    census.cover_cells = census.cover_cells.saturating_add(1);
-                });
-                if is_clear(p, &cell, others, COVER_SEPARATION_DEPTH)? {
-                    continue;
-                }
-                if d >= depth {
-                    cover.push(cell);
-                    continue;
-                }
-                let (c0, c1) = cell.split();
-                stack.push((c0, d + 1));
-                stack.push((c1, d + 1));
-            }
+            cover_subtree_into(p, others, ParamCell::unit(), 0, depth, &mut cover)?;
             Ok(cover)
         })();
         let leaves = outcome.as_ref().map_or(0, |cover| cover.len() as u64);
@@ -22861,6 +23056,35 @@ pub mod membership {
             census.cover_leaves = census.cover_leaves.saturating_add(leaves);
         });
         outcome
+    }
+
+    /// BO-110 M1: one node of the cover subdivision tree. Visits its cell,
+    /// records a pruned subtree when the cell certifies clear, pushes the cell
+    /// as a contact leaf at the depth cap, else recurses right-then-left (the
+    /// fixed child order of the landed stack).
+    fn cover_subtree_into(
+        p: &Patch,
+        others: &[Patch],
+        cell: ParamCell,
+        d: u32,
+        depth: u32,
+        cover: &mut Vec<ParamCell>,
+    ) -> Result<(), MembershipRefusal> {
+        phase0_mut(|census| {
+            census.cover_cells = census.cover_cells.saturating_add(1);
+        });
+        if is_clear(p, &cell, others, COVER_SEPARATION_DEPTH)? {
+            record_subtree_pruned(d);
+            return Ok(());
+        }
+        if d >= depth {
+            cover.push(cell);
+            return Ok(());
+        }
+        let (c0, c1) = cell.split();
+        cover_subtree_into(p, others, c1, d + 1, depth, cover)?;
+        cover_subtree_into(p, others, c0, d + 1, depth, cover)?;
+        Ok(())
     }
 
     /// TOPO-ATLAS-A1: the persistent candidate frontier. The cover traversal
@@ -22931,6 +23155,9 @@ pub mod membership {
                     }
                 }
                 if live.is_empty() {
+                    // BO-110 M1: no candidate restriction contacts this cell, so
+                    // the subtree is pruned (zero descendant evaluations).
+                    record_subtree_pruned(d);
                     continue;
                 }
                 if d >= depth {
@@ -23097,12 +23324,44 @@ pub mod membership {
         acc.hull_exclusion_ns = acc
             .hull_exclusion_ns
             .saturating_add(delta.hull_exclusion_ns);
+        for (slot, value) in acc
+            .classify_attempt_hist
+            .iter_mut()
+            .zip(delta.classify_attempt_hist.iter())
+        {
+            *slot = slot.saturating_add(*value);
+        }
+        for (slot, value) in acc
+            .projected_survivor_hist
+            .iter_mut()
+            .zip(delta.projected_survivor_hist.iter())
+        {
+            *slot = slot.saturating_add(*value);
+        }
     }
 
     /// TOPO-PAR-1: the per-job stage-census delta `after - before`. Both reads
     /// happen on the job's own thread, so the delta contains exactly that job's
     /// contributions even on a reused rayon worker.
     fn phase0_delta(after: &Phase0Census, before: &Phase0Census) -> Phase0Census {
+        let mut classify_attempt_hist = [0u64; 9];
+        for (slot, (a, b)) in classify_attempt_hist.iter_mut().zip(
+            after
+                .classify_attempt_hist
+                .iter()
+                .zip(before.classify_attempt_hist.iter()),
+        ) {
+            *slot = a.saturating_sub(*b);
+        }
+        let mut projected_survivor_hist = [0u64; 5];
+        for (slot, (a, b)) in projected_survivor_hist.iter_mut().zip(
+            after
+                .projected_survivor_hist
+                .iter()
+                .zip(before.projected_survivor_hist.iter()),
+        ) {
+            *slot = a.saturating_sub(*b);
+        }
         Phase0Census {
             cover_ns: after.cover_ns.saturating_sub(before.cover_ns),
             is_clear_ns: after.is_clear_ns.saturating_sub(before.is_clear_ns),
@@ -23157,6 +23416,8 @@ pub mod membership {
             hull_exclusion_ns: after
                 .hull_exclusion_ns
                 .saturating_sub(before.hull_exclusion_ns),
+            classify_attempt_hist,
+            projected_survivor_hist,
         }
     }
 
@@ -23230,24 +23491,39 @@ pub mod membership {
     ) -> Result<(Vec<Vec<ParamCell>>, GateOriginCensus), MembershipRefusal> {
         let base_phase0 = phase0_census();
         let base_work = work_spent();
-        let results: Vec<
+        // BO-110 M2: time one cover job and the whole batch so the cover-tree
+        // census can report the effective parallelism (the `funnel_par_diag`
+        // pattern). Timing only: the schedule is unchanged.
+        let batch_started = std::time::Instant::now();
+        let results: Vec<(
             Result<(Vec<ParamCell>, Phase0Census, GateOriginCensus, u64), MembershipRefusal>,
-        > = if parallel {
+            u64,
+        )> = if parallel {
             use rayon::prelude::*;
             jobs.par_iter()
-                .map(|job| run_cover_job(job, depth, limit))
+                .map(|job| {
+                    let started = std::time::Instant::now();
+                    let result = run_cover_job(job, depth, limit);
+                    (result, started.elapsed().as_micros() as u64)
+                })
                 .collect()
         } else {
             jobs.iter()
-                .map(|job| run_cover_job(job, depth, limit))
+                .map(|job| {
+                    let started = std::time::Instant::now();
+                    let result = run_cover_job(job, depth, limit);
+                    (result, started.elapsed().as_micros() as u64)
+                })
                 .collect()
         };
         let mut covers: Vec<Option<Vec<ParamCell>>> = Vec::with_capacity(results.len());
         let mut delta = Phase0Census::ZERO;
         let mut origin = GateOriginCensus::default();
         let mut charged = 0u64;
+        let mut job_wall_sum_us = 0u64;
         let mut first_error: Option<MembershipRefusal> = None;
-        for result in results {
+        for (result, job_wall_us) in results {
+            job_wall_sum_us = job_wall_sum_us.saturating_add(job_wall_us);
             match result {
                 Ok((cover, job_delta, job_origin, job_charged)) => {
                     phase0_accumulate(&mut delta, &job_delta);
@@ -23280,6 +23556,14 @@ pub mod membership {
                 }
             }
         }
+        let batch_wall_us = batch_started.elapsed().as_micros() as u64;
+        cover_tree_mut(|census| {
+            census.cover_jobs = census.cover_jobs.saturating_add(jobs.len() as u64);
+            census.cover_job_wall_sum_us =
+                census.cover_job_wall_sum_us.saturating_add(job_wall_sum_us);
+            census.cover_batch_wall_us = census.cover_batch_wall_us.saturating_add(batch_wall_us);
+            census.cover_threads_used = census.cover_threads_used.max(funnel_thread_cap() as u64);
+        });
         phase0_absorb(&base_phase0, &delta);
         set_work_spent(base_work.saturating_add(charged));
         match first_error {
@@ -23388,6 +23672,24 @@ pub mod membership {
             .collect::<Result<Vec<_>, _>>()
             .map_err(BooleanVolumeRefusal::from)?;
         Ok(cover_boxes(&p, &qs, depth)?)
+    }
+
+    /// BO-110 required-suite hook: the certified per-cell contact bracket of a
+    /// `VolumeRow` patch's cover, as raw `f64` bit patterns so the fixture can
+    /// assert byte identity without a silent float compare. It delegates to the
+    /// landed `parse_patch` + `contact_bracket` unchanged; diagnostic only.
+    pub fn cover_bracket_bits(
+        patch: &VolumeRow,
+        cover: &[ParamCell],
+    ) -> Result<Vec<(u64, u64)>, BooleanVolumeRefusal> {
+        let p = parse_patch(patch).map_err(BooleanVolumeRefusal::from)?;
+        Ok(cover
+            .iter()
+            .map(|cell| {
+                let (lo, hi) = contact_bracket(&p, cell);
+                (lo.to_bits(), hi.to_bits())
+            })
+            .collect())
     }
 
     /// TOPO-ATLAS-A1 required-suite hook: the full-scan cover partition, the
