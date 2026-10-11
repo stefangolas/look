@@ -5989,3 +5989,18 @@ fast path at classify_point / cell_flux, not the cover - for the post-BO-050 swe
 RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED
 (row-hygiene). MAIN-SESSION CARRY: archive the fixture operand JSONs the BO-010
 dump emits to truck123d/tests/fixtures/ (outside the operator's 3-file edit limit).
+
+[operator 2026-10-11T07:45Z] NO NEW ESCALATIONS - carried state re-affirmed; BO-050
+LANDED. Slot 3 BO-050 (worker 41e4a224, base 9645188d) landed by the operator under
+AWAY full adjudication (merge 7ceed841; verification bar met by BYTE-IDENTITY at merged
+HEAD - no shapeops bytes changed between base and HEAD; registry BO-050 READY->DONE;
+ledger row + loop/results/BO-050.json filed; bookkeeping f34931d4). Carried unchanged:
+RAM ~2.96 GB free BELOW the 3 GB floor (cargoq admission gate owns it); BO-060 NOT
+landable (two-tier LOCAL_GREEN -> DONE flip waits for the post-BO-050 real-pair
+integration sweep; do NOT merge on the bare status field); BC-090 SPEC_GAP (slot 0
+93b34587); LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED (aim the fast path
+at classify_point / cell_flux, not the cover - for the post-BO-050 sweep); RDEF-M4/M5
+needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene).
+MAIN-SESSION CARRY: run the post-BO-050 integration sweep (BO-060 DONE flip + BO-050
+real tier + BO-110 read); archive the fixture operand JSONs the BO-010 dump emits to
+truck123d/tests/fixtures/ (outside the operator's 3-file edit limit).

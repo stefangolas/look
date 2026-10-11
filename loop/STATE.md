@@ -1579,6 +1579,62 @@ IDLE-terminal; 4 DEAD (TOPO-A12-ROLLE, row **SUPERSEDED**); 0/1/10 FINISHED
   CARRY: archive the fixture operand JSONs the BO-010 dump emits to
   truck123d/tests/fixtures/.
 
+## [operator 2026-10-11T07:45Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); cargoq UP (`/ping` ok: queued 0, running
+true); disk **~23 GB free (ABOVE the 15 GB floor)**; RAM **~2.96 GB free
+(BELOW the 3 GB floor - cargoq admission gate owns it)**; HEAD **`f34931d4`** on
+integration/kernel-bg (merge `7ceed841` + this cycle's bookkeeping; engine commit
+this cycle). AWAY_MODE active (newest grant 2026-10-11 ~01:00 local; FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: BO-050** (worker `41e4a224`, merge `7ceed841`; base
+`9645188d`). Verification bar met by **byte-identity**: no commit in
+`9645188d..HEAD` touched `vendor/truck/truck-shapeops` (git diff empty; only
+loop/ operator-cycle commits intervene), clean merge, merged HEAD shapeops tree
+== worker tree (`git diff 7ceed841 packet/BO-050 -- .../truck-shapeops` empty),
+worker done-when gates green (bo050_split_wiring 5 passed; pins
+bo020_shim/bc050_trim/bc060_decision/bo040_lift_contact 2/4/9/4; fmt/check/clippy).
+RESULT filed `loop/results/BO-050.json`; worktree RESULT removed; ledger row +
+registry BO-050->DONE (bookkeeping `f34931d4`); dispatch claim released. Link
+L-split-wire target level 3, fixture tier (real tier at the post-BO-050 sweep).
+
+Still NOT landable (carried): slot 0 BC-090 RESULT **spec_gap**; slot 1
+LP-ADM-2E RESULT **done** but row **SUSPENDED** (done-when cargo checks never
+run); slot 10 BO-060 RESULT **done** two-tier `done_tier: LOCAL_GREEN` (DONE
+flip waits for the post-BO-050 real-pair integration sweep - NOT landable).
+Slot 6 LP-AUDIT-DOOR-1 landed (ancestor). No skipped-commit residue.
+
+Slots: **2 BO-030 RUNNING** (WAITING_CARGO, pid 23784 alive; progressing under
+cargoq); 3 BO-050 FINISHED->landed (worktree RESULT consumed); 4 DEAD
+(TOPO-A12-ROLLE, row **SUPERSEDED**; events show worker completed); 5/7/8/9
+IDLE-terminal (BO-010 residue / LP-FLUX-CAND-1 DONE / LP-MONO-BUDGET-1
+WITHDRAWN / LP-L3-SIGN-TEST DONE); 0/1/10 FINISHED (carried/held).
+
+- NO unblock (step 3): slot 2 alive and progressing; slot 4 SUPERSEDED (worker
+  logged complete); 5/7/8/9 terminal. No QUESTION, no APIError 402, no
+  RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (**648 good ids / 0 bad lines**).
+  **17** BLOCKED rows whose every `needs` is DONE (LP-CW1/W2/W3
+  census-construct batch + BG-CK-SPLINE-CENSUS), each owner-held (caps re-scale
+  / dispatcher-fix HOLD) -> NO mechanical BLOCKED->READY flip. `gen_packet`
+  `--check-all` not re-run (heavy; nothing authored since the 05:30Z frontier).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0**;
+  frontier dep-blocked (old LP frontier rooted at LP-MONO-BUDGET-1
+  **WITHDRAWN**; BO-110/BO-040/BO-050 landed; BO-030 running; BO-060/BC-090
+  held). BO-060 NOT redispatched. No warm-build failure (no exit 101 /
+  0xc0000409).
+- ESCALATIONS (all CARRIED, no new delta): **RAM ~2.96 GB free BELOW the 3 GB
+  floor** (cargoq admission gate owns it); BO-060 NOT landable (two-tier
+  LOCAL_GREEN); BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; **BO-110
+  MEASURED-FALSIFIED** (aim the fast path at classify_point / cell_flux, not the
+  cover - for the post-BO-050 sweep); RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene). MAIN-SESSION
+  CARRY: archive the fixture operand JSONs the BO-010 dump emits to
+  truck123d/tests/fixtures/; run the post-BO-050 integration sweep (BO-060's DONE
+  + BO-050 real tier).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
