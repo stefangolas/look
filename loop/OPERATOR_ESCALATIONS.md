@@ -6104,3 +6104,16 @@ floors CLEAR (disk 19.96 GB, RAM ~3.67 GB). MAIN-SESSION CARRY: run the post-BO-
 integration sweep (BO-060 DONE flip + BO-050 real tier + BO-030 real mono pair + cap-fan +
 BO-110 read); archive the fixture operand JSONs the BO-010 dump emits to
 truck123d/tests/fixtures/ (outside the operator's 3-file edit limit).
+
+[operator 2026-10-11T10:52Z] NO NEW ESCALATIONS - the main session is LIVE (it landed the
+real-pair fixture 40911466, merged BO-060 373f30bb, and launched the BO sweep 04c2c1b9; the
+sweep loop/scripts/bo_sweep.py pid 4788 is RUNNING), so the operator took NO landing /
+unblock / dispatch / flip action this cycle. Carried only: BO-060 two-tier (now merged
+LOCAL_GREEN; DONE flip waits for the sweep's real-pair result), BC-090 SPEC_GAP (slot 0
+93b34587), LP-ADM-2E DONE-but-SUSPENDED, BO-110 MEASURED-FALSIFIED (aim the fast path at
+classify_point / cell_flux, not the cover), RDEF-M4/M5 needs-graph gap, BG-CK-SPLINE-CENSUS
+BLOCKED-but-owner-CANCELLED (row-hygiene). Registry: 17 BLOCKED rows all-needs-resolved, all
+owner HELD/CANCELLED -> no flip. RAM below the 3 GB floor (~1.8 GB) is the live sweep, not a
+leak. MAIN-SESSION CARRY: read loop/results/BO-SWEEP-*.json when the sweep ends (mono
+determinism x2 + the 40-row verdicts at the 120s cap), then flip BO-060 to DONE if the
+real-pair tier holds.

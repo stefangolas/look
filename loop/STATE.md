@@ -1884,6 +1884,48 @@ WITHDRAWN) / 9 (LP-L3-SIGN-TEST DONE) IDLE-terminal; 4 DEAD (TOPO-A12-ROLLE row
   BO-050 real tier + BO-030 real mono pair + cap-fan + BO-110 read); archive the fixture
   operand JSONs the BO-010 dump emits to truck123d/tests/fixtures/.
 
+## [operator 2026-10-11T10:52Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog alive (pid
+33732, `watchdog.py`); operator_runner alive (pid 24276); cargoq UP (`server.py` pid 40564;
+`/ping` ok: queued 0, running false); disk **19.9 GB free (ABOVE the 15 GB floor)**; RAM
+**~1.8 GB free (BELOW the 3 GB floor - the live BO-SWEEP accounts for it, not a leak)**; HEAD
+**`04c2c1b9`** on integration/kernel-bg. AWAY_MODE active (newest grant 2026-10-11 ~01:00
+local; FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent (but
+the main session is demonstrably LIVE - see below).
+
+**MAIN SESSION IS LIVE: NO OPERATOR ACTION THIS CYCLE.** Since the 10:27Z block the main
+session committed three engine commits on integration/kernel-bg: `40911466` (real-pair fixture
+lands: `build_tub_operands` + door `LOOK_DUMP_NODES` hook; `mono_skin.json` / `mono_cavity.json`
+dumped - BO-030/040/050/060 real tier unblocked), `373f30bb` (**merge BO-060**, consumer wiring,
+LOCAL_GREEN tier), `04c2c1b9` (**BO sweep launched**). The post-BO-050 integration sweep is
+RUNNING detached: `loop/scripts/bo_sweep.py` pid **4788** (started 10:50Z; `loop/bo_sweep.log` =
+"composed battery at HEAD"). It will run the 40-row census at the 120s cap on battery PASS,
+filing `loop/results/BO-SWEEP-<row>.json` (mono x2 for determinism).
+
+- LANDINGS (step 2): **none by the operator.** BO-060 is now an **ancestor of HEAD** (`373f30bb`),
+  merged by the main session as LOCAL_GREEN; its registry row stays **READY** and the DONE flip
+  waits for the sweep's real-pair result per the two-tier doctrine. Slot 0 BC-090 RESULT
+  **spec_gap** (`93b34587`); slot 1 LP-ADM-2E RESULT **done** but row **SUSPENDED** and
+  `cac34831` not an ancestor (bar not met). No skipped-commit residue.
+- UNBLOCK (step 3): **none.** Slot 4 DEAD (TOPO-A12-ROLLE row **SUPERSEDED**, pid 27412 gone);
+  2/3/5/7/8/9 IDLE-terminal (their packets DONE/withdrawn/superseded). Zero operator-dispatched
+  workers.
+- REGISTRY (step 4): **no flip.** The 17 BLOCKED rows whose `needs` are all DONE/LANDED carry
+  explicit owner HELD/CANCELLED notes (`LP-CW1/W2/W3-*-CENSUS-CONSTRUCT` HELD 2026-09-19 owner;
+  `BG-CK-SPLINE-CENSUS` CANCELLED BY OWNER). `gen_packet --check` on the 2 frontier packets
+  (`loop/packets/BO-060.md`, `loop/packets/BC-090.md`) -> **all checked claims hold** (benign
+  path-not-yet-created WARNs; no anchor re-measure).
+- DISPATCH (step 5): NOT run live - the main session's sweep owns the machine and the heartbeat
+  dispatcher is live (double-dispatch rule); the 10:27Z dry-run and the heartbeat's own run both
+  dispatched 0 (frontier dep-blocked: LP frontier rooted at LP-MONO-BUDGET-1 WITHDRAWN; BO-060
+  held two-tier; BC-090 held pending re-author).
+- ESCALATIONS: **no new delta** (carried: BO-060 two-tier, BC-090 SPEC_GAP, LP-ADM-2E SUSPENDED,
+  BO-110 MEASURED-FALSIFIED, RDEF-M4/M5 needs-graph gap, BG-CK-SPLINE-CENSUS row-hygiene).
+  MAIN-SESSION CARRY: read the BO-SWEEP results when the sweep ends (mono determinism x2 + the
+  40-row verdicts at the 120s cap); the BO-010 fixture JSONs are already archived
+  (`truck123d/tests/fixtures/mono_skin.json` + `mono_cavity.json`, 10:45Z).
+
 ## [operator 2026-10-11T10:27Z] - cycle status (measured)
 
 Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog alive (pid
