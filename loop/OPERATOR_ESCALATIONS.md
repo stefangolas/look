@@ -5734,3 +5734,25 @@ SPEC_GAP (slot 0 `93b34587` not merged; re-run per the post-BC-076 START-FROM
 after the wave settles); (5) LP-ADM-2E DONE-but-SUSPENDED (slot 1 `cac34831`
 not merged; verification bar unmet); (6) RDEF-M4-NUMERIC-TIER needs-graph gap
 (BLOCKED with all needs DONE but no hold keyword).
+[operator 2026-10-11T00:23Z] cycle #26 - no landing, no dispatch, no unblock.
+CARRIED+UPDATED: (1) **RAM BELOW the 3 GB floor at ~2.8 GB free** (disk fine
+at 35.2 GB, well above the 15 GB floor - disk escalation stays RESOLVED); the
+3+ concurrent cargo builds + resident apps; the cargoq RAM admission gate holds
+worker builds (slots 2/5 in `cargoq-wait`). Human/orchestrator: quiet-window
+trim, START FROM loop/janitor.py and loop/target-shared/. (2) BC-090 SPEC_GAP
+(slot 0 `93b34587` not merged; re-run per the post-BC-076 START-FROM after the
+wave settles). (3) BO-010 (slot 5, alive, forked 688aea62) vs landed BC-077
+`truck123d/src/bd_bridge.rs` - BO-010's edits WILL conflict at its merge;
+reconcile against the BC-077 delta (tree_boolean_with_coverage, CoverageVerdict,
+CoverageRecorder, realization_coverage). START FROM `git show 98f9bcd0 --
+truck123d/src/bd_bridge.rs` and loop/packets/BO-010.md. (4) NEW-NOTED: BO-020
+(slot 2, alive) writes into `vendor/truck/truck-shapeops` (modifies
+`boolean/classify.rs`, `boolean/split.rs`; adds `tests/bo020_shim.rs`) as its
+"contract shim: 4 manifest edges" deliverable - owner-scoped shim work, but it
+touches vendor/, so flag it for the wave adjudication. (5) LP-ADM-2E
+DONE-but-SUSPENDED (slot 1 `cac34831` not merged; verification bar unmet).
+(6) RDEF-M4-NUMERIC-TIER needs-graph gap (BLOCKED with all needs DONE but no
+hold keyword). BOOKKEEPING NOTE: `gen_packet --check-all` exceeded a 4-min
+window this cycle (heavy per-packet anchor commands) and was killed; no anchor
+failure surfaced - a human should run it in a quiet window if a stale anchor is
+suspected.
