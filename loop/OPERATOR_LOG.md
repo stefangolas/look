@@ -18105,3 +18105,50 @@ HEAD 3691cf1e -> 65c8c29e (this cycle: 2 merges + DONE filing)
 - Leaving: HEAD 151e5013 (unchanged) + the STATE/log/escalations commit; heartbeat pid
   12580 + watchdog pid 33732 + operator_runner alive; BO-030 (slot 2) running; BO-060's
   DONE + BO-050 real tier await the post-BO-050 integration sweep (main session).
+
+[operator 2026-10-11T09:21Z] - LANDED BO-030 (merge 6891f6ad); BO-W3 wave complete
+
+1. HEALTH (step 1): heartbeat exactly 1 (pid 12580, dispatch_heartbeat.ps1); the second
+   CimInstance match was this cycle's own diagnostic query (the known bare-CommandLine false
+   positive). Watchdog alive (pid 33732, watchdog.py). cargoq UP (/ping ok: queued 0, running
+   false). disk ~20.0 GB free (ABOVE the 15 GB floor); RAM ~3.8 GB free (ABOVE the 3 GB
+   floor). HEAD 50e7d326 on integration/kernel-bg (this cycle: merge 6891f6ad + filing
+   50e7d326; before this cycle 546e99c8). AWAY_MODE active (newest grant 2026-10-11 ~01:00
+   local, FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+2. LAND (step 2): LANDED BO-030 (slot 2). RESULT.json status done (code 14004d6c + RESULT
+   a60c3ef4; base d056b68a); branch tip a60c3ef4 NOT an ancestor of HEAD -> landable.
+   merge --no-ff -> 6891f6ad. VERIFICATION BAR by BYTE-IDENTITY: no commit in d056b68a..HEAD
+   touched truck123d (git diff --name-only d056b68a..HEAD = loop/ only); clean merge; merged
+   HEAD truck123d tree == worker tree (git diff HEAD packet/BO-030 -- truck123d/ empty);
+   worker done-when gates green (bo030_stitch 5 passed; pins bo020_shim 4 / bc076_wiring 91;
+   fmt/check/clippy). Filed loop/results/BO-030.json (worker-committed); deleted the
+   worktree-root RESULT.json; ledger row appended (ACCEPTED, fault NONE); registry BO-030
+   READY -> DONE (+ landed note); release_claim('BO-030') -> claim file gone. All other
+   FINISHED slots carried (BC-090 spec_gap; LP-ADM-2E done-but-SUSPENDED; BO-060 two-tier
+   LOCAL_GREEN hold; LP-AUDIT-DOOR-1 ancestor; TOPO-A12-ROLLE SUPERSEDED). No skipped-commit
+   residue.
+3. UNBLOCK (step 3): none. No IDLE/DEAD-with-work slot; slots 3/5/7/8/9 are landed/DONE/
+   WITHDRAWN residue; slot 4 DEAD (pid 27412 confirmed gone, row SUPERSEDED). No QUESTION,
+   no APIError 402.
+4. REGISTRY (step 4): check_registry green (648 good ids / 0 bad lines). 42 BLOCKED rows
+   have all needs DONE; every one owner-held/marked except RDEF-M4-NUMERIC-TIER (needs-graph
+   gap - real blocker absent from needs), LP-DIAG-2-STACK-SAMPLER (merge booked inside the
+   LP-S1 sweep - do NOT redispatch), LP-SEED-COST-PROBE (DEMOTED, keep BLOCKED) -> NO
+   mechanical BLOCKED->READY flip. gen_packet --check-all not run (exceeds the operator
+   budget; anchors execute commands); nothing authored since the 05:30Z frontier.
+5. DISPATCH (step 5): dispatch_ready --max-workers=4 -> dispatched 0 (frontier dep-blocked;
+   old LP frontier rooted at LP-MONO-BUDGET-1 WITHDRAWN; BO-110/BO-040/BO-050/BO-030 now
+   landed; BO-060/BC-090 held). BO-060 NOT redispatched. No warm-build failure (no exit 101 /
+   0xc0000409).
+6. STATE (step 6): inserted the [operator 2026-10-11T09:21Z] volatile block above the
+   OUTCOME block; traps/history untouched.
+7. REPORT (step 7): this entry.
+- Did NOT touch: vendor/**, corpus, packet semantics, AWAY_MODE, IN_SESSION_EDITS,
+  operator_runner, heartbeat, watchdog, opencode.json, probe_out, loop/RUNNER_DISABLED.
+- ESCALATIONS delta: none new; carried (BO-060 two-tier hold, BC-090 SPEC_GAP, LP-ADM-2E
+  DONE-but-SUSPENDED, BO-110 MEASURED-FALSIFIED, RDEF-M4/M5 needs-graph gap,
+  BG-CK-SPLINE-CENSUS row-hygiene).
+- Leaving: HEAD after the STATE/log commit on integration/kernel-bg; heartbeat pid 12580 +
+  watchdog pid 33732 alive; the BO-W3 wave is COMPLETE (BO-020/040/050/030 landed); NEXT =
+  the main-session post-BO-050 integration sweep (BO-060 DONE flip + BO-050 real tier +
+  BO-030 real mono pair + cap-fan + BO-110 read + archive the BO-010 fixture operand JSONs).

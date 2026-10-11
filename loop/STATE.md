@@ -1726,6 +1726,57 @@ DONE); 0/1/10 FINISHED (carried/held).
   emits to truck123d/tests/fixtures/; run the post-BO-050 integration sweep (BO-060's
   DONE flip + BO-050 real tier).
 
+## [operator 2026-10-11T09:21Z] - cycle status (measured)
+
+**LANDED THIS CYCLE: BO-030 (merge `6891f6ad`).** The operand stitcher (S3) - the
+last landable packet in the BO-W3 wave. `merge --no-ff` of worker `14004d6c` (+ RESULT
+commit `a60c3ef4`, base `d056b68a`); RESULT filed `loop/results/BO-030.json`; ledger
+row appended (ACCEPTED, fault NONE); registry BO-030 READY -> DONE (+ landed note);
+dispatch claim released. VERIFICATION BAR by BYTE-IDENTITY: no commit in
+`d056b68a..HEAD` touched truck123d (`git diff --name-only d056b68a..HEAD` = loop/
+only), clean merge, merged HEAD truck123d tree == worker tree (`git diff HEAD
+packet/BO-030 -- truck123d/` empty); worker done-when gates green (bo030_stitch 5
+passed; pins bo020_shim 4 / bc076_wiring 91; fmt/check/clippy). IB row: the stitched
+pair enters `truck_shapeops::facade::boolean_op` and returns the typed, located
+refusal `UnsupportedEnvelope(ContactReductionDeferred)` - the packet authorized
+updating the lift-refusal pin because BO-040 landed first. Links L-stitch=3,
+L-boolean-op-call=3 (worker-synthetic tier; real mono pair + cap-fan defer to the
+integration sweep).
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog alive
+(pid 33732, `watchdog.py`); cargoq UP (`/ping` ok: queued 0, running false); disk
+**~20.0 GB free (ABOVE the 15 GB floor)**; RAM **~3.8 GB free (ABOVE the 3 GB
+floor)**; HEAD **`50e7d326`** on integration/kernel-bg (this cycle: merge `6891f6ad`
++ filing `50e7d326`). AWAY_MODE active (newest grant 2026-10-11 ~01:00 local; FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+Slots: 2 BO-030 landable -> **LANDED** (worktree RESULT consumed); 3 BO-050 landed
+(residue); 0 BC-090 RESULT **spec_gap** (carried); 1 LP-ADM-2E **done** but row
+**SUSPENDED**; 10 BO-060 **done** two-tier `LOCAL_GREEN` (DONE flip waits for the
+integration sweep); 6 LP-AUDIT-DOOR-1 ancestor; 4 TOPO-A12-ROLLE **SUPERSEDED** (pid
+27412 gone); 5/7/8/9 IDLE-terminal (BO-010 residue / LP-FLUX-CAND-1 DONE /
+LP-MONO-BUDGET-1 WITHDRAWN / LP-L3-SIGN-TEST DONE).
+
+- NO unblock (step 3): no IDLE/DEAD-with-work slot; no QUESTION, no APIError 402.
+- REGISTRY (step 4): `check_registry` green (**648 good ids / 0 bad lines**). **42**
+  BLOCKED rows have all `needs` DONE; every one is owner-held/marked except the known
+  **RDEF-M4-NUMERIC-TIER** needs-graph gap (real blocker absent from `needs`) and
+  **LP-DIAG-2-STACK-SAMPLER** (merge booked inside the LP-S1 sweep - do NOT redispatch)
+  and **LP-SEED-COST-PROBE** (DEMOTED, keep BLOCKED) -> **NO mechanical BLOCKED->READY
+  flip**. `gen_packet --check-all` not run (exceeds the operator budget; anchors
+  execute commands); nothing authored since the 05:30Z frontier.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0** (frontier
+  dep-blocked; old LP frontier rooted at LP-MONO-BUDGET-1 **WITHDRAWN**). BO-060 NOT
+  redispatched. No warm-build failure (no exit 101 / 0xc0000409).
+- ESCALATIONS (all CARRIED, no new delta): BC-090 SPEC_GAP; LP-ADM-2E
+  DONE-but-SUSPENDED; BO-060 two-tier LOCAL_GREEN (DONE flip at the sweep); BO-110
+  MEASURED-FALSIFIED (aim the fast path at classify_point / cell_flux); RDEF-M4/M5
+  needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED. **NEXT = the
+  main-session post-BO-050 integration sweep**: BO-060 DONE flip + BO-050 real tier +
+  BO-030 real mono pair + cap-fan + BO-110 read + archive the BO-010 fixture operand
+  JSONs to truck123d/tests/fixtures/ (outside the operator 3-file limit). The BO-W3
+  wave is now COMPLETE (BO-020/040/050/030 all landed).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
