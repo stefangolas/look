@@ -38,9 +38,11 @@ use truck_base::evidence::{
 use truck_evidence::analytic::AnalyticIntersection;
 use truck_evidence::contact::{contact, face_stratum, BoundedStratum, ContactLocus};
 use truck_evidence::enclosure::{Box3, EnclosureCurve, EnclosureSurface, Interval};
+use truck_evidence::{dispatch_spline_spline_ssi, SplineFaceCarrier, SplinePairOutcome};
 use truck_geometry::canonical::{Curve, Surface};
 use truck_geometry::recognize::{
-    recognize_curve, recognize_surface, CanonicalCarrier, CanonicalCarrierWitness, CanonicalCurve,
+    recognize_curve, recognize_spline_surface, recognize_surface, CanonicalCarrier,
+    CanonicalCarrierWitness, CanonicalCurve,
 };
 use truck_geometry::specifieds::UnitCircle;
 use truck_geotrait::{BoundedCurve, ParameterDivision1D, ParametricSurface, SearchParameter};
@@ -50,7 +52,7 @@ use self::broadphase::{candidate_touching_pairs, HasBox};
 use super::classify::{classify_fragments, FragmentClassification};
 use super::split::{
     split_fragments, CoincidentOrientation, ContactEvent, FragmentMesh, FragmentOrigin, SolidRef,
-    StratumRef,
+    SplineTrace, StratumRef,
 };
 use super::sweep_lift::{
     classify_from_cells, fragment_provenance, sweep_face_stratum, windowed_sweep_face,
@@ -85,6 +87,22 @@ pub fn boolean(
     // SWEEP (decision 3, step 2): the certified contact events over every
     // cross-solid stratum pair, AABB-screened.
     let events = sweep_contact_events(a, b, INSERTION_TOL)?.value;
+    // SEAM-0/1 (BO-040): the spline sub-pipeline. A shell carrying a spline face
+    // is lifted on the PARALLEL spline record (never through a widened
+    // `BoundedStratum`) and its spline × spline face pairs are dispatched to the
+    // registered tracer directly, bypassing `contact()`'s canonical-only
+    // vocabulary. Splitting/classifying spline faces is BO-050/BO-060, so a
+    // traced spline pair answers its typed deferred envelope here; a mixed
+    // spline × analytic pair is explicitly out of this seam's scope and refuses
+    // typed.
+    match sweep_spline_contacts(a, b, INSERTION_TOL, budget) {
+        SplineSweepOutcome::Canonical => {}
+        SplineSweepOutcome::Traces(_) | SplineSweepOutcome::Mixed { .. } => {
+            return Err(unsupported());
+        }
+        SplineSweepOutcome::Unresolved { .. } => return Err(numerically_unresolved()),
+        SplineSweepOutcome::Refused(refusal) => return Err(refusal),
+    }
     // SPLIT (step 3).
     let mesh = split_fragments(shell_a, shell_b, &events, INSERTION_TOL)?.value;
     // CLASSIFY (step 4). A sweep-carrier shell is classified through the
@@ -187,8 +205,8 @@ pub(crate) fn sweep_contact_events(
     let mut budget = Budget::new(0, 0, 0);
     let shell_a = a.boundaries().first().ok_or_else(unsupported)?;
     let shell_b = b.boundaries().first().ok_or_else(unsupported)?;
-    let faces_a = lift_faces(SolidRef::A, shell_a, tol)?;
-    let faces_b = lift_faces(SolidRef::B, shell_b, tol)?;
+    let faces_a = lift_canonical_faces(SolidRef::A, shell_a, tol)?;
+    let faces_b = lift_canonical_faces(SolidRef::B, shell_b, tol)?;
     let edges_a = lift_edges(SolidRef::A, shell_a, tol)?;
     let edges_b = lift_edges(SolidRef::B, shell_b, tol)?;
     let mut events: Vec<ContactEvent> = Vec::new();
@@ -341,6 +359,31 @@ impl HasBox for LiftedFace {
 }
 
 impl HasBox for LiftedEdge {
+    fn lo(&self) -> Point3 {
+        self.aabb.lo
+    }
+    fn hi(&self) -> Point3 {
+        self.aabb.hi
+    }
+}
+
+/// One lifted spline face (SEAM-0, BO-040): the PARALLEL lift record for a face
+/// the canonical recognizer leaves `Unrecognized` but
+/// [`recognize_spline_surface`] admits. It carries the recognized spline
+/// carrier, the same face-provenance convention as a canonical [`LiftedFace`],
+/// and the face's screen AABB. The canonical `BoundedStratum` is deliberately
+/// not widened (contact/mod.rs refuses splines at that boundary by design); the
+/// spline faces ride this record into the SEAM-1 sub-pipeline.
+struct LiftedSplineFace {
+    /// The stratum provenance reference (the same face-index convention).
+    provenance: StratumRef,
+    /// The recognized spline carrier.
+    carrier: SplineFaceCarrier,
+    /// The 3-D AABB of the face's certified enclosure.
+    aabb: Aabb,
+}
+
+impl HasBox for LiftedSplineFace {
     fn lo(&self) -> Point3 {
         self.aabb.lo
     }
@@ -712,11 +755,19 @@ fn edge_aabb(edge: &Edge<Point3, Curve>, tol: f64) -> Aabb {
     aabb
 }
 
-/// Lifts every face of a shell to a bounded stratum, refusing a non-canonical
-/// carrier at the lift boundary (before `contact()` is ever reached). A sweep
-/// face lifts to `BoundedStratum::Sweep` (BIE-006), never the `Unrecognized`
-/// refusal.
-fn lift_faces(
+/// Lifts every CANONICAL face of a shell to a bounded stratum, refusing a
+/// non-canonical carrier at the lift boundary (before `contact()` is ever
+/// reached). A sweep face lifts to `BoundedStratum::Sweep` (BIE-006), never the
+/// `Unrecognized` refusal.
+///
+/// SEAM-0 (BO-040): a face the canonical recognizer leaves `Unrecognized` is
+/// branched to [`recognize_spline_surface`] before refusing. `Ok` is a spline
+/// face, diverted to the PARALLEL spline lift ([`lift_spline_faces`]) and NOT
+/// recorded as a canonical stratum here; `Err` is the recognizer's typed
+/// non-spline refusal, which still refuses the lift. The canonical record
+/// (`BoundedStratum`) is deliberately not widened (contact/mod.rs refuses
+/// splines at that boundary by design), so analytic pairs stay bit-unchanged.
+fn lift_canonical_faces(
     solid: SolidRef,
     shell: &Shell<Point3, Curve, Surface>,
     tol: f64,
@@ -738,7 +789,11 @@ fn lift_faces(
         }
         let witness = recognize_surface(&face.surface());
         if matches!(witness, CanonicalCarrierWitness::Unrecognized) {
-            return Err(non_canonical());
+            // SEAM-0: branch to the spline recognizer before refusing. `Ok` is a
+            // spline face (lifted on the parallel record, not here); `Err` is
+            // the lifted typed refusal the old lift returned.
+            recognize_spline_surface(&face.surface())?;
+            continue;
         }
         let Some((u_range, v_range)) = face_uv_box(face, tol) else {
             return Err(numerically_unresolved());
@@ -752,6 +807,170 @@ fn lift_faces(
         });
     }
     Ok(out)
+}
+
+/// SEAM-0 (BO-040): the PARALLEL spline lift. Every face the canonical
+/// recognizer leaves `Unrecognized` is passed to
+/// [`recognize_spline_surface`]; `Ok` records the recognized spline carrier
+/// (the same face-provenance convention as a canonical [`LiftedFace`]), `Err`
+/// propagates the recognizer's typed refusal. A canonical or sweep face is not
+/// a spline face and is skipped. The record feeds the SEAM-1 sub-pipeline
+/// directly, bypassing `contact()`'s canonical-only `BoundedStratum`.
+fn lift_spline_faces(
+    solid: SolidRef,
+    shell: &Shell<Point3, Curve, Surface>,
+    tol: f64,
+) -> Result<Vec<LiftedSplineFace>, Refusal> {
+    let mut out = Vec::new();
+    for (fi, face) in shell.face_iter().enumerate() {
+        if sweep_face_stratum(face).is_some() {
+            continue;
+        }
+        if !matches!(
+            recognize_surface(&face.surface()),
+            CanonicalCarrierWitness::Unrecognized
+        ) {
+            continue;
+        }
+        let carrier = recognize_spline_surface(&face.surface())?;
+        let aabb = face_enclosure(face, tol);
+        out.push(LiftedSplineFace {
+            provenance: StratumRef::Face { solid, index: fi },
+            carrier,
+            aabb,
+        });
+    }
+    Ok(out)
+}
+
+/// One traced spline × spline contact of the production sweep (SEAM-1): the two
+/// faces' stratum provenance and the intersection component's parameter-space
+/// trace on each side, mapped through the frozen adapters
+/// (`SplineTrace::from_component_a/b`).
+#[derive(Clone, Debug)]
+pub struct SplineContact {
+    /// The face-`a` provenance (the accepted stratum reference).
+    pub lhs: StratumRef,
+    /// The face-`b` provenance (the accepted stratum reference).
+    pub rhs: StratumRef,
+    /// The traced component's parameter polyline on face `a`.
+    pub trace_a: SplineTrace,
+    /// The traced component's parameter polyline on face `b`.
+    pub trace_b: SplineTrace,
+}
+
+/// The typed outcome of the SEAM-0/1 spline sub-pipeline over one shell pair.
+#[derive(Clone, Debug)]
+pub enum SplineSweepOutcome {
+    /// Neither shell carries a spline face: the canonical pipeline owns the
+    /// pair and its outcome is unchanged from the pre-seam path.
+    Canonical,
+    /// A spline face is present and every screened spline × spline pair traced.
+    /// The vector holds one [`SplineContact`] per traced component.
+    Traces(Vec<SplineContact>),
+    /// A spline face meets a canonical face on the other shell: a mixed
+    /// spline × analytic pair, explicitly out of this seam's scope. `site` names
+    /// where the seam refused it.
+    Mixed {
+        /// The named seam site.
+        site: &'static str,
+    },
+    /// The tracer answered `Unresolved`; the strings are its witness and site,
+    /// verbatim (the empty-registry baseline included).
+    Unresolved {
+        /// The tracer's witness, verbatim.
+        witness: String,
+        /// Where the tracer produced the unresolved verdict, verbatim.
+        location: String,
+    },
+    /// A landed evidence refusal, passed through verbatim.
+    Refused(Refusal),
+}
+
+/// The named site of the mixed spline × analytic refusal (L5).
+const MIXED_SPLINE_ANALYTIC_SITE: &str = "assemble::sweep_spline_contacts::mixed_spline_analytic";
+
+/// SEAM-0/SEAM-1 (BO-040): the production spline sub-pipeline.
+///
+/// Lifts both shells' spline faces on the PARALLEL record ([`lift_spline_faces`],
+/// SEAM-0), detects a spline face screened against a canonical face of the other
+/// shell (a mixed spline × analytic pair, refused typed), and screens the
+/// spline × spline face pairs with the same uniform-grid broadphase
+/// ([`candidate_touching_pairs`]) dispatching each directly to
+/// [`dispatch_spline_spline_ssi`] (SEAM-1) — bypassing `contact()`'s
+/// canonical-only `BoundedStratum` vocabulary. Every traced component maps to a
+/// per-side [`SplineTrace`] via the frozen adapters; a tracer `Unresolved` or
+/// `Refused` propagates typed with its witness. Neither shell carrying a spline
+/// face is [`SplineSweepOutcome::Canonical`] (the pre-seam path).
+pub fn sweep_spline_contacts(
+    a: &Solid<Point3, Curve, Surface>,
+    b: &Solid<Point3, Curve, Surface>,
+    tol: f64,
+    budget: &mut Budget,
+) -> SplineSweepOutcome {
+    let Some(shell_a) = a.boundaries().first() else {
+        return SplineSweepOutcome::Canonical;
+    };
+    let Some(shell_b) = b.boundaries().first() else {
+        return SplineSweepOutcome::Canonical;
+    };
+    let splines_a = match lift_spline_faces(SolidRef::A, shell_a, tol) {
+        Ok(faces) => faces,
+        Err(refusal) => return SplineSweepOutcome::Refused(refusal),
+    };
+    let splines_b = match lift_spline_faces(SolidRef::B, shell_b, tol) {
+        Ok(faces) => faces,
+        Err(refusal) => return SplineSweepOutcome::Refused(refusal),
+    };
+    if splines_a.is_empty() && splines_b.is_empty() {
+        return SplineSweepOutcome::Canonical;
+    }
+    // A spline face screened against a canonical face of the other shell is a
+    // mixed spline × analytic pair: out of scope, refused typed with the site.
+    let canonical_a = match lift_canonical_faces(SolidRef::A, shell_a, tol) {
+        Ok(faces) => faces,
+        Err(refusal) => return SplineSweepOutcome::Refused(refusal),
+    };
+    let canonical_b = match lift_canonical_faces(SolidRef::B, shell_b, tol) {
+        Ok(faces) => faces,
+        Err(refusal) => return SplineSweepOutcome::Refused(refusal),
+    };
+    let mixed = !candidate_touching_pairs(&splines_a, &canonical_b).is_empty()
+        || !candidate_touching_pairs(&splines_b, &canonical_a).is_empty();
+    if mixed {
+        return SplineSweepOutcome::Mixed {
+            site: MIXED_SPLINE_ANALYTIC_SITE,
+        };
+    }
+    // SEAM-1: dispatch every screened spline × spline face pair to the tracer.
+    let mut contacts: Vec<SplineContact> = Vec::new();
+    for (ia, ib) in candidate_touching_pairs(&splines_a, &splines_b) {
+        let Some(sa) = splines_a.get(ia) else {
+            continue;
+        };
+        let Some(sb) = splines_b.get(ib) else {
+            continue;
+        };
+        match dispatch_spline_spline_ssi(&sa.carrier, &sb.carrier, budget) {
+            SplinePairOutcome::Curves(components) => {
+                for component in &components {
+                    contacts.push(SplineContact {
+                        lhs: sa.provenance,
+                        rhs: sb.provenance,
+                        trace_a: SplineTrace::from_component_a(component),
+                        trace_b: SplineTrace::from_component_b(component),
+                    });
+                }
+            }
+            SplinePairOutcome::Unresolved { witness, location } => {
+                return SplineSweepOutcome::Unresolved { witness, location };
+            }
+            SplinePairOutcome::Refused(refusal) => {
+                return SplineSweepOutcome::Refused(refusal);
+            }
+        }
+    }
+    SplineSweepOutcome::Traces(contacts)
 }
 
 /// Lifts every edge of a shell at its FIRST occurrence by `EdgeID` across
@@ -2395,9 +2614,9 @@ mod tests {
     ) {
         let shell_a = a.boundaries().first().expect("A is single-shell");
         let shell_b = b.boundaries().first().expect("B is single-shell");
-        let faces_a = lift_faces(SolidRef::A, shell_a, TOL).expect("A faces lift");
+        let faces_a = lift_canonical_faces(SolidRef::A, shell_a, TOL).expect("A faces lift");
         let edges_a = lift_edges(SolidRef::A, shell_a, TOL).expect("A edges lift");
-        let faces_b = lift_faces(SolidRef::B, shell_b, TOL).expect("B faces lift");
+        let faces_b = lift_canonical_faces(SolidRef::B, shell_b, TOL).expect("B faces lift");
         let edges_b = lift_edges(SolidRef::B, shell_b, TOL).expect("B edges lift");
         let flat = flat_screen_pairs(&faces_a, &edges_a, &faces_b, &edges_b);
         let indexed = indexed_screen_pairs(&faces_a, &edges_a, &faces_b, &edges_b);
@@ -2479,9 +2698,9 @@ mod tests {
         // The flat loop admits the same (empty) pair set on the same lifts.
         let shell_a = a.boundaries().first().expect("A is single-shell");
         let shell_b = b.boundaries().first().expect("B is single-shell");
-        let faces_a = lift_faces(SolidRef::A, shell_a, TOL).expect("A faces lift");
+        let faces_a = lift_canonical_faces(SolidRef::A, shell_a, TOL).expect("A faces lift");
         let edges_a = lift_edges(SolidRef::A, shell_a, TOL).expect("A edges lift");
-        let faces_b = lift_faces(SolidRef::B, shell_b, TOL).expect("B faces lift");
+        let faces_b = lift_canonical_faces(SolidRef::B, shell_b, TOL).expect("B faces lift");
         let edges_b = lift_edges(SolidRef::B, shell_b, TOL).expect("B edges lift");
         let flat = flat_screen_pairs(&faces_a, &edges_a, &faces_b, &edges_b);
         let indexed = indexed_screen_pairs(&faces_a, &edges_a, &faces_b, &edges_b);
