@@ -1046,6 +1046,59 @@ LOCAL_GREEN held); 2 (BO-020 residue, LANDED) / 7 (LP-FLUX-CAND-1, DONE) / 8
   gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene). RAM/disk
   floors CLEAR.
 
+## [operator 2026-10-11T03:53Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); operator_runner alive (pid 24276); cargoq UP
+(`/ping` ok: queued 1, running true — the BO-010 landing check is the resident
+job); disk **27.6 GB free (ABOVE the 15 GB floor)**; RAM **~3.07 GB free (ABOVE
+the 3 GB floor, thin — one resident cargo check)**; HEAD **`5a3a4680`** on
+integration/kernel-bg (the main-session "overnight wave armed" commit; **BO-010
+merge `9f8626db` is now an ancestor**). AWAY_MODE active (newest grant **2026-10-11
+~01:00 local**: BO-010 landing fires on the detached verdict, then BO-110 ->
+BO-030 || BO-040 -> BO-050; FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS
+absent; MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: none (bookkeeping-only).** The main session already
+**MERGED BO-010** (`9f8626db`, an ancestor of HEAD); the registry flip + ledger
+row are gated on the detached landing verdict, which is **still running** at
+cycle end.
+
+Slots (re-verified): **2 BO-040 RUNNING** (WAITING_CARGO, pid 20772, base
+`5a3a4680`; worker wrote `bo040_lift_contact.rs` at 23:46 local -> alive and
+progressing, NOT disturbed); **5 BO-010 MERGED** (`9f8626db` ancestor) but the
+DONE flip held for the verdict; 3 (BC-SHIM-2A `99397b31`) / 6 (LP-AUDIT-DOOR-1
+`f7a74185`) ANCESTORS (landed); 0 BC-090 RESULT spec_gap; 1 LP-ADM-2E
+DONE-but-**SUSPENDED**; 10 BO-060 DONE (`0b53d72c` not ancestor) LOCAL_GREEN
+held; 4 TOPO-A12-ROLLE **SUPERSEDED** (pid 27412 gone); 7 (LP-FLUX-CAND-1 DONE) /
+8 (LP-MONO-BUDGET-1 WITHDRAWN) / 9 (LP-L3-SIGN-TEST DONE) IDLE-terminal.
+
+- BO-010 DETACHED LANDING CHECK: `loop/bo010_landing.ps1` (pid 40256) began 23:36
+  local; `cargo check -p truck123d --locked --all-targets` still compiling at
+  23:50 local (~14 min in; rustc active via cargoq). `loop/bo010_landing_verdict.txt`
+  **MISSING**; no `9f8626db` row in LEDGER. Per the AWAY order the flip +
+  re-census fire ONLY on a PASS verdict -> carried this cycle.
+- NO unblock (step 3): 2 BO-040 alive and progressing; no QUESTION, no APIError
+  402, no RESULT-less dead-with-work slot; 4/7/8/9 terminal.
+- REGISTRY (step 4): `check_registry` green (**648 good ids / 0 bad lines**).
+  `gen_packet --check` on the 6 frontier packets (BO-060/BC-090/BO-110/BO-030/
+  BO-040/BO-050) -> **all claims hold** (benign "path not yet created" WARNs
+  only; no anchor re-measure). `packet_lint` clean except BO-030/BO-050
+  TEST_PATH_OWNERSHIP WARNs, verified **read-only-context** -> no yaml edit.
+  Computed ALL BLOCKED rows with every `needs` DONE: **17** (16 LP-W1/W2/W3
+  CENSUS-CONSTRUCT + BG-CK-SPLINE-CENSUS), each carrying an **owner HOLD
+  (2026-09-19, census caps)** or **owner CANCELLED** note -> NO mechanical flip.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; workers
+  ~0/4**. Frontier dep-blocked: BO-110 <- BO-010 (not DONE); BO-030 <- BO-110;
+  BO-050 <- BO-040 (running); LP-GATE/SEED-DIAG chain rooted at LP-MONO-BUDGET-1
+  **WITHDRAWN**; BC-090 held pending re-author. No warm-build 101 / 0xc0000409.
+- ESCALATIONS (all CARRIED; one status change): BO-010 is now **MERGED
+  (`9f8626db`)** — no longer a merge-budget blocker; only the detached verdict +
+  re-census remain (highest leverage: unblocks BO-110 -> BO-030). BO-060 NOT
+  landable (two-tier LOCAL_GREEN); BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED;
+  RDEF-M4 needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED
+  (row-hygiene).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

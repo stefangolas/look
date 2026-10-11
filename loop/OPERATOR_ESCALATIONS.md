@@ -5842,3 +5842,15 @@ BO-030/040/050); BO-060 NOT landable (two-tier LOCAL_GREEN holds the DONE flip f
 the post-BO-050 real-pair sweep); BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED;
 RDEF-M4-NUMERIC-TIER needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-
 CANCELLED (row-hygiene). RAM/disk floors CLEAR.
+
+[operator 2026-10-11T03:53Z] NO NEW escalations this cycle. STATUS CHANGE (not a
+new defect): BO-010 is now MERGED (9f8626db, an ancestor of HEAD 5a3a4680) by the
+main session - it is NO LONGER a merge-budget blocker; only the DONE flip + ledger
+row + 120s re-census remain, and they fire on loop/bo010_landing_verdict.txt. The
+detached check (loop/bo010_landing.ps1, pid 40256) has run `cargo check -p truck123d
+--locked --all-targets` since 23:36 local and was STILL COMPILING at cycle end;
+verdict MISSING -> carried (do NOT half-land). All other defects unchanged: BO-060
+NOT landable (two-tier LOCAL_GREEN holds the DONE flip for the post-BO-050 real-pair
+sweep); BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4-NUMERIC-TIER
+needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene).
+RAM/disk floors CLEAR.
