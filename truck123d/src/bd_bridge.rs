@@ -11434,6 +11434,19 @@ fn located_refusal_to_refusal(refusal: &truck_epistemics::LocatedRefusal) -> Ref
 /// certified solver consumes (the theory statement's `P_i`).
 type Patch = crate::python::binding::VolumeRow;
 
+/// BO-030: the local patch 2-cycle of one carrier: the extracted row nets plus
+/// the structural provenance (`BoundaryRowProvenance`) the extractor already
+/// computes. The provenance is parallel to `rows` for the loft/member/prism
+/// family and empty for the analytic arms (box, cylinder, lathe) whose rows
+/// carry no shared-edge vocabulary (the stitcher interns those geometrically).
+#[derive(Debug, Clone)]
+pub(crate) struct LocalPatches {
+    /// The extracted row nets.
+    pub rows: Vec<Patch>,
+    /// The structural provenance, parallel to `rows` when present.
+    pub provenance: Vec<BoundaryRowProvenance>,
+}
+
 /// The typed stage of a `Swept x Swept` admission failure. The stage name is
 /// the measurement instrument; the cases are never collapsed. RDEF-M2 replaced
 /// the single `NonTransversalContact` stage with the (T)/(G) regime split: a
@@ -12475,7 +12488,9 @@ fn rational_loft_rows(
 /// loft/member/prism carriers whose sections are planar loops (the exact planar
 /// quad cap, the exact planar fan, or the exact rational rounded-section ruled
 /// loft); everything else refuses typed.
-fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmissionRefusal> {
+pub(crate) fn extract_local_patches(
+    solid: &SolidSpec,
+) -> Result<LocalPatches, SweptAdmissionRefusal> {
     match solid {
         SolidSpec::Box {
             length,
@@ -12483,10 +12498,13 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             height,
         } => {
             let (length, width, height) = (*length, *width, *height);
-            Ok(box_patch_rows(
-                [-length / 2.0, -width / 2.0, -height / 2.0],
-                [length / 2.0, width / 2.0, height / 2.0],
-            ))
+            Ok(LocalPatches {
+                rows: box_patch_rows(
+                    [-length / 2.0, -width / 2.0, -height / 2.0],
+                    [length / 2.0, width / 2.0, height / 2.0],
+                ),
+                provenance: Vec::new(),
+            })
         }
         SolidSpec::Loft { sections, closed } => {
             let has_conic = sections.iter().flatten().any(|edge| {
@@ -12500,13 +12518,18 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             match spline_loft_boundary_rows(sections) {
                 Ok(boundary) => {
                     let mut patches = boundary.rows;
+                    let mut provenance = boundary.provenance;
                     if !*closed {
                         let caps = boundary
                             .caps
                             .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
                         patches.extend(caps.rows);
+                        provenance.extend(caps.provenance);
                     }
-                    Ok(patches)
+                    Ok(LocalPatches {
+                        rows: patches,
+                        provenance,
+                    })
                 }
                 // WAVE-3-EXTRACTION-ARM: a rounded-section loft (the corpus
                 // `RectangleRounded` 4-line + 4-arc section) is outside the
@@ -12515,7 +12538,10 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
                 // landed typed refusal.
                 Err(_) if has_conic => {
                     look_trace("extract_local_patches: loft conic fallback");
-                    rational_loft_rows(sections, *closed)
+                    Ok(LocalPatches {
+                        rows: rational_loft_rows(sections, *closed)?,
+                        provenance: Vec::new(),
+                    })
                 }
                 Err(_) => Err(SweptAdmissionRefusal::ExtractionUnavailable),
             }
@@ -12530,8 +12556,12 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             if axis != "z" {
                 return Err(SweptAdmissionRefusal::ExtractionUnavailable);
             }
-            cylinder_local_patch_rows(*radius, *height)
-                .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)
+            let rows = cylinder_local_patch_rows(*radius, *height)
+                .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
+            Ok(LocalPatches {
+                rows,
+                provenance: Vec::new(),
+            })
         }
         // WAVE-3-EXTRACTION-ARM: the revolved spline-profile lathe's exact
         // rational tensor 2-cycle (the corner rows' `lathe * cylinder` cut).
@@ -12539,7 +12569,10 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             profile,
             arc_deg,
             start_deg,
-        } => lathe_patch_rows(profile, *arc_deg, *start_deg),
+        } => Ok(LocalPatches {
+            rows: lathe_patch_rows(profile, *arc_deg, *start_deg)?,
+            provenance: Vec::new(),
+        }),
 
         SolidSpec::Member {
             profile,
@@ -12557,11 +12590,16 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
             let boundary = spline_loft_boundary_rows(&sections)
                 .map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
             let mut patches = boundary.rows;
+            let mut provenance = boundary.provenance;
             let caps = boundary
                 .caps
                 .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
             patches.extend(caps.rows);
-            Ok(patches)
+            provenance.extend(caps.provenance);
+            Ok(LocalPatches {
+                rows: patches,
+                provenance,
+            })
         }
         // The corpus spline-profile extrude idiom (FHC-TRIM-EXTRUDE-ENVELOPE):
         // `bd.extrude(plane * make_face(bd.Spline(*pts, periodic=True)),
@@ -12633,10 +12671,11 @@ fn extract_local_patches(solid: &SolidSpec) -> Result<Vec<Patch>, SweptAdmission
                     amount: *amount,
                     both: *both,
                 })?;
-                for row in &mut hole_patches {
+                for row in &mut hole_patches.rows {
                     row.orientation = -row.orientation;
                 }
-                patches.extend(hole_patches);
+                patches.rows.extend(hole_patches.rows);
+                patches.provenance.extend(hole_patches.provenance);
             }
             Ok(patches)
         }
@@ -12681,7 +12720,7 @@ fn extract_patches_uncached(row: &TreeNode) -> Result<Vec<(Patch, i8)>, SweptAdm
     };
     let sign = placement_det_sign(part);
     let mut extracted = Vec::new();
-    for local in extract_local_patches(&part.solid)? {
+    for local in extract_local_patches(&part.solid)?.rows {
         validate_patch(&local)?;
         let mut placed = place_row(&local, part);
         if sign < 0 {
