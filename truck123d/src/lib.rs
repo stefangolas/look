@@ -51,6 +51,7 @@ mod glb_emit;
 mod marshal;
 mod python;
 mod spline_ssi;
+mod stitch;
 mod tables;
 
 #[cfg(test)]
@@ -78,6 +79,14 @@ pub use tables::{AmphoraTable, TeapotTable, WaterslideTable};
 pub use bo020_shim::{
     BoundaryEdgeId, CanonicalSolid, ResultFacts, ResultGeometry, StitchProvenance, StitchedSolid,
 };
+
+// BO-030: the operand stitcher (`L-stitch`): the extracted `SolidSpec` patch
+// rows + provenance become a closed truck-topology `StitchedSolid`, and the
+// first `boolean_op` call on the stitched pair (`L-boolean-op-call`). The
+// `SolidSpec`/`ProfileEdge` vocabulary is re-exported so the `bo030_stitch`
+// suite can build real mono-class carriers.
+pub use bd_bridge::{ProfileEdge, SolidSpec};
+pub use stitch::{StitchRefusal, TAU_COL, boolean_op_stitched, stitch_solid_spec};
 
 // BC-030: the spline x spline SSI seam surface. The frozen trait / vocabulary
 // live in `truck-evidence` (the sanctioned 2026-10-09 manifest edge); the
