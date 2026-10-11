@@ -5123,9 +5123,34 @@ def _operand_name(node, index):
     return f"operand_{index}"
 
 
+def _collect_booleans(node, sink):
+    """BO-010: append EVERY `{mode, a, b}` boolean op in a recorded node tree to
+    `sink`, in pre-order, descending into each operand so a boolean nested as an
+    operand is covered too. The fixture dump must see every boolean, not just the
+    first (`_find_first_boolean`'s shape, kept for the single-boolean callers)."""
+    if isinstance(node, dict):
+        boolean = node.get("boolean")
+        if isinstance(boolean, dict):
+            sink.append(boolean)
+            _collect_booleans(boolean.get("a"), sink)
+            _collect_booleans(boolean.get("b"), sink)
+            return
+        group = node.get("group")
+        if isinstance(group, list):
+            for child in group:
+                _collect_booleans(child, sink)
+    elif isinstance(node, list):
+        for child in node:
+            _collect_booleans(child, sink)
+
+
 def _dump_fixture_row(obj, stl_path, deflection=None):
     """Write the fixture dir for one successful row when LOOK_DUMP_FIXTURES is
-    set; return the recorded operand rows (or None when the flag is unset)."""
+    set; return the recorded operand rows (or None when the flag is unset).
+
+    BO-010: every boolean node contributes both operands, named `bool<i>_a` /
+    `bool<i>_b` by their pre-order index, so the census record carries the
+    operand hashes `not_built_check` compares for a multi-boolean row."""
     dump_dir = os.environ.get("LOOK_DUMP_FIXTURES")
     if not dump_dir:
         return None
@@ -5135,12 +5160,14 @@ def _dump_fixture_row(obj, stl_path, deflection=None):
     shutil.copyfile(stl_path, result_path)
     result_sha = _file_sha256(result_path)
     operands = []
-    boolean = _find_first_boolean(obj._node()) if ENGINE == "truck" else None
-    if boolean is not None:
-        for index, key in enumerate(("a", "b")):
-            operand_node = boolean.get(key)
-            name = _operand_name(operand_node, index)
-            file_name = f"operand_{index}_{name}.stl"
+    booleans = []
+    if ENGINE == "truck":
+        _collect_booleans(obj._node(), booleans)
+    for index, boolean in enumerate(booleans):
+        for suffix in ("a", "b"):
+            operand_node = boolean.get(suffix)
+            name = f"bool{index}_{suffix}"
+            file_name = f"{name}.stl"
             op_path = dump / "operands" / file_name
             try:
                 _T123D.bd_stl(json.dumps(operand_node), str(op_path), deflection)
