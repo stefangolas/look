@@ -2363,6 +2363,55 @@ worker** (BO-065).
   LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
   BG-CK-SPLINE-CENSUS row-hygiene.
 
+## [operator 2026-10-11T16:24Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 21488, `dispatch_heartbeat.ps1`); watchdog alive (pid 26428,
+`watchdog.py`); operator_runner alive (pid 13128, matches `loop/operator_runner.pid`); cargoq UP and
+now **IDLE** (`/ping` ok: **queued 0, running false**); disk **36.09 GB free (floor RESOLVED - trimmed;
+was 7.94 GB)**; RAM **4.4 GB free** (above the 3 GB floor); HEAD **`0d0ea938`** (cycle entry;
+integration/kernel-bg). AWAY_MODE active (newest grant 2026-10-11 ~09:15 local; FULL ADJUDICATION
+PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent; `.git/MERGE_HEAD` absent.
+
+**LANDED THIS CYCLE: none.**
+
+Slots: **2 BO-061 FINISHED** (RESULT `status: done` / `done_tier: GREEN` / commit **`a05faf01`** (base
+`8043d6da`), NOT an ancestor -> landable in principle, **carried/escalated**: byte-identity broken by
+the intervening `truck123d` commit `4bac51ea` (BO-066), and the merged-HEAD scoped check is ~32 min);
+**3 BO-065 FINISHED** (RESULT `status: done` / `done_tier: GREEN` / commit **`9a4c7610`** (base
+`e3f4f848`), NOT an ancestor -> merge CLEAN (`merge-tree --write-tree HEAD packet/BO-065` exit 0) but
+the same ~32-min merged-HEAD `cargo check -p truck123d --all-targets` (**1926 s** in its own slot) ->
+**carried/escalated**); 0 BC-090 FINISHED (RESULT **spec_gap** `93b34587` - held); 1 LP-ADM-2E
+FINISHED (RESULT done but row **SUSPENDED**); 5 BO-066 landed-residue; 6 LP-AUDIT-DOOR-1 LANDED
+(`f7a74185` ancestor); 4 DEAD (TOPO-A12-ROLLE row **SUPERSEDED**); 7/8/9 IDLE-terminal-residue. **0
+live workers.**
+
+- NO landing (step 2): BO-061 and BO-065 are the only non-ancestor FINISHED slots with a landable
+  DONE RESULT; **both merge CLEAN**; both are blocked only by the un-runnable-in-budget merged-HEAD
+  scoped check (`loop/cargoq/server.log`: **1916 s** and **1926 s** respectively for `cargo check -p
+  truck123d --locked --all-targets`), so **NOT half-landed** (BO-010 precedent). 0/1/10 held per
+  RESULT/row status; 6 already LANDED; BO-066 already merged. No skipped-commit residue (AWAY
+  extension not needed).
+- NO unblock (step 3): 0 live workers; slot 3 BO-065 finished at 12:11 (11 min old, not stalled); slot
+  4 SUPERSEDED; 5/7/8/9 terminal. No QUESTION, no APIError 402, no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (**656 good / 0 bad**). 657 rows: **DONE 494 / READY 87 /
+  BLOCKED 45** (SUPERSEDED 11 / SUSPENDED 7 / BOOKED 9 / WITHDRAWN 4). BLOCKED-with-all-needs-DONE =
+  **17 rows** (LP-CW1/LP-W2/LP-W3 census-constructs + BG-CK-SPLINE-CENSUS), each owner
+  **HELD/CANCELLED** -> **NO mechanical BLOCKED->READY flip**. Frontier `packet_lint` on
+  BO-061/062/063/064/065/066/070/080 -> **all clean**; nothing authored since `e3f4f848` -> no anchor
+  re-measure.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; ~0/4 (5 free)**. Frontier
+  dep-blocked: BO-062/064 <- BO-061 (unlanded); BO-063/070/080 <- BO-060 (two-tier held) + BO-061;
+  old LP frontier rooted at LP-MONO-BUDGET-1 **WITHDRAWN**. No warm-build failure (no exit 101 /
+  0xc0000409).
+- DISK (step 1): cargoq went **IDLE** this cycle; ran the documented `loop/trim_incremental.ps1`,
+  which trimmed `loop/target-shared/debug/incremental` (28.5 GB) -> **7.94 GB -> 36.09 GB free (floor
+  RESOLVED)**. No `%TEMP%/look-verify-baseline-*` leaks.
+- ESCALATIONS: **BO-061 + BO-065 both landable-pending-check** (clean merges; the ~32-min merged-HEAD
+  scoped check is the only blocker). BO-061 unblocks BO-062..BO-064 (and, with BO-060, BO-070/080);
+  BO-065 is the prism-conic extraction row. Carried: BO-060 two-tier LOCAL_GREEN; BC-090 SPEC_GAP;
+  LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS row-hygiene. **Disk floor now RESOLVED.**
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
