@@ -5854,3 +5854,25 @@ NOT landable (two-tier LOCAL_GREEN holds the DONE flip for the post-BO-050 real-
 sweep); BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4-NUMERIC-TIER
 needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene).
 RAM/disk floors CLEAR.
+
+[operator 2026-10-11T04:22Z] LANDED BO-010 (honest verdicts) - the detached landing
+verdict read PASS (loop/bo010_landing_verdict.txt: cargo check -p truck123d
+--locked --all-targets exit=0; bo010_honesty + bc076_wiring exit=0; fmt exit=0). The
+merge (9f8626db, worker c65cee91, base 688aea62) was already an ancestor (main
+session); this cycle did the bookkeeping (registry READY->DONE + landed note, LEDGER
+row with levels L-volume-demote=3/L-census-honest=3 fixture tier, claim released,
+commit 85d676a5) and WMI-detached the 120s re-census (pid 11480) per the AWAY order.
+- NEW-minor: the operator's `dispatch_ready --max-workers=4` CLAIMED and began
+  dispatching BO-110 (now unblocked by the BO-010 flip) but the harness shell cut the
+  call at its 120s limit mid-`run_packet`. Slot 3 is forked to packet/BO-110@85d676a5
+  with a dead worker.pid (38892) and a slot/pid-null claim; because `claim_live` is
+  false (pid null), the HEARTBEAT re-dispatches BO-110 on its next 600s cycle
+  (~00:21:38 local) - NO human action needed. Operator lesson: run dispatch_ready with
+  a >120s timeout (it blocks on run_packet's warm build).
+- RAM ~2.12 GB free - BELOW the 3 GB floor (cargoq admission gate owns this; not the
+  operator's to reclaim - kills worker language servers). Disk 23.6 GB, clear.
+- CARRIED unchanged: BO-060 NOT landable (two-tier LOCAL_GREEN holds the DONE flip
+  for the post-BO-050 real-pair integration sweep - do NOT merge on the bare status
+  field); BC-090 SPEC_GAP (slot 0 `93b34587`); LP-ADM-2E DONE-but-SUSPENDED;
+  RDEF-M4-NUMERIC-TIER + RDEF-M5-CORPUS-PREVALENCE needs-graph gap;
+  BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene).

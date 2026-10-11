@@ -1099,6 +1099,65 @@ held; 4 TOPO-A12-ROLLE **SUPERSEDED** (pid 27412 gone); 7 (LP-FLUX-CAND-1 DONE) 
   RDEF-M4 needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED
   (row-hygiene).
 
+## [operator 2026-10-11T04:22Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`; a transient
+second match was this session's own WMI query); watchdog alive (pid 33732,
+`watchdog.py`); operator_runner alive (pid 24276); cargoq UP (`/ping` ok: queued 0,
+running true); disk **23.6 GB free (ABOVE the 15 GB floor)**; RAM **~2.12 GB free
+(BELOW the 3 GB floor)**; HEAD **`85d676a5`** on integration/kernel-bg (this cycle:
+the BO-010 DONE filing). AWAY_MODE active (newest grant 2026-10-11 ~01:00 local:
+BO-010 landing on the detached verdict, then BO-110 -> BO-030 || BO-040 -> BO-050;
+FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: BO-010 (honest verdicts), merge `9f8626db`.** The detached
+landing verdict read **PASS** (`loop/bo010_landing_verdict.txt`: `cargo check -p
+truck123d --locked --all-targets` exit=0; `bo010_honesty` + `bc076_wiring` exit=0;
+`cargo fmt --all -- --check` exit=0). The main session had already MERGED the worker
+(`9f8626db`, worker `c65cee91`, base `688aea62`; both confirmed ancestors of HEAD),
+so this cycle only bookkept per the AWAY order: registry row BO-010 READY -> **DONE**
+(+ landed note), LEDGER row appended (verdict ACCEPTED; levels L-volume-demote=3,
+L-census-honest=3, fixture tier), RESULT already at `loop/results/BO-010.json`, the
+slot-5 wt RESULT removed, the dispatch claim released, commit `85d676a5`. Then
+WMI-detached the 120s re-census (`loop/bo010_recensus.ps1`, pid 11480; rows
+f1/monocoque/f1/airbox/f1/rear_wing, `--ceiling 120 --runs 2`, out
+`loop/results/BO-010-RUN-<row>.json`) - in the release-build phase at cycle end.
+
+Slots: **2 BO-040 RUNNING** (WAITING_CARGO, pid 20772; events 4 min old - alive and
+progressing, NOT disturbed); **3 BO-110 dispatch INCOMPLETE** (`dispatch_ready` forked
+the slot to `packet/BO-110@85d676a5` and wrote worker.pid 38892, but this operator's
+shell killed the dispatch at its 120s limit before `run_packet` launched the worker -
+38892 is dead; the claim carries slot/pid null so `claim_live` is false; the HEARTBEAT
+will re-dispatch BO-110 on its next 600s cycle, ~00:21:38 local); 0 BC-090 RESULT
+**spec_gap** (`93b34587`, carried); 1 LP-ADM-2E DONE but row **SUSPENDED** (done-when
+never ran, carried); 5 BO-010 IDLE (LANDED); 10 BO-060 DONE `0b53d72c` NOT ancestor -
+**NOT landable** (two-tier `done_tier: LOCAL_GREEN` holds the DONE flip for the
+post-BO-050 real-pair integration sweep); 3 (BC-SHIM-2A `99397b31`) / 6
+(LP-AUDIT-DOOR-1 `f7a74185`) ancestors (landed); 4 DEAD (TOPO-A12-ROLLE, row
+**SUPERSEDED**, pid 27412 gone); 7 (LP-FLUX-CAND-1 DONE) / 8 (LP-MONO-BUDGET-1
+WITHDRAWN) / 9 (LP-L3-SIGN-TEST DONE) IDLE-terminal.
+
+- UNBLOCK (step 3): none - slot 2 BO-040 alive and progressing; slot 4 SUPERSEDED;
+  7/8/9 terminal. No QUESTION, no APIError 402, no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (648 good ids / 0 bad lines).
+  `gen_packet --check` on BO-040 -> all claims hold (benign path-not-yet-created
+  WARNs). `packet_lint` clean except the documented read-only-context
+  TEST_PATH_OWNERSHIP WARNs (BO-030/BO-050) -> no yaml edit. BLOCKED-with-all-needs-
+  DONE scan: **42** rows, 40 carry an owner HOLD/BOOKED/CANCELLED/SUPERSEDED note ->
+  no mechanical flip; RDEF-M4/M5 carry no hold keyword but their real blocker (M0
+  TANGENCY-SYSTEM-FROM-DEFLATED / M4) is absent from `needs` -> needs-graph gap,
+  carried (semantic).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` **claimed and began dispatching
+  BO-110** (now unblocked by the BO-010 DONE flip); the operator shell cut it at 120s
+  mid-`run_packet` (see slot 3). The heartbeat (600s cadence, last 00:11:38) will
+  complete BO-110 on its next cycle. No warm-build 101 / 0xc0000409 observed.
+- ESCALATIONS: BO-060 NOT landable (two-tier LOCAL_GREEN); BC-090 SPEC_GAP;
+  LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS
+  BLOCKED-but-owner-CANCELLED (row-hygiene); **NEW-minor: the BO-110 dispatch was
+  interrupted by the operator shell's 120s limit - the heartbeat self-heals (~10 min),
+  but operator dispatches must use a >120s timeout**; **RAM ~2.12 GB BELOW the 3 GB
+  floor** (cargoq admission gate; not the operator's to reclaim).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
