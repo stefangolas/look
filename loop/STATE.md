@@ -2075,6 +2075,49 @@ gone); 7 IDLE (LP-FLUX-CAND-1 row DONE) / 8 IDLE (LP-MONO-BUDGET-1 row **WITHDRA
   authored chain BO-062..BO-070/080 in dependency order; BO-060 DONE flip on the real-pair sweep
   tier.
 
+## [operator 2026-10-11T14:04Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 21488, `dispatch_heartbeat.ps1`); watchdog alive (pid 26428,
+`watchdog.py`); operator_runner alive (pid 13128, `operator_runner.ps1`, matches
+`loop/operator_runner.pid`); cargoq UP (`/ping` ok: **queued 3, running true**); disk **8.72 GB
+free (BELOW the 15 GB floor - CARRIED; `loop/target-shared` 36.81 GB; cargoq BUSY so the trim was
+NOT run)**; RAM **~3.24 GB free (ABOVE the 3 GB floor)**; HEAD **`a1948a87`** on integration/kernel-bg
+(the 13:41Z operator bookkeeping commit; no new engine commit this cycle). AWAY_MODE active (newest
+grant 2026-10-11 ~09:15 local; FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent;
+MAIN_SESSION_ACTIVE absent; no staged merge (`.git/MERGE_HEAD` absent).
+
+**LANDED THIS CYCLE: none.** `merge-base --is-ancestor` re-run: BC-090 `93b34587` **NOT** ancestor
+(RESULT **spec_gap**); LP-ADM-2E `cac34831` **NOT** ancestor (RESULT **done** but row **SUSPENDED**,
+done-when cargo checks never ran); BO-060 `0b53d72c` **IS** ancestor (merge `373f30bb` also ancestor) -
+registry row stays **READY** per the two-tier rule (DONE flip waits for the real-pair sweep). Slot 6
+LP-AUDIT-DOOR-1 `f7a74185` + fixture `40911466` confirmed **ancestors of HEAD**. No skipped-commit
+residue.
+
+Slots: **0/1/6/10 FINISHED** (held per above); **2 BO-061 / 3 BO-065 / 5 BO-066 WAITING_CARGO** (live
+workers; slot 2 `events.jsonl` mtime 10:02 = active; 3/5 waiting on the cargoq backlog behind the RAM
+gate, not stalled); 4 DEAD (TOPO-A12-ROLLE row **SUPERSEDED**, pid gone); 7 IDLE (LP-FLUX-CAND-1
+row DONE) / 8 IDLE (LP-MONO-BUDGET-1 row **WITHDRAWN**) / 9 IDLE (LP-L3-SIGN-TEST row DONE)
+terminal-residue. **3 live workers** (heartbeat-dispatched).
+
+- NO unblock (step 3): no IDLE/DEAD-with-work slot; 2/3/5 WAITING_CARGO (not IDLE/DEAD). No
+  QUESTION, no APIError 402, no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (**656 good ids / 0 bad lines**; 657 rows, **45 BLOCKED /
+  88 READY**). Every BLOCKED row with all `needs` DONE/LANDED carries an explicit owner
+  HOLD/OWNER_BLOCKED/DEMOTED/"do NOT redispatch"/SUPERSEDED note -> **NO mechanical flip**.
+  `gen_packet --check` on the ten frontier packets (BO-060, BO-061..BO-066, BO-070, BO-080, BC-090)
+  -> **all checked claims hold** (benign path-not-yet-created WARNs only; no anchor re-measure).
+  `packet_lint` on the same -> **all clean** (BO-060 WARN TEST_PATH_OWNERSHIP = a legitimate in-place
+  test amendment, not fixable).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4 --dry-run` -> **dispatched 0; workers ~1/4**
+  (frontier dep-blocked: BO-062/BO-064 need BO-061 running; BO-063/BO-070/BO-080 need BO-060 held
+  two-tier; old LP frontier rooted at LP-MONO-BUDGET-1 **WITHDRAWN**). Dry-run only (heartbeat live -
+  no double-dispatch). No warm-build failure (no exit 101 / 0xc0000409).
+- ESCALATIONS: no new delta. Carried: **disk 8.72 GB free, BELOW the 15 GB floor** (`loop/target-shared`
+  36.81 GB; trim only when cargoq is idle - BUSY now); BO-060 two-tier LOCAL_GREEN; BC-090 SPEC_GAP;
+  LP-ADM-2E DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS row-hygiene. MAIN-SESSION CARRY: adjudicate BO-061/065/066 on landing, then the
+  authored chain BO-062..BO-070/080 in dependency order; BO-060 DONE flip on the real-pair sweep tier.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
