@@ -5756,3 +5756,25 @@ hold keyword). BOOKKEEPING NOTE: `gen_packet --check-all` exceeded a 4-min
 window this cycle (heavy per-packet anchor commands) and was killed; no anchor
 failure surfaced - a human should run it in a quiet window if a stale anchor is
 suspected.
+
+
+## 2026-10-11T01:31Z - BO-010 merge conflict vs landed BC-077 (MATERIALIZED)
+
+- What: BO-010 (slot 5) is FINISHED with RESULT status done (worker commit
+  c65cee91, base 688aea62) and is NOT an ancestor of HEAD, so it is a landing
+  candidate - but git merge-tree reports changed in both on
+  truck123d/src/bd_bridge.rs: the landed BC-077 (1cb4c868, merged 98f9bcd0)
+  added 337 lines to that file after BO-010's base; BO-010 writes the same file
+  (its honest-verdict demotion in tree_boolean_bracket).
+- Why an escalation, not a landing: resolving the bd_bridge.rs merge is a
+  semantic reconciliation (both touch tree_boolean_bracket / volume-refusal
+  mapping) - packet semantic judgment, outside the operator's authority even
+  under AWAY_MODE. Force-resolving could drop one side's demotion.
+- Start from: git merge-tree $(git merge-base HEAD packet/BO-010) HEAD
+  packet/BO-010; the BO-010 diff is git diff 688aea62 packet/BO-010 --
+  truck123d/src/bd_bridge.rs; the BC-077 diff is git log -p 688aea62..HEAD --
+  truck123d/src/bd_bridge.rs. Decide landing order (BO-010 then re-run BC-077
+  checks, or rebase BO-010 onto HEAD). BO-010 done-when test:
+  cargo test -p truck123d --locked --test bo010_honesty; RESULT at
+  loop/results/BO-010.json.
+- Also: BO-110 is gated on BO-010; BO-030/040/050 chain behind BO-110.

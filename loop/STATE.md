@@ -798,6 +798,51 @@ row **SUSPENDED**; done-when cargo checks never ran); 3 (BC-SHIM-2A
   (NOTED); LP-ADM-2E DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap
   (CARRIED).
 
+## [operator 2026-10-11T01:30Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); cargoq UP (`/ping` ok: queued 0, running
+false); disk **28.8 GB free (ABOVE the 15 GB floor)**; RAM **~3.7 GB free
+(ABOVE the 3 GB floor)**; HEAD **`2f2a2108`** on integration/kernel-bg. AWAY_MODE
+active (newest grant 2026-10-10 evening, FULL ADJUDICATION PRIVILEGES);
+IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: BO-020 (merge `55675326`, worker `3d9785a0`, base
+`688aea62`), filing commit `2f2a2108`.** Completed the merges the 20:49
+predecessor operator had staged and was killed (runner timeout 21:04) before
+committing: the merge of `packet/BO-020` was left in the index (`MERGE_HEAD` =
+3d9785a0, clean, no conflict markers). VERIFICATION BAR met at merged HEAD: the
+packet write-set files are BYTE-IDENTICAL to the worker's verified commit
+(`git diff --cached 3d9785a0 -- <write_set>` empty); merged-HEAD `cargo fmt --all
+-- --check` exit=0 and `cargo check -p truck123d --locked --all-targets` exit=0
+(cargoq, 1916s). RESULT filed `loop/results/BO-020.json`, wt copy removed, ledger
+row + registry DONE, claim released.
+
+Slots: **2 IDLE (BO-020, LANDED this cycle)**; 5 FINISHED (BO-010, RESULT
+**done** `c65cee91` NOT an ancestor - **NOT landable: its merge conflicts with the
+landed BC-077 `truck123d/src/bd_bridge.rs`** (`git merge-tree` = changed in both)
+-> ESCALATED, carried); 0 FINISHED (BC-090, RESULT **spec_gap** `93b34587` ->
+carried); 1 FINISHED (LP-ADM-2E DONE but row **SUSPENDED**, done-when never ran ->
+carried); 3 (BC-SHIM-2A `99397b31`) / 6 (LP-AUDIT-DOOR-1 `f7a74185`) ancestors
+(landed); 4 DEAD (TOPO-A12-ROLLE, row **SUPERSEDED**, pid 27412 gone); 7/8/9
+IDLE-terminal; 10 IDLE (BC-077 residue).
+
+- NO unblock: no slot IDLE/DEAD-with-work; 4/7/8/9 terminal (SUPERSEDED / DONE /
+  WITHDRAWN / DONE); slot 5 holds BO-010 (not stuck - blocked on adjudication). No
+  402 / no QUESTION.
+- REGISTRY (step 4): `check_registry` green (**648 good ids / 0 bad lines**). 17
+  BLOCKED rows have all `needs` DONE (the LP-CW1/W2/W3 census-construct batch +
+  BG-CK-SPLINE-CENSUS) and each carries an owner-HELD note -> NO mechanical
+  BLOCKED->READY flip.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4 --dry-run` -> **would
+  dispatch 1: BO-060 -> slot 10** (unblocked by the BO-020 landing). Not run for
+  real (heartbeat live - double-dispatch rule); the heartbeat will fork it.
+  BO-110 blocked on BO-010 (unlanded); BO-030/040/050 chained behind BO-110.
+- ESCALATIONS: **BO-010 merge conflict vs landed BC-077 bd_bridge.rs**
+  (MATERIALIZED - needs a hand reconcile); BC-090 SPEC_GAP (CARRIED); LP-ADM-2E
+  DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED). RAM/disk floors
+  CLEAR this cycle.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
