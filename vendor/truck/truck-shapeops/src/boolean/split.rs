@@ -231,6 +231,28 @@ pub fn split_fragments(
     events: &[ContactEvent],
     tol: f64,
 ) -> Outcome<FragmentMesh> {
+    // SEAM-2 (BO-050): the production dispatch. Analytic faces ride the landed
+    // engine unchanged; a caller that supplies the pair's `SplineTrace`s routes
+    // spline-origin faces through [`split_fragments_spline`].
+    split_fragments_spline(
+        shell_a,
+        shell_b,
+        &[],
+        events,
+        tol,
+        DEFAULT_SPLINE_TAU_REP,
+        DEFAULT_SPLINE_ARC_GAP,
+        &mut Budget::new(0, 0, 0),
+    )
+}
+
+/// The analytic-only splitter core (the pre-SEAM-2 body of [`split_fragments`]).
+fn split_fragments_core(
+    shell_a: &Shell<Point3, Curve, Surface>,
+    shell_b: &Shell<Point3, Curve, Surface>,
+    events: &[ContactEvent],
+    tol: f64,
+) -> Outcome<FragmentMesh> {
     let mut engine = SplitEngine::new(shell_a, shell_b, tol);
     engine.collect_events(events)?;
     engine.run(events)?;
@@ -3585,6 +3607,415 @@ pub fn trim_spline_face(
             Ok(vec![face_a, face_b])
         }
         _ => Err(unsupported_spline()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SEAM-2 (BO-050): the split adapter — trimmed spline faces become
+// classifier-ready fragments.
+// ---------------------------------------------------------------------------
+
+/// The default REP-CRV-001 representation tolerance for the analytic-only
+/// [`split_fragments`] entry (unused unless a spline face is routed).
+const DEFAULT_SPLINE_TAU_REP: f64 = 5.0e-2; // H-3: representation tolerance class
+/// The default self-separation gap for the analytic-only [`split_fragments`]
+/// entry (unused unless a spline face is routed).
+const DEFAULT_SPLINE_ARC_GAP: f64 = 5.0e-2; // H-3: self-separation gap class
+
+/// SEAM-2 (BO-050): the trace input for ONE spline-origin face of the pair.
+///
+/// `carrier` is the recognized spline carrier of the face
+/// (`recognize_spline_surface`, SEAM-0); `traces` are the pair's intersection
+/// curves in that carrier's parameter space (BO-040's per-side adapter
+/// `SplineTrace::from_component_a/b`).
+#[derive(Clone, Debug)]
+pub struct SplineFaceTrace {
+    /// Which solid the face belongs to.
+    pub solid: SolidRef,
+    /// The face index in the solid's shell (`shell.face_iter()` order).
+    pub face: usize,
+    /// The recognized spline carrier of the face.
+    pub carrier: SplineFaceCarrier,
+    /// The traced intersection curves in the carrier's parameter space.
+    pub traces: Vec<SplineTrace>,
+}
+
+/// SEAM-2 (BO-050): the production spline dispatch. Spline-origin faces are
+/// trimmed by BC-050's [`trim_spline_face`] and adapted to classifier-ready
+/// [`Fragment`]s (carrier → `Surface::BSplineSurface`, `SplineTrimEdge.world`
+/// → `Curve::BSplineCurve`, loops → `Wire`s with shared handles, the
+/// `uv_window`/`seam_pairs` contract honoured); analytic faces ride the landed
+/// [`split_fragments_core`] unchanged. The fabricated [`FragmentMesh`] carries
+/// the BO-020-pinned adjacency parity: `Flip` across trace arcs, `Same` along
+/// one solid's original edges. With an empty `spline_faces` the result is
+/// structurally identical to [`split_fragments`].
+pub fn split_fragments_spline(
+    shell_a: &Shell<Point3, Curve, Surface>,
+    shell_b: &Shell<Point3, Curve, Surface>,
+    spline_faces: &[SplineFaceTrace],
+    events: &[ContactEvent],
+    tol: f64,
+    tau_rep: f64,
+    arc_gap: f64,
+    budget: &mut Budget,
+) -> Outcome<FragmentMesh> {
+    if spline_faces.is_empty() {
+        return split_fragments_core(shell_a, shell_b, events, tol);
+    }
+    let base = split_fragments_core(shell_a, shell_b, events, tol)?.value;
+
+    // L2/L3: per parent face, run the spline trim and adapt the fragments. The
+    // adapter is per parent face, so the fragments of one face share their
+    // trace-arc edge instance (the adjacency the parity pin requires).
+    let mut converted: HashMap<(SolidRef, usize), Vec<Face<Point3, Curve, Surface>>> =
+        HashMap::default();
+    let mut trace_edges: HashSet<EdgeID<Curve>> = HashSet::default();
+    for sft in spline_faces {
+        let parent = shell_face_of(shell_a, shell_b, sft.solid, sft.face)?;
+        let trimmed = trim_spline_face(&sft.carrier, &sft.traces, tau_rep, arc_gap, budget)?;
+        let mut adapter = SplineFaceAdapter::new(&sft.carrier, tol, !parent.orientation());
+        let faces = adapter.convert(&trimmed);
+        trace_edges.extend(adapter.trace_edges.iter().copied());
+        converted
+            .entry((sft.solid, sft.face))
+            .or_default()
+            .extend(faces);
+    }
+
+    // L4: substitute the analytic base's single fragments for the spline
+    // parents by the converted fragments, preserving base order.
+    let mut fragments: Vec<Fragment> = Vec::new();
+    let mut origins: Vec<FragmentOrigin> = Vec::new();
+    let mut old_to_new: Vec<usize> = Vec::with_capacity(base.fragments.len());
+    let mut first_of: HashMap<(SolidRef, usize), usize> = HashMap::default();
+    for fragment in &base.fragments {
+        let (solid, parent) = match fragment.origin {
+            FragmentOrigin::A { parent } => (SolidRef::A, parent),
+            FragmentOrigin::B { parent } => (SolidRef::B, parent),
+        };
+        let Some(group) = converted.get(&(solid, parent)) else {
+            old_to_new.push(fragments.len());
+            fragments.push(fragment.clone());
+            origins.push(fragment.origin);
+            continue;
+        };
+        if let Some(&first) = first_of.get(&(solid, parent)) {
+            old_to_new.push(first);
+        } else {
+            let first = fragments.len();
+            first_of.insert((solid, parent), first);
+            for face in group {
+                fragments.push(Fragment {
+                    face: face.clone(),
+                    origin: fragment.origin,
+                });
+                origins.push(fragment.origin);
+            }
+            old_to_new.push(first);
+        }
+    }
+
+    let mut flip_edges = base_flip_edges(&base);
+    flip_edges.extend(trace_edges);
+    let adjacency = build_fabricated_adjacency(&fragments, &origins, &flip_edges);
+    let coincident = base
+        .coincident
+        .iter()
+        .map(|pair| CoincidentPair {
+            a: old_to_new.get(pair.a).copied().unwrap_or(0),
+            b: old_to_new.get(pair.b).copied().unwrap_or(0),
+            orientation: pair.orientation,
+        })
+        .collect();
+    let mesh = FragmentMesh {
+        fragments,
+        adjacency,
+        coincident,
+    };
+    Ok(Certified::new(mesh, split_certificate()))
+}
+
+/// The face of a solid's shell by index.
+fn shell_face_of<'a>(
+    shell_a: &'a Shell<Point3, Curve, Surface>,
+    shell_b: &'a Shell<Point3, Curve, Surface>,
+    solid: SolidRef,
+    face: usize,
+) -> Result<&'a Face<Point3, Curve, Surface>, Refusal> {
+    let shell = match solid {
+        SolidRef::A => shell_a,
+        SolidRef::B => shell_b,
+    };
+    shell.get(face).ok_or_else(unsupported)
+}
+
+/// The default (float) certificate the splitter attaches to its output.
+fn split_certificate() -> Certificate {
+    Certificate {
+        props: PropMap::new(),
+        method: Method::Float,
+        budget_left: Budget::new(0, 0, 0),
+        margin: Margin::UNBOUNDED,
+        modulus: Modulus::Unbounded,
+    }
+}
+
+/// The edge ids that carry a `Flip` adjacency in a mesh: the shared edge
+/// instance behind every existing `Flip` entry (the base's contact arcs).
+fn base_flip_edges(base: &FragmentMesh) -> HashSet<EdgeID<Curve>> {
+    let mut set = HashSet::default();
+    for adj in &base.adjacency {
+        if adj.parity != AdjacencyParity::Flip {
+            continue;
+        }
+        let (Some(a), Some(b)) = (base.fragments.get(adj.lhs), base.fragments.get(adj.rhs)) else {
+            continue;
+        };
+        let ids_b = collect_edge_ids(&b.face);
+        for id in collect_edge_ids(&a.face) {
+            if ids_b.contains(&id) {
+                set.insert(id);
+            }
+        }
+    }
+    set
+}
+
+/// The solid a fragment origin names.
+fn origin_solid(origin: FragmentOrigin) -> SolidRef {
+    match origin {
+        FragmentOrigin::A { .. } => SolidRef::A,
+        FragmentOrigin::B { .. } => SolidRef::B,
+    }
+}
+
+/// The same-solid adjacency entries over `fragments`: one per shared edge
+/// instance, `Flip` when the instance is a contact-introduced trace arc,
+/// `Same` along one solid's original edge (the BO-020 pin).
+fn build_fabricated_adjacency(
+    fragments: &[Fragment],
+    origins: &[FragmentOrigin],
+    flip_edges: &HashSet<EdgeID<Curve>>,
+) -> Vec<FragmentAdjacency> {
+    let ids: Vec<Vec<EdgeID<Curve>>> = fragments
+        .iter()
+        .map(|fragment| collect_edge_ids(&fragment.face))
+        .collect();
+    let mut adjacency = Vec::new();
+    for i in 0..fragments.len() {
+        for j in (i + 1)..fragments.len() {
+            let (Some(oi), Some(oj), Some(ids_i), Some(ids_j)) =
+                (origins.get(i), origins.get(j), ids.get(i), ids.get(j))
+            else {
+                continue;
+            };
+            if origin_solid(*oi) != origin_solid(*oj) {
+                continue;
+            }
+            for id in ids_i {
+                if ids_j.contains(id) {
+                    let parity = if flip_edges.contains(id) {
+                        AdjacencyParity::Flip
+                    } else {
+                        AdjacencyParity::Same
+                    };
+                    adjacency.push(FragmentAdjacency {
+                        lhs: i,
+                        rhs: j,
+                        parity,
+                    });
+                }
+            }
+        }
+    }
+    adjacency
+}
+
+/// One interned physical trim edge of a parent face's adapter.
+#[derive(Clone, Debug)]
+struct InternedTrimEdge {
+    /// The canonical (curve-parameter-0 forward) instance.
+    edge: Edge<Point3, Curve>,
+    /// The parameter-space node at the edge's absolute front.
+    front_uv: Point2,
+    /// The parameter-space node at the edge's absolute back.
+    back_uv: Point2,
+    /// Whether this edge is a contact-introduced trace arc (a `Flip` locus).
+    is_trace: bool,
+}
+
+/// SEAM-2 (BO-050): the `SplineTrimmedFace -> Face` adapter for ONE parent
+/// face. It interns the parameter nodes to SHARED `Vertex` handles and the
+/// trimmed coedges to SHARED `Edge` instances, so the fragments of one face
+/// share their trace-arc edge (the `Flip` adjacency the BO-020 pin requires),
+/// honouring the carrier's `uv_window` (the boundary tests) and the
+/// `seam_pairs` (FS §8 periodic doubling).
+struct SplineFaceAdapter {
+    /// The exact carrier's dehomogenized world surface.
+    surface: BSplineSurface<Point3>,
+    /// The carrier's active parameter rectangle.
+    rect: ((f64, f64), (f64, f64)),
+    /// The interned parameter nodes.
+    vertices: Vec<(Point2, Vertex<Point3>)>,
+    /// The interned physical edges.
+    edges: Vec<InternedTrimEdge>,
+    /// The edge ids of the trace arcs (the `Flip` parity set).
+    trace_edges: HashSet<EdgeID<Curve>>,
+    /// The insertion tolerance class (length).
+    tol: f64,
+    /// Whether the parent face is inverted (propagated to the fragments).
+    inverted: bool,
+}
+
+impl SplineFaceAdapter {
+    /// A fresh adapter for one parent face's carrier.
+    fn new(carrier: &SplineFaceCarrier, tol: f64, inverted: bool) -> Self {
+        Self {
+            surface: carrier.to_point_surface(),
+            rect: carrier.parameter_box(),
+            vertices: Vec::new(),
+            edges: Vec::new(),
+            trace_edges: HashSet::default(),
+            tol,
+            inverted,
+        }
+    }
+
+    /// The shared vertex handle for a parameter node, created on first use.
+    fn vertex_at(&mut self, uv: Point2) -> Vertex<Point3> {
+        if let Some((_, vertex)) = self.vertices.iter().find(|(p, _)| spline_same_pt(*p, uv)) {
+            return vertex.clone();
+        }
+        let vertex = Vertex::new(self.surface.subs(uv.x, uv.y));
+        self.vertices.push((uv, vertex.clone()));
+        vertex
+    }
+
+    /// Whether a parameter point lies on the carrier's `uv_window` boundary.
+    fn on_window_boundary(&self, p: Point2) -> bool {
+        let ((u0, u1), (v0, v1)) = self.rect;
+        (p.x - u0).abs() <= SPLINE_PARAM_TOL // H-3: dimensionless parameter test
+            || (p.x - u1).abs() <= SPLINE_PARAM_TOL // H-3: dimensionless parameter test
+            || (p.y - v0).abs() <= SPLINE_PARAM_TOL // H-3: dimensionless parameter test
+            || (p.y - v1).abs() <= SPLINE_PARAM_TOL // H-3: dimensionless parameter test
+    }
+
+    /// The interned physical edge whose unordered node pair matches, if any.
+    fn find_edge(&self, a: Point2, b: Point2) -> Option<usize> {
+        self.edges.iter().position(|ie| {
+            (spline_same_pt(ie.front_uv, a) && spline_same_pt(ie.back_uv, b))
+                || (spline_same_pt(ie.front_uv, b) && spline_same_pt(ie.back_uv, a))
+        })
+    }
+
+    /// Interns one trimmed edge use to a SHARED instance, oriented for its
+    /// traversal.
+    fn use_edge(&mut self, e: &SplineTrimEdge) -> Edge<Point3, Curve> {
+        let uv0 = e.uv.first().copied().unwrap_or(Point2::new(0.0, 0.0));
+        let uv1 = e.uv.last().copied().unwrap_or(uv0);
+        // The emitted world curve runs from its parameter 0 to 1; anchor its
+        // absolute front to whichever traced node sits at parameter 0.
+        let world_front = e.world.subs(0.0);
+        let front_first = near_pt(world_front, self.surface.subs(uv0.x, uv0.y), self.tol);
+        let (front_uv, back_uv) = if front_first { (uv0, uv1) } else { (uv1, uv0) };
+        // The canonical instance is anchored at the world curve's front; the
+        // USE is forward only when its traversal starts at that node.
+        let traverse_forward = spline_same_pt(uv0, front_uv);
+        let is_trace = !self.on_window_boundary(edge_uv_mid(e));
+        if let Some(idx) = self.find_edge(front_uv, back_uv) {
+            let found = self.edges.get(idx).map(|ie| (ie.edge.clone(), ie.is_trace));
+            if let Some((edge, trace)) = found {
+                if trace {
+                    self.trace_edges.insert(edge.id());
+                }
+                return if traverse_forward {
+                    edge
+                } else {
+                    edge.inverse()
+                };
+            }
+        }
+        let front = self.vertex_at(front_uv);
+        let back = self.vertex_at(back_uv);
+        let edge = Edge::new_unchecked(&front, &back, Curve::BSplineCurve(e.world.clone()));
+        if is_trace {
+            self.trace_edges.insert(edge.id());
+        }
+        self.edges.push(InternedTrimEdge {
+            edge: edge.clone(),
+            front_uv,
+            back_uv,
+            is_trace,
+        });
+        if traverse_forward {
+            edge
+        } else {
+            edge.inverse()
+        }
+    }
+
+    /// Adapts every fragment of one parent face to a `Face`, sharing the
+    /// interned handles.
+    fn convert(&mut self, faces: &[SplineTrimmedFace]) -> Vec<Face<Point3, Curve, Surface>> {
+        let mut out = Vec::new();
+        for tf in faces {
+            let surface = Surface::BSplineSurface(tf.carrier.clone());
+            let mut loop_edges: Vec<Vec<Edge<Point3, Curve>>> = Vec::new();
+            for lp in &tf.loops {
+                let mut edges = Vec::new();
+                for e in &lp.edges {
+                    edges.push(self.use_edge(e));
+                }
+                loop_edges.push(edges);
+            }
+            // FS §8: a periodic carrier's seam coedge appears twice; share the
+            // instance so the seam is one physical edge.
+            if !tf.seam_pairs.is_empty() {
+                for (first, second) in &tf.seam_pairs {
+                    let a = flat_edge(&loop_edges, *first).cloned();
+                    let b = flat_edge(&loop_edges, *second).cloned();
+                    if let (Some(a), Some(b)) = (a, b) {
+                        let replacement = if a.orientation() == b.orientation() {
+                            a.inverse()
+                        } else {
+                            a
+                        };
+                        set_flat_edge(&mut loop_edges, *second, replacement);
+                    }
+                }
+            }
+            let wires: Vec<Wire<Point3, Curve>> = loop_edges.into_iter().map(Wire::from).collect();
+            let mut face = Face::new_unchecked(wires, surface);
+            if self.inverted {
+                face.invert();
+            }
+            out.push(face);
+        }
+        out
+    }
+}
+
+/// The edge at a flattened loop-then-edge index.
+fn flat_edge(loops: &[Vec<Edge<Point3, Curve>>], mut k: usize) -> Option<&Edge<Point3, Curve>> {
+    for l in loops {
+        if k < l.len() {
+            return l.get(k);
+        }
+        k -= l.len();
+    }
+    None
+}
+
+/// Replaces the edge at a flattened loop-then-edge index.
+fn set_flat_edge(loops: &mut [Vec<Edge<Point3, Curve>>], mut k: usize, edge: Edge<Point3, Curve>) {
+    for l in loops.iter_mut() {
+        if k < l.len() {
+            if let Some(slot) = l.get_mut(k) {
+                *slot = edge;
+            }
+            return;
+        }
+        k -= l.len();
     }
 }
 
