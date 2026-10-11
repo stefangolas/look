@@ -8301,6 +8301,10 @@ thread_local! {
     /// kernel closure, so a thread-local is the call's own counter).
     static FACTS_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PATCH_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// BO-065: the per-call count of prism conic-ring extractions that took the
+    /// rational loft fallback instead of the exact polynomial span arm. Additive
+    /// diagnostics only: it never influences any measured fact or artifact.
+    static PRISM_CONIC_FALLBACKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// MEM-2 per-subtree memo reuses (judgement 3).
     static BRACKET_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static COUNT_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -8407,6 +8411,7 @@ struct CoSupportDetail {
 fn reset_cache_counters() {
     FACTS_CACHE_HITS.with(|cell| cell.set(0));
     PATCH_CACHE_HITS.with(|cell| cell.set(0));
+    PRISM_CONIC_FALLBACKS.with(|cell| cell.set(0));
     BRACKET_CACHE_HITS.with(|cell| cell.set(0));
     COUNT_CACHE_HITS.with(|cell| cell.set(0));
     self::membership::reset_cache_stats();
@@ -8699,6 +8704,21 @@ fn facts_cache_hit_count() -> u64 {
 
 fn patch_cache_hit_count() -> u64 {
     PATCH_CACHE_HITS.with(std::cell::Cell::get)
+}
+
+/// BO-065 (`L-prism-conic`): the number of prism conic-ring extractions the
+/// current thread routed through the rational loft fallback. The observable of
+/// the routing fix: a plain polygon prism never increments it.
+#[allow(dead_code)]
+pub fn prism_conic_fallbacks() -> u64 {
+    PRISM_CONIC_FALLBACKS.with(std::cell::Cell::get)
+}
+
+/// BO-065: resets the current thread's prism conic-fallback counter (tests and
+/// reuse).
+#[allow(dead_code)]
+pub fn reset_prism_conic_fallbacks() {
+    PRISM_CONIC_FALLBACKS.with(|cell| cell.set(0));
 }
 
 fn bracket_cache_hit_count() -> u64 {
@@ -12482,6 +12502,66 @@ fn rational_loft_rows(
     Ok(rows)
 }
 
+/// BO-065 (`L-prism-conic`): whether a recorded prism ring carries a conic
+/// edge. A line+conic ring (the corpus `RectangleRounded` four-line + four-arc
+/// section) is outside the polynomial span vocabulary `spline_loop_spans`
+/// consumes, so `spline_prism_sections` refuses it; the prism arms then re-route
+/// the exact rational ruled 2-cycle.
+fn ring_has_conic(profile: &[ProfileEdge]) -> bool {
+    profile.iter().any(|edge| {
+        matches!(
+            edge,
+            ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. } | ProfileEdge::Arc { .. }
+        )
+    })
+}
+
+/// BO-065 (`L-prism-conic`): the exact rational tensor-Bernstein 2-cycle of a
+/// straight prism whose boundary ring carries conic edges. The prism is exactly
+/// the two-station loft between its ring and the ring translated along the
+/// loop-plane normal (the same sections `spline_prism_sections` builds for the
+/// polynomial arm), so this re-dispatches through the Loft arm's proven rational
+/// fallback `rational_loft_rows` -- no new extraction math. The normal is the
+/// chord-polygon area-vector direction of the recorded ring (a planar loop's
+/// chord normal is the exact plane normal); the ring is never re-approximated.
+fn rational_prism_rows(
+    ring: &[ProfileEdge],
+    amount: f64,
+    both: bool,
+) -> Result<Vec<Patch>, SweptAdmissionRefusal> {
+    if !amount.is_finite() || amount == 0.0 {
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let mut segments: Vec<RationalSegment> = Vec::new();
+    for edge in ring {
+        segments.extend(profile_edge_segments(edge)?);
+    }
+    if segments.is_empty() || segments.iter().any(|s| !s.is_valid()) {
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let area_vec = loop_area_vector(&segments);
+    let area = v3_norm(area_vec);
+    if !area.is_finite() || area <= 0.0 {
+        return Err(SweptAdmissionRefusal::ExtractionUnavailable);
+    }
+    let normal = [area_vec[0] / area, area_vec[1] / area, area_vec[2] / area];
+    let (t_lo, t_hi) = if both {
+        (-amount.abs(), amount.abs())
+    } else if amount > 0.0 {
+        (0.0, amount)
+    } else {
+        (amount, 0.0)
+    };
+    let section = |t: f64| -> Result<Vec<ProfileEdge>, SweptAdmissionRefusal> {
+        ring.iter()
+            .map(|edge| offset_profile_edge(edge, normal, t))
+            .collect::<Option<Vec<ProfileEdge>>>()
+            .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)
+    };
+    let sections = vec![section(t_lo)?, section(t_hi)?];
+    rational_loft_rows(&sections, false)
+}
+
 /// The local tensor-Bernstein patch 2-cycle of one landed solid carrier. The
 /// extracted vocabulary is the exact one: axis-aligned boxes, the canonical
 /// z-cylinder's rational cycle, the revolved spline-profile lathe, and the
@@ -12640,14 +12720,28 @@ pub(crate) fn extract_local_patches(
             profile,
             amount,
             both,
-        } => {
-            let sections = spline_prism_sections(profile, *amount, *both)
-                .ok_or(SweptAdmissionRefusal::ExtractionUnavailable)?;
-            extract_local_patches(&SolidSpec::Loft {
+        } => match spline_prism_sections(profile, *amount, *both) {
+            Some(sections) => extract_local_patches(&SolidSpec::Loft {
                 sections,
                 closed: false,
-            })
-        }
+            }),
+            // BO-065 (`L-prism-conic`): a line+conic ring is outside the
+            // polynomial span vocabulary, so the exact-span arm refuses at the
+            // `spline_loop_spans` conic guard. The prism is still the exact
+            // two-station loft between its ring and the ring's normal offset:
+            // re-dispatch through the Loft arm's rational fallback with the
+            // ring's recorded geometry. The guard itself is unchanged (its
+            // refusal is correct for the spline-span path).
+            None if ring_has_conic(profile) => {
+                PRISM_CONIC_FALLBACKS.with(|cell| cell.set(cell.get().saturating_add(1)));
+                look_trace("extract_local_patches: prism conic fallback");
+                Ok(LocalPatches {
+                    rows: rational_prism_rows(profile, *amount, *both)?,
+                    provenance: Vec::new(),
+                })
+            }
+            None => Err(SweptAdmissionRefusal::ExtractionUnavailable),
+        },
         // A multi-contour section prism is the outer prism boundary plus each
         // hole prism boundary reversed (the inclusion-exclusion of the
         // boundary 2-cycles). The landed `prism_section_rings` validated the
@@ -12761,7 +12855,10 @@ fn funnel_pair_options(boolean: &BooleanNode) -> membership::BooleanVolumeOption
 /// dead end. The regime dichotomy (Lemma D) splits it into (T)/(G); a (G) pair
 /// runs the tangential sandwich volume rule (Lemma S) and returns a certified
 /// bracket or one of the named regime/sandwich refusals.
-fn admit_swept_pair(
+/// BO-065: `pub(crate)` so the prism-conic integration suite (which compiles
+/// this module tree directly) can drive the landed funnel entry and read its
+/// certified bracket.
+pub(crate) fn admit_swept_pair(
     boolean: &BooleanNode,
 ) -> Result<membership::BooleanVolumeCertificate, SweptAdmissionRefusal> {
     // MEM-3 (judgement 1): the carrier-class envelope consult runs BEFORE any
