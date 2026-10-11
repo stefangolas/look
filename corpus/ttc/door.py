@@ -5434,6 +5434,13 @@ def main() -> int:
             _truck_export_stl(obj, stl_path, deflection)
             if glb_path:
                 _truck_export_glb(obj, glb_path, deflection)
+            # BO-070 fixture path (LOOK_DUMP_NODES=<path>): the returned
+            # object's recorded node JSON, for real-geometry cargo
+            # fixtures (rule 7). Additive, truck engine only, env-gated.
+            dump_nodes = os.environ.get("LOOK_DUMP_NODES")
+            if dump_nodes:
+                with open(dump_nodes, "w", encoding="utf-8") as fh:
+                    json.dump(obj._node(), fh, indent=1)
         else:
             import build123d as bd
 

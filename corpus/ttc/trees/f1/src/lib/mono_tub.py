@@ -749,3 +749,21 @@ def build_tub_bodies():
         surfaces.styled(hoop.clean(), "roll_structure", spec.CARBON),
     ]
 
+
+
+def build_tub_operands():
+    """Fixture entry (BO-070 sweep): the tub's two boolean operands, built
+    and returned WITHOUT the cut. Same construction as _tub_solid's skin
+    and cavity, minus the boolean. Lets the door export and dump the
+    operand node JSONs for the stitcher's real tier."""
+    xs = [
+        X_FRONT + (X_REAR - X_FRONT) * k / (N_STATIONS - 1)
+        for k in range(N_STATIONS)
+    ]
+    faces = []
+    for x in xs:
+        pts = _half_pts(x)
+        _check_outline(x, pts)
+        faces.append(surfaces.half_section_face(x, pts))
+    skin = surfaces.body_loft(faces)
+    return [skin, _cavity()]
