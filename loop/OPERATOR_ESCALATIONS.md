@@ -6430,3 +6430,24 @@ MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS row-hygiene.
 (loop/AWAY_MODE +1 line, loop/ORCHESTRATOR.md + section 9, opencode.json +1, loop/RUNNER_DISABLED
 deletion, cargoq logs, two probe_out fixtures) persist uncommitted - not the operator's to commit, left
 intact.
+
+[operator 2026-10-11T21:05Z] CARRY (no change from 20:42Z): BO-061 + BO-065 are both
+landable-pending-check. (1) BO-061 (slot 2; RESULT done/GREEN; commit a05faf01, base 8043d6da;
+git merge-tree --write-tree HEAD packet/BO-061 exit 0, clean tree f1fa5b4f; writes
+truck123d/src/bd_bridge.rs + tests/bo061_probe_policy.rs; pins bo010_honesty / bc076_wiring /
+bo110_cover_perf). (2) BO-065 (slot 3; RESULT done/GREEN; commit 9a4c7610, base e3f4f848; merge-tree exit
+0, clean tree 0128258c; writes truck123d/src/bd_bridge.rs + tests/bo065_prism_conic.rs; pin bo030_stitch).
+BOTH blocked solely by the operator's own merged-HEAD scoped check (ORCHESTRATOR.md:654-659):
+loop/cargoq/server.log measures cargo check -p truck123d --locked --all-targets at 1916 s (BO-061) /
+1926 s (BO-065) ~32 min > the 12-min operator budget. The gate is NOT loosened. A longer-budget/main
+session command to start from: git merge --no-ff packet/BO-061, then BO-061's done-when scoped checks at
+merged HEAD, then file loop/results/BO-061.json + ledger row + registry DONE + release the dispatch claim
+(python -c "import sys; sys.path.insert(0,'loop'); import dispatch_ready as d; d.release_claim('BO-061')"),
+then BO-065 (packet/BO-065; checks bo065_prism_conic / bo030_stitch). BO-061/065 both edit bd_bridge.rs -
+land in series. BO-061 unblocks BO-062/063/064 (and, with BO-060, BO-070/080). Everything else CARRIED:
+BO-060 two-tier LOCAL_GREEN (DONE flip waits for the real-pair sweep); BC-090 SPEC_GAP; LP-ADM-2E
+DONE-but-SUSPENDED; BO-110 MEASURED-FALSIFIED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS
+row-hygiene. Disk 35.7 GB / RAM ~3.71 GB floors CLEAR; 0 live workers. NOTE (working tree): the
+uncommitted main-session artifacts (loop/AWAY_MODE +1 line, loop/ORCHESTRATOR.md + section 9, opencode.json
++1, loop/RUNNER_DISABLED deletion, cargoq logs, two probe_out fixtures) persist uncommitted - not the
+operator's to commit, left intact.
