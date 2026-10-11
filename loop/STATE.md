@@ -1158,6 +1158,93 @@ WITHDRAWN) / 9 (LP-L3-SIGN-TEST DONE) IDLE-terminal.
   but operator dispatches must use a >120s timeout**; **RAM ~2.12 GB BELOW the 3 GB
   floor** (cargoq admission gate; not the operator's to reclaim).
 
+## [operator 2026-10-11T04:43Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); operator_runner alive (pid 24276); cargoq UP
+(`/ping` ok: queued 1, running true); disk **23.2 GB free (ABOVE the 15 GB
+floor)**; RAM **~2.9 GB free (BELOW the 3 GB floor)**; HEAD **`f515a5fb`** on
+integration/kernel-bg; AWAY_MODE active (newest grant 2026-10-11 ~01:00 local;
+FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+**No landings this cycle.** Slots: **2 BO-040 RUNNING** (WAITING_CARGO, pid 20772;
+events 3 min old - alive and progressing, NOT disturbed); **3 BO-110 RUNNING**
+(WAITING_CARGO, pid 5656 - the heartbeat re-dispatched it per the 04:22Z note;
+events 12 min old). Terminal/landed: 0 BC-090 RESULT **spec_gap** (`93b34587`,
+carried); 1 LP-ADM-2E DONE but row **SUSPENDED** (done-when never ran); 5 BO-010
+IDLE (LANDED); 6 LP-AUDIT-DOOR-1 LANDED (ancestor); 4 DEAD (TOPO-A12-ROLLE row
+**SUPERSEDED**, pid gone); 7 LP-FLUX-CAND-1 DONE / 8 LP-MONO-BUDGET-1 WITHDRAWN /
+9 LP-L3-SIGN-TEST DONE IDLE-terminal; 10 BO-060 DONE `0b53d72c` NOT ancestor -
+**NOT landable** (two-tier `done_tier: LOCAL_GREEN` holds the DONE flip for the
+post-BO-050 real-pair integration sweep).
+
+- UNBLOCK (step 3): none - slots 2/3 alive and progressing; 4 SUPERSEDED; 7/8/9
+  terminal. No QUESTION, no APIError 402, no RESULT-less dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (648 good ids / 0 bad lines).
+  BLOCKED-with-all-needs-landed scan: **17** rows, ALL carry an owner
+  HOLD/BOOKED/CANCELLED/SUPERSEDED note -> no mechanical flip. `gen_packet --check`
+  on the 6-packet BO/BC frontier (BO-110/030/040/050/060, BC-090) -> all claims
+  hold (benign path-not-yet-created WARNs); `packet_lint` clean except the
+  documented read-only-context TEST_PATH_OWNERSHIP WARNs (BO-030/BO-050) -> no yaml
+  edit.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` (both `--dry-run` and live)
+  -> **dispatched 0**; frontier dep-blocked (BO-030 <- BO-110; BO-050 <- BO-040;
+  LP-GATE/SEED-DIAG chain rooted at LP-MONO-BUDGET-1 **WITHDRAWN**). No warm-build
+  101 / 0xc0000409. (Ran with a 300s timeout per the 04:22Z lesson; returned at
+  once.)
+- BO-010 120s re-census (detached 04:22Z) has produced verdicts: f1/monocoque
+  **ceiling**, f1/airbox **ceiling**, f1/rear_wing **refused**
+  (`loop/results/BO-010-RUN-*.json`) - the honest, non-fail-open read the BO-010
+  fix intends (a ceiling verdict is a valid read, not a regression). CARRIED for
+  the main session: archive the fixture operand JSONs the dump emits to
+  `truck123d/tests/fixtures/` (outside the operator's 3-file edit limit).
+- ESCALATIONS (all CARRIED, no new): BO-060 NOT landable (two-tier LOCAL_GREEN);
+  BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene); RAM ~2.9 GB below
+  the 3 GB floor (cargoq admission gate owns it).
+
+## [operator 2026-10-11T05:08Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); operator_runner alive (pid 24276); cargoq UP
+(`/ping` ok: queued 1, running true); disk **24.4 GB free (ABOVE the 15 GB
+floor)**; RAM **~2.83 GB free (BELOW the 3 GB floor)**; HEAD **`f515a5fb`** on
+integration/kernel-bg (unchanged - the 04:43Z operator block was written but not
+committed; this cycle's bookkeeping is the first operator commit since the 04:22Z
+`f515a5fb`). AWAY_MODE active (newest grant 2026-10-11 ~01:00 local; FULL
+ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+**No landings this cycle.** Slots: **2 BO-040 RUNNING** (WAITING_CARGO, pid 20772;
+events ~3 min old - alive, NOT disturbed); **3 BO-110 RUNNING** (WAITING_CARGO,
+pid 5656; events ~5 min old - alive). Terminal/landed: 0 BC-090 RESULT
+**spec_gap** (`93b34587`, carried); 1 LP-ADM-2E DONE but row **SUSPENDED**
+(done-when never ran); 5 BO-010 IDLE (LANDED `9f8626db`); 6 LP-AUDIT-DOOR-1
+LANDED (ancestor); 4 DEAD (TOPO-A12-ROLLE row **SUPERSEDED**, pid 27412 gone);
+7 LP-FLUX-CAND-1 DONE / 8 LP-MONO-BUDGET-1 WITHDRAWN / 9 LP-L3-SIGN-TEST DONE
+IDLE-terminal; 10 BO-060 DONE `0b53d72c` NOT ancestor - **NOT landable** (two-tier
+`done_tier: LOCAL_GREEN` holds the DONE flip for the post-BO-050 real-pair
+integration sweep).
+
+- UNBLOCK (step 3): none - slots 2/3 alive and progressing; 4 SUPERSEDED (pid
+  gone); 7/8/9 terminal. No QUESTION, no APIError 402, no RESULT-less
+  dead-with-work slot. No skipped-commit residue for the AWAY extension.
+- REGISTRY (step 4): `check_registry` green (648 good ids / 0 bad lines). 42
+  BLOCKED rows have all `needs` at DONE; each carries an owner HOLD/BOOKED/
+  CANCELLED/SUPERSEDED note (the keyword-less remainder is the carried RDEF-M4/M5
+  needs-graph gaps plus the parked/gated DEF rows) -> NO mechanical flip.
+  `gen_packet --check` on the 6-packet BO/BC frontier (BO-110/030/040/050/060,
+  BC-090) -> all claims hold (benign path-not-yet-created WARNs); `packet_lint`
+  clean except the documented read-only-context TEST_PATH_OWNERSHIP WARNs
+  (BO-030/BO-050) -> no yaml edit.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4 --dry-run` -> **dispatched 0**
+  (workers ~1/4); frontier dep-blocked (BO-030 <- BO-110; BO-050 <- BO-040;
+  LP-GATE/SEED-DIAG chain rooted at LP-MONO-BUDGET-1 **WITHDRAWN**). No warm-build
+  101 / 0xc0000409. Dry-run only (heartbeat live - double-dispatch rule).
+- ESCALATIONS (all CARRIED, no new): BO-060 NOT landable (two-tier LOCAL_GREEN);
+  BC-090 SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene); RAM ~2.83 GB below
+  the 3 GB floor (cargoq admission gate owns it).
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

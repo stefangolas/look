@@ -5876,3 +5876,28 @@ commit 85d676a5) and WMI-detached the 120s re-census (pid 11480) per the AWAY or
   field); BC-090 SPEC_GAP (slot 0 `93b34587`); LP-ADM-2E DONE-but-SUSPENDED;
   RDEF-M4-NUMERIC-TIER + RDEF-M5-CORPUS-PREVALENCE needs-graph gap;
   BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene).
+
+[operator 2026-10-11T04:43Z] NO NEW ESCALATIONS - carried state re-affirmed. Board
+steady: BO-040 + BO-110 both RUNNING (not landable yet); dispatch 0 (frontier
+dep-blocked); registry 648/0, frontier gen_packet/lint green. CARRY: BO-060 NOT
+landable (two-tier LOCAL_GREEN -> DONE flip waits for post-BO-050 sweep); BC-090
+SPEC_GAP (slot 0 93b34587); LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4-NUMERIC-TIER +
+RDEF-M5-CORPUS-PREVALENCE needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-
+CANCELLED. NEW-read (not an escalation, a valid honest verdict): the BO-010 120s
+re-census produced f1/monocoque ceiling, f1/airbox ceiling, f1/rear_wing refused
+(loop/results/BO-010-RUN-*.json) - the non-fail-open read BO-010 intends; a
+ceiling verdict is valid. MAIN-SESSION CARRY: archive the fixture operand JSONs the
+dump emits to truck123d/tests/fixtures/ (outside the operator's 3-file edit limit).
+RAM ~2.9 GB free - BELOW the 3 GB floor (cargoq admission gate owns it).
+
+[operator 2026-10-11T05:08Z] NO NEW ESCALATIONS. Board steady: BO-040 (slot 2) +
+BO-110 (slot 3) both RUNNING (WAITING_CARGO, alive); dispatch dry-run 0 (frontier
+dep-blocked); registry 648/0; 6-packet BO/BC frontier gen_packet/lint green. CARRY
+unchanged: BO-060 NOT landable (two-tier LOCAL_GREEN -> DONE flip waits for the
+post-BO-050 real-pair integration sweep; do NOT merge on the bare status field);
+BC-090 SPEC_GAP (slot 0 93b34587); LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4-NUMERIC-TIER
++ RDEF-M5-CORPUS-PREVALENCE needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-
+CANCELLED (row-hygiene). RAM ~2.83 GB free - BELOW the 3 GB floor (cargoq admission
+gate owns it); disk 24.4 GB clear. MAIN-SESSION CARRY (unchanged): archive the
+fixture operand JSONs the BO-010 dump emits to truck123d/tests/fixtures/ (outside
+the operator's 3-file edit limit).

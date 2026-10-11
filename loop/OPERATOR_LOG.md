@@ -17624,3 +17624,99 @@ BO-010 re-census; BO-110 dispatch begun but interrupted by the shell's 120s limi
   pid 24276; slot 2 BO-040 RUNNING; slot 3 BO-110 (heartbeat to re-dispatch);
   re-census pid 11480 building release.
 ================================================================
+[operator 2026-10-11T04:43Z] cycle - NO LANDINGS; board steady (BO-040 + BO-110
+both RUNNING); dispatch 0 (frontier dep-blocked); registry/lint/frontier green;
+BO-010 120s re-census landed ceiling/ceiling/refused
+================================================================
+1. HEALTH (step 1): heartbeat exactly 1 (pid 12580, dispatch_heartbeat.ps1; the
+   only other match was this session's own WMI query - NOT a duplicate); watchdog
+   alive (pid 33732, watchdog.py); operator_runner alive (pid 24276); cargoq UP
+   (/ping ok: queued 1, running true); disk 23.2 GB free (ABOVE the 15 GB floor);
+   RAM ~2.9 GB free (BELOW the 3 GB floor); HEAD f515a5fb on integration/kernel-bg.
+   AWAY_MODE present (newest grant 2026-10-11 ~01:00 local; FULL ADJUDICATION
+   PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+2. LANDING (step 2): NONE landable. slot 10 BO-060 RESULT `done` but two-tier
+   `done_tier: LOCAL_GREEN` - the DONE flip waits for the post-BO-050 real-pair
+   integration sweep (carried; do NOT merge on the bare status field). slot 1
+   LP-ADM-2E RESULT `done` but the registry row is SUSPENDED and its done-when
+   (cargo check/test/clippy) never ran -> not landable. slot 0 BC-090 `spec_gap`
+   (carried). slot 6 LP-AUDIT-DOOR-1 already LANDED (ancestor). No DONE RESULT with
+   unrun scoped checks remained; no merge performed.
+3. UNBLOCK (step 3): none. slot 2 BO-040 alive and progressing (pid 20772,
+   WAITING_CARGO, events 3 min old) - NOT disturbed. slot 3 BO-110 RUNNING
+   (pid 5656, WAITING_CARGO, re-dispatched by the heartbeat per the 04:22Z note;
+   events 12 min old) - NOT disturbed. slot 4 TOPO-A12-ROLLE DECEASED/SUPERSEDED
+   (pid 27412 gone). 7/8/9 terminal (DONE / WITHDRAWN / DONE). No QUESTION, no
+   APIError 402, no RESULT-less dead-with-work slot.
+4. REGISTRY (step 4): check_registry green (648 good ids / 0 bad lines).
+   gen_packet --check on the 6-packet BO/BC frontier (BO-110/BO-030/BO-040/
+   BO-050/BO-060/BC-090) ->   all claims hold (benign path-not-yet-created WARNs).
+   packet_lint: BO-110/BO-040/BO-060/BC-090 clean; BO-030/BO-050 carry only the
+   documented read-only-context TEST_PATH_OWNERSHIP WARNs -> no yaml edit.
+   BLOCKED-with-all-needs-landed scan: 17 rows (BG-CK-SPLINE-CENSUS + the LP-CW1/
+   LP-W2/LP-W3 CENSUS-CONSTRUCT wave), ALL carry an owner HOLD/CANCELLED/BOOKED
+   note -> no mechanical flip.
+5. DISPATCH (step 5): dispatch_ready --max-workers=4 --dry-run -> dispatched 0
+   (1 running, 5 free); the live run reproduced it. Frontier dep-blocked: BO-030
+   <- BO-110; BO-050 <- BO-040; LP-GATE-DIAG-1 <- LP-MONO-BUDGET-1 (WITHDRAWN);
+   the LP-SEED-DIAG chain below it. No warm-build 101 / 0xc0000409. Used a 300s
+   timeout (the 04:22Z lesson); the call returned immediately, no interruption.
+6. STATE (step 6): inserted the [operator 2026-10-11T04:43Z] status block above the
+   OUTCOME block; traps/history untouched.
+7. REPORT (step 7): this entry; ESCALATIONS appended (carried state re-affirmed;
+   the BO-010 re-census read + the fixture-archive carry; RAM below floor).
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees, AWAY_MODE,
+  IN_SESSION_EDITS, operator_runner, heartbeat, watchdog, janitor. No merge, no
+  ledger row, no registry flip, no claim change this cycle.
+- Leaving: HEAD f515a5fb (unchanged); heartbeat pid 12580 + watchdog pid 33732 +
+   operator_runner pid 24276; slot 2 BO-040 RUNNING; slot 3 BO-110 RUNNING.
+================================================================
+
+================================================================
+[operator 2026-10-11T05:08Z] cycle report
+Health: heartbeat exactly 1 (pid 12580, dispatch_heartbeat.ps1); watchdog alive
+(pid 33732, watchdog.py); operator_runner alive (pid 24276); cargoq UP (/ping ok:
+queued 1, running true); disk 24.4 GB free (>15 floor); RAM ~2.83 GB free (BELOW
+the 3 GB floor). AWAY_MODE active (FULL ADJUDICATION PRIVILEGES, newest grant
+2026-10-11 ~01:00); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent. BOARD:
+0 landed; 2 running workers (BO-040 s2, BO-110 s3); 0 blocked-on-operator.
+HEAD f515a5fb (unchanged; last operator commit 04:22Z - the 04:43Z block was left
+uncommitted; this cycle commits the bookkeeping).
+1. HEALTH (step 1): all green except RAM 2.83 GB < 3 GB floor (cargoq admission
+   gate owns it). Exactly one heartbeat (a transient 2nd match was this session's
+   own WMI query - NOT a duplicate); watchdog + operator_runner alive; cargoq UP;
+   disk clear.
+2. LAND (step 2): NO landing. Candidates: slot 0 BC-090 spec_gap (93b34587 not
+   ancestor); slot 1 LP-ADM-2E done but row SUSPENDED + done-when never ran
+   (cac34831 not ancestor); slot 10 BO-060 done but done_tier LOCAL_GREEN - the
+   two-tier rule holds the DONE flip for the post-BO-050 real-pair sweep
+   (0b53d72c not ancestor); slots 3 (BC-SHIM-2A 99397b31) / 6 (LP-AUDIT-DOOR-1
+   f7a74185) already ancestors. No skipped-commit residue; no
+   done_with_recorded_adaptation slot.
+3. UNBLOCK (step 3): none. Slots 2 BO-040 + 3 BO-110 alive (pids 20772/5656,
+   WAITING_CARGO, events fresh) - NOT disturbed. Slot 4 TOPO-A12-ROLLE SUPERSEDED
+   (pid 27412 gone); 7/8/9 terminal. No QUESTION, no 402, no RESULT-less
+   dead-with-work.
+4. REGISTRY (step 4): check_registry green (648 good ids / 0 bad lines). 42 BLOCKED
+   rows all-needs-DONE; all carry owner HOLD/BOOKED/CANCELLED/SUPERSEDED notes
+   (keyword-less remainder = carried RDEF-M4/M5 needs-graph gaps + parked/gated DEF
+   rows) -> no mechanical flip. gen_packet --check on the 6 BP/BC frontier
+   (BO-110/030/040/050/060, BC-090) -> all claims hold (benign path-not-yet-created
+   WARNs); packet_lint clean except the documented read-only-context
+   TEST_PATH_OWNERSHIP WARNs (BO-030/BO-050) -> no yaml edit.
+5. DISPATCH (step 5): dispatch_ready --max-workers=4 --dry-run -> dispatched 0
+   (workers ~1/4). Frontier dep-blocked (BO-030 <- BO-110; BO-050 <- BO-040; LP
+   chain rooted at LP-MONO-BUDGET-1 WITHDRAWN). No warm-build 101/0xc0000409.
+   Dry-run only (heartbeat live - double-dispatch rule).
+6. STATE (step 6): inserted the [operator 2026-10-11T05:08Z] volatile block above
+   the OUTCOME block; traps/history untouched.
+7. REPORT (step 7): this entry; escalations delta (none new).
+- Did NOT touch: vendor/**, corpus, packet semantics, slot worktrees, AWAY_MODE,
+  IN_SESSION_EDITS, operator_runner, heartbeat, watchdog, janitor. No merge, no
+  ledger row, no registry flip, no claim release.
+- ESCALATIONS: all CARRIED - BO-060 NOT landable (two-tier LOCAL_GREEN); BC-090
+  SPEC_GAP; LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4/M5 needs-graph gap;
+  BG-CK-SPLINE-CENSUS BLOCKED-but-CANCELLED; RAM below the 3 GB floor.
+- Leaving: HEAD f515a5fb + this bookkeeping commit; 2 running workers (BO-040 s2,
+  BO-110 s3); heartbeat pid 12580 + watchdog pid 33732 + operator_runner pid 24276.
+================================================================
