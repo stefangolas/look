@@ -5901,3 +5901,19 @@ CANCELLED (row-hygiene). RAM ~2.83 GB free - BELOW the 3 GB floor (cargoq admiss
 gate owns it); disk 24.4 GB clear. MAIN-SESSION CARRY (unchanged): archive the
 fixture operand JSONs the BO-010 dump emits to truck123d/tests/fixtures/ (outside
 the operator's 3-file edit limit).
+
+[operator 2026-10-11T05:30Z] NEW FINDING (carried, not a STOP): BO-110 landed with
+claim_verdict MEASURED-FALSIFIED - the membership fast-path wave-1 premise (>=30%
+cover-eval reduction / >=25% membership-wall drop) is FALSIFIED. The landed
+cover_tree_diag shows the flat cover stack already pruned on the same certificate
+class (0% reduction on the fixture), and the packet's own mono split puts
+is_clear_us=0.41s of the 55.3s membership wall against classify_point_us+
+cell_flux_us=24.45s. No verdict or bracket moved (soundness stop never triggered),
+so this is a valid recorded cost verdict, not a STOP. The M3 histograms
+(classify_attempt_hist, projected_survivor_hist) are the attribution instrument.
+HUMAN/MAIN-SESSION: aim the fast path at classify_point / cell_flux, not the cover;
+the post-BO-050 re-census reads cover_tree_diag + phase_wall_diag membership=.
+Also CARRIED (unchanged): BO-060 NOT landable (two-tier LOCAL_GREEN holds the DONE
+flip for the post-BO-050 real-pair integration sweep); BC-090 SPEC_GAP (slot 0
+93b34587); LP-ADM-2E DONE-but-SUSPENDED; RDEF-M4/M5 needs-graph gap;
+BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene).

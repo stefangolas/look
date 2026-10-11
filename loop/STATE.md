@@ -1245,6 +1245,73 @@ integration sweep).
   BG-CK-SPLINE-CENSUS BLOCKED-but-owner-CANCELLED (row-hygiene); RAM ~2.83 GB below
   the 3 GB floor (cargoq admission gate owns it).
 
+## [operator 2026-10-11T05:30Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); operator_runner alive (pid 24276); cargoq UP
+(`/ping` ok: queued 0, running false); disk **~24.7 GB free (ABOVE the 15 GB
+floor)**; RAM **~4.02 GB free (ABOVE the 3 GB floor)**; HEAD **`65c8c29e`** on
+integration/kernel-bg (this cycle: 2 merges + the DONE filing on top of the
+05:08Z operator commit `3691cf1e`). AWAY_MODE active (newest grant 2026-10-11
+~01:00 local; FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent;
+MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: BO-110 + BO-040 (both by byte-identity adjudication).**
+- **BO-110** (membership fast path wave 1 - instrument only): merge **`7957be44`**
+  (merge --no-ff; worker `a251146e`; base `f515a5fb`). RESULT `done` /
+  `claim_verdict: MEASURED-FALSIFIED` (the >=30% cover-eval / >=25% membership-wall
+  claim does NOT hold - a valid recorded cost-model verdict, NOT a STOP: soundness
+  `verdict_or_bracket_change: none`, cover + bracket bit-identity asserted). RESULT
+  worker-committed at `loop/results/BO-110.json`.
+- **BO-040** (lift + contact seams SEAM-0/1): merge **`104f94a0`** (merge --no-ff;
+  worker `d242932c`; base `5a3a4680`). Splines now enter shapeops' boolean
+  (`lift_canonical_faces` -> `recognize_spline_surface`; `sweep_spline_contacts`
+  dispatches spline x spline directly to the tracer on the production path; analytic
+  bit-unchanged). RESULT filed `loop/results/BO-040.json`.
+- **VERIFICATION BAR (both): met by BYTE-IDENTITY at merged HEAD.** No commit in
+  each packet's `base..HEAD` touched the packet's crate (`git log <base>..HEAD --
+  <crate>` empty), both `merge-tree --write-tree` clean (exit 0), and the merged
+  crate tree equals the worker's verified tree (`git diff HEAD packet/BO-110 --
+  truck123d` empty; `git diff HEAD packet/BO-040 -- vendor/truck/truck-shapeops`
+  empty) - so the worker's green gates (BO-110: bo110_cover_perf 91/91,
+  bc076_wiring 91/91, fmt/check/clippy; BO-040: bo040_lift_contact 4 passed, pins
+  bc050_trim/bc060_decision/bo020_shim, fmt/check/clippy; sole lib failure the
+  pre-existing `healing::tests::step_import` env fixture) hold on the exact bytes
+  now at HEAD. Ledger rows appended; registry BO-110/BO-040 READY -> **DONE**;
+  claims released; bookkeeping commit **`65c8c29e`**.
+
+Slots: **2 IDLE (BO-040 LANDED)**; **3 IDLE (BO-110 LANDED)**; 5 IDLE (BO-010
+LANDED `9f8626db`); 6 FINISHED (LP-AUDIT-DOOR-1 `f7a74185`, ancestor - landed);
+0 FINISHED (BC-090 RESULT **spec_gap** `93b34587` NOT ancestor - carried); 1
+FINISHED (LP-ADM-2E DONE `cac34831` NOT ancestor, row **SUSPENDED**, done-when
+never ran - carried); 10 FINISHED (BO-060 DONE `0b53d72c` NOT ancestor - **NOT
+landable**, two-tier `done_tier: LOCAL_GREEN` holds the DONE flip for the
+post-BO-050 real-pair integration sweep); 4 DEAD (TOPO-A12-ROLLE, row
+**SUPERSEDED**, pid 27412 gone); 7 (LP-FLUX-CAND-1 DONE) / 8 (LP-MONO-BUDGET-1
+WITHDRAWN) / 9 (LP-L3-SIGN-TEST DONE) IDLE-terminal.
+
+- NO unblock (step 3): no slot IDLE/DEAD-with-work; 4 SUPERSEDED; 2/3 landed this
+  cycle; 5/7/8/9 terminal. No QUESTION, no APIError 402, no RESULT-less
+  dead-with-work slot.
+- REGISTRY (step 4): `check_registry` green (**648 good ids / 0 bad lines**). No
+  mechanically BLOCKED->READY flip (BLOCKED-with-all-needs-DONE rows all carry an
+  owner HOLD/CANCELLED/SUSPENDED note, per prior cycles). BO-030/BO-050 were
+  already READY and are now dep-satisfied.
+- DISPATCH (step 5): `dispatch_ready --max-workers=4 --dry-run` -> plan **2:
+  BO-030 -> slot 2, BO-050 -> slot 3** (BO-030 now satisfied: needs BO-020+BO-110;
+  BO-050 now satisfied: needs BO-020+BO-040). Dry-run only (heartbeat live -
+  double-dispatch rule; NO claims/slot files created) - the heartbeat forks them
+  on its next 600s cycle. Remaining slot-assigned packets are the old LP frontier
+  rooted at LP-MONO-BUDGET-1 **WITHDRAWN**. No warm-build 101 / 0xc0000409.
+- ESCALATIONS: **BO-110 MEASURED-FALSIFIED** (NEW finding for the main session:
+  the membership fast-path wave-1 premise is falsified - `is_clear_us`=0.41s of
+  mono's 55.3s membership wall vs `classify_point_us`+`cell_flux_us`=24.45s; the
+  next fast path should aim at classify_point / cell_flux, M3's histograms are the
+  attribution instrument) - CARRIED to the post-BO-050 sweep, NOT a STOP; BO-060
+  NOT landable (two-tier LOCAL_GREEN); BC-090 SPEC_GAP; LP-ADM-2E
+  DONE-but-SUSPENDED; RDEF-M4/M5 needs-graph gap; BG-CK-SPLINE-CENSUS
+  BLOCKED-but-owner-CANCELLED (row-hygiene). RAM/disk floors CLEAR.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the
