@@ -6117,3 +6117,15 @@ owner HELD/CANCELLED -> no flip. RAM below the 3 GB floor (~1.8 GB) is the live 
 leak. MAIN-SESSION CARRY: read loop/results/BO-SWEEP-*.json when the sweep ends (mono
 determinism x2 + the 40-row verdicts at the 120s cap), then flip BO-060 to DONE if the
 real-pair tier holds.
+
+[operator 2026-10-11T13:16Z] NEW (health, not judgment): DISK 8.8 GB free on C: is BELOW the
+15 GB charter floor (Get-PSDrive and Get-Volume agree; down ~11 GB since the 10:05Z cycle's
+20.1 GB). Cause: the target-shared cargo debug/incremental whale during the active BO-061/
+BO-065/BO-066 builds + the BO-SWEEP. The operator did NOT trim because cargoq is BUSY
+(queued 4, running true) - the documented trim is only safe when cargoq is idle. Human/next
+cycle: when cargoq goes idle, run the incremental trim (loop/trim_incremental.ps1) against
+loop/target-shared; keep > 15 GB free before the next warm-build wave. No landings/unblocks/
+dispatch this cycle (BC-090 spec_gap; LP-ADM-2E SUSPENDED; BO-060 two-tier READY; frontier
+dep-blocked). Carried unchanged: BO-060 two-tier LOCAL_GREEN, BC-090 SPEC_GAP, LP-ADM-2E
+DONE-but-SUSPENDED, BO-110 MEASURED-FALSIFIED, RDEF-M4/M5 needs-graph gap, BG-CK-SPLINE-CENSUS
+row-hygiene.
