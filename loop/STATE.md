@@ -843,6 +843,46 @@ IDLE-terminal; 10 IDLE (BC-077 residue).
   DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED). RAM/disk floors
   CLEAR this cycle.
 
+## [operator 2026-10-11T01:56Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); cargoq UP (`/ping` ok: queued 0, running
+**true**); disk **28.1 GB free (ABOVE the 15 GB floor)**; RAM **~3.5 GB free
+(ABOVE the 3 GB floor)**; HEAD **`ce13052d`** on integration/kernel-bg. AWAY_MODE
+active (newest grant 2026-10-10 evening, FULL ADJUDICATION PRIVILEGES);
+IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: none.** No new landable work: slot 3 (BC-SHIM-2A
+`99397b31`) / slot 6 (LP-AUDIT-DOOR-1 `f7a74185`) already ancestors; slot 2's
+BO-020 already landed (`55675326`) in the previous cycle.
+
+Slots: **10 WAITING_CARGO (BO-060, pid 16020, alive, `cargo check` running in
+cargoq)**; 5 FINISHED (BO-010, RESULT **done** `c65cee91` NOT ancestor - its merge
+conflicts with the landed BC-077 `truck123d/src/bd_bridge.rs` -> ESCALATED,
+carried); 0 FINISHED (BC-090, RESULT **spec_gap** `93b34587` -> carried); 1
+FINISHED (LP-ADM-2E DONE but row **SUSPENDED**, done-when never ran -> carried);
+2 IDLE (BO-020 residue, LANDED); 4 DEAD (TOPO-A12-ROLLE, row **SUPERSEDED**, pid
+27412 gone); 7/8/9 IDLE-terminal (DONE / WITHDRAWN / DONE).
+
+- NO unblock: no slot IDLE/DEAD-with-work; none holds a QUESTION or a 402; 4/7/8/9
+  terminal; 5 holds BO-010 (not stuck - blocked on adjudication).
+- REGISTRY (step 4): **649 rows** (488 DONE / 85 READY / 45 BLOCKED / 11 SUPERSEDED
+  / 9 BOOKED / 7 SUSPENDED / 4 WITHDRAWN). All 6 dispatch-frontier READY packets
+  pass `gen_packet --check` (anchors hold; only benign "path not yet created"
+  WARNs) and `packet_lint` (clean, except BO-030/BO-050 `TEST_PATH_OWNERSHIP`
+  WARNs = documented read-only-context mentions of landed test files). 18 BLOCKED
+  rows have all `needs` DONE: 17 carry an owner-HELD note -> no flip; **BG-CK-SPLINE-CENSUS
+  is BLOCKED-but-owner-CANCELLED** (note: "CANCELLED BY OWNER session 49") ->
+  correctly NOT flipped; flagged for human hygiene (row should be WITHDRAWN).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; workers
+  now 1/4** (BO-060 drives slot 10). 6 slots free; every other READY packet is
+  dep-blocked (BO-110 <- BO-010 unlanded; BO-030/040/050 chained behind BO-110;
+  BC-090 held - spec_gap needs re-author). No warm-build failure.
+- ESCALATIONS: **BO-010 merge conflict vs landed BC-077 bd_bridge.rs**
+  (MATERIALIZED - needs a hand reconcile); BC-090 SPEC_GAP (CARRIED); LP-ADM-2E
+  DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED); NEW-minor
+  BG-CK-SPLINE-CENSUS BLOCKED-but-CANCELLED (row hygiene). RAM/disk floors CLEAR.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

@@ -5778,3 +5778,19 @@ suspected.
   cargo test -p truck123d --locked --test bo010_honesty; RESULT at
   loop/results/BO-010.json.
 - Also: BO-110 is gated on BO-010; BO-030/040/050 chain behind BO-110.
+
+## 2026-10-11T01:56Z - cycle carry + BG-CK-SPLINE-CENSUS row hygiene
+
+- CARRIED (no new judgment): (1) BO-010 merge conflict vs landed BC-077
+  bd_bridge.rs (MATERIALIZED 01:31Z above - unchanged; BC-077 is landed, BO-010's
+  done-when checks passed in its worktree, only the hand reconcile is owed);
+  (2) BC-090 SPEC_GAP (slot 0 93b34587 not merged; re-run per the post-BC-076
+  START-FROM after the wave settles); (3) LP-ADM-2E DONE-but-SUSPENDED (row
+  SUSPENDED by owner 2026-10-09; done-when never ran - re-propose only with an
+  outcome link); (4) RDEF-M4-NUMERIC-TIER needs-graph gap.
+- NEW-minor (row hygiene, human): BG-CK-SPLINE-CENSUS is status BLOCKED with all
+  `needs` DONE, but its note records "CANCELLED BY OWNER (session 49)"; it was
+  correctly NOT flipped to READY (a flip would re-dispatch a cancelled packet).
+  The row should be set to WITHDRAWN (or SUPERSEDED) by a human. START FROM
+  loop/PACKETS.jsonl (id BG-CK-SPLINE-CENSUS) and
+  loop/packets/BG-CK-SPLINE-CENSUS.md.
