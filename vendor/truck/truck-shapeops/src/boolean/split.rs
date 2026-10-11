@@ -195,6 +195,17 @@ pub struct CoincidentPair {
 }
 
 /// The output of the splitter.
+///
+/// # Adjacency parity (frozen pin, BO-020)
+///
+/// Every [`FragmentMesh::adjacency`] entry that crosses a trace arc — a
+/// contact-introduced arc, the boundary of the other solid's material within a
+/// face's carrier — carries [`AdjacencyParity::Flip`]; every entry along one
+/// solid's original edge carries [`AdjacencyParity::Same`]. This is the
+/// propagation contract the BC-060 `spline_decision_trace` producer and the
+/// §12 classifier must honour: a membership bit propagated across a `Flip`
+/// edge inverts, across a `Same` edge it is preserved. The pin is asserted by
+/// `tests/bo020_shim.rs`.
 #[derive(Clone, Debug)]
 pub struct FragmentMesh {
     /// All fragments, in shell-A-face order then shell-B-face order.
@@ -3760,6 +3771,91 @@ mod tests {
             kind: ContactEventKind::Transverse,
             locus: ContactLocus::Analytic(AnalyticIntersection::Curve(exact)),
         }
+    }
+
+    // ---------------------------------------------------------------------------
+    // BO-020: the frozen adjacency-parity pin (the two-fragment propagation
+    // contract). A `Flip` edge across a trace arc inverts the propagated bit; a
+    // `Same` edge preserves it.
+    // ---------------------------------------------------------------------------
+
+    #[test]
+    fn adjacency_flip_propagates_across_a_trace_arc_and_same_elsewhere() {
+        use crate::boolean::classify::{
+            classify_spline_pair, CertifiedSeed, ContactOrder, SplineDecisionTrace,
+        };
+        use truck_epistemics::Policy;
+        use truck_evidence::SplineCertifiedBox;
+
+        let policy = Policy::default_construction();
+        let mesh = FragmentMesh {
+            fragments: vec![
+                Fragment {
+                    face: disk_face(Point2::new(0.0, 0.0), 1.0),
+                    origin: FragmentOrigin::A { parent: 0 },
+                },
+                Fragment {
+                    face: disk_face(Point2::new(3.0, 0.0), 1.0),
+                    origin: FragmentOrigin::B { parent: 0 },
+                },
+            ],
+            adjacency: vec![FragmentAdjacency {
+                lhs: 0,
+                rhs: 1,
+                parity: AdjacencyParity::Flip,
+            }],
+            coincident: Vec::new(),
+        };
+        let seed_box = SplineCertifiedBox {
+            a: ((0.45, 0.55), (0.45, 0.55)),
+            b: ((0.25, 0.35), (0.6, 0.7)),
+        };
+        let far_box = SplineCertifiedBox {
+            a: ((1.5, 1.6), (1.5, 1.6)),
+            b: ((1.5, 1.6), (1.5, 1.6)),
+        };
+
+        let flip_trace = SplineDecisionTrace {
+            seeds: vec![CertifiedSeed {
+                fragment: 0,
+                bit: false,
+                margin: 0.5,
+                box_: Some(seed_box),
+                normals: None,
+            }],
+            trace_boxes: vec![far_box],
+            contact_orders: vec![ContactOrder::Transversal { multiplicity: 1 }],
+            snaps: Vec::new(),
+            snap_cluster_admissible: false,
+        };
+        let delivered = classify_spline_pair(&mesh, &flip_trace, &policy, TOL)
+            .expect("the flip pair classifies");
+        assert_eq!(delivered.value.inside_other, vec![false, true]);
+
+        let same_mesh = FragmentMesh {
+            adjacency: vec![FragmentAdjacency {
+                lhs: 0,
+                rhs: 1,
+                parity: AdjacencyParity::Same,
+            }],
+            ..mesh
+        };
+        let same_trace = SplineDecisionTrace {
+            seeds: vec![CertifiedSeed {
+                fragment: 0,
+                bit: false,
+                margin: 0.5,
+                box_: Some(seed_box),
+                normals: None,
+            }],
+            trace_boxes: vec![far_box],
+            contact_orders: vec![ContactOrder::Transversal { multiplicity: 1 }],
+            snaps: Vec::new(),
+            snap_cluster_admissible: false,
+        };
+        let delivered = classify_spline_pair(&same_mesh, &same_trace, &policy, TOL)
+            .expect("the same pair classifies");
+        assert_eq!(delivered.value.inside_other, vec![false, false]);
     }
 
     // ---------------------------------------------------------------------------

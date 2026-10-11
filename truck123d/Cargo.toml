@@ -69,6 +69,16 @@ truck-epistemics = { path = "../vendor/truck/truck-epistemics" }
 # so the trait can finally be named. Exactly this one line; no other edge is
 # added.
 truck-evidence = { path = "../vendor/truck/truck-evidence" }
+# BO-020: the contract shim's manifest edges (the wave base). The frozen seam
+# types name the canonical `Solid` (truck-topology + truck-geometry) and the
+# truck-shapeops split/classify vocabulary; truck-modeling is the fixture
+# builder. Path deps into vendor/truck/*; verified acyclic (no vendor crate
+# depends on truck123d). Adding truck-shapeops pulls meshalgo/stepio
+# transitively — expected.
+truck-shapeops = { path = "../vendor/truck/truck-shapeops" }
+truck-topology = { path = "../vendor/truck/truck-topology" }
+truck-geometry = { path = "../vendor/truck/truck-geometry" }
+truck-modeling = { path = "../vendor/truck/truck-modeling" }
 
 [dev-dependencies]
 # auto-initialize only for the test build (embedded interpreter in tests).
