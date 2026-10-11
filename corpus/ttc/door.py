@@ -2636,6 +2636,18 @@ class _Shape:
         the composition order and per-step budgets, carriers stay exact and only
         the trims recompute at every step.
         """
+        if isinstance(other, (list, tuple)):
+            # BO-060 D4 (L-door-list-subtract): a LIST operand folds to a chain
+            # of sequential same-mode booleans, left-associative. This mirrors
+            # wheels.py's guarded `_cut` fallback order (`base - t` folded over
+            # the tool list) and the `cut`/`intersect` method loops: every step
+            # records its own boolean node and extends the chain ledger, so the
+            # record-time probe sees every step. A single (non-list) operand
+            # skips this branch entirely and stays byte-identical.
+            result = self
+            for tool in other:
+                result = result._boolean(tool, mode, verb=verb)
+            return result
         _trace_op(verb or mode, (self, other))
         if _dry_trace_active():
             # BC-SHIM-2A: the boolean is an authoring-layer fact. Record it and

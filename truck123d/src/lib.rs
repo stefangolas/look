@@ -79,6 +79,18 @@ pub use bo020_shim::{
     BoundaryEdgeId, CanonicalSolid, ResultFacts, ResultGeometry, StitchProvenance, StitchedSolid,
 };
 
+// BO-060: the consumer-wiring seam. The D2 emit leg and the D3 probe consult a
+// realized boolean result; these entries expose the realization record and the
+// plain-facts projection to the integration suite (and to the wired pipeline
+// that records a result at the integration sweep). The seam depends on the
+// BO-020 shim, which is not part of every `#[path]` module-tree harness, so it
+// is compiled only for the crate's own (non-test) build.
+pub use bd_bridge::{
+    BooleanNode, Facts, PartSpec, SolidSpec, TreeNode, tree_facts, tree_mesh_triangles,
+};
+#[cfg(not(test))]
+pub use bd_bridge::{realized_result_of, record_realized_result, result_facts};
+
 // BC-030: the spline x spline SSI seam surface. The frozen trait / vocabulary
 // live in `truck-evidence` (the sanctioned 2026-10-09 manifest edge); the
 // backend implementation lives in `spline_ssi`. The carrier-addressed
