@@ -2447,6 +2447,10 @@ dependencies = [
  "truck-certified",
  "truck-epistemics",
  "truck-evidence",
+ "truck-geometry",
+ "truck-modeling",
+ "truck-shapeops",
+ "truck-topology",
 ]
 
 [[package]]

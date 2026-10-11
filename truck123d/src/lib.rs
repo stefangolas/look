@@ -43,6 +43,7 @@
 mod assembly_emit;
 pub mod atlas;
 mod bd_bridge;
+mod bo020_shim;
 mod exceptions;
 mod facade;
 mod gil;
@@ -69,6 +70,14 @@ pub use marshal::{
 };
 pub use python::PyTruckSolid;
 pub use tables::{AmphoraTable, TeapotTable, WaterslideTable};
+
+// BO-020: the contract shim's frozen seam types (the wave base). A declared
+// island producer with no production caller yet by design; the connecting
+// links are BO-030 (`StitchedSolid`), BO-050 (adjacency semantics) and BO-060
+// (`ResultGeometry` / `ResultFacts`).
+pub use bo020_shim::{
+    BoundaryEdgeId, CanonicalSolid, ResultFacts, ResultGeometry, StitchProvenance, StitchedSolid,
+};
 
 // BC-030: the spline x spline SSI seam surface. The frozen trait / vocabulary
 // live in `truck-evidence` (the sanctioned 2026-10-09 manifest edge); the

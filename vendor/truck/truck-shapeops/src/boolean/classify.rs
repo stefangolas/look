@@ -45,6 +45,7 @@ use truck_epistemics::{
 };
 use truck_evidence::Outcome;
 use truck_evidence::SplineCertifiedBox;
+use truck_evidence::SplinePairComponent;
 use truck_geometry::canonical::{Curve, Surface};
 use truck_geometry::specifieds::Torus;
 use truck_geotrait::{
@@ -1757,6 +1758,43 @@ fn snap_cluster_refusal(policy: &Policy) -> LocatedRefusal {
         "the joint snap gate refused the cluster",
         "fall back to the numeric path; never snap partially (spec 2A.5.3)",
     )
+}
+
+/// The BC-060 spline-pair decision-trace producer (BO-020 frozen seam).
+///
+/// BO-060 D1 implements this producer: it lifts the C3 trace outcome of each
+/// [`SplinePairComponent`] into a [`SplineDecisionTrace`] (the certified seeds,
+/// the per-adjacency contact orders, the snap constraint set) over the split
+/// `mesh`. The signature is frozen here so BO-060 builds against the seam
+/// rather than in-flight code.
+///
+/// Until D1 lands this entry is a refusing stub: it returns a located
+/// `NumericallyUnresolved` whose stage is `"spline_decision_trace::not_wired"`.
+/// It never panics and never fabricates a trace (no `todo!`/`unimplemented!`).
+pub fn spline_decision_trace(
+    components: &[SplinePairComponent],
+    mesh: &FragmentMesh,
+) -> Result<SplineDecisionTrace, LocatedRefusal> {
+    let _ = (components, mesh);
+    Err(located_refusal(
+        PropertyId::P2,
+        RefusalKind::NumericallyUnresolved {
+            witness: NumericalWitness {
+                stage: "spline_decision_trace::not_wired".to_string(),
+                witness: "the C3 trace-to-decision producer is not wired in this build".to_string(),
+            },
+        },
+        RefusalLocation {
+            side: OperandSide::Output,
+            face: None,
+            patch_pair: None,
+            at: zero_param_box(),
+        },
+        None,
+        None,
+        "the spline-pair decision-trace producer is owned by BO-060 D1 and is not wired",
+        "implement the producer in BO-060 D1 over the C3 components and the split mesh",
+    ))
 }
 
 /// The BC-060 spline-pair decision route.
