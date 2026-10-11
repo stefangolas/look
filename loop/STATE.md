@@ -883,6 +883,65 @@ FINISHED (LP-ADM-2E DONE but row **SUSPENDED**, done-when never ran -> carried);
   DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED); NEW-minor
   BG-CK-SPLINE-CENSUS BLOCKED-but-CANCELLED (row hygiene). RAM/disk floors CLEAR.
 
+## [operator 2026-10-11T02:40Z] - cycle status (measured)
+
+Board: heartbeat exactly **1** (pid 12580, `dispatch_heartbeat.ps1`); watchdog
+alive (pid 33732, `watchdog.py`); operator_runner alive (pid 24276); cargoq UP
+(`/ping` ok: queued 0, running false); disk **27.55 GB free (ABOVE the 15 GB
+floor)**; RAM **~3.97 GB free (ABOVE the 3 GB floor)**; HEAD **`f5929192`** on
+integration/kernel-bg (the 01:56Z operator bookkeeping commit). AWAY_MODE active
+(newest grant 2026-10-10 evening, FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS
+absent; MAIN_SESSION_ACTIVE absent.
+
+**LANDED THIS CYCLE: none.** (See the BO-010 CORRECTION in the escalation line -
+its merge is clean, but its done-when check exceeds the 15-min operator budget.)
+
+Slots: **10 FINISHED (BO-060, RESULT `done` / `done_tier: LOCAL_GREEN`,
+commit `0b53d72c` NOT ancestor)** - **NOT landable: the packet's two-tier rule
+holds the DONE flip for the post-BO-050 real-pair integration sweep** (packet +
+registry note both state this); carried/escalated. 5 FINISHED (BO-010, RESULT
+`done`, commit `c65cee91` NOT ancestor) - **merge is CLEAN** (see below); NOT
+landed this cycle (check-heavy). 0 FINISHED (BC-090, RESULT **spec_gap**
+`93b34587` -> carried); 1 FINISHED (LP-ADM-2E DONE but row **SUSPENDED**,
+done-when never ran -> carried); 3 (BC-SHIM-2A `99397b31`) / 6 (LP-AUDIT-DOOR-1
+`f7a74185`) confirmed **ancestors** by `merge-base --is-ancestor` (landed); 2
+(BO-020 residue, LANDED) / 7 (LP-FLUX-CAND-1, DONE) / 8 (LP-MONO-BUDGET-1,
+WITHDRAWN) / 9 (LP-L3-SIGN-TEST, DONE) IDLE-terminal; 4 DEAD (TOPO-A12-ROLLE, row
+**SUPERSEDED**, pid 27412 gone).
+
+- **BO-010 CORRECTION (the cycle's key finding):** the "merge conflict vs landed
+  BC-077 `truck123d/src/bd_bridge.rs`" carried by the last two operator cycles is
+  a **FALSE POSITIVE from the legacy `git merge-tree`** ("changed in both" is
+  printed for ANY file both sides touch, conflict or not). On git 2.51.1
+  `git merge-tree --write-tree HEAD packet/BO-010` exits **0** with a clean tree
+  OID (no CONFLICT section); BO-010 and HEAD both edit `bd_bridge.rs` but in
+  non-overlapping regions, so both demotions auto-merge. BO-010 is now unblocked
+  (BC-077 landed) and is **mechanically landable**; only the scoped check
+  (`cargo check -p truck123d --locked --all-targets` + the 5 named test suites,
+  measured ~15-32 min in the main worktree) exceeds this cycle's 12-min budget /
+  the runner's 15-min `WaitForExit(900000)` kill, so it is ESCALATED, not
+  half-landed (`git merge` left staged would be killed mid-check).
+- NO unblock: no slot IDLE/DEAD-with-work; 4 SUPERSEDED; 2/7/8/9 terminal; 0/1/5/10
+  FINISHED (step 2). No QUESTION, no 402.
+- REGISTRY (step 4): `check_registry` green (**648 good ids / 0 bad lines**). 18+
+  BLOCKED rows with all `needs` DONE each carry an owner-HELD / CANCELLED /
+  SUSPENDED note -> NO mechanical BLOCKED->READY flip (BG-CK-SPLINE-CENSUS is
+  owner-CANCELLED; correctly not flipped). No READY row surfaced a failing anchor
+  or fixable lint this cycle. `gen_packet --check-all` not run (heavy; prior
+  cycles' ~110s window).
+- DISPATCH (step 5): `dispatch_ready --max-workers=4` -> **dispatched 0; workers
+  0/4** (`--dry-run` identical). BO-060 is NOT re-selected (its dispatch claim
+  `loop/claims/BO-060.claim.json` + slot-10 record are still held) - the latent
+  re-dispatch risk is contained but should be watched if that claim is released.
+  All READY frontier packets dep-blocked (BO-110 <- BO-010 unlanded ->
+  BO-030/040/050 chain; BC-090 held pending re-author). No warm-build failures.
+- ESCALATIONS: **BO-010 (CORRECTED: clean merge, blocked only by check budget)**
+  - the highest-leverage landing (unblocks the BO wave); BC-090 SPEC_GAP
+  (CARRIED); **BO-060 NOT landable (two-tier LOCAL_GREEN)** (NEW); LP-ADM-2E
+  DONE-but-SUSPENDED (CARRIED); RDEF-M4 needs-graph gap (CARRIED);
+  BG-CK-SPLINE-CENSUS BLOCKED-but-CANCELLED (row hygiene, CARRIED). RAM/disk
+  floors CLEAR.
+
 ## OUTCOME — f1/monocoque (this block is always first)
 
 **Outcome check at HEAD `6bc36567` (2026-10-09): CANNOT RUN — the

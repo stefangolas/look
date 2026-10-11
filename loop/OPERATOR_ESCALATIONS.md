@@ -5794,3 +5794,43 @@ suspected.
   The row should be set to WITHDRAWN (or SUPERSEDED) by a human. START FROM
   loop/PACKETS.jsonl (id BG-CK-SPLINE-CENSUS) and
   loop/packets/BG-CK-SPLINE-CENSUS.md.
+
+## 2026-10-11T02:40Z - BO-010 CORRECTION (clean merge, not a conflict) + BO-060 two-tier hold
+
+- SUPERSEDES the BO-010 "merge conflict vs BC-077" carries (2026-10-11T01:30Z /
+  01:56Z): the merge is CLEAN. Evidence: `git merge-tree --write-tree HEAD
+  packet/BO-010` on git 2.51.1 prints tree OID `05406bd1` with NO conflict
+  section (exit 0). The legacy merge-tree output "changed in both" (which earlier
+  operators read as a conflict) is emitted for ANY file both sides touch - it is
+  not a conflict signal. BO-010 and HEAD both edit
+  `truck123d/src/bd_bridge.rs` but in non-overlapping regions, so BOTH demotions
+  are preserved by the auto-merge. No semantic reconcile is owed.
+- Why still escalated, not landed: landing requires the packet's done-when scoped
+  checks AT MERGED HEAD, and `cargo check -p truck123d --locked --all-targets`
+  (+ the 5 named suites) is measured at ~15-32 min in the main worktree - beyond
+  the operator's 12-min budget and the runner's 15-min kill
+  (`WaitForExit(900000)`). A half-landing (staged merge killed mid-check) is
+  worse than a clean carry.
+- START FROM (a longer-budget session/operator):
+    git merge --no-ff --no-commit packet/BO-010      # clean, no conflicts
+    cargo fmt --all -- --check
+    cargo check -p truck123d --locked --all-targets
+    cargo test -p truck123d --locked --test bo010_honesty ^
+      --test bc076_wiring --test lpadm_loft_admission ^
+      --test lp_mono_budget1 --test lp_ratflux_diag1
+    cargo clippy -p truck123d --locked --lib --test bo010_honesty --no-deps
+  then `git commit`, file `loop/results/BO-010.json`, append the LEDGER row, flip
+  `loop/PACKETS.jsonl` BO-010 -> DONE (+ landed note), release the claim.
+  LEVERAGE: BO-110 gates on BO-010; BO-030/040/050 chain behind BO-110.
+- NEW - BO-060 is NOT landable despite RESULT `status: "done"`: the packet carries
+  a two-tier done-when - `done_tier: LOCAL_GREEN` files the RESULT, and the DONE
+  flip waits for the post-BO-050 real-pair integration sweep (packet text +
+  registry note). Do NOT merge BO-060 on the strength of the bare status field.
+- CARRIED unchanged: BC-090 SPEC_GAP (slot 0 `93b34587` not merged; re-run per the
+  post-BC-076 START-FROM after the wave settles); LP-ADM-2E DONE-but-SUSPENDED;
+  RDEF-M4-NUMERIC-TIER needs-graph gap; BG-CK-SPLINE-CENSUS BLOCKED-but-owner-
+  CANCELLED (row should be WITHDRAWN/SUPERSEDED by a human).
+- Latent-dup note: BO-060's PACKETS.jsonl row is READY with a filed LOCAL_GREEN
+  slot RESULT; dispatch skips it only because its claim
+  (`loop/claims/BO-060.claim.json`) and slot-10 record are held. If that claim is
+  released before the integration sweep, re-dispatch must be prevented.
