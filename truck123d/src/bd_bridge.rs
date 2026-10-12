@@ -13416,6 +13416,195 @@ pub fn result_facts(
     }
 }
 
+// ---------------------------------------------------------------------------
+// BO-070 L-emit-realization -- the production realization of a boolean row.
+//
+// BO-060 landed the CONSUME side (a realized result is emitted and probed);
+// BO-070 wires the PRODUCE side into the production emit leg. The Boolean arm
+// of `append_node_mesh` / `append_node_mesh_cached` / `collect_node_payloads`
+// now attempts the realization itself: it stitches both operands (their
+// recorded placement baked in), runs the shapeops boolean, tessellates the
+// RESULT solid with the meshalgo robust tessellator and records the
+// `ResultGeometry` in the BO-060 memo. A construction refusal propagates TYPED;
+// the landed base-operand mesh fallback is gone, so a row can never silently
+// ship the uncut skin again.
+// ---------------------------------------------------------------------------
+
+/// BO-070: the number of boolean rows the production emit leg has answered from
+/// a realized result in this process. This is the L1 observable of
+/// `L-emit-realization`: it increments on the real tree, never on a fixture
+/// that records a result directly.
+#[cfg(not(test))]
+static BOOLEAN_REALIZATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// BO-070 L1: the process-wide boolean-realization counter.
+#[cfg(not(test))]
+#[must_use]
+pub fn boolean_realizations() -> u64 {
+    BOOLEAN_REALIZATIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// BO-070 L1: resets the boolean-realization counter (tests and reuse).
+#[cfg(not(test))]
+pub fn reset_boolean_realizations() {
+    BOOLEAN_REALIZATIONS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Records one realized boolean row on the production emit leg.
+#[cfg(not(test))]
+fn record_boolean_realization() {
+    BOOLEAN_REALIZATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// BO-070: the shapeops boolean mode of a recorded construction mode.
+#[cfg(not(test))]
+fn shapeops_boolean_mode(mode: crate::facade::ModeValue) -> truck_shapeops::facade::Mode {
+    match mode {
+        crate::facade::ModeValue::Add => truck_shapeops::facade::Mode::Add,
+        crate::facade::ModeValue::Subtract => truck_shapeops::facade::Mode::Subtract,
+        crate::facade::ModeValue::Intersect => truck_shapeops::facade::Mode::Intersect,
+    }
+}
+
+/// BO-070: the affine placement of one recorded part as the shapeops/modeling
+/// `Matrix4`: `translate(o) o mirror o R`, exactly the composition
+/// [`place_part_triangles`] bakes into the emitted vertices. The recorded
+/// origin already carries the reflected frame origin, so the mirror is applied
+/// to the rotation only (never a second time to the translation).
+#[cfg(not(test))]
+fn placement_matrix(part: &PartSpec) -> truck_modeling::Matrix4 {
+    use truck_modeling::{Matrix4, Rad, SquareMatrix, Vector3, Vector4};
+    let rotation = match part.rotation {
+        Some(frame) => Matrix4::from_cols(
+            Vector4::new(frame.x_dir[0], frame.x_dir[1], frame.x_dir[2], 0.0),
+            Vector4::new(frame.y_dir[0], frame.y_dir[1], frame.y_dir[2], 0.0),
+            Vector4::new(frame.z_dir[0], frame.z_dir[1], frame.z_dir[2], 0.0),
+            Vector4::new(0.0, 0.0, 0.0, 1.0),
+        ),
+        None => Matrix4::from_angle_z(Rad(part.rz.to_radians())),
+    };
+    let mirror = match part.mirror.as_deref() {
+        Some("x") => Matrix4::from_nonuniform_scale(-1.0, 1.0, 1.0),
+        Some("z") => Matrix4::from_nonuniform_scale(1.0, 1.0, -1.0),
+        Some(_) => Matrix4::from_nonuniform_scale(1.0, -1.0, 1.0),
+        None => Matrix4::identity(),
+    };
+    Matrix4::from_translation(Vector3::new(part.x, part.y, part.z)) * mirror * rotation
+}
+
+/// BO-070: stitches one boolean operand into a closed solid in WORLD space. The
+/// operand must be a placed part: the stitcher consumes its `SolidSpec` and the
+/// recorded placement is applied to the closed solid, so both operands enter
+/// the boolean in their common world frame. A non-part operand (a nested
+/// boolean, a group, a fillet) is the depth-2 composition cell and refuses
+/// typed rather than being silently realized at depth 1.
+#[cfg(not(test))]
+fn stitch_placed_operand(node: &TreeNode) -> Result<crate::bo020_shim::StitchedSolid, Refusal> {
+    let TreeNode::Part { part } = node else {
+        return Err(envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "boolean realization requires depth-1 part operands"
+        ));
+    };
+    let stitched = crate::stitch::stitch_solid_spec(&part.solid).map_err(|_| {
+        envelope_refuse!(
+            Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+            "operand stitch refused"
+        )
+    })?;
+    let placed = truck_modeling::builder::transformed(&stitched.solid, placement_matrix(part));
+    crate::bo020_shim::StitchedSolid::try_new(placed, stitched.provenance)
+}
+
+/// BO-070: the emit-leg tessellation of a realized boolean result. Meshalgo's
+/// robust tessellator (the same crate the shapeops pipeline consumes
+/// transitively) turns the canonical result solid into polygons; a face whose
+/// constraints could not be inserted carries no polygon and refuses typed
+/// (`ConstructRefused`) rather than dropping geometry. The returned soup is the
+/// world-space `[ax, ay, az, bx, by, bz, cx, cy, cz]` form the memo carries.
+#[cfg(not(test))]
+#[allow(clippy::result_large_err)]
+fn tessellate_result_solid(
+    solid: &crate::bo020_shim::CanonicalSolid,
+    deflection: Option<f64>,
+) -> Result<Vec<Triangle>, Refusal> {
+    use truck_meshalgo::tessellation::{MeshedShape, RobustMeshableShape};
+    // The emit-leg tolerance: the recorded deflection, or the shipped render
+    // default when absent. The robust tessellator requires tol > 0.
+    let tol = deflection.unwrap_or(0.4).max(1.0e-3);
+    let meshed = solid.robust_triangulation(tol);
+    for shell in meshed.boundaries() {
+        for face in shell.face_iter() {
+            if face.surface().is_none() {
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused),
+                    "boolean result face failed robust tessellation"
+                ));
+            }
+        }
+    }
+    let polygon = meshed.to_polygon();
+    let positions = polygon.positions();
+    let mut triangles: Vec<Triangle> = Vec::new();
+    for face in polygon.face_iter() {
+        if face.len() < 3 {
+            continue;
+        }
+        let anchor = face[0].pos;
+        for k in 1..face.len() - 1 {
+            let (Some(pa), Some(pb), Some(pc)) = (
+                positions.get(anchor),
+                positions.get(face[k].pos),
+                positions.get(face[k + 1].pos),
+            ) else {
+                return Err(envelope_refuse!(
+                    Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused),
+                    "tessellation vertex index out of range"
+                ));
+            };
+            triangles.push([pa.x, pa.y, pa.z, pb.x, pb.y, pb.z, pc.x, pc.y, pc.z]);
+        }
+    }
+    if triangles.is_empty() {
+        return Err(Refusal::Empty);
+    }
+    Ok(triangles)
+}
+
+/// BO-070: attempts the production realization of one boolean row. Returns the
+/// recorded result geometry on success; every construction refusal (operand
+/// stitch, boolean lift/split, tessellation) propagates typed.
+#[cfg(not(test))]
+fn realize_boolean_node(
+    boolean: &BooleanNode,
+    deflection: Option<f64>,
+) -> Result<crate::bo020_shim::ResultGeometry, Refusal> {
+    let a = stitch_placed_operand(&boolean.a)?;
+    let b = stitch_placed_operand(&boolean.b)?;
+    let mut budget = Budget::new(1 << 14, 1 << 12, 64);
+    let solid = crate::stitch::boolean_op_stitched(
+        &a,
+        shapeops_boolean_mode(boolean.mode),
+        &b,
+        &mut budget,
+    )?;
+    let triangles = tessellate_result_solid(&solid, deflection)?;
+    crate::bo020_shim::ResultGeometry::try_new(solid, triangles)
+}
+
+/// The typed refusal of a boolean mesh consumer in a build that carries no
+/// realization producer (the crate's own unit-test build and the `#[path]`
+/// module-tree harnesses): the operand fallback is DELETED, so a boolean row
+/// without an available realization refuses rather than shipping the base
+/// operand.
+#[cfg(test)]
+fn boolean_mesh_refusal() -> Refusal {
+    envelope_refuse!(
+        Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused),
+        "boolean realization producer unavailable in this build"
+    )
+}
+
 fn append_node_mesh(
     node: &TreeNode,
     out: &mut Vec<Triangle>,
@@ -13427,17 +13616,32 @@ fn append_node_mesh(
             out.extend(place_part_triangles(part, &local));
             Ok(())
         }
-        // BO-060 D2: a realized boolean row emits its RESULT soup (the assembled
-        // solid's triangulation), not the base operand's. Until the wired
-        // pipeline records a result the landed base-operand behavior stands.
+        // BO-070 L-emit-realization: a boolean row emits its REALIZED result
+        // soup (the assembled solid's triangulation), never the base operand's.
+        // A result recorded by the wired pipeline is consumed; otherwise the
+        // emit leg realizes the row itself (stitch -> boolean -> tessellate ->
+        // record). A construction refusal propagates typed; the base-operand
+        // fallback is DELETED.
         TreeNode::Boolean { boolean } => {
             dispatch_boolean(boolean)?;
             #[cfg(not(test))]
-            if let Some(geometry) = realized_result_of(node) {
-                out.extend(geometry.triangles);
-                return Ok(());
+            {
+                if let Some(geometry) = realized_result_of(node) {
+                    out.extend(geometry.triangles);
+                    record_boolean_realization();
+                    return Ok(());
+                }
+                let geometry = realize_boolean_node(boolean, deflection)?;
+                out.extend(geometry.triangles.clone());
+                record_realized_result(node, geometry);
+                record_boolean_realization();
+                Ok(())
             }
-            append_node_mesh(&boolean.a, out, deflection)
+            #[cfg(test)]
+            {
+                let _ = boolean;
+                Err(boolean_mesh_refusal())
+            }
         }
         // A fillet row's mesh is its base part's mesh (the blend certificate
         // is validated by the facts path).
@@ -13472,11 +13676,23 @@ fn append_node_mesh_cached(
         TreeNode::Boolean { boolean } => {
             dispatch_boolean(boolean)?;
             #[cfg(not(test))]
-            if let Some(geometry) = realized_result_of(node) {
-                out.extend(geometry.triangles);
-                return Ok(());
+            {
+                if let Some(geometry) = realized_result_of(node) {
+                    out.extend(geometry.triangles);
+                    record_boolean_realization();
+                    return Ok(());
+                }
+                let geometry = realize_boolean_node(boolean, deflection)?;
+                out.extend(geometry.triangles.clone());
+                record_realized_result(node, geometry);
+                record_boolean_realization();
+                Ok(())
             }
-            append_node_mesh_cached(&boolean.a, out, deflection, cache)
+            #[cfg(test)]
+            {
+                let _ = (boolean, &cache);
+                Err(boolean_mesh_refusal())
+            }
         }
         TreeNode::Fillet { fillet } => {
             append_node_mesh_cached(&fillet.base, out, deflection, cache)
@@ -14911,11 +15127,20 @@ fn collect_node_payloads(
         }
         TreeNode::Boolean { boolean } => {
             dispatch_boolean(boolean)?;
-            // BO-060 D2: a realized boolean row contributes its RESULT soup as
-            // one identity-placed payload; until a result is recorded the landed
-            // base-operand collection stands.
+            // BO-070 L-emit-realization: a realized boolean row contributes its
+            // RESULT soup as one identity-placed payload, whether the result was
+            // recorded by the wired pipeline or realized here. The base-operand
+            // collection fallback is DELETED.
             #[cfg(not(test))]
-            if let Some(geometry) = realized_result_of(node) {
+            {
+                let geometry = match realized_result_of(node) {
+                    Some(geometry) => geometry,
+                    None => {
+                        let geometry = realize_boolean_node(boolean, deflection)?;
+                        record_realized_result(node, geometry.clone());
+                        geometry
+                    }
+                };
                 out.push(LeafMesh {
                     label: None,
                     color: None,
@@ -14927,9 +15152,14 @@ fn collect_node_payloads(
                         1.0,
                     ],
                 });
-                return Ok(());
+                record_boolean_realization();
+                Ok(())
             }
-            collect_node_payloads(&boolean.a, deflection, cache, out)
+            #[cfg(test)]
+            {
+                let _ = (boolean, &cache);
+                Err(boolean_mesh_refusal())
+            }
         }
         TreeNode::Fillet { fillet } => collect_node_payloads(&fillet.base, deflection, cache, out),
         TreeNode::Group { group, .. } => {

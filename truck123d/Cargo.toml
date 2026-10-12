@@ -79,6 +79,13 @@ truck-shapeops = { path = "../vendor/truck/truck-shapeops" }
 truck-topology = { path = "../vendor/truck/truck-topology" }
 truck-geometry = { path = "../vendor/truck/truck-geometry" }
 truck-modeling = { path = "../vendor/truck/truck-modeling" }
+# BO-070: the emit leg tessellates a realized boolean RESULT solid. The result is
+# a canonical `Solid<Point3, Curve, Surface>` produced by the boolean engine, so
+# the emit leg reaches meshalgo's robust tessellation directly rather than
+# re-deriving a `SolidSpec`. truck-meshalgo is already a transitive dependency of
+# truck-shapeops (BO-020 recorded that pull as expected); this is one additive
+# manifest edge, recorded in RESULT notes like BO-060's lib.rs deviation.
+truck-meshalgo = { path = "../vendor/truck/truck-meshalgo" }
 
 [dev-dependencies]
 # auto-initialize only for the test build (embedded interpreter in tests).

@@ -100,6 +100,14 @@ pub use bd_bridge::{
 #[cfg(not(test))]
 pub use bd_bridge::{realized_result_of, record_realized_result, result_facts};
 
+// BO-070 L-emit-realization: the production emit leg realizes a boolean row by
+// stitching both operands, running the shapeops boolean and tessellating the
+// result. This counter is the link's observable; it is exported so the
+// integration suite can assert it increments on the real tree. Additive
+// re-export only (BO-060's lib.rs deviation precedent).
+#[cfg(not(test))]
+pub use bd_bridge::{boolean_realizations, reset_boolean_realizations};
+
 // BC-030: the spline x spline SSI seam surface. The frozen trait / vocabulary
 // live in `truck-evidence` (the sanctioned 2026-10-09 manifest edge); the
 // backend implementation lives in `spline_ssi`. The carrier-addressed
