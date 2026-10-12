@@ -8305,6 +8305,12 @@ thread_local! {
     /// rational loft fallback instead of the exact polynomial span arm. Additive
     /// diagnostics only: it never influences any measured fact or artifact.
     static PRISM_CONIC_FALLBACKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// BO-064 (`L-mixed-routing`): the per-call count of mixed funnel x
+    /// canonical pairs whose canonical-product extraction refused
+    /// `BooleanProductVolumeUnavailable` and therefore fell back to the
+    /// certified funnel's own extraction (`admit_swept_pair`). Additive
+    /// diagnostics only: it never influences any measured fact or artifact.
+    static MIXED_EXTRACTION_FALLBACKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// MEM-2 per-subtree memo reuses (judgement 3).
     static BRACKET_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static COUNT_CACHE_HITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -8412,6 +8418,7 @@ fn reset_cache_counters() {
     FACTS_CACHE_HITS.with(|cell| cell.set(0));
     PATCH_CACHE_HITS.with(|cell| cell.set(0));
     PRISM_CONIC_FALLBACKS.with(|cell| cell.set(0));
+    MIXED_EXTRACTION_FALLBACKS.with(|cell| cell.set(0));
     BRACKET_CACHE_HITS.with(|cell| cell.set(0));
     COUNT_CACHE_HITS.with(|cell| cell.set(0));
     self::membership::reset_cache_stats();
@@ -8719,6 +8726,23 @@ pub fn prism_conic_fallbacks() -> u64 {
 #[allow(dead_code)]
 pub fn reset_prism_conic_fallbacks() {
     PRISM_CONIC_FALLBACKS.with(|cell| cell.set(0));
+}
+
+/// BO-064 (`L-mixed-routing`): the number of mixed funnel x canonical pairs the
+/// current thread routed to the certified funnel after the canonical-product
+/// extraction refused `BooleanProductVolumeUnavailable`. The observable of the
+/// routing fix: a mixed pair the canonical product can extract never increments
+/// it.
+#[allow(dead_code)]
+pub fn mixed_extraction_fallbacks() -> u64 {
+    MIXED_EXTRACTION_FALLBACKS.with(std::cell::Cell::get)
+}
+
+/// BO-064: resets the current thread's mixed-extraction-fallback counter (tests
+/// and reuse).
+#[allow(dead_code)]
+pub fn reset_mixed_extraction_fallbacks() {
+    MIXED_EXTRACTION_FALLBACKS.with(|cell| cell.set(0));
 }
 
 fn bracket_cache_hit_count() -> u64 {
@@ -11375,17 +11399,43 @@ fn tree_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 
         };
     }
     if base_class.is_funnel_carrier() || tool_class.is_funnel_carrier() {
-        // The mixed cell keeps the landed canonical-product extraction arm
-        // (the WAVE-3 revolved-lathe x canonical route). Its budget exhaustion
-        // is a P4 report too: a coarse sound bracket bounds the result and the
-        // retired label never rides the tree path.
-        return match boolean_product_volume(boolean) {
+        // BO-064 (`L-mixed-routing`): the mixed cell keeps the landed
+        // canonical-product extraction arm FIRST (the WAVE-3 revolved-lathe x
+        // canonical route, bit-compatible for every pair it extracts). Its
+        // budget exhaustion is a P4 report too: a coarse sound bracket bounds
+        // the result and the retired label never rides the tree path. When the
+        // canonical product cannot extract an operand at all -- a constructive
+        // carrier (a Loft/Member/Prism) whose patches only the certified
+        // funnel's `extract_local_patches` produces -- the arm now falls back
+        // to the funnel's own admission (`admit_swept_pair`) instead of
+        // refusing `NonCanonicalCarrier` at EXTRACTION. The fallback is
+        // strictly try-canonical-first-then-funnel; every other refusal
+        // propagates typed.
+        dispatch_boolean(boolean)?;
+        return match boolean_product_volume_certified(boolean) {
             Ok(volume) => Ok([volume, volume]),
-            Err(Refusal::NumericallyUnresolved {
-                witness: UnresolvedWitness::DeviationUncertified,
-                ..
-            }) => swept_budget_bracket(boolean),
-            Err(other) => Err(other),
+            Err(BooleanVolumeRefusal::BooleanProductVolumeUnavailable) => {
+                MIXED_EXTRACTION_FALLBACKS.with(|cell| cell.set(cell.get().saturating_add(1)));
+                match admit_swept_pair(boolean) {
+                    Ok(certificate) => Ok([certificate.bracket_lo, certificate.bracket_hi]),
+                    // BO-010: the funnel's budget exhaustion demotes to the same
+                    // coarse certified bracket (a P4 report, never a gate).
+                    Err(SweptAdmissionRefusal::BudgetExhausted) => swept_budget_bracket(boolean),
+                    Err(SweptAdmissionRefusal::FunnelRefused(kind))
+                        if is_budget_funnel_kind(kind) =>
+                    {
+                        swept_budget_bracket(boolean)
+                    }
+                    Err(stage) => Err(swept_refusal_to_refusal(stage)),
+                }
+            }
+            Err(refusal) => match boolean_volume_refusal_to_refusal(refusal) {
+                Refusal::NumericallyUnresolved {
+                    witness: UnresolvedWitness::DeviationUncertified,
+                    ..
+                } => swept_budget_bracket(boolean),
+                other => Err(other),
+            },
         };
     }
     // A canonical x canonical pair routes through the C2 policy entry. Its P4
