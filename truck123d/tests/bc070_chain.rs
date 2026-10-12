@@ -185,7 +185,7 @@ fn chained_ledger_records_per_step_margin_and_tau() {
     // The delivered node is the depth-2 chain cell (a boolean of a boolean).
     assert!(matches!(delivered.value, TreeNode::Boolean { .. }));
     match delivered.value {
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, .. } => {
             assert!(
                 matches!(*boolean.a, TreeNode::Boolean { .. }),
                 "the base of the final step is itself a boolean result"

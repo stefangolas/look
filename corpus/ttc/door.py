@@ -3202,8 +3202,17 @@ class _BooleanResult(_Shape):
         self._type_name = "BooleanResult"
         self._chain_steps = []
         self.tool_count = 1
+        # BO-063: a mirror arm records the placement of the realized result on
+        # the boolean node (the reflection-row vocabulary Parts carry). ``None``
+        # for every unmirrored row, so the unset recording is byte-identical.
+        self._placement = None
 
     def _node(self):
+        if self._placement is not None:
+            return {
+                "boolean": self._node_data["boolean"],
+                "placement": self._placement,
+            }
         return self._node_data
 
     def solids(self):
@@ -4706,6 +4715,33 @@ def _mirror_row(part, axis):
     return out
 
 
+def _mirror_boolean_row(result, axis):
+    """The reflection of one recorded boolean result (BO-063).
+
+    ``_BooleanResult`` is not a Part, so the mirror cannot ride a placed frame.
+    Post-BO-060 the boolean node has a realizable result (the emit leg meshes
+    it), so the mirror records the reflection-row vocabulary ON the boolean node
+    (``{"boolean": {...}, "placement": {...}}``); the kernel reflects the
+    REALIZED result's triangles and transforms the measured facts with it.
+    A second mirror over the same plane cancels (the row returns to its unplaced
+    form); a second mirror over a different plane is not a single
+    coordinate-plane reflection and refuses typed (the Part precedent).
+    """
+    out = _BooleanResult(result._node_data)
+    out._chain_steps = list(getattr(result, "_chain_steps", []) or [])
+    out.tool_count = getattr(result, "tool_count", 1)
+    out.label = result.label
+    out.color = result.color
+    prior = getattr(result, "_placement", None)
+    if prior is not None:
+        if prior.get("mirror") == axis:
+            out._placement = None
+            return out
+        _refuse("a double mirror over two planes is not a kernel-engine row")
+    out._placement = {"x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0, "mirror": axis}
+    return out
+
+
 @_authoring_build("mirror")
 def mirror(shape, about=None, mode=None, **kwargs):
     """build123d ``mirror(shape, about)``: the recording arm.
@@ -4729,6 +4765,8 @@ def mirror(shape, about=None, mode=None, **kwargs):
         _refuse("mirror is not a kernel-engine row")
     if isinstance(shape, _Part):
         return _mirror_row(shape, axis)
+    if isinstance(shape, _BooleanResult):
+        return _mirror_boolean_row(shape, axis)
     if isinstance(shape, Compound):
         return Compound(children=[mirror(child, about=about) for child in shape._children])
     if isinstance(shape, Wire):

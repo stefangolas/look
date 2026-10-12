@@ -1078,6 +1078,110 @@ pub struct PartSpec {
     pub color: Option<String>,
 }
 
+/// One recorded placement of a boolean result (BO-063): the same reflection-row
+/// vocabulary a placed part carries -- a world translation, the pure-z `rz`, an
+/// optional full orthonormal rotation frame and an optional coordinate-plane
+/// mirror. A mirror arm records it on the boolean node so the REALIZED result is
+/// reflected after the fact (`translate(o) Ã¢Ë†Ëœ mirror Ã¢Ë†Ëœ R`), and the measured
+/// facts transform with the placement (the Part precedent). A boolean row
+/// without it is byte-identical to the landed recording.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    /// World x translation.
+    #[serde(default)]
+    pub x: f64,
+    /// World y translation.
+    #[serde(default)]
+    pub y: f64,
+    /// World z translation.
+    #[serde(default)]
+    pub z: f64,
+    /// Rotation about the local z axis, in degrees (applied before the mirror).
+    #[serde(default)]
+    pub rz: f64,
+    /// The full orthonormal rotation, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<RotationFrame>,
+    /// A reflection about a coordinate plane through the local origin, recorded
+    /// by the mirror arm: `"x"`, `"y"` or `"z"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<String>,
+}
+
+impl Placement {
+    /// Applies the placement's congruence to one point: the recorded rotation
+    /// (or the pure-z `rz`) first, then the mirror reflection, then the
+    /// translation -- exactly the composition [`place_part_triangles`] bakes
+    /// into a placed part.
+    fn place_point(&self, p: [f64; 3]) -> [f64; 3] {
+        let [px, py, pz] = p;
+        let rotated = match self.rotation {
+            Some(frame) => frame.apply(p),
+            None => {
+                let rz = self.rz.to_radians();
+                if rz == 0.0 {
+                    p
+                } else {
+                    let (sin, cos) = rz.sin_cos();
+                    [px * cos - py * sin, px * sin + py * cos, pz]
+                }
+            }
+        };
+        let mirrored = match self.mirror.as_deref() {
+            Some(axis) => mirror_point(rotated, axis),
+            None => rotated,
+        };
+        let [mx, my, mz] = mirrored;
+        [mx + self.x, my + self.y, mz + self.z]
+    }
+
+    /// Reflects (and rotates/translates) one world-space triangle by the
+    /// placement -- the realized result's triangles are placed after the fact.
+    /// Only the `not(test)` emit legs consume the realized soup, so the pair is
+    /// gated with its call sites (the test builds keep the placement algebra's
+    /// facts path, which uses `transform_bbox`).
+    #[cfg(not(test))]
+    fn place_triangle(&self, tri: Triangle) -> Triangle {
+        let mut placed = [0.0f64; 9];
+        for vertex in 0..3 {
+            let p = [tri[vertex * 3], tri[vertex * 3 + 1], tri[vertex * 3 + 2]];
+            let q = self.place_point(p);
+            placed[vertex * 3] = q[0];
+            placed[vertex * 3 + 1] = q[1];
+            placed[vertex * 3 + 2] = q[2];
+        }
+        placed
+    }
+
+    /// Places every triangle of a realized result.
+    #[cfg(not(test))]
+    fn place_triangles(&self, triangles: &[Triangle]) -> Vec<Triangle> {
+        triangles
+            .iter()
+            .map(|tri| self.place_triangle(*tri))
+            .collect()
+    }
+
+    /// The AABB of the placed eight corners of a world bound.
+    fn transform_bbox(&self, bbox: [[f64; 3]; 2]) -> [[f64; 3]; 2] {
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for i in 0..2 {
+            for j in 0..2 {
+                for k in 0..2 {
+                    let q = self.place_point([bbox[i][0], bbox[j][1], bbox[k][2]]);
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(q[axis]);
+                        max[axis] = max[axis].max(q[axis]);
+                    }
+                }
+            }
+        }
+        [min, max]
+    }
+}
+
 /// One recorded boolean row: the mode and the two placed operand nodes.
 ///
 /// The operands' LOCAL carrier classes dispatch (a placement never reaches the
@@ -1152,6 +1256,11 @@ pub enum TreeNode {
     Boolean {
         /// The recorded boolean row.
         boolean: BooleanNode,
+        /// The record's placement (BO-063): a mirror arm records the reflection
+        /// of the realized result here. Omitted for an unmirrored row, so old
+        /// recordings round-trip byte-identically.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placement: Option<Placement>,
     },
     /// One recorded fillet row over a base part node (AUTHOR-EXT-FILLET-HALO).
     Fillet {
@@ -1179,6 +1288,17 @@ fn skip_marker_refusal() -> Refusal {
     envelope_refuse!(
         Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
         "a dry-trace skip marker carries no kernel geometry"
+    )
+}
+
+/// The typed refusal of a mesh consumer handed a PLACED boolean whose realized
+/// result is not yet recorded (BO-063). The placement reflects the realized
+/// result; falling back to the base operand's mesh would reflect the wrong
+/// geometry (the `not_built` class), so the emit leg refuses typed instead.
+fn unrealized_placement_refusal() -> Refusal {
+    envelope_refuse!(
+        Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
+        "a placed boolean result is not realized at mesh time"
     )
 }
 
@@ -7712,7 +7832,7 @@ fn node_carrier_class(node: &TreeNode) -> Result<CarrierClass, Refusal> {
         }
         // MONO-9: a boolean result operand contributes its base carrier's
         // extracted patches (a pure union/cut fold), never the depth-1 refusal.
-        TreeNode::Boolean { boolean } => node_carrier_class(&boolean.a),
+        TreeNode::Boolean { boolean, .. } => node_carrier_class(&boolean.a),
         // A fillet node is an op node, not a part: a boolean over one (or a
         // fillet over one) is the depth-2 open cell and refuses typed.
         // (Arm restored by the orchestrator - the MONO-9 rewrite of the
@@ -7775,7 +7895,7 @@ fn collect_boolean_events(
             }
             Ok(())
         }
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, .. } => {
             if let Some(event) = dispatch_boolean(boolean)? {
                 events.push(event);
             }
@@ -8230,6 +8350,17 @@ impl CanonicalHash for BooleanNode {
     }
 }
 
+impl CanonicalHash for Placement {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        hash_f64(state, self.x);
+        hash_f64(state, self.y);
+        hash_f64(state, self.z);
+        hash_f64(state, self.rz);
+        self.rotation.canonical_hash(state);
+        self.mirror.canonical_hash(state);
+    }
+}
+
 impl CanonicalHash for EdgeSelectorRow {
     fn canonical_hash<H: Hasher>(&self, state: &mut H) {
         self.a.canonical_hash(state);
@@ -8262,9 +8393,10 @@ impl CanonicalHash for TreeNode {
                 label.canonical_hash(state);
                 color.canonical_hash(state);
             }
-            TreeNode::Boolean { boolean } => {
+            TreeNode::Boolean { boolean, placement } => {
                 hash_tag(state, 2);
                 boolean.canonical_hash(state);
+                placement.canonical_hash(state);
             }
             TreeNode::Fillet { fillet } => {
                 hash_tag(state, 3);
@@ -9007,7 +9139,7 @@ fn top_seam_mismatch(root: &TreeNode) -> Result<Option<f64>, Refusal> {
         },
         // A routed boolean row measures its base operand (the tool is a
         // certificate witness); the dispatch validates the pair.
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, .. } => {
             dispatch_boolean(boolean)?;
             top_seam_mismatch(&boolean.a)
         }
@@ -9079,9 +9211,30 @@ fn count_union_uncached(node: &TreeNode, out: &mut CountUnion) -> Result<(), Ref
         // A routed boolean row's measured geometry is its base operand; the
         // dispatch validates the pair (a refused pair propagates its typed
         // envelope case) and the routed event is collected separately.
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, placement } => {
             dispatch_boolean(boolean)?;
-            count_union_uncached(&boolean.a, out)
+            // BO-063: a placed boolean measures its base operand and transforms
+            // the measured contribution with the placement (facts transform with
+            // the placement -- the Part precedent). An unplaced row keeps the
+            // landed direct recursion byte-for-byte.
+            match placement {
+                Some(placement) => {
+                    let mut sub = CountUnion {
+                        count: 0,
+                        min: [f64::INFINITY; 3],
+                        max: [f64::NEG_INFINITY; 3],
+                    };
+                    count_union_uncached(&boolean.a, &mut sub)?;
+                    let bbox = placement.transform_bbox([sub.min, sub.max]);
+                    out.count = out.count.saturating_add(sub.count);
+                    for axis in 0..3 {
+                        out.min[axis] = out.min[axis].min(bbox[0][axis]);
+                        out.max[axis] = out.max[axis].max(bbox[1][axis]);
+                    }
+                    Ok(())
+                }
+                None => count_union_uncached(&boolean.a, out),
+            }
         }
         // A fillet row's measured geometry is its base operand; the blend
         // certificate is validated here (so a nested fillet is certified too)
@@ -9603,7 +9756,10 @@ pub fn canonical_boolean_with_policy(
 
     let ledger = canonical_policy_ledger(grade, margin, p4_magnitude);
     Ok(ep::Outcome::Delivered(ep::Delivered {
-        value: TreeNode::Boolean { boolean: node },
+        value: TreeNode::Boolean {
+            boolean: node,
+            placement: None,
+        },
         ledger,
     }))
 }
@@ -9719,7 +9875,7 @@ fn check_p1_operand(
             }
             Ok(())
         }
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, .. } => {
             check_p1_operand(&boolean.a, side)?;
             check_p1_operand(&boolean.b, side)
         }
@@ -10102,7 +10258,7 @@ pub fn node_world_bbox(node: &TreeNode) -> Result<[[f64; 3]; 2], Refusal> {
             }
             Ok([lo, hi])
         }
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, placement } => {
             let a = node_world_bbox(&boolean.a)?;
             let b = node_world_bbox(&boolean.b)?;
             let mut lo = [0.0f64; 3];
@@ -10111,7 +10267,10 @@ pub fn node_world_bbox(node: &TreeNode) -> Result<[[f64; 3]; 2], Refusal> {
                 lo[i] = a[0][i].min(b[0][i]);
                 hi[i] = a[1][i].max(b[1][i]);
             }
-            Ok([lo, hi])
+            Ok(match placement {
+                Some(placement) => placement.transform_bbox([lo, hi]),
+                None => [lo, hi],
+            })
         }
         TreeNode::Fillet { fillet } => node_world_bbox(&fillet.base),
         // A skip marker has no world bound.
@@ -10302,6 +10461,7 @@ fn fold_binary_tree(
                 a: Box::new(acc),
                 b: Box::new(tool.clone()),
             },
+            placement: None,
         };
     }
     acc
@@ -10471,7 +10631,7 @@ fn is_budget_funnel_kind(kind: membership::BooleanVolumeRefusal) -> bool {
 /// mode stays a leaf: it is the open composition cell and its extraction
 /// refuses typed downstream. Returns `None` when the node is not a boolean.
 fn fold_operands(node: &TreeNode) -> Option<(crate::facade::ModeValue, Vec<&TreeNode>)> {
-    let TreeNode::Boolean { boolean } = node else {
+    let TreeNode::Boolean { boolean, .. } = node else {
         return None;
     };
     let mode = boolean.mode;
@@ -10487,7 +10647,7 @@ fn fold_collect<'a>(
     out: &mut Vec<&'a TreeNode>,
 ) {
     match node {
-        TreeNode::Boolean { boolean } if boolean.mode == mode => {
+        TreeNode::Boolean { boolean, .. } if boolean.mode == mode => {
             fold_collect(&boolean.a, mode, out);
             fold_collect(&boolean.b, mode, out);
         }
@@ -10641,7 +10801,7 @@ static CLASSIFY_TRACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 
 fn is_fold_chain(node: &TreeNode) -> bool {
     match node {
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, .. } => {
             matches!(*boolean.a, TreeNode::Boolean { .. })
                 || matches!(*boolean.b, TreeNode::Boolean { .. })
         }
@@ -10751,7 +10911,7 @@ fn top_volume_bracket_uncached(node: &TreeNode) -> Result<[f64; 2], Refusal> {
         // routes through the C2 policy entry on the canonical cell and the
         // landed funnel arm on the swept cell. `deviation_uncertified` is
         // retired on this path (D1/BC-040).
-        TreeNode::Boolean { boolean } => tree_boolean_bracket(node, boolean),
+        TreeNode::Boolean { boolean, .. } => tree_boolean_bracket(node, boolean),
         // A fillet row's interval-valued volume fact is its base part's
         // (the blend is a local certificate on the base).
         TreeNode::Fillet { fillet } => {
@@ -10803,7 +10963,7 @@ fn facts_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
             let volume = solid_volume(&part.solid)?;
             Ok([volume, volume])
         }
-        TreeNode::Boolean { boolean } => facts_boolean_bracket(node, boolean),
+        TreeNode::Boolean { boolean, .. } => facts_boolean_bracket(node, boolean),
         TreeNode::Fillet { fillet } => {
             fillet_base_part(fillet)?;
             facts_volume_bracket(&fillet.base)
@@ -10952,7 +11112,7 @@ pub fn tree_boolean_with_coverage(
     policy: &truck_epistemics::Policy,
 ) -> Result<(truck_epistemics::Outcome<TreeNode>, CoverageVerdict), truck_epistemics::LocatedRefusal>
 {
-    let TreeNode::Boolean { boolean } = node else {
+    let TreeNode::Boolean { boolean, .. } = node else {
         return Err(p2_located(
             "tree walk expects a boolean node",
             "submit a TreeNode::Boolean row".to_string(),
@@ -11196,7 +11356,7 @@ pub fn realization_coverage(
 /// axis-aligned intersection of the two operand world boxes. `None` when the
 /// operand boxes are disjoint (no interaction domain).
 fn realized_pair_domain(node: &TreeNode) -> Option<LocationBox> {
-    let TreeNode::Boolean { boolean } = node else {
+    let TreeNode::Boolean { boolean, .. } = node else {
         return None;
     };
     let a = node_world_bbox(&boolean.a).ok()?;
@@ -11474,7 +11634,7 @@ fn tree_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 
 fn chain_of(node: &TreeNode) -> Option<(TreeNode, Vec<BooleanChainStep>)> {
     let mut reversed: Vec<(crate::facade::ModeValue, TreeNode)> = Vec::new();
     let mut current = node;
-    while let TreeNode::Boolean { boolean } = current {
+    while let TreeNode::Boolean { boolean, .. } = current {
         if matches!(*boolean.b, TreeNode::Boolean { .. }) {
             return None;
         }
@@ -13480,12 +13640,21 @@ fn append_node_mesh(
         // BO-060 D2: a realized boolean row emits its RESULT soup (the assembled
         // solid's triangulation), not the base operand's. Until the wired
         // pipeline records a result the landed base-operand behavior stands.
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, placement } => {
             dispatch_boolean(boolean)?;
             #[cfg(not(test))]
             if let Some(geometry) = realized_result_of(node) {
-                out.extend(geometry.triangles);
+                match placement {
+                    Some(placement) => out.extend(placement.place_triangles(&geometry.triangles)),
+                    None => out.extend(geometry.triangles),
+                }
                 return Ok(());
+            }
+            // BO-063: a placed boolean with no realized result must NOT fall
+            // back to the base operand's mesh (the not_built class -- the
+            // reflection of the wrong geometry); realize before reflect.
+            if placement.is_some() {
+                return Err(unrealized_placement_refusal());
             }
             append_node_mesh(&boolean.a, out, deflection)
         }
@@ -13519,12 +13688,18 @@ fn append_node_mesh_cached(
             out.extend(place_part_triangles(part, local.as_slice()));
             Ok(())
         }
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, placement } => {
             dispatch_boolean(boolean)?;
             #[cfg(not(test))]
             if let Some(geometry) = realized_result_of(node) {
-                out.extend(geometry.triangles);
+                match placement {
+                    Some(placement) => out.extend(placement.place_triangles(&geometry.triangles)),
+                    None => out.extend(geometry.triangles),
+                }
                 return Ok(());
+            }
+            if placement.is_some() {
+                return Err(unrealized_placement_refusal());
             }
             append_node_mesh_cached(&boolean.a, out, deflection, cache)
         }
@@ -14959,17 +15134,22 @@ fn collect_node_payloads(
             });
             Ok(())
         }
-        TreeNode::Boolean { boolean } => {
+        TreeNode::Boolean { boolean, placement } => {
             dispatch_boolean(boolean)?;
             // BO-060 D2: a realized boolean row contributes its RESULT soup as
             // one identity-placed payload; until a result is recorded the landed
-            // base-operand collection stands.
+            // base-operand collection stands. BO-063: a placed row bakes the
+            // placement into the payload's local soup (the reflected result).
             #[cfg(not(test))]
             if let Some(geometry) = realized_result_of(node) {
+                let local = match placement {
+                    Some(placement) => placement.place_triangles(&geometry.triangles),
+                    None => geometry.triangles,
+                };
                 out.push(LeafMesh {
                     label: None,
                     color: None,
-                    local: std::rc::Rc::new(geometry.triangles),
+                    local: std::rc::Rc::new(local),
                     spec_key: Vec::new(),
                     deflection: deflection.map(f64::to_bits),
                     matrix: [
@@ -14978,6 +15158,9 @@ fn collect_node_payloads(
                     ],
                 });
                 return Ok(());
+            }
+            if placement.is_some() {
+                return Err(unrealized_placement_refusal());
             }
             collect_node_payloads(&boolean.a, deflection, cache, out)
         }
@@ -40415,6 +40598,7 @@ print(json.dumps([z_row, loft_row]))
                 a: Box::new(a),
                 b: Box::new(b),
             },
+            placement: None,
         }
     }
 
@@ -40462,8 +40646,11 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(event.mode, crate::facade::ModeValue::Subtract);
         assert_eq!(event.base, crate::facade::CarrierClass::Swept);
         assert_eq!(event.tool, crate::facade::CarrierClass::Canonical);
-        let facts = tree_facts(&TreeNode::Boolean { boolean: node })
-            .expect("the generation path reports a coarse bracket, never a refusal");
+        let facts = tree_facts(&TreeNode::Boolean {
+            boolean: node,
+            placement: None,
+        })
+        .expect("the generation path reports a coarse bracket, never a refusal");
         let [lo, hi] = facts.volume_bracket;
         assert!(lo <= hi, "a sound interval is ordered");
     }
@@ -40485,8 +40672,11 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(event.mode, crate::facade::ModeValue::Add);
         assert_eq!(event.base, crate::facade::CarrierClass::Swept);
         assert_eq!(event.tool, crate::facade::CarrierClass::Revolved);
-        let facts = tree_facts(&TreeNode::Boolean { boolean: node })
-            .expect("the generation path reports a coarse bracket, never a refusal");
+        let facts = tree_facts(&TreeNode::Boolean {
+            boolean: node,
+            placement: None,
+        })
+        .expect("the generation path reports a coarse bracket, never a refusal");
         assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
@@ -40506,8 +40696,11 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(event.mode, crate::facade::ModeValue::Intersect);
         assert_eq!(event.base, crate::facade::CarrierClass::Revolved);
         assert_eq!(event.tool, crate::facade::CarrierClass::Canonical);
-        let facts = tree_facts(&TreeNode::Boolean { boolean: node })
-            .expect("the generation path reports a coarse bracket, never a refusal");
+        let facts = tree_facts(&TreeNode::Boolean {
+            boolean: node,
+            placement: None,
+        })
+        .expect("the generation path reports a coarse bracket, never a refusal");
         assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
@@ -40540,8 +40733,11 @@ print(json.dumps([z_row, loft_row]))
             }
             _ => panic!("the boolean base operand is a placed part"),
         }
-        let facts = tree_facts(&TreeNode::Boolean { boolean: node })
-            .expect("the generation path reports a coarse bracket, never a refusal");
+        let facts = tree_facts(&TreeNode::Boolean {
+            boolean: node,
+            placement: None,
+        })
+        .expect("the generation path reports a coarse bracket, never a refusal");
         assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
@@ -41570,7 +41766,7 @@ print(json.dumps([z_row, loft_row]))
                 0.0,
             ),
         );
-        let TreeNode::Boolean { boolean } = &node else {
+        let TreeNode::Boolean { boolean, .. } = &node else {
             unreachable!("the fixture is a boolean node");
         };
         let certificate = admit_swept_pair(boolean).expect("nested boxes certify");
@@ -41605,7 +41801,7 @@ print(json.dumps([z_row, loft_row]))
                 0.0,
             ),
         );
-        let TreeNode::Boolean { boolean } = &node else {
+        let TreeNode::Boolean { boolean, .. } = &node else {
             unreachable!("the fixture is a boolean node");
         };
         let certificate = admit_swept_pair(boolean).expect("disjoint boxes certify");
@@ -41649,7 +41845,7 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(facts.boolean_events.len(), 1);
 
         // The explicit certify request still runs the funnel and closes.
-        let TreeNode::Boolean { boolean } = &tree else {
+        let TreeNode::Boolean { boolean, .. } = &tree else {
             unreachable!("the fixture is a boolean node");
         };
         let certificate = admit_swept_pair(boolean).expect("the nested loft pair certifies");
@@ -41692,7 +41888,7 @@ print(json.dumps([z_row, loft_row]))
                 0.0,
             ),
         );
-        let TreeNode::Boolean { boolean } = &node else {
+        let TreeNode::Boolean { boolean, .. } = &node else {
             unreachable!("the fixture is a boolean node");
         };
         let certificate = admit_swept_pair(boolean).expect("the mirrored cut certifies");
@@ -41711,7 +41907,7 @@ print(json.dumps([z_row, loft_row]))
             part(straight_loft(3, 0.0, 1.0, 0.0, 0.0, 1.0), 0.0, 0.0, 0.0),
             part(straight_loft(3, 0.0, 1.0, 0.0, 0.0, 1.0), 0.0, 0.0, 0.0),
         );
-        let TreeNode::Boolean { boolean } = &node else {
+        let TreeNode::Boolean { boolean, .. } = &node else {
             unreachable!("the fixture is a boolean node");
         };
         assert_eq!(
