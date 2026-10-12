@@ -37539,6 +37539,383 @@ pub mod membership {
     }
 
     // -----------------------------------------------------------------------
+    // BO-071 -- the near-tangency probe: the three-way classification at the
+    // sandwich admission (`/`SingularParametrization`/`). The class of the
+    // failure decides the remedy, so the refusal must carry its data:
+    //
+    //   PARAMETRIC      -- the patch Jacobian is rank-deficient at the witness;
+    //                      re-parametrization fixes it exactly.
+    //   GEOMETRIC       -- a true near-parallel contact (the witness normals are
+    //                      parallel); only a backward-error snap resolves it.
+    //   SLACK           -- transversal and regular, but the whole-cell
+    //                      normal-cone bound is too loose; subdividing the
+    //                      witness cell opens the cone gap.
+    //   BY_CONSTRUCTION -- the two operands share a construction edge by
+    //                      provenance; a provenance-shortcut arm, not numerics.
+    //
+    // INSTRUMENT ONLY: nothing here changes the admission decision. Every
+    // measurement reuses the landed interval machinery (`normal_hull`,
+    // `derivative_range_u/v`, `mignitude3`, `normal_unit_at`).
+    // -----------------------------------------------------------------------
+
+    /// BO-071: the class of one near-tangent pair refusal.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum TangencyClass {
+        /// The patch Jacobian is rank-deficient at the witness.
+        Parametric,
+        /// A true near-parallel contact; the cone gap plateaus.
+        Geometric,
+        /// Transversal and regular, but the normal-cone bound is too loose.
+        Slack,
+        /// The operands share a construction edge by provenance.
+        ByConstruction,
+    }
+
+    /// BO-071: the measured evidence of one near-tangent pair at the witness.
+    #[derive(Debug, Clone, PartialEq, Serialize)]
+    pub struct TangencyDiag {
+        /// The `(base, tool)` row indices this diagnosis names.
+        pub pair: [usize; 2],
+        /// The witness parameters on the base and tool patches.
+        pub witness_a: [f64; 2],
+        /// The witness parameters on the tool patch.
+        pub witness_b: [f64; 2],
+        /// The `[sigma_min_lo, sigma_max_hi]` Jacobian bound on the base patch
+        /// over the depth-0 witness cell.
+        pub sigma_a: [f64; 2],
+        /// The `[sigma_min_lo, sigma_max_hi]` Jacobian bound on the tool patch.
+        pub sigma_b: [f64; 2],
+        /// The `[lo, hi]` normal-angle bound at the depth-0 witness cell.
+        pub normal_angle: [f64; 2],
+        /// The cone separation gap `phi_lo - theta_hi` at refinement depths
+        /// `0..=CONE_GAP_ROUNDS`.
+        pub cone_gap: Vec<f64>,
+        /// The classification.
+        pub class: TangencyClass,
+        /// Whether the two rows share a construction edge by provenance.
+        pub shared_edge: bool,
+    }
+
+    /// BO-071: the refinement rounds of the cone-gap remeasurement.
+    const CONE_GAP_ROUNDS: usize = 3;
+    /// BO-071: the half-width of the depth-0 witness cell.
+    const WITNESS_CELL_RADIUS: f64 = 0.4;
+    /// BO-071: the singular-value-ratio floor below which a patch is declared
+    /// parametrically degenerate.
+    const PARAMETRIC_SIGMA_EPS: f64 = 1.0e-9;
+    /// BO-071: the pointwise normal-angle floor below which a contact is
+    /// declared geometrically tangent.
+    const GEOMETRIC_ANGLE_EPS: f64 = 1.0e-7;
+
+    /// BO-071: the per-cell singular-value and normal-cone evidence of one
+    /// patch over a witness cell.
+    struct CellEvidence {
+        sigma_min_lo: f64,
+        sigma_max_hi: f64,
+        anchor: [f64; 3],
+        s_up: f64,
+    }
+
+    impl CellEvidence {
+        /// The certified lower bound of the Jacobian singular-value ratio
+        /// `sigma_min / sigma_max` over the cell.
+        fn sigma_ratio(&self) -> f64 {
+            if self.sigma_max_hi > 0.0 {
+                self.sigma_min_lo / self.sigma_max_hi
+            } else {
+                0.0
+            }
+        }
+    }
+
+    /// BO-071: the certified singular-value and normal-cone evidence of one
+    /// patch over `cell`. `None` iff the cell's normal hull is degenerate (the
+    /// parametric-degeneracy signature).
+    fn cell_evidence(raw: &RawPatch, cell: &ParamCell) -> Option<CellEvidence> {
+        let num = sub_raw_num(raw, cell);
+        let weights = sub_raw_weight(raw, cell);
+        let sub = RawPatch {
+            rows: raw.rows,
+            cols: raw.cols,
+            num,
+            weights,
+            orientation: raw.orientation,
+        };
+        let n = normal_hull(&sub)?;
+        let n_min = mignitude3(&n);
+        if !n_min.is_finite() || n_min <= 0.0 {
+            return None;
+        }
+        let p = patch_from_nets(
+            sub.rows,
+            sub.cols,
+            sub.num.clone(),
+            sub.weights.clone(),
+            1.0,
+        )?;
+        let anchor = normal_unit_at(&p, 0.5, 0.5)?;
+        let (ulo, uhi) = derivative_range_u(&p, &ParamCell::unit());
+        let (vlo, vhi) = derivative_range_v(&p, &ParamCell::unit());
+        // The Frobenius upper bound of the 3x2 Jacobian is a certified upper
+        // bound of its largest singular value; `|N| = sigma_min * sigma_max`
+        // gives the matching lower bound `sigma_min >= |N| / sigma_max`.
+        let mut frob = 0.0f64;
+        for k in 0..3 {
+            let um = ulo[k].abs().max(uhi[k].abs());
+            let vm = vlo[k].abs().max(vhi[k].abs());
+            frob += um * um + vm * vm;
+        }
+        let sigma_max_hi = up(frob.sqrt());
+        if !sigma_max_hi.is_finite() || sigma_max_hi <= 0.0 {
+            return None;
+        }
+        let sigma_min_lo = down(n_min / sigma_max_hi);
+        // The certified cone half-angle of the cell (the `patch_cone`
+        // arithmetic on the sub-cell normal hull).
+        let cx = n[1]
+            .mul(Iv::point(anchor[2]))
+            .sub(n[2].mul(Iv::point(anchor[1])));
+        let cy = n[2]
+            .mul(Iv::point(anchor[0]))
+            .sub(n[0].mul(Iv::point(anchor[2])));
+        let cz = n[0]
+            .mul(Iv::point(anchor[1]))
+            .sub(n[1].mul(Iv::point(anchor[0])));
+        let mut w2 = Iv::point(0.0);
+        for c in [cx, cy, cz] {
+            let far = c.lo.abs().max(c.hi.abs());
+            w2 = w2.add(Iv::point(far).mul(Iv::point(far)));
+        }
+        let w_max = iv_sqrt(w2)?.hi;
+        if !w_max.is_finite() {
+            return None;
+        }
+        Some(CellEvidence {
+            sigma_min_lo,
+            sigma_max_hi,
+            anchor,
+            s_up: up(w_max / n_min),
+        })
+    }
+
+    /// BO-071: the witness cell centered at `w` with half-width `radius`,
+    /// clamped to the unit parameter square.
+    fn witness_cell(w: [f64; 2], radius: f64) -> ParamCell {
+        let r = radius.clamp(1.0e-9, 0.5);
+        ParamCell {
+            u_lo: (w[0] - r).max(0.0),
+            u_hi: (w[0] + r).min(1.0),
+            v_lo: (w[1] - r).max(0.0),
+            v_hi: (w[1] + r).min(1.0),
+        }
+    }
+
+    /// BO-071: the witness -- the parameter pair on the two patches whose unit
+    /// normals are most nearly parallel (the near-tangency location). A fixed
+    /// grid keeps the choice deterministic; ties break to the first sample.
+    fn choose_witness(pa: &Patch, pb: &Patch) -> ([f64; 2], [f64; 2]) {
+        let grid = [0.0f64, 0.25, 0.5, 0.75, 1.0];
+        let mut best = f64::INFINITY;
+        let mut wa = [0.5, 0.5];
+        let mut wb = [0.5, 0.5];
+        for &u in &grid {
+            for &v in &grid {
+                let Some(na) = normal_unit_at(pa, u, v) else {
+                    continue;
+                };
+                for &s in &grid {
+                    for &t in &grid {
+                        let Some(nb) = normal_unit_at(pb, s, t) else {
+                            continue;
+                        };
+                        let dot = super::v3_dot(na, nb).clamp(-1.0, 1.0);
+                        let cross = super::v3_norm(super::v3_cross(na, nb));
+                        let ang = cross.atan2(dot);
+                        if ang < best {
+                            best = ang;
+                            wa = [u, v];
+                            wb = [s, t];
+                        }
+                    }
+                }
+            }
+        }
+        (wa, wb)
+    }
+
+    /// BO-071: whether two rows' provenance records share a construction edge
+    /// (`BoundaryEdgeId` identity across the directed edge sets).
+    fn provenance_shares_edge(
+        a: &super::BoundaryRowProvenance,
+        b: &super::BoundaryRowProvenance,
+    ) -> bool {
+        a.edges
+            .iter()
+            .any(|ea| b.edges.iter().any(|eb| ea.id == eb.id))
+    }
+
+    /// BO-071: the near-tangency instrument. Measures the three quantities at
+    /// the witness of one patch pair plus the by-construction verdict and
+    /// classifies. `provenance` is the optional `(base, tool)`
+    /// [`BoundaryRowProvenance`] pair; `None` means no provenance was supplied
+    /// (the probe's default, which cannot fire `BY_CONSTRUCTION`).
+    pub fn diagnose_tangency(
+        pair: [usize; 2],
+        a: &VolumeRow,
+        b: &VolumeRow,
+        provenance: Option<(&super::BoundaryRowProvenance, &super::BoundaryRowProvenance)>,
+    ) -> Result<TangencyDiag, SandwichRefusal> {
+        let raw_a = parse_raw(a)?;
+        let raw_b = parse_raw(b)?;
+        let pa = parse_rational_patch(a).map_err(|_| SandwichRefusal::MalformedPatch)?;
+        let pb = parse_rational_patch(b).map_err(|_| SandwichRefusal::MalformedPatch)?;
+
+        let shared_edge = match provenance {
+            Some((prov_a, prov_b)) => provenance_shares_edge(prov_a, prov_b),
+            None => false,
+        };
+
+        let (wa, wb) = choose_witness(&pa, &pb);
+        // The pointwise normal angle at the witness (the geometric-tangency
+        // signature; `0` at a degenerate sample, which is parametric).
+        let pointwise = match (
+            normal_unit_at(&pa, wa[0], wa[1]),
+            normal_unit_at(&pb, wb[0], wb[1]),
+        ) {
+            (Some(na), Some(nb)) => {
+                let dot = super::v3_dot(na, nb).clamp(-1.0, 1.0);
+                let cross = super::v3_norm(super::v3_cross(na, nb));
+                cross.atan2(dot).abs()
+            }
+            _ => 0.0,
+        };
+
+        let evidence = |raw: &RawPatch, w: [f64; 2], depth: usize| {
+            let radius = WITNESS_CELL_RADIUS * 0.5f64.powi(depth as i32);
+            cell_evidence(raw, &witness_cell(w, radius))
+        };
+
+        let ea0 = evidence(&raw_a, wa, 0);
+        let eb0 = evidence(&raw_b, wb, 0);
+        let sigma_a = ea0
+            .as_ref()
+            .map_or([0.0, 0.0], |e| [e.sigma_min_lo, e.sigma_max_hi]);
+        let sigma_b = eb0
+            .as_ref()
+            .map_or([0.0, 0.0], |e| [e.sigma_min_lo, e.sigma_max_hi]);
+
+        let mut cone_gap = Vec::with_capacity(CONE_GAP_ROUNDS + 1);
+        let mut normal_angle = [0.0f64, 0.0f64];
+        for depth in 0..=CONE_GAP_ROUNDS {
+            match (evidence(&raw_a, wa, depth), evidence(&raw_b, wb, depth)) {
+                (Some(ea), Some(eb)) => {
+                    let dot = super::v3_dot(ea.anchor, eb.anchor).clamp(-1.0, 1.0);
+                    let cross = super::v3_norm(super::v3_cross(ea.anchor, eb.anchor));
+                    let phi = cross.atan2(dot);
+                    let theta = ea.s_up.clamp(0.0, 1.0).asin() + eb.s_up.clamp(0.0, 1.0).asin();
+                    let phi_lo = down(phi);
+                    let phi_hi = up(phi);
+                    let theta_hi = up(theta);
+                    if depth == 0 {
+                        normal_angle = [
+                            (phi_lo - theta_hi).max(0.0),
+                            (phi_hi + theta_hi).min(std::f64::consts::PI),
+                        ];
+                    }
+                    cone_gap.push(phi_lo - theta_hi);
+                }
+                _ => {
+                    // A degenerate cell: the gap is undefined (the pair is
+                    // classified parametric); keep the sequence aligned.
+                    cone_gap.push(0.0);
+                }
+            }
+        }
+
+        let ratio_a = ea0.as_ref().map_or(0.0, CellEvidence::sigma_ratio);
+        let ratio_b = eb0.as_ref().map_or(0.0, CellEvidence::sigma_ratio);
+        let parametric = ea0.is_none()
+            || eb0.is_none()
+            || ratio_a <= PARAMETRIC_SIGMA_EPS
+            || ratio_b <= PARAMETRIC_SIGMA_EPS;
+
+        // The gap opens when refining the witness cell separates the pair or
+        // materially widens the separation from the depth-0 value.
+        let g0 = cone_gap.first().copied().unwrap_or(0.0);
+        let g_last = cone_gap.last().copied().unwrap_or(0.0);
+        let gap_opens = g_last.is_finite()
+            && g0.is_finite()
+            && ((g_last >= 0.0 && g0 < 0.0) || (g_last - g0) > 1.0e-6);
+
+        let class = if shared_edge {
+            TangencyClass::ByConstruction
+        } else if parametric {
+            TangencyClass::Parametric
+        } else if pointwise <= GEOMETRIC_ANGLE_EPS {
+            TangencyClass::Geometric
+        } else if gap_opens {
+            TangencyClass::Slack
+        } else {
+            TangencyClass::Geometric
+        };
+
+        Ok(TangencyDiag {
+            pair,
+            witness_a: wa,
+            witness_b: wb,
+            sigma_a,
+            sigma_b,
+            normal_angle,
+            cone_gap,
+            class,
+            shared_edge,
+        })
+    }
+
+    /// BO-071: the stable rendering of one `tangency_diag` line body.
+    pub fn format_tangency_diag(diag: &TangencyDiag) -> String {
+        let class = match diag.class {
+            TangencyClass::Parametric => "PARAMETRIC",
+            TangencyClass::Geometric => "GEOMETRIC",
+            TangencyClass::Slack => "SLACK",
+            TangencyClass::ByConstruction => "BY_CONSTRUCTION",
+        };
+        let gaps = diag
+            .cone_gap
+            .iter()
+            .map(|g| format!("{g:.6e}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "tangency_diag pair={}*{} witness_a={:.9},{:.9} witness_b={:.9},{:.9} \
+             sigma_a=[{:.6e},{:.6e}] sigma_b=[{:.6e},{:.6e}] \
+             normal_angle=[{:.6e},{:.6e}] cone_gap=[{}] class={}",
+            diag.pair[0],
+            diag.pair[1],
+            diag.witness_a[0],
+            diag.witness_a[1],
+            diag.witness_b[0],
+            diag.witness_b[1],
+            diag.sigma_a[0],
+            diag.sigma_a[1],
+            diag.sigma_b[0],
+            diag.sigma_b[1],
+            diag.normal_angle[0],
+            diag.normal_angle[1],
+            gaps,
+            class,
+        )
+    }
+
+    /// BO-071: emits one `tangency_diag` line on the trace (`look_trace` routes
+    /// it to the per-thread capture buffer or, with `LOOK_TRACE`, the process
+    /// stream; the call is a no-op otherwise).
+    pub fn emit_tangency_diag(diag: &TangencyDiag) {
+        super::look_trace(&format_tangency_diag(diag));
+    }
+
+    // -----------------------------------------------------------------------
     // MEM-1-SUBDIVISION-HIERARCHY soundness obligations (1-4): the certified
     // de Casteljau subdivision the membership funnel now runs on.
     // -----------------------------------------------------------------------
@@ -37767,6 +38144,18 @@ pub fn certify_sandwich_probe(
         Err(refusal) => {
             let (tag, floor) = match refusal {
                 membership::SandwichRefusal::SingularParametrization => {
+                    // BO-071: at the near-tangency refusal, drive the
+                    // three-way classification instrument on the submitted
+                    // pair and emit its `tangency_diag` record on the trace.
+                    // No provenance rides the door probe, so `BY_CONSTRUCTION`
+                    // cannot fire here (the dedicated entry records it).
+                    for (ia, a) in base.iter().enumerate() {
+                        for (ib, b) in tool.iter().enumerate() {
+                            if let Ok(diag) = membership::diagnose_tangency([ia, ib], a, b, None) {
+                                membership::emit_tangency_diag(&diag);
+                            }
+                        }
+                    }
                     ("singular_parametrization".to_string(), None)
                 }
                 membership::SandwichRefusal::GraphNotInjective => {
@@ -37803,6 +38192,35 @@ pub fn certify_sandwich_probe(
             }
         }
     }
+}
+
+/// BO-071: the near-tangency diagnostic probe. Drives the classification
+/// instrument over a submitted base/tool patch pair with optional per-row
+/// [`BoundaryRowProvenance`] (parallel to `base`/`tool`) and returns one
+/// [`membership::TangencyDiag`] per pair that parsed. This is the CHK-9
+/// reachability surface: it classifies without a full funnel run and never
+/// changes an admission decision.
+#[allow(dead_code)]
+pub fn certify_tangency_probe(
+    base: &[crate::python::binding::VolumeRow],
+    tool: &[crate::python::binding::VolumeRow],
+    provenance_a: &[BoundaryRowProvenance],
+    provenance_b: &[BoundaryRowProvenance],
+) -> Vec<membership::TangencyDiag> {
+    let mut out = Vec::new();
+    for (ia, a) in base.iter().enumerate() {
+        let prov_a = provenance_a.get(ia);
+        for (ib, b) in tool.iter().enumerate() {
+            let prov = match (prov_a, provenance_b.get(ib)) {
+                (Some(pa), Some(pb)) => Some((pa, pb)),
+                _ => None,
+            };
+            if let Ok(diag) = membership::diagnose_tangency([ia, ib], a, b, prov) {
+                out.push(diag);
+            }
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
