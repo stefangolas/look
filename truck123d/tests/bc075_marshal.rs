@@ -102,6 +102,7 @@ fn every_tree_node_variant_round_trips() {
             a: Box::new(p.clone()),
             b: Box::new(p.clone()),
         },
+        placement: None,
     };
     let fillet = TreeNode::Fillet {
         fillet: FilletNode {

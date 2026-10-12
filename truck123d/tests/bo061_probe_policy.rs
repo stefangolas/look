@@ -133,6 +133,7 @@ fn boolean(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
             a: Box::new(a),
             b: Box::new(b),
         },
+        placement: None,
     }
 }
 

@@ -161,6 +161,7 @@ fn subtract_node() -> TreeNode {
             a: Box::new(box_part(0.0)),
             b: Box::new(box_part(0.5)),
         },
+        placement: None,
     }
 }
 
