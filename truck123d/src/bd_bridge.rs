@@ -206,6 +206,7 @@ pub fn emit_loft_refuse_summary() {
 pub fn emit_end_of_run_summaries() {
     self::membership::emit_membership_emit_summary();
     self::membership::emit_membership_escalation_summary();
+    self::membership::emit_containment_summary();
     self::membership::emit_cover_work_summary();
     self::membership::emit_phase0_summary();
     self::membership::emit_local_eval_width_summary();
@@ -25577,6 +25578,10 @@ pub mod membership {
         QuarterSweep,
         /// Rung 3: one certified bisection, each child's centre re-witnessed.
         Bisection,
+        /// BO-062 rung 4: the recursive deepening of an indeterminate rung-3
+        /// child (depth <= 2), the same certified witness predicate per child.
+        /// Deepening only buys resolution -- it never relaxes the predicate.
+        RecursiveBisection,
     }
 
     /// TOPO-ADM-WIRE-1: the ladder record of one escalated clear cell. This is
@@ -25611,6 +25616,8 @@ pub mod membership {
         pub rung2_used: u64,
         /// Rung-3 closures (the one-level certified bisection).
         pub rung3_used: u64,
+        /// BO-062 rung-4 closures (the recursive deepening of a rung-3 child).
+        pub rung4_used: u64,
         /// Ladder exhaustions (the unchanged typed refusal).
         pub exhausted: u64,
         /// The bounded ladder records in firing order.
@@ -25641,15 +25648,19 @@ pub mod membership {
                 rung1_used: 0,
                 rung2_used: 0,
                 rung3_used: 0,
+                rung4_used: 0,
                 exhausted: 0,
                 records: Vec::new(),
             }) };
     }
 
     /// TOPO-ADM-WIRE-1: resets the run-level membership-escalation census.
+    /// BO-062: also resets the containment-witness census (the deepened rung-4
+    /// layer), so one reset clears the whole ladder.
     pub fn reset_membership_escalation_census() {
         MEMBERSHIP_ESCALATION
             .with(|cell| *cell.borrow_mut() = MembershipEscalationCensus::default());
+        reset_containment_diag_census();
     }
 
     /// TOPO-ADM-WIRE-1: the current run's membership-escalation census.
@@ -25675,6 +25686,9 @@ pub mod membership {
                 Some(MembershipEscalationRung::Bisection) => {
                     census.rung3_used = census.rung3_used.saturating_add(1);
                 }
+                Some(MembershipEscalationRung::RecursiveBisection) => {
+                    census.rung4_used = census.rung4_used.saturating_add(1);
+                }
                 None => {
                     census.exhausted = census.exhausted.saturating_add(1);
                 }
@@ -25689,8 +25703,12 @@ pub mod membership {
     /// `membership_escalation_diag ...` trace body.
     pub fn format_membership_escalation_diag(census: &MembershipEscalationCensus) -> String {
         format!(
-            "membership_escalation_diag membership_escalation_rung1_used={} membership_escalation_rung2_used={} membership_escalation_rung3_used={} membership_escalation_exhausted={}",
-            census.rung1_used, census.rung2_used, census.rung3_used, census.exhausted
+            "membership_escalation_diag membership_escalation_rung1_used={} membership_escalation_rung2_used={} membership_escalation_rung3_used={} membership_escalation_rung4_used={} membership_escalation_exhausted={}",
+            census.rung1_used,
+            census.rung2_used,
+            census.rung3_used,
+            census.rung4_used,
+            census.exhausted
         )
     }
 
@@ -25703,6 +25721,283 @@ pub mod membership {
         super::look_trace(&format_membership_escalation_diag(
             &membership_escalation_census(),
         ));
+    }
+
+    /// BO-062: one failing-cell record of the containment witness ladder. The
+    /// ladder's exhaustion names the cell (box), the bisection patch that
+    /// located it and the depth reached, so the failing set is nameable before
+    /// the deepening rung runs (the packet's L2 observable).
+    #[derive(Debug, Clone, PartialEq, Serialize)]
+    pub struct ContainmentDiagRecord {
+        /// The exhausted cell's parameter box `[u_lo, u_hi, v_lo, v_hi]`.
+        pub cell: [f64; 4],
+        /// The bisection patch path that named the failing cell: the rung-3
+        /// child index and the rung-4 grandchild index, `usize::MAX` when the
+        /// ladder stopped above that depth.
+        pub patch: [usize; 2],
+        /// The escalation depth at exhaustion (1 = a rung-3 child, 2 = a rung-4
+        /// grandchild, 0 = the un-deepened parent).
+        pub depth: u32,
+    }
+
+    /// BO-062: the run-level containment-witness census. `records` is the bounded
+    /// failing-cell set (L2); the counters are the rung-4 observables (L3/L4).
+    #[derive(Debug, Clone, PartialEq, Default, Serialize)]
+    pub struct ContainmentDiagCensus {
+        /// Rung-4 deepening invocations (L3).
+        pub rung4_invocations: u64,
+        /// Rung-4 deepening invocations that resolved their cell (L4).
+        pub rung4_resolved: u64,
+        /// Rung-4 deepening invocations that exhausted (the typed refusal).
+        pub rung4_exhausted: u64,
+        /// Rung-4 grandchild cells evaluated (the per-cell node-budget spend).
+        pub nodes_evaluated: u64,
+        /// The bounded failing-cell records, in firing order.
+        pub records: Vec<ContainmentDiagRecord>,
+    }
+
+    /// BO-062: the bounded number of failing-cell records retained (the counters
+    /// are unbounded; the record list is the diagnostic cap, the
+    /// `MEMBERSHIP_ESCALATION_RECORD_CAP` precedent).
+    const CONTAINMENT_DIAG_RECORD_CAP: usize = 256;
+
+    /// BO-062: the per-cell node budget of the rung-4 recursive bisection. It
+    /// caps the rung-4 grandchild cells evaluated for one indeterminate cell at
+    /// the packet's `<=16 grandchildren` (4 rung-3 children x 4 grandchildren);
+    /// spending it refuses the remainder typed (unchanged semantics, narrower
+    /// set).
+    pub const MEMBERSHIP_ESCALATION_RUNG4_BUDGET: u32 = 16;
+
+    /// BO-062: the rung-4 recursion depth ceiling (rung 3 is depth 1, rung 4 is
+    /// depth 2 = the packet's `depth <= 2`).
+    const MEMBERSHIP_ESCALATION_RUNG4_DEPTH: u32 = 2;
+
+    thread_local! {
+        /// BO-062: the run-level containment-witness accumulators. Thread-local
+        /// because the kernel closure runs on the calling thread.
+        static CONTAINMENT_DIAG: RefCell<ContainmentDiagCensus> =
+            const { RefCell::new(ContainmentDiagCensus {
+                rung4_invocations: 0,
+                rung4_resolved: 0,
+                rung4_exhausted: 0,
+                nodes_evaluated: 0,
+                records: Vec::new(),
+            }) };
+    }
+
+    /// BO-062: read-modify-write the run-level containment census.
+    fn containment_diag_mut<F: FnOnce(&mut ContainmentDiagCensus)>(f: F) {
+        CONTAINMENT_DIAG.with(|cell| f(&mut cell.borrow_mut()));
+    }
+
+    /// BO-062: resets the run-level containment-witness census.
+    pub fn reset_containment_diag_census() {
+        CONTAINMENT_DIAG.with(|cell| *cell.borrow_mut() = ContainmentDiagCensus::default());
+    }
+
+    /// BO-062: the current run's containment-witness census.
+    pub fn containment_diag_census() -> ContainmentDiagCensus {
+        CONTAINMENT_DIAG.with(|cell| cell.borrow().clone())
+    }
+
+    /// BO-062: records one failing cell and emits its `containment_diag` line
+    /// (a no-op with the trace off, so the production path allocates nothing).
+    fn record_containment_failure(cell: &ParamCell, patch: [usize; 2], depth: u32) {
+        let record = ContainmentDiagRecord {
+            cell: [cell.u_lo, cell.u_hi, cell.v_lo, cell.v_hi],
+            patch,
+            depth,
+        };
+        if std::env::var_os("LOOK_TRACE").is_some() {
+            super::look_trace(&format_containment_diag_record(&record));
+        }
+        containment_diag_mut(|census| {
+            if census.records.len() < CONTAINMENT_DIAG_RECORD_CAP {
+                census.records.push(record);
+            }
+        });
+    }
+
+    /// BO-062: renders one failing cell as a `containment_diag` record line.
+    fn format_containment_diag_record(record: &ContainmentDiagRecord) -> String {
+        format!(
+            "containment_diag cell=[{:.17e},{:.17e},{:.17e},{:.17e}] patch=[{},{}] depth={}",
+            record.cell[0],
+            record.cell[1],
+            record.cell[2],
+            record.cell[3],
+            record.patch[0],
+            record.patch[1],
+            record.depth
+        )
+    }
+
+    /// BO-062: renders the containment-witness counters as the aggregate
+    /// `containment_summary_diag ...` trace body.
+    pub fn format_containment_summary_diag(census: &ContainmentDiagCensus) -> String {
+        format!(
+            "containment_summary_diag rung4_invocations={} rung4_resolved={} rung4_exhausted={} nodes_evaluated={} failing_cells={}",
+            census.rung4_invocations,
+            census.rung4_resolved,
+            census.rung4_exhausted,
+            census.nodes_evaluated,
+            census.records.len(),
+        )
+    }
+
+    /// BO-062: emits the run-level containment-witness census (a no-op with the
+    /// trace off, so the production path allocates nothing).
+    pub fn emit_containment_summary() {
+        if std::env::var_os("LOOK_TRACE").is_none() {
+            return;
+        }
+        let census = containment_diag_census();
+        if census.records.is_empty()
+            && census.rung4_invocations == 0
+            && census.rung4_resolved == 0
+            && census.rung4_exhausted == 0
+            && census.nodes_evaluated == 0
+        {
+            return;
+        }
+        super::look_trace(&format_containment_summary_diag(&census));
+    }
+
+    /// BO-062: the rung-4 recursive bisection of one indeterminate clear cell.
+    /// `depth` counts down from [`MEMBERSHIP_ESCALATION_RUNG4_DEPTH`]; each node
+    /// is split into the four canonical boundary-disjoint quadrants (the rung-3
+    /// order), each child is re-witnessed with the SAME predicate (primary then
+    /// alternate route), and an indeterminate child recurses while depth
+    /// remains. `nodes` spends the per-cell grandchild budget. `None` is the
+    /// typed exhaustion: the caller keeps `MembershipIndeterminate`.
+    fn rung4_bisect_flux(
+        p: &Patch,
+        cell: &ParamCell,
+        primary_route: MembershipRoute,
+        witness: &mut dyn FnMut([f64; 3], MembershipRoute) -> MembershipVerdict,
+        depth: u32,
+        nodes: &mut u32,
+        path: [usize; 2],
+    ) -> Option<(f64, f64)> {
+        let alternate_route = match primary_route {
+            MembershipRoute::Unit => MembershipRoute::Rational,
+            MembershipRoute::Rational => MembershipRoute::Unit,
+        };
+        let u_mid = 0.5 * (cell.u_lo + cell.u_hi);
+        let v_mid = 0.5 * (cell.v_lo + cell.v_hi);
+        // The absolute escalation depth of the node about to be split: a rung-3
+        // child is depth 1, a rung-4 grandchild is depth 2.
+        let absolute_depth = MEMBERSHIP_ESCALATION_RUNG4_DEPTH - depth + 1;
+        let children = [
+            ParamCell {
+                u_lo: cell.u_lo,
+                u_hi: u_mid,
+                v_lo: cell.v_lo,
+                v_hi: v_mid,
+            },
+            ParamCell {
+                u_lo: u_mid,
+                u_hi: cell.u_hi,
+                v_lo: cell.v_lo,
+                v_hi: v_mid,
+            },
+            ParamCell {
+                u_lo: cell.u_lo,
+                u_hi: u_mid,
+                v_lo: v_mid,
+                v_hi: cell.v_hi,
+            },
+            ParamCell {
+                u_lo: u_mid,
+                u_hi: cell.u_hi,
+                v_lo: v_mid,
+                v_hi: cell.v_hi,
+            },
+        ];
+        let mut lo = 0.0f64;
+        let mut hi = 0.0f64;
+        for (index, child) in children.iter().enumerate() {
+            let mut child_path = path;
+            if depth > 1 {
+                child_path[0] = index;
+            } else {
+                // A depth-1 node is a rung-4 grandchild: charge the budget.
+                if *nodes >= MEMBERSHIP_ESCALATION_RUNG4_BUDGET {
+                    child_path[1] = index;
+                    record_containment_failure(child, child_path, absolute_depth);
+                    return None;
+                }
+                *nodes += 1;
+                child_path[1] = index;
+            }
+            let cu = 0.5 * (child.u_lo + child.u_hi);
+            let cv = 0.5 * (child.v_lo + child.v_hi);
+            let point = patch_eval(p, cu, cv);
+            let primary = witness(point, primary_route);
+            let verdict = if primary == MembershipVerdict::Indeterminate {
+                witness(point, alternate_route)
+            } else {
+                primary
+            };
+            if verdict == MembershipVerdict::Indeterminate {
+                if depth > 1 {
+                    let (clo, chi) = rung4_bisect_flux(
+                        p,
+                        child,
+                        primary_route,
+                        &mut *witness,
+                        depth - 1,
+                        nodes,
+                        child_path,
+                    )?;
+                    lo += clo;
+                    hi += chi;
+                } else {
+                    record_containment_failure(child, child_path, absolute_depth);
+                    return None;
+                }
+            } else {
+                let (clo, chi) = clear_flux_verdict(p, child, verdict).ok()?;
+                lo += clo;
+                hi += chi;
+            }
+        }
+        Some((lo, hi))
+    }
+
+    /// BO-062: rung 4 -- deepen an indeterminate rung-3 cell by a recursive
+    /// bisection to depth [`MEMBERSHIP_ESCALATION_RUNG4_DEPTH`]. `Some(bracket)`
+    /// is the certified sum of the resolved children; `None` is the typed
+    /// exhaustion (the caller keeps `MembershipIndeterminate`). Deterministic:
+    /// the canonical child order and the SAME witness predicate at every node.
+    fn rung4_resolve_flux(
+        p: &Patch,
+        cell: &ParamCell,
+        primary_route: MembershipRoute,
+        witness: &mut dyn FnMut([f64; 3], MembershipRoute) -> MembershipVerdict,
+    ) -> Option<(f64, f64)> {
+        containment_diag_mut(|census| {
+            census.rung4_invocations = census.rung4_invocations.saturating_add(1);
+        });
+        let mut nodes = 0u32;
+        let outcome = rung4_bisect_flux(
+            p,
+            cell,
+            primary_route,
+            witness,
+            MEMBERSHIP_ESCALATION_RUNG4_DEPTH,
+            &mut nodes,
+            [usize::MAX, usize::MAX],
+        );
+        containment_diag_mut(|census| {
+            census.nodes_evaluated = census.nodes_evaluated.saturating_add(u64::from(nodes));
+            if outcome.is_some() {
+                census.rung4_resolved = census.rung4_resolved.saturating_add(1);
+            } else {
+                census.rung4_exhausted = census.rung4_exhausted.saturating_add(1);
+            }
+        });
+        outcome
     }
 
     /// TOPO-ADM-WIRE-1: the certified flux bracket of one certified clear-cell
@@ -25834,7 +26129,7 @@ pub mod membership {
             ];
             let mut child_lo = 0.0f64;
             let mut child_hi = 0.0f64;
-            for child in children {
+            for (index, child) in children.into_iter().enumerate() {
                 let cu = 0.5 * (child.u_lo + child.u_hi);
                 let cv = 0.5 * (child.v_lo + child.v_hi);
                 let point = patch_eval(p, cu, cv);
@@ -25848,9 +26143,34 @@ pub mod membership {
                 record.rungs.push(MembershipEscalationRung::Bisection);
                 record.attempts = record.points.len();
                 if child_verdict == MembershipVerdict::Indeterminate {
-                    record.exhausted = true;
-                    record_membership_escalation(record, None);
-                    return Err(BooleanVolumeRefusal::MembershipIndeterminate);
+                    // BO-062 L2: name the failing rung-3 cell BEFORE deepening,
+                    // so the failing set is nameable.
+                    record_containment_failure(
+                        &child,
+                        [index, usize::MAX],
+                        MEMBERSHIP_ESCALATION_RUNG4_DEPTH - 1,
+                    );
+                    // BO-062 rung 4: recursively deepen the parent cell. The
+                    // SAME witness predicate is reused at every child; a
+                    // resolved child propagates its bracket, an unresolved one
+                    // keeps the typed refusal (narrower set, same semantics).
+                    match rung4_resolve_flux(p, cell, primary_route, &mut *witness) {
+                        Some((deep_lo, deep_hi)) => {
+                            record.certified_rung =
+                                Some(MembershipEscalationRung::RecursiveBisection);
+                            record.certified_index = Some(record.attempts - 1);
+                            record_membership_escalation(
+                                record,
+                                Some(MembershipEscalationRung::RecursiveBisection),
+                            );
+                            return Ok((deep_lo, deep_hi));
+                        }
+                        None => {
+                            record.exhausted = true;
+                            record_membership_escalation(record, None);
+                            return Err(BooleanVolumeRefusal::MembershipIndeterminate);
+                        }
+                    }
                 }
                 let (lo, hi) = clear_flux_verdict(p, &child, child_verdict)?;
                 child_lo += lo;
@@ -25863,6 +26183,8 @@ pub mod membership {
         }
 
         // The depth cap is a named constant; a zero cap is the typed exhaustion.
+        // BO-062: the un-deepened cell is recorded before the typed refusal.
+        record_containment_failure(cell, [usize::MAX, usize::MAX], 0);
         record.exhausted = true;
         record_membership_escalation(record, None);
         Err(BooleanVolumeRefusal::MembershipIndeterminate)

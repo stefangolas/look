@@ -763,6 +763,16 @@ def build_sidepod(side: str):
     )
 
 
+def build_sidepod_operands():
+    """Fixture entry (BO-062 containment sweep): the sidepod panel's two boolean
+    operands, the outer skin and the cavity duct, built and returned WITHOUT the
+    cut. Mirrors `mono_tub.build_tub_operands`: the same construction as
+    `_left_panel`'s `_skin_solid() - _cavity_solid()`, minus the boolean. Lets
+    the door export and dump the operand node JSONs through `LOOK_DUMP_NODES`
+    for the containment witness ladder's real tier."""
+    return [_skin_solid(), _cavity_solid()]
+
+
 # ==========================================================================
 # COOLING PACK — lives inside the panel, revealed when it lifts away
 # ==========================================================================
