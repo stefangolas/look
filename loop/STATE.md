@@ -1,18 +1,28 @@
 # Autobuild loop - STATE
 
-Handoff written 2026-10-13 ~09:45 local. Read this file, then
+Handoff written 2026-10-13 ~11:30 local. Read this file, then
 `loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD:
-`a8e2db46` on integration/kernel-bg. Machinery: cargoq server DEAD (all
-invocations fall back to DIRECT via the shim — recorded in
-loop/cargoq/fallback.log; restart the server before the next heavy wave);
-heartbeat pid 10892 UP (relaunched 00:23); **watchdog + operator runner
-OFF** (owner instruction). Board: **BO-068 RUNNING** (slot 10, pid 31920,
-redispatched 09:16 on accd0d5 — the previous run was killed 00:21 by the
-main session's misread-clock kill; its WIP is archived as a slot patch).
-**BO-070/BO-071 LANDED**; the §4 mono census is in flight (driver pid
-29216, `loop/bo070_census_run1.log`).
+`e78132ea` on integration/kernel-bg. Machinery: cargoq server DEAD
+(DIRECT fallback recorded in loop/cargoq/fallback.log); heartbeat pid
+10892 UP; watchdog + operator OFF (owner instruction). Board:
+**SPLIT-M1-MESH RUNNING** (slot 10, pid 9616 — bd_bridge split step 1,
+the mesh region move, gated on check.py levels identical before/after).
+**BO-068 LANDED** (25970ac6, dead-code pass 2, probe at fixpoint). The
+assembly-map checker is SHIPPED and three pipelines are mapped — the
+tables below are its output, not prose.
 
-## [main-session 2026-10-13 00:05-09:45] BO-070 + BO-071 LANDED; the emit leg is on the production path
+## THE MAP TABLE (computed by `python loop/assembly/check.py --all`, 2026-10-13 ~11:20, HEAD e78132ea)
+
+| pipeline | level | wired (2) | islands (1) | notes |
+|---|---|---|---|---|
+| mono-construct (f1/monocoque) | 1 | L1-operand-brep, L2-boolean, L6-emit, L8-fuse-on-trimmed | L3a-lift, L3b-contact, L4-trim, L5-classify, **L7-probes (NEW: result_facts has zero production callers)** | the realization chain is wired; the lift→contact→trim→classify chain is not reached from the door |
+| row-census (the door walkers/writers every verdict depends on) | 2 | C1-C5 ALL | none | statically fully wired; C4 verified NO divergent walker (write_tree_stl -> tree_mesh direct) |
+| spline-bool-core (shapeops at its own entry) | 1 | B1-driver, B4-trim | B2-lift, B3-contact, B5-classify, B6-certify | same islands as mono's L3/L4/L5 seen from the core side; fixture (dumped real pair) is the packet that raises it |
+
+Static tier only (0-2). Binding claims start at level 3 (fixture
+coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
+
+## [main-session 2026-10-13 00:05-11:30] BO-070/071/068 LANDED; census done; the map shipped; the split wave started
 
 - **BO-070 (mono ships) LANDED** — merge `f3f276fe`. The worker had
   ALREADY RUN overnight 10/11->10/12 (slot 6, commit f7d720fd, RESULT
