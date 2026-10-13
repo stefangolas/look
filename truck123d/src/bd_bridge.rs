@@ -10349,13 +10349,22 @@ fn emit_fuse_obs_diag(
     tools: &[TreeNode],
     fused: &TreeNode,
     envelopes: &[ToolEnvelope],
+    resolved_base: Option<FuseResolvedBase>,
 ) {
     if std::env::var_os("LOOK_TRACE").is_none() {
         return;
     }
-    let base_faces = fuse_obs_faces(base);
+    // BO-072: the base resolves through the BO-060 realized-result memo FIRST.
+    // On a hit the recorded result's own (already world-placed per BO-070) face
+    // count and bbox are the base's facts; on a miss the raw operand's
+    // description stands byte-identically.
+    let base_faces = resolved_base
+        .map(|resolved| resolved.faces)
+        .or_else(|| fuse_obs_faces(base));
     let fused_faces = fuse_obs_faces(fused);
-    let base_bbox = node_world_bbox(base).ok();
+    let base_bbox = resolved_base
+        .map(|resolved| resolved.bbox)
+        .or_else(|| node_world_bbox(base).ok());
     let mut line = format!(
         "fuse_obs_diag base_faces={} tools={}",
         fuse_obs_face_field(base_faces),
@@ -10397,9 +10406,75 @@ fn emit_fuse_obs_diag(
         fuse_obs_face_field(fused_faces),
         faces_added,
         tools.len(),
-        fuse_obs_consumed_realized_base(base)
+        resolved_base.is_some()
     ));
     look_trace(&line);
+}
+
+/// BO-072: the grouped fuse's resolved base description. On a BO-060 memo hit
+/// the base's realized result supplies its own (already world-placed per BO-070)
+/// face count, world bbox and P4 volume; on a miss no resolution exists and the
+/// raw-operand path stands byte-identical.
+#[derive(Clone, Copy, Debug)]
+struct FuseResolvedBase {
+    /// The realized result's kernel solid face count.
+    faces: usize,
+    /// The realized result's world-space bounding box.
+    bbox: [[f64; 3]; 2],
+    /// The realized result's P4 volume (reported, never gating), when computed.
+    volume: Option<f64>,
+}
+
+/// BO-072: resolves the grouped fuse's base operand through the BO-060
+/// realized-result memo. A hit yields the recorded result's own facts; a miss
+/// yields `None`, so every consumer falls back to the raw operand unchanged.
+#[cfg(not(test))]
+fn resolve_fuse_base(node: &TreeNode) -> Option<FuseResolvedBase> {
+    let geometry = realized_result_of(node)?;
+    let facts = result_facts(&geometry);
+    Some(FuseResolvedBase {
+        faces: facts.faces,
+        bbox: facts.bbox,
+        volume: facts.volume_p4,
+    })
+}
+
+/// BO-072: the `cfg(test)` build compiles out the BO-060 memo (the FUSE-OBS-1
+/// precedent), so the resolution is injected through [`FUSE_TEST_RESOLVED_BASE`]
+/// by the in-crate unit test and is `None` otherwise, keeping a memo miss
+/// byte-identical to today.
+#[cfg(test)]
+fn resolve_fuse_base(_node: &TreeNode) -> Option<FuseResolvedBase> {
+    FUSE_TEST_RESOLVED_BASE.with(|slot| slot.get())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// BO-072 test seam: the resolved base the in-crate unit test injects (the
+    /// production BO-060 memo is compiled out under `cfg(test)`).
+    static FUSE_TEST_RESOLVED_BASE: std::cell::Cell<Option<FuseResolvedBase>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// BO-072: the coarse Add-fold volume bracket of a grouped fuse whose base
+/// resolved through the BO-060 memo. The realized base's own measured P4 volume
+/// is the base prior; a union is at least the largest operand and at most the
+/// sum of the operands. REPORTED (P4), never gating; `None` when an operand's
+/// prior cannot be measured, so the miss path then stands unchanged.
+fn fuse_realized_fold_bracket(base: FuseResolvedBase, tools: &[TreeNode]) -> Option<[f64; 2]> {
+    let base_volume = base.volume?;
+    let mut lo = base_volume.max(0.0);
+    let mut hi = base_volume.max(0.0);
+    for tool in tools {
+        let volume = top_volume(tool).ok()?;
+        lo = lo.max(volume);
+        hi += volume;
+    }
+    if lo.is_finite() && hi.is_finite() && lo <= hi {
+        Some([lo, hi])
+    } else {
+        None
+    }
 }
 
 /// FUSE-OBS-1: whether the closed world AABB `inner` lies inside `outer`.
@@ -10434,19 +10509,6 @@ fn fuse_obs_faces(node: &TreeNode) -> Option<usize> {
 #[cfg(test)]
 fn fuse_obs_faces(_node: &TreeNode) -> Option<usize> {
     None
-}
-
-/// FUSE-OBS-1: whether the base operand resolved through the BO-060 realized
-/// result memo (the realization-feedback acceptance observable).
-#[cfg(not(test))]
-fn fuse_obs_consumed_realized_base(node: &TreeNode) -> bool {
-    realized_result_of(node).is_some()
-}
-
-/// FUSE-OBS-1: the realized-result memo is compiled out under `cfg(test)`.
-#[cfg(test)]
-fn fuse_obs_consumed_realized_base(_node: &TreeNode) -> bool {
-    false
 }
 
 /// The BC-070 grouped n-ary fuse entry (build spec s2A.5.5; task 2). It builds
@@ -10531,6 +10593,10 @@ pub fn fuse_nary(
             None,
         )
     })?;
+    // BO-072: resolve the base operand through the BO-060 realized-result memo
+    // FIRST. On a hit the recorded result's own (already world-placed per
+    // BO-070) facts are the base's contribution; on a miss nothing changes.
+    let resolved_base = resolve_fuse_base(base);
     let node = fold_binary_tree(base, tools, crate::facade::ModeValue::Add);
     let envelopes = tool_envelopes(tools).map_err(|refusal| {
         p2_located(
@@ -10542,7 +10608,7 @@ pub fn fuse_nary(
     let batch = batch_tool_indices(&envelopes);
     // FUSE-OBS-1: the one grouped-fuse observation line (LOOK_TRACE only; a
     // strict no-op otherwise -- it never touches the fuse's inputs or outputs).
-    emit_fuse_obs_diag(base, tools, &node, &envelopes);
+    emit_fuse_obs_diag(base, tools, &node, &envelopes, resolved_base);
     // Joint material state (FS s13.1): tool i's fragments are kept iff they
     // lie inside no other tool. The envelope containment is the conservative
     // joint classifier at this granularity.
@@ -10558,11 +10624,15 @@ pub fn fuse_nary(
     let kept_fragments = union_kept_fragments(&inside);
     // The grouped fold volume fact is the landed non-recursive same-mode fold
     // evaluator (never `top_volume`, which would recurse through this entry).
+    // BO-072: when the certified fold cannot be measured (the mono-shaped cell,
+    // whose base is itself a realized boolean row) and the base resolved through
+    // the BO-060 memo, the realized base's own measured P4 volume supplies the
+    // coarse Add-fold bracket instead. A miss keeps the landed `None`.
     let fold_certificate = boolean_fold_volume(&node);
-    let fold_bracket = fold_certificate
-        .as_ref()
-        .ok()
-        .map(|certificate| [certificate.bracket_lo, certificate.bracket_hi]);
+    let fold_bracket = match &fold_certificate {
+        Ok(certificate) => Some([certificate.bracket_lo, certificate.bracket_hi]),
+        Err(_) => resolved_base.and_then(|resolved| fuse_realized_fold_bracket(resolved, tools)),
+    };
     let fold_volume = fold_bracket.map(|[lo, hi]| {
         if lo == hi { lo } else { 0.5 * (lo + hi) } // H-3 midpoint of the fold bracket
     });
@@ -40730,5 +40800,137 @@ print(json.dumps([z_row, loft_row]))
                 .all(|line| !line.starts_with("fuse_obs_diag")),
             "trace off emits no fuse_obs_diag: {off_lines:?}"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // BO-072: the grouped fuse consumes the cut's realized result.
+    // -----------------------------------------------------------------------
+
+    /// The mono-shaped grouped fuse: a base that is itself a recorded boolean
+    /// cut (so the certified fold cannot extract it) plus two proud tools.
+    fn cut_base_plus_tools() -> (TreeNode, Vec<TreeNode>) {
+        let base = TreeNode::Boolean {
+            boolean: BooleanNode {
+                mode: crate::facade::ModeValue::Subtract,
+                a: Box::new(part(
+                    SolidSpec::Box {
+                        length: 10.0,
+                        width: 10.0,
+                        height: 10.0,
+                    },
+                    0.0,
+                    0.0,
+                    0.0,
+                )),
+                b: Box::new(part(
+                    SolidSpec::Box {
+                        length: 2.0,
+                        width: 2.0,
+                        height: 2.0,
+                    },
+                    0.0,
+                    0.0,
+                    0.0,
+                )),
+            },
+            placement: None,
+        };
+        let tools = vec![
+            part(
+                SolidSpec::Box {
+                    length: 1.0,
+                    width: 1.0,
+                    height: 1.0,
+                },
+                30.0,
+                0.0,
+                0.0,
+            ),
+            part(
+                SolidSpec::Box {
+                    length: 1.0,
+                    width: 1.0,
+                    height: 1.0,
+                },
+                -30.0,
+                0.0,
+                0.0,
+            ),
+        ];
+        (base, tools)
+    }
+
+    #[test]
+    fn fuse_nary_consumes_a_recorded_base_and_a_miss_is_byte_identical() {
+        let _guard = FUSE_OBS_TRACE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (base, tools) = cut_base_plus_tools();
+        let policy = default_construction_policy();
+
+        // MISS: no realized result is resolved for the base. The certified fold
+        // cannot measure a boolean base, so there is no fold bracket and the
+        // diag reports the raw operand's unavailable face count -- the landed
+        // behavior byte-for-byte.
+        FUSE_TEST_RESOLVED_BASE.with(|slot| slot.set(None));
+        unsafe {
+            std::env::set_var("LOOK_TRACE", "1");
+        }
+        let (miss_outcome, miss_lines) = with_trace_capture(|| fuse_nary(&base, &tools, &policy));
+        let miss = miss_outcome.expect("the miss-path grouped fuse delivers");
+        let miss_diag = miss_lines
+            .iter()
+            .find(|line| line.starts_with("fuse_obs_diag"))
+            .expect("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
+            .clone();
+
+        // HIT: the base's BO-060 realized result is resolved. The recorded
+        // result's own (world-placed) face count and bbox drive the base, and
+        // its measured P4 volume supplies the coarse fold bracket.
+        FUSE_TEST_RESOLVED_BASE.with(|slot| {
+            slot.set(Some(FuseResolvedBase {
+                faces: 42,
+                bbox: [[-5.0, -5.0, -5.0], [5.0, 5.0, 5.0]],
+                volume: Some(9.0),
+            }))
+        });
+        let (hit_outcome, hit_lines) = with_trace_capture(|| fuse_nary(&base, &tools, &policy));
+        FUSE_TEST_RESOLVED_BASE.with(|slot| slot.set(None));
+        unsafe {
+            std::env::remove_var("LOOK_TRACE");
+        }
+        let hit = hit_outcome.expect("the hit-path grouped fuse delivers");
+        let hit_diag = hit_lines
+            .iter()
+            .find(|line| line.starts_with("fuse_obs_diag"))
+            .expect("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
+            .clone();
+
+        // The observable: exactly the memo hit is reported consumed.
+        assert_eq!(
+            fuse_obs_field(&miss_diag, "consumed_realized_base"),
+            "false"
+        );
+        assert_eq!(fuse_obs_field(&hit_diag, "consumed_realized_base"), "true");
+        // The base's description is the recorded result's, not the raw operand's.
+        assert_eq!(fuse_obs_field(&miss_diag, "base_faces"), "-1");
+        assert_eq!(fuse_obs_field(&hit_diag, "base_faces"), "42");
+        assert_eq!(fuse_obs_field(&miss_diag, "tools"), "2");
+        assert_eq!(fuse_obs_field(&hit_diag, "tools"), "2");
+        // The realized base's bbox is the containment reference: the tools at
+        // x = +/-30 are outside it (both directions false), exactly as the raw
+        // base box was; the field is present and parses.
+        assert!(hit_diag.contains("base_bbox_inside_tool_bbox="));
+        assert!(hit_diag.contains("tool_bbox_inside_base_bbox="));
+
+        // The fused result differs from fusing the raw base: on the hit the
+        // realized base's volume enters the fold bracket, which is unavailable
+        // on the miss.
+        assert_eq!(miss.fold_bracket, None);
+        let [lo, hi] = hit
+            .fold_bracket
+            .expect("the realized base yields the coarse fold bracket");
+        assert!((lo - 9.0).abs() < 1.0e-9); // H-3: max(9, 1, 1)
+        assert!((hi - 11.0).abs() < 1.0e-9); // H-3: 9 + 1 + 1
     }
 }
