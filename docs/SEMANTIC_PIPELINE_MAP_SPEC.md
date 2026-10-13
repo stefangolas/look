@@ -184,8 +184,17 @@ is its weakest link.
 | 1 | exists | caller and callee symbols exist | source scan / language server |
 | 2 | called | the caller's body invokes the callee | static call scan |
 | 3 | executes | the callee *runs* when the fixture runs from `entry` | function coverage on the fixture run |
-| 4 | does its job | the link's `post` predicate holds on the fixture's real data | seam-probe records evaluated against `post` |
+| 4 | does its job | the link's `post` predicate holds on the fixture's data | seam-probe records evaluated against `post` |
 | 5 | outcome | the pipeline's `outcome` predicate holds | the fixture's final assertion |
+
+**Realism is a property of the fixture, not of the level.** Level 3
+certifies *composition*: any fixture that drives `entry` end to end
+discharges it, and a synthetic construction with known shape is fully
+valid — a pipeline may reach level 3 with no real data at all. Levels
+4–5 inherit whatever realism the fixture carries; a pipeline's `row:`
+field (the real workload) is therefore an opt-in strengthening, and a
+solver pipeline under construction may legitimately run at levels 0–3
+indefinitely until its data exists.
 
 ### 4.1 What each level buys, in terms of the pathology
 
