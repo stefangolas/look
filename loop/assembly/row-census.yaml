@@ -56,7 +56,7 @@ links:
     packet: BO-061
 
   - id: C6-typed-door
-    caller: truck123d::python::marshal_unresolved
+    caller: truck123d::python::kernel_evidence_compose
     callee: truck123d::python::refusal_to_pyerr
     seam: "Refusal -> PyErr at the door boundary"
     post: "a refusal crossing the door boundary marshals with kind and payload preserved (typed:true) - no catch-all collapse (SURVEY-SEAM-EVIDENCE event typed-refusal-swallowed-at-client)"

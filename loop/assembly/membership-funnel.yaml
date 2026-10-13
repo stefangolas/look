@@ -71,7 +71,7 @@ links:
     packet: MONO-6
 
   - id: R3-refusal-marshalling
-    caller: truck123d::bd_bridge::dispatch_swept_carrier_boolean
+    caller: truck123d::bd_bridge::tree_boolean_bracket
     callee: truck123d::bd_bridge::boolean_volume_refusal_to_refusal
     seam: "BooleanVolumeRefusal -> Refusal at the funnel-to-door mapping"
     post: "the funnel's refusal marshals to a Refusal PRESERVING the originating kind - seven distinct stage failures must not collapse onto one generic label (SURVEY-SEAM-EVIDENCE event refusal-kind-collapse)"
