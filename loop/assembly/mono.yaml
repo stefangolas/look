@@ -87,7 +87,7 @@ links:
     caller: truck_shapeops::boolean::split::split_fragments_spline   # the function that actually drives the re-trim (split.rs:3652)
     callee: truck_shapeops::boolean::split::trim_spline_face  # extended to faces with existing trim loops
     seam: "trimmed Face + SplineTrace -> re-trimmed fragments with shared edges"
-    post: "the 16-tool fuse and the hoop group construct; _fuse_proud's tripwire passes"
+    post: "the 16-tool fuse and the hoop group construct; _fuse_proud's tripwire passes; the grouped fuse's base operand is the cut's realized result, not the raw operand (consumed_realized_base true - SURVEY-SEAM-EVIDENCE event fuse-ignores-cut-result, the BO-072 contract)"
     packet: BO-055
 
 outcome:

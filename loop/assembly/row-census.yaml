@@ -31,7 +31,7 @@ links:
     caller: truck123d::bd_bridge::tree_mesh
     callee: truck123d::bd_bridge::append_node_mesh
     seam: "TreeNode -> per-node mesh dispatch (Part / Boolean / Fillet / Group)"
-    post: "a boolean row emits its realized result; a refusal propagates typed"
+    post: "a boolean row emits its realized result; a refusal propagates typed; EVERY TreeNode variant (including Fillet) dispatches or refuses typed at the handoff, and the payload crossing carries and consumes every landed field (the node-variant-arm and placement-field seam classes, SURVEY-SEAM-EVIDENCE)"
     packet: BO-070
 
   - id: C3-stl-writer
@@ -54,6 +54,21 @@ links:
     seam: "TreeNode -> Facts (cache-miss path)"
     post: "facts are computed from the tree itself; cache hits are memo-only (the memo never invents a field)"
     packet: BO-061
+
+  - id: C6-typed-door
+    caller: truck123d::python::marshal_unresolved
+    callee: truck123d::python::refusal_to_pyerr
+    seam: "Refusal -> PyErr at the door boundary"
+    post: "a refusal crossing the door boundary marshals with kind and payload preserved (typed:true) - no catch-all collapse (SURVEY-SEAM-EVIDENCE event typed-refusal-swallowed-at-client)"
+    packet: BO-070
+
+  - id: C7-classification-consult
+    caller: truck123d::bd_bridge::tree_mesh
+    callee: truck123d::bd_bridge::classify_point
+    seam: "realized Boolean node -> certified membership classification at emit"
+    post: "the emit walk consults the certified classification for a realized Boolean node rather than shipping geometry unclassified"
+    planned: true    # SURVEY-SEAM-EVIDENCE zero-consumer-producers: the designed future edge; level 0 until wired
+    packet: none
 
 outcome:
   - "every verdict field (constructed / refused / ceiling) derives from the door's own outputs on the row's recorded tree"

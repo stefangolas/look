@@ -67,8 +67,15 @@ links:
     caller: truck123d::bd_bridge::dispatch_boolean
     callee: truck123d::bd_bridge::dispatch_swept_carrier_boolean
     seam: "BooleanNode -> swept-carrier route (the production entry toward the funnel)"
-    post: "the production boolean dispatch reaches the carrier router; refusals stay typed"
+    post: "the production boolean dispatch reaches the carrier router AND the certified pair evaluation, not the base operand's mesh (SURVEY-SEAM-EVIDENCE event certified-path-unreachable-from-door)"
     packet: MONO-6
+
+  - id: R3-refusal-marshalling
+    caller: truck123d::bd_bridge::dispatch_swept_carrier_boolean
+    callee: truck123d::bd_bridge::boolean_volume_refusal_to_refusal
+    seam: "BooleanVolumeRefusal -> Refusal at the funnel-to-door mapping"
+    post: "the funnel's refusal marshals to a Refusal PRESERVING the originating kind - seven distinct stage failures must not collapse onto one generic label (SURVEY-SEAM-EVIDENCE event refusal-kind-collapse)"
+    packet: BC-090
 
   - id: R2-ssi
     caller: truck123d::spline_ssi::intersect_pair
