@@ -1,0 +1,1694 @@
+[00:22:44] landing checks for merges f3f276fe (BO-070) + c7f431b2 (BO-071) begin
+[00:22:44] START check: cargo check -p truck123d --locked --all-targets
+[00:23:00] DONE check exit=101
+cargo : [cargoq] server unreachable, running direct
+At line:1 char:1
++ cargo check -p truck123d --locked --all-targets 2>&1
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([cargoq] server... running direct:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[cargoq] server unreachable, running DIRECT (recorded in fallback.log)
+   Compiling pyo3-ffi v0.29.2
+   Compiling pyo3 v0.29.2
+    Checking truck123d v0.1.0 (C:\Users\stefa\look\truck123d)
+error: unexpected closing delimiter: `}`
+     --> truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+error: could not compile `truck123d` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `truck123d` (lib) due to 1 previous error
+
+[00:23:00] START tests: cargo test -p truck123d --locked --test bo070_ship_mono --test bo071_tangency_probe --test bo030_stitch --test bo060_consumers --test bo061_probe_policy --test bo010_honesty --test bc076_wiring
+[00:23:08] DONE tests exit=101
+cargo : [cargoq] server unreachable, running direct
+At line:1 char:1
++ cargo test -p truck123d --locked --test bo070_ship_mono --test bo071_ ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([cargoq] server... running direct:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[cargoq] server unreachable, running DIRECT (recorded in fallback.log)
+   Compiling pyo3-ffi v0.29.2
+   Compiling pyo3 v0.29.2
+   Compiling truck123d v0.1.0 (C:\Users\stefa\look\truck123d)
+error: unexpected closing delimiter: `}`
+     --> truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+error: could not compile `truck123d` (lib) due to 1 previous error
+
+[00:23:08] START fmt: cargo fmt --all -- --check
+[00:23:36] DONE fmt exit=1
+cargo : [cargoq] server unreachable, running direct
+At line:1 char:1
++ cargo fmt --all -- --check 2>&1
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([cargoq] server... running direct:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[cargoq] server unreachable, running DIRECT (recorded in fallback.log)
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+error: unexpected closing delimiter: `}`
+     --> \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs:13872:1
+      |
+13814 |     match node {
+      |                - this delimiter might not be properly closed...
+...
+13858 |         }
+      |         - ...as it matches this but it has different indentation
+...
+13872 | }
+      | ^ unexpected closing delimiter
+
+Error writing files: failed to resolve mod `bd_bridge`: cannot parse \\?\C:\Users\stefa\look\truck123d\src\bd_bridge.rs
+
+[00:23:36] landing checks complete
+[00:26:57] landing checks for merges f3f276fe (BO-070) + c7f431b2 (BO-071) begin
+[00:26:57] START check: cargo check -p truck123d --locked --all-targets
+[00:33:19] DONE check exit=0
+[00:33:19] START tests: cargo test -p truck123d --locked --test bo070_ship_mono --test bo071_tangency_probe --test bo030_stitch --test bo060_consumers --test bo061_probe_policy --test bo010_honesty --test bc076_wiring
+[00:35:12] DONE tests exit=101
+cargo : [cargoq] server unreachable, running direct
+At line:1 char:1
++ cargo test -p truck123d --locked --test bo070_ship_mono --test bo071_ ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([cargoq] server... running direct:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[cargoq] server unreachable, running DIRECT (recorded in fallback.log)
+   Compiling truck123d v0.1.0 (C:\Users\stefa\look\truck123d)
+warning: function `nary_material_state_keep` is never used
+     --> truck123d\src\bd_bridge.rs:10099:8
+      |
+10099 | pub fn nary_material_state_keep(minus: u8, plus: u8) -> Option<bool> {
+      |        ^^^^^^^^^^^^^^^^^^^^^^^^
+      |
+      = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `certified_volume_bracket` is never used
+     --> truck123d\src\bd_bridge.rs:10307:8
+      |
+10307 | pub fn certified_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
+      |        ^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `truck123d` (lib) generated 2 warnings
+warning: unused variable: `placement`
+     --> truck123d\tests\..\src\bd_bridge.rs:13827:38
+      |
+13827 |         TreeNode::Boolean { boolean, placement } => {
+      |                                      ^^^^^^^^^ help: try ignoring the field: `placement: _`
+      |
+      = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `placement`
+     --> truck123d\tests\..\src\bd_bridge.rs:13887:38
+      |
+13887 |         TreeNode::Boolean { boolean, placement } => {
+      |                                      ^^^^^^^^^ help: try ignoring the field: `placement: _`
+
+warning: unused variable: `placement`
+     --> truck123d\tests\..\src\bd_bridge.rs:15348:38
+      |
+15348 |         TreeNode::Boolean { boolean, placement } => {
+      |                                      ^^^^^^^^^ help: try ignoring the field: `placement: _`
+
+warning: `truck123d` (test "bo061_probe_policy") generated 3 warnings (run `cargo fix --test "bo061_probe_policy" -p 
+truck123d` to apply 3 suggestions)
+warning: `truck123d` (test "bo010_honesty") generated 3 warnings (3 duplicates)
+warning: `truck123d` (test "bc076_wiring") generated 3 warnings (3 duplicates)
+warning: `truck123d` (test "bo071_tangency_probe") generated 3 warnings (3 duplicates)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 56.39s
+warning: the following packages contain code that will be rejected by a future version of Rust: nom v3.2.1, quick-xml 
+v0.22.0
+note: to see what the problems were, use the option `--future-incompat-report`, or run `cargo report 
+future-incompatibilities --id 1`
+     Running tests\bc076_wiring.rs (loop\target-shared\debug\deps\bc076_wiring-3f37914b1a2803d9.exe)
+
+running 91 tests
+test bd_bridge::tests::boolean_volume_refuses_rational_and_malformed_typed ... ok
+test bd_bridge::membership::subdivision_tests::obligation_2_child_nets_partition_and_cover_the_parent ... ok
+test bd_bridge::tests::constructor_envelope_still_refuses_unknown_idioms_typed ... ok
+test bd_bridge::tests::closed_halo_loft_certifies_its_seam_and_refuses_open_mismatch ... ok
+test bd_bridge::tests::circle_loft_facts_are_exact_and_analytic ... ok
+test bd_bridge::tests::cut_swept_canonical_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::lathe_facts_match_occt_frustum_volume ... ok
+test bd_bridge::tests::intersect_swept_canonical_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::fuse_swept_swept_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::line_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::line_profile_lathe_volume_is_bit_identical_via_profile_form ... ok
+test bd_bridge::tests::loft_volume_matches_the_segment_moment_derivation ... ok
+test bd_bridge::tests::member_refuses_open_path_typed ... ok
+test bd_bridge::tests::loft_facts_match_recorded_reference_on_flip ... ok
+test bd_bridge::tests::member_volume_certified_bracket ... ok
+test bd_bridge::membership::subdivision_tests::obligation_1_sampled_surface_points_lie_in_ancestor_hulls ... ok
+test bd_bridge::tests::contact_cover_reports_the_contact_locus ... ok
+test bd_bridge::tests::louver_idiom_composes_certified ... ok
+test bd_bridge::tests::membership_refuses_rational_and_malformed_rows_typed ... ok
+test bd_bridge::membership::subdivision_tests::obligation_3_positive_weight_nets_subdivide_positive ... ok
+test bd_bridge::tests::drop_in_module_answers_census_vocabulary_name_for_name ... ok
+test bd_bridge::tests::mirror_placed_carrier_transforms_facts_without_recomputing_geometry ... ok
+test bd_bridge::tests::mirror_is_exact_isometry ... ok
+test bd_bridge::tests::mirror_twice_is_identity ... ok
+test bd_bridge::tests::nstation_42_station_timing_kernel_class ... ok
+test bd_bridge::tests::nstation_refuses_still_typed_for_open_chains ... ok
+test bd_bridge::tests::nstation_fixture_deltas_recorded ... ok
+test bd_bridge::tests::placed_frame_facts_match_unplaced_facts_under_rigid_motion ... ok
+test bd_bridge::tests::placed_operands_transform_to_canonical_before_dispatch ... ok
+test bd_bridge::tests::membership_landed_loft_rows_round_trip ... ok
+test bd_bridge::tests::membership_two_station_loft_crossings_hand_derivable ... ok
+test bd_bridge::tests::primitive_facts_are_analytic ... ok
+test bd_bridge::membership::subdivision_tests::obligation_4_work_budget_exhausts_to_typed_indeterminate ... ok
+test bd_bridge::tests::prism_facts_are_exact_prism_arithmetic ... ok
+test bd_bridge::tests::membership_prism_row_known_answers ... ok
+test bd_bridge::tests::membership_near_boundary_brackets_are_tight ... ok
+test bd_bridge::tests::smooth_member_multi_station_refuses_typed ... ok
+test bd_bridge::tests::boolean_volume_disjoint_boxes_answers_the_base ... ok
+test bd_bridge::tests::spline_profile_bbox_covers_reconstructed_extrema ... ok
+test bd_bridge::tests::spline_segment_volume_matches_independent_quadrature ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_survive_the_extreme_gate ... ok
+test bd_bridge::tests::spline_shell_facts_are_not_a_polygon_flattening ... ok
+test bd_bridge::tests::suspension_plate_idiom_composes_certified ... ok
+test bd_bridge::tests::stl_writer_emits_binary_stl ... ok
+test bd_bridge::tests::membership_grazing_rays_refuse_typed ... ok
+test bd_bridge::tests::swept_admission_curved_planar_section_extracts_fan_caps ... ok
+test bd_bridge::tests::plane_frame_extrude_answers_world_facts ... ok
+test bd_bridge::tests::swept_admission_member_carrier_refuses_extraction ... ok
+test bd_bridge::tests::pos_placed_assembly_counts_solids ... ok
+test bd_bridge::tests::revolve_about_nonz_axis_answers_world_facts ... ok
+test bd_bridge::tests::sweep_line_path_records_loft_chain ... ok
+test bd_bridge::tests::spline_path_position_and_tangent_answer_exactly ... ok
+test bd_bridge::tests::revolve_refuses_unsupported_axes_typed ... ok
+test bd_bridge::tests::unanswerable_arc_lathe_refuses_typed ... ok
+test bd_bridge::tests::trim_prism_extraction_admits_the_spline_profile_idiom_only ... ok
+test bd_bridge::tests::unsupported_carrier_refusal_maps_to_the_refused_exception_class ... ok
+test bd_bridge::tests::sweep_spline_path_records_stations ... ok
+test bd_bridge::tests::membership_retry_contract_recovers_from_an_edge_hit ... ok
+test bd_bridge::tests::swept_admission_tangential_pair_refuses_coincidence_without_carrier ... ok
+test bd_bridge::tests::nstation_volume_brackets_canonical_surface ... ok
+test bd_bridge::tests::vector_surface_answers_direction_math ... ok
+test bd_bridge::tests::z_revolve_and_loft_rows_answer_bit_identically ... ok
+test python::binding::tests::bbox_is_control_hull_bound ... ok
+test python::binding::tests::binding_exports_the_certified_boolean_entry ... ok
+test python::binding::tests::binding_is_deterministic_bit_identical_rerun ... ok
+test nary_proud_fuse_through_the_tree_is_one_grouped_execution ... ok
+test python::binding::tests::canonical_pair_end_to_end_through_the_export ... ok
+test python::binding::tests::data_row_refusals_stay_typed ... ok
+test python::binding::tests::face_count_row_matches_grid ... ok
+test python::binding::tests::full_extrude_without_trim_answers_bit_identically ... ok
+test python::binding::tests::kernel_refusals_marshall_to_typed_door_vocabulary ... ok
+test python::binding::tests::self_crossing_trim_loop_refuses_typed ... ok
+test python::binding::tests::bbox_subdivides_to_slack ... ok
+test python::binding::tests::validity_row_answers_constructive_invariant ... ok
+test bd_bridge::tests::z_revolve_rows_answer_bit_identically ... ok
+test uncertifiable_volume_through_the_tree_delivers_not_deviation ... ok
+test bd_bridge::tests::swept_admission_disjoint_boxes_answer_the_base ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_certified ... ok
+test bd_bridge::tests::boolean_product_volume_refuses_unavailable_carrier_typed ... ok
+test bd_bridge::tests::boolean_volume_scheduler_records_greedy_order ... ok
+test python::binding::tests::trim_crossings_are_certified_nodes_not_coordinates ... ok
+test bd_bridge::tests::boolean_volume_nested_boxes_closes_exactly ... ok
+test bd_bridge::tests::refused_pairs_still_refuse_typed_unchanged ... ok
+test bd_bridge::tests::swept_admission_nested_boxes_certify_exactly ... ok
+test bd_bridge::tests::swept_admission_mirror_flips_orientation_signs ... ok
+test depth_two_chain_through_the_tree_routes_through_boolean_chain ... ok
+test legacy_direct_entry_is_byte_identical ... ok
+test two_box_cut_through_the_submitted_tree_constructs ... ok
+test python::binding::tests::spline_trim_extrude_volume_matches_recorded_reference ... ok
+test bd_bridge::tests::swept_admission_spline_loft_pair_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::boolean_volume_consumed_extremes_are_enclosure_not_tight ... ok
+
+test result: ok. 91 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.88s
+
+     Running tests\bo010_honesty.rs (loop\target-shared\debug\deps\bo010_honesty-baedfea1de50d586.exe)
+
+running 88 tests
+test bd_bridge::membership::subdivision_tests::obligation_2_child_nets_partition_and_cover_the_parent ... ok
+test bd_bridge::tests::boolean_volume_refuses_rational_and_malformed_typed ... ok
+test bd_bridge::tests::constructor_envelope_still_refuses_unknown_idioms_typed ... ok
+test bd_bridge::tests::circle_loft_facts_are_exact_and_analytic ... ok
+test bd_bridge::tests::closed_halo_loft_certifies_its_seam_and_refuses_open_mismatch ... ok
+test bd_bridge::tests::cut_swept_canonical_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::lathe_facts_match_occt_frustum_volume ... ok
+test bd_bridge::tests::line_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::intersect_swept_canonical_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::fuse_swept_swept_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::line_profile_lathe_volume_is_bit_identical_via_profile_form ... ok
+test bd_bridge::tests::member_refuses_open_path_typed ... ok
+test bd_bridge::tests::loft_volume_matches_the_segment_moment_derivation ... ok
+test bd_bridge::tests::loft_facts_match_recorded_reference_on_flip ... ok
+test bd_bridge::membership::subdivision_tests::obligation_1_sampled_surface_points_lie_in_ancestor_hulls ... ok
+test bd_bridge::tests::louver_idiom_composes_certified ... ok
+test bd_bridge::tests::member_volume_certified_bracket ... ok
+test bd_bridge::tests::contact_cover_reports_the_contact_locus ... ok
+test bd_bridge::tests::membership_refuses_rational_and_malformed_rows_typed ... ok
+test bd_bridge::tests::drop_in_module_answers_census_vocabulary_name_for_name ... ok
+test bd_bridge::tests::mirror_is_exact_isometry ... ok
+test bd_bridge::tests::mirror_placed_carrier_transforms_facts_without_recomputing_geometry ... ok
+test bd_bridge::membership::subdivision_tests::obligation_3_positive_weight_nets_subdivide_positive ... ok
+test bd_bridge::tests::mirror_twice_is_identity ... ok
+test bd_bridge::tests::nstation_fixture_deltas_recorded ... ok
+test bd_bridge::tests::nstation_42_station_timing_kernel_class ... ok
+test bd_bridge::tests::nstation_refuses_still_typed_for_open_chains ... ok
+test bd_bridge::tests::placed_frame_facts_match_unplaced_facts_under_rigid_motion ... ok
+test bd_bridge::tests::placed_operands_transform_to_canonical_before_dispatch ... ok
+test bd_bridge::tests::membership_landed_loft_rows_round_trip ... ok
+test bd_bridge::tests::membership_two_station_loft_crossings_hand_derivable ... ok
+test bd_bridge::tests::membership_prism_row_known_answers ... ok
+test bd_bridge::tests::prism_facts_are_exact_prism_arithmetic ... ok
+test bd_bridge::tests::primitive_facts_are_analytic ... ok
+test bd_bridge::tests::boolean_volume_disjoint_boxes_answers_the_base ... ok
+test bd_bridge::membership::subdivision_tests::obligation_4_work_budget_exhausts_to_typed_indeterminate ... ok
+test bd_bridge::tests::smooth_member_multi_station_refuses_typed ... ok
+test bd_bridge::tests::membership_near_boundary_brackets_are_tight ... ok
+test bd_bridge::tests::spline_profile_bbox_covers_reconstructed_extrema ... ok
+test bd_bridge::tests::spline_segment_volume_matches_independent_quadrature ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_survive_the_extreme_gate ... ok
+test bd_bridge::tests::spline_shell_facts_are_not_a_polygon_flattening ... ok
+test bd_bridge::tests::suspension_plate_idiom_composes_certified ... ok
+test bd_bridge::tests::membership_grazing_rays_refuse_typed ... ok
+test bd_bridge::tests::stl_writer_emits_binary_stl ... ok
+test bd_bridge::tests::swept_admission_curved_planar_section_extracts_fan_caps ... ok
+test bd_bridge::tests::plane_frame_extrude_answers_world_facts ... ok
+test bd_bridge::tests::swept_admission_member_carrier_refuses_extraction ... ok
+test bd_bridge::tests::pos_placed_assembly_counts_solids ... ok
+test bd_bridge::tests::revolve_about_nonz_axis_answers_world_facts ... ok
+test bd_bridge::tests::revolve_refuses_unsupported_axes_typed ... ok
+test bd_bridge::tests::spline_path_position_and_tangent_answer_exactly ... ok
+test bd_bridge::tests::trim_prism_extraction_admits_the_spline_profile_idiom_only ... ok
+test bd_bridge::tests::unanswerable_arc_lathe_refuses_typed ... ok
+test bd_bridge::tests::unsupported_carrier_refusal_maps_to_the_refused_exception_class ... ok
+test bd_bridge::tests::sweep_line_path_records_loft_chain ... ok
+test bd_bridge::tests::sweep_spline_path_records_stations ... ok
+test bd_bridge::tests::swept_admission_tangential_pair_refuses_coincidence_without_carrier ... ok
+test budget_exhausted_spline_loft_pair_demotes_to_a_coarse_bracket ... ok
+test python::binding::tests::bbox_is_control_hull_bound ... ok
+test bd_bridge::tests::membership_retry_contract_recovers_from_an_edge_hit ... ok
+test python::binding::tests::binding_exports_the_certified_boolean_entry ... ok
+test python::binding::tests::binding_is_deterministic_bit_identical_rerun ... ok
+test python::binding::tests::canonical_pair_end_to_end_through_the_export ... ok
+test python::binding::tests::data_row_refusals_stay_typed ... ok
+test python::binding::tests::face_count_row_matches_grid ... ok
+test python::binding::tests::full_extrude_without_trim_answers_bit_identically ... ok
+test python::binding::tests::kernel_refusals_marshall_to_typed_door_vocabulary ... ok
+test python::binding::tests::self_crossing_trim_loop_refuses_typed ... ok
+test python::binding::tests::bbox_subdivides_to_slack ... ok
+test bd_bridge::tests::nstation_volume_brackets_canonical_surface ... ok
+test python::binding::tests::validity_row_answers_constructive_invariant ... ok
+test bd_bridge::tests::vector_surface_answers_direction_math ... ok
+test bd_bridge::tests::z_revolve_and_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::swept_admission_disjoint_boxes_answer_the_base ... ok
+test bd_bridge::tests::z_revolve_rows_answer_bit_identically ... ok
+test python::binding::tests::trim_crossings_are_certified_nodes_not_coordinates ... ok
+test bd_bridge::tests::boolean_product_volume_refuses_unavailable_carrier_typed ... ok
+test bd_bridge::tests::boolean_volume_scheduler_records_greedy_order ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_certified ... ok
+test bd_bridge::tests::boolean_volume_nested_boxes_closes_exactly ... ok
+test bd_bridge::tests::refused_pairs_still_refuse_typed_unchanged ... ok
+test bd_bridge::tests::swept_admission_nested_boxes_certify_exactly ... ok
+test bd_bridge::tests::swept_admission_mirror_flips_orientation_signs ... ok
+test python::binding::tests::spline_trim_extrude_volume_matches_recorded_reference ... ok
+test two_box_cut_through_the_submitted_tree_still_delivers ... ok
+test bd_bridge::tests::swept_admission_spline_loft_pair_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::boolean_volume_consumed_extremes_are_enclosure_not_tight ... ok
+
+test result: ok. 88 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.16s
+
+     Running tests\bo030_stitch.rs (loop\target-shared\debug\deps\bo030_stitch-e9ce8b93473a24df.exe)
+
+running 5 tests
+test unsupported_carrier_refuses_typed ... ok
+test two_section_loft_stitches_closed ... ok
+test box_stitches_closed_with_six_faces ... ok
+test orientation_derivation_flips_when_a_section_winding_inverts ... ok
+test boolean_op_call_outcome_is_pinned ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\bo060_consumers.rs (loop\target-shared\debug\deps\bo060_consumers-ddd55cdec05b09e2.exe)
+
+running 4 tests
+test result_facts_project_the_solid_and_the_soup ... ok
+test emit_uses_the_realized_result_not_the_operand ... ok
+test probe_answers_from_the_realized_result ... ok
+test door_folds_a_list_operand_and_keeps_single_tool_recordings_identical ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests\bo061_probe_policy.rs (loop\target-shared\debug\deps\bo061_probe_policy-6bb1897861fc2320.exe)
+
+running 90 tests
+test bd_bridge::tests::boolean_volume_refuses_rational_and_malformed_typed ... ok
+test bd_bridge::tests::closed_halo_loft_certifies_its_seam_and_refuses_open_mismatch ... ok
+test admission_probe_skips_the_funnel ... ok
+test bd_bridge::tests::constructor_envelope_still_refuses_unknown_idioms_typed ... ok
+test bd_bridge::membership::subdivision_tests::obligation_2_child_nets_partition_and_cover_the_parent ... ok
+test bd_bridge::tests::circle_loft_facts_are_exact_and_analytic ... ok
+test bd_bridge::tests::cut_swept_canonical_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::lathe_facts_match_occt_frustum_volume ... ok
+test bd_bridge::tests::fuse_swept_swept_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::intersect_swept_canonical_reports_a_coarse_bracket ... ok
+test bd_bridge::tests::line_profile_lathe_volume_is_bit_identical_via_profile_form ... ok
+test bd_bridge::tests::line_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::loft_volume_matches_the_segment_moment_derivation ... ok
+test bd_bridge::tests::loft_facts_match_recorded_reference_on_flip ... ok
+test bd_bridge::tests::member_refuses_open_path_typed ... ok
+test bd_bridge::tests::member_volume_certified_bracket ... ok
+test bd_bridge::tests::louver_idiom_composes_certified ... ok
+test bd_bridge::membership::subdivision_tests::obligation_1_sampled_surface_points_lie_in_ancestor_hulls ... ok
+test bd_bridge::tests::membership_refuses_rational_and_malformed_rows_typed ... ok
+test bd_bridge::tests::drop_in_module_answers_census_vocabulary_name_for_name ... ok
+test bd_bridge::tests::contact_cover_reports_the_contact_locus ... ok
+test bd_bridge::tests::mirror_is_exact_isometry ... ok
+test bd_bridge::membership::subdivision_tests::obligation_3_positive_weight_nets_subdivide_positive ... ok
+test bd_bridge::tests::mirror_placed_carrier_transforms_facts_without_recomputing_geometry ... ok
+test bd_bridge::tests::mirror_twice_is_identity ... ok
+test bd_bridge::tests::nstation_fixture_deltas_recorded ... ok
+test bd_bridge::tests::nstation_refuses_still_typed_for_open_chains ... ok
+test bd_bridge::tests::nstation_42_station_timing_kernel_class ... ok
+test bd_bridge::tests::placed_frame_facts_match_unplaced_facts_under_rigid_motion ... ok
+test bd_bridge::tests::placed_operands_transform_to_canonical_before_dispatch ... ok
+test bd_bridge::tests::membership_landed_loft_rows_round_trip ... ok
+test bd_bridge::tests::membership_two_station_loft_crossings_hand_derivable ... ok
+test bd_bridge::tests::primitive_facts_are_analytic ... ok
+test bd_bridge::tests::prism_facts_are_exact_prism_arithmetic ... ok
+test bd_bridge::tests::membership_near_boundary_brackets_are_tight ... ok
+test bd_bridge::membership::subdivision_tests::obligation_4_work_budget_exhausts_to_typed_indeterminate ... ok
+test bd_bridge::tests::membership_prism_row_known_answers ... ok
+test bd_bridge::tests::boolean_volume_disjoint_boxes_answers_the_base ... ok
+test bd_bridge::tests::smooth_member_multi_station_refuses_typed ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_survive_the_extreme_gate ... ok
+test bd_bridge::tests::spline_profile_bbox_covers_reconstructed_extrema ... ok
+test bd_bridge::tests::spline_segment_volume_matches_independent_quadrature ... ok
+test bd_bridge::tests::spline_shell_facts_are_not_a_polygon_flattening ... ok
+test bd_bridge::tests::suspension_plate_idiom_composes_certified ... ok
+test bd_bridge::tests::stl_writer_emits_binary_stl ... ok
+test bd_bridge::tests::membership_grazing_rays_refuse_typed ... ok
+test bd_bridge::tests::swept_admission_curved_planar_section_extracts_fan_caps ... ok
+test bd_bridge::tests::pos_placed_assembly_counts_solids ... ok
+test bd_bridge::tests::swept_admission_member_carrier_refuses_extraction ... ok
+test bd_bridge::tests::plane_frame_extrude_answers_world_facts ... ok
+test bd_bridge::tests::revolve_refuses_unsupported_axes_typed ... ok
+test bd_bridge::tests::spline_path_position_and_tangent_answer_exactly ... ok
+test bd_bridge::tests::revolve_about_nonz_axis_answers_world_facts ... ok
+test bd_bridge::tests::trim_prism_extraction_admits_the_spline_profile_idiom_only ... ok
+test bd_bridge::tests::sweep_line_path_records_loft_chain ... ok
+test bd_bridge::tests::sweep_spline_path_records_stations ... ok
+test bd_bridge::tests::unanswerable_arc_lathe_refuses_typed ... ok
+test bd_bridge::tests::unsupported_carrier_refusal_maps_to_the_refused_exception_class ... ok
+test bd_bridge::tests::membership_retry_contract_recovers_from_an_edge_hit ... ok
+test bd_bridge::tests::nstation_volume_brackets_canonical_surface ... ok
+test grouped_fuse_indeterminate_returns_the_coarse_bracket ... ok
+test malformed_non_add_fold_still_refuses_typed ... ok
+test python::binding::tests::bbox_is_control_hull_bound ... ok
+test python::binding::tests::bbox_subdivides_to_slack ... ok
+test python::binding::tests::binding_exports_the_certified_boolean_entry ... ok
+test bd_bridge::tests::swept_admission_tangential_pair_refuses_coincidence_without_carrier ... ok
+test python::binding::tests::binding_is_deterministic_bit_identical_rerun ... ok
+test python::binding::tests::canonical_pair_end_to_end_through_the_export ... ok
+test python::binding::tests::data_row_refusals_stay_typed ... ok
+test python::binding::tests::face_count_row_matches_grid ... ok
+test python::binding::tests::full_extrude_without_trim_answers_bit_identically ... ok
+test bd_bridge::tests::vector_surface_answers_direction_math ... ok
+test python::binding::tests::self_crossing_trim_loop_refuses_typed ... ok
+test python::binding::tests::kernel_refusals_marshall_to_typed_door_vocabulary ... ok
+test bd_bridge::tests::z_revolve_rows_answer_bit_identically ... ok
+test python::binding::tests::validity_row_answers_constructive_invariant ... ok
+test bd_bridge::tests::z_revolve_and_loft_rows_answer_bit_identically ... ok
+test bd_bridge::tests::swept_admission_disjoint_boxes_answer_the_base ... ok
+test bd_bridge::tests::boolean_volume_nested_boxes_closes_exactly ... ok
+test python::binding::tests::trim_crossings_are_certified_nodes_not_coordinates ... ok
+test bd_bridge::tests::boolean_product_volume_refuses_unavailable_carrier_typed ... ok
+test bd_bridge::tests::boolean_volume_crossing_boxes_certified ... ok
+test bd_bridge::tests::boolean_volume_scheduler_records_greedy_order ... ok
+test bd_bridge::tests::refused_pairs_still_refuse_typed_unchanged ... ok
+test bd_bridge::tests::swept_admission_nested_boxes_certify_exactly ... ok
+test bd_bridge::tests::swept_admission_mirror_flips_orientation_signs ... ok
+test python::binding::tests::spline_trim_extrude_volume_matches_recorded_reference ... ok
+test bd_bridge::tests::swept_admission_spline_loft_pair_reports_a_coarse_bracket ... ok
+test explicit_certify_runs_the_funnel_bit_compatibly ... ok
+test bd_bridge::tests::boolean_volume_consumed_extremes_are_enclosure_not_tight ... ok
+
+test result: ok. 90 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.93s
+
+     Running tests\bo070_ship_mono.rs (loop\target-shared\debug\deps\bo070_ship_mono-0a2e2adefefc2fe3.exe)
+
+running 3 tests
+test emit_meshes_the_realized_result_not_the_operand ... ok
+test repeated_mesh_is_bit_identical_and_counts_each_row ... FAILED
+test construction_refusal_propagates_typed_without_operand_fallback ... FAILED
+
+failures:
+
+---- repeated_mesh_is_bit_identical_and_counts_each_row stdout ----
+
+thread 'repeated_mesh_is_bit_identical_and_counts_each_row' (18408) panicked at truck123d\tests\bo070_ship_mono.rs:156:5:
+assertion `left == right` failed: one realization per emitted row
+  left: 3
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- construction_refusal_propagates_typed_without_operand_fallback stdout ----
+
+thread 'construction_refusal_propagates_typed_without_operand_fallback' (33600) panicked at truck123d\tests\bo070_ship_mono.rs:132:5:
+assertion `left == right` failed: no realization happened
+  left: 3
+ right: 0
+
+
+failures:
+    construction_refusal_propagates_typed_without_operand_fallback
+    repeated_mesh_is_bit_identical_and_counts_each_row
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p truck123d --test bo070_ship_mono`
+
+[00:35:12] START fmt: cargo fmt --all -- --check
+[00:36:18] DONE fmt exit=0
+[00:36:18] landing checks complete
+[09:14:21] landing checks for merges f3f276fe (BO-070) + c7f431b2 (BO-071) begin
+[09:14:21] START check: cargo check -p truck123d --locked --all-targets
+[09:14:31] DONE check exit=0
+[09:14:31] START tests: cargo test -p truck123d --locked --test bo070_ship_mono --test bo071_tangency_probe --test bo030_stitch --test bo060_consumers --test bo061_probe_policy --test bo010_honesty --test bc076_wiring
+[09:16:01] DONE tests exit=0
+[09:16:01] START fmt: cargo fmt --all -- --check
+[09:17:41] DONE fmt exit=1
+cargo : [cargoq] server unreachable, running direct
+At line:1 char:1
++ cargo fmt --all -- --check 2>&1
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([cargoq] server... running direct:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[cargoq] server unreachable, running DIRECT (recorded in fallback.log)
+error: couldn't read `\\?\C:\Users\stefa\look\truck123d\src\atlas\tangent_tube.rs`: OS Error 1450 (FormatMessageW() 
+returned error 317) (os error 1450)
+  --> \\?\C:\Users\stefa\look\truck123d\tests\lp_seed_domain_wiring.rs:42:1
+   |
+42 | pub mod atlas_tangent_tube;
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Error writing files: failed to resolve mod `atlas_tangent_tube`: cannot parse 
+\\?\C:\Users\stefa\look\truck123d\src\atlas\tangent_tube.rs
+
+[09:17:41] landing checks complete
