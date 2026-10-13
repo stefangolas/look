@@ -195,9 +195,15 @@ fn facts_arithmetic_consumes_the_grouped_nary_fuse() {
         facts.solid_count, 1,
         "a boolean row measures its base operand"
     );
+    // BO-061: volume is OFF the generation path — the facts carry the
+    // arithmetic operand-prior BRACKET, not the certified fold value. The
+    // sound contract: the bracket CONTAINS the true volume (3.0 = the exact
+    // union of three disjoint unit boxes), not that the scalar midpoint
+    // equals it.
+    let (lo, hi) = (facts.volume_bracket[0], facts.volume_bracket[1]);
     assert!(
-        (facts.volume - 3.0).abs() < 1.0e-4,
-        "the facts volume matches the fold"
+        lo <= 3.0 + 1.0e-4 && hi >= 3.0 - 1.0e-4,
+        "the arithmetic bracket contains the union's true volume: [{lo}, {hi}]"
     ); // H-3
 }
 
