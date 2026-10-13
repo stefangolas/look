@@ -1292,7 +1292,6 @@ fn skip_marker_refusal() -> Refusal {
     )
 }
 
-
 /// The certified blend fact of a single fillet top node (AUTHOR-EXT-FILLET-HALO):
 /// the landed blend profile certificate the recorded edge selectors produced.
 /// `None` when the tree is not a single fillet node.
@@ -13855,7 +13854,6 @@ fn append_node_mesh(
                 Err(boolean_mesh_refusal())
             }
         }
-        }
         // A fillet row's mesh is its base part's mesh (the blend certificate
         // is validated by the facts path).
         TreeNode::Fillet { fillet } => append_node_mesh(&fillet.base, out, deflection),
@@ -13889,9 +13887,6 @@ fn append_node_mesh_cached(
         TreeNode::Boolean { boolean, placement } => {
             dispatch_boolean(boolean)?;
             #[cfg(not(test))]
-        TreeNode::Boolean { boolean, placement } => {
-            dispatch_boolean(boolean)?;
-            #[cfg(not(test))]
             {
                 if let Some(geometry) = realized_result_of(node) {
                     match placement {
@@ -13918,7 +13913,6 @@ fn append_node_mesh_cached(
                 let _ = (boolean, &cache);
                 Err(boolean_mesh_refusal())
             }
-        }
         }
         TreeNode::Fillet { fillet } => {
             append_node_mesh_cached(&fillet.base, out, deflection, cache)
@@ -15372,7 +15366,6 @@ fn collect_node_payloads(
                 let local = match placement {
                     Some(placement) => placement.place_triangles(&geometry.triangles),
                     None => geometry.triangles,
-                };
                 };
                 out.push(LeafMesh {
                     label: None,
