@@ -42,14 +42,25 @@ main session's misread-clock kill; its WIP is archived as a slot patch).
   passes clean on retry. Battery green at `accd0d55`; bookkeeping
   committed `9970edba` (ledger rows, registry flips, RESULT archives incl.
   the four-way wave's missing BO-064.json).
-- **§4 census launched** (the pre-registered table governs): f1/monocoque,
-  ceiling 120, 2 runs, driver pid 29216, out
-  `loop/results/BO-070-RUN1.json`. NOTE: BC-090's spec_gap run showed
-  mono's first boolean refusing at funnel admission
-  (`deviation_uncertified`, `spline_loft*spline_loft`) — but BO-070's
-  emit leg realizes WITHOUT consulting that admission, so the census may
-  construct where the funnel refused. The render compares against
-  `probe_out/2026-10-09_construction/ref_occ_views.png`.
+- **§4 census COMPLETE (2026-10-13 ~09:45, `loop/results/BO-070-RUN1.json`)**:
+  verdict **refused**, DETERMINISTIC (run1 71.3s, run2 54.6s, identical
+  guard + message, both under the 120s ceiling). The funnel NO LONGER
+  refuses at admission (BC-090's `deviation_uncertified` is gone — 233
+  candidate pairs, 121 seeds certified, 2798 slabs certified): the
+  realization path executed. The row now fails at ITS OWN CLIENT GUARD
+  (`lib.monocoque`/`build_monocoque`, Python ValueError, `typed: false`):
+  "a survival-cell body is buried inside the tub: a no-op fuse rebuilds
+  the skin face and collapses its tessellation." Per the pre-registered
+  table this is the row-guards component of the outcome predicate failing
+  honestly = shipped information. Leading hypothesis (to be VERIFIED, not
+  amended around): the grouped fuse consumed the wrong base operand —
+  "no-op fuse / body already buried" is the signature of the fuse NOT
+  getting the cut's realized result, which is exactly BO-072's
+  fuse-over-cut acceptance test. Next packet on this line is
+  observation/instrumentation (which fuse, which operand the base
+  resolved to), never an amendment. NOTE the guard is `typed: false` at
+  the door boundary — typed-refusal propagation of client guards is a
+  harness gap worth one field.
 - **BC-090 spec_gap adjudicated** (recorded, not fixed): the refused
   capability — envelope-deviation / rational-patch flux certification for
   the cylinder/spline-loft union — is the unauthored rational-flux family
