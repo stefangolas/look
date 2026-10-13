@@ -11,13 +11,14 @@ the mesh region move, gated on check.py levels identical before/after).
 assembly-map checker is SHIPPED and three pipelines are mapped — the
 tables below are its output, not prose.
 
-## THE MAP TABLE (computed by `python loop/assembly/check.py --all`, 2026-10-13 ~11:20, HEAD e78132ea)
+## THE MAP TABLE (computed by `python loop/assembly/check.py --all`, 2026-10-13 ~16:30, HEAD cbb4368d)
 
 | pipeline | level | wired (2) | islands (1) | notes |
 |---|---|---|---|---|
 | mono-construct (f1/monocoque) | 1 | L1-operand-brep, L2-boolean, L6-emit, L8-fuse-on-trimmed | L3a-lift, L3b-contact, L4-trim, L5-classify, **L7-probes (NEW: result_facts has zero production callers)** | the realization chain is wired; the lift→contact→trim→classify chain is not reached from the door |
 | row-census (the door walkers/writers every verdict depends on) | 2 | C1-C5 ALL | none | statically fully wired; C4 verified NO divergent walker (write_tree_stl -> tree_mesh direct) |
 | spline-bool-core (shapeops at its own entry) | 1 | B1-driver, B4-trim | B2-lift, B3-contact, B5-classify, B6-certify | same islands as mono's L3/L4/L5 seen from the core side; fixture (dumped real pair) is the packet that raises it |
+| membership-funnel (the admission/certification arbiter) | 2 | F1-F6 census chain, R1-route, R2-ssi ALL | none | statically fully wired; the production dispatch route exists (R1); R2's dynamic leg (evidence dispatcher -> registered backend) is trait-object routing, pinned by the bc076 suite, invisible to the static tier by design |
 
 Static tier only (0-2). Binding claims start at level 3 (fixture
 coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
