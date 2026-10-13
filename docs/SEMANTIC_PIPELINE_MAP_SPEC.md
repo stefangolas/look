@@ -138,7 +138,42 @@ Design requirements on the fields:
 
 ---
 
-## 4. The verification levels
+## 4. Choosing seams (the criteria hierarchy)
+
+A seam is a cut of the pipeline where one of the following *structural* facts
+holds. These three are constitutive — they define what a seam is:
+
+1. **Representation change.** The data's type changes across the cut. If both
+   sides speak the same type, the call is intra-stage and stays out of the
+   map. Operational test: the concrete type crossing can be named; if it
+   cannot, the map records the edge as `planned` (level 0) rather than
+   pretending.
+2. **Refusal-vocabulary change.** The set of ways the pipeline can fail
+   changes across the cut — because typed refusals must be converted or
+   propagated there, and that conversion is where errors hide.
+3. **Substitutability.** One side could be replaced without the other
+   knowing (a registered backend, a facade over an engine). If substitution
+   is inconceivable, the cut is inside a stage.
+
+A fourth signal is **evidential, never constitutive**: a recorded
+*composition-class* failure — substitution, omission, consult-only
+consumption, an unvalidated crossing — is evidence that a load-bearing edge
+exists where the map drew none, and hunts for a missed seam.
+*Computation-class* failures (wrong arithmetic or logic inside a stage) are
+the unit battery's jurisdiction and never mint map elements; otherwise the
+map grows monotonically with agent error and becomes scar tissue rather than
+theory. A failure-minted link carries a re-review obligation: once the
+underlying failure is fixed, the link must re-justify against the
+constitutive tests or be removed.
+
+Calibration: a pipeline family maps to roughly 5–15 links. At 40, calls are
+being recorded instead of handoffs; at 3, stages that fail separately have
+been merged. Every link must also be load-bearing — deleting it from the map
+must weaken some outcome claim, or it was never a seam.
+
+---
+
+## 5. The verification levels
 
 Every link is assigned exactly one level by the checker. The pipeline's level
 is its weakest link.
@@ -190,7 +225,7 @@ falsified hypothesis, not a paperwork error.
 
 ---
 
-## 5. Seam probes: measuring what crosses, not what stirs
+## 6. Seam probes: measuring what crosses, not what stirs
 
 **The distinction.** Existing diagnostics measure activity *inside* a stage:
 counters, timers, internal classifications. A stage can burn budget,
@@ -222,7 +257,7 @@ Rules:
 
 ---
 
-## 6. Typed seam carriers: making "a path exists" a compile-time fact
+## 7. Typed seam carriers: making "a path exists" a compile-time fact
 
 The map and checker say whether a path is wired *after the fact*. The type
 system can make an unwired path *unrepresentable*. This section is the
@@ -291,7 +326,7 @@ lint. Recurring cost: running the real fixture per packet — minutes.
 
 ---
 
-## 7. The gates
+## 8. The gates
 
 Once the checker's output has been trusted for some runs, its output becomes
 binding. Five gates; each states what it refuses and why it cannot be
@@ -336,7 +371,7 @@ it catches and watch it fail before trusting it.
 
 ---
 
-## 8. The experiment layer: what the map does NOT decide
+## 9. The experiment layer: what the map does NOT decide
 
 The map prevents false *wiring* claims. It cannot prevent false *effect*
 claims — "this mechanism, if correct, moves the end-to-end number." That
@@ -378,7 +413,7 @@ instead of a caller, or wire the wrong path by inventing its own stage list.
 
 ---
 
-## 9. Rollout order (and why this order)
+## 10. Rollout order (and why this order)
 
 1. **Maps + static checker (levels 0–2).** Pure tooling: parse the map,
    resolve symbols, scan call bodies. Runs on day one, no kernel change, no
@@ -410,7 +445,7 @@ default.
 
 ---
 
-## 10. Claims summary (for the auditor)
+## 11. Claims summary (for the auditor)
 
 | # | Claim | Mechanism | Enforced from | Status in this design |
 |---|---|---|---|---|
@@ -436,7 +471,7 @@ must not be claimed as a side effect of wiring enforcement.
 
 ---
 
-## 11. Residual risks the audit should probe
+## 12. Residual risks the audit should probe
 
 1. **Static-level gaming.** A caller can add a token call to satisfy level 2
    in a dead branch. Mitigation is ordering, not elimination: level 2 is a
@@ -470,7 +505,7 @@ must not be claimed as a side effect of wiring enforcement.
 
 ---
 
-## 12. Summary
+## 13. Summary
 
 The machinery converts three questions that were previously answered by
 prose — *does the path exist, does it execute, does it mean anything* — into
