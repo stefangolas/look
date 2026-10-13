@@ -153,6 +153,11 @@ def check_pipeline(path, index):
     # "planned/missing", a different status: not built, so not islands.
     islands = [r for r in rows if r[3] == 1]
     missing = [r for r in rows if r[3] == 0]
+    # the pipeline's level is the meet over BUILT links; planned/missing
+    # edges are a design obligation, reported separately -- otherwise one
+    # declared future edge would erase the signal of every built link.
+    built = [r for r in rows if r[3] > 0]
+    worst = min((r[3] for r in built), default=0)
     return m, rows, worst, islands, missing
 
 
