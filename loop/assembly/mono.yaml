@@ -1,0 +1,97 @@
+# Assembly map: f1/monocoque construction pipeline.
+#
+# Machine-readable form of docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md §2.
+# Governed by loop/ORCHESTRATOR.md "The assembly map". Link levels are
+# computed by loop/assembly/check.py (static tier 0-2, first run 2026-10-13:
+# 7/8 expected_first_run expectations matched; the one DRIFT, L8, was real
+# progress -- BO-050 landed split_fragments after the expectations were
+# written at cde13ca3. All expected_first_run fields are deleted per the
+# map's own protocol; the first-run table lives in the STATE entry and the
+# commit that introduced check.py). Never record a level in this file by
+# hand. `planned: true` marks a symbol that does not exist yet (level 0 by
+# definition). Outcome checks contain no volume value and no reference
+# kernel (owner directive 2026-10-10).
+#
+# Map-content substitutions (recorded, each justified by a landed packet):
+# the planned `truck123d::construct` module never materialized; the
+# realization stages BO-030/070 landed live under `truck123d::stitch` and
+# `truck123d::bd_bridge`, and the map now names the landed symbols.
+
+pipeline: mono-construct
+row: f1/monocoque
+entry: truck123d door - build the recorded tree, emit the row mesh (append_node_mesh / append_node_mesh_cached / collect_node_payloads)
+fixture: truck123d/tests/assembly_mono.rs   # planned (BO-035): real dumped mono operands, plain cargo test
+
+links:
+  - id: L1-operand-brep
+    caller: truck123d::bd_bridge::stitch_placed_operand    # the immediate caller of the stitcher (realize_boolean_node -> stitch_placed_operand -> stitch_solid_spec)
+    callee: truck123d::stitch::stitch_solid_spec           # was planned stitch_operand; BO-030 landed this name
+    seam: "SolidSpec -> (Vec<Patch>, Vec<BoundaryRowProvenance>) -> StitchedSolid"
+    post: "Solid::try_new accepts each operand; face count == extracted patch count"
+    packet: BO-030
+
+  - id: L2-boolean
+    caller: truck123d::bd_bridge::realize_boolean_node     # was planned construct::execute_boolean; BO-070 landed the caller here
+    callee: truck123d::stitch::boolean_op_stitched         # the BO-020 contract shim entry; truck_shapeops::facade::boolean_op sits beneath it
+    seam: "StitchedSolid x StitchedSolid -> Solid"
+    post: "a Solid is returned, or a typed refusal naming the stage and face pair"
+    packet: BO-035
+
+  - id: L3a-lift
+    caller: truck_shapeops::boolean::assemble::sweep_contact_events
+    callee: truck_geometry::recognize::recognize_spline_surface
+    seam: "Face<Surface::BSplineSurface|NurbsSurface> -> SplineFaceCarrier"
+    post: "every spline face of both mono operands lifts to a carrier"
+
+    packet: BO-040
+
+  - id: L3b-contact
+    caller: truck_shapeops::boolean::assemble::sweep_contact_events
+    callee: truck_evidence::contact::spline_pair::dispatch_spline_spline_ssi
+    seam: "SplineFaceCarrier x SplineFaceCarrier -> SplinePairOutcome::Curves -> SplineTrace (from_component_a/b)"
+    post: "skin x cavity yields >= 1 curve component; per-pair counts recorded"
+
+    packet: BO-040
+
+  - id: L4-trim
+    caller: truck_shapeops::boolean::split::split_fragments
+    callee: truck_shapeops::boolean::split::trim_spline_face
+    seam: "SplineTrace -> SplineTrimmedFace -> Face + FragmentMesh"
+    post: "every touched face splits into >= 2 fragments"
+
+    packet: BO-050
+
+  - id: L5-classify
+    caller: truck_shapeops::boolean::classify::classify_fragments
+    callee: truck_shapeops::boolean::classify::classify_spline_pair
+    seam: "FragmentMesh + SplineDecisionTrace -> FragmentClassification"
+    post: "each touched face has both kept and discarded fragments; grades ledgered"
+
+    packet: BO-060
+
+  - id: L6-emit
+    caller: truck123d::bd_bridge::realize_boolean_node      # the immediate caller of the tessellator (append_node_mesh -> realize_boolean_node -> tessellate_result_solid)
+    callee: truck123d::bd_bridge::tessellate_result_solid   # was planned construct::result_mesh; BO-070 landed the emit-leg tessellator here
+    seam: "Solid -> PolygonMesh -> Vec<Triangle>"
+    post: "emitted mesh hash != every operand mesh hash"
+    packet: BO-035
+
+  - id: L7-probes
+    caller: truck123d::bd_bridge::tree_facts
+    callee: truck123d::bd_bridge::result_facts               # was planned construct::result_facts; landed under bd_bridge (lib.rs re-export)
+    seam: "Solid -> ResultFacts { faces, valid, bbox }"
+    post: "is_valid_shape and the _fuse_proud face-count tripwire answer from the result"
+    packet: BO-035
+
+  - id: L8-fuse-on-trimmed
+    caller: truck_shapeops::boolean::split::split_fragments_spline   # the function that actually drives the re-trim (split.rs:3652)
+    callee: truck_shapeops::boolean::split::trim_spline_face  # extended to faces with existing trim loops
+    seam: "trimmed Face + SplineTrace -> re-trimmed fragments with shared edges"
+    post: "the 16-tool fuse and the hoop group construct; _fuse_proud's tripwire passes"
+    packet: BO-055
+
+outcome:
+  - "emitted mesh hash differs from every operand's mesh hash"
+  - "Solid::try_new accepts each result solid"
+  - "result bbox inside the operands' (cut: inside the base's box; fuse: inside the union)"
+  - "the row script's own guards pass (is_valid_shape, _fuse_proud)"
