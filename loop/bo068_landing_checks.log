@@ -1,0 +1,10 @@
+[10:41:19] landing checks for merge 25970ac6 (BO-068 dead-code pass 2) at merged HEAD begin
+[10:41:19] START check: cargo check -p truck123d --locked --all-targets
+[10:49:57] DONE check exit=0
+[10:49:57] START deadcode_probe_no_run: cargo test -p truck123d --locked --test deadcode_probe --no-run
+[10:50:48] DONE deadcode_probe_no_run exit=0
+[10:50:48] START tests: cargo test -p truck123d --locked --test bo061_probe_policy --test bo062_containment --test bc076_wiring --test bo070_ship_mono --test bo071_tangency_probe
+[10:58:58] DONE tests exit=0
+[10:58:58] START fmt: cargo fmt --all -- --check
+[11:00:14] DONE fmt exit=0
+[11:00:14] landing checks complete
