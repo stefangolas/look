@@ -1,0 +1,83 @@
+# Assembly map: the MEMBERSHIP FUNNEL — the admission/certification arbiter
+# (56% of bd_bridge by the split plan's audit, the source of every census
+# counter: candidate pairs, seeds certified, slabs certified, cover leaves).
+# This is the machinery that decides what the boolean execution layer is even
+# asked to do; until 2026-10-13 it had no map.
+#
+# Governed by loop/ORCHESTRATOR.md "The assembly map"; levels are computed by
+# loop/assembly/check.py (static tier 0-2). Never record a level by hand.
+#
+# A deliberate question this map encodes: is the funnel driven from PRODUCTION
+# (the tree walk's boolean dispatch route) or only from the census harness?
+# The F-links below the census chain and the R-links (routing) are kept
+# separate so the checker's table answers it per-link.
+#
+# Outcome checks contain no volume value and no reference kernel (owner
+# directive 2026-10-10).
+
+pipeline: membership-funnel
+row: a dumped real row pair (the mono cavity/skin volume rows)
+entry: pair_projection_census over the dumped rows (the funnel's driver), reached from the tree walk's boolean dispatch route
+fixture: truck123d/tests/assembly_funnel.rs   # PLANNED: a real dumped pair, plain cargo test
+
+links:
+  - id: F1-parse
+    caller: truck123d::bd_bridge::pair_projection_census
+    callee: truck123d::bd_bridge::parse_row_set
+    seam: "row JSON -> VolumeRow sets"
+    post: "the dumped pair parses; malformed rows refuse typed, never silently skip"
+    packet: BO-030
+
+  - id: F2-drive
+    caller: truck123d::bd_bridge::pair_projection_census
+    callee: truck123d::bd_bridge::pair_projection_census_body
+    seam: "VolumeRow sets -> the funnel's stage sequence"
+    post: "the stage sequence runs end to end on the dumped pair and emits per-stage diag"
+    packet: BO-110
+
+  - id: F3-net
+    caller: truck123d::bd_bridge::pair_projection_census_body
+    callee: truck123d::bd_bridge::build_pair_net
+    seam: "VolumeRow pair -> pair net (the contact substrate)"
+    post: "the pair net is built from the real rows; contact components are attributed"
+    packet: BO-110
+
+  - id: F4-certify
+    caller: truck123d::bd_bridge::pair_projection_census_body
+    callee: truck123d::bd_bridge::certify_tangency
+    seam: "pair net -> certified/tangency-classified contact"
+    post: "every certified seed carries its class; the BO-071 classification is reachable here"
+    packet: BO-071
+
+  - id: F5-verdict
+    caller: truck123d::bd_bridge::pair_projection_census_body
+    callee: truck123d::bd_bridge::candidate_pair_verdict_from_leaves
+    seam: "cover leaves -> per-pair verdict"
+    post: "the verdict derives from the cover's leaves with no default-accept path"
+    packet: BO-110
+
+  - id: F6-ledger
+    caller: truck123d::bd_bridge::pair_projection_census_body
+    callee: truck123d::bd_bridge::emit_pair_ledger
+    seam: "funnel stages -> the per-pair ledger record"
+    post: "the ledger decomposes the row aggregate; every stage's counters land in it"
+    packet: BO-110
+
+  - id: R1-route
+    caller: truck123d::bd_bridge::dispatch_boolean
+    callee: truck123d::bd_bridge::dispatch_swept_carrier_boolean
+    seam: "BooleanNode -> swept-carrier route (the production entry toward the funnel)"
+    post: "the production boolean dispatch reaches the carrier router; refusals stay typed"
+    packet: MONO-6
+
+  - id: R2-ssi
+    caller: truck123d::spline_ssi::intersect_pair
+    callee: truck123d::bd_bridge::trace_patch_pair
+    seam: "SplineFaceCarrier x SplineFaceCarrier -> Patch x Patch -> SplinePairOutcome (the BC-030 backend; the evidence dispatcher reaches it through registered-backend trait-object routing, which the static tier cannot see - the dynamic leg is pinned by the bc076 wiring suite)"
+    post: "the backend converts carriers via patch_from_nets and delegates to the carrier-addressed pair-trace entry"
+    packet: BC-030
+
+outcome:
+  - "on the dumped real pair: every stage's counters are produced by the funnel's own path, and the verdict derives from the cover leaves"
+  - "a stage that did not run makes the verdict unverified, never a pass"
+  - "the production dispatch route reaches the same funnel the census harness drives (one funnel, not two)"
