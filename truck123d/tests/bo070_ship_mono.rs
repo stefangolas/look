@@ -20,6 +20,19 @@ use truck123d::{
     record_realized_result, reset_boolean_realizations, stitch_solid_spec, tree_mesh_triangles,
 };
 
+use std::sync::{Mutex, OnceLock};
+
+/// The three tests below share the process-wide realization counter and the
+/// realization memo; this lock serializes their counter-sensitive sections so
+/// the suite is deterministic under cargo's parallel test threads. Without it
+/// the tests race on `reset_boolean_realizations()` and the exact-count
+/// assertions fail on thread interleaving (observed on the merged-HEAD
+/// landing battery 2026-10-13; green on the worker by scheduling luck).
+fn test_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 /// A unit-box placed part at `(x, 0, 0)`, optionally reflected about the
 /// coordinate plane `mirror`.
 fn box_part(x: f64, mirror: Option<&str>) -> TreeNode {
@@ -87,6 +100,9 @@ fn sphere_tool_node() -> TreeNode {
 /// world-space soup the producer computes), differing from both operands.
 #[test]
 fn emit_meshes_the_realized_result_not_the_operand() {
+    let _guard = test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let node = subtract_node();
     let operand_a = tree_mesh_triangles(&box_part(0.0, None), None).expect("the base meshes");
     let operand_b = tree_mesh_triangles(&box_part(0.5, None), None).expect("the tool meshes");
@@ -117,6 +133,9 @@ fn emit_meshes_the_realized_result_not_the_operand() {
 /// base operand alone meshes.
 #[test]
 fn construction_refusal_propagates_typed_without_operand_fallback() {
+    let _guard = test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let node = sphere_tool_node();
     let base = tree_mesh_triangles(&box_part(0.0, None), None).expect("the base operand meshes");
     assert!(!base.is_empty());
@@ -137,6 +156,9 @@ fn construction_refusal_propagates_typed_without_operand_fallback() {
 /// counter (one realization per emitted row).
 #[test]
 fn repeated_mesh_is_bit_identical_and_counts_each_row() {
+    let _guard = test_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let node = subtract_node();
     let expected = tree_mesh_triangles(&box_part(0.0, None), None).expect("the result meshes");
     let solid = stitch_solid_spec(&SolidSpec::Box {
