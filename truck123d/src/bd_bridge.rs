@@ -223,11 +223,14 @@ pub fn emit_end_of_run_summaries() {
     emit_e4net_summary();
 }
 
+// ISLAND: kept for the harness contract (`lp_mirror_hyg1`, `lp_e4net_*`).
+// HARNESS-ONLY test seam. planned: none.
 /// LP-MIRROR-HYG-1 Part A test seam: runs [`emit_end_of_run_summaries`] with
 /// the per-thread `LOOK_TRACE` capture armed (the landed `PAIR_TRACE` buffer
 /// [`look_trace`] honors) and returns the captured lines in order. Used by the
 /// required suite to prove the refusal path renders the summaries.
 #[cfg(test)]
+#[allow(dead_code)]
 pub fn capture_end_of_run_summaries() -> Vec<String> {
     PAIR_TRACE.with(|slot| {
         *slot.borrow_mut() = Some(Vec::new());
@@ -236,12 +239,15 @@ pub fn capture_end_of_run_summaries() -> Vec<String> {
     PAIR_TRACE.with(|slot| slot.borrow_mut().take().unwrap_or_default())
 }
 
+// ISLAND: kept for the harness contract (the `lp_budget_read1`, `lp_sched_timers1`,
+// `lp_tubeshell_read1` trace-capture suites). HARNESS-ONLY test seam. planned: none.
 /// LP-BUDGET-READ-1 test seam: runs `f` with the per-thread `LOOK_TRACE` capture
 /// buffer armed (the landed `PAIR_TRACE` buffer [`look_trace`] honors) and
 /// returns `f`'s result plus the captured lines in produced order.
 /// [`emit_solver_budget_diag`] stays `LOOK_TRACE`-gated, so with the trace off
 /// the returned lines never contain the diag (the no-op property).
 #[cfg(test)]
+#[allow(dead_code)]
 pub fn with_trace_capture<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
     PAIR_TRACE.with(|slot| {
         *slot.borrow_mut() = Some(Vec::new());
@@ -335,6 +341,10 @@ fn e4net_census_handle() -> &'static Mutex<E4NetRefusalCensus> {
     E4NET_CENSUS.get_or_init(|| Mutex::new(E4NetRefusalCensus::default()))
 }
 
+// ISLAND: kept for the BO-068 classification (SUPERSEDED hypothesis REFUTED);
+// this is production-reachable through the `cfg(not(test))` census body
+// `pair_projection_census_body` / `trace_patch_pair`, which the test-built
+// `deadcode_probe` cannot see. planned: none.
 /// LP-E4NET-READ-1: records one refused pair net at a call site. `LOOK_TRACE`-
 /// gated exactly like the landed `record_envelope_refusal`: with the trace off
 /// this returns before touching the census, so the production path (the same
@@ -10089,6 +10099,9 @@ fn chain_margin_refusal(
     )
 }
 
+// ISLAND: kept for the harness contract (`bc070_chain` pins the FS s13.1
+// material-state rule); the production n-ary fuse uses `union_kept_fragments`.
+// HARNESS-ONLY. planned: none.
 /// FS s13.1 material-state selection (the ONE truck123d copy of the rule the
 /// n-ary fuse consumes): keep a fragment iff `m_R⁻ != m_R⁺`, and orient it
 /// toward void (`m_R = 0`). Returns `Some(true)` when the stored orientation
@@ -10096,6 +10109,7 @@ fn chain_margin_refusal(
 /// `None` when the fragment is discarded. BC-060 exposes the same rule at the
 /// shapeops layer (`classify::material_state_keep`); this is the bridge-side
 /// single implementation the n-ary fuse consults.
+#[allow(dead_code)]
 pub fn nary_material_state_keep(minus: u8, plus: u8) -> Option<bool> {
     if minus == plus {
         return None;
@@ -10299,11 +10313,15 @@ pub fn node_volume(node: &TreeNode) -> Result<f64, Refusal> {
     top_volume(node)
 }
 
+// ISLAND: kept for the harness contract (the BO-061/BO-064 explicit certify
+// probe path); HARNESS-ONLY -- superseded on the generation path by
+// `top_volume_bracket`. planned: none.
 /// BO-061: the EXPLICIT certify request. Runs the certified membership funnel
 /// over one node and returns its volume bracket. This is the standalone
 /// diagnostic the census may call for the end-of-row OCC comparison; the
 /// generation path (facts, probes, validity, export) never reaches it. The
 /// bracket is memoized, so a repeated request is bit-identical.
+#[allow(dead_code)]
 pub fn certified_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
     top_volume_bracket(node)
 }
@@ -10745,6 +10763,9 @@ fn topo_probe_write_candidates(path: &std::path::Path, records: &[(u64, u64, boo
     let _ = std::fs::write(path, out);
 }
 
+// ISLAND: kept for the production census drive; `pair_projection_census_body`
+// (`cfg(not(test))`, so absent from the test-built probe) is its caller.
+// planned: none.
 /// TOPO-PROBE-2 D4: one routing line per seed leaf (diagnostic only, behind the
 /// probe flag). It records the candidate, the leaf ordinal and the consumer that
 /// handled the leaf. It never feeds back into the pipeline.
@@ -13551,6 +13572,9 @@ pub fn realized_result_of(node: &TreeNode) -> Option<crate::bo020_shim::ResultGe
     lock_memo(realized_result_memo()).get(&key).cloned()
 }
 
+// ISLAND: kept for the lib re-export surface (`lib.rs` re-exports it) and the
+// BO-060/063/080 harness contract. HARNESS-ONLY (production API, no in-crate
+// generator caller). planned: none.
 /// BO-060 D2 probe seam: the emitted world-space triangle soup of a tree,
 /// exactly the path [`write_tree_stl`] meshes. A realized boolean result is
 /// emitted as the boolean row's mesh.
@@ -22710,24 +22734,6 @@ pub mod membership {
         })
     }
 
-    /// LP-FLUX-MEMO-1 COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): the
-    /// stored numerator of `key` cloned into a fresh `Vec`. Kept for cold and
-    /// test callers only; the hot consult path uses
-    /// [`net_memo_lookup_numerator_into`].
-    #[allow(dead_code)]
-    fn net_memo_lookup_numerator(key: &NetMemoKey) -> Option<Vec<[f64; 3]>> {
-        let mut out = Vec::new();
-        net_memo_lookup_numerator_into(key, &mut out).then_some(out)
-    }
-
-    /// LP-FLUX-MEMO-1 COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): the
-    /// stored weight net of `key` cloned into a fresh `Vec`.
-    #[allow(dead_code)]
-    fn net_memo_lookup_weights(key: &NetMemoKey) -> Option<Vec<f64>> {
-        let mut out = Vec::new();
-        net_memo_lookup_weights_into(key, &mut out).then_some(out)
-    }
-
     /// LP-ARM-BLOSSOM-1 Part B: on a numerator miss, fills the entry's own
     /// storage through [`sub_net_into`] (reusing capacity when the entry already
     /// existed) and copies it into the caller-owned `out` (capacity reused, no
@@ -22787,18 +22793,6 @@ pub mod membership {
         filled
     }
 
-    /// LP-FLUX-MEMO-2 COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B):
-    /// `Some(clone)` for API stability, used only by cold/test callers.
-    #[allow(dead_code)]
-    fn net_memo_fill_numerator(
-        key: NetMemoKey,
-        patch: &Patch,
-        cell: &ParamCell,
-    ) -> Option<Vec<[f64; 3]>> {
-        let mut out = Vec::new();
-        net_memo_fill_numerator_into(key, patch, cell, &mut out).then_some(out)
-    }
-
     /// LP-ARM-BLOSSOM-1 Part B: the weight-channel analogue of
     /// [`net_memo_fill_numerator_into`], through [`sub_weight_net_into`].
     fn net_memo_fill_weights_into(
@@ -22853,14 +22847,6 @@ pub mod membership {
             }
         }
         filled
-    }
-
-    /// LP-FLUX-MEMO-2 COLD allocating wrapper (LP-ARM-BLOSSOM-1 Part B): the
-    /// weight-channel clone, used only by cold/test callers.
-    #[allow(dead_code)]
-    fn net_memo_fill_weights(key: NetMemoKey, patch: &Patch, cell: &ParamCell) -> Option<Vec<f64>> {
-        let mut out = Vec::new();
-        net_memo_fill_weights_into(key, patch, cell, &mut out).then_some(out)
     }
 
     /// LP-FLUX-MEMO-1: the unit-square predicate shared by the memo wrappers.
