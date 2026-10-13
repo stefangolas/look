@@ -2448,6 +2448,7 @@ dependencies = [
  "truck-epistemics",
  "truck-evidence",
  "truck-geometry",
+ "truck-meshalgo",
  "truck-modeling",
  "truck-shapeops",
  "truck-topology",
