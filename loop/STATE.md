@@ -1,14 +1,76 @@
 # Autobuild loop - STATE
 
-Handoff written 2026-10-12 ~14:30 local. Read this file, then
+Handoff written 2026-10-13 ~09:45 local. Read this file, then
 `loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD:
-`f5567c77` on integration/kernel-bg. Machinery: cargoq UP; heartbeat
-pid 21488 UP; **watchdog + operator runner OFF** (owner instruction -
-landings are the main session's job; the heartbeat refills slots
-mechanically). Board: **BO-068 RUNNING** (slot 10, dead-code removal,
-1 file changed). Prior STATE (through 2026-10-10) archived verbatim in
-`loop/STATE_2026-10-10_archive.md` — the LEDGER.jsonl, loop/results/,
-and git history carry the per-packet record.
+`a8e2db46` on integration/kernel-bg. Machinery: cargoq server DEAD (all
+invocations fall back to DIRECT via the shim — recorded in
+loop/cargoq/fallback.log; restart the server before the next heavy wave);
+heartbeat pid 10892 UP (relaunched 00:23); **watchdog + operator runner
+OFF** (owner instruction). Board: **BO-068 RUNNING** (slot 10, pid 31920,
+redispatched 09:16 on accd0d5 — the previous run was killed 00:21 by the
+main session's misread-clock kill; its WIP is archived as a slot patch).
+**BO-070/BO-071 LANDED**; the §4 mono census is in flight (driver pid
+29216, `loop/bo070_census_run1.log`).
+
+## [main-session 2026-10-13 00:05-09:45] BO-070 + BO-071 LANDED; the emit leg is on the production path
+
+- **BO-070 (mono ships) LANDED** — merge `f3f276fe`. The worker had
+  ALREADY RUN overnight 10/11->10/12 (slot 6, commit f7d720fd, RESULT
+  done); STATE's "READY, awaiting slots" was stale — slot ground truth
+  beat the registry, again. Merge resolution (recorded amendment): the
+  worker's branch predates BO-063's Boolean-level `placement` field, so
+  the three Boolean arms (append_node_mesh / _cached /
+  collect_node_payloads) are composed: BO-070's produce-don't-consult
+  realization + BO-063's placement transforms the realized soup at emit
+  (recorded results stay pre-placement); `unrealized_placement_refusal`
+  deleted with the boolean.a fallback legs; the worker's test file gains
+  `placement: None` (the one-field seam class, again).
+- **BO-071 (tangency probe) LANDED** — merge `c7f431b2`, instrument
+  only. Worker deviation: the real f1/details pair was unavailable at
+  dispatch (BO-SWEEP-f1__details.json missing + no dumped fixtures), so
+  the real-data probe is DEFERRED, not done; classification verified on
+  synthetic fixtures (PARAMETRIC/GEOMETRIC/SLACK/BY_CONSTRUCTION all
+  reachable + discriminated). The snap policy decision still waits for a
+  real-data classification.
+- **Landing battery** (check + 7 suites + fmt at merged HEAD): run 1
+  caught REAL duplicated arm braces in the scripted conflict resolution
+  (fix d093530e); run 2 caught the bo070_ship_mono suite RACING on the
+  process-wide `boolean_realizations()` counter under parallel test
+  threads — the worker was green by scheduling luck (fix accd0d55:
+  test-local Mutex, assertions unchanged); run 3's fmt gate died on an
+  environmental **os error 1450** under concurrent worker build load and
+  passes clean on retry. Battery green at `accd0d55`; bookkeeping
+  committed `9970edba` (ledger rows, registry flips, RESULT archives incl.
+  the four-way wave's missing BO-064.json).
+- **§4 census launched** (the pre-registered table governs): f1/monocoque,
+  ceiling 120, 2 runs, driver pid 29216, out
+  `loop/results/BO-070-RUN1.json`. NOTE: BC-090's spec_gap run showed
+  mono's first boolean refusing at funnel admission
+  (`deviation_uncertified`, `spline_loft*spline_loft`) — but BO-070's
+  emit leg realizes WITHOUT consulting that admission, so the census may
+  construct where the funnel refused. The render compares against
+  `probe_out/2026-10-09_construction/ref_occ_views.png`.
+- **BC-090 spec_gap adjudicated** (recorded, not fixed): the refused
+  capability — envelope-deviation / rational-patch flux certification for
+  the cylinder/spline-loft union — is the unauthored rational-flux family
+  (same class as hypercar's). Authoring it is next after the census.
+- **Traps paid this session**: the Edit tool truncated bd_bridge.rs to 0
+  bytes on a 3.6 MB file ("Unknown: FileSystem.writeFile") — recovered
+  via `git checkout -m`; scripted conflict resolution is the way for
+  files this size, but VERIFY THE RESULT COMPILES before committing.
+  PowerShell `>` writes UTF-16 — use `cmd /c` for byte-exact git-show
+  extraction. `git checkout -m <file>` regenerates markers as
+  ours/theirs, not HEAD/packet-branch. Do not kill a "stuck" worker
+  before checking THE CLOCK: this session nearly killed a healthy
+  BO-068 build (killed it 8 min in on a misread "9.5 h wedged" call —
+  the worker died anyway at 00:21; WIP archived as a slot patch and
+  redispatched at 09:16).
+- **In flight / next**: census verdict -> BO-070-RUN1.json + render;
+  BO-071's real-data f1/details probe needs its dumped pair authored
+  (the fixture gap is the packet to write); the rational-flux packet
+  (BC-090's named blocker) authors after the census; BO-068 lands when
+  its worker finishes (manual landing procedure); dead-code wave 2 after
+  BO-068.
 
 ## [main-session 2026-10-11/12] HANDOFF - the construction wave landed; BO-070 (mono ships) is the next dispatch
 
