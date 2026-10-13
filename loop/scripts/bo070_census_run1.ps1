@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Continue'
 $env:PYTHONIOENCODING = 'utf-8'
 $env:PATH = "C:\Users\stefa\look\loop\cargoq;C:\Users\stefa\AppData\Local\Python\pythoncore-3.14-64;C:\Program Files\PyManager\runtime;" + $env:PATH
+$env:CARGO_TARGET_DIR = "C:\Users\stefa\look\loop\target-shared"
 Set-Location C:\Users\stefa\look
 # BO-070 section-4 (L-mono-outcome, target 5): the real monocoque row through
 # the door at merged HEAD accd0d55 (BO-070 emit realization landed). The
