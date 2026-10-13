@@ -10326,6 +10326,129 @@ pub fn certified_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
     top_volume_bracket(node)
 }
 
+/// FUSE-OBS-1: the `LOOK_TRACE`-gated grouped-fuse observation seam. One line
+/// per grouped fuse execution carrying the client guard's own arithmetic
+/// (`_fuse_proud`: `_n_faces(fused) < before + len(tools)`) onto the real row,
+/// so the §4 census and the guard can be reconciled without a debugger.
+///
+/// INSTRUMENTATION ONLY. It is called once from [`fuse_nary`]; with
+/// `LOOK_TRACE` unset it returns before touching the realized-result memo, and
+/// even with the trace on it only reads its operands. The fuse's inputs,
+/// outputs, ordering and refusals are untouched.
+///
+/// `base_faces` / `fused_faces` are the kernel solid face counts of the
+/// operands' BO-060 realized result when one is recorded for the node, else
+/// `-1` (unavailable); `faces_added = fused_faces - base_faces` (or `-1` when
+/// either is unavailable); `expected_min_added = tools`. Per tool, `faces=` is
+/// the tool's own count (or `-1`) and `tool_bbox` is the certified world AABB.
+/// Two bbox relations are rendered: the packet's `base_bbox_inside_tool_bbox`
+/// and `tool_bbox_inside_base_bbox` (the buried-tool predicate §4's attribution
+/// reads), so the proud-vs-buried evidence is unambiguous.
+fn emit_fuse_obs_diag(
+    base: &TreeNode,
+    tools: &[TreeNode],
+    fused: &TreeNode,
+    envelopes: &[ToolEnvelope],
+) {
+    if std::env::var_os("LOOK_TRACE").is_none() {
+        return;
+    }
+    let base_faces = fuse_obs_faces(base);
+    let fused_faces = fuse_obs_faces(fused);
+    let base_bbox = node_world_bbox(base).ok();
+    let mut line = format!(
+        "fuse_obs_diag base_faces={} tools={}",
+        fuse_obs_face_field(base_faces),
+        tools.len()
+    );
+    for (index, tool) in tools.iter().enumerate() {
+        let label = fuse_obs_label(tool);
+        let tool_bbox = envelopes
+            .get(index)
+            .map(|envelope| [envelope.min, envelope.max]);
+        let (base_inside_tool, tool_inside_base, bbox_text) = match tool_bbox {
+            Some(b) => {
+                let text = format!(
+                    "[{},{},{},{},{},{}]",
+                    b[0][0], b[0][1], b[0][2], b[1][0], b[1][1], b[1][2]
+                );
+                match base_bbox {
+                    Some(base_b) => (
+                        fuse_obs_bbox_inside(&base_b, &b),
+                        fuse_obs_bbox_inside(&b, &base_b),
+                        text,
+                    ),
+                    None => (false, false, text),
+                }
+            }
+            None => (false, false, "[]".to_string()),
+        };
+        line.push_str(&format!(
+            " tool[{index}]: label={label} faces={} base_bbox_inside_tool_bbox={base_inside_tool} tool_bbox_inside_base_bbox={tool_inside_base} tool_bbox={bbox_text}",
+            fuse_obs_face_field(fuse_obs_faces(tool))
+        ));
+    }
+    let faces_added = match (base_faces, fused_faces) {
+        (Some(before), Some(after)) => (after as i64 - before as i64).to_string(),
+        _ => "-1".to_string(),
+    };
+    line.push_str(&format!(
+        " fused_faces={} faces_added={} expected_min_added={} consumed_realized_base={}",
+        fuse_obs_face_field(fused_faces),
+        faces_added,
+        tools.len(),
+        fuse_obs_consumed_realized_base(base)
+    ));
+    look_trace(&line);
+}
+
+/// FUSE-OBS-1: whether the closed world AABB `inner` lies inside `outer`.
+fn fuse_obs_bbox_inside(inner: &[[f64; 3]; 2], outer: &[[f64; 3]; 2]) -> bool {
+    (0..3).all(|axis| inner[0][axis] >= outer[0][axis] && inner[1][axis] <= outer[1][axis])
+}
+
+/// FUSE-OBS-1: the recorded label of an operand node (`"unlabeled"` when none is
+/// recorded; op nodes carry no label).
+fn fuse_obs_label(node: &TreeNode) -> &str {
+    match node {
+        TreeNode::Part { part } => part.label.as_deref().unwrap_or("unlabeled"),
+        TreeNode::Group { label, .. } => label.as_deref().unwrap_or("unlabeled"),
+        _ => "unlabeled",
+    }
+}
+
+/// FUSE-OBS-1: renders an optional face count (`-1` when unavailable).
+fn fuse_obs_face_field(faces: Option<usize>) -> String {
+    faces.map_or_else(|| "-1".to_string(), |count| count.to_string())
+}
+
+/// FUSE-OBS-1: the face count of a node's realized result (the BO-060 memo's
+/// canonical solid), or `None` when no result is recorded for the node.
+#[cfg(not(test))]
+fn fuse_obs_faces(node: &TreeNode) -> Option<usize> {
+    realized_result_of(node).map(|geometry| result_facts(&geometry).faces)
+}
+
+/// FUSE-OBS-1: the realized-result memo is compiled out under `cfg(test)`, so no
+/// face count is reachable there.
+#[cfg(test)]
+fn fuse_obs_faces(_node: &TreeNode) -> Option<usize> {
+    None
+}
+
+/// FUSE-OBS-1: whether the base operand resolved through the BO-060 realized
+/// result memo (the realization-feedback acceptance observable).
+#[cfg(not(test))]
+fn fuse_obs_consumed_realized_base(node: &TreeNode) -> bool {
+    realized_result_of(node).is_some()
+}
+
+/// FUSE-OBS-1: the realized-result memo is compiled out under `cfg(test)`.
+#[cfg(test)]
+fn fuse_obs_consumed_realized_base(_node: &TreeNode) -> bool {
+    false
+}
+
 /// The BC-070 grouped n-ary fuse entry (build spec s2A.5.5; task 2). It builds
 /// ONE grouped union over `base` plus `tools`, classifies material state
 /// jointly over ALL tools (FS s13.1), plans the T6 batching and returns the
@@ -10417,6 +10540,9 @@ pub fn fuse_nary(
         )
     })?;
     let batch = batch_tool_indices(&envelopes);
+    // FUSE-OBS-1: the one grouped-fuse observation line (LOOK_TRACE only; a
+    // strict no-op otherwise -- it never touches the fuse's inputs or outputs).
+    emit_fuse_obs_diag(base, tools, &node, &envelopes);
     // Joint material state (FS s13.1): tool i's fragments are kept iff they
     // lie inside no other tool. The envelope containment is the conservative
     // joint classifier at this granularity.
@@ -40489,6 +40615,120 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(
             extract_patches(&part(line_trim, 0.0, 0.0, 0.0)),
             Err(SweptAdmissionRefusal::ExtractionUnavailable)
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // FUSE-OBS-1: the grouped-fuse observation line.
+    // -----------------------------------------------------------------------
+
+    /// The `LOOK_TRACE` environment is process-global; serialise the tests that
+    /// mutate it.
+    static FUSE_OBS_TRACE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Reads one `key=value` field from a diag line (value up to the next space).
+    fn fuse_obs_field(line: &str, key: &str) -> String {
+        let needle = format!("{key}=");
+        let start = line
+            .find(&needle)
+            .unwrap_or_else(|| panic!("field {key} present in: {line}"))
+            + needle.len();
+        let rest = &line[start..];
+        let end = rest.find(' ').unwrap_or(rest.len());
+        rest[..end].to_string()
+    }
+
+    #[test]
+    fn fuse_obs_diag_emits_under_trace_and_vanishes_without_it() {
+        let _guard = FUSE_OBS_TRACE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let base = part(
+            SolidSpec::Box {
+                length: 10.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            0.0,
+            0.0,
+            0.0,
+        );
+        let tools = vec![
+            part(
+                SolidSpec::Box {
+                    length: 4.0,
+                    width: 4.0,
+                    height: 4.0,
+                },
+                30.0,
+                0.0,
+                0.0,
+            ),
+            part(
+                SolidSpec::Box {
+                    length: 4.0,
+                    width: 4.0,
+                    height: 4.0,
+                },
+                -30.0,
+                0.0,
+                0.0,
+            ),
+        ];
+        let policy = default_construction_policy();
+
+        unsafe {
+            std::env::set_var("LOOK_TRACE", "1");
+        }
+        let (outcome, lines) = with_trace_capture(|| fuse_nary(&base, &tools, &policy));
+        outcome.expect("the grouped fuse delivers under trace");
+        let diag = lines
+            .iter()
+            .find(|line| line.starts_with("fuse_obs_diag"))
+            .expect("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
+            .clone();
+        unsafe {
+            std::env::remove_var("LOOK_TRACE");
+        }
+
+        // The line parses, and the arithmetic is internally consistent: with the
+        // BO-060 memo compiled out under `cfg(test)` every face count is `-1`,
+        // so `faces_added` is `-1` rather than a misleading zero.
+        assert_eq!(fuse_obs_field(&diag, "base_faces"), "-1");
+        assert_eq!(fuse_obs_field(&diag, "tools"), "2");
+        assert_eq!(fuse_obs_field(&diag, "fused_faces"), "-1");
+        assert_eq!(fuse_obs_field(&diag, "faces_added"), "-1");
+        assert_eq!(fuse_obs_field(&diag, "expected_min_added"), "2");
+        assert_eq!(fuse_obs_field(&diag, "consumed_realized_base"), "false");
+        // One segment per tool, consistent with `tools` / `expected_min_added`.
+        assert_eq!(
+            diag.matches("tool[").count(),
+            2,
+            "one tool segment per tool: {diag}"
+        );
+        assert!(diag.contains("faces="), "per-tool faces render: {diag}");
+        assert!(
+            diag.contains("tool_bbox=["),
+            "the per-tool world bbox renders: {diag}"
+        );
+        // The base box is the origin +/-5; the tools sit at x = +/-30, so neither
+        // direction of bbox containment holds.
+        assert!(
+            diag.contains("base_bbox_inside_tool_bbox=false"),
+            "the base is not inside a tool: {diag}"
+        );
+        assert!(
+            diag.contains("tool_bbox_inside_base_bbox=false"),
+            "the disjoint tools are not buried: {diag}"
+        );
+
+        // With the trace off the same execution emits ZERO diag lines.
+        let (_off, off_lines) = with_trace_capture(|| fuse_nary(&base, &tools, &policy));
+        assert!(
+            off_lines
+                .iter()
+                .all(|line| !line.starts_with("fuse_obs_diag")),
+            "trace off emits no fuse_obs_diag: {off_lines:?}"
         );
     }
 }
