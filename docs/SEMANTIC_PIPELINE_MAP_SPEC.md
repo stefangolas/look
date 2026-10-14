@@ -122,7 +122,7 @@ Design requirements on the fields:
 - **`post` is a predicate on data, not on activity.** "Each touched face
   splits into >= 2 fragments" is a post; "the trim function was invoked" is
   not. Activity counters measure inside a stage; posts measure what crosses
-  between stages (§5).
+  between stages (§6).
 - **`outcome` contains no reference to any external oracle and no "expected
   value" of the quantity being solved for** (volume, count, error norm
   against a hidden truth). It is built from structural predicates: the output
@@ -133,7 +133,7 @@ Design requirements on the fields:
   into the test.
 - **`planned` links make the skeleton honest.** A map may declare links to
   symbols that do not exist yet; the checker records them at level 0 and the
-  typed-stub discipline (§6) makes the running pipeline *name* the first
+  typed-stub discipline (§7) makes the running pipeline *name* the first
   missing link instead of pretending past it.
 
 ---
@@ -335,7 +335,68 @@ lint. Recurring cost: running the real fixture per packet — minutes.
 
 ---
 
-## 8. The gates
+## 8. The execution certificate: evidence as the complement to semantics
+
+The typed-carrier layer (§7) proves *static* composition -- that the path
+exists and cannot be bypassed at compile time. It cannot prove what any
+given *run* actually did, because routing is input-conditional and absence
+of execution appears in no stack trace, no log, and no refusal. The
+recorded failure classes split exactly by what happened to the evidence:
+
+- **Class A -- silent wrong-path (the dominant, most expensive class).** The
+  run *succeeds* while the pipeline takes a wrong route or skips a stage: a
+  fallback ships an input, a flattener routes around a grouped path, a
+  filter drops records. The only evidence is the *absence* of an expected
+  execution, and absence appears in nothing.
+- **Class B -- evidence destroyed at a boundary.** The producer knew (typed
+  refusal kinds, structured payloads) and the marshalling degraded it to a
+  string or a generic label.
+- **Class C -- loud and well-evidenced.** Compiler diagnostics. Already
+  perfect, because total and immediate.
+- **Class D -- loud but undescriptive.** A refusal fires but carries no
+  route or provenance, so diagnosis requires archaeology.
+
+Three mechanisms close A, B, and D. They are the dynamic counterpart of
+§7: the type system proves what the pipeline *is*; the execution
+certificate proves what the run *did*.
+
+**7a. The flight recorder.** Every seam crossing appends one structured
+record -- seam id, route decision, outcome, refusal kind, operand
+identity -- via the probe macro, always on in census and row runs
+(feature-gated out of production binaries only). The records are cheap
+(the values are already computed) and append-only. They are not
+diagnostics; they are the run's account of itself.
+
+**7b. The manifest and the expectation diff.** At run end, the driver
+folds the records into a stage manifest (execution counts per seam, routes
+taken, refusal kinds) and diffs it against the expectations the map
+declares. Each link's `post` acquires a machine-checkable form for the
+runs it governs; the row's expected execution profile is *derived from the
+map*, not authored alongside it. A contradiction prints as a diff line and
+marks the verdict `ANOMALOUS`. Absence of an expected crossing is the
+primary anomaly -- the negative-space evidence that stack traces
+structurally cannot provide. Consequence: a run's verdict is not accepted
+while its manifest contradicts the map, and no mechanism claim about how a
+row executed is admissible without quoting the manifest.
+
+**7c. Evidence monotonicity at boundaries.** A boundary may add evidence,
+never remove it. Refusal and result carriers carry an immutable
+provenance list (originating stage, route decision, kind, payload);
+marshalling appends and never truncates; a boundary that cannot preserve
+the provenance must refuse rather than degrade. This makes Class B
+structurally impossible -- the same construction that makes the fallback
+emission unrepresentable (§7.2), applied to evidence instead of geometry.
+
+**Why not the call stack.** Stack traces answer "where did it die." Class
+A failures have no death moment; the stack is a successful run's stack. A
+stack shows frames, not routing *decisions*. And absence of execution
+never appears in a stack -- the frame that would have been there isn't.
+The certificate answers the question the stack cannot: *what did this run
+never do*, by diffing the recorded run against the promised pipeline.
+
+---
+
+## 9. The gates
 
 Once the checker's output has been trusted for some runs, its output becomes
 binding. Five gates; each states what it refuses and why it cannot be
@@ -380,7 +441,7 @@ it catches and watch it fail before trusting it.
 
 ---
 
-## 9. The experiment layer: what the map does NOT decide
+## 10. The experiment layer: what the map does NOT decide
 
 The map prevents false *wiring* claims. It cannot prevent false *effect*
 claims — "this mechanism, if correct, moves the end-to-end number." That
@@ -422,7 +483,7 @@ instead of a caller, or wire the wrong path by inventing its own stage list.
 
 ---
 
-## 10. Rollout order (and why this order)
+## 11. Rollout order (and why this order)
 
 1. **Maps + static checker (levels 0–2).** Pure tooling: parse the map,
    resolve symbols, scan call bodies. Runs on day one, no kernel change, no
@@ -437,7 +498,7 @@ instead of a caller, or wire the wrong path by inventing its own stage list.
    skeleton with `NotBuilt` refusals); applied to an existing pipeline by
    introducing the seam types at its contract-freeze shim and re-typing the
    output arm first — the emitter signature is the highest-value single
-   change, per §6.2. *Buys:* the historical failure mode becomes a compile
+   change, per §7.2. *Buys:* the historical failure mode becomes a compile
    error; progress becomes a data field.
 4. **The gates.** Only after the checker's output has been trusted for
    several runs. Gate-by-gate: packet and landing gates first (they act at
@@ -449,12 +510,12 @@ instead of a caller, or wire the wrong path by inventing its own stage list.
 it by hand at every adjudication and says so in the ledger. A gate is only
 automated after its by-hand application has caught at least one real issue or
 held for a full wave without a false positive — a gate whose by-hand form
-never fired has never been observed working, and per §7 is untrusted by
+never fired has never been observed working, and per §9 is untrusted by
 default.
 
 ---
 
-## 11. Claims summary (for the auditor)
+## 12. Claims summary (for the auditor)
 
 | # | Claim | Mechanism | Enforced from | Status in this design |
 |---|---|---|---|---|
@@ -465,11 +526,13 @@ default.
 | C5 | The map and the code cannot drift apart | Stage-list consistency test + checker recomputation at every landing | rollout 1 + 4 | specified |
 | C6 | Progress is readable from a data field, not a narrative | `NotBuilt` readout + checker tables as the only source of claim words | rollout 3 + 1 | specified |
 | C7 | A landing cannot silently drop the pipeline's wiring level | Landing gate: refuse on any level drop | rollout 4 | specified |
-| C8 | Effect claims are falsifiable per packet | Five-section discipline + pre-registered outcome tables + stopping rule | policy layer (§8) | specified |
+| C8 | Effect claims are falsifiable per packet | Five-section discipline + pre-registered outcome tables + stopping rule | policy layer (§10) | specified |
 | C9 | The whole layer costs minutes per packet, not hours | Static checker + one fixture run + probes behind a feature flag | — | design target |
-| C10 | Numerical soundness (the result denotes the solution within tolerance tau) | **NOT this machinery** | separate theory layer | explicitly out of scope |
+| C10 | A run that took a wrong route or skipped a stage is marked ANOMALOUS, not accepted | Execution certificate: flight recorder + manifest + expectation diff (§8) | rollout 2 | specified |
+| C11 | Boundary marshalling cannot degrade evidence | Evidence monotonicity (§8.7c) | rollout 2 | specified |
+| C12 | Numerical soundness (the result denotes the solution within tolerance tau) | **NOT this machinery** | separate theory layer | explicitly out of scope |
 
-C10 deserves emphasis in the negative: nothing above certifies that the
+C12 deserves emphasis in the negative: nothing above certifies that the
 mathematics is right. The map, types, and probes certify that the pipeline
 *exists, runs, and transfers what it claims to transfer*; the outcome
 predicate certifies the *shape* of success (difference from inputs, validity
@@ -480,7 +543,7 @@ must not be claimed as a side effect of wiring enforcement.
 
 ---
 
-## 12. Residual risks the audit should probe
+## 13. Residual risks the audit should probe
 
 1. **Static-level gaming.** A caller can add a token call to satisfy level 2
    in a dead branch. Mitigation is ordering, not elimination: level 2 is a
@@ -497,7 +560,7 @@ must not be claimed as a side effect of wiring enforcement.
    of values already computed; the budget impact is asserted small and
    re-checked after any probe addition.
 4. **Gate fatigue / false positives.** A gate that rejects valid work gets
-   routed around. Mitigation: §7's trust-building requirement (by-hand first,
+   routed around. Mitigation: §9's trust-building requirement (by-hand first,
    automate only after observed catches) and the explicit "never widen a gate
    to get green" rule, which requires gate changes to be recorded with the
    evidence that forced them.
@@ -514,7 +577,7 @@ must not be claimed as a side effect of wiring enforcement.
 
 ---
 
-## 13. Summary
+## 14. Summary
 
 The machinery converts three questions that were previously answered by
 prose — *does the path exist, does it execute, does it mean anything* — into
