@@ -182,3 +182,62 @@ fn finite_or_null(value: f64) -> serde_json::Value {
         serde_json::Value::Null
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::process::Command;
+
+    /// C6-FIX-TYPED-DOOR, the client-side complement of `refusal_to_pyerr`: a
+    /// row guard's `ClientGuardError` must cross the door boundary marshaled
+    /// with `kind=ClientGuard`, `typed=true` and its structured `guard` /
+    /// `payload` fields preserved. The class and the boundary mapping are
+    /// harness-side (`corpus/ttc/door.py`); importing the module is pure
+    /// stdlib (the truck alias installs later), so no staged extension module
+    /// is needed to pin the shape independently of a full census run.
+    #[test]
+    fn client_guard_marshals_typed_at_the_door() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let door_dir = manifest.join("..").join("corpus").join("ttc");
+        let script = r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import door
+
+exc = door.ClientGuardError(
+    "a survival-cell body is buried inside the tub",
+    guard="_fuse_proud",
+    verb="fuse",
+    payload={
+        "fuse": "survival_cell",
+        "before_faces": 6,
+        "fused_faces": 6,
+        "tool_count": 14,
+        "expected_min_faces": 20,
+    },
+)
+err = door._error_record(exc, module="lib.monocoque", entry="build_monocoque")
+print(json.dumps(err))
+"#;
+        let output = Command::new("python")
+            .arg("-c")
+            .arg(script)
+            .arg(door_dir)
+            .output()
+            .expect("spawn python");
+        assert!(
+            output.status.success(),
+            "python failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let err: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("door error record json");
+        assert_eq!(err["kind"], serde_json::json!("ClientGuard"));
+        assert_eq!(err["typed"], serde_json::json!(true));
+        assert_eq!(err["guard"], serde_json::json!("_fuse_proud"));
+        assert_eq!(err["verb"], serde_json::json!("fuse"));
+        assert_eq!(err["phase"], serde_json::json!("client_guard"));
+        assert_eq!(err["payload"]["tool_count"], serde_json::json!(14));
+        assert_eq!(err["payload"]["expected_min_faces"], serde_json::json!(20));
+    }
+}
