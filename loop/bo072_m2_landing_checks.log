@@ -1,0 +1,12 @@
+[19:59:36] landing checks for merges 4e1bf40b (BO-072) + fda53c45 (SPLIT-M2) at merged HEAD begin
+[19:59:36] START fmt: cargo fmt --all -- --check
+[20:00:58] DONE fmt exit=0
+[20:00:58] START check: cargo check -p truck123d --locked --all-targets
+[20:07:41] DONE check exit=0
+[20:07:41] START deadcode_probe_no_run: cargo test -p truck123d --locked --test deadcode_probe --no-run
+[20:08:26] DONE deadcode_probe_no_run exit=0
+[20:08:26] START tests: cargo test -p truck123d --locked --test bo070_ship_mono --test bo060_consumers --test bo061_probe_policy --test bc076_wiring --test bo071_tangency_probe
+[20:09:50] DONE tests exit=0
+[20:09:50] START map: python loop\assembly\check.py --all
+[20:09:52] DONE map exit=0
+[20:09:52] landing checks complete
