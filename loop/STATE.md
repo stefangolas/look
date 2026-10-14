@@ -5,7 +5,7 @@
 
 **HANDOFF 2026-10-14 ~13:30 â€” PROGRAM CHANGE: the CSG realization build is the active program.**
 Read this, then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.
-HEAD: c7bf0f4f. Machinery: heartbeat UP (pid 10892); cargoq DIRECT fallback;
+HEAD: c7bf0f4f. Machinery: heartbeat UP (pid 10892); cargoq server UP (restarted 2026-10-14 ~16:20, pid 17560, port 8231 - the one-at-a-time gate + RAM admission floor live again; was DIRECT-fallback all day);
 watchdog+operator OFF.
 
 **THE NEW PROGRAM:** `docs/CSG_REALIZATION_BUILD_SPEC.md` (owner-directed
