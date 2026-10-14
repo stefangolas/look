@@ -3649,22 +3649,54 @@ fn facts_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
     }
 }
 
-/// BO-061 D1: the generation-path volume bracket of one boolean row.
+/// BO-061 D1 / FACTS-ROUTE-1: the generation-path volume bracket of one
+/// boolean row.
 ///
-/// * A fold chain answers from [`fold_budget_bracket`] (the coarse Add/Subtract/
-///   Intersect arithmetic over the operands' constructive volumes).
+/// * A fold chain (a same-mode multi-operand composition) is MATERIALIZED
+///   through the shared realization chain and measured from the exact shared
+///   fold: a same-mode `Add` fold is the door's grouped n-ary fuse, run through
+///   the wired tree-walk ([`tree_boolean_with_coverage`] -> `fuse_nary`, which
+///   consumes the base's BO-060 realized result and records the FUSE-OBS-1
+///   diag); every fold then answers from [`boolean_fold_volume`] (the ONE
+///   compound-indicator fold evaluator), whose typed refusal PROPAGATES.
 /// * A pair carrying any funnel carrier (the swept x swept cell and the mixed
 ///   revolved x canonical cell) answers from [`swept_budget_bracket`].
 /// * A canonical x canonical pair keeps the landed exact product, which is the
 ///   cheap canonical cell and rides the C2 policy entry unchanged (so the tree
 ///   walk's routing observables, e.g. `policy_executions`, stay intact).
 ///
-/// The first two arms increment the `probe_volume_skips` observable: they
-/// answered without the funnel. The membership funnel is never reached here.
+/// The funnel-carrier pair arm and the fold arm both keep the facts' own
+/// `probe_volume_skips` output; the fold's MATERIALIZATION is unified, its
+/// measured bracket comes from the shared solid.
 fn facts_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64; 2], Refusal> {
     if is_fold_chain(node) {
         record_tree_walk(|stats| stats.probe_volume_skips += 1);
-        return fold_budget_bracket(node);
+        // FACTS-ROUTE-1: a same-mode Add fold is the door's multi-arg fuse.
+        // Materialize its base through the emit realization (the BO-060 memo
+        // consumer), then measure the SHARED result through the wired grouped
+        // fuse ([`tree_boolean_bracket`] -> `fuse_nary`): one grouped
+        // execution, the FUSE-OBS-1 diag, and the base consumed from the memo.
+        if let Some((crate::facade::ModeValue::Add, operands)) = fold_operands(node)
+            && operands.len() >= 3
+        {
+            if let Some(base) = operands.first() {
+                materialize_fuse_base(base)?;
+            }
+            return tree_boolean_bracket(node, boolean);
+        }
+        // Every other fold (a chained cut/intersect, or a short fold) measures
+        // through the ONE shared compound-indicator evaluator. A budget-kind
+        // indeterminacy is a P4 report, never a gate, so it demotes to the
+        // coarse constructive bracket (BO-010); every other typed refusal
+        // PROPAGATES (an uncertifiable operand is never coarsened away).
+        return match boolean_fold_volume(node) {
+            Ok(certificate) => Ok([certificate.bracket_lo, certificate.bracket_hi]),
+            Err(Refusal::NumericallyUnresolved {
+                witness: UnresolvedWitness::DeviationUncertified,
+                ..
+            }) => fold_budget_bracket(node),
+            Err(other) => Err(other),
+        };
     }
     let base_class = node_carrier_class(&boolean.a)?;
     let tool_class = node_carrier_class(&boolean.b)?;
@@ -3675,6 +3707,30 @@ fn facts_boolean_bracket(node: &TreeNode, boolean: &BooleanNode) -> Result<[f64;
     // The canonical x canonical cell: the landed exact product (reported, never
     // gating), routed through the same C2 policy entry as the walk.
     tree_boolean_bracket(node, boolean)
+}
+
+/// FACTS-ROUTE-1: materializes a grouped fold's base operand through the emit
+/// realization -- the SAME `realize_boolean_node` seam the emit walk consumes,
+/// recorded in the BO-060 memo (`memo consult -> realize -> record`) -- so the
+/// shared grouped fuse's base resolution consumes the recorded result
+/// (`consumed_realized_base`). A part base records no boolean result; a nested
+/// chain base has no depth-1 realization and is left to the fold's own
+/// admission. The memo is compiled out of the crate's own unit-test build, so
+/// this seam is a no-op there (the BO-072 `FUSE_TEST_RESOLVED_BASE` precedent).
+#[cfg(not(test))]
+fn materialize_fuse_base(base: &TreeNode) -> Result<(), Refusal> {
+    if realized_result_of(base).is_some() {
+        return Ok(());
+    }
+    if matches!(base, TreeNode::Boolean { .. }) {
+        let _triangles = tree_mesh_triangles(base, None)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn materialize_fuse_base(_base: &TreeNode) -> Result<(), Refusal> {
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
