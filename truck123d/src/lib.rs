@@ -49,6 +49,10 @@ mod facade;
 mod gil;
 mod glb_emit;
 mod marshal;
+// RZ-01: the membership funnel now lives in `oracle/` (declared by `#[path]`
+// inside `bd_bridge` so the `#[path] mod bd_bridge;` test harnesses resolve it).
+// Re-exported here so the oracle is nameable at the crate root.
+pub use bd_bridge::oracle;
 mod python;
 mod spline_ssi;
 mod stitch;
