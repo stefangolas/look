@@ -1,0 +1,791 @@
+#![deny(clippy::unwrap_used)]
+
+//! The CSG-realization evidence module (`docs/CSG_REALIZATION_BUILD_SPEC.md` §6):
+//! the [`Stage`] list, the three-way [`Backing`], the chaining [`Cause`] carrier,
+//! the private-field [`Refusal`] whose only constructor is [`stage_run`] (E-R4),
+//! the §17 [`RefusalKind`] vocabulary and [`property_of`].
+//!
+//! `truck-epistemics` is the bottom of the crate graph and may name no geometry,
+//! so the §6 seam types whose producers live above it are declared here as the
+//! minimal serde-only shapes the combinator needs. No dependency is added and
+//! `truck_base::evidence` stays frozen. [`Cause`] carries a trait object
+//! (`Cause::Inner`, E-R2): a local cause serializes concretely, a wrapped one as
+//! its `Debug` rendering.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::PropertyId;
+
+/// One stage of the CSG realization pipeline: the closed enum R0..R9, in map
+/// order; its serialized name is the `realize.yaml` link id (G1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Stage {
+    #[serde(rename = "R0-normalize")]
+    R0,
+    #[serde(rename = "R1-leaf")]
+    R1,
+    #[serde(rename = "R2-contact")]
+    R2,
+    #[serde(rename = "R3-split")]
+    R3,
+    #[serde(rename = "R4-classify")]
+    R4,
+    #[serde(rename = "R5-select")]
+    R5,
+    #[serde(rename = "R6-assemble")]
+    R6,
+    #[serde(rename = "R7-observe")]
+    R7,
+    #[serde(rename = "R8-tessellate")]
+    R8,
+    #[serde(rename = "R9-marshal")]
+    R9,
+}
+
+impl Stage {
+    /// The `realize.yaml` link id this stage names.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Stage::R0 => "R0-normalize",
+            Stage::R1 => "R1-leaf",
+            Stage::R2 => "R2-contact",
+            Stage::R3 => "R3-split",
+            Stage::R4 => "R4-classify",
+            Stage::R5 => "R5-select",
+            Stage::R6 => "R6-assemble",
+            Stage::R7 => "R7-observe",
+            Stage::R8 => "R8-tessellate",
+            Stage::R9 => "R9-marshal",
+        }
+    }
+}
+
+/// The property P1..P5 a stage's refusals concern (§5, §6). The property-less
+/// map stages (R0, R9) report under P2 so the field is total; P4 never gates.
+pub const fn property_of(stage: Stage) -> PropertyId {
+    match stage {
+        Stage::R0 => PropertyId::P2,
+        Stage::R1 => PropertyId::P1,
+        Stage::R2 | Stage::R3 | Stage::R4 | Stage::R5 => PropertyId::P2,
+        Stage::R6 => PropertyId::P1,
+        Stage::R7 => PropertyId::P4,
+        Stage::R8 => PropertyId::P5,
+        Stage::R9 => PropertyId::P2,
+    }
+}
+
+/// The justification strength of a refusal (E-R1): the three backings are never
+/// unified. `Disproven` carries a witness; `Inconclusive` a failed certificate
+/// (retry/escalation may succeed); `NotBuilt` says nothing about the object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backing {
+    /// The property provably fails; a witness is attached.
+    Disproven,
+    /// A certificate failed; budget, reframe or escalation may succeed.
+    Inconclusive,
+    /// No theorem or code covers this input class; no claim about the object.
+    NotBuilt,
+}
+
+/// The closed §17 refusal taxonomy (25 kinds). The six §6.3 amendments land in
+/// RZ-10b, so any failure that fits no kind here uses `Backing::NotBuilt` with
+/// the owning link named in [`Evidence`] (E-R3's honest fallback).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalKind {
+    /// Disproven.
+    SpineNotC1,
+    /// Disproven.
+    FrameSingular,
+    /// Disproven.
+    ProfileCollapse,
+    /// Disproven.
+    ProfileCorrespondenceMismatch,
+    /// Disproven.
+    NonFinite,
+    /// Disproven.
+    WindingAuditFailed,
+    /// Disproven.
+    NonDyadicSharedRequest,
+    /// Disproven.
+    CarrierSingularity,
+    /// Disproven.
+    ChartExhausted,
+    /// Disproven.
+    TranscendentalCarrier,
+    /// Disproven — may be re-backed Inconclusive for the §7.1 straddle.
+    WeightDegenerate,
+    /// Inconclusive.
+    DeckExhausted,
+    /// Inconclusive.
+    Conditioning,
+    /// Inconclusive.
+    TangentialCurve,
+    /// Inconclusive.
+    HighOrderJet,
+    /// Inconclusive.
+    IncompleteStartSet,
+    /// Inconclusive.
+    R5EnclosureFailed,
+    /// Inconclusive.
+    TrimClipFailed,
+    /// Disproven (of `ExactSheet`).
+    NearOverlap,
+    /// Disproven.
+    OffsetDegenerate,
+    /// Disproven.
+    OffsetSwallowtail,
+    /// Inconclusive.
+    CornerUnsolved,
+    /// Inconclusive.
+    SliverOrNearOverlap,
+    /// Disproven.
+    ClaimRefuted,
+    /// Inconclusive.
+    Budget,
+}
+
+/// A content-addressed identity of a normalized subtree (§3). The producer
+/// (RZ-11) computes the digest; the crate owns only the shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct NodeId([u8; 32]);
+
+impl NodeId {
+    /// Wraps the 32-byte content digest.
+    pub const fn new(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// The raw digest.
+    pub const fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
+/// An authored face id on a leaf (raw; the crate names no geometry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AuthoredFaceId(pub u32);
+
+/// One leaf carried by a refusal: its node and, when known, the authored face.
+pub type LeafRef = (NodeId, Option<AuthoredFaceId>);
+
+/// Why a refusal happened: the residual or owning link, the enclosing box, the
+/// failed predicate and the rendered cause chain (§6).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Evidence {
+    /// The residual or owning map link named by the failure.
+    pub residual: Option<String>,
+    /// The world/parameter box the failure ran over, when one exists.
+    pub ibox: Option<[f64; 6]>,
+    /// The failed predicate / invariant name.
+    pub predicate: Option<String>,
+    /// The rendered cause chain, innermost first.
+    pub causes: Vec<String>,
+}
+
+/// The partial result a mid-build refusal carried, when one exists.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartialResult {
+    /// The stage at which partial work stopped.
+    pub stage: Stage,
+    /// A human-readable note about the partial state.
+    pub note: String,
+}
+
+/// A stage checker's verdict (kernel `ClaimVerdict`): the postcondition is
+/// certified true, certified false, or undecided.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum ClaimVerdict<T, E, R> {
+    /// The postcondition is certified true.
+    Proven(T),
+    /// The postcondition is certified false; carries the violating witness.
+    Disproven(E),
+    /// The postcondition is undecided; carries the reason.
+    Inconclusive(R),
+}
+
+/// The witness a failed checker postcondition produced.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Violation {
+    /// The §17 kind the violation is reported under.
+    pub kind: RefusalKind,
+    /// What the postcondition observed.
+    pub detail: String,
+}
+
+/// Why a checker postcondition could not be decided.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reason {
+    /// The §17 kind the undecided postcondition is reported under.
+    pub kind: RefusalKind,
+    /// What stayed undecided.
+    pub detail: String,
+}
+
+/// A stage-local cause. Stages return this; only [`stage_run`] turns one into a
+/// [`Refusal`] (E-R4). A lower stage's cause is wrapped as [`Cause::Inner`] with
+/// its `Debug` rendering so causes chain and are never erased (E-R2).
+pub enum Cause {
+    /// A stage-local failure: everything a [`Refusal`] needs but `stage`/`node`.
+    Local {
+        /// The justification strength of this failure.
+        backing: Backing,
+        /// The §17 kind this failure is reported under.
+        kind: RefusalKind,
+        /// The leaves this failure concerns.
+        leaves: Vec<LeafRef>,
+        /// The evidence grounding the failure.
+        evidence: Evidence,
+        /// The partial result, when the stage stopped mid-build.
+        partial: Option<PartialResult>,
+    },
+    /// A lower stage's cause, wrapped rather than replaced (E-R2).
+    Inner(Box<dyn CauseInfo>),
+}
+
+/// What a stage-local cause exposes so the combinator can build a [`Refusal`]
+/// and so nested causes render as a chain (E-R2).
+pub trait CauseInfo: fmt::Debug {
+    /// The backing strength of the wrapped cause.
+    fn backing(&self) -> Backing;
+    /// The §17 kind of the wrapped cause.
+    fn kind(&self) -> RefusalKind;
+    /// The leaves the wrapped cause concerns.
+    fn leaves(&self) -> Vec<LeafRef>;
+    /// The evidence grounding the wrapped cause.
+    fn evidence(&self) -> Evidence;
+    /// The partial result, when the wrapped cause stopped mid-build.
+    fn partial(&self) -> Option<PartialResult>;
+}
+
+impl CauseInfo for Cause {
+    fn backing(&self) -> Backing {
+        match self {
+            Cause::Local { backing, .. } => *backing,
+            Cause::Inner(inner) => inner.backing(),
+        }
+    }
+    fn kind(&self) -> RefusalKind {
+        match self {
+            Cause::Local { kind, .. } => *kind,
+            Cause::Inner(inner) => inner.kind(),
+        }
+    }
+    fn leaves(&self) -> Vec<LeafRef> {
+        match self {
+            Cause::Local { leaves, .. } => leaves.clone(),
+            Cause::Inner(inner) => inner.leaves(),
+        }
+    }
+    fn evidence(&self) -> Evidence {
+        match self {
+            Cause::Local { evidence, .. } => evidence.clone(),
+            Cause::Inner(inner) => inner.evidence(),
+        }
+    }
+    fn partial(&self) -> Option<PartialResult> {
+        match self {
+            Cause::Local { partial, .. } => partial.clone(),
+            Cause::Inner(inner) => inner.partial(),
+        }
+    }
+}
+
+impl fmt::Debug for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Cause::Local {
+                backing,
+                kind,
+                evidence,
+                ..
+            } => {
+                write!(f, "{kind:?} ({backing:?})")?;
+                for cause in &evidence.causes {
+                    write!(f, " <- {cause}")?;
+                }
+                Ok(())
+            }
+            Cause::Inner(inner) => write!(f, "{inner:?}"),
+        }
+    }
+}
+
+/// An opaque cause produced by deserializing a wrapped cause's rendering: it
+/// renders identically but carries no structured fields.
+struct OpaqueCause(String);
+
+impl fmt::Debug for OpaqueCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl CauseInfo for OpaqueCause {
+    fn backing(&self) -> Backing {
+        Backing::Inconclusive
+    }
+    fn kind(&self) -> RefusalKind {
+        RefusalKind::Budget
+    }
+    fn leaves(&self) -> Vec<LeafRef> {
+        Vec::new()
+    }
+    fn evidence(&self) -> Evidence {
+        Evidence {
+            causes: vec![self.0.clone()],
+            ..Evidence::default()
+        }
+    }
+    fn partial(&self) -> Option<PartialResult> {
+        None
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+enum CauseRepr {
+    Local {
+        backing: Backing,
+        kind: RefusalKind,
+        leaves: Vec<LeafRef>,
+        evidence: Evidence,
+        partial: Option<PartialResult>,
+    },
+    Inner(String),
+}
+
+impl Serialize for Cause {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Cause::Local {
+                backing,
+                kind,
+                leaves,
+                evidence,
+                partial,
+            } => CauseRepr::Local {
+                backing: *backing,
+                kind: *kind,
+                leaves: leaves.clone(),
+                evidence: evidence.clone(),
+                partial: partial.clone(),
+            }
+            .serialize(serializer),
+            Cause::Inner(inner) => CauseRepr::Inner(format!("{inner:?}")).serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Cause {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match CauseRepr::deserialize(deserializer)? {
+            CauseRepr::Local {
+                backing,
+                kind,
+                leaves,
+                evidence,
+                partial,
+            } => Cause::Local {
+                backing,
+                kind,
+                leaves,
+                evidence,
+                partial,
+            },
+            CauseRepr::Inner(debug) => Cause::Inner(Box::new(OpaqueCause(debug))),
+        })
+    }
+}
+
+/// A sound statement about evidence (§6): where it was raised, on what, why,
+/// with what strength and what witness. Fields are private; the only public
+/// constructor is [`stage_run`] (E-R4 / G5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Refusal {
+    stage: Stage,
+    node: NodeId,
+    leaves: Vec<LeafRef>,
+    backing: Backing,
+    kind: RefusalKind,
+    property: PropertyId,
+    evidence: Evidence,
+    partial: Option<PartialResult>,
+}
+
+impl Refusal {
+    pub(in crate::realize) fn from_cause(stage: Stage, node: NodeId, cause: &Cause) -> Self {
+        let mut evidence = cause.evidence();
+        evidence.causes.insert(0, format!("{cause:?}"));
+        Self {
+            stage,
+            node,
+            leaves: cause.leaves(),
+            backing: cause.backing(),
+            kind: cause.kind(),
+            property: property_of(stage),
+            evidence,
+            partial: cause.partial(),
+        }
+    }
+
+    pub(in crate::realize) fn from_parts(
+        stage: Stage,
+        node: NodeId,
+        backing: Backing,
+        kind: RefusalKind,
+        detail: String,
+    ) -> Self {
+        Self {
+            stage,
+            node,
+            leaves: Vec::new(),
+            backing,
+            kind,
+            property: property_of(stage),
+            evidence: Evidence {
+                causes: vec![detail],
+                ..Evidence::default()
+            },
+            partial: None,
+        }
+    }
+
+    /// The stage that refused.
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
+    /// The node the refusal was raised on.
+    pub fn node(&self) -> &NodeId {
+        &self.node
+    }
+    /// The leaves the refusal concerns.
+    pub fn leaves(&self) -> &[LeafRef] {
+        &self.leaves
+    }
+    /// The justification strength (E-R1).
+    pub fn backing(&self) -> Backing {
+        self.backing
+    }
+    /// The §17 kind.
+    pub fn kind(&self) -> RefusalKind {
+        self.kind
+    }
+    /// The property this refusal concerns (`property_of(stage)`).
+    pub fn property(&self) -> PropertyId {
+        self.property
+    }
+    /// The grounding evidence, including the rendered cause chain.
+    pub fn evidence(&self) -> &Evidence {
+        &self.evidence
+    }
+    /// The partial result, when the build stopped mid-way.
+    pub fn partial(&self) -> Option<&PartialResult> {
+        self.partial.as_ref()
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} refused: {:?} ({:?})",
+            self.stage.id(),
+            self.kind,
+            self.backing
+        )?;
+        for cause in &self.evidence.causes {
+            write!(f, " <- {cause}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Runs a stage and always produces the one [`Refusal`] type (E-R4).
+///
+/// `f` runs first; its `Err(Cause)` becomes a `Refusal` with `stage` and `node`
+/// filled here and the rest from the cause. On success the independent checker
+/// runs — always under `cfg(test)`, otherwise only when `LOOK_TRACE` is set
+/// (V3) — and a `Disproven`/`Inconclusive` verdict becomes a `Refusal` too.
+pub fn stage_run<I, O>(
+    stage: Stage,
+    node: &NodeId,
+    input: &I,
+    f: impl FnOnce(&I) -> Result<O, Cause>,
+    check: impl FnOnce(&O, &I) -> ClaimVerdict<(), Violation, Reason>,
+) -> Result<O, Refusal> {
+    let output = match f(input) {
+        Ok(output) => output,
+        Err(cause) => return Err(Refusal::from_cause(stage, *node, &cause)),
+    };
+    if !checker_enabled() {
+        return Ok(output);
+    }
+    match check(&output, input) {
+        ClaimVerdict::Proven(()) => Ok(output),
+        ClaimVerdict::Disproven(violation) => Err(Refusal::from_parts(
+            stage,
+            *node,
+            Backing::Disproven,
+            violation.kind,
+            violation.detail,
+        )),
+        ClaimVerdict::Inconclusive(reason) => Err(Refusal::from_parts(
+            stage,
+            *node,
+            Backing::Inconclusive,
+            reason.kind,
+            reason.detail,
+        )),
+    }
+}
+
+/// Whether the stage checker runs: always in tests, otherwise only under
+/// `LOOK_TRACE` (V3). `cfg!(test)` is a value, not an item fork (G7).
+#[inline]
+fn checker_enabled() -> bool {
+    cfg!(test) || std::env::var_os("LOOK_TRACE").is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node() -> NodeId {
+        NodeId::new([7u8; 32])
+    }
+
+    const STAGES: [Stage; 10] = [
+        Stage::R0,
+        Stage::R1,
+        Stage::R2,
+        Stage::R3,
+        Stage::R4,
+        Stage::R5,
+        Stage::R6,
+        Stage::R7,
+        Stage::R8,
+        Stage::R9,
+    ];
+
+    const KINDS: [RefusalKind; 25] = [
+        RefusalKind::SpineNotC1,
+        RefusalKind::FrameSingular,
+        RefusalKind::ProfileCollapse,
+        RefusalKind::ProfileCorrespondenceMismatch,
+        RefusalKind::NonFinite,
+        RefusalKind::WindingAuditFailed,
+        RefusalKind::NonDyadicSharedRequest,
+        RefusalKind::CarrierSingularity,
+        RefusalKind::ChartExhausted,
+        RefusalKind::TranscendentalCarrier,
+        RefusalKind::WeightDegenerate,
+        RefusalKind::DeckExhausted,
+        RefusalKind::Conditioning,
+        RefusalKind::TangentialCurve,
+        RefusalKind::HighOrderJet,
+        RefusalKind::IncompleteStartSet,
+        RefusalKind::R5EnclosureFailed,
+        RefusalKind::TrimClipFailed,
+        RefusalKind::NearOverlap,
+        RefusalKind::OffsetDegenerate,
+        RefusalKind::OffsetSwallowtail,
+        RefusalKind::CornerUnsolved,
+        RefusalKind::SliverOrNearOverlap,
+        RefusalKind::ClaimRefuted,
+        RefusalKind::Budget,
+    ];
+
+    fn local(backing: Backing, kind: RefusalKind) -> Cause {
+        Cause::Local {
+            backing,
+            kind,
+            leaves: vec![(node(), Some(AuthoredFaceId(3)))],
+            evidence: Evidence {
+                residual: Some("residual.r1".to_string()),
+                ibox: Some([0.0, 1.0, 0.0, 1.0, 0.0, 1.0]),
+                predicate: None,
+                causes: Vec::new(),
+            },
+            partial: None,
+        }
+    }
+
+    #[test]
+    fn stage_serde_round_trips_and_names_the_link_ids() {
+        for stage in STAGES {
+            let text = serde_json::to_string(&stage).expect("stage serializes");
+            assert_eq!(text, format!("\"{}\"", stage.id()));
+            assert_eq!(
+                serde_json::from_str::<Stage>(&text).expect("re-parses"),
+                stage
+            );
+        }
+    }
+
+    #[test]
+    fn backing_serde_round_trips() {
+        for backing in [Backing::Disproven, Backing::Inconclusive, Backing::NotBuilt] {
+            let text = serde_json::to_string(&backing).expect("backing serializes");
+            assert_eq!(
+                serde_json::from_str::<Backing>(&text).expect("re-parses"),
+                backing
+            );
+        }
+    }
+
+    #[test]
+    fn refusal_kind_serde_round_trips_per_variant() {
+        for kind in KINDS {
+            let text = serde_json::to_string(&kind).expect("kind serializes");
+            assert_eq!(
+                serde_json::from_str::<RefusalKind>(&text).expect("re-parses"),
+                kind
+            );
+        }
+    }
+
+    #[test]
+    fn property_of_maps_every_stage() {
+        assert_eq!(property_of(Stage::R1), PropertyId::P1);
+        assert_eq!(property_of(Stage::R2), PropertyId::P2);
+        assert_eq!(property_of(Stage::R3), PropertyId::P2);
+        assert_eq!(property_of(Stage::R4), PropertyId::P2);
+        assert_eq!(property_of(Stage::R5), PropertyId::P2);
+        assert_eq!(property_of(Stage::R6), PropertyId::P1);
+        assert_eq!(property_of(Stage::R7), PropertyId::P4);
+        assert_eq!(property_of(Stage::R8), PropertyId::P5);
+    }
+
+    #[test]
+    fn clean_stage_is_ok() {
+        let result = stage_run(
+            Stage::R1,
+            &node(),
+            &3u32,
+            |_| Ok(6u32),
+            |_, _| ClaimVerdict::Proven(()),
+        );
+        assert_eq!(result.expect("clean stage succeeds"), 6);
+    }
+
+    #[test]
+    fn stage_run_builds_the_only_refusal_and_fills_stage_and_node() {
+        let refusal = stage_run(
+            Stage::R6,
+            &node(),
+            &(),
+            |_| Err::<(), _>(local(Backing::Disproven, RefusalKind::SpineNotC1)),
+            |_, _| ClaimVerdict::Proven(()),
+        )
+        .expect_err("a failing stage refuses");
+        assert_eq!(refusal.stage(), Stage::R6);
+        assert_eq!(*refusal.node(), node());
+        assert_eq!(refusal.backing(), Backing::Disproven);
+        assert_eq!(refusal.kind(), RefusalKind::SpineNotC1);
+        assert_eq!(refusal.property(), PropertyId::P1);
+        assert_eq!(refusal.leaves(), &[(node(), Some(AuthoredFaceId(3)))]);
+        assert!(refusal.partial().is_none());
+        assert_eq!(refusal.evidence().residual.as_deref(), Some("residual.r1"));
+    }
+
+    #[test]
+    fn stage_run_wires_the_cause_chain() {
+        let outer = Cause::Inner(Box::new(local(
+            Backing::Disproven,
+            RefusalKind::CarrierSingularity,
+        )));
+        let refusal = stage_run(
+            Stage::R2,
+            &node(),
+            &(),
+            |_| Err::<(), _>(outer),
+            |_, _| ClaimVerdict::Proven(()),
+        )
+        .expect_err("a wrapped cause refuses");
+        assert_eq!(refusal.kind(), RefusalKind::CarrierSingularity);
+        assert_eq!(refusal.backing(), Backing::Disproven);
+        assert!(
+            refusal
+                .evidence()
+                .causes
+                .iter()
+                .any(|c| c.contains("CarrierSingularity"))
+        );
+        assert!(refusal.to_string().contains("CarrierSingularity"));
+    }
+
+    #[test]
+    fn checker_disproven_and_inconclusive_refuse() {
+        let disproven = stage_run(
+            Stage::R4,
+            &node(),
+            &(),
+            |_| Ok::<_, Cause>(()),
+            |_, _| {
+                ClaimVerdict::Disproven(Violation {
+                    kind: RefusalKind::ClaimRefuted,
+                    detail: "parity nonzero".to_string(),
+                })
+            },
+        )
+        .expect_err("a disproven checker refuses");
+        assert_eq!(disproven.backing(), Backing::Disproven);
+        assert_eq!(disproven.kind(), RefusalKind::ClaimRefuted);
+
+        let inconclusive = stage_run(
+            Stage::R5,
+            &node(),
+            &(),
+            |_| Ok::<_, Cause>(()),
+            |_, _| {
+                ClaimVerdict::Inconclusive(Reason {
+                    kind: RefusalKind::Conditioning,
+                    detail: "margin too small".to_string(),
+                })
+            },
+        )
+        .expect_err("an inconclusive checker refuses");
+        assert_eq!(inconclusive.backing(), Backing::Inconclusive);
+        assert_eq!(inconclusive.kind(), RefusalKind::Conditioning);
+    }
+
+    #[test]
+    fn cause_debug_renders_the_chain() {
+        let wrapped = Cause::Inner(Box::new(local(Backing::Inconclusive, RefusalKind::Budget)));
+        let rendered = format!("{wrapped:?}");
+        assert!(rendered.contains("Budget"));
+        assert!(rendered.contains("Inconclusive"));
+    }
+
+    #[test]
+    fn cause_serde_round_trips_as_a_stable_rendering() {
+        let cause = Cause::Inner(Box::new(local(
+            Backing::NotBuilt,
+            RefusalKind::ClaimRefuted,
+        )));
+        let text = serde_json::to_string(&cause).expect("cause serializes");
+        let again: Cause = serde_json::from_str(&text).expect("cause re-parses");
+        assert_eq!(serde_json::to_string(&again).expect("re-serializes"), text);
+        assert_eq!(format!("{again:?}"), format!("{cause:?}"));
+    }
+
+    #[test]
+    fn refusal_serde_round_trips() {
+        let refusal = stage_run(
+            Stage::R3,
+            &node(),
+            &(),
+            |_| Err::<(), _>(local(Backing::Disproven, RefusalKind::NearOverlap)),
+            |_, _| ClaimVerdict::Proven(()),
+        )
+        .expect_err("refuses");
+        let text = serde_json::to_string(&refusal).expect("refusal serializes");
+        assert_eq!(
+            serde_json::from_str::<Refusal>(&text).expect("re-parses"),
+            refusal
+        );
+    }
+}
