@@ -23,6 +23,35 @@ tables below are its output, not prose.
 Static tier only (0-2). Binding claims start at level 3 (fixture
 coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
 
+## [main-session 2026-10-13 evening] BO-072 + SPLIT-M2 LANDED; the fuse mechanism located to the flattener gate
+
+- **BO-072 + SPLIT-M2 LANDED** (4e1bf40b, fda53c45; battery PASS,
+  bookkeeping 2df59754). bd_bridge.rs ~34k lines; mesh/spline_math/
+  boundary extracted. Authored + registered: SPLIT-M3-TELEMETRY (the
+  dense seam via the re-export facade; duplicated-state hazard has a
+  required single-instance unit test), C6-FIX-TYPED-DOOR (typed:true at
+  the door); R1-FIX-CERTIFIED-ROUTE queued behind bd_bridge contention.
+- **Census-3 (quiet machine, BO-072's pyd): verdict=refused at the SAME
+  guard, 72.8/58.0s — and ZERO fuse_obs_diag lines** in 603KB stderr.
+  The grouped fuse did not execute. Outcome (d) at level two: BO-072's
+  fix is correct for the grouped path (unit-proven) but the production
+  tree never reaches it.
+- **Mechanism traced:** the client fuse verb is LAZY (records a node,
+  consults _kernel_facts, returns a handle). The fuse executes in the
+  facts path. The flattener (`tree_boolean_with_coverage`, same gate in
+  `tree_boolean_bracket`) routes same-mode chains to `fuse_nary` via
+  `is_fold_chain && fold_operands -> mode==Add && len>=3`. Mono's
+  left-associated 17-operand union chain SATISFIES the visible gates —
+  yet fuse_nary never runs. Remaining suspect: the facts path does not
+  route through the flattener for this tree, or an upstream memo/branch
+  short-circuits. Evidence: census-3's stderr_full (4,870 trace lines)
+  archived in loop/results/BO-070-RUN1.json runs[].stderr_full.
+- **NEXT STEP (observation, not amendment):** trace-analysis of
+  census-3's stderr_full — which boundary the walk crosses instead of
+  the flattener (tree_boolean_bracket reached? fold_operands result? a
+  facts-memo short-circuit?) — then a flatten-site diag or the routing
+  fix names itself. Do NOT widen the flattener's gate blind.
+
 ## [main-session 2026-10-13 00:05-11:30] BO-070/071/068 LANDED; census done; the map shipped; the split wave started
 
 - **BO-070 (mono ships) LANDED** — merge `f3f276fe`. The worker had
