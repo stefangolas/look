@@ -520,6 +520,37 @@ def _refuse(message, code=None, verb=None, carrier=None, phase=None):
     raise exc
 
 
+class ClientGuardError(ValueError):
+    """A row script's own client guard's typed refusal (C6-FIX-TYPED-DOOR).
+
+    The corpus row guards (``mono_tub._fuse_proud`` et al) fail the build on a
+    geometric condition the guard states. Raised as a bare ``ValueError`` that
+    refusal crosses the door boundary untyped (``kind=ValueError``,
+    ``typed=false``) and the structured evidence -- which fuse, which bodies,
+    the face arithmetic -- is flattened into the message string, costing an
+    instrument packet every time a guard fires.
+
+    This exception carries the guard's name (``guard``), its ``verb``,
+    ``phase="client_guard"`` and the structured ``payload`` dict, so
+    ``_error_record`` maps it to ``{"kind": "ClientGuard", "typed": true,
+    "guard": ..., "payload": {...}}`` with the fields preserved. It subclasses
+    ``ValueError`` so any pre-existing ``except ValueError`` around a guard
+    keeps catching it: typing is metadata, never a behavior change.
+
+    The harness defines the class and injects it into the row-tree modules at
+    import (``_install_client_guard``), so the vendored row scripts reference
+    it by name without importing the harness.
+    """
+
+    def __init__(self, message, guard=None, verb=None, payload=None,
+                 phase="client_guard"):
+        super().__init__(message)
+        self.guard = guard
+        self.verb = verb
+        self.phase = phase
+        self.payload = payload if payload is not None else {}
+
+
 # The loft refusal message (kept as one anchored literal; both the empty-list
 # and the non-Face-section refusal paths raise it).
 _LOFT_REFUSAL = "loft is not a kernel-engine row"
@@ -5005,6 +5036,27 @@ def install_cadgen_alias() -> None:
     cadgen.compound_from_instances = _compound_from_instances
 
 
+def _install_client_guard(tree_src: str) -> None:
+    """Bind ``ClientGuardError`` into every loaded module under the tree root.
+
+    The door defines the typed client-guard exception; the vendored row
+    scripts raise it by name without importing the harness. A row module
+    resolves the name at call time from its module globals, and the tree
+    modules import their siblings at import time, so binding it on every
+    module imported from ``tree_src`` before the entry runs is enough."""
+    root = os.path.abspath(tree_src)
+    for module in list(sys.modules.values()):
+        path = getattr(module, "__file__", None)
+        if not path:
+            continue
+        try:
+            if os.path.commonpath([root, os.path.abspath(path)]) != root:
+                continue
+        except ValueError:
+            continue
+        module.ClientGuardError = ClientGuardError
+
+
 def run_entry(tree_src: str, module: str, entry: str, args: list) -> object:
     """Import the corpus module and call its geometry entry, fresh per process."""
     sys.path.insert(0, tree_src)
@@ -5015,6 +5067,7 @@ def run_entry(tree_src: str, module: str, entry: str, args: list) -> object:
     else:
         install_cadgen_alias()
     mod = importlib.import_module(module)
+    _install_client_guard(tree_src)
     fn = getattr(mod, entry)
     result = fn(*args) if args else fn()
     if isinstance(result, list):
@@ -5385,18 +5438,40 @@ def _error_record(exc, module=None, entry=None):
     and a door-side probe recorded a swallowed typed refusal, the typed refusal
     is surfaced (the corpus builder's `is_valid_shape` swallow cannot hide it)
     and the wrapper is preserved verbatim under ``swallowed_wrapper``.
+
+    C6-FIX-TYPED-DOOR: a client guard's ``ClientGuardError`` is marshaled with
+    ``kind="ClientGuard"``, ``typed=true`` and its ``guard``/``payload`` fields
+    preserved -- the client-side complement of the kernel's
+    ``refusal_to_pyerr`` typing. Other exception types keep today's behavior.
     """
     kind = type(exc).__name__
-    typed = kind in ("Refused", "Unresolved")
+    is_client_guard = isinstance(exc, ClientGuardError)
+    typed = kind in ("Refused", "Unresolved") or is_client_guard
     swallowed_wrapper = None
     if not typed and kind == "RuntimeError" and _SWALLOWED_REFUSAL is not None:
         swallowed_wrapper = {"kind": kind, "message": str(exc)}
         exc = _SWALLOWED_REFUSAL
         kind = type(exc).__name__
-        typed = kind in ("Refused", "Unresolved")
+        is_client_guard = isinstance(exc, ClientGuardError)
+        typed = kind in ("Refused", "Unresolved") or is_client_guard
     payload = getattr(exc, "payload", None)
-    error = {"kind": kind}
-    if typed:
+    error = {"kind": "ClientGuard" if is_client_guard else kind}
+    if is_client_guard:
+        error["typed"] = True
+        guard = getattr(exc, "guard", None)
+        if guard is not None:
+            error["guard"] = guard
+        if isinstance(payload, dict):
+            error["payload"] = payload
+        verb = getattr(exc, "verb", None)
+        carrier = getattr(exc, "carrier", None)
+        phase = getattr(exc, "phase", None) or "client_guard"
+        if verb is not None:
+            error["verb"] = verb
+        if carrier is not None:
+            error["carrier"] = carrier
+        error["phase"] = phase
+    elif typed:
         code = getattr(exc, "refusal_code", None)
         if code is None and isinstance(payload, dict):
             code = REFUSAL_CODES.get(payload.get("case"))
@@ -5428,9 +5503,9 @@ def _error_record(exc, module=None, entry=None):
     if site:
         error["client_site"] = site
     error["message"] = str(exc)
-    if payload is not None:
+    if not is_client_guard and payload is not None:
         error["payload"] = payload
-    if typed:
+    if typed and not is_client_guard:
         gap = _known_gap(error.get("refusal_code"), error.get("verb"),
                          error.get("carrier"))
         if gap is not None:

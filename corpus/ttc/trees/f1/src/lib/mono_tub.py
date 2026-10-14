@@ -714,11 +714,30 @@ def _fuse_proud(shell, others):
     before = _n_faces(shell)
     fused = shell.fuse(*tools)
     if fused is None or fused.wrapped is None:
-        raise ValueError("survival-cell fuse returned a null shape")
-    if _n_faces(fused) < before + len(tools):
-        raise ValueError(
+        raise ClientGuardError(
+            "survival-cell fuse returned a null shape",
+            guard="_fuse_proud",
+            verb="fuse",
+            payload={
+                "fuse": "survival_cell",
+                "before_faces": before,
+                "tool_count": len(tools),
+            },
+        )
+    fused_faces = _n_faces(fused)
+    if fused_faces < before + len(tools):
+        raise ClientGuardError(
             "a survival-cell body is buried inside the tub: a no-op fuse "
-            "rebuilds the skin face and collapses its tessellation"
+            "rebuilds the skin face and collapses its tessellation",
+            guard="_fuse_proud",
+            verb="fuse",
+            payload={
+                "fuse": "survival_cell",
+                "before_faces": before,
+                "fused_faces": fused_faces,
+                "tool_count": len(tools),
+                "expected_min_faces": before + len(tools),
+            },
         )
     return fused
 
