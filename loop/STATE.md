@@ -1,5 +1,52 @@
 # Autobuild loop - STATE
 
+**HANDOFF 2026-10-14 ~10:30.** Read this file, then loop/ORCHESTRATOR.md,
+then `python loop/slot_status.py`. HEAD: 3b20812b on integration/kernel-bg.
+Machinery: heartbeat UP (pid 10892); cargoq server DEAD (shim falls back to
+DIRECT); watchdog+operator OFF (owner instruction).
+
+**LANDED THIS SESSION:** FACTS-ROUTE-1 (merge bd1f30d0, landing battery PASS,
+bookkeeping 276458de) + WIRE-EMIT-1 (merge 3840cd14, bookkeeping 3b20812b;
+the handoff's "dispatch" was stale - slot 5 already held the finished worker
+run; its branch predated SPLIT-M3, orchestrator re-anchored the 5 hunks onto
+the telemetry facade by scripted patch, byte-identical). Also committed the
+previous session's stray doc edits (df58d87b: RDR 5.1 + ORCHESTRATOR s9).
+
+**THE MONO VERDICT IS IN - outcome (c)** (loop/results/FACTS-ROUTE-1-RUN1.json,
+pyd sha-pinned at 3840cd14): refused DETERMINISTIC typed E_UNSUPPORTED_ENVELOPE
+non_canonical_carrier, verb=fuse carrier=grouped_fuse phase=admission
+(16.6s/4.5s, 2 runs). The facts walk ROUTES through the shared grouped fuse now
+(the carrier field is the routing evidence; census-3 never reached it); the
+kernel refuses honestly at admission where the private walk invented brackets.
+fuse_obs_diag absent WITH in-table explanation (refusal precedes the diag
+point) - NOT (d). The named stage: grouped-fuse admission envelope/flux
+certification for mono's swept carriers = the rational-flux family (BC-090's
+unauthored capability); that packet is next on this line. C6-FIX confirmed
+(typed:true reaches the door).
+
+**SEAM DEFECT PAID (recorded, fix booked):** bc076_wiring never reaches the
+door refusal payload - refusal_payload_value inserts it (unit-proven) but
+marshal_refused python.rs round-trips the payload through the frozen
+RefusedPayload struct (from_str -> to_value), dropping additive keys. The
+worker tested the helper, not the seam. Fix = extension slot on frozen payload
+structs + round-trip tests at every marshaling site; full plan in
+docs/EMISSION_INSPECTION_GUIDE.md Part III (written this session: Part I
+findings, Part II the census/map/spec inspection guide for external audit,
+Part III the emission restructuring - records-not-grep-text, the RDR
+denominator check, schema versioning).
+
+**QUEUE:** the marshal seam fix (one field + round-trip tests; pair with the
+next bd_bridge packet) -> WIRE-EMIT-1's driver-side stage_execution
+aggregation (booked, harness) -> M4-VOCAB -> M5-TREE (author first) ->
+EVID-1-HASH-ID -> EVID-2-ROUTE-SPEC -> EVID-3-CONSERVE -> R1-FIX-CERTIFIED-ROUTE
+-> EVID-4-ORACLES -> M6 membership whole-move -> subdivision -> M7. The
+rational-flux packet authors when it reaches the head of the geometry queue.
+
+**BRIDGE SPLIT STATUS:** 4 of 9 modules landed (mesh 2399 / boundary 1072 /
+spline_math 5116 / telemetry 1437; bd_bridge.rs 42.6k -> 31,787 lines).
+Remaining: tree.rs, vocab.rs (M4-VOCAB READY), membership/ (the ~22k-line
+move), pyo3.rs, tests.rs.
+
 **HANDOFF 2026-10-14 09:40.** Read this file, then loop/ORCHESTRATOR.md,
 then `python loop/slot_status.py`. HEAD: bd1f30d0 (FACTS-ROUTE-1 merged,
 its landing battery RUNNING: loop/scripts/fr1_landing.ps1, pid 32452,
