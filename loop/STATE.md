@@ -1,41 +1,44 @@
-# Autobuild loop - STATE
+﻿# Autobuild loop - STATE
 
-**HANDOFF 2026-10-14 ~13:30 — PROGRAM CHANGE: the CSG realization build is the active program.**
+
+**COMPRESSION 2026-10-14 ~16:00 (owner-approved):** the RZ graph compressed 11 packets into 5 to cut battery-cycle overhead — RZ-13→RZ-12, RZ-22b/c/e→RZ-22a, RZ-24→RZ-20, RZ-31→RZ-30, RZ-41a/b/c→RZ-40 (9 rows SUPERSEDED; absorbing packets rewritten, lint clean). Battery TIERING decided AGAINST for now (owner: keep the full battery); instead: worker cap raised 3→4 in dispatch_heartbeat.ps1, full batteries at Wave-2/Wave-3 exits + RZ-40/RZ-50 landings, Tier B scoped for isolated-file packets (RZ-22a, RZ-24-merged, RZ-32) — recorded as the compression policy. Critical path now ~7 generations (00/01 → 11 → 12+13 → 20+24 → 22a∥22d → 30+31 → 40+41 → 50 → 51x); ETA to mono-cut (RZ-40 exit) ~3-5 days of continuous loop, program completion ~4-6 days. Honest risks: RZ-22d loft math, RZ-40 spline contact (spec §13), D1-D4 verdicts pending.
+
+**HANDOFF 2026-10-14 ~13:30 â€” PROGRAM CHANGE: the CSG realization build is the active program.**
 Read this, then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.
 HEAD: c7bf0f4f. Machinery: heartbeat UP (pid 10892); cargoq DIRECT fallback;
 watchdog+operator OFF.
 
 **THE NEW PROGRAM:** `docs/CSG_REALIZATION_BUILD_SPEC.md` (owner-directed
-2026-10-14) — one path from recorded tree to certified solid; supersedes the
-multi-route structure it diagnoses. The orchestrator VALIDATED it (§15 in
-the spec: every E-claim re-derived and held; E4 understated — 139 refusal
+2026-10-14) â€” one path from recorded tree to certified solid; supersedes the
+multi-route structure it diagnoses. The orchestrator VALIDATED it (Â§15 in
+the spec: every E-claim re-derived and held; E4 understated â€” 139 refusal
 types, not 68; theorems adjudicated sound; amendments recorded there).
 
 **WAVE 0 DISPATCHED (registered READY, lint clean):** RZ-00 (stitch cause +
-LOOK_FIXTURE_DUMP real-leaf fixtures — unblocks the mono census refusal
+LOOK_FIXTURE_DUMP real-leaf fixtures â€” unblocks the mono census refusal
 diagnosis AND authors the realize program's first fixtures) and RZ-01
-(membership whole-move bd_bridge.rs → oracle/ via the re-export facade;
-retargets M6; bd_bridge.rs → ≤9.5k). The heartbeat dispatches as slots free;
+(membership whole-move bd_bridge.rs â†’ oracle/ via the re-export facade;
+retargets M6; bd_bridge.rs â†’ â‰¤9.5k). The heartbeat dispatches as slots free;
 they are write-set disjoint (mesh.rs+stitch.rs vs bd_bridge.rs+lib.rs).
 
-**RDR-MONO-1 SUPERSEDED** — the heartbeat dispatched it; the worker STOPPED
+**RDR-MONO-1 SUPERSEDED** â€” the heartbeat dispatched it; the worker STOPPED
 with zero work, correctly: its write_allow missed mesh.rs/marshal.rs/
 binding.rs and StitchRefusal has no Display. Both stop conditions FIRED with
-mechanical evidence; remit absorbed by the spec (R1→RZ-00, marshal→RZ-21,
-records→RZ-12/RZ-32). Ledger row filed.
+mechanical evidence; remit absorbed by the spec (R1â†’RZ-00, marshalâ†’RZ-21,
+recordsâ†’RZ-12/RZ-32). Ledger row filed.
 
-**PENDING OWNER DECISIONS (spec §12) — Wave 1+ gates on them:** O1 compound
+**PENDING OWNER DECISIONS (spec Â§12) â€” Wave 1+ gates on them:** O1 compound
 semantics (default: union of members), O2 in-session scope for Wave 1 +
 RZ-22d/RZ-30/RZ-31/RZ-40 (create loop/IN_SESSION_EDITS), O3 volume engine
-endgame (default: dev-only oracle crate), O4 the §6.3 refusal-kind
-amendments, O6 blake3 dep (already in Cargo.lock — trivial). O5 is
+endgame (default: dev-only oracle crate), O4 the Â§6.3 refusal-kind
+amendments, O6 blake3 dep (already in Cargo.lock â€” trivial). O5 is
 adjudicated: RDR-MONO-1 superseded; **M4-VOCAB / M5-TREE: do NOT author**
 (superseded by RZ-10/RZ-11 while this program is active); EVID-1..4 +
 R1-FIX stay READY but queued behind the realize waves, review against spec
-§6 before dispatch.
+Â§6 before dispatch.
 
 **Also this session:** FACTS-ROUTE-1 + WIRE-EMIT-1 landed (census verdict =
-outcome (c), typed refusal at grouped-fuse admission — now diagnosed as the
+outcome (c), typed refusal at grouped-fuse admission â€” now diagnosed as the
 stitch site, RZ-00's target); docs/EMISSION_INSPECTION_GUIDE.md written
 (findings + inspection guide + emission restructuring; its Part III is a
 subset of the realize spec's RDR records); disk cleaned to ~44 GB free
@@ -124,7 +127,7 @@ telemetry extracted; bd_bridge.rs 42.6k->~32k), C6-FIX (typed door),
 FUSE-OBS-1 + FACTS-ROUTE-1 (the fuse diagnosis chain), SURVEY-SEAM-
 EVIDENCE (12 composition failures classified; map amendments applied),
 the semantic map SHIPPED (check.py levels 0-2 + 4 pipeline maps + the
-meet-over-built refinement), spec §8 execution certificate + §4 seam
+meet-over-built refinement), spec Â§8 execution certificate + Â§4 seam
 criteria + ROUTE_DECISION_RECORD_SPEC. Two spec docs ready for external
 audit: docs/SEMANTIC_PIPELINE_MAP_SPEC.md,
 docs/ROUTE_DECISION_RECORD_SPEC.md.
@@ -155,23 +158,23 @@ Handoff written 2026-10-13 ~11:30 local. Read this file, then
 `e78132ea` on integration/kernel-bg. Machinery: cargoq server DEAD
 (DIRECT fallback recorded in loop/cargoq/fallback.log); heartbeat pid
 10892 UP; watchdog + operator OFF (owner instruction). Board:
-**SPLIT-M1-MESH RUNNING** (slot 10, pid 9616 — bd_bridge split step 1,
+**SPLIT-M1-MESH RUNNING** (slot 10, pid 9616 â€” bd_bridge split step 1,
 the mesh region move, gated on check.py levels identical before/after).
 **BO-068 LANDED** (25970ac6, dead-code pass 2, probe at fixpoint). The
-assembly-map checker is SHIPPED and three pipelines are mapped — the
+assembly-map checker is SHIPPED and three pipelines are mapped â€” the
 tables below are its output, not prose.
 
 ## THE MAP TABLE (computed by `python loop/assembly/check.py --all`, 2026-10-13 ~16:30, HEAD cbb4368d)
 
 | pipeline | level | wired (2) | islands (1) | notes |
 |---|---|---|---|---|
-| mono-construct (f1/monocoque) | 1 | L1-operand-brep, L2-boolean, L6-emit, L8-fuse-on-trimmed | L3a-lift, L3b-contact, L4-trim, L5-classify, **L7-probes (NEW: result_facts has zero production callers)** | the realization chain is wired; the lift→contact→trim→classify chain is not reached from the door |
+| mono-construct (f1/monocoque) | 1 | L1-operand-brep, L2-boolean, L6-emit, L8-fuse-on-trimmed | L3a-lift, L3b-contact, L4-trim, L5-classify, **L7-probes (NEW: result_facts has zero production callers)** | the realization chain is wired; the liftâ†’contactâ†’trimâ†’classify chain is not reached from the door |
 | row-census (the door walkers/writers every verdict depends on) | 2 | C1-C5 ALL | none | statically fully wired; C4 verified NO divergent walker (write_tree_stl -> tree_mesh direct) |
 | spline-bool-core (shapeops at its own entry) | 1 | B1-driver, B4-trim | B2-lift, B3-contact, B5-classify, B6-certify | same islands as mono's L3/L4/L5 seen from the core side; fixture (dumped real pair) is the packet that raises it |
 | membership-funnel (the admission/certification arbiter) | 2 | F1-F6 census chain, R1-route, R2-ssi ALL | none | statically fully wired; the production dispatch route exists (R1); R2's dynamic leg (evidence dispatcher -> registered backend) is trait-object routing, pinned by the bc076 suite, invisible to the static tier by design |
 
 Static tier only (0-2). Binding claims start at level 3 (fixture
-coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
+coverage from entry), 4 (seam-probe posts), 5 (outcome) â€” not built.
 
 ## [main-session 2026-10-13 evening] BO-072 + SPLIT-M2 LANDED; the fuse mechanism located to the flattener gate
 
@@ -182,7 +185,7 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   required single-instance unit test), C6-FIX-TYPED-DOOR (typed:true at
   the door); R1-FIX-CERTIFIED-ROUTE queued behind bd_bridge contention.
 - **Census-3 (quiet machine, BO-072's pyd): verdict=refused at the SAME
-  guard, 72.8/58.0s — and ZERO fuse_obs_diag lines** in 603KB stderr.
+  guard, 72.8/58.0s â€” and ZERO fuse_obs_diag lines** in 603KB stderr.
   The grouped fuse did not execute. Outcome (d) at level two: BO-072's
   fix is correct for the grouped path (unit-proven) but the production
   tree never reaches it.
@@ -191,22 +194,22 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   facts path. The flattener (`tree_boolean_with_coverage`, same gate in
   `tree_boolean_bracket`) routes same-mode chains to `fuse_nary` via
   `is_fold_chain && fold_operands -> mode==Add && len>=3`. Mono's
-  left-associated 17-operand union chain SATISFIES the visible gates —
+  left-associated 17-operand union chain SATISFIES the visible gates â€”
   yet fuse_nary never runs. Remaining suspect: the facts path does not
   route through the flattener for this tree, or an upstream memo/branch
   short-circuits. Evidence: census-3's stderr_full (4,870 trace lines)
   archived in loop/results/BO-070-RUN1.json runs[].stderr_full.
 - **NEXT STEP (observation, not amendment):** trace-analysis of
-  census-3's stderr_full — which boundary the walk crosses instead of
+  census-3's stderr_full â€” which boundary the walk crosses instead of
   the flattener (tree_boolean_bracket reached? fold_operands result? a
-  facts-memo short-circuit?) — then a flatten-site diag or the routing
+  facts-memo short-circuit?) â€” then a flatten-site diag or the routing
   fix names itself. Do NOT widen the flattener's gate blind.
 
 ## [main-session 2026-10-13 00:05-11:30] BO-070/071/068 LANDED; census done; the map shipped; the split wave started
 
-- **BO-070 (mono ships) LANDED** — merge `f3f276fe`. The worker had
+- **BO-070 (mono ships) LANDED** â€” merge `f3f276fe`. The worker had
   ALREADY RUN overnight 10/11->10/12 (slot 6, commit f7d720fd, RESULT
-  done); STATE's "READY, awaiting slots" was stale — slot ground truth
+  done); STATE's "READY, awaiting slots" was stale â€” slot ground truth
   beat the registry, again. Merge resolution (recorded amendment): the
   worker's branch predates BO-063's Boolean-level `placement` field, so
   the three Boolean arms (append_node_mesh / _cached /
@@ -215,7 +218,7 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   (recorded results stay pre-placement); `unrealized_placement_refusal`
   deleted with the boolean.a fallback legs; the worker's test file gains
   `placement: None` (the one-field seam class, again).
-- **BO-071 (tangency probe) LANDED** — merge `c7f431b2`, instrument
+- **BO-071 (tangency probe) LANDED** â€” merge `c7f431b2`, instrument
   only. Worker deviation: the real f1/details pair was unavailable at
   dispatch (BO-SWEEP-f1__details.json missing + no dumped fixtures), so
   the real-data probe is DEFERRED, not done; classification verified on
@@ -226,16 +229,16 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   caught REAL duplicated arm braces in the scripted conflict resolution
   (fix d093530e); run 2 caught the bo070_ship_mono suite RACING on the
   process-wide `boolean_realizations()` counter under parallel test
-  threads — the worker was green by scheduling luck (fix accd0d55:
+  threads â€” the worker was green by scheduling luck (fix accd0d55:
   test-local Mutex, assertions unchanged); run 3's fmt gate died on an
   environmental **os error 1450** under concurrent worker build load and
   passes clean on retry. Battery green at `accd0d55`; bookkeeping
   committed `9970edba` (ledger rows, registry flips, RESULT archives incl.
   the four-way wave's missing BO-064.json).
-- **§4 census COMPLETE (2026-10-13 ~09:45, `loop/results/BO-070-RUN1.json`)**:
+- **Â§4 census COMPLETE (2026-10-13 ~09:45, `loop/results/BO-070-RUN1.json`)**:
   verdict **refused**, DETERMINISTIC (run1 71.3s, run2 54.6s, identical
   guard + message, both under the 120s ceiling). The funnel NO LONGER
-  refuses at admission (BC-090's `deviation_uncertified` is gone — 233
+  refuses at admission (BC-090's `deviation_uncertified` is gone â€” 233
   candidate pairs, 121 seeds certified, 2798 slabs certified): the
   realization path executed. The row now fails at ITS OWN CLIENT GUARD
   (`lib.monocoque`/`build_monocoque`, Python ValueError, `typed: false`):
@@ -243,27 +246,27 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   the skin face and collapses its tessellation." Per the pre-registered
   table this is the row-guards component of the outcome predicate failing
   honestly = shipped information. Leading hypothesis (to be VERIFIED, not
-  amended around): the grouped fuse consumed the wrong base operand —
+  amended around): the grouped fuse consumed the wrong base operand â€”
   "no-op fuse / body already buried" is the signature of the fuse NOT
   getting the cut's realized result, which is exactly BO-072's
   fuse-over-cut acceptance test. Next packet on this line is
   observation/instrumentation (which fuse, which operand the base
   resolved to), never an amendment. NOTE the guard is `typed: false` at
-  the door boundary — typed-refusal propagation of client guards is a
+  the door boundary â€” typed-refusal propagation of client guards is a
   harness gap worth one field.
 - **BC-090 spec_gap adjudicated** (recorded, not fixed): the refused
-  capability — envelope-deviation / rational-patch flux certification for
-  the cylinder/spline-loft union — is the unauthored rational-flux family
+  capability â€” envelope-deviation / rational-patch flux certification for
+  the cylinder/spline-loft union â€” is the unauthored rational-flux family
   (same class as hypercar's). Authoring it is next after the census.
 - **Traps paid this session**: the Edit tool truncated bd_bridge.rs to 0
-  bytes on a 3.6 MB file ("Unknown: FileSystem.writeFile") — recovered
+  bytes on a 3.6 MB file ("Unknown: FileSystem.writeFile") â€” recovered
   via `git checkout -m`; scripted conflict resolution is the way for
   files this size, but VERIFY THE RESULT COMPILES before committing.
-  PowerShell `>` writes UTF-16 — use `cmd /c` for byte-exact git-show
+  PowerShell `>` writes UTF-16 â€” use `cmd /c` for byte-exact git-show
   extraction. `git checkout -m <file>` regenerates markers as
   ours/theirs, not HEAD/packet-branch. Do not kill a "stuck" worker
   before checking THE CLOCK: this session nearly killed a healthy
-  BO-068 build (killed it 8 min in on a misread "9.5 h wedged" call —
+  BO-068 build (killed it 8 min in on a misread "9.5 h wedged" call â€”
   the worker died anyway at 00:21; WIP archived as a slot patch and
   redispatched at 09:16).
 - **In flight / next**: census verdict -> BO-070-RUN1.json + render;
@@ -277,7 +280,7 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
 
 **THE PROGRAM IS NOW THE BOOLEAN BUILDOUT**
 (`docs/BOOLEAN_BUILDOUT_BUILD_SPEC.md` + its spine
-`docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md`). The governing §4 outcome
+`docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md`). The governing Â§4 outcome
 test: the row's emitted mesh differs from every operand, the result
 solid passes P1, it tessellates and renders; volume is REPORTED only
 and is **never a gate** (owner directive, restated 2026-10-10/11).
@@ -292,7 +295,7 @@ is LANDED: door.py `boolean_count` + the driver's
 packet), 20 ceiling (the speed queue; per-row timing histograms banked).
 Nothing is unexamined.
 
-**The construction wave LANDED** — 16 packets this program, all with
+**The construction wave LANDED** â€” 16 packets this program, all with
 composed-battery verification:
 - BO-010 (honest verdicts: the census stops failing open; the funnel-arm
   demotion retires `deviation_uncertified` from the probe path)
@@ -327,59 +330,59 @@ with `// ISLAND:` markers naming the link).
 
 **A grep-proven island warning (the critical one):**
 `stitch_solid_spec`/`boolean_op_stitched`/`record_realized_result` had
-ZERO production callers — the emit leg still meshes `boolean.a`.
+ZERO production callers â€” the emit leg still meshes `boolean.a`.
 **BO-070 (authored, READY) is the fix**: the Boolean arm of
 `append_node_mesh` stitches both operands, runs `boolean_op_stitched`,
 records the realization, tessellates; the `boolean.a` fallback is
-DELETED and construction refusals propagate typed. Then the §4 census
+DELETED and construction refusals propagate typed. Then the Â§4 census
 of f1/monocoque (120s, 2 runs, stackdump armed) + the render vs
-`probe_out/2026-10-09_construction/ref_occ_views.png` — **the
+`probe_out/2026-10-09_construction/ref_occ_views.png` â€” **the
 monocoque's first real construction attempt**.
 
-### REALIZATION-FEEDBACK (the owner-tightened frame — BO-072 to author)
+### REALIZATION-FEEDBACK (the owner-tightened frame â€” BO-072 to author)
 
 Regularized booleans are total over point sets; what isn't closed is
 the patch-row representation. Denotation stays total over recipes;
 call-by-value realization is the partial certified evaluator; soundness
-theorem: success means the result denotes the r-set within recorded τ.
+theorem: success means the result denotes the r-set within recorded Ï„.
 Three tightened obligations: (1) trims are intersection curves, NOT
-Bernstein-exact — carried symbolically as (surface A ∩ surface B) with
+Bernstein-exact â€” carried symbolically as (surface A âˆ© surface B) with
 the numeric curve as witness (default), or the funnel's contract widens
 to enclosure-valued trims; (2) closedness of a realized solid is a
 topological fact + per-edge consistency certificate; (3) refusal
 semantics: BOTH operand refusals are collected (deterministic,
 better attribution), not first-wins. The margin ledger is a CHAIN
-(each step exact for inputs within τ_i of the previous output) —
+(each step exact for inputs within Ï„_i of the previous output) â€”
 backward errors don't pull back to recipe leaves. **Denotationally-
 equal rewrites are legal fallbacks when one evaluation order refuses.**
 Acceptance test: mono's grouped fuse consumes the cut's realized result
-(this is ALSO on mono's critical path — the fuse's base operand is the
-cut result; BO-070's §4 run may surface it).
+(this is ALSO on mono's critical path â€” the fuse's base operand is the
+cut result; BO-070's Â§4 run may surface it).
 
 ### NEXT ORDERS, IN ORDER
 
-1. **BO-068 lands** (running) → adjudicate + merge per the manual
+1. **BO-068 lands** (running) â†’ adjudicate + merge per the manual
    landing procedure (below).
-2. **BO-070 dispatches** (the heartbeat does it) → the §4 census of
+2. **BO-070 dispatches** (the heartbeat does it) â†’ the Â§4 census of
    mono + the render. Its pre-registered outcome table governs
    adjudication; the IB/IC tables in
-   `docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md` §7 apply.
+   `docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md` Â§7 apply.
 3. **BO-071 (the three-way near-tangency probe)** dispatches alongside
    the chain (gates on nothing). Its classification decides the
    details fix: PARAMETRIC -> re-param packet (BO-067 authors
    immediately); GEOMETRIC -> the snap POLICY decision comes to the
-   owner (τ certified < local feature size; a narrow wall rim still
+   owner (Ï„ certified < local feature size; a narrow wall rim still
    refuses); ENCLOSURE-SLACK -> subdivision/enclosure tightening
    (mechanical, no decision); BY_CONSTRUCTION -> a provenance-shortcut
    arm.
 4. **BO-066** (region mode folds, door-side) dispatches when a slot
    frees.
-5. **BO-072 (realization-feedback)** authors after BO-070's run —
+5. **BO-072 (realization-feedback)** authors after BO-070's run â€”
    the frame above is the spec; mono's fuse-over-cut is the acceptance
    test.
-6. Then: the re-census (all 40 rows — the flips + the probe collapse
+6. Then: the re-census (all 40 rows â€” the flips + the probe collapse
    should move most of f1), the bd_bridge split wave
-   (`docs/BD_BRIDGE_SPLIT_PLAN.md` — fully specced, 9 modules,
+   (`docs/BD_BRIDGE_SPLIT_PLAN.md` â€” fully specced, 9 modules,
    sequenced; BO-068 is its prerequisite), dead-code wave 2,
    hypercar rational flux (sized by the banked histograms).
 
@@ -391,7 +394,7 @@ worked three times:
 1. `git merge --no-ff packet/<ID>` (the operator pre-verifies the
    worker RESULT + merge cleanliness in its cycles).
 2. Detach the scoped checks via WMI (the landing-scripts pattern:
-   `Temp/opencode/bo061_065_landing.ps1` — check --all-targets +
+   `Temp/opencode/bo061_065_landing.ps1` â€” check --all-targets +
    the packet's suite + neighbor pins + fmt, verdict to a file).
 3. On PASS: archive `loop/slots/<N>/wt/RESULT.json` ->
    `loop/results/<ID>.json`, append the LEDGER row (with link levels),
@@ -403,7 +406,7 @@ worked three times:
   over-dispatched four workers onto bd_bridge.rs in one window. Fix
   pending: read live worktree diffs, not committed state.
 - The composed battery caught two one-field seam errors (E0063
-  placement) + one pin contract (bc075 volume) — all fixed as
+  placement) + one pin contract (bc075 volume) â€” all fixed as
   orchestrator amendments. THE BATTERY IS LOAD-BEARING: byte-identity
   landing alone would have shipped a broken composition.
 - The door's `tree_src` arg must be ABSOLUTE (the pyd changes CWD
@@ -415,17 +418,17 @@ worked three times:
   (the LSP stub-error class): ALWAYS pin CARGO_TARGET_DIR to
   `loop/target-shared`.
 - cargo clean -p refuses `--profile debug` (reserved; use no flag).
-- `opencode.db` was a 32.65 GB whale (old session transcripts) —
+- `opencode.db` was a 32.65 GB whale (old session transcripts) â€”
   pruned to 0.42 GB via the sqlite reachability prune
   (`Temp/opencode/db_prune.py`); re-prune periodically.
 
 ### PENDING OWNER DECISIONS
 
 1. **Snap policy** (waits on BO-071's classification): if
-   GEOMETRIC — backward-error snap as a distinct typed outcome
-   (exact vs certified-within-τ), τ recorded per decision, τ
+   GEOMETRIC â€” backward-error snap as a distinct typed outcome
+   (exact vs certified-within-Ï„), Ï„ recorded per decision, Ï„
    certified < local feature size.
-2. **Brakes realization-feedback scope** — folded into BO-072
+2. **Brakes realization-feedback scope** â€” folded into BO-072
    (mono's fuse needs it too).
 
 ### IN FLIGHT / QUEUE
@@ -445,14 +448,15 @@ worked three times:
   queue), never a reason to raise the cap.
 - `unverified` is never reported as `constructed`.
 - Volume is reported, never gating; the certified funnel has NO
-  generation-path callers (BO-061); end-of-row §4 certification is
+  generation-path callers (BO-061); end-of-row Â§4 certification is
   explicit.
 - All cargo through the cargoq shim; CARGO_TARGET_DIR =
   loop/target-shared; CARGO_BUILD_JOBS=2 for the battery.
 - Never commit to main; every landing carries its merge SHA.
 - The five-section experiment discipline + the assembly-map link
-  levels (applied by hand until `loop/assembly/check.py` exists —
+  levels (applied by hand until `loop/assembly/check.py` exists â€”
   still unbuilt; build order item 1 of the ORCHESTRATOR machinery
   section).
 - opencode.json/modern toolchain LSP diagnostics remain UNTRUSTED
   (stale rmeta noise); verify from cargo.
+

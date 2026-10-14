@@ -1,3 +1,5 @@
+> **SUPERSEDED 2026-10-14 (compression): absorbed into RZ-22a — see the absorbing packet and the ledger row. Do not dispatch.**
+
 # WORK PACKET RZ-22e — leaves: Member, Filleted
 
 Status: **READY** (authored 2026-10-14; Wave 2). Base: RZ-22c's merge.
