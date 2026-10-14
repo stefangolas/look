@@ -98,6 +98,15 @@ purity consideration outweigh (a)?
 
 ## D2 — Execution mode for the interface-freeze and new-mathematics items
 
+> **RESOLVED by the owner 2026-10-14, before adjudication — do not
+> re-adjudicate.** Verdict: **(a) Mode P throughout.** The owner's reasoning,
+> recorded verbatim: the implementer agents' capability is not in question;
+> a work order specced to a closed judgement list is sufficient, so the
+> author's job is to close the judgement list. All packets in this program
+> are authored accordingly (each pre-makes its judgements; the escalation
+> path of candidate (c) remains available as the loop's ordinary
+> SPEC_GAP mechanism). Kept in this document for context only.
+
 **Question.** For four work items of the refactor, choose the governance
 mode. The items: (i) the seam-type system + walking skeleton (its purpose
 is to expose, at low cost, what the type design gets wrong); (ii) loft-leaf
