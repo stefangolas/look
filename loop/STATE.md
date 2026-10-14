@@ -1,5 +1,67 @@
 # Autobuild loop - STATE
 
+**HANDOFF 2026-10-14 09:40.** Read this file, then loop/ORCHESTRATOR.md,
+then `python loop/slot_status.py`. HEAD: bd1f30d0 (FACTS-ROUTE-1 merged,
+its landing battery RUNNING: loop/scripts/fr1_landing.ps1, pid 32452,
+verdict file loop/fr1_landing_verdict.txt). Machinery: heartbeat UP
+(relaunched 10/13 00:23, pid 10892); cargoq server DEAD (shim falls back
+to DIRECT); watchdog+operator OFF (owner instruction).
+
+**THE IMMEDIATE CHAIN (do these in order):**
+1. fr1 battery PASS -> bookkeeping: archive
+   loop/slots/3/wt/RESULT.json -> loop/results/FACTS-ROUTE-1.json,
+   ledger row (merge bd1f30d0; worker c3ac6318), registry flip, commit.
+2. Dispatch WIRE-EMIT-1 (loop/packets/WIRE-EMIT-1.md; registered READY;
+   slot via new_slot --slot 5) AND run the census:
+   loop/scripts/bo070_census_run1.ps1 via WMI (quiet machine; pyd
+   rebuild ~12 min + 2x120s). THE MONO VERDICT = the census's
+   fuse_obs_diag line (consumed_realized_base) + the guard outcome.
+   Pre-registered table: loop/packets/FACTS-ROUTE-1.md section 4.
+   (a) guard passes -> mono flips; render vs
+   probe_out/2026-10-09_construction/ref_occ_views.png.
+   (b) consumed_realized_base=true but guard fails -> per-tool fields
+   route the next packet. (c) shared chain refuses where the old private
+   walk succeeded -> that refusal IS the honest verdict; the named
+   stage's packet is next. (d) diag absent again -> STOP, file.
+3. Then the queue (all authored/registered): M4-VOCAB -> M5-TREE
+   (author first) -> EVID-1-HASH-ID -> EVID-2-ROUTE-SPEC ->
+   EVID-3-CONSERVE -> R1-FIX-CERTIFIED-ROUTE -> EVID-4-ORACLES ->
+   M6 membership whole-move (-22k lines) -> subdivision -> M7.
+4. WIRE-EMIT-1's driver-side half: census_row_driver.py aggregates the
+   trace into `stage_execution` in the verdict JSON (harness, no packet).
+
+**TODAY'S SESSION (2026-10-13/14) - what landed:** BO-070/071/068,
+BO-072 (fuse base via memo), SPLIT-M1/M2/M3 (mesh/spline_math/boundary/
+telemetry extracted; bd_bridge.rs 42.6k->~32k), C6-FIX (typed door),
+FUSE-OBS-1 + FACTS-ROUTE-1 (the fuse diagnosis chain), SURVEY-SEAM-
+EVIDENCE (12 composition failures classified; map amendments applied),
+the semantic map SHIPPED (check.py levels 0-2 + 4 pipeline maps + the
+meet-over-built refinement), spec §8 execution certificate + §4 seam
+criteria + ROUTE_DECISION_RECORD_SPEC. Two spec docs ready for external
+audit: docs/SEMANTIC_PIPELINE_MAP_SPEC.md,
+docs/ROUTE_DECISION_RECORD_SPEC.md.
+
+**THE MONO MECHANISM (do not re-learn):** the client fuse verb is LAZY
+(records a node; the guard's _kernel_facts materializes it). The facts
+walk was a SECOND DIVERGENT boolean walk (facts_boolean_bracket
+short-circuited folds to private coarse arithmetic) - FACTS-ROUTE-1
+routes it through the shared realization chain. Census-3 evidence
+archived in loop/results/BO-070-RUN1.json (28k trace lines; the
+diagnosis method: trace-stage manifest, NOT headline reading).
+
+**TRAPS (paid, do not repeat):** commit BEFORE RESULT.json (two workers
+missed it); check -j2 or lower (OOM at 16 jobs); PowerShell `>` writes
+UTF-16 (use cmd /c for git-show extraction); git checkout -m regenerates
+markers as ours/theirs; the Edit tool truncates 3.6MB files (use
+scripted patches + verify compile); do NOT kill a worker before
+checking the clock (the machine sleeps - 8h stale may be sleep, check
+battery/worker start times); the disk floor is 8 GB for new_slot
+(free slot targets + Temp/opencode first; target-shared is warm, keep).
+
+Prior STATE (2026-10-11/12 handoff + the 10-13 sessions) follows below
+verbatim; the LEDGER (586+ rows), loop/results/, and git history carry
+the per-packet record.
+
 Handoff written 2026-10-13 ~11:30 local. Read this file, then
 `loop/ORCHESTRATOR.md`, then `python loop/slot_status.py`. HEAD:
 `e78132ea` on integration/kernel-bg. Machinery: cargoq server DEAD
