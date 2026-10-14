@@ -78,7 +78,8 @@ def main():
             root = None  # a failed lease write must not break the build
     try:
         body = json.dumps({"args": sys.argv[1:], "timeout": TIMEOUT,
-                           "cwd": os.getcwd()}).encode()
+                           "cwd": os.getcwd(),
+                           "env": dict(os.environ)}).encode()
         try:
             req = urllib.request.Request(
                 f"http://127.0.0.1:{PORT}/run", data=body,

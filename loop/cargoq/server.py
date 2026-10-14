@@ -215,12 +215,22 @@ def worker(job, cond):
     # checks and main-tree fmt drift. The client sends its cwd per job;
     # absent cwd (old client), the job runs here and the log says so.
     cwd = job.get("cwd") or os.getcwd()
+    # The caller's env is load-bearing (2026-10-14): jobs launched with the
+    # SERVER's env lost CARGO_TARGET_DIR (every build cold-rebuilt into the
+    # repo-root target/) and the python dir on PATH (pyo3 test binaries died
+    # STATUS_DLL_NOT_FOUND). The client is a same-machine cargo shim; its
+    # env verbatim is the correct job env. Same CARGO_BUILD_JOBS default.
+    if job.get("env"):
+        job_env = dict(job["env"])
+        job_env.setdefault("CARGO_BUILD_JOBS", "2")
+    else:
+        job_env = env
     t0 = time.time()
     job_handle = None
     log(f"START [cwd={cwd}] cargo {' '.join(args)}")
     try:
         proc = subprocess.Popen(
-            [CARGO] + args, env=env, cwd=cwd, stdout=subprocess.PIPE,
+            [CARGO] + args, env=job_env, cwd=cwd, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE)
         job_handle = job_assign(proc)
         try:
