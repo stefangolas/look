@@ -1,6 +1,20 @@
 ﻿# Autobuild loop - STATE
 
 
+**DOCS + REGISTRY CLEANUP 2026-10-14 (owner-directed, interactive session; uncommitted working-tree edits):** see `docs/MARKDOWN_AUDIT.md` §2.
+- **AGENTS.md** and **ORCHESTRATOR.md** "The current program" now name the CSG realization build; the latter replaces the kernel-v2 pointer.
+- **`loop/PACKETS.jsonl`**, 117 rows changed, every other line byte-identical; `check_registry` clean:
+  - 69 READY rows that already carried a `LANDED <sha>` note → DONE (no dispatch change, since `landed()` already read them as landed);
+  - SEM-PCURVE-MASTER-001-FIX → SUPERSEDED (its note said so);
+  - 47 unlanded admission-funnel / bd_bridge / topo-local / LP census-construct rows → SUSPENDED, with "review against CSG §8 and parsimony §4.9 before re-arming".
+- **Untouched rows:** RZ, EVID, BC-090 and SURVEY-SEAM-EVIDENCE (their slots await adjudication), DEF-*, RDEF-M4/M5, TTC-*-VENDOR.
+- **Dispatch:** a dry run now lists only RZ and EVID rows.
+- **Docs:**
+  - 130 docs carry a Historical / Theory-of-record banner under their title (insert-only; no packet anchors on them);
+  - dangling citations are resolved in the audit's §2.4;
+  - parsimony spec §4.9 is corrected: the tracer, ssi_trace and pair_dispatch packets LANDED, so those modules are REUSE-CANDIDATE, not PLANNED.
+- **Next (owner):** the archive `git mv` (audit §5 step 3).
+
 **COMPRESSION 2026-10-14 ~16:00 (owner-approved):** the RZ graph compressed 11 packets into 5 to cut battery-cycle overhead — RZ-13→RZ-12, RZ-22b/c/e→RZ-22a, RZ-24→RZ-20, RZ-31→RZ-30, RZ-41a/b/c→RZ-40 (9 rows SUPERSEDED; absorbing packets rewritten, lint clean). Battery TIERING decided AGAINST for now (owner: keep the full battery); instead: worker cap raised 3→4 in dispatch_heartbeat.ps1, full batteries at Wave-2/Wave-3 exits + RZ-40/RZ-50 landings, Tier B scoped for isolated-file packets (RZ-22a, RZ-24-merged, RZ-32) — recorded as the compression policy. Critical path now ~7 generations (00/01 → 11 → 12+13 → 20+24 → 22a∥22d → 30+31 → 40+41 → 50 → 51x); ETA to mono-cut (RZ-40 exit) ~3-5 days of continuous loop, program completion ~4-6 days. Honest risks: RZ-22d loft math, RZ-40 spline contact (spec §13), D1-D4 verdicts pending.
 
 **HANDOFF 2026-10-14 ~13:30 â€” PROGRAM CHANGE: the CSG realization build is the active program.**
@@ -462,3 +476,5 @@ worked three times:
 
 
 **HARNESS TRAP (paid 2026-10-14 ~16:40): the cargoq server does not forward the client's environment.** Client sent only {args, cwd, timeout}; the spawned job inherited the SERVER's env — the server (started via WMI bare) has no CARGO_TARGET_DIR and no python on PATH. Symptoms after the 16:00 server restart: every job cold-rebuilt into the REPO-ROOT target/ (32-42-min checks; the dir the cleanup had deleted), and pyo3 test binaries died STATUS_DLL_NOT_FOUND (0xc0000135) - no python DLL on the job's PATH. The week it was invisible: the server was DEAD, so everything ran DIRECT with the caller's env. exit=3 in the queue log = the server's own timeout-kill (server.py job result), not a fmt failure. FIX: client now sends `"env": dict(os.environ)` per job; server worker() uses job_env verbatim (+ CARGO_BUILD_JOBS default) when provided, else the old server env. Old-client jobs (in flight during a restart) still fall back to server env - restart the server when all clients are patched. Target-shared thrash hazard noted: RZ-10 edits a VENDOR crate (truck-epistemics) in a worktree sharing target-shared - its batteries recompile the downstream graph for the worktree, then the main tree recompiles again; accept until wave boundaries, revisit if queue throughput collapses.
+
+**HARNESS TRAP addendum (2026-10-14 ~18:10): the cargoq "restart" never took — an ORPHAN server held the port.** The port-8231 owner since 14:23:59 was a pre-fix server instance; my 16:20 restart's bind failed with WinError 10048 (logged only in server_runtime.log) and every later "restart" repeated that failure while pings kept hitting the orphan — stale state (a fmt held by its RAM gate since 14:24, reported as running with no process) and OLD code (no env forwarding), so the env fix was inert all afternoon. RULE: after (re)starting cargoq, verify ownership, not liveness — `Get-NetTCPConnection -LocalPort 8231 -State Listen` OwningProcess must equal the new pid AND server.log must show a fresh SERVER START line. Kill by OwningProcess, never by remembered pid.
