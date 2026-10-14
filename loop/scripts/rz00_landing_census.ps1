@@ -1,7 +1,8 @@
-$ErrorActionPreference = 'Continue'
+﻿$ErrorActionPreference = 'Continue'
 $env:PYTHONIOENCODING = 'utf-8'
 $env:PATH = "C:\Users\stefa\look\loop\cargoq;C:\Users\stefa\AppData\Local\Python\pythoncore-3.14-64;C:\Program Files\PyManager\runtime;" + $env:PATH
 $env:CARGO_BUILD_JOBS = "2"
+$env:CARGOQ_TIMEOUT = "10800"
 $env:CARGO_TARGET_DIR = "C:\Users\stefa\look\loop\target-shared"
 $env:LOOK_FIXTURE_DUMP = "C:\Users\stefa\look\loop\fixtures\realize\leaf"
 Set-Location C:\Users\stefa\look
@@ -32,3 +33,4 @@ $code = $LASTEXITCODE
 Add-Content -Path loop\rz00_census_run.log -Value "driver-exit=$code"
 Add-Content -LiteralPath $LOG -Value ("[{0}] census driver exit={1}" -f (Get-Date -Format 'HH:mm:ss'), $code)
 Log "census complete"
+
