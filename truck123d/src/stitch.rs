@@ -67,6 +67,96 @@ pub enum StitchRefusal {
     Shell,
 }
 
+/// RZ-00: the operand-stitch refusal detail the emit leg carried ERASED before
+/// this packet. `StitchRefusal` has Debug only (the packet forbids adding
+/// `Display`, a public-surface change), so the variant is rendered with the
+/// explicit `StitchRefusal::` name and paired with the refused operand's
+/// fingerprint -- its `SolidSpec` variant plus local bbox extent -- because the
+/// n-ary fold's operand index is not reachable from the depth-1 stitch site
+/// (the caller carries only the operand node). The result is truncated to 300
+/// chars. Behind `LOOK_FIXTURE_DUMP` it also dumps the `SolidSpec` as a leaf
+/// fixture (RZ-00 task 2).
+pub fn operand_stitch_refusal_detail(solid: &SolidSpec, stitch_err: &StitchRefusal) -> String {
+    let kind = solid_variant_name(solid);
+    let extent = match crate::bd_bridge::solid_local_bbox(solid) {
+        Ok([lo, hi]) => format!(
+            "[{:.3},{:.3},{:.3}]",
+            hi[0] - lo[0],
+            hi[1] - lo[1],
+            hi[2] - lo[2]
+        ),
+        Err(_) => "unknown".to_string(),
+    };
+    let detail = format!(
+        "operand stitch refused: StitchRefusal::{stitch_err:?} operand={kind} bbox={extent}"
+    );
+    dump_leaf_fixture(solid, kind);
+    truncate_refusal_detail(detail)
+}
+
+/// RZ-00: truncates a refusal detail to the packet's 300-char budget on a char
+/// boundary.
+pub fn truncate_refusal_detail(mut detail: String) -> String {
+    const LIMIT: usize = 300;
+    if detail.len() > LIMIT {
+        let mut end = LIMIT;
+        while end > 0 && !detail.is_char_boundary(end) {
+            end -= 1;
+        }
+        detail.truncate(end);
+    }
+    detail
+}
+
+/// RZ-00: the `SolidSpec` variant name (the operand fingerprint's kind).
+fn solid_variant_name(solid: &SolidSpec) -> &'static str {
+    match solid {
+        SolidSpec::Box { .. } => "Box",
+        SolidSpec::Cylinder { .. } => "Cylinder",
+        SolidSpec::Cone { .. } => "Cone",
+        SolidSpec::Sphere { .. } => "Sphere",
+        SolidSpec::Torus { .. } => "Torus",
+        SolidSpec::Lathe { .. } => "Lathe",
+        SolidSpec::SectionLathe { .. } => "SectionLathe",
+        SolidSpec::Prism { .. } => "Prism",
+        SolidSpec::SectionPrism { .. } => "SectionPrism",
+        SolidSpec::TrimPrism { .. } => "TrimPrism",
+        SolidSpec::Loft { .. } => "Loft",
+        SolidSpec::Member { .. } => "Member",
+    }
+}
+
+/// RZ-00 task 2: behind `LOOK_FIXTURE_DUMP=<dir>`, ONE serde write of the
+/// refused operand's `SolidSpec` to `<dir>/leaf/<fingerprint>.json`. With the
+/// variable unset this returns before touching the filesystem, so the
+/// production path is byte-identical (the LOOK_TRACE pattern). No new
+/// dependency. The n-ary fold's operand index is not reachable from the
+/// depth-1 stitch site, so the file is named by the `SolidSpec` variant plus a
+/// stable digest of its serialization rather than the packet's `<n>`.
+fn dump_leaf_fixture(solid: &SolidSpec, kind: &str) {
+    let Some(root) = std::env::var_os("LOOK_FIXTURE_DUMP") else {
+        return;
+    };
+    let leaf = std::path::PathBuf::from(root).join("leaf");
+    if std::fs::create_dir_all(&leaf).is_err() {
+        return;
+    }
+    let Ok(json) = serde_json::to_string_pretty(solid) else {
+        return;
+    };
+    let path = leaf.join(format!("{}.json", leaf_fixture_tag(kind, &json)));
+    let _ = std::fs::write(path, json);
+}
+
+/// RZ-00: the fixture file-name fingerprint (variant + a stable digest of the
+/// serialized `SolidSpec`).
+fn leaf_fixture_tag(kind: &str, json: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    json.hash(&mut hasher);
+    format!("{kind}_{:016x}", hasher.finish())
+}
+
 /// One boundary curve of a patch: the canonical carrier plus its two endpoint
 /// points (the shared-vertex candidates).
 #[derive(Clone)]

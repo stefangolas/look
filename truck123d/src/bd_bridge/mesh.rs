@@ -378,15 +378,34 @@ fn placement_matrix(part: &PartSpec) -> truck_modeling::Matrix4 {
 #[cfg(not(test))]
 fn stitch_placed_operand(node: &TreeNode) -> Result<crate::bo020_shim::StitchedSolid, Refusal> {
     let TreeNode::Part { part } = node else {
+        // RZ-00: name the encountered operand kind. The n-ary fold's leaf index
+        // is not reachable from this depth-1 site (the caller carries only the
+        // node), so the `TreeNode` variant is the fingerprint the packet
+        // authorizes in place of `#{i}`.
+        let kind = match node {
+            TreeNode::Part { .. } => "Part",
+            TreeNode::Group { .. } => "Group",
+            TreeNode::Boolean { .. } => "Boolean",
+            TreeNode::Fillet { .. } => "Fillet",
+            TreeNode::SkipMarker { .. } => "SkipMarker",
+        };
         return Err(envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            "boolean realization requires depth-1 part operands"
+            crate::stitch::truncate_refusal_detail(format!(
+                "boolean realization requires depth-1 part operands: operand={kind}"
+            ))
+            .as_str()
         ));
     };
-    let stitched = crate::stitch::stitch_solid_spec(&part.solid).map_err(|_| {
+    let stitched = crate::stitch::stitch_solid_spec(&part.solid).map_err(|stitch_err| {
+        // RZ-00 L1: carry the stitcher's cause. `StitchRefusal` has Debug only
+        // (adding `Display` is a public-surface change out of scope), so the
+        // detail names the variant explicitly and fingerprints the refused
+        // operand by its `SolidSpec` variant plus local bbox. The leaf fixture
+        // is dumped behind `LOOK_FIXTURE_DUMP` inside the helper.
         envelope_refuse!(
             Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
-            "operand stitch refused"
+            crate::stitch::operand_stitch_refusal_detail(&part.solid, &stitch_err).as_str()
         )
     })?;
     let placed = truck_modeling::builder::transformed(&stitched.solid, placement_matrix(part));
