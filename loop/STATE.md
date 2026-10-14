@@ -1,5 +1,46 @@
 # Autobuild loop - STATE
 
+**HANDOFF 2026-10-14 ~13:30 — PROGRAM CHANGE: the CSG realization build is the active program.**
+Read this, then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.
+HEAD: c7bf0f4f. Machinery: heartbeat UP (pid 10892); cargoq DIRECT fallback;
+watchdog+operator OFF.
+
+**THE NEW PROGRAM:** `docs/CSG_REALIZATION_BUILD_SPEC.md` (owner-directed
+2026-10-14) — one path from recorded tree to certified solid; supersedes the
+multi-route structure it diagnoses. The orchestrator VALIDATED it (§15 in
+the spec: every E-claim re-derived and held; E4 understated — 139 refusal
+types, not 68; theorems adjudicated sound; amendments recorded there).
+
+**WAVE 0 DISPATCHED (registered READY, lint clean):** RZ-00 (stitch cause +
+LOOK_FIXTURE_DUMP real-leaf fixtures — unblocks the mono census refusal
+diagnosis AND authors the realize program's first fixtures) and RZ-01
+(membership whole-move bd_bridge.rs → oracle/ via the re-export facade;
+retargets M6; bd_bridge.rs → ≤9.5k). The heartbeat dispatches as slots free;
+they are write-set disjoint (mesh.rs+stitch.rs vs bd_bridge.rs+lib.rs).
+
+**RDR-MONO-1 SUPERSEDED** — the heartbeat dispatched it; the worker STOPPED
+with zero work, correctly: its write_allow missed mesh.rs/marshal.rs/
+binding.rs and StitchRefusal has no Display. Both stop conditions FIRED with
+mechanical evidence; remit absorbed by the spec (R1→RZ-00, marshal→RZ-21,
+records→RZ-12/RZ-32). Ledger row filed.
+
+**PENDING OWNER DECISIONS (spec §12) — Wave 1+ gates on them:** O1 compound
+semantics (default: union of members), O2 in-session scope for Wave 1 +
+RZ-22d/RZ-30/RZ-31/RZ-40 (create loop/IN_SESSION_EDITS), O3 volume engine
+endgame (default: dev-only oracle crate), O4 the §6.3 refusal-kind
+amendments, O6 blake3 dep (already in Cargo.lock — trivial). O5 is
+adjudicated: RDR-MONO-1 superseded; **M4-VOCAB / M5-TREE: do NOT author**
+(superseded by RZ-10/RZ-11 while this program is active); EVID-1..4 +
+R1-FIX stay READY but queued behind the realize waves, review against spec
+§6 before dispatch.
+
+**Also this session:** FACTS-ROUTE-1 + WIRE-EMIT-1 landed (census verdict =
+outcome (c), typed refusal at grouped-fuse admission — now diagnosed as the
+stitch site, RZ-00's target); docs/EMISSION_INSPECTION_GUIDE.md written
+(findings + inspection guide + emission restructuring; its Part III is a
+subset of the realize spec's RDR records); disk cleaned to ~44 GB free
+(target-shared artifacts kept, incremental caches trimmed).
+
 **HANDOFF 2026-10-14 ~10:30.** Read this file, then loop/ORCHESTRATOR.md,
 then `python loop/slot_status.py`. HEAD: 3b20812b on integration/kernel-bg.
 Machinery: heartbeat UP (pid 10892); cargoq server DEAD (shim falls back to
