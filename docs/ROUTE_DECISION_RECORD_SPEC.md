@@ -160,8 +160,10 @@ the decision profile a run must satisfy: minimum counts per arm, and
 *forbidden* arms (a fallback arm expected never to fire on a canonical
 input). At run end the collector diffs manifest against expectations:
 
-- an expected arm with count below its minimum, or a forbidden arm with
-  count above zero, marks the verdict **ANOMALOUS** and prints the diff
+- an expected class with items in the admission census but counts below
+  its minimum in the declared context, or a forbidden arm with count
+  above zero, or a declared stage with zero entries in the governing
+  context, marks the verdict **ANOMALOUS** and prints the diff
   as the failure's first line — before any message text.
 - the anomalous decision's property witnesses are attached, so the
   anomaly report names not just *that* the route diverged but *which
@@ -194,6 +196,19 @@ times. Rules:
   hash, chosen, count}` for aggregated executions. The per-item chain
   is only reconstructed for items that end in refusal or anomaly (the
   failures), or for a bounded sample.
+- **Speculative chain buffering (the retention policy).** Anomalies are
+  known only at run end, but retention is decided at emission; therefore
+  per-item chains are buffered SPECULATIVELY: each live item holds a
+  bounded per-item ring (its own records), flushed to the run artifact
+  on item completion, with a run-level chain budget. Eviction order:
+  completed-and-so-far-unremarked items first (their full records have
+  already been flushed), then oldest unremarked items; refused items and
+  items whose decision witnesses tripped a per-decision threshold are
+  pinned (never evicted). Overflow switches the affected items to
+  count-only and EMITS THE OVERFLOW MARKER (evidence monotonicity
+  applies to the buffer). The budget is sized so that every refused
+  item and every item in a below-minimum arm retains its full chain:
+  failures are few; that is the allocation priority.
 - A global record budget with a documented overflow mode: overflow
   switches the affected decision to count-only and *records that it did
   so* (an overflow must itself be visible, never silent — evidence
@@ -248,6 +263,8 @@ times. Rules:
 | R4 | Decision provenance survives boundaries | evidence monotonicity |
 | R5 | The witness values that caused a divergence are attached to the anomaly | property recording at design time |
 | R6 | Overhead is bounded and visible | hot-loop aggregation + recorded overflow |
+| R7 | Duplicate implementations are visible as stage-entry anomalies | entry records + per-context manifests + the admission-census denominator |
+| R8 | Expectations cannot pass vacuously on unreached decisions | route-independent admission census as the denominator |
 
 ## 12. Residual risks for the auditor
 
@@ -268,4 +285,44 @@ times. Rules:
    harness code subject to its own tests; a manifest must be
    reproducible from raw records offline.
 5. **Volume surprises** — mis-classified hot loops flood the buffer.
-   Mitigation: budgets with visible overflow; load-rehearsal runs.
+   Mitigation: budgets with visible overflow; load-rehearsal runs.## 6. Worked example: the duplicate walk (the real incident)
+
+A client requests a 17-operand union of curved solids. Design intent: the
+tree walk flattens the same-mode chain into ONE grouped execution through
+a specialized entry, which resolves its base operand from a recorded
+result and produces the union the client's guard can verify. Actual
+behavior, established over three verification cycles: the guard refuses
+with a face deficit; an instrument added to the grouped entry emits ZERO
+records; static reading finally reveals the cause — the client's verb
+materializes through a SECOND, divergent walk (the facts layer), which
+has its own boolean handling and never routes through the flattener or
+the shared realization chain at all. The grouped entry is correct; it is
+simply never reached.
+
+Why the naive expectation diff fails, and what closes it:
+
+- **The vacuous denominator.** "Grouped >= 1 for multi-operand same-mode
+  unions" evaluated over decision records classifies items by the
+  decision's own records — and the unreached decision classifies zero
+  items, so the expectation passes vacuously. The admission census
+  (route-independent, emitted when the item enters) classifies it as a
+  17-operand union at admission; the diff now has a denominator.
+- **The context mask.** Even with the denominator, a merged manifest
+  shows grouped: 1 from the emit walk (a different, smaller fuse) —
+  masking the facts walk's sixteen binary chains. Per-context manifests
+  keep the two walks visible independently.
+- **The entry-record gap.** The facts walk's boolean stage is a
+  statically valid call: the edge exists and executes. But the map
+  declares ONE boolean-materialization stage, and its entry record
+  appears in the emit context and NOWHERE in the facts context — a
+  declared stage with zero entries in a governing context is the
+  Class-E anomaly, printed as a diff line with the admission-census
+  denominator attached.
+
+With the certificate, the run is ANOMALOUS on first execution, the diff
+names the facts walk's boolean stage as unentered, the witnesses carry
+the admission classification, and the fix-class is printed: route the
+facts walk through the shared realization chain. Three verification
+cycles become one run.
+
+
