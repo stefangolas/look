@@ -100,6 +100,7 @@ Each decision execution emits one structured record:
 {
   "decision": "route-flatten",
   "item": "<correlation id: the work item this decision was about>",
+  "context": "<which walk/implementation emitted this record - see §5.1>"
   "properties": {
     "is_chain": true,
     "mode": "union",
@@ -136,9 +137,34 @@ item still emits the decision records that led to its refusal.
 
 ## 5. Aggregation: the manifest and the causal chain
 
+### 5.1 Stage-entry records, the context dimension, and per-context manifests
+
+Two structural rules precede the fold:
+
+1. **Every declared stage emits an ENTRY record** — not only decision
+   sites. A stage entry record is `{stage_id, item, context, order}`.
+   This makes chain-completeness universal: the failure class
+   "statically valid call into a duplicate implementation" (Class E) is
+   not a branch and cannot be caught by decision records; but "item
+   traversed walk-A's boolean stage and never traversed walk-B's
+   declared-equal stage" IS a chain anomaly. The map's stage list is the
+   denominator of the check, so a duplicate implementation is a declared
+   stage whose entry record never appears in the context the map says
+   must traverse it.
+2. **The context dimension.** While duplicate implementations exist
+   (transitionally — the design goal is one walk per stage), the same
+   item legitimately traverses multiple walks. Records carry a
+   `context` field identifying which walk/implementation emitted them;
+   manifests are emitted PER CONTEXT, never merged. Merging would let
+   one walk's clean manifest mask another's divergence (a grouped
+   execution in the emit walk masking sixteen binary chains in the
+   facts walk). Expectation constraints declare which context they
+   govern; a stage declared unique-but-entered-in-two-contexts is
+   itself the Class-E anomaly.
+
 At run end, the collector folds records two ways:
 
-1. **The manifest**: per `(decision, chosen)` arm counts. This is the
+1. **The manifest** (per context): per `(decision, chosen)` arm counts. This is the
    coverage view — it makes silent wrong-path failures *countable*.
    "The grouped path never ran" is `{"route-flatten": {"grouped": 0,
    "binary_chain": 17}}` — a field, not a research result.

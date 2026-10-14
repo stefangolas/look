@@ -208,6 +208,74 @@ record makes the verdict `unverified`. **No reference kernel and no volume
 value is ever a gate** (owner directive 2026-10-10). Volume is reported on
 request only. Look at the render with `look` at each milestone.
 
+### 9. Typed pipelines: make "a path exists" a compile-time fact
+
+The map and checker say whether a path is wired. The type system can make
+an unwired path impossible to hide. This applies to **every new
+pipeline** (any program with an entry and an output: Booleans, STEP to
+render, fillets, chains). Programs already under way adopt it only by an
+explicit owner decision.
+
+1. **One type per seam, one producer per type.** Each map link's output is
+   a distinct type with private fields and a constructor visible only to
+   the stage that produces it (e.g. `OperandSolid`, `Contacts`,
+   `Fragments`, `Classified`, `ResultSolid`, `RenderMesh`). A value of the
+   final type is proof that every earlier stage ran, in order.
+2. **The output arm accepts only the final type.** Whatever emits the
+   result (for the door: every Boolean arm of `append_node_mesh`,
+   `append_node_mesh_cached`, `collect_node_payloads`) takes the final
+   seam type and nothing else. Emitting an input's mesh in place of the
+   result then does not compile. That is the exact bug that hid
+   "construction does not exist" for the whole BC program. Add a test that
+   pins those signatures, so a second, untyped emit path cannot appear
+   unnoticed.
+3. **One composed entry function.** The pipeline is a single function that
+   chains the stages (`construct(node) -> Result<RenderMesh, Refusal>`).
+   If it compiles, the path exists. A test asserts that its stage list
+   matches the map's link list, so neither changes without the other.
+4. **Honest stubs, never panics.** An unbuilt stage returns
+   `Refusal::NotBuilt { link: "<map link id>" }`. No `todo!()`,
+   `unimplemented!()` or panic on a pipeline path. On day one every stage
+   is a stub, the pipeline compiles, and the real fixture runs end to end
+   and names its first missing link. That is the walking skeleton (s4),
+   at no cost.
+5. **The progress readout is the first `NotBuilt`.** Each run of the real
+   fixture reports the first `NotBuilt` link it hits (or the first typed
+   refusal, once all stages are built). A packet on the pipeline must move
+   that point past its link. If it does not, the packet changed nothing on
+   the path, whatever its tests say. Record before/after in the ledger
+   row.
+6. **Stage functions are `pub(crate)`, with dead code denied** in the
+   module that owns the pipeline. Rust's `dead_code` lint never fires on a
+   `pub` item in a library crate. That is why `curve_flux_component_facts`
+   (session 71) and the BC islands produced no warning. Test stages
+   through the composed function or with in-crate unit tests, not by
+   making them `pub`.
+7. **No catch-all arms when matching refusal enums.** Match every variant
+   explicitly. The 2026-10-10 volume leak was `Err(BudgetExhausted) => ...,
+   Err(stage) => swept_refusal_to_refusal(stage)` (bd_bridge.rs:10892): the
+   catch-all hid `FunnelRefused(BudgetExceeded)`. Enforce it with
+   `clippy::wildcard_enum_match_arm` where it covers the pattern. First
+   verify that it catches a binding catch-all nested inside a `Result`
+   match. If it does not, use a small source check in `verify.py`.
+
+**Cost.** Steps 1–5 are a one-time 200–400 LOC per pipeline, written with
+the contract shim. Steps 6–7 are declarations plus one lint. The only
+recurring cost is running the real fixture per packet, minutes on the
+quick profile.
+
+**Limits.**
+- Types prove the path is composed, not that its stages work; levels 3–5
+  still come from coverage, seam probes and the outcome checks.
+- Enforcement is strongest inside one crate. A seam that crosses crates
+  needs wrapper types in the composing crate.
+- Enforcing the pattern inside a vendor crate's internals is a vendor
+  edit and needs the in-session scope.
+- Checking map signatures against the code via rustdoc JSON needs a
+  nightly toolchain, which may not fit the gnullvm build. Treat it as
+  optional; the stage-list consistency test in step 3 covers most of its
+  value.
+
 ### Build status of this machinery (update as pieces land)
 
 Not built yet: the maps, `check.py`, the probe macro, the coverage hook,
