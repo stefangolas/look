@@ -5189,6 +5189,27 @@ fn record_tree_walk(f: impl FnOnce(&mut TreeWalkStats)) {
     });
 }
 
+/// WIRE-EMIT-1: inserts the tree-walk routing counters into one facts/refusal
+/// JSON object under `bc076_wiring`. Unconditional: the block ALWAYS appears,
+/// with explicit zeros when the walk never ran. A zero is evidence; the
+/// emission layer may not hide it (the former `!= TreeWalkStats::ZERO` guard
+/// omitted the block exactly when all-zero IS the finding). Emission only:
+/// no counter, route or verdict is touched.
+fn insert_bc076_wiring(value: &mut serde_json::Value, walk: TreeWalkStats) {
+    if let Some(map) = value.as_object_mut() {
+        map.insert(
+            "bc076_wiring".to_string(),
+            serde_json::json!({
+                "policy_executions": walk.policy_executions,
+                "grouped_fuse_executions": walk.grouped_fuse_executions,
+                "chain_executions": walk.chain_executions,
+                "chain_steps": walk.chain_steps,
+                "probe_volume_skips": walk.probe_volume_skips,
+            }),
+        );
+    }
+}
+
 /// BC-076: the wired tree-walk Boolean execution. Routes one recorded
 /// `TreeNode::Boolean` through the new path under `policy`:
 ///
@@ -30821,21 +30842,10 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
                     serde_json::json!(facts.boolean_events),
                 );
             }
-            // BC-076: the tree-walk routing counters (the wiring observable).
-            if walk != TreeWalkStats::ZERO
-                && let Some(map) = value.as_object_mut()
-            {
-                map.insert(
-                    "bc076_wiring".to_string(),
-                    serde_json::json!({
-                        "policy_executions": walk.policy_executions,
-                        "grouped_fuse_executions": walk.grouped_fuse_executions,
-                        "chain_executions": walk.chain_executions,
-                        "chain_steps": walk.chain_steps,
-                        "probe_volume_skips": walk.probe_volume_skips,
-                    }),
-                );
-            }
+            // WIRE-EMIT-1: the tree-walk routing counters (the wiring
+            // observable). Unconditional: the block ALWAYS appears, with
+            // explicit zeros when the walk never ran (a zero is evidence).
+            insert_bc076_wiring(&mut value, walk);
             let fold = facts.fold;
             if (fold.components > 0
                 || fold.graph_edges > 0
@@ -31051,10 +31061,14 @@ pub fn py_flux_arm_census(py: Python<'_>) -> PyResult<Py<pyo3::types::PyDict>> {
     Ok(dict.unbind())
 }
 
-/// Maps a typed kernel refusal to the mapped Python exception (the landed
-/// `Refused`/`Unresolved` classes), never a bare `Exception`.
-fn refusal_to_pyerr(py: Python<'_>, refusal: &Refusal) -> PyErr {
-    let marshaled = Marshaled::from_refusal(refusal);
+/// WIRE-EMIT-1: builds the typed exception payload value of one marshaled
+/// refusal. The landed detail plumbing (CT-310 co-support, MEM-3 funnel) rides
+/// the `stage` slot as before; additionally the tree-walk routing block is
+/// attached UNCONDITIONALLY, so a refused row answers "how far did the routing
+/// get" — the walk stats AT the point of refusal — from its typed payload
+/// rather than from post-hoc trace archaeology. Emission only: it never
+/// changes the refusal class, kind or any measured value.
+fn refusal_payload_value(marshaled: &Marshaled) -> serde_json::Value {
     let mut payload_value = match &marshaled.payload {
         MarshaledPayload::Refused(payload) => {
             serde_json::to_value(payload).unwrap_or_else(|_| serde_json::json!({}))
@@ -31095,7 +31109,17 @@ fn refusal_to_pyerr(py: Python<'_>, refusal: &Refusal) -> PyErr {
     {
         map.insert("stage".to_string(), serde_json::json!(detail));
     }
-    let payload_json = payload_value.to_string();
+    // WIRE-EMIT-1: the wiring block rides the typed refusal payload, exactly as
+    // it rides the facts payload, with explicit zeros on an unexercised walk.
+    insert_bc076_wiring(&mut payload_value, tree_walk_stats());
+    payload_value
+}
+
+/// Maps a typed kernel refusal to the mapped Python exception (the landed
+/// `Refused`/`Unresolved` classes), never a bare `Exception`.
+fn refusal_to_pyerr(py: Python<'_>, refusal: &Refusal) -> PyErr {
+    let marshaled = Marshaled::from_refusal(refusal);
+    let payload_json = refusal_payload_value(&marshaled).to_string();
     let instance = match marshaled.class {
         ExceptionClass::Refused => python::marshal_refused(py, &payload_json),
         ExceptionClass::Unresolved => python::marshal_unresolved(py, &payload_json),
@@ -31357,6 +31381,50 @@ mod tests {
             crate::marshal::ExceptionClass::Refused,
             "an unsupported-carrier refusal must surface as the mapped Refused class"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // WIRE-EMIT-1: routing counters emit unconditionally (zeros are evidence)
+    // and ride the typed refusal payload.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn bc076_wiring_block_emits_with_explicit_zeros() {
+        // L1: an unexercised walk still serializes the block, with explicit
+        // zeros. The retired `!= TreeWalkStats::ZERO` guard omitted the block
+        // exactly when all-zero IS the finding.
+        reset_tree_walk_stats();
+        assert_eq!(tree_walk_stats(), TreeWalkStats::ZERO);
+        let mut value = serde_json::json!({ "solid_count": 1 });
+        insert_bc076_wiring(&mut value, tree_walk_stats());
+        let block = value
+            .get("bc076_wiring")
+            .expect("the wiring block always appears");
+        assert_eq!(block["policy_executions"], 0);
+        assert_eq!(block["grouped_fuse_executions"], 0);
+        assert_eq!(block["chain_executions"], 0);
+        assert_eq!(block["chain_steps"], 0);
+        assert_eq!(block["probe_volume_skips"], 0);
+    }
+
+    #[test]
+    fn bc076_wiring_block_rides_the_typed_refusal_payload() {
+        // L2: a refusal's typed payload carries the walk stats AT the point of
+        // refusal, so a refused row answers "how far did the routing get" from
+        // its payload rather than from post-hoc trace archaeology.
+        reset_cache_counters();
+        reset_tree_walk_stats();
+        record_tree_walk(|stats| stats.policy_executions += 3);
+        record_tree_walk(|stats| stats.chain_executions += 1);
+        let refusal = Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier);
+        let marshaled = crate::marshal::Marshaled::from_refusal(&refusal);
+        let payload = refusal_payload_value(&marshaled);
+        let block = payload
+            .get("bc076_wiring")
+            .expect("the refusal payload carries the wiring block");
+        assert_eq!(block["policy_executions"], 3);
+        assert_eq!(block["chain_executions"], 1);
+        reset_tree_walk_stats();
     }
 
     // -----------------------------------------------------------------------
