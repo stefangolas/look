@@ -183,6 +183,59 @@ fn finite_or_null(value: f64) -> serde_json::Value {
     }
 }
 
+/// R9-marshal: the realize door entry. Takes a construction-tree JSON, runs
+/// the CSG realization path (`crate::realize::realize_tree`), and returns the
+/// realized result as JSON. A typed refusal crosses as a `Refused` exception
+/// carrying the E-R5 two-namespace payload `{kernel, client, extensions}`;
+/// `kernel.stage` names the first unpassed stage.
+///
+/// `cfg(not(test))`: the `#[path]` module-tree test harnesses include this file
+/// without the `realize` module, so the realize entry is compiled only in the
+/// real library build (the door's pyd), exactly like the landed
+/// `#[cfg(not(test))]` re-exports in `lib.rs`.
+#[cfg(not(test))]
+#[pyfunction]
+pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String> {
+    let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
+        .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
+    let outcome = gil::with_kernel_gil_released(py, move || crate::realize::realize_tree(&tree));
+    match outcome {
+        Ok(realized) => Ok(serde_json::json!({
+            "ok": true,
+            "kind": "realized",
+            "witness": realized.witness(),
+        })
+        .to_string()),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
+/// Maps the realize `Refusal` to the typed `Refused` exception, payload and
+/// all. The payload is the E-R5 two-namespace shape; Python writes only
+/// `client`, never `kernel.*`.
+#[cfg(not(test))]
+fn realize_refusal_to_pyerr(py: Python<'_>, refusal: &truck_epistemics::realize::Refusal) -> PyErr {
+    let kernel = serde_json::to_value(refusal).unwrap_or(serde_json::Value::Null);
+    let payload = serde_json::json!({
+        "kernel": kernel,
+        "client": serde_json::Value::Object(serde_json::Map::new()),
+        "extensions": serde_json::Value::Object(serde_json::Map::new()),
+    });
+    let message = format!("kernel refusal: {refusal}");
+    match exception_instance(py, py.get_type::<Refused>().into_any(), &message, &payload) {
+        Ok(instance) => PyErr::from_value(instance),
+        Err(e) => e,
+    }
+}
+
+/// The R9 postcondition: unknown payload keys survive the round-trip and
+/// Python never writes `kernel.*`. The two-namespace checker lands in RZ-21.
+// @check check_marshal_roundtrip
+#[allow(dead_code)] // registered by G2 tag; wired by the RZ-21 checker
+pub fn check_marshal_roundtrip(python_payload: &serde_json::Value) -> bool {
+    python_payload.get("kernel").is_some()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

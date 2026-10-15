@@ -47,11 +47,15 @@ mod bo020_shim;
 // RZ-11: the CSG intermediate representation and the R0/T4 entry stubs (the
 // CSG realization program's seam types; `loop/assembly/realize.yaml`).
 pub mod csg;
+// RZ-12: the CSG realization composed entry (`realize::realize_tree` /
+// `realize::realize_csg`) and the R7/R8 observation seam (`observe`).
 mod exceptions;
 mod facade;
 mod gil;
 mod glb_emit;
 mod marshal;
+mod observe;
+pub mod realize;
 // RZ-01: the membership funnel now lives in `oracle/` (declared by `#[path]`
 // inside `bd_bridge` so the `#[path] mod bd_bridge;` test harnesses resolve it).
 // Re-exported here so the oracle is nameable at the crate root.
@@ -154,6 +158,10 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bd_bridge::bd_facts, m)?)?;
     m.add_function(wrap_pyfunction!(bd_bridge::bd_stl, m)?)?;
     m.add_function(wrap_pyfunction!(bd_bridge::bd_glb, m)?)?;
+    // RZ-12: the realize door entry (R9-marshal). Reached only under the
+    // door's `LOOK_REALIZE=1` routing; a typed refusal crosses as `Refused`.
+    #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_realize, m)?)?;
     // LP-ARM-BLOSSOM-1 Part A: the flux-arm census knob. `door.py` calls
     // `set_flux_arm_enabled(True)` after import when `LOOK_FLUX_ARM` is set,
     // and *may* read `flux_arm_census()` for the run's producer counters.

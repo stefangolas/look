@@ -39,6 +39,26 @@ pub mod ray_cert;
 /// Additive: the legacy two-bit types above are untouched.
 pub mod boolfn;
 
+// RZ-12 (amended write set): the CSG-realization n-ary Boolean core. `nary`
+// holds the seam types and the composed R2–R6 entry; the stage files and the
+// independent checkers are honest `NotBuilt` stubs until Wave 2. These module
+// declarations belong in this file, which the packet write set omitted (the
+// RZ-11 precedent: the map is the packet's own check target).
+/// RZ-12: the independent R2–R6 postcondition checkers.
+pub mod checks;
+/// RZ-12: R2 contact stage (stub).
+pub mod contact;
+/// RZ-12: the n-ary realization core (seam types + composed entry).
+pub mod nary;
+/// RZ-12: R6 assemble stage (stub).
+pub mod nassemble;
+/// RZ-12: R4 classify stage (stub).
+pub mod nclassify;
+/// RZ-12: R3 split stage (stub).
+pub mod nsplit;
+/// RZ-12: R5 select stage (stub).
+pub mod select;
+
 /// BIE-006-CLASSIFY: the sweep lift/path adapters + windowed sweep output
 /// (the pipeline tie-in that lets a `SpineFrameSweep` face through the funnel).
 mod sweep_lift;

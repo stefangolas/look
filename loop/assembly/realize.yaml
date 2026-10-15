@@ -1,10 +1,10 @@
 # Assembly map: CSG realization pipeline (one path, tree -> certified solid).
 #
 # Machine-readable form of docs/CSG_REALIZATION_BUILD_SPEC.md §5. Status:
-# PROPOSED (2026-10-14); every link is `planned` until RZ-12 lands the composed
-# entry (`truck123d::realize::realize_csg`) and the stage stubs. RZ-11 freezes
-# the §3 seam types and the R0 (normalize_tree) / T4 (eval) stubs; this map's
-# `seam:` entries name those types.
+# WIRED-SKELETON (2026-10-14; RZ-12). Every link has a definition (stubs, level
+# 1) and the composed entry `truck123d::realize::realize_csg`; the stage bodies
+# land in Wave 2. RZ-11 froze the §3 seam types; this map's `seam:` entries name
+# those types.
 # Never record a level in this file by hand; check.py computes them.
 #
 # Extra fields (read by `check.py --theorems`, RZ-13; ignored by levels 0-2):
@@ -27,7 +27,6 @@ links:
     theorem: N1-N5,T1
     check: check_normalized
     packet: RZ-20
-    planned: true
 
   - id: R1-leaf
     caller: truck123d::realize::realize_csg
@@ -38,7 +37,6 @@ links:
     check: check_leaf
     property: P1
     packet: RZ-22a..e
-    planned: true
 
   - id: R2-contact
     caller: truck_shapeops::boolean::nary::realize_nary
@@ -49,7 +47,6 @@ links:
     check: check_contacts
     property: P2
     packet: RZ-30, RZ-40
-    planned: true
 
   - id: R3-split
     caller: truck_shapeops::boolean::nary::realize_nary
@@ -60,7 +57,6 @@ links:
     check: check_fragments
     property: P2
     packet: RZ-30
-    planned: true
 
   - id: R4-classify
     caller: truck_shapeops::boolean::nary::realize_nary
@@ -71,7 +67,6 @@ links:
     check: check_signatures
     property: P2
     packet: RZ-31
-    planned: true
 
   - id: R5-select
     caller: truck_shapeops::boolean::nary::realize_nary
@@ -82,7 +77,6 @@ links:
     check: check_selected
     property: P2
     packet: RZ-23
-    planned: true
 
   - id: R6-assemble
     caller: truck_shapeops::boolean::nary::realize_nary
@@ -93,7 +87,6 @@ links:
     check: check_realized
     property: P1
     packet: RZ-31
-    planned: true
 
   - id: R7-observe
     caller: truck123d::realize::realize_csg
@@ -104,7 +97,6 @@ links:
     check: check_facts
     property: P4
     packet: RZ-25
-    planned: true
 
   - id: R8-tessellate
     caller: truck123d::realize::realize_csg
@@ -114,7 +106,6 @@ links:
     check: check_mesh
     property: P5
     packet: RZ-25
-    planned: true
 
   - id: R9-marshal
     caller: truck123d::python::bd_realize
@@ -123,7 +114,6 @@ links:
     post: "unknown payload keys survive the round-trip; Python never writes kernel.*"
     check: check_marshal_roundtrip
     packet: RZ-12, RZ-21
-    planned: true
 
 outcome:
   - "V1 oracle: inside(realized, p) == eval(T, p) on every certified sample"

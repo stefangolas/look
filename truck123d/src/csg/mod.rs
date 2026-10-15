@@ -1,4 +1,5 @@
 #![deny(clippy::unwrap_used)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 //! The CSG intermediate representation (spec §3) and the R0/T4 entry points of
 //! the CSG realization pipeline (`loop/assembly/realize.yaml`).
@@ -47,6 +48,7 @@ impl NotBuilt {
 ///
 /// Not built yet: returns `NotBuilt { link: "R0-normalize" }`. The
 /// implementation lands in RZ-20.
+// @theorem N1-N5,T1
 pub fn normalize_tree(_tree: &TreeNode) -> Result<Csg, NotBuilt> {
     Err(NotBuilt {
         link: "R0-normalize",

@@ -784,6 +784,177 @@ def find_bash():
     return None
 
 
+# ---------------------------------------------------------------------------
+# RZ-12 realize-scope gates (G4 no-erasure, G7 no-test-forks, G9 file-ratchet).
+# Static source checks over the §8 realize scope paths ONLY: they never widen
+# the scan outside that scope (the ratchet precedent). Each is watched failing
+# on a deliberate violation; the negative demonstrations are the deliverable
+# (a gate that has never failed is indistinguishable from one that cannot).
+# ---------------------------------------------------------------------------
+REALIZE_SCOPE_FILES = [
+    'truck123d/src/realize/',
+    'truck123d/src/csg/',
+    'truck123d/src/observe/',
+    'truck123d/src/python.rs',
+]
+REALIZE_SCOPE_BOOL = [
+    'vendor/truck/truck-shapeops/src/boolean/nary.rs',
+    'vendor/truck/truck-shapeops/src/boolean/contact.rs',
+    'vendor/truck/truck-shapeops/src/boolean/nsplit.rs',
+    'vendor/truck/truck-shapeops/src/boolean/nclassify.rs',
+    'vendor/truck/truck-shapeops/src/boolean/select.rs',
+    'vendor/truck/truck-shapeops/src/boolean/nassemble.rs',
+    'vendor/truck/truck-shapeops/src/boolean/checks.rs',
+]
+G9_SCOPE = REALIZE_SCOPE_FILES + ['truck123d/src/bd_bridge.rs'] + REALIZE_SCOPE_BOOL
+G9_NEW_FILE_CAP = 1500
+# G6 declines the wildcard lint in the same realize/csg/observe/nary modules
+# that carry `#![deny(clippy::wildcard_enum_match_arm)]`.
+G6_SCOPE = REALIZE_SCOPE_FILES + REALIZE_SCOPE_BOOL
+# G7 scope is the realize/csg/observe modules only (python.rs legitimately uses
+# cfg(not(test)) for the module-tree harness compatibility).
+G7_SCOPE = [p for p in REALIZE_SCOPE_FILES if not p.endswith('python.rs')]
+
+# `map_err(|_|` (discard the cause) or `.ok()?` (discard the refusal) on a
+# `Result<_, Cause|Refusal>` erases the typed evidence the program exists to
+# preserve (E-R2: causes chain, never replace).
+_ERASURE_RE = re.compile(r'map_err\s*\(\s*\|_\||\.ok\(\)\s*\?')
+
+
+def iter_scope_files(wt, entries):
+    for entry in entries:
+        p = wt / entry
+        if p.is_dir():
+            for f in sorted(p.rglob('*.rs')):
+                yield f
+        elif p.is_file():
+            yield p
+
+
+def rel_of(wt, p):
+    try:
+        return p.relative_to(wt).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def gate_g4_no_erasure(v):
+    findings, checked = [], 0
+    for p in iter_scope_files(v.wt, REALIZE_SCOPE_FILES + REALIZE_SCOPE_BOOL):
+        text = p.read_text(encoding='utf-8', errors='replace')
+        checked += 1
+        for i, line in enumerate(text.splitlines(), 1):
+            code = line.split('//', 1)[0] if '//' in line else line
+            if _ERASURE_RE.search(code):
+                findings.append(f"{rel_of(v.wt, p)}:{i}")
+    if findings:
+        v.add_gate('G4 no-erasure', 'FAIL',
+                   "erased a Cause/Refusal (map_err(|_| / .ok()?): " + ', '.join(findings[:6]),
+                   code='ERASURE')
+    else:
+        v.add_gate('G4 no-erasure', 'PASS',
+                   f'no cause/refusal erasure in {checked} realize-scope file(s)')
+
+
+def gate_g7_no_test_forks(v):
+    findings, checked = [], 0
+    for p in iter_scope_files(v.wt, G7_SCOPE):
+        lines = p.read_text(encoding='utf-8', errors='replace').splitlines()
+        checked += 1
+        for i, line in enumerate(lines):
+            if line.strip() not in ('#[cfg(test)]', '#[cfg(not(test))]'):
+                continue
+            j = i + 1
+            while j < len(lines) and (lines[j].strip() == ''
+                                      or lines[j].strip().startswith('#[')):
+                j += 1
+            target = lines[j].strip() if j < len(lines) else ''
+            # A `#[cfg(test)] mod tests` helper is a test module, not a
+            # production item forked by configuration; only a cfg on a
+            # fn/struct/impl/const item is a fork.
+            if not target.startswith('mod '):
+                findings.append(f"{rel_of(v.wt, p)}:{i + 1} on {target[:50]!r}")
+    if findings:
+        v.add_gate('G7 no-test-forks', 'FAIL',
+                   'cfg(test)/cfg(not(test)) forks a production item: ' + ', '.join(findings[:6]),
+                   code='TEST_FORK')
+    else:
+        v.add_gate('G7 no-test-forks', 'PASS',
+                   f'no production cfg(test)/cfg(not(test)) fork in {checked} realize-scope file(s)')
+
+
+# G6 source-check fallback, for the ONE pattern the clippy lint misses.
+#
+# `clippy::wildcard_enum_match_arm` (denied in the realize/csg/observe/nary
+# modules) catches a plain `_` arm over an enum — verified 2026-10-14 on
+# truck-shapeops: `match r { Inner::A => .., _ => .. }` is a hard error. It
+# does NOT catch a BINDING catch-all nested inside a `Result` match:
+# `match result { Ok(()) => .., Err(Inner::A) => .., Err(binding) => .. }`
+# compiled clean (evidence: RZ-12 RESULT). That binding arm is exactly the
+# §9.7 volume-leak shape (`Err(BudgetExhausted) => .., Err(stage) => ..`), so
+# this source check fires when a lowercase-binding `Err(ident) =>` arm follows
+# a specific `Err(Variant)`/`Err(Path::Variant)` arm in the same window.
+_NESTED_ERR_ARM = re.compile(r'\bErr\s*\(\s*[a-z_][A-Za-z0-9_]*\s*\)\s*=>')
+_SPECIFIC_ERR_ARM = re.compile(
+    r'\bErr\s*\(\s*(?:[A-Z][A-Za-z0-9_]*|(?:[A-Za-z_][A-Za-z0-9_]*::)+[A-Za-z][A-Za-z0-9_]*)')
+
+
+def gate_g6_no_catch_all(v):
+    findings, checked = [], 0
+    for p in iter_scope_files(v.wt, G6_SCOPE):
+        lines = p.read_text(encoding='utf-8', errors='replace').splitlines()
+        checked += 1
+        for i, line in enumerate(lines):
+            if not _NESTED_ERR_ARM.search(line):
+                continue
+            window = lines[max(0, i - 40):i]
+            if any(_SPECIFIC_ERR_ARM.search(w) for w in window):
+                findings.append(f"{rel_of(v.wt, p)}:{i + 1}")
+    if findings:
+        v.add_gate('G6 no-catch-all', 'FAIL',
+                   'binding catch-all Err arm after specific Err arms: ' + ', '.join(findings[:6]),
+                   code='CATCH_ALL_ARM')
+    else:
+        v.add_gate('G6 no-catch-all', 'PASS',
+                   f'no nested Result binding catch-all in {checked} realize-scope file(s); '
+                   'clippy wildcard_enum_match_arm denied in the same modules')
+
+
+def gate_g9_file_ratchet(v):
+    ratchet = REPO_ROOT / 'loop' / 'file_ratchet.json'
+    if not ratchet.is_file():
+        v.add_gate('G9 file-ratchet', 'SKIP', 'no loop/file_ratchet.json baseline')
+        return
+    try:
+        baseline = json.loads(ratchet.read_text(encoding='utf-8')).get('files', {})
+    except (json.JSONDecodeError, OSError) as exc:
+        v.add_gate('G9 file-ratchet', 'FAIL', f'file_ratchet.json unreadable: {exc}',
+                   code='RATCHET_BAD')
+        return
+    problems = []
+    for rel, limit in sorted(baseline.items()):
+        p = v.wt / rel
+        if not p.is_file():
+            continue
+        n = len(p.read_text(encoding='utf-8', errors='replace').splitlines())
+        if n > limit:
+            problems.append(f'{rel}: {limit} -> {n} (grew)')
+    for p in iter_scope_files(v.wt, G9_SCOPE):
+        rel = rel_of(v.wt, p)
+        if rel in baseline:
+            continue
+        n = len(p.read_text(encoding='utf-8', errors='replace').splitlines())
+        if n > G9_NEW_FILE_CAP:
+            problems.append(f'{rel}: new file {n} > {G9_NEW_FILE_CAP}')
+    if problems:
+        v.add_gate('G9 file-ratchet', 'FAIL',
+                   '; '.join(problems[:6]), code='RATCHET')
+    else:
+        v.add_gate('G9 file-ratchet', 'PASS',
+                   f'{len(baseline)} baselined file(s) did not grow; '
+                   f'new scoped files <= {G9_NEW_FILE_CAP}')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--slot', type=int, required=True)
@@ -796,7 +967,7 @@ def main():
     only_gates = None
     if args.only:
         only_gates = set(g.strip().upper() for g in args.only.split(',') if g.strip())
-        valid_ids = {f'V{n}' for n in range(1, 10)}
+        valid_ids = {f'V{n}' for n in range(1, 10)} | {'G4', 'G6', 'G7', 'G9'}
         unknown = only_gates - valid_ids
         if unknown:
             sys.exit(f"--only names unknown gate id(s): {', '.join(sorted(unknown))} (valid: {', '.join(sorted(valid_ids))})")
@@ -1018,6 +1189,27 @@ def main():
         v.failed_early = True
     else:
         v.add_gate('V1 scope', 'PASS', f"{len(changed)} changed file(s), all within write_allow")
+
+    # -----------------------------------------------------------------------
+    # RZ-12 realize-scope gates (G4/G7/G9). Static source checks over the §8
+    # realize scope paths; cheap, so they run before the cargo gates.
+    # -----------------------------------------------------------------------
+    if not gate_wanted('G4'):
+        skip_not_requested('G4 no-erasure')
+    else:
+        gate_g4_no_erasure(v)
+    if not gate_wanted('G7'):
+        skip_not_requested('G7 no-test-forks')
+    else:
+        gate_g7_no_test_forks(v)
+    if not gate_wanted('G9'):
+        skip_not_requested('G9 file-ratchet')
+    else:
+        gate_g9_file_ratchet(v)
+    if not gate_wanted('G6'):
+        skip_not_requested('G6 no-catch-all')
+    else:
+        gate_g6_no_catch_all(v)
 
     # -----------------------------------------------------------------------
     # V10 survey shape — the acceptance gate for `class: survey`.
