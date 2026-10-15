@@ -185,6 +185,12 @@ sufficient?
 
 ## D4 — Extension of the failure taxonomy by six kinds
 
+> **RESOLVED by the owner 2026-10-15 — approved.** The six §6.3 refusal-kind
+> amendments are IN: RZ-10b flips READY and dispatches with Wave 2. This
+> also unblocks the NotBuilt RefusalKind the skeleton stubs currently carry
+> as a local carrier (RZ-11/RZ-12 recorded adaptation).
+
+
 **Question.** Failures are typed values carrying (stage, input identity, a
 *justification strength* ("backing"), and a closed-vocabulary *kind*).
 Backings: **Disproven** (a property provably fails; witness attached),
