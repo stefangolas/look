@@ -1,4 +1,4 @@
-#![deny(clippy::unwrap_used)]
+﻿#![deny(clippy::unwrap_used)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
 //! R2–R6: the n-ary Boolean realization core (`loop/assembly/realize.yaml`).
@@ -22,6 +22,11 @@ use super::nassemble::nary_assemble;
 use super::nclassify::nary_classify;
 use super::nsplit::nary_split;
 use super::select::nary_select;
+// INTEGRATION AMENDMENT (orchestrator, 2026-10-15, recorded in STATE): the
+// R5 seam types are RZ-23's real definitions in the select module; the
+// RZ-12 skeleton witnesses were duplicates and are deleted. Re-exported
+// here so the stage files' use-super-nary type paths resolve unchanged.
+pub use super::select::{Fragments, Selected, Signatures};
 
 /// The honest `NotBuilt` cause of an unbuilt stage (RZ-12 skeleton). The map
 /// link that owns the input class rides `evidence.residual`; the backing is
@@ -81,63 +86,6 @@ impl Contacts {
     }
 }
 
-/// The R3 split output: the arrangement fragments partitioning every face.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Fragments {
-    witness: u64,
-}
-
-impl Fragments {
-    /// The producer-only constructor (R3 `nary_split`).
-    #[doc(hidden)]
-    pub const fn from_witness(witness: u64) -> Self {
-        Self { witness }
-    }
-
-    /// The opaque witness (read-only).
-    pub const fn witness(&self) -> u64 {
-        self.witness
-    }
-}
-
-/// The R4 classify output: one side signature per 2-cell.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Signatures {
-    witness: u64,
-}
-
-impl Signatures {
-    /// The producer-only constructor (R4 `nary_classify`).
-    #[doc(hidden)]
-    pub const fn from_witness(witness: u64) -> Self {
-        Self { witness }
-    }
-
-    /// The opaque witness (read-only).
-    pub const fn witness(&self) -> u64 {
-        self.witness
-    }
-}
-
-/// The R5 select output: the fragments kept by the one selection rule (T2).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Selected {
-    witness: u64,
-}
-
-impl Selected {
-    /// The producer-only constructor (R5 `nary_select`).
-    #[doc(hidden)]
-    pub const fn from_witness(witness: u64) -> Self {
-        Self { witness }
-    }
-
-    /// The opaque witness (read-only).
-    pub const fn witness(&self) -> u64 {
-        self.witness
-    }
-}
-
 /// The R6 assembly output: a closed, manifold, oriented result solid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Realized {
@@ -165,6 +113,6 @@ pub fn realize_nary(f: &BoolFn, leaves: &[LeafSolid]) -> Result<Realized, Cause>
     let contacts = nary_contact(leaves)?;
     let fragments = nary_split(leaves, &contacts)?;
     let signatures = nary_classify(&fragments, leaves)?;
-    let selected = nary_select(f, &fragments, &signatures)?;
+    let selected = nary_select(f, &fragments, &signatures);
     nary_assemble(&fragments, &selected)
 }
