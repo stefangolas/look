@@ -1,6 +1,32 @@
 # Autobuild loop - STATE
 
 
+**OVERNIGHT POSTURE 2026-10-15 ~20:00 (owner-directed: overnight loop ON).**
+HEAD 74ff2072 on integration/kernel-bg. Machinery: cargoq UP (pid 22184);
+heartbeat UP (pid 23652); **watchdog UP for the night** (pid 28224 — first
+overnight run; 20-min stagnation rule kills wedged workers, archives, redispatches,
+MAX 3 restarts per slot/packet; never touches finished workers); operator OFF.
+
+**Wave 2 in flight:** RZ-20 (slot 3), RZ-22a (slot 5), RZ-25 (slot 6)
+RUNNING/WAITING_CARGO; RZ-32 queued behind a slot; **RZ-10b FINISHED DONE**
+(worker commit 09a44191, realize::RefusalKind 25→31, the six 6.3 kinds with
+backings) — MERGED into integration; its landing battery is running via WMI
+(loop/rz10b_landing_checks.log, verdict file loop/rz10b_landing_verdict.txt);
+flip on PASS is MORNING bookkeeping (adjudication is never the watchdog's).
+**RZ-21 STOPPED CORRECTLY** (zero work): its write_allow omitted bd_bridge.rs
+(the RDR-MONO-1 class) — packet + registry widened by one line (50350e89,
+74ff2072), heartbeat redispatches it when a slot frees.
+
+**MORNING CHAIN:** (1) check RZ-10b verdict → flip DONE (ledger row: the six
+kinds retire the skeleton's NotBuilt local-carrier adaptation; RZ-12's
+amendment note can be retired); (2) adjudicate + land RZ-20/22a/25/32 in
+dependency order (same transactional flow; combined battery); (3) RZ-22d
+releases when RZ-22a is DONE; (4) RZ-21 redispatch adjudication. MONO-TUB-
+CLOSURE (D5) is recorded in the decisions doc but the PACKET is still
+UNAUTHORED — author before RZ-22d lands so the loft leaf designs against the
+closed fixture. Watch: commit-headroom (pagefile decision still pending);
+target-shared regrowth (trim incrementals at the wave boundary).
+
 **SESSION 2026-10-15 afternoon (Gen 1→3 of the critical path landed).**
 HEAD 49624025 on integration/kernel-bg. Machinery: cargoq UP (pid 22184);
 heartbeat UP (pid 23652); watchdog+operator OFF.
