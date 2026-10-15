@@ -1,6 +1,48 @@
 # Autobuild loop - STATE
 
 
+**SESSION 2026-10-15 afternoon (Gen 1→3 of the critical path landed).**
+HEAD 49624025 on integration/kernel-bg. Machinery: cargoq UP (pid 22184);
+heartbeat UP (pid 23652); watchdog+operator OFF.
+
+- **RZ-11, RZ-12, RZ-23 ALL LANDED + FLIPPED DONE** (merges 94a054a1,
+  8e28ec41, 63a4126a; flips 71642945/cd8d8018/49624025). The CSG IR + seam
+  types + BoolFn, the walking skeleton with gates G1–G9 (watched failing,
+  incl. a real-data R0 refusal test on the recorded mono skin row), and the
+  T2 nary_select rule with its exhaustive n≤4 property test. Combined
+  battery PASS run3 (all gates exit=0).
+- **WAVE-MODE DEFECT CONFIRMED AND PAID:** RZ-12's skeleton stubbed its own
+  Fragments/Signatures/Selected witnesses; RZ-23 landed real types with the
+  same names — exactly the "two workers designed the same public type" class
+  the shim doctrine exists for. Caught by the composed battery (run1 fail
+  E0308), fixed by recorded integration amendment 1832c57e: select's real
+  types win, re-exported through nary.rs; realize_nary treats nary_select
+  as total (built stages are total; unbuilt stages refuse NotBuilt).
+  LESSON: RZ-30-class packets need the shim discipline BEFORE parallel
+  dispatch; RZ-40's Carrier is the next shared type — freeze its impl set
+  in one packet.
+- **Transactional-landing flow works:** workers deliver uncommitted edits +
+  RESULT; the supervisor commits, write-set gates (check_writeset.py CLI),
+  merges. Three of three landings today used it. Two write_allow defects
+  (realize.yaml; boolean/mod.rs) — packet_lint gap: it does not flag a
+  write_allow missing the packet's own module-decl/map files.
+- **HARNESS TRAP (paid): commit-exhaustion dead-sticks rustc.** The fixed
+  6–12 GB pagefile + desktop apps (Chrome etc.) drove commit headroom to
+  2.4%; the cargoq gate held jobs for 40+ min, then a build that started at
+  10.3% hit exhaustion MID-BUILD and rustc sat at ~0 CPU for 95 min
+  (memory flat, never recovers; the 3h timeout is the only backstop).
+  RECOVERY: free commit (owner closed Chrome; reaped the two finished
+  worker sessions ~1.3 GB), kill the wedged build, re-run — warm cache
+  made run3 12 min. WATCH-FOR: wall-time >> CPU-time with flat RSS at
+  healthy memory = wedged, kill and re-run. DURABLE FIX (owner decision
+  pending): auto-managed or larger pagefile.
+- **Disk incident:** free space hit 6.7 GB (incremental caches regrew to
+  23 GB through five build campaigns; target-shared 37.5 GB). Reclaimed
+  29 GB per the standing recipe (incrementals + stale repo-root target/).
+  Trim incrementals at each wave boundary.
+- **Wave 2 releasing next heartbeat:** RZ-20/21/22a/25/32 (5 packets,
+  cap 4). Next: RZ-22d after 22a; RZ-30 after 22a+23; census v3 with RZ-32.
+
 **OWNER DECISION D3 RESOLVED 2026-10-15 (~10:45).** The legacy verification
 engine (~65k: oracle/membership + atlas) will NOT be preserved as a dev-only
 volume oracle. Verdict: deletion after the V6 validation window; golden
