@@ -34,6 +34,11 @@ pub mod assemble;
 /// seed-ray carriers (standalone; does not touch the live classify path).
 pub mod ray_cert;
 
+/// RZ-11: the n-ary Boolean function and the n-bit side signature
+/// (`BoolFn`/`Expr`/`Signature`), generalizing `BoolOp`/`SideState` past n = 2.
+/// Additive: the legacy two-bit types above are untouched.
+pub mod boolfn;
+
 /// BIE-006-CLASSIFY: the sweep lift/path adapters + windowed sweep output
 /// (the pipeline tie-in that lets a `SpineFrameSweep` face through the funnel).
 mod sweep_lift;

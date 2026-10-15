@@ -44,6 +44,9 @@ mod assembly_emit;
 pub mod atlas;
 mod bd_bridge;
 mod bo020_shim;
+// RZ-11: the CSG intermediate representation and the R0/T4 entry stubs (the
+// CSG realization program's seam types; `loop/assembly/realize.yaml`).
+pub mod csg;
 mod exceptions;
 mod facade;
 mod gil;
@@ -162,4 +165,41 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // refusal rather than a panic.
     let _ = spline_ssi::register_default_spline_ssi_backend();
     Ok(())
+}
+
+/// G3 (RZ-11): the CSG seam types can be named and compared from outside the
+/// `csg` module, but never constructed there — their constructors are
+/// `pub(in crate::csg)`. This module sits outside that scope, so reaching
+/// `NodeId::from_digest` or `Placement::new` here would not compile; the test
+/// exercises only the serde round-trip (the sanctioned comparison path).
+#[cfg(test)]
+mod csg_seam_privacy {
+    #![deny(clippy::unwrap_used)]
+
+    use crate::csg::{NodeId, Placement};
+
+    #[test]
+    fn node_id_is_nameable_and_serde_comparable_without_a_constructor() {
+        let text = "[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]";
+        let a: NodeId = serde_json::from_str(text).expect("a node id deserializes");
+        let b: NodeId = serde_json::from_str(text).expect("a node id deserializes");
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn placement_is_nameable_and_serde_comparable_without_a_constructor() {
+        let value = serde_json::json!({
+            "m": {
+                "rows": [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
+            },
+            "det_sign": 1,
+        });
+        let placement: Placement = serde_json::from_value(value).expect("a placement deserializes");
+        assert_eq!(placement.det_sign(), 1);
+    }
 }
