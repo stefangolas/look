@@ -14,6 +14,12 @@ by definition (the symbol does not exist yet). The pipeline's level is its
 weakest link. Levels are COMPUTED here and nowhere else; no document may
 record a level this script has not printed (ORCHESTRATOR "The assembly map").
 
+`--theorems` (G2) is the theorem-registry gate: for every link with a
+`theorem:` value, exactly one production implementation must carry
+`// @theorem <value>`; for every link with a `check:` value, exactly one
+checker must carry `// @check <value>`. A map `theorem:`/`check:` with a tag
+count != 1 fails (exit 1).
+
 Caveats, printed with the output so no reader can miss them:
   - level 1 matches the symbol's last segment anywhere in the source roots;
     it proves existence, not that the definition lives in the named module.
@@ -25,9 +31,10 @@ Caveats, printed with the output so no reader can miss them:
 Usage:
   python loop/assembly/check.py mono            # one pipeline
   python loop/assembly/check.py --all           # every map in loop/assembly/
+  python loop/assembly/check.py --theorems realize   # G2 theorem registry
 
-Exit codes: 0 = all maps parsed and computed; 1 = usage/parse error.
-A low level is a RESULT, never an error.
+Exit codes: 0 = all maps parsed and computed; 1 = usage/parse error or a
+theorem-registry failure. A low level is a RESULT, never an error.
 """
 import re
 import sys
@@ -161,14 +168,69 @@ def check_pipeline(path, index):
     return m, rows, worst, islands, missing
 
 
+def collect_tag_counts():
+    """(theorem_counts, check_counts): tag value -> occurrences in source roots.
+
+    A `// @theorem T0,T1` line increments `theorem_counts['T0,T1']`; a
+    `// @check check_leaf` line increments `check_counts['check_leaf']`. The
+    scan is textual across the same roots the level index uses.
+    """
+    theorem, check = {}, {}
+    for p in iter_rs_files():
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for m in re.finditer(r"@theorem\s+(\S+)", text):
+            theorem[m.group(1)] = theorem.get(m.group(1), 0) + 1
+        for m in re.finditer(r"@check\s+(\S+)", text):
+            check[m.group(1)] = check.get(m.group(1), 0) + 1
+    return theorem, check
+
+
+def check_theorems(names):
+    """G2: exactly one `@theorem`/`@check` tag per map entry that declares one."""
+    theorem, check = collect_tag_counts()
+    ok = True
+    for name in names:
+        path = MAPS / f"{name}.yaml"
+        if not path.exists():
+            print(f"ERROR: no map at {path}")
+            return 1
+        m = yaml.safe_load(path.read_text(encoding="utf-8"))
+        print(f"\n=== theorem registry: {m.get('pipeline', name)} ===")
+        for link in m.get("links", []):
+            for field, counts, kind in (
+                ("theorem", theorem, "@theorem"),
+                ("check", check, "@check"),
+            ):
+                value = link.get(field)
+                if value is None:
+                    continue
+                seen = counts.get(value, 0)
+                mark = "OK" if seen == 1 else "FAIL"
+                if seen != 1:
+                    ok = False
+                print(f"  {link['id']:<22} {kind} {value:<28} count {seen}  {mark}")
+    if ok:
+        print("theorem registry: every map theorem/check resolves exactly once")
+    else:
+        print("theorem registry: FAILED (a tag count != 1)")
+    return 0 if ok else 1
+
+
 def main():
-    args = sys.argv[1:]
-    if not args:
+    argv = sys.argv[1:]
+    theories = "--theorems" in argv
+    argv = [a for a in argv if a != "--theorems"]
+    if not argv:
         print(__doc__)
         return 1
     names = (
-        [p.stem for p in sorted(MAPS.glob("*.yaml"))] if args[0] == "--all" else [args[0]]
+        [p.stem for p in sorted(MAPS.glob("*.yaml"))] if argv[0] == "--all" else [argv[0]]
     )
+    if theories:
+        return check_theorems(names)
     index = build_index(iter_rs_files())
     print(f"checker: static index over {sum(len(v) for v in index.values())} definitions")
     for name in names:

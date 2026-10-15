@@ -132,6 +132,11 @@ def install_truck_alias():
 # The native geometry bridge (set by install_truck_alias).
 _T123D = None
 
+# RZ-12: the CSG-realization door flag. `LOOK_REALIZE=1` routes the door's
+# facts/mesh queries to the realize entry (`truck123d.bd_realize`); unset (or
+# any other value) keeps the landed legacy path byte-identical.
+_REALIZE = os.environ.get("LOOK_REALIZE", "") not in ("", "0")
+
 
 # ---------------------------------------------------------------------------
 # FHC-G7: self-describing refusal records.
@@ -253,9 +258,26 @@ def _augment_refusal(exc, verb=None, carrier=None, phase=None, via=None):
     return exc
 
 
+def _kernel_realize(node, verb=None, carrier=None, phase=None, via=None):
+    """Calls the realize entry (`truck123d.bd_realize`) and threads the refusal
+    metadata onto a typed refusal before re-raising. Reached only under
+    `LOOK_REALIZE=1`; the unset door never routes here (byte-identical)."""
+    try:
+        return _T123D.bd_realize(json.dumps(node))
+    except BaseException as exc:
+        if type(exc).__name__ in ("Refused", "Unresolved"):
+            _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
+        raise
+
+
 def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
     """Calls the native facts entry and threads the refusal metadata onto a
-    typed refusal before re-raising. A successful call is unchanged."""
+    typed refusal before re-raising. A successful call is unchanged.
+
+    RZ-12: under `LOOK_REALIZE=1` the query routes to the realize entry
+    (`bd_realize`); unset keeps the landed `bd_facts` path byte-identical."""
+    if _REALIZE:
+        return _kernel_realize(node, verb=verb, carrier=carrier, phase=phase, via=via)
     try:
         return _T123D.bd_facts(json.dumps(node))
     except BaseException as exc:
@@ -4823,6 +4845,8 @@ def _close(direction, target):
 def export_stl(part, path, tolerance=None, angular_tolerance=None, **kwargs):
     """build123d ``export_stl(shape, path)``: the kernel executor writes the
     deterministic triangle soup of the submitted construction tree."""
+    if _REALIZE:
+        _kernel_realize(part._node())
     result = json.loads(_T123D.bd_stl(json.dumps(part._node()), str(path)))
     return result["triangles"]
 
@@ -5413,6 +5437,8 @@ def _truck_export_stl(obj, stl_path: str, deflection=None) -> None:
     executor (the truck regime's deterministic tessellation). `deflection`
     of None keeps the landed fixed-resolution deterministic fingerprint
     mesh bit-for-bit; a float requests chord-deflection-driven density."""
+    if _REALIZE:
+        _kernel_realize(obj._node())
     _T123D.bd_stl(json.dumps(obj._node()), str(stl_path), deflection)
 
 
@@ -5422,6 +5448,8 @@ def _truck_export_glb(obj, glb_path: str, deflection=None) -> None:
     artifact. Ships at 0.4 mm deflection (the public demo density); pass
     --deflection explicitly to override. The certification artifact stays
     the STL path, which still defaults to the dense deterministic rule."""
+    if _REALIZE:
+        _kernel_realize(obj._node())
     _T123D.bd_glb(json.dumps(obj._node()), str(glb_path), 0.4 if deflection is None else deflection)
 
 

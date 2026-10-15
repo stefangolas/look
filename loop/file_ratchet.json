@@ -1,0 +1,11 @@
+{
+  "_doc": "RZ-12 G9 file ratchet. Baselines the realize-program scope files as they stand at RZ-12's landing. A baselined file may never grow; a scoped file not listed here is NEW and must stay <= 1500 lines. Counted by loop/verify.py's G9 gate. Never raise an entry by hand to pass: shrink the file or split it.",
+  "cap_new_file": 1500,
+  "files": {
+    "truck123d/src/bd_bridge.rs": 10307,
+    "truck123d/src/python.rs": 299,
+    "truck123d/src/csg/mod.rs": 106,
+    "truck123d/src/csg/ir.rs": 199,
+    "truck123d/src/csg/id.rs": 56
+  }
+}

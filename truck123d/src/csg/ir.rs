@@ -1,4 +1,5 @@
 #![deny(clippy::unwrap_used)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 //! The CSG intermediate representation (spec §3): the normalized tree, its
 //! leaf recipes and their folded placements.

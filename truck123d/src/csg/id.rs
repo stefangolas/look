@@ -1,4 +1,5 @@
 #![deny(clippy::unwrap_used)]
+#![deny(clippy::wildcard_enum_match_arm)]
 
 //! Content-addressed node identity (spec §3, normalization rule N5).
 //!
