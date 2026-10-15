@@ -1,6 +1,16 @@
 # Autobuild loop - STATE
 
 
+**OWNER DECISION D3 RESOLVED 2026-10-15 (~10:45).** The legacy verification
+engine (~65k: oracle/membership + atlas) will NOT be preserved as a dev-only
+volume oracle. Verdict: deletion after the V6 validation window; golden
+volumes of existing parts are banked during the window (computed by L) as
+row/leaf fixtures; post-deletion referees = banked goldens + V1 point-sampling
++ V2 laws. Recorded in docs/CSG_REALIZATION_OWNER_DECISIONS.md (D3), the spec
+(§12 O3, §8.1 disposition, §9 V6 scope) and the RZ-54 registry note.
+Remaining owner-pending: D1/D4 verdicts, the mono tub floor-chord fix, the
+markdown archive.
+
 **HANDOFF 2026-10-15 ~09:30.** Read this, then loop/ORCHESTRATOR.md, then
 `python loop/slot_status.py`. HEAD: 5e9844c2 on integration/kernel-bg.
 Machinery: cargoq server UP (fresh, patched env-forwarding code; verify port

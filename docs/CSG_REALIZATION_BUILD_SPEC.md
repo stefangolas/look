@@ -1,4 +1,4 @@
-# CSG realization build spec — one path from recorded tree to certified solid
+﻿# CSG realization build spec — one path from recorded tree to certified solid
 
 *Drafted 2026-10-14 at HEAD `1ffd247c` (integration/kernel-bg). Status:
 **PROPOSED — needs the owner decisions in §12 before any packet dispatches.**
@@ -387,7 +387,7 @@ then expressed as `realize_nary` with n = 2 (T5).
 | Disposition | Files (lines) |
 |---|---|
 | **Deleted** (RZ-51x) | facts walk + estimators + fuse/chain routing in `bd_bridge.rs` (`facts_boolean_bracket`, `tree_boolean_bracket`, `*_budget_bracket`, `boolean_fold_volume`, `fuse_nary`, `boolean_chain`, `materialize_fuse_base`, `resolve_fuse_base`, `dispatch_boolean`, …); duplicate walks in `bd_bridge/mesh.rs` (2.5k); `probe_tub.rs` (2.5k); `stitch.rs` (0.4k, replaced by R1); `*_diag` emitters superseded by `stage_run` records; 4 of 5 selection-rule copies |
-| **Moved whole, not split** | `mod membership` (24k) → `truck123d/src/oracle/membership.rs` (RZ-01), later a dev-only crate (RZ-54); `src/atlas/*` (41k) likewise |
+| **Moved whole, then DELETED** | `mod membership` (24k) → `truck123d/src/oracle/membership.rs` (RZ-01); `src/atlas/*` (41k) likewise — both DELETED by RZ-54 after the V6 validation window (owner D3 2026-10-15: no dev-only volume oracle; golden volumes of existing parts banked during the window) |
 | **Restructured by stage** | `shapeops/boolean/{split,classify,assemble}.rs` (11k) → §8 files as the n-ary path replaces them; the winning SSI engine's files (RZ-42) |
 | **Split** | `door.py` (5.7k) → `door/api.py` (build123d look-alike), `door/record.py` (op recording), `door/kernel.py` (kernel calls, refusal namespace) (RZ-55) |
 | **Untouched** (ratchet only) | `meshalgo/tessellation/triangulation.rs` (17k), STEP import, `truck-certified/formal/*`, `truck-evidence/fid/*`, renderer |
@@ -403,7 +403,7 @@ then expressed as `realize_nary` with n = 2 (T5).
 | V3 | Stage checkers on every real-row execution under `LOOK_TRACE`; map level 4 := checker passes on the real row | `stage_run` |
 | V4 | Refusal ⇒ fixture: `stage_run` with `LOOK_FIXTURE_DUMP=<dir>` serializes the failing stage's input to `<dir>/<stage>/<NodeId>.json`; a generated test loads it and asserts the stage passes | RZ-12 |
 | V5 | Census determinism incl. refused runs (G11) | RZ-32 |
-| V6 | Cross-engine volume: the membership funnel's certified volume interval MUST intersect `Facts.volume` on every constructed row while the funnel exists | RZ-50 |
+| V6 | Cross-engine volume: the membership funnel's certified volume interval MUST intersect `Facts.volume` on every constructed row — runs only while the funnel exists (RZ-50 → RZ-54; owner D3 2026-10-15 resolves the endgame as deletion, golden volumes banked during the window) | RZ-50 |
 
 ---
 
@@ -568,7 +568,7 @@ mono surfaces — new mathematics, not budgetable in lines).
   rewrites `Op` over a `Compound` to `Op` over its members with `Or`.
 - **O2** Approve the in-session scope for Wave 1, RZ-22d, RZ-30, RZ-31, RZ-40
   (paths in §8).
-- **O3** Volume engine endgame: dev-only oracle crate (proposed) or deletion.
+- **O3** Volume engine endgame: **RESOLVED by the owner 2026-10-15 (D3): deletion after the V6 validation window; no dev-only oracle.** Golden volumes of existing parts are banked during the window (docs/CSG_REALIZATION_OWNER_DECISIONS.md, D3).
 - **O4** Approve the §17 amendments in §6.3 and the `NotBuilt` backing.
 - **O5** Supersede the booked queue items this replaces: RDR-MONO-1 (→ RZ-00,
   RZ-21, RZ-12 records), M4-VOCAB / M5-TREE (→ RZ-10 / RZ-11), M6 (→ RZ-01),

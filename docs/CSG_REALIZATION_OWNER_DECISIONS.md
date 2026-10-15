@@ -1,4 +1,4 @@
-# CSG realization refactor — four owner decisions, stated formally
+﻿# CSG realization refactor — four owner decisions, stated formally
 
 *2026-10-14. Audience: an adjudication agent with **no** knowledge of this
 codebase. Every domain term is defined in §0. Each decision states the
@@ -138,6 +138,19 @@ while preserving auditability?
 ---
 
 ## D3 — Disposition of the legacy verification engine
+
+> **RESOLVED by the owner 2026-10-15 — do not re-adjudicate.** Verdict:
+> **(b) delete after validation — and do NOT preserve L as a dev-only
+> oracle.** The owner's reasoning, recorded verbatim in substance: 60k+
+> LOC should not be carried as a volume oracle; instead **calculate the
+> volumes of existing parts once and hold onto those** (banked golden
+> volumes per row/leaf fixture, computed by L during the V6 validation
+> window), or use a different oracle. Disposition: RZ-54 DELETES
+> oracle/ + atlas after the window. Post-deletion referees for
+> Facts.volume: (1) the banked golden volumes, (2) the V1 point-sampling
+> oracle, (3) the V2 law tests (incl. inclusion-exclusion on certified
+> intervals). V6 cross-check applies only while the funnel exists (RZ-50
+> through RZ-54).
 
 **Question.** After the refactor's pipeline computes measurements itself,
 what happens to the legacy engine L — an independent, certified, flux-based
