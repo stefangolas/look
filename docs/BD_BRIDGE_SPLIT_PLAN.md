@@ -1,5 +1,7 @@
 # bd_bridge split plan — the module decomposition and its sequencing
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 *Authored 2026-10-12 from the full structural audit (line-range evidence
 throughout; all anchors verified at the then-HEAD). Prerequisite:
 BO-068's dead-code removal lands FIRST so the modules move less.

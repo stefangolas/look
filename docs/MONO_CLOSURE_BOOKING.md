@@ -1,5 +1,7 @@
 # MONO-CLOSURE — program booking (2026-09-10)
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Owner directive: close the gap on the machinery that generates the monocoque.
 The row-closure composition (row x carrier x status) is the booking evidence;
 this document is the program's spine.

@@ -1,5 +1,7 @@
 # A4S2 External Theory Problems — Solution Set (external agent, adjudicated)
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Provenance: solved by an external agent with no codebase access, against
 `docs/A4S2_EXTERNAL_THEORY_PROBLEMS.md` (2026-09-26). Adjudicated by the
 orchestrator 2026-09-26: **ACCEPTED** — all load-bearing proofs hand-checked

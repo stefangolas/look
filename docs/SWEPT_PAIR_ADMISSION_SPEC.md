@@ -1,5 +1,7 @@
 # Swept-pair admission — theory spec for the census-measured gap
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status:** authored 2026-09-08 by the orchestrator, directly against the
 PB-011C census RESULT (`loop/results/PB-011C-TTC-PARITY-CHURN.json`) and the
 F1 machinery survey (`loop/results/F1-MACHINERY-AUDIT.SURVEY.json`, 86 rows,

@@ -1,5 +1,7 @@
 # Certified-kernel interleave build spec — census / shim / Phase-2 wave
 
+> **Historical — earlier kernel program (2026-10-14 markdown audit).** This program is finished or superseded; `loop/ORCHESTRATOR.md` "The current program" names the active one (`docs/CSG_REALIZATION_BUILD_SPEC.md`). Keep it as the record. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Owner-authored 2026-09-01 (session 49), per the delegation recorded in
 `docs/CERTIFIED_PHASE2_BOOKING.md` amendment (fourth input gate): "the
 interleave of the census, DISPATCH-2, the recognizer family, and Phase 2

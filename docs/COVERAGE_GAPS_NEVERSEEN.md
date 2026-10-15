@@ -1,5 +1,7 @@
 # The never-seen coverage inventory — what we don't know, persisted
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 *Written 2026-10-06 (session 71, HEAD `b5ba03c8`). Source: the
 CARRIER_COVERAGE_MATRIX.md §1b/§3 audit crossed with the session-70
 corpus map (54/54 rows, every observed refusal class named). This file

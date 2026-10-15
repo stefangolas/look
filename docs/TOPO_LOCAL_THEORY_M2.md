@@ -1,5 +1,7 @@
 # TOPO-LOCAL THEORY ADDENDUM — M2: Certified Rational Face Flux
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Adjudicated 2026-09-22 (orchestrator review: §6, §3, §4, §9, §11, §12, §18,
 §19 spot-checked; two binding implementation notes recorded below). Companion
 to docs/TOPO_LOCAL_THEORY.md (T1-T4). Theorem and lemma numbers below are

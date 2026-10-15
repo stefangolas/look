@@ -1,5 +1,7 @@
 # TOPO-LOCAL Theory — Certified Contact Classification: Theorems T1–T4
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Companion to `docs/TOPO_LOCAL_SPEC.md`. Proved 2026-09-22. All four
 design-class theorems are proved below; T3 and T4 under hypotheses that differ
 from the original problem statements. Each proof is paired with the cheapest

@@ -1,5 +1,7 @@
 # Recursive Certified Gate — Specification of Record
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Owner-authored 2026-09-23 (base spec + Addendum A, consolidated). Amends nothing;
 supersedes no landed certificate format. The implementation packets are
 `TOPO-GATE-0-FACE-COMPLETE` (A3′ face outcomes) and `TOPO-GATE-1` (the gate).

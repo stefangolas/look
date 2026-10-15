@@ -1,5 +1,7 @@
 # Certified Flux Calculus — integration map into the existing codebase
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 2026-09-13, orchestrator session. Companion to `docs/BOOLEAN_MACHINERY_THEORY_GAP.md`
 and `docs/BOOLEAN_MACHINERY_THEORY_GAP.md`'s successor theory document (the
 owner's "Certified Flux Calculus" proposal, which supersedes G1's inline T1–T6

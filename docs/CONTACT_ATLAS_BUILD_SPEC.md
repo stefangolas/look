@@ -1,5 +1,7 @@
 # Contact-Atlas Build Spec (admission layer, structural program)
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status:** proposed program, written 2026-09-25. Root theory: the
 owner-authored *Certified Contact-Atlas Admission Solver*, archived verbatim
 at [`CONTACT_ATLAS_ADMISSION_THEORY.md`](CONTACT_ATLAS_ADMISSION_THEORY.md)

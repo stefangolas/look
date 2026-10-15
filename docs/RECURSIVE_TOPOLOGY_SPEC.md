@@ -1,5 +1,7 @@
 # Certified Topology of Patch–Patch Intersection Curves
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Theory packet: claims, proofs of correctness, and complexity.
 
 Status: **draft for owner review** (owner-authored 2026-09-23; committed by the

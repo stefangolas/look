@@ -1,5 +1,7 @@
 # Certified Construction Theory
 
+> **Theory of record (2026-10-14 markdown audit).** Code comments cite this document for its definitions, theorems and proofs, and those stay authoritative where they are cited. Its program framing, packet plan and status lines are historical; the active program is `docs/CSG_REALIZATION_BUILD_SPEC.md`. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status:** theory spec, unified. Supersedes and replaces the previous
 "Certified Loft and Shell — Theory Specification" (v2) in this file; that v2
 content is deleted, and no amendment document accompanies this one. The

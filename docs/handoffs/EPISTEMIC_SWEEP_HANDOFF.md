@@ -1,5 +1,7 @@
 # EPISTEMIC SWEEP — P1 spline-domain regression cluster + pending #33016
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Date:** 2026-08-09
 **truck-fork:** `472bfd34` (pushed) — no changes this packet.
 **look HEAD:** `ac201c7` (pins truck `472bfd34`), override re-commented. This

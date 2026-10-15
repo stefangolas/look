@@ -1,5 +1,7 @@
 # Certified-kernel Phase 2 booking — class 2 generic (certified SSI branch tracing)
 
+> **Historical — earlier kernel program (2026-10-14 markdown audit).** This program is finished or superseded; `loop/ORCHESTRATOR.md` "The current program" names the active one (`docs/CSG_REALIZATION_BUILD_SPEC.md`). Keep it as the record. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Authority.** `CERTIFIED-KERNEL-PLAN.md` §2 class 2 and §3 Phase 2; the
 unified mapping is `docs/CERTIFICATE_MAPPING.md` section C row 3 (branch
 output is a `Certified<…>` result type in `truck-certified`, never

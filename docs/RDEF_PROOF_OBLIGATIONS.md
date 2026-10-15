@@ -1,5 +1,7 @@
 # Proof obligations: certified boolean volume for tangentially contacting spline patches
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Purpose.** A self-contained formal problem statement for a prover
 (frontier model or human). The task: discharge the proof obligations
 O1-O8 below. Each is stated with explicit hypotheses, conclusion, and

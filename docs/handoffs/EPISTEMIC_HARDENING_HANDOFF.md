@@ -1,5 +1,7 @@
 # EPISTEMIC HARDENING HANDOFF — P1 sampling domain, P2 ambiguity demotion, certified sphere period
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Date:** 2026-08-09
 **truck-fork HEAD:** `7f8e4890` (pushed to `stefangolas/truck`, branch
 `feature/cone-apex-lift-recovery`) — supersedes `d7bb5166` (P3b).

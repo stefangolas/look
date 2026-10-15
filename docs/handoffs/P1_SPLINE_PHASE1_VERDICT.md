@@ -1,5 +1,7 @@
 # P1 SPLINE REGRESSION RECOVERY — PHASE 1 VERDICT (00007667)
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Date:** 2026-08-09
 **truck-fork:** `472bfd34` (unchanged this phase)
 **look HEAD:** `1482e87` + probe examples (untracked in `examples/`)

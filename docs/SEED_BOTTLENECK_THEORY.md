@@ -1,5 +1,7 @@
 ﻿# The Certified-Boolean Admission Pipeline: Formal Theory, Measured Bottleneck, and Fix Program
 
+> **Theory of record (2026-10-14 markdown audit).** Code comments cite this document for its definitions, theorems and proofs, and those stay authoritative where they are cited. Its program framing, packet plan and status lines are historical; the active program is `docs/CSG_REALIZATION_BUILD_SPEC.md`. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Authored 2026-09-27 from four instrumented corpus runs. Self-contained: a
 reader with graduate-level computational geometry, interval analysis, and
 numerical topology needs no codebase context. All numbers are measured on

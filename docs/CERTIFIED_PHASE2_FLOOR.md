@@ -1,5 +1,7 @@
 # Certified Phase-2 floor — the gate measurement (wave W3, FLOOR shape)
 
+> **Historical — earlier kernel program (2026-10-14 markdown audit).** This program is finished or superseded; `loop/ORCHESTRATOR.md` "The current program" names the active one (`docs/CSG_REALIZATION_BUILD_SPEC.md`). Keep it as the record. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Packet.** `BG-CK-P2-RESIDUAL` (Phase-2 implementation wave, member W3), in
 its integration-amendment form: the composed chain landed (W1 `ssi.rs` +
 W2 `ssi_trace.rs`), the single marked integration seam

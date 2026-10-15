@@ -1,5 +1,7 @@
 # Boolean buildout assembly map — the spine for S3→S7 execution
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 *Drafted 2026-10-10 from the four-part integration audit (HEAD `cde13ca3`)
 and the 2026-10-10 read-only review in `loop/STATE.md`. Governing spec:
 `docs/BOOLEAN_CONSTRUCTION_BUILD_SPEC.md` (S0–S9, contracts C1–C4,

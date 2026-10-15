@@ -1,5 +1,7 @@
 # HYPERCAR-CENSUS — first kernel-door contact for every hypercar row
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Mechanical census (the PB-011C protocol applied to the hypercar family): every
 manifest row in the hypercar family that had never seen the kernel door
 (`aero`, `body`, `brakes`, `chassis`, `glazing`, `hinge`, `interior`,

@@ -1,5 +1,7 @@
 # Formal Algorithmic Closure for Constructive B-rep Generation
 
+> **Theory of record (2026-10-14 markdown audit).** Code comments cite this document for its definitions, theorems and proofs, and those stay authoritative where they are cited. Its program framing, packet plan and status lines are historical; the active program is `docs/CSG_REALIZATION_BUILD_SPEC.md`. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 > **Scope.** This is the formal system for *generating* B-reps: Booleans,
 > extrude, revolve, sweep, loft, offset, shell, and fillet. It is the sibling of
 > [`FORMAL_SYSTEM_STEP_INGESTION.md`](FORMAL_SYSTEM_STEP_INGESTION.md), which is

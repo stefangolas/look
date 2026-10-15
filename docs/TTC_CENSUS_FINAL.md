@@ -1,5 +1,7 @@
 # TTC-CENSUS-FINAL — the re-census under the kernel-internal oracle policy (TTC-RECENSUS-F1-R3)
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Re-census of the text-to-cad corpus under the **ORACLE POLICY CHANGE**
 (`docs/MONO_CLOSURE_BOOKING.md` annex C, commit `4e6694d`). The R2 census
 (`TTC-RECENSUS-F1-R2`) was adjudicated under the retired policy: facts

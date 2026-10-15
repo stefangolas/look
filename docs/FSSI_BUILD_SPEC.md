@@ -1,5 +1,7 @@
 # FSSI build spec — certified SSI topology on the landed funnel
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status:** file authored 2026-09-07 ~8:44 PM in one burst with its packets
 (mtime evidence); its header previously attributed it to session 54 — that
 attribution is unverified and treated as superseded. **Re-verified against

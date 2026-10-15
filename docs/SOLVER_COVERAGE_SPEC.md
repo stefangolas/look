@@ -1,5 +1,7 @@
 # SOLVER COVERAGE SPEC — the semantic proof-state audit (spine, 2026-09-10)
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Owner-approved program (frontier proposal, orchestrator-cut): build a
 symbolic proof-state map of the kernel's solver coverage, so capability work
 is driven by known semantic gaps instead of by whichever corpus model fails

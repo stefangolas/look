@@ -1,5 +1,7 @@
 # NIST #1167/#1169 — PERIODIC-COVER PRODUCTION REALIZATION — HANDOFF
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Date:** 2026-08-11
 **Status:** STAGES A–B FOUNDATION LANDED IN WORKTREE (NOT COMMITTED); STAGES C–F
 **PENDING.** All work is in the local truck fork working tree and look working

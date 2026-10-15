@@ -1,5 +1,7 @@
 # Runtime Recovery Report — the seed-stage investigation, synthesized
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Status: FINAL for this investigation cycle. Author: main session,
 2026-09-19. Evidence class: MEASURED throughout (door probes, landed
 surveys, instrumented runs). Companion documents:

@@ -1,5 +1,7 @@
 # Open theory problems — admission coverage and non-transversal contact
 
+> **Theory of record (2026-10-14 markdown audit).** Code comments cite this document for its definitions, theorems and proofs, and those stay authoritative where they are cited. Its program framing, packet plan and status lines are historical; the active program is `docs/CSG_REALIZATION_BUILD_SPEC.md`. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 *For a frontier model with no code access. Companion to
 `docs/SLOW_SOLVER_DIAGNOSTICS_R4.md` (which specifies the certified boolean
 algorithm whose semantics these problems must preserve). Notation and

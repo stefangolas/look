@@ -1,5 +1,7 @@
 # Boolean construction build spec — ship f1/monocoque and f1/engine_cover
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 *Drafted 2026-10-09 from the owner-directed course correction. Status: BOOKED
 as the program spine. Dispatch plan: `docs/BOOLEAN_CONSTRUCTION_PACKET_SET.md`
 (wave decomposition, contract shims, write-set pre-matrix). Supersedes the

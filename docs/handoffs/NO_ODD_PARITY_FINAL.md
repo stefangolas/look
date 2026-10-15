@@ -1,5 +1,7 @@
 # NO_ODD_PARITY_FINAL.md
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status:** Implementation complete. Landed and pushed.
 **Date:** 2026-08-12
 **Corpus:** ABC 20-model set, NIST 33-model set, R01 `00007667`.

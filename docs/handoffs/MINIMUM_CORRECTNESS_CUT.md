@@ -1,5 +1,7 @@
 # Minimum correctness cut
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Audited artifacts.** `look` @ `e7fb495`; truck-fork @ `39346191`;
 `truck-*` pinned @ `79eaaf36`; `spade` 2.15.1.
 

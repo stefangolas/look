@@ -1,5 +1,7 @@
 # Certified Contact-Atlas Admission Solver
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Author: Stefan Golas, 2026-09-25. Archived verbatim as the theory of record
 for `docs/CONTACT_ATLAS_BUILD_SPEC.md` (owner-authored; adopted after
 orchestrator verification - see the spec's section 1 for the verification

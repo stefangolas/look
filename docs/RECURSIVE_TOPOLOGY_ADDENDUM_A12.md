@@ -1,5 +1,7 @@
 # Recursive Certified Topology — Addendum A12: the Rolle certificate for fold leaves
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Status: owner-authored 2026-09-24 (adopted by the orchestrator after verification;
 supersedes the deflation sketch previously discussed for degenerate folds — that
 sketch is retired, with `selfint.rs`'s deflation remaining precedent only for R6).

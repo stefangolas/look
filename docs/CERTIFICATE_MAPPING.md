@@ -2,7 +2,9 @@
 
 **Authority.** This is the single certificate-field mapping for both the
 constructive geometry program (`docs/CONSTRUCTIVE_GEOMETRY_PLAN.md` §3.5) and
-the certified-kernel program (`CERTIFIED-KERNEL-PLAN.md` Phase 0, item X1).
+the certified-kernel program (`CERTIFIED-KERNEL-PLAN.md` Phase 0, item X1 —
+that plan lives at the root of the sibling `truck-fork` repository, not in this
+one; both programs are historical, see `docs/MARKDOWN_AUDIT.md`).
 The certified plan's Phase-0 gate requires "unified mapping table published";
 the CG plan requires "CG-007 cannot be dispatched against an unfrozen
 mapping". Both point here. **New evidence kinds are booked by adding a row to

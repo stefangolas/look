@@ -32,12 +32,23 @@ runs.
 
 ## The current program
 
-The program in flight is the **kernel v2 swarm** per
-`docs/KERNEL_V2_BUILD_SPEC.md` (spine, wave plan, manifest) with normative
-theory in `docs/CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md`. The base loop
-(76/76), BG-AUDIT-001 (17/17), the solver family, and the build123d coverage
-program (P1–P12) are FINISHED behind it. The pyo3 binding translation is
-booked but DEFERRED behind the CG core.
+The program in flight is the **CSG realization build** per
+`docs/CSG_REALIZATION_BUILD_SPEC.md` (RZ packets; machine-readable map
+`loop/assembly/realize.yaml`) with normative theory in
+`docs/CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md`. It is followed by
+`docs/KERNEL_PARSIMONY_BUILD_SPEC.md` (PZ packets). Everything earlier is
+FINISHED or superseded behind it: the base loop (76/76), BG-AUDIT-001
+(17/17), the solver family, the build123d coverage program (P1–P12), the
+kernel v2 swarm (`docs/KERNEL_V2_BUILD_SPEC.md`), and the boolean
+construction/buildout programs. `docs/MARKDOWN_AUDIT.md` classifies every
+doc. A doc with a **Historical** banner is a record: cite it for
+provenance, never as the spec a packet implements. The pyo3 binding
+translation is booked but DEFERRED behind the CG core.
+
+Where a later section of this file names a specific spec (the generation
+build spec, the phase-2 booking), read it as "the current program's governing
+build spec". Those names are the instance the rule was written against, not
+the target today.
 
 **The dispatch regime (the one currently in force — this paragraph wins
 over any older number elsewhere in this file):** rolling dispatch up to
@@ -528,7 +539,9 @@ archive is a patch you can apply rather than a worker-hour you pay again.
 
 **`QUESTION.md` instead of `RESULT.json`** — the worker hit a genuine ambiguity.
 This is a *specification* defect and it is the loop's most valuable output. Fix
-`docs/GENERATION_KERNEL_BUILD_SPEC.md` and the packet, then redispatch. Do not
+the governing build spec (today `docs/CSG_REALIZATION_BUILD_SPEC.md`; the rule
+was first written against `docs/GENERATION_KERNEL_BUILD_SPEC.md`) and the
+packet, then redispatch. Do not
 answer the question only in the packet and leave the spec wrong.
 
 ## "You do not write kernel code" — where the line actually is
@@ -912,8 +925,8 @@ distributions) are outputs, never thresholds to tune against.
 **First instantiation (for the record).** The BG-CK tail — SYSTEM,
 KRAWCZYK3, TRACE, RESIDUAL — is the first wave; its packet graph,
 contract inventory, and fixture list live in
-`docs/CERTIFIED_PHASE2_BOOKING.md` and the shim packet. Later tails reuse
-this section as-is.
+`docs/CERTIFIED_PHASE2_BOOKING.md` (historical) and the shim packet. Later
+tails reuse this section as-is.
 
 **The build-spec spine workflow (session 49, first full instantiation —
 the efficient-and-rigorous shape for any given build spec).** One session

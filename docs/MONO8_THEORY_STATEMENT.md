@@ -1,5 +1,7 @@
 # The theory the monocoque needs — formal statement (MONO-8/9/10 boundary)
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Authored 2026-09-10 (orchestrator), owner-requested. This file states
 precisely what is proved, what is assumed, and what is measured. It is
 the citation surface for MONO-8-SWEPT-ADMISSION-WIRING and

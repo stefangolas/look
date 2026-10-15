@@ -1,5 +1,7 @@
 # Seed-Stage Recovery — Three-Lever Algorithm Spec
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Owner directive, 2026-09-19. Committed verbatim as delivered in session.
 Bookkeeping context: this spec post-dates LP-SEED-LEAF-ACCOUNTING (landed
 361e5f2a) and re-orders the fix stack — DIAG-4 runs FIRST (it is unblocked by

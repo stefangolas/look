@@ -1,5 +1,7 @@
 # TTC model code-path audit — what actually executes for the corpus models (2026-09-07)
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Question audited: for the three text-to-cad models (F1, Falcon-Heavy,
 Hypercar), what exact algorithm code paths run, today and after PB-011?
 

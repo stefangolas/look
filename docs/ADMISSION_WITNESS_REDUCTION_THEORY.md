@@ -1,5 +1,7 @@
 # Admission Layer: Witness Reduction Theorems
 
+> **Theory of record (2026-10-14 markdown audit).** Code comments cite this document for its definitions, theorems and proofs, and those stay authoritative where they are cited. Its program framing, packet plan and status lines are historical; the active program is `docs/CSG_REALIZATION_BUILD_SPEC.md`. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Author: Stefan Golas, 2026-09-25. Archived verbatim as the theory of record
 for `docs/WITNESS_REDUCTION_BUILD_SPEC.md` (owner-authored; adopted after
 orchestrator verification).

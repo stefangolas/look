@@ -1,5 +1,7 @@
 # WAVE-4A — `ContradictoryDualParity` is a winding-number bug
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Package A of the three-session plan. The handoff sized it at 1,422 faces and
 called it "one line". The one line was wrong, and finding out why took about an
 hour and produced the actual mechanism, which is also small.

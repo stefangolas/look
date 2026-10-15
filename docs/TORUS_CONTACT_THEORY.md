@@ -1,5 +1,7 @@
 # TORUS-CONTACT THEORY — formal architecture v2 (frontier-reviewed, adopted 2026-09-08)
 
+> **Theory of record (2026-10-14 markdown audit).** Code comments cite this document for its definitions, theorems and proofs, and those stay authoritative where they are cited. Its program framing, packet plan and status lines are historical; the active program is `docs/CSG_REALIZATION_BUILD_SPEC.md`. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status:** supersedes the v1 draft (same doc, committed `9489f29`). The
 frontier review returned corrections and proofs; ALL are adopted. Headline
 changes from v1: (1) the torus implicit is stated in the SCALE-INVARIANT

@@ -1,5 +1,7 @@
 # LP-ADM-1A — Topology-First Parallel Boolean Evaluation Addendum
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Parent packet:** LP-ADM-1 — Certified Spline-Loft Admission to the Boolean Volume Funnel
 **Status:** PERFORMANCE / ALGORITHMIC ADDENDUM (owner-authored theory, normative for LP-ADM-2-TOPOLOGY-FIRST)
 **Purpose:** replace cell-granular global membership as the primary execution strategy with topology-first decomposition, while preserving LP-ADM-1 soundness and refusal semantics

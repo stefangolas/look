@@ -1,5 +1,7 @@
 # BRep theory opportunities — static analysis, 2026-09-08
 
+> **Historical — earlier kernel program (2026-10-14 markdown audit).** This program is finished or superseded; `loop/ORCHESTRATOR.md` "The current program" names the active one (`docs/CSG_REALIZATION_BUILD_SPEC.md`). Keep it as the record. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Ranked mathematical substitutions for the structurally expensive or missing
 transitions found in `BREP_TRANSITION_AUDIT.md` and `BREP_GAP_REGISTER.md`.
 **No new benchmarking was performed.** Where no measurement exists, "expected

@@ -1,5 +1,7 @@
 # Handoff: kernel blockers landed, BG-S0-001 in flight
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status date:** 2026-08-15
 
 ## What the spec is

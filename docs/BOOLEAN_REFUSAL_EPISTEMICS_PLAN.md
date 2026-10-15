@@ -1,5 +1,7 @@
 # Boolean refusal epistemics — refactor plan
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 *Drafted 2026-10-09 with the owner. Status: SUPERSEDED as the program
 sequencing by `docs/BOOLEAN_CONSTRUCTION_BUILD_SPEC.md` (S0–S9). This
 document's §1–§3 diagnosis and design principle, and §9 non-goals/risks,

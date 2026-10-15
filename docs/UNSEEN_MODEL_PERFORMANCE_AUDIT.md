@@ -1,5 +1,7 @@
 # UNSEEN MODEL PERFORMANCE + FAILURE AUDIT
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Diagnostic-only session. No production algorithm, no dependency source, and no
 Look production source were modified. One new look-side diagnostic example
 (`examples/step_face_timing.rs`) was created and reverted/left as an untracked

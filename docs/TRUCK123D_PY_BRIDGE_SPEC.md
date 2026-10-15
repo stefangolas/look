@@ -1,5 +1,7 @@
 # Truck123d Python Bridge — Build Spec (PB program)
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status:** proposed packet program, written this session. Scope: a
 build123d-shaped Python API over the landed kernel, **scoped to the three
 showcase models** (waterslide, teapot, amphora). This spec covers

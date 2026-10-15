@@ -1,5 +1,7 @@
 # TOPO-LOCAL — Build Spec: Certified Locality, Spatial Retirement, and Singular-Residue Handling
 
+> **Historical — program landed or suspended (2026-10-14 markdown audit).** Every packet this doc booked is now DONE or SUSPENDED in `loop/PACKETS.jsonl` (suspended rows are held behind `docs/CSG_REALIZATION_BUILD_SPEC.md`). It is kept because code, tests or scripts cite it. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Status:** BOOKED 2026-09-22 (owner-directed; rev 2 after owner review).
 Theory companion: `docs/TOPO_LOCAL_THEORY.md` (Theorems 1.3, 2.3, 3.2, 4.6;
 Lemmas 2.1, 4.2–4.5, 4.8–4.10; Definitions 2.5, 4.1; Propositions 5.1, 5.2;

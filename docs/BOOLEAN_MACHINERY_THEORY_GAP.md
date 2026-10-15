@@ -1,5 +1,7 @@
 # Boolean machinery — formal theory of the missing pieces, and an API-gap filling estimate
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 2026-09-13, orchestrator session. Companion to `docs/F1_HYPERCAR_GAP_REGISTER.md`
 (which tracks *rows*; this file states the *machinery* theory behind its
 category 1 and names what G1 does not close). The normative source for the

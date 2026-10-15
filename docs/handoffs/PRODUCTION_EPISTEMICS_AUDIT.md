@@ -1,5 +1,7 @@
 # PRODUCTION EPISTEMICS AUDIT — P1 / P2 / P3a / P3b
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 **Date:** 2026-08-08
 **Audit scope:** truck-fork `d7bb5166` (= P1 `17ac0f15` + P2 `f9e06c64` + P3b `d7bb5166`, on top of FACE-VALIDITY `018bd469`), as consumed by `look` (Cargo pins at `d7bb5166`, `.cargo/config.toml` override re-commented).
 **Method:** static derivation from source. No production code modified. One corpus read (saved `look-corpus` NIST/ABC sweep artifacts) used only to confirm/falsify suspected overclaims after the code-derived epistemic status.

@@ -1,5 +1,7 @@
 # RI1 — Certified Flux Integration over Rational Resolved Faces (Rev. 2)
 
+> **Theory of record (2026-10-14 markdown audit).** Code comments cite this document for its definitions, theorems and proofs, and those stay authoritative where they are cited. Its program framing, packet plan and status lines are historical; the active program is `docs/CSG_REALIZATION_BUILD_SPEC.md`. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Sep 18, 2026 · @Stefan Golas
 Status and scope
 RI1 returns a certified interval enclosing the oriented volume flux ∬_R (1/3) P·(P_u × P_v) du dv over a resolved rational face, or a typed refusal carrying the best certified enclosure reached.

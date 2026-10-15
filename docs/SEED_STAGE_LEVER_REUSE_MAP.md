@@ -1,5 +1,7 @@
 # Lever Reuse Map — function-level, measured against the tree (2026-09-19)
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Companion to `SEED_STAGE_THREE_LEVER_SPEC.md`. Answers the spec's four
 open reads and maps each lever onto landed code. Every claim verified
 against HEAD (post LP-SEED-LEAF-ACCOUNTING 361e5f2a). Purpose: packet

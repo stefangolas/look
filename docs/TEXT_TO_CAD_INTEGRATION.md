@@ -1,5 +1,7 @@
 # text-to-cad drop-in: look as the render backend
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Status: investigation complete, not implemented. This document records how look
 would become an opt-in render backend for the snapshot/render path of
 [`earthtojake/text-to-cad`](https://github.com/earthtojake/text-to-cad) and

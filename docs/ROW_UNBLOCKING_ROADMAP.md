@@ -1,5 +1,7 @@
 # The row-unblocking roadmap — per-cluster work for the remaining corpus
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 *Written 2026-10-08 (session 71, HEAD `94e8dc19`+). Companion to
 `docs/COVERAGE_GAPS_NEVERSEEN.md` (the never-seen inventory) — that
 file covers classes no row exercises; this file covers the ROADMAP to

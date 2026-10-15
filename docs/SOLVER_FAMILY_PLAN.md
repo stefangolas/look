@@ -1,5 +1,7 @@
 # Solver family program plan
 
+> **Theory of record (2026-10-14 markdown audit).** Code comments cite this document for its definitions, theorems and proofs, and those stay authoritative where they are cited. Its program framing, packet plan and status lines are historical; the active program is `docs/CSG_REALIZATION_BUILD_SPEC.md`. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Status: **approved design, not yet dispatched.** Recorded at the close of
 session 26, after the base kernel loop finished 76/76 and BG-AUDIT-001 closed
 17/17. This is the plan for the next program: a family of certified CAD

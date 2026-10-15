@@ -16,9 +16,12 @@ Kernel code changes through the packet / worker / `verify.py` loop (see
 `loop/ORCHESTRATOR.md`), and `vendor/truck/**` is off-limits to direct editing,
 **except** under an active in-session exception (below). The pyo3 binding
 translation over the stabilized facade is booked and deferred
-behind the CG core. The approved kernel design is
-`docs/CONSTRUCTIVE_GEOMETRY_PLAN.md`; current program status lives in
-`loop/STATE.md` — never in this file.
+behind the CG core. The active kernel program is
+`docs/CSG_REALIZATION_BUILD_SPEC.md` (governing theory:
+`docs/CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md`); it is followed by
+`docs/KERNEL_PARSIMONY_BUILD_SPEC.md`. `docs/MARKDOWN_AUDIT.md` says which
+other docs are current; a doc whose header carries a **Historical** banner
+is not. Current program status lives in `loop/STATE.md` — never in this file.
 
 ### In-session kernel edits (owner-authorized exception, 2026-10-09)
 

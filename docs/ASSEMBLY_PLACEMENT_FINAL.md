@@ -1,5 +1,7 @@
 # ASSEMBLY_PLACEMENT_FINAL.md
 
+> **Historical — point-in-time record (2026-10-14 markdown audit).** These are measurements and results as of the date below. Later work has moved the numbers and the code, so do not cite them as current. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Stop-condition handoff for **STEP assembly rendering end-to-end** (`core_xy.step`),
 replacing the prior `ASSEMBLY_PLACEMENT_AUDIT.md` stop condition. The root cause
 from the audit is fixed in Truck and consumed by Look.

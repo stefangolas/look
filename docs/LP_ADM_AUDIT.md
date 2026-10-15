@@ -1,5 +1,7 @@
 # LP-ADM AUDIT — how a generic topology-first Boolean engine fits the current codebase (2026-09-16)
 
+> **Historical — superseded (2026-10-14 markdown audit).** This program was superseded by `docs/CSG_REALIZATION_BUILD_SPEC.md`, the one-path realization build. Keep it as the record of what was planned, measured or proved. It is not a spec to implement, and any status line below is as of its writing. Citations here to files absent from this repo are resolved in `docs/MARKDOWN_AUDIT.md` §2.4.
+
 Audit basis: direct code reading of `truck123d/src/bd_bridge.rs` (~19k
 lines), `truck123d/src/atlas/*`, `truck123d/src/facade.rs`,
 `truck123d/src/binding.rs`, `truck123d/Cargo.toml`, plus the measured
