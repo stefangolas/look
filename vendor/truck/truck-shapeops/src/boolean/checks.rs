@@ -1,0 +1,349 @@
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::indexing_slicing
+)]
+
+//! The independent postcondition checkers for the CSG realization stages
+//! (G2). A checker recomputes the stage's `post` from the seam inputs alone;
+//! it never calls the stage it checks, so a shared bug cannot hide.
+//!
+//! The R5 checker is [`check_selected`] (T2): it re-evaluates the Boolean
+//! function on both side signatures of every fragment and requires the kept
+//! fragments to straddle the result boundary, the dropped ones not to, and
+//! the kept orientations to point toward the empty side. Its engine is the
+//! exhaustive property test below, which compares the R5 rule against
+//! brute-force set semantics over every Boolean function of up to four
+//! leaves.
+
+use super::boolfn::{BoolFn, Signature};
+use super::select::{Fragments, Selected, Signatures};
+use super::FragmentDecision;
+
+/// A violation of T2's postcondition on the R5 selection stage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SelectionError {
+    /// The decision list length disagrees with the fragment count.
+    Length {
+        /// The number of fragments supplied.
+        fragments: usize,
+        /// The number of decisions supplied.
+        selected: usize,
+    },
+    /// A kept fragment whose two side signatures evaluate equal.
+    KeptWithoutStraddle {
+        /// The offending fragment index.
+        fragment: usize,
+    },
+    /// A dropped fragment whose two side signatures evaluate different.
+    DroppedWithStraddle {
+        /// The offending fragment index.
+        fragment: usize,
+    },
+    /// A kept fragment oriented toward the material side instead of `f = 0`.
+    WrongOrientation {
+        /// The offending fragment index.
+        fragment: usize,
+    },
+}
+
+/// T2's postcondition, checked independently of [`super::select::nary_select`]:
+/// every kept fragment has `f(σ⁻) ≠ f(σ⁺)` and points toward the empty side;
+/// every dropped fragment has `f(σ⁻) = f(σ⁺)`. A fragment with no supplied
+/// witness is skipped (the rule's total fallback is `Discard`).
+// @check T2
+pub fn check_selected(
+    f: &BoolFn,
+    fragments: &Fragments,
+    signatures: &Signatures,
+    selected: &Selected,
+) -> Result<(), SelectionError> {
+    if selected.len() != fragments.len() {
+        return Err(SelectionError::Length {
+            fragments: fragments.len(),
+            selected: selected.len(),
+        });
+    }
+    for index in 0..fragments.len() {
+        let signature = match signatures.get(index) {
+            Some(signature) => signature,
+            None => continue,
+        };
+        let minus = f.eval(signature.minus());
+        let plus = f.eval(signature.plus());
+        match selected.get(index) {
+            Some(FragmentDecision::Keep { flip }) => {
+                if minus == plus {
+                    return Err(SelectionError::KeptWithoutStraddle { fragment: index });
+                }
+                let outward_material = if flip { minus } else { plus };
+                if outward_material {
+                    return Err(SelectionError::WrongOrientation { fragment: index });
+                }
+            }
+            Some(FragmentDecision::Discard) => {
+                if minus != plus {
+                    return Err(SelectionError::DroppedWithStraddle { fragment: index });
+                }
+            }
+            None => {
+                return Err(SelectionError::Length {
+                    fragments: fragments.len(),
+                    selected: selected.len(),
+                })
+            }
+        }
+    }
+    Ok(())
+}
+
+/// T2's hypothesis on one fragment: the two side signatures differ exactly on
+/// the incident-leaf indicator `I(F)`, i.e. `σ⁻ △ σ⁺ = I(F)`. This is the
+/// partition contract R3/R4 must satisfy; it is exposed so fixtures can be
+/// certified well-formed before the rule is exercised on them.
+pub fn hypothesis_holds(incident: &Signature, minus: &Signature, plus: &Signature) -> bool {
+    let width = incident.width().max(minus.width()).max(plus.width());
+    (0..width).all(|k| incident.bit(k) == (minus.bit(k) ^ plus.bit(k)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_selected, hypothesis_holds, SelectionError};
+    use crate::boolean::boolfn::{BoolFn, Expr, Signature};
+    use crate::boolean::select::{
+        nary_select, Fragment, FragmentSignature, Fragments, Selected, Signatures,
+    };
+    use crate::boolean::FragmentDecision;
+
+    /// An `n`-bit signature from the little-endian bit mask `mask`.
+    fn sig(n: usize, mask: u32) -> Signature {
+        let bits: Vec<bool> = (0..n).map(|i| (mask >> i) & 1 == 1).collect();
+        Signature::from_bits(&bits)
+    }
+
+    /// One minterm over the `n` leaves: the conjunction of literals true on
+    /// the truth-table row `row` (`row` bit `i` is leaf `i`'s value).
+    fn minterm(n: usize, row: usize) -> Expr {
+        let literals = (0..n)
+            .map(|i| {
+                let var = Expr::Var(i as u32);
+                if (row >> i) & 1 == 1 {
+                    var
+                } else {
+                    Expr::Not(Box::new(var))
+                }
+            })
+            .collect();
+        Expr::And(literals)
+    }
+
+    /// The disjunction of the minterms on `rows` (an empty list is `false`).
+    fn or_minterms(n: usize, rows: &[usize]) -> Expr {
+        Expr::Or(rows.iter().map(|&row| minterm(n, row)).collect())
+    }
+
+    /// The `n`-ary Boolean function with truth table `table`: bit `r`
+    /// (for `r` in `0..2^n`) is the function value on the signature whose
+    /// little-endian bit mask is `r`. Built as the shorter of the
+    /// disjunction of true minterms and the negation of the false ones.
+    fn bool_fn(n: usize, table: u64) -> BoolFn {
+        let len = 1usize << n;
+        let true_rows: Vec<usize> = (0..len).filter(|&r| (table >> r) & 1 == 1).collect();
+        let false_rows: Vec<usize> = (0..len).filter(|&r| (table >> r) & 1 == 0).collect();
+        if true_rows.len() <= false_rows.len() {
+            BoolFn::new(or_minterms(n, &true_rows))
+        } else {
+            BoolFn::new(Expr::Not(Box::new(or_minterms(n, &false_rows))))
+        }
+    }
+
+    /// The brute-force set-semantics decision for a fragment whose adjacent
+    /// cells are signatures `x` and `y = x △ I(F)`: keep iff the function
+    /// straddles, oriented toward the empty side.
+    fn brute_force(table: u64, x: usize, y: usize) -> FragmentDecision {
+        let in_x = (table >> x) & 1 == 1;
+        let in_y = (table >> y) & 1 == 1;
+        if in_x != in_y {
+            FragmentDecision::Keep { flip: in_y }
+        } else {
+            FragmentDecision::Discard
+        }
+    }
+
+    #[test]
+    fn nary_select_is_exhaustively_the_set_boundary_for_all_functions_n_le_4() {
+        // For every arity n <= 4 and EVERY Boolean function f (all 2^(2^n)
+        // truth tables), and every fragment/signature fixture over n leaves
+        // (all incident sets I and both base signatures), the rule agrees
+        // with brute-force set semantics and its independent checker.
+        for n in 0..=4usize {
+            let states = 1u32 << n;
+            let mut fragment_list = Vec::new();
+            let mut signature_list = Vec::new();
+            let mut cells: Vec<(usize, usize)> = Vec::new();
+            for incident in 0..states {
+                for x in 0..states {
+                    let y = x ^ incident;
+                    fragment_list.push(Fragment::new(sig(n, incident)));
+                    signature_list.push(FragmentSignature::new(sig(n, x), sig(n, y)));
+                    cells.push((x as usize, y as usize));
+                }
+            }
+            // Every constructed fixture satisfies T2's hypothesis by
+            // construction (sigma+ = sigma- xor I(F)).
+            for (index, fragment) in fragment_list.iter().enumerate() {
+                if let Some(signature) = signature_list.get(index) {
+                    assert!(
+                        hypothesis_holds(fragment.incident(), signature.minus(), signature.plus()),
+                        "n={n} fixture={index}: constructed hypothesis must hold"
+                    );
+                }
+            }
+            let fragments = Fragments::new(fragment_list);
+            let signatures = Signatures::new(signature_list);
+
+            let functions = 1u64 << states;
+            for table in 0..functions {
+                let f = bool_fn(n, table);
+                let selected = nary_select(&f, &fragments, &signatures);
+                for (index, &(x, y)) in cells.iter().enumerate() {
+                    assert_eq!(
+                        selected.get(index),
+                        Some(brute_force(table, x, y)),
+                        "n={n} table={table} fixture={index}"
+                    );
+                }
+                assert_eq!(
+                    check_selected(&f, &fragments, &signatures, &selected),
+                    Ok(()),
+                    "n={n} table={table}: independent checker"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn adversarial_coincident_and_non_manifold_fixtures_are_decided_by_straddle() {
+        // n = 3, function = majority of the three leaves (a genuinely
+        // non-manifold contact is a fragment whose incident set spans three
+        // leaves). Every fixture's hypothesis holds; the rule keeps exactly
+        // the straddling fragments.
+        let n = 3usize;
+        let mut table = 0u64;
+        for r in 0..(1usize << n) {
+            let count = (0..n).filter(|&i| (r >> i) & 1 == 1).count();
+            if count >= 2 {
+                table |= 1u64 << r;
+            }
+        }
+        let f = bool_fn(n, table);
+
+        // Incident sets of size >= 2: coincident-face (|I| = 2) and
+        // non-manifold contact (|I| = 3) representatives.
+        for incident in [0b011u32, 0b101, 0b110, 0b111] {
+            for x in 0..(1u32 << n) {
+                let y = x ^ incident;
+                let fragments = Fragments::new(vec![Fragment::new(sig(n, incident))]);
+                let minus = sig(n, x);
+                let plus = sig(n, y);
+                assert!(hypothesis_holds(&sig(n, incident), &minus, &plus));
+                let signatures = Signatures::new(vec![FragmentSignature::new(minus, plus)]);
+                let selected = nary_select(&f, &fragments, &signatures);
+                assert_eq!(
+                    selected.get(0),
+                    Some(brute_force(table, x as usize, y as usize))
+                );
+                assert_eq!(
+                    check_selected(&f, &fragments, &signatures, &selected),
+                    Ok(())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn internal_walls_and_full_carriers_are_dropped() {
+        // An internal wall / full carrier: the two sides agree, so the
+        // fragment is dropped whatever the function and incident set.
+        let n = 3usize;
+        for table in 0..(1u64 << (1usize << n)) {
+            let f = bool_fn(n, table);
+            // Empty incident set: sigma+ = sigma-.
+            let fragments = Fragments::new(vec![Fragment::new(sig(n, 0))]);
+            for x in 0..(1u32 << n) {
+                let signatures =
+                    Signatures::new(vec![FragmentSignature::new(sig(n, x), sig(n, x))]);
+                let selected = nary_select(&f, &fragments, &signatures);
+                assert_eq!(selected.get(0), Some(FragmentDecision::Discard));
+                assert_eq!(
+                    check_selected(&f, &fragments, &signatures, &selected),
+                    Ok(())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hypothesis_helper_certifies_and_rejects() {
+        // The indicator is exactly the symmetric difference of the sides.
+        assert!(hypothesis_holds(
+            &sig(3, 0b101),
+            &sig(3, 0b011),
+            &sig(3, 0b110)
+        ));
+        // A side pair differing where the indicator does not is rejected.
+        assert!(!hypothesis_holds(
+            &sig(3, 0b001),
+            &sig(3, 0b011),
+            &sig(3, 0b110)
+        ));
+    }
+
+    #[test]
+    fn checker_rejects_every_violation_class() {
+        let f = BoolFn::new(Expr::Or(vec![Expr::Var(0), Expr::Var(1)]));
+        let fragments = Fragments::new(vec![Fragment::new(sig(2, 0b01))]);
+        // (1,0) is material, (0,0) is void: the true decision is Keep{flip:false}.
+        let signatures = Signatures::new(vec![FragmentSignature::new(sig(2, 0b01), sig(2, 0b00))]);
+
+        let wrong_drop = Selected::new(vec![FragmentDecision::Discard]);
+        assert_eq!(
+            check_selected(&f, &fragments, &signatures, &wrong_drop),
+            Err(SelectionError::DroppedWithStraddle { fragment: 0 })
+        );
+
+        let wrong_flip = Selected::new(vec![FragmentDecision::Keep { flip: true }]);
+        assert_eq!(
+            check_selected(&f, &fragments, &signatures, &wrong_flip),
+            Err(SelectionError::WrongOrientation { fragment: 0 })
+        );
+
+        let wrong_keep = Selected::new(vec![
+            FragmentDecision::Keep { flip: false },
+            FragmentDecision::Keep { flip: false },
+        ]);
+        assert_eq!(
+            check_selected(&f, &fragments, &signatures, &wrong_keep),
+            Err(SelectionError::Length {
+                fragments: 1,
+                selected: 2
+            })
+        );
+
+        // An internal wall must not be kept.
+        let wall_fragments = Fragments::new(vec![Fragment::new(sig(2, 0))]);
+        let wall = Signatures::new(vec![FragmentSignature::new(sig(2, 0b11), sig(2, 0b11))]);
+        let wall_kept = Selected::new(vec![FragmentDecision::Keep { flip: false }]);
+        assert_eq!(
+            check_selected(&f, &wall_fragments, &wall, &wall_kept),
+            Err(SelectionError::KeptWithoutStraddle { fragment: 0 })
+        );
+
+        // The true decision passes.
+        let good = nary_select(&f, &fragments, &signatures);
+        assert_eq!(check_selected(&f, &fragments, &signatures, &good), Ok(()));
+    }
+}

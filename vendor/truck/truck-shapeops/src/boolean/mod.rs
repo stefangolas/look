@@ -39,6 +39,14 @@ pub mod ray_cert;
 /// Additive: the legacy two-bit types above are untouched.
 pub mod boolfn;
 
+/// RZ-23 / R5-select: the ONE n-ary fragment selection rule (T2) and its seam
+/// types (`Fragments`/`Signatures`/`Selected`).
+pub mod select;
+
+/// RZ-23: the independently written postcondition checkers (G2) for the
+/// selection stage.
+pub mod checks;
+
 /// BIE-006-CLASSIFY: the sweep lift/path adapters + windowed sweep output
 /// (the pipeline tie-in that lets a `SpineFrameSweep` face through the funnel).
 mod sweep_lift;
