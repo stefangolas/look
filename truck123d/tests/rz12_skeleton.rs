@@ -66,3 +66,24 @@ fn realize_tree_refuses_at_r0_with_the_not_built_backing() {
     assert_eq!(value["stage"], serde_json::json!("R0-normalize"));
     assert_eq!(value["backing"], serde_json::json!("not_built"));
 }
+
+#[test]
+fn mono_skin_row_refuses_at_r0_on_real_recorded_data() {
+    // The real-data run the packet asks for, at the Rust tier: a recorded
+    // f1/monocoque leaf (the skin loft) through the composed entry. The first
+    // unbuilt link is R0-normalize; the refusal is typed, never a panic.
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("mono_skin.json");
+    let text = fs::read_to_string(&path).expect("mono_skin.json is readable");
+    let tree: truck123d::TreeNode =
+        serde_json::from_str(&text).expect("a recorded construction tree parses");
+    let refusal = match realize_tree(&tree) {
+        Ok(_) => panic!("the walking skeleton must refuse"),
+        Err(refusal) => refusal,
+    };
+    assert_eq!(refusal.stage().id(), "R0-normalize");
+    assert_eq!(refusal.backing(), Backing::NotBuilt);
+    assert_eq!(refusal.evidence().residual.as_deref(), Some("R0-normalize"));
+}
