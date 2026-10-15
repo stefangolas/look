@@ -1,0 +1,167 @@
+#![deny(clippy::unwrap_used)]
+
+//! The n-ary Boolean function and the n-bit side signature (spec §3).
+//!
+//! This GENERALIZES the existing two-operand `boolean::BoolOp` /
+//! `boolean::SideState` primitive (n = 2 is the existing case) without touching
+//! it: [`BoolFn`] is a small Boolean expression over leaf variables, and
+//! [`Signature`] is the n-bit side signature a fragment carries. RZ-23's
+//! selection rule consumes both; the legacy types stay exactly as landed.
+
+/// The n-bit side signature of a fragment (spec §3). Bit `i` is the `+`-side
+/// membership of leaf `i`; its complement (the `-` side) differs exactly on the
+/// carrier's incident-leaf set. This replaces `SideState` for n > 2
+/// (`SideState` is the packed n = 2 case).
+///
+/// Stored as little-endian 64-bit words: bit `i` is bit `i % 64` of word
+/// `i / 64`. The field is private; the constructor is the crate-visible
+/// producer entry so a `Signature` proves its producer (R4 `nary_classify`)
+/// ran. Read `bit` never needs the producer.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Signature(Vec<u64>);
+
+impl Signature {
+    /// The producer constructor: bit `i` of the signature is `bits[i]`.
+    /// Produced only by R4 `nary_classify` (T3); exposed so the classification
+    /// and its checkers can agree on the packing.
+    pub fn from_bits(bits: &[bool]) -> Self {
+        let mut words = vec![0u64; bits.len().div_ceil(64)];
+        for (i, &bit) in bits.iter().enumerate() {
+            if let Some(word) = words.get_mut(i / 64) {
+                if bit {
+                    *word |= 1u64 << (i % 64);
+                }
+            }
+        }
+        Self(words)
+    }
+
+    /// Bit `i` of the signature (`false` past the stored width).
+    pub fn bit(&self, i: usize) -> bool {
+        self.0
+            .get(i / 64)
+            .is_some_and(|word| word & (1u64 << (i % 64)) != 0)
+    }
+
+    /// The stored width in bits (the last word's unused high bits included).
+    pub fn width(&self) -> usize {
+        self.0.len() * 64
+    }
+}
+
+/// A Boolean expression over leaf variables (spec §3):
+/// `Var(i) | Not | And(Vec) | Or(Vec)`. `Var(i)` reads leaf `i`'s membership
+/// bit; an empty `And` is `true` and an empty `Or` is `false` (the identities).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Expr {
+    /// Leaf variable `i` (0-based, in recorded leaf order).
+    Var(u32),
+    /// Logical negation.
+    Not(Box<Expr>),
+    /// Logical conjunction (`true` on the empty list).
+    And(Vec<Expr>),
+    /// Logical disjunction (`false` on the empty list).
+    Or(Vec<Expr>),
+}
+
+impl Expr {
+    fn eval(&self, bits: &Signature) -> bool {
+        match self {
+            Expr::Var(i) => bits.bit(*i as usize),
+            Expr::Not(inner) => !inner.eval(bits),
+            Expr::And(args) => args.iter().all(|arg| arg.eval(bits)),
+            Expr::Or(args) => args.iter().any(|arg| arg.eval(bits)),
+        }
+    }
+
+    fn arity(&self) -> usize {
+        match self {
+            Expr::Var(i) => *i as usize + 1,
+            Expr::Not(inner) => inner.arity(),
+            Expr::And(args) | Expr::Or(args) => args.iter().map(Expr::arity).max().unwrap_or(0),
+        }
+    }
+}
+
+/// An n-ary Boolean function over leaf variables (spec §3): a thin wrapper over
+/// [`Expr`] carrying `eval` and `arity`. Produced by `normalize_tree` (N1) and
+/// consumed by R5's selection rule (T2).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BoolFn(Expr);
+
+impl BoolFn {
+    /// The producer constructor. Only `normalize_tree` builds a `BoolFn` from a
+    /// recorded tree (N1); the wrapper exists so the field stays private.
+    pub fn new(expr: Expr) -> Self {
+        Self(expr)
+    }
+
+    /// The wrapped expression, for inspection by the selection rule.
+    pub fn expr(&self) -> &Expr {
+        &self.0
+    }
+
+    /// The truth value of the function on a fragment's side signature (T2):
+    /// whether the fragment's `+` side is material in the result.
+    pub fn eval(&self, bits: &Signature) -> bool {
+        self.0.eval(bits)
+    }
+
+    /// The number of leaf variables the function reads (`max var + 1`).
+    pub fn arity(&self) -> usize {
+        self.0.arity()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BoolFn, Expr, Signature};
+    use crate::boolean::{BoolOp, State};
+
+    /// The n = 2 `BoolFn` that reproduces one legacy [`BoolOp`].
+    fn boolfn_for(op: BoolOp) -> BoolFn {
+        let a = Expr::Var(0);
+        let b = Expr::Var(1);
+        let expr = match op {
+            BoolOp::Union => Expr::Or(vec![a, b]),
+            BoolOp::Intersection => Expr::And(vec![a, b]),
+            BoolOp::Difference => Expr::And(vec![a, Expr::Not(Box::new(b))]),
+            BoolOp::Xor => Expr::Or(vec![
+                Expr::And(vec![a.clone(), Expr::Not(Box::new(b.clone()))]),
+                Expr::And(vec![Expr::Not(Box::new(a)), b]),
+            ]),
+        };
+        BoolFn::new(expr)
+    }
+
+    #[test]
+    fn n2_boolfn_reproduces_the_boolop_truth_tables() {
+        for op in [
+            BoolOp::Union,
+            BoolOp::Intersection,
+            BoolOp::Difference,
+            BoolOp::Xor,
+        ] {
+            let f = boolfn_for(op);
+            assert_eq!(f.arity(), 2);
+            for (in_a, in_b) in [(false, false), (false, true), (true, false), (true, true)] {
+                let signature = Signature::from_bits(&[in_a, in_b]);
+                assert_eq!(
+                    f.eval(&signature),
+                    op.eval(State { in_a, in_b }),
+                    "{op:?} on ({in_a}, {in_b})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn arity_and_the_empty_identities_are_well_defined() {
+        let empty = Signature::from_bits(&[]);
+        assert!(BoolFn::new(Expr::And(Vec::new())).eval(&empty));
+        assert!(!BoolFn::new(Expr::Or(Vec::new())).eval(&empty));
+        assert_eq!(BoolFn::new(Expr::Var(3)).arity(), 4);
+        assert_eq!(Signature::from_bits(&[true, false, true]).width(), 64);
+        assert!(Signature::from_bits(&[true, false, true]).bit(2));
+    }
+}
