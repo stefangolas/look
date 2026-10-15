@@ -34,6 +34,7 @@ pub mod coverage;
 pub mod fixture;
 pub mod identity;
 pub mod param_trace;
+pub mod realize;
 
 pub use coverage::{
     CertificateRef, CoverageError, CoverageFrontier, CoveringPartition, ModelRef, Region,
