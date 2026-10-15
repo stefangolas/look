@@ -90,10 +90,11 @@ pub enum Backing {
     NotBuilt,
 }
 
-/// The closed §17 refusal taxonomy (25 kinds). The six §6.3 amendments land in
-/// RZ-10b, so any failure that fits no kind here uses `Backing::NotBuilt` with
-/// the owning link named in [`Evidence`] (E-R3's honest fallback).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The closed §17 refusal taxonomy (31 kinds): the 25 existing §17 kinds plus
+/// the six §6.3 amendments (RZ-10b). Any failure that fits no kind here is a
+/// spec gap and must amend §17 or use [`RefusalKind::NotBuilt`] with the link
+/// named (E-R3); never relabel into an approximately-matching kind.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefusalKind {
     /// Disproven.
@@ -146,6 +147,32 @@ pub enum RefusalKind {
     ClaimRefuted,
     /// Inconclusive.
     Budget,
+    /// §6.3 kind 1 — **NotBuilt**, raised by any stub: the input class has no
+    /// implementation and `link` names the `realize.yaml` stage that would own
+    /// it. Says **nothing** about the object (E-R1/E-R3), so its backing is
+    /// `NotBuilt` and it is final for the input (E-R8).
+    NotBuilt {
+        /// The `realize.yaml` link id of the unbuilt stage.
+        link: String,
+    },
+    /// §6.3 kind 2 — **Disproven**, raised by R1 (property P1): a leaf's cell
+    /// complex fails T0(a), the closed-manifold condition (e.g. an edge not
+    /// shared by exactly two faces). A witness is attached.
+    LeafComplexInvalid,
+    /// §6.3 kind 3 — **Inconclusive**, raised by R1 (property P1): T0(c)
+    /// surface regularity could not be certified on the face interior.
+    LeafPatchIrregular,
+    /// §6.3 kind 4 — **Inconclusive**, raised by R4 (property P2): a parity
+    /// invariant over the classification graph failed, proving a contact trace
+    /// is missing — an UPSTREAM incompleteness surfaced honestly, not a
+    /// property of the geometry.
+    ClassificationParity,
+    /// §6.3 kind 5 — **Inconclusive**, raised by R4 (property P2): no certified
+    /// seed point exists for a connected component of the classification graph.
+    SeedUncertified,
+    /// §6.3 kind 6 — **Disproven**, raised by R6 (property P1): the assembled
+    /// result's boundary fails the closed-manifold check. A witness is attached.
+    AssemblyNonManifold,
 }
 
 /// A content-addressed identity of a normalized subtree (§3). The producer
@@ -270,7 +297,7 @@ impl CauseInfo for Cause {
     }
     fn kind(&self) -> RefusalKind {
         match self {
-            Cause::Local { kind, .. } => *kind,
+            Cause::Local { kind, .. } => kind.clone(),
             Cause::Inner(inner) => inner.kind(),
         }
     }
@@ -368,7 +395,7 @@ impl Serialize for Cause {
                 partial,
             } => CauseRepr::Local {
                 backing: *backing,
-                kind: *kind,
+                kind: kind.clone(),
                 leaves: leaves.clone(),
                 evidence: evidence.clone(),
                 partial: partial.clone(),
@@ -471,7 +498,7 @@ impl Refusal {
     }
     /// The §17 kind.
     pub fn kind(&self) -> RefusalKind {
-        self.kind
+        self.kind.clone()
     }
     /// The property this refusal concerns (`property_of(stage)`).
     pub fn property(&self) -> PropertyId {
@@ -570,33 +597,43 @@ mod tests {
         Stage::R9,
     ];
 
-    const KINDS: [RefusalKind; 25] = [
-        RefusalKind::SpineNotC1,
-        RefusalKind::FrameSingular,
-        RefusalKind::ProfileCollapse,
-        RefusalKind::ProfileCorrespondenceMismatch,
-        RefusalKind::NonFinite,
-        RefusalKind::WindingAuditFailed,
-        RefusalKind::NonDyadicSharedRequest,
-        RefusalKind::CarrierSingularity,
-        RefusalKind::ChartExhausted,
-        RefusalKind::TranscendentalCarrier,
-        RefusalKind::WeightDegenerate,
-        RefusalKind::DeckExhausted,
-        RefusalKind::Conditioning,
-        RefusalKind::TangentialCurve,
-        RefusalKind::HighOrderJet,
-        RefusalKind::IncompleteStartSet,
-        RefusalKind::R5EnclosureFailed,
-        RefusalKind::TrimClipFailed,
-        RefusalKind::NearOverlap,
-        RefusalKind::OffsetDegenerate,
-        RefusalKind::OffsetSwallowtail,
-        RefusalKind::CornerUnsolved,
-        RefusalKind::SliverOrNearOverlap,
-        RefusalKind::ClaimRefuted,
-        RefusalKind::Budget,
-    ];
+    fn kinds() -> Vec<RefusalKind> {
+        vec![
+            RefusalKind::SpineNotC1,
+            RefusalKind::FrameSingular,
+            RefusalKind::ProfileCollapse,
+            RefusalKind::ProfileCorrespondenceMismatch,
+            RefusalKind::NonFinite,
+            RefusalKind::WindingAuditFailed,
+            RefusalKind::NonDyadicSharedRequest,
+            RefusalKind::CarrierSingularity,
+            RefusalKind::ChartExhausted,
+            RefusalKind::TranscendentalCarrier,
+            RefusalKind::WeightDegenerate,
+            RefusalKind::DeckExhausted,
+            RefusalKind::Conditioning,
+            RefusalKind::TangentialCurve,
+            RefusalKind::HighOrderJet,
+            RefusalKind::IncompleteStartSet,
+            RefusalKind::R5EnclosureFailed,
+            RefusalKind::TrimClipFailed,
+            RefusalKind::NearOverlap,
+            RefusalKind::OffsetDegenerate,
+            RefusalKind::OffsetSwallowtail,
+            RefusalKind::CornerUnsolved,
+            RefusalKind::SliverOrNearOverlap,
+            RefusalKind::ClaimRefuted,
+            RefusalKind::Budget,
+            RefusalKind::NotBuilt {
+                link: "R1-leaf".to_string(),
+            },
+            RefusalKind::LeafComplexInvalid,
+            RefusalKind::LeafPatchIrregular,
+            RefusalKind::ClassificationParity,
+            RefusalKind::SeedUncertified,
+            RefusalKind::AssemblyNonManifold,
+        ]
+    }
 
     fn local(backing: Backing, kind: RefusalKind) -> Cause {
         Cause::Local {
@@ -638,12 +675,146 @@ mod tests {
 
     #[test]
     fn refusal_kind_serde_round_trips_per_variant() {
-        for kind in KINDS {
+        for kind in kinds() {
             let text = serde_json::to_string(&kind).expect("kind serializes");
             assert_eq!(
                 serde_json::from_str::<RefusalKind>(&text).expect("re-parses"),
                 kind
             );
+        }
+    }
+
+    #[test]
+    fn the_6_3_kinds_serialize_to_their_snake_case_names() {
+        let named = [
+            (RefusalKind::LeafComplexInvalid, "\"leaf_complex_invalid\""),
+            (RefusalKind::LeafPatchIrregular, "\"leaf_patch_irregular\""),
+            (
+                RefusalKind::ClassificationParity,
+                "\"classification_parity\"",
+            ),
+            (RefusalKind::SeedUncertified, "\"seed_uncertified\""),
+            (
+                RefusalKind::AssemblyNonManifold,
+                "\"assembly_non_manifold\"",
+            ),
+        ];
+        for (kind, expected) in named {
+            assert_eq!(serde_json::to_string(&kind).expect("serializes"), expected);
+        }
+        assert_eq!(
+            serde_json::to_string(&RefusalKind::NotBuilt {
+                link: "R1-leaf".to_string(),
+            })
+            .expect("serializes"),
+            "{\"not_built\":{\"link\":\"R1-leaf\"}}"
+        );
+    }
+
+    #[test]
+    fn the_6_3_kinds_carry_their_stated_backing_and_raising_stage() {
+        let cases = [
+            (
+                RefusalKind::LeafComplexInvalid,
+                Stage::R1,
+                Backing::Disproven,
+            ),
+            (
+                RefusalKind::LeafPatchIrregular,
+                Stage::R1,
+                Backing::Inconclusive,
+            ),
+            (
+                RefusalKind::ClassificationParity,
+                Stage::R4,
+                Backing::Inconclusive,
+            ),
+            (
+                RefusalKind::SeedUncertified,
+                Stage::R4,
+                Backing::Inconclusive,
+            ),
+            (
+                RefusalKind::AssemblyNonManifold,
+                Stage::R6,
+                Backing::Disproven,
+            ),
+        ];
+        for (kind, stage, backing) in cases {
+            let refusal = stage_run(
+                stage,
+                &node(),
+                &(),
+                |_| Err::<(), _>(local(backing, kind.clone())),
+                |_, _| ClaimVerdict::Proven(()),
+            )
+            .expect_err("a §6.3 refusal is raised");
+            assert_eq!(refusal.kind(), kind);
+            assert_eq!(refusal.backing(), backing);
+            assert_eq!(refusal.stage(), stage);
+            assert_eq!(refusal.property(), property_of(stage));
+        }
+    }
+
+    #[test]
+    fn the_not_built_kind_says_nothing_about_the_object() {
+        let link = "R6-assemble".to_string();
+        let refusal = stage_run(
+            Stage::R6,
+            &node(),
+            &(),
+            |_| {
+                Err::<(), _>(local(
+                    Backing::NotBuilt,
+                    RefusalKind::NotBuilt { link: link.clone() },
+                ))
+            },
+            |_, _| ClaimVerdict::Proven(()),
+        )
+        .expect_err("an unbuilt stage refuses");
+        assert_eq!(refusal.backing(), Backing::NotBuilt);
+        assert_eq!(refusal.kind(), RefusalKind::NotBuilt { link });
+    }
+
+    #[test]
+    fn refusal_kind_matches_exhaustively_without_a_wildcard() {
+        fn reported(kind: &RefusalKind) {
+            match kind {
+                RefusalKind::SpineNotC1
+                | RefusalKind::FrameSingular
+                | RefusalKind::ProfileCollapse
+                | RefusalKind::ProfileCorrespondenceMismatch
+                | RefusalKind::NonFinite
+                | RefusalKind::WindingAuditFailed
+                | RefusalKind::NonDyadicSharedRequest
+                | RefusalKind::CarrierSingularity
+                | RefusalKind::ChartExhausted
+                | RefusalKind::TranscendentalCarrier
+                | RefusalKind::WeightDegenerate
+                | RefusalKind::DeckExhausted
+                | RefusalKind::Conditioning
+                | RefusalKind::TangentialCurve
+                | RefusalKind::HighOrderJet
+                | RefusalKind::IncompleteStartSet
+                | RefusalKind::R5EnclosureFailed
+                | RefusalKind::TrimClipFailed
+                | RefusalKind::NearOverlap
+                | RefusalKind::OffsetDegenerate
+                | RefusalKind::OffsetSwallowtail
+                | RefusalKind::CornerUnsolved
+                | RefusalKind::SliverOrNearOverlap
+                | RefusalKind::ClaimRefuted
+                | RefusalKind::Budget
+                | RefusalKind::NotBuilt { .. }
+                | RefusalKind::LeafComplexInvalid
+                | RefusalKind::LeafPatchIrregular
+                | RefusalKind::ClassificationParity
+                | RefusalKind::SeedUncertified
+                | RefusalKind::AssemblyNonManifold => {}
+            }
+        }
+        for kind in kinds() {
+            reported(&kind);
         }
     }
 
