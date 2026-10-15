@@ -349,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
                         "stderr": "[cargoq] no args or no cargo"}, 200)
             return
         job = {"args": args, "timeout": body.get("timeout"),
-               "cwd": body.get("cwd")}
+               "cwd": body.get("cwd"), "env": body.get("env")}
         cond = _cond
         with cond:
             _queue.append(job)
