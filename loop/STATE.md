@@ -1856,3 +1856,28 @@ R1->R2 frontier.
 - Next: poll slots 2/3 for RESULT; on land, extend wave2_landing.ps1 with the
   RZ-29/RZ-22d suites, run the landing battery, flip RZ-30, re-run the census
   (frontier should advance to R2-contact).
+
+## [main 2026-10-16T~15:0xZ] MONO-TUB-CLOSURE deliverable was never merged - FIXED this session
+
+Owner asked "the monocoque actually closes right?" - re-deriving the claim
+(the one rule) found the acceptance was bookkeeping-only: the ledger row
+recorded merge 8b0fb67a, which touches ONLY loop/STATE+OPERATOR files. The
+worker's deliverable commit 3bac58c9 (mono_tub.py D5 floor-chord closure,
+the 42-section closed fixture Loft_mono_tub_closed.json, mono_skin_closed.json,
+mono_tub_closure.rs) was NOT an ancestor of HEAD - the closed tub existed
+nowhere in the integration tree (the LP-FLUX-INSTALL-AUDIT-1 orphan class,
+caught 1 day earlier only because the owner asked).
+
+FIX: `git merge --no-ff 3bac58c9` (parent = merge-base, zero conflicts);
+3bac58c9 verified ancestor. Orchestrator scoped check at merged HEAD via
+cargoq: `cargo test --profile quick -p truck123d --test mono_tub_closure
+--locked` = **3 passed / 0 failed**, including
+the_closed_fixture_joins_every_section_ring_with_a_floor_chord. Ledger
+correction row appended (LEDGER-CORRECTION, merge = the merge commit).
+
+CARRY for the landing battery: RZ-22d's worker base (69ce8fb9) predates this
+merge, so the transferred L3/L4 (check_leaf green on the closed fixture) must
+be verified by the ORCHESTRATOR at battery time on merged HEAD - do not expect
+the worker's RESULT to cover it. The battery step should run
+mono_tub_closure.rs (or the equivalent check_leaf call) again at the post-merge
+HEAD of RZ-22d.
