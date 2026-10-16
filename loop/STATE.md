@@ -83,6 +83,50 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-16T14:35Z] volatile refresh (measured this cycle)
+
+Machine as left: cargoq UP (ping ok, queued 0, running false - between jobs; the two
+workers are in their WAITING_CARGO phase). Heartbeat **exactly 1** (pid 23652).
+Watchdog UP (one logical instance: launcher 28224 + child 24492 = the pid in
+loop/watchdog.lock). Disk **17.7 GiB free** (>15 GiB floor, recovered from the 16.7
+GiB at 14:12Z) / RAM **3.74 GiB free** (above the 3.0 GiB cargoq admission floor).
+MAIN_SESSION_ACTIVE **ABSENT**; AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active
+(newest dated directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **ebccc07f** on integration/kernel-bg (unchanged this cycle; no
+landings/commits until the bookkeeping commit below).
+- **LANDED this cycle: NONE** (0 landings, 0 dispatches, 0 registry flips). Nothing
+  mechanically landable.
+- **RUNNING: 2 live workers, both progressing** (slot 2 RZ-29 pid 17620, slot 3
+  RZ-22d pid 26712; events 0.1/0.3 min old, growing). Left untouched (no-restart
+  rule). RZ-29 resolves RZ-30's SPEC_GAP; RZ-22d was unblocked by the
+  MONO-TUB-CLOSURE acceptance.
+- **Already landed (ancestors of HEAD, re-verified this cycle):** RZ-25 (worker
+  4a992f0d; merge b54cef7a), RZ-32 (worker 6e44a5ea; merge 6c2a5c4d) - slots 6/7 need
+  no action. BC-090 (93b34587) and LP-ADM-2E (cac34831) re-verified **NOT** ancestors.
+- **REGISTRY HYGIENE:** check_registry **708 good / 0 bad**; **0 BLOCKED->READY
+  flips** - all 12 BLOCKED rows read needs-landed mechanically but carry documented
+  non-needs holds (OWNER_BLOCKED BG-AUD-FIX-004; owner-CANCELLED BG-CK-SPLINE-CENSUS;
+  SPEC_GAP re-aim DEF-SPINEFRAME-GRAZE + DEF-TESS-ANALYTIC-SEAM; adjudicated
+  re-sequencing DEF-SEEDRAY-B; unmet M0 conflict-adjudication RDEF-M4 + owner-inputs
+  RDEF-M5; "do NOT redispatch" LP-DIAG-2-STACK-SAMPLER; BOOKED-BLOCKED TTC-*-VENDOR
+  x4). No anchor re-measure needed (EVID-1/2/3 packet .md files genuinely MISSING ->
+  packet authoring is escalate-only, not a MAY).
+- **Carries/escalations (unchanged):** BC-090 spec_gap (slot 0, RESULT spec_gap, sha
+  93b34587 not an ancestor, registry READY); RZ-30 SPEC_GAP (slot 4, QUESTION.md;
+  resolved by RZ-29 running); SURVEY-SEAM-EVIDENCE DONE survey unlanded (slot 10,
+  registry READY; SURVEY.json untracked in wt, no worker commit -> adjudication, not a
+  merge target); LP-ADM-2E DONE (slot 1, sha cac34831 not an ancestor) but registry
+  SUSPENDED (owner ruling 2026-10-09) -> NOT landable; EVID-1/2/3 READY with MISSING
+  packet files (EVID-4 blocked on EVID-1).
+- **Dispatch:** `dispatch_ready.py --max-workers=4` -> "dispatched 0; workers now
+  ~2/4". EVID-1/2/3 ANCHOR CHECK FAILED (packet .md files genuinely MISSING); EVID-4
+  blocked on EVID-1. No warm-build failures (no exit 101 / 0xc0000409). Slot 5 IDLE
+  (RZ-22d duplicate dispatch record, events 302 B, 11.8 min old) = not a step-3(c)
+  target (RZ-22d is live in slot 3; redispatching would duplicate) - left. Slots 8/9
+  stale terminal residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) - not
+  redispatched.
+
 ## [operator 2026-10-16T14:12Z] volatile refresh (measured this cycle)
 
 Machine as left: cargoq UP (ping ok, queued 0, running true - one cargo job active;
