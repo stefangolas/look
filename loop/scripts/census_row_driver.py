@@ -5,24 +5,37 @@ census path exactly as the CW1/W2/W3 measurement packets specify: release
 build ``-p truck123d --locked`` (through the cargoq shim on PATH), the cdylib
 staged as ``truck123d.pyd`` (sha256 + HEAD recorded), serial door runs from
 ``corpus/ttc`` with ``LOOK_TRACE=1``, ONE fresh python per run, the row run
-TWICE, and the two-run determinism bar enforced HERE (counters bit-identical
-excluding wall-clock keys) rather than in worker memory.
+TWICE, and the two-run determinism bar enforced HERE (the full run records
+minus timing-shaped fields, refused runs INCLUDED -- G11, the E9 fix) rather
+than in worker memory.
 
 This script never retries a refusal, never widens a cap, and never edits a
 MANIFEST row. It reports; the packet worker adjudicates.
+
+The record is ``schema: "census-run.v3"``: alongside the verdict and the run
+records it carries the ``realize`` block (the R9-marshal view) --
+``{first_unpassed_stage, refusal: {kernel, client}, stage_records[],
+oracle: {samples, certified, mismatches}, determinism: {compared, equal}}``.
+``--realize`` arms the door's ``LOOK_REALIZE=1`` route so the run reports the
+realize pipeline; G10 runs the V1 oracle block on any ``constructed`` row and
+a mismatch sets the verdict ``oracle_mismatch``. G12 records
+``first_unpassed_stage`` per census so a realize-program packet can quote it
+before/after in its ledger row.
 
 Usage::
 
     python loop/scripts/census_row_driver.py --row f1/monocoque \
         --out loop/results/LP-CW1-F1-MONOCOQUE.json \
         [--id LP-CW1-F1-MONOCOQUE] [--ceiling 600] [--runs 2] [--skip-build]
+        [--realize]
 
 Exit codes:
     0  constructed (ok=true, no typed refusal) and deterministic
     2  typed refusal or non-ok door record (payload printed + recorded)
-    3  determinism bar failed (counters differ across runs)
+    3  determinism bar failed (full records differ across runs, refused included)
     4  facts vs reference mismatch beyond the recorded tolerances
     5  harness error (build failed, row missing, door unparsable)
+    9  constructed but the V1 oracle reported a mismatch (oracle_mismatch)
 
 House rules encoded: door runs are SERIAL (never concurrent); cargo is
 invoked as ``cargo`` from PATH so the cargoq shim owns every spike; the
@@ -69,6 +82,46 @@ STABLE_COUNTER_EXCLUSIONS = frozenset(WALL_CLOCK_KEYS) | {
     "not_built_check",
     "ledger_notes",
 }
+
+# RZ-32 (census-run.v3, G11): the determinism bar now compares the FULL run
+# records across runs, refused runs included (the E9 fix), minus timing-shaped
+# fields. Exclusions are named field-by-field at any depth -- never a whole
+# block -- so the typed refusal payload (the E-R5 {kernel, client} namespaces)
+# is compared in full. See the stop condition: a timing-shaped field inside a
+# refusal is excluded only by naming it here with its reason.
+TIMING_KEYS = frozenset(WALL_CLOCK_KEYS) | {
+    # the driver's own per-run wall clock, and the ceiling flag derived from it
+    "wall_s",
+    "hit_ceiling",
+    # the dry-trace constructive-build budget note (a recorded duration)
+    "slow_s",
+}
+RUN_LOCATED_KEYS = frozenset({
+    # run identity and per-run temp paths: location, not content
+    "tag",
+    "stderr_path",
+    "stackdump_path",
+})
+DIAGNOSTIC_TEXT_KEYS = frozenset({
+    # raw [trace] text embeds phase_wall_diag durations, so the full text is not
+    # a stable counter; the structured trace_projection/counters ARE compared.
+    "stderr_full",
+    "stderr_tail",
+    # a ceiling run's call-stack text is a liveness artefact (timing-shaped)
+    "stackdump_tail",
+})
+# BC-SHIM-2 policy carried into the full-record comparison: the verdict-vocabulary
+# payload keys are not run content, so they never gate determinism (they stay in
+# STABLE_COUNTER_EXCLUSIONS for the counter-level view too).
+NON_CONTENT_KEYS = frozenset({
+    "not_built_check",
+    "ledger_notes",
+})
+
+# RZ-32: the record schema version (emission guide Part III item 4). Any field
+# addition bumps this and appends to the index in
+# docs/EMISSION_INSPECTION_GUIDE.md Part II section 3.
+SCHEMA = "census-run.v3"
 
 # BC-SHIM-2A: the authoring-layer dry-trace verb classes. The driver records
 # per-row counts and, when `--dry-trace` is set (LOOK_DRY_TRACE=1 in the door),
@@ -163,11 +216,16 @@ def stage_pyd_on_pythonpath(env, stage_dir):
     return env
 
 
-def door_env(ceiling, stage_dir, stackdump, extra_env=None):
+def door_env(ceiling, stage_dir, stackdump, extra_env=None, realize=False):
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
     env["LOOK_TRACE"] = "1"
     env["LOOK_DOOR_TIMEOUT"] = str(ceiling)
+    if realize:
+        # RZ-32: route the door's facts/mesh queries to the realize entry
+        # (``truck123d.bd_realize``, R9-marshal) so the census observes the
+        # realize pipeline and its typed refusal carries the E-R5 namespaces.
+        env["LOOK_REALIZE"] = "1"
     # Threading history: rayon defaults to one worker per LOGICAL core (16
     # here) - 16 concurrent interval-B&B pair bodies into ~3.5 GB free
     # thrashed the pagefile and inflated heavy pairs 15-30x (1253-1330s vs
@@ -293,7 +351,7 @@ def parse_door_stdout(stdout):
         return None, "no JSON object in stdout"
 
 
-def probe_row(row, row_id, ceiling, stage_dir, tag, dry_trace=False):
+def probe_row(row, row_id, ceiling, stage_dir, tag, dry_trace=False, realize=False):
     stl = stage_dir / (row_id.replace("/", "__") + "_" + tag + ".stl")
     stackdump = stage_dir / f"stack_{row_id.replace('/', '__')}_{tag}.txt"
     cmd = [
@@ -318,7 +376,9 @@ def probe_row(row, row_id, ceiling, stage_dir, tag, dry_trace=False):
         # the door, so the op inventory is recorded at the call site (no
         # boolean funnel, no ceiling) and the blindness check applies.
         extra_env["LOOK_DRY_TRACE"] = "1"
-    env = door_env(ceiling, stage_dir, stackdump, extra_env=extra_env)
+    env = door_env(
+        ceiling, stage_dir, stackdump, extra_env=extra_env, realize=realize
+    )
     try:
         proc, wall = run(cmd, cwd=CORPUS, env=env, timeout=ceiling + 120.0)
         timed_out = False
@@ -377,6 +437,133 @@ def stable_counters(record):
     return {
         k: v for k, v in (record.get("counters") or {}).items()
         if k not in STABLE_COUNTER_EXCLUSIONS
+    }
+
+
+def _scrub_timing(value):
+    """Drop timing-shaped and raw-diagnostic keys by name at any depth.
+
+    Recurses into dicts and lists so a wall key nested in ``trace_projection``,
+    ``counters`` or an op note is removed too. Never removes a block: only the
+    named fields listed in TIMING_KEYS / DIAGNOSTIC_TEXT_KEYS."""
+    if isinstance(value, dict):
+        return {
+            key: _scrub_timing(item) for key, item in value.items()
+            if key not in TIMING_KEYS
+            and key not in DIAGNOSTIC_TEXT_KEYS
+            and key not in NON_CONTENT_KEYS
+        }
+    if isinstance(value, list):
+        return [_scrub_timing(item) for item in value]
+    return value
+
+
+def determinism_view(record):
+    """The semantic content of one run record for the G11 comparison.
+
+    Run-located keys (the run tag, the per-run temp paths) are removed, then
+    timing-shaped keys are scrubbed at any depth. The typed refusal payload is
+    NOT excluded: it is compared in full, refused runs included (the E9 fix)."""
+    view = {
+        key: value for key, value in record.items()
+        if key not in RUN_LOCATED_KEYS
+    }
+    return _scrub_timing(view)
+
+
+def determinism_report(first, others):
+    """G11: compare every run's full record (the first included).
+
+    Returns ``{compared, equal, differing_runs}``; ``compared`` is the number
+    of run records in the comparison (both runs, refused included), and
+    ``differing_runs`` names the runs that disagree with the first."""
+    base = determinism_view(first)
+    differing = [r.get("tag") for r in others if determinism_view(r) != base]
+    return {
+        "compared": len(others) + 1,
+        "equal": not differing,
+        "differing_runs": differing,
+    }
+
+
+def realize_namespaces(record):
+    """The E-R5 ``{kernel, client}`` namespaces of a run's typed refusal.
+
+    Under ``LOOK_REALIZE=1`` the door's payload is ``{kernel, client,
+    extensions}`` (the serialized realize ``Refusal`` under ``kernel``); the
+    legacy path's frozen v1 payload has no such keys, so both answer ``None``."""
+    refusal = record.get("door_refusal_payload") or {}
+    payload = refusal.get("payload") if isinstance(refusal, dict) else None
+    if not isinstance(payload, dict):
+        return None, None
+    return payload.get("kernel"), payload.get("client")
+
+
+def realize_stage_record(record):
+    """One terminal realize stage record for a run (the R9-marshal view).
+
+    The RDR section 5.1 stage-entry record stream is not landed, so the driver
+    records the one stage fact the door emits: for a refused run, the stage it
+    stopped at (``stage``/``node``/``backing``/``kind``/``property`` of the
+    serialized ``Refusal``); for a constructed run, a completed marker. It
+    never invents stages the run did not report (ORCHESTRATOR section 6)."""
+    kernel, _client = realize_namespaces(record)
+    if isinstance(kernel, dict):
+        return {
+            "run": record.get("tag"),
+            "passed": False,
+            "stage": kernel.get("stage"),
+            "node": kernel.get("node"),
+            "backing": kernel.get("backing"),
+            "kind": kernel.get("kind"),
+            "property": kernel.get("property"),
+        }
+    if record.get("door_ok") is True:
+        return {"run": record.get("tag"), "passed": True, "stage": None}
+    return None
+
+
+def oracle_result(record):
+    """G10: the V1 oracle outcome carried on a run record.
+
+    The native V1 sampling runner (RZ-24) reports ``{samples, certified,
+    mismatches}`` on the realized result; the driver aggregates that block and
+    treats its absence as ``0/0/0`` (nothing sampled, nothing asserted). A
+    ``constructed`` row whose ``mismatches`` is nonzero is the
+    ``oracle_mismatch`` verdict."""
+    oracle = record.get("oracle")
+    if not isinstance(oracle, dict):
+        return {"samples": 0, "certified": 0, "mismatches": 0}
+
+    def _count(key):
+        value = oracle.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    return {
+        "samples": _count("samples"),
+        "certified": _count("certified"),
+        "mismatches": _count("mismatches"),
+    }
+
+
+def realize_block(first, runs, determinism):
+    """The v3 ``realize`` block: the R9-marshal view of one census row.
+
+    Built from the door's typed refusal (the E-R5 two namespaces) and each
+    run's terminal stage record; ``first_unpassed_stage`` is the ``kernel``
+    stage of the refusal (None when no realize stage was reported)."""
+    kernel, client = realize_namespaces(first)
+    first_unpassed = kernel.get("stage") if isinstance(kernel, dict) else None
+    stage_records = [
+        entry for entry in (realize_stage_record(run) for run in runs)
+        if entry is not None
+    ]
+    return {
+        "first_unpassed_stage": first_unpassed,
+        "refusal": {"kernel": kernel, "client": client},
+        "stage_records": stage_records,
+        "oracle": oracle_result(first),
+        "determinism": determinism,
     }
 
 
@@ -458,15 +645,18 @@ def not_built_check(record):
 
 
 def derive_verdict(first, others, reference):
-    """BC-SHIM-2 Part A: the C4 verdict vocabulary, in contract order.
+    """The C4 verdict vocabulary, in contract order (census-run.v3).
 
-    ``ceiling`` / ``nondeterministic`` / ``facts_mismatch`` keep their landed
-    semantics; ``refused`` gains ``refusal_property`` / ``refusal_where``;
-    ``not_built``, ``constructed_with_notes`` and ``unverified`` are new.
-    ``unverified`` is the honest verdict when the operand hashes are absent, so
-    the census can no longer fail open into ``constructed``. Verdicts are
-    exactly: constructed, constructed_with_notes, not_built, unverified,
-    refused, ceiling, nondeterministic, facts_mismatch (snake_case JSON
+    ``ceiling`` / ``facts_mismatch`` keep their landed semantics; ``refused``
+    gains ``refusal_property`` / ``refusal_where``; ``not_built``,
+    ``constructed_with_notes`` and ``unverified`` keep the BC-SHIM-2 meaning
+    (``unverified`` still keeps the census from failing open into
+    ``constructed``). RZ-32 adds G11 (``nondeterministic`` now compares the
+    FULL records of BOTH runs at every depth minus timing, refused runs
+    included -- the E9 fix) and G10 (``oracle_mismatch``: a constructed row
+    whose V1 oracle reports a mismatch). Verdicts are exactly: constructed,
+    constructed_with_notes, not_built, unverified, refused, ceiling,
+    nondeterministic, facts_mismatch, oracle_mismatch (snake_case JSON
     contract)."""
     derived = {
         "not_built_check": None,
@@ -475,8 +665,17 @@ def derive_verdict(first, others, reference):
         "refusal_property": None,
         "refusal_where": None,
     }
+    determinism = determinism_report(first, others)
+    oracle = oracle_result(first)
+    derived["determinism"] = determinism
+    derived["oracle"] = oracle
     if first.get("door_ok") is None and first.get("hit_ceiling"):
         derived["verdict"] = "ceiling"
+    elif not determinism["equal"]:
+        # G11 (E9): a run whose full record differs across runs is
+        # nondeterministic, whether it constructed or refused -- the refusal
+        # payload is part of the compared record.
+        derived["verdict"] = "nondeterministic"
     elif first.get("door_ok") is not True:
         refusal = first.get("door_refusal_payload") or {}
         derived["refusal_property"] = (
@@ -485,8 +684,6 @@ def derive_verdict(first, others, reference):
         )
         derived["refusal_where"] = refusal.get("client_site")
         derived["verdict"] = "refused"
-    elif any(stable_counters(first) != stable_counters(r) for r in others):
-        derived["verdict"] = "nondeterministic"
     else:
         check = not_built_check(first)
         derived["not_built_check"] = check
@@ -508,6 +705,13 @@ def derive_verdict(first, others, reference):
                 derived["verdict"] = "constructed_with_notes"
             else:
                 derived["verdict"] = "constructed"
+        # G10: a constructed row must pass the V1 oracle; a mismatch is its
+        # own verdict, never a green run.
+        if (
+            derived["verdict"] in ("constructed", "constructed_with_notes")
+            and oracle["mismatches"] > 0
+        ):
+            derived["verdict"] = "oracle_mismatch"
     facts_verdict, facts_detail = check_facts(first.get("facts"), reference or {})
     derived["facts_verdict"] = facts_verdict
     derived["facts_detail"] = facts_detail
@@ -529,6 +733,10 @@ def main() -> int:
     # LOOK_DRY_TRACE=1 in the door (authoring-layer op trace, no boolean
     # funnel) and enforces the blindness check below.
     dry_trace = "--dry-trace" in sys.argv
+    # RZ-32: `--realize` sets LOOK_REALIZE=1 in the door so the row runs the
+    # realize pipeline (R9-marshal) and its typed refusal carries the E-R5
+    # {kernel, client} namespaces the `realize` block records.
+    realize = "--realize" in sys.argv
 
     with open(MANIFEST, encoding="utf-8") as fh:
         manifest = {r["id"]: r for r in json.load(fh)["rows"]}
@@ -570,7 +778,8 @@ def main() -> int:
     for index in range(1, runs_n + 1):
         print(f"door run {index}/{runs_n}: {row_id} ({int(ceiling)} s cap) ...", flush=True)
         record = probe_row(
-            row, row_id, ceiling, stage_dir, f"run{index}", dry_trace=dry_trace
+            row, row_id, ceiling, stage_dir, f"run{index}",
+            dry_trace=dry_trace, realize=realize,
         )
         runs.append(record)
         print(
@@ -636,14 +845,31 @@ def main() -> int:
             "stderr_tail": first["stderr_tail"],
         }, indent=2), flush=True)
     elif verdict == "nondeterministic":
-        print("DETERMINISM BAR FAILED: counters differ across runs:", flush=True)
+        # G11: the full records differ (refused runs included). Show the
+        # differing top-level keys of the determinism view against each run.
+        print("DETERMINISM BAR FAILED: run records differ across runs:", flush=True)
+        base = determinism_view(first)
         for r in others:
+            view = determinism_view(r)
             delta = {
-                k: [stable_counters(first).get(k), stable_counters(r).get(k)]
-                for k in sorted(set(stable_counters(first)) | set(stable_counters(r)))
-                if stable_counters(first).get(k) != stable_counters(r).get(k)
+                k: [base.get(k), view.get(k)]
+                for k in sorted(set(base) | set(view))
+                if base.get(k) != view.get(k)
             }
-            print(json.dumps(delta, indent=2), flush=True)
+            print(
+                f"  run {r.get('tag')} vs run {first.get('tag')}: "
+                f"{json.dumps(delta, indent=2)}",
+                flush=True,
+            )
+    elif verdict == "oracle_mismatch":
+        # G10: the V1 oracle sampled the realized object and found
+        # inside(realized, p) != eval(T, p); the row is not constructed.
+        print(
+            "ORACLE MISMATCH: the V1 oracle disagrees with the tree on "
+            f"{derived['oracle']['mismatches']} sample(s):",
+            flush=True,
+        )
+        print(json.dumps(derived["oracle"], indent=2), flush=True)
     elif verdict == "not_built":
         print(
             "NOT_BUILT VERDICT: the result mesh equals an operand mesh "
@@ -655,6 +881,7 @@ def main() -> int:
         print(f"FACTS MISMATCH vs reference: {json.dumps(facts_detail, indent=2)}", flush=True)
 
     results = {
+        "schema": SCHEMA,
         "id": result_id,
         "contract": [result_id],
         "class": "measurement",
@@ -666,10 +893,13 @@ def main() -> int:
             "census_row_driver (2B recipe): release build -p truck123d --locked via the "
             "cargoq shim, cdylib staged as truck123d.pyd on PYTHONPATH (sha256 + HEAD "
             "recorded; import assertion logged), SERIAL door runs from corpus/ttc with "
-            "LOOK_TRACE=1, ONE fresh python per run, the row run TWICE, counters "
-            "bit-identical excluding wall-clock and notes keys enforced by the driver. "
-            "Door, corpus/ttc and vendor/truck unmodified. The driver reports; the packet "
-            "worker adjudicates."
+            "LOOK_TRACE=1, ONE fresh python per run, the row run TWICE, the full run "
+            "records bit-identical minus timing-shaped fields (refused runs included, "
+            "G11) enforced by the driver. "
+            + ("LOOK_REALIZE=1 (the realize pipeline, R9-marshal). "
+               if realize else "")
+            + "Door, corpus/ttc and vendor/truck unmodified. The driver reports; the "
+            "packet worker adjudicates."
         ),
         "build": build,
         "staged_pyd": str(pyd),
@@ -688,6 +918,8 @@ def main() -> int:
         "facts_detail": facts_detail,
         "wall_s": first["wall_s"],
         "counters": first["counters"],
+        # RZ-32: the realize block (the R9-marshal view). G10/G11/G12.
+        "realize": realize_block(first, runs, derived["determinism"]),
         "runs": runs,
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -718,6 +950,8 @@ def main() -> int:
         "harness_error": 5,
         "ceiling": 6,
         "not_built": 7,
+        # G10: constructed rows that fail the V1 oracle get their own exit.
+        "oracle_mismatch": 9,
     }[verdict]
 
 

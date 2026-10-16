@@ -126,35 +126,56 @@ symbols; `post` is the observable a seam probe must satisfy.
 
 ### 3. Reading a census run record
 
-Census records live in `loop/results/<ID>.json`. Schema (top level):
-`id`, `verdict` (one of `constructed | refused | ceiling | unverified |
-nondeterministic | facts_mismatch`), `runs[]`. Per run:
+Census records live in `loop/results/<ID>.json`. **Schema v3**
+(`"schema": "census-run.v3"`): any field addition bumps the version and appends
+here, so this table is the field index (emission guide Part III items 3-4). Top
+level: `schema`, `id`, `verdict` (one of `constructed | constructed_with_notes |
+not_built | unverified | refused | ceiling | nondeterministic | facts_mismatch |
+oracle_mismatch`), `realize`, `runs[]`. Per run:
 
 | Field | Meaning |
 |---|---|
 | `wall_s`, `hit_ceiling`, `ceiling_s` | timing; the 120s cap is the owner's measured-verdict line |
 | `returncode`, `door_ok` | the door process result |
-| `door_refusal_code`, `door_refusal_payload` | the typed refusal: `kind`, `refusal_code`, `typed`, `verb`, `carrier`, `phase`, `client_site`, `message`, `payload` (additive v2 fields; v1 consumers parse `kind`/`message`/`payload`) |
+| `door_refusal_code`, `door_refusal_payload` | the typed refusal: `kind`, `refusal_code`, `typed`, `verb`, `carrier`, `phase`, `client_site`, `message`, `payload` (additive v2 fields; v1 consumers parse `kind`/`message`/`payload`). Under `--realize` the `payload` is the E-R5 two-namespace shape `{kernel, client, extensions}`; `kernel` is the serialized realize `Refusal` (`stage`, `node`, `leaves`, `backing`, `kind`, `property`, `evidence`, `partial`) |
 | `facts` | the kernel facts block returned on success (volume/bracket are REPORTED, never gates) |
 | `trace_projection`, `counters` | the folded `[trace] ..._diag` lines from stderr (grep-class today; Part III item 2 replaces this) |
 | `op_trace` | the door-side operation inventory (recorded at call sites, so pre-refusal ops are never blind) |
+| `oracle` | (v3, G10) the V1 sample counts `{samples, certified, mismatches}` the native runner reports on a constructed row; absent means not run |
 | `stderr_full` | the complete trace; search for `_diag` lines and `stage_*` boundaries |
 | `result_stl_sha256` | the emitted mesh hash (determinism + changed-output checks) |
 | `stackdump_tail` | the call stack on a ceiling run |
 
-Determinism bar: two runs must agree on everything except timing fields (the
-driver's exclusion list is in `loop/scripts/census_row_driver.py`).
+The **`realize` block** (v3, RZ-32) is the R9-marshal view of the row:
+
+| Field | Meaning |
+|---|---|
+| `first_unpassed_stage` | the realize stage a refused run stopped at (the `kernel.stage` of the refusal); `null` when none was reported. The G12 progress readout a realize-program packet quotes before/after in its ledger row |
+| `refusal.kernel`, `refusal.client` | the E-R5 two-namespace payload of the typed refusal (`null` on the legacy path) |
+| `stage_records[]` | one terminal stage record per run: `{run, passed, stage, node, backing, kind, property}`. The RDR §5.1 stage-entry record stream is not landed, so the driver records the one stage fact the door emits and never invents stages |
+| `oracle` | (G10) `{samples, certified, mismatches}`; a mismatch on a `constructed` row sets the verdict `oracle_mismatch` |
+| `determinism` | (G11) `{compared, equal, differing_runs}` |
+
+**Determinism bar (G11, the E9 fix):** two runs must agree on their FULL
+records minus timing-shaped fields, **refused runs included** — the typed
+refusal payload is compared in full. The exclusion list is named field-by-field
+(never a whole block) in `loop/scripts/census_row_driver.py` (`TIMING_KEYS`,
+`RUN_LOCATED_KEYS`, `DIAGNOSTIC_TEXT_KEYS`, `NON_CONTENT_KEYS`); any difference
+sets the verdict `nondeterministic`.
 
 Re-derive any census yourself:
 
 ```console
 python loop/scripts/census_row_driver.py --row f1/monocoque `
-    --out loop\results\MY-RUN.json --id MY-RUN --ceiling 120 --runs 2
+    --out loop\results\MY-RUN.json --id MY-RUN --ceiling 120 --runs 2 --realize
 ```
 
 The driver builds the release pyd from the current tree (HEAD is stamped and
 sha256-recorded in the record — always check the run's HEAD matches the commit
-you think you are auditing), stages it, and runs the door row twice.
+you think you are auditing), stages it, and runs the door row twice. `--realize`
+arms the door's `LOOK_REALIZE=1` route (the realize pipeline, R9-marshal), so
+the record's `realize` block is populated; without it the record still carries
+the block, with the legacy path's `null` namespaces.
 
 ### 4. The inductive method (emitted data vs theory)
 
