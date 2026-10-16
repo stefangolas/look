@@ -31,7 +31,7 @@ links:
   - id: R1-leaf
     caller: truck123d::realize::realize_csg
     callee: truck123d::realize::leaf::build_leaf
-    seam: "(Recipe, Placement) -> LeafSolid"
+    seam: "(Recipe, Placement) -> LeafSolid { identity digest, certified LeafBoundary }"
     post: "closed, oriented, Euler char = authored, signed volume > 0, membership agrees with the recipe patches"
     theorem: T0,T1
     check: check_leaf
@@ -41,7 +41,7 @@ links:
   - id: R2-contact
     caller: truck_shapeops::boolean::nary::realize_nary
     callee: truck_shapeops::boolean::contact::nary_contact
-    seam: "[LeafSolid] -> Contacts { traces with J(e), exhaustiveness tier }"
+    seam: "[LeafSolid] -> Contacts { broadphase face pairs; each: certified RegularChart trace set { transverse projection, Jacobian interval, existence-uniqueness witness, boundary incidences } | typed unresolved/refused }"
     post: "every broadphase-overlapping face pair has a certified trace set"
     theorem: S0-S5
     check: check_contacts
@@ -51,7 +51,7 @@ links:
   - id: R3-split
     caller: truck_shapeops::boolean::nary::realize_nary
     callee: truck_shapeops::boolean::nsplit::nary_split
-    seam: "([LeafSolid], Contacts) -> Fragments"
+    seam: "([LeafSolid { boundary }], Contacts { face pairs + traces }) -> Fragments"
     post: "fragments partition each face; every 1-cell used twice with opposite orientation"
     theorem: S9
     check: check_fragments
@@ -61,7 +61,7 @@ links:
   - id: R4-classify
     caller: truck_shapeops::boolean::nary::realize_nary
     callee: truck_shapeops::boolean::nclassify::nary_classify
-    seam: "(Fragments, [LeafSolid]) -> Signatures"
+    seam: "(Fragments, [LeafSolid { boundary }]) -> Signatures"
     post: "cycle parity zero; seeds certified; sigma- xor sigma+ = 1_I(F)"
     theorem: T3
     check: check_signatures
@@ -81,7 +81,7 @@ links:
   - id: R6-assemble
     caller: truck_shapeops::boolean::nary::realize_nary
     callee: truck_shapeops::boolean::nassemble::nary_assemble
-    seam: "(Fragments, Selected) -> Realized"
+    seam: "(Fragments, Selected) -> Realized { assembled LeafBoundary + face provenance }"
     post: "closed, manifold, oriented; homology gate passes"
     theorem: S10
     check: check_realized

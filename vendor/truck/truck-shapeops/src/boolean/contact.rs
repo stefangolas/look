@@ -3,8 +3,13 @@
 
 //! R2-contact: the n-ary broadphase + certified-trace stage (`realize.yaml`).
 //!
-//! RZ-12 lands the honest `NotBuilt` stub; the implementation (analytic and
-//! spline carrier traces, `check_contacts`) lands in RZ-30/RZ-40.
+//! RZ-12 lands the honest `NotBuilt` stub. RZ-29 widened the seam so the input
+//! ([`LeafSolid`], carrying its authored boundary) and the output ([`Contacts`],
+//! carrying the broadphase-overlapping face pairs with their certified
+//! [`RegularChart`](super::nary::RegularChart) trace sets) both carry real
+//! geometry; the implementation (analytic and spline carrier traces,
+//! `check_contacts`) still lands in RZ-30/RZ-40. This stub names the widened
+//! output type.
 
 use truck_epistemics::realize::Cause;
 
