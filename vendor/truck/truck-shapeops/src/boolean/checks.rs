@@ -20,6 +20,7 @@
 //! leaves.
 
 use super::boolfn::{BoolFn, Signature};
+use super::nary::{Contacts, LeafSolid, PairOutcome};
 use super::select::{Fragments, Selected, Signatures};
 use super::FragmentDecision;
 
@@ -95,6 +96,91 @@ pub fn check_selected(
                     selected: selected.len(),
                 })
             }
+        }
+    }
+    Ok(())
+}
+
+/// A violation of the R2 contact postcondition (S0-S5): every broadphase-
+/// overlapping face pair must have a certified trace set, and each certified
+/// chart must carry the transverse regular-chart certificate the checker can
+/// verify from the seam value alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContactError {
+    /// A face reference names a leaf or a face that does not exist.
+    FaceOutOfRange {
+        /// The offending pair index.
+        pair: usize,
+        /// The named leaf index.
+        leaf: usize,
+        /// The named face index within the leaf.
+        face: u32,
+    },
+    /// A pair claims certification but carries no chart.
+    EmptyCertifiedSet {
+        /// The offending pair index.
+        pair: usize,
+    },
+    /// A certified chart's Jacobian interval does not strictly exclude zero,
+    /// so the transverse projection is not certified non-singular.
+    SingularChart {
+        /// The offending pair index.
+        pair: usize,
+        /// The offending chart index within the pair.
+        chart: usize,
+    },
+    /// A certified chart's existence-uniqueness witness is not a strict
+    /// contraction (`q < 1`).
+    NonContractingChart {
+        /// The offending pair index.
+        pair: usize,
+        /// The offending chart index within the pair.
+        chart: usize,
+    },
+}
+
+/// The R2 postcondition (S0-S5), checked independently of
+/// [`super::contact::nary_contact`]: every broadphase-overlapping face pair
+/// references real faces of the input leaves, each certified pair carries at
+/// least one chart with a non-singular transverse Jacobian interval and a
+/// strict-contraction existence-uniqueness witness, and a non-certified pair
+/// carries its typed unresolved/refused outcome (never silently certified).
+// @check check_contacts
+pub fn check_contacts(contacts: &Contacts, leaves: &[LeafSolid]) -> Result<(), ContactError> {
+    for (pair, contact) in contacts.pairs().iter().enumerate() {
+        for reference in [contact.left(), contact.right()] {
+            let in_range = match leaves.get(reference.leaf()) {
+                Some(leaf) => (reference.face() as usize) < leaf.boundary().faces().len(),
+                None => false,
+            };
+            if !in_range {
+                return Err(ContactError::FaceOutOfRange {
+                    pair,
+                    leaf: reference.leaf(),
+                    face: reference.face(),
+                });
+            }
+        }
+        match contact.outcome() {
+            PairOutcome::Certified(charts) => {
+                if charts.is_empty() {
+                    return Err(ContactError::EmptyCertifiedSet { pair });
+                }
+                for (chart, certificate) in charts.iter().enumerate() {
+                    let (lo, hi) = certificate.jacobian_interval();
+                    let nonsingular = lo.is_finite()
+                        && hi.is_finite()
+                        && ((lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0));
+                    if !nonsingular {
+                        return Err(ContactError::SingularChart { pair, chart });
+                    }
+                    if !(certificate.existence().contraction() < 1.0) {
+                        return Err(ContactError::NonContractingChart { pair, chart });
+                    }
+                }
+            }
+            PairOutcome::Unresolved(_) => {}
+            PairOutcome::Refused(_) => {}
         }
     }
     Ok(())

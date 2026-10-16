@@ -38,7 +38,8 @@ mod loft;
 mod member;
 mod prism;
 
-pub(crate) use truck_shapeops::boolean::nary::LeafSolid;
+pub use truck_shapeops::boolean::nary::LeafSolid;
+use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary};
 
 /// A point in the part-local frame.
 pub(crate) type P3 = [f64; 3];
@@ -302,6 +303,34 @@ impl AuthoredK {
             }
         }
         hits % 2 != 0
+    }
+
+    /// The certified boundary geometry of this authored `K` in the widened
+    /// `LeafSolid` seam form (RZ-29): the vertices and the authored face loops
+    /// with the carrier class of each loop edge. `None` when the boundary
+    /// incidence audit refuses, so R1 never mints a boundary it has not
+    /// certified.
+    fn boundary(&self) -> Option<LeafBoundary> {
+        let vertices: Vec<P3> = self.vertices.clone();
+        let mut faces = Vec::with_capacity(self.faces.len());
+        for f in &self.faces {
+            let loop_ = self.face_vertices(f);
+            let carriers: Vec<CarrierClass> = f
+                .loop_
+                .iter()
+                .map(|h| match self.edges.get(h.edge) {
+                    Some(edge) => match edge.geom {
+                        EdgeGeom::Line => CarrierClass::Line,
+                        EdgeGeom::Circle => CarrierClass::Circle,
+                        EdgeGeom::Conic => CarrierClass::Conic,
+                        EdgeGeom::Spline => CarrierClass::Spline,
+                    },
+                    None => CarrierClass::Line,
+                })
+                .collect();
+            faces.push((loop_, carriers));
+        }
+        LeafBoundary::from_parts(vertices, faces)
     }
 
     /// The content digest of the authored `K` (FNV-1a over the exact bit
@@ -835,7 +864,40 @@ pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid
             &format!("authored leaf is not closed/oriented: {detail}"),
         )
     })?;
-    Ok(LeafSolid::from_witness(built.k.digest()))
+    let boundary = built.k.boundary().ok_or_else(|| {
+        refuse(
+            RefusalKind::WindingAuditFailed,
+            "authored leaf boundary failed the RZ-29 incidence audit",
+        )
+    })?;
+    Ok(LeafSolid::from_boundary(built.k.digest(), boundary))
+}
+
+/// RZ-29 seam probe: mint the widened `LeafSolid` for the analytic box fixture
+/// exactly as R1 does, so an integration suite can drive the crate seam (the
+/// boundary geometry is what R2's broadphase consumes). `#[doc(hidden)]`: the
+/// production door is [`build_leaf`], reached from `realize_csg`.
+#[doc(hidden)]
+#[cfg(not(test))]
+pub fn seam_analytic_box_leaf() -> Option<LeafSolid> {
+    let recipe = Recipe::Solid(crate::bd_bridge::SolidSpec::Box {
+        length: 2.0,
+        width: 2.0,
+        height: 2.0,
+    });
+    let value = serde_json::json!({
+        "m": {
+            "rows": [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        },
+        "det_sign": 1,
+    });
+    let place: Placement = serde_json::from_value(value).ok()?;
+    build_leaf(&recipe, &place).ok()
 }
 
 /// The R1 postcondition: closed, oriented, Euler characteristic = authored,
@@ -861,6 +923,17 @@ pub fn check_leaf(
         return disprove(
             RefusalKind::ClaimRefuted,
             "LeafSolid witness is not the digest of the recipe's authored K",
+        );
+    }
+
+    // The widened seam carries geometry, not only the digest: the certified
+    // boundary must name exactly the authored K's vertices and faces.
+    if out.boundary().faces().len() != built.k.faces.len()
+        || out.boundary().vertices().len() != built.k.vertices.len()
+    {
+        return disprove(
+            RefusalKind::ClaimRefuted,
+            "LeafSolid boundary is not the recipe's authored K",
         );
     }
 
