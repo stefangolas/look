@@ -6612,3 +6612,19 @@ the next wave; watch RAM (below floor has wedged builds before). START FROM:
 / loop/janitor.py (run only when no worker is building). Carries unchanged (5) +
 the CONCURRENCY HAZARD: LIVE interactive session (claude.exe 31300) active,
 loop/MAIN_SESSION_ACTIVE ABSENT (see prior entry).
+
+[operator 2026-10-16T16:19Z] CARRY + RESOURCE FLOOR BREACH DEEPENS. Disk free **8.98 GiB**
+(< the 15 GiB floor; 11.87 GiB at 15:55Z - still falling under the two live workers'
+cargo builds) while RAM free is **3.80 GiB** (> 3.0 floor, recovered). No janitor run:
+two workers mid-build + a live session (same reason as 15:55Z - freeing target dirs would
+break the running builds). OWNER ACTION: free disk (prune stale target dirs / build
+artifacts once the workers finish or the session pauses) before the next wave. Carries
+unchanged (5): BC-090 spec_gap (slot 0, READY); RZ-30 SPEC_GAP (slot 4, QUESTION.md);
+SURVEY-SEAM-EVIDENCE DONE survey unlanded (slot 10, READY); LP-ADM-2E DONE-but-SUSPENDED
+(slot 1, owner ruling 2026-10-09); EVID-1/2/3 READY with MISSING packet files (EVID-4
+blocked on EVID-1). CONCURRENCY HAZARD (carried): LIVE interactive session (claude.exe
+pid 31300, alive since 09:48 local; + opencode.exe 12660) still active,
+loop/MAIN_SESSION_ACTIVE ABSENT - the runner keeps cycling operators on the same
+worktree (two-agents-one-worktree). This operator took NO destructive action. START FROM:
+loop/MAIN_SESSION_ACTIVE (create to fence); `target/` + `loop/target-shared/` (disk);
+loop/packets/RZ-30.md + loop/slots/4/wt/QUESTION.md; loop/slots/10/wt/SURVEY.json.
