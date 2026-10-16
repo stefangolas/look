@@ -2438,6 +2438,8 @@ dependencies = [
 name = "truck123d"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "proptest",
  "pyo3",
  "rayon",
  "serde",

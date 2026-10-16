@@ -70,8 +70,14 @@ fn realize_tree_refuses_at_r0_with_the_not_built_backing() {
 #[test]
 fn mono_skin_row_refuses_at_r0_on_real_recorded_data() {
     // The real-data run the packet asks for, at the Rust tier: a recorded
-    // f1/monocoque leaf (the skin loft) through the composed entry. The first
-    // unbuilt link is R0-normalize; the refusal is typed, never a panic.
+    // f1/monocoque leaf (the skin loft) through the composed entry.
+    //
+    // The name is historical: under RZ-12's all-stubs skeleton the first
+    // unpassed link was R0-normalize. RZ-20 lands R0, so this real row now
+    // normalizes to a leaf and the first unpassed link is R1-leaf (the loft
+    // leaf builder). The refusal is still typed and never a panic; the test
+    // name is kept (V5's identity guard charges a renamed landed test as a
+    // regression) and the assertion records the advanced stage.
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
@@ -83,7 +89,7 @@ fn mono_skin_row_refuses_at_r0_on_real_recorded_data() {
         Ok(_) => panic!("the walking skeleton must refuse"),
         Err(refusal) => refusal,
     };
-    assert_eq!(refusal.stage().id(), "R0-normalize");
+    assert_eq!(refusal.stage().id(), "R1-leaf");
     assert_eq!(refusal.backing(), Backing::NotBuilt);
-    assert_eq!(refusal.evidence().residual.as_deref(), Some("R0-normalize"));
+    assert_eq!(refusal.evidence().residual.as_deref(), Some("R1-leaf"));
 }

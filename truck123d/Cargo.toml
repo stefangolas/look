@@ -35,6 +35,11 @@ default = []
 wheel-abi3 = ["pyo3/abi3"]
 
 [dependencies]
+# RZ-20 (N5): the content-addressed `NodeId` is the BLAKE3 digest of a
+# normalized subtree's canonical encoding (spec §3 / owner decision O6). The
+# crate was already in the workspace lock (the root `look` binary uses it); this
+# is the one additive manifest edge RZ-20 records (write_allow omission).
+blake3 = "1.8"
 pyo3 = { version = "0.29.2", default-features = false, features = ["macros"] }
 # LP-E5-PAIR-CENSUS-PAR: the census pair loop is the ONE threading seam. The
 # per-candidate body is pure per pair, so the candidate set runs through rayon
@@ -90,6 +95,10 @@ truck-meshalgo = { path = "../vendor/truck/truck-meshalgo" }
 [dev-dependencies]
 # auto-initialize only for the test build (embedded interpreter in tests).
 pyo3 = { version = "0.29.2", default-features = false, features = ["macros", "auto-initialize"] }
+# RZ-20 V2: the laws harness (`tests/realize_laws.rs`) is a proptest suite on
+# analytic leaves. Dev-only; already resolved in the workspace lock (truck-stepio
+# uses it).
+proptest = "1"
 
 [lints.clippy]
 # Clippy 1.97 baseline hygiene (toolchain bump manufactured these on

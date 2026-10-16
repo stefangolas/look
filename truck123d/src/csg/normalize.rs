@@ -1,0 +1,744 @@
+#![deny(clippy::unwrap_used)]
+#![deny(clippy::wildcard_enum_match_arm)]
+
+//! R0 normalization (spec §3 rules N1–N5, T1): a recorded [`TreeNode`] into the
+//! normalized [`Csg`] IR.
+//!
+//! - **N1** flattens same-mode `Boolean` chains into ONE [`Csg::Op`] whose
+//!   arguments are the recorded leaves; a mixed-mode nesting composes the
+//!   [`BoolFn`] expressions, so every `Op` subtree over `Op`/`Leaf` descendants
+//!   becomes a single `Op` over its leaves. No consumer inspects nesting depth.
+//! - **N2** pushes every placement and mirror down to the leaves (T1):
+//!   `A(reg op(X,Y)) = reg op(AX, AY)`, so an operand's map is composed onto each
+//!   descendant leaf. The fold records the orientation parity
+//!   [`Placement::det_sign`]; `build_leaf` (R1) applies the flip.
+//! - **N3** rewrites `Fillet{base: Part}` to [`Recipe::Filleted`]; a fillet of a
+//!   non-leaf is the typed refusal `NotBuilt { link: "R0-normalize" }`.
+//! - **N4** keeps `Group` as [`Csg::Compound`]. A group that is an *operand* of
+//!   a Boolean is denoted per the [`GroupDenotation`] hook (D1).
+//! - **N5** computes [`NodeId`] bottom-up over the canonical encoding: enum tags,
+//!   strings length-prefixed, `f64` by bit pattern, and children by their
+//!   content ids (a Merkle fold over the recorded leaf order).
+
+use serde_json::Value;
+use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
+
+use crate::bd_bridge::{FilletNode, PartSpec, TreeNode};
+use crate::facade::ModeValue;
+
+use super::{Affine3, AuthoredEdgeRef, Csg, NodeId, NotBuilt, Placement, Recipe};
+
+/// The `realize.yaml` link that owns the input class an R0 refusal names.
+pub(crate) const NORMALIZE_LINK: &str = "R0-normalize";
+
+/// The R0 typed refusal constructor.
+pub(crate) fn not_built() -> NotBuilt {
+    NotBuilt {
+        link: NORMALIZE_LINK,
+    }
+}
+
+/// The **D1 hook** (owner decision D1, `CSG_REALIZATION_OWNER_DECISIONS.md`):
+/// how a group appearing as a Boolean *operand* is denoted.
+///
+/// D1 was unadjudicated at dispatch, so the default proposal (a) is shipped:
+/// a group operand denotes the union of its members, and normalization rewrites
+/// it transparently into the operand list. Flip this constant to `Refuse` to
+/// select candidate (b) (typed refusal) once the owner records a verdict.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GroupDenotation {
+    /// (a) `⟦G⟧ = ⋃ᵢ ⟦Sᵢ⟧`; a group operand expands to its members' union.
+    Union,
+    /// (b) a group operand is ill-typed: refuse `NotBuilt { link }`.
+    Refuse,
+}
+
+/// The active D1 verdict. Unadjudicated at dispatch ⇒ (a), per the packet.
+pub const GROUP_DENOTATION: GroupDenotation = GroupDenotation::Union;
+
+/// A set-valued subtree: a list of [`Csg::Leaf`] nodes plus the Boolean function
+/// over them (in recorded leaf order).
+struct Flat {
+    leaves: Vec<Csg>,
+    f: BoolFn,
+}
+
+/// A normalized subtree that keeps the group structure (N4).
+enum Norm {
+    Flat(Flat),
+    Compound {
+        label: Option<String>,
+        color: Option<String>,
+        members: Vec<Norm>,
+    },
+}
+
+/// N1–N5: normalize a recorded tree. Total on well-formed trees and pure.
+// @theorem N1-N5,T1
+pub fn normalize_tree(tree: &TreeNode) -> Result<Csg, NotBuilt> {
+    let norm = norm_node(tree)?;
+    let mut csg = norm_to_csg(norm);
+    assign_ids(&mut csg);
+    Ok(csg)
+}
+
+/// Normalizes one recorded node, preserving group structure (N4).
+fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
+    match tree {
+        TreeNode::Part { part } => Ok(Norm::Flat(leaf_flat(part, None)?)),
+        TreeNode::Fillet { fillet } => {
+            let base = match &*fillet.base {
+                TreeNode::Part { part } => part,
+                TreeNode::Group { .. }
+                | TreeNode::Boolean { .. }
+                | TreeNode::Fillet { .. }
+                | TreeNode::SkipMarker { .. } => return Err(not_built()),
+            };
+            Ok(Norm::Flat(leaf_flat(base, Some(fillet))?))
+        }
+        TreeNode::Boolean { boolean, placement } => {
+            let a = flat_of(&boolean.a)?;
+            let b = flat_of(&boolean.b)?;
+            let mut flat = combine(a, b, boolean.mode);
+            if let Some(pl) = placement {
+                push_placement(&mut flat, pl)?;
+            }
+            Ok(Norm::Flat(flat))
+        }
+        TreeNode::Group {
+            group,
+            label,
+            color,
+        } => {
+            match GROUP_DENOTATION {
+                GroupDenotation::Union => {}
+                GroupDenotation::Refuse => return Err(not_built()),
+            }
+            let mut members = Vec::with_capacity(group.len());
+            for child in group {
+                members.push(norm_node(child)?);
+            }
+            Ok(Norm::Compound {
+                label: label.clone(),
+                color: color.clone(),
+                members,
+            })
+        }
+        TreeNode::SkipMarker { .. } => Err(not_built()),
+    }
+}
+
+/// The set-valued denotation of a recorded subtree: a group expands to the union
+/// of its members (the D1 default), a leaf/Boolean/refusal passes through.
+fn flat_of(tree: &TreeNode) -> Result<Flat, NotBuilt> {
+    Ok(norm_to_flat(norm_node(tree)?))
+}
+
+/// Collapses a normalized subtree to its set-valued leaf list + Boolean function
+/// (group members union).
+fn norm_to_flat(norm: Norm) -> Flat {
+    match norm {
+        Norm::Flat(flat) => flat,
+        Norm::Compound { members, .. } => {
+            let mut acc: Option<Flat> = None;
+            for member in members {
+                let flat = norm_to_flat(member);
+                acc = Some(match acc {
+                    Some(prev) => combine(prev, flat, ModeValue::Add),
+                    None => flat,
+                });
+            }
+            acc.unwrap_or_else(empty_flat)
+        }
+    }
+}
+
+/// The union of two set-valued subtrees with their expressions composed.
+fn combine(a: Flat, b: Flat, mode: ModeValue) -> Flat {
+    let offset = a.leaves.len();
+    let a_expr = a.f.expr().clone();
+    let b_expr = shift_expr(b.f.expr(), offset);
+    let expr = match mode {
+        ModeValue::Add => Expr::Or(vec![a_expr, b_expr]),
+        ModeValue::Intersect => Expr::And(vec![a_expr, b_expr]),
+        ModeValue::Subtract => Expr::And(vec![a_expr, Expr::Not(Box::new(b_expr))]),
+    };
+    let mut leaves = a.leaves;
+    leaves.extend(b.leaves);
+    Flat {
+        leaves,
+        f: BoolFn::new(expr),
+    }
+}
+
+/// The empty set (`Or([]) = false`).
+fn empty_flat() -> Flat {
+    Flat {
+        leaves: Vec::new(),
+        f: BoolFn::new(Expr::Or(Vec::new())),
+    }
+}
+
+/// Reindexes a Boolean expression's variables by `offset` (N1 composition).
+fn shift_expr(expr: &Expr, offset: usize) -> Expr {
+    match expr {
+        Expr::Var(i) => Expr::Var(*i + offset as u32),
+        Expr::Not(inner) => Expr::Not(Box::new(shift_expr(inner, offset))),
+        Expr::And(args) => Expr::And(args.iter().map(|a| shift_expr(a, offset)).collect()),
+        Expr::Or(args) => Expr::Or(args.iter().map(|a| shift_expr(a, offset)).collect()),
+    }
+}
+
+/// One leaf's set-valued flat: its recipe and folded placement, a single
+/// variable.
+fn leaf_flat(part: &PartSpec, fillet: Option<&FilletNode>) -> Result<Flat, NotBuilt> {
+    let place = placement_of_part(part)?;
+    let recipe = recipe_of_part(part, fillet);
+    let leaf = Csg::Leaf {
+        id: NodeId::from_digest([0u8; 32]),
+        recipe,
+        place,
+    };
+    Ok(Flat {
+        leaves: vec![leaf],
+        f: BoolFn::new(Expr::Var(0)),
+    })
+}
+
+/// The leaf recipe: the recorded `SolidSpec`, or a `Filleted` base for a fillet
+/// row (N3). The recorded edge selectors carry no authored face/edge index, so
+/// their script order is the index the IR records.
+pub(crate) fn recipe_of_part(part: &PartSpec, fillet: Option<&FilletNode>) -> Recipe {
+    match fillet {
+        None => Recipe::Solid(part.solid.clone()),
+        Some(fillet) => {
+            let edges = fillet
+                .edges
+                .iter()
+                .enumerate()
+                .map(|(i, _)| AuthoredEdgeRef {
+                    face: 0,
+                    edge: i as u32,
+                })
+                .collect();
+            Recipe::Filleted {
+                base: Box::new(Recipe::Solid(part.solid.clone())),
+                edges,
+                r: fillet.radius,
+            }
+        }
+    }
+}
+
+/// The folded placement of a placed part (N2/T1): `translate ∘ mirror ∘ R`.
+pub(crate) fn placement_of_part(part: &PartSpec) -> Result<Placement, NotBuilt> {
+    let rotation = match &part.rotation {
+        Some(frame) => frame_matrix(frame),
+        None => z_rotation(part.rz),
+    };
+    let mirror = match &part.mirror {
+        Some(axis) => mirror_matrix(axis)?,
+        None => identity3(),
+    };
+    let linear = mul3(&mirror, &rotation);
+    Ok(Placement::new(affine(linear, [part.x, part.y, part.z])))
+}
+
+/// The folded placement of a recorded boolean row (`TreeNode::Boolean`).
+pub(crate) fn placement_of_bool(
+    placement: &crate::bd_bridge::Placement,
+) -> Result<Placement, NotBuilt> {
+    let rotation = match &placement.rotation {
+        Some(frame) => frame_matrix(frame),
+        None => z_rotation(placement.rz),
+    };
+    let mirror = match &placement.mirror {
+        Some(axis) => mirror_matrix(axis)?,
+        None => identity3(),
+    };
+    let linear = mul3(&mirror, &rotation);
+    Ok(Placement::new(affine(
+        linear,
+        [placement.x, placement.y, placement.z],
+    )))
+}
+
+/// Pushes a boolean row's placement down to every leaf of the flat (N2/T1).
+fn push_placement(
+    flat: &mut Flat,
+    placement: &crate::bd_bridge::Placement,
+) -> Result<(), NotBuilt> {
+    let outer = placement_of_bool(placement)?;
+    for leaf in &mut flat.leaves {
+        if let Csg::Leaf { place, .. } = leaf {
+            *place = Placement::new(compose(outer.matrix(), place.matrix()));
+        }
+    }
+    Ok(())
+}
+
+/// Builds the public `Csg` from a normalized subtree, collapsing a lone leaf
+/// (identity function) to a `Leaf` and every other set to one flat `Op`.
+fn norm_to_csg(norm: Norm) -> Csg {
+    match norm {
+        Norm::Flat(mut flat) => {
+            let single = flat.leaves.len() == 1 && is_var0(flat.f.expr());
+            if single {
+                match flat.leaves.pop() {
+                    Some(leaf) => leaf,
+                    None => Csg::Op {
+                        id: NodeId::from_digest([0u8; 32]),
+                        f: flat.f,
+                        args: flat.leaves,
+                    },
+                }
+            } else {
+                Csg::Op {
+                    id: NodeId::from_digest([0u8; 32]),
+                    f: flat.f,
+                    args: flat.leaves,
+                }
+            }
+        }
+        Norm::Compound {
+            label,
+            color,
+            members,
+        } => Csg::Compound {
+            id: NodeId::from_digest([0u8; 32]),
+            label,
+            color,
+            members: members.into_iter().map(norm_to_csg).collect(),
+        },
+    }
+}
+
+/// Whether an expression is exactly the leaf variable `Var(0)`.
+fn is_var0(expr: &Expr) -> bool {
+    matches!(expr, Expr::Var(0))
+}
+
+// ---------------------------------------------------------------------------
+// N5: bottom-up content-addressed ids over the canonical encoding.
+// ---------------------------------------------------------------------------
+
+/// Assigns a content id to every node bottom-up (N5). Children are hashed by
+/// their own id, so the encoding is a Merkle fold over the recorded leaf order.
+fn assign_ids(csg: &mut Csg) {
+    match csg {
+        Csg::Leaf { id, recipe, place } => {
+            let mut buf = Vec::new();
+            buf.push(0u8);
+            encode_recipe(recipe, &mut buf);
+            encode_placement(place, &mut buf);
+            *id = NodeId::from_digest(*blake3::hash(&buf).as_bytes());
+        }
+        Csg::Op { id, f, args } => {
+            for arg in args.iter_mut() {
+                assign_ids(arg);
+            }
+            let mut buf = Vec::new();
+            buf.push(1u8);
+            encode_expr(f.expr(), &mut buf);
+            for arg in args.iter() {
+                buf.extend_from_slice(node_id_of(arg));
+            }
+            *id = NodeId::from_digest(*blake3::hash(&buf).as_bytes());
+        }
+        Csg::Compound {
+            id,
+            label,
+            color,
+            members,
+        } => {
+            for member in members.iter_mut() {
+                assign_ids(member);
+            }
+            let mut buf = Vec::new();
+            buf.push(2u8);
+            encode_option_string(label, &mut buf);
+            encode_option_string(color, &mut buf);
+            for member in members.iter() {
+                buf.extend_from_slice(node_id_of(member));
+            }
+            *id = NodeId::from_digest(*blake3::hash(&buf).as_bytes());
+        }
+    }
+}
+
+/// The raw digest bytes of one node's id.
+fn node_id_of(csg: &Csg) -> &[u8; 32] {
+    let id = match csg {
+        Csg::Leaf { id, .. } | Csg::Op { id, .. } | Csg::Compound { id, .. } => id,
+    };
+    id.bytes()
+}
+
+/// Canonical encoding of a leaf recipe: tag byte, then the recorded `SolidSpec`
+/// (via its serde data model, keys sorted/recorded, `f64` by bit pattern) or the
+/// recursive fillet parts.
+fn encode_recipe(recipe: &Recipe, out: &mut Vec<u8>) {
+    match recipe {
+        Recipe::Solid(spec) => {
+            out.push(0u8);
+            match serde_json::to_value(spec) {
+                Ok(value) => encode_value(&value, out),
+                Err(error) => {
+                    out.push(9u8);
+                    encode_bytes(error.to_string().as_bytes(), out);
+                }
+            }
+        }
+        Recipe::Filleted { base, edges, r } => {
+            out.push(1u8);
+            encode_recipe(base, out);
+            encode_len(edges.len(), out);
+            for edge in edges {
+                out.extend_from_slice(&edge.face.to_le_bytes());
+                out.extend_from_slice(&edge.edge.to_le_bytes());
+            }
+            out.extend_from_slice(&r.to_bits().to_le_bytes());
+        }
+    }
+}
+
+/// Canonical encoding of a [`serde_json::Value`]: a tag byte per JSON kind,
+/// numbers as `f64` bit patterns, strings/arrays/objects length-prefixed.
+fn encode_value(value: &Value, out: &mut Vec<u8>) {
+    match value {
+        Value::Null => out.push(0u8),
+        Value::Bool(flag) => {
+            out.push(1u8);
+            out.push(u8::from(*flag));
+        }
+        Value::Number(number) => {
+            out.push(2u8);
+            let bits = match number.as_f64() {
+                Some(value) => value.to_bits(),
+                None => 0u64,
+            };
+            out.extend_from_slice(&bits.to_le_bytes());
+        }
+        Value::String(text) => {
+            out.push(3u8);
+            encode_bytes(text.as_bytes(), out);
+        }
+        Value::Array(items) => {
+            out.push(4u8);
+            encode_len(items.len(), out);
+            for item in items {
+                encode_value(item, out);
+            }
+        }
+        Value::Object(fields) => {
+            out.push(5u8);
+            encode_len(fields.len(), out);
+            for (key, field) in fields {
+                encode_bytes(key.as_bytes(), out);
+                encode_value(field, out);
+            }
+        }
+    }
+}
+
+/// Canonical encoding of a leaf placement: the 4x4 map (`f64` by bit pattern)
+/// and the recorded orientation parity.
+fn encode_placement(placement: &Placement, out: &mut Vec<u8>) {
+    let rows = placement.matrix().rows();
+    for row in rows {
+        for entry in row {
+            out.extend_from_slice(&entry.to_bits().to_le_bytes());
+        }
+    }
+    out.push(placement.det_sign() as u8);
+}
+
+/// Canonical encoding of a Boolean expression.
+fn encode_expr(expr: &Expr, out: &mut Vec<u8>) {
+    match expr {
+        Expr::Var(index) => {
+            out.push(0u8);
+            out.extend_from_slice(&index.to_le_bytes());
+        }
+        Expr::Not(inner) => {
+            out.push(1u8);
+            encode_expr(inner, out);
+        }
+        Expr::And(args) => {
+            out.push(2u8);
+            encode_len(args.len(), out);
+            for arg in args {
+                encode_expr(arg, out);
+            }
+        }
+        Expr::Or(args) => {
+            out.push(3u8);
+            encode_len(args.len(), out);
+            for arg in args {
+                encode_expr(arg, out);
+            }
+        }
+    }
+}
+
+/// Length-prefixes an optional string (`0` for `None`, `1` + bytes for `Some`).
+fn encode_option_string(value: &Option<String>, out: &mut Vec<u8>) {
+    match value {
+        None => out.push(0u8),
+        Some(text) => {
+            out.push(1u8);
+            encode_bytes(text.as_bytes(), out);
+        }
+    }
+}
+
+/// Length-prefixes a byte string.
+fn encode_bytes(bytes: &[u8], out: &mut Vec<u8>) {
+    encode_len(bytes.len(), out);
+    out.extend_from_slice(bytes);
+}
+
+/// Writes a `usize` as a little-endian `u64` length prefix.
+fn encode_len(len: usize, out: &mut Vec<u8>) {
+    out.extend_from_slice(&(len as u64).to_le_bytes());
+}
+
+// ---------------------------------------------------------------------------
+// Small affine algebra (N2/T1): row-major 4x4 maps, `f64` only.
+// ---------------------------------------------------------------------------
+
+type Mat3 = [[f64; 3]; 3];
+
+/// The identity 3x3 linear part.
+fn identity3() -> Mat3 {
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+}
+
+/// A rotation about the local z axis, in degrees (`p -> R·p`).
+fn z_rotation(degrees: f64) -> Mat3 {
+    let radians = degrees.to_radians();
+    let (sin, cos) = radians.sin_cos();
+    [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]]
+}
+
+/// The recorded orthonormal frame as a matrix (its columns are the images of
+/// the local x, y, z axes).
+fn frame_matrix(frame: &crate::bd_bridge::RotationFrame) -> Mat3 {
+    let x = frame.x_dir;
+    let y = frame.y_dir;
+    let z = frame.z_dir;
+    [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
+}
+
+/// A coordinate-plane reflection matrix; any other recorded axis is outside the
+/// N1–N5 vocabulary and refuses.
+fn mirror_matrix(axis: &str) -> Result<Mat3, NotBuilt> {
+    match axis {
+        "x" => Ok([[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+        "y" => Ok([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]]),
+        "z" => Ok([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]]),
+        _ => Err(not_built()),
+    }
+}
+
+/// `a · b` (`b` applied first).
+fn mul3(a: &Mat3, b: &Mat3) -> Mat3 {
+    let mut out = [[0.0f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+        }
+    }
+    out
+}
+
+/// Builds the affine map `p -> L·p + t`.
+fn affine(linear: Mat3, translation: [f64; 3]) -> Affine3 {
+    Affine3::from_rows([
+        [linear[0][0], linear[0][1], linear[0][2], translation[0]],
+        [linear[1][0], linear[1][1], linear[1][2], translation[1]],
+        [linear[2][0], linear[2][1], linear[2][2], translation[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ])
+}
+
+/// `a ∘ b` (`b` applied first), used to fold an operand's map onto a leaf (N2).
+fn compose(a: &Affine3, b: &Affine3) -> Affine3 {
+    let ar = a.rows();
+    let br = b.rows();
+    let mut rows = [[0.0f64; 4]; 4];
+    for i in 0..4 {
+        for j in 0..4 {
+            let mut sum = 0.0;
+            for k in 0..4 {
+                sum += ar[i][k] * br[k][j];
+            }
+            rows[i][j] = sum;
+        }
+    }
+    Affine3::from_rows(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GROUP_DENOTATION, GroupDenotation, normalize_tree};
+    use crate::bd_bridge::{BooleanNode, PartSpec, SolidSpec, TreeNode};
+    use crate::csg::{Csg, NodeId, NotBuilt, Recipe};
+    use crate::facade::ModeValue;
+
+    fn part(solid: SolidSpec, x: f64) -> TreeNode {
+        TreeNode::Part {
+            part: PartSpec {
+                solid,
+                x,
+                y: 0.0,
+                z: 0.0,
+                rz: 0.0,
+                rotation: None,
+                mirror: None,
+                label: None,
+                color: None,
+            },
+        }
+    }
+
+    fn sphere(radius: f64) -> SolidSpec {
+        SolidSpec::Sphere { radius }
+    }
+
+    fn boolean(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
+        TreeNode::Boolean {
+            boolean: BooleanNode {
+                mode,
+                a: Box::new(a),
+                b: Box::new(b),
+            },
+            placement: None,
+        }
+    }
+
+    #[test]
+    fn same_mode_union_chain_flattens_to_one_op_over_leaves() {
+        let tree = boolean(
+            ModeValue::Add,
+            boolean(
+                ModeValue::Add,
+                part(sphere(1.0), 0.0),
+                part(sphere(1.0), 3.0),
+            ),
+            part(sphere(1.0), 6.0),
+        );
+        let csg = normalize_tree(&tree).expect("a three-leaf union normalizes");
+        match csg {
+            Csg::Op { f, args, .. } => {
+                assert_eq!(args.len(), 3, "one Op over all three leaves");
+                assert_eq!(f.arity(), 3, "the function reads three leaf variables");
+                for arg in &args {
+                    assert!(matches!(arg, Csg::Leaf { .. }));
+                }
+            }
+            Csg::Leaf { .. } | Csg::Compound { .. } => panic!("a Boolean must build an Op"),
+        }
+    }
+
+    #[test]
+    fn subtract_composes_a_negated_second_operand() {
+        let tree = boolean(
+            ModeValue::Subtract,
+            part(sphere(2.0), 0.0),
+            part(sphere(1.0), 0.0),
+        );
+        let csg = normalize_tree(&tree).expect("a difference normalizes");
+        match csg {
+            Csg::Op { args, .. } => assert_eq!(args.len(), 2),
+            Csg::Leaf { .. } | Csg::Compound { .. } => panic!("expected an Op"),
+        }
+    }
+
+    #[test]
+    fn fillet_of_a_part_becomes_a_filleted_recipe() {
+        let row = crate::bd_bridge::FilletNode {
+            base: Box::new(part(sphere(1.0), 0.0)),
+            radius: 0.1,
+            edges: Vec::new(),
+        };
+        let tree = TreeNode::Fillet { fillet: row };
+        let csg = normalize_tree(&tree).expect("a fillet of a part normalizes");
+        match csg {
+            Csg::Leaf { recipe, .. } => {
+                assert!(matches!(recipe, Recipe::Filleted { .. }));
+            }
+            Csg::Op { .. } | Csg::Compound { .. } => panic!("expected a leaf"),
+        }
+    }
+
+    #[test]
+    fn fillet_of_a_non_leaf_refuses_typed() {
+        let inner = boolean(
+            ModeValue::Add,
+            part(sphere(1.0), 0.0),
+            part(sphere(1.0), 3.0),
+        );
+        let row = crate::bd_bridge::FilletNode {
+            base: Box::new(inner),
+            radius: 0.1,
+            edges: Vec::new(),
+        };
+        let tree = TreeNode::Fillet { fillet: row };
+        assert_eq!(
+            normalize_tree(&tree).err(),
+            Some(NotBuilt {
+                link: "R0-normalize"
+            })
+        );
+    }
+
+    #[test]
+    fn skip_marker_refuses_typed_never_panics() {
+        let tree = TreeNode::SkipMarker {
+            skip_marker: "noop".to_string(),
+        };
+        assert_eq!(
+            normalize_tree(&tree).err(),
+            Some(NotBuilt {
+                link: "R0-normalize"
+            })
+        );
+    }
+
+    #[test]
+    fn node_ids_are_content_addressed_and_run_stable() {
+        let tree = boolean(
+            ModeValue::Add,
+            part(sphere(1.0), 0.0),
+            part(sphere(1.0), 3.0),
+        );
+        let a = normalize_tree(&tree).expect("normalizes");
+        let b = normalize_tree(&tree).expect("normalizes again");
+        assert_eq!(node_id(&a), node_id(&b), "the same tree hashes to one id");
+
+        let other = normalize_tree(&boolean(
+            ModeValue::Add,
+            part(sphere(1.0), 0.0),
+            part(sphere(2.0), 3.0),
+        ))
+        .expect("normalizes");
+        assert_ne!(
+            node_id(&a),
+            node_id(&other),
+            "different content, different id"
+        );
+        assert_ne!(node_id(&a), NodeId::from_digest([0u8; 32]));
+    }
+
+    #[test]
+    fn the_group_denotation_hook_is_the_d1_default() {
+        assert_eq!(GROUP_DENOTATION, GroupDenotation::Union);
+    }
+
+    fn node_id(csg: &Csg) -> NodeId {
+        match csg {
+            Csg::Leaf { id, .. } | Csg::Op { id, .. } | Csg::Compound { id, .. } => *id,
+        }
+    }
+}
