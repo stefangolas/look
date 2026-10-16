@@ -19531,3 +19531,44 @@ FULL ADJUDICATION PRIVILEGES); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE abse
 - WATCHDOG TRAP (new): removing the worktree RESULT.json as part of the landing ritual made the watchdog (02:51:21) read slot 2 as a "hard death (no RESULT.json)" and redispatch the ALREADY-LANDED LOOP-FRONTIER-1 (pid 20412, restart 1/3). Left alive per the no-kill rule; harmless (row is DONE). A human should make the landing not look like a death (write a land marker the watchdog honors, or land before the watchdog's stale window).
 - Leaving: HEAD 9795486d on integration/kernel-bg; cargoq/heartbeat/watchdog UP; 2 live workers. NEXT cycle: land any newly-finished DONE packets (byte-identity if warranted); watch RZ-30/BC-090 for an owner decision; MONO-TUB-CLOSURE (the current critical-path packet) continues in slot 3.
 ================================================================
+================================================================
+[operator 2026-10-16T07:16Z] CYCLE (fresh instance; one pass, exit)
+1. HEALTH (step 1): slot_status read; cargoq UP /ping ok (queued 0, running false); heartbeat exactly 1 (pid
+   23652 - a transient second Win32_Process match at 03:13:58 had already exited by the re-query; no action);
+   watchdog UP (pid 28224 launcher + child 24492 = one logical instance, log active 03:11:26); disk 28.2 GB
+   free (>15); RAM 5.3 GB free (>3). AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active (newest directive
+   2026-10-11 ~09:15); IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE present but STALE (268 min > 4h) so the
+   runner cycled this agent. Board at entry: slots 0,1,2,3,4,5,6,7,10 FINISHED; 8,9 IDLE; 0 RUNNING.
+2. LAND (step 2): NONE landed. merge-base --is-ancestor: LOOP-FRONTIER-1 f0f90e36 + RZ-22a fe4aa5a3 + RZ-25
+   4a992f0d + RZ-32 6e44a5ea already ancestors (Wave-2 COMPLETE). MONO-TUB-CLOSURE (slot 3) FINISHED this
+   window but RESULT status = STOPPED (done_with_honest_stop) -> NOT landable (charter step 2: any non-DONE
+   status -> do NOT land; write one line) -> ESCALATED (cyclic with RZ-22d; L1+L2 delivered). SURVEY-SEAM-EVIDENCE
+   (slot 10) DONE survey but no worker commit -> not a step-2 target; escalated for adjudication. BC-090
+   (spec_gap), RZ-30 (SPEC_GAP) carry. No skipped-commit residue. No merge executed.
+3. UNBLOCK (step 3): none. 0 live workers (all slot pids = -). Slots 8/9 IDLE >15 min but their packets are
+   LP-MONO-BUDGET-1 (WITHDRAWN) and LP-L3-SIGN-TEST (DONE) -> stale residues, NOT redispatched (watchdog
+   restart budget exhausted). No APIError 402 anywhere in slot events. Only QUESTION.md present is RZ-30's
+   (slot 4/wt) - already escalated; not resumed.
+4. REGISTRY HYGIENE (step 4): (a) loop/PACKETS.jsonl carried a committed UTF-8 BOM on line 1 (present since
+   <= 9d2a4bcd) that broke check_registry.py (1 bad line) -> stripped it mechanically; check_registry now
+   green (707 good / 0 bad). (b) 0 BLOCKED->READY flips: all 12 BLOCKED rows carry an owner-HELD /
+   BOOKED-BLOCKED note or unmet needs (TTC-*-VENDOR dormant-until-G1, BG-AUD-FIX-004 OWNER_BLOCKED,
+   RDEF-M4/M5, DEF-*/LP-DIAG-2). (c) packet_lint clean on MONO-TUB-CLOSURE/RZ-22d/RZ-30/BC-090/
+   SURVEY-SEAM-EVIDENCE; no anchor re-measure needed (nothing authored since e3f4f848). EVID-1/2/3 fail the
+   anchor check because their packet FILES are missing -> already escalated as row-hygiene; not mechanically
+   fixable.
+5. DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 -> "dispatched 0; workers now ~0/4".
+   EVID-1/2/3 ANCHOR CHECK FAILED (missing files); EVID-4 blocked on EVID-1; RZ-22d blocked on MONO-TUB-CLOSURE.
+   No warm-build failures (no exit 101 / 0xc0000409). Nothing dispatchable.
+6. STATE (step 6): inserted the [operator 2026-10-16T07:16Z] volatile block at the top; traps/history sections
+   untouched.
+7. REPORT (step 7): this entry + the OPERATOR_ESCALATIONS entries; commit loop/STATE.md, this log,
+   loop/OPERATOR_ESCALATIONS.md, and loop/PACKETS.jsonl ONLY (the large untracked/dirty harness working tree
+   is NOT staged).
+- Board: running 0 / landed (this cycle) 0 / escalated 2 new (MONO-TUB-CLOSURE STOPPED; SURVEY-SEAM-EVIDENCE
+  DONE survey) + carries (BC-090, RZ-30, EVID rows).
+- Leaving: HEAD a7d81d05 (+ this commit) on integration/kernel-bg; cargoq/heartbeat/watchdog UP; 0 live
+  workers. NEXT cycle: same standing items. The CRITICAL-PATH item is MONO-TUB-CLOSURE: an adjudicator must
+  accept its L1+L2 delivery so RZ-22d (needs MONO-TUB-CLOSURE) unblocks, and amend the packet's false L3
+  premise.
+================================================================

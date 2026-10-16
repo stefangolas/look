@@ -1,6 +1,53 @@
 # Autobuild loop - STATE
 
 
+## [operator 2026-10-16T07:16Z] volatile refresh (measured this cycle)
+
+Machine as left: cargoq UP (ping ok, queued 0, running false); heartbeat exactly
+1 (pid 23652; the transient second match at 03:13:58 had already exited by the
+second query); watchdog UP (pid 28224 launcher + child 24492, one logical
+instance); disk 28.2 GB free / RAM 5.3 GB free (both above floors).
+MAIN_SESSION_ACTIVE STALE at 268 min (>4h) -> the runner cycled the charter
+agent as designed. AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active (newest
+dated directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **a7d81d05** (+ this cycle's bookkeeping commit) on
+integration/kernel-bg.
+- **LANDED this cycle: NONE.** No FINISHED slot had a landable status.
+- **MONO-TUB-CLOSURE (slot 3) FINISHED with RESULT status STOPPED**
+  (done_with_honest_stop). L1+L2 delivered and verified: the 42 mono tub
+  sections close with the D5 floor chord (corpus/ttc/trees/f1/src/lib/mono_tub.py
+  `_section_face`), both closed fixtures banked, and
+  truck123d/tests/mono_tub_closure.rs green (3/3; rustfmt + cargo check + test
+  exit 0). L3/L4 STOP: the packet's premise (RZ-22a's `check_leaf` covers the
+  Loft family) is FALSE -- realize/leaf/mod.rs:686 refuses SolidSpec::Loft
+  (RZ-22d), so `check_leaf` returns Inconclusive and the row frontier cannot
+  advance past R1-leaf. **CYCLIC DEPENDENCY: MONO-TUB-CLOSURE's L3 needs
+  RZ-22d, and RZ-22d's `needs` includes MONO-TUB-CLOSURE.** STOPPED is not a
+  landable status -> ESCALATED (needs an adjudicator: accept the L1+L2 delivery
+  so RZ-22d is unblocked, and amend the packet's false premise).
+- **SURVEY-SEAM-EVIDENCE (slot 10) DONE (survey, no source writes) still
+  unlanded** (registry READY). Its SURVEY.json parses, all event fields present,
+  classes sum 156 == deduped, summary cites the 3/28 comparison; but the packet
+  is "await adjudication" (STATE 2026-10-14 cleanup) and the review note books a
+  line-by-line review -> ESCALATED rather than flipped (a survey's judgement is
+  not the operator's to make). Not a step-2 target (no worker commit to merge).
+- **ESCALATED (carry):** BC-090 SPEC_GAP (slot 0); RZ-30 STOPPED SPEC_GAP
+  (slot 4, QUESTION.md: seam carries opaque u64 witnesses; H1 refusal site is
+  cross-crate, an owner/design decision).
+- **REGISTRY HYGIENE:** loop/PACKETS.jsonl carried a committed UTF-8 BOM on
+  line 1 (present since <= 9d2a4bcd) that made `check_registry.py` report 1 bad
+  line; stripped it mechanically -> check_registry green again (707 good / 0
+  bad). packet_lint clean on MONO-TUB-CLOSURE/RZ-22d/RZ-30/BC-090/
+  SURVEY-SEAM-EVIDENCE. 0 BLOCKED->READY flips (all 12 BLOCKED rows carry an
+  owner-HELD / BOOKED-BLOCKED note or unmet needs).
+- **Blocked:** RZ-22d needs MONO-TUB-CLOSURE; RZ-40 needs RZ-30+RZ-26; EVID-4
+  needs EVID-1. Dispatch this cycle: 0 (EVID-1/2/3 READY rows fail the anchor
+  check because their packet FILES ARE MISSING on disk -> row-hygiene carry;
+  EVID-4/RZ-22d unmet needs). No warm-build failures. Slots 8/9 stale residues
+  (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) - not redispatched.
+
+
 ## [operator 2026-10-16T06:53Z] volatile refresh (measured this cycle)
 
 Machine as left: cargoq UP (ping ok, queued 0); heartbeat exactly 1 (pid 23652);
