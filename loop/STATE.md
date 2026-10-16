@@ -1,6 +1,59 @@
 # Autobuild loop - STATE
 
 
+## [operator 2026-10-16T08:04Z] volatile refresh (measured this cycle)
+
+Machine as left: cargoq UP (ping ok, queued 0, running true during the sweep - slot
+2's `cargo check -p truck123d` job); heartbeat exactly 1 (pid 23652; the second
+Win32_Process match in the sweep was this query's own powershell); watchdog UP (one
+logical instance: launcher 28224 + child 24492, which is also the pid in
+loop/watchdog.lock); disk 26.2 GB free / RAM 4099 MB free (both above floors).
+MAIN_SESSION_ACTIVE STALE at ~311 min (>4h) -> the runner cycled the charter agent as
+designed. AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active (newest dated directive
+2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **e879895a** (+ this cycle's bookkeeping commit) on
+integration/kernel-bg.
+- **LANDED this cycle: NONE.** No FINISHED slot had a landable status.
+- **MONO-TUB-CLOSURE (slot 2) RUNNING** - the WATCHDOG's redispatch of the STOPPED
+  packet (worker pid 25324 cmd -> opencode.exe 27288, launched 07:37:44Z). ALIVE and
+  progressing (events.jsonl 572,803 B, last write 07:55:14Z; the worker was doing
+  py_compile + git diff on the same mono_tub.py closure edits). Left ALIVE per the
+  no-restart rule.
+- **MONO-TUB-CLOSURE (slot 3) FINISHED, RESULT status STOPPED** (done_with_honest_stop,
+  commit 3bac58c9): L1+L2 delivered (42 tub sections closed with the D5 floor chord;
+  the two closed fixtures; truck123d/tests/mono_tub_closure.rs 3/3) but L3/L4 STOP on
+  the packet's FALSE premise (realize/leaf/mod.rs:686 refuses SolidSpec::Loft; the
+  Loft family is NotBuilt = RZ-22d). CYCLIC: this packet's L3 needs RZ-22d and RZ-22d's
+  `needs` includes MONO-TUB-CLOSURE. STOPPED is not landable -> CARRIED.
+- **LP-ADM-2E-WITNESSES-REGION-FLUX** (slot 1) RESULT status "done" (sha cac34831, NOT
+  an ancestor of HEAD) but the registry row is **SUSPENDED** (owner ruling 2026-10-09)
+  -> NOT landable; carried.
+- **Carries/escalations (5):** BC-090 spec_gap (slot 0); RZ-30 SPEC_GAP (slot 4,
+  QUESTION.md: opaque-u64 seam + cross-crate H1 refusal site); SURVEY-SEAM-EVIDENCE DONE
+  survey (slot 10, no worker commit - adjudication); EVID-1/2/3 READY with MISSING
+  packet files; LP-ADM-2E owner-SUSPENDED.
+- **Already landed (ancestors of HEAD):** LOOP-FRONTIER-1 (f0f90e36) + Wave-2
+  RZ-22a/25/32 (fe4aa5a3 / 4a992f0d / 6e44a5ea).
+- **REGISTRY HYGIENE:** check_registry green (707 good / 0 bad); packet_lint clean on
+  BC-090/SURVEY-SEAM-EVIDENCE/RZ-22d/RZ-30/MONO-TUB-CLOSURE; `gen_packet --check` on
+  all five -> "all checked claims hold" (no anchor re-measure needed; the WARNs are
+  missing-path notes). 0 BLOCKED->READY flips: BG-CK-SPLINE-CENSUS is OWNER-CANCELLED,
+  DEF-SEEDRAY-B / DEF-TESS-ANALYTIC-SEAM carry adjudicated re-sequencing holds,
+  DEF-SPINEFRAME-GRAZE a SPEC_GAP-hold, LP-DIAG-2 a delivered-but-blocked hold,
+  RDEF-M4/M5 unmet design deps, BG-AUD-FIX-004 OWNER_BLOCKED, TTC-*-VENDOR
+  BOOKED-BLOCKED. EVID-1/2/3 READY rows still fail the anchor check because their
+  packet FILES ARE MISSING -> row-hygiene carry.
+- **Dispatch:** `dispatch_ready.py --max-workers=4` -> dispatched 0; workers now ~0/4
+  (slot 2 is watchdog-dispatched, not tracked by the dispatcher). EVID-1/2/3 ANCHOR
+  CHECK FAILED (missing files); EVID-4 blocked on EVID-1; RZ-22d blocked on
+  MONO-TUB-CLOSURE. No warm-build failures (no exit 101 / 0xc0000409). Slots 8/9 stale
+  residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) - not redispatched.
+- **The CRITICAL-PATH item remains MONO-TUB-CLOSURE:** an adjudicator must accept its
+  L1+L2 delivery so RZ-22d (needs MONO-TUB-CLOSURE) unblocks, and amend the packet's
+  false L3 premise. The slot-2 re-run will likely hit the same STOP.
+
+
 ## [operator 2026-10-16T07:40Z] volatile refresh (measured this cycle)
 
 Machine as left: cargoq UP (ping ok, queued 0, running false); heartbeat exactly
