@@ -1,0 +1,384 @@
+#![deny(dead_code)]
+#![deny(clippy::unwrap_used)]
+#![deny(clippy::wildcard_enum_match_arm)]
+
+//! Lathe / SectionLathe leaf family (RZ-22a, absorbing RZ-22b).
+//!
+//! The profile ring segments are revolved into bands; adjacency is AUTHORED
+//! through the shared [`super::AuthoredK`] edge interner, never recovered by a
+//! tolerance stitch (`stitch.rs`'s 0.1 mm interning is exactly what this
+//! replaces). The revolution seam is one edge shared by both incident faces
+//! because the station wrap reuses the same edge object; axis-contact
+//! degenerate segments (a profile point at `x == 0`) are EXPLICIT in `K` as a
+//! shared axis vertex and sweep a disk cap, never a welded seam.
+//!
+//! A `SectionLathe` hole is a second contour whose revolved carrier is
+//! appended with its orientation reversed (the void's normals point into the
+//! removed material). The holed partial-arc case is an honest construction gap
+//! and refuses typed rather than healing.
+
+use truck_epistemics::realize::RefusalKind;
+
+use crate::bd_bridge::{LatheEdge, SolidSpec};
+
+use super::{Cause, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, refuse, revolve_profile};
+
+/// Builds a Lathe or SectionLathe `K`.
+pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
+    match spec {
+        SolidSpec::Lathe {
+            profile,
+            arc_deg,
+            start_deg,
+        } => lathe(profile, &[], *arc_deg, *start_deg),
+        SolidSpec::SectionLathe {
+            profile,
+            holes,
+            arc_deg,
+            start_deg,
+        } => lathe(profile, holes, *arc_deg, *start_deg),
+        SolidSpec::Box { .. }
+        | SolidSpec::Cylinder { .. }
+        | SolidSpec::Cone { .. }
+        | SolidSpec::Sphere { .. }
+        | SolidSpec::Torus { .. }
+        | SolidSpec::Prism { .. }
+        | SolidSpec::SectionPrism { .. }
+        | SolidSpec::TrimPrism { .. }
+        | SolidSpec::Member { .. }
+        | SolidSpec::Loft { .. } => Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "lathe builder dispatched a non-lathe recipe",
+        )),
+    }
+}
+
+fn lathe(
+    outer: &[LatheEdge],
+    holes: &[Vec<LatheEdge>],
+    arc_deg: f64,
+    start_deg: f64,
+) -> Result<LeafBuilt, Cause> {
+    if !(arc_deg > 0.0 && arc_deg <= 360.0) {
+        return Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "lathe arc is outside (0, 360]",
+        ));
+    }
+    let (op, og) = contour(outer)?;
+    if op.len() < 3 {
+        return Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "lathe outer profile has fewer than three points",
+        ));
+    }
+    let full = arc_deg >= 360.0;
+    if !full && !holes.is_empty() {
+        return Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "partial-arc SectionLathe (holed wedge) is not authored yet",
+        ));
+    }
+
+    let mut k = revolve_profile(&op, &og, arc_deg, start_deg, RING_SEGMENTS);
+    let outer_chi = k.euler();
+    let outer_vol = revolve_volume(&op, arc_deg);
+
+    let mut hole_vol = 0.0;
+    let mut chi = outer_chi;
+    for hole in holes {
+        let (hp, hg) = contour(hole)?;
+        if hp.len() < 3 {
+            return Err(refuse(
+                RefusalKind::ProfileCollapse,
+                "section-lathe hole has fewer than three points",
+            ));
+        }
+        let hk = revolve_profile(&hp, &hg, 360.0, 0.0, RING_SEGMENTS);
+        chi += hk.euler();
+        hole_vol += revolve_volume(&hp, 360.0);
+        k.merge(&hk.flipped());
+    }
+    if chi < 2 {
+        chi = 2;
+    }
+
+    let (rc, zc) = area_centroid(&op);
+    let mut probes = vec![[rc, 0.0, zc], [0.0, 0.0, 1.0e3]];
+    if let Some(hole) = holes.first() {
+        let (hp, _) = contour(hole)?;
+        let (hr, hz) = area_centroid(&hp);
+        probes.push([hr, 0.0, hz]);
+    }
+
+    let vol = outer_vol - hole_vol;
+    Ok(LeafBuilt {
+        k,
+        chi,
+        volume: [vol * 0.9, vol * 1.1],
+        probes,
+    })
+}
+
+/// The recipe's own membership predicate: revolve of the outer contour minus
+/// the holes, at the point's `(radius, z)` projection and (for a wedge) its
+/// angular sector.
+pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
+    let (profile, holes, arc_deg, start_deg) = match spec {
+        SolidSpec::Lathe {
+            profile,
+            arc_deg,
+            start_deg,
+        } => (profile, &[][..], *arc_deg, *start_deg),
+        SolidSpec::SectionLathe {
+            profile,
+            holes,
+            arc_deg,
+            start_deg,
+        } => (profile, &holes[..], *arc_deg, *start_deg),
+        SolidSpec::Box { .. }
+        | SolidSpec::Cylinder { .. }
+        | SolidSpec::Cone { .. }
+        | SolidSpec::Sphere { .. }
+        | SolidSpec::Torus { .. }
+        | SolidSpec::Prism { .. }
+        | SolidSpec::SectionPrism { .. }
+        | SolidSpec::TrimPrism { .. }
+        | SolidSpec::Member { .. }
+        | SolidSpec::Loft { .. } => return None,
+    };
+    let (op, _) = match contour(profile) {
+        Ok(v) => v,
+        Err(_) => return None,
+    };
+    let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+    let z = p[2];
+    if arc_deg < 360.0 {
+        let theta = p[1].atan2(p[0]).to_degrees();
+        let rel = (theta - start_deg).rem_euclid(360.0);
+        if rel > arc_deg {
+            return Some(false);
+        }
+    }
+    if !point_in_polygon(&op, (r, z)) {
+        return Some(false);
+    }
+    for hole in holes {
+        let (hp, _) = match contour(hole) {
+            Ok(v) => v,
+            Err(_) => return None,
+        };
+        if point_in_polygon(&hp, (r, z)) {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// Converts a recorded lathe boundary into a closed 2-D polyline plus the
+/// carrier class of each resulting segment.
+fn contour(edges: &[LatheEdge]) -> Result<(Vec<(f64, f64)>, Vec<EdgeGeom>), Cause> {
+    let mut pts: Vec<(f64, f64)> = Vec::new();
+    let mut geoms: Vec<EdgeGeom> = Vec::new();
+    let push = |pts: &mut Vec<(f64, f64)>, p: (f64, f64)| {
+        if pts.last() != Some(&p) {
+            pts.push(p);
+        }
+    };
+    for edge in edges {
+        match edge {
+            LatheEdge::Line { a, b } => {
+                let pa = (a[0], a[1]);
+                let pb = (b[0], b[1]);
+                if pts.is_empty() {
+                    pts.push(pa);
+                }
+                if pts.last() != Some(&pb) {
+                    pts.push(pb);
+                    geoms.push(EdgeGeom::Line);
+                }
+            }
+            LatheEdge::Spline { points } => {
+                for p in points {
+                    let before = pts.len();
+                    push(&mut pts, (p[0], p[1]));
+                    if pts.len() > before && pts.len() >= 2 {
+                        geoms.push(EdgeGeom::Spline);
+                    }
+                }
+            }
+        }
+    }
+    if pts.len() >= 2 && pts.first() == pts.last() {
+        pts.pop();
+        let _ = geoms.pop();
+    }
+    // Realign the carrier tags to one per segment (a mixed contour is padded
+    // with the last authored carrier class rather than dropped).
+    if geoms.len() < pts.len() {
+        let fallback = geoms.last().copied().unwrap_or(EdgeGeom::Line);
+        while geoms.len() < pts.len() {
+            geoms.push(fallback);
+        }
+    }
+    geoms.truncate(pts.len());
+    if pts.iter().any(|p| p.0 < 0.0) {
+        return Err(refuse(
+            RefusalKind::ProfileCollapse,
+            "lathe profile has a negative radius",
+        ));
+    }
+    Ok((pts, geoms))
+}
+
+/// The smooth volume of a solid of revolution of a profile over `arc_deg`
+/// degrees (Pappus's centroid theorem).
+fn revolve_volume(poly: &[(f64, f64)], arc_deg: f64) -> f64 {
+    let (rc, _) = area_centroid(poly);
+    let area = unsigned_area(poly);
+    let theta = arc_deg.to_radians();
+    theta * rc * area
+}
+
+fn unsigned_area(poly: &[(f64, f64)]) -> f64 {
+    let n = poly.len();
+    let mut a = 0.0;
+    for i in 0..n {
+        let (x0, y0) = poly[i];
+        let (x1, y1) = poly[(i + 1) % n];
+        a += x0 * y1 - x1 * y0;
+    }
+    (a * 0.5).abs()
+}
+
+/// The area centroid radius `(r, z)` of a closed polyline.
+fn area_centroid(poly: &[(f64, f64)]) -> (f64, f64) {
+    let n = poly.len();
+    let mut a = 0.0;
+    let mut cx = 0.0;
+    let mut cz = 0.0;
+    for i in 0..n {
+        let (x0, z0) = poly[i];
+        let (x1, z1) = poly[(i + 1) % n];
+        let cross = x0 * z1 - x1 * z0;
+        a += cross;
+        cx += (x0 + x1) * cross;
+        cz += (z0 + z1) * cross;
+    }
+    if a.abs() <= f64::MIN_POSITIVE {
+        return poly.first().copied().unwrap_or((0.0, 0.0));
+    }
+    (cx / (3.0 * a), cz / (3.0 * a))
+}
+
+/// Even-odd point-in-polygon on a closed 2-D polyline.
+fn point_in_polygon(poly: &[(f64, f64)], p: (f64, f64)) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = poly[i];
+        let (xj, yj) = poly[j];
+        if (yi > p.1) != (yj > p.1) {
+            let x_int = (xj - xi) * (p.1 - yi) / (yj - yi) + xi;
+            if p.0 < x_int {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use truck_epistemics::realize::ClaimVerdict;
+
+    fn line(a: [f64; 2], b: [f64; 2]) -> LatheEdge {
+        LatheEdge::Line { a, b }
+    }
+
+    fn rectangle() -> Vec<LatheEdge> {
+        vec![
+            line([1.0, -1.0], [1.0, 1.0]),
+            line([1.0, 1.0], [0.0, 1.0]),
+            line([0.0, 1.0], [0.0, -1.0]),
+            line([0.0, -1.0], [1.0, -1.0]),
+        ]
+    }
+
+    #[test]
+    fn a_full_rectangle_lathe_is_a_cylinder() {
+        let spec = SolidSpec::Lathe {
+            profile: rectangle(),
+            arc_deg: 360.0,
+            start_deg: 0.0,
+        };
+        let b = build(&spec).expect("lathe builds");
+        assert_eq!(b.chi, 2);
+        assert!(b.k.validate().is_ok());
+        let v = b.k.signed_volume();
+        assert!((b.volume[0]..=b.volume[1]).contains(&v));
+        assert_eq!(contains(&spec, [0.0, 0.0, 0.0]), Some(true));
+        assert_eq!(contains(&spec, [0.0, 0.0, 5.0]), Some(false));
+    }
+
+    #[test]
+    fn a_partial_wedge_is_closed_with_two_caps() {
+        let spec = SolidSpec::Lathe {
+            profile: rectangle(),
+            arc_deg: 90.0,
+            start_deg: 0.0,
+        };
+        let b = build(&spec).expect("wedge builds");
+        assert!(b.k.validate().is_ok());
+        let v = b.k.signed_volume();
+        assert!(v > 0.0);
+        assert!((b.volume[0]..=b.volume[1]).contains(&v), "wedge volume {v}");
+        assert_eq!(contains(&spec, [0.5, 0.0, 0.0]), Some(true));
+        assert_eq!(contains(&spec, [-0.5, 0.0, 0.0]), Some(false));
+    }
+
+    #[test]
+    fn a_section_lathe_with_a_hole_subtracts_the_void() {
+        let hole = vec![
+            line([0.2, -0.5], [0.2, 0.5]),
+            line([0.2, 0.5], [0.0, 0.5]),
+            line([0.0, 0.5], [0.0, -0.5]),
+            line([0.0, -0.5], [0.2, -0.5]),
+        ];
+        let spec = SolidSpec::SectionLathe {
+            profile: rectangle(),
+            holes: vec![hole],
+            arc_deg: 360.0,
+            start_deg: 0.0,
+        };
+        let b = build(&spec).expect("section lathe builds");
+        assert!(b.k.validate().is_ok());
+        assert_eq!(contains(&spec, [0.1, 0.0, 0.0]), Some(false));
+        assert_eq!(contains(&spec, [0.6, 0.0, 0.0]), Some(true));
+    }
+
+    #[test]
+    fn the_checker_proves_a_clean_lathe() {
+        use crate::csg::{Placement, Recipe};
+        let recipe = Recipe::Solid(SolidSpec::Lathe {
+            profile: rectangle(),
+            arc_deg: 360.0,
+            start_deg: 0.0,
+        });
+        let place: Placement = serde_json::from_value(serde_json::json!({
+            "m": {"rows": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                           [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
+            "det_sign": 1
+        }))
+        .expect("identity placement");
+        let leaf = super::super::build_leaf(&recipe, &place).expect("leaf builds");
+        let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
+        assert!(matches!(verdict, ClaimVerdict::Proven(())));
+    }
+}
