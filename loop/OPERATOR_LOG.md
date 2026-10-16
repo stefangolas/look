@@ -20530,3 +20530,47 @@ integration/kernel-bg.
   watchdog UP; 2 live workers (slots 2 RZ-29, 3 RZ-22d). NEXT cycle: land any
   newly-finished DONE packet; RZ-29 resolves RZ-30's SPEC_GAP (then RZ-30 dispatches);
   watch disk (17.7 GiB) against the 15 GiB floor.
+
+[operator 2026-10-16T14:57Z] One pass, steps 1-7 in order. Board: running 2 / landed
+(this cycle, operator) 0 / dispatched 0 / registry flips 0 / new escalations 1.
+1. HEALTH SWEEP (step 1): `slot_status.py` - 2 live workers (slot 2 RZ-29 pid 17620,
+   slot 3 RZ-22d pid 26712), other slots terminal/stale. `curl /ping` -> ok, queued 2,
+   running true. Heartbeat EXACTLY 1 (pid 23652). Watchdog UP (launcher 28224 + child
+   24492 = one logical instance, pid in watchdog.lock). Disk 27.21 GiB free (>15 floor);
+   RAM 3.23 GiB free (>3.0 floor, tight). AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES
+   active (newest dated directive 2026-10-11 ~09:15); IN_SESSION_EDITS absent.
+   MAIN_SESSION_ACTIVE absent - BUT a live session was found (step 2 note).
+2. LAND (step 2): NOTHING mechanically landable. Re-verified ancestors of HEAD with
+   `git merge-base --is-ancestor`: RZ-25 4a992f0d, RZ-32 6e44a5ea, LOOP-FRONTIER-1
+   f0f90e36, SURVEY-SEAM-EVIDENCE 5debe943 -> all ANCESTOR (slots 6/7/10 fine). BC-090
+   93b34587 and LP-ADM-2E cac34831 -> NOT ancestors, but BC-090 RESULT=spec_gap
+   (escalate) and LP-ADM-2E registry SUSPENDED (owner ruling 2026-10-09) -> not
+   landable. No FINISHED slot had a DONE-unlanded RESULT. CONCURRENCY: discovered a
+   LIVE interactive session (claude.exe 31300 since 13:48Z + opencode 12660) that
+   MERGED MONO-TUB-CLOSURE at 14:56:41Z (d22e75a5, worker 3bac58c9; registry row
+   already DONE; no loop/results archive). HEAD moved mid-cycle under me -> took NO
+   landing action and escalated the missing MAIN_SESSION_ACTIVE fence.
+3. UNBLOCK (step 3): no IDLE/DEAD slot was a resume/reset target. Slots 2/3 RUNNING
+   and progressing (events growing) -> left (no-restart rule). Slot 5 IDLE = duplicate
+   RZ-22d dispatch record (302 B, no work; RZ-22d live in slot 3) -> left. Slots 8/9
+   stale terminal residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) -> not
+   redispatched.
+4. REGISTRY HYGIENE (step 4): `check_registry.py` -> 708 good / 0 bad.
+   BLOCKED->READY flips: 0 - all 12 BLOCKED rows re-read, each carries a documented
+   non-needs hold (see STATE). No anchor re-measure (EVID-1/2/3 packet files MISSING;
+   authoring is escalate-only). No lint fixes needed.
+5. DISPATCH (step 5): `dispatch_ready.py --max-workers=4` -> "dispatched 0; workers
+   now ~1/4". EVID-1/2/3 ANCHOR CHECK FAILED (missing .md files); EVID-4 blocked on
+   EVID-1. No warm-build failures (no exit 101 / 0xc0000409). No target dirs cleaned.
+6. STATE (step 6): inserted the [operator 2026-10-16T14:57Z] volatile block just below
+   the main-session HANDOFF intro and above the 14:35Z operator block; traps/history
+   untouched. Recorded HEAD d22e75a5, the concurrency hazard, and the 5 carries.
+7. REPORT (step 7): this entry + 1 new line to OPERATOR_ESCALATIONS; commit only
+   loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+- Board: running 2 / landed (this cycle, operator) 0 / dispatched 0 / registry flips 0 /
+  new escalations 1 (concurrency hazard; 5 carries unchanged).
+- Leaving: HEAD d22e75a5 (+ this commit) on integration/kernel-bg; cargoq/heartbeat/
+  watchdog UP; 2 live workers (slots 2 RZ-29, 3 RZ-22d); a live interactive session
+  active with NO fence. NEXT cycle: DO NOT act destructively while a session is live;
+  land any newly-finished DONE packet; RZ-29 resolves RZ-30's SPEC_GAP; watch RAM
+  (3.23 GiB) and disk.
