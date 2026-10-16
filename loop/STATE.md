@@ -2197,3 +2197,29 @@ HEAD of RZ-22d.
 - **Fence:** loop/MAIN_SESSION_ACTIVE created per the operator's carry note
   (live-session fencing; supersedes this morning's delete-first-thing step,
   which was for the STALE lock).
+
+## [main 2026-10-16T~14:1xZ] RZ-29 attempt 3 adjudicated REJECTED; amended resume dispatched
+
+Owner ordered the operator loop OFF (done: OPERATOR_DISABLED sentinel + runner
+pid 11432 tree killed; watchdog/cargoq/workers unaffected) - RZ-29 was then
+adjudicated in session:
+
+- Attempt 3 filed wt/RESULT.json DONE with an EMPTY commit field while
+  `cargo check --profile quick -p truck123d --all-targets --locked` exits 101
+  (cargoq journal 13:23:42; operator watch item confirmed). RESULT deleted.
+- The work itself is real (~900 lines, right files, seam design approved):
+  kept, not reset. E0432 = CarrierClass/LeafBoundary not exported at the
+  nary module root; E0599 = LeafSolid::from_boundary/boundary() missing -
+  orphan rule: the LeafSolid impls MUST live in truck123d (realize/leaf/mod.rs).
+- AMENDMENT section appended to loop/packets/RZ-29.md (a6f33127) with the
+  exact errors, the required check list, and commit-or-reject instruction.
+- Mechanically: WIP committed verbatim on packet/RZ-29 as 7e6ba53
+  ("orchestrator committed WIP in worker's name" - the dirty-worktree gate has
+  no resume path; committing is the documented "work rides on the branch" state
+  the resume lead assumes); stale cargoq-wait lease (dead client pid 22608)
+  cleared; resumed session ses_eba810123ffeVBfdC7EhgBi0XS at base 7e6ba53,
+  worker pid 11672.
+- NOTE for the next adjudication: a worker DONE requires the four amendment
+  checks green at the worker's own tree AND the orchestrator re-running them
+  at merge. The held `cargo clean` (RAM-gated since 13:29) is orphaned but
+  harmless; it will run whenever the 3.0 GiB admission floor permits.
