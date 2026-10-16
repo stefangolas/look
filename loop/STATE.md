@@ -1,6 +1,62 @@
 # Autobuild loop - STATE
 
 
+## [operator 2026-10-16T11:30Z] volatile refresh (measured this cycle)
+
+Machine as left: cargoq UP (ping ok, queued 0, running true - the slot-2
+MONO-TUB-CLOSURE cargo job is live); heartbeat exactly 1 (pid 23652); watchdog UP
+(one logical instance: launcher 28224 + child 24492 = the pid in
+loop/watchdog.lock, 24492); disk 20.33 GiB free / RAM 4.09 GiB free (both above
+floors). MAIN_SESSION_ACTIVE STALE at ~521 min (>4h) -> the runner cycled the
+charter agent as designed. AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active
+(newest dated directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **4ea3344f** (+ this cycle's bookkeeping commit) on
+integration/kernel-bg.
+- **LANDED this cycle: NONE.** No FINISHED slot had a landable status; 0
+  dispatches, 0 registry flips, 0 BLOCKED->READY flips.
+- **MONO-TUB-CLOSURE (slot 2) RUNNING LIVE** (WAITING_CARGO; events.jsonl ~1.4 min
+  old; the worker's last event ran truck123d/tests/mono_tub_closure.rs 4/4 pass).
+  A further auto-redispatch after the 11:09Z "FINISHED STOPPED, 0 live workers"
+  note. ALIVE and progressing -> left untouched (no-restart rule). Slot 3 IDLE is
+  the earlier finished/duplicate worker (detached HEAD 3bac58c9, tree CLEAN, no
+  RESULT, no pending QUESTION -> not resumed; duplicate of the cyclic MONO-TUB
+  STOP). Expected to hit the SAME L3/L4 STOP (RZ-22a's check_leaf does NOT cover
+  the Loft family; realize/leaf/mod.rs:686 refuses SolidSpec::Loft; CYCLIC with
+  RZ-22d). STOPPED is not landable -> CARRIED.
+- **Carries/escalations (6, unchanged):** MONO-TUB-CLOSURE STOPPED (slots 2+3);
+  BC-090 spec_gap (slot 0, RESULT status spec_gap, sha 93b34587 not an ancestor;
+  registry still READY); RZ-30 SPEC_GAP (slot 4, QUESTION.md: opaque-u64 seam +
+  cross-crate H1 refusal site); SURVEY-SEAM-EVIDENCE DONE survey (slot 10, no worker
+  commit - adjudication; registry READY); LP-ADM-2E DONE (slot 1, sha cac34831 not an
+  ancestor) but registry SUSPENDED (owner ruling 2026-10-09) -> NOT landable;
+  EVID-1/2/3 READY with MISSING packet files (EVID-4 blocked on EVID-1).
+- **Already landed (ancestors of HEAD):** RZ-22a/25/32 (fe4aa5a3 / 4a992f0d /
+  6e44a5ea) + SURVEY-SEAM-EVIDENCE (5debe943) + RZ-30 base flip (9d2a4bcd) -
+  re-verified ancestors this cycle.
+- **REGISTRY HYGIENE:** check_registry green (707 good / 0 bad); packet_lint clean
+  on BC-090/RZ-22d/RZ-30/MONO-TUB-CLOSURE; `gen_packet --check` on BC-090/RZ-30/
+  MONO-TUB-CLOSURE/SURVEY-SEAM-EVIDENCE -> "all checked claims hold" (BC-090 A2=1
+  A3=9; the rest carry no runnable anchors block = unchecked; WARNs are missing-path
+  notes; no anchor re-measure needed). 0 BLOCKED->READY flips: the 3 BLOCKED rows
+  whose needs are met carry a documented NON-needs hold, re-read this cycle
+  (BG-CK-SPLINE-CENSUS: needs BG-CK-P0-PREVALENCE=DONE but CANCELLED BY OWNER;
+  DEF-TESS-ANALYTIC-SEAM: needs DEF-VENDOR-FIXTURES=DONE but SPEC_GAP r2 re-aim;
+  DEF-SEEDRAY-B: needs DEF-SEEDRAY-A=DONE but adjudicated re-sequencing); the rest
+  are owner-held / "do NOT redispatch" LP-DIAG-2 / BOOKED-BLOCKED TTC-*-VENDOR x4.
+  EVID-1/2/3/4 packet FILES genuinely MISSING -> row-hygiene carry (packet
+  authoring = escalate-only, not a MAY).
+- **Dispatch:** `dispatch_ready.py --max-workers=4` -> "dispatched 0; workers now
+  ~1/4" (slot 2). EVID-1/2/3 ANCHOR CHECK FAILED (missing files); EVID-4 blocked on
+  EVID-1; RZ-22d blocked on MONO-TUB-CLOSURE. No warm-build failures (no exit 101 /
+  0xc0000409). Slots 8/9 stale residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST
+  DONE) - not redispatched.
+- **The CRITICAL-PATH item remains MONO-TUB-CLOSURE:** an adjudicator must accept
+  its L1+L2 delivery so RZ-22d (needs MONO-TUB-CLOSURE) unblocks, and amend the
+  packet's false L3 premise AND the cyclic needs edge (RZ-22d needs MONO-TUB-CLOSURE
+  while MONO-TUB-CLOSURE's L3 needs RZ-22d). Do NOT redispatch by hand.
+
+
 ## [operator 2026-10-16T11:09Z] volatile refresh (measured this cycle)
 
 Machine as left: cargoq UP (ping ok, queued 0, running false - no live cargo job);
