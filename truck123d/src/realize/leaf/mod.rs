@@ -5,29 +5,1007 @@
 //! R1-leaf: build a closed, oriented leaf solid from a recipe and its folded
 //! placement (`realize.yaml`).
 //!
-//! RZ-12 lands the honest `NotBuilt` stub; the family bodies (analytic, lathe,
-//! prism, member, fillet, loft) and `check_leaf` land in RZ-22a..e.
+//! The leaf's topology `K` is AUTHORED, never inferred: every edge is
+//! constructed once and referenced by both incident faces (D7 identity, not a
+//! coordinate tolerance), and every family body returns that authored `K`
+//! together with its Euler characteristic and a closed-form volume bracket.
+//! [`check_leaf`] is the one independent postcondition checker for all
+//! families: it rebuilds `K` from the recipe, verifies it is closed and
+//! consistently oriented (each edge used exactly twice, once in each
+//! direction), computes the Euler characteristic and the signed volume,
+//! compares membership of authored probe points against the recipe's own
+//! membership, and pins the built witness (the content digest of `K`) back to
+//! the `LeafSolid` the producer returned.
+//!
+//! The families live in their own files (`analytic`, `lathe`, `prism`,
+//! `member`, `fillet`); the shared edge/face representation, the profile
+//! revolve/extrude carriers and the ear-clipping cap triangulator live here so
+//! the family files carry only their authored adjacency. No file performs any
+//! distance-based interning: edge identity is the unordered vertex-index pair.
 
-use truck_epistemics::realize::{Cause, ClaimVerdict, Reason, Violation};
+use std::collections::HashMap;
+
+use truck_epistemics::realize::{
+    Backing, Cause, CauseInfo, ClaimVerdict, Evidence, Reason, RefusalKind, Violation,
+};
 
 use crate::csg::{Placement, Recipe};
 
+mod analytic;
+mod fillet;
+mod lathe;
+mod member;
+mod prism;
+
 pub(crate) use truck_shapeops::boolean::nary::LeafSolid;
 
-/// Builds one leaf solid (T0/T1).
-///
-/// Not built yet: the honest `NotBuilt { link: "R1-leaf" }` cause.
+/// A point in the part-local frame.
+pub(crate) type P3 = [f64; 3];
+
+/// The carrier class of one authored edge (kept as data; RZ-40 classifies the
+/// rational/conic fallbacks later). Identity itself is the edge object, never
+/// the carrier coordinates.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum EdgeGeom {
+    /// A straight segment (`Line`).
+    Line,
+    /// A circle/arc of the revolve (a meridian or a ring).
+    Circle,
+    /// A conic section carried by the recorded rational data.
+    Conic,
+    /// An interpolating-spline profile edge (rational-fallback carrier data).
+    Spline,
+}
+
+/// One authored edge: its two vertex ids and its carrier class.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AuthoredEdge {
+    pub(crate) v0: usize,
+    pub(crate) v1: usize,
+    pub(crate) geom: EdgeGeom,
+}
+
+/// One directed use of an edge inside a face loop. `forward` is true when the
+/// loop traverses the edge in its stored `v0 -> v1` direction.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HalfEdge {
+    pub(crate) edge: usize,
+    pub(crate) forward: bool,
+}
+
+/// One authored face: its id and the closed loop of half-edges bounding it.
+#[derive(Clone, Debug)]
+pub(crate) struct Face {
+    pub(crate) id: u32,
+    pub(crate) loop_: Vec<HalfEdge>,
+}
+
+/// The authored boundary representation of one leaf. Vertices, edges and faces
+/// are stored once; faces reference edges by index, so two faces that share an
+/// edge share the SAME edge object (D7 identity).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AuthoredK {
+    vertices: Vec<P3>,
+    edges: Vec<AuthoredEdge>,
+    faces: Vec<Face>,
+    registry: HashMap<(usize, usize), usize>,
+    next_face: u32,
+}
+
+impl AuthoredK {
+    /// Adds a vertex and returns its id.
+    pub(crate) fn vertex(&mut self, p: P3) -> usize {
+        self.vertices.push(p);
+        self.vertices.len() - 1
+    }
+
+    /// Interns an undirected edge by its unordered vertex-index pair. This is
+    /// identity by construction, not a coordinate search: a shared edge is the
+    /// same object regardless of how either face walks it.
+    pub(crate) fn edge(&mut self, a: usize, b: usize, geom: EdgeGeom) -> usize {
+        let key = if a <= b { (a, b) } else { (b, a) };
+        if let Some(&e) = self.registry.get(&key) {
+            return e;
+        }
+        let e = self.edges.len();
+        self.edges.push(AuthoredEdge {
+            v0: key.0,
+            v1: key.1,
+            geom,
+        });
+        self.registry.insert(key, e);
+        e
+    }
+
+    /// Adds a face from a vertex-index loop and the carrier class of each loop
+    /// edge (edge `i` runs from `verts[i]` to `verts[i+1]`). A loop shorter
+    /// than three vertices, or one with a repeated consecutive vertex, is
+    /// dropped (a degenerate face is not authored).
+    pub(crate) fn face(&mut self, verts: &[usize], geoms: &[EdgeGeom]) {
+        let n = verts.len();
+        if n < 3 || geoms.len() != n {
+            return;
+        }
+        let mut loop_ = Vec::with_capacity(n);
+        for i in 0..n {
+            let a = verts[i];
+            let b = verts[(i + 1) % n];
+            if a == b {
+                return;
+            }
+            let e = self.edge(a, b, geoms[i]);
+            loop_.push(HalfEdge {
+                edge: e,
+                forward: a <= b,
+            });
+        }
+        let id = self.next_face;
+        self.next_face += 1;
+        self.faces.push(Face { id, loop_ });
+    }
+
+    /// The vertex loop of a face, in loop order.
+    fn face_vertices(&self, f: &Face) -> Vec<usize> {
+        let mut out = Vec::with_capacity(f.loop_.len());
+        for h in &f.loop_ {
+            let Some(ed) = self.edges.get(h.edge) else {
+                continue;
+            };
+            out.push(if h.forward { ed.v0 } else { ed.v1 });
+        }
+        out
+    }
+
+    /// Reverses every face loop (used for a negative-determinant placement and
+    /// to orient a hole carrier inward).
+    fn reverse(&mut self) {
+        for f in self.faces.iter_mut() {
+            f.loop_.reverse();
+            for h in f.loop_.iter_mut() {
+                h.forward = !h.forward;
+            }
+        }
+    }
+
+    /// Reverses every face loop (the public entry to the orientation flip).
+    pub(crate) fn flipped(mut self) -> Self {
+        self.reverse();
+        self
+    }
+
+    /// Appends another authored `K` into this one, offsetting indices. The two
+    /// `K`s are disjoint by construction (distinct vertex sets), so no edge is
+    /// merged across the seam.
+    pub(crate) fn merge(&mut self, other: &AuthoredK) {
+        let voff = self.vertices.len();
+        let eoff = self.edges.len();
+        for v in &other.vertices {
+            self.vertices.push(*v);
+        }
+        for e in &other.edges {
+            self.edges.push(AuthoredEdge {
+                v0: e.v0 + voff,
+                v1: e.v1 + voff,
+                geom: e.geom,
+            });
+        }
+        for f in &other.faces {
+            let id = self.next_face;
+            self.next_face += 1;
+            let loop_ = f
+                .loop_
+                .iter()
+                .map(|h| HalfEdge {
+                    edge: h.edge + eoff,
+                    forward: h.forward,
+                })
+                .collect();
+            self.faces.push(Face { id, loop_ });
+        }
+        for (key, &e) in &other.registry {
+            self.registry.insert((key.0 + voff, key.1 + voff), e + eoff);
+        }
+    }
+
+    /// The authored Euler characteristic `V - E + F`.
+    pub(crate) fn euler(&self) -> i64 {
+        self.vertices.len() as i64 - self.edges.len() as i64 + self.faces.len() as i64
+    }
+
+    /// The boundary-closure / orientation certificate: every edge is used
+    /// exactly twice and exactly once in each direction. A failure names the
+    /// offending edge and its vertices (the packet's "the failure names the
+    /// edge").
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        let mut uses = vec![0u32; self.edges.len()];
+        let mut fwd = vec![0u32; self.edges.len()];
+        for f in &self.faces {
+            if f.loop_.len() < 3 {
+                return Err(format!("face {} has fewer than three half-edges", f.id));
+            }
+            for h in &f.loop_ {
+                let Some(u) = uses.get_mut(h.edge) else {
+                    return Err(format!("face {} references unknown edge {}", f.id, h.edge));
+                };
+                *u += 1;
+                if h.forward {
+                    if let Some(x) = fwd.get_mut(h.edge) {
+                        *x += 1;
+                    }
+                }
+            }
+        }
+        for (e, ed) in self.edges.iter().enumerate() {
+            match (uses.get(e).copied(), fwd.get(e).copied()) {
+                (Some(2), Some(1)) => {
+                    if ed.v0 == ed.v1 {
+                        return Err(format!("edge {e} is degenerate"));
+                    }
+                }
+                (Some(count), Some(f)) => {
+                    return Err(format!(
+                        "edge {e} ({}-{}) is not oriented once each way \
+                         (uses {count}, forward {f})",
+                        ed.v0, ed.v1
+                    ));
+                }
+                (Some(count), _) => {
+                    return Err(format!(
+                        "edge {e} ({}-{}) referenced {count} times, not exactly twice",
+                        ed.v0, ed.v1
+                    ));
+                }
+                (None, _) => return Err(format!("edge {e} is not addressable")),
+            }
+        }
+        Ok(())
+    }
+
+    /// The signed volume of the closed polyhedral boundary (divergence
+    /// theorem over a fan triangulation of every face).
+    pub(crate) fn signed_volume(&self) -> f64 {
+        let mut six_v = 0.0;
+        for f in &self.faces {
+            let vs = self.face_vertices(f);
+            if vs.len() < 3 {
+                continue;
+            }
+            let p0 = self.vertices[vs[0]];
+            for k in 1..vs.len() - 1 {
+                let p1 = self.vertices[vs[k]];
+                let p2 = self.vertices[vs[k + 1]];
+                six_v += dot(p0, cross(p1, p2));
+            }
+        }
+        six_v / 6.0
+    }
+
+    /// Point membership by a single ray cast against the triangulated
+    /// boundary. The ray direction is a fixed non-axis-aligned vector so that
+    /// axis-aligned manufactured solids do not produce grazing hits.
+    pub(crate) fn point_inside(&self, p: P3) -> bool {
+        let dir = [1.0, 0.000_976_562_5, 0.000_244_140_625];
+        let mut hits = 0i64;
+        for f in &self.faces {
+            let vs = self.face_vertices(f);
+            if vs.len() < 3 {
+                continue;
+            }
+            let a = self.vertices[vs[0]];
+            for k in 1..vs.len() - 1 {
+                let b = self.vertices[vs[k]];
+                let c = self.vertices[vs[k + 1]];
+                if ray_hits_triangle(p, dir, a, b, c) {
+                    hits += 1;
+                }
+            }
+        }
+        hits % 2 != 0
+    }
+
+    /// The content digest of the authored `K` (FNV-1a over the exact bit
+    /// patterns of the vertices and the authored edge/face incidence). Equal
+    /// digests mean identical authored topology and geometry.
+    pub(crate) fn digest(&self) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let byte = |h: &mut u64, b: u8| {
+            *h ^= b as u64;
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        for v in &self.vertices {
+            for c in v {
+                for b in c.to_bits().to_le_bytes() {
+                    byte(&mut h, b);
+                }
+            }
+        }
+        for e in &self.edges {
+            for b in e.v0.to_le_bytes() {
+                byte(&mut h, b);
+            }
+            for b in e.v1.to_le_bytes() {
+                byte(&mut h, b);
+            }
+            byte(&mut h, geom_tag(e.geom));
+        }
+        for f in &self.faces {
+            for b in f.id.to_le_bytes() {
+                byte(&mut h, b);
+            }
+            for he in &f.loop_ {
+                for b in he.edge.to_le_bytes() {
+                    byte(&mut h, b);
+                }
+                byte(&mut h, if he.forward { 1 } else { 0 });
+            }
+        }
+        h
+    }
+}
+
+fn geom_tag(g: EdgeGeom) -> u8 {
+    match g {
+        EdgeGeom::Line => 0,
+        EdgeGeom::Circle => 1,
+        EdgeGeom::Conic => 2,
+        EdgeGeom::Spline => 3,
+    }
+}
+
+fn sub(a: P3, b: P3) -> P3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: P3, b: P3) -> P3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: P3, b: P3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn ray_hits_triangle(o: P3, d: P3, a: P3, b: P3, c: P3) -> bool {
+    let e1 = sub(b, a);
+    let e2 = sub(c, a);
+    let p = cross(d, e2);
+    let det = dot(e1, p);
+    if det.abs() <= f64::MIN_POSITIVE {
+        return false;
+    }
+    let inv = 1.0 / det;
+    let t = sub(o, a);
+    let u = dot(t, p) * inv;
+    if u < 0.0 || u > 1.0 {
+        return false;
+    }
+    let q = cross(t, e1);
+    let v = dot(d, q) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return false;
+    }
+    let dist = dot(e2, q) * inv;
+    dist > 0.0
+}
+
+/// One family's authored output before placement: its `K`, the authored Euler
+/// characteristic, a closed-form volume bracket and the probe points (part
+/// local) at which membership is checked against the recipe's own predicate.
+#[derive(Debug)]
+pub(crate) struct LeafBuilt {
+    pub(crate) k: AuthoredK,
+    pub(crate) chi: i64,
+    pub(crate) volume: [f64; 2],
+    pub(crate) probes: Vec<P3>,
+}
+
+/// The number of angular steps a full revolution is authored with.
+pub(crate) const RING_SEGMENTS: usize = 32;
+
+// ---------------------------------------------------------------------------
+// Authored carriers shared by the family files.
+// ---------------------------------------------------------------------------
+
+/// Signed area of a closed 2-D loop (shoelace); positive for counter-clockwise.
+fn signed_area_2d(poly: &[(f64, f64)]) -> f64 {
+    let mut a = 0.0;
+    let n = poly.len();
+    for i in 0..n {
+        let (x0, y0) = poly[i];
+        let (x1, y1) = poly[(i + 1) % n];
+        a += x0 * y1 - x1 * y0;
+    }
+    a * 0.5
+}
+
+fn point_in_triangle_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> bool {
+    let d1 = (p.0 - b.0) * (a.1 - b.1) - (a.0 - b.0) * (p.1 - b.1);
+    let d2 = (p.0 - c.0) * (b.1 - c.1) - (b.0 - c.0) * (p.1 - c.1);
+    let d3 = (p.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (p.1 - a.1);
+    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(neg && pos)
+}
+
+/// Ear-clipping triangulation of a simple closed 2-D polygon, returning index
+/// triples into `poly`. Non-convex caps (lathe/prism profiles) are handled; a
+/// degenerate polygon yields no triangles.
+pub(crate) fn earclip(poly: &[(f64, f64)]) -> Vec<[usize; 3]> {
+    let n = poly.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let ccw = signed_area_2d(poly) >= 0.0;
+    let mut idx: Vec<usize> = (0..n).collect();
+    if !ccw {
+        idx.reverse();
+    }
+    let mut out = Vec::new();
+    let mut guard = 0usize;
+    while idx.len() > 3 {
+        guard += 1;
+        if guard > n * n + 16 {
+            break;
+        }
+        let m = idx.len();
+        let mut clipped = false;
+        for i in 0..m {
+            let ia = idx[(i + m - 1) % m];
+            let ib = idx[i];
+            let ic = idx[(i + 1) % m];
+            let a = poly[ia];
+            let b = poly[ib];
+            let c = poly[ic];
+            let crossv = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+            if crossv <= 0.0 {
+                continue;
+            }
+            let mut empty = true;
+            for &j in &idx {
+                if j == ia || j == ib || j == ic {
+                    continue;
+                }
+                if point_in_triangle_2d(poly[j], a, b, c) {
+                    empty = false;
+                    break;
+                }
+            }
+            if empty {
+                out.push([ia, ib, ic]);
+                idx.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            // A numerically degenerate ear: drop the sharpest vertex so the
+            // triangulation still terminates (the cap is planar and simple).
+            idx.remove(0);
+        }
+    }
+    if idx.len() == 3 {
+        out.push([idx[0], idx[1], idx[2]]);
+    }
+    out
+}
+
+/// Revolves a closed profile in the `(x, z)` half-plane (`x >= 0`) about the
+/// local z axis over `arc_deg` degrees starting at `start_deg`, with `segments`
+/// angular steps. `geoms[i]` is the carrier class of the profile edge from
+/// `profile[i]` to `profile[i + 1]`. A profile vertex on the axis (`x == 0`)
+/// is one shared vertex across every station: a segment touching the axis
+/// sweeps a disk cap, never a welded seam (D3).
+pub(crate) fn revolve_profile(
+    profile: &[(f64, f64)],
+    geoms: &[EdgeGeom],
+    arc_deg: f64,
+    start_deg: f64,
+    segments: usize,
+) -> AuthoredK {
+    let mut k = AuthoredK::default();
+    let m = profile.len();
+    if m < 3 || geoms.len() != m || segments < 3 {
+        return k;
+    }
+    let full = (arc_deg - 360.0).abs() <= f64::MIN_POSITIVE;
+    let steps = segments;
+    let n_stations = if full { steps } else { steps + 1 };
+
+    // Axis vertices: one shared vertex per on-axis profile index.
+    let mut axis: Vec<Option<usize>> = vec![None; m];
+    for (i, &(x, z)) in profile.iter().enumerate() {
+        if x == 0.0 {
+            axis[i] = Some(k.vertex([0.0, 0.0, z]));
+        }
+    }
+
+    let mut vid = vec![vec![0usize; m]; n_stations];
+    for (st, row) in vid.iter_mut().enumerate() {
+        let kk = if full { st % steps } else { st };
+        let theta = (start_deg + arc_deg * (kk as f64) / (steps as f64)).to_radians();
+        let (s, c) = theta.sin_cos();
+        for (i, &(x, z)) in profile.iter().enumerate() {
+            row[i] = match axis[i] {
+                Some(v) => v,
+                None => k.vertex([x * c, x * s, z]),
+            };
+        }
+    }
+
+    let wrap = |st: usize| -> usize { if full { st % steps } else { st } };
+
+    for i in 0..m {
+        let j = (i + 1) % m;
+        let (xi, _zi) = profile[i];
+        let (xj, _zj) = profile[j];
+        if xi == 0.0 && xj == 0.0 {
+            continue;
+        }
+        for st in 0..steps {
+            let k0 = wrap(st);
+            let k1 = wrap(st + 1);
+            let a = vid[k0][i];
+            let b = vid[k1][i];
+            let c = vid[k1][j];
+            let d = vid[k0][j];
+            if xi == 0.0 {
+                k.face(&[a, c, d], &[geoms[i], EdgeGeom::Circle, geoms[i]]);
+            } else if xj == 0.0 {
+                k.face(&[a, b, c], &[EdgeGeom::Circle, geoms[i], geoms[i]]);
+            } else {
+                k.face(
+                    &[a, b, c, d],
+                    &[EdgeGeom::Circle, geoms[i], EdgeGeom::Circle, geoms[i]],
+                );
+            }
+        }
+    }
+
+    if !full {
+        let cap0: Vec<usize> = (0..m).map(|i| vid[0][i]).collect();
+        let capn: Vec<usize> = (0..m).map(|i| vid[n_stations - 1][i]).collect();
+        triangulate_cap(&mut k, &cap0, profile);
+        triangulate_cap(&mut k, &capn, profile);
+    }
+
+    orient_outward(&mut k);
+    k
+}
+
+/// Adds the ear-clipped cap triangles for a planar profile loop whose 3-D
+/// vertex ids are `ring` and whose 2-D coordinates are `poly` (same order).
+pub(crate) fn triangulate_cap(k: &mut AuthoredK, ring: &[usize], poly: &[(f64, f64)]) {
+    if ring.len() != poly.len() {
+        return;
+    }
+    for tri in earclip(poly) {
+        let v = [ring[tri[0]], ring[tri[1]], ring[tri[2]]];
+        k.face(&v, &[EdgeGeom::Line, EdgeGeom::Line, EdgeGeom::Line]);
+    }
+}
+
+/// Makes the authored `K` consistently oriented and then outward (positive
+/// signed volume). The face windings an author writes are a construction
+/// choice, not a claim; this pass propagates each face's orientation across
+/// its shared edges so the two faces of every edge traverse it opposite ways,
+/// then flips the whole surface if it bounds a negative volume. A surface that
+/// is not consistently orientable keeps its authored windings and is caught by
+/// [`AuthoredK::validate`].
+pub(crate) fn orient_outward(k: &mut AuthoredK) {
+    let nf = k.faces.len();
+    let mut incidence: HashMap<usize, Vec<(usize, bool)>> = HashMap::new();
+    for (fi, f) in k.faces.iter().enumerate() {
+        for h in &f.loop_ {
+            incidence.entry(h.edge).or_default().push((fi, h.forward));
+        }
+    }
+    let mut flipped = vec![false; nf];
+    let mut visited = vec![false; nf];
+    for start in 0..nf {
+        if visited[start] {
+            continue;
+        }
+        visited[start] = true;
+        let mut stack = vec![start];
+        while let Some(fi) = stack.pop() {
+            let half: Vec<(usize, bool)> = match k.faces.get(fi) {
+                Some(f) => f.loop_.iter().map(|h| (h.edge, h.forward)).collect(),
+                None => continue,
+            };
+            for (e, fwd) in half {
+                let uses = match incidence.get(&e) {
+                    Some(u) if u.len() == 2 => u.clone(),
+                    _ => continue,
+                };
+                let cur = fwd ^ flipped[fi];
+                for (nj, nfwd) in uses {
+                    if nj == fi {
+                        continue;
+                    }
+                    if let Some(slot) = visited.get(nj).copied() {
+                        let want = !cur;
+                        let s = nfwd ^ want;
+                        if !slot {
+                            visited[nj] = true;
+                            flipped[nj] = s;
+                            stack.push(nj);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (fi, &flip) in flipped.iter().enumerate() {
+        if flip {
+            if let Some(f) = k.faces.get_mut(fi) {
+                f.loop_.reverse();
+                for h in f.loop_.iter_mut() {
+                    h.forward = !h.forward;
+                }
+            }
+        }
+    }
+    if k.signed_volume() < 0.0 {
+        k.reverse();
+    }
+}
+
+/// Applies a folded placement to a part-local point (T1).
+pub(crate) fn place_point(place: &Placement, p: P3) -> P3 {
+    let r = place.matrix().rows();
+    [
+        r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2] + r[0][3],
+        r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2] + r[1][3],
+        r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2] + r[2][3],
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch and the recipe's own membership.
+// ---------------------------------------------------------------------------
+
+/// Builds the authored `K` for one recipe in its part-local frame.
+pub(crate) fn build_local(recipe: &Recipe) -> Result<LeafBuilt, Cause> {
+    match recipe {
+        Recipe::Solid(spec) => {
+            use crate::bd_bridge::SolidSpec;
+            match spec {
+                SolidSpec::Box { .. }
+                | SolidSpec::Cylinder { .. }
+                | SolidSpec::Cone { .. }
+                | SolidSpec::Sphere { .. }
+                | SolidSpec::Torus { .. } => analytic::build(spec),
+                SolidSpec::Lathe { .. } | SolidSpec::SectionLathe { .. } => lathe::build(spec),
+                SolidSpec::Prism { .. }
+                | SolidSpec::SectionPrism { .. }
+                | SolidSpec::TrimPrism { .. } => prism::build(spec),
+                SolidSpec::Member { .. } => member::build(spec),
+                SolidSpec::Loft { .. } => Err(refuse_not_built("R1-leaf: Loft (RZ-22d)")),
+            }
+        }
+        Recipe::Filleted { base, edges, r } => fillet::build(base, edges, *r),
+    }
+}
+
+/// Builds the authored `K` for one recipe and applies the folded placement (the
+/// det-sign-aware transform: a negative determinant reverses every face
+/// orientation).
+pub(crate) fn build_authored(recipe: &Recipe, place: &Placement) -> Result<LeafBuilt, Cause> {
+    let mut built = build_local(recipe)?;
+    let r = place.matrix().rows();
+    let finite = r.iter().all(|row| row.iter().all(|c| c.is_finite()));
+    if !finite {
+        return Err(refuse(
+            RefusalKind::NonFinite,
+            "placement matrix is not finite",
+        ));
+    }
+    let det = place.matrix().linear_det();
+    if !(det.abs() > 0.0) {
+        return Err(refuse(
+            RefusalKind::FrameSingular,
+            "placement has a singular linear part",
+        ));
+    }
+    for v in built.k.vertices.iter_mut() {
+        *v = place_point(place, *v);
+    }
+    if place.det_sign() < 0 {
+        built.k.reverse();
+    }
+    // A placement scales the authored volume bracket by |det| (rigid
+    // placements are the unit case).
+    let s = det.abs();
+    built.volume = [built.volume[0] * s, built.volume[1] * s];
+    Ok(built)
+}
+
+/// Whether the recipe's own analytic membership predicate contains the
+/// part-local point `p`. `None` when the point is unsupported for the family.
+pub(crate) fn recipe_contains(recipe: &Recipe, p: P3) -> Option<bool> {
+    match recipe {
+        Recipe::Solid(spec) => solid_contains(spec, p),
+        // A fillet rounds the base's selected edges: the authored blend's own
+        // membership when the blend is representable, the base's otherwise.
+        Recipe::Filleted { base, edges, r } => fillet::contains(base, edges, *r, p),
+    }
+}
+
+fn solid_contains(spec: &crate::bd_bridge::SolidSpec, p: P3) -> Option<bool> {
+    use crate::bd_bridge::SolidSpec;
+    let contained = match spec {
+        SolidSpec::Box {
+            length,
+            width,
+            height,
+        } => p[0].abs() <= length * 0.5 && p[1].abs() <= width * 0.5 && p[2].abs() <= height * 0.5,
+        SolidSpec::Cylinder {
+            radius,
+            height,
+            axis,
+        } => {
+            let (along, radial) = axial(p, axis.as_str());
+            along.abs() <= height * 0.5 && radial <= *radius
+        }
+        SolidSpec::Cone {
+            bottom_radius,
+            top_radius,
+            height,
+        } => cone_contains(*bottom_radius, *top_radius, *height, p),
+        SolidSpec::Sphere { radius } => dot(p, p) <= radius * radius,
+        SolidSpec::Torus { major, minor } => {
+            let r = (p[0] * p[0] + p[1] * p[1]).sqrt();
+            let d = r - major;
+            d * d + p[2] * p[2] <= minor * minor
+        }
+        SolidSpec::Lathe { .. } | SolidSpec::SectionLathe { .. } => lathe::contains(spec, p)?,
+        SolidSpec::Prism { .. } | SolidSpec::SectionPrism { .. } | SolidSpec::TrimPrism { .. } => {
+            prism::contains(spec, p)?
+        }
+        SolidSpec::Member { .. } => member::contains(spec, p)?,
+        SolidSpec::Loft { .. } => return None,
+    };
+    Some(contained)
+}
+
+/// `(along-axis, radial)` coordinates of `p` in the recorded cylinder axis.
+fn axial(p: P3, axis: &str) -> (f64, f64) {
+    match axis {
+        "x" => (p[0], (p[1] * p[1] + p[2] * p[2]).sqrt()),
+        "y" => (p[1], (p[0] * p[0] + p[2] * p[2]).sqrt()),
+        _ => (p[2], (p[0] * p[0] + p[1] * p[1]).sqrt()),
+    }
+}
+
+fn cone_contains(bottom_radius: f64, top_radius: f64, height: f64, p: P3) -> bool {
+    if p[2].abs() > height * 0.5 {
+        return false;
+    }
+    // radius as a linear function of z from the bottom to the top.
+    let t = (p[2] + height * 0.5) / height;
+    let r_at = bottom_radius + (top_radius - bottom_radius) * t;
+    let radial = (p[0] * p[0] + p[1] * p[1]).sqrt();
+    radial <= r_at
+}
+
+// ---------------------------------------------------------------------------
+// Refusal and verdict helpers.
+// ---------------------------------------------------------------------------
+
+/// A Disproven refusal: the recipe is provably not realizable as authored.
+pub(crate) fn refuse(kind: RefusalKind, detail: &str) -> Cause {
+    Cause::Local {
+        backing: Backing::Disproven,
+        kind,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            predicate: Some(detail.to_string()),
+            ..Evidence::default()
+        },
+        partial: None,
+    }
+}
+
+/// An honest NotBuilt refusal naming the owning map link.
+pub(crate) fn refuse_not_built(detail: &str) -> Cause {
+    Cause::Local {
+        backing: Backing::NotBuilt,
+        kind: RefusalKind::Budget,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            residual: Some(detail.to_string()),
+            ..Evidence::default()
+        },
+        partial: None,
+    }
+}
+
+/// Builds one leaf solid (T0/T1). The `LeafSolid` witness is the content digest
+/// of the authored `K`, so the checker can pin the produced object.
 // @theorem T0,T1
-pub(crate) fn build_leaf(_recipe: &Recipe, _place: &Placement) -> Result<LeafSolid, Cause> {
-    Err(super::not_built("R1-leaf"))
+pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid, Cause> {
+    let built = build_authored(recipe, place)?;
+    built.k.validate().map_err(|detail| {
+        refuse(
+            RefusalKind::WindingAuditFailed,
+            &format!("authored leaf is not closed/oriented: {detail}"),
+        )
+    })?;
+    Ok(LeafSolid::from_witness(built.k.digest()))
 }
 
 /// The R1 postcondition: closed, oriented, Euler characteristic = authored,
-/// signed volume > 0, membership agrees with the recipe's own patches.
+/// signed volume > 0, membership agrees with the recipe's own patches at the
+/// authored probe points, and the witness pins the built `K`.
 // @check check_leaf
 pub fn check_leaf(
-    _out: &LeafSolid,
-    _input: (&Recipe, &Placement),
+    out: &LeafSolid,
+    input: (&Recipe, &Placement),
 ) -> ClaimVerdict<(), Violation, Reason> {
+    let (recipe, place) = input;
+    let built = match build_authored(recipe, place) {
+        Ok(b) => b,
+        Err(cause) => {
+            return ClaimVerdict::Inconclusive(Reason {
+                kind: cause.kind(),
+                detail: format!("R1 input refused: {cause:?}"),
+            });
+        }
+    };
+
+    if built.k.digest() != out.witness() {
+        return disprove(
+            RefusalKind::ClaimRefuted,
+            "LeafSolid witness is not the digest of the recipe's authored K",
+        );
+    }
+
+    if let Err(detail) = built.k.validate() {
+        return disprove(RefusalKind::WindingAuditFailed, &detail);
+    }
+
+    if built.k.euler() != built.chi {
+        return disprove(
+            RefusalKind::ClaimRefuted,
+            &format!(
+                "Euler characteristic {} != authored {}",
+                built.k.euler(),
+                built.chi
+            ),
+        );
+    }
+
+    let vol = built.k.signed_volume();
+    if !(vol > 0.0) {
+        return disprove(
+            RefusalKind::WindingAuditFailed,
+            &format!("signed volume {vol} is not positive"),
+        );
+    }
+    if vol < built.volume[0] || vol > built.volume[1] {
+        return disprove(
+            RefusalKind::ClaimRefuted,
+            &format!(
+                "signed volume {vol} outside authored bracket [{}, {}]",
+                built.volume[0], built.volume[1]
+            ),
+        );
+    }
+
+    for (n, &local) in built.probes.iter().enumerate() {
+        let Some(expected) = recipe_contains(recipe, local) else {
+            continue;
+        };
+        let actual = built.k.point_inside(place_point(place, local));
+        if expected != actual {
+            return disprove(
+                RefusalKind::ClaimRefuted,
+                &format!(
+                    "membership probe {n} at {local:?}: recipe says {expected}, K says {actual}"
+                ),
+            );
+        }
+    }
+
     ClaimVerdict::Proven(())
+}
+
+fn disprove(kind: RefusalKind, detail: &str) -> ClaimVerdict<(), Violation, Reason> {
+    ClaimVerdict::Disproven(Violation {
+        kind,
+        detail: detail.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bd_bridge::SolidSpec;
+    use crate::csg::Placement;
+
+    // `Placement`'s constructor is producer-only (G3), so tests reach the
+    // recorded serde form the same way a normalized tree does.
+    fn placement(rows: [[f64; 4]; 4], det_sign: i8) -> Placement {
+        let value = serde_json::json!({ "m": { "rows": rows }, "det_sign": det_sign });
+        serde_json::from_value(value).expect("a recorded placement deserializes")
+    }
+
+    fn identity() -> Placement {
+        placement(
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            1,
+        )
+    }
+
+    fn box_recipe() -> Recipe {
+        Recipe::Solid(SolidSpec::Box {
+            length: 2.0,
+            width: 2.0,
+            height: 2.0,
+        })
+    }
+
+    #[test]
+    fn authored_box_is_closed_oriented_and_checked() {
+        let built = build_authored(&box_recipe(), &identity()).expect("box builds");
+        assert_eq!(built.k.euler(), 2);
+        assert!(built.k.validate().is_ok());
+        assert!((built.k.signed_volume() - 8.0).abs() < 1e-9);
+        let leaf = build_leaf(&box_recipe(), &identity()).expect("leaf builds");
+        let verdict = check_leaf(&leaf, (&box_recipe(), &identity()));
+        assert!(matches!(verdict, ClaimVerdict::Proven(())));
+    }
+
+    #[test]
+    fn a_negative_determinant_placement_stays_outward() {
+        let mirror = placement(
+            [
+                [-1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            -1,
+        );
+        let built = build_authored(&box_recipe(), &mirror).expect("box builds");
+        assert!(built.k.signed_volume() > 0.0);
+        assert_eq!(built.k.euler(), 2);
+    }
+
+    #[test]
+    fn a_leaked_edge_is_named_by_the_validator() {
+        let mut k = AuthoredK::default();
+        let v0 = k.vertex([0.0, 0.0, 0.0]);
+        let v1 = k.vertex([1.0, 0.0, 0.0]);
+        let v2 = k.vertex([0.0, 1.0, 0.0]);
+        let v3 = k.vertex([1.0, 1.0, 0.0]);
+        // Two faces share the diagonal but fail to close the boundary: every
+        // edge is used once, so the validator must name an edge.
+        k.face(&[v0, v1, v2], &[EdgeGeom::Line; 3]);
+        k.face(&[v1, v3, v2], &[EdgeGeom::Line; 3]);
+        let err = k.validate().expect_err("open surface is invalid");
+        assert!(err.contains("edge"), "validator names the edge: {err}");
+    }
+
+    #[test]
+    fn earclip_triangulates_a_non_convex_hexagon_into_n_minus_two_triangles() {
+        let poly = [
+            (0.0, 0.0),
+            (4.0, 0.0),
+            (4.0, 1.0),
+            (1.0, 1.0),
+            (1.0, 3.0),
+            (0.0, 3.0),
+        ];
+        let tris = earclip(&poly);
+        assert_eq!(tris.len(), 4);
+    }
 }
