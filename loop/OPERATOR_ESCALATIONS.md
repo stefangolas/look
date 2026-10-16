@@ -6628,3 +6628,15 @@ loop/MAIN_SESSION_ACTIVE ABSENT - the runner keeps cycling operators on the same
 worktree (two-agents-one-worktree). This operator took NO destructive action. START FROM:
 loop/MAIN_SESSION_ACTIVE (create to fence); `target/` + `loop/target-shared/` (disk);
 loop/packets/RZ-30.md + loop/slots/4/wt/QUESTION.md; loop/slots/10/wt/SURVEY.json.
+
+[operator 2026-10-16T16:42Z] RESOURCE FLOOR BREACH (both floors). Disk free **8.9 GiB**
+(< the 15 GiB floor) and RAM free **2.81 GiB** (< the 3.0 GiB floor) under the two live
+workers' cargo builds. No janitor run: two workers mid-build + the interactive session is
+live (freeing target dirs would break the running builds). OWNER ACTION: free disk (prune
+stale target dirs / build artifacts once the workers finish or the session pauses) and watch
+RAM before the next wave. Carries unchanged (5): BC-090 spec_gap (slot 0); RZ-30 SPEC_GAP
+(slot 4); SURVEY-SEAM-EVIDENCE survey unlanded (slot 10); LP-ADM-2E DONE-but-SUSPENDED (slot
+1); EVID-1/2/3 READY with MISSING packet files (EVID-4 blocked on EVID-1). CONCURRENCY HAZARD
+(carried): LIVE interactive session (claude.exe 31300 + opencode 12660) active,
+loop/MAIN_SESSION_ACTIVE ABSENT. START FROM: `target/` + `loop/target-shared/` (disk);
+loop/MAIN_SESSION_ACTIVE (create to fence); loop/operator_runner.ps1 (the guard).

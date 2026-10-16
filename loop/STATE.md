@@ -83,6 +83,57 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-16T16:42Z] volatile refresh (measured this cycle)
+
+**RESOURCE FLOOR BREACH (carried, both floors now breached):** disk free **8.9 GiB** (< 15 GiB
+floor; 8.98 GiB at 16:19Z - holding) and RAM free **2.81 GiB** (< 3.0 GiB floor; the two live
+workers' cargo builds). No janitor run: two workers mid-build and the interactive session is
+live (freeing target dirs would break them). Escalated.
+
+**CONCURRENCY HAZARD (carried, still unresolved):** the LIVE interactive session
+(`claude.exe` pid 31300, alive since 09:48 local; + opencode.exe 12660) is STILL active;
+`loop/MAIN_SESSION_ACTIVE` remains ABSENT so the runner keeps cycling operators on the same
+branch/worktree. It did NOT commit this cycle (HEAD unchanged from 16:19Z). This operator took
+NO destructive action (no merges/landings/resets/forced dispatch); STATE left narrow.
+
+Machine as left: cargoq UP (ping ok, queued 1, running true). Heartbeat **exactly 1**
+(pid 23652). Watchdog UP (pid 24492 = loop/watchdog.lock; pid 28224 its launcher). Disk
+**8.9 GiB free** (BELOW 15 floor) / RAM **2.81 GiB free** (BELOW 3.0 floor).
+MAIN_SESSION_ACTIVE ABSENT (session IS live - see hazard); AWAY_MODE ON, FULL ADJUDICATION
+PRIVILEGES active (newest dated directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **c0a4b570** on integration/kernel-bg (the 16:19Z operator commit; the
+session committed nothing this cycle).
+- **LANDED this cycle: NONE by the operator** (0 landings, 0 dispatches, 0 registry flips).
+- **RUNNING: 2 live workers**: slot 2 RZ-29 (pid 20700), slot 3 RZ-22d (pid 26712) - both
+  WAITING_CARGO (last events ~5.1 / ~1.2 min old, contended queue). Left untouched
+  (no-restart rule). Slot 5 (duplicate RZ-22d) IDLE with no work -> not a step-3 target
+  (RZ-22d live in slot 3).
+- **Already landed (ancestors of HEAD, re-verified with git merge-base --is-ancestor):**
+  RZ-25 (4a992f0d), RZ-32 (6e44a5ea), SURVEY-SEAM-EVIDENCE base (5debe943), RZ-30 base
+  (9d2a4bcd). BC-090 (93b34587, RESULT spec_gap) and LP-ADM-2E (cac34831, registry
+  SUSPENDED + its RESULT records the scoped checks UNRUN) re-verified **NOT** ancestors -
+  not landable.
+- **REGISTRY HYGIENE:** check_registry **708 good / 0 bad**. **0 BLOCKED->READY flips**: the
+  three BLOCKED rows whose `needs` are DONE (BG-CK-SPLINE-CENSUS needs
+  BG-CK-P0-PREVALENCE=DONE -> note reads "CANCELLED BY OWNER"; DEF-TESS-ANALYTIC-SEAM needs
+  DEF-VENDOR-FIXTURES=DONE -> r1 REVERTED / r2 re-aim; DEF-SEEDRAY-B needs DEF-SEEDRAY-A=DONE
+  -> adjudicated re-sequencing) each carry a documented NON-needs hold; the rest are
+  owner-held / BOOKED-BLOCKED TTC-*-VENDOR x4 / "do NOT redispatch" LP-DIAG-2. No anchor
+  re-measure: gen_packet --check on BC-090/SURVEY/RZ-30/RZ-22d/RZ-29 -> "all checked claims
+  hold" (WARNs are missing-path notes). EVID-1/2/3/4 packet .md files genuinely MISSING
+  (Test-Path false) -> authoring is escalate-only.
+- **Carries/escalations (5 + hazard + resource breach):** BC-090 spec_gap (slot 0, READY);
+  RZ-30 SPEC_GAP (slot 4, QUESTION.md; resolved by RZ-29 running); SURVEY-SEAM-EVIDENCE DONE
+  survey unlanded (slot 10, READY; no worker commit, deliverable is a slot path ->
+  adjudication); LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling 2026-10-09); EVID-1/2/3
+  READY with MISSING packet files (EVID-4 blocked on EVID-1); + the concurrency hazard + the
+  disk/RAM floor breach.
+- **Dispatch:** `dispatch_ready.py --max-workers=4` -> "dispatched 0; workers now ~1/4"
+  (EVID-1/2/3 ANCHOR CHECK FAILED - missing .md; EVID-4 blocked on EVID-1). No warm-build
+  failures (no exit 101 / 0xc0000409). Slots 8/9 stale terminal residues (LP-MONO-BUDGET-1
+  WITHDRAWN, LP-L3-SIGN-TEST DONE) - not redispatched.
+
 ## [operator 2026-10-16T16:19Z] volatile refresh (measured this cycle)
 
 **RESOURCE FLOOR BREACH (carried, deepening):** disk free **8.98 GiB** (< 15 GiB floor;
