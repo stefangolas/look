@@ -21,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use truck123d::realize::first_not_built_link;
+
 /// The absolute path of the corpus `ttc` directory.
 fn corpus_ttc_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -353,14 +355,21 @@ except BaseException as exc:
         out["kind"], "Refused",
         "the recorded mono skin leaf refuses typed: {out}"
     );
+    // The expected stage is derived from the pipeline itself, not transcribed:
+    // `first_not_built_link` probes the same recorded fixture through the same
+    // door and returns the failing link id (plus the cause's residual detail),
+    // so this pin tracks every landing without a manual amendment
+    // (LOOP-FRONTIER-1).
+    let frontier = first_not_built_link().expect("the mono row's first link is unbuilt");
+    let frontier_link = frontier
+        .split(':')
+        .next()
+        .expect("a link id prefixes the frontier");
     assert_eq!(
-        out["kernel_stage"], "R1-leaf",
+        out["kernel_stage"].as_str(),
+        Some(frontier_link),
         "the refusal names its first unpassed stage: {out}"
     );
-    // AMENDED (orchestrator, 2026-10-15): was "R0-normalize"; RZ-20's landing
-    // (404ab4c0) made R0 real and advanced the first-unpassed link to R1-leaf.
-    // This pin tracks the pipeline's progress frontier by design; the payload
-    // observed at the amended HEAD is the correct post-RZ-20 value.
     assert_eq!(
         out["kernel_backing"], "not_built",
         "the census refusal payload contains kernel.backing: {out}"
