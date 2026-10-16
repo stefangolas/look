@@ -1,4 +1,4 @@
-# Kernel parsimony build spec — correctness-preserving consolidation of the certified substrate
+﻿# Kernel parsimony build spec — correctness-preserving consolidation of the certified substrate
 
 *Drafted 2026-10-14 at HEAD `1ffd247c`. Status: **PROPOSED; runs after
 `docs/CSG_REALIZATION_BUILD_SPEC.md`** (the "CSG spec"), whose Wave 5 moves
@@ -281,6 +281,39 @@ candidate is NO-PLAN yet.
 ---
 
 ## 6. Packets (high-certainty tranches only)
+
+### 6.0 Compression (2026-10-15, owner-directed — supersedes conflicting tranche structure below)
+
+The RZ-graph compression precedent (11 -> 5 packets, owner-approved
+2026-10-14) applies here; it was authored before that pass and never applied.
+Merge map:
+
+- **T0 3 -> 1**: PZ-01 + PZ-02 + PZ-03 merge into ONE instruments packet
+  (PZ-00): all harness-class, no product change, ~900 lines total, one
+  battery. PZ-01's alpha-equivalence tool remains the T2 prerequisite.
+- **T1 4 -> 2**: PZ-10 + PZ-11 merge (renames land INSIDE the
+  truck-certified layout move - separate packets would collide on the same
+  files and pay two batteries); PZ-12 + PZ-13 merge (comment hygiene is
+  by definition follow-on to the moved files; the word-diff proof covers
+  both). truck-geometry stays a separate packet from truck-certified.
+- **T2 10 -> 5**: PZ-20 absorbs PZ-23 (already textually folded) and PZ-41
+  (conditional on PZ-01's down/up vs next_down/next_up evidence - the
+  merged packet carries both branches pre-registered); PZ-21 stays separate
+  (the N-generic Krawczyk merge is the tranche's one real risk); PZ-22
+  stands; PZ-32 + PZ-30a + PZ-31 merge into one evidence chain per crate
+  (review -> feature-gate -> lint-delete; the review is absorbed, not
+  skipped); PZ-30b stands (truck-evidence after its reachability pass);
+  PZ-40 is absorbed by PZ-73 (already cross-referenced in 13.x).
+- **12.8 5 -> 2-3**: PZ-60..64 consolidate by shared file-set pending the
+  detailed read; PZ-30b's reachability pass absorbs the overlapping row.
+  The consolidation decision is recorded before any PZ-6x dispatch.
+
+Net ~20 -> ~11 packets; ~8-9 battery cycles saved. Battery policy as the RZ
+compression: full battery at tranche exits, Tier-B scoped for
+isolated-file packets. Ordering invariants unchanged: PZ-01 before T2;
+review before deletion; 5-gated items stay gated. Absorbed IDs are marked
+SUPERSEDED here, never dispatched.
+
 
 Prefix `PZ-`. Each packet names its class, its proof artifact, and runs the
 §3 baselines. Vendor edits follow the in-session/packet rules of AGENTS.md.
