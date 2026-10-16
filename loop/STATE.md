@@ -2256,3 +2256,19 @@ directive); all adjudication/landing ran in this session.
 NEXT: poll census (frontier should read R2-contact x4); RZ-30 will be the long
 pole (design-class, R2-R6). After RZ-30: RZ-33 parallel + RZ-40 -> RZ-42/50 ->
 Wave 5.
+
+CENSUS RE-RUN RESULT (head ad4dcb32, the RZ-22d+RZ-29 pair):
+- f1/monocoque + f1/engine_cover: frontier ADVANCED to R2-contact (NotBuilt) -
+  the chain's pre-registered expectation, closed on 2/4 rows.
+- f1/track_rod_left: R1-leaf **Disproven** - WindingAuditFailed: "edge 0 (0-1)
+  is not oriented once each way". The legacy-faked loft's authored topology
+  genuinely fails the winding audit.
+- hypercar/body: R1-leaf **Disproven** - ProfileCorrespondenceMismatch: "loft
+  stations 1 and 2 traverse their sections with opposite winding" (D9 honored:
+  never resampled). Client carrier spline_loft*spline_loft, phase admission.
+- Both Disproven rows are CLIENT-TREE defects (corpus recipe winding), not
+  kernel gaps - Disproven is final for the input class. Next packets: fix the
+  two trees' loft winding, or an exact winding-reversal step at leaf admission
+  (exact reparameterization is not D9-forbidden resampling) - owner to pick.
+  The census is doing its job: the gap moved from "Loft NotBuilt" to two named,
+  typed certificates.
