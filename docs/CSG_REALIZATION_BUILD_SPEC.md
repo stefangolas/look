@@ -563,7 +563,7 @@ mono surfaces — new mathematics, not budgetable in lines).
 
 ## 12. Owner decisions required before dispatch
 
-- **O1** Compound semantics inside a Boolean: does build123d treat a compound
+- **O1** Compound semantics inside a Boolean: does build123d treat a compound **RESOLVED 2026-10-15 (D1): union of members** - groups rewrite transparently into operand lists; normalization total (docs/CSG_REALIZATION_OWNER_DECISIONS.md, D1; RZ-20's GroupDenotation hook fixes to the union constant on adjudication). Original question:
   operand as the union of its members? Default proposed: yes, `normalize`
   rewrites `Op` over a `Compound` to `Op` over its members with `Or`.
 - **O2** Approve the in-session scope for Wave 1, RZ-22d, RZ-30, RZ-31, RZ-40

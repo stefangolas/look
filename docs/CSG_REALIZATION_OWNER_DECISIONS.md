@@ -67,6 +67,13 @@ iteration minutes instead of per-attempt cycles.
 
 ## D1 — Denotation of a group operand inside a Boolean operator
 
+> **RESOLVED by the owner 2026-10-15 — verdict (a) Union.**
+> Groups rewrite transparently into their member lists: f(S1..Sk, X) ===
+> f(expanded, X). Normalization stays total; existing scripts keep their
+> current effective meaning. RZ-20's GroupDenotation hook fixes to the (a)
+> constant on adjudication.
+
+
 **Question.** The recipe language's denotation function is total except at
 one construct: a group G = ⟨S₁,…,S_k⟩ appearing as an *operand* of a
 Boolean operator f ∈ {∪, ∩, ∖}. Choose the denotation.
@@ -229,3 +236,17 @@ One verdict per decision (D1–D4): the chosen option and a one-paragraph
 justification in the terms defined above. Decisions D1 and D4 are semantic
 commitments (they define what the system means); D2 is an execution-policy
 choice; D3 is an asset-disposition choice.
+
+---
+
+## D5 — Mono tub solid semantics (owner-adjacent, raised in the RZ-00 diagnosis)
+
+> **RESOLVED by the owner 2026-10-15.** Verdict: **the tub is a CLOSED SOLID
+> with a ruled flat floor.** Each of the 42 open section arcs is closed by a
+> straight floor chord connecting its endpoints across the bottom; the loft
+> of closed rings is watertight. The open sheet was an authoring artifact
+> (the numeric scars in mono_tub.py comments belong to the cavity tool; no
+> closure attempt was ever recorded). Booked as packet MONO-TUB-CLOSURE
+> (authoring fix + fresh closed fixture dump + recorded mono census re-run);
+> RZ-22d retargets onto the closed fixture; the authoring-time typed refusal
+> for open-section lofts in solid contexts rides RZ-10b's kind set.
