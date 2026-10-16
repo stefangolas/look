@@ -1,4 +1,4 @@
-# Realize program — open formal theory problems (for external adjudication)
+﻿# Realize program — open formal theory problems (for external adjudication)
 
 Authored 2026-10-16 by the orchestrator. Each problem is stated abstractly:
 no codebase knowledge required. Each names what its solution unlocks in the
@@ -168,3 +168,50 @@ frontier the census's downstream refusals will reach in order: P2/P3 when
 contact lands (RZ-30), P4 as the tracer's exhaustiveness obligation, P1 at
 the rational Carrier (RZ-40), P5 as the pipeline's soundness theorem — the
 program's own §2 statement upgraded from doctrine to proof.
+
+---
+
+## External adjudication 2026-10-16 — RESOLVED (conditional form)
+
+An external agent adjudicated P1-P5. Verdict per problem: **conditionally
+proved** - sound theorems under explicitly enumerated certificate hypotheses.
+Key corrections to the ORIGINAL statements (the framer was wrong twice):
+
+- P2(a) as stated was FALSE (classification is not constant on balls centered
+  on a transversal intersection). Replacement: quantitative regular-chart
+  stability (four-sector persistence via a verified implicit-function chart).
+- P4(a) as stated was FALSE (boundary-dense seeds cannot detect closed
+  interior components). Replacement: certified-cover exhaustiveness - the
+  whole domain is partitioned into Excluded/RegularChart/SingularChart leaves
+  with incidence matching; the marcher becomes an optimization, not the
+  completeness authority.
+- P1's obstruction is denominator ZEROS (0 in W(B)), not nonpositive weights;
+  removable singularities (N=W) are representation-level, not geometric;
+  admission condition is inf|W|>0 (negative weights normalize by -1).
+- P5's converse must be exact-radius (distance to the opposite-decision set)
+  + reachability, not certified-margin violation; certified margins are
+  sufficient proof objects, exact margins generally unnecessary.
+
+Three reusable certificate objects: Exclusion, RegularChart, GlobalCover.
+P2.1's regular-chart theorem is the Krawczyk primitive the parsimony spec
+already banks - the new theory is mostly WIRING. Narrowed theorem set R1-R7
+(replaces the 15 sub-problems): Bernstein sign-cover completeness; conditioned
+centered-residual convergence; quantitative regular-chart existence/uniqueness;
+Hessian+rank-one contact classification; cover-based intersection-graph
+completeness (with independent-checker soundness); mixed exact/interval
+composition soundness; local-metric+coverage-to-global-topology transfer.
+
+The Certified Realization Theorem (conditional form): with valid denominator
+certificates, exhaustive verified chart decompositions, certified incidences,
+stage denotational contracts, and verified decision robustness, the accepted
+output satisfies the composed denotation contract and the component graph is
+complete. Remaining obligations: rank-zero/higher-order singular contacts
+(typed refusals until then); termination fairness of the actual cover
+generator; the per-primitive denotational contracts (split/select/assemble
+preserve set semantics).
+
+Full adjudication text archived at loop/results/THEORY-ADJUDICATION-1.md.
+The seven theorems map to packet acceptance criteria: R2 -> RZ-29/30 (the
+regular-chart certificate IS the H1 conversion), R4/R5 -> R2's exhaustiveness
+record, R1/R2 -> the rational Carrier (RZ-40), R6/R7 -> the soundness
+theorem the spec section 2 states as doctrine.
