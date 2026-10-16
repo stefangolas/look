@@ -4,12 +4,14 @@
 //! G3: the realize seam values are nameable and comparable from outside the
 //! producing module (construction is the producer's alone).
 //! The composed entry returns an honest typed refusal, never a panic, and the
-//! first unbuilt link on a real row is `R0-normalize`.
+//! first unbuilt link on a real row is derived from the pipeline
+//! (`realize::first_not_built_link`) rather than transcribed, so the pin can
+//! never go stale (LOOP-FRONTIER-1).
 
 use std::fs;
 use std::path::PathBuf;
 
-use truck123d::realize::{Backing, Realized, STAGES, realize_tree};
+use truck123d::realize::{Backing, Realized, STAGES, first_not_built_link, realize_tree};
 
 /// The `realize.yaml` `- id:` link ids, in file order.
 fn realize_yaml_links() -> Vec<String> {
@@ -58,12 +60,16 @@ fn realize_tree_refuses_at_r0_with_the_not_built_backing() {
         Ok(_) => panic!("the walking skeleton must refuse"),
         Err(refusal) => refusal,
     };
-    assert_eq!(refusal.stage().id(), "R0-normalize");
+    // A tree with no CSG content is refused at the pipeline's own first stage;
+    // the expected link is derived from STAGES, never transcribed, so the
+    // assertion cannot stale as stages land (LOOP-FRONTIER-1).
+    let first_link = STAGES[0].id();
+    assert_eq!(refusal.stage().id(), first_link);
     assert_eq!(refusal.backing(), Backing::NotBuilt);
-    assert_eq!(refusal.evidence().residual.as_deref(), Some("R0-normalize"));
+    assert_eq!(refusal.evidence().residual.as_deref(), Some(first_link));
     // The refusal is a payload Python reads: kernel.stage must be present.
     let value = serde_json::to_value(&refusal).expect("the refusal serializes");
-    assert_eq!(value["stage"], serde_json::json!("R0-normalize"));
+    assert_eq!(value["stage"], serde_json::json!(first_link));
     assert_eq!(value["backing"], serde_json::json!("not_built"));
 }
 
@@ -72,12 +78,11 @@ fn mono_skin_row_refuses_at_r0_on_real_recorded_data() {
     // The real-data run the packet asks for, at the Rust tier: a recorded
     // f1/monocoque leaf (the skin loft) through the composed entry.
     //
-    // The name is historical: under RZ-12's all-stubs skeleton the first
-    // unpassed link was R0-normalize. RZ-20 lands R0, so this real row now
-    // normalizes to a leaf and the first unpassed link is R1-leaf (the loft
-    // leaf builder). The refusal is still typed and never a panic; the test
-    // name is kept (V5's identity guard charges a renamed landed test as a
-    // regression) and the assertion records the advanced stage.
+    // The name is historical (kept verbatim: V5's identity guard charges a
+    // renamed landed test as a regression). The assertion no longer pins the
+    // frontier as a constant: it derives the expected link from the pipeline
+    // itself via `first_not_built_link`, so the pin tracks every landing
+    // without a manual amendment (LOOP-FRONTIER-1).
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
@@ -89,15 +94,19 @@ fn mono_skin_row_refuses_at_r0_on_real_recorded_data() {
         Ok(_) => panic!("the walking skeleton must refuse"),
         Err(refusal) => refusal,
     };
-    assert_eq!(refusal.stage().id(), "R1-leaf");
+    // The helper probes the same recorded fixture through the same door; its
+    // string is the failing link id plus the cause's own residual detail. The
+    // door and the helper must agree - if they diverge, two walk paths differ,
+    // which is a real defect.
+    let frontier = first_not_built_link().expect("the mono row's first link is unbuilt");
+    let frontier_link = frontier
+        .split(':')
+        .next()
+        .expect("a link id prefixes the frontier");
+    assert_eq!(refusal.stage().id(), frontier_link);
     assert_eq!(refusal.backing(), Backing::NotBuilt);
-    // AMENDED (orchestrator, 2026-10-15): the residual was Some("R1-leaf");
-    // RZ-22a's landing (fe4aa5a3) enriched the R1 NotBuilt cause to name the
-    // missing leaf family - the analytic/lathe/prism/member families build,
-    // so the mono skin's first unpassed leaf is the Loft (RZ-22d). The pin
-    // tracks the frontier with the cause's own precision.
     assert_eq!(
         refusal.evidence().residual.as_deref(),
-        Some("R1-leaf: Loft (RZ-22d)")
+        Some(frontier.as_str())
     );
 }

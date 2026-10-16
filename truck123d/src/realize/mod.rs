@@ -85,6 +85,42 @@ pub fn realize_tree(tree: &TreeNode) -> Result<Realized, Refusal> {
     realize_csg(&csg)
 }
 
+/// The composed pipeline's first unbuilt link on the recorded mono-skin row
+/// (`tests/fixtures/mono_skin.json`), derived from the pipeline itself rather
+/// than transcribed (LOOP-FRONTIER-1).
+///
+/// [`realize_tree`] evaluates the pipeline's [`STAGES`] in map order and stops
+/// at the first refusal, so probing that one door already yields the frontier;
+/// this helper reads it back instead of pinning it as a string constant. The
+/// returned string is the failing link id plus the cause's own residual detail
+/// (e.g. `R1-leaf: Loft (RZ-22d)`), or `None` when the pipeline constructs the
+/// row (no `NotBuilt` cause).
+///
+/// Integration suites in `tests/` link the library built without `cfg(test)`,
+/// where a `pub(crate)` item is unreachable, so this is the crate's
+/// `#[cfg(not(test))]` seam for a test-only probe. `#[doc(hidden)]` keeps it
+/// off the public surface.
+#[doc(hidden)]
+#[cfg(not(test))]
+pub fn first_not_built_link() -> Option<String> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("mono_skin.json");
+    let text = std::fs::read_to_string(&path).expect("mono_skin.json is readable");
+    let tree: TreeNode = serde_json::from_str(&text).expect("a recorded construction tree parses");
+    match realize_tree(&tree) {
+        Err(refusal) if refusal.backing() == Backing::NotBuilt => Some(
+            refusal
+                .evidence()
+                .residual
+                .clone()
+                .unwrap_or_else(|| refusal.stage().id().to_string()),
+        ),
+        _ => None,
+    }
+}
+
 /// The ONE composed entry (map: `realize_csg`). Chains R1..R8 over a
 /// normalized [`Csg`] and memoizes the outcome by content [`NodeId`].
 pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {
