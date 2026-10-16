@@ -1,7 +1,7 @@
 ﻿# MONO-TUB-CLOSURE — floor-chord closure of the monocoque tub sections (D5)
 
 **Class:** mechanical (authoring + fixture + recorded re-run)
-**Crates:** truck123d (tests only; no src under vendor/ or truck123d/src)
+crates: [truck123d]
 **write_allow:**
 - corpus/ttc/trees/f1/src/lib/mono_tub.py
 - loop/fixtures/realize/leaf/leaf/Loft_001f4e0d8657375f.json
