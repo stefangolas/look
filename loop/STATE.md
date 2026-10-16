@@ -1,6 +1,49 @@
 # Autobuild loop - STATE
 
 
+## [operator 2026-10-16T07:40Z] volatile refresh (measured this cycle)
+
+Machine as left: cargoq UP (ping ok, queued 0, running false); heartbeat exactly
+1 (pid 23652; the second Win32_Process match in the sweep was this query's own
+powershell); watchdog UP (pid 24492 registered in loop/watchdog.lock, launcher
+28224, one logical instance); disk 27.9 GB free / RAM 5.09 GB free (both above
+floors). MAIN_SESSION_ACTIVE STALE at 289 min (>4h) -> the runner cycled the
+charter agent as designed. AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active
+(newest dated directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **1cb62c7a** (+ this cycle's bookkeeping commit) on
+integration/kernel-bg.
+- **LANDED this cycle: NONE.** No FINISHED slot had a landable status.
+- **MONO-TUB-CLOSURE**: slot 3's STOPPED worker (commit 3bac58c9, base
+  9d2a4bcd, RESULT status STOPPED) completed and the WATCHDOG redispatched the
+  same packet into **slot 2** (fresh worker pid 25324 at 07:37:44Z; events
+  growing; left ALIVE per the no-restart rule). L1+L2 delivered (42 tub
+  sections closed with the D5 floor chord; mono_tub_closure.rs 3/3) but L3/L4
+  stop on the packet's FALSE premise (realize/leaf/mod.rs:686 refuses
+  SolidSpec::Loft) - CYCLIC with RZ-22d (this packet's L3 needs RZ-22d, and
+  RZ-22d needs MONO-TUB-CLOSURE). STOPPED is not landable -> carry/escalation.
+- **LP-ADM-2E-WITNESSES-REGION-FLUX** (slot 1) RESULT status "done" (sha
+  cac34831, NOT an ancestor of HEAD) but the registry row is **SUSPENDED**
+  (owner ruling 2026-10-09; scoped checks never run, no outcome link) -> NOT
+  landable; carried.
+- **Carries/escalations:** BC-090 spec_gap (slot 0); RZ-30 SPEC_GAP (slot 4,
+  QUESTION.md: seam carries opaque u64 witnesses, H1 refusal site cross-crate);
+  SURVEY-SEAM-EVIDENCE DONE survey (slot 10, no worker commit - adjudication).
+- **Already landed:** LOOP-FRONTIER-1 (f0f90e36) + Wave-2 RZ-22a/25/32
+  (fe4aa5a3 / 4a992f0d / 6e44a5ea) - all ancestors of HEAD (verified).
+- **REGISTRY HYGIENE:** check_registry green (707 good / 0 bad); packet_lint
+  clean on BC-090/MONO-TUB-CLOSURE/RZ-22d/RZ-30/SURVEY-SEAM-EVIDENCE; 0
+  BLOCKED->READY flips (the DONE-needs BLOCKED rows - BG-CK-SPLINE-CENSUS,
+  DEF-SEEDRAY-B, DEF-TESS-ANALYTIC-SEAM - all carry a booking/re-sequencing
+  hold in their notes; the rest are owner-held/BOOKED-BLOCKED); no anchor
+  re-measure needed. EVID-1/2/3 READY rows still fail the anchor check because
+  their packet FILES ARE MISSING -> row-hygiene carry.
+- **Dispatch:** `dispatch_ready.py --max-workers=4` -> dispatched 0; workers
+  ~1/4 (slot 2). No warm-build failures (no exit 101 / 0xc0000409). Slots 8/9
+  stale residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) - not
+  redispatched. RZ-22d blocked on MONO-TUB-CLOSURE; EVID-4 blocked on EVID-1.
+
+
 ## [operator 2026-10-16T07:16Z] volatile refresh (measured this cycle)
 
 Machine as left: cargoq UP (ping ok, queued 0, running false); heartbeat exactly
