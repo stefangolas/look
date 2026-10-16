@@ -6599,3 +6599,16 @@ cycles, or stop the session while operators cycle. START FROM: loop/operator_run
 BC-090 spec_gap (slot 0); RZ-30 SPEC_GAP (slot 4); SURVEY-SEAM-EVIDENCE survey
 unlanded (slot 10); LP-ADM-2E DONE-but-SUSPENDED (slot 1); EVID-1/2/3 READY with
 missing packet files (EVID-4 blocked on EVID-1).
+
+[operator 2026-10-16T15:55Z] NEW - RESOURCE FLOOR BREACH (disk + RAM). Disk free
+**11.87 GiB** (< the 15 GiB floor; it was 21.88 GiB at 15:22Z, ~10 GiB consumed in
+~30 min by the two live workers' cargo builds) and RAM free **2.89 GiB** (< the 3.0
+GiB floor). The operator did NOT run the janitor: two workers are mid-build and the
+interactive session is live, so freeing target dirs would break the running builds
+(same reason no janitor is safe this cycle). OWNER ACTION: free disk (prune stale
+target dirs / build artifacts once the workers finish or the session pauses) before
+the next wave; watch RAM (below floor has wedged builds before). START FROM:
+`target/` + `loop/target-shared/` (worker build artifacts) and `look doctor --json`
+/ loop/janitor.py (run only when no worker is building). Carries unchanged (5) +
+the CONCURRENCY HAZARD: LIVE interactive session (claude.exe 31300) active,
+loop/MAIN_SESSION_ACTIVE ABSENT (see prior entry).
