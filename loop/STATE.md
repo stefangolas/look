@@ -1,6 +1,57 @@
 # Autobuild loop - STATE
 
 
+## [operator 2026-10-16T12:15Z] volatile refresh (measured this cycle)
+
+Machine as left: cargoq UP (ping ok, queued 0, running false - no live cargo job;
+the slot-2 worker is between cargo invocations, running the door/algebra dump);
+heartbeat exactly 1 (pid 23652); watchdog UP (one logical instance: launcher 28224 +
+child 24492 = the pid in loop/watchdog.lock); disk 20.3 GiB free / RAM 4.1 GiB free
+(both above floors). MAIN_SESSION_ACTIVE STALE at ~565 min (>4h; the runner logged
+"treating as crashed, proceeding") -> the runner cycled the charter agent as
+designed. AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active (newest dated directive
+2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **8b0fb67a** (+ this cycle's bookkeeping commit) on
+integration/kernel-bg.
+- **LANDED this cycle: NONE.** No FINISHED slot had a landable status; 0
+  dispatches, 0 registry flips, 0 BLOCKED->READY flips.
+- **MONO-TUB-CLOSURE (slot 2) RUNNING LIVE** (fresh auto-redispatch: worker cmd pid
+  10400, launched 08:10:54 local; events.jsonl ~1 min old, worker dumping the mono
+  tub operands skin/cavity through corpus/ttc/door.py -- no RESULT yet; branch
+  packet/MONO-TUB-CLOSURE at base 8b0fb67a, no work). ALIVE and progressing -> left
+  untouched (no-restart rule). The 11:52Z "FINISHED STOPPED, 0 live workers" note was
+  followed by yet another auto-redispatch (transient, as at 08:51Z/09:35Z/10:24Z/
+  11:30Z). Expected to hit the SAME L3/L4 STOP (RZ-22a's check_leaf does NOT cover
+  the Loft family; realize/leaf/mod.rs:686 refuses SolidSpec::Loft; cyclic with
+  RZ-22d). Slot 3 IDLE is the earlier finished/duplicate worker (detached HEAD
+  3bac58c9, tree CLEAN, no RESULT, no pending QUESTION -> not resumed).
+- **Carries/escalations (6, unchanged):** MONO-TUB-CLOSURE STOPPED (slots 2+3);
+  BC-090 spec_gap (slot 0, RESULT status spec_gap, sha 93b34587 not an ancestor;
+  registry still READY); RZ-30 SPEC_GAP (slot 4, QUESTION.md: opaque-u64 seam +
+  cross-crate H1 refusal site); SURVEY-SEAM-EVIDENCE DONE survey (slot 10, no worker
+  commit - adjudication; registry READY); LP-ADM-2E DONE (slot 1, sha cac34831 not an
+  ancestor) but registry SUSPENDED (owner ruling 2026-10-09) -> NOT landable;
+  EVID-1/2/3 READY with MISSING packet files (EVID-4 blocked on EVID-1).
+- **Already landed (ancestors of HEAD):** RZ-22a/25/32 (fe4aa5a3 / 4a992f0d /
+  6e44a5ea) + RZ-30 base flip (9d2a4bcd) - re-verified ancestors this cycle; BC-090
+  (93b34587) and LP-ADM-2E (cac34831) re-verified NOT ancestors.
+- **REGISTRY HYGIENE:** check_registry green (707 good / 0 bad); 0 BLOCKED->READY
+  flips (all 12 BLOCKED rows carry a documented non-needs hold: the needs-met entries
+  are owner-cancelled / SPEC_GAP r2 re-aim / adjudicated re-sequencing; the rest
+  owner-held / BOOKED-BLOCKED TTC-*-VENDOR x4). EVID-1/2/3/4 packet FILES genuinely
+  MISSING -> row-hygiene carry (packet authoring = escalate-only, not a MAY).
+- **Dispatch:** `dispatch_ready.py --max-workers=4` -> "dispatched 0; workers now
+  ~1/4" (slot 2). EVID-1/2/3 ANCHOR CHECK FAILED (missing files); EVID-4 blocked on
+  EVID-1; RZ-22d blocked on MONO-TUB-CLOSURE. No warm-build failures (no exit 101 /
+  0xc0000409). Slots 8/9 stale residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST
+  DONE) - not redispatched.
+- **The CRITICAL-PATH item remains MONO-TUB-CLOSURE:** an adjudicator must accept
+  its L1+L2 delivery so RZ-22d (needs MONO-TUB-CLOSURE) unblocks, and amend the
+  packet's false L3 premise AND the cyclic needs edge (RZ-22d needs MONO-TUB-CLOSURE
+  while MONO-TUB-CLOSURE's L3 needs RZ-22d). Do NOT redispatch by hand.
+
+
 ## [operator 2026-10-16T11:52Z] volatile refresh (measured this cycle)
 
 Machine as left: cargoq UP (ping ok, queued 0, running false - no live cargo job);
