@@ -4,25 +4,27 @@
 //! The CSG intermediate representation (spec §3) and the R0/T4 entry points of
 //! the CSG realization pipeline (`loop/assembly/realize.yaml`).
 //!
-//! RZ-11 freezes the seam types and the two entry signatures; every stage body
-//! is an honest [`NotBuilt`] stub (ORCHESTRATOR §9.4 — no `todo!()`, no panic).
-//! Wave 2 lanes write only against these signatures:
+//! RZ-11 froze the seam types and the two entry signatures; RZ-20 lands their
+//! bodies. Unsupported input classes refuse [`NotBuilt`] (ORCHESTRATOR §9.4 —
+//! no `todo!()`, no panic). The two entry points are:
 //!
-//! - [`normalize_tree`] (R0): `&TreeNode -> Result<Csg, _>`, implemented by
-//!   RZ-20 in `csg/normalize.rs`;
-//! - [`eval`] (T4): `&Csg` point membership, implemented by RZ-20 in
-//!   `csg/eval.rs`.
+//! - [`normalize_tree`] (R0): `&TreeNode -> Result<Csg, _>`, implemented in
+//!   `csg/normalize.rs` (N1–N5, T1);
+//! - [`eval`] (T4): `&Csg` point membership, implemented in `csg/eval.rs`,
+//!   with [`eval_tree`] the pre-normalization evaluator for the round trip.
 //!
 //! The seam types are ([`Csg`], [`Recipe`], [`Placement`], [`NodeId`]); the
 //! Boolean function and signature live in `truck_shapeops::boolean::boolfn`.
 
+pub mod eval;
 pub mod id;
 pub mod ir;
+pub mod normalize;
 
+pub use eval::{eval, eval_tree};
 pub use id::NodeId;
 pub use ir::{Affine3, AuthoredEdgeRef, Csg, Placement, Recipe};
-
-use crate::bd_bridge::TreeNode;
+pub use normalize::{GROUP_DENOTATION, GroupDenotation, normalize_tree};
 
 /// An unbuilt stage's honest refusal (ORCHESTRATOR §9.4): names the
 /// realization-map link whose implementation owns this input class. It says
@@ -44,59 +46,52 @@ impl NotBuilt {
     }
 }
 
-/// Normalize a recorded tree into the CSG IR (R0; spec §3 rules N1–N5, T1).
-///
-/// Not built yet: returns `NotBuilt { link: "R0-normalize" }`. The
-/// implementation lands in RZ-20.
-// @theorem N1-N5,T1
-pub fn normalize_tree(_tree: &TreeNode) -> Result<Csg, NotBuilt> {
-    Err(NotBuilt {
-        link: "R0-normalize",
-    })
-}
-
-/// The CSG denotation oracle (spec §4, T4): whether a point is in the set the
-/// tree denotes, computed from the leaves' certified memberships.
-///
-/// Not built yet: returns `NotBuilt { link: "R0-normalize" }`. The
-/// implementation lands in RZ-20.
-pub fn eval(_csg: &Csg, _point: [f64; 3]) -> Result<bool, NotBuilt> {
-    Err(NotBuilt {
-        link: "R0-normalize",
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Affine3, Csg, NodeId, NotBuilt, Placement, Recipe, eval, normalize_tree};
-    use crate::bd_bridge::{SolidSpec, TreeNode};
+    use super::{Csg, NotBuilt, eval, normalize_tree};
+    use crate::bd_bridge::{PartSpec, SolidSpec, TreeNode};
 
-    fn leaf() -> Csg {
-        Csg::Leaf {
-            id: NodeId::from_digest([0u8; 32]),
-            recipe: Recipe::Solid(SolidSpec::Sphere { radius: 1.0 }),
-            place: Placement::new(Affine3::from_rows([
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ])),
+    fn part(solid: SolidSpec) -> TreeNode {
+        TreeNode::Part {
+            part: PartSpec {
+                solid,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                rz: 0.0,
+                rotation: None,
+                mirror: None,
+                label: None,
+                color: None,
+            },
         }
     }
 
     #[test]
     fn stage_stubs_name_their_link_and_never_panic() {
-        let tree = TreeNode::SkipMarker {
+        let skip = TreeNode::SkipMarker {
             skip_marker: "noop".to_string(),
         };
         assert_eq!(
-            normalize_tree(&tree).err(),
+            normalize_tree(&skip).err(),
             Some(NotBuilt {
                 link: "R0-normalize"
             })
         );
+
+        // A supported leaf now evaluates; an unbuilt recipe refuses typed.
+        let sphere =
+            normalize_tree(&part(SolidSpec::Sphere { radius: 1.0 })).expect("a sphere normalizes");
+        assert!(matches!(sphere, Csg::Leaf { .. }));
+        assert_eq!(eval(&sphere, [0.0, 0.0, 0.0]), Ok(true));
+
+        let loft = normalize_tree(&part(SolidSpec::Loft {
+            sections: Vec::new(),
+            closed: false,
+        }))
+        .expect("a loft part normalizes structurally");
         assert_eq!(
-            eval(&leaf(), [0.0, 0.0, 0.0]).err(),
+            eval(&loft, [0.0, 0.0, 0.0]).err(),
             Some(NotBuilt {
                 link: "R0-normalize"
             })
