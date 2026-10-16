@@ -1,17 +1,21 @@
-﻿# MONO-TUB-CLOSURE — floor-chord closure of the monocoque tub sections (D5)
+﻿# MONO-TUB-CLOSURE - floor-chord closure of the monocoque tub sections (D5)
 
-**Class:** mechanical (authoring + fixture + recorded re-run)
+Status: **READY** (authored 2026-10-15; D5 execution). Base: HEAD.
+
+```yaml
+id: MONO-TUB-CLOSURE
+class: mechanical
 crates: [truck123d]
-**write_allow:**
-- corpus/ttc/trees/f1/src/lib/mono_tub.py
-- loop/fixtures/realize/leaf/leaf/Loft_001f4e0d8657375f.json
-- loop/fixtures/realize/leaf/leaf/Loft_mono_tub_closed.json
-- truck123d/tests/fixtures/mono_skin.json
-- truck123d/tests/fixtures/mono_skin_closed.json
-- truck123d/tests/mono_tub_closure.rs
-**links:** [R1-leaf]
-**target_level:** 4
-**needs:** [] (RZ-00 landed; RZ-22a landed — the checker exists)
+write_allow:
+  - corpus/ttc/trees/f1/src/lib/mono_tub.py
+  - loop/fixtures/realize/leaf/leaf/Loft_001f4e0d8657375f.json
+  - loop/fixtures/realize/leaf/leaf/Loft_mono_tub_closed.json
+  - truck123d/tests/fixtures/mono_skin.json
+  - truck123d/tests/fixtures/mono_skin_closed.json
+  - truck123d/tests/mono_tub_closure.rs
+links: [R1-leaf]
+target_level: 4
+```
 
 ## Claim (in gap units)
 
