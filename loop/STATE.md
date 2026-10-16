@@ -1,6 +1,40 @@
 # Autobuild loop - STATE
 
 
+## [operator 2026-10-16T06:53Z] volatile refresh (measured this cycle)
+
+Machine as left: cargoq UP (ping ok, queued 0); heartbeat exactly 1 (pid 23652);
+watchdog UP (pid 28224, one logical instance: launcher 28224 + child 24492);
+disk 28.4 GB free / RAM 4.7 GB free (both above floors). MAIN_SESSION_ACTIVE was
+STALE at 240.7 min when the runner spawned this cycle (~02:49 local = the exact
+4h boundary) -> the runner cycled the charter agent as its banner predicted.
+AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active (newest dated directive
+2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **9795486d** on integration/kernel-bg.
+- **LANDED this cycle: LOOP-FRONTIER-1** (harness, target_level 0): skipped-commit
+  worktree committed as-delivered (232cd85e), merged --no-ff (f0f90e36),
+  byte-identity adjudication (only loop/PACKETS.jsonl intervened between base
+  53f3669f and HEAD; post-merge `git diff HEAD packet/LOOP-FRONTIER-1 -- truck123d
+  vendor` empty), RESULT filed loop/results/LOOP-FRONTIER-1.json, ledger row,
+  registry READY->DONE, claim released; bookkeeping commit 9795486d.
+- **ESCALATED (not landed):** RZ-30 STOPPED SPEC_GAP this cycle (slot 4;
+  QUESTION.md: the R2-R6 seam carries opaque u64 witnesses, not geometry, and the
+  H1 typed-refusal site is cross-crate outside write_allow -> names a seam-widening
+  / engine-relocation refactor, an owner/design decision). BC-090 slot 0
+  SPEC_GAP (unchanged). See OPERATOR_ESCALATIONS.md.
+- **Running:** slot 3 MONO-TUB-CLOSURE (pid 7088, healthy); slot 2 a DUPLICATE
+  LOOP-FRONTIER-1 worker (pid 20412) - the watchdog at 02:51:21 read this cycle's
+  landing (RESULT.json removal) as a hard death and redispatched the already-landed
+  packet (restart 1/3); left alive per the no-kill rule (harmless; the row is DONE).
+  TRAP: landing the skipped-commit worktree's RESULT removal races the watchdog's
+  dead-worker detector.
+- **Blocked:** RZ-22d needs MONO-TUB-CLOSURE; RZ-40 needs RZ-30+RZ-26; EVID-4 needs
+  EVID-1. Dispatch this cycle: 0 new (EVID-1/2/3 rows are READY but have NO packet
+  file on disk -> escalated as row-hygiene; EVID-4/RZ-22d unmet needs).
+- Slots 8/9 stale residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) -
+  no redispatch (watchdog restart budget already exhausted, left for orchestrator).
+
 **OVERNIGHT OPERATOR ON 2026-10-15 ~22:50 (owner-directed).** The operator
 runner is UP (pid 11432; banner logged - the September UTF-16 wedge is gone).
 loop/RUNNER_DISABLED deleted (the watchdog's revive rule is re-armed and
