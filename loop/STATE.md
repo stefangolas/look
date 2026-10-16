@@ -83,6 +83,53 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-16T15:22Z] volatile refresh (measured this cycle)
+
+**CONCURRENCY HAZARD (carried, still unresolved):** the LIVE interactive session
+flagged at 14:57Z is STILL active (`claude.exe` pid 31300 alive, + `opencode.exe`
+pid 12660) and it committed AGAIN this cycle: HEAD moved 87c18f39 -> **e33e4bdb**
+("LEDGER correction + STATE: MONO-TUB-CLOSURE deliverable 3bac58c9 merged ...").
+`loop/MAIN_SESSION_ACTIVE` remains ABSENT, so the runner keeps cycling operator
+agents with no fence while the session works the same branch (two-agents-one-
+worktree). This operator therefore took NO destructive action (no merges/landings/
+resets); STATE left narrow. The worktree carries the session's in-flight changes
+(D loop/RUNNER_DISABLED, M opencode.json, M loop/cargoq/*.log, M probe_out/*) -
+not touched.
+
+Machine as left: cargoq UP (ping ok, queued 1, running true). Heartbeat **exactly 1**
+(pid 23652). Watchdog UP (pid 24492 = loop/watchdog.lock). Disk **21.88 GiB free**
+(>15 floor) / RAM **3.24 GiB free** (>3.0 floor, tight). MAIN_SESSION_ACTIVE ABSENT
+(but a session IS live - see hazard); AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES
+active (newest dated directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **e33e4bdb** on integration/kernel-bg.
+- **LANDED this cycle: NONE by the operator** (0 landings, 0 dispatches, 0 registry
+  flips). HEAD movement was the session's e33e4bdb.
+- **RUNNING: 3 live workers, all progressing**: slot 2 RZ-29 (pid 17620), slot 3
+  RZ-22d (pid 26712), slot 5 RZ-22d (pid 33628) - all WAITING_CARGO/RUNNING, events
+  <0.5 min old. Left untouched (no-restart rule). Slot 5 is the duplicate RZ-22d
+  dispatch record, now running (see carries).
+- **Already landed (ancestors of HEAD, re-verified):** RZ-25 (4a992f0d), RZ-32
+  (6e44a5ea), SURVEY-SEAM-EVIDENCE base (5debe943) - slots 6/7/10 need no action.
+  BC-090 (93b34587) and LP-ADM-2E (cac34831) re-verified **NOT** ancestors (BC-090
+  RESULT spec_gap; LP-ADM-2E registry SUSPENDED).
+- **REGISTRY HYGIENE:** check_registry **708 good / 0 bad** (line-1 BOM stays
+  closed). **0 BLOCKED->READY flips** - all 12 BLOCKED rows re-read, every one a
+  documented non-needs hold (OWNER_BLOCKED BG-AUD-FIX-004; owner-CANCELLED
+  BG-CK-SPLINE-CENSUS; SPEC_GAP re-aim DEF-SPINEFRAME-GRAZE + DEF-TESS-ANALYTIC-
+  SEAM; adjudicated re-sequencing DEF-SEEDRAY-B; unmet M0 RDEF-M4 + owner-inputs
+  RDEF-M5; "do NOT redispatch" LP-DIAG-2-STACK-SAMPLER; BOOKED-BLOCKED
+  TTC-*-VENDOR x4). No anchor re-measure (EVID-1/2/3 .md files genuinely MISSING ->
+  authoring is escalate-only).
+- **Carries/escalations (5 + hazard):** BC-090 spec_gap (slot 0, READY); RZ-30
+  SPEC_GAP (slot 4, QUESTION.md; resolved by RZ-29 running); SURVEY-SEAM-EVIDENCE
+  DONE survey unlanded (slot 10, READY; no worker commit -> adjudication); LP-ADM-2E
+  DONE but SUSPENDED (slot 1, owner ruling 2026-10-09); EVID-1/2/3 READY with MISSING
+  packet files (EVID-4 blocked on EVID-1); + the concurrency hazard above.
+- **Dispatch:** `dispatch_ready.py --max-workers=4` -> "dispatched 0; workers now
+  ~3/4". EVID-1/2/3 ANCHOR CHECK FAILED (missing .md); EVID-4 blocked on EVID-1. No
+  warm-build failures (no exit 101 / 0xc0000409). Slots 8/9 stale terminal residues
+  (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) - not redispatched.
 ## [operator 2026-10-16T14:57Z] volatile refresh (measured this cycle)
 
 **CONCURRENCY HAZARD (new this cycle; escalated):** a LIVE interactive session is
