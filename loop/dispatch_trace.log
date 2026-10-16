@@ -1,0 +1,12 @@
+﻿slots: 11 (0 running, 7 free); slot-assigned packets: 6
+  EVID-1-HASH-ID: ANCHOR CHECK FAILED - fix before dispatch:
+EVID-1-HASH-ID.md:
+
+  EVID-2-ROUTE-SPEC: ANCHOR CHECK FAILED - fix before dispatch:
+EVID-2-ROUTE-SPEC.md:
+
+  EVID-3-CONSERVE: ANCHOR CHECK FAILED - fix before dispatch:
+EVID-3-CONSERVE.md:
+
+  EVID-4-ORACLES: blocked on ['EVID-1-HASH-ID']
+dispatched 0; workers now ~0/4

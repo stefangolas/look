@@ -2223,3 +2223,36 @@ adjudicated in session:
   checks green at the worker's own tree AND the orchestrator re-running them
   at merge. The held `cargo clean` (RAM-gated since 13:29) is orphaned but
   harmless; it will run whenever the 3.0 GiB admission floor permits.
+
+## [main 2026-10-16T~17:3xZ] RZ-22d + RZ-29 LANDED; RZ-30 DISPATCHED; census re-run in flight
+
+The morning chain executed end to end this session:
+- **RZ-22d LANDED** (worker 0938f808, merge 2c5570a3): realize/leaf/loft.rs 837
+  LOC, authored-edge identity; the closed mono tub now PASSES R1-leaf, residual
+  names R2-contact (test assertions advanced in-place, name kept for V5).
+  All scoped checks green at worker tree + merged-HEAD gate 3/3.
+- **RZ-29 LANDED** (worker 828145c2, merge 0d83dfbb): R2-R6 seam carries
+  geometry; attempt-3 WIP recovered from 7e6ba53d per amendment and continued.
+  All four amendment checks green at worker tree (one transient cargo
+  output-parse retry); composition gate 6/6 at HEAD (rz29_seam + mono_tub_closure).
+- **CENSUS re-running** (wave2_exit_census.ps1 detached, WMI pid 27236): 4 rows
+  x 2 runs; expected frontier advance R1-leaf:Loft -> R2-contact on all rows.
+- **RZ-30 DISPATCHED to slot 2** (the n-ary core; needs RZ-22a/23/29 all DONE).
+
+NEW HARNESS TRAP (cost ~30 min to find): a slot whose wt holds a RESULT.json
+with status SPEC_GAP is parked as PENDING ADJUDICATION by dispatch_ready
+FOREVER - the packet is silently skipped (no printed line at all, not even in
+--dry-run) once adjudication has actually happened elsewhere. Recovery: file
+the stale RESULT under loop/results/<ID>-SPEC_GAP-attempt1.json and re-run
+dispatch_ready. Silence in dispatch_ready output means pending/assigned, never
+"nothing to do". Also: run_packet --reset-only does NOT remove wt/RESULT.json
+(the dispatcher's dead-branch does that as a separate step after reset).
+
+Machine: disk recovered twice this session (6.1 -> 27.2 -> 1.6 -> 14.4 GiB;
+incrementals regrow ~7.5 GiB/2h under 2-worker build cadence - the pagefile/
+RAM decisions remain pending with the owner). Operator loop OFF (owner
+directive); all adjudication/landing ran in this session.
+
+NEXT: poll census (frontier should read R2-contact x4); RZ-30 will be the long
+pole (design-class, R2-R6). After RZ-30: RZ-33 parallel + RZ-40 -> RZ-42/50 ->
+Wave 5.
