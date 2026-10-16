@@ -968,6 +968,7 @@ fn marshal_kernel_refusal(refusal: &KernelRefusal) -> Marshaled {
             certificate: None,
             bound: None,
             allowed: None,
+            extensions: std::collections::BTreeMap::new(),
         }),
     }
 }

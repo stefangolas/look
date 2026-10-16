@@ -23,6 +23,8 @@
     )
 )]
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use truck_base::evidence::{
@@ -87,6 +89,14 @@ pub struct RefusedPayload {
     /// `ForwardToleranceExceeded`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed: Option<f64>,
+    /// E-R5 additive extension slot: keys a producer added that the frozen v1
+    /// schema does not name (`bc076_wiring` et al.). Empty by default and
+    /// omitted from JSON when empty, so the frozen v1 literal is unchanged;
+    /// a non-empty map survives the `from_str -> to_value` round-trip at every
+    /// marshal site instead of being silently dropped (WIRE-EMIT-1's lesson
+    /// made structural).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, serde_json::Value>,
 }
 
 /// The κ ledger of an `Unresolved` exception: the budget the kernel published
@@ -112,6 +122,9 @@ pub struct UnresolvedPayload {
     pub kappa: Ledger,
     /// Why the result could not be certified (the witness, snake_case).
     pub witness: String,
+    /// E-R5 additive extension slot (see `RefusedPayload::extensions`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extensions: BTreeMap<String, serde_json::Value>,
 }
 
 /// The marshaled form of one `Refusal`: the typed class tag, a human message,
@@ -157,6 +170,7 @@ impl Marshaled {
                     certificate: None,
                     bound: None,
                     allowed: None,
+                    extensions: BTreeMap::new(),
                 }),
             },
             Refusal::UnsupportedEnvelope(case) => Marshaled {
@@ -176,6 +190,7 @@ impl Marshaled {
                     certificate: None,
                     bound: None,
                     allowed: None,
+                    extensions: BTreeMap::new(),
                 }),
             },
             Refusal::NumericallyUnresolved { spent, witness } => Marshaled {
@@ -191,6 +206,7 @@ impl Marshaled {
                         depth: spent.depth,
                     },
                     witness: witness_name(*witness).to_string(),
+                    extensions: BTreeMap::new(),
                 }),
             },
             Refusal::CompositionMarginExhausted(witness) => Marshaled {
@@ -210,6 +226,7 @@ impl Marshaled {
                     certificate: None,
                     bound: None,
                     allowed: None,
+                    extensions: BTreeMap::new(),
                 }),
             },
             Refusal::InputOutsideBackwardBudget(witness) => Marshaled {
@@ -229,6 +246,7 @@ impl Marshaled {
                     certificate: None,
                     bound: None,
                     allowed: None,
+                    extensions: BTreeMap::new(),
                 }),
             },
             Refusal::Contradictory(witness) => Marshaled {
@@ -250,6 +268,7 @@ impl Marshaled {
                     certificate: None,
                     bound: None,
                     allowed: None,
+                    extensions: BTreeMap::new(),
                 }),
             },
             Refusal::Collapsed(collapse, certificate) => Marshaled {
@@ -269,6 +288,7 @@ impl Marshaled {
                     certificate: Some(certificate_to_value(certificate)),
                     bound: None,
                     allowed: None,
+                    extensions: BTreeMap::new(),
                 }),
             },
             Refusal::ForwardToleranceExceeded { bound, allowed } => Marshaled {
@@ -287,6 +307,7 @@ impl Marshaled {
                     certificate: None,
                     bound: Some(*bound),
                     allowed: Some(*allowed),
+                    extensions: BTreeMap::new(),
                 }),
             },
         }
@@ -539,6 +560,7 @@ fn refused_payload(case: &str) -> RefusedPayload {
         certificate: None,
         bound: None,
         allowed: None,
+        extensions: BTreeMap::new(),
     }
 }
 
@@ -713,5 +735,30 @@ pub fn refusal_code_of_payload(payload: &MarshaledPayload) -> &'static str {
     match payload {
         MarshaledPayload::Refused(payload) => refusal_code_for_case(&payload.case),
         MarshaledPayload::Unresolved(_) => "E_NUMERICALLY_UNRESOLVED",
+    }
+}
+
+/// E-R5: attaches one additive extension block to a serialized payload value
+/// under its `extensions` slot, creating the slot when absent. This is the
+/// marshal-side insertion point WIRE-EMIT-1's `bc076_wiring` rides: because
+/// `RefusedPayload`/`UnresolvedPayload` carry the `extensions` map, the block
+/// survives the `from_str -> to_value` round-trip at every marshal site rather
+/// than being silently dropped by the frozen-struct re-serialization.
+///
+/// Total: a non-object value is replaced by a fresh object, never panics (H-1).
+pub fn attach_extension(value: &mut serde_json::Value, key: &str, block: serde_json::Value) {
+    if !value.is_object() {
+        *value = serde_json::Value::Object(serde_json::Map::new());
+    }
+    if let Some(map) = value.as_object_mut() {
+        let extensions = map
+            .entry("extensions".to_string())
+            .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+        if !extensions.is_object() {
+            *extensions = serde_json::Value::Object(serde_json::Map::new());
+        }
+        if let Some(extensions) = extensions.as_object_mut() {
+            extensions.insert(key.to_string(), block);
+        }
     }
 }
