@@ -1685,3 +1685,26 @@ worked three times:
 **HARNESS TRAP (paid 2026-10-14 ~16:40): the cargoq server does not forward the client's environment.** Client sent only {args, cwd, timeout}; the spawned job inherited the SERVER's env — the server (started via WMI bare) has no CARGO_TARGET_DIR and no python on PATH. Symptoms after the 16:00 server restart: every job cold-rebuilt into the REPO-ROOT target/ (32-42-min checks; the dir the cleanup had deleted), and pyo3 test binaries died STATUS_DLL_NOT_FOUND (0xc0000135) - no python DLL on the job's PATH. The week it was invisible: the server was DEAD, so everything ran DIRECT with the caller's env. exit=3 in the queue log = the server's own timeout-kill (server.py job result), not a fmt failure. FIX: client now sends `"env": dict(os.environ)` per job; server worker() uses job_env verbatim (+ CARGO_BUILD_JOBS default) when provided, else the old server env. Old-client jobs (in flight during a restart) still fall back to server env - restart the server when all clients are patched. Target-shared thrash hazard noted: RZ-10 edits a VENDOR crate (truck-epistemics) in a worktree sharing target-shared - its batteries recompile the downstream graph for the worktree, then the main tree recompiles again; accept until wave boundaries, revisit if queue throughput collapses.
 
 **HARNESS TRAP addendum (2026-10-14 ~18:10): the cargoq "restart" never took — an ORPHAN server held the port.** The port-8231 owner since 14:23:59 was a pre-fix server instance; my 16:20 restart's bind failed with WinError 10048 (logged only in server_runtime.log) and every later "restart" repeated that failure while pings kept hitting the orphan — stale state (a fmt held by its RAM gate since 14:24, reported as running with no process) and OLD code (no env forwarding), so the env fix was inert all afternoon. RULE: after (re)starting cargoq, verify ownership, not liveness — `Get-NetTCPConnection -LocalPort 8231 -State Listen` OwningProcess must equal the new pid AND server.log must show a fresh SERVER START line. Kill by OwningProcess, never by remembered pid.
+
+## [main 2026-10-16T~14:1xZ] session pickup (morning chain steps 1-2a)
+
+MAIN_SESSION_ACTIVE deleted first thing (per handoff). Machine: disk 19.8 GiB /
+RAM 4.0 GiB free (both above floors). HEAD was 49377b0d (operator bookkeeping)
+at pickup; assembly/check.py --all run: membership-funnel level 2, mono-construct
+level 1 with 5 islands (L3a/L3b/L4/L5/L7 built-not-called) - consistent with the
+R1->R2 frontier.
+
+- **RZ-29 (slot 2) + RZ-22d (slot 3) STILL RUNNING** (WAITING_CARGO, events
+  ~11 min old at pickup, alive; no RESULT yet). Steps 2b-5 of the morning chain
+  (land both -> landing battery -> RZ-30 flip -> census re-run) remain BLOCKED
+  on their RESULTs. Left untouched (no-restart rule).
+- **RESOLVED the operator's registry-BOM escalation:** stripped the EF BB BF
+  from PACKETS.jsonl line 1 byte-exactly (scratch/strip_bom.py); check_registry
+  now **708 good / 0 bad**. Commit cdf88757 on integration/kernel-bg.
+- Carries unchanged: BC-090 spec_gap; RZ-30 SPEC_GAP (resolved by RZ-29 running);
+  SURVEY-SEAM-EVIDENCE DONE unlanded; LP-ADM-2E DONE-but-SUSPENDED (owner
+  ruling 2026-10-09); EVID-1/2/3 READY with MISSING packet files. Not urgent
+  per handoff.
+- Next: poll slots 2/3 for RESULT; on land, extend wave2_landing.ps1 with the
+  RZ-29/RZ-22d suites, run the landing battery, flip RZ-30, re-run the census
+  (frontier should advance to R2-contact).
