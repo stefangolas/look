@@ -1,6 +1,61 @@
 # Autobuild loop - STATE
 
 
+## [operator 2026-10-16T10:45Z] volatile refresh (measured this cycle)
+
+Machine as left: cargoq UP (ping ok, queued 0, running false - the slot-2
+MONO-TUB-CLOSURE cargo job has finished); heartbeat exactly 1 (pid 23652; the
+second Win32_Process match in the sweep was this query's own powershell); watchdog
+UP (one logical instance: launcher 28224 + child 24492 = the pid in
+loop/watchdog.lock); disk 20.36 GiB free / RAM 4.76 GiB free (both above floors).
+MAIN_SESSION_ACTIVE STALE at ~476 min (>4h) -> the runner cycled the charter agent
+as designed. AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES active (newest dated
+directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+Where we are: HEAD **89bc9a2f** (+ this cycle's bookkeeping commit) on
+integration/kernel-bg.
+- **LANDED this cycle: NONE.** No FINISHED slot had a landable status; 0
+  dispatches, 0 registry flips, 0 BLOCKED->READY flips.
+- **MONO-TUB-CLOSURE (slot 2) FINISHED STOPPED again** (RESULT status STOPPED,
+  done_with_honest_stop, commit null -> deliverable left UNCOMMITTED at
+  loop/slots/2/wt; branch packet/MONO-TUB-CLOSURE at base, no work). The 10:24Z
+  "RUNNING LIVE" note was another TRANSIENT auto-redispatch - 0 live workers now,
+  cargoq running false. Slot 3 IDLE is the earlier finished/duplicate worker
+  (RESULT STOPPED, commit 3bac58c9, tree clean; ends with a completed recovery text,
+  no pending QUESTION -> not resumed). Same L3/L4 STOP as always (RZ-22a's
+  check_leaf does NOT cover the Loft family; realize/leaf/mod.rs:686 refuses
+  SolidSpec::Loft; CYCLIC with RZ-22d). STOPPED is not landable -> CARRIED.
+- **Carries/escalations (6, unchanged):** MONO-TUB-CLOSURE STOPPED (slots 2+3);
+  BC-090 spec_gap (slot 0, RESULT status spec_gap, sha 93b34587 not an ancestor;
+  registry still READY); RZ-30 SPEC_GAP (slot 4, RESULT status SPEC_GAP, QUESTION.md:
+  opaque-u64 seam + cross-crate H1 refusal site); SURVEY-SEAM-EVIDENCE DONE survey
+  (slot 10, no worker commit - adjudication; registry READY); LP-ADM-2E DONE (slot 1,
+  sha cac34831 not an ancestor) but registry SUSPENDED (owner ruling 2026-10-09) ->
+  NOT landable; EVID-1/2/3 READY with MISSING packet files (EVID-4 blocked on EVID-1).
+- **Already landed (ancestors of HEAD):** LOOP-FRONTIER-1 (f0f90e36) + Wave-2
+  RZ-22a/25/32 (fe4aa5a3 / 4a992f0d / 6e44a5ea) - re-verified ancestors this cycle.
+- **REGISTRY HYGIENE:** check_registry green (707 good / 0 bad); packet_lint clean
+  on BC-090/RZ-22d/RZ-30/MONO-TUB-CLOSURE/SURVEY-SEAM-EVIDENCE; `gen_packet --check`
+  on all five -> "all checked claims hold" (BC-090 A1=1 A2=1 A3=9; the rest carry no
+  runnable anchors block = unchecked, WARNs are missing-path notes; no anchor
+  re-measure needed). 0 BLOCKED->READY flips: all 12 BLOCKED rows carry a documented
+  NON-needs hold (OWNER_BLOCKED BG-AUD-FIX-004; owner-CANCELLED BG-CK-SPLINE-CENSUS;
+  SPEC_GAP re-aim DEF-SPINEFRAME-GRAZE + DEF-TESS-ANALYTIC-SEAM; adjudicated
+  re-sequencing DEF-SEEDRAY-B; unmet M0 conflict-adjudication RDEF-M4 + owner-inputs
+  RDEF-M5; "do NOT redispatch" LP-DIAG-2-STACK-SAMPLER; BOOKED-BLOCKED TTC-*-VENDOR
+  x4). EVID-1/2/3/4 packet FILES genuinely MISSING -> row-hygiene carry (packet
+  authoring = escalate-only).
+- **Dispatch:** `dispatch_ready.py --max-workers=4` -> dispatched 0; workers 0/4.
+  EVID-1/2/3 ANCHOR CHECK FAILED (missing files); EVID-4 blocked on EVID-1; RZ-22d
+  blocked on MONO-TUB-CLOSURE. No warm-build failures (no exit 101 / 0xc0000409).
+  Slots 8/9 stale residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) - not
+  redispatched.
+- **The CRITICAL-PATH item remains MONO-TUB-CLOSURE:** an adjudicator must accept
+  its L1+L2 delivery so RZ-22d (needs MONO-TUB-CLOSURE) unblocks, and amend the
+  packet's false L3 premise AND the cyclic needs edge (RZ-22d needs MONO-TUB-CLOSURE
+  while MONO-TUB-CLOSURE's L3 needs RZ-22d). Do NOT redispatch by hand.
+
+
 ## [operator 2026-10-16T10:24Z] volatile refresh (measured this cycle)
 
 Machine as left: cargoq UP (ping ok, queued 0, running true - the slot-2
