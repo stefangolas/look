@@ -1,5 +1,87 @@
-# Autobuild loop - STATE
+﻿# Autobuild loop - STATE
 
+
+**HANDOFF 2026-10-16 ~09:50 (session: census + wave-2 landing + theory adjudication + operator ON).**
+Read this, then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.
+HEAD: f8f0ccc0 on integration/kernel-bg. Machinery: cargoq UP (pid 22184);
+heartbeat UP (23652); watchdog UP; **operator runner UP (pid 11432) and
+HEALTHY** — 7+ overnight cycles, correct adjudications (landed
+LOOP-FRONTIER-1 f0f90e36, merged MONO-TUB-CLOSURE's commit, janitored disk
++30 GB, left STOPPED packets for the orchestrator). Its agents exit code 1
+by convention — the per-cycle logs show COMPLETE charter executions; do not
+treat rc=1 as failure. MAIN_SESSION_ACTIVE lock: DELETE it first thing (the
+operator cycles with agents once it is stale; two-agents-one-worktree is the
+documented failure mode). Operator escalated a "registry BOM" — the
+pre-existing UTF-8 BOM on PACKETS.jsonl line 1; all tooling reads utf-8-sig;
+not a regression.
+
+**WAVE 2 IS COMPLETE (edb47b2d + earlier flips).** RZ-00/01/10/10b/11/12/23/
+25/26/32/20/21/22a + MONO-TUB-CLOSURE + LOOP-FRONTIER-1 all DONE. The
+realize pipeline has R0, R1 (analytic/lathe/prism/member leaves with
+AuthoredK identity), R5 (T2 selection), R7, R8, R9 real; R2/R3/R4/R6 are
+NotBuilt. Combined battery PASS (fail=0). The R1→R2 frontier pins are now
+SELF-DERIVING (LOOP-FRONTIER-1's first_not_built_link helper).
+
+**THE WAVE-2 EXIT CENSUS IS BANKED** (loop/results/CENSUS-V3-*.json; 4 rows:
+mono, engine_cover, hypercar/body, track_rod_left control): ALL refused at
+R1-leaf, determinism 2/2 bit-identical (G11's first exercise), sub-second,
+typed payloads with {kernel, client} namespaces and per-stage records. Even
+the legacy-CONSTRUCTED track rod honestly refuses (its tree contains a loft
+the legacy routes faked). The refusal residual names the missing family:
+`R1-leaf: Loft (RZ-22d)`. This is the determinism/reference baseline all
+later censuses compare against.
+
+**THEORY ADJUDICATED (f8f0ccc0; docs/REALIZE_THEORY_PROBLEMS.md +
+loop/results/THEORY-ADJUDICATION-1.md).** P1-P5 conditionally proved by an
+external agent; TWO of the framer's statements were false and corrected
+(P2a classification-balls; P4a boundary-seed exhaustiveness). Three
+certificate objects (Exclusion / RegularChart / GlobalCover); the
+RegularChart certificate IS the banked Krawczyk primitive. RZ-29/30/40 carry
+theory-anchor sections: RZ-29 implements the RegularChart certificate, RZ-30
+must emit the P4.1 IntersectionCover record (marching is an optimization,
+never the completeness authority), RZ-40's admission is P1.1-P1.3
+(admission = inf|W|>0; refusal taxonomy CertifiedNonzeroW /
+DenominatorZeroWitness / DenominatorSignUnresolved). The Certified
+Realization Theorem (conditional form) is the program's §2 doctrine
+upgraded to theorem-pending-primitive-contracts.
+
+**IN FLIGHT: RZ-29 (seam widening, slot 2) + RZ-22d (loft leaf, slot 3)**
+both RUNNING since ~09:12. **RZ-30 is READY, blocked on RZ-29** — its
+write_allow gains nary.rs at re-dispatch; the H1 amendment + the
+IntersectionCover obligation are in the packet. **CHAIN: RZ-29 + RZ-22d
+land → RZ-30 dispatches (n-ary core, the big one) → RZ-33/40 → RZ-42/50 →
+Wave 5.** MONO-TUB-CLOSURE is DONE: the closed tub fixture is banked; the
+skeleton's frontier residual is `R1-leaf: Loft (RZ-22d)` and RZ-22d's
+acceptance criteria include the transferred L3/L4 (check_leaf green on the
+closed fixture).
+
+**HARNESS TRAPS PAID THIS SESSION (do not relearn):** (1) commit-exhaustion
+dead-sticks rustc (fixed 6-12 GB pagefile; wall-time >> CPU-time at healthy
+memory = wedged, kill + re-run; the PAGEFILE decision is still pending with
+the owner); (2) the watchdog's runner-revive re-armed itself when
+RUNNER_DISABLED was deleted by a loop restart — the sentinel restore is
+documented; (3) target-shared incrementals regrow ~15-30 GB per heavy
+session — trim debug/quick incrementals at wave boundaries (release builds
+don't touch them); (4) inline `python -c` through PowerShell mangles
+backticks — write scripts to scratch/ and run them; (5) packet headers must
+use the ```yaml fence (bold-prose headers parse as empty — the silent-noop
+class); (6) PowerShell `>` writes UTF-16 (use cmd /c for byte-exact
+extraction); (7) BOOKED rows do not dispatch — flip them READY when their
+needs land.
+
+**MORNING CHAIN (in order):** (1) delete MAIN_SESSION_ACTIVE; (2) check
+RZ-29 + RZ-22d RESULTs (transactional flow: supervisor commits declared
+paths, write-set gate, merge; RZ-22d's acceptance includes check_leaf green
+on the closed fixture); (3) landing battery (extend wave2_landing.ps1 with
+the new suites); (4) flip → RZ-30 dispatches; (5) run the census again —
+the frontier should advance to R2-contact; (6) the operator's escalations
+(OPERATOR_ESCALATIONS.md) and the EVID-1/2/3 anchor-check failures are
+carried, not urgent.
+
+**PROGRAM STATE:** 18 RZ-generation packets landed; census v3 live; theory
+adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
+loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
+three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
 ## [operator 2026-10-16T13:24Z] volatile refresh (measured this cycle)
 
