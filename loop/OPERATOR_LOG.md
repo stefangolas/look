@@ -20414,3 +20414,59 @@ Board at start: 11 slots, 2 RUNNING (slots 2 RZ-29, 3 RZ-22d), 7 FINISHED
   watchdog UP; 2 live workers (slots 2 RZ-29, 3 RZ-22d). NEXT cycle: land any
   newly-finished DONE packet; RZ-29 resolves RZ-30's SPEC_GAP; the registry BOM line
   (PACKETS.jsonl line 1) awaits an owner/next-operator fix.
+
+================================================================
+
+## 2026-10-16 14:12 UTC (operator cycle)
+
+Board at start: 11 slots, 2 RUNNING (slots 2 RZ-29, 3 RZ-22d), 7 FINISHED
+(slots 0/1/4/5/6/7/10), 2 IDLE (slots 8/9 stale terminal). Program: CSG realization
+build (docs/CSG_REALIZATION_BUILD_SPEC.md). HEAD ebccc07f (session pickup 2026-10-16
+~14:1xZ).
+
+1. HEALTH (step 1): slot_status clean read. cargoq UP (ping ok, queued 0, running
+   true - one cargo job active; the two workers WAITING_CARGO). Heartbeat exactly 1
+   (pid 23652). Watchdog UP (one logical instance: launcher 28224 + child 24492 = the
+   pid in loop/watchdog.lock). Disk 16.7 GiB free (>15 floor; tighter than ~21 GiB at
+   13:50Z) / RAM 3.57 GiB free (>3.0 cargoq admission floor). MAIN_SESSION_ACTIVE
+   ABSENT (the session pickup deleted the lock - not stale, gone); AWAY_MODE ON, FULL
+   ADJUDICATION PRIVILEGES active (newest dated directive 2026-10-11 ~09:15);
+   loop/IN_SESSION_EDITS absent.
+2. LAND (step 2): NOTHING mechanically landable. Slot 0 BC-090 RESULT spec_gap ->
+   not landable (registry READY). Slot 1 LP-ADM-2E RESULT done (worker commit cac34831
+   NOT an ancestor) but registry SUSPENDED (owner ruling 2026-10-09) -> not landable.
+   Slot 4 RZ-30 RESULT SPEC_GAP (resolved by RZ-29, running) -> not landable. Slots
+   5/6/7 RZ-22a/25/32 re-verified ANCESTORS of HEAD (worker fe4aa5a3; merges c0731bdf /
+   b54cef7a / 6c2a5c4d all ancestors) -> already landed. Slot 10 SURVEY-SEAM-EVIDENCE
+   RESULT DONE (survey; SURVEY.json untracked in wt, no worker commit -> adjudication,
+   not a merge target). No skipped-commit DONE residue; the AWAY_MODE skipped-commit
+   extension was not exercised.
+3. UNBLOCK (step 3): 2 live workers both progressing (slot 2 RZ-29 cmd pid 2784,
+   slot 3 RZ-22d cmd pid 33744; WAITING_CARGO; events growing, 4.7/0.1 min old) -> left
+   untouched (no-restart rule). Slots 8 (LP-MONO-BUDGET-1 WITHDRAWN) / 9
+   (LP-L3-SIGN-TEST DONE) = stale terminal residues, both packets terminal -> not
+   step-3(c) targets. No paused QUESTION, no APIError 402.
+4. REGISTRY HYGIENE (step 4): check_registry **708 good / 0 bad** - the RZ-29 line-1
+   UTF-8 BOM was STRIPPED by the session pickup (commit cdf88757), so the long-carried
+   BOM escalation is CLOSED. 0 BLOCKED->READY flips: the 12 BLOCKED rows read
+   needs-landed mechanically but every one carries a documented non-needs hold
+   (OWNER_BLOCKED BG-AUD-FIX-004; owner-CANCELLED BG-CK-SPLINE-CENSUS; SPEC_GAP re-aim
+   DEF-SPINEFRAME-GRAZE + DEF-TESS-ANALYTIC-SEAM; adjudicated re-sequencing
+   DEF-SEEDRAY-B; unmet M0 conflict-adjudication RDEF-M4 + owner-inputs RDEF-M5; "do
+   NOT redispatch" LP-DIAG-2-STACK-SAMPLER; BOOKED-BLOCKED TTC-*-VENDOR x4). No anchor
+   re-measure needed (EVID-1/2/3 packet .md files genuinely MISSING -> row-hygiene
+   carry; packet authoring = escalate-only, not a MAY).
+5. DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 -> "dispatched 0;
+   workers now ~2/4". EVID-1/2/3 ANCHOR CHECK FAILED (missing files); EVID-4 blocked
+   on EVID-1. No warm-build failures (no exit 101 / 0xc0000409).
+6. STATE (step 6): inserted the [operator 2026-10-16T14:12Z] volatile block just below
+   the main-session HANDOFF intro and above the 13:50Z operator block (this file's
+   HANDOFF-first layout); traps/history untouched.
+7. REPORT (step 7): this entry + one carry line to OPERATOR_ESCALATIONS; commit only
+   loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+- Board: running 2 / landed (this cycle) 0 / dispatched 0 / registry flips 0 / new
+  escalations 0 (6 carries, one - the registry BOM - now RESOLVED).
+- Leaving: HEAD ebccc07f (+ this commit) on integration/kernel-bg; cargoq/heartbeat/
+  watchdog UP; 2 live workers (slots 2 RZ-29, 3 RZ-22d). NEXT cycle: land any
+  newly-finished DONE packet; RZ-29 resolves RZ-30's SPEC_GAP (then RZ-30 dispatches);
+  disk tightening (16.7 GiB) - watch the 15 GiB floor.
