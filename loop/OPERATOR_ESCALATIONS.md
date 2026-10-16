@@ -6640,3 +6640,16 @@ RAM before the next wave. Carries unchanged (5): BC-090 spec_gap (slot 0); RZ-30
 (carried): LIVE interactive session (claude.exe 31300 + opencode 12660) active,
 loop/MAIN_SESSION_ACTIVE ABSENT. START FROM: `target/` + `loop/target-shared/` (disk);
 loop/MAIN_SESSION_ACTIVE (create to fence); loop/operator_runner.ps1 (the guard).
+
+[operator 2026-10-16T17:03Z] CARRY (no change) - disk free **9.59 GiB** (BELOW the 15 GiB
+floor; RAM free 3.47 GiB, above 3.0 floor) under the two live workers' cargo builds; no
+janitor run (workers mid-build + live session). 5 carries unchanged: BC-090 spec_gap (slot 0,
+READY; sha 93b34587 not an ancestor); RZ-30 SPEC_GAP (slot 4, QUESTION.md; resolved by RZ-29
+running); SURVEY-SEAM-EVIDENCE DONE survey unlanded (slot 10, READY; SURVEY.json at the
+slot-10 wt root, no worker commit -> adjudication); LP-ADM-2E DONE-but-SUSPENDED (slot 1,
+owner ruling 2026-10-09; sha cac34831 not an ancestor); EVID-1/2/3 READY with MISSING packet
+files (EVID-4 blocked on EVID-1). CONCURRENCY HAZARD (carried): LIVE interactive session
+(claude.exe 31300 + opencode 12660) active, loop/MAIN_SESSION_ACTIVE ABSENT. 0 landings /
+0 dispatches / 0 registry flips; 0 BLOCKED->READY flips; check_registry 708 good / 0 bad.
+START FROM: `target/` + `loop/target-shared/` (disk); loop/MAIN_SESSION_ACTIVE (create to
+fence); loop/packets/RZ-30.md + loop/slots/4/wt/QUESTION.md; loop/slots/10/wt/SURVEY.json.

@@ -20725,3 +20725,37 @@ loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
   NO fence. NEXT cycle: DO NOT act destructively while a session is live; land any
   newly-finished DONE packet; RZ-29 resolves RZ-30's SPEC_GAP; WATCH disk (8.9 GiB) + RAM
   (2.81 GiB), both BELOW floor.
+
+[operator 2026-10-16T17:03Z] CHARTER PASS (steps 1-7).
+1. HEALTH: cargoq ping ok (queued 1, running true); heartbeat exactly 1 (pid 23652);
+   watchdog UP (one logical instance: launcher 28224 + child 24492 = watchdog.lock); disk
+   free 9.59 GiB (BELOW 15 floor), RAM free 3.47 GiB (above 3.0 floor).
+2. LAND (step 2): 0 landings. No FINISHED slot had a landable status: RZ-25 (4a992f0d) and
+   RZ-32 (6e44a5ea) already ancestors of HEAD (re-verified); BC-090 spec_gap (slot 0),
+   RZ-30 SPEC_GAP (slot 4), LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling 2026-10-09),
+   SURVEY-SEAM-EVIDENCE DONE survey at the slot-10 wt root, no worker commit -> adjudication
+   (slot 10) -> no merges.
+3. UNBLOCK (step 3): no IDLE/DEAD >15 min target to resume. Slots 2/3 live (WAITING_CARGO,
+   progressing) -> left (no-restart rule). Slot 5 dup RZ-22d IDLE no work -> not resumed.
+   Slots 8/9 stale terminal residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE) ->
+   not redispatched.
+4. REGISTRY HYGIENE (step 4): check_registry.py -> 708 good / 0 bad. 0 BLOCKED->READY flips
+   (all 12 BLOCKED rows carry documented non-needs holds). packet_lint clean on
+   BC-090/SURVEY/RZ-30/RZ-22d/RZ-29; gen_packet --check on the same -> "all checked claims
+   hold" (WARNs = missing-path notes). EVID-1/2/3/4 packet .md MISSING -> authoring is
+   escalate-only. No anchor re-measure needed, no lint fixes needed.
+5. DISPATCH (step 5): dispatch_ready.py --max-workers=4 -> "dispatched 0; workers now ~1/4".
+   EVID-1/2/3 ANCHOR CHECK FAILED (missing .md); EVID-4 blocked on EVID-1. No warm-build
+   failures (no exit 101 / 0xc0000409). No target dirs cleaned.
+6. STATE (step 6): inserted the [operator 2026-10-16T17:03Z] volatile block just below the
+   PROGRAM STATE paragraph and above the 16:42Z operator block; traps/history untouched.
+   Recorded HEAD b9187939, the disk floor breach, the hazard, and carries.
+7. REPORT (step 7): this entry + 1 carry line to OPERATOR_ESCALATIONS; commit only
+   loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+- Board: running 2 / landed (this cycle, operator) 0 / dispatched 0 / registry flips 0 /
+  new escalations 0 (carried: disk floor breach + concurrency hazard; 5 carries).
+  Leaving: HEAD b9187939 (+ this commit) on integration/kernel-bg; cargoq/heartbeat/watchdog
+  UP; 2 live workers (slots 2 RZ-29, 3 RZ-22d); a live interactive session still active with
+  NO fence. NEXT cycle: DO NOT act destructively while a session is live; land any
+  newly-finished DONE packet; RZ-29 resolves RZ-30's SPEC_GAP; WATCH disk (9.59 GiB, BELOW
+  floor).
