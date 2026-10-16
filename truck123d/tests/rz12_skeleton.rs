@@ -91,5 +91,13 @@ fn mono_skin_row_refuses_at_r0_on_real_recorded_data() {
     };
     assert_eq!(refusal.stage().id(), "R1-leaf");
     assert_eq!(refusal.backing(), Backing::NotBuilt);
-    assert_eq!(refusal.evidence().residual.as_deref(), Some("R1-leaf"));
+    // AMENDED (orchestrator, 2026-10-15): the residual was Some("R1-leaf");
+    // RZ-22a's landing (fe4aa5a3) enriched the R1 NotBuilt cause to name the
+    // missing leaf family - the analytic/lathe/prism/member families build,
+    // so the mono skin's first unpassed leaf is the Loft (RZ-22d). The pin
+    // tracks the frontier with the cause's own precision.
+    assert_eq!(
+        refusal.evidence().residual.as_deref(),
+        Some("R1-leaf: Loft (RZ-22d)")
+    );
 }
