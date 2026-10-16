@@ -231,21 +231,47 @@ def _known_gap(code, verb, carrier):
     return None
 
 
+def _client_meta(exc, key, flat=None):
+    """One client-namespace metadata field (E-R5, G13).
+
+    Reads `exc.client[key]` when the client namespace is populated (the door's
+    own writes), falling back to the legacy flat attribute `flat` (or `key`)
+    for records built before the namespace landed."""
+    client = getattr(exc, "client", None)
+    if isinstance(client, dict):
+        value = client.get(key)
+        if value is not None:
+            return value
+    return getattr(exc, flat or key, None)
+
+
 def _augment_refusal(exc, verb=None, carrier=None, phase=None, via=None):
-    """Threads the door-side refusal metadata onto a typed exception without
-    touching its `payload` (the frozen v1 literal). Fields the site cannot
+    """Threads the door-side refusal metadata onto the E-R5 *client* namespace
+    of a typed exception (G13).
+
+    Python writes ONLY `client.*`; the `kernel` namespace belongs to the
+    kernel and is never assigned here. The `typed`/`refusal_code` markers are
+    neither kernel nor client and stay top-level. Fields the site cannot
     supply stay absent; partial enrichment is acceptable."""
     try:
+        client = getattr(exc, "client", None)
+        if not isinstance(client, dict):
+            client = {}
+            exc.client = client
         if getattr(exc, "typed", None) is None:
             exc.typed = True
         if via is not None:
-            exc.client_site_via = via
+            client["call_site"] = via
         if verb is not None:
-            exc.verb = verb
+            client["verb"] = verb
         if carrier is not None:
-            exc.carrier = carrier
+            client["carrier"] = carrier
         if phase is not None:
-            exc.phase = phase
+            client["phase"] = phase
+        if client.get("label") is None:
+            label = getattr(exc, "label", None)
+            if label is not None:
+                client["label"] = label
         if getattr(exc, "refusal_code", None) is None:
             payload = getattr(exc, "payload", None)
             if isinstance(payload, dict):
@@ -428,11 +454,11 @@ def _refusal_trace_event(exc, verb=None, carrier=None, phase=None, code=None):
     if code is None and isinstance(payload, dict):
         code = REFUSAL_CODES.get(payload.get("case"))
     if verb is None:
-        verb = getattr(exc, "verb", None)
+        verb = _client_meta(exc, "verb")
     if carrier is None:
-        carrier = getattr(exc, "carrier", None)
+        carrier = _client_meta(exc, "carrier")
     if phase is None:
-        phase = getattr(exc, "phase", None)
+        phase = _client_meta(exc, "phase")
         if phase is None and isinstance(payload, dict):
             phase = REFUSAL_PHASES.get(payload.get("case"))
     return {
@@ -441,7 +467,7 @@ def _refusal_trace_event(exc, verb=None, carrier=None, phase=None, code=None):
         "carrier": carrier,
         "phase": phase,
         "refusal_code": code,
-        "client_site": getattr(exc, "client_site_via", None),
+        "client_site": _client_meta(exc, "call_site", "client_site_via"),
     }
 
 
@@ -478,10 +504,10 @@ def _swallowed_refusal_payload():
     if code is None and isinstance(payload, dict):
         code = REFUSAL_CODES.get(payload.get("case"))
     return {
-        "verb": getattr(exc, "verb", None),
+        "verb": _client_meta(exc, "verb"),
         "refusal_code": code,
         "refusal_message": str(exc),
-        "client_site": getattr(exc, "client_site_via", None),
+        "client_site": _client_meta(exc, "call_site", "client_site_via"),
     }
 
 
@@ -531,14 +557,10 @@ def _refuse(message, code=None, verb=None, carrier=None, phase=None):
     exc.payload = {"case": "unsupported_envelope", "envelope": "non_canonical_carrier"}
     exc.refusal_code = code or REFUSAL_CODES["unsupported_envelope"]
     exc.typed = True
-    exc.client_site_via = sys._getframe(1).f_code.co_name
-    if verb is not None:
-        exc.verb = verb
-    if carrier is not None:
-        exc.carrier = carrier
-    if phase is not None:
-        exc.phase = phase
-    _record_op_trace(exc, verb=verb, carrier=carrier, phase=phase, code=exc.refusal_code)
+    # E-R5/G13: the door writes only the client namespace; the kernel payload
+    # literal above is the kernel's own and is never touched.
+    _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase,
+                     via=sys._getframe(1).f_code.co_name)
     raise exc
 
 
@@ -5028,9 +5050,8 @@ def _build_truck_module():
         )
         exc.payload = {"case": "unsupported_envelope", "envelope": "non_canonical_carrier"}
         exc.refusal_code = "E_UNMAPPED_NAME"
-        exc.verb = name
-        exc.carrier = "unmapped_name"
-        exc.phase = "authoring"
+        exc.typed = True
+        _augment_refusal(exc, verb=name, carrier="unmapped_name", phase="authoring")
         raise exc
 
     bd.__getattr__ = _unmapped_name
@@ -5491,9 +5512,9 @@ def _error_record(exc, module=None, entry=None):
             error["guard"] = guard
         if isinstance(payload, dict):
             error["payload"] = payload
-        verb = getattr(exc, "verb", None)
-        carrier = getattr(exc, "carrier", None)
-        phase = getattr(exc, "phase", None) or "client_guard"
+        verb = _client_meta(exc, "verb")
+        carrier = _client_meta(exc, "carrier")
+        phase = _client_meta(exc, "phase") or "client_guard"
         if verb is not None:
             error["verb"] = verb
         if carrier is not None:
@@ -5505,9 +5526,9 @@ def _error_record(exc, module=None, entry=None):
             code = REFUSAL_CODES.get(payload.get("case"))
         error["refusal_code"] = code or REFUSAL_CODES["unsupported_envelope"]
         error["typed"] = True
-        verb = getattr(exc, "verb", None)
-        carrier = getattr(exc, "carrier", None)
-        phase = getattr(exc, "phase", None)
+        verb = _client_meta(exc, "verb")
+        carrier = _client_meta(exc, "carrier")
+        phase = _client_meta(exc, "phase")
         if phase is None and isinstance(payload, dict):
             phase = REFUSAL_PHASES.get(payload.get("case"))
         if verb is not None:
@@ -5520,7 +5541,7 @@ def _error_record(exc, module=None, entry=None):
         error["typed"] = False
     if swallowed_wrapper is not None:
         error["swallowed_wrapper"] = swallowed_wrapper
-    via = getattr(exc, "client_site_via", None)
+    via = _client_meta(exc, "call_site", "client_site_via")
     site = {}
     if module is not None:
         site["module"] = module

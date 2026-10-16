@@ -58,7 +58,7 @@ pub fn marshal_refused(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyAny>
     let message = format!("kernel refusal: {}", payload.case);
     let value = serde_json::to_value(&payload)
         .map_err(|e| PyValueError::new_err(format!("Refused payload not serializable: {e}")))?;
-    Ok(exception_instance(py, py.get_type::<Refused>().into_any(), &message, &value)?.unbind())
+    exception_with_extensions(py, py.get_type::<Refused>().into_any(), &message, value)
 }
 
 /// Builds an `Unresolved` exception instance carrying the serde payload of an
@@ -70,7 +70,30 @@ pub fn marshal_unresolved(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyA
     let message = format!("kernel unresolved: {}", payload.witness);
     let value = serde_json::to_value(&payload)
         .map_err(|e| PyValueError::new_err(format!("Unresolved payload not serializable: {e}")))?;
-    Ok(exception_instance(py, py.get_type::<Unresolved>().into_any(), &message, &value)?.unbind())
+    exception_with_extensions(py, py.get_type::<Unresolved>().into_any(), &message, value)
+}
+
+/// E-R5 round-trip safety: builds a typed exception from an already-marshaled
+/// payload value, lifting the additive `extensions` slot out of the frozen v1
+/// `payload` literal and attaching it as its own `extensions` attribute. The
+/// unknown keys a producer added therefore survive the `from_str -> to_value`
+/// round-trip at every marshal site instead of being silently dropped, while
+/// `payload` keeps the frozen v1 shape its consumers parse.
+fn exception_with_extensions<'py>(
+    py: Python<'py>,
+    class: Bound<'py, PyAny>,
+    message: &str,
+    mut value: serde_json::Value,
+) -> PyResult<Py<PyAny>> {
+    let extensions = value
+        .as_object_mut()
+        .and_then(|map| map.remove("extensions"));
+    let instance = exception_instance(py, class, message, &value)?;
+    if let Some(extensions) = extensions {
+        let dict = payload_to_dict(py, &extensions)?;
+        instance.setattr("extensions", dict)?;
+    }
+    Ok(instance.unbind())
 }
 
 /// The canonical kernel call-slot exposed to Python (PB-005 entries will
@@ -228,12 +251,18 @@ fn realize_refusal_to_pyerr(py: Python<'_>, refusal: &truck_epistemics::realize:
     }
 }
 
-/// The R9 postcondition: unknown payload keys survive the round-trip and
-/// Python never writes `kernel.*`. The two-namespace checker lands in RZ-21.
+/// The R9 postcondition (E-R5, G13): the payload is the two-namespace shape
+/// `{kernel, client, extensions}` — the kernel evidence is present and the
+/// client and extension namespaces exist, so Python may write only `client.*`
+/// and unknown keys have a slot to survive in.
 // @check check_marshal_roundtrip
-#[allow(dead_code)] // registered by G2 tag; wired by the RZ-21 checker
+#[allow(dead_code)] // registered by the G2 tag; the RZ-21 checker pins it
 pub fn check_marshal_roundtrip(python_payload: &serde_json::Value) -> bool {
     python_payload.get("kernel").is_some()
+        && python_payload.get("client").is_some_and(|v| v.is_object())
+        && python_payload
+            .get("extensions")
+            .is_some_and(|v| v.is_object())
 }
 
 #[cfg(test)]

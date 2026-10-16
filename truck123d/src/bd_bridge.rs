@@ -6304,6 +6304,7 @@ pub fn vocabulary_gap_payload(message: &str) -> crate::marshal::RefusedPayload {
         certificate: None,
         bound: None,
         allowed: None,
+        extensions: std::collections::BTreeMap::new(),
     }
 }
 
@@ -6662,17 +6663,21 @@ pub fn py_flux_arm_census(py: Python<'_>) -> PyResult<Py<pyo3::types::PyDict>> {
 /// no counter, route or verdict is touched.
 fn insert_bc076_wiring(value: &mut serde_json::Value, walk: TreeWalkStats) {
     if let Some(map) = value.as_object_mut() {
-        map.insert(
-            "bc076_wiring".to_string(),
-            serde_json::json!({
-                "policy_executions": walk.policy_executions,
-                "grouped_fuse_executions": walk.grouped_fuse_executions,
-                "chain_executions": walk.chain_executions,
-                "chain_steps": walk.chain_steps,
-                "probe_volume_skips": walk.probe_volume_skips,
-            }),
-        );
+        map.insert("bc076_wiring".to_string(), bc076_wiring_block(walk));
     }
+}
+
+/// WIRE-EMIT-1: the tree-walk routing counters as one JSON block. Shared by the
+/// facts emission (top level) and the refusal payload (under `extensions`,
+/// E-R5, so the block survives the frozen-struct marshal round-trip).
+fn bc076_wiring_block(walk: TreeWalkStats) -> serde_json::Value {
+    serde_json::json!({
+        "policy_executions": walk.policy_executions,
+        "grouped_fuse_executions": walk.grouped_fuse_executions,
+        "chain_executions": walk.chain_executions,
+        "chain_steps": walk.chain_steps,
+        "probe_volume_skips": walk.probe_volume_skips,
+    })
 }
 /// WIRE-EMIT-1: builds the typed exception payload value of one marshaled
 /// refusal. The landed detail plumbing (CT-310 co-support, MEM-3 funnel) rides
@@ -6722,9 +6727,16 @@ fn refusal_payload_value(marshaled: &Marshaled) -> serde_json::Value {
     {
         map.insert("stage".to_string(), serde_json::json!(detail));
     }
-    // WIRE-EMIT-1: the wiring block rides the typed refusal payload, exactly as
-    // it rides the facts payload, with explicit zeros on an unexercised walk.
-    insert_bc076_wiring(&mut payload_value, tree_walk_stats());
+    // WIRE-EMIT-1 / RZ-21 (E-R5): the wiring block rides the typed refusal
+    // payload's `extensions` slot, exactly as it rides the facts payload, with
+    // explicit zeros on an unexercised walk. The slot survives the frozen
+    // `RefusedPayload` re-serialization in `marshal_refused`, where a top-level
+    // additive key would be dropped.
+    crate::marshal::attach_extension(
+        &mut payload_value,
+        "bc076_wiring",
+        bc076_wiring_block(tree_walk_stats()),
+    );
     payload_value
 }
 
@@ -7032,9 +7044,12 @@ mod tests {
         let refusal = Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier);
         let marshaled = crate::marshal::Marshaled::from_refusal(&refusal);
         let payload = refusal_payload_value(&marshaled);
+        // RZ-21 (E-R5): the wiring block rides `extensions`, so the frozen
+        // RefusedPayload round-trip at marshal_refused cannot drop it.
         let block = payload
-            .get("bc076_wiring")
-            .expect("the refusal payload carries the wiring block");
+            .get("extensions")
+            .and_then(|extensions| extensions.get("bc076_wiring"))
+            .expect("the refusal payload carries the wiring block under extensions");
         assert_eq!(block["policy_executions"], 3);
         assert_eq!(block["chain_executions"], 1);
         reset_tree_walk_stats();
