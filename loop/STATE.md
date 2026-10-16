@@ -1,6 +1,20 @@
 # Autobuild loop - STATE
 
 
+**OVERNIGHT OPERATOR ON 2026-10-15 ~22:50 (owner-directed).** The operator
+runner is UP (pid 11432; banner logged - the September UTF-16 wedge is gone).
+loop/RUNNER_DISABLED deleted (the watchdog's revive rule is re-armed and
+consistent with a live runner); loop/MAIN_SESSION_ACTIVE created - the runner
+does INFRA HEALTH ONLY (cargoq/watchdog liveness) until the lock goes stale
+(4h; ~02:49) or the session ends, then cycles the charter agent
+(deepseek/deepseek-flash per the runner's config; glm-5.3-flash 500s on zai).
+The agent executes loop/OPERATOR_CHARTER.md steps 1-7: landing finished
+Wave-2 packets after the battery, frontier adjudication, dispatch. NOTE for
+the next main session: DELETE or refresh loop/MAIN_SESSION_ACTIVE first thing
+(two-agents-one-worktree is the documented failure mode). First agent cycle
+risk: the 10-11 logs show agents exiting code 1 - if tonight's cycles do the
+same, the morning session reads operator_agent_*.log for the cause.
+
 **OVERNIGHT POSTURE 2026-10-15 ~20:00 (owner-directed: overnight loop ON).**
 HEAD 74ff2072 on integration/kernel-bg. Machinery: cargoq UP (pid 22184);
 heartbeat UP (pid 23652); **watchdog UP for the night** (pid 28224 — first
