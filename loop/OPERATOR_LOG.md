@@ -20357,3 +20357,60 @@ Board at start: 11 slots, 2 RUNNING (slots 2 RZ-29, 3 RZ-22d - fresh), 7 FINISHE
   watchdog UP; 2 live workers (slots 2 RZ-29, 3 RZ-22d). NEXT cycle: land any
   newly-finished DONE packet; RZ-29 resolves RZ-30's SPEC_GAP; the registry BOM line
   (PACKETS.jsonl line 1) awaits an owner/next-operator fix.
+
+================================================================
+
+## 2026-10-16 13:50 UTC (operator cycle)
+
+Board at start: 11 slots, 2 RUNNING (slots 2 RZ-29, 3 RZ-22d), 7 FINISHED
+(slots 0/1/4/5/6/7/10), 2 IDLE (slots 8/9 stale). Program: CSG realization build
+(docs/CSG_REALIZATION_BUILD_SPEC.md).
+
+1. HEALTH (step 1): cargoq UP (ping ok, queued 1, running true - one cargo job
+   active; the two workers are WAITING_CARGO). Heartbeat exactly 1 (pid 23652).
+   Watchdog UP (one logical instance: launcher 28224 + child 24492 =
+   loop/watchdog.lock). Disk ~21 GiB free (>15 floor) / RAM ~2.7 GiB free (BELOW the
+   3.0 GiB cargoq admission floor - new cargo jobs held; watch it). MAIN_SESSION_ACTIVE
+   STALE ~660 min (>4h) -> runner cycled the charter agent; AWAY_MODE ON, FULL
+   ADJUDICATION PRIVILEGES active (newest directive 2026-10-11 ~09:15);
+   loop/IN_SESSION_EDITS absent. NOTE: loop/STATE.md was rewritten under this cycle
+   at 09:49 local (the runner's setup checkout reset it to HEAD; the pre-checkout
+   working tree held a different top-of-file). Verified worktree == HEAD (blob
+   dfdc95d2) before editing.
+2. LAND (step 2): NOTHING mechanically landable. Slot 0 BC-090 RESULT spec_gap
+   (registry READY) -> not landable. Slot 1 LP-ADM-2E RESULT done (worker commit
+   cac34831 NOT an ancestor) but registry SUSPENDED (owner ruling 2026-10-09) -> not
+   landable. Slot 4 RZ-30 RESULT SPEC_GAP (resolved by RZ-29, running). Slots 5/6/7
+   RZ-22a/25/32 re-verified ANCESTORS of HEAD (worker fe4aa5a3; merges c0731bdf /
+   b54cef7a / 6c2a5c4d all ancestors). Slot 10 SURVEY-SEAM-EVIDENCE RESULT DONE
+   (survey, no worker commit -> adjudication, not a merge target). No skipped-commit
+   DONE residue; the AWAY_MODE skipped-commit extension was not exercised.
+3. UNBLOCK (step 3): 2 live workers, both progressing (slot 2 RZ-29 cmd pid 2784,
+   slot 3 RZ-22d cmd pid 33744; WAITING_CARGO; events ~9.0/~7.7 min old) -> left
+   untouched (no-restart rule). Slots 8 (LP-MONO-BUDGET-1 WITHDRAWN) / 9
+   (LP-L3-SIGN-TEST DONE) = stale terminal residues, not redispatched (no RESULT, no
+   commit, no QUESTION, but both packets terminal -> not step-3(c) targets). No paused
+   QUESTION, no APIError 402.
+4. REGISTRY HYGIENE (step 4): check_registry 707 good / 1 bad - the bad line is
+   loop/PACKETS.jsonl line 1 (the RZ-29 row, UTF-8 BOM EF BB BF) -> ESCALATED
+   (outside the operator's three writable files; unchanged from 13:24Z). 0
+   BLOCKED->READY flips: re-derived - the three BLOCKED rows whose needs read DONE are
+   NOT flippable (BG-CK-SPLINE-CENSUS is CANCELLED BY OWNER; DEF-TESS-ANALYTIC-SEAM r1
+   was REVERTED and needs an r2 design; DEF-SEEDRAY-B carries an adjudicated
+   re-sequencing). The other 9 carry owner/BOOKED/named holds. No anchor re-measure
+   needed (EVID-1/2/3 packet .md files genuinely MISSING -> row-hygiene carry; packet
+   authoring = escalate-only, not a MAY).
+5. DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 -> "dispatched 0;
+   workers now ~0/4". EVID-1/2/3 ANCHOR CHECK FAILED (missing files); EVID-4 blocked
+   on EVID-1. No warm-build failures (no exit 101 / 0xc0000409).
+6. STATE (step 6): inserted the [operator 2026-10-16T13:50Z] volatile block just below
+   the main-session HANDOFF intro and above the previous operator block (this file's
+   HANDOFF-first layout); traps/history untouched.
+7. REPORT (step 7): this entry + one carry line to OPERATOR_ESCALATIONS; commit only
+   loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+- Board: running 2 / landed (this cycle) 0 / dispatched 0 / registry flips 0 / new
+  escalations 0 (6 carries + the registry BOM).
+- Leaving: HEAD 2929d388 (+ this commit) on integration/kernel-bg; cargoq/heartbeat/
+  watchdog UP; 2 live workers (slots 2 RZ-29, 3 RZ-22d). NEXT cycle: land any
+  newly-finished DONE packet; RZ-29 resolves RZ-30's SPEC_GAP; the registry BOM line
+  (PACKETS.jsonl line 1) awaits an owner/next-operator fix.
