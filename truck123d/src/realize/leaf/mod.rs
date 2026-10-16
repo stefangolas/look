@@ -34,6 +34,7 @@ use crate::csg::{Placement, Recipe};
 mod analytic;
 mod fillet;
 mod lathe;
+mod loft;
 mod member;
 mod prism;
 
@@ -683,7 +684,7 @@ pub(crate) fn build_local(recipe: &Recipe) -> Result<LeafBuilt, Cause> {
                 | SolidSpec::SectionPrism { .. }
                 | SolidSpec::TrimPrism { .. } => prism::build(spec),
                 SolidSpec::Member { .. } => member::build(spec),
-                SolidSpec::Loft { .. } => Err(refuse_not_built("R1-leaf: Loft (RZ-22d)")),
+                SolidSpec::Loft { .. } => loft::build(spec),
             }
         }
         Recipe::Filleted { base, edges, r } => fillet::build(base, edges, *r),
@@ -766,7 +767,7 @@ fn solid_contains(spec: &crate::bd_bridge::SolidSpec, p: P3) -> Option<bool> {
             prism::contains(spec, p)?
         }
         SolidSpec::Member { .. } => member::contains(spec, p)?,
-        SolidSpec::Loft { .. } => return None,
+        SolidSpec::Loft { .. } => loft::contains(spec, p)?,
     };
     Some(contained)
 }
