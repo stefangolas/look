@@ -354,9 +354,13 @@ except BaseException as exc:
         "the recorded mono skin leaf refuses typed: {out}"
     );
     assert_eq!(
-        out["kernel_stage"], "R0-normalize",
+        out["kernel_stage"], "R1-leaf",
         "the refusal names its first unpassed stage: {out}"
     );
+    // AMENDED (orchestrator, 2026-10-15): was "R0-normalize"; RZ-20's landing
+    // (404ab4c0) made R0 real and advanced the first-unpassed link to R1-leaf.
+    // This pin tracks the pipeline's progress frontier by design; the payload
+    // observed at the amended HEAD is the correct post-RZ-20 value.
     assert_eq!(
         out["kernel_backing"], "not_built",
         "the census refusal payload contains kernel.backing: {out}"
