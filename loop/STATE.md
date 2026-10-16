@@ -2176,3 +2176,24 @@ be verified by the ORCHESTRATOR at battery time on merged HEAD - do not expect
 the worker's RESULT to cover it. The battery step should run
 mono_tub_closure.rs (or the equivalent check_leaf call) again at the post-merge
 HEAD of RZ-22d.
+
+## [main 2026-10-16T~15:4xZ] disk emergency trimmed; RZ-29 landing HELD
+
+- **DISK:** 6.1 GiB free (below the 8 GiB hard floor) -> trimmed the
+  target-shared incrementals per the documented trap: loop/target-shared/
+  {quick,debug}/incremental = 21.6 GiB deleted. Now **27.2 GiB free**. The
+  operator's 17:26Z carry (9.75 GiB) predates this trim.
+- **RZ-29 (slot 2) NOT LANDABLE YET:** the on-disk RESULT.json claims
+  check_all_targets green, but the cargoq journal shows
+  `cargo check --profile quick -p truck123d --all-targets --locked` **exit=101**
+  (13:23:42 local) - matching the operator's NEW WATCH ITEM. The worker
+  (attempt 3, pid 20700) is LIVE and iterating; its two earlier attempts were
+  reset with uncommitted work archived (abandoned-20261016-103239/-121507
+  patches, ~25 KB each - realize.yaml + code edits, never committed). Do NOT
+  land on the RESULT's claim; re-run the packet's scoped checks green at
+  merged HEAD first (this is also the operator's explicit instruction).
+- **RZ-22d (slot 3):** worker pid 22724 live, events fresh, still in
+  WAITING_CARGO/authoring; no commit yet.
+- **Fence:** loop/MAIN_SESSION_ACTIVE created per the operator's carry note
+  (live-session fencing; supersedes this morning's delete-first-thing step,
+  which was for the STALE lock).
