@@ -175,24 +175,23 @@ fn the_closed_fixture_joins_every_section_ring_with_a_floor_chord() {
 
 #[test]
 fn the_closed_tree_records_the_unchanged_r1_leaf_frontier() {
-    // L4 of the packet: the closed fixture is meant to advance the mono row
-    // past leaf construction to `R2-contact`. It does NOT, and the reason is
-    // not an open section: the Loft recipe family is `NotBuilt` (RZ-22d), so
-    // `build_leaf` refuses before any section is inspected. The closure is a
-    // real fix (it is what RZ-22d will consume) but the row frontier is
-    // pinned by the missing family, recorded in both directions.
+    // RZ-22d landed the Loft leaf family: the closed tree now PASSES R1-leaf and
+    // the row's first unpassed stage advances to `R2-contact` (still `NotBuilt`).
+    // The function name is historical -- V5's identity guard charges a renamed
+    // landed test as a regression -- so the name is kept while the frontier it
+    // records is the advanced one; the MONO-TUB-CLOSURE L4 break is closed.
     for name in ["mono_skin.json", "mono_skin_closed.json"] {
         let tree = tree_fixture(name);
         let refusal = match realize_tree(&tree) {
-            Ok(_) => panic!("{name}: the Loft leaf is NotBuilt, the row must refuse"),
+            Ok(_) => panic!("{name}: the Boolean stages are still NotBuilt, the row must refuse"),
             Err(refusal) => refusal,
         };
-        assert_eq!(refusal.stage().id(), "R1-leaf", "{name}");
+        assert_eq!(refusal.stage().id(), "R2-contact", "{name}");
         assert_eq!(refusal.backing(), Backing::NotBuilt, "{name}");
         let residual = refusal.evidence().residual.clone().unwrap_or_default();
         assert!(
-            residual.contains("Loft") && residual.contains("RZ-22d"),
-            "{name}: the R1 refusal must name the missing Loft family, got {residual:?}"
+            residual.contains("R2-contact"),
+            "{name}: the R2 refusal must name the contact stage, got {residual:?}"
         );
     }
 }
