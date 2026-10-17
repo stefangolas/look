@@ -121,6 +121,40 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T14:14Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **cd8ab698** on integration/kernel-bg (the 13:49Z bookkeeping
+commit; no landing this cycle; this cycle's bookkeeping commit follows). Dispatcher/cargoq ping
+ok (`{"ok":true,"queued":0,"running":false}` at sweep and at end); heartbeat exactly one
+(pid 15356; the second match was this cycle's own query); watchdog UP (30264/1888, one lock);
+disk free **31.30 GiB (>15 floor)** / RAM free **4.32 GiB (>3.0)**. MAIN_SESSION_ACTIVE stale
+(1,236 min by mtime; runner guard proceeded); AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS
+absent; RUNNER_DISABLED sentinel present (10/17 01:25 local). No live workers (no process holds
+a slot path); slots 5/6/8/9 last events are step_finish/stop (terminal residues). Board: 0
+running; 6 FINISHED + slot 7 DEAD?-with-landed-RESULT; slots 5/6/8/9 IDLE terminal residues.
+
+**Where we are:** 0 landings, 0 dispatches, 0 registry flips. Nothing new became landable; the
+carries are unchanged and re-verified: **RZ-50** (slot 3) done-unlanded (Done-when 40-row census
+NOT RUN + R4 Stop clause; worktree preserved, 3 uncommitted files, branch packet/RZ-50 at base
+df223a8b); **RZ-42** (slot 2) SPEC_GAP (write_allow empty, target files unnamed); **SURVEY-SEAM-
+EVIDENCE** (slot 10) DONE with deliverable-home ambiguity (SURVEY.json untracked at slot root,
+write_allow names loop/slots/4/wt); **LP-ADM-2E** (slot 1) done-but-SUSPENDED by owner ruling
+(checks never ran; commit cac34831 not in HEAD); **BC-090** (slot 0) spec_gap; slot 4 terminal
+RZ-35 residue (4da2c7ab in HEAD); slots 5/6/7/9 already in HEAD (RZ-40b/c, RZ-32, LP-L3); slot 8
+WITHDRAWN. Worker commits 93b34587/cac34831 are not ancestors; 5debe943/df223a8b/6e44a5ea/
+4da2c7ab/7bb1f75d/ed6484f5/160c62ba/da9d6f23/da0eeb49/6c2a5c4d/f7d6d1e all re-verified ancestors
+of HEAD cd8ab698. check_registry 714 good / 0 bad; 8 READY / 12 BLOCKED (all BLOCKED rows carry
+documented holds: OWNER_BLOCKED / BOOKED-BLOCKED / owner-CANCELLED BG-CK-SPLINE-CENSUS /
+superseded-by-DONE-R2 / human-gated DEF-SEEDRAY-B / LP-DIAG-2 scheduled-in-other-sweep -> 0
+flips). gen_packet --check on BC-090 / SURVEY-SEAM-EVIDENCE / RZ-42 / RZ-50: checked claims hold
+(WARNs are missing-path notes only); packet_lint clean on the same four. Dispatch 0: EVID-1/2/3
+packet .md missing (anchor check cannot run), EVID-4 blocked on EVID-1; RZ-42/RZ-50 claims still
+held. No warm-build failures.
+
+**Next:** unchanged - RZ-50 awaits the orchestrator decision (census-and-record vs explicitly
+accepted R4 frontier) - START FROM loop/slots/3/wt/RESULT.json + loop/packets/RZ-50.md; RZ-42
+needs a write_allow amendment; EVID packet .md authoring remains with the orchestrator.
+
 ## [operator 2026-10-17T13:49Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **6f8889dc** on integration/kernel-bg (the 13:24Z bookkeeping
