@@ -121,6 +121,101 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T23:06Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **352f060d** on integration/kernel-bg (this cycle's
+bookkeeping commit follows; the uncommitted 22:37Z block below is preserved
+and committed here). This cycle: **0 landings, 0 dispatches, 0 registry
+flips**. cargoq ping ok (`{"ok":true,"queued":1,"running":true}`); heartbeat
+exactly one (pid 15356); watchdog UP as ONE logical instance (launcher 30264
++ child 1888, one lock). **Disk free 10.98 GiB at report (floor 15 - breach
+persists), RAM free 5.44 GiB (>3.0 floor).** MAIN_SESSION_ACTIVE stale by
+mtime (10/16 13:38); its tracked working-tree edit in
+truck123d/src/realize/leaf/mod.rs (the two-brace RZ-39 digest repair) left
+alone. AWAY_MODE ON (FULL ADJUDICATION); IN_SESSION_EDITS absent;
+RUNNER_DISABLED present - recorded, not modified.
+
+Board: **1 live worker** - slot 5 RZ-43 (pid 29084, WAITING_CARGO; events
+fresh 23:04Z, last cargo check exit 0). **10 FINISHED**: 4 RZ-37 done
+(4c9f4853; `git merge-tree --write-tree HEAD 4c9f4853` still reports a
+CONTENT conflict in truck123d/src/realize/leaf/loft.rs - unlandable); 6
+RZ-44 attempt 0001 STOPPED (honesty gate, no work, 352f060d); 8 RZ-44 attempt
+0001 **done_with_recorded_deviation** (commit 8bca05b4, detached, parent
+352f060d - door.py net recording + corpus fixtures + OCC record-row guard,
+but the kernel still cannot parse/consume the net); 0 BC-090 spec_gap; 1
+LP-ADM-2E done-but-SUSPENDED; 2 RZ-42 SPEC_GAP; 3 RZ-50 done-unlanded; 7
+RZ-32 (6e44a5ea in HEAD); 9 LP-L3 (191093a5 in HEAD); 10 SURVEY-SEAM-EVIDENCE
+DONE-unlanded.
+
+**Where we are:** nothing new landed; no slot was mechanically landable.
+RZ-44 now has two fresh attempts: slot 6 STOPPED at the honesty gate (stale
+reference facts + multi-span net), slot 8 committed a recorded-deviation
+delivery (8bca05b4) whose own RESULT states the kernel does not consume the
+net, so the packet's "carrier consumes them" done-when is unmet and the
+status vocabulary is not DONE - escalated, not landed; do NOT redispatch
+RZ-44 until adjudicated. RZ-37 still needs a re-base (loft.rs conflict).
+Carries unchanged: RZ-50 (done-when census NOT RUN + R4 stop), RZ-42 (empty
+write_allow), SURVEY-SEAM-EVIDENCE (SURVEY.json home collides with landed
+RZ-34 98af3461), LP-ADM-2E (SUSPENDED), BC-090 (spec_gap), EVID-1/2/3
+(missing packet .md; EVID-4 blocked). check_registry **720 good / 0 bad**;
+statuses **610 DONE / 11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22
+SUPERSEDED / 4 WITHDRAWN**; **0 BLOCKED->READY flips** (documented
+non-dependency holds). gen_packet --check on the seven present READY .md:
+claims hold (no runnable anchors -> unchecked; BC-090/SURVEY/RZ-50/RZ-44 WARN
+on paths absent at HEAD only); packet_lint clean. dispatch_ready -> **0
+dispatched** (`slots: 11 (1 running, 1 free)`; EVID-1/2/3 ANCHOR CHECK FAILED
+on the missing .md; EVID-4 blocked; remaining READY rows slot-assigned). No
+warm-build failures.
+
+**Next:** adjudicate RZ-43 when FINISHED; adjudicate RZ-44 (two attempts:
+design STOP + recorded-deviation commit 8bca05b4) before any redispatch;
+re-base RZ-37 over the RZ-39/RZ-40 changes. Disk is still under the 15 GiB
+floor - trim at the next worker boundary.
+
+## [operator 2026-10-17T22:37Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **352f060d** on integration/kernel-bg (this cycle's
+bookkeeping commit follows). This cycle: **0 landings, 0 dispatches, 0
+registry flips**. cargoq ping ok (`{"ok":true,"queued":1,"running":true}`);
+heartbeat exactly one (pid 15356); watchdog UP as ONE logical instance
+(launcher 30264 + child 1888, one lock). **Disk free 12.32 GiB at report
+(13.2 GiB at sweep; floor 15 - breach persists), RAM free 4.44 GiB (>3.0
+floor).** MAIN_SESSION_ACTIVE stale by mtime (10/16 13:38); its tracked
+working-tree edit in truck123d/src/realize/leaf/mod.rs (the two-brace RZ-39
+digest repair) left alone. AWAY_MODE ON (FULL ADJUDICATION); IN_SESSION_EDITS
+absent; RUNNER_DISABLED present - recorded, not modified.
+
+Board: **2 live workers** - slot 5 RZ-43 (pid 29084, WAITING_CARGO; a 30-min
+in-worker cargo-test command timed out at 22:03Z, then the worker resumed
+22:33Z and is progressing) and slot 6 RZ-44 (pid 8484, fresh attempt
+RZ-44/0001 at base 352f060d, dispatched 22:25Z by the heartbeat; events
+fresh). FINISHED: 4 RZ-37 done (4c9f4853; merge-tree CONTENT conflict in
+loft.rs); 0 BC-090 spec_gap; 1 LP-ADM-2E done-but-SUSPENDED; 2 RZ-42
+SPEC_GAP; 3 RZ-50 done-unlanded; 7 RZ-32 (6e44a5ea in HEAD); 8 RZ-44 STOPPED
+attempt reset (worktree preserved as abandoned-20261017-182537.patch), IDLE;
+9 LP-L3 (191093a5 in HEAD); 10 SURVEY-SEAM-EVIDENCE DONE-unlanded.
+
+**Where we are:** nothing new landed. RZ-37 remains unlandable (content
+conflict in loft.rs with HEAD; the operator does not resolve conflicts).
+RZ-44's prior slot-8 attempt STOPPED at its honesty gate (design); a fresh
+RZ-44 attempt is now LIVE on slot 6 - the STOP escalation still stands for
+adjudication of the design question (reference re-recording + multi-span net
+admission), but do not kill the live worker. Carries unchanged: RZ-50
+(done-when census NOT RUN + R4 stop), RZ-42 (empty write_allow),
+SURVEY-SEAM-EVIDENCE (SURVEY.json home collides with landed RZ-34 98af3461),
+LP-ADM-2E (SUSPENDED), BC-090 (spec_gap), EVID-1/2/3 (missing packet .md;
+EVID-4 blocked). check_registry **720 good / 0 bad**; statuses **610 DONE /
+11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4
+WITHDRAWN**; **0 BLOCKED->READY flips** (documented non-dependency holds:
+owner-CANCELLED BG-CK-SPLINE-CENSUS, adjudicated re-sequencing, human-gated).
+gen_packet --check and packet_lint clean on the seven present READY .md;
+dispatch_ready -> **0 dispatched** (`slots: 11 (2 running, 2 free)`,
+slot-assigned packets 9; EVID-1/2/3 anchor precheck fails on the missing
+.md; EVID-4 blocked); no warm-build failures.
+
+**Next:** adjudicate RZ-43 and RZ-44 when FINISHED. RZ-37 needs a re-base.
+Disk is still under the 15 GiB floor - trim at the next worker boundary.
+
 ## [operator 2026-10-17T22:06Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **a64ff388** on integration/kernel-bg (this cycle's
