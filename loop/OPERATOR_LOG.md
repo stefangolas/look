@@ -21353,3 +21353,63 @@ EVID unchanged.
 - Dispatch: 0 dispatched (slots 11: 0 running/2 free; EVID-1/2/3 anchor fail, EVID-4 blocked on EVID-1).
 - STATE: volatile block updated [operator 2026-10-17T18:58Z]. Only STATE.md, OPERATOR_LOG.md, OPERATOR_ESCALATIONS.md edited.
 - Escalations: carries unchanged; disk margin 0.6 GiB above floor.
+
+## [2026-10-17T19:26Z] operator cycle (single pass)
+
+Board: running 1 (slot 4 RZ-37, WAITING_CARGO) / landed this cycle 0 new merges
++ 1 bookkeeping (RZ-38, merged mid-cycle by the main session) / dispatched 0 /
+registry flips 0 / new escalations 1 (disk).
+
+Health at sweep: 11 slots; cargoq ping ok (`{"ok":true,"queued":1,"running":true}`);
+heartbeat exactly one (pid 15356); watchdog ONE logical instance (launcher pid
+30264 + interpreter child 1888, one lock - the earlier "two instances" note
+read the launcher/child pair); disk free **12.29 GiB** at sweep then **9.12
+GiB** at report (<15 floor, falling while RZ-37 compiles); RAM free **1.96
+GiB** at sweep then **3.17 GiB** at report (<3.0 then recovered). HEAD moved
+**c3460838 -> 49fe319c** mid-cycle (main session merged RZ-38).
+MAIN_SESSION_ACTIVE stale by mtime (10/16 13:38, >26 h) but the owner-directed
+session was demonstrably active (its merge); treated as adjudication context,
+not a fresh lock. AWAY_MODE ON (FULL ADJUDICATION, newest grant 2026-09-18);
+IN_SESSION_EDITS absent; RUNNER_DISABLED present.
+
+Actions:
+1. LAND (step 2): **0 new merges; 1 bookkeeping**. RZ-38 merged by the main
+   session as 49fe319c (parents c3460838 + fba732fb). Verified write-set
+   byte-identity (`git diff fba732fb 49fe319c` empty on nclassify/nassemble/
+   checks/nary.rs), filed `loop/results/RZ-38.json`, appended the ledger
+   ACCEPTED row, flipped registry DONE with the recorded outcome, deleted the
+   worktree RESULT.json. Outcome recorded: R4/R6 bodies green on the
+   complete-cover tetra; composed analytic row still refuses at upstream R2/R3
+   cover -> done-when "first_unpassed_stage past R6" NOT met. All other
+   FINISHED slots re-checked, nothing landable: BC-090 spec_gap; LP-ADM-2E
+   owner-SUSPENDED (checks never ran); RZ-42 SPEC_GAP (empty write_allow);
+   RZ-50 done but done-when census NOT RUN + R4 stop clause; RZ-39 merge-tree
+   conflicts with RZ-36 in loft.rs/mod.rs; SURVEY-SEAM-EVIDENCE deliverable
+   home collides with landed RZ-34 SURVEY.json 98af3461; RZ-32 already landed
+   (6c2a5c4d).
+2. UNBLOCK (step 3): **none**. Slot 4 is live and progressing (RZ-37, pid
+   23704, events fresh, WAITING_CARGO); slots 8/9 are terminal residues
+   (WITHDRAWN / landed 191093a5), not stuck workers; no dead worker with
+   preserved WIP or an unanswered QUESTION.
+3. REGISTRY (step 4): check_registry **718 good / 0 bad**; statuses **609
+   DONE / 10 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4
+   WITHDRAWN**; **0 BLOCKED->READY flips** (all 12 carry documented
+   non-dependency holds: owner-blocked, booking gates, adjudicated
+   re-sequencing, TTC BOOKED-BLOCKED). `packet_lint.py
+   loop/packets/SURVEY-SEAM-EVIDENCE.md` -> clean. EVID-1/2/3 still fail the
+   dispatch anchor check on missing packet .md (authoring outside the MAY
+   list) - carried.
+4. DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` ->
+   **0 dispatched** (slots 0 running/3 free; EVID-1/2/3 ANCHOR CHECK FAILED on
+   the missing .md; EVID-4 blocked on EVID-1; remaining READY rows
+   slot-assigned/dependency-blocked). No warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T19:26Z] volatile block
+   above the 18:58Z block; traps/history untouched.
+6. REPORT (step 7): this entry; one disk escalation + the RZ-38 bookkeeping
+   and watchdog-clarification records. Commit: STATE/LOG/ESCALATIONS +
+   results/RZ-38.json + LEDGER.jsonl + PACKETS.jsonl only.
+
+Leaving: HEAD 49fe319c (+ this bookkeeping commit) on integration/kernel-bg;
+dispatcher/heartbeat/watchdog UP; RZ-37 live on slot 4. NEXT cycle: adjudicate
+RZ-37 when FINISHED; RZ-38 is now DONE/landed; carries RZ-39/RZ-50/RZ-42/
+SURVEY/LP-ADM-2E/BC-090/EVID unchanged. Watch disk (9 GiB and falling).

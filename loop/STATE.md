@@ -121,6 +121,52 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T19:26Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **49fe319c** on integration/kernel-bg (the main
+session merged RZ-38 mid-cycle; this cycle's bookkeeping commit follows). This
+cycle: **1 bookkept landing (RZ-38), 0 new dispatches, 0 further registry
+flips**. cargoq ping ok (`{"ok":true,"queued":1,"running":true}`);
+heartbeat exactly one (pid 15356); watchdog UP as ONE logical instance
+(launcher pid 30264 + interpreter child 1888, one lock - the earlier "two
+instances" note read the launcher/child pair). **Disk free 9.12 GiB (<15
+floor; 12.29 at sweep, 15.6 at 18:58Z, falling while RZ-37 compiles -
+ENOSPC threatens the repo and the live worker). RAM free 3.17 GiB (back above
+the 3.0 floor).** MAIN_SESSION_ACTIVE stale by mtime (last write 10/16 13:38,
+>26 h) but the owner-directed session just merged RZ-38; treated as active
+adjudication, not a fresh lock. AWAY_MODE ON, newest dated grant 2026-09-18
+(FULL ADJUDICATION); IN_SESSION_EDITS absent; RUNNER_DISABLED sentinel
+present - recorded, not modified.
+Board: **1 live worker** (slot 4 = RZ-37, pid 23704; events fresh,
+WAITING_CARGO; dispatcher reports 0 running/3 free - known difference). **7
+FINISHED** (slots 0/1/2/3/5/6/10) + slot 7 already in HEAD (RZ-32 6c2a5c4d);
+slots 8/9 terminal residues (8 WITHDRAWN, 9 landed 191093a5).
+
+**Where we are:** RZ-38 (R4-classify + R6-assemble bodies) **MERGED by the
+main session at 49fe319c** (parents c3460838 + fba732fb) and **bookkept this
+cycle**: RESULT filed `loop/results/RZ-38.json`, ledger row ACCEPTED,
+registry DONE, worktree RESULT removed; write-set byte-identical (`git diff
+fba732fb 49fe319c` empty on nclassify/nassemble/checks/nary.rs). Recorded
+outcome: R4/R6 construct on the complete-cover tetra through both checkers;
+the composed analytic row still refuses at the upstream R2/R3 cover
+(contact.rs), so the packet done-when "first_unpassed_stage past R6" is
+recorded NOT met (RESULT deviations). No row depends on RZ-38, so the landing
+unblocks nothing. **RZ-37 LIVE** on slot 4 (seam-origin reconciliation; leave
+it). **RZ-50** (slot 3) done-unlanded: done-when census NOT RUN + R4 stop
+clause. **RZ-42** (slot 2) SPEC_GAP awaiting write_allow amendment.
+**SURVEY-SEAM-EVIDENCE** (slot 10) DONE-unlanded: deliverable `SURVEY.json`
+collides with landed RZ-34 SURVEY.json 98af3461. **LP-ADM-2E** (slot 1)
+DONE-but-owner-SUSPENDED. **BC-090** (slot 0) spec_gap. **RZ-39** (slot 6)
+FINISHED but merge-tree conflicts with RZ-36 in loft.rs/mod.rs (re-base + full
+battery - main-session work). **EVID-1/2/3** READY with missing packet .md
+(dispatch anchor precheck fails; EVID-4 blocked on EVID-1). check_registry
+**718 good / 0 bad**; statuses **609 DONE / 10 READY / 12 BLOCKED / 8 BOOKED
+/ 54 SUSPENDED / 22 SUPERSEDED / 4 WITHDRAWN**; all 12 BLOCKED rows carry
+documented non-dependency holds (owner-blocked, booking gates, adjudicated
+re-sequencing, TTC BOOKED-BLOCKED) -> 0 flips. dispatch_ready -> **0
+dispatched** (EVID-1/2/3 anchor failures on missing .md; remaining READY rows
+slot-assigned/dependency-blocked; no warm-build failures).
+
 ## [operator 2026-10-17T18:58Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **a7f32499** on integration/kernel-bg (this cycle's
