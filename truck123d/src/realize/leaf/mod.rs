@@ -92,6 +92,7 @@ pub(crate) struct AuthoredK {
     faces: Vec<Face>,
     registry: HashMap<(usize, usize), usize>,
     next_face: u32,
+    station_reversals: Vec<bool>,
 }
 
 impl AuthoredK {
@@ -117,6 +118,20 @@ impl AuthoredK {
         });
         self.registry.insert(key, e);
         e
+    }
+
+    /// Records the P-AuthoredIdentity flag of one station (RZ-35): `true` when
+    /// the recipe-to-K authoring reversed that station's vertex order to match
+    /// its predecessor. The flag is authored data, not a materialized curve;
+    /// it is recorded in station order and read back by the evaluator.
+    pub(crate) fn record_station_reversal(&mut self, reversed: bool) {
+        self.station_reversals.push(reversed);
+    }
+
+    /// The recorded station flags, in station order.
+    #[cfg(test)]
+    pub(crate) fn station_reversals(&self) -> &[bool] {
+        &self.station_reversals
     }
 
     /// Adds a face from a vertex-index loop and the carrier class of each loop
@@ -207,6 +222,8 @@ impl AuthoredK {
         for (key, &e) in &other.registry {
             self.registry.insert((key.0 + voff, key.1 + voff), e + eoff);
         }
+        self.station_reversals
+            .extend_from_slice(&other.station_reversals);
     }
 
     /// The authored Euler characteristic `V - E + F`.
@@ -367,6 +384,14 @@ impl AuthoredK {
                     byte(&mut h, b);
                 }
                 byte(&mut h, if he.forward { 1 } else { 0 });
+            }
+        }
+        // RZ-35: the station flags are part of the authored identity only when
+        // the authoring actually reversed a station, so an unreversed K keeps
+        // its pre-RZ-35 digest exactly.
+        if self.station_reversals.iter().any(|reversed| *reversed) {
+            for reversed in &self.station_reversals {
+                byte(&mut h, if *reversed { 1 } else { 0 });
             }
         }
         h
