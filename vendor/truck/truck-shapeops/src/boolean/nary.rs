@@ -23,6 +23,15 @@
 //!   regular-chart object (`loop/results/THEORY-ADJUDICATION-1.md` P2.1, P4.1):
 //!   transverse projection, Jacobian interval, existence-uniqueness witness,
 //!   boundary incidences.
+//! * [`Contacts`] also carries the adjudicated [`IntersectionCover`] (P4.1):
+//!   the domain partition (regular leaves with their charts and clipped
+//!   sub-geometry, excluded leaves with witnesses, face-incidence pairs) and
+//!   the exhaustiveness tier. The cover is the completeness authority R3/R4
+//!   consume — marching is an optimization, never the authority.
+//! * [`FragmentGeometry`] (R3's output, attached to a `select::Fragment`) is
+//!   the certified clipped region of one authored face: its sub-vertex loops
+//!   with the face's parameterization and the 1-cell identity gluing is
+//!   checked against (D7, never re-welded).
 //! * [`Realized`] (R6's output) carries the assembled solid boundary and the
 //!   face provenance rows, still producer-only.
 //!
@@ -547,21 +556,371 @@ impl FacePairContact {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R3's output geometry: the certified clipped region of one authored face.
+// ---------------------------------------------------------------------------
+
+/// The certified clipped geometry of one fragment (R3's output): the owning
+/// face's provenance, the face's parameterization, the exact sub-vertex
+/// loop(s) R3 produced, and the 1-cell vertex identity gluing is checked
+/// against (D7: identity by index, never a coordinate tolerance). Fields are
+/// private; the only constructor is the audited [`FragmentGeometry::from_parts`]
+/// and it is crate-visible, so only the R3 stage can attach geometry to a
+/// fragment (producer-only pin).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FragmentGeometry {
+    provenance: FaceRef,
+    param: u8,
+    vertices: Vec<[f64; 3]>,
+    loops: Vec<Vec<usize>>,
+    ids: Vec<u64>,
+}
+
+impl FragmentGeometry {
+    /// The producer-only constructor (R3 `nary_split`). Returns `None` unless
+    /// the parameterization axis is valid (`0..3`), the vertex coordinates are
+    /// finite, every loop has at least three in-range vertices, and the id list
+    /// aligns with the vertex list and is pairwise distinct.
+    pub(crate) fn from_parts(
+        provenance: FaceRef,
+        param: u8,
+        vertices: Vec<[f64; 3]>,
+        loops: Vec<Vec<usize>>,
+        ids: Vec<u64>,
+    ) -> Option<Self> {
+        if param < 3 && well_formed_cell(&vertices, &loops, &ids) {
+            Some(Self {
+                provenance,
+                param,
+                vertices,
+                loops,
+                ids,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The owning face's provenance `(leaf, face)`.
+    pub const fn provenance(&self) -> FaceRef {
+        self.provenance
+    }
+
+    /// The owning face's parameterization axis (`0..3`).
+    pub const fn param(&self) -> u8 {
+        self.param
+    }
+
+    /// The clipped sub-vertices, in the leaf's part-local frame.
+    pub fn vertices(&self) -> &[[f64; 3]] {
+        &self.vertices
+    }
+
+    /// The sub-vertex loops (index sequences into [`Self::vertices`]).
+    pub fn loops(&self) -> &[Vec<usize>] {
+        &self.loops
+    }
+
+    /// The 1-cell vertex identity, aligned with [`Self::vertices`].
+    pub fn ids(&self) -> &[u64] {
+        &self.ids
+    }
+
+    /// The 1-cell adjacency: one directed half-edge `(from, to)` per boundary
+    /// edge, in loop order. Each undirected 1-cell must be used exactly twice,
+    /// once in each direction, across neighbouring fragments of one leaf.
+    pub fn edges(&self) -> Vec<(u64, u64)> {
+        let mut edges = Vec::new();
+        for loop_ in &self.loops {
+            let n = loop_.len();
+            for k in 0..n {
+                let (Some(&ia), Some(&ib)) = (loop_.get(k), loop_.get((k + 1) % n)) else {
+                    continue;
+                };
+                let (Some(&ida), Some(&idb)) = (self.ids.get(ia), self.ids.get(ib)) else {
+                    continue;
+                };
+                edges.push((ida, idb));
+            }
+        }
+        edges
+    }
+}
+
+/// The shared cell well-formedness audit (R3's fragment geometry and R2's
+/// regular-leaf cell geometry): finite coordinates, at least one loop of at
+/// least three in-range vertices, and a pairwise-distinct id list aligned with
+/// the vertex list.
+fn well_formed_cell(vertices: &[[f64; 3]], loops: &[Vec<usize>], ids: &[u64]) -> bool {
+    if vertices.is_empty() || loops.is_empty() || ids.len() != vertices.len() {
+        return false;
+    }
+    if !vertices
+        .iter()
+        .all(|vertex| vertex.iter().all(|c| c.is_finite()))
+    {
+        return false;
+    }
+    let mut sorted = ids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    if sorted.len() != ids.len() {
+        return false;
+    }
+    loops
+        .iter()
+        .all(|loop_| loop_.len() >= 3 && loop_.iter().all(|&i| i < vertices.len()))
+}
+
+// ---------------------------------------------------------------------------
+// R2's completeness record: the adjudicated intersection cover (P4.1).
+// ---------------------------------------------------------------------------
+
+/// The exhaustiveness tier that travels with the intersection cover: whether
+/// the domain partition is a completeness certificate (P4.1) or honestly
+/// incomplete. The default is the conservative
+/// [`ExhaustivenessTier::Incomplete`]: a cover is never assumed complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ExhaustivenessTier {
+    /// Every domain cell was certified regular or excluded with a witness: the
+    /// cover is a completeness certificate for the pair set.
+    Complete,
+    /// Analytic certification is deferred or failed: the cover is honest but is
+    /// not a completeness certificate.
+    #[default]
+    Incomplete,
+}
+
+/// One regular leaf of the intersection cover (P2.1/P4.1): a certified domain
+/// cell — a sub-region of one authored face — carrying the exact sub-vertex
+/// geometry R3 materializes and the adjudicated regular-chart certificate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegularLeaf {
+    leaf: usize,
+    face: u32,
+    param: u8,
+    vertices: Vec<[f64; 3]>,
+    loops: Vec<Vec<usize>>,
+    ids: Vec<u64>,
+    chart: RegularChart,
+}
+
+impl RegularLeaf {
+    /// The producer-only constructor (R2). Returns `None` unless the cell
+    /// geometry passes the shared audit and the parameterization axis is valid.
+    #[doc(hidden)]
+    pub fn certified(
+        leaf: usize,
+        face: u32,
+        param: u8,
+        vertices: Vec<[f64; 3]>,
+        loops: Vec<Vec<usize>>,
+        ids: Vec<u64>,
+        chart: RegularChart,
+    ) -> Option<Self> {
+        if param < 3 && well_formed_cell(&vertices, &loops, &ids) {
+            Some(Self {
+                leaf,
+                face,
+                param,
+                vertices,
+                loops,
+                ids,
+                chart,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The owning leaf index.
+    pub const fn leaf(&self) -> usize {
+        self.leaf
+    }
+
+    /// The owning face id within the leaf.
+    pub const fn face(&self) -> u32 {
+        self.face
+    }
+
+    /// The owning face's parameterization axis (`0..3`).
+    pub const fn param(&self) -> u8 {
+        self.param
+    }
+
+    /// The certified sub-vertices.
+    pub fn vertices(&self) -> &[[f64; 3]] {
+        &self.vertices
+    }
+
+    /// The certified sub-vertex loops.
+    pub fn loops(&self) -> &[Vec<usize>] {
+        &self.loops
+    }
+
+    /// The 1-cell vertex identity aligned with the sub-vertices.
+    pub fn ids(&self) -> &[u64] {
+        &self.ids
+    }
+
+    /// The regular-chart certificate.
+    pub fn chart(&self) -> &RegularChart {
+        &self.chart
+    }
+}
+
+/// One excluded leaf of the intersection cover: a domain cell R2 could not
+/// certify as regular, carrying the typed witness of why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExcludedLeaf {
+    leaf: usize,
+    face: u32,
+    witness: TraceFailure,
+}
+
+impl ExcludedLeaf {
+    /// The producer-only constructor (R2).
+    #[doc(hidden)]
+    pub const fn new(leaf: usize, face: u32, witness: TraceFailure) -> Self {
+        Self {
+            leaf,
+            face,
+            witness,
+        }
+    }
+
+    /// The excluded leaf index.
+    pub const fn leaf(&self) -> usize {
+        self.leaf
+    }
+
+    /// The excluded face id.
+    pub const fn face(&self) -> u32 {
+        self.face
+    }
+
+    /// The witness of exclusion.
+    pub fn witness(&self) -> &TraceFailure {
+        &self.witness
+    }
+}
+
+/// One face-incidence pair of the cover: two authored faces the broadphase
+/// admits as potentially incident.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FaceIncidencePair {
+    left: FaceRef,
+    right: FaceRef,
+}
+
+impl FaceIncidencePair {
+    /// The producer-only constructor (R2).
+    #[doc(hidden)]
+    pub const fn new(left: FaceRef, right: FaceRef) -> Self {
+        Self { left, right }
+    }
+
+    /// The first face of the pair.
+    pub const fn left(&self) -> FaceRef {
+        self.left
+    }
+
+    /// The second face of the pair.
+    pub const fn right(&self) -> FaceRef {
+        self.right
+    }
+}
+
+/// The adjudicated intersection cover (P4.1): the domain partition R2 emits
+/// alongside [`Contacts`] and R3/R4 consume. The cover is the completeness
+/// authority — marching is an optimization, never the authority — so it names
+/// every regular leaf (with its chart and clipped sub-geometry), every excluded
+/// leaf (with the witness), and every face-incidence pair, under the
+/// exhaustiveness tier. Fields are private; the constructor is producer-only.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct IntersectionCover {
+    regular: Vec<RegularLeaf>,
+    excluded: Vec<ExcludedLeaf>,
+    face_incidence: Vec<FaceIncidencePair>,
+    tier: ExhaustivenessTier,
+}
+
+impl IntersectionCover {
+    /// The producer-only constructor (R2 `nary_contact`).
+    #[doc(hidden)]
+    pub fn from_parts(
+        regular: Vec<RegularLeaf>,
+        excluded: Vec<ExcludedLeaf>,
+        face_incidence: Vec<FaceIncidencePair>,
+        tier: ExhaustivenessTier,
+    ) -> Self {
+        Self {
+            regular,
+            excluded,
+            face_incidence,
+            tier,
+        }
+    }
+
+    /// The certified regular leaves.
+    pub fn regular(&self) -> &[RegularLeaf] {
+        &self.regular
+    }
+
+    /// The excluded leaves.
+    pub fn excluded(&self) -> &[ExcludedLeaf] {
+        &self.excluded
+    }
+
+    /// The face-incidence pairs.
+    pub fn face_incidence(&self) -> &[FaceIncidencePair] {
+        &self.face_incidence
+    }
+
+    /// The exhaustiveness tier.
+    pub const fn tier(&self) -> ExhaustivenessTier {
+        self.tier
+    }
+
+    /// Whether the cover carries no cells and no incidence pairs.
+    pub fn is_empty(&self) -> bool {
+        self.regular.is_empty() && self.excluded.is_empty() && self.face_incidence.is_empty()
+    }
+}
+
 /// The R2 contact output: every broadphase-overlapping face pair, each with its
-/// certified trace set or its typed unresolved/refused outcome. `LeafSolid`'s
-/// geometry supplies the face boxes the broadphase pairs come from; the digest
-/// identity is no longer the only content. Fields are private and the
-/// constructor is producer-only.
+/// certified trace set or its typed unresolved/refused outcome, together with
+/// the adjudicated [`IntersectionCover`] (the completeness authority R3/R4
+/// consume). `LeafSolid`'s geometry supplies the face boxes the broadphase
+/// pairs come from; the digest identity is no longer the only content. Fields
+/// are private and the constructor is producer-only.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Contacts {
     pairs: Vec<FacePairContact>,
+    cover: IntersectionCover,
 }
 
 impl Contacts {
-    /// The producer-only constructor (R2 `nary_contact`).
+    /// The producer-only constructor (R2 `nary_contact`): the face pairs and
+    /// the adjudicated intersection cover.
+    #[doc(hidden)]
+    pub fn from_parts(pairs: Vec<FacePairContact>, cover: IntersectionCover) -> Self {
+        Self { pairs, cover }
+    }
+
+    /// The producer-only constructor for a pair-only `Contacts` with an empty
+    /// (incomplete) cover; kept for the RZ-29 seam fixtures.
     #[doc(hidden)]
     pub fn from_pairs(pairs: Vec<FacePairContact>) -> Self {
-        Self { pairs }
+        Self {
+            pairs,
+            cover: IntersectionCover::default(),
+        }
+    }
+
+    /// The adjudicated intersection cover (the R2->R3 completeness record).
+    pub fn cover(&self) -> &IntersectionCover {
+        &self.cover
     }
 
     /// The number of certified face pairs.
@@ -807,5 +1166,241 @@ mod tests {
         assert_eq!(realized.provenance().len(), 2);
         // The identity-only constructor stays valid for the observe seam.
         assert!(Realized::from_witness(3).assembled().is_none());
+    }
+}
+
+// RZ-30 amendment 2: the seam-widening obligations as in-crate tests (the
+// geometry constructors are crate-visible, so the seam is exercised where the
+// producers live).
+#[cfg(test)]
+mod seam_tests {
+    use crate::boolean::boolfn::{BoolFn, Expr, Signature};
+    use crate::boolean::checks::{check_contacts, check_fragments, check_split, FragmentError};
+    use crate::boolean::contact::nary_contact;
+    use crate::boolean::nary::{
+        CarrierClass, Contacts, ExcludedLeaf, ExhaustivenessTier, FaceRef, FragmentGeometry,
+        IntersectionCover, LeafBoundary, LeafSolid, RegularChart, RegularLeaf, TraceFailure,
+        UniquenessWitness,
+    };
+    use crate::boolean::nsplit::nary_split;
+    use crate::boolean::select::{nary_select, Fragment, FragmentSignature, Fragments, Signatures};
+    use crate::boolean::FragmentDecision;
+
+    fn tetra_boundary() -> LeafBoundary {
+        LeafBoundary::from_parts(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            vec![
+                (vec![0, 2, 1], vec![CarrierClass::Line; 3]),
+                (vec![0, 1, 3], vec![CarrierClass::Line; 3]),
+                (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
+                (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
+            ],
+        )
+        .expect("the tetrahedron is closed and oriented")
+    }
+
+    fn chart() -> RegularChart {
+        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25).expect("witness");
+        RegularChart::from_parts(0, (0.5, 2.0), witness, Vec::new()).expect("chart")
+    }
+
+    /// A complete cover of the tetrahedron: one whole-face regular leaf per face,
+    /// each carrying the face's authored loop and vertex identity.
+    fn tetra_cover(boundary: &LeafBoundary) -> IntersectionCover {
+        let mut regular = Vec::new();
+        for (face_index, face) in boundary.faces().iter().enumerate() {
+            let mut vertices = Vec::new();
+            let mut ids = Vec::new();
+            for &vertex in face.loop_() {
+                vertices.push(boundary.vertices()[vertex]);
+                ids.push(vertex as u64);
+            }
+            let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
+            regular.push(
+                RegularLeaf::certified(0, face_index as u32, 0, vertices, loops, ids, chart())
+                    .expect("an audited whole-face cell"),
+            );
+        }
+        IntersectionCover::from_parts(
+            regular,
+            Vec::new(),
+            Vec::new(),
+            ExhaustivenessTier::Complete,
+        )
+    }
+
+    fn certified_fragment(
+        leaf: usize,
+        coords: &[[f64; 3]],
+        loop_: &[usize],
+        ids: &[u64],
+    ) -> Fragment {
+        let geometry = FragmentGeometry::from_parts(
+            FaceRef::new(leaf, 0),
+            0,
+            coords.to_vec(),
+            vec![loop_.to_vec()],
+            ids.to_vec(),
+        )
+        .expect("an audited cell geometry");
+        Fragment::certified(Signature::from_bits(&[true]), geometry)
+    }
+
+    #[test]
+    fn r3_materializes_a_complete_cover_and_the_fragments_glue() {
+        let boundary = tetra_boundary();
+        let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
+        let cover = tetra_cover(&boundary);
+        let contacts = Contacts::from_parts(Vec::new(), cover.clone());
+
+        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+        assert_eq!(fragments.len(), 4, "one fragment per authored face");
+        // The cover round-trips R2->R3 with its witnesses intact.
+        assert_eq!(fragments.cover(), Some(&cover));
+        // The four faces of the audited tetrahedron glue.
+        assert_eq!(check_fragments(&fragments), Ok(()));
+        assert_eq!(check_split(&fragments), Ok(()));
+    }
+
+    #[test]
+    fn r3_refuses_an_incomplete_cover() {
+        let leaves = vec![LeafSolid::from_boundary(1, tetra_boundary())];
+        // The default cover is honestly incomplete.
+        let contacts = Contacts::from_parts(Vec::new(), IntersectionCover::default());
+        assert!(nary_split(&leaves, &contacts).is_err());
+    }
+
+    #[test]
+    fn check_fragments_enforces_the_gluing_invariant() {
+        let coords = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        // Two triangles on the shared identity 0/1/2, oppositely oriented:
+        // a closed two-face complex that glues.
+        let good = Fragments::new(vec![
+            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2]),
+            certified_fragment(0, &coords, &[0, 2, 1], &[0, 1, 2]),
+        ]);
+        assert_eq!(check_fragments(&good), Ok(()));
+
+        // The same two triangles with matching orientation: the shared 1-cells
+        // are used twice in the same direction, so the split is not a gluing.
+        let broken = Fragments::new(vec![
+            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2]),
+            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2]),
+        ]);
+        assert!(matches!(
+            check_fragments(&broken),
+            Err(FragmentError::NonGluingEdge { .. })
+        ));
+
+        // A signatures-only fragment carries no geometry: refused.
+        let missing = Fragments::new(vec![Fragment::new(Signature::from_bits(&[true]))]);
+        assert_eq!(
+            check_fragments(&missing),
+            Err(FragmentError::MissingGeometry { fragment: 0 })
+        );
+    }
+
+    #[test]
+    fn r5_consumer_reads_the_widened_fragments_through_the_signature_view() {
+        let geometry = FragmentGeometry::from_parts(
+            FaceRef::new(0, 0),
+            0,
+            vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            vec![vec![0, 1, 2]],
+            vec![0, 1, 2],
+        )
+        .expect("cell");
+        let fragments = Fragments::new(vec![Fragment::certified(
+            Signature::from_bits(&[true]),
+            geometry,
+        )]);
+        let signatures = Signatures::new(vec![FragmentSignature::new(
+            Signature::from_bits(&[true]),
+            Signature::from_bits(&[false]),
+        )]);
+        let f = BoolFn::new(Expr::Or(vec![Expr::Var(0)]));
+        let selected = nary_select(&f, &fragments, &signatures);
+        assert_eq!(
+            selected.get(0),
+            Some(FragmentDecision::Keep { flip: false })
+        );
+    }
+
+    #[test]
+    fn fragment_and_cell_geometry_fields_are_private_and_producer_only() {
+        let select_src = include_str!("select.rs");
+        // The negative probes are built with `concat!` so this test's own
+        // source text does not satisfy the substring it forbids.
+        assert!(
+            !select_src.contains(concat!("pub ", "incident")),
+            "incident is private"
+        );
+        assert!(
+            !select_src.contains(concat!("pub ", "geometry")),
+            "geometry is private"
+        );
+        assert!(
+            select_src.contains("geometry: Option<FragmentGeometry>"),
+            "the geometry field is declared"
+        );
+        assert!(
+            select_src.contains("pub(crate) fn certified"),
+            "the producer-only fragment constructor is crate-visible"
+        );
+
+        let nary_src = include_str!("nary.rs");
+        assert!(
+            !nary_src.contains(concat!("pub ", "vertices")),
+            "vertices is private"
+        );
+        assert!(
+            !nary_src.contains(concat!("pub ", "loops")),
+            "loops is private"
+        );
+        assert!(!nary_src.contains(concat!("pub ", "ids")), "ids is private");
+        assert!(
+            nary_src.contains("pub(crate) fn from_parts"),
+            "the audited cell constructor is crate-visible"
+        );
+        assert!(
+            nary_src.contains("    vertices: Vec<[f64; 3]>,"),
+            "the fragment sub-vertex list is declared private"
+        );
+    }
+
+    #[test]
+    fn cover_excludes_with_witnesses_and_reports_the_tier() {
+        let cover = IntersectionCover::from_parts(
+            Vec::new(),
+            vec![ExcludedLeaf::new(
+                2,
+                5,
+                TraceFailure::new("R2-contact", "spline carrier deferred"),
+            )],
+            Vec::new(),
+            ExhaustivenessTier::Incomplete,
+        );
+        assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
+        let excluded = cover.excluded().first().expect("one excluded leaf");
+        assert_eq!(excluded.leaf(), 2);
+        assert_eq!(excluded.face(), 5);
+        assert_eq!(excluded.witness().stage(), "R2-contact");
+        assert!(!cover.is_empty());
+    }
+
+    /// R2 emits an honest incomplete cover over the analytic tetrahedron and the
+    /// R2 checker accepts it (every pair is a typed `Unresolved`).
+    #[test]
+    fn r2_emits_an_honest_incomplete_cover_for_analytic_leaves() {
+        let leaves = vec![LeafSolid::from_boundary(3, tetra_boundary())];
+        let contacts = nary_contact(&leaves).expect("analytic leaves are accepted");
+        assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Incomplete);
+        assert_eq!(contacts.cover().excluded().len(), 4);
+        assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
     }
 }
