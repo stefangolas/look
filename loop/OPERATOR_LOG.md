@@ -21468,3 +21468,67 @@ dispatcher/heartbeat/watchdog UP; RZ-37 live on slot 4; duplicate RZ-39 on
 slot 6 (do not land). NEXT cycle: adjudicate RZ-37 when FINISHED; watch the
 slot-6 duplicate (row is DONE); carries RZ-50/RZ-42/SURVEY/LP-ADM-2E/BC-090/
 EVID unchanged. Disk 4.7 GiB - trim at the next worker boundary.
+
+## [2026-10-17T21:37Z] operator cycle (single pass)
+
+Board: running 4 (slot 4 RZ-37; slot 5 RZ-43; slot 6 duplicate RZ-39/0001;
+slot 8 RZ-44 WAITING_CARGO) / landed this cycle 0 / dispatched 0 / registry
+flips 0 / new escalations 1 (disk floor breach; carries re-recorded).
+
+Health at sweep (21:28-21:37Z): 11 slots; cargoq ping ok
+(`{"ok":true,"queued":1,"running":true}`); heartbeat exactly one (15356; the
+second regex match was this cycle's own query); watchdog one logical instance
+(launcher 30264 + child 1888, one lock); disk free 3.97 GiB at sweep, 10.14
+GiB at report (<15 floor both times); RAM free 5.0 GiB (>3.0). HEAD 61b24dd4,
+clean of tracked changes except a live main-session edit
+(truck123d/src/realize/leaf/mod.rs) and two logs - not touched.
+MAIN_SESSION_ACTIVE stale by mtime (10/16 13:38) but the main session authored
+d20229e5/61b24dd4 at 17:19-17:21 local and dispatched RZ-43/RZ-44 -> treated
+as active; no merges. AWAY_MODE ON (newest dated grant 2026-09-18 stays
+operative: FULL ADJUDICATION); IN_SESSION_EDITS absent; RUNNER_DISABLED
+present (recorded, not modified).
+
+Actions:
+1. LAND (step 2): **none landable**. Slot 3 RZ-50 RESULT status done but the
+   done-when 40-row census is NOT RUN and the R4 stop clause is recorded -
+   verification bar not met; slot 10 SURVEY-SEAM-EVIDENCE status DONE but the
+   SURVEY.json deliverable home collides with landed RZ-34 98af3461 (human
+   must choose the home); slot 1 LP-ADM-2E status done but owner-SUSPENDED
+   (checks never ran, cac34831 not in HEAD); slot 0 BC-090 spec_gap; slot 2
+   RZ-42 SPEC_GAP (empty write_allow); slot 7 RZ-32 already in HEAD
+   (6e44a5ea ancestor, registry DONE); slot 9 LP-L3 already in HEAD
+   (191093a5 ancestor, registry DONE). No merge performed.
+2. UNBLOCK (step 3): **none**. Slots 4/5/6/8 are live and progressing (events
+   all <=2.1 min old at sweep; slot 6 is the known REDUNDANT duplicate RZ-39
+   attempt - row DONE/landed d0264d02, do not land). Slots 7/9 last events are
+   completion messages from already-landed packets (terminal residues, no
+   QUESTION, registry DONE) - correctly left alone. No APIError 402.
+3. REGISTRY (step 4): check_registry **720 good / 0 bad** (721 rows / 720
+   unique ids; pre-existing duplicate row LP-SEED-DIAG-3 is not flagged bad).
+   Statuses **610 DONE / 11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22
+   SUPERSEDED / 4 WITHDRAWN**. **0 BLOCKED->READY flips**: every BLOCKED row
+   carries a documented non-dependency hold (OWNER_BLOCKED BG-AUD-FIX-004;
+   owner-CANCELLED BG-CK-SPLINE-CENSUS; adjudicated re-sequencing
+   DEF-SPINEFRAME-GRAZE and DEF-TESS-ANALYTIC-SEAM; human-gated DEF-SEEDRAY-B;
+   RDEF-M4/M5 owner-decision inputs; LP-DIAG-2 scheduled in LP-S1's sweep;
+   TTC-*-VENDOR BOOKED-BLOCKED). gen_packet --check (path form) on BC-090 /
+   SURVEY-SEAM-EVIDENCE / RZ-42 / RZ-50 / RZ-37 / RZ-43 / RZ-44: all checked
+   claims hold (WARNs are missing-path notes only); packet_lint clean on all
+   seven. EVID-1/2/3/4 packet .md are MISSING (anchor check cannot run; EVID-4
+   blocked on EVID-1) - authoring outside the MAY list, carried.
+4. DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` -> **0
+   dispatched** (`slots: 11 (2 running, 1 free)`; EVID-1/2/3 ANCHOR CHECK
+   FAILED on the missing .md; EVID-4 blocked on EVID-1; remaining READY rows
+   slot-assigned/dependency-blocked). No warm-build failures (no exit 101 /
+   0xc0000409).
+5. STATE (step 6): inserted the [operator 2026-10-17T21:37Z] volatile block
+   above the 21:10Z block; traps/history untouched.
+6. REPORT (step 7): this entry; 1 new escalation (disk floor) + the carries
+   line. Commit: STATE/LOG/ESCALATIONS only (no other files staged; the live
+   main-session edit in loft/mod.rs was deliberately left alone).
+
+Leaving: HEAD 61b24dd4 (+ this bookkeeping commit) on integration/kernel-bg;
+dispatcher/heartbeat/watchdog UP; RZ-37 live slot 4, RZ-43 live slot 5, RZ-44
+live slot 8, duplicate RZ-39 live slot 6 (do not land). NEXT cycle: adjudicate
+RZ-37/RZ-43/RZ-44 when FINISHED; carries RZ-50/RZ-42/SURVEY/LP-ADM-2E/BC-090/
+EVID unchanged. Disk note: trimmed nowhere (live workers), 10.1 GiB at report.

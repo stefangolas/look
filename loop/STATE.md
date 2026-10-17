@@ -121,6 +121,53 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T21:37Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **61b24dd4** on integration/kernel-bg (this cycle's
+bookkeeping commit follows). This cycle: **0 landings, 0 dispatches, 0
+registry flips**. cargoq ping ok (`{"ok":true,"queued":1,"running":true}`);
+heartbeat exactly one (pid 15356; the second regex match is this cycle's query
+process); watchdog UP as ONE logical instance (launcher 30264 + child 1888, one
+lock). **Disk free 10.14 GiB at report (3.97 GiB at the 21:28Z sweep; floor
+15 - still a breach, recovering as workers' cargo jobs release temp), RAM free
+5.0 GiB (>3.0 floor).** MAIN_SESSION_ACTIVE stale by mtime (10/16 13:38) but
+the main session authored d20229e5/61b24dd4 at 17:19-17:21 local and
+dispatched RZ-43/RZ-44 - treated as active; no merges. AWAY_MODE ON (newest
+dated grant 2026-09-18 stays operative: FULL ADJUDICATION); IN_SESSION_EDITS
+absent; RUNNER_DISABLED present - recorded, not modified.
+
+Board: **4 live workers** - slot 4 RZ-37 (pid 23704), slot 5 RZ-43 (pid 29084,
+base 61b24dd4), slot 6 duplicate RZ-39/0001 (pid 33404 - row DONE/landed
+d0264d02; its commit is REDUNDANT, do not land), slot 8 RZ-44 (pid 5288,
+WAITING_CARGO). **FINISHED**: 0 BC-090 spec_gap; 1 LP-ADM-2E done-but-
+SUSPENDED; 2 RZ-42 SPEC_GAP; 3 RZ-50 done-unlanded; 10 SURVEY-SEAM-EVIDENCE
+DONE-unlanded; 7 RZ-32 (6e44a5ea in HEAD); 9 LP-L3 (191093a5 in HEAD).
+
+**Where we are:** nothing new became landable; the carried set was re-verified
+and is unchanged: **RZ-50** (slot 3) done-unlanded (done-when census NOT RUN +
+R4 stop clause), **RZ-42** SPEC_GAP (empty write_allow), **SURVEY-SEAM-
+EVIDENCE** DONE-unlanded (SURVEY.json home collides with landed RZ-34
+98af3461), **LP-ADM-2E** SUSPENDED (checks never ran; cac34831 not in HEAD),
+**BC-090** spec_gap, EVID-1/2/3 READY with missing packet .md (EVID-4 blocked
+on EVID-1). RZ-43/RZ-44 (authored d20229e5; needs RZ-39/RZ-38 both landed) are
+live in slots 5/8 - leave them. check_registry **720 good / 0 bad**; statuses
+**610 DONE / 11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED /
+4 WITHDRAWN**; **0 BLOCKED->READY flips** (all 12 BLOCKED rows carry
+documented holds: OWNER_BLOCKED, owner-CANCELLED census, adjudicated
+re-sequencing, human-gated DEF-SEEDRAY-B, RDEF owner decisions, LP-DIAG-2
+scheduled-in-sweep, TTC BOOKED-BLOCKED). gen_packet --check (path form) on
+BC-090/SURVEY-SEAM-EVIDENCE/RZ-42/RZ-50/RZ-37/RZ-43/RZ-44: checked claims
+hold (WARNs are missing-path notes only; RZ-37/42/43/44 and SURVEY have no
+runnable anchors -> unchecked, not failed); packet_lint clean on all seven.
+dispatch_ready -> **0 dispatched** (`slots: 11 (2 running, 1 free)`;
+EVID-1/2/3 ANCHOR CHECK FAILED on the missing .md; EVID-4 blocked on EVID-1;
+remaining READY rows slot-assigned/dependency-blocked); no warm-build failures.
+
+**Next:** RZ-37 (slot 4), RZ-43 (slot 5), RZ-44 (slot 8) are live - adjudicate
+each RESULT when FINISHED; the slot-6 duplicate RZ-39 must NOT be landed.
+Carries RZ-50/RZ-42/SURVEY/LP-ADM-2E/BC-090/EVID unchanged. Disk is still under
+the 15 GiB floor - trim at the next worker boundary.
+
 ## [operator 2026-10-17T21:10Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **929b0d07** on integration/kernel-bg (this cycle's
