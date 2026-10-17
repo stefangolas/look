@@ -121,6 +121,50 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T16:03Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **d78a6dcc** on integration/kernel-bg (the 15:34Z
+operator bookkeeping commit; no landing this cycle; this cycle's bookkeeping
+commit follows). Dispatcher/cargoq ping ok
+(`{"ok":true,"queued":1,"running":true}` at sweep; the running job is a slot
+worker's cargo). Heartbeat exactly one (pid 15356); watchdog UP (30264/1888,
+one lock). Disk free **20.2 GiB (>15 floor)** / RAM free **2.6 GiB (<3.0
+floor - two live workers' cargo + desktop headroom; recorded, not acted on)**.
+MAIN_SESSION_ACTIVE stale by mtime (~22.4 h) BUT the main session authored
+7223269a at 11:13 local and dispatched RZ-38 at 11:19 - treated as active; no
+extra actions. AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent;
+RUNNER_DISABLED sentinel present (10/17 01:25 local) - recorded, not modified.
+Board: **2 live workers** (slot 4 = RZ-36, pid 13656 -> opencode 19320, just
+completed a `cargo test --profile quick -p truck123d --lib realize::leaf` step
+and is in the next; slot 5 = RZ-38, pid 23944 -> opencode 14448, just completed
+`cargo fmt --all -- --check` (fmt_exit=0) and is in the next; neither has filed
+a wt/RESULT.json - slot_status's RESULT.json/outcome=stopped fields for slots
+4/5 are stale attempt residue); 5 FINISHED (slots 0/1/2/3/10) + slot 7
+DEAD?-with-landed-RESULT; slots 6/8/9 IDLE terminal residues.
+
+**Where we are:** 0 landings, 0 dispatches, 0 registry flips. Ancestry
+re-verified at HEAD d78a6dcc: only **93b34587** (BC-090) and **cac34831**
+(LP-ADM-2E) are not ancestors; 5debe943/df223a8b/6e44a5ea/ed6484f5 all are
+(RZ-40c/LP-L3 landed per registry notes). Carries unchanged: **RZ-36** (slot 4)
+live - leave it; **RZ-38** (slot 5) live - leave it; **RZ-50** (slot 3)
+done-unlanded (Done-when 40-row census NOT RUN + R4 Stop clause; wt preserved, 3
+uncommitted files, branch packet/RZ-50 at base df223a8b); **RZ-42** (slot 2)
+SPEC_GAP (write_allow empty, target files unnamed); **SURVEY-SEAM-EVIDENCE**
+(slot 10) DONE-unlanded (deliverable-home collision with RZ-34's landed
+SURVEY.json 98af3461; human must choose the home); **LP-ADM-2E** (slot 1)
+done-but-SUSPENDED by owner ruling (checks never ran; cac34831 not in HEAD);
+**BC-090** (slot 0) spec_gap; slots 6/7/9 already in HEAD (RZ-40c, RZ-32,
+LP-L3). check_registry **717 good / 0 bad**; statuses 607 DONE / 11 READY / 12
+BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4 WITHDRAWN; 0
+BLOCKED->READY flips (every BLOCKED row carries a documented hold:
+OWNER_BLOCKED BG-AUD-FIX-004; owner-CANCELLED BG-CK-SPLINE-CENSUS;
+superseded-by-DONE-R2 DEF-TESS-ANALYTIC-SEAM / DEF-SPINEFRAME-GRAZE;
+human-gated DEF-SEEDRAY-B; RDEF-M4/M5 owner decisions; LP-DIAG-2 scheduled in
+another sweep; TTC-*-VENDOR BOOKED-BLOCKED). dispatch_ready -> **0 dispatched**
+(`workers now ~1/4`; 3 free); EVID-1/2/3 ANCHOR CHECK FAILED on the missing
+packet .md; RZ-37 blocked on RZ-36; RZ-42/RZ-50 claims still held; no
+warm-build failures (no exit 101 / 0xc0000409).
+
 ## [operator 2026-10-17T15:34Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **7223269a** on integration/kernel-bg (main session's
