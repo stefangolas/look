@@ -2272,3 +2272,26 @@ CENSUS RE-RUN RESULT (head ad4dcb32, the RZ-22d+RZ-29 pair):
   (exact reparameterization is not D9-forbidden resampling) - owner to pick.
   The census is doing its job: the gap moved from "Loft NotBuilt" to two named,
   typed certificates.
+
+## [main 2026-10-16T~21:4xZ] RZ-30 SPEC_GAP-2 adjudicated + re-dispatched; slot_guard gate fixed
+
+- RZ-30 attempt 1 STOPPED honestly (SPEC_GAP-2, QUESTION.md filed to
+  loop/results/RZ-30-SPEC_GAP-2-question.md): the RZ-23 R5 seam (Fragments/
+  Signatures) is signature-only - R3/R4/R6 cannot carry geometry; fix outside
+  write_allow. Worker also correctly deferred H1 to RZ-40 (seam carries a
+  CarrierClass tag only; spline faces refuse before any tracer runs).
+- Adjudicated (orchestrator, design lane): R5 seam widened (Fragment gains
+  certified sub-loops + (leaf,face) provenance + 1-cell adjacency; signatures
+  view preserved for R5) + IntersectionCover record on R2->R3 (the P4.1 theory
+  anchor - the cover is the completeness authority). H1 deferral accepted.
+  Amendment 2 in the packet (0fccb548); write_allow gains select.rs + nary.rs;
+  realize.yaml R3/R4 seams updated (363c37a8). Re-dispatched fresh (no work
+  existed to resume - tree was clean stubs).
+- **GATE FIX (f7a471ff):** slot_guard.pid_alive used OpenProcess-succeeded as
+  liveness; a terminated-but-handle-referenced process answers OpenProcess
+  forever, so RZ-30's finished slot stayed fenced ~4h (worker-cmd 9012 killed,
+  but the opencode agent child + job-object handles kept the pid "alive").
+  Fixed with GetExitCodeProcess != STILL_ACTIVE; watched False/False/True on
+  dead-referenced/nonsense/live. Also killed the zombie agents (28716, 11100)
+  whose open events.jsonl handles blocked the slot reset (PermissionError).
+- Machine: disk 22.7 GiB, RAM 3.2 GiB. Census complete + committed (faefbf4d).
