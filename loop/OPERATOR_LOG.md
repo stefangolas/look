@@ -20877,3 +20877,19 @@ Actions:
 
 Board: running 3 / landed this cycle 1 (RZ-34) / dispatched 0 / registry flips 1 / new escalations 3.
 Leaving: HEAD = landing/bookkeeping commit on integration/kernel-bg; cargoq/heartbeat/watchdog UP; 3 live workers. NEXT cycle: land RZ-40c after scoped checks (branch intact); land RZ-40a/b on FINISHED; dispatch RZ-35; watch slot 3.
+
+## [2026-10-17T05:53Z] operator cycle (single pass)
+
+Board: running 2 (slot 3 RZ-33, slot 5 RZ-40b); finished-unlanded 2 (slot 2 RZ-40a, slot 6 RZ-40c); landed this cycle 0; dispatched 0; registry flips 0; new escalations 2.
+Health: heartbeat exactly one (pid 15356); watchdog UP (30264/1888); cargoq UP idle (queued 0, running false); disk 7.75 GiB (BELOW 15 floor; 10.5 at sweep), RAM 2.6 GiB (BELOW 3.0 floor). AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE stale by design; loop/RUNNER_DISABLED present (empty).
+
+Actions:
+1. LAND (step 2): 0 landings. RZ-40a (slot 2, RESULT status done, worker da0eeb49) and RZ-40c (slot 6, RESULT status done, worker ed6484f5) are both unmerged and byte-identical to merged HEAD on vendor/truck (`git diff 619f6a79..HEAD -- vendor/truck` empty). RZ-40a: `cargo check --profile quick -p truck-shapeops --tests --locked` at the slot-2 tree exited 0 (1m04, full rebuild), but the named `cargo test --profile quick -p truck-shapeops --lib carrier --locked` failed twice with exit 101 - cargo could not write/parse target `.fingerprint` dep-info paths (os error 3 / os error 2) after a FULL rebuild each time; the slot's target dir is being wiped between invocations (FINISHED-slot trim). Environmental, not a test verdict; NOT landed. RZ-40c checks not attempted after the same condition reproduced (same crate target). BC-090 spec_gap, LP-ADM-2E SUSPENDED, SURVEY-SEAM-EVIDENCE adjudication all carried.
+2. UNBLOCK (step 3): none. Slot 3 RZ-33 worker (cmd 8584 / opencode 20224) is alive with events silent since 01:35:33; cargoq idle and no cargoq-wait lease, but the process tree is alive - left alone (no-restart rule) and re-escalated as a watch item. Slot 7 DEAD? holds already-merged RZ-32; slots 8/9 stale terminal residues; nothing reset or killed.
+3. REGISTRY (step 4): check_registry 714 good / 0 bad; 0 BLOCKED->READY flips (needs-met BLOCKED rows carry documented owner holds); no anchor re-measure, no lint fix.
+4. DISPATCH (step 5): dispatch_ready --max-workers=4 -> "dispatched 0; workers now ~2/4"; EVID-1/2/3 ANCHOR CHECK FAILED (packet .md missing); EVID-4 blocked on EVID-1. No warm-build failures from the dispatcher.
+5. STATE (step 6): inserted the [operator 2026-10-17T05:53Z] volatile block above the 05:25Z block; traps/history untouched.
+6. REPORT (step 7): this entry + escalation lines; commit only loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+
+Board: running 2 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 2.
+Leaving: HEAD = bookkeeping commit on integration/kernel-bg; cargoq/heartbeat/watchdog UP; 2 live workers (slot 3 RZ-33 silent, slot 5 RZ-40b active). NEXT cycle: re-run the two scoped checks when the target dirs are stable and floors recover; land RZ-40a then RZ-40c; land RZ-40b on FINISHED; dispatch RZ-35.

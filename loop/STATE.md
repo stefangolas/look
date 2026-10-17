@@ -121,6 +121,37 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T05:53Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD = this bookkeeping commit on integration/kernel-bg (parent 6e6b1d35;
+no landing this cycle). cargoq UP and idle at cycle end (ping ok, queued 0, running false).
+Heartbeat exactly one (pid 15356); watchdog UP (30264/1888). Disk free **7.75 GiB (BELOW the
+15 GiB floor**; fell from 10.5 GiB during the cycle) / RAM free **2.6 GiB (BELOW the 3.0 GiB
+floor**; slot-5 worker resident). MAIN_SESSION_ACTIVE stale by design (2026-10-16 13:38);
+AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES (newest directive 2026-10-11 ~09:15);
+loop/IN_SESSION_EDITS absent; loop/RUNNER_DISABLED present (empty).
+
+**Where we are:** 0 landings. RZ-40a (slot 2, worker da0eeb49, RESULT status done) and RZ-40c
+(slot 6, worker ed6484f5, RESULT status done) are FINISHED; `git diff 619f6a79..HEAD --
+vendor/truck` is empty (byte-identical to merged HEAD), but NEITHER is landed: the scoped
+`cargo check --profile quick -p truck-shapeops --tests --locked` at the RZ-40a tree exited 0 and
+then `cargo test --profile quick -p truck-shapeops --lib carrier --locked` died twice with exit
+101 on missing target `.fingerprint` dep-info paths (os error 3) after a FULL rebuild both times
+- the slot-2 target dir is being wiped between invocations. Environment failure, not a test
+failure; the verification bar is unchanged. Live: slot 3 RZ-33 (opencode pid 20224 alive, events
+silent since 01:35:33, cargoq idle - watch, not killed), slot 5 RZ-40b (fresh events, actively
+editing carrier_bspline.rs). Slots 0/1/4/7/8/9/10 carried.
+- **Carries unchanged:** BC-090 spec_gap (slot 0); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10,
+  deliverable-home adjudication); LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling);
+  EVID-1/2/3 READY with missing packet .md (dispatch_ready refused again); slot 8
+  LP-MONO-BUDGET-1 cleanup (do not redispatch).
+- **Registry:** check_registry 714 good / 0 bad; 0 BLOCKED->READY flips; 0 PACKETS flips.
+- **Dispatch:** dispatch_ready --max-workers=4 -> "dispatched 0; workers ~2/4"; EVID-1/2/3 still
+  anchor-check-failed on the missing .md; EVID-4 blocked on EVID-1.
+- **Next:** when the disk/RAM floors recover, run the two scoped checks (carrier + carrier_sweep)
+  and land RZ-40a then RZ-40c (order-independent; disjoint files), then RZ-40b; dispatch RZ-35
+  after the slot-4 lease clears.
+
 ## [operator 2026-10-17T05:25Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD = this bookkeeping commit on integration/kernel-bg (RZ-34 merged
