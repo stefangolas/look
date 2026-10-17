@@ -121,6 +121,31 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T11:19Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **93889734** on integration/kernel-bg (unchanged; no landing this
+cycle; this cycle's bookkeeping commit follows). Dispatcher/cargoq ping ok (`{"ok":true,
+"queued":0,"running":false}` at sweep and at end; no jobs); heartbeat exactly one (pid 15356);
+watchdog UP (30264/1888, one lock); disk free **31.26 GiB (>15 floor)** / RAM free **4.82 GiB
+(>3.0)**. MAIN_SESSION_ACTIVE stale (1,461 min; runner guard proceeded); AWAY_MODE ON, FULL
+ADJUDICATION; IN_SESSION_EDITS absent. No live workers (all slot pids dead; slot 7's pid 11388 is
+sihost).
+
+**Where we are:** 0 landings, 0 dispatches, 0 registry flips. All FINISHED slots are the known
+escalations/carries and nothing new became landable: **RZ-50** (slot 3) done-unlanded - census not
+run + R4 Stop-clause finding (worktree preserved, branch packet/RZ-50 at base df223a8b,
+uncommitted); **RZ-42** (slot 2) SPEC_GAP pending a write_allow amendment; **SURVEY-SEAM-EVIDENCE**
+(slot 10) DONE with deliverable-home ambiguity; **LP-ADM-2E** (slot 1) done-but-SUSPENDED (owner
+ruling, checks never ran); **BC-090** (slot 0) spec_gap; slot 4 stale RZ-30 artifact; slots
+5/6/7/9 landed/terminal (RZ-40a/b/c, RZ-32, RZ-35 in HEAD); slot 8 WITHDRAWN. check_registry 714
+good / 0 bad; 607 DONE / 8 READY / 12 BLOCKED (all 12 needs-met BLOCKED rows carry documented
+owner/design holds -> 0 flips); gen_packet --check on BC-090 / SURVEY / RZ-42 / RZ-50: all checked
+claims hold (WARNs are missing-path notes only). Dispatch 0: EVID-1/2/3 packet .md missing (anchor
+check cannot run), EVID-4 blocked on EVID-1; RZ-42/RZ-50 claims still held. No warm-build failures.
+**Next:** RZ-50 awaits the orchestrator decision (census-and-record vs explicitly accepted R4
+frontier) - START FROM loop/slots/3/wt/RESULT.json + loop/packets/RZ-50.md; RZ-42 needs a
+write_allow amendment; EVID packet .md authoring remains with the orchestrator.
+
 ## [operator 2026-10-17T10:55Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **80b70641** on integration/kernel-bg (unchanged; no landing this
