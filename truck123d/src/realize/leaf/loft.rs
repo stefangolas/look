@@ -1111,6 +1111,29 @@ mod tests {
     }
 
     #[test]
+    fn a_cyclic_seam_origin_refuses_not_reindexed() {
+        let first = square(0.0, 2.0);
+        let second = square(1.0, 2.0);
+        let mut rotated = second[1..].to_vec();
+        rotated.push(second[0].clone());
+        let spec = SolidSpec::Loft {
+            sections: vec![first, rotated],
+            closed: false,
+        };
+        match build(&spec) {
+            Err(Cause::Local { kind, evidence, .. }) => {
+                assert_eq!(kind, RefusalKind::ProfileCorrespondenceMismatch);
+                let predicate = evidence.predicate.unwrap_or_default();
+                assert!(
+                    predicate.contains("SeamReconciliationRequired"),
+                    "typed seam-origin refusal: {predicate}"
+                );
+            }
+            other => panic!("a cyclic seam-origin shift must refuse: {other:?}"),
+        }
+    }
+
+    #[test]
     fn an_open_section_is_ring_closed_by_the_authored_chord() {
         // The recorded edges of the RZ-00 open sheet do not chain; the authored
         // ring closure is the straight floor chord (D5), never a resample.
