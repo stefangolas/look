@@ -309,22 +309,25 @@ pub(crate) fn profile_ring(edges: &[ProfileEdge]) -> ProfileRing {
             continue;
         }
         let mut reversed = false;
+        let mut joins_previous = false;
         if let Some(previous_end) = end {
-            if run.first() != Some(&previous_end) {
-                if run.last() == Some(&previous_end) {
-                    run.reverse();
-                    reversed = true;
-                } else {
-                    chained = false;
-                }
+            if run.first() == Some(&previous_end) {
+                joins_previous = true;
+            } else if run.last() == Some(&previous_end) {
+                run.reverse();
+                reversed = true;
+                joins_previous = true;
+            } else {
+                chained = false;
             }
         }
         if first.is_none() {
             first = run.first().copied();
         }
         for (i, p) in run.iter().enumerate() {
-            // The seam point is the same ring vertex, not an appended copy.
-            if i == 0 && pts.last() == Some(p) {
+            // The seam point is the same ring vertex, not an appended copy:
+            // the chaining relation (not a coordinate search) is the identity.
+            if i == 0 && joins_previous {
                 continue;
             }
             pts.push(*p);
