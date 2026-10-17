@@ -3559,3 +3559,11 @@ The fixed 6-12 GB pagefile decision has been pending with the owner for
 days; the machine now loses worker-hours to admission HOLDs and headroom
 refusals daily. Recommend raising the pagefile (or closing desktop apps
 during build windows).
+
+OWNER DECISION 2026-10-17 (closes the pagefile item): the paging file stays
+as-is. The owner directs that the RAM/headroom constraints (3.0 GiB cargoq
+admission floor, ~2-worker batches, occasional HOLDs and os-error-1455 class
+toolchain pressure) are ACCEPTED operating conditions, not defects to fix.
+Do not re-escalate the pagefile in future sessions; treat floor breaches as
+normal cycle behavior (HOLD, retry, continue). The os-error-1455 incidents
+recorded earlier are noted as evidence, closed by this decision.
