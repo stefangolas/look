@@ -2295,3 +2295,23 @@ CENSUS RE-RUN RESULT (head ad4dcb32, the RZ-22d+RZ-29 pair):
   dead-referenced/nonsense/live. Also killed the zombie agents (28716, 11100)
   whose open events.jsonl handles blocked the slot reset (PermissionError).
 - Machine: disk 22.7 GiB, RAM 3.2 GiB. Census complete + committed (faefbf4d).
+
+## [main 2026-10-16T~22:0xZ] machine restart recovery
+
+Owner restarted the computer (~6 min uptime at pickup). All loop processes
+died; files survived. Recovery executed:
+- cargoq server restarted (WMI pid 5632, ping ok); watchdog restarted (WMI
+  pid 30264). Operator stays OFF (owner directive).
+- RZ-30 attempt 2 died mid-run with ~950 lines UNCOMMITTED across the widened
+  write set (nary.rs +593, checks/contact/nsplit/select) - the seam widening +
+  IntersectionCover + stage bodies in flight. WIP committed verbatim as
+  b8931c3e on packet/RZ-30 in the worker's name; --resume-interrupted
+  dispatched (session ses_eb87ec13..., pid 8212). Determinism of the recovery:
+  the worker continues its own code, gates run at its finish.
+- Machine: disk 23.9 GiB (restart cleared the incremental regrowth entirely -
+  the restart is itself the janitor); **RAM 1.5 GiB free - BELOW the 3.0 cargoq
+  admission floor** (desktop apps: chrome/steam/dropbox). New cargo jobs will
+  HOLD until RAM frees; the resumed worker is in its authoring phase so this
+  is not yet blocking, but the owner should know the headroom situation.
+- Slot 3 residue: RZ-22d landed; slot IDLE - free for dispatch (RZ-33 is its
+  natural next occupant once its needs are met).
