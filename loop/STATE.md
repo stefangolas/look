@@ -121,6 +121,61 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T15:34Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **7223269a** on integration/kernel-bg (main session's
+11:13-local "RZ-37 + RZ-38 authored and READY" commit; no landing this cycle;
+this cycle's bookkeeping commit follows). Dispatcher/cargoq ping ok
+(`{"ok":true,"queued":1,"running":true}` at sweep and end - the running job is a
+slot worker's cargo). Heartbeat exactly one (pid 15356); watchdog UP
+(30264/1888, one lock). Disk free **20.5 GiB (>15 floor)** / RAM free
+**2.4 GiB (<3.0 floor - two live workers' cargo + desktop headroom; recorded,
+not acted on)**. MAIN_SESSION_ACTIVE stale by mtime (~22 h) BUT the main session
+authored 7223269a at 11:13 local and dispatched RZ-38 at 11:19 - treated as
+active; no extra actions. AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS
+absent; RUNNER_DISABLED sentinel present (10/17 01:25 local) - recorded, not
+modified. Board: **2 live workers** (slot 4 = RZ-36, pid 13656 -> opencode
+19320; slot 5 = RZ-38, pid 23944 -> opencode 14448, editing
+vendor/truck/truck-shapeops/src/boolean/nclassify.rs at sweep; both events
+<=2.4 min old and neither has filed a wt/RESULT.json - slot_status's
+RESULT.json/outcome=stopped fields for slots 4/5 are stale attempt residue);
+5 FINISHED (slots 0/1/2/3/10) + slot 7 DEAD?-with-landed-RESULT; slots 6/8/9
+IDLE terminal residues.
+
+**Where we are:** 0 landings, 0 dispatches, 0 registry flips. Ancestry
+re-verified at HEAD 7223269a: only **93b34587** (BC-090) and **cac34831**
+(LP-ADM-2E) are not ancestors;
+5debe943/df223a8b/6e44a5ea/4da2c7ab/7bb1f75d/ed6484f5/77637e3a/160c62ba/
+da9d6f23/da0eeb49/6c2a5c4d/f7d6d1e/5552164f/2c368ba6 all are. Carries
+unchanged: **RZ-36** (slot 4) live - leave it; **RZ-38** (slot 5) live - leave
+it; **RZ-50** (slot 3) done-unlanded (Done-when 40-row census NOT RUN + R4 Stop
+clause; wt preserved, 3 uncommitted files, branch packet/RZ-50 at base
+df223a8b); **RZ-42** (slot 2) SPEC_GAP (write_allow empty, target files
+unnamed); **SURVEY-SEAM-EVIDENCE** (slot 10) DONE-unlanded (deliverable-home
+collision with RZ-34's landed SURVEY.json 98af3461; human must choose the home);
+**LP-ADM-2E** (slot 1) done-but-SUSPENDED by owner ruling (checks never ran;
+cac34831 not in HEAD); **BC-090** (slot 0) spec_gap; slots 6/7/9 already in HEAD
+(RZ-40c, RZ-32, LP-L3). check_registry **717 good / 0 bad**; statuses 607 DONE /
+11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4 WITHDRAWN;
+0 BLOCKED->READY flips (every BLOCKED row carries a documented hold:
+OWNER_BLOCKED BG-AUD-FIX-004; owner-CANCELLED BG-CK-SPLINE-CENSUS;
+superseded-by-DONE-R2 DEF-TESS-ANALYTIC-SEAM / DEF-SPINEFRAME-GRAZE;
+human-gated DEF-SEEDRAY-B; RDEF-M4/M5 owner decisions; LP-DIAG-2 scheduled in
+another sweep; TTC-*-VENDOR BOOKED-BLOCKED). gen_packet --check + packet_lint on
+the new **RZ-37**: no runnable anchors (unchecked, not failed), lint clean;
+EVID-1/2/3/4 packet .md files are MISSING (anchor check cannot run; EVID-4
+blocked on EVID-1). dispatch_ready -> **0 dispatched** (`workers now ~1/4`; 3
+free); EVID-1/2/3 ANCHOR CHECK FAILED on the missing .md; RZ-37 blocked on
+RZ-36; RZ-42/RZ-50 claims still held; no warm-build failures (no exit 101 /
+0xc0000409).
+
+**Next:** (1) RZ-36 and RZ-38 are live in slots 4/5 - adjudicate each RESULT when
+FINISHED (RZ-37 dispatches only after RZ-36 lands); (2) RZ-50 awaits the
+orchestrator decision (census-and-record vs explicitly accepted R4 frontier) -
+START FROM loop/slots/3/wt/RESULT.json + loop/packets/RZ-50.md; (3) RZ-42 needs
+a write_allow amendment; (4) SURVEY needs a human-chosen deliverable home;
+(5) EVID packet .md authoring remains with the orchestrator.
+
 ## [operator 2026-10-17T15:11Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **2c368ba6** on integration/kernel-bg (main-session
