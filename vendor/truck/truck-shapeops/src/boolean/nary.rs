@@ -14,8 +14,10 @@
 //! seam BY VALUE (no borrow of a producer's interior):
 //!
 //! * [`LeafSolid`] (R1's output) carries the identity digest *and* the
-//!   [`LeafBoundary`] R1 authored - the vertices and face loops R2's broadphase
-//!   and R3's split consume.
+//!   [`LeafBoundary`] R1 authored - the vertices, face loops and, when the
+//!   recipe data determines it, the [`RationalNet`] control net R2's carrier
+//!   evaluates. The polygon loop stays the cover's partition geometry; the net
+//!   rides beside it as Carrier data (RZ-39).
 //! * [`Contacts`] (R2's output) carries the broadphase-overlapping face pairs,
 //!   each with its certified [`RegularChart`] trace set or its typed
 //!   [`PairOutcome`] unresolved/refused exhaustiveness tier. The
@@ -128,14 +130,155 @@ pub enum CarrierClass {
     Spline,
 }
 
-/// One certified boundary face of a leaf: its outward-ordered vertex loop and
-/// the carrier class of each loop edge (edge `i` runs from `loop_[i]` to
-/// `loop_[i + 1]`). Two faces that share an authored edge share its vertices;
-/// identity is by vertex index (D7), never a coordinate tolerance.
+/// One authored rational tensor-product patch: the control net the carrier
+/// evaluates, riding beside the polygon boundary as data (RZ-39).
+///
+/// The net is a single clamped Bezier span so the certified carrier can restrict
+/// and enclose it exactly. `points` and `weights` are ordered
+/// `i + (degree_u + 1) * j` (the `u` index varies fastest); `loop_uv` records
+/// the parameter value of each loop vertex, in loop order, so the control net
+/// and the partition polygon name the same authored patch. The fields are
+/// private and [`RationalNet::from_parts`] is the producer-only constructor: a
+/// net whose degrees, knots, control net and parameterization mapping do not
+/// agree cannot be minted.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RationalNet {
+    degree_u: usize,
+    degree_v: usize,
+    knots_u: Vec<f64>,
+    knots_v: Vec<f64>,
+    points: Vec<[f64; 3]>,
+    weights: Vec<f64>,
+    loop_uv: Vec<[f64; 2]>,
+}
+
+impl RationalNet {
+    /// The producer-only constructor (R1's authored patch). Returns `None`
+    /// unless the net is a well-formed single-span rational Bezier patch:
+    /// the control/weight lists match `(degree_u + 1) * (degree_v + 1)`, the
+    /// knot vectors are clamped and non-decreasing, all coordinates are finite,
+    /// the weights are not identically zero, and every loop parameter is a
+    /// finite point of `[0, 1]^2`.
+    #[doc(hidden)]
+    pub fn from_parts(
+        degree_u: usize,
+        degree_v: usize,
+        knots_u: Vec<f64>,
+        knots_v: Vec<f64>,
+        points: Vec<[f64; 3]>,
+        weights: Vec<f64>,
+        loop_uv: Vec<[f64; 2]>,
+    ) -> Option<Self> {
+        let expected = (degree_u + 1).checked_mul(degree_v + 1)?;
+        if points.len() != expected
+            || weights.len() != expected
+            || knots_u.len() != expected_u_knots(degree_u)
+            || knots_v.len() != expected_u_knots(degree_v)
+            || !clamped_knots(&knots_u, degree_u)
+            || !clamped_knots(&knots_v, degree_v)
+        {
+            return None;
+        }
+        if points
+            .iter()
+            .flat_map(|point| point.iter())
+            .any(|coordinate| !coordinate.is_finite())
+            || weights.iter().any(|weight| !weight.is_finite())
+            || weights.iter().all(|weight| *weight == 0.0)
+        {
+            return None;
+        }
+        if loop_uv.is_empty()
+            || loop_uv
+                .iter()
+                .flat_map(|uv| uv.iter())
+                .any(|coordinate| !coordinate.is_finite() || !(0.0..=1.0).contains(coordinate))
+        {
+            return None;
+        }
+        Some(Self {
+            degree_u,
+            degree_v,
+            knots_u,
+            knots_v,
+            points,
+            weights,
+            loop_uv,
+        })
+    }
+
+    /// The patch degrees `(u, v)`.
+    pub const fn degrees(&self) -> (usize, usize) {
+        (self.degree_u, self.degree_v)
+    }
+
+    /// The `u` knot vector (one clamped Bezier span).
+    pub fn knots_u(&self) -> &[f64] {
+        &self.knots_u
+    }
+
+    /// The `v` knot vector (one clamped Bezier span).
+    pub fn knots_v(&self) -> &[f64] {
+        &self.knots_v
+    }
+
+    /// The control points, ordered `i + (degree_u + 1) * j`.
+    pub fn points(&self) -> &[[f64; 3]] {
+        &self.points
+    }
+
+    /// The rational weights, aligned with [`Self::points`].
+    pub fn weights(&self) -> &[f64] {
+        &self.weights
+    }
+
+    /// The patch parameter of each loop vertex, in loop order.
+    pub fn loop_uv(&self) -> &[[f64; 2]] {
+        &self.loop_uv
+    }
+
+    /// The same authored net with every control point mapped through `map`.
+    /// `None` when the mapped net fails admission (a non-finite coordinate).
+    pub fn map_points(&self, map: impl Fn([f64; 3]) -> [f64; 3]) -> Option<Self> {
+        Self::from_parts(
+            self.degree_u,
+            self.degree_v,
+            self.knots_u.clone(),
+            self.knots_v.clone(),
+            self.points.iter().copied().map(map).collect(),
+            self.weights.clone(),
+            self.loop_uv.clone(),
+        )
+    }
+}
+
+/// The expected length of a clamped single-span knot vector of `degree`.
+fn expected_u_knots(degree: usize) -> usize {
+    (degree + 1) * 2
+}
+
+/// Whether `knots` is the clamped single-span vector of `degree`: `degree + 1`
+/// zeros, then `degree + 1` ones.
+fn clamped_knots(knots: &[f64], degree: usize) -> bool {
+    if knots.len() != expected_u_knots(degree) {
+        return false;
+    }
+    knots.iter().enumerate().all(|(index, knot)| {
+        let expected = if index <= degree { 0.0 } else { 1.0 };
+        *knot == expected
+    })
+}
+
+/// One certified boundary face of a leaf: its outward-ordered vertex loop, the
+/// carrier class of each loop edge (edge `i` runs from `loop_[i]` to
+/// `loop_[i + 1]`), and the authored rational control net when R1 could author
+/// one. Two faces that share an authored edge share its vertices; identity is
+/// by vertex index (D7), never a coordinate tolerance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LeafFace {
     loop_: Vec<usize>,
     carriers: Vec<CarrierClass>,
+    net: Option<RationalNet>,
 }
 
 impl LeafFace {
@@ -147,6 +290,14 @@ impl LeafFace {
     /// The carrier class of each loop edge, in loop order.
     pub fn carriers(&self) -> &[CarrierClass] {
         &self.carriers
+    }
+
+    /// The authored rational control net, when the recipe's data determines it.
+    /// A spline carrier whose source curve is recorded only as interpolation
+    /// samples has no net here: the missing rational data is named at R2 rather
+    /// than re-derived by sampling (D9).
+    pub fn net(&self) -> Option<&RationalNet> {
+        self.net.as_ref()
     }
 
     /// The number of loop half-edges.
@@ -189,12 +340,36 @@ impl LeafBoundary {
         vertices: Vec<[f64; 3]>,
         faces: Vec<(Vec<usize>, Vec<CarrierClass>)>,
     ) -> Option<Self> {
+        Self::from_parts_with_nets(
+            vertices,
+            faces
+                .into_iter()
+                .map(|(loop_, carriers)| (loop_, carriers, None))
+                .collect(),
+        )
+    }
+
+    /// The producer-only constructor that also carries the authored rational
+    /// control net of a face (RZ-39). The net, when present, must name the same
+    /// loop: its `loop_uv` list has one parameter pair per loop vertex. All
+    /// other admission rules are those of [`LeafBoundary::from_parts`].
+    #[doc(hidden)]
+    pub fn from_parts_with_nets(
+        vertices: Vec<[f64; 3]>,
+        faces: Vec<(Vec<usize>, Vec<CarrierClass>, Option<RationalNet>)>,
+    ) -> Option<Self> {
         let mut boundary = LeafBoundary {
             vertices,
             faces: Vec::new(),
         };
-        for (loop_, carriers) in faces {
+        for (loop_, carriers, net) in faces {
             if loop_.len() < 3 || carriers.len() != loop_.len() {
+                return None;
+            }
+            if net
+                .as_ref()
+                .is_some_and(|net| net.loop_uv().len() != loop_.len())
+            {
                 return None;
             }
             for &vertex in &loop_ {
@@ -202,7 +377,11 @@ impl LeafBoundary {
                     return None;
                 }
             }
-            boundary.faces.push(LeafFace { loop_, carriers });
+            boundary.faces.push(LeafFace {
+                loop_,
+                carriers,
+                net,
+            });
         }
         if boundary.faces.is_empty() || !boundary.audit() {
             return None;
@@ -219,6 +398,13 @@ impl LeafBoundary {
     /// The authored boundary faces.
     pub fn faces(&self) -> &[LeafFace] {
         &self.faces
+    }
+
+    /// The authored rational control net of one face, when R1 carried it.
+    /// `None` for an out-of-range face or a face whose recipe data determines
+    /// no net.
+    pub fn face_net(&self, index: usize) -> Option<&RationalNet> {
+        self.faces.get(index)?.net()
     }
 
     /// The inclusive axis-aligned bounding box of one face, for R2's
@@ -1289,7 +1475,7 @@ pub fn realize_nary(f: &BoolFn, leaves: &[LeafSolid]) -> Result<Realized, Cause>
 mod tests {
     use super::{
         BoundaryIncidence, CarrierClass, Contacts, FacePairContact, FaceProvenance, FaceRef,
-        LeafBoundary, LeafSolid, PairOutcome, Realized, RegularChart, TraceFailure,
+        LeafBoundary, LeafSolid, PairOutcome, RationalNet, Realized, RegularChart, TraceFailure,
         UniquenessWitness,
     };
 
@@ -1332,6 +1518,62 @@ mod tests {
         // The broadphase accessor answers for a real face.
         let [lo, hi] = solid.boundary().face_bbox(0).expect("face 0 has a box");
         assert!(lo.iter().zip(hi.iter()).all(|(a, b)| a <= b));
+    }
+
+    #[test]
+    fn authored_net_audits_degrees_knots_and_loop_mapping() {
+        let points = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ];
+        let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let net = RationalNet::from_parts(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            points.clone(),
+            vec![1.0; 4],
+            loop_uv.clone(),
+        )
+        .expect("a unit-weight bilinear net admits");
+        assert_eq!(net.degrees(), (1, 1));
+        // A non-clamped or wrong-length knot vector is refused.
+        assert!(RationalNet::from_parts(
+            1,
+            1,
+            vec![0.0, 0.5, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            points.clone(),
+            vec![1.0; 4],
+            loop_uv.clone(),
+        )
+        .is_none());
+        assert!(RationalNet::from_parts(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            points.clone(),
+            vec![0.0; 4],
+            loop_uv.clone(),
+        )
+        .is_none());
+        // The face loop and the parameterization mapping must align.
+        let boundary = LeafBoundary::from_parts_with_nets(
+            vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            vec![(
+                vec![0, 1, 2],
+                vec![CarrierClass::Line; 3],
+                Some(net.clone()),
+            )],
+        );
+        assert!(
+            boundary.is_none(),
+            "a 4-corner mapping cannot name a 3-loop"
+        );
     }
 
     #[test]

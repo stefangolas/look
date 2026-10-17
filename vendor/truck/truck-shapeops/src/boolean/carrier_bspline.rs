@@ -2,12 +2,12 @@
 
 //! RZ-40b: the B-spline + rational carrier.
 //!
-//! The RZ-29 seam carries a face's authored vertex loop and the carrier class of
-//! each loop edge, so a [`CarrierClass::Spline`](super::CarrierClass::Spline)
-//! face reaches R2 as its authored quad. This file turns that quad into the
-//! degree-`(1, 1)` tensor-product Bezier patch the seam determines (the
-//! bilinear control net of the four loop corners), and provides the rational
-//! tensor-product machinery the later NURBS carriers reuse.
+//! A [`CarrierClass::Spline`](super::CarrierClass::Spline) face reaches R2 with
+//! the [`RationalNet`](super::nary::RationalNet) R1 authored beside its polygon
+//! loop (RZ-39); the carrier evaluates that net directly. Boundaries minted
+//! before the net was carried still determine the degree-`(1, 1)`
+//! tensor-product Bezier patch of their four loop corners. Either way the
+//! rational tensor-product machinery below is the carrier's evaluation input.
 //!
 //! The four carrier operations are certified, never sampled:
 //!
@@ -721,6 +721,13 @@ fn weight_degenerate(predicate: &str) -> Cause {
 }
 
 /// Builds the seam patch of one authored spline face.
+///
+/// The authored [`RationalNet`](super::nary::RationalNet) is the authority when
+/// the seam carries one: its control points, weights, knots and degree are
+/// exactly the patch R1 authored, never re-derived from the loop by sampling
+/// (D9). Boundaries minted before the net was carried keep the legacy
+/// degree-`(1, 1)` bilinear control net of their four loop corners, which is
+/// the exact polynomial those corners determine.
 fn seam_patch(leaf: &LeafSolid, face: FaceRef) -> Result<RationalPatch, Cause> {
     let boundary = leaf.boundary();
     let authored = boundary.faces().get(face.face() as usize).ok_or_else(|| {
@@ -736,6 +743,15 @@ fn seam_patch(leaf: &LeafSolid, face: FaceRef) -> Result<RationalPatch, Cause> {
         .any(|carrier| *carrier == CarrierClass::Spline)
     {
         return Err(not_built(CARRIER_LINK));
+    }
+    if let Some(net) = authored.net() {
+        let (degree_u, degree_v) = net.degrees();
+        return RationalPatch::new(
+            net.points().to_vec(),
+            net.weights().to_vec(),
+            degree_u,
+            degree_v,
+        );
     }
     let loop_ = authored.loop_();
     if loop_.len() != 4 {
@@ -1299,7 +1315,7 @@ mod tests {
     use truck_epistemics::realize::CauseInfo;
 
     use super::*;
-    use crate::boolean::nary::{FaceIncidencePair, FaceRef, LeafBoundary, LeafSolid};
+    use crate::boolean::nary::{FaceIncidencePair, FaceRef, LeafBoundary, LeafSolid, RationalNet};
 
     fn quad_boundary(spline: bool) -> LeafBoundary {
         let vertices = vec![
@@ -1343,6 +1359,59 @@ mod tests {
         LeafSolid::from_boundary(1, quad_boundary(spline))
     }
 
+    /// The spline quad with a carried degree-`(2, 2)` rational net whose centre
+    /// control point is raised to `z = 1`. The corner controls are the authored
+    /// loop corners, so the net is the patch R1 authored, not a loop resample.
+    fn quad_leaf_with_net() -> LeafSolid {
+        let plain = quad_boundary(true);
+        let vertices = plain.vertices().to_vec();
+        let face = plain.faces().first().expect("face 0");
+        let corner = |index: usize| vertices[face.loop_()[index]];
+        let mid = |a: [f64; 3], b: [f64; 3]| {
+            [
+                0.5 * (a[0] + b[0]),
+                0.5 * (a[1] + b[1]),
+                0.5 * (a[2] + b[2]),
+            ]
+        };
+        let (c0, c1, c2, c3) = (corner(0), corner(1), corner(2), corner(3));
+        let net = RationalNet::from_parts(
+            2,
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                c0,
+                mid(c0, c1),
+                c1,
+                mid(c0, c3),
+                [0.5, 0.5, 1.0],
+                mid(c1, c2),
+                c3,
+                mid(c3, c2),
+                c2,
+            ],
+            vec![1.0; 9],
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .expect("a raised unit-weight net admits");
+        let faces = plain
+            .faces()
+            .iter()
+            .enumerate()
+            .map(|(index, face)| {
+                (
+                    face.loop_().to_vec(),
+                    face.carriers().to_vec(),
+                    if index == 0 { Some(net.clone()) } else { None },
+                )
+            })
+            .collect();
+        let boundary = LeafBoundary::from_parts_with_nets(vertices, faces)
+            .expect("the authored net rides the closed boundary");
+        LeafSolid::from_boundary(1, boundary)
+    }
+
     #[test]
     fn the_seam_patch_is_the_bilinear_control_net() {
         let leaf = quad_leaf(true);
@@ -1364,6 +1433,30 @@ mod tests {
             carrier.eval(&leaf, face, [1.0, 1.0]).expect("corner"),
             [1.0, 1.0, 0.0]
         );
+    }
+
+    #[test]
+    fn the_carrier_evaluates_the_authored_net_not_the_loop_bilinear() {
+        let leaf = quad_leaf_with_net();
+        let carrier = BSplineCarrier;
+        let face = FaceRef::new(0, 0);
+        // The legacy loop bilinear is flat at z = 0; the carried net raises its
+        // centre control point, so the two agree at the corners and differ at
+        // the patch centre.
+        assert_eq!(
+            carrier.eval(&leaf, face, [0.0, 0.0]).expect("corner"),
+            [0.0, 0.0, 0.0]
+        );
+        let centre = carrier.eval(&leaf, face, [0.5, 0.5]).expect("centre");
+        assert!(
+            (centre[2] - 0.25).abs() < 1.0e-12,
+            "the carried quadratic net is the evaluated geometry: {centre:?}"
+        );
+        let legacy = quad_leaf(true);
+        let flat = carrier
+            .eval(&legacy, face, [0.5, 0.5])
+            .expect("legacy centre");
+        assert_eq!(flat[2], 0.0, "the loop bilinear stays flat");
     }
 
     #[test]

@@ -19,11 +19,13 @@
 //! owns the class but cannot certify it). No R2 branch turns a surface kind
 //! into a stage refusal: the carrier's own `invert` verdict is the authority.
 //!
-//! The spline family is the recorded capability gap (§13.3): the RZ-29
-//! boundary carries carrier tags and loop vertices, not the rational control
-//! net the B-spline carrier needs for a complete spline×spline cover. R2
-//! therefore refuses that family honestly at R2 with the named face pair and
-//! a §17 kind, never by handing an approximate cover to R3.
+//! RZ-39 carries the rational control net beside the polygon boundary. When a
+//! spline face's net is present the B-spline carrier evaluates the real net and
+//! R2 carries its certified trace set or its typed frontier outcome. When the
+//! authored recipe records only interpolation *samples* (never a rational
+//! control net), the net is genuinely absent: R2 refuses at the named cell with
+//! the missing field, rather than re-deriving one by sampling (D9). The old
+//! blanket spline refusal is gone: the check is data-driven on the carrier net.
 //!
 //! The domain partition's clipped cell geometry is still not carried by the
 //! seam's carrier inversion (it certifies the trace, not the sub-region), so
@@ -33,7 +35,7 @@
 use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, RefusalKind};
 
 use super::nary::{
-    carrier_for_family, Carrier, CarrierClass, CarrierFamily, ClaimVerdict, Contacts, ExcludedLeaf,
+    carrier_for_family, CarrierClass, CarrierFamily, ClaimVerdict, Contacts, ExcludedLeaf,
     ExhaustivenessTier, FaceIncidencePair, FacePairContact, FaceRef, IntersectionCover, LeafSolid,
     PairOutcome, TraceFailure, CARRIER_LINK,
 };
@@ -50,11 +52,12 @@ use super::nary::{
 // @theorem S0-S5
 pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     // R2's residual-family selection is the ONLY place a carrier class is read.
-    // The spline family's certified cover is the recorded §13.3 gap: name the
-    // first authored spline cell (and a cross-leaf partner when one exists) and
-    // refuse at R2 rather than passing an approximate cover downstream.
-    if let Some((left, right, class)) = first_spline_cell(leaves) {
-        return Err(spline_contact_incomplete(left, right, class));
+    // The spline family needs the authored rational net: when a spline-tagged
+    // face carries one, the carrier evaluates it below. When the authored data
+    // records only interpolation samples, no net exists and R2 names the missing
+    // field at the first such cell instead of re-deriving one by sampling (D9).
+    if let Some((left, right, class)) = first_uncarried_spline_cell(leaves) {
+        return Err(spline_net_missing(left, right, class));
     }
 
     // L1 broadphase: every cross-leaf authored face pair whose inclusive AABBs
@@ -131,20 +134,26 @@ fn face_family(leaves: &[LeafSolid], reference: FaceRef) -> Option<CarrierFamily
     Some(CarrierClass::Line.carrier_family())
 }
 
-/// The first spline-family authored cell, with a cross-leaf partner cell when
-/// one exists. The pair ordering is deterministic (leaf, face ascending).
-fn first_spline_cell(
+/// The first spline-family authored cell whose rational control net the seam
+/// does not carry, with a cross-leaf partner cell when one exists. The pair
+/// ordering is deterministic (leaf, face ascending).
+///
+/// A spline face with a carried [`RationalNet`](super::nary::RationalNet)
+/// reaches the carrier; only a face whose recipe records no rational net is
+/// named here. This is the data-driven replacement for the blanket spline
+/// refusal: an unimplemented *capability* never hides a missing *field*.
+fn first_uncarried_spline_cell(
     leaves: &[LeafSolid],
 ) -> Option<((usize, u32), Option<(usize, u32)>, CarrierClass)> {
     let mut first: Option<(usize, u32)> = None;
     let mut second: Option<(usize, u32)> = None;
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face_index in 0..leaf.boundary().faces().len() {
-            let reference = FaceRef::new(leaf_index, face_index as u32);
-            let Some(family) = face_family(leaves, reference) else {
+            let Some(face) = leaf.boundary().faces().get(face_index) else {
                 continue;
             };
-            if family != CarrierFamily::BSpline {
+            let carries_spline = face.carriers().contains(&CarrierClass::Spline);
+            if !carries_spline || face.net().is_some() {
                 continue;
             }
             let cell = (leaf_index, face_index as u32);
@@ -199,41 +208,21 @@ fn pair_outcome(leaves: &[LeafSolid], pair: FaceIncidencePair) -> Result<PairOut
     match carrier.invert(leaves, pair, &IntersectionCover::default()) {
         ClaimVerdict::Certified(charts) => Ok(PairOutcome::Certified(charts)),
         ClaimVerdict::Refuted(failure) => Ok(PairOutcome::Refused(failure)),
-        ClaimVerdict::Uncertifiable(cause) if cause.backing() == Backing::NotBuilt => Ok(
-            PairOutcome::Unresolved(TraceFailure::new(CARRIER_LINK, cause_detail(&cause))),
-        ),
-        ClaimVerdict::Uncertifiable(cause) => Err(named_carrier_refusal(carrier, pair, &cause)),
+        // A pair the carrier owns but cannot certify is a typed frontier
+        // witness, never an R2 abort: R3 must see the exact residual and the
+        // cover stays honestly incomplete (outcome (c) of the packet).
+        ClaimVerdict::Uncertifiable(cause) => Ok(PairOutcome::Unresolved(TraceFailure::new(
+            CARRIER_LINK,
+            cause_detail(&cause),
+        ))),
     }
 }
 
-/// The named R2 refusal of a carrier-owned pair the impl cannot certify.
-fn named_carrier_refusal(carrier: &dyn Carrier, pair: FaceIncidencePair, cause: &Cause) -> Cause {
-    let left = pair.left();
-    let right = pair.right();
-    Cause::Local {
-        backing: cause.backing(),
-        kind: cause.kind(),
-        leaves: Vec::new(),
-        evidence: Evidence {
-            residual: Some(CARRIER_LINK.to_string()),
-            predicate: Some(format!(
-                "carrier {:?} cannot certify leaf {} face {} x leaf {} face {}",
-                carrier.class(),
-                left.leaf(),
-                left.face(),
-                right.leaf(),
-                right.face()
-            )),
-            causes: vec![cause_detail(cause)],
-            ..Evidence::default()
-        },
-        partial: None,
-    }
-}
-
-/// The honest §13.3 refusal: certified spline×spline contact is incomplete on
-/// the seam's authored data, so R2 names the cell pair and stops here.
-fn spline_contact_incomplete(
+/// The data-driven §13.3 refusal: the authored recipe records interpolation
+/// samples, not the rational control net (control points, knots, weights,
+/// degree) the spline carrier evaluates, so R2 names the cell pair and the
+/// missing field and stops here. No net is ever re-derived by sampling (D9).
+fn spline_net_missing(
     left: (usize, u32),
     right: Option<(usize, u32)>,
     class: CarrierClass,
@@ -251,11 +240,13 @@ fn spline_contact_incomplete(
         evidence: Evidence {
             residual: Some(CARRIER_LINK.to_string()),
             predicate: Some(format!(
-                "certified spline x spline contact incomplete on leaf {} face {}{partner} ({class:?}): the RZ-29 boundary carries carrier tags and loop vertices, not the rational control net the BSpline carrier needs",
+                "certified spline x spline contact incomplete on leaf {} face {}{partner} ({class:?}): \
+                 missing field: the rational control net (control points, knots, weights, degree); \
+                 the authored spline entry records interpolation samples only, never re-derived by sampling",
                 left.0, left.1
             )),
             causes: vec![
-                "spline-family cover certification is the recorded RZ-40 capability gap".to_string(),
+                "the recipe records spline samples, not a rational control net (D9)".to_string(),
             ],
             ..Evidence::default()
         },
@@ -309,7 +300,7 @@ fn boxes_touch(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
 mod tests {
     use super::*;
     use crate::boolean::checks::check_contacts;
-    use crate::boolean::nary::LeafBoundary;
+    use crate::boolean::nary::{LeafBoundary, RationalNet};
 
     fn box_boundary(origin: [f64; 3], spline: bool) -> LeafBoundary {
         let [x, y, z] = origin;
@@ -343,6 +334,40 @@ mod tests {
             })
             .collect();
         LeafBoundary::from_parts(vertices, faces).expect("a box boundary is closed and oriented")
+    }
+
+    /// The same closed box with the authored bilinear net carried on its
+    /// spline-tagged bottom face (the RZ-39 seam form).
+    fn box_boundary_with_net(origin: [f64; 3]) -> LeafBoundary {
+        let plain = box_boundary(origin, true);
+        let points = plain.vertices().to_vec();
+        let net = {
+            let face = plain.faces().first().expect("face 0");
+            let corner = |index: usize| points[face.loop_()[index]];
+            RationalNet::from_parts(
+                1,
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![corner(0), corner(1), corner(3), corner(2)],
+                vec![1.0; 4],
+                vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            )
+            .expect("a unit-weight bilinear net admits")
+        };
+        let faces = plain
+            .faces()
+            .iter()
+            .enumerate()
+            .map(|(index, face)| {
+                (
+                    face.loop_().to_vec(),
+                    face.carriers().to_vec(),
+                    if index == 0 { Some(net.clone()) } else { None },
+                )
+            })
+            .collect();
+        LeafBoundary::from_parts_with_nets(points, faces).expect("a box boundary is closed")
     }
 
     #[test]
@@ -384,5 +409,37 @@ mod tests {
         assert!(predicate.contains("spline"), "{predicate}");
         assert!(predicate.contains("leaf 0 face 0"), "{predicate}");
         assert!(predicate.contains("x leaf 1 face 0"), "{predicate}");
+        // RZ-39: the refusal is data-driven and names the missing field, not a
+        // blanket NotBuilt-for-spline capability gap.
+        assert!(predicate.contains("missing field"), "{predicate}");
+        assert!(predicate.contains("rational control net"), "{predicate}");
+    }
+
+    #[test]
+    fn spline_pairs_with_a_carried_net_reach_the_carrier() {
+        let leaves = vec![
+            LeafSolid::from_boundary(23, box_boundary_with_net([0.0; 3])),
+            LeafSolid::from_boundary(24, box_boundary_with_net([0.5, 0.0, 0.0])),
+        ];
+        let contacts = nary_contact(&leaves)
+            .expect("a carried rational net lets the spline family reach the carrier");
+        assert!(
+            !contacts.pairs().is_empty(),
+            "the offset boxes share broadphase pairs"
+        );
+        // Every pair is an exhaustive typed outcome: certified, refused, or an
+        // honest frontier witness. No blanket NotBuilt path remains.
+        for pair in contacts.pairs() {
+            assert!(
+                pair.outcome().is_certified()
+                    || pair.outcome().failure().is_some_and(|failure| {
+                        failure.stage() == CARRIER_LINK
+                            && !failure.detail().contains("missing field")
+                    }),
+                "a carried-net pair must carry a typed outcome: {:?}",
+                pair.outcome()
+            );
+        }
+        assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
     }
 }

@@ -33,11 +33,98 @@ use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
+use truck_shapeops::boolean::nary::RationalNet;
+
 use super::{
     AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
     prism::{ProfileRing, profile_ring},
     refuse,
 };
+
+/// The exact authored carrier of one ring segment, as the loft's band patch
+/// sees it (RZ-39).
+///
+/// A straight segment's rational control net is exact: its two endpoints, unit
+/// weights, degree one. A spline segment is recorded only as interpolation
+/// *samples*; the rational control net (control points, knots, weights, degree)
+/// is not in the recipe, so no net is authored rather than re-deriving one from
+/// the samples (D9). The missing field is named at R2.
+#[derive(Clone, Debug)]
+enum SegmentNet {
+    /// A straight segment: the exact degree-one control row.
+    Line([P3; 2]),
+    /// The recipe records no rational control net for this segment.
+    Missing,
+}
+
+impl SegmentNet {
+    /// The exact degree-one control row of a line segment, or `None` when the
+    /// recipe authored no net for the segment.
+    fn line_row(&self) -> Option<[P3; 2]> {
+        match self {
+            SegmentNet::Line(points) => Some(*points),
+            SegmentNet::Missing => None,
+        }
+    }
+}
+
+/// One authored ring segment's net, aligned with `ring.pts`. The wrap segment
+/// is the authored closing chord for an open ring and the recorded last edge
+/// for a closed one (the same rule [`wrap_geom`] applies to the carrier class).
+fn segment_nets(pts: &[P3], geoms: &[EdgeGeom], closed: bool) -> Vec<SegmentNet> {
+    let m = pts.len();
+    let mut out = Vec::with_capacity(m);
+    for i in 0..m {
+        let j = (i + 1) % m;
+        let geom = if j == 0 {
+            if closed {
+                geoms.last().copied().unwrap_or(EdgeGeom::Line)
+            } else {
+                EdgeGeom::Line
+            }
+        } else {
+            geoms.get(i).copied().unwrap_or(EdgeGeom::Line)
+        };
+        let net = if geom == EdgeGeom::Line {
+            match (pts.get(i).copied(), pts.get(j).copied()) {
+                (Some(a), Some(b)) => SegmentNet::Line([a, b]),
+                _ => SegmentNet::Missing,
+            }
+        } else {
+            // Spline samples and tessellated conics carry no authored rational
+            // control net in the loft recipe.
+            SegmentNet::Missing
+        };
+        out.push(net);
+    }
+    out
+}
+
+/// The degree-one clamped knot vector of a line segment.
+fn line_knots() -> Vec<f64> {
+    vec![0.0, 0.0, 1.0, 1.0]
+}
+
+/// Builds the degree-`(1, 1)` rational net of one ruled band face from the
+/// exact line rows of its two transverse ring segments. The net is the linear
+/// interpolation between the two station segments, so the control points are
+/// `(C0(u), C1(u))` at `v = 0, 1`. `None` when either row is not authored (the
+/// spline-samples case R2 names).
+fn band_net(u_segment: &SegmentNet, v_segment: &SegmentNet) -> Option<RationalNet> {
+    let u_row = u_segment.line_row()?;
+    let v_row = v_segment.line_row()?;
+    let points = vec![u_row[0], u_row[1], v_row[0], v_row[1]];
+    let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    RationalNet::from_parts(
+        1,
+        1,
+        line_knots(),
+        line_knots(),
+        points,
+        vec![1.0; 4],
+        loop_uv,
+    )
+}
 
 /// The relative projected-area floor that makes a station's winding sign
 /// decidable (RZ-35).
@@ -154,6 +241,8 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
 struct Ring {
     pts: Vec<P3>,
     geoms: Vec<EdgeGeom>,
+    /// The exact authored net of each ring segment, aligned with `pts`.
+    segments: Vec<SegmentNet>,
     closed: bool,
     /// The RZ-35 P-AuthoredIdentity flag: `true` when this station's authored
     /// vertex order was reversed to match its predecessor.
@@ -196,9 +285,11 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
                 &format!("loft station {idx} has a non-finite point"),
             ));
         }
+        let segments = segment_nets(&ring.pts, &ring.geoms, ring.closed);
         rings.push(Ring {
             pts: ring.pts,
             geoms: ring.geoms,
+            segments,
             closed: ring.closed,
             reversed: false,
             run_reversals: ring.run_reversals,
@@ -236,9 +327,17 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool) -> Result<LeafBuilt, Cause>
             let j = (i + 1) % m;
             let gai = if j == 0 { wrap_a } else { ga.geoms[i] };
             let gci = if j == 0 { wrap_c } else { gc.geoms[i] };
-            k.face(
+            // The authored net rides beside the polygon face. A spline segment
+            // has no authored rational net (only interpolation samples), so the
+            // face carries `None` and R2 names that missing field.
+            let net = match (ga.segments.get(i), gc.segments.get(i)) {
+                (Some(u), Some(v)) => band_net(u, v),
+                _ => None,
+            };
+            k.face_with_net(
                 &[a[i], a[j], c[j], c[i]],
                 &[gai, EdgeGeom::Line, gci, EdgeGeom::Line],
+                net,
             );
         }
     }
@@ -575,6 +674,8 @@ fn reverse_ring(ring: &mut Ring) {
     let geoms: Vec<EdgeGeom> = (0..m).map(|i| ring.geoms[(m - i - 1) % m]).collect();
     ring.pts = pts;
     ring.geoms = geoms;
+    // The carrier rows follow the same segment permutation as the geoms.
+    ring.segments = segment_nets(&ring.pts, &ring.geoms, ring.closed);
 }
 
 /// Refuses a station pair that needs a cyclic seam shift. This is the
@@ -876,7 +977,8 @@ mod tests {
     use crate::bd_bridge::{PartSpec, TreeNode};
     use crate::csg::{Placement, Recipe};
     use std::path::PathBuf;
-    use truck_epistemics::realize::ClaimVerdict;
+    use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
+    use truck_shapeops::boolean::contact::nary_contact;
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -1398,6 +1500,34 @@ mod tests {
     fn the_real_open_skin_and_cavity_fixtures_check_green() {
         proves_on(fixture_part("mono_skin.json").solid);
         proves_on(fixture_part("mono_cavity.json").solid);
+    }
+
+    #[test]
+    fn the_real_mono_pair_names_the_missing_rational_net_twice() {
+        // RZ-39's real-data run: both mono leaves through R1, then the pair
+        // through R2, twice. The loft recipes record their spline stations as
+        // interpolation samples, not a rational control net, so R2 names that
+        // missing field rather than re-deriving a net (D9). The refusal is
+        // bit-identical across the two runs (G11).
+        let skin = fixture_part("mono_skin.json").solid;
+        let cavity = fixture_part("mono_cavity.json").solid;
+        let leaves = vec![
+            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
+            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+        ];
+        let first = nary_contact(&leaves).expect_err("the authored pair carries no net");
+        let second = nary_contact(&leaves).expect_err("the second run must agree");
+        assert_eq!(
+            format!("{first:?}"),
+            format!("{second:?}"),
+            "the typed refusal is deterministic (G11)"
+        );
+        assert_eq!(first.backing(), Backing::NotBuilt);
+        let predicate = first.evidence().predicate.clone().unwrap_or_default();
+        assert!(
+            predicate.contains("missing field") && predicate.contains("rational control net"),
+            "the refusal names the missing field: {predicate}"
+        );
     }
 
     #[test]

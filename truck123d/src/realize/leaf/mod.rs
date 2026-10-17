@@ -39,7 +39,7 @@ mod member;
 mod prism;
 
 pub use truck_shapeops::boolean::nary::LeafSolid;
-use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary};
+use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary, RationalNet};
 
 /// A point in the part-local frame.
 pub(crate) type P3 = [f64; 3];
@@ -90,6 +90,11 @@ pub(crate) struct AuthoredK {
     vertices: Vec<P3>,
     edges: Vec<AuthoredEdge>,
     faces: Vec<Face>,
+    /// The authored rational control net of each face, aligned with `faces`.
+    /// Only families whose recipe data determines a net fill these in (loft
+    /// bands from exact line carriers); a spline recorded only as interpolation
+    /// samples leaves `None`, and R2 names that missing field (D9).
+    nets: Vec<Option<RationalNet>>,
     registry: HashMap<(usize, usize), usize>,
     next_face: u32,
     station_reversals: Vec<bool>,
@@ -154,6 +159,19 @@ impl AuthoredK {
     /// than three vertices, or one with a repeated consecutive vertex, is
     /// dropped (a degenerate face is not authored).
     pub(crate) fn face(&mut self, verts: &[usize], geoms: &[EdgeGeom]) {
+        self.face_with_net(verts, geoms, None);
+    }
+
+    /// Adds a face together with its authored rational control net (RZ-39). The
+    /// net rides beside the face's polygon loop; `None` records that the
+    /// recipe data determines no net for this face. A dropped degenerate face
+    /// records no net either, so the two lists stay aligned.
+    pub(crate) fn face_with_net(
+        &mut self,
+        verts: &[usize],
+        geoms: &[EdgeGeom],
+        net: Option<RationalNet>,
+    ) {
         let n = verts.len();
         if n < 3 || geoms.len() != n {
             return;
@@ -174,6 +192,7 @@ impl AuthoredK {
         let id = self.next_face;
         self.next_face += 1;
         self.faces.push(Face { id, loop_ });
+        self.nets.push(net);
     }
 
     /// The vertex loop of a face, in loop order.
@@ -237,6 +256,7 @@ impl AuthoredK {
         for (key, &e) in &other.registry {
             self.registry.insert((key.0 + voff, key.1 + voff), e + eoff);
         }
+        self.nets.extend(other.nets.iter().cloned());
         self.station_reversals
             .extend_from_slice(&other.station_reversals);
         self.run_reversals.extend_from_slice(&other.run_reversals);
@@ -346,7 +366,7 @@ impl AuthoredK {
     fn boundary(&self) -> Option<LeafBoundary> {
         let vertices: Vec<P3> = self.vertices.clone();
         let mut faces = Vec::with_capacity(self.faces.len());
-        for f in &self.faces {
+        for (index, f) in self.faces.iter().enumerate() {
             let loop_ = self.face_vertices(f);
             let carriers: Vec<CarrierClass> = f
                 .loop_
@@ -361,9 +381,10 @@ impl AuthoredK {
                     None => CarrierClass::Line,
                 })
                 .collect();
-            faces.push((loop_, carriers));
+            let net = self.nets.get(index).and_then(|net| net.clone());
+            faces.push((loop_, carriers, net));
         }
-        LeafBoundary::from_parts(vertices, faces)
+        LeafBoundary::from_parts_with_nets(vertices, faces)
     }
 
     /// The content digest of the authored `K` (FNV-1a over the exact bit
@@ -415,6 +436,45 @@ impl AuthoredK {
         if self.run_reversals.iter().any(|reversed| *reversed) {
             for reversed in &self.run_reversals {
                 byte(&mut h, if *reversed { 1 } else { 0 });
+        // RZ-39: the authored rational control nets are part of the identity
+        // when R1 carried one, so a net change is a different leaf. A K with no
+        // nets keeps its pre-RZ-39 digest exactly.
+        if self.nets.iter().any(|net| net.is_some()) {
+            for net in &self.nets {
+                byte(&mut h, if net.is_some() { 1 } else { 0 });
+                let Some(net) = net else {
+                    continue;
+                };
+                let (degree_u, degree_v) = net.degrees();
+                for word in [degree_u as u64, degree_v as u64] {
+                    for b in word.to_le_bytes() {
+                        byte(&mut h, b);
+                    }
+                }
+                for knot in net.knots_u().iter().chain(net.knots_v().iter()) {
+                    for b in knot.to_bits().to_le_bytes() {
+                        byte(&mut h, b);
+                    }
+                }
+                for point in net.points() {
+                    for coordinate in point {
+                        for b in coordinate.to_bits().to_le_bytes() {
+                            byte(&mut h, b);
+                        }
+                    }
+                }
+                for weight in net.weights() {
+                    for b in weight.to_bits().to_le_bytes() {
+                        byte(&mut h, b);
+                    }
+                }
+                for uv in net.loop_uv() {
+                    for coordinate in uv {
+                        for b in coordinate.to_bits().to_le_bytes() {
+                            byte(&mut h, b);
+                        }
+                    }
+                }
             }
         }
         h
@@ -868,6 +928,19 @@ pub(crate) fn build_authored(recipe: &Recipe, place: &Placement) -> Result<LeafB
     }
     for v in built.k.vertices.iter_mut() {
         *v = place_point(place, *v);
+    }
+    // The authored control nets are part-local geometry: fold the same
+    // placement into every control point (the net is not a vertex list).
+    for slot in built.k.nets.iter_mut() {
+        if let Some(net) = slot {
+            let Some(mapped) = net.map_points(|p| place_point(place, p)) else {
+                return Err(refuse(
+                    RefusalKind::NonFinite,
+                    "placement maps an authored control net to a non-finite point",
+                ));
+            };
+            *slot = Some(mapped);
+        }
     }
     if place.det_sign() < 0 {
         built.k.reverse();
