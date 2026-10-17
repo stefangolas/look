@@ -16,6 +16,11 @@
 //! the gluing invariant cannot be certified over a partition R2 did not close
 //! (D2). The independent gluing checker is
 //! [`check_fragments`](super::checks::check_fragments).
+//!
+//! RZ-40 de-branching: this stage never matches on a surface kind. It consumes
+//! only the carrier-agnostic `Contacts` cover and mints fragments from the
+//! certified cells, so the E7 defect (refusing a spline trace because of its
+//! surface kind) is unrepresentable here.
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 

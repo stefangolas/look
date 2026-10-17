@@ -1302,10 +1302,21 @@ mod tests {
             contacts.len(),
             "every pair is carried into the cover"
         );
-        assert!(contacts
-            .pairs()
-            .iter()
-            .all(|pair| matches!(pair.outcome(), PairOutcome::Unresolved(_))));
+        // RZ-40: R2 resolves every prism pair through the carrier dispatch, so
+        // the overlapping walls carry certified traces (or typed refutations)
+        // instead of the shim's blanket Unresolved outcome.
+        assert!(contacts.pairs().iter().all(|pair| match pair.outcome() {
+            PairOutcome::Certified(charts) => !charts.is_empty(),
+            PairOutcome::Refused(_) => true,
+            PairOutcome::Unresolved(_) => false,
+        }));
+        assert!(
+            contacts
+                .pairs()
+                .iter()
+                .any(|pair| pair.outcome().is_certified()),
+            "the overlapping prisms certify at least one transverse pair"
+        );
 
         // The sweep carrier is a real carrier for those faces, not the shim's
         // blanket refusal: eval/jet/enclose answer on both leaves.

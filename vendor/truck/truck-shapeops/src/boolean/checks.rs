@@ -547,4 +547,32 @@ mod tests {
         let good = nary_select(&f, &fragments, &signatures);
         assert_eq!(check_selected(&f, &fragments, &signatures, &good), Ok(()));
     }
+
+    /// RZ-40's de-branching observable: the R3-R6 stage sources never match on
+    /// a surface kind. R2 is the only stage allowed to read a carrier class
+    /// (for residual-family selection); the later stages consume the
+    /// carrier-agnostic seam values, so a spline trace takes the same path as
+    /// an analytic one and the E7 defect cannot be written here.
+    #[test]
+    fn r3_to_r6_sources_never_dispatch_on_a_surface_kind() {
+        for (name, source) in [
+            ("nsplit.rs", include_str!("nsplit.rs")),
+            ("nclassify.rs", include_str!("nclassify.rs")),
+            ("select.rs", include_str!("select.rs")),
+            ("nassemble.rs", include_str!("nassemble.rs")),
+        ] {
+            for needle in [
+                "Surface::",
+                "CarrierClass::",
+                "SpineFrameSurface",
+                "carrier_for",
+                "carrier_family",
+            ] {
+                assert!(
+                    !source.contains(needle),
+                    "{name} must not dispatch on a surface kind (found {needle:?})"
+                );
+            }
+        }
+    }
 }
