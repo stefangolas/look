@@ -121,6 +121,31 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T05:25Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD = this bookkeeping commit on integration/kernel-bg (RZ-34 merged
+98af3461). cargoq UP but idle at cycle end (ping ok, queued 0, running false; it held one
+slot-2 job for 20+ min mid-cycle). Heartbeat exactly one (pid 15356); watchdog UP (30264/1888).
+Disk free **18.3 GiB** (>15 floor - the 14.3 GiB breach cleared) / RAM free **4.15 GiB** (>3.0
+floor). MAIN_SESSION_ACTIVE stale by design. AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES
+(newest directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+**Where we are:** RZ-34 LANDED (merge 98af3461; survey: C2 track-rod builder defect; RZ-35
+unblocked). Live: slot 2 RZ-40a, slot 3 RZ-33 (WAITING_CARGO; events silent since 00:20 inside a
+cargoq invocation - left alone), slot 5 RZ-40b. Slots 4/6/10/0/1/7 are as carried below.
+- **LANDED this cycle: RZ-34 (1).** RZ-40c is FINISHED-done (slot 6, worker ed6484f5) but NOT
+  landed: it was merged, then the scoped check could not run (cargoq held) and the merge was
+  reset to 0140c31e - branch packet/RZ-40c intact, re-land next cycle after `cargo check
+  --profile quick -p truck-shapeops --tests` + `cargo test ... carrier/nary` go green.
+- **Carries unchanged:** BC-090 spec_gap (slot 0); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10,
+  deliverable-home adjudication); LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling); EVID-1/2/3
+  READY with missing packet .md; slot 8 LP-MONO-BUDGET-1 cleanup (do not redispatch).
+- **Registry:** check_registry 714 good / 0 bad; 0 BLOCKED->READY flips; RZ-34 PACKETS -> DONE.
+- **Dispatch:** dispatch_ready --max-workers=4 -> "dispatched 0; workers ~3/4". RZ-35 -> slot 4
+  REFUSED (fresh cargoq lease on the just-finished RZ-34 slot); re-run next cycle.
+- **Next:** land RZ-40c after its scoped checks; land RZ-40a/b as they FINISH; dispatch RZ-35;
+  watch slot 3 (silent inside cargoq). Resource floors are CLEAR this cycle.
+
 ## [operator 2026-10-17T04:53Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD 619f6a79 on integration/kernel-bg (no landing this cycle; no new

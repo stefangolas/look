@@ -20861,3 +20861,19 @@ Actions:
 
 Board: running 5 / landed (this cycle, operator) 0 / dispatched 1 (RZ-40a) / registry flips 0 / new escalations 1 (resource floors; carries unchanged at 5).
 Leaving: HEAD 619f6a79 (+ this commit) on integration/kernel-bg; cargoq/heartbeat/watchdog UP; 5 live workers. NEXT cycle: adjudicate RZ-40a/b/c as they FINISH (one-file write sets; scoped checks at merged HEAD), then RZ-40; RZ-33/34 in parallel; both floors breached (disk 14.3 GiB, RAM 2.45 GiB) - watch for cargoq holds before dispatching more.
+
+## [2026-10-17T05:25Z] operator cycle (single pass)
+
+Board: running 3 (slot 2 RZ-40a, slot 3 RZ-33, slot 5 RZ-40b); finished-unlanded 1 (slot 6 RZ-40c, checks blocked); landed this cycle 1 (RZ-34); dispatched 0; registry flips 1 (RZ-34 DONE); new escalations 3.
+Health: heartbeat exactly one (pid 15356); watchdog UP (30264/1888); cargoq ping ok (idle at end: queued 0); disk 18.3 GiB (>15); RAM 4.15 GiB (>3.0). AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE stale by design.
+
+Actions:
+1. LAND (step 2): RZ-34 merged --no-ff (merge 98af3461, worker 36483867); SURVEY.json parses with schema/classification/anchors/stop_conditions; survey class, crates [], no source writes -> no cargo checks applicable. Filed loop/results/RZ-34.json, deleted slot-4 wt RESULT, appended LEDGER ACCEPTED (merge 98af3461), flipped PACKETS RZ-34 DONE; bookkeeping commit follows. RZ-40c (slot 6, done, ed6484f5) was merged, then `cargo check --profile quick -p truck-shapeops --tests --locked` produced no result for 10 min (cargoq was running a slot-2 job since 01:09) -> merge RESET to 0140c31e; NOT landed (verification bar unchanged). Branch packet/RZ-40c intact. Not landed: BC-090 spec_gap; LP-ADM-2E done-but-SUSPENDED (owner ruling); SURVEY-SEAM-EVIDENCE DONE-unlanded (write_allow names stale slot-4 path -> adjudication).
+2. UNBLOCK (step 3): slot 3 RZ-33 events silent since 00:20:03, worker alive inside a cargoq invocation (slot-3 cargoq-wait.json present) -> left alone per the no-restart rule; watch item. Slot 7 DEAD? holds already-landed RZ-32 (6e44a5ea ancestor of HEAD). Slots 8/9 stale terminal residues (WITHDRAWN/DONE) -> no reset/redispatch.
+3. REGISTRY (step 4): check_registry 714 good / 0 bad. 0 BLOCKED->READY flips (needs-met BLOCKED rows carry documented owner holds). RZ-34 -> DONE.
+4. DISPATCH (step 5): dispatch_ready --max-workers=4 -> "dispatched 0; workers now ~3/4". RZ-35 attempted onto slot 4 but refused (fresh cargoq lease on the just-released slot); EVID-1/2/3 still anchor-check-failed on missing .md; EVID-4 blocked. No warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T05:25Z] volatile block above the 04:53Z block; traps/history untouched.
+6. REPORT (step 7): this entry + escalation lines; commit only loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md (+ the RZ-34 landing bookkeeping).
+
+Board: running 3 / landed this cycle 1 (RZ-34) / dispatched 0 / registry flips 1 / new escalations 3.
+Leaving: HEAD = landing/bookkeeping commit on integration/kernel-bg; cargoq/heartbeat/watchdog UP; 3 live workers. NEXT cycle: land RZ-40c after scoped checks (branch intact); land RZ-40a/b on FINISHED; dispatch RZ-35; watch slot 3.
