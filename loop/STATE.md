@@ -121,6 +121,31 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T10:01Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **this bookkeeping commit** on integration/kernel-bg (parent
+**df223a8b**, the RZ-40 merge). cargoq ping ok (running true, queued 0); heartbeat exactly one
+(pid 15356); watchdog UP (30264/1888, one lock); disk free **32.1 GiB (>15 floor; recovered from
+the 1.87 GiB 09:02Z block)** / RAM free **3.7 GiB (>3.0, post-dispatch)**.
+MAIN_SESSION_ACTIVE stale by design (2026-10-16 13:38); AWAY_MODE ON, FULL ADJUDICATION;
+IN_SESSION_EDITS absent.
+
+**Where we are:** **LANDED + BOOKED this cycle (1):** RZ-40 merge **df223a8b** (worker da9d6f23;
+RESULT status done, outcome b - R2 dispatches through the Carrier contract and the spline family
+refuses at R2 with the named cell). The merge was made by the main session at 05:30 local and was
+unbooked; RESULT filed to loop/results/RZ-40.json, ledger ACCEPTED row appended, registry flipped
+DONE, worktree RESULT.json removed. **DISPATCHED (2, new attempts):** RZ-42 (slot 2, pid 2072) and
+RZ-50 (slot 3, pid 11280), both from base df223a8b; their registry rows flipped BOOKED->READY
+(needs now landed). All other FINISHED/IDLE slots are landed-terminal residues: BC-090 spec_gap
+(slot 0, carried), LP-ADM-2E done-but-SUSPENDED (slot 1, carried), RZ-32/33/40a/40b/40c/35 already
+in HEAD (slots 7/3/5/6/4), SURVEY-SEAM-EVIDENCE DONE with deliverable-home ambiguity (slot 10,
+carried), slots 8/9 withdrawn/done residues. No slot reset, no worker killed. check_registry 714
+good / 0 bad; packet_lint clean on RZ-40/42/50; gen_packet --check all checked claims hold (RZ-50
+carries the pre-existing rz50_flip.rs missing-path WARN). Dispatch refused EVID-1/2/3: packet .md
+missing, so the anchor check cannot run (EVID-4 still blocked on EVID-1).
+**Next:** adjudicate RZ-42 + RZ-50 on FINISHED (scoped checks at merged HEAD); EVID packet .md
+authoring remains with the orchestrator.
+
 ## [operator 2026-10-17T09:02Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **1d60f7d6** on integration/kernel-bg (+ this cycle's bookkeeping

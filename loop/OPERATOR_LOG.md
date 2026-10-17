@@ -20959,3 +20959,19 @@ Actions:
 
 Board: running 1 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 2.
 Leaving: HEAD 1d60f7d6 (+ this bookkeeping commit) on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-40 live in slot 2. NEXT cycle: adjudicate RZ-40 on FINISHED; **disk is the active blocker (1.87 GiB)** - free space before touching dispatch or landing.
+
+## [2026-10-17T10:01Z] operator cycle (single pass)
+
+Board: running 2 (slot 2 RZ-42 pid 2072, slot 3 RZ-50 pid 11280, events fresh); landed this cycle 1 (RZ-40); dispatched 2; registry flips 3 (RZ-40 DONE, RZ-42 + RZ-50 READY); new escalations 1 (carry refresh).
+
+Health at sweep: cargoq ping ok (running true, queued 0); heartbeat exactly one (pid 15356); watchdog UP (30264/1888, one lock); disk free **32.1 GiB (>15 floor; recovered from 1.87 GiB at 09:02Z)**; RAM 4.6 GiB at sweep / 3.7 GiB post-dispatch (>3.0); MAIN_SESSION_ACTIVE stale by design (2026-10-16 13:38); AWAY_MODE ON (newest dated grant 2026-09-18, FULL ADJUDICATION); IN_SESSION_EDITS absent.
+
+Actions:
+1. LAND (step 2): RZ-40 was already merged by the main session (df223a8b, worker da9d6f23; merge contains the worker commit) but had no bookkeeping: no loop/results/RZ-40.json, no ledger row, registry still READY, worktree RESULT.json still present. RESULT status = done with pre-registered outcome (b). Bookkept exactly per step 2: filed RESULT to loop/results/RZ-40.json, appended ACCEPTED ledger row (merge df223a8b; worker scoped checks green at merged HEAD as recorded: truck-shapeops lib 124/1 pre-existing healing::tests::step_import, carrier 22/22, contact 2/2, nary 32/32, mono_tub_closure 3/3, realize 12/12), flipped registry row DONE, removed loop/slots/2/wt/RESULT.json. No new merge was needed. Not landable (carried): BC-090 spec_gap (slot 0); LP-ADM-2E done-but-SUSPENDED (slot 1, checks never run - cargo environment block); SURVEY-SEAM-EVIDENCE DONE with deliverable-home ambiguity (slot 10).
+2. UNBLOCK (step 3): none. Slots 3/5/6 IDLE are landed-terminal rows (RZ-33/40b/40c already in HEAD); slots 8/9 are WITHDRAWN/DONE residues (do not redispatch); slot 7's pid 11388 is sihost, not a worker, and RZ-32 is in HEAD. Nothing reset, restarted, or killed.
+3. REGISTRY (step 4): check_registry 714 good / 0 bad. 12 BLOCKED rows all have needs DONE but every one carries a documented owner/design hold (OWNER_BLOCKED / BOOKED-BLOCKED / re-sequenced) -> 0 BLOCKED->READY flips. RZ-42 + RZ-50 were BOOKED with needs now landed (RZ-40/RZ-33 DONE) -> flipped READY (the STATE-019 trap: BOOKED rows never dispatch). gen_packet --check RZ-40/42/50: all checked claims hold; packet_lint: clean.
+4. DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 -> dispatched 2: RZ-42 -> slot 2, RZ-50 -> slot 3 (both base df223a8b). EVID-1/2/3 ANCHOR CHECK FAILED (packet .md missing); EVID-4 blocked on EVID-1. No warm-build failures (no exit 101 / 0xc0000409).
+5. STATE (step 6): inserted the [operator 2026-10-17T10:01Z] volatile block above the 09:02Z block; traps/history untouched.
+6. REPORT (step 7): this entry + escalation line; commit only the bookkeeping/STATE/log/escalations files.
+
+Leaving: HEAD = this bookkeeping commit on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-42 + RZ-50 live in slots 2/3. NEXT cycle: adjudicate RZ-42 + RZ-50 on FINISHED (scoped checks at merged HEAD); EVID packet .md authoring remains with the orchestrator.
