@@ -33,40 +33,91 @@
 //! [`super::checks::check_selected`].
 
 use super::boolfn::{BoolFn, Signature};
+use super::nary::{FragmentGeometry, IntersectionCover};
 use super::FragmentDecision;
 
 /// The incidence `I(F)` of one boundary fragment: the set of leaf boundaries
 /// whose carriers the fragment lies on. Moving across `F` crosses exactly the
 /// boundaries in `I(F)`; it is the indicator `1_{I(F)}` of T2's hypothesis.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// RZ-30 amendment 2 widens the fragment to carry the geometry R3 produces and
+/// R6 consumes ([`FragmentGeometry`]: the clipped sub-vertex loops, the owning
+/// face provenance, and the 1-cell adjacency) while keeping the `incident`
+/// signature view R5's [`nary_select`] reads. The geometry is `None` for the
+/// signatures-only fixtures R5's tests build; R3 attaches it through the
+/// crate-private [`Fragment::certified`] (producer-only pin). Both fields are
+/// private.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Fragment {
     incident: Signature,
+    geometry: Option<FragmentGeometry>,
 }
 
 impl Fragment {
-    /// Build a fragment from its incident-leaf indicator `I(F)`.
+    /// Build a signatures-only fragment from its incident-leaf indicator
+    /// `I(F)` (the R5 fixture path; no geometry attached).
     pub fn new(incident: Signature) -> Self {
-        Self { incident }
+        Self {
+            incident,
+            geometry: None,
+        }
+    }
+
+    /// The producer-only constructor (R3 `nary_split`): a fragment with its
+    /// certified clipped geometry. Crate-private, so only the boolean stages
+    /// can attach geometry to a fragment.
+    #[doc(hidden)]
+    pub(crate) fn certified(incident: Signature, geometry: FragmentGeometry) -> Self {
+        Self {
+            incident,
+            geometry: Some(geometry),
+        }
     }
 
     /// The incident-leaf indicator `I(F)`.
     pub fn incident(&self) -> &Signature {
         &self.incident
     }
+
+    /// The certified clipped geometry R3 attached, or `None` for a
+    /// signatures-only fixture.
+    pub fn geometry(&self) -> Option<&FragmentGeometry> {
+        self.geometry.as_ref()
+    }
 }
 
 /// The fragments R3's `nary_split` produces, in fragment order. R5 only reads
 /// its length and order (the rule is a function of the signatures alone); R6
-/// consumes it beside the [`Selected`] list.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+/// consumes it beside the [`Selected`] list. When R3 produced them, the
+/// [`IntersectionCover`] it consumed travels with them (the R2->R3 round-trip).
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Fragments {
     fragments: Vec<Fragment>,
+    cover: Option<IntersectionCover>,
 }
 
 impl Fragments {
-    /// Wrap a fragment list, preserving index order.
+    /// Wrap a fragment list, preserving index order (no cover attached).
     pub fn new(fragments: Vec<Fragment>) -> Self {
-        Self { fragments }
+        Self {
+            fragments,
+            cover: None,
+        }
+    }
+
+    /// The producer-only constructor (R3 `nary_split`): the split's fragments
+    /// together with the intersection cover they were materialized from.
+    #[doc(hidden)]
+    pub(crate) fn with_cover(fragments: Vec<Fragment>, cover: IntersectionCover) -> Self {
+        Self {
+            fragments,
+            cover: Some(cover),
+        }
+    }
+
+    /// The intersection cover R3 consumed, when present.
+    pub fn cover(&self) -> Option<&IntersectionCover> {
+        self.cover.as_ref()
     }
 
     /// The number of fragments.

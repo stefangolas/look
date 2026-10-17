@@ -19,6 +19,8 @@
 //! brute-force set semantics over every Boolean function of up to four
 //! leaves.
 
+use std::collections::BTreeMap;
+
 use super::boolfn::{BoolFn, Signature};
 use super::nary::{Contacts, LeafSolid, PairOutcome};
 use super::select::{Fragments, Selected, Signatures};
@@ -99,6 +101,114 @@ pub fn check_selected(
         }
     }
     Ok(())
+}
+
+/// A violation of R3's split postcondition (S9): the fragments must carry the
+/// clipped geometry R3 produced and, within each leaf, must glue —
+/// every undirected 1-cell used exactly twice, once in each direction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FragmentError {
+    /// A fragment carries no geometry (R3 must attach it).
+    MissingGeometry {
+        /// The offending fragment index.
+        fragment: usize,
+    },
+    /// A fragment loop is degenerate (fewer than three half-edges) or names an
+    /// out-of-range vertex / identity index.
+    DegenerateLoop {
+        /// The offending fragment index.
+        fragment: usize,
+        /// The offending loop index within the fragment.
+        loop_index: usize,
+    },
+    /// Within one leaf, an undirected 1-cell is used once, more than twice, or
+    /// twice in the same direction: the fragments do not glue.
+    NonGluingEdge {
+        /// The owning leaf index.
+        leaf: usize,
+        /// The lower endpoint identity of the 1-cell.
+        from: u64,
+        /// The higher endpoint identity of the 1-cell.
+        to: u64,
+    },
+}
+
+/// R3's split postcondition (S9), checked independently of
+/// [`super::nsplit::nary_split`]: every fragment carries audited geometry
+/// (finite sub-vertices, closed loops of at least three in-range vertices, a
+/// pairwise-distinct 1-cell identity), and within each owning leaf every
+/// undirected 1-cell is used exactly twice with opposite orientation — the
+/// gluing invariant (D7, never a tolerance). The edge scan is ordered by a
+/// `BTreeMap`, so the first reported violation is deterministic.
+// @check check_fragments
+pub fn check_fragments(fragments: &Fragments) -> Result<(), FragmentError> {
+    let mut uses: BTreeMap<(usize, u64, u64), (u32, u32)> = BTreeMap::new();
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            return Err(FragmentError::MissingGeometry { fragment: index });
+        };
+        let vertices = geometry.vertices();
+        let ids = geometry.ids();
+        let leaf = geometry.provenance().leaf();
+        for (loop_index, loop_) in geometry.loops().iter().enumerate() {
+            if loop_.len() < 3 {
+                return Err(FragmentError::DegenerateLoop {
+                    fragment: index,
+                    loop_index,
+                });
+            }
+            let n = loop_.len();
+            for k in 0..n {
+                let (Some(&ia), Some(&ib)) = (loop_.get(k), loop_.get((k + 1) % n)) else {
+                    return Err(FragmentError::DegenerateLoop {
+                        fragment: index,
+                        loop_index,
+                    });
+                };
+                if ia >= vertices.len() || ib >= vertices.len() {
+                    return Err(FragmentError::DegenerateLoop {
+                        fragment: index,
+                        loop_index,
+                    });
+                }
+                let (Some(&ida), Some(&idb)) = (ids.get(ia), ids.get(ib)) else {
+                    return Err(FragmentError::DegenerateLoop {
+                        fragment: index,
+                        loop_index,
+                    });
+                };
+                if ida == idb {
+                    return Err(FragmentError::DegenerateLoop {
+                        fragment: index,
+                        loop_index,
+                    });
+                }
+                let (key, forward) = if ida <= idb {
+                    ((leaf, ida, idb), true)
+                } else {
+                    ((leaf, idb, ida), false)
+                };
+                let entry = uses.entry(key).or_insert((0, 0));
+                entry.0 += 1;
+                if forward {
+                    entry.1 += 1;
+                }
+            }
+        }
+    }
+    for ((leaf, from, to), (count, forward)) in uses {
+        if count != 2 || forward != 1 {
+            return Err(FragmentError::NonGluingEdge { leaf, from, to });
+        }
+    }
+    Ok(())
+}
+
+/// The R3 split checker under its `realize.yaml` stage name (S9): a thin alias
+/// of [`check_fragments`].
+// @check check_split
+pub fn check_split(fragments: &Fragments) -> Result<(), FragmentError> {
+    check_fragments(fragments)
 }
 
 /// A violation of the R2 contact postcondition (S0-S5): every broadphase-
