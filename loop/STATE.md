@@ -121,6 +121,47 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T18:58Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **a7f32499** on integration/kernel-bg (this cycle's
+bookkeeping commit follows). This cycle: **0 landings, 0 dispatches, 0 registry
+flips**. cargoq ping ok (`{"ok":true,"queued":1,"running":true}` at sweep);
+heartbeat exactly one (pid 15356); watchdog UP but **two instances**
+(30264/1888, one lock - recorded, not killed). **Disk free 15.6 GiB (>15 floor,
+but down 4.9 GiB from 20.5 at the 18:25Z sweep while RZ-37's cargo job runs;
+watch closely). RAM free 2.0 GiB (<3.0 floor; recorded, not acted on while a
+worker is live).** MAIN_SESSION_ACTIVE stale by mtime (last write 10/16 13:38,
+1512 min > 4 h guard); AWAY_MODE ON, newest dated grant 2026-09-18 (FULL
+ADJUDICATION, per the 10/11 note); IN_SESSION_EDITS absent; RUNNER_DISABLED
+sentinel present - recorded, not modified.
+Board: **1 live worker** (slot 4 = RZ-37, pid 23704 active; events fresh at
+sweep, worker editing `loft.rs` + a quick `debug_hypercar_reconcile` cargo test;
+WAITING_CARGO lease pid 25380 - leave it; the dispatcher counts 0 running/2
+free, the known slot_status-vs-dispatch difference). **7 FINISHED** (slots
+0/1/2/3/5/6/10) + slot 7 already in HEAD (RZ-32 6c2a5c4d); slots 8/9 terminal
+residues (8 WITHDRAWN, 9 landed 191093a5).
+
+**Where we are:** no new landable slot this cycle; every carried item was
+re-verified. **RZ-50** (slot 3) done-unlanded: done-when census NOT RUN +
+R4 stop clause (RESULT checks confirm). **RZ-42** (slot 2) SPEC_GAP awaiting
+write_allow amendment. **SURVEY-SEAM-EVIDENCE** (slot 10) DONE-unlanded:
+deliverable `SURVEY.json` collides with landed RZ-34 SURVEY.json 98af3461
+(base 5debe943 is in HEAD; untracked deliverable only). **LP-ADM-2E** (slot 1)
+DONE-but-owner-SUSPENDED and checks never ran. **BC-090** (slot 0) spec_gap.
+**RZ-38** (slot 5) done-with-recorded-adaptation but done-when
+"first_unpassed_stage past R6" NOT met (upstream R2/R3 cover gap -
+adjudication, not an operator call). **RZ-39** (slot 6) FINISHED but
+`git merge-tree --write-tree HEAD 9bde1648` still reports content conflicts in
+loft.rs/mod.rs (needs re-base + full battery - main-session work).
+**EVID-1/2/3** READY with missing packet .md (dispatch anchor precheck fails;
+EVID-4 blocked on EVID-1). check_registry **718 good / 0 bad**; statuses
+608 DONE / 11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4
+WITHDRAWN; all 12 BLOCKED rows carry documented holds (owner-blocked,
+owner-cancelled census, adjudicated re-sequencing for DEF-SEEDRAY-B, r1
+SPEC_GAP holds) -> 0 flips. dispatch_ready -> **0 dispatched** (slots 11: 0
+running/2 free; EVID-1/2/3 anchor checks fail on the missing .md; remaining
+READY rows are slot-assigned or dependency-blocked).
+
 ## [operator 2026-10-17T18:25Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **24f694a4** on integration/kernel-bg (this cycle's

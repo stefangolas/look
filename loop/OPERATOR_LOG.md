@@ -21344,3 +21344,12 @@ Leaving: HEAD 24f694a4 (+ this bookkeeping commit) on integration/kernel-bg;
 dispatcher/heartbeat/watchdog UP; RZ-37 live on slot 4. NEXT cycle: adjudicate
 RZ-37 when FINISHED; carries RZ-38/RZ-39/RZ-50/RZ-42/SURVEY/LP-ADM-2E/BC-090/
 EVID unchanged.
+
+[2026-10-17T18:58Z] operator cycle
+- Health: slot_status 11 slots; slot 4 RZ-37 WAITING_CARGO, worker pid 23704 alive, events fresh, cargo lease pid 25380; 7 FINISHED (0/1/2/3/5/6/10), slot 7 in HEAD, slots 8/9 terminal. cargoq ping ok {"ok":true,"queued":1,"running":true}. heartbeat exactly 1 (15356). watchdog 2 instances (30264/1888, one lock; recorded, not killed). Disk free 15.6 GiB; RAM free 2.0 GiB.
+- Locks: MAIN_SESSION_ACTIVE 1512 min old (>4 h guard, stale) -> proceed; AWAY_MODE on (newest grant 2026-09-18); IN_SESSION_EDITS absent; RUNNER_DISABLED present.
+- Landing checks (all re-verified this cycle): BC-090 spec_gap; LP-ADM-2E registry SUSPENDED + checks NOT run; SURVEY-SEAM-EVIDENCE deliverable SURVEY.json collides with landed RZ-34 98af3461 (base 5debe943 in HEAD, untracked only); RZ-42 SPEC_GAP (empty write_allow); RZ-50 done but census NOT RUN + R4 stop clause; RZ-38 done-with-recorded-adaptation but done-when "first_unpassed_stage past R6" unmet; RZ-39 merge-tree conflicts in loft.rs/mod.rs vs RZ-36; RZ-32 already in HEAD (6c2a5c4d). Landed 0.
+- Registry: check_registry 718 good / 0 bad; 608 DONE / 11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4 WITHDRAWN; 0 flips (all BLOCKED rows carry documented holds, incl. DEF-SEEDRAY-B adjudicated re-sequencing). gen_packet --check-all exceeded the 180 s operator budget (no verdict); dispatch precheck surfaced the known EVID-1/2/3 missing-.md anchor failures.
+- Dispatch: 0 dispatched (slots 11: 0 running/2 free; EVID-1/2/3 anchor fail, EVID-4 blocked on EVID-1).
+- STATE: volatile block updated [operator 2026-10-17T18:58Z]. Only STATE.md, OPERATOR_LOG.md, OPERATOR_ESCALATIONS.md edited.
+- Escalations: carries unchanged; disk margin 0.6 GiB above floor.
