@@ -451,6 +451,7 @@ fn loft_tree(sections: Vec<Vec<ProfileEdge>>) -> TreeNode {
     part_tree(SolidSpec::Loft {
         sections,
         closed: false,
+        reconcile: true,
     })
 }
 

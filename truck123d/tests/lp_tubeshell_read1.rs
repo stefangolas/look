@@ -99,6 +99,7 @@ fn straight_tube_shell() -> SolidSpec {
             circle([0.0, 0.0, 10.0], 3.0, [0.0, 0.0, 1.0]),
         ],
         closed: false,
+        reconcile: true,
     }
 }
 
@@ -116,6 +117,7 @@ fn square_loft() -> SolidSpec {
     SolidSpec::Loft {
         sections: vec![ring(0.0), ring(2.0)],
         closed: false,
+        reconcile: true,
     }
 }
 

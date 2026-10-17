@@ -626,6 +626,7 @@ fn polygon_and_circle_loft_volumes_are_byte_identical() {
     let facts = bd_bridge::tree_facts(&part_tree(SolidSpec::Loft {
         sections: polygon.clone(),
         closed: false,
+        reconcile: true,
     }))
     .expect("the executor measures the line loft");
     assert_eq!(volume.to_bits(), facts.volume.to_bits());
@@ -636,6 +637,7 @@ fn polygon_and_circle_loft_volumes_are_byte_identical() {
     let facts = bd_bridge::tree_facts(&part_tree(SolidSpec::Loft {
         sections: circles,
         closed: false,
+        reconcile: true,
     }))
     .expect("the executor measures the circle loft");
     assert_eq!(volume.to_bits(), facts.volume.to_bits());

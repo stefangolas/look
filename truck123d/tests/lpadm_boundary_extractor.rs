@@ -417,6 +417,7 @@ fn closed_spline_loft_is_admitted_by_the_exact_ruled_arm() {
     let closed = bd_bridge::SolidSpec::Loft {
         sections: sections.clone(),
         closed: true,
+        reconcile: true,
     };
     let value = bd_bridge::solid_volume(&closed).expect("the closed spline loft is admitted");
     let expected =

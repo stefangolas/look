@@ -752,7 +752,9 @@ pub(crate) fn solid_mesh(
             .map(|facts| facts.mesh)
             .map_err(trim_binding_error_to_refusal)
         }
-        SolidSpec::Loft { sections, closed } => {
+        SolidSpec::Loft {
+            sections, closed, ..
+        } => {
             // LP-TUBESHELL-READ-1: the tube-shell attribution seam (mesh path).
             emit_tube_shell_diag(sections, deflection);
             loft_mesh(sections, *closed)

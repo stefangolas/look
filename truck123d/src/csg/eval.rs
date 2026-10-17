@@ -307,6 +307,7 @@ mod tests {
             SolidSpec::Loft {
                 sections: Vec::new(),
                 closed: false,
+                reconcile: true,
             },
             0.0,
         );

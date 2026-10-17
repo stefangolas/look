@@ -35,7 +35,8 @@ use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
 use super::{
     AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
-    prism::{ProfileRing, profile_ring},
+    prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
+    reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
     refuse,
 };
 
@@ -53,62 +54,14 @@ use super::{
 /// outcome.
 const MIN_PROJECTED_AREA_REL: f64 = 1.0e-10;
 
-/// A cyclic seam shift is refused only when it improves the squared
-/// correspondence cost by at least this factor (RZ-35).
-///
-/// A genuine seam-origin mismatch is unambiguous: shifting by one or more
-/// vertices collapses the cost almost to zero, while an ordinary consecutive
-/// station's index-zero correspondence is already the best one. Requiring a
-/// two-fold improvement keeps smooth, evolving station shapes out of the
-/// refusal; it is a pre-registered, conservative separation, never a tolerance
-/// used to accept or reject geometry that the oracle would otherwise settle.
-const SEAM_ORIGIN_IMPROVEMENT: f64 = 0.5;
-
-/// The four refusal buckets of RZ-35, tagged in the typed cause's predicate so
-/// the owner can route the row without parsing prose.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LoftRefusal {
-    /// A section self-intersects (the figure-eight class); caught before the
-    /// winding test because no orientation flag can make it a simple ring.
-    NonSimpleSection,
-    /// The projected section area is below [`MIN_PROJECTED_AREA_REL`], so the
-    /// winding sign is not decidable.
-    WindingUndecidable,
-    /// The stations need a seam-origin shift or an edge-count match; C1
-    /// orientation reconciliation is insufficient. This is the OCCT
-    /// `ThruSections` CheckCompatibility class, refused rather than imitated.
-    SeamReconciliationRequired,
-}
-
-impl LoftRefusal {
-    fn tag(self) -> &'static str {
-        match self {
-            Self::NonSimpleSection => "NonSimpleSection",
-            Self::WindingUndecidable => "WindingUndecidable",
-            Self::SeamReconciliationRequired => "SeamReconciliationRequired",
-        }
-    }
-}
-
-/// Builds a typed refusal for one RZ-35 bucket. `SeamReconciliationRequired`
-/// and the non-simple class are Disproven for the authored leaf; an undecidable
-/// winding is Inconclusive (the threshold, not the outcome, is the thing to
-/// re-examine).
-fn loft_refuse(kind: LoftRefusal, detail: &str) -> Cause {
-    let tagged = format!("{}: {detail}", kind.tag());
-    match kind {
-        LoftRefusal::WindingUndecidable => inconclusive(RefusalKind::Conditioning, &tagged),
-        LoftRefusal::NonSimpleSection => refuse(RefusalKind::ProfileCollapse, &tagged),
-        LoftRefusal::SeamReconciliationRequired => {
-            refuse(RefusalKind::ProfileCorrespondenceMismatch, &tagged)
-        }
-    }
-}
-
 /// Builds a Loft `K`.
 pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
     match spec {
-        SolidSpec::Loft { sections, closed } => loft(sections, *closed),
+        SolidSpec::Loft {
+            sections,
+            closed,
+            reconcile,
+        } => loft(sections, *closed, *reconcile),
         SolidSpec::Box { .. }
         | SolidSpec::Cylinder { .. }
         | SolidSpec::Cone { .. }
@@ -130,8 +83,12 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
 /// stations the point falls between, tested against the interpolated section
 /// ring. A point beyond an open station's chain is outside.
 pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
-    let (sections, closed) = match spec {
-        SolidSpec::Loft { sections, closed } => (sections, *closed),
+    let (sections, closed, reconcile) = match spec {
+        SolidSpec::Loft {
+            sections,
+            closed,
+            reconcile,
+        } => (sections, *closed, *reconcile),
         SolidSpec::Box { .. }
         | SolidSpec::Cylinder { .. }
         | SolidSpec::Cone { .. }
@@ -144,23 +101,7 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::TrimPrism { .. }
         | SolidSpec::Member { .. } => return None,
     };
-    membership(sections, closed, p)
-}
-
-/// One station's authored ring: the closed vertex cycle (no duplicated closing
-/// point), the carrier class of each cycle edge, and whether the recorded edges
-/// chained into a closed ring (otherwise the closing edge is the authored
-/// chord, a `Line`).
-struct Ring {
-    pts: Vec<P3>,
-    geoms: Vec<EdgeGeom>,
-    closed: bool,
-    /// The RZ-35 P-AuthoredIdentity flag: `true` when this station's authored
-    /// vertex order was reversed to match its predecessor.
-    reversed: bool,
-    /// The RZ-36 per-run reverse flags: one entry per recorded run, `true` when
-    /// that run's traversal was reversed to chain from the running ring end.
-    run_reversals: Vec<bool>,
+    membership(sections, closed, reconcile, p)
 }
 
 /// Reads every recorded section as a ring, rejecting malformed or non-finite
@@ -202,19 +143,28 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
             closed: ring.closed,
             reversed: false,
             run_reversals: ring.run_reversals,
+            candidates: Vec::new(),
         });
     }
     Ok(rings)
 }
 
 /// The authored `K` for a loft.
-fn loft(sections: &[Vec<ProfileEdge>], closed: bool) -> Result<LeafBuilt, Cause> {
-    let rings = reconciled_rings(sections, closed)?;
+fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<LeafBuilt, Cause> {
+    let (rings, reconciliation) = reconciled_rings(sections, closed, reconcile)?;
     let n = rings.len();
     let m = rings[0].pts.len();
     certify_patch_regularity(&rings, closed)?;
 
     let mut k = AuthoredK::default();
+    if let Some(reconciled) = &reconciliation {
+        k.record_reconciliation(true, reconciled.fired);
+        for record in &reconciled.correspondence {
+            k.record_correspondence(record.clone());
+        }
+    } else {
+        k.record_reconciliation(false, false);
+    }
     for ring in &rings {
         k.record_station_reversal(ring.reversed);
         k.record_run_reversals(&ring.run_reversals);
@@ -370,49 +320,67 @@ fn certify_patch_regularity(rings: &[Ring], closed: bool) -> Result<(), Cause> {
     Ok(())
 }
 
-/// Reads and reconciles the station rings in the recipe-to-K authoring pass:
-/// point-count correspondence, the seam/edge-count check, simplicity, the
-/// adjacent-relative winding flags, and the seam-origin check. Admission stays
-/// a pure certifier of the K this returns.
-fn reconciled_rings(sections: &[Vec<ProfileEdge>], closed: bool) -> Result<Vec<Ring>, Cause> {
-    let mut rings = station_rings(sections)?;
-    let m = rings[0].pts.len();
-    for (s, ring) in rings.iter().enumerate() {
-        if ring.pts.len() != m {
-            return Err(loft_refuse(
-                LoftRefusal::SeamReconciliationRequired,
-                &format!(
-                    "loft stations 0 and {s} have non-corresponding parameterizations \
-                     ({m} vs {} points); edge-count correspondence is never resampled",
-                    ring.pts.len()
-                ),
-            ));
+/// Reads and reconciles the station rings in the recipe-to-K authoring pass.
+///
+/// With `reconcile = true` the RZ-37 candidate generator runs first: it
+/// re-chains mirrored runs at their semantic seams, inserts referenced splits
+/// to match edge counts, and takes the joint (shift, insertion) argmin on the
+/// dense recorded points. With `reconcile = false` the recorded seams are
+/// honored verbatim (the author-declaration path), no seam-origin refusal
+/// fires, and only the unchanged RZ-35 winding/simplicity certifiers run.
+/// Admission stays a pure certifier of the K this returns.
+fn reconciled_rings(
+    sections: &[Vec<ProfileEdge>],
+    closed: bool,
+    reconcile: bool,
+) -> Result<(Vec<Ring>, Option<super::prism::ReconciledSections>), Cause> {
+    let (mut rings, mut reconciliation) = if reconcile {
+        let reconciled = reconcile_sections(sections).map_err(reconcile_refuse)?;
+        let rings = reconciled
+            .rings
+            .iter()
+            .map(|ring: &ReconciledRing| Ring {
+                pts: ring.pts.clone(),
+                geoms: ring.geoms.clone(),
+                closed: ring.closed,
+                reversed: false,
+                run_reversals: ring.run_reversals.clone(),
+                candidates: ring.candidates.clone(),
+            })
+            .collect();
+        (rings, Some(reconciled))
+    } else {
+        let rings = station_rings(sections)?;
+        // Verbatim does not resample either: a station with a different point
+        // count cannot be indexed against station 0 without a refinement, and
+        // refinement is exactly what the author declared off.
+        let m = rings[0].pts.len();
+        for (s, ring) in rings.iter().enumerate() {
+            if ring.pts.len() != m {
+                return Err(loft_refuse(
+                    LoftRefusal::SeamReconciliationRequired,
+                    &format!(
+                        "loft stations 0 and {s} have non-corresponding parameterizations \
+                         ({m} vs {} points) and reconciliation is disabled",
+                        ring.pts.len()
+                    ),
+                ));
+            }
         }
-    }
-    // A multi-edge section whose recorded edges do not chain is not the D5
-    // open sheet (a single recorded run closed by the authored floor chord); it
-    // needs its seam origin or edge count reconciled, which RZ-35 does not
-    // imitate. This is the OCCT ThruSections CheckCompatibility class.
-    for (s, (section, ring)) in sections.iter().zip(rings.iter()).enumerate() {
-        if !ring.closed && section.len() > 1 {
-            return Err(loft_refuse(
-                LoftRefusal::SeamReconciliationRequired,
-                &format!(
-                    "loft station {s} records {} edges that do not chain; the seam origin \
-                     or edge count needs reconciliation",
-                    section.len()
-                ),
-            ));
-        }
-    }
+        (rings, None)
+    };
     // Simpleness is decided BEFORE any winding test: no orientation flag can
     // turn a figure-eight into a simple section.
     for (s, ring) in rings.iter().enumerate() {
         certify_simple_section(ring, s)?;
     }
     reconcile_winding(&mut rings, closed)?;
-    certify_seam_origin(&rings, closed)?;
-    Ok(rings)
+    // Winding is upstream of the 2D argmin (RZ-35, unchanged): the seam shift
+    // is chosen only after the station flags have settled the ring traversal.
+    if let Some(reconciled) = reconciliation.as_mut() {
+        apply_reconciliation_shifts(&mut rings, reconciled)?;
+    }
+    Ok((rings, reconciliation))
 }
 
 /// Certifies that one authored ring is a simple planar polygon. A repeated
@@ -575,48 +543,9 @@ fn reverse_ring(ring: &mut Ring) {
     let geoms: Vec<EdgeGeom> = (0..m).map(|i| ring.geoms[(m - i - 1) % m]).collect();
     ring.pts = pts;
     ring.geoms = geoms;
-}
-
-/// Refuses a station pair that needs a cyclic seam shift. This is the
-/// seam-origin half of the CheckCompatibility class; orientation alone is
-/// provably insufficient, and OCCT's heuristic realignment is not reproduced.
-fn certify_seam_origin(rings: &[Ring], closed: bool) -> Result<(), Cause> {
-    let n = rings.len();
-    let bands = if closed { n } else { n - 1 };
-    for b in 0..bands {
-        let next = (b + 1) % n;
-        let a = &rings[b].pts;
-        let c = &rings[next].pts;
-        let m = a.len();
-        let cost0: f64 = (0..m).map(|i| norm2(sub(a[i], c[i]))).sum();
-        if !(cost0 > 0.0) {
-            continue;
-        }
-        let mut best = f64::INFINITY;
-        for shift in 1..m {
-            let mut cost = 0.0;
-            for i in 0..m {
-                cost += norm2(sub(a[i], c[(i + shift) % m]));
-                if cost >= best {
-                    break;
-                }
-            }
-            if cost < best {
-                best = cost;
-            }
-        }
-        if best < SEAM_ORIGIN_IMPROVEMENT * cost0 {
-            return Err(loft_refuse(
-                LoftRefusal::SeamReconciliationRequired,
-                &format!(
-                    "loft stations {b} and {next} need a cyclic seam-origin shift \
-                     (best shifted cost {best} vs origin cost {cost0}); orientation \
-                     reconciliation cannot repair it"
-                ),
-            ));
-        }
-    }
-    Ok(())
+    ring.candidates = ring.candidates.iter().map(|s| (m - s) % m).collect();
+    ring.candidates.sort_unstable();
+    ring.candidates.dedup();
 }
 
 /// The largest axis extent of the authored rings, used to make the projected
@@ -697,8 +626,8 @@ fn make_probes(rings: &[Ring], centroids: &[P3], closed: bool) -> Vec<P3> {
 /// `p`, interpolate the two section rings there, and test the point against the
 /// interpolated ring in its own plane. For an open loft a point projected
 /// outside the chain parameter range is outside the solid.
-fn membership(sections: &[Vec<ProfileEdge>], closed: bool, p: P3) -> Option<bool> {
-    let rings = reconciled_rings(sections, closed).ok()?;
+fn membership(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool, p: P3) -> Option<bool> {
+    let (rings, _) = reconciled_rings(sections, closed, reconcile).ok()?;
     let n = rings.len();
     let m = rings[0].pts.len();
     let centroids: Vec<P3> = rings.iter().map(|r| vertex_centroid(&r.pts)).collect();
@@ -849,10 +778,6 @@ fn dot(a: P3, b: P3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn norm2(a: P3) -> f64 {
-    dot(a, a)
-}
-
 fn norm(a: P3) -> f64 {
     dot(a, a).sqrt()
 }
@@ -913,6 +838,7 @@ mod tests {
         SolidSpec::Loft {
             sections: vec![square(0.0, 2.0), square(1.0, 2.0)],
             closed: false,
+            reconcile: true,
         }
     }
 
@@ -970,6 +896,7 @@ mod tests {
         let spec = SolidSpec::Loft {
             sections: vec![reversed_run_station(0.0), reversed_run_station(1.0)],
             closed: false,
+            reconcile: true,
         };
         let built = build(&spec).expect("the reversed run reorients into a ring");
         assert_eq!(built.chi, 2);
@@ -1004,6 +931,7 @@ mod tests {
         let spec = SolidSpec::Loft {
             sections: vec![square(0.0, 2.0), square(1.0, 2.0), square(2.0, 2.0)],
             closed: false,
+            reconcile: true,
         };
         let recipe = Recipe::Solid(spec);
         let leaf = super::super::build_leaf(&recipe, &placement()).expect("leaf builds");
@@ -1024,13 +952,23 @@ mod tests {
         let spec = SolidSpec::Loft {
             sections: vec![square(0.0, 2.0), triangle(1.0)],
             closed: false,
+            reconcile: true,
         };
+        // A square and a triangle have no unique best correspondence: two
+        // cyclic origins tie exactly. The taxonomy refuses the ambiguity in a
+        // named bucket rather than letting a last-bit difference author a
+        // twist the reference would not choose.
         match build(&spec) {
-            Err(Cause::Local { kind, .. }) => {
-                assert_eq!(kind, RefusalKind::ProfileCorrespondenceMismatch)
+            Err(Cause::Local { kind, evidence, .. }) => {
+                assert_eq!(kind, RefusalKind::Conditioning);
+                let predicate = evidence.predicate.unwrap_or_default();
+                assert!(
+                    predicate.contains("CorrespondenceAmbiguous"),
+                    "typed ambiguity refusal: {predicate}"
+                );
             }
             Err(_) => panic!("unexpected cause variant"),
-            Ok(_) => panic!("non-corresponding stations must refuse"),
+            Ok(_) => panic!("a tied correspondence must refuse"),
         }
     }
 
@@ -1053,6 +991,7 @@ mod tests {
         let spec = SolidSpec::Loft {
             sections: vec![bowtie(0.0), bowtie(1.0)],
             closed: false,
+            reconcile: true,
         };
         match build(&spec) {
             Err(Cause::Local { kind, evidence, .. }) => {
@@ -1086,6 +1025,7 @@ mod tests {
         let spec = SolidSpec::Loft {
             sections: vec![first, second],
             closed: false,
+            reconcile: true,
         };
         match build(&spec) {
             Err(Cause::Local { kind, evidence, .. }) => {
@@ -1097,29 +1037,6 @@ mod tests {
                 );
             }
             other => panic!("an edge-on section must refuse: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_cyclic_seam_origin_refuses_not_reindexed() {
-        let first = square(0.0, 2.0);
-        let second = square(1.0, 2.0);
-        let mut rotated = second[1..].to_vec();
-        rotated.push(second[0].clone());
-        let spec = SolidSpec::Loft {
-            sections: vec![first, rotated],
-            closed: false,
-        };
-        match build(&spec) {
-            Err(Cause::Local { kind, evidence, .. }) => {
-                assert_eq!(kind, RefusalKind::ProfileCorrespondenceMismatch);
-                let predicate = evidence.predicate.unwrap_or_default();
-                assert!(
-                    predicate.contains("SeamReconciliationRequired"),
-                    "typed seam-origin refusal: {predicate}"
-                );
-            }
-            other => panic!("a cyclic seam-origin shift must refuse: {other:?}"),
         }
     }
 
@@ -1146,6 +1063,7 @@ mod tests {
         let spec = SolidSpec::Loft {
             sections: vec![open, open2],
             closed: false,
+            reconcile: true,
         };
         let built = build(&spec).expect("an open sheet is closed by its authored chord");
         assert!(built.k.validate().is_ok());
@@ -1233,12 +1151,15 @@ mod tests {
 
     fn reverse_station(spec: &SolidSpec, at: usize) -> SolidSpec {
         match spec {
-            SolidSpec::Loft { sections, closed } => {
+            SolidSpec::Loft {
+                sections, closed, ..
+            } => {
                 let mut sections = sections.clone();
                 sections[at] = reverse_section(&sections[at]);
                 SolidSpec::Loft {
                     sections,
                     closed: *closed,
+                    reconcile: true,
                 }
             }
             _ => panic!("the C1 fixture is a loft"),
@@ -1252,7 +1173,9 @@ mod tests {
     /// hypercar geometry; the builder itself never performs this repair.
     fn repair_mirror_seam(spec: &SolidSpec) -> SolidSpec {
         match spec {
-            SolidSpec::Loft { sections, closed } => {
+            SolidSpec::Loft {
+                sections, closed, ..
+            } => {
                 let sections = sections
                     .iter()
                     .map(|section| {
@@ -1265,6 +1188,7 @@ mod tests {
                 SolidSpec::Loft {
                     sections,
                     closed: *closed,
+                    reconcile: true,
                 }
             }
             _ => panic!("the hypercar body fixture is a loft"),
@@ -1426,23 +1350,32 @@ mod tests {
     }
 
     #[test]
-    fn the_real_hypercar_body_leaf_refuses_seam_reconciliation() {
+    fn the_real_hypercar_body_leaf_reconciles_its_mirrored_seam() {
         // The C1 row's first leaf records each mirrored half in its own
-        // traversal, so the station needs a seam-origin reconciliation (the
-        // OCCT ThruSections CheckCompatibility class), not an orientation flag.
-        let spec = leaf_fixture("Loft_hypercar_body_open_seam.json");
-        match build(&spec) {
-            Err(Cause::Local { kind, evidence, .. }) => {
-                assert_eq!(kind, RefusalKind::ProfileCorrespondenceMismatch);
-                let predicate = evidence.predicate.unwrap_or_default();
-                assert!(
-                    predicate.contains("SeamReconciliationRequired"),
-                    "typed seam refusal: {predicate}"
-                );
-            }
-            Err(other) => panic!("unexpected cause variant: {other:?}"),
-            Ok(_) => panic!("a non-chaining multi-edge section must refuse"),
-        }
+        // traversal. RZ-37 searches the unused runs at each running end and
+        // reverses the mirrored half -- the OCCT ThruSections
+        // CheckCompatibility origin/edge-count class -- then proves the result
+        // against the seam-owned reference construction.
+        let raw = leaf_fixture("Loft_hypercar_body_open_seam.json");
+        let built = build(&raw).expect("the raw body seam reconciles");
+        assert_eq!(built.chi, 2);
+        assert!(built.k.validate().is_ok());
+        assert!(built.k.reconciliation_fired());
+        assert!(
+            built
+                .k
+                .correspondence()
+                .iter()
+                .all(|record| record.shift == 0 && record.insertions.is_empty()),
+            "the mirrored half is the only change; no dense shift is needed"
+        );
+
+        let repaired = repair_mirror_seam(&raw);
+        let reference = build(&repaired).expect("the seam-owned reference builds");
+        oracle(&reference, &raw, &built);
+
+        let again = build(&raw).expect("the second run builds");
+        assert_eq!(again.k.digest(), built.k.digest());
     }
 
     #[test]

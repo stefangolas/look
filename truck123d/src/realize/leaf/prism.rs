@@ -22,9 +22,28 @@ use truck_epistemics::realize::RefusalKind;
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
 use super::{
-    AuthoredK, Cause, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, earclip_checked, orient_outward,
-    refuse,
+    AuthoredK, Cause, CorrespondenceRecord, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, SplitParameter,
+    earclip_checked, orient_outward, refuse,
 };
+
+/// The relative margin `tau` that guards the correspondence argmin against
+/// ulp-level input perturbation (RZ-37).
+///
+/// The cost `T` is a sum of squared point distances, so its unit is model
+/// extent squared times the number of dense points. `1e-9` of that scale is
+/// orders of magnitude above one ulp of an f64 coordinate (`2^-52 ~ 2.2e-16`,
+/// accumulated over at most a few hundred points) and orders below any real
+/// geometric distinction between two candidate seam origins. A true tie
+/// therefore refuses `CorrespondenceAmbiguous` instead of letting a last-bit
+/// difference decide the authoring. The constant is pre-registered and is
+/// never tuned to change an outcome.
+pub(crate) const CORRESPONDENCE_MARGIN_REL: f64 = 1.0e-9;
+
+/// Fraction comparison epsilon for the pre-registered insertion landmarks.
+/// This only recognizes that an insertion parameter lands on an already
+/// recorded landmark (so no duplicate split is authored); it never decides
+/// correspondence or geometry.
+const LANDMARK_EPS: f64 = 1.0e-12;
 
 /// Builds a prism-family `K`.
 pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
@@ -372,6 +391,828 @@ pub(crate) fn profile_points(edges: &[ProfileEdge]) -> (Vec<P3>, Vec<EdgeGeom>) 
     (ring.pts, ring.geoms)
 }
 
+// RZ-37 reconciliation: OCCT 8.0.1 `BRepFill_CompatibleWires` rules (discrete
+// origin, polar insertion for closed star-shaped sections, ACR otherwise;
+// `CheckCompatibility` defaults ON) as referenced splits of the original run.
+
+/// OCCT's polar rule for closed star-shaped sections, ACR otherwise.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum InsertionRule {
+    Polar,
+    Acr,
+}
+
+/// `inserted[i]` marks a referenced split point, never a new control point.
+#[derive(Clone, Debug)]
+struct Run {
+    original: usize,
+    pts: Vec<P3>,
+    inserted: Vec<bool>,
+    geom: EdgeGeom,
+    reversed: bool,
+}
+
+#[derive(Clone, Debug)]
+struct RingState {
+    runs: Vec<Run>,
+    closed: bool,
+    run_reversals: Vec<bool>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ReconciledRing {
+    pub(crate) pts: Vec<P3>,
+    pub(crate) geoms: Vec<EdgeGeom>,
+    pub(crate) closed: bool,
+    pub(crate) run_reversals: Vec<bool>,
+    pub(crate) candidates: Vec<usize>,
+}
+
+/// Reconciled stations plus referenced insertions; loft applies the shift.
+pub(crate) struct ReconciledSections {
+    pub(crate) rings: Vec<ReconciledRing>,
+    pub(crate) insertions: Vec<Vec<SplitParameter>>,
+    pub(crate) reordered: bool,
+    pub(crate) correspondence: Vec<CorrespondenceRecord>,
+    pub(crate) fired: bool,
+}
+
+/// The two typed RZ-37 refusal buckets. Loft maps them to the taxonomy's
+/// `CorrespondenceAmbiguous` / `RefinementImpossible` cause tags.
+#[derive(Clone, Debug)]
+pub(crate) enum ReconcileError {
+    /// Two candidate origins are separated by at most `tau`.
+    Ambiguous {
+        station: usize,
+        best: f64,
+        runner_up: f64,
+        tau: f64,
+    },
+    Impossible {
+        station: usize,
+        detail: String,
+    },
+}
+
+fn reverse_run(run: &mut Run) {
+    run.pts.reverse();
+    run.inserted.reverse();
+}
+
+fn run_measure(run: &Run, rule: InsertionRule, centroid: P3) -> f64 {
+    if run.pts.len() < 2 {
+        return 0.0;
+    }
+    let mut total = 0.0;
+    for i in 1..run.pts.len() {
+        total += match rule {
+            InsertionRule::Acr => norm(sub(run.pts[i], run.pts[i - 1])),
+            InsertionRule::Polar => {
+                let a = angle_of(sub(run.pts[i - 1], centroid));
+                let b = angle_of(sub(run.pts[i], centroid));
+                let d = wrap_angle(b - a);
+                d.abs()
+            }
+        };
+    }
+    total
+}
+
+fn run_fractions(run: &Run, rule: InsertionRule, centroid: P3) -> Vec<f64> {
+    let n = run.pts.len();
+    let mut out = vec![0.0; n];
+    if n < 2 {
+        return out;
+    }
+    let total = run_measure(run, rule, centroid);
+    if !(total > f64::MIN_POSITIVE) {
+        return out;
+    }
+    let mut cum = 0.0;
+    for i in 1..n {
+        cum += match rule {
+            InsertionRule::Acr => norm(sub(run.pts[i], run.pts[i - 1])),
+            InsertionRule::Polar => {
+                let a = angle_of(sub(run.pts[i - 1], centroid));
+                let b = angle_of(sub(run.pts[i], centroid));
+                wrap_angle(b - a).abs()
+            }
+        };
+        out[i] = cum / total;
+    }
+    out
+}
+
+fn angle_of(v: P3) -> f64 {
+    v[1].atan2(v[0])
+}
+
+fn wrap_angle(a: f64) -> f64 {
+    let mut x = a;
+    while x > std::f64::consts::PI {
+        x -= 2.0 * std::f64::consts::PI;
+    }
+    while x <= -std::f64::consts::PI {
+        x += 2.0 * std::f64::consts::PI;
+    }
+    x
+}
+
+fn centroid(pts: &[P3]) -> P3 {
+    if pts.len() < 3 {
+        let mut c = [0.0, 0.0, 0.0];
+        for p in pts {
+            for axis in 0..3 {
+                c[axis] += p[axis];
+            }
+        }
+        return if pts.is_empty() {
+            c
+        } else {
+            scale(c, 1.0 / pts.len() as f64)
+        };
+    }
+    let Some(n) = unit(newell(pts)) else {
+        let mut c = [0.0, 0.0, 0.0];
+        for p in pts {
+            for axis in 0..3 {
+                c[axis] += p[axis];
+            }
+        }
+        return scale(c, 1.0 / pts.len() as f64);
+    };
+    let p0 = pts[0];
+    let mut weight = 0.0;
+    let mut c = [0.0, 0.0, 0.0];
+    for i in 1..pts.len() - 1 {
+        let w = dot(cross(sub(pts[i], p0), sub(pts[i + 1], p0)), n);
+        let tri = scale(add(add(p0, pts[i]), pts[i + 1]), 1.0 / 3.0);
+        c = add(c, scale(tri, w));
+        weight += w;
+    }
+    if weight.abs() <= f64::MIN_POSITIVE {
+        let mut mean = [0.0, 0.0, 0.0];
+        for p in pts {
+            for axis in 0..3 {
+                mean[axis] += p[axis];
+            }
+        }
+        return scale(mean, 1.0 / pts.len() as f64);
+    }
+    scale(c, 1.0 / weight)
+}
+
+fn star_shaped(pts: &[P3]) -> bool {
+    if pts.len() < 3 {
+        return false;
+    }
+    let c = centroid(pts);
+    let mut positive = true;
+    let mut negative = true;
+    for i in 0..pts.len() {
+        let a = angle_of(sub(pts[i], c));
+        let b = angle_of(sub(pts[(i + 1) % pts.len()], c));
+        let d = wrap_angle(b - a);
+        if d <= 0.0 {
+            positive = false;
+        }
+        if d >= 0.0 {
+            negative = false;
+        }
+    }
+    positive || negative
+}
+
+fn raw_runs(edges: &[ProfileEdge]) -> Vec<Run> {
+    let mut runs = Vec::new();
+    for (original, edge) in edges.iter().enumerate() {
+        let (pts, geom) = edge_points(edge);
+        if pts.is_empty() {
+            continue;
+        }
+        runs.push(Run {
+            original,
+            inserted: vec![false; pts.len()],
+            pts,
+            geom,
+            reversed: false,
+        });
+    }
+    runs
+}
+
+fn assemble_recorded(edges: &[ProfileEdge]) -> (RingState, bool) {
+    let mut runs = Vec::new();
+    let mut run_reversals = vec![false; edges.len()];
+    let mut first: Option<P3> = None;
+    let mut end: Option<P3> = None;
+    let mut chained = true;
+    for (original, edge) in edges.iter().enumerate() {
+        let (mut pts, geom) = edge_points(edge);
+        if pts.is_empty() {
+            chained = false;
+            continue;
+        }
+        let mut inserted = vec![false; pts.len()];
+        let mut reversed = false;
+        if let Some(previous_end) = end {
+            if pts.first() == Some(&previous_end) {
+                // The chaining relation joins the seam by identity.
+            } else if pts.last() == Some(&previous_end) {
+                pts.reverse();
+                inserted.reverse();
+                reversed = true;
+            } else {
+                chained = false;
+            }
+        }
+        if first.is_none() {
+            first = pts.first().copied();
+        }
+        end = pts.last().copied();
+        run_reversals[original] = reversed;
+        runs.push(Run {
+            original,
+            pts,
+            inserted,
+            geom,
+            reversed,
+        });
+    }
+    let flat_len = flat_point_count(&runs, false);
+    let whole_conic = matches!(
+        edges,
+        [ProfileEdge::Circle { .. }] | [ProfileEdge::Ellipse { .. }]
+    );
+    let closed = whole_conic || (chained && flat_len >= 3 && first.is_some() && end == first);
+    (
+        RingState {
+            runs,
+            closed,
+            run_reversals,
+        },
+        chained,
+    )
+}
+
+fn assemble_generalized(edges: &[ProfileEdge]) -> Option<RingState> {
+    let raw = raw_runs(edges);
+    if raw.is_empty() {
+        return None;
+    }
+    let mut fallback: Option<RingState> = None;
+    for start in 0..raw.len() {
+        for flip in [false, true] {
+            let mut used = vec![false; raw.len()];
+            let mut first_run = raw[start].clone();
+            if flip {
+                reverse_run(&mut first_run);
+                first_run.reversed = true;
+            }
+            let first = *first_run.pts.first()?;
+            let mut end = *first_run.pts.last()?;
+            used[start] = true;
+            let mut runs = vec![first_run];
+            let mut complete = true;
+            while runs.len() < raw.len() {
+                let mut found: Option<(usize, bool)> = None;
+                for (j, run) in raw.iter().enumerate() {
+                    if used[j] {
+                        continue;
+                    }
+                    if run.pts.first() == Some(&end) {
+                        found = Some((j, false));
+                        break;
+                    }
+                    if run.pts.last() == Some(&end) {
+                        found = Some((j, true));
+                        break;
+                    }
+                }
+                let Some((j, reverse)) = found else {
+                    complete = false;
+                    break;
+                };
+                let mut run = raw[j].clone();
+                if reverse {
+                    reverse_run(&mut run);
+                    run.reversed = true;
+                }
+                end = *run.pts.last()?;
+                used[j] = true;
+                runs.push(run);
+            }
+            if !complete {
+                continue;
+            }
+            let mut run_reversals = vec![false; edges.len()];
+            for run in &runs {
+                run_reversals[run.original] = run.reversed;
+            }
+            let closed = end == first;
+            let state = RingState {
+                runs,
+                closed,
+                run_reversals,
+            };
+            if closed {
+                return Some(state);
+            }
+            if fallback.is_none() {
+                fallback = Some(state);
+            }
+        }
+    }
+    fallback
+}
+
+fn flat_point_count(runs: &[Run], closed: bool) -> usize {
+    let mut pts: Vec<P3> = Vec::new();
+    for (r, run) in runs.iter().enumerate() {
+        let joins = r > 0 && run.pts.first() == pts.last();
+        for (i, p) in run.pts.iter().enumerate() {
+            if r > 0 && i == 0 && joins {
+                continue;
+            }
+            pts.push(*p);
+        }
+    }
+    if closed && pts.len() >= 2 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    pts.len()
+}
+
+fn flatten_state(state: &RingState) -> ReconciledRing {
+    let mut pts: Vec<P3> = Vec::new();
+    let mut geoms: Vec<EdgeGeom> = Vec::new();
+    let mut inserted: Vec<bool> = Vec::new();
+    let mut run_starts: Vec<usize> = Vec::new();
+    for (r, run) in state.runs.iter().enumerate() {
+        let joins = r > 0 && run.pts.first() == pts.last();
+        if r == 0 {
+            run_starts.push(0);
+        } else if joins {
+            run_starts.push(pts.len() - 1);
+        } else {
+            run_starts.push(pts.len());
+        }
+        for (i, p) in run.pts.iter().enumerate() {
+            if r > 0 && i == 0 && joins {
+                continue;
+            }
+            pts.push(*p);
+            geoms.push(run.geom);
+            inserted.push(run.inserted[i]);
+        }
+    }
+    if state.closed && pts.len() >= 2 && pts.first() == pts.last() {
+        pts.pop();
+        geoms.pop();
+        inserted.pop();
+    }
+    let mut candidates = run_starts.clone();
+    for (i, was_inserted) in inserted.iter().enumerate() {
+        if *was_inserted {
+            candidates.push(i);
+        }
+    }
+    candidates.sort_unstable();
+    candidates.dedup();
+    ReconciledRing {
+        pts,
+        geoms,
+        closed: state.closed,
+        run_reversals: state.run_reversals.clone(),
+        candidates,
+    }
+}
+
+fn ring_fractions(ring: &ReconciledRing, state: &RingState, rule: InsertionRule) -> Vec<f64> {
+    let c = centroid(&ring.pts);
+    let measures: Vec<f64> = state
+        .runs
+        .iter()
+        .map(|run| run_measure(run, rule, c))
+        .collect();
+    let total: f64 = measures.iter().sum();
+    let mut out = Vec::with_capacity(ring.pts.len());
+    if !(total > f64::MIN_POSITIVE) {
+        return vec![0.0; ring.pts.len()];
+    }
+    let mut cum = 0.0;
+    let mut last: Option<P3> = None;
+    for (r, run) in state.runs.iter().enumerate() {
+        let local = run_fractions(run, rule, c);
+        let joins = r > 0 && run.pts.first() == last.as_ref();
+        for (i, _) in run.pts.iter().enumerate() {
+            if r > 0 && i == 0 && joins {
+                continue;
+            }
+            out.push((cum + local[i] * measures[r]) / total);
+        }
+        cum += measures[r];
+        last = run.pts.last().copied();
+    }
+    out.truncate(ring.pts.len());
+    out
+}
+
+fn run_start_fractions(state: &RingState, rule: InsertionRule) -> Vec<f64> {
+    // Use the flat ring points (duplicate seam points removed) so a run split
+    // does not bias the polar centroid used for the angular landmarks.
+    let c = centroid(&flatten_state(state).pts);
+    let measures: Vec<f64> = state
+        .runs
+        .iter()
+        .map(|run| run_measure(run, rule, c))
+        .collect();
+    let total: f64 = measures.iter().sum();
+    if !(total > f64::MIN_POSITIVE) {
+        return vec![0.0; state.runs.len()];
+    }
+    let mut out = Vec::with_capacity(state.runs.len());
+    let mut cum = 0.0;
+    for measure in measures {
+        out.push(cum / total);
+        cum += measure;
+    }
+    out
+}
+
+fn nearest_distance(f: f64, landmarks: &[f64]) -> f64 {
+    landmarks
+        .iter()
+        .map(|g| (f - g).abs())
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Selects exactly `needed` missing landmarks: biggest gaps first, then
+/// subdivide the largest remaining gaps. [`LANDMARK_EPS`] only avoids a
+/// duplicate split; it never decides geometry.
+fn choose_missing(target: &[f64], reference: &[f64], needed: usize) -> Vec<f64> {
+    if needed == 0 {
+        return Vec::new();
+    }
+    let mut candidates: Vec<f64> = reference
+        .iter()
+        .copied()
+        .filter(|f| *f > LANDMARK_EPS && *f < 1.0 - LANDMARK_EPS)
+        .filter(|f| nearest_distance(*f, target) > LANDMARK_EPS)
+        .collect();
+    candidates.sort_by(|a, b| a.total_cmp(b));
+    candidates.dedup_by(|a, b| (*a - *b).abs() <= LANDMARK_EPS);
+    if candidates.len() > needed {
+        candidates.sort_by(|a, b| {
+            nearest_distance(*b, target)
+                .total_cmp(&nearest_distance(*a, target))
+                .then_with(|| a.total_cmp(b))
+        });
+        candidates.truncate(needed);
+        candidates.sort_by(|a, b| a.total_cmp(b));
+    }
+    while candidates.len() < needed {
+        let mut marks = target.to_vec();
+        marks.extend(candidates.iter().copied());
+        marks.push(0.0);
+        marks.push(1.0);
+        marks.sort_by(|a, b| a.total_cmp(b));
+        let mut best = None;
+        for pair in marks.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if b - a <= LANDMARK_EPS {
+                continue;
+            }
+            let gap = b - a;
+            if best.map(|(g, _)| gap > g).unwrap_or(true) {
+                best = Some((gap, 0.5 * (a + b)));
+            }
+        }
+        match best {
+            Some((_, f)) => candidates.push(f),
+            None => break,
+        }
+    }
+    candidates.sort_by(|a, b| a.total_cmp(b));
+    candidates
+}
+
+/// Splits one run at referenced parameters; a split at a recorded point adds
+/// no materialized point.
+fn split_run(run: &Run, params: &[f64]) -> Result<Vec<Run>, String> {
+    if params.is_empty() {
+        return Ok(vec![run.clone()]);
+    }
+    if run.pts.len() < 2 {
+        return Err("a degenerate run has no parameter to split".to_string());
+    }
+    let mut cum = vec![0.0; run.pts.len()];
+    for i in 1..run.pts.len() {
+        cum[i] = cum[i - 1] + norm(sub(run.pts[i], run.pts[i - 1]));
+    }
+    let total = *cum.last().unwrap_or(&0.0);
+    if !(total > f64::MIN_POSITIVE) {
+        return Err("a zero-length run has no parameter to split".to_string());
+    }
+    let mut point_cuts: Vec<usize> = Vec::new();
+    let mut interior: Vec<(usize, f64)> = Vec::new();
+    for t in params {
+        let d = t * total;
+        if d <= f64::MIN_POSITIVE || d >= total - f64::MIN_POSITIVE {
+            continue;
+        }
+        let mut seg = 1usize;
+        while seg < cum.len() && cum[seg] < d - LANDMARK_EPS * total {
+            seg += 1;
+        }
+        if seg >= cum.len() {
+            continue;
+        }
+        if (cum[seg] - d).abs() <= LANDMARK_EPS * total {
+            if seg > 0 && seg + 1 < run.pts.len() {
+                point_cuts.push(seg);
+            }
+        } else {
+            let seg_len = cum[seg] - cum[seg - 1];
+            if seg_len <= f64::MIN_POSITIVE {
+                return Err("an ill-conditioned run segment has zero length".to_string());
+            }
+            let u = (d - cum[seg - 1]) / seg_len;
+            if !(u > LANDMARK_EPS && u < 1.0 - LANDMARK_EPS) {
+                return Err("an insertion is too close to a recorded point".to_string());
+            }
+            interior.push((seg - 1, u));
+        }
+    }
+    point_cuts.sort_unstable();
+    point_cuts.dedup();
+    interior.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    interior.dedup_by(|a, b| a.0 == b.0 && (a.1 - b.1).abs() <= LANDMARK_EPS);
+
+    let mut aug_pts: Vec<P3> = vec![run.pts[0]];
+    let mut aug_ins: Vec<bool> = vec![run.inserted[0]];
+    let mut aug_cut: Vec<bool> = vec![false];
+    let mut ii = 0usize;
+    for seg in 0..run.pts.len() - 1 {
+        while ii < interior.len() && interior[ii].0 == seg {
+            let u = interior[ii].1;
+            aug_pts.push(lerp(run.pts[seg], run.pts[seg + 1], u));
+            aug_ins.push(true);
+            aug_cut.push(true);
+            ii += 1;
+        }
+        aug_pts.push(run.pts[seg + 1]);
+        aug_ins.push(run.inserted[seg + 1]);
+        aug_cut.push(point_cuts.binary_search(&(seg + 1)).is_ok());
+    }
+
+    let mut pieces: Vec<Run> = Vec::new();
+    let mut start = 0usize;
+    for i in 0..aug_pts.len() {
+        if aug_cut[i] && i + 1 < aug_pts.len() {
+            if i + 1 - start < 2 {
+                return Err("a split would author a degenerate run".to_string());
+            }
+            pieces.push(Run {
+                original: run.original,
+                pts: aug_pts[start..=i].to_vec(),
+                inserted: aug_ins[start..=i].to_vec(),
+                geom: run.geom,
+                reversed: run.reversed,
+            });
+            start = i;
+        }
+    }
+    if aug_pts.len() - start < 2 {
+        if pieces.is_empty() {
+            return Err("a split would author a degenerate run".to_string());
+        }
+        return Ok(pieces);
+    }
+    pieces.push(Run {
+        original: run.original,
+        pts: aug_pts[start..].to_vec(),
+        inserted: aug_ins[start..].to_vec(),
+        geom: run.geom,
+        reversed: run.reversed,
+    });
+    Ok(pieces)
+}
+
+/// Applies referenced insertions, recording the ORIGINAL run and parameter.
+fn apply_insertions(
+    state: &mut RingState,
+    station: usize,
+    params: &[f64],
+    rule: InsertionRule,
+) -> Result<Vec<SplitParameter>, ReconcileError> {
+    if params.is_empty() {
+        return Ok(Vec::new());
+    }
+    let c = centroid(&flatten_state(state).pts);
+    let measures: Vec<f64> = state
+        .runs
+        .iter()
+        .map(|run| run_measure(run, rule, c))
+        .collect();
+    let total: f64 = measures.iter().sum();
+    if !(total > f64::MIN_POSITIVE) {
+        return Err(ReconcileError::Impossible {
+            station,
+            detail: "the station has zero perimeter/angular measure".to_string(),
+        });
+    }
+    let mut per_run: Vec<Vec<f64>> = vec![Vec::new(); state.runs.len()];
+    let mut records = Vec::with_capacity(params.len());
+    for f in params {
+        let mut found = false;
+        let mut running = 0.0;
+        for (r, measure) in measures.iter().enumerate() {
+            let start = running / total;
+            let end = (running + measure) / total;
+            if *f > start + LANDMARK_EPS && *f < end - LANDMARK_EPS && *measure > 0.0 {
+                let local = (f * total - running) / measure;
+                if !(local > LANDMARK_EPS && local < 1.0 - LANDMARK_EPS) {
+                    return Err(ReconcileError::Impossible {
+                        station,
+                        detail: "an insertion parameter is ill-conditioned on its run".to_string(),
+                    });
+                }
+                per_run[r].push(local);
+                records.push(SplitParameter {
+                    run: state.runs[r].original,
+                    t: local,
+                });
+                found = true;
+                break;
+            }
+            running += measure;
+        }
+        if !found {
+            return Err(ReconcileError::Impossible {
+                station,
+                detail: "an insertion parameter has no owning run".to_string(),
+            });
+        }
+    }
+    let mut runs = Vec::new();
+    for (r, run) in state.runs.iter().enumerate() {
+        let mut t = per_run[r].clone();
+        t.sort_by(|a, b| a.total_cmp(b));
+        t.dedup_by(|a, b| (*a - *b).abs() <= LANDMARK_EPS);
+        let pieces =
+            split_run(run, &t).map_err(|detail| ReconcileError::Impossible { station, detail })?;
+        runs.extend(pieces);
+    }
+    state.runs = runs;
+    Ok(records)
+}
+
+/// Reconciles every station at recipe-to-K authoring (RZ-37): semantic-seam
+/// re-chaining and referenced splits to a common run/point indexing.
+pub(crate) fn reconcile_sections(
+    sections: &[Vec<ProfileEdge>],
+) -> Result<ReconciledSections, ReconcileError> {
+    let n = sections.len();
+    let mut states: Vec<RingState> = Vec::with_capacity(n);
+    let mut reordered = false;
+    for (station, edges) in sections.iter().enumerate() {
+        let (recorded, chained) = assemble_recorded(edges);
+        let use_recorded = recorded.closed || edges.len() <= 1 || chained;
+        let state = if use_recorded {
+            recorded
+        } else {
+            match assemble_generalized(edges) {
+                Some(general) if general.closed => {
+                    reordered = true;
+                    general
+                }
+                _ => {
+                    return Err(ReconcileError::Impossible {
+                        station,
+                        detail: "the recorded runs do not chain into a ring and no seam \
+                                 origin closes them"
+                            .to_string(),
+                    });
+                }
+            }
+        };
+        states.push(state);
+    }
+
+    // A zero-length or one-point run has no split parameter: RefinementImpossible.
+    for (station, state) in states.iter().enumerate() {
+        if state.runs.iter().any(|run| {
+            run.pts.len() < 2
+                || run_measure(run, InsertionRule::Acr, run.pts[0]) <= f64::MIN_POSITIVE
+        }) {
+            return Err(ReconcileError::Impossible {
+                station,
+                detail: "a recorded run is degenerate".to_string(),
+            });
+        }
+    }
+
+    // A single-run open section is the D5 authored floor chord, not a seam
+    // problem. All other non-closed stations cannot be banded.
+    if states.iter().any(|state| !state.closed) {
+        if states
+            .iter()
+            .all(|state| !state.closed && state.runs.len() == 1)
+        {
+            let rings: Vec<ReconciledRing> = states.iter().map(flatten_state).collect();
+            return Ok(ReconciledSections {
+                rings,
+                insertions: vec![Vec::new(); states.len()],
+                reordered: false,
+                correspondence: Vec::new(),
+                fired: false,
+            });
+        }
+        let station = states.iter().position(|state| !state.closed).unwrap_or(0);
+        return Err(ReconcileError::Impossible {
+            station,
+            detail: "a multi-run station is not a closed ring and cannot be refined".to_string(),
+        });
+    }
+
+    let flat: Vec<Vec<P3>> = states
+        .iter()
+        .map(|state| flatten_state(state).pts)
+        .collect();
+    let rule = if flat.iter().all(|pts| star_shaped(pts)) {
+        InsertionRule::Polar
+    } else {
+        InsertionRule::Acr
+    };
+
+    let max_runs = states
+        .iter()
+        .map(|state| state.runs.len())
+        .max()
+        .unwrap_or(0);
+    let run_source = states
+        .iter()
+        .position(|state| state.runs.len() == max_runs)
+        .unwrap_or(0);
+    let run_landmarks = run_start_fractions(&states[run_source], rule);
+
+    let mut insertion_records: Vec<Vec<SplitParameter>> = vec![Vec::new(); n];
+    for (station, state) in states.iter_mut().enumerate() {
+        let needed = max_runs.saturating_sub(state.runs.len());
+        if needed == 0 {
+            continue;
+        }
+        let target = run_start_fractions(state, rule);
+        let params = choose_missing(&target, &run_landmarks, needed);
+        let records = apply_insertions(state, station, &params, rule)?;
+        insertion_records[station].extend(records);
+    }
+
+    // Equalize the dense point counts per corresponding parameter. This is
+    // a no-op when the recorded runs already share their sample counts.
+    let point_counts: Vec<usize> = states
+        .iter()
+        .map(|state| flat_point_count(&state.runs, state.closed))
+        .collect();
+    let max_points = point_counts.iter().copied().max().unwrap_or(0);
+    let point_source = point_counts
+        .iter()
+        .position(|count| *count == max_points)
+        .unwrap_or(0);
+    let point_landmarks = {
+        let ring = flatten_state(&states[point_source]);
+        ring_fractions(&ring, &states[point_source], rule)
+    };
+    for (station, state) in states.iter_mut().enumerate() {
+        let count = flat_point_count(&state.runs, state.closed);
+        if count >= max_points {
+            continue;
+        }
+        let ring = flatten_state(state);
+        let target = ring_fractions(&ring, state, rule);
+        let params = choose_missing(&target, &point_landmarks, max_points - count);
+        let records = apply_insertions(state, station, &params, rule)?;
+        insertion_records[station].extend(records);
+    }
+
+    let rings: Vec<ReconciledRing> = states.iter().map(flatten_state).collect();
+    let m = rings.first().map(|ring| ring.pts.len()).unwrap_or(0);
+    if rings.iter().any(|ring| ring.pts.len() != m) {
+        return Err(ReconcileError::Impossible {
+            station: 0,
+            detail: "the refined stations do not share a dense point count".to_string(),
+        });
+    }
+    Ok(ReconciledSections {
+        rings,
+        insertions: insertion_records,
+        reordered,
+        correspondence: Vec::new(),
+        fired: false,
+    })
+}
+
 fn edge_points(edge: &ProfileEdge) -> (Vec<P3>, EdgeGeom) {
     match edge {
         ProfileEdge::Line { a, b } => (vec![*a, *b], EdgeGeom::Line),
@@ -438,6 +1279,18 @@ fn edge_points(edge: &ProfileEdge) -> (Vec<P3>, EdgeGeom) {
             (pts, EdgeGeom::Conic)
         }
     }
+}
+
+fn norm2(a: P3) -> f64 {
+    dot(a, a)
+}
+
+fn norm(a: P3) -> f64 {
+    norm2(a).sqrt()
+}
+
+fn lerp(a: P3, b: P3, t: f64) -> P3 {
+    add(a, scale(sub(b, a), t))
 }
 
 /// An orthonormal in-plane basis for a plane with unit normal `n`.

@@ -745,6 +745,7 @@ fn same_structure_stacks_are_byte_identical() {
             solid: bd_bridge::SolidSpec::Loft {
                 sections: sections.clone(),
                 closed: false,
+                reconcile: true,
             },
             x: 0.0,
             y: 0.0,
