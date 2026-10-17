@@ -3218,3 +3218,15 @@ dissolves.
 Dispatch order: RZ-36 -> (RZ-37 ? RZ-38) -> RZ-50 redispatch (its hollow-DONE
 attempt was reset) -> census. The operator is cycling and will pick READY
 rows as slots free.
+
+## [main 2026-10-17T~15:3xZ] RZ-39 authored - the critical path is now fully booked
+
+RZ-39 (READY, needs RZ-40/29/22d all DONE): the seam carries the rational
+control net - closes the §13.3 named cell from RZ-40's outcome (b). The loft
+leaf authors the net (D9-clean, identity-recorded), it crosses producer-only,
+the BSpline Carrier certifies real spline pairs. G9 ~1200.
+
+CRITICAL PATH FULLY BOOKED, every packet authored: RZ-36+RZ-38 RUNNING ->
+RZ-37 (needs 36) -> RZ-39 (needs met - dispatches on write-set/RAM) ->
+RZ-50 redispatch (needs 38) -> census. ~4,300 LOC remaining on the spine.
+RZ-42 re-scope still owed (write_allow vs the carrier-wave files).
