@@ -20,6 +20,7 @@ Stdlib only (house rule for loop/*.py). All helpers take the slot root as
 a path so tests can exercise them on synthetic slots.
 """
 import ctypes
+import ctypes.wintypes as wintypes
 import json
 import os
 import sys
@@ -44,8 +45,16 @@ def worker_pid(slot_root):
 
 
 def pid_alive(pid):
-    """True if a process with this pid exists (OpenProcess, retried once --
-    the session-54 hardening against transient probe failures under load)."""
+    """True if a process with this pid is RUNNING (OpenProcess + 
+    GetExitCodeProcess, retried once -- the session-54 hardening against
+    transient probe failures under load).
+
+    2026-10-16 fix: OpenProcess succeeding is NOT liveness. A terminated
+    process whose object is still referenced (spawn job object, conhost,
+    an inherited handle) keeps answering OpenProcess indefinitely, so a
+    finished worker read as alive forever and its slot was undispatchable
+    (paid: RZ-30's slot stayed fenced ~4h after the worker exited).
+    STILL_ACTIVE (259) is the only reliable running signal."""
     if not pid:
         return False
     handle = ctypes.windll.kernel32.OpenProcess(
@@ -56,8 +65,16 @@ def pid_alive(pid):
             PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         if not handle:
             return False
+    exit_code = ctypes.wintypes.DWORD()
+    ok = ctypes.windll.kernel32.GetExitCodeProcess(handle,
+                                                   ctypes.byref(exit_code))
     ctypes.windll.kernel32.CloseHandle(handle)
-    return True
+    if not ok:
+        # Cannot determine the exit code: treat as alive (conservative --
+        # the guard's failure direction is "refuse", never "reset a
+        # live worker").
+        return True
+    return exit_code.value == 259  # STILL_ACTIVE
 
 
 def lease_path(slot_root):
