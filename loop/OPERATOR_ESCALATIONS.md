@@ -6670,3 +6670,14 @@ green at merged HEAD (its earlier 101s are the RESULT's documented watched-faili
 tamper/revert). 0 landings / 0 dispatches / 0 registry flips; 0 BLOCKED->READY flips;
 check_registry 708 good / 0 bad. START FROM: `target/` + `loop/target-shared/` (disk);
 loop/MAIN_SESSION_ACTIVE (create to fence); loop/slots/2/wt/RESULT.json.
+
+[operator 2026-10-17T04:05Z] CARRY (no change): disk **17.9 GiB free** (>15 floor - the prior
+breach has cleared) / RAM **3.28 GiB free** (>3.0 floor). Carries unchanged (4): BC-090 spec_gap
+(slot 0; 93b34587 not an ancestor); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10; SURVEY.json
+uncommitted at the wt root, write_allow names the stale loop/slots/4/wt path -> deliverable-home
+adjudication; JSON structurally checked this cycle, 156=sum, 12 events, no missing fields);
+LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling 2026-10-09); EVID-1/2/3 READY with MISSING
+packet .md (EVID-4 blocked on EVID-1). Heartbeat was found DOWN and was relaunched (now exactly
+one, pid 15356). 0 landings / 0 dispatches / 0 registry flips; check_registry 712 good / 0 bad.
+START FROM: loop/slots/10/wt/SURVEY.json + loop/packets/SURVEY-SEAM-EVIDENCE.md;
+loop/packets/EVID-1-HASH-ID.md (missing); loop/slots/2/wt + loop/slots/3/wt (live workers).

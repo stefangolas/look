@@ -121,6 +121,38 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T04:05Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD c75e8976 on integration/kernel-bg (+ this bookkeeping commit).
+cargoq UP (ping ok, queued 2, running true). **Heartbeat was DOWN at cycle start -> relaunched
+ONE instance** (pid 15356, WMI; exactly one verified). Watchdog UP (lock 1888). Disk free
+**17.9 GiB** (>15 floor; the 16 Oct 9.7 GiB breach has cleared) / RAM free **3.28 GiB**
+(>3.0 floor). MAIN_SESSION_ACTIVE present but 623 min stale - stale by design per the 00:00
+handoff; the runner proceeds. AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES (newest directive
+2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+**Where we are:** 2 live workers - slot 2 RZ-40-shim (pid 31060) and slot 3 RZ-33 (pid 30180),
+both WAITING_CARGO with fresh events (4.7 / 3.3 min). Do not restart.
+- **LANDED this cycle: NONE** (0 merges, 0 dispatches, 0 registry flips).
+- **Already landed (ancestors re-verified):** RZ-30 merge 93be5582; RZ-25 4a992f0d; RZ-32
+  6e44a5ea. Registry RZ-25/RZ-30/RZ-32/RZ-22d DONE; RZ-33/40-shim READY + running; 40a/b/c
+  READY blocked on the shim.
+- **Carries (unchanged):** BC-090 spec_gap (slot 0; 93b34587 not an ancestor);
+  SURVEY-SEAM-EVIDENCE DONE but unlanded (slot 10; SURVEY.json uncommitted at the wt root;
+  write_allow names the stale slot-4 path -> deliverable-home adjudication, NOT a mechanical
+  landing; JSON checked this cycle: 156 deduped = class sum, 12 composition events, all fields
+  present); LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling 2026-10-09); EVID-1/2/3 READY
+  with MISSING packet .md (EVID-4 blocked).
+- **Registry:** check_registry 712 good / 0 bad. 0 BLOCKED->READY flips (needs-met BLOCKED rows
+  carry documented non-needs holds: BG-CK-SPLINE-CENSUS owner-CANCELLED; DEF-SEEDRAY-B
+  re-sequenced; DEF-TESS-ANALYTIC-SEAM original booked, R2 landed). packet_lint clean;
+  gen_packet --check on RZ-40-shim/40a/40b/40c/RZ-33/SURVEY/BC-090 -> all checked claims hold.
+- **Dispatch:** dispatch_ready --max-workers=4 -> dispatched 0; workers now ~0/4 by cargo-job
+  accounting (both workers alive and waiting on cargoq); EVID-1/2/3 failed anchor check (missing
+  .md); 40a/b/c blocked on the shim. No warm-build failures.
+- **Next:** adjudicate RZ-40-shim on FINISHED (then 40a/b/c dispatch in parallel, one file each);
+  RZ-33 in parallel; keep watching RAM (3.28 GiB) and disk (17.9 GiB).
+
 ## [operator 2026-10-16T17:26Z] volatile refresh (measured this cycle)
 
 **RESOURCE FLOOR BREACH (carried):** disk free **9.75 GiB** (< 15 GiB floor; 9.59 GiB at

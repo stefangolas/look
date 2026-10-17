@@ -20793,3 +20793,41 @@ loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
   reach FINISHED, re-run their scoped checks at merged HEAD before landing (slot 2's RESULT
   asserts check_all_targets green but the live journal shows an exit=101 check at 13:23:42
   local); WATCH disk (9.75 GiB, BELOW floor).
+
+[operator 2026-10-17T04:05Z] CHARTER PASS (steps 1-7).
+1. HEALTH: cargoq ping ok (queued 2, running true). **Heartbeat DOWN (0 instances) -> relaunched
+   exactly ONE via WMI (pid 15356); re-counted: 1.** Watchdog UP (lock 1888). Disk free 17.9 GiB
+   (>15 floor; prior 9.7 GiB breach cleared), RAM free 3.28 GiB (>3.0 floor). MAIN_SESSION_ACTIVE
+   623 min stale - the 00:00 handoff says stale by design; runner proceeds. AWAY_MODE ON, FULL
+   ADJUDICATION PRIVILEGES; IN_SESSION_EDITS absent.
+2. LAND (step 2): 0 landings. No FINISHED slot had a mechanically landable status: RZ-25
+   (4a992f0d) and RZ-32 (6e44a5ea) already ancestors of HEAD; RZ-30 merged (93be5582, RESULT slot
+   is the superseded attempt-1 SPEC_GAP); BC-090 spec_gap (slot 0); LP-ADM-2E DONE-but-SUSPENDED
+   (slot 1, owner ruling); SURVEY-SEAM-EVIDENCE DONE with SURVEY.json uncommitted at the slot-10
+   wt root - its write_allow names the stale loop/slots/4/wt path, so the deliverable home is an
+   adjudication (verified this cycle: JSON parses, 156 deduped = class sum, 12 composition
+   events, all required fields present). Not landed; carry.
+3. UNBLOCK (step 3): no IDLE/DEAD >15 min target. Slots 2/3 live (WAITING_CARGO, events 4.7/3.3
+   min old) -> left (no-restart rule). Slot 7 DEAD? holds the already-landed RZ-32 DONE; slot 5
+   duplicate RZ-22d (landed) IDLE no work; slots 8/9 stale terminal residues (LP-MONO-BUDGET-1
+   WITHDRAWN, LP-L3-SIGN-TEST DONE) -> no reset/redispatch.
+4. REGISTRY HYGIENE (step 4): check_registry 712 good / 0 bad. 0 BLOCKED->READY flips (the
+   needs-met BLOCKED rows carry documented non-needs holds: BG-CK-SPLINE-CENSUS owner-CANCELLED;
+   DEF-SEEDRAY-B re-sequenced; DEF-TESS-ANALYTIC-SEAM original booked, R2 landed). packet_lint
+   clean on RZ-40-shim/40a/40b/40c/RZ-33/SURVEY/BC-090; gen_packet --check on the same -> "all
+   checked claims hold" (WARNs = missing-path notes, incl. the three not-yet-created carrier
+   files). No anchor re-measure, no lint fix.
+5. DISPATCH (step 5): dispatch_ready.py --max-workers=4 -> "dispatched 0; workers now ~0/4" (its
+   running count tracks cargo jobs; both workers are alive and waiting on cargoq). EVID-1/2/3
+   ANCHOR CHECK FAILED (packet .md MISSING); EVID-4 blocked on EVID-1; 40a/b/c blocked on the
+   shim. No warm-build failures (no exit 101 / 0xc0000409); no target dirs cleaned.
+6. STATE (step 6): inserted the [operator 2026-10-17T04:05Z] volatile block below the 10-16
+   handoff and above the 17:26Z block; traps/history untouched. Recorded HEAD c75e8976, the
+   heartbeat relaunch, the cleared disk breach, running slots and carries.
+7. REPORT (step 7): this entry + one carry line to OPERATOR_ESCALATIONS; commit only
+   loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+- Board: running 2 / landed (this cycle, operator) 0 / dispatched 0 / registry flips 0 / new
+  escalations 0 (carried: 4 items). Leaving: HEAD c75e8976 (+ this commit) on
+  integration/kernel-bg; cargoq/heartbeat/watchdog UP; 2 live workers (slots 2 RZ-40-shim,
+  3 RZ-33). NEXT cycle: adjudicate RZ-40-shim when FINISHED (then 40a/b/c in parallel); RZ-33 in
+  parallel; keep watching RAM (3.28 GiB, close to floor) and disk (17.9 GiB).
