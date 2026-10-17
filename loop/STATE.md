@@ -121,6 +121,35 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T06:31Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD = this bookkeeping commit on integration/kernel-bg (parent 4f4857b7;
+no landing this cycle). cargoq UP (ping ok, queued 1, running true). Heartbeat exactly one
+(pid 15356); watchdog UP (30264/1888). Disk free **12.05 GiB (BELOW the 15 GiB floor**; up from
+7.75 GiB) / RAM free **3.1 GiB (above the 3.0 GiB floor** at sweep). MAIN_SESSION_ACTIVE stale
+by design (2026-10-16 13:38); AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES (newest dated directive
+2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+**Where we are:** 0 landings. RZ-40b (slot 5, worker 7bb1f75d, RESULT status done) merged
+--no-ff as 75ce7316 and then RESET to 4f4857b7: the scoped checks could not complete inside the
+operator window (the cargoq-serialized `cargo fmt --all -- --check` alone took 394 s, and the
+follow-up `cargo check --profile quick -p truck-shapeops -p truck123d --tests` was still waiting
+on the build lock when the 420 s tool timeout fired). Branch packet/RZ-40b is intact; the
+verification bar is unchanged, so the merge was not kept. RZ-40a (slot 2, da0eeb49) and RZ-40c
+(slot 6, ed6484f5) remain FINISHED-done and unlanded from the prior cycle. Live and ACTIVE:
+slot 3 RZ-33 recovered (writing/executing rz33_probe; cargoq runs exit 0) and slot 4 RZ-35
+(mono_tub_closure/realize_oracle/rz12_skeleton exit 0 at 02:26). Slots 0/1/7/8/9/10 carried.
+- **Carries unchanged:** BC-090 spec_gap (slot 0); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10,
+  deliverable-home adjudication); LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling);
+  EVID-1/2/3 READY with missing packet .md; slot 8 LP-MONO-BUDGET-1 cleanup (do not redispatch).
+- **Registry:** check_registry 714 good / 0 bad; 0 BLOCKED->READY flips; 0 PACKETS flips.
+- **Dispatch:** dispatch_ready --max-workers=4 -> "dispatched 0; workers ~0/4" (EVID-1/2/3
+  anchor-check-failed; EVID-4 blocked). No warm-build failures.
+- **Next:** land RZ-40a/b/c one at a time at merged HEAD using CARGO_TARGET_DIR=loop/target-shared
+  (the warm shared tree; slot-local targets are trimmed mid-check). Run only the narrow named
+  tests (carrier / carrier_bspline+carrier_tests+lp_w4_sct_cone / carrier_sweep) rather than a
+  broad `--tests` check; keep the merge only on green.
+
 ## [operator 2026-10-17T05:53Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD = this bookkeeping commit on integration/kernel-bg (parent 6e6b1d35;

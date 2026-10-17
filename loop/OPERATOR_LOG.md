@@ -20893,3 +20893,19 @@ Actions:
 
 Board: running 2 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 2.
 Leaving: HEAD = bookkeeping commit on integration/kernel-bg; cargoq/heartbeat/watchdog UP; 2 live workers (slot 3 RZ-33 silent, slot 5 RZ-40b active). NEXT cycle: re-run the two scoped checks when the target dirs are stable and floors recover; land RZ-40a then RZ-40c; land RZ-40b on FINISHED; dispatch RZ-35.
+## [2026-10-17T06:31Z] operator cycle (single pass)
+
+Board: running 2 (slot 3 RZ-33, slot 4 RZ-35 -- both now ACTIVE with fresh events); finished-unlanded 3 (slot 2 RZ-40a, slot 5 RZ-40b, slot 6 RZ-40c); landed this cycle 0; dispatched 0; registry flips 0; new escalations 2.
+
+Health: heartbeat exactly one (pid 15356); watchdog UP (30264/1888); cargoq ping ok (queued 1, running true); disk 12.05 GiB (BELOW 15 GiB floor, recovered from 7.75); RAM 3.1 GiB (above 3.0 floor at sweep). AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE stale by design.
+
+Actions:
+1. LAND (step 2): 0 landings. RZ-40b merged --no-ff as 75ce7316 (worker 7bb1f75d, RESULT status done; write set = carrier_bspline.rs + tangent_cone.rs, disjoint from 40a/40c), then RESET to 4f4857b7: `cargo fmt --all -- --check` consumed 394 s inside the cargoq-serialized build queue and the subsequent `cargo check --profile quick -p truck-shapeops -p truck123d --tests` was still waiting on the build lock when the 420 s tool timeout killed it. No check evidence -> merge not kept; branch intact. RZ-40a (da0eeb49) and RZ-40c (ed6484f5) still FINISHED-done, unlanded (same verification block as the 05:53Z cycle). BC-090 spec_gap / LP-ADM-2E SUSPENDED / SURVEY-SEAM-EVIDENCE carried.
+2. UNBLOCK (step 3): none needed. Slot 3 RZ-33 has RECOVERED (events at 02:14-02:18; writes rz33_probe.rs, cargoq runs exit 0) and slot 4 RZ-35 is active (mono_tub_closure/realize_oracle/rz12_skeleton exit 0, 239 s run). Slots 0/1/2/5/6 FINISHED; slot 7 DEAD? holds already-landed RZ-32; slots 8/9 stale terminal residues (WITHDRAWN/DONE). Nothing reset or killed.
+3. REGISTRY (step 4): check_registry 714 good / 0 bad; 0 BLOCKED->READY flips (needs-met BLOCKED rows carry documented owner holds); no anchor re-measure, no lint fix.
+4. DISPATCH (step 5): dispatch_ready --max-workers=4 -> "dispatched 0; workers now ~0/4"; EVID-1/2/3 ANCHOR CHECK FAILED (missing .md); EVID-4 blocked. No warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T06:31Z] volatile block above the 05:53Z block; traps/history untouched.
+6. REPORT (step 7): this entry + two escalation lines; commit only loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+
+Board: running 2 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 2.
+Leaving: HEAD = bookkeeping commit on integration/kernel-bg (parent 4f4857b7); cargoq/heartbeat/watchdog UP; 2 live workers (RZ-33, RZ-35). NEXT cycle: land RZ-40a/b/c one at a time at merged HEAD with CARGO_TARGET_DIR=loop/target-shared and only the narrow named tests.
