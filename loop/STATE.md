@@ -3474,3 +3474,24 @@ CRITICAL PATH FULLY BOOKED, every packet authored: RZ-36+RZ-38 RUNNING ->
 RZ-37 (needs 36) -> RZ-39 (needs met - dispatches on write-set/RAM) ->
 RZ-50 redispatch (needs 38) -> census. ~4,300 LOC remaining on the spine.
 RZ-42 re-scope still owed (write_allow vs the carrier-wave files).
+
+## [main 2026-10-17T~17:2xZ] RZ-38 + RZ-39 adjudicated and LANDED; the next packet is cover completeness
+
+- **RZ-38 LANDED** (49fe319c): R4-classify + R6-assemble bodies (G9 1271).
+  R4/R5/R6 construct end-to-end on the complete-cover fixture; homology gate
+  proven. Boolean battery 112/112 at merged HEAD.
+- **RZ-39 LANDED** (d0264d02): the rational control net crosses the seam;
+  the BSpline Carrier evaluates real geometry. All suites green at merged
+  HEAD after resolving the RZ-36/RZ-39 overlap in the leaf digest (both
+  identity blocks kept; the loft.rs conflict composed RZ-36 ring refactor
+  with RZ-39 segment_nets).
+- **THE CONVERGENT FINDING (both packets name it):** the composed row blocks
+  at the R2/R3 cover - R2 emits ExhaustivenessTier::Incomplete (the seam
+  inversion certifies TRACES, not the clipped regular-leaf CELL geometry).
+  This blocks analytic rows too. THE next critical-path packet: R2/R3 cover
+  completeness. Second: the RECORDING LAYER - door.py stores station curves
+  as interpolation samples; OCC exposes the control net at record time
+  (harness fix, my lane); the kernel consumes it already (RZ-39 landed).
+- RZ-37 (seam reconciliation) RUNNING slot 4, operator gated.
+- Carries: RZ-42 re-scope; RZ-50 redispatch waits on the cover packet;
+  disk/RAM floors holding; convoy incident (4 stalled cargos) cleared.
