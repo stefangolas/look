@@ -2961,3 +2961,35 @@ Also corrected: the brief's "found the class twice" was 1x C1 + 1x C2.
 The operator (now running overnight) should NOT dispatch RZ-35 until RZ-34
 lands (needs edge enforces this), and should NOT act on the assessment beyond
 these two packets.
+
+## [main 2026-10-17T~14:3xZ] morning pickup: the carrier wave landed overnight; RZ-36 authored
+
+OVERNIGHT (operator, all ACCEPTED, ledger): RZ-40-shim 534ae112 -> RZ-34
+98af3461 (C2 diagnosis) -> RZ-33 9e5f9ff4 -> RZ-40a 8df67fc8 / RZ-40b
+4a270174 / RZ-40c 5f719c52 (the parallel batch - the split worked) -> RZ-35
+5552164f (winding reconciliation) -> RZ-40 df223a8b (the de-branch tail).
+The mono milestone reached its honest outcome (b): R2 dispatches through the
+Carrier contract; the spline family refuses at R2 with the named cell.
+RZ-35's outcome (c): hypercar/body refuses SeamReconciliationRequired ->
+OWNER DECISION queued (seam alignment: heuristic layer vs tree repair vs
+leave refused).
+
+RZ-34 SURVEY VERDICT (the track-rod Disproven): **builder_defect** 0.90 -
+the recipe is well-formed (bd path accepts it, reference solid_count=5); the
+R1 ring authoring fails to reorient one oppositely-directed recorded edge ->
+duplicated unglued seam vertices -> open-chain fallback -> self-intersecting
+cap -> earclip vertex-drop -> unpaired edge 0. Primary fix site loft.rs ring
+authoring; the exact primitive exists (spline_math::orient_profile_ring).
+**RZ-36 authored + READY** (reorient during ring assembly + glue seam
+vertices by chaining + earclip refuses instead of dropping). RZ-35's station
+winding is a different bucket and does NOT fix this.
+
+CARRIES needing decision/work:
+- R4-classify + R6-assemble bodies (the RZ-30 stubs) - the critical path:
+  RZ-50's Stop-clause and the default-on milestone gate on them.
+- RZ-50 attempt filed a hollow DONE (empty commit) - operator correctly
+  unlanded + reset; redispatch AFTER R4/R6 land.
+- RZ-42 (SSI restructure) spec_gap on write_allow - needs re-scoping after
+  the carrier wave changed the files it targets.
+- The mono R2 "named cell" - the spline-pair contact refusal; its content
+  decides the next contact packet.
