@@ -121,6 +121,34 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T10:55Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **80b70641** on integration/kernel-bg (unchanged; no landing this
+cycle; this cycle's bookkeeping commit follows). Dispatcher/cargoq ping ok (`{"ok":true,
+"queued":0,"running":false}` at sweep; no jobs); heartbeat exactly one (pid 15356); watchdog UP
+(30264/1888, one lock); disk free **31.4 GiB (>15 floor)** / RAM free **4.77 GiB (>3.0)**.
+MAIN_SESSION_ACTIVE stale (1,033 min; runner guard proceeded); AWAY_MODE ON, FULL ADJUDICATION;
+IN_SESSION_EDITS absent. No live workers (all slot pids dead; slot 7's pid 11388 is sihost).
+
+**Where we are:** 0 landings, 0 dispatches, 0 registry flips. **RZ-50 FINISHED-done but NOT
+landed - escalated (NEW):** code + rz50_flip are green (96/96), but its Done-when is the full
+40-row census, which the RESULT says was NOT RUN, and the RESULT itself records that the default
+flip would move constructed boolean rows to a typed R4 refusal (R4-classify is still the NotBuilt
+stub) - the packet's Stop clause. Worktree preserved at loop/slots/3/wt (branch packet/RZ-50 at
+base df223a8b, uncommitted). All other FINISHED/IDLE slots are landed/terminal residues: BC-090
+spec_gap (slot 0), LP-ADM-2E SUSPENDED (slot 1), RZ-32/33/40a/40b/40c/35 already in HEAD
+(slots 7/3/5/6/4), SURVEY-SEAM-EVIDENCE DONE-unlanded with deliverable-home ambiguity (slot 10),
+slot 8 WITHDRAWN, slot 9 DONE; RZ-42 spec_gap (slot 2, needs a write_allow amendment) carried.
+check_registry 714 good / 0 bad; 607 DONE / 8 READY / 12 BLOCKED, all 12 needs-met BLOCKED rows
+carry documented owner/design holds (0 flips); gen_packet --check on BC-090 / SURVEY / RZ-42 /
+RZ-50 all checked claims hold; packet_lint clean on the same four (no anchor re-measure, no lint
+fix). Dispatch 0: EVID-1/2/3 packet .md missing (anchor check cannot run), EVID-4 blocked on
+EVID-1.
+**Next:** RZ-50 needs an orchestrator decision (run the census and record flips, or land the flip
+with the R4 frontier explicitly accepted) - START FROM loop/slots/3/wt/RESULT.json +
+loop/packets/RZ-50.md; RZ-42 needs a write_allow amendment; EVID packet .md authoring remains
+with the orchestrator.
+
 ## [operator 2026-10-17T10:28Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **80b70641** on integration/kernel-bg (unchanged; no landing this
