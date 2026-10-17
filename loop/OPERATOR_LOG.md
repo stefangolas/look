@@ -20909,3 +20909,20 @@ Actions:
 
 Board: running 2 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 2.
 Leaving: HEAD = bookkeeping commit on integration/kernel-bg (parent 4f4857b7); cargoq/heartbeat/watchdog UP; 2 live workers (RZ-33, RZ-35). NEXT cycle: land RZ-40a/b/c one at a time at merged HEAD with CARGO_TARGET_DIR=loop/target-shared and only the narrow named tests.
+
+## [2026-10-17T08:14Z] operator cycle (single pass)
+
+Board: running 1 (slot 2 RZ-40, attempt 0001); landed this cycle 5 (RZ-33, RZ-40a/b/c, RZ-35 - merges made by a predecessor cycle, verified + booked here); dispatched 1 (RZ-40); registry flips 6 DONE + 1 READY; new escalations 3.
+Health at sweep: cargoq ping ok (queued 0); heartbeat exactly one (pid 15356); watchdog UP (30264/1888, one lock); disk 9.48 GiB free (BELOW 15 floor); RAM 4.15 GiB (>3.0); MAIN_SESSION_ACTIVE stale by design; AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent.
+
+Actions:
+1. LAND (step 2): the five merges at HEAD 5552164f (9e5f9ff4 RZ-33, 8df67fc8 RZ-40a, 4a270174 RZ-40b, 5f719c52 RZ-40c, 5552164f RZ-35) were already ancestors; their worker commits were re-verified ancestors. Re-ran the scoped checks at merged HEAD: cargo test --profile quick -p truck-shapeops --lib carrier --locked -> 21 passed/0 failed; cargo test --profile quick -p truck123d --test realize_laws --test realize_oracle --test mono_tub_closure --test rz12_skeleton --test lp_w4_sct_cone --locked exit 0; cargo test --profile quick -p truck123d --lib realize::leaf::loft --locked -> 16 passed/0 failed; rustfmt --edition 2021/2024 --check on all eight changed files exit 0 (cargo fmt --all exceeded the 240 s window; per-file equivalent gate per RZ-22d/RZ-35 precedent). Filed the five RESULTs to loop/results, deleted the wt RESULTs, appended five LEDGER ACCEPTED rows, flipped PACKETS RZ-33/40a/40b/40c/35 DONE + RZ-40 READY. Not landed: BC-090 spec_gap (slot 0); LP-ADM-2E SUSPENDED; SURVEY-SEAM-EVIDENCE DONE-unlanded (deliverable-home adjudication).
+2. UNBLOCK (step 3): no worker needed resume/reset. Slots 2-6 were FINISHED with RESULTs; after bookkeeping slots 3/5/6 are IDLE, slot 4 FINISHED (stale RZ-30 outbox artifact); slot 7 DEAD? holds already-landed RZ-32; slots 8/9 stale terminal residues (WITHDRAWN/DONE) - nothing killed or restarted.
+3. REGISTRY (step 4): check_registry 714 good / 0 bad after the flips. 0 BLOCKED->READY flips (needs-met BLOCKED rows carry documented owner holds). No anchor re-measure, no lint fix.
+4. DISPATCH (step 5): dispatch_ready --max-workers=4 -> "dispatched 1; workers now ~1/4"; RZ-40 -> slot 2 (attempt RZ-40/0001, pid 34120). EVID-1/2/3 anchor-check-failed (missing .md); EVID-4 blocked. No warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T08:14Z] volatile block above the 06:31Z block; traps/history untouched.
+6. REPORT (step 7): this entry + escalation lines; commit only loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md, loop/PACKETS.jsonl, loop/LEDGER.jsonl and loop/results/RZ-{33,40a,40b,40c,35}.json.
+
+Note: the five merges were made by a predecessor operator instance that was killed after merging but before bookkeeping (no OPERATOR_LOG/ledger/registry record). This cycle re-ran the scoped checks before accepting them, so the verification bar holds; the gap was bookkeeping, not evidence.
+Board: running 1 / landed+booked this cycle 5 / dispatched 1 / registry flips 7 / new escalations 3.
+Leaving: HEAD + bookkeeping commit on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-40 live in slot 2. NEXT cycle: adjudicate RZ-40 on FINISHED (full battery - composition surface); watch disk (9.48 GiB).

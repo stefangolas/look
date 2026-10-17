@@ -121,6 +121,34 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T08:14Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **5552164f** on integration/kernel-bg (the five landings below were
+made by a predecessor operator cycle that was killed before bookkeeping; this cycle verified
+them at merged HEAD and completed the bookkeeping). cargoq UP and idle after dispatch; heartbeat
+exactly one (pid 15356); watchdog UP (30264/1888, one lock); disk free **9.48 GiB (BELOW the
+15 GiB floor**; 12.05 at the prior cycle) / RAM free **4.15 GiB (above the 3.0 floor)**.
+MAIN_SESSION_ACTIVE stale by design; AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES; IN_SESSION_EDITS
+absent.
+
+**Where we are:** **LANDED + BOOKED this cycle (5):** RZ-33 merge 9e5f9ff4, RZ-40a 8df67fc8,
+RZ-40b 4a270174, RZ-40c 5f719c52, RZ-35 5552164f. All five worker commits re-verified ancestors;
+scoped checks re-run green at merged HEAD: truck-shapeops `--lib carrier` 21/21 (covers 40a/b/c +
+carrier_tests), truck123d realize_laws/realize_oracle/mono_tub_closure/rz12_skeleton/lp_w4_sct_cone
+exit 0, `realize::leaf::loft` lib 16/16, and per-file rustfmt (2021/2024) clean on all eight
+changed files (`cargo fmt --all` exceeded the operator window at 240 s; per-file rustfmt is the
+documented equivalent gate, RZ-22d/RZ-35 precedent). RESULTs filed to loop/results, LEDGER rows
+appended, registry rows DONE. **RZ-40 flipped READY** (all four needs DONE) and DISPATCHED to
+slot 2 (attempt RZ-40/0001, pid 34120); workers ~1/4. RZ-35 outcome (c) is pre-registered correct
+behavior: the raw hypercar/body C1 row refuses `SeamReconciliationRequired` and routes to the
+owner seam-alignment decision (escalated, not decided). **Carries unchanged:** BC-090 spec_gap
+(slot 0); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10, deliverable-home adjudication);
+LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling); EVID-1/2/3 READY with missing packet .md
+(EVID-4 blocked); slot 8 LP-MONO-BUDGET-1 cleanup (do not redispatch).
+**Next:** adjudicate RZ-40 on FINISHED (its landing runs the full battery - it touches the
+composition surface); RZ-42/RZ-50 unlock after it lands. Disk still below floor - trim at the
+next wave boundary.
+
 ## [operator 2026-10-17T06:31Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD = this bookkeeping commit on integration/kernel-bg (parent 4f4857b7;
