@@ -3810,3 +3810,29 @@ toolchain pressure) are ACCEPTED operating conditions, not defects to fix.
 Do not re-escalate the pagefile in future sessions; treat floor breaches as
 normal cycle behavior (HOLD, retry, continue). The os-error-1455 incidents
 recorded earlier are noted as evidence, closed by this decision.
+
+## [main 2026-10-17T~23:5xZ] evening state: RZ-37 landing = a three-way semantic compose (main-session work)
+
+- RZ-37 (4c9f4853) is DONE at its own base but does NOT contain RZ-39's
+  segments/nets work (forked at the RZ-36 merge; dispatched before RZ-39
+  landed). Its landing is a THREE-WAY semantic compose: RZ-36 run_reversals +
+  RZ-39 segments/face_with_net + RZ-37 reconcile/candidates/joint-argmin.
+  The rebase conflict is semantic, not textual: RZ-37 SUPERSEDES
+  certify_seam_origin (reconcile=true applies the shift; reconcile=false
+  declares the verbatim twist - both remove the refusal path), while HEAD's
+  RZ-39 segments and RZ-36 run_reversals must compose with the candidates
+  field. Aborted the mid-conflict rebase to keep the slot clean for the
+  operator; the worker commit is safe on packet/RZ-37.
+- RZ-44 STOPPED (design, confirmed by TWO independent attempts - the
+  operator's slot-8 done_with_recorded_deviation + slot-6): (1) the mono
+  reference is STALE (MONO-TUB-CLOSURE legitimately changed the tree; the
+  reference must be re-recorded); (2) the recorded station curves are
+  multi-span and the landed RationalNet is single-span - a representation
+  decision is owed (admit multi-span vs another form). RZ-45 material.
+- RZ-43 LIVE slot 5 (cover completeness, the critical path).
+- Operator carries: RZ-50 DONE-unlanded (census gated on the cover); RZ-42
+  spec_gap (write_allow empty - re-scope owed); SURVEY-SEAM-EVIDENCE home
+  collision; BC-090/LP-ADM-2E/EVID old carries.
+- MAIN-SESSION QUEUE (mine): (1) the RZ-37 three-way compose + landing;
+  (2) RZ-45 multi-span net admission + mono reference re-record; (3) RZ-42
+  re-scope; (4) SURVEY-SEAM-EVIDENCE home. The operator keeps cycling.
