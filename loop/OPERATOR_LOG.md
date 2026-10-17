@@ -21413,3 +21413,58 @@ Leaving: HEAD 49fe319c (+ this bookkeeping commit) on integration/kernel-bg;
 dispatcher/heartbeat/watchdog UP; RZ-37 live on slot 4. NEXT cycle: adjudicate
 RZ-37 when FINISHED; RZ-38 is now DONE/landed; carries RZ-39/RZ-50/RZ-42/
 SURVEY/LP-ADM-2E/BC-090/EVID unchanged. Watch disk (9 GiB and falling).
+
+## [2026-10-17T21:10Z] operator cycle (single pass)
+
+Board: running 2 (slot 4 RZ-37 WAITING_CARGO; slot 6 duplicate RZ-39/0001) /
+landed this cycle 0 operator merges + 1 bookkeeping (RZ-39 owner merge
+d0264d02) / dispatched 0 / registry flips 0 / new escalations 2 (disk,
+duplicate dispatch).
+
+Health at sweep: 11 slots; cargoq ping ok (`{"ok":true,"queued":1,"running":true}`);
+heartbeat exactly one (15356); watchdog one logical instance (launcher 30264 +
+child 1888, one lock); disk free 4.70 GiB (<15 floor, flat); RAM free 3.27 GiB.
+MAIN_SESSION_ACTIVE stale (10/16 13:38, >31 h) -> proceed. AWAY_MODE ON (FULL
+ADJUDICATION, newest grant 2026-09-18); IN_SESSION_EDITS absent;
+RUNNER_DISABLED present (recorded, not modified).
+
+Actions:
+1. LAND/BOOKKEEP (step 2): **RZ-39 bookkept** - owner merge d0264d02
+   (parents 49fe319c + worker 9bde1648, 15:31 local) contains the RESULT
+   commit; loop/results/RZ-39.json (status done, outcome (b)
+   b_missing_rational_control_net_named) was filed untracked before this
+   cycle; appended the ledger ACCEPTED row (merge d0264d02, provenance) and
+   flipped registry RZ-39 READY -> DONE with a LANDED note. The merged tree
+   differs from the worker tree through the RZ-36 conflict resolution
+   (loft.rs/mod.rs/nary.rs), so byte-identity is NOT claimed; the scoped
+   battery was NOT re-run at 4.7 GiB disk with two live cargo workers
+   (recorded in the ledger). No new merges performed. Re-checked the other
+   FINISHED slots, nothing landable: BC-090 spec_gap; LP-ADM-2E
+   owner-SUSPENDED; RZ-42 SPEC_GAP; RZ-50 done with done-when census NOT RUN +
+   R4 stop clause; SURVEY-SEAM-EVIDENCE deliverable collides with landed
+   RZ-34 SURVEY.json 98af3461; RZ-32/RZ-38 already in HEAD.
+2. UNBLOCK (step 3): **none**. Slot 4 (RZ-37) and slot 6 (duplicate RZ-39)
+   are live and progressing; slots 5/7 are landed residues; slots 8/9 are
+   terminal residues (WITHDRAWN / landed 191093a5); no dead worker with
+   preserved WIP or an unanswered QUESTION.
+3. REGISTRY (step 4): check_registry **718 good / 0 bad**. 0 BLOCKED -> READY
+   flips: all 12 BLOCKED rows carry documented non-dependency holds
+   (OWNER_BLOCKED, booking gates, DEF-SEEDRAY-B adjudicated re-sequencing,
+   TTC BOOKED-BLOCKED, RDEF owner-decision inputs). EVID-1/2/3 still fail the
+   dispatch anchor check on missing packet .md (authoring outside the MAY
+   list) - carried.
+4. DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` -> **0
+   dispatched** (1 running/3 free; EVID-1/2/3 ANCHOR CHECK FAILED; EVID-4
+   blocked on EVID-1; remaining READY rows slot-assigned/dependency-blocked).
+   No warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T21:10Z] volatile block
+   above the 19:26Z block; traps/history untouched.
+6. REPORT (step 7): this entry; 2 escalations (disk, duplicate RZ-39
+   dispatch). Commit: STATE/LOG/ESCALATIONS + results/RZ-39.json +
+   LEDGER.jsonl + PACKETS.jsonl only.
+
+Leaving: HEAD 929b0d07 (+ this bookkeeping commit) on integration/kernel-bg;
+dispatcher/heartbeat/watchdog UP; RZ-37 live on slot 4; duplicate RZ-39 on
+slot 6 (do not land). NEXT cycle: adjudicate RZ-37 when FINISHED; watch the
+slot-6 duplicate (row is DONE); carries RZ-50/RZ-42/SURVEY/LP-ADM-2E/BC-090/
+EVID unchanged. Disk 4.7 GiB - trim at the next worker boundary.

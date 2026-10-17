@@ -121,6 +121,46 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T21:10Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **929b0d07** on integration/kernel-bg (this cycle's
+bookkeeping commit follows). This cycle: **1 bookkeeping commit (RZ-39,
+owner-merged d0264d02), 0 operator merges, 0 dispatches, 0 registry flips**.
+cargoq ping ok (`{"ok":true,"queued":1,"running":true}`); heartbeat exactly
+one (pid 15356); watchdog ONE logical instance (launcher 30264 + interpreter
+child 1888, one lock). **Disk free 4.70 GiB (<15 floor; 4.70 at sweep and at
+report - severe; ENOSPC threatens two live cargo workers and the repo). RAM
+free 3.27 GiB (above the 3.0 floor).** MAIN_SESSION_ACTIVE stale by mtime
+(10/16 13:38, >31 h) -> proceed; AWAY_MODE ON (FULL ADJUDICATION, newest grant
+2026-09-18); IN_SESSION_EDITS absent; RUNNER_DISABLED present - recorded, not
+modified.
+
+Board: **2 live workers** - slot 4 RZ-37 (pid 23704, WAITING_CARGO, events
+19 min) and slot 6 RZ-39 duplicate attempt RZ-39/0001 (pid 33404, RUNNING,
+base 929b0d07; dispatched at ~19:51Z before this cycle's bookkeeping, left
+alone). **5 FINISHED** (0 BC-090 spec_gap; 1 LP-ADM-2E owner-SUSPENDED; 2
+RZ-42 SPEC_GAP; 3 RZ-50 done-unlanded; 10 SURVEY collision); slots 5/7 landed
+residues (RZ-38/RZ-32 in HEAD); 8/9 terminal residues (WITHDRAWN/landed).
+
+**Where we are:** RZ-39 **bookkept DONE** this cycle: the owner merged
+d0264d02 (parents 49fe319c + worker 9bde1648) at 15:31 local; RESULT
+`loop/results/RZ-39.json` was filed (status done, outcome
+b_missing_rational_control_net_named - a pre-registered outcome-table (b)
+STOP); operator appended the ledger ACCEPTED row and flipped registry
+READY -> DONE. The merged tree differs from the worker tree through the RZ-36
+conflict resolution (loft.rs/mod.rs/nary.rs); the operator did NOT re-run the
+scoped battery at 4.7 GiB disk with two live cargo workers - provenance is
+recorded in the ledger row. **A duplicate RZ-39 attempt was dispatched before
+bookkeeping** (the registry was still READY); it is live on slot 6 and must
+NOT be landed - its commit is redundant. RZ-37 remains live on slot 4.
+Carries unchanged: RZ-50 done but census NOT RUN + R4 stop clause; RZ-42
+SPEC_GAP (empty write_allow); SURVEY-SEAM-EVIDENCE deliverable SURVEY.json
+collides with landed RZ-34 98af3461; LP-ADM-2E owner-SUSPENDED; BC-090
+spec_gap; EVID-1/2/3 READY with missing packet .md (anchor precheck fails;
+EVID-4 blocked on EVID-1); RZ-32/RZ-38 already in HEAD. check_registry **718
+good / 0 bad**. dispatch_ready -> **0 dispatched** (1 running/3 free; EVID
+anchor failures; remaining READY rows slot-assigned/dependency-blocked).
+
 ## [operator 2026-10-17T19:26Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **49fe319c** on integration/kernel-bg (the main
@@ -3495,3 +3535,27 @@ RZ-42 re-scope still owed (write_allow vs the carrier-wave files).
 - RZ-37 (seam reconciliation) RUNNING slot 4, operator gated.
 - Carries: RZ-42 re-scope; RZ-50 redispatch waits on the cover packet;
   disk/RAM floors holding; convoy incident (4 stalled cargos) cleared.
+
+## [main 2026-10-17T~18:0xZ] RZ-43 (cover completeness) + RZ-44 (recording layer) authored - the critical path is fully authored, again
+
+- **RZ-43** (READY, needs RZ-39+38, both DONE): certify the clipped
+  regular-leaf cells (boundary incidence + Carrier enclosure) so the tier
+  goes Complete and R3 splits. The packet carries its own
+  unforgivable-failure-mode test: a deliberately corrupted cell record must
+  fail check_contacts - the completeness authority may never emit Complete
+  on an uncertified leaf.
+- **RZ-44** (READY, needs RZ-39): door.py records the spline control nets
+  OCC exposes (additive; samples stay); the honesty gate is "no recorded
+  geometry fact changes" - the net is representation, not geometry.
+  Kernel consumption already landed (RZ-39).
+- Dispatch: RZ-43 and RZ-44 are write-set disjoint - they can run in
+  parallel. After both: the composed analytic row constructs; the mono row
+  reaches the Carrier with real nets; RZ-50 redispatches; census.
+
+OWNER ATTENTION REQUESTED (third escalation, now with toolchain evidence):
+the paging file is too small for the rustc workload (os error 1455 hit
+rust-analyzer this evening; cargoq commit-headroom HOLDs fired all day).
+The fixed 6-12 GB pagefile decision has been pending with the owner for
+days; the machine now loses worker-hours to admission HOLDs and headroom
+refusals daily. Recommend raising the pagefile (or closing desktop apps
+during build windows).
