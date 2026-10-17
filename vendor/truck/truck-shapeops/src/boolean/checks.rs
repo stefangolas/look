@@ -18,6 +18,11 @@
 //! exhaustive property test below, which compares the R5 rule against
 //! brute-force set semantics over every Boolean function of up to four
 //! leaves.
+//!
+//! The R3 checker is [`check_fragments`] (S9): it re-reads the split's
+//! geometry-carrying fragments and requires every 1-cell to be used exactly
+//! twice, once in each direction, within each owning leaf — the exact gluing
+//! invariant (D7, never a tolerance).
 
 use std::collections::BTreeMap;
 

@@ -1334,8 +1334,16 @@ mod seam_tests {
     #[test]
     fn fragment_and_cell_geometry_fields_are_private_and_producer_only() {
         let select_src = include_str!("select.rs");
-        assert!(!select_src.contains("pub incident"), "incident is private");
-        assert!(!select_src.contains("pub geometry"), "geometry is private");
+        // The negative probes are built with `concat!` so this test's own
+        // source text does not satisfy the substring it forbids.
+        assert!(
+            !select_src.contains(concat!("pub ", "incident")),
+            "incident is private"
+        );
+        assert!(
+            !select_src.contains(concat!("pub ", "geometry")),
+            "geometry is private"
+        );
         assert!(
             select_src.contains("geometry: Option<FragmentGeometry>"),
             "the geometry field is declared"
@@ -1346,9 +1354,15 @@ mod seam_tests {
         );
 
         let nary_src = include_str!("nary.rs");
-        assert!(!nary_src.contains("pub vertices"), "vertices is private");
-        assert!(!nary_src.contains("pub loops"), "loops is private");
-        assert!(!nary_src.contains("pub ids"), "ids is private");
+        assert!(
+            !nary_src.contains(concat!("pub ", "vertices")),
+            "vertices is private"
+        );
+        assert!(
+            !nary_src.contains(concat!("pub ", "loops")),
+            "loops is private"
+        );
+        assert!(!nary_src.contains(concat!("pub ", "ids")), "ids is private");
         assert!(
             nary_src.contains("pub(crate) fn from_parts"),
             "the audited cell constructor is crate-visible"
