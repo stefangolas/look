@@ -7,6 +7,11 @@
 //! RZ-12 lands the honest `NotBuilt` stub; the implementation (one certified
 //! seed per component, propagation by J(e) flips, `check_signatures`) lands in
 //! RZ-30/RZ-40.
+//!
+//! RZ-40 de-branching: the eventual classifier consumes only the
+//! carrier-agnostic `Fragments`/`LeafSolid` seam values. It must never match on
+//! a surface kind: a spline trace and an analytic trace take the same
+//! classification path.
 
 use truck_epistemics::realize::Cause;
 
