@@ -20831,3 +20831,17 @@ loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
   integration/kernel-bg; cargoq/heartbeat/watchdog UP; 2 live workers (slots 2 RZ-40-shim,
   3 RZ-33). NEXT cycle: adjudicate RZ-40-shim when FINISHED (then 40a/b/c in parallel); RZ-33 in
   parallel; keep watching RAM (3.28 GiB, close to floor) and disk (17.9 GiB).
+## [2026-10-17T04:31Z] operator cycle (single pass)
+
+Board: running 4 (slot 3 RZ-33, slot 4 RZ-34, slot 5 RZ-40b, slot 6 RZ-40c); landed this cycle 1 (RZ-40-shim); carries/blocked 4.
+Health: one heartbeat (pid 15356); watchdog UP (30264/1888); cargoq ping ok; disk 17.7 GiB (>15); RAM 2.1 GiB (BELOW 3.0 floor); AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent; MAIN_SESSION_ACTIVE stale by design.
+
+Actions:
+1. Landed RZ-40-shim: merged --no-ff packet/RZ-40-shim (worker c443d4ea) -> merge 534ae112; verified merged-HEAD byte-identity of the four write-set files (git diff branch..HEAD empty) and rustfmt --edition 2021 --check exit 0 (the crate is edition 2021; the earlier 2024 check is not its gate). Filed loop/results/RZ-40-shim.json, deleted slot-2 wt RESULT, appended LEDGER ACCEPTED row, flipped PACKETS RZ-40-shim DONE; bookkeeping commit 11aa6ede.
+2. Did NOT land: BC-090 (SPEC_GAP, carried), LP-ADM-2E (RESULT done but row SUSPENDED by owner; scoped checks never run in its RESULT - carried), SURVEY-SEAM-EVIDENCE (DONE-unlanded; write_allow names the stale slot-4 path -> deliverable-home adjudication, carried).
+3. No unblock resumed: slot 5/8/9 are IDLE stales (RZ-22d DONE-landed, LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST DONE-landed); live workers RZ-33/RZ-34 have fresh events and were left alone.
+4. Registry: 0 BLOCKED->READY flips (needs-met BLOCKED rows carry owner holds); RZ-40-shim DONE.
+5. Dispatch: dispatch_ready --max-workers=4 -> RZ-40b (slot 5, pid 29688) + RZ-40c (slot 6, pid 3012) started; RZ-40a refused a fresh slot-2 fork (fresh cargoq-wait lease) -> deferred; EVID-1/2/3 still anchor-check-failed on missing .md; RZ-35 blocked on RZ-34.
+6. STATE volatile refresh appended [operator 04:31Z].
+
+Escalations: RZ-40a lease-deferred (re-run dispatch when clear); slot 8 LP-MONO-BUDGET-1 restart-budget-exhausted on a WITHDRAWN packet (cleanup, do not redispatch). Carries unchanged.

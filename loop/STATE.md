@@ -121,6 +121,33 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T04:31Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD 11aa6ede on integration/kernel-bg (merge 534ae112 + bookkeeping
+11aa6ede). cargoq UP (ping ok, queued 1, running true). Heartbeat exactly one (pid 15356);
+watchdog UP (pid 30264 parent / 1888 child, one lock). Disk free **17.7 GiB** (>15 floor) /
+RAM free **2.1 GiB (BELOW the 3.0 GiB floor** - cargoq is holding/running builds).
+MAIN_SESSION_ACTIVE stale by design (00:00 handoff). AWAY_MODE ON, FULL ADJUDICATION
+PRIVILEGES (newest directive 2026-10-11 ~09:15); loop/IN_SESSION_EDITS absent.
+
+**Where we are:** RZ-40-shim LANDED (merge 534ae112, worker c443d4ea) - the Carrier contract
+frozen over the RZ-29 seam, the generic R2 dispatch point, three honest NotBuilt skeletons;
+registry DONE; fmt (rustfmt --edition 2021 on the four files) green and merged-HEAD byte-
+identity with the worker tree holds; the heavy cargo re-run was skipped under the RAM floor.
+RZ-40a/b/c are unblocked: 40b + 40c dispatched fresh (slots 5/6, pids 29688/3012); 40a NOT
+dispatched (the slot-2 fresh cargoq lease refused the fork). RZ-33 (slot 3) and RZ-34 (slot 4)
+are still WAITING_CARGO with fresh events - do not restart.
+- **LANDED this cycle:** RZ-40-shim (1). Dispatches: RZ-40b, RZ-40c.
+- **Carries (unchanged):** BC-090 spec_gap (slot 0); SURVEY-SEAM-EVIDENCE DONE-unlanded
+  (slot 10; deliverable-home adjudication, NOT mechanical); LP-ADM-2E DONE-but-SUSPENDED
+  (owner ruling 2026-10-09); EVID-1/2/3 READY with missing packet .md. NEW: RZ-40a deferred
+  (slot-2 lease); slot 8 LP-MONO-BUDGET-1 restart budget exhausted (packet WITHDRAWN) - needs
+  slot/registry cleanup, do not redispatch.
+- **Registry:** 0 BLOCKED->READY flips (the three needs-met BLOCKED rows carry the documented
+  owner holds from the prior block); RZ-40-shim flipped DONE.
+- **Next:** re-run dispatch for RZ-40a when the slot-2 lease clears; keep watching RAM (2.1 GiB,
+  below floor) and the four live workers.
+
 ## [operator 2026-10-17T04:05Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD c75e8976 on integration/kernel-bg (+ this bookkeeping commit).

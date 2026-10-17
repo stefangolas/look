@@ -6681,3 +6681,8 @@ packet .md (EVID-4 blocked on EVID-1). Heartbeat was found DOWN and was relaunch
 one, pid 15356). 0 landings / 0 dispatches / 0 registry flips; check_registry 712 good / 0 bad.
 START FROM: loop/slots/10/wt/SURVEY.json + loop/packets/SURVEY-SEAM-EVIDENCE.md;
 loop/packets/EVID-1-HASH-ID.md (missing); loop/slots/2/wt + loop/slots/3/wt (live workers).
+[2026-10-17T04:31Z] RZ-40a NOT DISPATCHED (mechanical): dispatch_ready refused to re-fork slot 2 - "a fresh cargoq-wait lease exists -- the worker is inside a cargo invocation". 40b/40c started in slots 5/6. START FROM: `python loop/dispatch_ready.py --max-workers=4` after the slot-2 lease clears (or assign 40a to a free slot).
+
+[2026-10-17T04:31Z] SLOT 8 STALE ON A WITHDRAWN PACKET: watchdog logs "restart budget exhausted for LP-MONO-BUDGET-1.md (3); leaving it for the orchestrator". The registry row is WITHDRAWN/RETIRED. Needs slot/bookkeeping cleanup - do NOT redispatch. START FROM: loop/watchdog.log + loop/packets/LP-MONO-BUDGET-1.md.
+
+[2026-10-17T04:31Z] CARRIES UNCHANGED (no action this cycle): BC-090 spec_gap (slot 0); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10, deliverable-home adjudication); LP-ADM-2E DONE-but-SUSPENDED (slot 1); EVID-1/2/3 READY with missing packet .md (EVID-4 blocked).
