@@ -284,12 +284,35 @@ def _augment_refusal(exc, verb=None, carrier=None, phase=None, via=None):
     return exc
 
 
+def _kernel_node(node):
+    """The kernel's view of a recorded node tree.
+
+    The recording layer carries the additive spline control net (``net``) for
+    the corpus fixtures. The landed executor's ``ProfileEdge`` vocabulary does
+    not declare that field yet, so the net is stripped at the kernel boundary:
+    the kernel still sees exactly the sampled curve it saw before (same
+    geometry, byte-identical refusal/facts behaviour), while the recording
+    (``_node`` / ``LOOK_DUMP_NODES``) keeps the net. This is representation
+    separation, never a geometry change.
+    """
+    if isinstance(node, list):
+        return [_kernel_node(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    out = {}
+    for key, value in node.items():
+        if key == "net" and node.get("kind") == "spline":
+            continue
+        out[key] = _kernel_node(value)
+    return out
+
+
 def _kernel_realize(node, verb=None, carrier=None, phase=None, via=None):
     """Calls the realize entry (`truck123d.bd_realize`) and threads the refusal
     metadata onto a typed refusal before re-raising. Reached only under
     `LOOK_REALIZE=1`; the unset door never routes here (byte-identical)."""
     try:
-        return _T123D.bd_realize(json.dumps(node))
+        return _T123D.bd_realize(json.dumps(_kernel_node(node)))
     except BaseException as exc:
         if type(exc).__name__ in ("Refused", "Unresolved"):
             _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
@@ -305,7 +328,7 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
     if _REALIZE:
         return _kernel_realize(node, verb=verb, carrier=carrier, phase=phase, via=via)
     try:
-        return _T123D.bd_facts(json.dumps(node))
+        return _T123D.bd_facts(json.dumps(_kernel_node(node)))
     except BaseException as exc:
         if type(exc).__name__ in ("Refused", "Unresolved"):
             _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
@@ -3818,14 +3841,69 @@ def _axis_frame(unit, reference):
         _refuse("an axis parallel to its profile ray is not a kernel-engine row")
     return (x_dir, y_dir, z_dir)
 
-
 # ---------------------------------------------------------------------------
 # Authoring arms: 3-D profile recording helpers
 # ---------------------------------------------------------------------------
 
+
+def _spline_rational_net(points, periodic=False):
+    """The rational control net OCC authors for a spline through ``points``.
+
+    The recorded sample list is the spline's defining data; OCC's authoring
+    call turns it into the actual B-spline curve. Reading that curve back
+    records its degree, control points, weights and knot vector (both expanded
+    and with multiplicities) WITHOUT changing the samples or deriving any
+    geometry. The order is OCC's canonical knot/pole order, so repeated
+    recordings are byte-identical. Returns ``None`` when the installed OCC
+    build cannot expose the curve; the caller then records samples only (the
+    landed behaviour), never a guessed net.
+    """
+    try:
+        import build123d as occ
+        from OCP.BRepAdaptor import BRepAdaptor_Curve
+        from OCP.GeomAbs import GeomAbs_CurveType
+
+        occ_edge = occ.Edge.make_spline(
+            [[float(c) for c in point] for point in points],
+            periodic=bool(periodic),
+        )
+        adaptor = BRepAdaptor_Curve(occ_edge.wrapped)
+        if adaptor.GetType() != GeomAbs_CurveType.GeomAbs_BSplineCurve:
+            return None
+        curve = adaptor.BSpline()
+        distinct = [
+            (
+                float(curve.Knot(index + 1)),
+                int(curve.Multiplicity(index + 1)),
+            )
+            for index in range(curve.NbKnots())
+        ]
+        expanded = []
+        for value, multiplicity in distinct:
+            expanded.extend([value] * multiplicity)
+        return {
+            "degree": int(curve.Degree()),
+            "control_points": [
+                [float(coordinate) for coordinate in curve.Pole(index + 1).Coord()]
+                for index in range(curve.NbPoles())
+            ],
+            "weights": [
+                float(curve.Weight(index + 1))
+                for index in range(curve.NbPoles())
+            ],
+            "knots": expanded,
+            "knot_multiplicities": [
+                [value, multiplicity] for value, multiplicity in distinct
+            ],
+        }
+    except Exception:  # noqa: BLE001 - sampling-only recording is the fallback
+        return None
+
+
 def _edge3(edge):
     """Record one 3-D profile edge carrier: a line records its endpoints, a
-    spline its defining samples (never a flattening polygon)."""
+    spline its defining samples (never a flattening polygon) plus the
+    rational control net OCC authors for those samples (when available)."""
     if edge.kind == "line":
         return {
             "kind": "line",
@@ -3858,7 +3936,14 @@ def _edge3(edge):
             "start_angle": edge.start_angle,
             "end_angle": edge.end_angle,
         }
-    return {"kind": "spline", "points": [p.to_tuple() for p in edge.points]}
+    record = {"kind": "spline", "points": [p.to_tuple() for p in edge.points]}
+    net = _spline_rational_net(
+        [p.to_tuple() for p in edge.points],
+        bool(edge.options.get("periodic")),
+    )
+    if net is not None:
+        record["net"] = net
+    return record
 
 
 def _wire_profile_edges(shape):
@@ -4869,7 +4954,7 @@ def export_stl(part, path, tolerance=None, angular_tolerance=None, **kwargs):
     deterministic triangle soup of the submitted construction tree."""
     if _REALIZE:
         _kernel_realize(part._node())
-    result = json.loads(_T123D.bd_stl(json.dumps(part._node()), str(path)))
+    result = json.loads(_T123D.bd_stl(json.dumps(_kernel_node(part._node())), str(path)))
     return result["triangles"]
 
 
@@ -5348,7 +5433,7 @@ def _dump_fixture_row(obj, stl_path, deflection=None):
             file_name = f"{name}.stl"
             op_path = dump / "operands" / file_name
             try:
-                _T123D.bd_stl(json.dumps(operand_node), str(op_path), deflection)
+                _T123D.bd_stl(json.dumps(_kernel_node(operand_node)), str(op_path), deflection)
                 operands.append({
                     "name": name,
                     "file": f"operands/{file_name}",
@@ -5460,7 +5545,7 @@ def _truck_export_stl(obj, stl_path: str, deflection=None) -> None:
     mesh bit-for-bit; a float requests chord-deflection-driven density."""
     if _REALIZE:
         _kernel_realize(obj._node())
-    _T123D.bd_stl(json.dumps(obj._node()), str(stl_path), deflection)
+    _T123D.bd_stl(json.dumps(_kernel_node(obj._node())), str(stl_path), deflection)
 
 
 def _truck_export_glb(obj, glb_path: str, deflection=None) -> None:
@@ -5471,7 +5556,7 @@ def _truck_export_glb(obj, glb_path: str, deflection=None) -> None:
     the STL path, which still defaults to the dense deterministic rule."""
     if _REALIZE:
         _kernel_realize(obj._node())
-    _T123D.bd_glb(json.dumps(obj._node()), str(glb_path), 0.4 if deflection is None else deflection)
+    _T123D.bd_glb(json.dumps(_kernel_node(obj._node())), str(glb_path), 0.4 if deflection is None else deflection)
 
 
 def _error_record(exc, module=None, entry=None):
@@ -5680,7 +5765,11 @@ def main() -> int:
         "module": module,
         "type": type(obj).__name__,
         "build_seconds": round(built, 3),
-        "boolean_count": _count_booleans(obj._node()),
+        # The OCC regime has no recorded node tree; its row is constructed
+        # directly by OCC, so there is no door-side boolean node to count.
+        "boolean_count": (
+            _count_booleans(obj._node()) if ENGINE == "truck" else 0
+        ),
         "facts": facts,
         "stl": {
             "path": os.path.basename(stl_path),
