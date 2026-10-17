@@ -1,0 +1,382 @@
+{
+  "schema": "work-survey.v1",
+  "packet": "RZ-34",
+  "class": "survey",
+  "row": "f1/track_rod_left",
+  "head": "3f6b187073de36b267a9b751fcb240c317034a84",
+  "branch": "packet/RZ-34",
+  "generated": "2026-10-17T00:58:00Z",
+  "certificate": {
+    "source": "loop/results/CENSUS-V3-f1__track_rod_left.json",
+    "recorded_head": "ad4dcb32fd4f223d106fa00bd185e43beddf3df7",
+    "stage": "R1-leaf",
+    "property": "p1",
+    "kind": "WindingAuditFailed",
+    "backing": "Disproven",
+    "predicate": "authored leaf is not closed/oriented: edge 0 (0-1) is not oriented once each way (uses 1, forward 0)",
+    "node_bytes": [83, 41, 94, 22, 184, 28, 179, 76, 213, 206, 16, 97, 174, 232, 177, 14, 212, 47, 84, 57, 13, 43, 30, 106, 103, 251, 118, 42, 216, 36, 115, 150],
+    "node_hex": "53295e16b81cb34cd5ce1061aee8b10ed42f54390d2b1e6a67fb762ad8247396",
+    "failing_leaf": {
+      "ordinal": 0,
+      "label": "track_rod:left",
+      "solid_kind": "loft",
+      "node_hex": "0203adc2368057696023765f0a595cb326d547b80c5e0e07d13b5a7119569587"
+    }
+  },
+  "reproduction": {
+    "method": "The unmodified corpus row was loaded through corpus/ttc/door.py's truck-engine recording surface (no source edits; the resulting TreeNode was written to a temporary fixture). truck123d::realize::realize_tree was then called on the tree twice; it runs R1 build_leaf for every leaf. Independently, truck123d::tree_facts was called on the same unmodified tree.",
+    "runs": 2,
+    "deterministic": true,
+    "node_matches_certificate": true,
+    "predicate_matches_certificate": true,
+    "whole_tree_result_run1": "R1-leaf, Disproven, WindingAuditFailed, predicate 'authored leaf is not closed/oriented: edge 0 (0-1) is not oriented once each way (uses 1, forward 0)'",
+    "whole_tree_result_run2": "bit-identical to run1",
+    "section_shape": {
+      "stations": 7,
+      "edges_per_station": 3,
+      "edge_kinds_per_station": ["spline", "line", "spline"],
+      "points_per_station_after_profile_points": 51,
+      "duplicate_point_pairs_per_station": [[0, 26], [25, 50]],
+      "recorded_edge_endpoints_station0": [
+        "spline: leading-edge -> trailing-edge upper",
+        "line: trailing-edge upper -> trailing-edge lower",
+        "spline: leading-edge -> trailing-edge lower"
+      ],
+      "ring_closed": false
+    },
+    "diagnostic_reversed_bottom_spline": "Reversing only the third recorded spline (leading-edge -> trailing-edge lower becomes trailing-edge lower -> leading-edge) in a temporary copy advances the same leaf past R1 (R2-contact, NotBuilt), with no other change. This isolates the reversed recorded edge as the trigger.",
+    "unmodified_recipe_accepted_by_bd_path": "tree_facts on the unmodified row returns solid_count=5 (the reference solid_count), i.e. the bd/spline-loop path reorients the reversed edge and accepts the same recipe."
+  },
+  "classification": {
+    "outcome": "builder_defect",
+    "confidence": 0.90,
+    "summary": "The recipe is well-formed and authors a solid. The recorded station ring contains one edge whose recorded point order runs opposite to the section traversal. The R1 loft builder does not reorient it: prism::profile_points concatenates the reversed spline, duplicating the leading-edge and trailing-edge vertices; loft::ring_closed sees a non-chaining section and treats it as an open chain; the authored closing chord plus the duplicated seam produce a self-intersecting cap polygon; earclip's degenerate-ear fallback drops vertices; the cap therefore omits the boundary edge 0 while the adjacent band uses it once. The certificate is the resulting incidence failure, not a malformed recipe and not an open-shell admission mismatch.",
+    "not_malformed_source": "The source tree's own reference row records solid_count=5 and the unmodified recorded tree is accepted by the bd boundary path (tree_facts solid_count=5). The seven stations are distinct and ordered; every station has the same 51 recorded points; no sections are duplicated. The duplicated leading/trailing-edge coordinates are introduced by the builder's concatenation of an oppositely-directed edge, not authored as duplicate stations or sections.",
+    "not_recipe_semantics_mismatch": "surfaces.loft_solid is called with the intent of a solid (loft_solid), and SolidSpec::Loft{closed:false} in this pipeline means an open STATION chain, not an open shell: loft.rs adds the two end caps for closed=false (loft.rs:228-231) and authors chi=2. The row is not asking for a ruled sheet or solid=False; admission is not demanding a closed manifold the recipe never asked for."
+  },
+  "candidates": [
+    {
+      "id": "RZ34-A",
+      "cause": "malformed_source",
+      "verdict": "rejected",
+      "confidence": 0.05,
+      "reason": "Rejected: the recipe is valid at the authoring/reference level and at the bd boundary level; the apparent duplicate seam vertices are created by the R1 builder, not authored.",
+      "evidence": [
+        {
+          "file": "corpus/ttc/reference/track_rod_left.json",
+          "line": 6,
+          "symbol": "facts.solid_count",
+          "anchor": "\"solid_count\": 5",
+          "count": 1,
+          "claim": "The reference authoring run produces five solids from this recipe."
+        },
+        {
+          "file": "corpus/ttc/trees/f1/src/lib/suspension.py",
+          "line": 392,
+          "symbol": "_ROD_TS",
+          "anchor": "_ROD_TS =",
+          "count": 1,
+          "claim": "The blade stations are seven distinct, ordered parameters (0.0, 0.10, 0.28, 0.5, 0.72, 0.90, 1.0); no station is duplicated."
+        },
+        {
+          "file": "corpus/ttc/trees/f1/src/lib/suspension.py",
+          "line": 414,
+          "symbol": "_blade_rod",
+          "anchor": "blade = surfaces\\.blade_path",
+          "count": 1,
+          "claim": "The track-rod blade is the standard blade_path loft, not a special or malformed carrier."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 125,
+          "symbol": "ring_closed",
+          "anchor": "fn ring_closed",
+          "count": 1,
+          "claim": "The only place the certificate's non-chaining condition is formed is the leaf builder's ring reader; the recipe itself supplies a closed profile."
+        }
+      ]
+    },
+    {
+      "id": "RZ34-B",
+      "cause": "builder_defect",
+      "verdict": "selected",
+      "confidence": 0.90,
+      "reason": "Selected: a well-formed recipe whose recorded section contains an oppositely-directed edge reaches the R1 ring authoring, which neither reorients that edge nor glues the duplicated seam vertices; the cap triangulation then leaves the station's first transverse edge unpaired. The same recipe is accepted by the bd boundary path, which does reorient the ring.",
+      "evidence": [
+        {
+          "file": "corpus/ttc/trees/f1/src/lib/surfaces.py",
+          "line": 493,
+          "symbol": "blade_profile",
+          "anchor": "def blade_profile",
+          "count": 1,
+          "claim": "The section is top + tail + bot; _naca_points returns both upper and lower as leading-edge -> trailing-edge runs, so the recorded bot spline points run opposite to the traversal after the tail."
+        },
+        {
+          "file": "corpus/ttc/trees/f1/src/lib/surfaces.py",
+          "line": 501,
+          "symbol": "blade_profile / return top + tail + bot",
+          "anchor": "return top \\+ tail \\+ bot",
+          "count": 2,
+          "claim": "Line 501 in blade_profile (the other occurrence is airfoil_profile at line 395) returns the three edges without reversing bot."
+        },
+        {
+          "file": "corpus/ttc/door.py",
+          "line": 3861,
+          "symbol": "_edge3 spline branch",
+          "anchor": "\"kind\": \"spline\", \"points\"",
+          "count": 1,
+          "claim": "The recording layer stores a spline's points in the given order ('points': [p.to_tuple() for p in edge.points]); it does not reorient them."
+        },
+        {
+          "file": "corpus/ttc/door.py",
+          "line": 3874,
+          "symbol": "_wire_profile_edges return",
+          "anchor": "return \\[_edge3\\(edge\\) for edge in edges\\]",
+          "count": 1,
+          "claim": "The section's recorded edges are returned in Face.edges order, preserving the top/tail/bot order."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 103,
+          "symbol": "station_rings / prism::profile_points",
+          "anchor": "let \\(pts, geoms\\) = profile_points",
+          "count": 1,
+          "claim": "R1 flattens each recorded section with profile_points, which concatenates runs and closes only by an authored chord; it does not orient individual edges."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/prism.rs",
+          "line": 271,
+          "symbol": "profile_points",
+          "anchor": "pub\\(crate\\) fn profile_points",
+          "count": 1,
+          "claim": "The point concatenation is the source of the duplicated seam vertices."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/prism.rs",
+          "line": 277,
+          "symbol": "profile_points dedupe condition",
+          "anchor": "if i == 0 && pts\\.last\\(\\) == Some\\(p\\)",
+          "count": 1,
+          "claim": "Only a run whose first point equals the previously accumulated last point is deduplicated; the reversed bot run starts at the leading edge, not at the previous trailing-edge end, so both leading-edge and trailing-edge copies survive (indices 0/26 and 25/50)."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 149,
+          "symbol": "ring_closed endpoint-chain test",
+          "anchor": "if ends\\[i\\]\\.1 != next",
+          "count": 1,
+          "claim": "At station 0 the endpoints are (LE,TEu), (TEu,TEl), (LE,TEl); at i=1 TEl != LE, so ring_closed returns Ok(false) and the builder treats the section as open instead of reorienting the third edge."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 210,
+          "symbol": "loft bands",
+          "anchor": "let bands = if closed \\{ n \\} else \\{ n - 1 \\}",
+          "count": 5,
+          "claim": "For closed=false the builder authors n-1 side bands and then the two end caps; band 0 uses the station-0 transverse edge (0,1)."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 229,
+          "symbol": "loft cap calls",
+          "anchor": "cap\\(&mut k, &vertex_rings\\[0\\]",
+          "count": 1,
+          "claim": "Cap 0 is the only other face that should use station-0's transverse edges, including edge 0."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 282,
+          "symbol": "cap / earclip",
+          "anchor": "for tri in earclip\\(&poly\\)",
+          "count": 1,
+          "claim": "The cap is authored solely from the ear-clipping triangulation of the concatenated ring."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/mod.rs",
+          "line": 466,
+          "symbol": "earclip",
+          "anchor": "pub\\(crate\\) fn earclip",
+          "count": 1,
+          "claim": "The triangulator takes the self-intersecting 51-point ring."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/mod.rs",
+          "line": 514,
+          "symbol": "earclip degenerate-ear fallback",
+          "anchor": "A numerically degenerate ear: drop the sharpest vertex",
+          "count": 1,
+          "claim": "When no ear is found the triangulator drops a vertex instead of refusing; on this ring it drops vertices, so the cap omits boundary edges such as edge 0."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/mod.rs",
+          "line": 99,
+          "symbol": "AuthoredK::vertex",
+          "anchor": "pub\\(crate\\) fn vertex",
+          "count": 1,
+          "claim": "Vertices are appended by position; two equal coordinates (the duplicated leading edge) become two distinct vertex ids, so the seam copies are not glued. Edge identity is the vertex-index pair (mod.rs:107-122), not a coordinate match."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/mod.rs",
+          "line": 221,
+          "symbol": "AuthoredK::validate",
+          "anchor": "pub\\(crate\\) fn validate",
+          "count": 1,
+          "claim": "This is the certificate producer: it counts uses/forward uses and emits the exact 'uses 1, forward 0' predicate."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/mod.rs",
+          "line": 249,
+          "symbol": "validate failure text",
+          "anchor": "is not oriented once each way",
+          "count": 1,
+          "claim": "The exact certificate string is produced here."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 296,
+          "symbol": "certify_edge_identity",
+          "anchor": "fn certify_edge_identity",
+          "count": 1,
+          "claim": "Identity is a bijection over vertex pairs and passes; the failure is one of incidence (one use) rather than two objects sharing a pair."
+        },
+        {
+          "file": "truck123d/src/bd_bridge/boundary.rs",
+          "line": 350,
+          "symbol": "spline_loft_boundary_rows",
+          "anchor": "pub fn spline_loft_boundary_rows",
+          "count": 1,
+          "claim": "The bd boundary path is not reached by this row before R1 refuses, but it is the comparison path that shows the recipe is representable."
+        },
+        {
+          "file": "truck123d/src/bd_bridge/boundary.rs",
+          "line": 359,
+          "symbol": "spline_loft_boundary_rows / spline_loop_spans",
+          "anchor": "loops\\.push\\(spline_loop_spans\\(section\\)\\?\\)",
+          "count": 3,
+          "claim": "The boundary extractor reads each recorded section through spline_loop_spans (three occurrences in boundary.rs: side rows, mesh, enclosure)."
+        },
+        {
+          "file": "truck123d/src/bd_bridge/spline_math.rs",
+          "line": 1506,
+          "symbol": "orient_profile_ring",
+          "anchor": "fn orient_profile_ring",
+          "count": 1,
+          "claim": "The bd path has the exact missing operation: it assembles a connected ring and reverses an edge when its recorded end matches the current end (spline_math.rs:1534-1545, reverse_profile_edge at 1485)."
+        },
+        {
+          "file": "truck123d/src/bd_bridge/spline_math.rs",
+          "line": 1607,
+          "symbol": "spline_loop_spans / orient_profile_ring call",
+          "anchor": "let ring = orient_profile_ring\\(profile\\)\\?",
+          "count": 1,
+          "claim": "spline_loop_spans calls orient_profile_ring before building spans, so the same recorded section is accepted by the bd boundary path."
+        },
+        {
+          "file": "truck123d/src/bd_bridge/boundary.rs",
+          "line": 143,
+          "symbol": "side_row_provenance",
+          "anchor": "fn side_row_provenance",
+          "count": 1,
+          "claim": "The boundary side-row vocabulary (Section/Station edge ids) is downstream of the oriented ring and is not the source of the R1 failure."
+        }
+      ]
+    },
+    {
+      "id": "RZ34-C",
+      "cause": "recipe_semantics_mismatch",
+      "verdict": "rejected",
+      "confidence": 0.02,
+      "reason": "Rejected: the recipe authors a loft_solid (a solid), and the pipeline's closed=false is station-chain openness, not shell openness; R1 adds caps for closed=false and the bd path accepts it as a solid. The row is not an open ruled shell that admission wrongly requires to be closed.",
+      "evidence": [
+        {
+          "file": "corpus/ttc/trees/f1/src/lib/surfaces.py",
+          "line": 261,
+          "symbol": "loft_solid",
+          "anchor": "def loft_solid",
+          "count": 1,
+          "claim": "The track-rod blade is built through loft_solid, whose contract is a solid result (with a ruled fallback), not an open sheet."
+        },
+        {
+          "file": "corpus/ttc/trees/f1/src/lib/suspension.py",
+          "line": 396,
+          "symbol": "_blade_rod",
+          "anchor": "def _blade_rod",
+          "count": 1,
+          "claim": "The blade is a capped solid member; the rod-end housings and balls are separate solids in the same group (five solids total)."
+        },
+        {
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 229,
+          "symbol": "loft closed=false cap authoring",
+          "anchor": "cap\\(&mut k, &vertex_rings\\[0\\]",
+          "count": 1,
+          "claim": "closed=false authors both end caps and chi=2; it does not create a shell."
+        },
+        {
+          "file": "truck123d/src/bd_bridge/boundary.rs",
+          "line": 319,
+          "symbol": "materialize_loft_caps",
+          "anchor": "fn materialize_loft_caps",
+          "count": 1,
+          "claim": "The bd path materializes the same caps for the same row, confirming the recipe's intended closed-solid semantics."
+        }
+      ]
+    }
+  ],
+  "root_cause": {
+    "chain": [
+      "surfaces.blade_profile records top (LE -> TEu), tail (TEu -> TEl), bot (LE -> TEl); the bot spline is oppositely directed relative to the traversal.",
+      "loft::station_rings -> prism::profile_points concatenates the runs and duplicates LE (indices 0,26) and TEl (indices 25,50); the duplicate seam copies are never glued because AuthoredK::vertex always appends.",
+      "loft::ring_closed sees (TEu,TEl) followed by (LE,TEl) and returns false; the builder chooses the open-chain chord fallback instead of reorienting the edge.",
+      "loft::cap ear-clips the resulting self-intersecting 51-gon; earclip's degenerate-ear fallback drops vertices, so cap 0 does not use the station-0 boundary edge (0,1).",
+      "Band 0 uses edge 0 once; no other face uses it. AuthoredK::validate reports 'edge 0 (0-1) ... uses 1, forward 0' and build_leaf maps it to WindingAuditFailed (Disproven)."
+    ],
+    "primary_fix_site": "truck123d/src/realize/leaf/loft.rs ring authoring (station_rings/ring_closed/profile_points interaction); the existing exact reorientation primitive is bd_bridge::spline_math::orient_profile_ring.",
+    "secondary_hardening_site": "AuthoredK::earclip should not silently drop a vertex on a degenerate cap; it should surface an Inconclusive/refusal instead (mod.rs:466-518), so a future seam case cannot become an unpaired-edge Disproven certificate."
+  },
+  "next_packet": {
+    "decision": "builder_amendment",
+    "rationale": "The classification selects builder_defect, so the mechanically implied next packet is an R1 loft ring-authoring amendment (reorient a recorded run whose end matches the current ring end, and/or refuse a degenerate cap instead of dropping vertices). A tree fix is not implied because the recipe is valid. RZ-35's station-flag winding reversal is a different bucket and is not required to fix this certificate; it would only cover this case if its scope were widened to per-edge reorientation.",
+    "tree_fix": false,
+    "rz35_sufficient": false
+  },
+  "anchors": [
+    {"file": "corpus/ttc/trees/f1/src/lib/surfaces.py", "pattern": "def blade_profile", "count": 1},
+    {"file": "corpus/ttc/trees/f1/src/lib/surfaces.py", "pattern": "return top \\+ tail \\+ bot", "count": 2},
+    {"file": "corpus/ttc/trees/f1/src/lib/surfaces.py", "pattern": "def blade_path", "count": 1},
+    {"file": "corpus/ttc/trees/f1/src/lib/surfaces.py", "pattern": "def loft_solid", "count": 1},
+    {"file": "corpus/ttc/trees/f1/src/lib/suspension.py", "pattern": "def _blade_rod", "count": 1},
+    {"file": "corpus/ttc/trees/f1/src/lib/suspension.py", "pattern": "blade = surfaces\\.blade_path", "count": 1},
+    {"file": "corpus/ttc/trees/f1/src/lib/suspension.py", "pattern": "def build_track_rod", "count": 1},
+    {"file": "corpus/ttc/trees/f1/src/lib/suspension.py", "pattern": "_ROD_TS =", "count": 1},
+    {"file": "corpus/ttc/reference/track_rod_left.json", "pattern": "\"solid_count\": 5", "count": 1},
+    {"file": "corpus/ttc/door.py", "pattern": "def _edge3", "count": 1},
+    {"file": "corpus/ttc/door.py", "pattern": "def _wire_profile_edges", "count": 1},
+    {"file": "corpus/ttc/door.py", "pattern": "def _loft_row", "count": 1},
+    {"file": "truck123d/src/realize/leaf/loft.rs", "pattern": "fn ring_closed", "count": 1},
+    {"file": "truck123d/src/realize/leaf/loft.rs", "pattern": "if ends\\[i\\]\\.1 != next", "count": 1},
+    {"file": "truck123d/src/realize/leaf/loft.rs", "pattern": "let \\(pts, geoms\\) = profile_points", "count": 1},
+    {"file": "truck123d/src/realize/leaf/loft.rs", "pattern": "let bands = if closed \\{ n \\} else \\{ n - 1 \\}", "count": 5},
+    {"file": "truck123d/src/realize/leaf/loft.rs", "pattern": "cap\\(&mut k, &vertex_rings\\[0\\]", "count": 1},
+    {"file": "truck123d/src/realize/leaf/loft.rs", "pattern": "for tri in earclip\\(&poly\\)", "count": 1},
+    {"file": "truck123d/src/realize/leaf/loft.rs", "pattern": "fn certify_edge_identity", "count": 1},
+    {"file": "truck123d/src/realize/leaf/mod.rs", "pattern": "pub\\(crate\\) fn earclip", "count": 1},
+    {"file": "truck123d/src/realize/leaf/mod.rs", "pattern": "A numerically degenerate ear: drop the sharpest vertex", "count": 1},
+    {"file": "truck123d/src/realize/leaf/mod.rs", "pattern": "pub\\(crate\\) fn vertex", "count": 1},
+    {"file": "truck123d/src/realize/leaf/mod.rs", "pattern": "pub\\(crate\\) fn validate", "count": 1},
+    {"file": "truck123d/src/realize/leaf/mod.rs", "pattern": "is not oriented once each way", "count": 1},
+    {"file": "truck123d/src/realize/leaf/prism.rs", "pattern": "pub\\(crate\\) fn profile_points", "count": 1},
+    {"file": "truck123d/src/realize/leaf/prism.rs", "pattern": "if i == 0 && pts\\.last\\(\\) == Some\\(p\\)", "count": 1},
+    {"file": "truck123d/src/bd_bridge/boundary.rs", "pattern": "fn side_row_provenance", "count": 1},
+    {"file": "truck123d/src/bd_bridge/boundary.rs", "pattern": "fn materialize_loft_caps", "count": 1},
+    {"file": "truck123d/src/bd_bridge/boundary.rs", "pattern": "pub fn spline_loft_boundary_rows", "count": 1},
+    {"file": "truck123d/src/bd_bridge/boundary.rs", "pattern": "loops\\.push\\(spline_loop_spans\\(section\\)\\?\\)", "count": 3},
+    {"file": "truck123d/src/bd_bridge/spline_math.rs", "pattern": "fn orient_profile_ring", "count": 1},
+    {"file": "truck123d/src/bd_bridge/spline_math.rs", "pattern": "let ring = orient_profile_ring\\(profile\\)\\?", "count": 1},
+    {"file": "truck123d/src/bd_bridge/spline_math.rs", "pattern": "if reversed \\{", "count": 1}
+  ],
+  "stop_conditions": {
+    "hit": false,
+    "notes": "No anchor count mismatch. No write access was needed for source. The diagnostic used temporary files outside the worktree; the temporary Rust probe test file was removed before filing."
+  }
+}
