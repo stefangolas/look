@@ -20926,3 +20926,19 @@ Actions:
 Note: the five merges were made by a predecessor operator instance that was killed after merging but before bookkeeping (no OPERATOR_LOG/ledger/registry record). This cycle re-ran the scoped checks before accepting them, so the verification bar holds; the gap was bookkeeping, not evidence.
 Board: running 1 / landed+booked this cycle 5 / dispatched 1 / registry flips 7 / new escalations 3.
 Leaving: HEAD + bookkeeping commit on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-40 live in slot 2. NEXT cycle: adjudicate RZ-40 on FINISHED (full battery - composition surface); watch disk (9.48 GiB).
+
+## [2026-10-17T08:36Z] operator cycle (single pass)
+
+Board: running 1 (slot 2 RZ-40, fresh events, cargo tests); finished-unlanded 0; landed this cycle 0; dispatched 0; registry flips 0; new escalations 2 (both resource floors re-breached; carries unchanged).
+Health: cargoq ping ok (running true, queued 0 at end); heartbeat exactly one (pid 15356); watchdog UP (30264/1888, one lock); disk 9.45 GiB (BELOW 15 floor); RAM 2.88 GiB (BELOW 3.0 floor). MAIN_SESSION_ACTIVE stale by design (2026-10-16 13:38); AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent.
+
+Actions:
+1. LAND (step 2): 0 landings. BC-090 spec_gap (slot 0). LP-ADM-2E done-but-SUSPENDED by the 2026-10-09 owner ruling (slot 1). SURVEY-SEAM-EVIDENCE DONE but resolver-ambiguous (slot 10; RESULT at the wt root, write_allow names the stale loop/slots/4/wt path -> deliverable-home adjudication carried, not decided). RZ-32 (slot 7) and the real RZ-35 merge (5552164f) are already in HEAD; slot 4's RESULT is the stale RZ-30 artifact. Re-verified worker commits da0eeb49 / 7bb1f75d / ed6484f5 / 160c62ba / 4da2c7ab as ancestors of HEAD and their five RESULTs filed in loop/results. Nothing merged.
+2. UNBLOCK (step 3): none. Slot 3/5/6 IDLE are landed-terminal rows (their branches are ancestors); slots 8/9 stale terminal residues (LP-MONO-BUDGET-1 WITHDRAWN, LP-L3-SIGN-TEST done); slot 7's pid 11388 is sihost, not a worker, and its packet is in HEAD. Nothing reset, restarted, or killed.
+3. REGISTRY (step 4): check_registry 714 good / 0 bad. 12 BLOCKED rows have all needs DONE, but every one carries a documented owner hold (OWNER_BLOCKED, BOOKED-BLOCKED owner directive, re-sequenced) -> 0 READY flips (semantic, not mechanical). gen_packet --check on BC-090 / SURVEY-SEAM-EVIDENCE / RZ-40: all checked claims hold (WARNs are missing-path notes only). packet_lint on the same three: clean. No anchor re-measure, no lint fix.
+4. DISPATCH (step 5): dispatch_ready --max-workers=4 -> "dispatched 0; workers now ~1/4"; EVID-1/2/3 ANCHOR CHECK FAILED (packet .md missing); EVID-4 blocked on EVID-1. RZ-40 already live in slot 2 (pid 34120, events fresh, changed=9). No warm-build failures (no exit 101 / 0xc0000409).
+5. STATE (step 6): inserted the [operator 2026-10-17T08:36Z] volatile block above the 08:14Z block; traps/history untouched.
+6. REPORT (step 7): this entry + escalation lines; commit only loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+
+Board: running 1 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 2.
+Leaving: HEAD b83187df (+ this bookkeeping commit) on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-40 live in slot 2. NEXT cycle: adjudicate RZ-40 on FINISHED (full battery - composition surface), then RZ-42/RZ-50 unlock; trim target dirs at the wave boundary (disk 9.45 GiB, RAM 2.88 GiB).

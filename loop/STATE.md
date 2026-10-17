@@ -121,6 +121,29 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T08:36Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **b83187df** on integration/kernel-bg (the 08:14Z bookkeeping
+commit; no landing this cycle). cargoq ping ok (running true, queued 0 at end); heartbeat
+exactly one (pid 15356); watchdog UP (30264/1888, one lock); disk free **9.45 GiB (BELOW the
+15 GiB floor)** / RAM free **2.88 GiB (BELOW the 3.0 GiB floor)**. MAIN_SESSION_ACTIVE stale
+by design (2026-10-16 13:38); AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES; IN_SESSION_EDITS
+absent.
+
+**Where we are:** 0 landings, 0 dispatches, 0 registry flips. No FINISHED slot was landable:
+BC-090 spec_gap (slot 0); LP-ADM-2E done-but-SUSPENDED (slot 1, owner ruling);
+SURVEY-SEAM-EVIDENCE DONE with its RESULT at the slot-10 wt root and a stale write_allow path
+(deliverable-home adjudication, carried); RZ-32 (slot 7) and RZ-35 (slot 4, stale RZ-30
+artifact) are already in HEAD; RZ-33/40a/40b/40c/35 worker commits re-verified as ancestors
+and their RESULTs are filed. Slots 3/5/6 IDLE are landed-terminal rows; slots 8/9 stale
+terminal residues (WITHDRAWN/DONE) - nothing reset or killed. **RUNNING: RZ-40 in slot 2
+(attempt RZ-40/0001, pid 34120, fresh events, changed=9, inside its cargo tests).**
+check_registry 714 good / 0 bad; 0 BLOCKED->READY flips (all 12 needs-met BLOCKED rows carry
+documented owner holds); gen_packet --check + packet_lint clean on BC-090,
+SURVEY-SEAM-EVIDENCE, RZ-40. EVID-1/2/3 packet .md still missing (EVID-4 blocked).
+**Next:** adjudicate RZ-40 on FINISHED (full battery - composition surface); both resource
+floors are breached, so trim at the next wave boundary before dispatching RZ-42/RZ-50.
+
 ## [operator 2026-10-17T08:14Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **5552164f** on integration/kernel-bg (the five landings below were
