@@ -21532,3 +21532,70 @@ dispatcher/heartbeat/watchdog UP; RZ-37 live slot 4, RZ-43 live slot 5, RZ-44
 live slot 8, duplicate RZ-39 live slot 6 (do not land). NEXT cycle: adjudicate
 RZ-37/RZ-43/RZ-44 when FINISHED; carries RZ-50/RZ-42/SURVEY/LP-ADM-2E/BC-090/
 EVID unchanged. Disk note: trimmed nowhere (live workers), 10.1 GiB at report.
+
+## [operator 2026-10-17T22:06Z] cycle
+
+Health at sweep (18:00-18:06 local; 22:00-22:06Z): 11 slots; cargoq ping ok
+(`{"ok":true,"queued":1,"running":true}` at report; 0/false at the 18:00
+sweep); heartbeat exactly one (pid 15356; the second regex match was this
+cycle's own query); watchdog one logical instance (launcher 30264 + child
+1888, one lock); **disk free 12.8 GiB at sweep, 12.51 GiB at report (floor
+15 - breach persists)**, RAM free 5.1 GiB at sweep, 3.66 GiB at report (>3.0
+floor). HEAD a64ff388 (previous operator bookkeeping). MAIN_SESSION_ACTIVE
+stale by mtime (10/16 13:38) but the main session authored d20229e5/61b24dd4
+at 17:19-17:21 local; its tracked working-tree edit in
+truck123d/src/realize/leaf/mod.rs is exactly the two-brace RZ-39 digest
+repair (HEAD's committed blob lacks them) - left alone, no merged-HEAD
+checks attempted. AWAY_MODE ON (newest dated grant 2026-09-18 operative: FULL
+ADJUDICATION); IN_SESSION_EDITS absent; RUNNER_DISABLED present (recorded,
+not modified).
+
+Board: **1 live worker** - slot 5 RZ-43 (pid 29084 cmd wrapper, WAITING_CARGO,
+events 1.7 min old, cargoq queued 1/running true - progressing, left alone).
+**10 FINISHED**: slot 4 RZ-37 done/stopped; slot 6 duplicate RZ-39/0001
+redundant; slot 8 RZ-44 STOPPED; slot 0 BC-090 spec_gap; slot 1 LP-ADM-2E
+done-but-SUSPENDED; slot 2 RZ-42 SPEC_GAP; slot 3 RZ-50 done-unlanded; slot 10
+SURVEY-SEAM-EVIDENCE DONE-unlanded; slot 7 RZ-32 in HEAD; slot 9 LP-L3 in HEAD.
+
+Actions:
+1. LAND (step 2): **0 landed.** Slot 4 RZ-37 RESULT status done (commit
+   4c9f4853) but `git merge-tree --write-tree HEAD 4c9f4853` reports a
+   CONTENT conflict in truck123d/src/realize/leaf/loft.rs - the operator does
+   not resolve conflicts; escalated for a re-base. Slot 6 RZ-39 is the known
+   redundant duplicate (row DONE/landed d0264d02; its 6a16a6f2 is the
+   two-brace repair already present as the main session's working-tree edit) -
+   NOT landed. Slot 8 RZ-44 status STOPPED (fired honesty gate) - NOT landed,
+   escalated. Slots 0/2 spec_gap, 1 SUSPENDED, 3/10 known done-unlanded, 7/9
+   already in HEAD - carries.
+2. UNBLOCK (step 3): **none.** Slot 5 is live and progressing (events 1.7 min
+   old, cargoq running); slots 7/9 are terminal residues of already-landed
+   rows (registry DONE, no QUESTION); no APIError 402; no IDLE/DEAD slot with
+   work left >15 min.
+3. REGISTRY (step 4): check_registry **720 good / 0 bad**. Statuses **610
+   DONE / 11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4
+   WITHDRAWN**. **0 BLOCKED->READY flips**: every BLOCKED row carries a
+   documented non-dependency hold (OWNER_BLOCKED BG-AUD-FIX-004;
+   owner-CANCELLED BG-CK-SPLINE-CENSUS; adjudicated re-sequencing
+   DEF-SPINEFRAME-GRAZE / DEF-TESS-ANALYTIC-SEAM; human-gated DEF-SEEDRAY-B;
+   RDEF-M4/M5 owner-decision inputs; LP-DIAG-2 scheduled inside LP-S1;
+   TTC-*-VENDOR BOOKED-BLOCKED). gen_packet --check (path form) on BC-090 /
+   SURVEY-SEAM-EVIDENCE / RZ-42 / RZ-50 / RZ-37 / RZ-43 / RZ-44: all checked
+   claims hold (WARNs are missing-path notes; no runnable anchors -> unchecked,
+   not failed); packet_lint clean on all seven. EVID-1/2/3 .md remain MISSING
+   (anchor check cannot run; EVID-4 blocked on EVID-1) - authoring outside the
+   MAY list, carried.
+4. DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` -> **0
+   dispatched** (`slots: 11 (1 running, 2 free)`; EVID-1/2/3 ANCHOR CHECK
+   FAILED on the missing .md; EVID-4 blocked on EVID-1; remaining READY rows
+   slot-assigned). No warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T22:06Z] volatile block
+   above the 21:37Z block; traps/history untouched.
+6. REPORT (step 7): this entry; 3 new escalations (RZ-37 conflict, RZ-44
+   STOPPED design, disk floor) + the carries line. Commit: STATE/LOG/
+   ESCALATIONS only.
+
+Leaving: HEAD a64ff388 (+ this bookkeeping commit) on integration/kernel-bg;
+dispatcher/heartbeat/watchdog UP; RZ-43 live slot 5; RZ-37 and RZ-44 await
+main-session adjudication. NEXT cycle: adjudicate RZ-43 when FINISHED; re-test
+RZ-37 only after its re-base; carries RZ-50/RZ-42/SURVEY/LP-ADM-2E/BC-090/
+EVID unchanged. Disk note: trimmed nowhere (live worker), 12.51 GiB at report.

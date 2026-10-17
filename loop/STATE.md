@@ -121,6 +121,59 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T22:06Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **a64ff388** on integration/kernel-bg (this cycle's
+bookkeeping commit follows). This cycle: **0 landings, 0 dispatches, 0
+registry flips**. cargoq ping ok (`{"ok":true,"queued":1,"running":true}`);
+heartbeat exactly one (pid 15356); watchdog UP as ONE logical instance
+(launcher 30264 + child 1888, one lock). **Disk free 12.51 GiB at report
+(12.8 GiB at the 18:00 local sweep; floor 15 - breach persists), RAM free
+3.66 GiB (>3.0 floor).** MAIN_SESSION_ACTIVE is stale by mtime (10/16 13:38)
+but the main session authored d20229e5/61b24dd4 at 17:19-17:21 local; its
+tracked working-tree edit in truck123d/src/realize/leaf/mod.rs is exactly the
+two-brace RZ-39 digest repair (the committed HEAD blob lacks them) - left
+alone, no merged-HEAD checks attempted. AWAY_MODE ON (newest dated grant
+2026-09-18 operative: FULL ADJUDICATION); IN_SESSION_EDITS absent;
+RUNNER_DISABLED present - recorded, not modified.
+
+Board: **1 live worker** - slot 5 RZ-43 (pid 29084, WAITING_CARGO, base
+61b24dd4, events fresh). **FINISHED**: 4 RZ-37 done (4c9f4853;
+`git merge-tree --write-tree HEAD 4c9f4853` reports a CONTENT conflict in
+truck123d/src/realize/leaf/loft.rs); 6 duplicate RZ-39/0001 (6a16a6f2 - row
+DONE/landed d0264d02; commit REDUNDANT, do not land); 8 RZ-44 STOPPED
+(reference_fact_changed + recorded net not consumable); 0 BC-090 spec_gap;
+1 LP-ADM-2E done-but-SUSPENDED; 2 RZ-42 SPEC_GAP; 3 RZ-50 done-unlanded; 10
+SURVEY-SEAM-EVIDENCE DONE-unlanded; 7 RZ-32 (6e44a5ea in HEAD); 9 LP-L3
+(191093a5 in HEAD).
+
+**Where we are:** nothing new landed. **RZ-37** is not mechanically landable
+(content conflict in loft.rs with HEAD; the operator does not resolve
+conflicts) - escalated for a re-base. **RZ-44** STOPPED at its own honesty
+gate before touching the recording layer: re-derived f1/monocoque reference
+facts move outside the recorded tolerances (volume -1.1004e-3 vs 1.0e-4; bbox
+2.425e-2 vs 1.0e-3) after MONO-TUB-CLOSURE changed the corpus, and the OCC net
+is a multi-span degree-3 B-spline while RZ-39's RationalNet admits one clamped
+Bezier span - escalated as design work. Carries unchanged: RZ-50 (done-when
+census NOT RUN + R4 stop), RZ-42 (empty write_allow), SURVEY-SEAM-EVIDENCE
+(SURVEY.json home collides with landed RZ-34 98af3461), LP-ADM-2E (SUSPENDED;
+cac34831 not in HEAD), BC-090 (spec_gap), EVID-1/2/3 (missing packet .md;
+EVID-4 blocked). check_registry **720 good / 0 bad**; statuses **610 DONE / 11
+READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4 WITHDRAWN**;
+**0 BLOCKED->READY flips** (every BLOCKED row carries a documented
+non-dependency hold). gen_packet --check (path form) and packet_lint clean on
+the seven present READY .md (no runnable anchors -> unchecked, not failed);
+dispatch_ready -> **0 dispatched** (`slots: 11 (1 running, 2 free)`;
+EVID-1/2/3 ANCHOR CHECK FAILED on the missing .md; EVID-4 blocked; remaining
+READY rows slot-assigned); no warm-build failures.
+
+**Next:** adjudicate RZ-43 when FINISHED. RZ-37 needs a re-base over the
+RZ-39/RZ-40 changes (main-session work, then normal landing). RZ-44 is design
+work (re-record the corpus references, widen RationalNet/admission for
+multi-span nets), not an operator call. Carries RZ-50/RZ-42/SURVEY/LP-ADM-2E/
+BC-090/EVID unchanged. Disk is still under the 15 GiB floor - trim at the next
+worker boundary.
+
 ## [operator 2026-10-17T21:37Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **61b24dd4** on integration/kernel-bg (this cycle's
