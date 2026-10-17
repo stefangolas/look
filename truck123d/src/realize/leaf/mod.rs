@@ -93,6 +93,7 @@ pub(crate) struct AuthoredK {
     registry: HashMap<(usize, usize), usize>,
     next_face: u32,
     station_reversals: Vec<bool>,
+    run_reversals: Vec<bool>,
 }
 
 impl AuthoredK {
@@ -132,6 +133,20 @@ impl AuthoredK {
     #[cfg(test)]
     pub(crate) fn station_reversals(&self) -> &[bool] {
         &self.station_reversals
+    }
+
+    /// Records the per-run reverse flags of one station ring (RZ-36): `true`
+    /// when a recorded run's traversal was reversed so that it chains from the
+    /// running ring end. Like the station flags these are authored identity
+    /// data, not a materialized curve.
+    pub(crate) fn record_run_reversals(&mut self, reversals: &[bool]) {
+        self.run_reversals.extend_from_slice(reversals);
+    }
+
+    /// The recorded run flags, in station/run order.
+    #[cfg(test)]
+    pub(crate) fn run_reversals(&self) -> &[bool] {
+        &self.run_reversals
     }
 
     /// Adds a face from a vertex-index loop and the carrier class of each loop
@@ -224,6 +239,7 @@ impl AuthoredK {
         }
         self.station_reversals
             .extend_from_slice(&other.station_reversals);
+        self.run_reversals.extend_from_slice(&other.run_reversals);
     }
 
     /// The authored Euler characteristic `V - E + F`.
@@ -394,6 +410,13 @@ impl AuthoredK {
                 byte(&mut h, if *reversed { 1 } else { 0 });
             }
         }
+        // RZ-36: a per-run reversal is authored identity too, but an
+        // unreversed ring keeps its pre-RZ-36 digest exactly.
+        if self.run_reversals.iter().any(|reversed| *reversed) {
+            for reversed in &self.run_reversals {
+                byte(&mut h, if *reversed { 1 } else { 0 });
+            }
+        }
         h
     }
 }
@@ -485,25 +508,89 @@ fn point_in_triangle_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64, f6
     !(neg && pos)
 }
 
+/// Whether a closed 2-D loop is a simple polygon: no repeated consecutive or
+/// non-consecutive vertex and no proper crossing of non-adjacent edges.
+fn is_simple_2d(poly: &[(f64, f64)]) -> bool {
+    let n = poly.len();
+    for i in 0..n {
+        if poly[i] == poly[(i + 1) % n] {
+            return false;
+        }
+    }
+    for i in 0..n {
+        let ni = (i + 1) % n;
+        for j in (i + 1)..n {
+            let nj = (j + 1) % n;
+            if j == ni || nj == i {
+                continue;
+            }
+            if poly[i] == poly[j] {
+                return false;
+            }
+            if segments_properly_intersect(poly[i], poly[ni], poly[j], poly[nj]) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn orient2(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+fn segments_properly_intersect(a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)) -> bool {
+    let o1 = orient2(a, b, c);
+    let o2 = orient2(a, b, d);
+    let o3 = orient2(c, d, a);
+    let o4 = orient2(c, d, b);
+    o1 * o2 < 0.0 && o3 * o4 < 0.0
+}
+
 /// Ear-clipping triangulation of a simple closed 2-D polygon, returning index
-/// triples into `poly`. Non-convex caps (lathe/prism profiles) are handled; a
-/// degenerate polygon yields no triangles.
+/// triples into `poly`. Non-convex caps (lathe/prism profiles) are handled.
+///
+/// A ring that is not a simple polygon, or one on which no valid ear exists,
+/// refuses typed (`Inconclusive`): the certifier cannot triangulate this cap.
+/// A boundary vertex is NEVER silently dropped -- that corruption class turns
+/// an authoring defect into a misleading unpaired-edge certificate.
+///
+/// The `Vec` form is the compatibility door for the member family; the cap
+/// authors in this module and the loft/prism caps call [`earclip_checked`] so
+/// the typed refusal is propagated rather than discarded.
 pub(crate) fn earclip(poly: &[(f64, f64)]) -> Vec<[usize; 3]> {
+    earclip_checked(poly).unwrap_or_default()
+}
+
+/// The checked ear-clipping triangulation: see [`earclip`].
+pub(crate) fn earclip_checked(poly: &[(f64, f64)]) -> Result<Vec<[usize; 3]>, Cause> {
     let n = poly.len();
     if n < 3 {
-        return Vec::new();
+        return Err(inconclusive(
+            RefusalKind::Conditioning,
+            "cap triangulation needs at least three vertices",
+        ));
+    }
+    if !is_simple_2d(poly) {
+        return Err(inconclusive(
+            RefusalKind::Conditioning,
+            "cap ring is not a simple polygon; the certifier cannot triangulate it",
+        ));
     }
     let ccw = signed_area_2d(poly) >= 0.0;
     let mut idx: Vec<usize> = (0..n).collect();
     if !ccw {
         idx.reverse();
     }
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(n.saturating_sub(2));
     let mut guard = 0usize;
     while idx.len() > 3 {
         guard += 1;
         if guard > n * n + 16 {
-            break;
+            return Err(inconclusive(
+                RefusalKind::Conditioning,
+                "cap triangulation exhausted its ear search; no valid ear exists",
+            ));
         }
         let m = idx.len();
         let mut clipped = false;
@@ -514,7 +601,7 @@ pub(crate) fn earclip(poly: &[(f64, f64)]) -> Vec<[usize; 3]> {
             let a = poly[ia];
             let b = poly[ib];
             let c = poly[ic];
-            let crossv = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+            let crossv = orient2(a, b, c);
             if crossv <= 0.0 {
                 continue;
             }
@@ -536,15 +623,17 @@ pub(crate) fn earclip(poly: &[(f64, f64)]) -> Vec<[usize; 3]> {
             }
         }
         if !clipped {
-            // A numerically degenerate ear: drop the sharpest vertex so the
-            // triangulation still terminates (the cap is planar and simple).
-            idx.remove(0);
+            return Err(inconclusive(
+                RefusalKind::Conditioning,
+                "cap triangulation found no valid ear; the certifier cannot \
+                 triangulate this ring",
+            ));
         }
     }
     if idx.len() == 3 {
         out.push([idx[0], idx[1], idx[2]]);
     }
-    out
+    Ok(out)
 }
 
 /// Revolves a closed profile in the `(x, z)` half-plane (`x >= 0`) about the
@@ -622,8 +711,12 @@ pub(crate) fn revolve_profile(
     if !full {
         let cap0: Vec<usize> = (0..m).map(|i| vid[0][i]).collect();
         let capn: Vec<usize> = (0..m).map(|i| vid[n_stations - 1][i]).collect();
-        triangulate_cap(&mut k, &cap0, profile);
-        triangulate_cap(&mut k, &capn, profile);
+        // The revolve carrier has no Result channel (the lathe family consumes
+        // it directly); a cap that cannot be triangulated therefore authors no
+        // triangles and is caught by the boundary audit instead of dropping a
+        // vertex. The loft/prism caps propagate the typed refusal directly.
+        let _ = triangulate_cap(&mut k, &cap0, profile);
+        let _ = triangulate_cap(&mut k, &capn, profile);
     }
 
     orient_outward(&mut k);
@@ -632,14 +725,22 @@ pub(crate) fn revolve_profile(
 
 /// Adds the ear-clipped cap triangles for a planar profile loop whose 3-D
 /// vertex ids are `ring` and whose 2-D coordinates are `poly` (same order).
-pub(crate) fn triangulate_cap(k: &mut AuthoredK, ring: &[usize], poly: &[(f64, f64)]) {
+pub(crate) fn triangulate_cap(
+    k: &mut AuthoredK,
+    ring: &[usize],
+    poly: &[(f64, f64)],
+) -> Result<(), Cause> {
     if ring.len() != poly.len() {
-        return;
+        return Err(inconclusive(
+            RefusalKind::Conditioning,
+            "cap ring and its 2-D polygon have different vertex counts",
+        ));
     }
-    for tri in earclip(poly) {
+    for tri in earclip_checked(poly)? {
         let v = [ring[tri[0]], ring[tri[1]], ring[tri[2]]];
         k.face(&v, &[EdgeGeom::Line, EdgeGeom::Line, EdgeGeom::Line]);
     }
+    Ok(())
 }
 
 /// Makes the authored `K` consistently oriented and then outward (positive
@@ -854,6 +955,21 @@ fn cone_contains(bottom_radius: f64, top_radius: f64, height: f64, p: P3) -> boo
 pub(crate) fn refuse(kind: RefusalKind, detail: &str) -> Cause {
     Cause::Local {
         backing: Backing::Disproven,
+        kind,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            predicate: Some(detail.to_string()),
+            ..Evidence::default()
+        },
+        partial: None,
+    }
+}
+
+/// An Inconclusive refusal: a certificate could not be established (the input
+/// is not provably good or bad).
+pub(crate) fn inconclusive(kind: RefusalKind, detail: &str) -> Cause {
+    Cause::Local {
+        backing: Backing::Inconclusive,
         kind,
         leaves: Vec::new(),
         evidence: Evidence {
@@ -1104,7 +1220,24 @@ mod tests {
             (1.0, 3.0),
             (0.0, 3.0),
         ];
-        let tris = earclip(&poly);
+        let tris = earclip_checked(&poly).expect("a simple hexagon triangulates");
         assert_eq!(tris.len(), 4);
+    }
+
+    #[test]
+    fn earclip_refuses_a_self_intersecting_ring_without_dropping_a_vertex() {
+        // The bowtie's diagonals cross: no ear-clipped cap exists. The
+        // triangulator must refuse typed rather than drop a boundary vertex
+        // (the corruption class that produced a misleading Disproven).
+        let bowtie = [(0.0, 0.0), (2.0, 2.0), (2.0, 0.0), (0.0, 2.0)];
+        match earclip_checked(&bowtie) {
+            Err(Cause::Local { backing, kind, .. }) => {
+                assert_eq!(backing, Backing::Inconclusive);
+                assert_eq!(kind, RefusalKind::Conditioning);
+            }
+            other => panic!("a self-intersecting cap must refuse typed: {other:?}"),
+        }
+        // The compatibility door never invents a triangulation either.
+        assert!(earclip(&bowtie).is_empty());
     }
 }

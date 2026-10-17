@@ -22,7 +22,8 @@ use truck_epistemics::realize::RefusalKind;
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
 use super::{
-    AuthoredK, Cause, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, earclip, orient_outward, refuse,
+    AuthoredK, Cause, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, earclip_checked, orient_outward,
+    refuse,
 };
 
 /// Builds a prism-family `K`.
@@ -72,7 +73,10 @@ fn prism(
             "prism has a non-positive extrusion amount",
         ));
     }
-    let (mut op, og) = profile_points(outer);
+    let outer_ring = profile_ring(outer);
+    let mut op = outer_ring.pts;
+    let og = outer_ring.geoms;
+    let run_reversals = outer_ring.run_reversals;
     if op.len() < 3 {
         return Err(refuse(
             RefusalKind::ProfileCollapse,
@@ -97,6 +101,7 @@ fn prism(
     };
 
     let mut k = AuthoredK::default();
+    k.record_run_reversals(&run_reversals);
     let ring = |k: &mut AuthoredK, pts: &[P3], off: f64| -> Vec<usize> {
         pts.iter()
             .map(|p| k.vertex(add(*p, scale(plane.n, off))))
@@ -111,7 +116,7 @@ fn prism(
     }
 
     if holes.is_empty() {
-        for tri in earclip(&q) {
+        for tri in earclip_checked(&q)? {
             k.face(&[r1[tri[0]], r1[tri[1]], r1[tri[2]]], &[EdgeGeom::Line; 3]);
             k.face(&[r0[tri[2]], r0[tri[1]], r0[tri[0]]], &[EdgeGeom::Line; 3]);
         }
@@ -266,20 +271,70 @@ fn signed_area(pts: &[P3], plane: &Plane) -> f64 {
     planar_area_signed(&q)
 }
 
-/// Converts recorded profile edges into a closed 3-D polyline plus the carrier
-/// class of each resulting segment (conics/splines keep their fallback data).
-pub(crate) fn profile_points(edges: &[ProfileEdge]) -> (Vec<P3>, Vec<EdgeGeom>) {
+/// One authored station ring assembled from recorded profile edges: the closed
+/// 3-D polyline (the closing duplicate removed), the carrier class of each
+/// resulting segment, whether the recorded runs chain into a closed ring, and
+/// the per-run reverse flags (RZ-36).
+pub(crate) struct ProfileRing {
+    pub(crate) pts: Vec<P3>,
+    pub(crate) geoms: Vec<EdgeGeom>,
+    pub(crate) closed: bool,
+    pub(crate) run_reversals: Vec<bool>,
+}
+
+/// Assembles recorded profile edges into one station ring.
+///
+/// A recorded run whose start does not meet the running ring's end but whose
+/// END does is re-represented in the opposite traversal -- the exact
+/// reorientation `bd_bridge::spline_math::orient_profile_ring` performs for the
+/// boundary path. The points are reversed, never resampled. A run that neither
+/// starts nor ends at the running end is kept as recorded (the open-chain
+/// fallback), so a genuine seam-origin problem still refuses downstream.
+///
+/// The seam between two chaining runs is ONE ring vertex: the next run's first
+/// point is not appended a second time. That is the chaining relation, not a
+/// coordinate-equality interning pass over the ring (D7).
+pub(crate) fn profile_ring(edges: &[ProfileEdge]) -> ProfileRing {
     let mut pts: Vec<P3> = Vec::new();
     let mut geoms: Vec<EdgeGeom> = Vec::new();
+    let mut run_reversals: Vec<bool> = Vec::with_capacity(edges.len());
+    let mut first: Option<P3> = None;
+    let mut end: Option<P3> = None;
+    let mut chained = true;
     for edge in edges {
-        let (run, geom) = edge_points(edge);
+        let (mut run, geom) = edge_points(edge);
+        if run.is_empty() {
+            run_reversals.push(false);
+            chained = false;
+            continue;
+        }
+        let mut reversed = false;
+        let mut joins_previous = false;
+        if let Some(previous_end) = end {
+            if run.first() == Some(&previous_end) {
+                joins_previous = true;
+            } else if run.last() == Some(&previous_end) {
+                run.reverse();
+                reversed = true;
+                joins_previous = true;
+            } else {
+                chained = false;
+            }
+        }
+        if first.is_none() {
+            first = run.first().copied();
+        }
         for (i, p) in run.iter().enumerate() {
-            if i == 0 && pts.last() == Some(p) {
+            // The seam point is the same ring vertex, not an appended copy:
+            // the chaining relation (not a coordinate search) is the identity.
+            if i == 0 && joins_previous {
                 continue;
             }
             pts.push(*p);
             geoms.push(geom);
         }
+        end = run.last().copied();
+        run_reversals.push(reversed);
     }
     if pts.len() >= 2 && pts.first() == pts.last() {
         pts.pop();
@@ -290,7 +345,31 @@ pub(crate) fn profile_points(edges: &[ProfileEdge]) -> (Vec<P3>, Vec<EdgeGeom>) 
         let fallback = geoms.last().copied().unwrap_or(EdgeGeom::Line);
         geoms.push(fallback);
     }
-    (pts, geoms)
+    // A whole conic is self-closed by construction; every other ring closes
+    // only when all recorded runs chained and the last end meets the first
+    // point (the authored chord is otherwise a `Line` wrap).
+    let whole_conic = matches!(
+        edges,
+        [ProfileEdge::Circle { .. }] | [ProfileEdge::Ellipse { .. }]
+    );
+    let closed = if whole_conic {
+        true
+    } else {
+        chained && pts.len() >= 3 && first.is_some() && end == first
+    };
+    ProfileRing {
+        pts,
+        geoms,
+        closed,
+        run_reversals,
+    }
+}
+
+/// Converts recorded profile edges into a closed 3-D polyline plus the carrier
+/// class of each resulting segment (conics/splines keep their fallback data).
+pub(crate) fn profile_points(edges: &[ProfileEdge]) -> (Vec<P3>, Vec<EdgeGeom>) {
+    let ring = profile_ring(edges);
+    (ring.pts, ring.geoms)
 }
 
 fn edge_points(edge: &ProfileEdge) -> (Vec<P3>, EdgeGeom) {

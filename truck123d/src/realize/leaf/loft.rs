@@ -34,7 +34,9 @@ use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
 use super::{
-    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip, orient_outward, prism::profile_points, refuse,
+    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
+    prism::{ProfileRing, profile_ring},
+    refuse,
 };
 
 /// The relative projected-area floor that makes a station's winding sign
@@ -156,6 +158,9 @@ struct Ring {
     /// The RZ-35 P-AuthoredIdentity flag: `true` when this station's authored
     /// vertex order was reversed to match its predecessor.
     reversed: bool,
+    /// The RZ-36 per-run reverse flags: one entry per recorded run, `true` when
+    /// that run's traversal was reversed to chain from the running ring end.
+    run_reversals: Vec<bool>,
 }
 
 /// Reads every recorded section as a ring, rejecting malformed or non-finite
@@ -169,90 +174,37 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
     }
     let mut rings = Vec::with_capacity(sections.len());
     for (idx, section) in sections.iter().enumerate() {
-        let (pts, geoms) = profile_points(section);
-        if pts.len() < 3 {
+        let whole_conic = section
+            .iter()
+            .any(|e| matches!(e, ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. }));
+        if whole_conic && section.len() != 1 {
+            return Err(refuse(
+                RefusalKind::ProfileCollapse,
+                &format!("loft station {idx} mixes a whole conic edge with other edges"),
+            ));
+        }
+        let ring: ProfileRing = profile_ring(section);
+        if ring.pts.len() < 3 {
             return Err(refuse(
                 RefusalKind::ProfileCollapse,
                 &format!("loft station {idx} has fewer than three points"),
             ));
         }
-        if !pts.iter().all(|p| p.iter().all(|c| c.is_finite())) {
+        if !ring.pts.iter().all(|p| p.iter().all(|c| c.is_finite())) {
             return Err(refuse(
                 RefusalKind::NonFinite,
                 &format!("loft station {idx} has a non-finite point"),
             ));
         }
-        let closed = ring_closed(section, idx)?;
         rings.push(Ring {
-            pts,
-            geoms,
-            closed,
+            pts: ring.pts,
+            geoms: ring.geoms,
+            closed: ring.closed,
             reversed: false,
+            run_reversals: ring.run_reversals,
         });
     }
     Ok(rings)
-}
-
-/// Whether the recorded edges of one section chain into a closed ring. A whole
-/// `Circle`/`Ellipse` edge is self-closed and must be the section's only edge;
-/// an arc carries its endpoints; a spline carries its first and last samples.
-fn ring_closed(section: &[ProfileEdge], idx: usize) -> Result<bool, Cause> {
-    let whole_conic = section
-        .iter()
-        .any(|e| matches!(e, ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. }));
-    if whole_conic {
-        if section.len() == 1 {
-            return Ok(true);
-        }
-        return Err(refuse(
-            RefusalKind::ProfileCollapse,
-            &format!("loft station {idx} mixes a whole conic edge with other edges"),
-        ));
-    }
-    let mut ends: Vec<(P3, P3)> = Vec::new();
-    for edge in section {
-        if let Some(pair) = edge_endpoints(edge) {
-            ends.push(pair);
-        }
-    }
-    if ends.is_empty() {
-        return Ok(true);
-    }
-    for i in 0..ends.len() {
-        let next = ends[(i + 1) % ends.len()].0;
-        if ends[i].1 != next {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// The directed endpoints of one recorded edge; `None` for a whole conic edge
-/// (handled by [`ring_closed`]).
-fn edge_endpoints(edge: &ProfileEdge) -> Option<(P3, P3)> {
-    match edge {
-        ProfileEdge::Line { a, b } => Some((*a, *b)),
-        ProfileEdge::Spline { points } => {
-            let first = *points.first()?;
-            let last = *points.last()?;
-            Some((first, last))
-        }
-        ProfileEdge::Arc {
-            center,
-            radius,
-            normal,
-            x_dir,
-            start_angle,
-            end_angle,
-        } => {
-            let (u, v) = conic_frame(*normal, *x_dir)?;
-            Some((
-                arc_point(*center, *radius, u, v, start_angle.to_radians()),
-                arc_point(*center, *radius, u, v, end_angle.to_radians()),
-            ))
-        }
-        ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. } => None,
-    }
 }
 
 /// The authored `K` for a loft.
@@ -265,6 +217,7 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool) -> Result<LeafBuilt, Cause>
     let mut k = AuthoredK::default();
     for ring in &rings {
         k.record_station_reversal(ring.reversed);
+        k.record_run_reversals(&ring.run_reversals);
     }
     let vertex_rings: Vec<Vec<usize>> = rings
         .iter()
@@ -343,7 +296,7 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
             (dot(d, e1), dot(d, e2))
         })
         .collect();
-    for tri in earclip(&poly) {
+    for tri in earclip_checked(&poly)? {
         k.face(
             &[ring[tri[0]], ring[tri[1]], ring[tri[2]]],
             &[EdgeGeom::Line; 3],
@@ -706,7 +659,7 @@ fn make_probes(rings: &[Ring], centroids: &[P3], closed: bool) -> Vec<P3> {
                     (dot(d, e1), dot(d, e2))
                 })
                 .collect();
-            let tris = earclip(&poly);
+            let tris = earclip_checked(&poly).ok()?;
             let mut best: Option<((f64, f64), f64)> = None;
             for tri in tris {
                 let (a, b, c) = (poly[tri[0]], poly[tri[1]], poly[tri[2]]);
@@ -807,22 +760,6 @@ fn plane_frame(pts: &[P3]) -> Option<(P3, P3, P3, P3)> {
     let e1 = unit(cross(n, seed))?;
     let e2 = cross(n, e1);
     Some((origin, n, e1, e2))
-}
-
-/// A right-handed in-plane frame of the plane with unit normal `normal` and
-/// in-plane angle-zero direction `x_dir` (as recorded by a conic edge).
-fn conic_frame(normal: P3, x_dir: P3) -> Option<(P3, P3)> {
-    let n = unit(normal)?;
-    let x = unit(x_dir)?;
-    let d = dot(x, n);
-    let u = unit([x[0] - d * n[0], x[1] - d * n[1], x[2] - d * n[2]])?;
-    let v = cross(n, u);
-    Some((u, v))
-}
-
-fn arc_point(center: P3, radius: f64, u: P3, v: P3, theta: f64) -> P3 {
-    let (s, c) = theta.sin_cos();
-    add(center, add(scale(u, radius * c), scale(v, radius * s)))
 }
 
 fn newell(pts: &[P3]) -> P3 {
@@ -979,6 +916,25 @@ mod tests {
         }
     }
 
+    /// The RZ-36 regression shape: `top + tail + bot`, where the recorded bot
+    /// spline runs LE -> TEl (opposite to the traversal after the tail), exactly
+    /// the track-rod recording. The builder must reorient it, not duplicate the
+    /// seam vertices or fall back to an open chain.
+    fn reversed_run_station(z: f64) -> Vec<ProfileEdge> {
+        let le = [0.0, 1.0, z];
+        let teu = [2.0, 0.4, z];
+        let tel = [2.0, -0.4, z];
+        vec![
+            ProfileEdge::Spline {
+                points: vec![le, [1.0, 0.9, z], teu],
+            },
+            ProfileEdge::Line { a: teu, b: tel },
+            ProfileEdge::Spline {
+                points: vec![le, [1.0, -0.9, z], tel],
+            },
+        ]
+    }
+
     fn triangle(z: f64) -> Vec<ProfileEdge> {
         vec![
             ProfileEdge::Line {
@@ -1007,6 +963,40 @@ mod tests {
         assert!((built.k.signed_volume() - 4.0).abs() < 1e-6);
         assert_eq!(contains(&square_loft(), [0.0, 0.0, 0.5]), Some(true));
         assert_eq!(contains(&square_loft(), [0.0, 0.0, 5.0]), Some(false));
+    }
+
+    #[test]
+    fn a_reversed_recorded_run_is_reoriented_and_the_loft_checks_green() {
+        let spec = SolidSpec::Loft {
+            sections: vec![reversed_run_station(0.0), reversed_run_station(1.0)],
+            closed: false,
+        };
+        let built = build(&spec).expect("the reversed run reorients into a ring");
+        assert_eq!(built.chi, 2);
+        assert!(built.k.validate().is_ok());
+        assert_eq!(
+            built.k.run_reversals(),
+            &[false, false, true, false, false, true],
+            "only the recorded bot run is reversed, once per station"
+        );
+        assert!(
+            built
+                .k
+                .station_reversals()
+                .iter()
+                .all(|reversed| !*reversed),
+            "a per-run reversal is not a station winding flag"
+        );
+
+        // The seam vertices are glued by the chaining relation: one vertex per
+        // ring point, so the authored vertex count is two stations of five
+        // points (LE, upper mid, TEu, TEl, lower mid).
+        assert_eq!(built.k.vertices.len(), 10);
+
+        let recipe = Recipe::Solid(spec);
+        let leaf = super::super::build_leaf(&recipe, &placement()).expect("leaf builds");
+        let verdict = super::super::check_leaf(&leaf, (&recipe, &placement()));
+        assert!(matches!(verdict, ClaimVerdict::Proven(())), "{verdict:?}");
     }
 
     #[test]
