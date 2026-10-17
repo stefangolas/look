@@ -3096,3 +3096,26 @@ CARRIES needing decision/work:
   the carrier wave changed the files it targets.
 - The mono R2 "named cell" - the spline-pair contact refusal; its content
   decides the next contact packet.
+
+## [main 2026-10-17T~15:0xZ] seam assessment adjudicated; RZ-37 + RZ-38 authored (READY)
+
+The owner's external agent assessed SEAM_ORIGIN_RECONCILIATION_PROPOSAL.md:
+ADOPT THE ARCHITECTURE, not as written - five binding corrections (joint
+argmin over (shift, insertion) - the circularity the proposal missed; splits
+as referenced parameters, never materialized floats; tau IS a tolerance;
+reconciliation gated by a recorded compatibility flag - the "un-pronounced
+seam" mitigation was broken; the correspondence-extraction oracle replaces
+the weak scalar profile as primary). Adopted verbatim into **RZ-37**
+(READY, needs RZ-36 - the ring fix must land first). Verified in code: the
+landed RZ-35 winding is INTRINSIC (section normal . loft axis), so the joint
+argmin is 2D as the assessment's claim-4 condition requires.
+
+**RZ-38 authored** (READY, needs RZ-30+RZ-40, both DONE): the R4-classify +
+R6-assemble bodies - the last two n-ary stubs, the original RZ-31 scope
+(~1,800 G9) re-scoped onto the carrier-generic seam. Landing claim: an
+analytic-only corpus row constructs end to end past R6; RZ-50's Stop-clause
+dissolves.
+
+Dispatch order: RZ-36 -> (RZ-37 ? RZ-38) -> RZ-50 redispatch (its hollow-DONE
+attempt was reset) -> census. The operator is cycling and will pick READY
+rows as slots free.
