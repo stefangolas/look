@@ -21235,3 +21235,63 @@ Actions:
 7. REPORT (step 7): this entry + 4 new escalation lines (disk critical, RZ-36 unlanded, RZ-38 unlanded, carries); commit only loop/STATE.md, loop/OPERATOR_LOG.md, loop/OPERATOR_ESCALATIONS.md.
 
 Leaving: HEAD 1c66d9c2 (+ this bookkeeping commit) on integration/kernel-bg; dispatcher/heartbeat/watchdog UP; RZ-39 live on slot 6. NEXT cycle: (1) when RZ-39's build frees the machine, re-run the merged-HEAD scoped checks and land RZ-36 (8a304f7e) then RZ-38 (fba732fb) - RZ-37 dispatches only after RZ-36 lands; (2) disk is the acute item (4.4 GiB and falling) - trim at the worker boundary; (3) RZ-50/RZ-42/SURVEY/EVID carries await the orchestrator/human decisions listed above.
+
+## [2026-10-17T14:01Z] operator cycle (single pass)
+
+Board: running 1 / landed this cycle 1 (RZ-36 bookkeeping; merge by the main
+session) / dispatched 1 (RZ-37 -> slot 4) / registry flips 1 (RZ-36 DONE) /
+new escalations 2 (RZ-39 conflict, watchdog duplicate) + carries unchanged.
+Slots: 7 FINISHED (0/1/2/3/5/6/10) + slot 7 landed residue; 1 live (RZ-37).
+
+Health at sweep: dispatcher/cargoq ping ok (`{"ok":true,"queued":0,"running":false}`
+at end); heartbeat exactly one (pid 15356; the second regex match was this
+cycle's own query); watchdog UP but **two instances (30264/1888, one lock)** -
+recorded in ESCALATIONS, not killed (outside the MAY list); disk free
+**25.5 GiB (>15 floor; recovered)** / RAM free **4.53 GiB (>3.0 floor)**;
+MAIN_SESSION_ACTIVE stale by mtime (~24 h) but the main session merged RZ-36
+at 13:22 local - treated as active; AWAY_MODE ON (newest dated grant
+2026-09-18/2026-10-11 = FULL ADJUDICATION); IN_SESSION_EDITS absent;
+RUNNER_DISABLED sentinel present - recorded, not modified. HEAD 0b9d2876.
+
+Actions:
+1. LAND/BOOKKEEP (step 2): the main session had already merged **8a304f7e**
+   as **0b9d2876** (13:22 local) but left no ledger/registry/RESULT. Verified
+   `git diff 8a304f7e 0b9d2876 -- truck123d/src/realize/leaf/{loft.rs,prism.rs,mod.rs}`
+   is EMPTY (merged tree == worker-verified tree on the write set) and the
+   worker gates are green (leaf 41/41, mono_tub_closure 3/3, rz29_seam 3/3,
+   track-rod build+check_leaf twice bit-identical, census advanced off
+   R1-leaf). Filed `loop/results/RZ-36.json`, removed the worktree
+   RESULT.json, appended the ledger row, flipped registry RZ-36 -> DONE.
+   Byte-identity is the documented LOOP-FRONTIER-1 adjudication condition;
+   the redundant merged-HEAD cargo re-run would have exceeded this cycle's
+   budget. **RZ-38** (fba732fb) NOT landed: done-when not met (upstream R2/R3
+   cover gap) - adjudication question, escalated. **RZ-39** (9bde1648) NOT
+   landed: merge-tree HEAD vs 9bde1648 CONFLICTS in loft.rs and mod.rs (RZ-36
+   merged after its base) - escalated. Carries unchanged: RZ-50, RZ-42,
+   SURVEY, LP-ADM-2E, BC-090.
+2. UNBLOCK (step 3): none (all FINISHED/IDLE or freshly dispatched). Slot 4
+   was terminal RZ-36 residue; the dispatcher re-used it for RZ-37. Slots 7/8/9
+   are landed/withdrawn terminal residues. No APIError 402; nothing reset or
+   killed.
+3. REGISTRY (step 4): check_registry 718 good / 0 bad; statuses 608 DONE / 11
+   READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4 WITHDRAWN;
+   every BLOCKED row carries a documented hold -> 0 BLOCKED->READY flips.
+   `gen_packet --check`/lint not re-run (no anchor or lint claim changed this
+   cycle; EVID-1/2/3 still fail on missing packet .md).
+4. DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` ->
+   **dispatched 1**: RZ-37 -> slot 4 (packet/RZ-37, base 0b9d287, pid 23704).
+   EVID-1/2/3 ANCHOR CHECK FAILED (missing packet .md); EVID-4 blocked on
+   EVID-1; no warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T14:01Z] volatile block
+   above the 16:58Z block; traps/history untouched.
+6. REPORT (step 7): this entry + 2 new escalation lines (RZ-39 conflict,
+   watchdog duplicate) + carries; commit STATE/LOG/ESCALATIONS + LEDGER +
+   PACKETS + results/RZ-36.json.
+
+Leaving: HEAD 0b9d2876 (+ this bookkeeping commit) on integration/kernel-bg;
+dispatcher/heartbeat/watchdog UP; RZ-37 live on slot 4. NEXT cycle: (1)
+adjudicate RZ-37 when FINISHED (needs RZ-36, now DONE); (2) RZ-39 needs a
+re-base/re-resolution of the loft.rs/mod.rs conflict with RZ-36 + full
+merged-HEAD battery (main session); (3) RZ-38's recorded adaptation awaits an
+adjudication answer on done-when; (4) RZ-50/RZ-42/SURVEY/EVID carries
+unchanged.

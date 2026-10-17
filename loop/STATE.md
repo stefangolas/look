@@ -121,6 +121,47 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T14:01Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **0b9d2876** on integration/kernel-bg (the main
+session's 13:22-local merge of RZ-36; this cycle's bookkeeping commit
+follows). This cycle **landed RZ-36 by bookkeeping** (merge 0b9d2876;
+merged-HEAD byte-identity on the write set; RESULT filed
+`loop/results/RZ-36.json`; ledger row; registry DONE) and **dispatched
+RZ-37** to slot 4 (base 0b9d287, pid 23704). cargoq ping ok
+(`{"ok":true,"queued":0,"running":false}` at end); heartbeat exactly one
+(pid 15356); watchdog UP but **two instances** (30264/1888, one lock -
+recorded, not killed). **Disk free 25.5 GiB (>15 floor, recovered from
+yesterday's 4.4 GiB); RAM free 4.53 GiB (>3.0 floor).**
+MAIN_SESSION_ACTIVE stale by mtime (~24 h) but the main session is actually
+active (it merged 8a304f7e at 13:22 local); treated as active - no new
+merges. AWAY_MODE ON, newest dated directive 2026-10-11 grants FULL
+ADJUDICATION; IN_SESSION_EDITS absent; RUNNER_DISABLED sentinel present
+(10/17 01:25 local) - recorded, not modified.
+Board: **1 live worker** (slot 4 = RZ-37, freshly dispatched); **7 FINISHED**
+(slots 0/1/2/3/5/6/10) + slot 7 already in HEAD (RZ-32 6c2a5c4d); slots 8/9
+IDLE terminal residues.
+
+**Where we are:** **RZ-36 DONE and now IN HEAD** (8a304f7e merged as
+0b9d2876; ledger/registry/RESULT completed this cycle; byte-identity because
+the merged tree on loft.rs/prism.rs/mod.rs equals the worker-verified tree).
+**RZ-39 FINISHED with its pre-registered outcome (b) STOP** (slot 6, commit
+9bde1648) but **not landable mechanically: merge-tree HEAD vs 9bde1648
+conflicts in `truck123d/src/realize/leaf/loft.rs` and `.../mod.rs`** (RZ-36
+merged after RZ-39's base 1c66d9c2) - needs a re-base/re-resolution and the
+full merged-HEAD battery (main-session work; escalated). **RZ-38**
+DONE-unlanded (slot 5, fba732fb): recorded adaptation, but done-when
+"first_unpassed_stage past R6" is NOT met (upstream R2/R3 cover gap) - an
+adjudication question, escalated. Carries unchanged: **RZ-50** (slot 3)
+census NOT RUN + R4 Stop clause; **RZ-42** (slot 2) SPEC_GAP; **SURVEY-
+SEAM-EVIDENCE** (slot 10) deliverable-home collision; **LP-ADM-2E** (slot 1)
+owner-SUSPENDED; **BC-090** (slot 0) spec_gap; EVID-1/2/3 missing packet
+.md. check_registry **718 good / 0 bad**; statuses 608 DONE / 11 READY / 12
+BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4 WITHDRAWN; 0
+BLOCKED->READY flips (every BLOCKED row carries a documented hold).
+dispatch_ready -> **1 dispatched** (RZ-37 -> slot 4); EVID-1/2/3 ANCHOR
+CHECK FAILED on the missing packet .md; EVID-4 blocked on EVID-1.
+
 ## [operator 2026-10-17T16:58Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **1c66d9c2** on integration/kernel-bg (this cycle's
