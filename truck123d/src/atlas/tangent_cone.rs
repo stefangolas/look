@@ -41,6 +41,8 @@
 //! landed dovetail stays reachable, unchanged, as the completeness backstop.
 //! Every certified set on the fixture batteries is equal-or-grown.
 
+use truck_epistemics::realize::RefusalKind;
+
 use crate::atlas::contract::{next_down, next_up};
 use crate::atlas::margin::{Iv, certify_characteristic_regularity};
 
@@ -234,31 +236,80 @@ impl TangentCone {
     }
 }
 
+/// The typed refusal of the tangent-cone certificate.
+///
+/// The H1 precondition used to be a debug-only assertion: it panicked in dev
+/// on non-transversal pairs and was compiled out in release builds, where it
+/// silently returned curves at non-transversal leaves. The certificate now
+/// refuses at the site with this type, whose [`TangentConeRefusal::kind`] is an
+/// existing member of the realize taxonomy — no panic and no new kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TangentConeRefusal {
+    /// The characteristic Jacobian's rank margin did not certify (H1): the
+    /// contact is not transversally regular. This is the typed
+    /// `SeedUncertified` refusal (Inconclusive) the tracer consumes.
+    RegularityUncertified,
+    /// A signed `3 x 3` minor straddles zero (H3): the cone is not strictly
+    /// one-sided, so there is no certified tangent cone (the SUBDIVIDE signal).
+    NotOneSided,
+}
+
+impl TangentConeRefusal {
+    /// The stable machine slug of this refusal.
+    pub const fn code(self) -> &'static str {
+        match self {
+            TangentConeRefusal::RegularityUncertified => "regularity_uncertified",
+            TangentConeRefusal::NotOneSided => "cone_not_one_sided",
+        }
+    }
+
+    /// The realize-taxonomy kind this refusal reports under (existing kinds
+    /// only).
+    pub const fn kind(self) -> RefusalKind {
+        match self {
+            TangentConeRefusal::RegularityUncertified => RefusalKind::SeedUncertified,
+            TangentConeRefusal::NotOneSided => RefusalKind::TangentialCurve,
+        }
+    }
+}
+
 /// Certifies the tangent cone (H3) of the `3 x 4` characteristic Jacobian of
-/// one pair leaf.
+/// one pair leaf, returning the typed refusal when the certificate does not
+/// hold.
 ///
-/// The cone is the outward-rounded interval box of the four signed `3 x 3`
-/// minors. `None` means a minor interval straddles zero (the cone is not
-/// strictly one-sided), which is the SUBDIVIDE signal — never a verdict.
-///
-/// Validity requires the rank margin to certify first (H1): the routine asserts
-/// its precondition, so a caller that has not certified regularity in debug
-/// builds fails loudly rather than propagating an invalid cone. The gate's
-/// [`SctEvidence`] records regularity as a separate premise regardless.
-pub fn certified_tangent_cone(jacobian: &[[Iv; 4]; 3]) -> Option<TangentCone> {
-    debug_assert!(
-        certify_characteristic_regularity(jacobian).is_transversal(),
-        "certified_tangent_cone precondition (H1): the rank margin must certify"
-    );
+/// The H1 rank-margin precondition is checked here, at the site. A failure is
+/// [`TangentConeRefusal::RegularityUncertified`], never a panic. The cone is
+/// the outward-rounded interval box of the four signed `3 x 3` minors; a minor
+/// that straddles zero is [`TangentConeRefusal::NotOneSided`] (the SUBDIVIDE
+/// signal).
+pub fn certified_tangent_cone_typed(
+    jacobian: &[[Iv; 4]; 3],
+) -> Result<TangentCone, TangentConeRefusal> {
+    if !certify_characteristic_regularity(jacobian).is_transversal() {
+        return Err(TangentConeRefusal::RegularityUncertified);
+    }
     let mut generators = [[0.0, 0.0]; 4];
     for axis in 0..4 {
         let component = signed_minor(jacobian, axis);
         if contains_zero(component) {
-            return None;
+            return Err(TangentConeRefusal::NotOneSided);
         }
         generators[axis] = component;
     }
-    Some(TangentCone { generators })
+    Ok(TangentCone { generators })
+}
+
+/// Certifies the tangent cone (H3) of the `3 x 4` characteristic Jacobian of
+/// one pair leaf.
+///
+/// The cone is the outward-rounded interval box of the four signed `3 x 3`
+/// minors. `None` means either the rank margin did not certify (H1) or a minor
+/// interval straddles zero (the cone is not strictly one-sided), which is the
+/// SUBDIVIDE signal — never a verdict. The typed cause is available through
+/// [`certified_tangent_cone_typed`]; this compatibility entry point preserves
+/// the frozen `Option` contract.
+pub fn certified_tangent_cone(jacobian: &[[Iv; 4]; 3]) -> Option<TangentCone> {
+    certified_tangent_cone_typed(jacobian).ok()
 }
 
 // ---------------------------------------------------------------------------
@@ -604,5 +655,63 @@ impl SctCensus {
     /// The total boxes counted.
     pub fn total(&self) -> usize {
         self.no_curve + self.trace_ready + self.subdivide + self.budget_exhausted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point_jacobian(rows: [[f64; 4]; 3]) -> [[Iv; 4]; 3] {
+        rows.map(|row| row.map(|value| [value, value]))
+    }
+
+    fn epsilon_jacobian() -> [[Iv; 4]; 3] {
+        let epsilon = 1.0e-3;
+        point_jacobian([
+            [1.0, 0.0, 0.0, epsilon],
+            [0.0, 1.0, 0.0, epsilon],
+            [0.0, 0.0, 1.0, epsilon],
+        ])
+    }
+
+    #[test]
+    fn h1_refuses_non_regularity_with_the_typed_seed_kind() {
+        let jacobian = point_jacobian([[0.0; 4]; 3]);
+        assert_eq!(
+            certified_tangent_cone_typed(&jacobian),
+            Err(TangentConeRefusal::RegularityUncertified)
+        );
+        assert_eq!(
+            TangentConeRefusal::RegularityUncertified.kind(),
+            RefusalKind::SeedUncertified
+        );
+        assert_eq!(certified_tangent_cone(&jacobian), None);
+    }
+
+    #[test]
+    fn h3_refuses_a_straddling_minor_without_panicking() {
+        let jacobian = point_jacobian([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]);
+        assert!(
+            certify_characteristic_regularity(&jacobian).is_transversal(),
+            "the rank margin certifies; only the cone is not one-sided"
+        );
+        assert_eq!(
+            certified_tangent_cone_typed(&jacobian),
+            Err(TangentConeRefusal::NotOneSided)
+        );
+        assert_eq!(certified_tangent_cone(&jacobian), None);
+    }
+
+    #[test]
+    fn a_regular_one_sided_cone_still_certifies() {
+        let jacobian = epsilon_jacobian();
+        let cone = certified_tangent_cone_typed(&jacobian).expect("the cone certifies");
+        assert!(cone.is_one_sided());
+        assert_eq!(certified_tangent_cone(&jacobian), Some(cone));
     }
 }
