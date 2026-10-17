@@ -21039,3 +21039,19 @@ Actions:
 6. REPORT (step 7): this entry + carries-unchanged escalation line; commit only loop/STATE.md, loop/OPERATOR_LOG.md, loop/OPERATOR_ESCALATIONS.md.
 
 Leaving: HEAD 926e5157 (+ this bookkeeping commit) on integration/kernel-bg; dispatcher/heartbeat/watchdog UP; no live workers. NEXT cycle: unchanged - RZ-50 awaits the orchestrator decision (census-and-record vs explicitly accepted R4 frontier) - START FROM loop/slots/3/wt/RESULT.json + loop/packets/RZ-50.md; RZ-42 needs a write_allow amendment; EVID packet .md authoring remains with the orchestrator.
+
+## [2026-10-17T12:11Z] operator cycle (single pass)
+
+Board: running 0 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 0 + carries unchanged.
+
+Health at sweep: dispatcher/cargoq ping ok (`{"ok":true,"queued":0,"running":false}` at sweep and at end); heartbeat exactly one (pid 15356; second match was this cycle's own query); watchdog UP (30264/1888, one lock); disk free **31.2 GiB (>15 floor)** / RAM **4.5 GiB (>3.0)**; MAIN_SESSION_ACTIVE stale (1,111 min; runner guard proceeded); AWAY_MODE ON (newest dated grant 2026-09-18, FULL ADJUDICATION); IN_SESSION_EDITS absent. No live workers; slot 7's pid 11388 is sihost.
+
+Actions:
+1. LAND (step 2): no landing. Board 6 FINISHED + one DEAD?-with-RESULT; re-verified worker commits 6e44a5ea/6c2a5c4d/da9d6f23/160c62ba/4da2c7ab/7bb1f75d/ed6484f5/f7d6d1e/df223a8b as ancestors of HEAD 27854845. RZ-50 (slot 3) done-unlanded (Done-when census NOT RUN + R4 Stop-clause, worktree preserved); RZ-42 (slot 2) SPEC_GAP (write_allow empty); SURVEY-SEAM-EVIDENCE (slot 10) DONE with deliverable-home ambiguity; LP-ADM-2E (slot 1) done-but-SUSPENDED (owner ruling; commit cac34831 not in HEAD); BC-090 (slot 0) spec_gap; slot 4 stale terminal residue. Nothing merged, no RESULT filed, no registry flip.
+2. UNBLOCK (step 3): none. Slots 5/6/7/9 are landed/terminal (RZ-40b/c, RZ-32, LP-L3); slot 8 is the WITHDRAWN LP-MONO-BUDGET-1 duplicate (do not redispatch); RZ-42/BC-090/SURVEY are typed SPEC_GAP/ambiguity classes (amendment, not resume). Nothing reset, restarted, or killed.
+3. REGISTRY (step 4): check_registry 714 good / 0 bad; statuses 607 DONE / 8 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4 WITHDRAWN. Every BLOCKED row carries a documented owner/design hold or an unmet/re-sequenced need -> 0 BLOCKED->READY flips. gen_packet --check (path form) on BC-090 / SURVEY-SEAM-EVIDENCE / RZ-42 / RZ-50: all checked claims hold (SURVEY/RZ-42/RZ-50 have no runnable anchors; WARNs are missing-path notes only); packet_lint clean on all four. No anchor re-measure, no lint fix.
+4. DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 -> dispatched 0 ("workers now ~0/4"); EVID-1/2/3 ANCHOR CHECK FAILED because the packet .md files do not exist; EVID-4 blocked on EVID-1; RZ-42/RZ-50 claims still held. No warm-build failures (no exit 101 / 0xc0000409).
+5. STATE (step 6): inserted the [operator 2026-10-17T12:11Z] volatile block above the 11:43Z block; traps/history untouched.
+6. REPORT (step 7): this entry + carries-unchanged escalation line; commit only loop/STATE.md, loop/OPERATOR_LOG.md, loop/OPERATOR_ESCALATIONS.md.
+
+Leaving: HEAD 27854845 (+ this bookkeeping commit) on integration/kernel-bg; dispatcher/heartbeat/watchdog UP; no live workers. NEXT cycle: unchanged - RZ-50 awaits the orchestrator decision (census-and-record vs explicitly accepted R4 frontier) - START FROM loop/slots/3/wt/RESULT.json + loop/packets/RZ-50.md; RZ-42 needs a write_allow amendment; EVID packet .md authoring remains with the orchestrator.
