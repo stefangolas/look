@@ -51,7 +51,7 @@ links:
   - id: R3-split
     caller: truck_shapeops::boolean::nary::realize_nary
     callee: truck_shapeops::boolean::nsplit::nary_split
-    seam: "([LeafSolid { boundary }], Contacts { face pairs + traces }) -> Fragments"
+    seam: "([LeafSolid { boundary }], Contacts { face pairs + traces }, IntersectionCover { domain partition: excluded leaves w/ witnesses, regular leaves, face-incidence pairs }) -> Fragments { certified sub-loops, (leaf,face) provenance, 1-cell adjacency }"
     post: "fragments partition each face; every 1-cell used twice with opposite orientation"
     theorem: S9
     check: check_fragments
@@ -61,7 +61,7 @@ links:
   - id: R4-classify
     caller: truck_shapeops::boolean::nary::realize_nary
     callee: truck_shapeops::boolean::nclassify::nary_classify
-    seam: "(Fragments, [LeafSolid { boundary }]) -> Signatures"
+    seam: "(Fragments { certified sub-loops, (leaf,face) provenance, 1-cell adjacency }, [LeafSolid { boundary }], IntersectionCover) -> Signatures"
     post: "cycle parity zero; seeds certified; sigma- xor sigma+ = 1_I(F)"
     theorem: T3
     check: check_signatures
