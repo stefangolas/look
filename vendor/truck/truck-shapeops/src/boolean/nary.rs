@@ -47,7 +47,7 @@ use std::collections::HashMap;
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::boolfn::BoolFn;
-use super::contact::nary_contact;
+use super::contact::nary_contact as contact_nary_contact;
 use super::nassemble::nary_assemble;
 use super::nclassify::nary_classify;
 use super::nsplit::nary_split;
@@ -57,6 +57,19 @@ use super::select::nary_select;
 // RZ-12 skeleton witnesses were duplicates and are deleted. Re-exported
 // here so the stage files' use-super-nary type paths resolve unchanged.
 pub use super::select::{Fragments, Selected, Signatures};
+
+// RZ-40-shim: the three carrier impl files the RZ-40a/b/c packets own. They are
+// declared here (not in `boolean/mod.rs`) so each impl packet's write set stays
+// exactly its one file.
+/// RZ-40a: the analytic carrier impl (lines, circles/arcs, conics).
+#[path = "carrier_analytic.rs"]
+pub mod carrier_analytic;
+/// RZ-40b: the B-spline + rational carrier impl.
+#[path = "carrier_bspline.rs"]
+pub mod carrier_bspline;
+/// RZ-40c: the spine-frame sweep carrier impl.
+#[path = "carrier_sweep.rs"]
+pub mod carrier_sweep;
 
 /// The honest `NotBuilt` cause of an unbuilt stage (RZ-12 skeleton). The map
 /// link that owns the input class rides `evidence.residual`; the backing is
@@ -950,6 +963,155 @@ impl Contacts {
 }
 
 // ---------------------------------------------------------------------------
+// R2's carrier contract: the generic surface-kind dispatch (RZ-40-shim).
+// ---------------------------------------------------------------------------
+
+/// The two parameter coordinates of one authored face carrier.
+pub type FaceParam = [f64; 2];
+
+/// The carrier family R2 dispatches residual work to (the `class` operation).
+/// The RZ-29 tag classes map onto these families; the family names the impl
+/// module that owns the carrier body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CarrierFamily {
+    /// Lines, circles/arcs and conics (`carrier_analytic.rs`).
+    Analytic,
+    /// Rational / interpolating spline profiles (`carrier_bspline.rs`).
+    BSpline,
+    /// Spine-frame sweep carriers (`carrier_sweep.rs`).
+    Sweep,
+}
+
+impl CarrierClass {
+    /// The carrier family that owns this RZ-29 tag. The tag is only the
+    /// residual-family key; the carrier geometry lives in the impl.
+    pub const fn carrier_family(self) -> CarrierFamily {
+        match self {
+            CarrierClass::Line | CarrierClass::Circle | CarrierClass::Conic => {
+                CarrierFamily::Analytic
+            }
+            CarrierClass::Spline => CarrierFamily::BSpline,
+        }
+    }
+}
+
+/// The first-order jet of a carrier at one face parameter: the point and its
+/// two first partial derivatives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarrierJet {
+    point: [f64; 3],
+    du: [f64; 3],
+    dv: [f64; 3],
+}
+
+impl CarrierJet {
+    /// The producer-only constructor (a carrier impl).
+    #[doc(hidden)]
+    pub const fn new(point: [f64; 3], du: [f64; 3], dv: [f64; 3]) -> Self {
+        Self { point, du, dv }
+    }
+
+    /// The evaluated point.
+    pub const fn point(&self) -> [f64; 3] {
+        self.point
+    }
+
+    /// The partial derivative along the first parameter.
+    pub const fn du(&self) -> [f64; 3] {
+        self.du
+    }
+
+    /// The partial derivative along the second parameter.
+    pub const fn dv(&self) -> [f64; 3] {
+        self.dv
+    }
+}
+
+/// The verdict of one carrier inversion. A carrier either certifies the claim,
+/// proves it false, or refuses as uncertifiable: it never guesses.
+#[derive(Debug)]
+pub enum ClaimVerdict {
+    /// The inversion certified one or more regular charts.
+    Certified(Vec<RegularChart>),
+    /// The inversion provably found no transverse contact.
+    Refuted(TraceFailure),
+    /// The carrier cannot certify this input class; the cause names the link.
+    Uncertifiable(Cause),
+}
+
+/// The frozen carrier contract (RZ-40-shim): the five operations every surface
+/// carrier family implements over the RZ-29 seam. `eval`/`jet`/`enclose` read
+/// the authored [`LeafSolid`] boundary; `invert` adjudicates one face pair of
+/// the [`IntersectionCover`] domain; `class` names the residual family R2
+/// dispatches. A skeleton refuses with `NotBuilt { link: "R2-contact" }`.
+pub trait Carrier {
+    /// Evaluate the carrier on one authored face at `param`.
+    fn eval(&self, leaf: &LeafSolid, face: FaceRef, param: FaceParam) -> Result<[f64; 3], Cause>;
+
+    /// The first-order jet of the carrier at `param`.
+    fn jet(&self, leaf: &LeafSolid, face: FaceRef, param: FaceParam) -> Result<CarrierJet, Cause>;
+
+    /// A certified range enclosure of the carrier image over the parameter
+    /// box `domain` (uncertifiable refuses, never a sampled box).
+    fn enclose(
+        &self,
+        leaf: &LeafSolid,
+        face: FaceRef,
+        domain: [FaceParam; 2],
+    ) -> Result<[[f64; 3]; 2], Cause>;
+
+    /// Invert the carrier over one face pair inside the current cover domain.
+    fn invert(
+        &self,
+        leaves: &[LeafSolid],
+        pair: FaceIncidencePair,
+        cover: &IntersectionCover,
+    ) -> ClaimVerdict;
+
+    /// The carrier family this impl serves (R2's residual-family dispatch).
+    fn class(&self) -> CarrierFamily;
+}
+
+/// The link id every carrier refusal names.
+pub const CARRIER_LINK: &str = "R2-contact";
+
+static ANALYTIC_CARRIER: carrier_analytic::AnalyticCarrier = carrier_analytic::AnalyticCarrier;
+static BSPLINE_CARRIER: carrier_bspline::BSplineCarrier = carrier_bspline::BSplineCarrier;
+static SWEEP_CARRIER: carrier_sweep::SweepCarrier = carrier_sweep::SweepCarrier;
+
+/// The carrier for one residual family (R3-R6 dispatch later reuses this).
+pub fn carrier_for_family(family: CarrierFamily) -> &'static dyn Carrier {
+    match family {
+        CarrierFamily::Analytic => &ANALYTIC_CARRIER,
+        CarrierFamily::BSpline => &BSPLINE_CARRIER,
+        CarrierFamily::Sweep => &SWEEP_CARRIER,
+    }
+}
+
+/// The generic R2 dispatch: the RZ-29 [`CarrierClass`] tag selects the carrier.
+/// `None` is the honest "no usable impl" slot; every current tag names a
+/// skeleton carrier, whose own operations refuse until its impl packet lands.
+pub fn carrier_for(class: CarrierClass) -> Option<&'static dyn Carrier> {
+    Some(carrier_for_family(class.carrier_family()))
+}
+
+/// The trait-dispatched R2 entry: resolve every authored carrier tag, refusing
+/// `NotBuilt { link: "R2-contact" }` when a tag has no usable carrier, then run
+/// the RZ-30 broadphase. The cover and tier the backend emits are unchanged.
+pub(crate) fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
+    for leaf in leaves {
+        for face in leaf.boundary().faces() {
+            for &class in face.carriers() {
+                if carrier_for(class).is_none() {
+                    return Err(not_built(CARRIER_LINK));
+                }
+            }
+        }
+    }
+    contact_nary_contact(leaves)
+}
+
+// ---------------------------------------------------------------------------
 // R6's output: the assembled solid, carrying its boundary and face provenance.
 // ---------------------------------------------------------------------------
 
@@ -1402,5 +1564,154 @@ mod seam_tests {
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Incomplete);
         assert_eq!(contacts.cover().excluded().len(), 4);
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+    }
+}
+
+// RZ-40-shim: the carrier contract-freeze obligations. The signatures are the
+// frozen contract; the skeletons refuse; R2's level-1 behaviour is unchanged.
+#[cfg(test)]
+mod carrier_tests {
+    use truck_epistemics::realize::{Backing, Cause, CauseInfo};
+
+    use crate::boolean::contact::nary_contact as contact_broadphase;
+
+    use super::carrier_analytic::AnalyticCarrier;
+    use super::carrier_bspline::BSplineCarrier;
+    use super::carrier_sweep::SweepCarrier;
+    use super::{
+        carrier_for, nary_contact, Carrier, CarrierClass, CarrierFamily, CarrierJet, ClaimVerdict,
+        FaceIncidencePair, FaceParam, FaceRef, IntersectionCover, LeafBoundary, LeafSolid,
+    };
+
+    fn tetra_boundary() -> LeafBoundary {
+        LeafBoundary::from_parts(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            vec![
+                (vec![0, 2, 1], vec![CarrierClass::Line; 3]),
+                (vec![0, 1, 3], vec![CarrierClass::Line; 3]),
+                (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
+                (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
+            ],
+        )
+        .expect("the tetrahedron is closed and oriented")
+    }
+
+    fn spline_tetra_boundary() -> LeafBoundary {
+        LeafBoundary::from_parts(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            vec![
+                (vec![0, 2, 1], vec![CarrierClass::Spline; 3]),
+                (vec![0, 1, 3], vec![CarrierClass::Line; 3]),
+                (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
+                (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
+            ],
+        )
+        .expect("the tetrahedron is closed and oriented")
+    }
+
+    /// Compile-time pinning: every carrier realizes exactly the five operations
+    /// over the RZ-29 seam types.
+    fn pin_operations<C: Carrier>() {
+        let _: fn(&C, &LeafSolid, FaceRef, FaceParam) -> Result<[f64; 3], Cause> = C::eval;
+        let _: fn(&C, &LeafSolid, FaceRef, FaceParam) -> Result<CarrierJet, Cause> = C::jet;
+        let _: fn(&C, &LeafSolid, FaceRef, [FaceParam; 2]) -> Result<[[f64; 3]; 2], Cause> =
+            C::enclose;
+        let _: fn(&C, &[LeafSolid], FaceIncidencePair, &IntersectionCover) -> ClaimVerdict =
+            C::invert;
+        let _: fn(&C) -> CarrierFamily = C::class;
+    }
+
+    #[test]
+    fn carrier_operations_are_pinned_to_the_rz29_seam() {
+        pin_operations::<AnalyticCarrier>();
+        pin_operations::<BSplineCarrier>();
+        pin_operations::<SweepCarrier>();
+
+        assert_eq!(AnalyticCarrier.class(), CarrierFamily::Analytic);
+        assert_eq!(BSplineCarrier.class(), CarrierFamily::BSpline);
+        assert_eq!(SweepCarrier.class(), CarrierFamily::Sweep);
+
+        // The RZ-29 tags map onto the frozen carrier families.
+        for class in [
+            CarrierClass::Line,
+            CarrierClass::Circle,
+            CarrierClass::Conic,
+        ] {
+            assert_eq!(class.carrier_family(), CarrierFamily::Analytic);
+            assert_eq!(
+                carrier_for(class).map(|carrier| carrier.class()),
+                Some(CarrierFamily::Analytic)
+            );
+        }
+        assert_eq!(
+            CarrierClass::Spline.carrier_family(),
+            CarrierFamily::BSpline
+        );
+        assert_eq!(
+            carrier_for(CarrierClass::Spline).map(|carrier| carrier.class()),
+            Some(CarrierFamily::BSpline)
+        );
+    }
+
+    #[test]
+    fn not_built_carrier_refusal_carries_the_link_id() {
+        let leaves = vec![LeafSolid::from_boundary(1, tetra_boundary())];
+        let pair = FaceIncidencePair::new(FaceRef::new(0, 0), FaceRef::new(0, 1));
+        let cover = IntersectionCover::default();
+        let carriers: [&dyn Carrier; 3] = [&AnalyticCarrier, &BSplineCarrier, &SweepCarrier];
+
+        for carrier in carriers {
+            if let ClaimVerdict::Uncertifiable(cause) = carrier.invert(&leaves, pair, &cover) {
+                assert_eq!(
+                    cause.evidence().residual.as_deref(),
+                    Some(super::CARRIER_LINK)
+                );
+                assert_eq!(cause.backing(), Backing::NotBuilt);
+            } else {
+                assert!(
+                    false,
+                    "a skeleton carrier must refuse inversion, never guess"
+                );
+            }
+
+            let cause = carrier
+                .eval(&leaves[0], FaceRef::new(0, 0), [0.0, 0.0])
+                .expect_err("a skeleton carrier must refuse evaluation");
+            assert_eq!(
+                cause.evidence().residual.as_deref(),
+                Some(super::CARRIER_LINK)
+            );
+            assert_eq!(cause.backing(), Backing::NotBuilt);
+        }
+    }
+
+    #[test]
+    fn r2_dispatch_refuses_an_unimplemented_kind_as_before() {
+        // Analytic leaves dispatch to the analytic carrier and the RZ-30
+        // broadphase/cover result is bit-for-bit unchanged.
+        let analytic = vec![LeafSolid::from_boundary(3, tetra_boundary())];
+        let dispatched = nary_contact(&analytic).expect("analytic leaves pass the dispatch");
+        let direct =
+            contact_broadphase(&analytic).expect("the RZ-30 backend accepts analytic leaves");
+        assert_eq!(dispatched, direct);
+
+        // A spline-tagged face still refuses exactly as the RZ-30 seam banked.
+        let spline = vec![LeafSolid::from_boundary(9, spline_tetra_boundary())];
+        let cause = nary_contact(&spline).expect_err("a spline-tagged face still refuses");
+        assert_eq!(
+            cause.evidence().residual.as_deref(),
+            Some(super::CARRIER_LINK)
+        );
+        assert_eq!(cause.backing(), Backing::NotBuilt);
     }
 }
