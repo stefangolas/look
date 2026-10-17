@@ -121,6 +121,29 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T10:28Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **80b70641** on integration/kernel-bg (unchanged; no landing this
+cycle). cargoq ping ok (queued 0; `running:false` at sweep, job stream live during the cycle);
+heartbeat exactly one (pid 15356); watchdog UP (30264/1888); disk free **31.4 GiB (>15 floor)** /
+RAM free **4.14 GiB (>3.0)**. MAIN_SESSION_ACTIVE stale (1,007 min; runner guard proceeded);
+AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent.
+
+**Where we are:** 0 landings, 0 dispatches, 0 registry flips. No FINISHED slot was landable:
+BC-090 spec_gap (slot 0, carried); LP-ADM-2E RESULT done but its done-when checks were never
+executed (slot 1, no cargo environment; carried); RZ-32/33/35/40a/40b/40c already in HEAD
+(slots 7/3/5/6/4); **RZ-42 NEW SPEC_GAP** (slot 2, worker stopped before edits: `write_allow: []`
+and the winner files are not in the declared crate - escalated); SURVEY-SEAM-EVIDENCE
+DONE-unlanded with the deliverable-home ambiguity (slot 10, carried); slots 8/9 withdrawn/
+landed-terminal residues. **RUNNING: RZ-50 (slot 3, pid 11280, fresh events; rz50_flip passes
+serially, one transient exit 101 on the truck-shapeops lib battery)** - no reset, no kill.
+check_registry 714 good / 0 bad; 607 DONE / 8 READY / 12 BLOCKED, all 12 BLOCKED carry
+documented owner/semantic holds (0 dependency-only flips); dispatch 0 (EVID-1/2/3 packet .md
+missing so the anchor check cannot run; EVID-4 blocked on EVID-1).
+**Next:** adjudicate RZ-50 on FINISHED (scoped checks at merged HEAD); RZ-42 needs a write_allow
+amendment from the orchestrator (START FROM loop/slots/2/wt/RESULT.json); EVID packet .md
+authoring remains with the orchestrator.
+
 ## [operator 2026-10-17T10:01Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **this bookkeeping commit** on integration/kernel-bg (parent

@@ -20975,3 +20975,19 @@ Actions:
 6. REPORT (step 7): this entry + escalation line; commit only the bookkeeping/STATE/log/escalations files.
 
 Leaving: HEAD = this bookkeeping commit on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-42 + RZ-50 live in slots 2/3. NEXT cycle: adjudicate RZ-42 + RZ-50 on FINISHED (scoped checks at merged HEAD); EVID packet .md authoring remains with the orchestrator.
+
+## [2026-10-17T10:28Z] operator cycle (single pass)
+
+Board: running 1 (slot 3 RZ-50 pid 11280, events fresh); landed this cycle 0; dispatched 0; registry flips 0; new escalations 1 (RZ-42 spec_gap) + carries unchanged.
+
+Health at sweep: cargoq ping ok ({"ok":true,"queued":0,"running":false} at sweep; jobs streamed during the cycle); heartbeat exactly one (pid 15356); watchdog UP (30264/1888, one lock); disk free **31.4 GiB (>15 floor)**; RAM 4.14 GiB (>3.0); MAIN_SESSION_ACTIVE stale (1,007 min; runner guard proceeded); AWAY_MODE ON (newest dated grant 2026-09-18, FULL ADJUDICATION); IN_SESSION_EDITS absent.
+
+Actions:
+1. LAND (step 2): no landing. Verified every FINISHED slot: RZ-32 (slot 7, worker 6e44a5ea), RZ-33/40a/40b/40c/35 (slots 3/2/5/6/4) are ancestors of HEAD and already booked; LP-ADM-2E (slot 1) RESULT status done but its done-when says the scoped checks were NEVER executed (cargoq RAM admission) - not landable; SURVEY-SEAM-EVIDENCE (slot 10) DONE but the deliverable is at loop/slots/10/wt/SURVEY.json while the packet write_allow names loop/slots/4/wt/SURVEY.json - deliverable-home ambiguity carried; BC-090 (slot 0) spec_gap carried; **RZ-42 (slot 2) NEW SPEC_GAP** - worker stopped before any edit because write_allow is empty and the winner files live outside the declared crate; escalated, not landed.
+2. UNBLOCK (step 3): none. Slots 5/6/7/9 are landed-terminal (registry DONE, commits in HEAD); slot 8 is the WITHDRAWN LP-MONO-BUDGET-1 duplicate (do not redispatch); slot 2's RZ-42 ended with a typed SPEC_GAP (needs an amendment, not a resume); slot 0 is the same class. Nothing reset, restarted, or killed. Slot 3 RZ-50 is alive and making progress (fresh events; rz50_flip green with --test-threads=1 after a transient exit 101 on the truck-shapeops lib battery; cargoq log shows retries, all current jobs exit 0).
+3. REGISTRY (step 4): check_registry 714 good / 0 bad; statuses 607 DONE / 8 READY / 12 BLOCKED. All 12 BLOCKED rows have needs landed but every one carries a documented owner/design hold (OWNER_BLOCKED / BOOKED-BLOCKED owner directive / re-sequenced) -> 0 BLOCKED->READY flips (mechanical flip would dispatch owner-held design packets). No READY row needed an anchor re-measure; EVID-1/2/3 fail the anchor check only because their packet .md files do not exist (authoring, not measurement) - carried.
+4. DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 -> dispatched 0 ("workers now ~0/4"; EVID-1/2/3 ANCHOR CHECK FAILED missing packet, EVID-4 blocked on EVID-1; RZ-42/RZ-50 already claimed). Note: dispatch_ready reports 0 running while slot 3 is alive - the attempt-state snapshot lags the live worker; not treated as a stall because events are fresh.
+5. STATE (step 6): inserted the [operator 2026-10-17T10:28Z] volatile block above the 10:01Z block; traps/history untouched.
+6. REPORT (step 7): this entry + escalation line; committed only STATE.md, OPERATOR_LOG.md, OPERATOR_ESCALATIONS.md.
+
+Leaving: HEAD 80b70641 (+ this bookkeeping commit) on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-50 live in slot 3. NEXT cycle: adjudicate RZ-50 on FINISHED (scoped checks at merged HEAD); RZ-42 needs a write_allow amendment (START FROM loop/slots/2/wt/RESULT.json); EVID packet .md authoring remains with the orchestrator.
