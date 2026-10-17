@@ -3587,7 +3587,8 @@ cache. Start from `Get-ChildItem loop -Directory` + `python loop/janitor.py stat
 
 ## [operator 2026-09-15T22:3xZ] slot 4 CT-403A-DERIVATIVE-ENCLOSURES dead worker, no RESULT
 - WHAT: slot 4 is IDLE with no RESULT.json, no worker commit, events ~25 min stale, WIP untracked (	ruck123d/src/atlas/trace_deriv.rs + 	ests/atlas_trace_deriv.rs). It was dispatched into the then-red base. Not reset by the operator (resetting re-dispatches; the base is now fixed).
-- START FROM: Get-Content loop/slots/4/events.jsonl -Tail 5; then either un_packet.py --reset-only + re-dispatch CT-403A, or resume the interrupted WIP (--resume-interrupted).
+- START FROM: Get-Content loop/slots/4/events.jsonl -Tail 5; then either 
+un_packet.py --reset-only + re-dispatch CT-403A, or resume the interrupted WIP (--resume-interrupted).
 
 ## [operator 2026-09-15T22:3xZ] CT-405A landed with lowercase done status
 - WHAT: CT-405A's RESULT status was done (lowercase), not DONE. It was landed as DONE per the AWAY_MODE CT-404 precedent (prior cycle). If the lowercase status was intentional, the ledger/registry row needs correcting.
@@ -6713,7 +6714,8 @@ loop/packets/EVID-1-HASH-ID.md (missing); loop/slots/2/wt + loop/slots/3/wt (liv
 
 [2026-10-17T08:14Z] DISK BELOW FLOOR: 9.48 GiB free (< 15 GiB) with RZ-40 just started in slot 2; loop/target-shared is ~31 GiB. No janitor run while the worker is live. Human/orchestrator: trim quick/debug incrementals at the next wave boundary. START FROM: Get-PSDrive C; loop/janitor.log; loop/target-shared/quick/incremental.
 
-[2026-10-17T08:14Z] FMT GATE NOTE: cargo fmt --all -- --check did not finish inside the 240 s operator window (the all-workspace rustfmt pass is slow here); the landing gate used per-file ustfmt --edition 2021/2024 --check on the eight changed files (all exit 0), the documented equivalent gate (RZ-22d/RZ-35 precedent). START FROM: rerun cargo fmt --all -- --check at a quiet boundary to confirm no workspace-wide drift.
+[2026-10-17T08:14Z] FMT GATE NOTE: cargo fmt --all -- --check did not finish inside the 240 s operator window (the all-workspace rustfmt pass is slow here); the landing gate used per-file 
+ustfmt --edition 2021/2024 --check on the eight changed files (all exit 0), the documented equivalent gate (RZ-22d/RZ-35 precedent). START FROM: rerun cargo fmt --all -- --check at a quiet boundary to confirm no workspace-wide drift.
 
 [2026-10-17T08:14Z] CARRIES UNCHANGED: BC-090 spec_gap (slot 0); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10, deliverable-home adjudication); LP-ADM-2E DONE-but-SUSPENDED (slot 1); EVID-1/2/3 READY with missing packet .md (EVID-4 blocked); slot 8 LP-MONO-BUDGET-1 cleanup (WITHDRAWN, do not redispatch).
 
@@ -6766,3 +6768,9 @@ loop/packets/EVID-1-HASH-ID.md (missing); loop/slots/2/wt + loop/slots/3/wt (liv
 [2026-10-17T15:34Z] RAM floor breach re-recorded: free RAM 2.4 GiB (< 3.0) while RZ-36 and RZ-38 cargo jobs are live; disk fine (20.5 GiB). Not acted on (do not trim a live worker's target). If cargoq starts holding jobs, free desktop headroom or trim at the next worker boundary. START FROM: `Get-CimInstance Win32_OperatingSystem`; loop/cargoq/server.log.
 [2026-10-17T16:03Z] CARRIES UNCHANGED (no action this cycle; nothing new landable): RZ-36 LIVE on slot 4 (process tree 13656/19320, in a step after a green cargo test - leave it) and RZ-38 LIVE on slot 5 (23944/14448, in a step after fmt_exit=0 - leave it); RZ-50 DONE-UNLANDED (slot 3; Done-when census NOT RUN + R4 Stop-clause - orchestrator decision: START FROM loop/slots/3/wt/RESULT.json + loop/packets/RZ-50.md); RZ-42 SPEC_GAP awaiting a write_allow amendment (slot 2); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10; deliverable home collides with landed RZ-34 SURVEY.json 98af3461); LP-ADM-2E DONE-but-SUSPENDED (slot 1, registry SUSPENDED); BC-090 spec_gap (slot 0); EVID-1/2/3 READY with missing packet .md (EVID-4 blocked on EVID-1); slot 8 LP-MONO-BUDGET-1 cleanup (WITHDRAWN, do not redispatch).
 [2026-10-17T16:03Z] RAM floor breach re-recorded: free RAM 2.6 GiB (< 3.0) while RZ-36 and RZ-38 cargo jobs are live; disk fine (20.2 GiB). Not acted on (do not trim a live worker's target). If cargoq starts holding jobs, free desktop headroom or trim at the next worker boundary. START FROM: `Get-CimInstance Win32_OperatingSystem`; loop/cargoq/server.log.
+
+[2026-10-17T16:31Z] DISK FLOOR BREACH: free 8.7 GiB at cycle end (12.6 GiB at sweep), 7.9 GiB at commit, below the 15 GiB floor; loop/target-shared measured 27.4 GiB while three slot workers (RZ-36/38/39) compile concurrently. Not acted on (no trim of a live worker's shared target; janitor is outside the operator MAY list). Watch for build ENOSPC / cargoq holds; trim at the next worker boundary. START FROM: Get-PSDrive C; loop/target-shared; loop/slots/{4,5,6}/wt.
+
+[2026-10-17T16:31Z] RAM floor breach re-recorded: free RAM 1.98 GiB (<3.0) while three workers' cargo jobs are live; disk also below floor (above). Not acted on; nothing killed. START FROM: Get-CimInstance Win32_OperatingSystem; loop/cargoq/server.log.
+
+[2026-10-17T16:31Z] CARRIES UNCHANGED (no action this cycle; nothing new landable): RZ-36 LIVE on slot 4 (13656/19320), RZ-38 LIVE on slot 5 (23944/14448), RZ-39 LIVE on slot 6 (17176/34628) - leave all three; RZ-50 DONE-UNLANDED (slot 3; Done-when census NOT RUN + R4 Stop-clause - orchestrator decision: START FROM loop/slots/3/wt/RESULT.json + loop/packets/RZ-50.md); RZ-42 SPEC_GAP awaiting a write_allow amendment (slot 2); SURVEY-SEAM-EVIDENCE DONE-unlanded (slot 10; deliverable home collides with landed RZ-34 SURVEY.json 98af3461); LP-ADM-2E DONE-but-SUSPENDED (slot 1, registry SUSPENDED); BC-090 spec_gap (slot 0); EVID-1/2/3 READY with missing packet .md (EVID-4 blocked on EVID-1); slot 8 LP-MONO-BUDGET-1 cleanup (WITHDRAWN, do not redispatch).
