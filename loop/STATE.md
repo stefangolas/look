@@ -2402,3 +2402,24 @@ died; files survived. Recovery executed:
 - Next: shim lands -> RZ-40a/40b/40c parallel batch (write sets fully
   disjoint) -> RZ-40 de-branch tail -> RZ-42/50. The winding-reconciliation
   packet still waits on the external assessment.
+
+## [main 2026-10-17T~00:1xZ] winding assessment banked; RZ-34 (C2 diagnosis) + RZ-35 (flag reversal) authored
+
+The owner's external agent returned the winding-decision assessment: APPROVE
+B-for-C1 with conditions. Verdict banked verbatim at
+loop/results/WINDING-ASSESSMENT-1.md. Binding changes to the original plan:
+- Reversal = station FLAG (no materialized curve) - exactness + identity for free.
+- Scope B to ORIENTATION only; typed SeamReconciliationRequired refusal for the
+  OCCT CheckCompatibility class (orientation+seam+edge-count) - matching a
+  heuristic's output cannot be certified.
+- C2 (track_rod) diagnosed BEFORE B: RZ-34 (survey, READY) -> RZ-35 (READY,
+  needs RZ-34). Both lint clean, both registered.
+- Geometric oracle per advanced row incl. the twist-sensitive cross-section
+  area profile; idempotence; four-bucket refusal taxonomy; adjacent-relative
+  winding + global orientation by signed volume; reconciliation lives in
+  recipe-to-K authoring, admission stays a pure certifier; simplicity check
+  before any winding test.
+Also corrected: the brief's "found the class twice" was 1x C1 + 1x C2.
+The operator (now running overnight) should NOT dispatch RZ-35 until RZ-34
+lands (needs edge enforces this), and should NOT act on the assessment beyond
+these two packets.
