@@ -121,6 +121,37 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T04:53Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD 619f6a79 on integration/kernel-bg (no landing this cycle; no new
+bookkeeping beyond this commit). cargoq UP (ping ok, queued 7, running true). Heartbeat exactly
+one (pid 15356); watchdog UP (parent 30264 / child 1888, one lock). Disk free **14.3 GiB
+(BELOW the 15 GiB floor** - new breach) / RAM free **2.45 GiB (BELOW the 3.0 GiB floor**; 3.49
+GiB at cycle start, dropping as the 5 workers build). MAIN_SESSION_ACTIVE stale by design (00:00
+handoff). AWAY_MODE ON, FULL ADJUDICATION PRIVILEGES (newest directive 2026-10-11 ~09:15);
+loop/IN_SESSION_EDITS absent.
+
+**Where we are:** 5 live workers - slot 2 RZ-40a (pid 27656, fresh attempt RZ-40a/0001, RUNNING),
+slot 3 RZ-33, slot 4 RZ-34, slot 5 RZ-40b, slot 6 RZ-40c; all WAITING_CARGO with fresh events
+(slot 4's outbox RESULT.json is the stale RZ-30 attempt-1 SPEC_GAP artifact, not current work).
+- **LANDED this cycle: NONE** (0 merges, 0 registry flips).
+- **FINISHED slots are all carries:** BC-090 spec_gap (slot 0; 93b34587 not an ancestor);
+  LP-ADM-2E DONE-but-SUSPENDED (slot 1, owner ruling 2026-10-09); SURVEY-SEAM-EVIDENCE
+  DONE-unlanded (slot 10; SURVEY.json at the wt root, write_allow names the stale slot-4 path ->
+  deliverable-home adjudication, NOT mechanical). RZ-32 6e44a5ea is already an ancestor.
+- **Registry:** check_registry 714 good / 0 bad. 0 BLOCKED->READY flips: all 12 needs-met
+  BLOCKED rows carry documented owner holds (BG-AUD-FIX-004 OWNER_BLOCKED; the four TTC vendor
+  rows BOOKED-BLOCKED by owner directive; DEF-SEEDRAY-B re-sequenced; etc.). packet_lint clean
+  (RZ-40a/b/c, RZ-33/34); gen_packet --check on RZ-40a/b/c, RZ-33/34/35, SURVEY, BC-090 ->
+  all checked claims hold (WARNs are missing-path notes only).
+- **Dispatch:** dispatch_ready --max-workers=4 reported "dispatched 0; workers ~3/4" at run
+  time; the slot-2 RZ-40a fork went live immediately after (attempt RZ-40a/0001, pid 27656), so
+  40a/b/c + RZ-33 + RZ-34 are all in flight. EVID-1/2/3 still fail the anchor check (packet .md
+  missing); EVID-4 blocked on EVID-1; RZ-35 blocked on RZ-34. No warm-build failures.
+- **Next:** adjudicate RZ-40a/b/c on FINISHED (one-file write sets; scoped checks at merged
+  HEAD), then RZ-40; RZ-33/34 in parallel. **Both resource floors are breached (disk 14.3 GiB,
+  RAM 2.45 GiB)** - watch for cargoq holds and avoid new dispatches until they clear.
+
 ## [operator 2026-10-17T04:31Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD 11aa6ede on integration/kernel-bg (merge 534ae112 + bookkeeping
