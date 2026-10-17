@@ -1,4 +1,42 @@
-﻿# Autobuild loop - STATE
+# Autobuild loop - STATE
+
+
+**HANDOFF 2026-10-17 ~00:00 (main session -> overnight operator). Read this,
+then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
+HEAD: cc3554c2 + the bookkeeping commits after it, on integration/kernel-bg.
+Machinery: cargoq UP (WMI pid 5632); watchdog UP (WMI pid 30264); operator
+runner UP (WMI pid 2472, first cycle 00:00:40). MAIN_SESSION_ACTIVE is STALE
+by design - the owner handed the night to the operator; proceed as documented.
+
+WHERE WE ARE: RZ-30 (the n-ary core) LANDED 93be5582 tonight - R2 broadphase +
+R3 split real, IntersectionCover seam in, R4/R6 honest stubs (gap named in
+ledger). RZ-22d + RZ-29 landed earlier today (the Loft leaf + the seam
+widening); census re-run banked (2/4 rows at R2-contact; track_rod + hypercar
+filed typed Disproven winding certificates - CLIENT-TREE defects; the
+decision brief docs/LEAF_ADMISSION_WINDING_DECISION.md awaits the owner's
+external agent - do NOT act on it).
+
+THE CHAIN (in order): (1) RZ-40-shim RUNNING slot 2 (contract freeze: Carrier
+trait + generic R2 dispatch + three NotBuilt skeletons) - adjudicate its
+RESULT by the amendment checks in its packet; (2) on shim landing, RZ-40a/
+40b/40c dispatch in PARALLEL (write sets exactly one file each - do not
+serialize them); (3) RZ-33 RUNNING slot 3 (analytic-row test rewrites);
+(4) RZ-40 (the de-branch tail) after all three impls; (5) RZ-42/50.
+
+TRAPS PAID TODAY (do not relearn): a slot whose wt holds a SPEC_GAP RESULT is
+silently skipped by dispatch_ready forever - file it under loop/results/ and
+re-run; run_packet --reset-only does NOT remove wt/RESULT.json; zombie agents
+(opencode children surviving their cmd parents) hold slot files open - kill
+the tree deliberately; transient `failed to parse process output` with rustc
+exit 0 is cargo interleaved-output corruption - RETRY, it is not a compile
+failure; incremental-cache os-error-3 clears by deleting the wt-local
+target/quick/incremental; BOOKED rows never dispatch - flip READY when needs
+land; machine RAM floor 3.0 GiB (cargoq holds jobs below it - desktop apps
+eat the headroom).
+
+HARNESS FIXES TODAY (already in HEAD, trust them): slot_guard.pid_alive uses
+GetExitCodeProcess != STILL_ACTIVE (OpenProcess success is not liveness);
+PACKETS.jsonl BOM stripped; registry BOM/lint clean.
 
 
 **HANDOFF 2026-10-16 ~09:50 (session: census + wave-2 landing + theory adjudication + operator ON).**
