@@ -2315,3 +2315,20 @@ died; files survived. Recovery executed:
   is not yet blocking, but the owner should know the headroom situation.
 - Slot 3 residue: RZ-22d landed; slot IDLE - free for dispatch (RZ-33 is its
   natural next occupant once its needs are met).
+
+## [main 2026-10-16T~22:5xZ] RZ-30 LANDED; shim + RZ-33 dispatched (2 workers)
+
+- **RZ-30 LANDED** (worker ba8283d5, merge 93be5582): R2 broadphase + R3
+  split real; fragment geometry + IntersectionCover seam per amendment 2;
+  G9 kept (nary.rs 1,269). R4/R6 remain honest stubs (amendment allowance,
+  gap named). All amendment checks green at worker tree (one transient
+  output-parse retry each - the interleaved-output artifact class, rustc
+  exit 0 both times); one incremental-cache corruption cleared (os error 3
+  on rmeta copy - the wt-local incremental, trimmed and rebuilt). Merged-HEAD
+  gate green.
+- **RZ-40-shim DISPATCHED** (slot 2) - the chain fired automatically on the
+  RZ-30 flip. **RZ-33 DISPATCHED** (slot 3) after its BOOKED->READY flip
+  (trap 7 again: BOOKED rows do not dispatch silently). 2 workers live.
+- Next: shim lands -> RZ-40a/40b/40c parallel batch (write sets fully
+  disjoint) -> RZ-40 de-branch tail -> RZ-42/50. The winding-reconciliation
+  packet still waits on the external assessment.
