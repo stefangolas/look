@@ -121,6 +121,29 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T09:02Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **1d60f7d6** on integration/kernel-bg (+ this cycle's bookkeeping
+commit; no landing this cycle). cargoq ping ok (running true, queued 0); heartbeat exactly one
+(pid 15356); watchdog UP (30264/1888, one lock); disk free **1.87 GiB (CRITICALLY below the
+15 GiB floor; 9.45 GiB at the 08:36Z cycle)** / RAM free **4.01 GiB (>3.0)**.
+MAIN_SESSION_ACTIVE stale by design (2026-10-16 13:38); AWAY_MODE ON, FULL ADJUDICATION;
+IN_SESSION_EDITS absent.
+
+**Where we are:** 0 landings, 0 dispatches, 0 registry flips. No FINISHED slot was landable:
+BC-090 spec_gap (slot 0); LP-ADM-2E done-but-SUSPENDED (slot 1, owner ruling); RZ-32 (slot 7)
+already in HEAD; RZ-33/40a/40b/40c/35 worker commits re-verified ancestors with RESULTs filed;
+SURVEY-SEAM-EVIDENCE DONE with deliverable-home ambiguity (slot 10, carried); slot 4 holds no
+RESULT.json (stale RZ-30 outbox artifact); slots 3/5/6 IDLE are landed-terminal rows; slots 8/9
+stale terminal residues - nothing reset or killed. **RUNNING: RZ-40 in slot 2 (attempt
+RZ-40/0001, pid 34120 alive, fresh tool-call events, write set = boolean contact/nsplit/
+nclassify/nassemble + carrier_sweep/checks).** check_registry 714 good / 0 bad; packet_lint clean
+on BC-090 / SURVEY-SEAM-EVIDENCE / RZ-40; 0 BLOCKED->READY flips (all 12 needs-met BLOCKED rows
+carry documented owner holds). Dispatch 0: EVID-1/2/3 packet .md missing (EVID-4 blocked).
+**Next:** adjudicate RZ-40 on FINISHED (full battery - composition surface); **free disk before
+any further dispatch** (target-shared ~39 GiB, slot trees ~10 GiB; no janitor run while slot 2 is
+live) - see OPERATOR_ESCALATIONS 09:02Z.
+
 ## [operator 2026-10-17T08:36Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **b83187df** on integration/kernel-bg (the 08:14Z bookkeeping

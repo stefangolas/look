@@ -20942,3 +20942,20 @@ Actions:
 
 Board: running 1 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 2.
 Leaving: HEAD b83187df (+ this bookkeeping commit) on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-40 live in slot 2. NEXT cycle: adjudicate RZ-40 on FINISHED (full battery - composition surface), then RZ-42/RZ-50 unlock; trim target dirs at the wave boundary (disk 9.45 GiB, RAM 2.88 GiB).
+
+## [2026-10-17T09:02Z] operator cycle (single pass)
+
+Board: running 1 (slot 2 RZ-40, attempt 0001, pid 34120 alive, fresh tool-call events); finished-unlanded 0 new; landed this cycle 0; dispatched 0; registry flips 0; new escalations 2.
+
+Health at sweep: cargoq ping ok (running true, queued 0); heartbeat exactly one (pid 15356); watchdog UP (30264/1888, one lock); disk free **1.87 GiB at cycle end (CRITICALLY below the 15 GiB floor; 2.3 at sweep, 9.45 at 08:36Z)**; RAM 4.01 GiB (>3.0); MAIN_SESSION_ACTIVE stale by design (2026-10-16 13:38); AWAY_MODE ON, FULL ADJUDICATION; IN_SESSION_EDITS absent.
+
+Actions:
+1. LAND (step 2): 0 landings. Re-verified the five most recent worker commits (da0eeb49, 7bb1f75d, ed6484f5, 160c62ba, 4da2c7ab) and RZ-32 6e44a5ea are ancestors of HEAD 1d60f7d6; their RESULTs are already filed. Not landable: BC-090 spec_gap (slot 0); LP-ADM-2E done-but-SUSPENDED (slot 1, owner ruling); SURVEY-SEAM-EVIDENCE DONE but deliverable-home ambiguous (slot 10, RESULT at wt root); slot 4 has no RESULT.json (stale RZ-30 artifact). Nothing merged.
+2. UNBLOCK (step 3): none. Slot 2 RZ-40 is live (cmd 34120, tool-call events, worker writes in boolean/*). Slots 3/5/6 IDLE are landed-terminal (their worker commits are ancestors); slot 7's pid 11388 is sihost, not a worker; slots 8/9 stale terminal residues (WITHDRAWN/DONE). Nothing reset, restarted, or killed.
+3. REGISTRY (step 4): check_registry 714 good / 0 bad. 12 BLOCKED rows have all needs DONE but every one carries a documented owner hold (OWNER_BLOCKED / BOOKED-BLOCKED / re-sequenced) -> 0 READY flips. packet_lint clean on BC-090 / SURVEY-SEAM-EVIDENCE / RZ-40. No anchor re-measure, no lint fix.
+4. DISPATCH (step 5): dispatch_ready --max-workers=4 -> "dispatched 0; workers now ~1/4"; EVID-1/2/3 ANCHOR CHECK FAILED (packet .md missing); EVID-4 blocked on EVID-1. No warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T09:02Z] volatile block above the 08:36Z block; traps/history untouched.
+6. REPORT (step 7): this entry + escalation lines; commit only loop/STATE.md, this log, loop/OPERATOR_ESCALATIONS.md.
+
+Board: running 1 / landed this cycle 0 / dispatched 0 / registry flips 0 / new escalations 2.
+Leaving: HEAD 1d60f7d6 (+ this bookkeeping commit) on integration/kernel-bg; cargoq/heartbeat/watchdog UP; RZ-40 live in slot 2. NEXT cycle: adjudicate RZ-40 on FINISHED; **disk is the active blocker (1.87 GiB)** - free space before touching dispatch or landing.
