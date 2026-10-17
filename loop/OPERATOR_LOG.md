@@ -21295,3 +21295,52 @@ re-base/re-resolution of the loft.rs/mod.rs conflict with RZ-36 + full
 merged-HEAD battery (main session); (3) RZ-38's recorded adaptation awaits an
 adjudication answer on done-when; (4) RZ-50/RZ-42/SURVEY/EVID carries
 unchanged.
+
+## [2026-10-17T18:25Z] operator cycle (single pass)
+
+Board: running 1 (slot 4 RZ-37, WAITING_CARGO) / landed this cycle 0 /
+dispatched 0 / registry flips 0 / new escalations 0 (carries unchanged).
+Slots: 7 FINISHED (0/1/2/3/5/6/10) + slot 7 already landed (RZ-32 6c2a5c4d);
+slots 8/9 terminal residues (8 WITHDRAWN, 9 landed 191093a5).
+
+Health at sweep: 11 slots; dispatcher ping ok
+(`{"ok":true,"queued":0,"running":true}`); heartbeat exactly one (pid 15356;
+the second regex match is this cycle's own query); watchdog UP but **two
+instances** (30264/1888, one lock - known escalation, not killed); disk free
+**20.5 GiB (>15)**; RAM free **2.4 GiB (<3.0, re-recorded; not acted on while
+a worker is live)**; MAIN_SESSION_ACTIVE stale (last write 10/16 13:38);
+AWAY_MODE ON (FULL ADJUDICATION, newest dated grant 2026-09-18 per the 10/11
+note); IN_SESSION_EDITS absent; RUNNER_DISABLED present; HEAD 24f694a4.
+
+Actions:
+1. LAND (step 2): **0**. Re-checked every FINISHED RESULT against the bar:
+   slot 0 spec_gap; slot 1 done but owner-SUSPENDED; slot 2 SPEC_GAP; slot 3
+   done but done-when census NOT RUN + R4 stop clause (orchestrator decision);
+   slot 5 done-with-recorded-adaptation but done-when "first_unpassed_stage
+   past R6" NOT met (upstream R2/R3 cover gap); slot 6 done but its merge
+   conflicts with landed RZ-36 in loft.rs/mod.rs; slot 7 DONE and already in
+   HEAD; slot 10 DONE but deliverable home collides with landed RZ-34
+   SURVEY.json 98af3461. Nothing passes; carries unchanged, no new lines.
+2. UNBLOCK (step 3): **none**. Slot 4 is live and progressing (RZ-37,
+   cargoq-wait on `check -p truck123d --profile quick --all-targets`, events
+   10 min old; pid 23704 wrapper / 34628 cargo) - not restarted. Slots 7/8/9
+   are landed/withdrawn residues, not stuck workers.
+3. REGISTRY (step 4): check_registry **718 good / 0 bad**; statuses 608 DONE
+   / 11 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 22 SUPERSEDED / 4
+   WITHDRAWN. All 12 BLOCKED rows carry documented holds (BG-AUD-FIX-004
+   OWNER_BLOCKED; TTC-* BOOKED-BLOCKED; DEF/RDEF human-gated) -> **0
+   BLOCKED->READY flips**. EVID-1/2/3 still fail the anchor check on a missing
+   packet .md (no .md exists; authoring is outside the MAY list) - carried.
+4. DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` ->
+   **0 dispatched**; EVID-1/2/3 ANCHOR CHECK FAILED (missing .md), EVID-4
+   blocked on EVID-1; remaining READY rows are slot-assigned/dependency-
+   blocked. No warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-17T18:25Z] volatile block
+   above the 14:01Z block; traps/history untouched.
+6. REPORT (step 7): this entry + one escalation carry/RAM line; commit
+   STATE/LOG/ESCALATIONS only.
+
+Leaving: HEAD 24f694a4 (+ this bookkeeping commit) on integration/kernel-bg;
+dispatcher/heartbeat/watchdog UP; RZ-37 live on slot 4. NEXT cycle: adjudicate
+RZ-37 when FINISHED; carries RZ-38/RZ-39/RZ-50/RZ-42/SURVEY/LP-ADM-2E/BC-090/
+EVID unchanged.
