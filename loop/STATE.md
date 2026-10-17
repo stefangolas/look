@@ -121,6 +121,42 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-17T16:58Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **1c66d9c2** on integration/kernel-bg (this cycle's
+bookkeeping commit follows). No landing, dispatch, or registry flip this
+cycle. cargoq ping ok (`{"ok":true,"queued":0,"running":false}` at sweep);
+heartbeat exactly one (pid 15356); watchdog UP (30264/1888, one lock).
+**Disk free 4.4 GiB and falling - CRITICAL breach (<15 floor; 5.7 GiB at
+sweep, 4.4 GiB at report while RZ-39 compiles; `loop/target-shared` is the
+consumer). RAM free 2.46 GiB (<3.0 floor).** Neither acted on: no trim of a
+live worker's target, janitor outside the operator MAY list.
+MAIN_SESSION_ACTIVE stale by mtime (~23 h); AWAY_MODE ON, newest dated
+directive 2026-10-11 grants FULL ADJUDICATION; IN_SESSION_EDITS absent;
+RUNNER_DISABLED sentinel present - recorded, not modified.
+Board: **1 live worker** (slot 6 = RZ-39, pid 17176, events 6.1 min old,
+WAITING_CARGO - leave it); **8 FINISHED** (slots 0/1/2/3/4/5/7/10). NOTE:
+slot 4's outbox still holds the stale RZ-30 SPEC_GAP RESULT; the fresh
+**RZ-36 DONE** RESULT is at `loop/slots/4/wt/RESULT.json` (slot_status's
+outcome=stopped for slot 4 is that stale residue).
+
+**Where we are:** **RZ-36 DONE-unlanded** (slot 4, commit **8a304f7e**, merge
+conflict-free, worker checks green; not landed - merged-HEAD cargo
+verification not runnable at these floors) and **RZ-38 DONE-unlanded** (slot 5,
+commit **fba732fb**; RESULT status done with outcome
+`r4_r6_bodies_landed_composed_analytic_row_blocked_at_upstream_r3_cover` -
+adaptation recorded, but whether it meets done-when is an adjudication
+question). Carries unchanged: **RZ-50** (slot 3) done-unlanded (census NOT RUN
++ R4 Stop clause); **RZ-42** (slot 2) SPEC_GAP; **SURVEY-SEAM-EVIDENCE**
+(slot 10) deliverable-home collision; **LP-ADM-2E** (slot 1) owner-SUSPENDED;
+**BC-090** (slot 0) spec_gap; slot 7 already in HEAD (RZ-32 6c2a5c4d); slots
+8/9 IDLE terminal residues (withdrawn, do not redispatch). check_registry
+**718 good / 0 bad**; 12 BLOCKED rows all carry documented holds (owner-
+cancelled BG-CK-SPLINE-CENSUS; superseded/human-gated DEF-*; owner decisions
+RDEF-M4/M5; TTC-* BOOKED-BLOCKED) -> 0 flips. dispatch_ready -> **0
+dispatched** (1 running, 2 free; EVID-1/2/3 ANCHOR CHECK FAILED on missing
+packet .md; RZ-37 blocked on RZ-36's unlanded commit).
+
 ## [operator 2026-10-17T16:31Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **1c66d9c2** on integration/kernel-bg (main session's
