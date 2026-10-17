@@ -24,10 +24,12 @@
 //! twice, once in each direction, within each owning leaf — the exact gluing
 //! invariant (D7, never a tolerance).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+use truck_topology::{Edge, Face, Shell, Vertex, Wire};
 
 use super::boolfn::{BoolFn, Signature};
-use super::nary::{Contacts, LeafSolid, PairOutcome};
+use super::nary::{Contacts, FragmentGeometry, LeafBoundary, LeafSolid, PairOutcome, Realized};
 use super::select::{Fragments, Selected, Signatures};
 use super::FragmentDecision;
 
@@ -214,6 +216,324 @@ pub fn check_fragments(fragments: &Fragments) -> Result<(), FragmentError> {
 // @check check_split
 pub fn check_split(fragments: &Fragments) -> Result<(), FragmentError> {
     check_fragments(fragments)
+}
+
+/// A violation of T3's postcondition on the R4 classification stage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignatureError {
+    /// The signature list length disagrees with the fragment count.
+    Length {
+        /// The number of fragments supplied.
+        fragments: usize,
+        /// The number of signature pairs supplied.
+        signatures: usize,
+    },
+    /// A fragment carries no geometry, so its side signature cannot be
+    /// re-derived.
+    MissingGeometry {
+        /// The offending fragment index.
+        fragment: usize,
+    },
+    /// The fragment's incident indicator is not the single-leaf bit its
+    /// provenance names.
+    DegenerateIncident {
+        /// The offending fragment index.
+        fragment: usize,
+        /// The provenance leaf index.
+        leaf: usize,
+    },
+    /// `σ⁻ △ σ⁺` differs from `I(F)` on one bit (the composition contract).
+    CompositionMismatch {
+        /// The offending fragment index.
+        fragment: usize,
+        /// The differing signature bit.
+        bit: usize,
+    },
+    /// Adjacent fragments classify different sides: a cycle has nonzero net
+    /// flip parity on one bit.
+    CycleParityMismatch {
+        /// The first fragment of the offending 1-cell adjacency.
+        left: usize,
+        /// The second fragment of the offending 1-cell adjacency.
+        right: usize,
+        /// The differing signature bit.
+        bit: usize,
+    },
+}
+
+/// T3's postcondition, checked independently of
+/// [`super::nclassify::nary_classify`]: every pair satisfies
+/// `σ⁻ △ σ⁺ = I(F)`, every incident indicator is exactly one leaf bit, and
+/// every 1-cell adjacency pair carries the same classification on every bit
+/// (so every adjacency cycle has zero net flip parity).
+// @check check_signatures
+pub fn check_signatures(
+    fragments: &Fragments,
+    signatures: &Signatures,
+) -> Result<(), SignatureError> {
+    if signatures.len() != fragments.len() {
+        return Err(SignatureError::Length {
+            fragments: fragments.len(),
+            signatures: signatures.len(),
+        });
+    }
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(signature) = signatures.get(index) else {
+            return Err(SignatureError::Length {
+                fragments: fragments.len(),
+                signatures: signatures.len(),
+            });
+        };
+        let Some(geometry) = fragment.geometry() else {
+            return Err(SignatureError::MissingGeometry { fragment: index });
+        };
+        let incident = fragment.incident();
+        let owner = geometry.provenance().leaf();
+        let width = incident
+            .width()
+            .max(signature.minus().width())
+            .max(signature.plus().width());
+        for bit in 0..width {
+            let expected = bit == owner;
+            if incident.bit(bit) != expected {
+                return Err(SignatureError::DegenerateIncident {
+                    fragment: index,
+                    leaf: owner,
+                });
+            }
+            if incident.bit(bit) != (signature.minus().bit(bit) ^ signature.plus().bit(bit)) {
+                return Err(SignatureError::CompositionMismatch {
+                    fragment: index,
+                    bit,
+                });
+            }
+        }
+    }
+    for (left, right) in signature_adjacency(fragments) {
+        let (Some(a), Some(b)) = (signatures.get(left), signatures.get(right)) else {
+            continue;
+        };
+        let width = a
+            .minus()
+            .width()
+            .max(a.plus().width())
+            .max(b.minus().width())
+            .max(b.plus().width());
+        for bit in 0..width {
+            let minus_equal = a.minus().bit(bit) == b.minus().bit(bit);
+            let plus_equal = a.plus().bit(bit) == b.plus().bit(bit);
+            if !minus_equal || !plus_equal {
+                return Err(SignatureError::CycleParityMismatch { left, right, bit });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The fragment adjacency implied by the geometry's 1-cell records (the same
+/// undirected identity R3/the split checker uses).
+fn signature_adjacency(fragments: &Fragments) -> Vec<(usize, usize)> {
+    let mut uses: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        collect_edge_uses(geometry, index, &mut uses);
+    }
+    let mut pairs = Vec::new();
+    for members in uses.values() {
+        if let (Some(&left), Some(&right)) = (members.first(), members.get(1)) {
+            if members.len() == 2 && left != right {
+                pairs.push((left, right));
+            }
+        }
+    }
+    pairs
+}
+
+/// Accumulate one fragment's directed 1-cell uses under the owning leaf.
+fn collect_edge_uses(
+    geometry: &FragmentGeometry,
+    fragment: usize,
+    uses: &mut BTreeMap<(usize, u64, u64), Vec<usize>>,
+) {
+    let owner = geometry.provenance().leaf();
+    for (from, to) in geometry.edges() {
+        if from == to {
+            continue;
+        }
+        let key = if from < to {
+            (owner, from, to)
+        } else {
+            (owner, to, from)
+        };
+        uses.entry(key).or_default().push(fragment);
+    }
+}
+
+/// A violation of S10's postcondition on the R6 assembly stage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RealizedError {
+    /// The realized value carries no assembled boundary (identity only).
+    MissingAssembly,
+    /// An assembled loop is degenerate or names an out-of-range vertex.
+    DegenerateLoop {
+        /// The offending result face index.
+        face: usize,
+        /// The offending loop index within the face.
+        loop_index: usize,
+    },
+    /// An undirected 1-cell is not used exactly twice, once in each direction.
+    NonGluingEdge {
+        /// The lower result-vertex index of the 1-cell.
+        from: usize,
+        /// The higher result-vertex index of the 1-cell.
+        to: usize,
+    },
+    /// The provenance row count disagrees with the assembled face count.
+    ProvenanceLength {
+        /// The number of assembled faces.
+        faces: usize,
+        /// The number of provenance rows.
+        rows: usize,
+    },
+    /// A provenance row names a result face outside the assembled boundary.
+    ProvenanceOutOfRange {
+        /// The offending provenance row index.
+        row: usize,
+        /// The named result face.
+        face: u32,
+    },
+    /// Two provenance rows claim the same result face.
+    ProvenanceDuplicate {
+        /// The duplicated result face.
+        face: u32,
+    },
+    /// The assembled complex fails the chi/homology gate.
+    HomologyRejected,
+}
+
+/// S10's postcondition, checked independently of
+/// [`super::nassemble::nary_assemble`]: the assembled boundary is closed,
+/// manifold and oriented (every undirected 1-cell twice, once each way), its
+/// provenance is index-aligned with its faces, and the landed chi/homology
+/// gate passes on the assembled complex.
+// @check check_realized
+pub fn check_realized(realized: &Realized) -> Result<(), RealizedError> {
+    let Some(boundary) = realized.assembled() else {
+        return Err(RealizedError::MissingAssembly);
+    };
+    check_boundary_gluing(boundary)?;
+    check_provenance(realized, boundary)?;
+    if !realized_homology_passes(boundary) {
+        return Err(RealizedError::HomologyRejected);
+    }
+    Ok(())
+}
+
+/// The closed/manifold/oriented incidence audit over the assembled boundary.
+fn check_boundary_gluing(boundary: &LeafBoundary) -> Result<(), RealizedError> {
+    let mut uses: BTreeMap<(usize, usize), (u32, u32)> = BTreeMap::new();
+    for (face, record) in boundary.faces().iter().enumerate() {
+        let loop_ = record.loop_();
+        if loop_.len() < 3 {
+            return Err(RealizedError::DegenerateLoop {
+                face,
+                loop_index: 0,
+            });
+        }
+        let count = loop_.len();
+        for step in 0..count {
+            let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
+                return Err(RealizedError::DegenerateLoop {
+                    face,
+                    loop_index: 0,
+                });
+            };
+            if from >= boundary.vertices().len() || to >= boundary.vertices().len() || from == to {
+                return Err(RealizedError::DegenerateLoop {
+                    face,
+                    loop_index: 0,
+                });
+            }
+            let (key, forward) = if from <= to {
+                ((from, to), true)
+            } else {
+                ((to, from), false)
+            };
+            let entry = uses.entry(key).or_insert((0, 0));
+            entry.0 += 1;
+            if forward {
+                entry.1 += 1;
+            }
+        }
+    }
+    for ((from, to), (count, forward)) in uses {
+        if count != 2 || forward != 1 {
+            return Err(RealizedError::NonGluingEdge { from, to });
+        }
+    }
+    Ok(())
+}
+
+/// The provenance must be exactly one row per assembled result face.
+fn check_provenance(realized: &Realized, boundary: &LeafBoundary) -> Result<(), RealizedError> {
+    let rows = realized.provenance();
+    if rows.len() != boundary.faces().len() {
+        return Err(RealizedError::ProvenanceLength {
+            faces: boundary.faces().len(),
+            rows: rows.len(),
+        });
+    }
+    let mut seen: BTreeSet<u32> = BTreeSet::new();
+    for (index, row) in rows.iter().enumerate() {
+        let face = row.result_face();
+        if face as usize >= boundary.faces().len() {
+            return Err(RealizedError::ProvenanceOutOfRange { row: index, face });
+        }
+        if !seen.insert(face) {
+            return Err(RealizedError::ProvenanceDuplicate { face });
+        }
+    }
+    Ok(())
+}
+
+/// Whether the assembled complex clears the landed chi/homology gate.
+fn realized_homology_passes(boundary: &LeafBoundary) -> bool {
+    let vertices: Vec<Vertex<[f64; 3]>> = boundary
+        .vertices()
+        .iter()
+        .copied()
+        .map(Vertex::new)
+        .collect();
+    let mut edges: BTreeMap<(usize, usize), Edge<[f64; 3], ()>> = BTreeMap::new();
+    let mut shell: Shell<[f64; 3], (), ()> = Shell::new();
+    for record in boundary.faces() {
+        let loop_ = record.loop_();
+        let count = loop_.len();
+        let mut wire_edges: Vec<Edge<[f64; 3], ()>> = Vec::with_capacity(count);
+        let mut step = 0usize;
+        while step < count {
+            let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
+                return false;
+            };
+            let key = if from <= to { (from, to) } else { (to, from) };
+            let (Some(low), Some(high)) = (vertices.get(key.0), vertices.get(key.1)) else {
+                return false;
+            };
+            let base = edges
+                .entry(key)
+                .or_insert_with(|| Edge::new_unchecked(low, high, ()));
+            let mut edge = base.clone();
+            if from > to {
+                edge.invert();
+            }
+            wire_edges.push(edge);
+            step += 1;
+        }
+        shell.push(Face::new_unchecked(vec![Wire::from(wire_edges)], ()));
+    }
+    crate::gates::homology::chi_homology_gate(&shell).is_ok()
 }
 
 /// A violation of the R2 contact postcondition (S0-S5): every broadphase-

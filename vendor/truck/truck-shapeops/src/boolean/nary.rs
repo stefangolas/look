@@ -89,6 +89,25 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn tetra_boundary_for_tests() -> LeafBoundary {
+    LeafBoundary::from_parts(
+        vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        vec![
+            (vec![0, 2, 1], vec![CarrierClass::Line; 3]),
+            (vec![0, 1, 3], vec![CarrierClass::Line; 3]),
+            (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
+            (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
+        ],
+    )
+    .expect("the tetrahedron is closed and oriented")
+}
+
 // ---------------------------------------------------------------------------
 // R1's output: the built leaf, carrying its certified boundary geometry.
 // ---------------------------------------------------------------------------
@@ -1095,6 +1114,52 @@ pub fn carrier_for(class: CarrierClass) -> Option<&'static dyn Carrier> {
     Some(carrier_for_family(class.carrier_family()))
 }
 
+/// The carrier that owns one authored face, selected only from the face's
+/// recorded carrier tags (the same rank as R2's residual-family selection).
+///
+/// This is the stage-generic seam R4's seed evaluation consumes. It lives here,
+/// beside the frozen carrier registry, so the R4 body itself never names a
+/// surface kind: it asks the face's carrier for `eval` and the carrier decides.
+pub(crate) fn eval_fragment_face(
+    leaf: &LeafSolid,
+    face: FaceRef,
+    param: FaceParam,
+) -> Result<[f64; 3], Cause> {
+    let Some(record) = leaf.boundary().faces().get(face.face() as usize) else {
+        return Err(not_built("R4-classify"));
+    };
+    let family = if record
+        .carriers()
+        .iter()
+        .any(|carrier| *carrier == CarrierClass::Spline)
+    {
+        CarrierFamily::BSpline
+    } else {
+        CarrierFamily::Analytic
+    };
+    carrier_for_family(family).eval(leaf, face, param)
+}
+
+/// The carrier tags R6 writes on the assembled result boundary.
+///
+/// The R6 seam `(Fragments, Selected)` carries clipped sub-loops, not the
+/// authored face's carrier tags; the assembled boundary therefore records the
+/// straight-line tag for every result half-edge. No surface kind is inspected
+/// or invented from geometry (the de-branch invariant).
+pub(crate) fn assembled_carriers(len: usize) -> Vec<CarrierClass> {
+    vec![CarrierClass::Line; len]
+}
+
+/// The stable tag R6 hashes for one carrier class (the witness vocabulary).
+pub(crate) fn carrier_tag(carrier: CarrierClass) -> u8 {
+    match carrier {
+        CarrierClass::Line => 0,
+        CarrierClass::Circle => 1,
+        CarrierClass::Conic => 2,
+        CarrierClass::Spline => 3,
+    }
+}
+
 /// The trait-dispatched R2 entry: resolve every authored carrier tag, refusing
 /// `NotBuilt { link: "R2-contact" }` when a tag has no usable carrier, then run
 /// the RZ-30 broadphase. The cover and tier the backend emits are unchanged.
@@ -1336,14 +1401,21 @@ mod tests {
 // producers live).
 #[cfg(test)]
 mod seam_tests {
+    use truck_epistemics::realize::CauseInfo;
+
     use crate::boolean::boolfn::{BoolFn, Expr, Signature};
-    use crate::boolean::checks::{check_contacts, check_fragments, check_split, FragmentError};
+    use crate::boolean::checks::{
+        check_contacts, check_fragments, check_realized, check_signatures, check_split,
+        FragmentError, RealizedError,
+    };
     use crate::boolean::contact::nary_contact;
     use crate::boolean::nary::{
         CarrierClass, Contacts, ExcludedLeaf, ExhaustivenessTier, FaceRef, FragmentGeometry,
-        IntersectionCover, LeafBoundary, LeafSolid, RegularChart, RegularLeaf, TraceFailure,
-        UniquenessWitness,
+        IntersectionCover, LeafBoundary, LeafSolid, Realized, RegularChart, RegularLeaf,
+        TraceFailure, UniquenessWitness,
     };
+    use crate::boolean::nassemble::nary_assemble;
+    use crate::boolean::nclassify::nary_classify;
     use crate::boolean::nsplit::nary_split;
     use crate::boolean::select::{nary_select, Fragment, FragmentSignature, Fragments, Signatures};
     use crate::boolean::FragmentDecision;
@@ -1564,6 +1636,102 @@ mod seam_tests {
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Incomplete);
         assert_eq!(contacts.cover().excluded().len(), 4);
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+    }
+
+    /// R4 classifies the complete tetra cover, R5 keeps every face, and R6
+    /// assembles the closed result; both stage checkers accept their outputs.
+    #[test]
+    fn r4_and_r6_construct_the_closed_tetra_through_their_checkers() {
+        let boundary = tetra_boundary();
+        let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
+        let cover = tetra_cover(&boundary);
+        let contacts = Contacts::from_parts(Vec::new(), cover);
+        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+
+        let signatures = nary_classify(&fragments, &leaves).expect("the tetra classifies");
+        assert_eq!(signatures.len(), 4);
+        assert_eq!(check_signatures(&fragments, &signatures), Ok(()));
+        // The single leaf's faces are inside on the minus side, outside on plus.
+        for signature in signatures.iter() {
+            assert!(signature.minus().bit(0));
+            assert!(!signature.plus().bit(0));
+        }
+
+        let f = BoolFn::new(Expr::Var(0));
+        let selected = nary_select(&f, &fragments, &signatures);
+        assert_eq!(selected.kept().count(), 4);
+        let realized = nary_assemble(&fragments, &selected).expect("the tetra assembles");
+        assert!(realized.assembled().is_some());
+        assert_eq!(check_realized(&realized), Ok(()));
+    }
+
+    /// R4 refuses typed when a fragment carries no geometry to seed.
+    #[test]
+    fn r4_refuses_a_fragment_without_geometry_as_seed_uncertified() {
+        let fragments = Fragments::new(vec![Fragment::new(Signature::from_bits(&[true]))]);
+        let cause = nary_classify(&fragments, &[LeafSolid::from_boundary(1, tetra_boundary())])
+            .expect_err("no geometry, no seed");
+        assert_eq!(
+            cause.kind(),
+            truck_epistemics::realize::RefusalKind::SeedUncertified
+        );
+    }
+
+    /// R4 refuses typed when the fragment's incident indicator disagrees with
+    /// the provenance R3 recorded.
+    #[test]
+    fn r4_refuses_a_mismatched_incident_indicator_as_parity() {
+        let geometry = FragmentGeometry::from_parts(
+            FaceRef::new(0, 0),
+            0,
+            vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            vec![vec![0, 1, 2]],
+            vec![0, 1, 2],
+        )
+        .expect("an audited cell");
+        // Provenance says leaf 0, but the incident indicator says "no leaf".
+        let fragments = Fragments::new(vec![Fragment::certified(
+            Signature::from_bits(&[false]),
+            geometry,
+        )]);
+        let cause = nary_classify(&fragments, &[LeafSolid::from_boundary(1, tetra_boundary())])
+            .expect_err("the incident indicator disagrees");
+        assert_eq!(
+            cause.kind(),
+            truck_epistemics::realize::RefusalKind::ClassificationParity
+        );
+    }
+
+    /// The independent R4 checker rejects a tampered composition signature.
+    #[test]
+    fn check_signatures_rejects_a_tampered_composition() {
+        let boundary = tetra_boundary();
+        let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
+        let cover = tetra_cover(&boundary);
+        let contacts = Contacts::from_parts(Vec::new(), cover);
+        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+        let signatures = nary_classify(&fragments, &leaves).expect("the tetra classifies");
+        let tampered: Vec<FragmentSignature> = signatures
+            .iter()
+            .enumerate()
+            .map(|(index, signature)| {
+                if index == 0 {
+                    FragmentSignature::new(signature.minus().clone(), Signature::from_bits(&[true]))
+                } else {
+                    signature.clone()
+                }
+            })
+            .collect();
+        assert!(check_signatures(&fragments, &Signatures::new(tampered)).is_err());
+    }
+
+    /// The independent R6 checker rejects an identity-only `Realized`.
+    #[test]
+    fn check_realized_rejects_a_missing_assembly() {
+        assert_eq!(
+            check_realized(&Realized::from_witness(3)),
+            Err(RealizedError::MissingAssembly)
+        );
     }
 }
 
