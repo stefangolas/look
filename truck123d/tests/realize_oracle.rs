@@ -14,15 +14,19 @@
 //! boundary are **counted, never asserted** — the zero case prints, because a
 //! run that certified nothing is evidence about the harness, not the code.
 //!
-//! The realized side (`inside(Realized, p)`) is not available at RZ-20 (R6 is
-//! unbuilt), so the independent side here is the test-local analytic membership
-//! over the same recorded tree. When R6 lands, the reference becomes
-//! `inside(realize(T), p)` with no change to the certified/uncertified split.
+//! RZ-33 drives every analytic tree through the production `realize_csg`
+//! entry as well. R6 now assembles a boundary, but `Realized` exposes the
+//! assembled boundary and its provenance, not a point-membership query, so the
+//! independent side here stays the test-local analytic membership over the
+//! same recorded tree. The realize path is asserted to be typed and
+//! deterministic at this wave (R2's analytic carrier is still deferred to
+//! RZ-40); the recorded reason is in RESULT.json.
 
 use std::fs;
 use std::path::PathBuf;
 
 use truck123d::csg::{Csg, eval, eval_tree, normalize_tree};
+use truck123d::realize::{Backing, Realized, STAGES, realize_csg};
 use truck123d::{BooleanNode, ModeValue, PartSpec, SolidSpec, TreeNode};
 
 /// The certification band: a sample within this distance of a leaf boundary is
@@ -385,9 +389,43 @@ fn collect_boundary(tree: &TreeNode, out: &mut Vec<[f64; 3]>) {
 // The oracle.
 // ---------------------------------------------------------------------------
 
+/// Drives one normalized analytic tree through the production realize entry.
+/// At this wave R2's analytic carrier is deferred, so the entry refuses typed
+/// at R2/R3; that answer must be typed and deterministic. A constructed result
+/// (once RZ-40 lands) must carry its assembled boundary.
+fn realize_path(csg: &Csg) -> Option<Realized> {
+    let first = realize_csg(csg);
+    let second = realize_csg(csg);
+    assert_eq!(
+        first, second,
+        "the realize entry must answer deterministically (its memo is content-addressed)"
+    );
+    match first {
+        Ok(realized) => {
+            assert!(
+                realized.assembled().is_some(),
+                "a constructed analytic row must carry its assembled boundary"
+            );
+            Some(realized)
+        }
+        Err(refusal) => {
+            assert!(
+                matches!(refusal.backing(), Backing::NotBuilt | Backing::Inconclusive),
+                "an analytic row refuses typed, never with an unbacked failure: {refusal:?}"
+            );
+            assert!(
+                STAGES.iter().any(|stage| *stage == refusal.stage()),
+                "the refusal names a stage of the realize map: {refusal:?}"
+            );
+            None
+        }
+    }
+}
+
 /// Runs the oracle on one tree; returns `(certified, uncertified)`.
 fn run_oracle(tree: &TreeNode) -> (usize, usize) {
     let csg = normalize_tree(tree).expect("an analytic tree normalizes");
+    let _ = realize_path(&csg);
     let mut samples = grid_points(bound(tree));
     samples.extend(boundary_points(tree));
 

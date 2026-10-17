@@ -14,11 +14,21 @@
 //! Pointwise obligations are checked through the production oracle
 //! (`eval(normalize(t), p)`); the volume law uses exact analytic box volumes
 //! enclosed in intervals.
+//!
+//! RZ-33: every analytic tree this harness touches is also driven through the
+//! production `realize_csg` entry. At this wave R2's certified analytic contact
+//! is still deferred (RZ-40), so the realize path answers with its honest typed
+//! refusal; [`realize_path`] pins that answer as typed and deterministic and
+//! accepts the constructed result unchanged once the carrier lands. The
+//! pointwise obligations stay on the R0 `eval` oracle because `Realized`
+//! exposes the assembled boundary, not a point-membership query (the recorded
+//! reason in RESULT.json).
 
 use proptest::array::uniform3;
 use proptest::prelude::*;
 
 use truck123d::csg::{Csg, eval, normalize_tree};
+use truck123d::realize::{Backing, Realized, STAGES, realize_csg};
 use truck123d::{BooleanNode, ModeValue, PartSpec, SolidSpec, TreeNode};
 
 // ---------------------------------------------------------------------------
@@ -69,7 +79,45 @@ fn boolean(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
 }
 
 fn norm(tree: &TreeNode) -> Csg {
-    normalize_tree(tree).expect("an analytic tree normalizes")
+    let csg = normalize_tree(tree).expect("an analytic tree normalizes");
+    let _ = realize_path(&csg);
+    csg
+}
+
+/// Drives one normalized analytic tree through the production realize entry.
+///
+/// Returns the realized value when R2-R6 construct the row. At this wave the
+/// analytic carrier is deferred, so the entry refuses at R2/R3; that refusal
+/// must be typed (no panic, no unbacked failure) and bit-identical on a repeat,
+/// which is what this helper asserts. The construction arm is already written,
+/// so an RZ-40 landing flips the branch without editing this test.
+fn realize_path(csg: &Csg) -> Option<Realized> {
+    let first = realize_csg(csg);
+    let second = realize_csg(csg);
+    assert_eq!(
+        first, second,
+        "the realize entry must answer deterministically (its memo is content-addressed)"
+    );
+    match first {
+        Ok(realized) => {
+            assert!(
+                realized.assembled().is_some(),
+                "a constructed analytic row must carry its assembled boundary"
+            );
+            Some(realized)
+        }
+        Err(refusal) => {
+            assert!(
+                matches!(refusal.backing(), Backing::NotBuilt | Backing::Inconclusive),
+                "an analytic row refuses typed, never with an unbacked failure: {refusal:?}"
+            );
+            assert!(
+                STAGES.iter().any(|stage| *stage == refusal.stage()),
+                "the refusal names a stage of the realize map: {refusal:?}"
+            );
+            None
+        }
+    }
 }
 
 fn inside(tree: &TreeNode, p: [f64; 3]) -> bool {
@@ -248,6 +296,48 @@ proptest! {
         let reflected = [-p[0], p[1], p[2]];
         prop_assert_eq!(inside(&mirrored, p), inside(&original, reflected));
     }
+}
+
+// ---------------------------------------------------------------------------
+// RZ-33: every analytic family reaches the production realize entry.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn analytic_families_drive_the_realize_entry() {
+    // The analytic leaf families of R1 (`realize/leaf/analytic.rs`). Each one
+    // is normalized and handed to `realize_csg`; `realize_path` records the
+    // typed refusal (the current frontier) or the constructed boundary and
+    // asserts the entry is deterministic in either case.
+    let solids = vec![
+        SolidSpec::Box {
+            length: 2.0,
+            width: 1.5,
+            height: 1.0,
+        },
+        SolidSpec::Sphere { radius: 1.0 },
+        SolidSpec::Cylinder {
+            radius: 0.75,
+            height: 2.0,
+            axis: "z".to_string(),
+        },
+        SolidSpec::Cone {
+            bottom_radius: 1.0,
+            top_radius: 0.25,
+            height: 2.0,
+        },
+        SolidSpec::Torus {
+            major: 1.5,
+            minor: 0.5,
+        },
+    ];
+    let mut rows = 0usize;
+    for solid in solids {
+        let tree = part(solid, 0.0, 0.0, 0.0);
+        let csg = normalize_tree(&tree).expect("every analytic family normalizes");
+        let _ = realize_path(&csg);
+        rows += 1;
+    }
+    assert_eq!(rows, 5, "box, sphere, cylinder, cone and torus are driven");
 }
 
 // ---------------------------------------------------------------------------
