@@ -60,6 +60,10 @@ impl Mesh {
 /// meshed). Watertightness is the boundary's closed-manifold-orientation
 /// conjunction.
 pub(crate) fn tessellate_realized(realized: &Realized) -> Result<Mesh, Cause> {
+    if let Some(boundary) = realized.assembled() {
+        let (triangles, watertight) = assembled_mesh(boundary)?;
+        return Ok(Mesh::from_witness(triangles, watertight));
+    }
     match boundary_of(realized) {
         Some(boundary) => {
             let mut triangles = 0usize;
@@ -76,6 +80,24 @@ pub(crate) fn tessellate_realized(realized: &Realized) -> Result<Mesh, Cause> {
         }
         None => Err(crate::realize::not_built("R8-tessellate")),
     }
+}
+
+/// The triangle count and watertightness of the assembled R6 boundary carried
+/// by value (RZ-45). Every authored face is a simple loop fanned into
+/// `n - 2` triangles; the R6 producer's closed, manifold, oriented boundary is
+/// watertight.
+fn assembled_mesh(
+    boundary: &truck_shapeops::boolean::nary::LeafBoundary,
+) -> Result<(usize, bool), Cause> {
+    let mut triangles = 0usize;
+    for (index, face) in boundary.faces().iter().enumerate() {
+        let loop_len = face.loop_().len();
+        if loop_len < 3 {
+            return Err(unmeshable_face(index, index as u32));
+        }
+        triangles += loop_len - 2;
+    }
+    Ok((triangles, true))
 }
 
 /// The R8 postcondition: every face meshed; watertight edge sharing.

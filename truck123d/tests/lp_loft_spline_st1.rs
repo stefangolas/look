@@ -335,6 +335,7 @@ fn spline_section(scale: f64, z: f64) -> Vec<ProfileEdge> {
             .iter()
             .map(|p| [scale * p[0], scale * p[1], z])
             .collect(),
+        net: None,
     }]
 }
 

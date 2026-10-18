@@ -133,14 +133,15 @@ pub enum CarrierClass {
 /// One authored rational tensor-product patch: the control net the carrier
 /// evaluates, riding beside the polygon boundary as data (RZ-39).
 ///
-/// The net is a single clamped Bezier span so the certified carrier can restrict
-/// and enclose it exactly. `points` and `weights` are ordered
-/// `i + (degree_u + 1) * j` (the `u` index varies fastest); `loop_uv` records
-/// the parameter value of each loop vertex, in loop order, so the control net
-/// and the partition polygon name the same authored patch. The fields are
-/// private and [`RationalNet::from_parts`] is the producer-only constructor: a
-/// net whose degrees, knots, control net and parameterization mapping do not
-/// agree cannot be minted.
+/// The knot vectors may carry any number of clamped spans (RZ-45): the carrier
+/// evaluates the net span-wise as Bernstein pieces over its knot vector.
+/// `points` and `weights` are ordered `i + control_u * j` (the `u` index
+/// varies fastest, `control_u = knots_u.len() - degree_u - 1`); `loop_uv`
+/// records the parameter value of each loop vertex,
+/// in loop order, so the control net and the partition polygon name the same
+/// authored patch. The fields are private and [`RationalNet::from_parts`] is
+/// the producer-only constructor: a net whose degrees, knots, control net and
+/// parameterization mapping do not agree cannot be minted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RationalNet {
     degree_u: usize,
@@ -154,11 +155,16 @@ pub struct RationalNet {
 
 impl RationalNet {
     /// The producer-only constructor (R1's authored patch). Returns `None`
-    /// unless the net is a well-formed single-span rational Bezier patch:
-    /// the control/weight lists match `(degree_u + 1) * (degree_v + 1)`, the
-    /// knot vectors are clamped and non-decreasing, all coordinates are finite,
-    /// the weights are not identically zero, and every loop parameter is a
-    /// finite point of `[0, 1]^2`.
+    /// unless the net is a well-formed rational tensor-product B-spline patch:
+    /// the control/weight lists match the knot counts, every knot vector is
+    /// clamped and non-decreasing, all coordinates are finite, the weights are
+    /// not identically zero, and every loop parameter is a finite point of
+    /// `[0, 1]^2`.
+    ///
+    /// The knot vectors may carry any number of spans (RZ-45). A non-rational
+    /// curve is the rational form with all-ones weights: the denominator is the
+    /// constant one, so the homogeneous division degenerates exactly and no
+    /// separate non-rational type is needed.
     #[doc(hidden)]
     pub fn from_parts(
         degree_u: usize,
@@ -169,13 +175,13 @@ impl RationalNet {
         weights: Vec<f64>,
         loop_uv: Vec<[f64; 2]>,
     ) -> Option<Self> {
-        let expected = (degree_u + 1).checked_mul(degree_v + 1)?;
+        let control_u = control_count(&knots_u, degree_u)?;
+        let control_v = control_count(&knots_v, degree_v)?;
+        let expected = control_u.checked_mul(control_v)?;
         if points.len() != expected
             || weights.len() != expected
-            || knots_u.len() != expected_u_knots(degree_u)
-            || knots_v.len() != expected_u_knots(degree_v)
-            || !clamped_knots(&knots_u, degree_u)
-            || !clamped_knots(&knots_v, degree_v)
+            || !valid_knots(&knots_u, degree_u)
+            || !valid_knots(&knots_v, degree_v)
         {
             return None;
         }
@@ -222,7 +228,7 @@ impl RationalNet {
         &self.knots_v
     }
 
-    /// The control points, ordered `i + (degree_u + 1) * j`.
+    /// The control points, ordered `i + control_u * j`.
     pub fn points(&self) -> &[[f64; 3]] {
         &self.points
     }
@@ -252,21 +258,32 @@ impl RationalNet {
     }
 }
 
-/// The expected length of a clamped single-span knot vector of `degree`.
-fn expected_u_knots(degree: usize) -> usize {
-    (degree + 1) * 2
+/// The number of control points named by a knot vector of `degree`:
+/// `knots.len() - degree - 1`. `None` when the vector is too short for the
+/// degree.
+fn control_count(knots: &[f64], degree: usize) -> Option<usize> {
+    knots.len().checked_sub(degree + 1)
 }
 
-/// Whether `knots` is the clamped single-span vector of `degree`: `degree + 1`
-/// zeros, then `degree + 1` ones.
-fn clamped_knots(knots: &[f64], degree: usize) -> bool {
-    if knots.len() != expected_u_knots(degree) {
+/// Whether `knots` is a well-formed clamped B-spline knot vector of `degree`:
+/// finite, non-decreasing, at least `degree + 1` repeats at each end, and a
+/// non-empty parameter range.
+fn valid_knots(knots: &[f64], degree: usize) -> bool {
+    if knots.len() < 2 * (degree + 1) || knots.iter().any(|knot| !knot.is_finite()) {
         return false;
     }
-    knots.iter().enumerate().all(|(index, knot)| {
-        let expected = if index <= degree { 0.0 } else { 1.0 };
-        *knot == expected
-    })
+    if knots.windows(2).any(|pair| pair[0] > pair[1]) {
+        return false;
+    }
+    let low = knots[degree];
+    let high = knots[knots.len() - degree - 1];
+    if !(high > low) {
+        return false;
+    }
+    knots[..=degree].iter().all(|knot| *knot == low)
+        && knots[knots.len() - degree - 1..]
+            .iter()
+            .all(|knot| *knot == high)
 }
 
 /// One certified boundary face of a leaf: its outward-ordered vertex loop, the
@@ -1767,6 +1784,32 @@ mod tests {
         )
         .expect("a unit-weight bilinear net admits");
         assert_eq!(net.degrees(), (1, 1));
+        // RZ-45: a multi-span curve/row admits. Degree (1, 0) with three
+        // control points over two spans; all-ones weights are the exact
+        // non-rational form.
+        let multi = RationalNet::from_parts(
+            1,
+            0,
+            vec![0.0, 0.0, 0.5, 1.0, 1.0],
+            vec![0.0, 1.0],
+            vec![[0.0, 0.0, 0.0], [0.5, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            vec![1.0; 3],
+            vec![[0.0, 0.0]],
+        )
+        .expect("a multi-span unit-weight net admits");
+        assert_eq!(multi.degrees(), (1, 0));
+        assert_eq!(multi.knots_u(), &[0.0, 0.0, 0.5, 1.0, 1.0]);
+        // A non-clamped knot vector is refused (with a matching control count).
+        assert!(RationalNet::from_parts(
+            1,
+            0,
+            vec![0.0, 0.0, 1.0, 2.0],
+            vec![0.0, 1.0],
+            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            vec![1.0; 2],
+            vec![[0.0, 0.0]],
+        )
+        .is_none());
         // A non-clamped or wrong-length knot vector is refused.
         assert!(RationalNet::from_parts(
             1,

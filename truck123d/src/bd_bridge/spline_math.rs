@@ -266,7 +266,7 @@ pub(crate) fn check_profile_edges(profile: &[LatheEdge]) -> Result<(), Refusal> 
                     return Err(Refusal::Empty);
                 }
             }
-            LatheEdge::Spline { points } => {
+            LatheEdge::Spline { points, .. } => {
                 if points.len() < 2 {
                     return Err(Refusal::Empty);
                 }
@@ -310,7 +310,7 @@ fn lathe_profile_volume(profile: &[LatheEdge]) -> Result<f64, Refusal> {
                 let (x1, z1) = (b[0], b[1]);
                 sum += std::f64::consts::PI / 3.0 * (z1 - z0) * (x0 * x0 + x0 * x1 + x1 * x1);
             }
-            LatheEdge::Spline { points } => {
+            LatheEdge::Spline { points, .. } => {
                 sum += spline_edge_volume(points)?;
             }
         }
@@ -856,7 +856,7 @@ fn lathe_profile_extents(profile: &[LatheEdge]) -> Result<([f64; 2], [f64; 2]), 
                     z_max = z_max.max(p[1]);
                 }
             }
-            LatheEdge::Spline { points } => {
+            LatheEdge::Spline { points, .. } => {
                 let spans = spline_spans(points)?;
                 for span in &spans {
                     let r0 = span.r[0];
@@ -1475,7 +1475,7 @@ fn linear_spans(verts: &[[f64; 3]]) -> Vec<SpanPoly3> {
 pub(crate) fn profile_edge_endpoints(edge: &ProfileEdge) -> Option<([f64; 3], [f64; 3])> {
     match edge {
         ProfileEdge::Line { a, b } => Some((*a, *b)),
-        ProfileEdge::Spline { points } => Some((*points.first()?, *points.last()?)),
+        ProfileEdge::Spline { points, .. } => Some((*points.first()?, *points.last()?)),
         ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. } | ProfileEdge::Arc { .. } => None,
     }
 }
@@ -1487,8 +1487,9 @@ pub(crate) fn profile_edge_endpoints(edge: &ProfileEdge) -> Option<([f64; 3], [f
 fn reverse_profile_edge(edge: &ProfileEdge) -> ProfileEdge {
     match edge {
         ProfileEdge::Line { a, b } => ProfileEdge::Line { a: *b, b: *a },
-        ProfileEdge::Spline { points } => ProfileEdge::Spline {
+        ProfileEdge::Spline { points, net } => ProfileEdge::Spline {
             points: points.iter().rev().copied().collect(),
+            net: net.as_ref().map(crate::bd_bridge::SplineNet::reversed),
         },
         other => other.clone(),
     }
@@ -1592,7 +1593,7 @@ pub(crate) fn spline_loop_spans(profile: &[ProfileEdge]) -> Result<Vec<SpanPoly3
     // A single spline edge is the corpus's periodic outline carrier: the
     // section is a closed ring through its defining samples, closed on the
     // start vertex (the landed spline-profile extrude convention).
-    if let [ProfileEdge::Spline { points }] = profile {
+    if let [ProfileEdge::Spline { points, .. }] = profile {
         return closed_spline_spans(points);
     }
     if profile.iter().any(|edge| {
@@ -1624,7 +1625,7 @@ pub(crate) fn spline_loop_spans(profile: &[ProfileEdge]) -> Result<Vec<SpanPoly3
                     z: [a[2], b[2] - a[2], 0.0, 0.0],
                 });
             }
-            ProfileEdge::Spline { points } => {
+            ProfileEdge::Spline { points, .. } => {
                 if points.len() < 2 {
                     return Err(Refusal::Empty);
                 }
@@ -3011,7 +3012,7 @@ fn curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
 /// decomposition refuses the named `RationalProfileSpline` case.
 fn spline_curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
     for edge in profile {
-        if let ProfileEdge::Spline { points } = edge {
+        if let ProfileEdge::Spline { points, .. } = edge {
             if profile_spline_guard(points, None).is_err() {
                 return Err(envelope_refuse!(
                     Refusal::UnsupportedEnvelope(EnvelopeCase::NonCanonicalCarrier),
@@ -3039,7 +3040,7 @@ fn spline_curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
                 scale = scale.max(a[0].abs()).max(a[1].abs()).max(a[2].abs());
                 scale = scale.max(b[0].abs()).max(b[1].abs()).max(b[2].abs());
             }
-            ProfileEdge::Spline { points } => {
+            ProfileEdge::Spline { points, .. } => {
                 for q in points {
                     scale = scale.max(q[0].abs()).max(q[1].abs()).max(q[2].abs());
                 }
@@ -3066,7 +3067,7 @@ fn spline_curved_loop(profile: &[ProfileEdge]) -> Result<ProfileLoop, Refusal> {
                 planar(*a)?;
                 planar(*b)?;
             }
-            ProfileEdge::Spline { points } => {
+            ProfileEdge::Spline { points, .. } => {
                 for q in points {
                     planar(*q)?;
                 }
@@ -4895,8 +4896,11 @@ fn reflect_profile_edge(edge: &ProfileEdge, axis: &str) -> ProfileEdge {
             a: reflect_point3(*a, axis),
             b: reflect_point3(*b, axis),
         },
-        ProfileEdge::Spline { points } => ProfileEdge::Spline {
+        ProfileEdge::Spline { points, net } => ProfileEdge::Spline {
             points: points.iter().map(|p| reflect_point3(*p, axis)).collect(),
+            net: net
+                .as_ref()
+                .map(|net| net.map_points(|p| reflect_point3(p, axis))),
         },
         ProfileEdge::Circle {
             center,
@@ -4965,8 +4969,9 @@ fn reflect_lathe_edge(edge: &LatheEdge) -> LatheEdge {
             a: reflect(*a),
             b: reflect(*b),
         },
-        LatheEdge::Spline { points } => LatheEdge::Spline {
+        LatheEdge::Spline { points, net } => LatheEdge::Spline {
             points: points.iter().map(|p| reflect(*p)).collect(),
+            net: net.clone(),
         },
     }
 }

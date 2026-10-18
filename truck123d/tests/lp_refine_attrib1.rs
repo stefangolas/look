@@ -119,6 +119,7 @@ fn square(z0: f64) -> Vec<ProfileEdge> {
 fn spline_section(z: f64, s: f64) -> Vec<ProfileEdge> {
     vec![ProfileEdge::Spline {
         points: vec![[0.0, z, 0.0], [s, z, 0.0], [s, z, s], [0.0, z, s]],
+        net: None,
     }]
 }
 
@@ -345,6 +346,7 @@ fn spline_mono_tub_class_is_admitted_exactly() {
             [0.0, 5.0, 2.0],
             [0.0, 5.0, 1.0],
         ],
+        net: None,
     }];
     let stack = vec![spline_section(0.0, 2.0), fine];
     let refined = loft_refined_segments(&stack).expect("the unequal spline stack refines");

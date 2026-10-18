@@ -1111,6 +1111,7 @@ pub(crate) fn trim_prism_ring(
         }
         return Ok(vec![ProfileEdge::Spline {
             points: trim_curve.to_vec(),
+            net: None,
         }]);
     }
     mixed_trim_prism_ring(profile, trim_curve)
@@ -1205,6 +1206,7 @@ fn mixed_trim_prism_ring(
             if i > run_start {
                 ring.push(ProfileEdge::Spline {
                     points: points[run_start..=i].to_vec(),
+                    net: None,
                 });
             }
             ring.push(profile[index].clone());
@@ -1221,6 +1223,7 @@ fn mixed_trim_prism_ring(
             // line edges are chained by `orient_profile_ring`.
             ring.push(ProfileEdge::Spline {
                 points: points[run_start..=i].to_vec(),
+                net: None,
             });
             run_start = i + 1;
         }
@@ -1228,6 +1231,7 @@ fn mixed_trim_prism_ring(
     if points.len() - 1 > run_start {
         ring.push(ProfileEdge::Spline {
             points: points[run_start..].to_vec(),
+            net: None,
         });
     }
     for (index, edge) in profile.iter().enumerate() {
@@ -1792,7 +1796,7 @@ fn profile_ring(profile: &[LatheEdge]) -> Result<Vec<[f64; 2]>, Refusal> {
                 push_ring_point(&mut ring, *a);
                 push_ring_point(&mut ring, *b);
             }
-            LatheEdge::Spline { points } => {
+            LatheEdge::Spline { points, .. } => {
                 for sample in spline_ring_samples(points)? {
                     push_ring_point(&mut ring, sample);
                 }

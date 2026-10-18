@@ -581,6 +581,7 @@ fn unmatched_section_structures_refuse_typed() {
     // with a spline station still refuses (no common substation).
     let spline = vec![ProfileEdge::Spline {
         points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+        net: None,
     }];
     assert_eq!(
         loft_structure_mismatch(&[spline.clone(), spline.clone()]),

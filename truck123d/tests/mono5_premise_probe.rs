@@ -101,6 +101,7 @@ fn lens_section(z: f64, scale: f64, cx: f64, cy: f64) -> Vec<ProfileEdge> {
             let outward = [mid[0] + 0.15 * dx / len, mid[1] + 0.15 * dy / len];
             ProfileEdge::Spline {
                 points: vec![point(a), point(outward), point(b)],
+                net: None,
             }
         })
         .collect()

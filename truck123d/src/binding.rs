@@ -982,7 +982,7 @@ fn gather_points(profile: &[ProfileEdge], trim: &[[f64; 3]]) -> Vec<[f64; 3]> {
                 out.push(*a);
                 out.push(*b);
             }
-            ProfileEdge::Spline { points } => out.extend(points.iter().copied()),
+            ProfileEdge::Spline { points, .. } => out.extend(points.iter().copied()),
             // A conic/arc section is not a point-list carrier; the trim-extrude
             // constructor's point fit does not consume it.
             ProfileEdge::Circle { .. } | ProfileEdge::Ellipse { .. } | ProfileEdge::Arc { .. } => {}

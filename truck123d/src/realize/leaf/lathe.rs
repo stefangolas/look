@@ -198,7 +198,7 @@ fn contour(edges: &[LatheEdge]) -> Result<(Vec<(f64, f64)>, Vec<EdgeGeom>), Caus
                     geoms.push(EdgeGeom::Line);
                 }
             }
-            LatheEdge::Spline { points } => {
+            LatheEdge::Spline { points, .. } => {
                 for p in points {
                     let before = pts.len();
                     push(&mut pts, (p[0], p[1]));
