@@ -1,0 +1,207 @@
+{
+  "id": "SURVEY-SEAM-EVIDENCE",
+  "events_total": 402,
+  "deduped": 156,
+  "classes": {
+    "COMPOSITION": 12,
+    "COMPUTATION": 44,
+    "ENVIRONMENTAL": 42,
+    "PROCESS": 58
+  },
+  "composition_events": [
+    {
+      "id": "emit-ships-uncut-operand",
+      "source": "results",
+      "what_failed": "The Boolean arm of the door's mesh walk fell back to meshing the raw operand 'boolean.a' after a consult-only dispatch_boolean: the operand stitcher and realization producers had zero production callers, so export shipped the uncut skin.",
+      "boundary": {
+        "stage_a": "append_node_mesh",
+        "stage_b": "boolean_op_stitched",
+        "crossing": "StitchedSolid"
+      },
+      "map_link_today": "C2-emit-rows",
+      "post": "a boolean row emits its realized result; a refusal propagates typed",
+      "post_covers": "COVERED",
+      "proposed": "NONE",
+      "confidence": "high"
+    },
+    {
+      "id": "fuse-ignores-cut-result",
+      "source": "state",
+      "what_failed": "Mono's grouped fuse produced a no-op / 'a survival-cell body is buried inside the tub' result, the signature of the fuse not consuming the cut's realized result as its base operand (the leading, unverified hypothesis of BO-070-RUN1; acceptance test of BO-072).",
+      "boundary": {
+        "stage_a": "realize_boolean_node",
+        "stage_b": "boolean_op",
+        "crossing": "Solid"
+      },
+      "map_link_today": "L8-fuse-on-trimmed",
+      "post": "the 16-tool fuse and the hoop group construct; _fuse_proud's tripwire passes",
+      "post_covers": "NOT-COVERED",
+      "proposed": "POST-WIDEN L8-fuse-on-trimmed: the grouped fuse's base operand is the cut's realized Solid, not the raw operand",
+      "confidence": "low"
+    },
+    {
+      "id": "refusal-kind-collapse",
+      "source": "ledger",
+      "what_failed": "Seven distinct funnel-stage failures collapsed onto the generic NonCanonicalCarrier / deviation_uncertified / E_UNSUPPORTED_ENVELOPE label at the funnel-to-door mapping, so the refusal payload named the wrong stage for months; the stage-honest mapping (preserve the BooleanVolumeRefusal kind) had to be added, and the kappa display was a hardcoded Budget::new(0,0,0).",
+      "boundary": {
+        "stage_a": "pair_projection_census_body",
+        "stage_b": "boolean_volume_refusal_to_refusal",
+        "crossing": "BooleanVolumeRefusal"
+      },
+      "map_link_today": "NONE",
+      "post": null,
+      "post_covers": "NO-LINK",
+      "proposed": "NEW-LINK pair_projection_census_body -> boolean_volume_refusal_to_refusal: the mapped Refusal preserves the originating BooleanVolumeRefusal kind and stage (refusal-vocabulary change)",
+      "confidence": "high"
+    },
+    {
+      "id": "census-verdict-fails-open",
+      "source": "state",
+      "what_failed": "With no operand hashes the census driver's not_built_check returned match:None and the verdict fell through to 'constructed', so rows whose boolean never ran were recorded as passes (all 7 SWEEP-WIRED constructed rows had operands:[]).",
+      "boundary": {
+        "stage_a": "write_tree_stl",
+        "stage_b": "tree_facts",
+        "crossing": "ResultFacts"
+      },
+      "map_link_today": "NONE",
+      "post": null,
+      "post_covers": "NO-LINK",
+      "proposed": "NONE",
+      "confidence": "high"
+    },
+    {
+      "id": "certified-path-unreachable-from-door",
+      "source": "results",
+      "what_failed": "The certified boolean dispatch (binding::boolean_dispatch -> certify_transverse_pair) and its solver registration are unreachable from the bridge/door path (routing gaps RG-1..RG-4); the boolean product is never computed and only the base operand is measured, and no F1 row reaches a boolean at all (the ADM-004 admission state is door-unreachable behind the authoring surface).",
+      "boundary": {
+        "stage_a": "boolean_dispatch",
+        "stage_b": "certify_transverse_pair",
+        "crossing": "BooleanRow"
+      },
+      "map_link_today": "R1-route",
+      "post": "the production boolean dispatch reaches the carrier router; refusals stay typed",
+      "post_covers": "NOT-COVERED",
+      "proposed": "POST-WIDEN R1-route: the door's BooleanNode dispatch reaches the certified pair evaluation, not the base operand's mesh",
+      "confidence": "high"
+    },
+    {
+      "id": "zero-consumer-producers",
+      "source": "state",
+      "what_failed": "Whole landed stages were islands with zero production callers: the door meshed SolidSpec directly (no B-rep operand), the contact/trim/classify stages existed but were never called, the CoverageFrontier recorder had no consumer until BC-077, the A12 Rolle ladder / MONO-5 ray classify / canonical_boolean_with_policy were allow(dead_code) with no consumer, and CT-404/405/406 landed without being wired into boolean admission.",
+      "boundary": {
+        "stage_a": "tree_mesh",
+        "stage_b": "classify_point",
+        "crossing": "VolumeRow"
+      },
+      "map_link_today": "NONE",
+      "post": null,
+      "post_covers": "NO-LINK",
+      "proposed": "NEW-LINK tree_mesh -> classify_point: the emit walk consults the certified membership classification for a realized Boolean node",
+      "confidence": "high"
+    },
+    {
+      "id": "node-variant-arm-missing",
+      "source": "ledger",
+      "what_failed": "TreeNode::Fillet crossed the node-dispatch boundary unhandled: node_box_patches had no Fillet arm (E0004 at merged HEAD) and a MONO-9 merge dropped the adjacent Fillet refusal arm from node_carrier_class, so a variant the other side emits was not accepted at the handoff.",
+      "boundary": {
+        "stage_a": "node_carrier_class",
+        "stage_b": "node_box_patches",
+        "crossing": "TreeNode"
+      },
+      "map_link_today": "C2-emit-rows",
+      "post": "a boolean row emits its realized result; a refusal propagates typed",
+      "post_covers": "NOT-COVERED",
+      "proposed": "POST-WIDEN C2-emit-rows: every TreeNode variant (including Fillet) dispatches or refuses typed at the node handoff",
+      "confidence": "high"
+    },
+    {
+      "id": "placement-field-seam",
+      "source": "ledger",
+      "what_failed": "A four-way wave's branches predated the landed Boolean-level placement field, so the three mesh/payload Boolean arms disagreed on the field at the handoff (E0063); the record calls it 'the one-field seam class, again'.",
+      "boundary": {
+        "stage_a": "append_node_mesh",
+        "stage_b": "TreeNode",
+        "crossing": "placement"
+      },
+      "map_link_today": "C2-emit-rows",
+      "post": "a boolean row emits its realized result; a refusal propagates typed",
+      "post_covers": "NOT-COVERED",
+      "proposed": "POST-WIDEN C2-emit-rows: the node payload crossing the emit dispatch carries and consumes every landed field",
+      "confidence": "medium"
+    },
+    {
+      "id": "carrier-addressed-ssi-entry-gap",
+      "source": "ledger",
+      "what_failed": "BC-030 attempt 2: the frozen SSI seam trait takes &SplineFaceCarrier but no public carrier-addressed pair-trace entry existed (the tracer is generic over CharacteristicPair), so the boundary had no implementable entry until trace_patch_pair was exposed with patch_from_nets conversion.",
+      "boundary": {
+        "stage_a": "sweep_contact_events",
+        "stage_b": "trace_patch_pair",
+        "crossing": "SplineFaceCarrier"
+      },
+      "map_link_today": "R2-ssi",
+      "post": "the backend converts carriers via patch_from_nets and delegates to the carrier-addressed pair-trace entry",
+      "post_covers": "COVERED",
+      "proposed": "NONE",
+      "confidence": "high"
+    },
+    {
+      "id": "typed-refusal-swallowed-at-client",
+      "source": "results",
+      "what_failed": "Typed refusals were lost at client / boundary catch-alls: the door's client guard is typed:false (BO-070-RUN1), the dry-trace SkipMarker silently swallowed the kernel refusal until BC-105, and surfaces.is_valid_shape swallowed the floor-loft refusal so every trial loft was rejected (TTC-RECENSUS-F1-R2).",
+      "boundary": {
+        "stage_a": "boolean_op",
+        "stage_b": "bd_facts",
+        "crossing": "Refusal"
+      },
+      "map_link_today": "L2-boolean",
+      "post": "a Solid is returned, or a typed refusal naming the stage and face pair",
+      "post_covers": "NOT-COVERED",
+      "proposed": "NEW-LINK boolean_op -> bd_facts: a refusal from the boolean core is marshalled typed at the door with typed:true (refusal-vocabulary change)",
+      "confidence": "medium"
+    },
+    {
+      "id": "event-signal-dropped-at-assemble",
+      "source": "results",
+      "what_failed": "The splitter's event-collection pass emits EndpointTouch Point records that the assemble pass drops (a ContactEventKind filter), so the certified vertex-touch clipping points are unreachable at the splitter (RW-DIVIDE-NESTING, RW-VERTEX-CLIP).",
+      "boundary": {
+        "stage_a": "split_fragments",
+        "stage_b": "decide_and_assemble",
+        "crossing": "ContactEventKind::EndpointTouch"
+      },
+      "map_link_today": "NONE",
+      "post": null,
+      "post_covers": "NO-LINK",
+      "proposed": "NEW-LINK split_fragments -> decide_and_assemble: EndpointTouch contact events cross the split/assemble handoff (representation change)",
+      "confidence": "medium"
+    },
+    {
+      "id": "crate-seam-type-cycle",
+      "source": "ledger",
+      "what_failed": "SplineFaceCarrier/Periodicity first lived in truck-evidence, creating a dependency cycle (evidence depends on geometry; geometry cannot name evidence types), so the carrier type crossing the lift/contact seam had to be moved to truck-geometry (BC-020 caught it; BC-SHIM-1B fixed it).",
+      "boundary": {
+        "stage_a": "dispatch_spline_spline_ssi",
+        "stage_b": "recognize_spline_surface",
+        "crossing": "SplineFaceCarrier"
+      },
+      "map_link_today": "L3a-lift",
+      "post": "every spline face of both operands lifts to a carrier",
+      "post_covers": "NOT-COVERED",
+      "proposed": "NONE",
+      "confidence": "medium"
+    }
+  ],
+  "adjudication_notes": {
+    "sources_read": [
+      "loop/LEDGER.jsonl (586 rows; note/fault/fault_note/worker_verdict fields)",
+      "loop/results/*.json (782 files; status/verdict/refusal_*/deviations/stop_conditions/notes; artifacts with no failure content skipped, the >1MB census dumps sampled for keyword hits)",
+      "loop/STATE.md and loop/STATE_2026-10-10_archive.md (harness traps and findings lists)",
+      "loop/packets/*.md only as tiebreakers"
+    ],
+    "event_unit": "one incident = one root cause; re-runs of the same cause (repeated verify runs, repeated disk/OOM stalls, repeated skipped-commit occurrences of the same packet) are deduped. events_total counts raw recorded failure mentions (verify-run failures, per-packet faults, per-run stall reports); deduped is the root-cause count.",
+    "composition_scope": "The 12 rows are the distinct boundary classes; several pool multiple incidents (e.g. zero-consumer-producers covers the whole island family, typed-refusal-swallowed covers door + SkipMarker + is_valid_shape). The COMPOSITION class count is the number of distinct root-cause incidents I could attribute to a stage boundary; the 12 rows enumerate them.",
+    "coverage_finding": "2 of the 12 boundaries are covered by a current link post (C2-emit-rows, R2-ssi) and 1 more (census-verdict-fails-open) is covered by the row-census map's outcome predicate rather than a link; the other 9 have no covering post. The map actually recalled 3 of 28 links from composition failures; the corpus yields 12 distinct composition boundaries and many more incidents.",
+    "confidence_caveat": "fuse-ignores-cut-result is a recorded leading hypothesis (BO-070-RUN1), not a proven root cause, and is marked low. crate-seam-type-cycle is a crate-boundary type-home issue rather than a pipeline-stage seam; it is a composition-class failure by the packet's definition but its 'NEW-LINK' proposal fails the section-4 constitutive tests beyond 'it failed', so it is proposed NONE.",
+    "symbol_audit": "Every stage_a/stage_b name was verified with 'git grep \"fn <name>\"' in the worktree (append_node_mesh, boolean_op_stitched, realize_boolean_node, boolean_op, pair_projection_census_body, boolean_volume_refusal_to_refusal, write_tree_stl, tree_facts, boolean_dispatch, certify_transverse_pair, tree_mesh, classify_point, node_carrier_class, node_box_patches, TreeNode, sweep_contact_events, trace_patch_pair, bd_facts, split_fragments, decide_and_assemble, dispatch_spline_spline_ssi, recognize_spline_surface all resolve)."
+  },
+  "summary": "Classifying the full corpus (~402 raw incidents, 156 deduped root causes) yields 12 distinct composition-class boundary failures -- four times the 3-of-28 link coverage the maps captured from memory -- plus a long tail of composition incidents (islands, swallowed refusals) that share those boundaries. Only two linked boundaries are covered today (C2-emit-rows realized-result/refusal dispatch and R2-ssi carrier-addressed trace) and one more is covered only by the row-census outcome predicate (a missing counter makes the verdict unverified, never a pass), while refusal-kind collapse at the funnel-to-door mapping, the certified-path-unreachable-from-door route, node-variant dispatch arms, and client-side refusal swallowing have no covering post. Computation (44), environmental (42) and process (58) dominate by count, but the composition failures are exactly where the map's post predicates are thinner than observed reality. The memory-salience hypothesis is supported: the corpus materially exceeds 3 composition boundaries, so the maps need amendment."
+}
