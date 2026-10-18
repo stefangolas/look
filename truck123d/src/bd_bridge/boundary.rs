@@ -910,7 +910,9 @@ pub(crate) fn extract_local_patches(
                 provenance: Vec::new(),
             })
         }
-        SolidSpec::Loft { sections, closed } => {
+        SolidSpec::Loft {
+            sections, closed, ..
+        } => {
             let has_conic = sections.iter().flatten().any(|edge| {
                 matches!(
                     edge,
@@ -1032,6 +1034,7 @@ pub(crate) fn extract_local_patches(
             extract_local_patches(&SolidSpec::Loft {
                 sections,
                 closed: false,
+                reconcile: true,
             })
         }
         // FHC-B-PLANAR-REGION-BOOLEAN: the extruded-section prism carrier.
@@ -1048,6 +1051,7 @@ pub(crate) fn extract_local_patches(
             Some(sections) => extract_local_patches(&SolidSpec::Loft {
                 sections,
                 closed: false,
+                reconcile: true,
             }),
             // BO-065 (`L-prism-conic`): a line+conic ring is outside the
             // polynomial span vocabulary, so the exact-span arm refuses at the

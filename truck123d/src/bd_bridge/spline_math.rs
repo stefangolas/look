@@ -147,7 +147,9 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             .map(|facts| facts.volume)
             .map_err(trim_binding_error_to_refusal)
         }
-        SolidSpec::Loft { sections, closed } => {
+        SolidSpec::Loft {
+            sections, closed, ..
+        } => {
             // LP-TUBESHELL-READ-1: the tube-shell attribution seam (facts path).
             emit_tube_shell_diag(sections, None);
             // The landed analytic ruled arm stays the fast path for the class
@@ -5105,7 +5107,11 @@ pub(crate) fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, 
                 ""
             ));
         }
-        SolidSpec::Loft { sections, closed } => SolidSpec::Loft {
+        SolidSpec::Loft {
+            sections,
+            closed,
+            reconcile,
+        } => SolidSpec::Loft {
             sections: sections
                 .iter()
                 .map(|section| {
@@ -5116,6 +5122,7 @@ pub(crate) fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, 
                 })
                 .collect(),
             closed: *closed,
+            reconcile: *reconcile,
         },
         SolidSpec::Member {
             profile,

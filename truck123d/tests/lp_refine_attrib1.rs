@@ -128,6 +128,7 @@ fn spline_loft_solid(sections: Vec<Vec<ProfileEdge>>) -> TreeNode {
             solid: SolidSpec::Loft {
                 sections,
                 closed: false,
+                reconcile: true,
             },
             x: 0.0,
             y: 0.0,

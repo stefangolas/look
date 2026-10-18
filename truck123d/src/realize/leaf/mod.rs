@@ -37,6 +37,7 @@ mod lathe;
 mod loft;
 mod member;
 mod prism;
+mod reconcile;
 
 pub use truck_shapeops::boolean::nary::LeafSolid;
 use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary, RationalNet};
@@ -82,6 +83,33 @@ pub(crate) struct Face {
     pub(crate) loop_: Vec<HalfEdge>,
 }
 
+/// One split of a recorded profile run (RZ-37): the original run's index and
+/// the parameter at which the run is divided. The split is a REFERENCED
+/// parameter, never a materialized control point: the recorded run plus this
+/// parameter is the complete authored identity of the refinement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SplitParameter {
+    /// The recorded run index (edge order within the station).
+    pub(crate) run: usize,
+    /// The run-local parameter in `(0, 1)`, measured by the pre-registered
+    /// parameter rule (polar angle for star-shaped closed sections, arc length
+    /// otherwise).
+    pub(crate) t: f64,
+}
+
+/// The recorded correspondence choices of one station (RZ-37): the cyclic
+/// seam-origin shift and every referenced insertion. These are authored
+/// identity data, not a second copy of the curve.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CorrespondenceRecord {
+    /// The station index (station 0 is the reference and never shifts).
+    pub(crate) station: usize,
+    /// The chosen dense-point shift relative to the predecessor station.
+    pub(crate) shift: usize,
+    /// Every referenced run split applied to this station, in application order.
+    pub(crate) insertions: Vec<SplitParameter>,
+}
+
 /// The authored boundary representation of one leaf. Vertices, edges and faces
 /// are stored once; faces reference edges by index, so two faces that share an
 /// edge share the SAME edge object (D7 identity).
@@ -99,6 +127,9 @@ pub(crate) struct AuthoredK {
     next_face: u32,
     station_reversals: Vec<bool>,
     run_reversals: Vec<bool>,
+    reconcile: bool,
+    reconciliation_fired: bool,
+    correspondence: Vec<CorrespondenceRecord>,
 }
 
 impl AuthoredK {
@@ -152,6 +183,40 @@ impl AuthoredK {
     #[cfg(test)]
     pub(crate) fn run_reversals(&self) -> &[bool] {
         &self.run_reversals
+    }
+
+    /// Records the RZ-37 compatibility flag and whether reconciliation actually
+    /// fired. `reconcile = false` is the author-declaration path: seams are
+    /// honored verbatim and no correspondence record is authored.
+    pub(crate) fn record_reconciliation(&mut self, reconcile: bool, fired: bool) {
+        self.reconcile = reconcile;
+        self.reconciliation_fired = fired;
+    }
+
+    /// Records one station's chosen seam shift and referenced insertions.
+    pub(crate) fn record_correspondence(&mut self, record: CorrespondenceRecord) {
+        self.correspondence.push(record);
+    }
+
+    /// The recorded compatibility flag (RZ-37).
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn reconcile_flag(&self) -> bool {
+        self.reconcile
+    }
+
+    /// Whether RZ-37 reconciliation changed the authored correspondence.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn reconciliation_fired(&self) -> bool {
+        self.reconciliation_fired
+    }
+
+    /// The recorded correspondence choices, in station order.
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub(crate) fn correspondence(&self) -> &[CorrespondenceRecord] {
+        &self.correspondence
     }
 
     /// Adds a face from a vertex-index loop and the carrier class of each loop
@@ -260,6 +325,8 @@ impl AuthoredK {
         self.station_reversals
             .extend_from_slice(&other.station_reversals);
         self.run_reversals.extend_from_slice(&other.run_reversals);
+        self.correspondence.extend_from_slice(&other.correspondence);
+        self.reconciliation_fired |= other.reconciliation_fired;
     }
 
     /// The authored Euler characteristic `V - E + F`.
@@ -475,6 +542,31 @@ impl AuthoredK {
                         for b in coordinate.to_bits().to_le_bytes() {
                             byte(&mut h, b);
                         }
+                    }
+                }
+            }
+        }
+        // RZ-37: reconciliation records are identity only when a shift,
+        // insertion or run reordering actually fired. A zero-fire row (and the
+        // `reconcile = false` verbatim path) keeps its pre-RZ-37 digest.
+        if self.reconciliation_fired {
+            byte(&mut h, 1);
+            for record in &self.correspondence {
+                for b in record.station.to_le_bytes() {
+                    byte(&mut h, b);
+                }
+                for b in record.shift.to_le_bytes() {
+                    byte(&mut h, b);
+                }
+                for b in record.insertions.len().to_le_bytes() {
+                    byte(&mut h, b);
+                }
+                for split in &record.insertions {
+                    for b in split.run.to_le_bytes() {
+                        byte(&mut h, b);
+                    }
+                    for b in split.t.to_bits().to_le_bytes() {
+                        byte(&mut h, b);
                     }
                 }
             }
@@ -1213,8 +1305,8 @@ fn disprove(kind: RefusalKind, detail: &str) -> ClaimVerdict<(), Violation, Reas
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bd_bridge::SolidSpec;
-    use crate::csg::Placement;
+    use crate::bd_bridge::{ProfileEdge, SolidSpec};
+    use crate::csg::{Placement, Recipe};
 
     // `Placement`'s constructor is producer-only (G3), so tests reach the
     // recorded serde form the same way a normalized tree does.
@@ -1314,5 +1406,149 @@ mod tests {
         }
         // The compatibility door never invents a triangulation either.
         assert!(earclip(&bowtie).is_empty());
+    }
+
+    // RZ-37 reconciliation witnesses. These live here (not in `loft.rs`) so
+    // the loft source stays under the G9 file cap while the tests still drive
+    // the real recipe-to-K authoring door.
+    fn square(z: f64, side: f64) -> Vec<ProfileEdge> {
+        let h = side * 0.5;
+        vec![
+            ProfileEdge::Line {
+                a: [-h, -h, z],
+                b: [h, -h, z],
+            },
+            ProfileEdge::Line {
+                a: [h, -h, z],
+                b: [h, h, z],
+            },
+            ProfileEdge::Line {
+                a: [h, h, z],
+                b: [-h, h, z],
+            },
+            ProfileEdge::Line {
+                a: [-h, h, z],
+                b: [-h, -h, z],
+            },
+        ]
+    }
+
+    fn split_square(z: f64, side: f64) -> Vec<ProfileEdge> {
+        let h = side * 0.5;
+        vec![
+            ProfileEdge::Line {
+                a: [-h, -h, z],
+                b: [0.0, -h, z],
+            },
+            ProfileEdge::Line {
+                a: [0.0, -h, z],
+                b: [h, -h, z],
+            },
+            ProfileEdge::Line {
+                a: [h, -h, z],
+                b: [h, h, z],
+            },
+            ProfileEdge::Line {
+                a: [h, h, z],
+                b: [-h, h, z],
+            },
+            ProfileEdge::Line {
+                a: [-h, h, z],
+                b: [-h, -h, z],
+            },
+        ]
+    }
+
+    fn spec_sections(spec: &SolidSpec) -> Vec<Vec<ProfileEdge>> {
+        match spec {
+            SolidSpec::Loft { sections, .. } => sections.clone(),
+            _ => panic!("the fixture is a loft"),
+        }
+    }
+
+    #[test]
+    fn an_edge_count_mismatch_is_refined_by_a_referenced_split() {
+        let spec = SolidSpec::Loft {
+            sections: vec![square(0.0, 2.0), split_square(1.0, 2.0)],
+            closed: false,
+            reconcile: true,
+        };
+        let built = super::loft::build(&spec).expect("the edge-count mismatch is refined");
+        assert!(built.k.validate().is_ok());
+        assert_eq!(built.k.vertices.len(), 10, "five dense points per station");
+        assert!(built.k.reconciliation_fired());
+        let correspondence = built.k.correspondence();
+        assert_eq!(correspondence.len(), 2);
+        assert_eq!(correspondence[1].shift, 0);
+        let insertions = &correspondence[0].insertions;
+        assert_eq!(
+            insertions.len(),
+            1,
+            "one referenced split equalizes the runs"
+        );
+        let split = insertions[0];
+        assert_eq!(split.run, 0, "the split names the original recorded run");
+        assert!(split.t > 0.0 && split.t < 1.0);
+        assert_eq!(built.k.vertices[1], [0.0, -1.0, 0.0]);
+        assert_eq!(built.k.vertices[2], [1.0, -1.0, 0.0]);
+        let again = super::loft::build(&spec).expect("the second run builds");
+        assert_eq!(again.k.digest(), built.k.digest());
+        assert_eq!(again.k.correspondence(), built.k.correspondence());
+    }
+
+    #[test]
+    fn reconcile_false_honors_the_declared_seams_verbatim() {
+        let first = square(0.0, 2.0);
+        let second = square(1.0, 2.0);
+        let mut rotated = second[1..].to_vec();
+        rotated.push(second[0].clone());
+        let spec = SolidSpec::Loft {
+            sections: vec![first, rotated],
+            closed: false,
+            reconcile: false,
+        };
+        let built = super::loft::build(&spec).expect("the verbatim path builds");
+        assert!(!built.k.reconcile_flag());
+        assert!(!built.k.reconciliation_fired());
+        assert!(built.k.correspondence().is_empty());
+        assert!(built.k.validate().is_ok());
+        let again = super::loft::build(&spec).expect("the second verbatim run builds");
+        assert_eq!(again.k.digest(), built.k.digest());
+        let reconciled_spec = SolidSpec::Loft {
+            sections: spec_sections(&spec),
+            closed: false,
+            reconcile: true,
+        };
+        let reconciled =
+            super::loft::build(&reconciled_spec).expect("the reconciled build succeeds");
+        assert_ne!(built.k.digest(), reconciled.k.digest());
+    }
+
+    #[test]
+    fn a_cyclic_seam_origin_is_reconciled_and_recorded() {
+        let first = square(0.0, 2.0);
+        let second = square(1.0, 2.0);
+        let mut rotated = second[1..].to_vec();
+        rotated.push(second[0].clone());
+        let spec = SolidSpec::Loft {
+            sections: vec![first, rotated],
+            closed: false,
+            reconcile: true,
+        };
+        let built = super::loft::build(&spec).expect("a recorded seam shift reconciles");
+        assert!(built.k.validate().is_ok());
+        assert!(built.k.reconciliation_fired());
+        let correspondence = built.k.correspondence();
+        assert_eq!(correspondence.len(), 2);
+        assert_eq!(correspondence[0].shift, 0);
+        assert_eq!(correspondence[1].shift, 3);
+        assert!(correspondence[1].insertions.is_empty());
+        let recipe = Recipe::Solid(spec.clone());
+        let leaf = build_leaf(&recipe, &identity()).expect("the reconciled leaf builds");
+        let verdict = check_leaf(&leaf, (&recipe, &identity()));
+        assert!(matches!(verdict, ClaimVerdict::Proven(())), "{verdict:?}");
+        let again = super::loft::build(&spec).expect("the second run builds");
+        assert_eq!(again.k.digest(), built.k.digest());
+        assert_eq!(again.k.correspondence(), built.k.correspondence());
     }
 }

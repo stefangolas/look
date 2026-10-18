@@ -88,6 +88,7 @@ mod tests {
         let loft = normalize_tree(&part(SolidSpec::Loft {
             sections: Vec::new(),
             closed: false,
+            reconcile: true,
         }))
         .expect("a loft part normalizes structurally");
         assert_eq!(

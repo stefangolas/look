@@ -150,6 +150,7 @@ fn straight_loft(n: usize, z0: f64, dz: f64, x0: f64, y0: f64, s: f64) -> SolidS
     SolidSpec::Loft {
         sections,
         closed: false,
+        reconcile: true,
     }
 }
 

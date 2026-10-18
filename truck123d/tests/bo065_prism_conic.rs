@@ -262,6 +262,7 @@ fn plain_polygon_prism_takes_the_exact_path() {
     let loft = SolidSpec::Loft {
         sections: vec![square(0.0, 1.0), square(amount, 1.0)],
         closed: false,
+        reconcile: true,
     };
     let loft_rows = rows_of(&loft);
     assert_eq!(

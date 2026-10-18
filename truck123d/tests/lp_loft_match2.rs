@@ -202,6 +202,7 @@ fn rounded_loft_solid(sections: Vec<Vec<ProfileEdge>>) -> bd_bridge::TreeNode {
             solid: bd_bridge::SolidSpec::Loft {
                 sections,
                 closed: false,
+                reconcile: true,
             },
             x: 0.0,
             y: 0.0,

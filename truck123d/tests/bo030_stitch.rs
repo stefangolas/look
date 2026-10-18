@@ -107,6 +107,7 @@ fn two_section_loft_stitches_closed() {
     let stitched = stitch_solid_spec(&SolidSpec::Loft {
         sections,
         closed: false,
+        reconcile: true,
     })
     .expect("the two-section loft stitches");
     assert_eq!(stitched.solid.boundaries().len(), 1, "one shell");
@@ -133,6 +134,7 @@ fn orientation_derivation_flips_when_a_section_winding_inverts() {
     let normal = stitch_solid_spec(&SolidSpec::Loft {
         sections: straight,
         closed: false,
+        reconcile: true,
     })
     .expect("the upright loft stitches");
 
@@ -142,6 +144,7 @@ fn orientation_derivation_flips_when_a_section_winding_inverts() {
     let flipped = stitch_solid_spec(&SolidSpec::Loft {
         sections: flipped_sections,
         closed: false,
+        reconcile: true,
     })
     .expect("the winding-inverted loft still stitches");
 

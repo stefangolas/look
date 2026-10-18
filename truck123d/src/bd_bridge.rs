@@ -441,6 +441,13 @@ pub enum SolidSpec {
         /// return to the first station).
         #[serde(default)]
         closed: bool,
+        /// RZ-37: reconcile section seam origins and edge counts during
+        /// authoring (the OCCT `ThruSections` `CheckCompatibility` class).
+        /// Kernel-defaulted to the reference's verified default, `true`; a
+        /// recorded `false` honors the recorded seams verbatim, so a twisted
+        /// solid is the author's declared result.
+        #[serde(default = "default_loft_reconcile")]
+        reconcile: bool,
     },
     /// A plate-section structural member: one closed planar plate profile (the
     /// corpus `blade_profile` / `rounded_plate_pts` section) placed by each
@@ -468,6 +475,15 @@ pub enum SolidSpec {
 /// recorded `1e-3`; dimensionless, per ADM-003's trim tolerance scale).
 fn default_trim_tolerance() -> f64 {
     1.0e-3
+}
+
+/// RZ-37: the kernel default of the loft compatibility flag. OCCT 8.0.1's
+/// `BRepOffsetAPI_ThruSections::CheckCompatibility(const bool check = true)`
+/// defaults the origin/edge-count reconciliation ON, so the recorded recipe
+/// default is `true`; `false` is the explicit author declaration that the
+/// recorded seams are the intended result.
+fn default_loft_reconcile() -> bool {
+    true
 }
 
 /// The recorded full orthonormal placement rotation of one part (the frame
@@ -1472,7 +1488,11 @@ impl CanonicalHash for SolidSpec {
                 trim_net.canonical_hash(state);
                 hash_f64(state, *tolerance);
             }
-            SolidSpec::Loft { sections, closed } => {
+            SolidSpec::Loft {
+                sections,
+                closed,
+                reconcile: _,
+            } => {
                 hash_tag(state, 10);
                 sections.canonical_hash(state);
                 closed.canonical_hash(state);
@@ -1843,7 +1863,9 @@ fn child_row_facts(node: &TreeNode) -> Result<RowFacts, Refusal> {
 fn top_seam_mismatch(root: &TreeNode) -> Result<Option<f64>, Refusal> {
     match root {
         TreeNode::Part { part } => match &part.solid {
-            SolidSpec::Loft { sections, closed } => {
+            SolidSpec::Loft {
+                sections, closed, ..
+            } => {
                 if let Ok(validated) = loft_sections(sections) {
                     let mismatch = loft_seam_mismatch(&validated, *closed)?;
                     if *closed {
@@ -7338,6 +7360,7 @@ mod tests {
                 circle_section([0.0, 0.0, 10.0], 2.0),
             ],
             closed: false,
+            reconcile: true,
         };
         let facts =
             tree_facts(&part(cylinder.clone(), 0.0, 0.0, 0.0)).expect("circle cylinder loft");
@@ -7353,6 +7376,7 @@ mod tests {
                 circle_section([0.0, 0.0, 4.0], 1.0),
             ],
             closed: false,
+            reconcile: true,
         };
         let facts = tree_facts(&part(frustum, 0.0, 0.0, 0.0)).expect("circle frustum");
         let expected = std::f64::consts::PI * 4.0 / 3.0 * (9.0 + 3.0 + 1.0);
@@ -7366,6 +7390,7 @@ mod tests {
                 circle_section([5.0, 0.0, 3.0], 2.0),
             ],
             closed: false,
+            reconcile: true,
         };
         let facts = tree_facts(&part(oblique, 0.0, 0.0, 0.0)).expect("oblique circle loft");
         let expected = std::f64::consts::PI * 3.0 * 4.0;
@@ -7388,6 +7413,7 @@ mod tests {
                 }],
             ],
             closed: false,
+            reconcile: true,
         };
         let facts = tree_facts(&part(tilted, 0.0, 0.0, 0.0)).expect("tilted circle loft");
         assert_eq!(facts.bbox, [[0.0, -2.0, -2.0], [4.0, 2.0, 2.0]]);
@@ -7414,6 +7440,7 @@ mod tests {
         let solid = SolidSpec::Loft {
             sections: vec![a, b],
             closed: false,
+            reconcile: true,
         };
         let facts = tree_facts(&part(solid.clone(), 0.0, 0.0, 0.0))
             .expect("a line-section loft is in envelope");
@@ -7460,6 +7487,7 @@ mod tests {
             SolidSpec::Loft {
                 sections: vec![small, big],
                 closed: false,
+                reconcile: true,
             },
             0.0,
             0.0,
@@ -7499,6 +7527,7 @@ mod tests {
             SolidSpec::Loft {
                 sections,
                 closed: true,
+                reconcile: true,
             },
             0.0,
             0.0,
@@ -7521,6 +7550,7 @@ mod tests {
             SolidSpec::Loft {
                 sections: broken,
                 closed: true,
+                reconcile: true,
             },
             0.0,
             0.0,
@@ -8020,7 +8050,9 @@ print(json.dumps(door.sweep(section, path)._node()))
         let tree = parse_tree(&stdout).expect("sweep row parses");
         let sections = match &tree {
             TreeNode::Part { part } => match &part.solid {
-                SolidSpec::Loft { sections, closed } => {
+                SolidSpec::Loft {
+                    sections, closed, ..
+                } => {
                     assert!(!*closed, "a straight sweep is an open chain");
                     sections.clone()
                 }
@@ -8170,6 +8202,7 @@ print(json.dumps([z_row, loft_row]))
             SolidSpec::Loft {
                 sections: vec![square(0.0), square(5.0)],
                 closed: false,
+                reconcile: true,
             },
             0.0,
             0.0,
@@ -8456,6 +8489,7 @@ print(json.dumps([z_row, loft_row]))
             SolidSpec::Loft {
                 sections: sections.clone(),
                 closed: false,
+                reconcile: true,
             },
             0.0,
             0.0,
@@ -8483,6 +8517,7 @@ print(json.dumps([z_row, loft_row]))
             SolidSpec::Loft {
                 sections: vec![a.clone(), b.clone()],
                 closed: false,
+                reconcile: true,
             },
             0.0,
             0.0,
@@ -8515,6 +8550,7 @@ print(json.dumps([z_row, loft_row]))
         let mismatched = SolidSpec::Loft {
             sections: vec![six_span, spline_square(5.0)],
             closed: false,
+            reconcile: true,
         };
         tree_facts(&part(mismatched, 0.0, 0.0, 0.0))
             .expect("the LOFT-1 union law certifies the mismatched span stack");
@@ -8524,6 +8560,7 @@ print(json.dumps([z_row, loft_row]))
         let closed = SolidSpec::Loft {
             sections: nstation_sections(4),
             closed: true,
+            reconcile: true,
         };
         let refusal = tree_facts(&part(closed, 0.0, 0.0, 0.0))
             .expect_err("a closed smooth chain must refuse typed");
@@ -8544,6 +8581,7 @@ print(json.dumps([z_row, loft_row]))
         let non_closing = SolidSpec::Loft {
             sections: vec![open_loop, spline_square(5.0)],
             closed: false,
+            reconcile: true,
         };
         let refusal = tree_facts(&part(non_closing, 0.0, 0.0, 0.0))
             .expect_err("a non-closing section loop must refuse typed");
@@ -8574,6 +8612,7 @@ print(json.dumps([z_row, loft_row]))
                 SolidSpec::Loft {
                     sections: nstation_sections(n),
                     closed: false,
+                    reconcile: true,
                 },
                 0.0,
                 0.0,
@@ -8607,6 +8646,7 @@ print(json.dumps([z_row, loft_row]))
         let solid = SolidSpec::Loft {
             sections: nstation_sections(42),
             closed: false,
+            reconcile: true,
         };
         let start = std::time::Instant::now();
         let facts = tree_facts(&part(solid, 0.0, 0.0, 0.0)).expect("the 42-station tub measures");
@@ -8646,6 +8686,7 @@ print(json.dumps([z_row, loft_row]))
         SolidSpec::Loft {
             sections: vec![square(0.0), square(5.0)],
             closed: false,
+            reconcile: true,
         }
     }
 
@@ -9777,6 +9818,7 @@ print(json.dumps([z_row, loft_row]))
         SolidSpec::Loft {
             sections,
             closed: false,
+            reconcile: true,
         }
     }
 
@@ -9989,6 +10031,7 @@ print(json.dumps([z_row, loft_row]))
         let curved = SolidSpec::Loft {
             sections: vec![spline_lens(0.0), spline_lens(5.0)],
             closed: false,
+            reconcile: true,
         };
         let extracted = extract_patches(&part(curved.clone(), 0.0, 0.0, 0.0))
             .expect("a planar curved section extracts through the fan cap");

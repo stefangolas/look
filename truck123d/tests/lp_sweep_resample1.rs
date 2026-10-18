@@ -87,6 +87,7 @@ fn tube(sections: Vec<Vec<ProfileEdge>>) -> SolidSpec {
     SolidSpec::Loft {
         sections,
         closed: false,
+        reconcile: true,
     }
 }
 
