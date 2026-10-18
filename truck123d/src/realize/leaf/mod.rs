@@ -436,6 +436,8 @@ impl AuthoredK {
         if self.run_reversals.iter().any(|reversed| *reversed) {
             for reversed in &self.run_reversals {
                 byte(&mut h, if *reversed { 1 } else { 0 });
+            }
+        }
         // RZ-39: the authored rational control nets are part of the identity
         // when R1 carried one, so a net change is a different leaf. A K with no
         // nets keeps its pre-RZ-39 digest exactly.
