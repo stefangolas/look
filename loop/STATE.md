@@ -1,6 +1,85 @@
 # Autobuild loop - STATE
 
 
+**HANDOFF 2026-10-17 ~20:4x (main session -> next session). Read this, then
+loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
+HEAD: a39b2855 on integration/kernel-bg. Machinery: cargoq UP (WMI pid 5632,
+port 8231, idle); watchdog UP (WMI pid 30264); operator runner UP and cycling
+(pid 2472; its agents exit code 1 BY CONVENTION - read the per-cycle logs,
+not the exit code). MAIN_SESSION_ACTIVE deleted at handoff (the outgoing
+main session is gone; the operator proceeds normally). RAM ~3.5 free; disk
+~10 GiB free (BELOW the 15 GiB soft floor - trim
+loop/target-shared/{quick,debug}/incremental when it approaches 8; the
+incrementals regrow ~7.5 GiB per 2 heavy hours).
+
+WHERE WE ARE (all landed, ledger+registry consistent):
+- The carrier wave: RZ-40-shim -> 40a/40b/40c (parallel) -> RZ-40 de-branch.
+  R2 dispatches through the Carrier contract; analytic pairs certify; the
+  spline family refused at R2 with a named cell.
+- RZ-30 landed (R2 broadphase + R3 split; R4/R6 were stubs), then **RZ-38
+  landed the R4/R6 bodies** (R4/R5/R6 construct end-to-end on the
+  complete-cover fixture; boolean battery 112/112), then **RZ-39 landed the
+  rational control net seam** (the BSpline Carrier evaluates real nets).
+- RZ-36 landed (the track-rod ring-authoring fix: exact run reorientation,
+  chaining seam vertex, earclip refuses instead of dropping).
+- RZ-35 landed earlier (station-flag winding reconciliation).
+
+THE CRITICAL PATH (every packet authored; ~700 new LOC remain):
+1. **RZ-43 RUNNING slot 5** (cover completeness: certify clipped
+   regular-leaf cells so ExhaustivenessTier::Complete and R3 splits - the
+   convergent RZ-38/39 finding; blocks ALL rows). Its RESULT is the next
+   adjudication. Leave the worker alone.
+2. **RZ-37 LANDING = a THREE-WAY SEMANTIC COMPOSE (main-session work, NOT a
+   redispatch)**: worker commit 4c9f4853 on packet/RZ-37 forked BEFORE
+   RZ-39 landed. Its redesign supersedes certify_seam_origin (reconcile=true
+   applies the shift; reconcile=false declares verbatim twist), while HEAD
+   carries RZ-36 run_reversals + RZ-39 segments/face_with_net. The Ring
+   composes: pts/geoms/segments/closed/reversed/run_reversals/candidates.
+   reverse_ring recomputes segments AND permutes candidates.
+   certify_seam_origin is superseded (drop it under reconcile; verbatim
+   honors seams). The write_set was already amended (a795ccdc) to the
+   delivered ripple (reconcile.rs + bd_bridge/csg). A rebase attempt was
+   aborted clean; the commit is safe on the branch.
+3. **RZ-44 adjudication/landing**: TWO attempts exist - the operator's slot-8
+   attempt (8bca05b4, done_with_recorded_deviation: fixtures carry the OCC
+   nets additively, monocoque.json facts byte-unchanged; the net is STRIPPED
+   at the kernel boundary because TreeNode lacks the field) and an earlier
+   slot-6 STOPPED design attempt. The deviation is legitimate: kernel
+   consumption is RZ-45's job. Adjudicate as done_with_recorded_adaptation
+   after verifying facts-unchanged yourself.
+4. **RZ-45 READY** (absorbs RZ-50 per owner call): multi-span RationalNet
+   admission (the recorded nets are multi-span, possibly non-rational -
+   all-ones weights) + TreeNode gains `net` + LOOK_REALIZE default-on + V6
+   live + legacy boolean as n=2. needs: RZ-43+44+38.
+5. Then: census default-on -> the corpus enrollment wave (w16/radial/f14d
+   upstream models, boolean-heavy, the owner has the listing).
+
+DESIGN FINDINGS OWED TO PACKETS: RZ-44's two attempts double-confirmed that
+the mono reference (reference/monocoque.json) is STALE (MONO-TUB-CLOSURE
+legitimately changed the tree - re-record under RZ-45's umbrella or a small
+follow-up). RZ-42's write_allow went EMPTY (re-scope owed after the carrier
+wave changed its target files). SURVEY-SEAM-EVIDENCE's deliverable home
+collides with RZ-34's committed SURVEY.json - move one.
+
+TRAPS PAID RECENTLY (do not relearn): a slot whose wt holds a SPEC_GAP
+RESULT is silently skipped by dispatch_ready forever - file it under
+loop/results/ and re-run; transient `failed to parse process output` with
+rustc exit 0 = cargo interleaved-output corruption, RETRY; incremental-cache
+os-error-3 clears by deleting the wt-local target/quick/incremental; BOOKED
+rows never dispatch - flip READY; zombie agents (opencode children surviving
+their cmd parents) hold slot files open - kill the tree deliberately;
+slot_guard.pid_alive now uses GetExitCodeProcess (OpenProcess success is not
+liveness - f7a471ff); the 3.0 GiB cargoq admission floor is an ACCEPTED
+operating condition (owner decision 61b24dd4 - do not re-escalate the
+pagefile); kill stalled 0-CPU cargo convoys and let the queue retry.
+
+OWNER DECISIONS ON RECORD: pagefile stays as-is (61b24dd4); RZ-45 absorbs
+RZ-50 (a39b2855); the winding brief + seam proposal were externally assessed
+(approve-with-conditions, all conditions binding in the landed/queued
+packets); corpus enrollment of upstream boolean-heavy models is SEQUENCED
+after the carriers close (do not enroll early).
+
+
 **HANDOFF 2026-10-17 ~00:00 (main session -> overnight operator). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
 HEAD: cc3554c2 + the bookkeeping commits after it, on integration/kernel-bg.
@@ -43,13 +122,13 @@ PACKETS.jsonl BOM stripped; registry BOM/lint clean.
 Read this, then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.
 HEAD: f8f0ccc0 on integration/kernel-bg. Machinery: cargoq UP (pid 22184);
 heartbeat UP (23652); watchdog UP; **operator runner UP (pid 11432) and
-HEALTHY** — 7+ overnight cycles, correct adjudications (landed
+HEALTHY** â€” 7+ overnight cycles, correct adjudications (landed
 LOOP-FRONTIER-1 f0f90e36, merged MONO-TUB-CLOSURE's commit, janitored disk
 +30 GB, left STOPPED packets for the orchestrator). Its agents exit code 1
-by convention — the per-cycle logs show COMPLETE charter executions; do not
+by convention â€” the per-cycle logs show COMPLETE charter executions; do not
 treat rc=1 as failure. MAIN_SESSION_ACTIVE lock: DELETE it first thing (the
 operator cycles with agents once it is stale; two-agents-one-worktree is the
-documented failure mode). Operator escalated a "registry BOM" — the
+documented failure mode). Operator escalated a "registry BOM" â€” the
 pre-existing UTF-8 BOM on PACKETS.jsonl line 1; all tooling reads utf-8-sig;
 not a regression.
 
@@ -57,7 +136,7 @@ not a regression.
 25/26/32/20/21/22a + MONO-TUB-CLOSURE + LOOP-FRONTIER-1 all DONE. The
 realize pipeline has R0, R1 (analytic/lathe/prism/member leaves with
 AuthoredK identity), R5 (T2 selection), R7, R8, R9 real; R2/R3/R4/R6 are
-NotBuilt. Combined battery PASS (fail=0). The R1→R2 frontier pins are now
+NotBuilt. Combined battery PASS (fail=0). The R1â†’R2 frontier pins are now
 SELF-DERIVING (LOOP-FRONTIER-1's first_not_built_link helper).
 
 **THE WAVE-2 EXIT CENSUS IS BANKED** (loop/results/CENSUS-V3-*.json; 4 rows:
@@ -80,14 +159,14 @@ must emit the P4.1 IntersectionCover record (marching is an optimization,
 never the completeness authority), RZ-40's admission is P1.1-P1.3
 (admission = inf|W|>0; refusal taxonomy CertifiedNonzeroW /
 DenominatorZeroWitness / DenominatorSignUnresolved). The Certified
-Realization Theorem (conditional form) is the program's §2 doctrine
+Realization Theorem (conditional form) is the program's Â§2 doctrine
 upgraded to theorem-pending-primitive-contracts.
 
 **IN FLIGHT: RZ-29 (seam widening, slot 2) + RZ-22d (loft leaf, slot 3)**
-both RUNNING since ~09:12. **RZ-30 is READY, blocked on RZ-29** — its
+both RUNNING since ~09:12. **RZ-30 is READY, blocked on RZ-29** â€” its
 write_allow gains nary.rs at re-dispatch; the H1 amendment + the
 IntersectionCover obligation are in the packet. **CHAIN: RZ-29 + RZ-22d
-land → RZ-30 dispatches (n-ary core, the big one) → RZ-33/40 → RZ-42/50 →
+land â†’ RZ-30 dispatches (n-ary core, the big one) â†’ RZ-33/40 â†’ RZ-42/50 â†’
 Wave 5.** MONO-TUB-CLOSURE is DONE: the closed tub fixture is banked; the
 skeleton's frontier residual is `R1-leaf: Loft (RZ-22d)` and RZ-22d's
 acceptance criteria include the transferred L3/L4 (check_leaf green on the
@@ -97,21 +176,21 @@ closed fixture).
 dead-sticks rustc (fixed 6-12 GB pagefile; wall-time >> CPU-time at healthy
 memory = wedged, kill + re-run; the PAGEFILE decision is still pending with
 the owner); (2) the watchdog's runner-revive re-armed itself when
-RUNNER_DISABLED was deleted by a loop restart — the sentinel restore is
+RUNNER_DISABLED was deleted by a loop restart â€” the sentinel restore is
 documented; (3) target-shared incrementals regrow ~15-30 GB per heavy
-session — trim debug/quick incrementals at wave boundaries (release builds
+session â€” trim debug/quick incrementals at wave boundaries (release builds
 don't touch them); (4) inline `python -c` through PowerShell mangles
-backticks — write scripts to scratch/ and run them; (5) packet headers must
-use the ```yaml fence (bold-prose headers parse as empty — the silent-noop
+backticks â€” write scripts to scratch/ and run them; (5) packet headers must
+use the ```yaml fence (bold-prose headers parse as empty â€” the silent-noop
 class); (6) PowerShell `>` writes UTF-16 (use cmd /c for byte-exact
-extraction); (7) BOOKED rows do not dispatch — flip them READY when their
+extraction); (7) BOOKED rows do not dispatch â€” flip them READY when their
 needs land.
 
 **MORNING CHAIN (in order):** (1) delete MAIN_SESSION_ACTIVE; (2) check
 RZ-29 + RZ-22d RESULTs (transactional flow: supervisor commits declared
 paths, write-set gate, merge; RZ-22d's acceptance includes check_leaf green
 on the closed fixture); (3) landing battery (extend wave2_landing.ps1 with
-the new suites); (4) flip → RZ-30 dispatches; (5) run the census again —
+the new suites); (4) flip â†’ RZ-30 dispatches; (5) run the census again â€”
 the frontier should advance to R2-contact; (6) the operator's escalations
 (OPERATOR_ESCALATIONS.md) and the EVID-1/2/3 anchor-check failures are
 carried, not urgent.
@@ -119,7 +198,7 @@ carried, not urgent.
 **PROGRAM STATE:** 18 RZ-generation packets landed; census v3 live; theory
 adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
-three landings deep: RZ-29 → RZ-30 → RZ-40, with RZ-22d in parallel.
+three landings deep: RZ-29 â†’ RZ-30 â†’ RZ-40, with RZ-22d in parallel.
 
 ## [operator 2026-10-18T00:28Z] volatile refresh (measured this cycle)
 
@@ -1767,7 +1846,7 @@ Where we are: HEAD **e33e4bdb** on integration/kernel-bg.
 
 **CONCURRENCY HAZARD (new this cycle; escalated):** a LIVE interactive session is
 running in the main worktree (`claude.exe` pid 31300, alive since ~13:48Z, +
-`opencode.exe` pid 12660) and it MERGED MONO-TUB-CLOSURE (d22e75a5) at 14:56:41Z —
+`opencode.exe` pid 12660) and it MERGED MONO-TUB-CLOSURE (d22e75a5) at 14:56:41Z â€”
 28 s after this operator launched (14:56:13Z). `loop/MAIN_SESSION_ACTIVE` is ABSENT,
 so the runner is cycling operator agents with NO fence while the session works the
 same branch: the documented two-agents-one-worktree failure mode. This operator
@@ -2882,62 +2961,62 @@ same, the morning session reads operator_agent_*.log for the cause.
 
 **OVERNIGHT POSTURE 2026-10-15 ~20:00 (owner-directed: overnight loop ON).**
 HEAD 74ff2072 on integration/kernel-bg. Machinery: cargoq UP (pid 22184);
-heartbeat UP (pid 23652); **watchdog UP for the night** (pid 28224 — first
+heartbeat UP (pid 23652); **watchdog UP for the night** (pid 28224 â€” first
 overnight run; 20-min stagnation rule kills wedged workers, archives, redispatches,
 MAX 3 restarts per slot/packet; never touches finished workers); operator OFF.
 
 **Wave 2 in flight:** RZ-20 (slot 3), RZ-22a (slot 5), RZ-25 (slot 6)
 RUNNING/WAITING_CARGO; RZ-32 queued behind a slot; **RZ-10b FINISHED DONE**
-(worker commit 09a44191, realize::RefusalKind 25→31, the six 6.3 kinds with
-backings) — MERGED into integration; its landing battery is running via WMI
+(worker commit 09a44191, realize::RefusalKind 25â†’31, the six 6.3 kinds with
+backings) â€” MERGED into integration; its landing battery is running via WMI
 (loop/rz10b_landing_checks.log, verdict file loop/rz10b_landing_verdict.txt);
 flip on PASS is MORNING bookkeeping (adjudication is never the watchdog's).
 **RZ-21 STOPPED CORRECTLY** (zero work): its write_allow omitted bd_bridge.rs
-(the RDR-MONO-1 class) — packet + registry widened by one line (50350e89,
+(the RDR-MONO-1 class) â€” packet + registry widened by one line (50350e89,
 74ff2072), heartbeat redispatches it when a slot frees.
 
-**MORNING CHAIN:** (1) check RZ-10b verdict → flip DONE (ledger row: the six
+**MORNING CHAIN:** (1) check RZ-10b verdict â†’ flip DONE (ledger row: the six
 kinds retire the skeleton's NotBuilt local-carrier adaptation; RZ-12's
 amendment note can be retired); (2) adjudicate + land RZ-20/22a/25/32 in
 dependency order (same transactional flow; combined battery); (3) RZ-22d
 releases when RZ-22a is DONE; (4) RZ-21 redispatch adjudication. MONO-TUB-
 CLOSURE (D5) is recorded in the decisions doc but the PACKET is still
-UNAUTHORED — author before RZ-22d lands so the loft leaf designs against the
+UNAUTHORED â€” author before RZ-22d lands so the loft leaf designs against the
 closed fixture. Watch: commit-headroom (pagefile decision still pending);
 target-shared regrowth (trim incrementals at the wave boundary).
 
-**SESSION 2026-10-15 afternoon (Gen 1→3 of the critical path landed).**
+**SESSION 2026-10-15 afternoon (Gen 1â†’3 of the critical path landed).**
 HEAD 49624025 on integration/kernel-bg. Machinery: cargoq UP (pid 22184);
 heartbeat UP (pid 23652); watchdog+operator OFF.
 
 - **RZ-11, RZ-12, RZ-23 ALL LANDED + FLIPPED DONE** (merges 94a054a1,
   8e28ec41, 63a4126a; flips 71642945/cd8d8018/49624025). The CSG IR + seam
-  types + BoolFn, the walking skeleton with gates G1–G9 (watched failing,
+  types + BoolFn, the walking skeleton with gates G1â€“G9 (watched failing,
   incl. a real-data R0 refusal test on the recorded mono skin row), and the
-  T2 nary_select rule with its exhaustive n≤4 property test. Combined
+  T2 nary_select rule with its exhaustive nâ‰¤4 property test. Combined
   battery PASS run3 (all gates exit=0).
 - **WAVE-MODE DEFECT CONFIRMED AND PAID:** RZ-12's skeleton stubbed its own
   Fragments/Signatures/Selected witnesses; RZ-23 landed real types with the
-  same names — exactly the "two workers designed the same public type" class
+  same names â€” exactly the "two workers designed the same public type" class
   the shim doctrine exists for. Caught by the composed battery (run1 fail
   E0308), fixed by recorded integration amendment 1832c57e: select's real
   types win, re-exported through nary.rs; realize_nary treats nary_select
   as total (built stages are total; unbuilt stages refuse NotBuilt).
   LESSON: RZ-30-class packets need the shim discipline BEFORE parallel
-  dispatch; RZ-40's Carrier is the next shared type — freeze its impl set
+  dispatch; RZ-40's Carrier is the next shared type â€” freeze its impl set
   in one packet.
 - **Transactional-landing flow works:** workers deliver uncommitted edits +
   RESULT; the supervisor commits, write-set gates (check_writeset.py CLI),
   merges. Three of three landings today used it. Two write_allow defects
-  (realize.yaml; boolean/mod.rs) — packet_lint gap: it does not flag a
+  (realize.yaml; boolean/mod.rs) â€” packet_lint gap: it does not flag a
   write_allow missing the packet's own module-decl/map files.
 - **HARNESS TRAP (paid): commit-exhaustion dead-sticks rustc.** The fixed
-  6–12 GB pagefile + desktop apps (Chrome etc.) drove commit headroom to
+  6â€“12 GB pagefile + desktop apps (Chrome etc.) drove commit headroom to
   2.4%; the cargoq gate held jobs for 40+ min, then a build that started at
   10.3% hit exhaustion MID-BUILD and rustc sat at ~0 CPU for 95 min
   (memory flat, never recovers; the 3h timeout is the only backstop).
   RECOVERY: free commit (owner closed Chrome; reaped the two finished
-  worker sessions ~1.3 GB), kill the wedged build, re-run — warm cache
+  worker sessions ~1.3 GB), kill the wedged build, re-run â€” warm cache
   made run3 12 min. WATCH-FOR: wall-time >> CPU-time with flat RSS at
   healthy memory = wedged, kill and re-run. DURABLE FIX (owner decision
   pending): auto-managed or larger pagefile.
@@ -2954,34 +3033,34 @@ volume oracle. Verdict: deletion after the V6 validation window; golden
 volumes of existing parts are banked during the window (computed by L) as
 row/leaf fixtures; post-deletion referees = banked goldens + V1 point-sampling
 + V2 laws. Recorded in docs/CSG_REALIZATION_OWNER_DECISIONS.md (D3), the spec
-(§12 O3, §8.1 disposition, §9 V6 scope) and the RZ-54 registry note.
+(Â§12 O3, Â§8.1 disposition, Â§9 V6 scope) and the RZ-54 registry note.
 Remaining owner-pending: D1/D4 verdicts, the mono tub floor-chord fix, the
 markdown archive.
 
 **HANDOFF 2026-10-15 ~09:30.** Read this, then loop/ORCHESTRATOR.md, then
 `python loop/slot_status.py`. HEAD: 5e9844c2 on integration/kernel-bg.
 Machinery: cargoq server UP (fresh, patched env-forwarding code; verify port
-OWNERSHIP after any restart — Get-NetTCPConnection -LocalPort 8231 + a fresh
+OWNERSHIP after any restart â€” Get-NetTCPConnection -LocalPort 8231 + a fresh
 SERVER START line, never a remembered pid); heartbeat UP (pid 23652, cap 4);
 watchdog+operator OFF.
 
-**PROGRAM: docs/CSG_REALIZATION_BUILD_SPEC.md (validated §15). The RZ graph
+**PROGRAM: docs/CSG_REALIZATION_BUILD_SPEC.md (validated Â§15). The RZ graph
 is fully authored (24 packet files, 33 registry rows) and Wave 0 is LANDED.**
 
 **THE MONO BLOCKER IS FULLY DIAGNOSED (the session's headline).** Chain:
-FACTS-ROUTE-1 landed (the facts walk routes through the shared chain) →
-census surfaced the refusal → RZ-00 landed (cause preservation + fixture
-dump; merge 84c33089, ACCEPTED 748ff0ec) → the census NAMED it:
-`StitchRefusal::Solid operand=Loft bbox=[2680,792.852,595]` — outcome (a),
+FACTS-ROUTE-1 landed (the facts walk routes through the shared chain) â†’
+census surfaced the refusal â†’ RZ-00 landed (cause preservation + fixture
+dump; merge 84c33089, ACCEPTED 748ff0ec) â†’ the census NAMED it:
+`StitchRefusal::Solid operand=Loft bbox=[2680,792.852,595]` â€” outcome (a),
 topology. THE DEEPER FINDING (fixture characterization, in-session): the tub
-is authored as an OPEN SHEET — 42 planar open section arcs (`closed: False`,
-endpoint gaps 33.5–57.9 mm = the floor slit at the centerline) used as a
+is authored as an OPEN SHEET â€” 42 planar open section arcs (`closed: False`,
+endpoint gaps 33.5â€“57.9 mm = the floor slit at the centerline) used as a
 Boolean operand. OCCT's own reference is also an open sheet
-(monocoque_occ.stl: 11 boundary edges) — General Fuse tolerates sheets, so
+(monocoque_occ.stl: 11 boundary edges) â€” General Fuse tolerates sheets, so
 the definitional gap was invisible in BOTH kernels. THE TRUE FORM IS
 CONSTRUCTIBLE AND CHEAP: close each section ring with the floor chord (a
-ruled floor — physically correct for a FS tub; the numeric scars in
-mono_tub.py's comments belong to the CAVITY tool, not the tub closure — no
+ruled floor â€” physically correct for a FS tub; the numeric scars in
+mono_tub.py's comments belong to the CAVITY tool, not the tub closure â€” no
 closure attempt was ever recorded). OWNER-ADJACENT: pick the tub-solid
 semantics (recommended: floor-chord closure + authoring-time typed refusal
 for open-section lofts in solid contexts). The real loft is banked:
@@ -2991,7 +3070,7 @@ loop/fixtures/realize/leaf/leaf/Loft_001f4e0d8657375f.json (340 KB).
 276458de), WIRE-EMIT-1 (3840cd14, 3b20812b; census banked as
 loop/results/FACTS-ROUTE-1-RUN1.json). MERGED, AWAITING BATTERY: RZ-10
 (1822a117, the evidence module truck_epistemics::realize, 791 lines) + RZ-01
-(d7f4617b, mod membership → oracle/, bd_bridge.rs 33.3k → 10.3k, re-export
+(d7f4617b, mod membership â†’ oracle/, bd_bridge.rs 33.3k â†’ 10.3k, re-export
 facade; recorded adaptation: #[path] declaration from bd_bridge for the
 standalone harness crates). The combined battery
 (loop/scripts/rz01_rz10_landing.ps1, WMI) is running: fmt/check123d/
@@ -2999,95 +3078,95 @@ checkepi green, the rest queued. On PASS: flip both DONE; the heartbeat
 then dispatches RZ-11 + RZ-26 (cap 4).
 
 **HARNESS DEFECT CLASS CLOSED (root-caused, verified, trap-recorded):**
-cargoq did not forward the client environment — three layers (an orphan
+cargoq did not forward the client environment â€” three layers (an orphan
 server held port 8231 since 14:23 with stale state + old code; the client
 didn't send env; the /run handler dropped the env field, server.py:351).
 Every battery failure yesterday (STATUS_DLL_NOT_FOUND, root-target world
 rebuilds, exit=3) traces to it. Fixes: 526af9f8 (client sends env),
-c02b7561 (handler forwards it — VERIFIED end-to-end via cargo metadata
+c02b7561 (handler forwards it â€” VERIFIED end-to-end via cargo metadata
 through the shim), 7140cfee (the ownership-verification rule). Worker cap
-3→4 (dispatch_heartbeat.ps1).
+3â†’4 (dispatch_heartbeat.ps1).
 
-**ALSO THIS SESSION:** the RZ graph authored + compressed (11 packets → 5:
-13→12, 22b/c/e→22a, 24→20, 31→30, 41a-c→40; absorbed files marked
-SUPERSEDED; critical path ~7 generations, ETA mono milestone ~6–8 days);
+**ALSO THIS SESSION:** the RZ graph authored + compressed (11 packets â†’ 5:
+13â†’12, 22b/c/eâ†’22a, 24â†’20, 31â†’30, 41a-câ†’40; absorbed files marked
+SUPERSEDED; critical path ~7 generations, ETA mono milestone ~6â€“8 days);
 the external markdown audit committed (55197923, owner-commissioned,
 orchestrator-reviewed: AGENTS/ORCHESTRATOR pointers corrected, 132 docs
 bannered Historical, 117 registry status fields corrected + 47 stale rows
 SUSPENDED, MARKDOWN_AUDIT.md + KERNEL_PARSIMONY_BUILD_SPEC.md (PROPOSED,
-after CSG Wave 5) + PARSIMONY_THEORY_QUESTIONS.md added — the docs/ ARCHIVE
-reorganization in MARKDOWN_AUDIT §5 AWAITS THE OWNER); disk cleaned to
-~44 GB (target-shared kept warm, incremental caches trimmed); D1–D4
+after CSG Wave 5) + PARSIMONY_THEORY_QUESTIONS.md added â€” the docs/ ARCHIVE
+reorganization in MARKDOWN_AUDIT Â§5 AWAITS THE OWNER); disk cleaned to
+~44 GB (target-shared kept warm, incremental caches trimmed); D1â€“D4
 decision brief authored for external adjudication
-(docs/CSG_REALIZATION_OWNER_DECISIONS.md — D2 RESOLVED: Mode P; D1/D3/D4
+(docs/CSG_REALIZATION_OWNER_DECISIONS.md â€” D2 RESOLVED: Mode P; D1/D3/D4
 pending, gating RZ-10b / RZ-54 / RZ-20's GroupDenotation const
 respectively).
 
 **IN FLIGHT:** the combined battery (above); the render session (WMI:
 look.exe BUILT, f1/engine_cover census running, then hypercar/body; renders
-to probe_out/renders_2026-10-14/ — the owner asked to SEE these rows).
+to probe_out/renders_2026-10-14/ â€” the owner asked to SEE these rows).
 
-**NEXT CHAIN:** battery PASS → flip RZ-10/RZ-01 → heartbeat dispatches
-RZ-11 + RZ-26 → RZ-12 (skeleton+gates) → Wave 2 fan-out
-(22a/20/21/23/25/32) → RZ-22d (loft leaf, THE critical path — now with the
-fixture and a characterized defect) → RZ-30 → RZ-40 (the mono milestone:
-cut(skin,cavity) realizes or refuses honestly) → RZ-50 → RZ-51x.
-PENDING OWNER: D1/D3/D4 verdicts; the markdown archive (MARKDOWN_AUDIT §5);
+**NEXT CHAIN:** battery PASS â†’ flip RZ-10/RZ-01 â†’ heartbeat dispatches
+RZ-11 + RZ-26 â†’ RZ-12 (skeleton+gates) â†’ Wave 2 fan-out
+(22a/20/21/23/25/32) â†’ RZ-22d (loft leaf, THE critical path â€” now with the
+fixture and a characterized defect) â†’ RZ-30 â†’ RZ-40 (the mono milestone:
+cut(skin,cavity) realizes or refuses honestly) â†’ RZ-50 â†’ RZ-51x.
+PENDING OWNER: D1/D3/D4 verdicts; the markdown archive (MARKDOWN_AUDIT Â§5);
 the mono tub authoring fix (floor chord).
 
 
-**DOCS + REGISTRY CLEANUP 2026-10-14 (owner-directed, interactive session; uncommitted working-tree edits):** see `docs/MARKDOWN_AUDIT.md` §2.
+**DOCS + REGISTRY CLEANUP 2026-10-14 (owner-directed, interactive session; uncommitted working-tree edits):** see `docs/MARKDOWN_AUDIT.md` Â§2.
 - **AGENTS.md** and **ORCHESTRATOR.md** "The current program" now name the CSG realization build; the latter replaces the kernel-v2 pointer.
 - **`loop/PACKETS.jsonl`**, 117 rows changed, every other line byte-identical; `check_registry` clean:
-  - 69 READY rows that already carried a `LANDED <sha>` note → DONE (no dispatch change, since `landed()` already read them as landed);
-  - SEM-PCURVE-MASTER-001-FIX → SUPERSEDED (its note said so);
-  - 47 unlanded admission-funnel / bd_bridge / topo-local / LP census-construct rows → SUSPENDED, with "review against CSG §8 and parsimony §4.9 before re-arming".
+  - 69 READY rows that already carried a `LANDED <sha>` note â†’ DONE (no dispatch change, since `landed()` already read them as landed);
+  - SEM-PCURVE-MASTER-001-FIX â†’ SUPERSEDED (its note said so);
+  - 47 unlanded admission-funnel / bd_bridge / topo-local / LP census-construct rows â†’ SUSPENDED, with "review against CSG Â§8 and parsimony Â§4.9 before re-arming".
 - **Untouched rows:** RZ, EVID, BC-090 and SURVEY-SEAM-EVIDENCE (their slots await adjudication), DEF-*, RDEF-M4/M5, TTC-*-VENDOR.
 - **Dispatch:** a dry run now lists only RZ and EVID rows.
 - **Docs:**
   - 130 docs carry a Historical / Theory-of-record banner under their title (insert-only; no packet anchors on them);
-  - dangling citations are resolved in the audit's §2.4;
-  - parsimony spec §4.9 is corrected: the tracer, ssi_trace and pair_dispatch packets LANDED, so those modules are REUSE-CANDIDATE, not PLANNED.
-- **Next (owner):** the archive `git mv` (audit §5 step 3).
+  - dangling citations are resolved in the audit's Â§2.4;
+  - parsimony spec Â§4.9 is corrected: the tracer, ssi_trace and pair_dispatch packets LANDED, so those modules are REUSE-CANDIDATE, not PLANNED.
+- **Next (owner):** the archive `git mv` (audit Â§5 step 3).
 
-**COMPRESSION 2026-10-14 ~16:00 (owner-approved):** the RZ graph compressed 11 packets into 5 to cut battery-cycle overhead — RZ-13→RZ-12, RZ-22b/c/e→RZ-22a, RZ-24→RZ-20, RZ-31→RZ-30, RZ-41a/b/c→RZ-40 (9 rows SUPERSEDED; absorbing packets rewritten, lint clean). Battery TIERING decided AGAINST for now (owner: keep the full battery); instead: worker cap raised 3→4 in dispatch_heartbeat.ps1, full batteries at Wave-2/Wave-3 exits + RZ-40/RZ-50 landings, Tier B scoped for isolated-file packets (RZ-22a, RZ-24-merged, RZ-32) — recorded as the compression policy. Critical path now ~7 generations (00/01 → 11 → 12+13 → 20+24 → 22a∥22d → 30+31 → 40+41 → 50 → 51x); ETA to mono-cut (RZ-40 exit) ~3-5 days of continuous loop, program completion ~4-6 days. Honest risks: RZ-22d loft math, RZ-40 spline contact (spec §13), D1-D4 verdicts pending.
+**COMPRESSION 2026-10-14 ~16:00 (owner-approved):** the RZ graph compressed 11 packets into 5 to cut battery-cycle overhead â€” RZ-13â†’RZ-12, RZ-22b/c/eâ†’RZ-22a, RZ-24â†’RZ-20, RZ-31â†’RZ-30, RZ-41a/b/câ†’RZ-40 (9 rows SUPERSEDED; absorbing packets rewritten, lint clean). Battery TIERING decided AGAINST for now (owner: keep the full battery); instead: worker cap raised 3â†’4 in dispatch_heartbeat.ps1, full batteries at Wave-2/Wave-3 exits + RZ-40/RZ-50 landings, Tier B scoped for isolated-file packets (RZ-22a, RZ-24-merged, RZ-32) â€” recorded as the compression policy. Critical path now ~7 generations (00/01 â†’ 11 â†’ 12+13 â†’ 20+24 â†’ 22aâˆ¥22d â†’ 30+31 â†’ 40+41 â†’ 50 â†’ 51x); ETA to mono-cut (RZ-40 exit) ~3-5 days of continuous loop, program completion ~4-6 days. Honest risks: RZ-22d loft math, RZ-40 spline contact (spec Â§13), D1-D4 verdicts pending.
 
-**HANDOFF 2026-10-14 ~13:30 — PROGRAM CHANGE: the CSG realization build is the active program.**
+**HANDOFF 2026-10-14 ~13:30 â€” PROGRAM CHANGE: the CSG realization build is the active program.**
 Read this, then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.
 HEAD: c7bf0f4f. Machinery: heartbeat UP (pid 10892); cargoq server UP (restarted 2026-10-14 ~16:20, pid 17560, port 8231 - the one-at-a-time gate + RAM admission floor live again; was DIRECT-fallback all day);
 watchdog+operator OFF.
 
 **THE NEW PROGRAM:** `docs/CSG_REALIZATION_BUILD_SPEC.md` (owner-directed
-2026-10-14) — one path from recorded tree to certified solid; supersedes the
-multi-route structure it diagnoses. The orchestrator VALIDATED it (§15 in
-the spec: every E-claim re-derived and held; E4 understated — 139 refusal
+2026-10-14) â€” one path from recorded tree to certified solid; supersedes the
+multi-route structure it diagnoses. The orchestrator VALIDATED it (Â§15 in
+the spec: every E-claim re-derived and held; E4 understated â€” 139 refusal
 types, not 68; theorems adjudicated sound; amendments recorded there).
 
 **WAVE 0 DISPATCHED (registered READY, lint clean):** RZ-00 (stitch cause +
-LOOK_FIXTURE_DUMP real-leaf fixtures — unblocks the mono census refusal
+LOOK_FIXTURE_DUMP real-leaf fixtures â€” unblocks the mono census refusal
 diagnosis AND authors the realize program's first fixtures) and RZ-01
-(membership whole-move bd_bridge.rs → oracle/ via the re-export facade;
-retargets M6; bd_bridge.rs → ≤9.5k). The heartbeat dispatches as slots free;
+(membership whole-move bd_bridge.rs â†’ oracle/ via the re-export facade;
+retargets M6; bd_bridge.rs â†’ â‰¤9.5k). The heartbeat dispatches as slots free;
 they are write-set disjoint (mesh.rs+stitch.rs vs bd_bridge.rs+lib.rs).
 
-**RDR-MONO-1 SUPERSEDED** — the heartbeat dispatched it; the worker STOPPED
+**RDR-MONO-1 SUPERSEDED** â€” the heartbeat dispatched it; the worker STOPPED
 with zero work, correctly: its write_allow missed mesh.rs/marshal.rs/
 binding.rs and StitchRefusal has no Display. Both stop conditions FIRED with
-mechanical evidence; remit absorbed by the spec (R1→RZ-00, marshal→RZ-21,
-records→RZ-12/RZ-32). Ledger row filed.
+mechanical evidence; remit absorbed by the spec (R1â†’RZ-00, marshalâ†’RZ-21,
+recordsâ†’RZ-12/RZ-32). Ledger row filed.
 
-**PENDING OWNER DECISIONS (spec §12) — Wave 1+ gates on them:** O1 compound
+**PENDING OWNER DECISIONS (spec Â§12) â€” Wave 1+ gates on them:** O1 compound
 semantics (default: union of members), O2 in-session scope for Wave 1 +
 RZ-22d/RZ-30/RZ-31/RZ-40 (create loop/IN_SESSION_EDITS), O3 volume engine
-endgame (default: dev-only oracle crate), O4 the §6.3 refusal-kind
-amendments, O6 blake3 dep (already in Cargo.lock — trivial). O5 is
+endgame (default: dev-only oracle crate), O4 the Â§6.3 refusal-kind
+amendments, O6 blake3 dep (already in Cargo.lock â€” trivial). O5 is
 adjudicated: RDR-MONO-1 superseded; **M4-VOCAB / M5-TREE: do NOT author**
 (superseded by RZ-10/RZ-11 while this program is active); EVID-1..4 +
 R1-FIX stay READY but queued behind the realize waves, review against spec
-§6 before dispatch.
+Â§6 before dispatch.
 
 **Also this session:** FACTS-ROUTE-1 + WIRE-EMIT-1 landed (census verdict =
-outcome (c), typed refusal at grouped-fuse admission — now diagnosed as the
+outcome (c), typed refusal at grouped-fuse admission â€” now diagnosed as the
 stitch site, RZ-00's target); docs/EMISSION_INSPECTION_GUIDE.md written
 (findings + inspection guide + emission restructuring; its Part III is a
 subset of the realize spec's RDR records); disk cleaned to ~44 GB free
@@ -3176,7 +3255,7 @@ telemetry extracted; bd_bridge.rs 42.6k->~32k), C6-FIX (typed door),
 FUSE-OBS-1 + FACTS-ROUTE-1 (the fuse diagnosis chain), SURVEY-SEAM-
 EVIDENCE (12 composition failures classified; map amendments applied),
 the semantic map SHIPPED (check.py levels 0-2 + 4 pipeline maps + the
-meet-over-built refinement), spec §8 execution certificate + §4 seam
+meet-over-built refinement), spec Â§8 execution certificate + Â§4 seam
 criteria + ROUTE_DECISION_RECORD_SPEC. Two spec docs ready for external
 audit: docs/SEMANTIC_PIPELINE_MAP_SPEC.md,
 docs/ROUTE_DECISION_RECORD_SPEC.md.
@@ -3207,23 +3286,23 @@ Handoff written 2026-10-13 ~11:30 local. Read this file, then
 `e78132ea` on integration/kernel-bg. Machinery: cargoq server DEAD
 (DIRECT fallback recorded in loop/cargoq/fallback.log); heartbeat pid
 10892 UP; watchdog + operator OFF (owner instruction). Board:
-**SPLIT-M1-MESH RUNNING** (slot 10, pid 9616 — bd_bridge split step 1,
+**SPLIT-M1-MESH RUNNING** (slot 10, pid 9616 â€” bd_bridge split step 1,
 the mesh region move, gated on check.py levels identical before/after).
 **BO-068 LANDED** (25970ac6, dead-code pass 2, probe at fixpoint). The
-assembly-map checker is SHIPPED and three pipelines are mapped — the
+assembly-map checker is SHIPPED and three pipelines are mapped â€” the
 tables below are its output, not prose.
 
 ## THE MAP TABLE (computed by `python loop/assembly/check.py --all`, 2026-10-13 ~16:30, HEAD cbb4368d)
 
 | pipeline | level | wired (2) | islands (1) | notes |
 |---|---|---|---|---|
-| mono-construct (f1/monocoque) | 1 | L1-operand-brep, L2-boolean, L6-emit, L8-fuse-on-trimmed | L3a-lift, L3b-contact, L4-trim, L5-classify, **L7-probes (NEW: result_facts has zero production callers)** | the realization chain is wired; the lift→contact→trim→classify chain is not reached from the door |
+| mono-construct (f1/monocoque) | 1 | L1-operand-brep, L2-boolean, L6-emit, L8-fuse-on-trimmed | L3a-lift, L3b-contact, L4-trim, L5-classify, **L7-probes (NEW: result_facts has zero production callers)** | the realization chain is wired; the liftâ†’contactâ†’trimâ†’classify chain is not reached from the door |
 | row-census (the door walkers/writers every verdict depends on) | 2 | C1-C5 ALL | none | statically fully wired; C4 verified NO divergent walker (write_tree_stl -> tree_mesh direct) |
 | spline-bool-core (shapeops at its own entry) | 1 | B1-driver, B4-trim | B2-lift, B3-contact, B5-classify, B6-certify | same islands as mono's L3/L4/L5 seen from the core side; fixture (dumped real pair) is the packet that raises it |
 | membership-funnel (the admission/certification arbiter) | 2 | F1-F6 census chain, R1-route, R2-ssi ALL | none | statically fully wired; the production dispatch route exists (R1); R2's dynamic leg (evidence dispatcher -> registered backend) is trait-object routing, pinned by the bc076 suite, invisible to the static tier by design |
 
 Static tier only (0-2). Binding claims start at level 3 (fixture
-coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
+coverage from entry), 4 (seam-probe posts), 5 (outcome) â€” not built.
 
 ## [main-session 2026-10-13 evening] BO-072 + SPLIT-M2 LANDED; the fuse mechanism located to the flattener gate
 
@@ -3234,7 +3313,7 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   required single-instance unit test), C6-FIX-TYPED-DOOR (typed:true at
   the door); R1-FIX-CERTIFIED-ROUTE queued behind bd_bridge contention.
 - **Census-3 (quiet machine, BO-072's pyd): verdict=refused at the SAME
-  guard, 72.8/58.0s — and ZERO fuse_obs_diag lines** in 603KB stderr.
+  guard, 72.8/58.0s â€” and ZERO fuse_obs_diag lines** in 603KB stderr.
   The grouped fuse did not execute. Outcome (d) at level two: BO-072's
   fix is correct for the grouped path (unit-proven) but the production
   tree never reaches it.
@@ -3243,22 +3322,22 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   facts path. The flattener (`tree_boolean_with_coverage`, same gate in
   `tree_boolean_bracket`) routes same-mode chains to `fuse_nary` via
   `is_fold_chain && fold_operands -> mode==Add && len>=3`. Mono's
-  left-associated 17-operand union chain SATISFIES the visible gates —
+  left-associated 17-operand union chain SATISFIES the visible gates â€”
   yet fuse_nary never runs. Remaining suspect: the facts path does not
   route through the flattener for this tree, or an upstream memo/branch
   short-circuits. Evidence: census-3's stderr_full (4,870 trace lines)
   archived in loop/results/BO-070-RUN1.json runs[].stderr_full.
 - **NEXT STEP (observation, not amendment):** trace-analysis of
-  census-3's stderr_full — which boundary the walk crosses instead of
+  census-3's stderr_full â€” which boundary the walk crosses instead of
   the flattener (tree_boolean_bracket reached? fold_operands result? a
-  facts-memo short-circuit?) — then a flatten-site diag or the routing
+  facts-memo short-circuit?) â€” then a flatten-site diag or the routing
   fix names itself. Do NOT widen the flattener's gate blind.
 
 ## [main-session 2026-10-13 00:05-11:30] BO-070/071/068 LANDED; census done; the map shipped; the split wave started
 
-- **BO-070 (mono ships) LANDED** — merge `f3f276fe`. The worker had
+- **BO-070 (mono ships) LANDED** â€” merge `f3f276fe`. The worker had
   ALREADY RUN overnight 10/11->10/12 (slot 6, commit f7d720fd, RESULT
-  done); STATE's "READY, awaiting slots" was stale — slot ground truth
+  done); STATE's "READY, awaiting slots" was stale â€” slot ground truth
   beat the registry, again. Merge resolution (recorded amendment): the
   worker's branch predates BO-063's Boolean-level `placement` field, so
   the three Boolean arms (append_node_mesh / _cached /
@@ -3267,7 +3346,7 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   (recorded results stay pre-placement); `unrealized_placement_refusal`
   deleted with the boolean.a fallback legs; the worker's test file gains
   `placement: None` (the one-field seam class, again).
-- **BO-071 (tangency probe) LANDED** — merge `c7f431b2`, instrument
+- **BO-071 (tangency probe) LANDED** â€” merge `c7f431b2`, instrument
   only. Worker deviation: the real f1/details pair was unavailable at
   dispatch (BO-SWEEP-f1__details.json missing + no dumped fixtures), so
   the real-data probe is DEFERRED, not done; classification verified on
@@ -3278,16 +3357,16 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   caught REAL duplicated arm braces in the scripted conflict resolution
   (fix d093530e); run 2 caught the bo070_ship_mono suite RACING on the
   process-wide `boolean_realizations()` counter under parallel test
-  threads — the worker was green by scheduling luck (fix accd0d55:
+  threads â€” the worker was green by scheduling luck (fix accd0d55:
   test-local Mutex, assertions unchanged); run 3's fmt gate died on an
   environmental **os error 1450** under concurrent worker build load and
   passes clean on retry. Battery green at `accd0d55`; bookkeeping
   committed `9970edba` (ledger rows, registry flips, RESULT archives incl.
   the four-way wave's missing BO-064.json).
-- **§4 census COMPLETE (2026-10-13 ~09:45, `loop/results/BO-070-RUN1.json`)**:
+- **Â§4 census COMPLETE (2026-10-13 ~09:45, `loop/results/BO-070-RUN1.json`)**:
   verdict **refused**, DETERMINISTIC (run1 71.3s, run2 54.6s, identical
   guard + message, both under the 120s ceiling). The funnel NO LONGER
-  refuses at admission (BC-090's `deviation_uncertified` is gone — 233
+  refuses at admission (BC-090's `deviation_uncertified` is gone â€” 233
   candidate pairs, 121 seeds certified, 2798 slabs certified): the
   realization path executed. The row now fails at ITS OWN CLIENT GUARD
   (`lib.monocoque`/`build_monocoque`, Python ValueError, `typed: false`):
@@ -3295,27 +3374,27 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
   the skin face and collapses its tessellation." Per the pre-registered
   table this is the row-guards component of the outcome predicate failing
   honestly = shipped information. Leading hypothesis (to be VERIFIED, not
-  amended around): the grouped fuse consumed the wrong base operand —
+  amended around): the grouped fuse consumed the wrong base operand â€”
   "no-op fuse / body already buried" is the signature of the fuse NOT
   getting the cut's realized result, which is exactly BO-072's
   fuse-over-cut acceptance test. Next packet on this line is
   observation/instrumentation (which fuse, which operand the base
   resolved to), never an amendment. NOTE the guard is `typed: false` at
-  the door boundary — typed-refusal propagation of client guards is a
+  the door boundary â€” typed-refusal propagation of client guards is a
   harness gap worth one field.
 - **BC-090 spec_gap adjudicated** (recorded, not fixed): the refused
-  capability — envelope-deviation / rational-patch flux certification for
-  the cylinder/spline-loft union — is the unauthored rational-flux family
+  capability â€” envelope-deviation / rational-patch flux certification for
+  the cylinder/spline-loft union â€” is the unauthored rational-flux family
   (same class as hypercar's). Authoring it is next after the census.
 - **Traps paid this session**: the Edit tool truncated bd_bridge.rs to 0
-  bytes on a 3.6 MB file ("Unknown: FileSystem.writeFile") — recovered
+  bytes on a 3.6 MB file ("Unknown: FileSystem.writeFile") â€” recovered
   via `git checkout -m`; scripted conflict resolution is the way for
   files this size, but VERIFY THE RESULT COMPILES before committing.
-  PowerShell `>` writes UTF-16 — use `cmd /c` for byte-exact git-show
+  PowerShell `>` writes UTF-16 â€” use `cmd /c` for byte-exact git-show
   extraction. `git checkout -m <file>` regenerates markers as
   ours/theirs, not HEAD/packet-branch. Do not kill a "stuck" worker
   before checking THE CLOCK: this session nearly killed a healthy
-  BO-068 build (killed it 8 min in on a misread "9.5 h wedged" call —
+  BO-068 build (killed it 8 min in on a misread "9.5 h wedged" call â€”
   the worker died anyway at 00:21; WIP archived as a slot patch and
   redispatched at 09:16).
 - **In flight / next**: census verdict -> BO-070-RUN1.json + render;
@@ -3329,7 +3408,7 @@ coverage from entry), 4 (seam-probe posts), 5 (outcome) — not built.
 
 **THE PROGRAM IS NOW THE BOOLEAN BUILDOUT**
 (`docs/BOOLEAN_BUILDOUT_BUILD_SPEC.md` + its spine
-`docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md`). The governing §4 outcome
+`docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md`). The governing Â§4 outcome
 test: the row's emitted mesh differs from every operand, the result
 solid passes P1, it tessellates and renders; volume is REPORTED only
 and is **never a gate** (owner directive, restated 2026-10-10/11).
@@ -3344,7 +3423,7 @@ is LANDED: door.py `boolean_count` + the driver's
 packet), 20 ceiling (the speed queue; per-row timing histograms banked).
 Nothing is unexamined.
 
-**The construction wave LANDED** — 16 packets this program, all with
+**The construction wave LANDED** â€” 16 packets this program, all with
 composed-battery verification:
 - BO-010 (honest verdicts: the census stops failing open; the funnel-arm
   demotion retires `deviation_uncertified` from the probe path)
@@ -3379,59 +3458,59 @@ with `// ISLAND:` markers naming the link).
 
 **A grep-proven island warning (the critical one):**
 `stitch_solid_spec`/`boolean_op_stitched`/`record_realized_result` had
-ZERO production callers — the emit leg still meshes `boolean.a`.
+ZERO production callers â€” the emit leg still meshes `boolean.a`.
 **BO-070 (authored, READY) is the fix**: the Boolean arm of
 `append_node_mesh` stitches both operands, runs `boolean_op_stitched`,
 records the realization, tessellates; the `boolean.a` fallback is
-DELETED and construction refusals propagate typed. Then the §4 census
+DELETED and construction refusals propagate typed. Then the Â§4 census
 of f1/monocoque (120s, 2 runs, stackdump armed) + the render vs
-`probe_out/2026-10-09_construction/ref_occ_views.png` — **the
+`probe_out/2026-10-09_construction/ref_occ_views.png` â€” **the
 monocoque's first real construction attempt**.
 
-### REALIZATION-FEEDBACK (the owner-tightened frame — BO-072 to author)
+### REALIZATION-FEEDBACK (the owner-tightened frame â€” BO-072 to author)
 
 Regularized booleans are total over point sets; what isn't closed is
 the patch-row representation. Denotation stays total over recipes;
 call-by-value realization is the partial certified evaluator; soundness
-theorem: success means the result denotes the r-set within recorded Ï„.
+theorem: success means the result denotes the r-set within recorded Ãâ€ž.
 Three tightened obligations: (1) trims are intersection curves, NOT
-Bernstein-exact — carried symbolically as (surface A âˆ© surface B) with
+Bernstein-exact â€” carried symbolically as (surface A Ã¢Ë†Â© surface B) with
 the numeric curve as witness (default), or the funnel's contract widens
 to enclosure-valued trims; (2) closedness of a realized solid is a
 topological fact + per-edge consistency certificate; (3) refusal
 semantics: BOTH operand refusals are collected (deterministic,
 better attribution), not first-wins. The margin ledger is a CHAIN
-(each step exact for inputs within Ï„_i of the previous output) —
+(each step exact for inputs within Ãâ€ž_i of the previous output) â€”
 backward errors don't pull back to recipe leaves. **Denotationally-
 equal rewrites are legal fallbacks when one evaluation order refuses.**
 Acceptance test: mono's grouped fuse consumes the cut's realized result
-(this is ALSO on mono's critical path — the fuse's base operand is the
-cut result; BO-070's §4 run may surface it).
+(this is ALSO on mono's critical path â€” the fuse's base operand is the
+cut result; BO-070's Â§4 run may surface it).
 
 ### NEXT ORDERS, IN ORDER
 
-1. **BO-068 lands** (running) → adjudicate + merge per the manual
+1. **BO-068 lands** (running) â†’ adjudicate + merge per the manual
    landing procedure (below).
-2. **BO-070 dispatches** (the heartbeat does it) → the §4 census of
+2. **BO-070 dispatches** (the heartbeat does it) â†’ the Â§4 census of
    mono + the render. Its pre-registered outcome table governs
    adjudication; the IB/IC tables in
-   `docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md` §7 apply.
+   `docs/BOOLEAN_BUILDOUT_ASSEMBLY_MAP.md` Â§7 apply.
 3. **BO-071 (the three-way near-tangency probe)** dispatches alongside
    the chain (gates on nothing). Its classification decides the
    details fix: PARAMETRIC -> re-param packet (BO-067 authors
    immediately); GEOMETRIC -> the snap POLICY decision comes to the
-   owner (Ï„ certified < local feature size; a narrow wall rim still
+   owner (Ãâ€ž certified < local feature size; a narrow wall rim still
    refuses); ENCLOSURE-SLACK -> subdivision/enclosure tightening
    (mechanical, no decision); BY_CONSTRUCTION -> a provenance-shortcut
    arm.
 4. **BO-066** (region mode folds, door-side) dispatches when a slot
    frees.
-5. **BO-072 (realization-feedback)** authors after BO-070's run —
+5. **BO-072 (realization-feedback)** authors after BO-070's run â€”
    the frame above is the spec; mono's fuse-over-cut is the acceptance
    test.
-6. Then: the re-census (all 40 rows — the flips + the probe collapse
+6. Then: the re-census (all 40 rows â€” the flips + the probe collapse
    should move most of f1), the bd_bridge split wave
-   (`docs/BD_BRIDGE_SPLIT_PLAN.md` — fully specced, 9 modules,
+   (`docs/BD_BRIDGE_SPLIT_PLAN.md` â€” fully specced, 9 modules,
    sequenced; BO-068 is its prerequisite), dead-code wave 2,
    hypercar rational flux (sized by the banked histograms).
 
@@ -3443,7 +3522,7 @@ worked three times:
 1. `git merge --no-ff packet/<ID>` (the operator pre-verifies the
    worker RESULT + merge cleanliness in its cycles).
 2. Detach the scoped checks via WMI (the landing-scripts pattern:
-   `Temp/opencode/bo061_065_landing.ps1` — check --all-targets +
+   `Temp/opencode/bo061_065_landing.ps1` â€” check --all-targets +
    the packet's suite + neighbor pins + fmt, verdict to a file).
 3. On PASS: archive `loop/slots/<N>/wt/RESULT.json` ->
    `loop/results/<ID>.json`, append the LEDGER row (with link levels),
@@ -3455,7 +3534,7 @@ worked three times:
   over-dispatched four workers onto bd_bridge.rs in one window. Fix
   pending: read live worktree diffs, not committed state.
 - The composed battery caught two one-field seam errors (E0063
-  placement) + one pin contract (bc075 volume) — all fixed as
+  placement) + one pin contract (bc075 volume) â€” all fixed as
   orchestrator amendments. THE BATTERY IS LOAD-BEARING: byte-identity
   landing alone would have shipped a broken composition.
 - The door's `tree_src` arg must be ABSOLUTE (the pyd changes CWD
@@ -3467,17 +3546,17 @@ worked three times:
   (the LSP stub-error class): ALWAYS pin CARGO_TARGET_DIR to
   `loop/target-shared`.
 - cargo clean -p refuses `--profile debug` (reserved; use no flag).
-- `opencode.db` was a 32.65 GB whale (old session transcripts) —
+- `opencode.db` was a 32.65 GB whale (old session transcripts) â€”
   pruned to 0.42 GB via the sqlite reachability prune
   (`Temp/opencode/db_prune.py`); re-prune periodically.
 
 ### PENDING OWNER DECISIONS
 
 1. **Snap policy** (waits on BO-071's classification): if
-   GEOMETRIC — backward-error snap as a distinct typed outcome
-   (exact vs certified-within-Ï„), Ï„ recorded per decision, Ï„
+   GEOMETRIC â€” backward-error snap as a distinct typed outcome
+   (exact vs certified-within-Ãâ€ž), Ãâ€ž recorded per decision, Ãâ€ž
    certified < local feature size.
-2. **Brakes realization-feedback scope** — folded into BO-072
+2. **Brakes realization-feedback scope** â€” folded into BO-072
    (mono's fuse needs it too).
 
 ### IN FLIGHT / QUEUE
@@ -3497,22 +3576,22 @@ worked three times:
   queue), never a reason to raise the cap.
 - `unverified` is never reported as `constructed`.
 - Volume is reported, never gating; the certified funnel has NO
-  generation-path callers (BO-061); end-of-row §4 certification is
+  generation-path callers (BO-061); end-of-row Â§4 certification is
   explicit.
 - All cargo through the cargoq shim; CARGO_TARGET_DIR =
   loop/target-shared; CARGO_BUILD_JOBS=2 for the battery.
 - Never commit to main; every landing carries its merge SHA.
 - The five-section experiment discipline + the assembly-map link
-  levels (applied by hand until `loop/assembly/check.py` exists —
+  levels (applied by hand until `loop/assembly/check.py` exists â€”
   still unbuilt; build order item 1 of the ORCHESTRATOR machinery
   section).
 - opencode.json/modern toolchain LSP diagnostics remain UNTRUSTED
   (stale rmeta noise); verify from cargo.
 
 
-**HARNESS TRAP (paid 2026-10-14 ~16:40): the cargoq server does not forward the client's environment.** Client sent only {args, cwd, timeout}; the spawned job inherited the SERVER's env — the server (started via WMI bare) has no CARGO_TARGET_DIR and no python on PATH. Symptoms after the 16:00 server restart: every job cold-rebuilt into the REPO-ROOT target/ (32-42-min checks; the dir the cleanup had deleted), and pyo3 test binaries died STATUS_DLL_NOT_FOUND (0xc0000135) - no python DLL on the job's PATH. The week it was invisible: the server was DEAD, so everything ran DIRECT with the caller's env. exit=3 in the queue log = the server's own timeout-kill (server.py job result), not a fmt failure. FIX: client now sends `"env": dict(os.environ)` per job; server worker() uses job_env verbatim (+ CARGO_BUILD_JOBS default) when provided, else the old server env. Old-client jobs (in flight during a restart) still fall back to server env - restart the server when all clients are patched. Target-shared thrash hazard noted: RZ-10 edits a VENDOR crate (truck-epistemics) in a worktree sharing target-shared - its batteries recompile the downstream graph for the worktree, then the main tree recompiles again; accept until wave boundaries, revisit if queue throughput collapses.
+**HARNESS TRAP (paid 2026-10-14 ~16:40): the cargoq server does not forward the client's environment.** Client sent only {args, cwd, timeout}; the spawned job inherited the SERVER's env â€” the server (started via WMI bare) has no CARGO_TARGET_DIR and no python on PATH. Symptoms after the 16:00 server restart: every job cold-rebuilt into the REPO-ROOT target/ (32-42-min checks; the dir the cleanup had deleted), and pyo3 test binaries died STATUS_DLL_NOT_FOUND (0xc0000135) - no python DLL on the job's PATH. The week it was invisible: the server was DEAD, so everything ran DIRECT with the caller's env. exit=3 in the queue log = the server's own timeout-kill (server.py job result), not a fmt failure. FIX: client now sends `"env": dict(os.environ)` per job; server worker() uses job_env verbatim (+ CARGO_BUILD_JOBS default) when provided, else the old server env. Old-client jobs (in flight during a restart) still fall back to server env - restart the server when all clients are patched. Target-shared thrash hazard noted: RZ-10 edits a VENDOR crate (truck-epistemics) in a worktree sharing target-shared - its batteries recompile the downstream graph for the worktree, then the main tree recompiles again; accept until wave boundaries, revisit if queue throughput collapses.
 
-**HARNESS TRAP addendum (2026-10-14 ~18:10): the cargoq "restart" never took — an ORPHAN server held the port.** The port-8231 owner since 14:23:59 was a pre-fix server instance; my 16:20 restart's bind failed with WinError 10048 (logged only in server_runtime.log) and every later "restart" repeated that failure while pings kept hitting the orphan — stale state (a fmt held by its RAM gate since 14:24, reported as running with no process) and OLD code (no env forwarding), so the env fix was inert all afternoon. RULE: after (re)starting cargoq, verify ownership, not liveness — `Get-NetTCPConnection -LocalPort 8231 -State Listen` OwningProcess must equal the new pid AND server.log must show a fresh SERVER START line. Kill by OwningProcess, never by remembered pid.
+**HARNESS TRAP addendum (2026-10-14 ~18:10): the cargoq "restart" never took â€” an ORPHAN server held the port.** The port-8231 owner since 14:23:59 was a pre-fix server instance; my 16:20 restart's bind failed with WinError 10048 (logged only in server_runtime.log) and every later "restart" repeated that failure while pings kept hitting the orphan â€” stale state (a fmt held by its RAM gate since 14:24, reported as running with no process) and OLD code (no env forwarding), so the env fix was inert all afternoon. RULE: after (re)starting cargoq, verify ownership, not liveness â€” `Get-NetTCPConnection -LocalPort 8231 -State Listen` OwningProcess must equal the new pid AND server.log must show a fresh SERVER START line. Kill by OwningProcess, never by remembered pid.
 
 ## [main 2026-10-16T~14:1xZ] session pickup (morning chain steps 1-2a)
 
@@ -3797,7 +3876,7 @@ rows as slots free.
 ## [main 2026-10-17T~15:3xZ] RZ-39 authored - the critical path is now fully booked
 
 RZ-39 (READY, needs RZ-40/29/22d all DONE): the seam carries the rational
-control net - closes the �13.3 named cell from RZ-40's outcome (b). The loft
+control net - closes the ï¿½13.3 named cell from RZ-40's outcome (b). The loft
 leaf authors the net (D9-clean, identity-recorded), it crosses producer-only,
 the BSpline Carrier certifies real spline pairs. G9 ~1200.
 
