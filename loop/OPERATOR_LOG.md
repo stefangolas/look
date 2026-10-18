@@ -21716,3 +21716,69 @@ dispatcher/heartbeat/watchdog UP; RZ-43 live slot 5; RZ-37/RZ-44/RZ-50/
 SURVEY await adjudication. NEXT cycle: adjudicate RZ-43 when FINISHED; do NOT
 redispatch RZ-44; carries unchanged. Disk note: no trim (live worker), 10.43
 GiB at report.
+
+## [operator 2026-10-18T00:28Z] cycle
+
+Health at sweep (20:03 local; 00:03Z): cargoq ping ok
+(`{"ok":true,"queued":0,"running":false}`; RZ-43's `realize_laws` test job had
+ended between polls while the worker stayed live); heartbeat exactly one
+(pid 15356; the second regex match was this cycle's own query process);
+watchdog one logical instance (launcher 30264 + child 1888, one lock); **disk
+free 10.14 GiB at report (floor 15 - breach persists), RAM free 2.54 GiB at
+report (<3.0 floor; 5.5 GiB at sweep)**. HEAD 70bb5e3e (the main session's
+19:57 local evening-state commit); MAIN_SESSION_ACTIVE stale by mtime (10/16
+13:38) and its tracked truck123d/src/realize/leaf/mod.rs edit left alone.
+AWAY_MODE ON (FULL ADJUDICATION); IN_SESSION_EDITS absent; RUNNER_DISABLED
+present - recorded, not modified.
+
+Board: **1 live worker** - slot 5 RZ-43 (pid 29084, WAITING_CARGO, events
+fresh 00:26Z). **10 FINISHED**: slot 4 RZ-37 done (4c9f4853, landing owned by
+the main-session three-way compose recorded at 70bb5e3e); slot 6 RZ-44
+STOPPED; slot 8 RZ-44 done_with_recorded_deviation (8bca05b4); slot 0 BC-090
+spec_gap; slot 1 LP-ADM-2E done-but-SUSPENDED; slot 2 RZ-42 SPEC_GAP; slot 3
+RZ-50 done-unlanded; slot 7 RZ-32 landed (6e44a5ea); slot 9 LP-L3 landed
+(191093a5); slot 10 SURVEY-SEAM-EVIDENCE DONE-unlanded.
+
+Actions:
+1. LAND (step 2): **0 landings.** Re-verified every FINISHED RESULT. Slots 7
+   (RZ-32, 6e44a5ea) and 9 (LP-L3, 191093a5) are already ancestors of HEAD.
+   Slot 8 RZ-44 is `done_with_recorded_deviation` and its own deviation says
+   the landed kernel cannot parse/consume the net - done-when NOT met; slot 6
+   STOPPED at the same honesty gate; the main session double-confirmed the
+   design STOP (stale mono reference + multi-span nets, RZ-45 material). Slot
+   4 RZ-37: HEAD 70bb5e3e records the landing as a three-way semantic compose
+   the main session owns (worker commit safe on packet/RZ-37) - not an
+   operator conflict resolution. Slot 3 RZ-50: RESULT done but census NOT RUN
+   + R4 stop clause (done-when unmet); slot 2 RZ-42 SPEC_GAP (empty
+   write_allow); slot 10 SURVEY deliverable-home collision with landed RZ-34
+   98af3461; slot 1 SUSPENDED; slot 0 spec_gap. Nothing merged.
+2. UNBLOCK (step 3): **none.** Slot 5 live and progressing (events fresh;
+   cargoq job ended, agent still running); slots 7/9 terminal residues of
+   landed rows (slot 7 pid 11388 is a recycled sihost, not the worker); no
+   APIError 402; no IDLE/DEAD slot with work left.
+3. REGISTRY (step 4): check_registry **720 good / 0 bad**. **0
+   BLOCKED->READY flips**: the BLOCKED rows whose named needs are DONE all
+   carry documented non-dependency holds (BG-CK-SPLINE-CENSUS
+   owner-CANCELLED; DEF-TESS-ANALYTIC-SEAM superseded by DONE R2;
+   DEF-SEEDRAY-B human-gated; RDEF-M4/M5 owner decisions; LP-DIAG-2
+   scheduled-in-other-sweep; TTC-*-VENDOR BOOKED-BLOCKED; BG-AUD-FIX-004
+   OWNER_BLOCKED). gen_packet --check (path form) and packet_lint clean on
+   the seven present READY .md (BC-090 / SURVEY-SEAM-EVIDENCE / RZ-37 / RZ-42
+   / RZ-43 / RZ-44 / RZ-50); EVID-1/2/3 .md still missing (anchor precheck
+   fails; EVID-4 blocked on EVID-1).
+4. DISPATCH (step 5): `python loop/dispatch_ready.py --max-workers=4` -> **0
+   dispatched** (`slots: 11 (1 running, 2 free)`; slot-assigned packets 9;
+   EVID-1/2/3 ANCHOR CHECK FAILED on the missing .md; EVID-4 blocked). No
+   warm-build failures.
+5. STATE (step 6): inserted the [operator 2026-10-18T00:28Z] volatile block
+   above the 23:33Z block; traps/history and the main session's evening-state
+   section untouched.
+6. REPORT (step 7): this entry; 1 new escalation line (disk floor + RAM dip)
+   + the carries line. Commit: STATE/LOG/ESCALATIONS only (the main session's
+   uncommitted cargoq/server.log, operator2.log and mod.rs edits left alone).
+
+Leaving: HEAD 70bb5e3e (+ this bookkeeping commit) on integration/kernel-bg;
+dispatcher/heartbeat/watchdog UP; RZ-43 live slot 5; RZ-37/RZ-44/RZ-42/
+SURVEY are main-session work. NEXT cycle: adjudicate RZ-43 when FINISHED; do
+NOT redispatch RZ-44; carries unchanged. Disk note: no trim (live worker),
+10.14 GiB at report.
