@@ -3884,3 +3884,10 @@ recorded earlier are noted as evidence, closed by this decision.
 - MAIN-SESSION QUEUE (mine): (1) the RZ-37 three-way compose + landing;
   (2) RZ-45 multi-span net admission + mono reference re-record; (3) RZ-42
   re-scope; (4) SURVEY-SEAM-EVIDENCE home. The operator keeps cycling.
+
+OWNER CALL 2026-10-17: RZ-45 absorbs RZ-50 - multi-span net admission + the
+default flip land as ONE packet (~700 LOC, one battery, one adjudication).
+RZ-44 does NOT fold in: its recording half is delivered and needs
+adjudication/landing only. The critical path compresses to:
+RZ-43 (running) -> RZ-37 compose (main session) -> RZ-44 adjudicate/land ->
+RZ-45 (needs RZ-43+44+38) -> census. RZ-50 SUPERSEDED by RZ-45.
