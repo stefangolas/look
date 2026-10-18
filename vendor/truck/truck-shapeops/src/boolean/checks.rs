@@ -29,7 +29,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use truck_topology::{Edge, Face, Shell, Vertex, Wire};
 
 use super::boolfn::{BoolFn, Signature};
-use super::nary::{Contacts, FragmentGeometry, LeafBoundary, LeafSolid, PairOutcome, Realized};
+use super::nary::{
+    Contacts, FragmentGeometry, IntersectionCover, LeafBoundary, LeafSolid, PairOutcome, Realized,
+};
 use super::select::{Fragments, Selected, Signatures};
 use super::FragmentDecision;
 
@@ -138,6 +140,20 @@ pub enum FragmentError {
         /// The higher endpoint identity of the 1-cell.
         to: u64,
     },
+    /// A certified regular cell of the retained cover has no materialized
+    /// fragment: the split did not partition the certified cell.
+    MissingCell {
+        /// The leaf of the certified cell.
+        leaf: usize,
+        /// The face of the certified cell.
+        face: u32,
+    },
+    /// A fragment's geometry is not its certified cell's boundary geometry:
+    /// the fragment does not carry the cell's boundary segments.
+    CellMismatch {
+        /// The offending fragment index.
+        fragment: usize,
+    },
 }
 
 /// R3's split postcondition (S9), checked independently of
@@ -206,6 +222,61 @@ pub fn check_fragments(fragments: &Fragments) -> Result<(), FragmentError> {
     for ((leaf, from, to), (count, forward)) in uses {
         if count != 2 || forward != 1 {
             return Err(FragmentError::NonGluingEdge { leaf, from, to });
+        }
+    }
+    if let Some(cover) = fragments.cover() {
+        check_fragments_against_cells(fragments, cover)?;
+    }
+    Ok(())
+}
+
+/// The R3/R2 cell contract: every fragment materializes exactly its certified
+/// cell's boundary geometry, and a complete cover's every regular cell has a
+/// fragment. The cell records (not a re-inferred partition) are the authority.
+fn check_fragments_against_cells(
+    fragments: &Fragments,
+    cover: &IntersectionCover,
+) -> Result<(), FragmentError> {
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let provenance = geometry.provenance();
+        let cell = cover
+            .regular()
+            .iter()
+            .find(|cell| cell.leaf() == provenance.leaf() && cell.face() == provenance.face());
+        let Some(cell) = cell else {
+            if cover.tier() == super::nary::ExhaustivenessTier::Complete {
+                return Err(FragmentError::MissingCell {
+                    leaf: provenance.leaf(),
+                    face: provenance.face(),
+                });
+            }
+            continue;
+        };
+        if geometry.param() != cell.param()
+            || geometry.vertices() != cell.vertices()
+            || geometry.loops() != cell.loops()
+            || geometry.ids() != cell.ids()
+        {
+            return Err(FragmentError::CellMismatch { fragment: index });
+        }
+    }
+    if cover.tier() == super::nary::ExhaustivenessTier::Complete {
+        for cell in cover.regular() {
+            let present = fragments.fragments().iter().any(|fragment| {
+                fragment.geometry().is_some_and(|geometry| {
+                    geometry.provenance().leaf() == cell.leaf()
+                        && geometry.provenance().face() == cell.face()
+                })
+            });
+            if !present {
+                return Err(FragmentError::MissingCell {
+                    leaf: cell.leaf(),
+                    face: cell.face(),
+                });
+            }
         }
     }
     Ok(())
@@ -572,6 +643,49 @@ pub enum ContactError {
         /// The offending chart index within the pair.
         chart: usize,
     },
+    /// A cover cell names a leaf or face that does not exist.
+    CellOutOfRange {
+        /// The offending cover-cell index.
+        cell: usize,
+        /// The named leaf index.
+        leaf: usize,
+        /// The named face index within the leaf.
+        face: u32,
+    },
+    /// A regular leaf's boundary segment list does not close by endpoint
+    /// identity (or does not name the recorded loop edges).
+    CellBoundaryNotIncident {
+        /// The offending regular-leaf index.
+        cell: usize,
+    },
+    /// A regular leaf's chart does not certify interior regularity (singular
+    /// Jacobian interval or non-contracting existence witness).
+    CellNotCertified {
+        /// The offending regular-leaf index.
+        cell: usize,
+    },
+    /// A cover cell carries an empty witness (excluded/singular cells must be
+    /// witnessed).
+    EmptyCellWitness {
+        /// The offending cover-cell index.
+        cell: usize,
+    },
+    /// A `Complete` cover leaves an authored face unclassified: the one
+    /// unforgivable failure mode (claiming completeness over an uncertified
+    /// leaf).
+    UnclassifiedCell {
+        /// The unclassified leaf index.
+        leaf: usize,
+        /// The unclassified face index.
+        face: u32,
+    },
+    /// More than one cover classification names the same authored face.
+    DuplicateCell {
+        /// The duplicated leaf index.
+        leaf: usize,
+        /// The duplicated face index.
+        face: u32,
+    },
 }
 
 /// The R2 postcondition (S0-S5), checked independently of
@@ -618,7 +732,85 @@ pub fn check_contacts(contacts: &Contacts, leaves: &[LeafSolid]) -> Result<(), C
             PairOutcome::Refused(_) => {}
         }
     }
+    check_cover(contacts.cover(), leaves)?;
     Ok(())
+}
+
+/// The cover postcondition (P4.1): every regular leaf is a certified cell
+/// (closed identity-incident boundary + a non-singular, contracting chart),
+/// every excluded/singular leaf carries its typed witness, and a `Complete`
+/// tier classifies every authored face exactly once. The tier is never trusted
+/// on its own: `Complete` over an unclassified face is an error.
+fn check_cover(cover: &IntersectionCover, leaves: &[LeafSolid]) -> Result<(), ContactError> {
+    let mut seen: BTreeMap<(usize, u32), usize> = BTreeMap::new();
+    for (cell, regular) in cover.regular().iter().enumerate() {
+        check_cell_face(leaves, cell, regular.leaf(), regular.face())?;
+        if !regular.boundary_is_incident() {
+            return Err(ContactError::CellBoundaryNotIncident { cell });
+        }
+        let chart = regular.chart();
+        let (lo, hi) = chart.jacobian_interval();
+        let nonsingular =
+            lo.is_finite() && hi.is_finite() && ((lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0));
+        if !nonsingular || !(chart.existence().contraction() < 1.0) {
+            return Err(ContactError::CellNotCertified { cell });
+        }
+        *seen.entry((regular.leaf(), regular.face())).or_default() += 1;
+    }
+    for (cell, excluded) in cover.excluded().iter().enumerate() {
+        check_cell_face(leaves, cell, excluded.leaf(), excluded.face())?;
+        if excluded.witness().stage().is_empty() || excluded.witness().detail().is_empty() {
+            return Err(ContactError::EmptyCellWitness { cell });
+        }
+        *seen.entry((excluded.leaf(), excluded.face())).or_default() += 1;
+    }
+    for (cell, singular) in cover.singular().iter().enumerate() {
+        check_cell_face(leaves, cell, singular.leaf(), singular.face())?;
+        if singular.witness().stage().is_empty() || singular.witness().detail().is_empty() {
+            return Err(ContactError::EmptyCellWitness { cell });
+        }
+        *seen.entry((singular.leaf(), singular.face())).or_default() += 1;
+    }
+    if cover.tier() == super::nary::ExhaustivenessTier::Complete {
+        for (leaf_index, leaf) in leaves.iter().enumerate() {
+            for face in 0..leaf.boundary().faces().len() {
+                match seen.get(&(leaf_index, face as u32)).copied() {
+                    None => {
+                        return Err(ContactError::UnclassifiedCell {
+                            leaf: leaf_index,
+                            face: face as u32,
+                        })
+                    }
+                    Some(1) => {}
+                    Some(_) => {
+                        return Err(ContactError::DuplicateCell {
+                            leaf: leaf_index,
+                            face: face as u32,
+                        })
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The cover cell's face reference must name a real face of a real leaf.
+fn check_cell_face(
+    leaves: &[LeafSolid],
+    cell: usize,
+    leaf: usize,
+    face: u32,
+) -> Result<(), ContactError> {
+    let in_range = match leaves.get(leaf) {
+        Some(leaf) => (face as usize) < leaf.boundary().faces().len(),
+        None => false,
+    };
+    if in_range {
+        Ok(())
+    } else {
+        Err(ContactError::CellOutOfRange { cell, leaf, face })
+    }
 }
 
 /// T2's hypothesis on one fragment: the two side signatures differ exactly on

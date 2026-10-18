@@ -909,9 +909,63 @@ pub enum ExhaustivenessTier {
     Incomplete,
 }
 
+/// The side of an authored face a certified regular leaf lies on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellSide {
+    /// The inward (minus) side named by the outward-ordered authored loop.
+    Minus,
+    /// The outward (plus) side.
+    Plus,
+}
+
+/// Where one boundary segment of a certified regular leaf comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellSegmentSource {
+    /// A certified contact trace segment.
+    Trace,
+    /// An authored face-boundary segment.
+    FaceBoundary,
+}
+
+/// One directed boundary segment of a certified regular leaf. The endpoints
+/// are the cell's vertex identities (`RegularLeaf::ids`), never coordinates:
+/// adjacency is decided by exact identity, so no tolerance matching enters the
+/// cell incidence certificate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellSegment {
+    from: u64,
+    to: u64,
+    source: CellSegmentSource,
+}
+
+impl CellSegment {
+    /// The producer-only constructor (R2). `from`/`to` are the endpoint
+    /// identities in the cell's id list.
+    #[doc(hidden)]
+    pub const fn new(from: u64, to: u64, source: CellSegmentSource) -> Self {
+        Self { from, to, source }
+    }
+
+    /// The segment's start identity.
+    pub const fn from(&self) -> u64 {
+        self.from
+    }
+
+    /// The segment's end identity.
+    pub const fn to(&self) -> u64 {
+        self.to
+    }
+
+    /// Where the segment comes from (trace or authored face boundary).
+    pub const fn source(&self) -> CellSegmentSource {
+        self.source
+    }
+}
+
 /// One regular leaf of the intersection cover (P2.1/P4.1): a certified domain
 /// cell — a sub-region of one authored face — carrying the exact sub-vertex
-/// geometry R3 materializes and the adjudicated regular-chart certificate.
+/// geometry R3 materializes, the side it lies on, its closed boundary segment
+/// list, and the adjudicated regular-chart certificate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RegularLeaf {
     leaf: usize,
@@ -921,11 +975,15 @@ pub struct RegularLeaf {
     loops: Vec<Vec<usize>>,
     ids: Vec<u64>,
     chart: RegularChart,
+    side: CellSide,
+    segments: Vec<CellSegment>,
 }
 
 impl RegularLeaf {
-    /// The producer-only constructor (R2). Returns `None` unless the cell
-    /// geometry passes the shared audit and the parameterization axis is valid.
+    /// The producer-only constructor (R2) for a whole-face cell: the boundary
+    /// segments are exactly the authored loop edges, and the cell names the
+    /// inward (minus) side. Returns `None` unless the cell geometry passes the
+    /// shared audit and the parameterization axis is valid.
     #[doc(hidden)]
     pub fn certified(
         leaf: usize,
@@ -936,7 +994,42 @@ impl RegularLeaf {
         ids: Vec<u64>,
         chart: RegularChart,
     ) -> Option<Self> {
-        if param < 3 && well_formed_cell(&vertices, &loops, &ids) {
+        let segments = face_boundary_segments(&loops, &ids);
+        Self::certified_with_cell(
+            leaf,
+            face,
+            param,
+            vertices,
+            loops,
+            ids,
+            chart,
+            CellSide::Minus,
+            segments,
+        )
+    }
+
+    /// The producer-only cell constructor (R2). Returns `None` unless the cell
+    /// geometry passes the shared audit, the parameterization axis is valid,
+    /// and the boundary segment list is exactly incident: every segment is an
+    /// authored/trace edge of the recorded loops and every segment endpoint
+    /// coincides with the next segment's start by identity (never tolerance).
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn certified_with_cell(
+        leaf: usize,
+        face: u32,
+        param: u8,
+        vertices: Vec<[f64; 3]>,
+        loops: Vec<Vec<usize>>,
+        ids: Vec<u64>,
+        chart: RegularChart,
+        side: CellSide,
+        segments: Vec<CellSegment>,
+    ) -> Option<Self> {
+        if param < 3
+            && well_formed_cell(&vertices, &loops, &ids)
+            && cell_boundary_incident(&loops, &ids, &segments)
+        {
             Some(Self {
                 leaf,
                 face,
@@ -945,6 +1038,8 @@ impl RegularLeaf {
                 loops,
                 ids,
                 chart,
+                side,
+                segments,
             })
         } else {
             None
@@ -985,6 +1080,75 @@ impl RegularLeaf {
     pub fn chart(&self) -> &RegularChart {
         &self.chart
     }
+
+    /// The side of the authored face this cell lies on.
+    pub const fn side(&self) -> CellSide {
+        self.side
+    }
+
+    /// The closed boundary segment list of the cell.
+    pub fn segments(&self) -> &[CellSegment] {
+        &self.segments
+    }
+
+    /// Whether the cell's boundary segment list is exactly incident: it names
+    /// the recorded loop edges in order and every segment endpoint coincides
+    /// with the next segment's start by identity.
+    pub fn boundary_is_incident(&self) -> bool {
+        cell_boundary_incident(&self.loops, &self.ids, &self.segments)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_segments_for_tests(&mut self, segments: Vec<CellSegment>) {
+        self.segments = segments;
+    }
+}
+
+/// The authored face-boundary segments of a cell, in loop order.
+fn face_boundary_segments(loops: &[Vec<usize>], ids: &[u64]) -> Vec<CellSegment> {
+    let mut segments = Vec::new();
+    for loop_ in loops {
+        let n = loop_.len();
+        for k in 0..n {
+            let (Some(&ia), Some(&ib)) = (loop_.get(k), loop_.get((k + 1) % n)) else {
+                continue;
+            };
+            let (Some(&ida), Some(&idb)) = (ids.get(ia), ids.get(ib)) else {
+                continue;
+            };
+            segments.push(CellSegment::new(ida, idb, CellSegmentSource::FaceBoundary));
+        }
+    }
+    segments
+}
+
+/// The exact boundary-incidence audit: the segment list names the recorded
+/// loop edges in order and closes by endpoint identity.
+fn cell_boundary_incident(loops: &[Vec<usize>], ids: &[u64], segments: &[CellSegment]) -> bool {
+    if segments.is_empty() {
+        return false;
+    }
+    let expected = face_boundary_segments(loops, ids);
+    if expected.len() != segments.len() {
+        return false;
+    }
+    if !expected
+        .iter()
+        .zip(segments.iter())
+        .all(|(edge, segment)| edge.from == segment.from && edge.to == segment.to)
+    {
+        return false;
+    }
+    let n = segments.len();
+    (0..n).all(|index| {
+        let Some(segment) = segments.get(index) else {
+            return false;
+        };
+        let Some(next) = segments.get((index + 1) % n) else {
+            return false;
+        };
+        segment.to == next.from
+    })
 }
 
 /// One excluded leaf of the intersection cover: a domain cell R2 could not
@@ -1023,6 +1187,44 @@ impl ExcludedLeaf {
     }
 }
 
+/// One singular leaf of the intersection cover: a domain cell whose carrier
+/// interior regularity cannot be certified (the chart hypotheses fail on the
+/// real geometry). It is typed and named so the cover can classify it without
+/// ever calling it regular.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SingularLeaf {
+    leaf: usize,
+    face: u32,
+    witness: TraceFailure,
+}
+
+impl SingularLeaf {
+    /// The producer-only constructor (R2): the cell and its typed witness.
+    #[doc(hidden)]
+    pub const fn named(leaf: usize, face: u32, witness: TraceFailure) -> Self {
+        Self {
+            leaf,
+            face,
+            witness,
+        }
+    }
+
+    /// The singular leaf index.
+    pub const fn leaf(&self) -> usize {
+        self.leaf
+    }
+
+    /// The singular face id.
+    pub const fn face(&self) -> u32 {
+        self.face
+    }
+
+    /// The typed witness naming why the cell is singular.
+    pub fn witness(&self) -> &TraceFailure {
+        &self.witness
+    }
+}
+
 /// One face-incidence pair of the cover: two authored faces the broadphase
 /// admits as potentially incident.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1052,19 +1254,22 @@ impl FaceIncidencePair {
 /// The adjudicated intersection cover (P4.1): the domain partition R2 emits
 /// alongside [`Contacts`] and R3/R4 consume. The cover is the completeness
 /// authority — marching is an optimization, never the authority — so it names
-/// every regular leaf (with its chart and clipped sub-geometry), every excluded
-/// leaf (with the witness), and every face-incidence pair, under the
-/// exhaustiveness tier. Fields are private; the constructor is producer-only.
+/// every regular leaf (with its chart, side, boundary segment list and clipped
+/// sub-geometry), every excluded leaf (with the witness), every singular leaf
+/// (typed and named), and every face-incidence pair, under the exhaustiveness
+/// tier. Fields are private; the constructor is producer-only.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct IntersectionCover {
     regular: Vec<RegularLeaf>,
     excluded: Vec<ExcludedLeaf>,
+    singular: Vec<SingularLeaf>,
     face_incidence: Vec<FaceIncidencePair>,
     tier: ExhaustivenessTier,
 }
 
 impl IntersectionCover {
-    /// The producer-only constructor (R2 `nary_contact`).
+    /// The producer-only constructor (R2 `nary_contact`): a cover with no
+    /// singular leaves.
     #[doc(hidden)]
     pub fn from_parts(
         regular: Vec<RegularLeaf>,
@@ -1072,9 +1277,23 @@ impl IntersectionCover {
         face_incidence: Vec<FaceIncidencePair>,
         tier: ExhaustivenessTier,
     ) -> Self {
+        Self::from_parts_with_singular(regular, excluded, Vec::new(), face_incidence, tier)
+    }
+
+    /// The producer-only constructor (R2 `nary_contact`) that carries the
+    /// typed and named singular leaves too.
+    #[doc(hidden)]
+    pub fn from_parts_with_singular(
+        regular: Vec<RegularLeaf>,
+        excluded: Vec<ExcludedLeaf>,
+        singular: Vec<SingularLeaf>,
+        face_incidence: Vec<FaceIncidencePair>,
+        tier: ExhaustivenessTier,
+    ) -> Self {
         Self {
             regular,
             excluded,
+            singular,
             face_incidence,
             tier,
         }
@@ -1090,6 +1309,11 @@ impl IntersectionCover {
         &self.excluded
     }
 
+    /// The singular leaves (typed and named).
+    pub fn singular(&self) -> &[SingularLeaf] {
+        &self.singular
+    }
+
     /// The face-incidence pairs.
     pub fn face_incidence(&self) -> &[FaceIncidencePair] {
         &self.face_incidence
@@ -1102,7 +1326,10 @@ impl IntersectionCover {
 
     /// Whether the cover carries no cells and no incidence pairs.
     pub fn is_empty(&self) -> bool {
-        self.regular.is_empty() && self.excluded.is_empty() && self.face_incidence.is_empty()
+        self.regular.is_empty()
+            && self.excluded.is_empty()
+            && self.singular.is_empty()
+            && self.face_incidence.is_empty()
     }
 }
 
@@ -1680,6 +1907,30 @@ mod seam_tests {
         .expect("the tetrahedron is closed and oriented")
     }
 
+    fn box_boundary() -> LeafBoundary {
+        LeafBoundary::from_parts(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+            vec![
+                (vec![0, 3, 2, 1], vec![CarrierClass::Line; 4]),
+                (vec![4, 5, 6, 7], vec![CarrierClass::Line; 4]),
+                (vec![0, 1, 5, 4], vec![CarrierClass::Line; 4]),
+                (vec![1, 2, 6, 5], vec![CarrierClass::Line; 4]),
+                (vec![2, 3, 7, 6], vec![CarrierClass::Line; 4]),
+                (vec![3, 0, 4, 7], vec![CarrierClass::Line; 4]),
+            ],
+        )
+        .expect("the box boundary is closed and oriented")
+    }
+
     fn chart() -> RegularChart {
         let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25).expect("witness");
         RegularChart::from_parts(0, (0.5, 2.0), witness, Vec::new()).expect("chart")
@@ -1904,6 +2155,30 @@ mod seam_tests {
         assert_eq!(selected.kept().count(), 4);
         let realized = nary_assemble(&fragments, &selected).expect("the tetra assembles");
         assert!(realized.assembled().is_some());
+        assert_eq!(check_realized(&realized), Ok(()));
+    }
+
+    /// RZ-43's composed analytic row: R2 certifies the trace-free box cover
+    /// `Complete`, R3 splits its certified cells, and R4/R5/R6 take the row to
+    /// the constructed solid through their checkers.
+    #[test]
+    fn analytic_box_row_runs_from_a_complete_cover_to_the_constructed_solid() {
+        let boundary = box_boundary();
+        let leaves = vec![LeafSolid::from_boundary(41, boundary)];
+        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
+        assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+
+        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+        assert_eq!(fragments.len(), 6);
+        assert_eq!(fragments.cover(), Some(contacts.cover()));
+        assert_eq!(check_fragments(&fragments), Ok(()));
+
+        let signatures = nary_classify(&fragments, &leaves).expect("the box classifies");
+        assert_eq!(check_signatures(&fragments, &signatures), Ok(()));
+        let f = BoolFn::new(Expr::Var(0));
+        let selected = nary_select(&f, &fragments, &signatures);
+        let realized = nary_assemble(&fragments, &selected).expect("the box assembles");
         assert_eq!(check_realized(&realized), Ok(()));
     }
 

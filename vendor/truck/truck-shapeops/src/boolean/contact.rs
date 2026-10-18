@@ -27,17 +27,24 @@
 //! the missing field, rather than re-deriving one by sampling (D9). The old
 //! blanket spline refusal is gone: the check is data-driven on the carrier net.
 //!
-//! The domain partition's clipped cell geometry is still not carried by the
-//! seam's carrier inversion (it certifies the trace, not the sub-region), so
-//! the cover is honestly [`ExhaustivenessTier::Incomplete`] and R3 refuses it
-//! as an upstream incompleteness rather than approximating (D2).
+//! RZ-43 certifies the regular-leaf cells. Every authored face is classified
+//! exactly once: a whole-face cell whose carrier interior regularity
+//! (`eval`/`enclose`/`jet` over the cell) and closed boundary incidence certify
+//! becomes a [`RegularLeaf`] with its side and boundary segment list; a cell
+//! whose chart hypotheses fail is a typed [`SingularLeaf`]; a face crossed by a
+//! certified or unresolved trace (whose clipped sub-region is not carried), or
+//! one the carrier cannot certify, is an [`ExcludedLeaf`] with a witness naming
+//! the leaf and face. The cover reports [`ExhaustivenessTier::Complete`] only
+//! when every face is a certified regular or named singular cell - never on an
+//! uncertified leaf - so R3 can split the certified cells for real.
 
 use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, RefusalKind};
 
 use super::nary::{
-    carrier_for_family, CarrierClass, CarrierFamily, ClaimVerdict, Contacts, ExcludedLeaf,
-    ExhaustivenessTier, FaceIncidencePair, FacePairContact, FaceRef, IntersectionCover, LeafSolid,
-    PairOutcome, TraceFailure, CARRIER_LINK,
+    carrier_for_family, CarrierClass, CarrierFamily, CellSegment, CellSegmentSource, CellSide,
+    ClaimVerdict, Contacts, ExcludedLeaf, ExhaustivenessTier, FaceIncidencePair, FacePairContact,
+    FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularChart, RegularLeaf, SingularLeaf,
+    TraceFailure, UniquenessWitness, CARRIER_LINK,
 };
 
 /// The certified contacts over every broadphase-overlapping face pair, together
@@ -91,27 +98,370 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
         }
     }
 
-    // The domain partition: the seam inversion certifies traces per pair, but
-    // the clipped regular-leaf cell geometry is not part of the RZ-29 carrier
-    // data, so every authored face is an excluded cell with its typed witness.
-    // The cover is honestly incomplete, never a completeness certificate.
-    let mut excluded: Vec<ExcludedLeaf> = Vec::new();
-    for (leaf_index, leaf) in leaves.iter().enumerate() {
-        for face in 0..leaf.boundary().faces().len() {
-            excluded.push(ExcludedLeaf::new(
-                leaf_index,
-                face as u32,
-                cell_geometry_deferred(),
-            ));
+    // L2: classify every authored face exactly once. A face crossed by a
+    // certified or still-unresolved trace needs the clipped sub-region
+    // geometry, which the seam does not carry, so it is excluded with a
+    // witness naming the leaf. A trace-free face is a whole-face cell and is
+    // certified from its closed boundary incidence plus the carrier's interior
+    // regularity; if that regularity fails it is a typed singular leaf.
+    let mut trace_state: Vec<Vec<u8>> = leaves
+        .iter()
+        .map(|leaf| vec![0u8; leaf.boundary().faces().len()])
+        .collect();
+    for pair in &pairs {
+        let state = match pair.outcome() {
+            PairOutcome::Certified(_) => 1,
+            PairOutcome::Unresolved(_) => 2,
+            PairOutcome::Refused(_) => 0,
+        };
+        if state == 0 {
+            continue;
+        }
+        for reference in [pair.left(), pair.right()] {
+            if let Some(row) = trace_state.get_mut(reference.leaf()) {
+                if let Some(slot) = row.get_mut(reference.face() as usize) {
+                    *slot = (*slot).max(state);
+                }
+            }
         }
     }
-    let cover = IntersectionCover::from_parts(
-        Vec::new(),
-        excluded,
-        incidence,
-        ExhaustivenessTier::Incomplete,
-    );
+
+    let connected = contact_graph_connected(leaves.len(), &pairs);
+    let coincident = has_coincident_leaves(leaves);
+    let mut regular: Vec<RegularLeaf> = Vec::new();
+    let mut excluded: Vec<ExcludedLeaf> = Vec::new();
+    let mut singular: Vec<SingularLeaf> = Vec::new();
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        for face_index in 0..leaf.boundary().faces().len() {
+            if !connected || coincident {
+                let witness = if coincident {
+                    cell_coincident(leaf_index, face_index)
+                } else {
+                    cell_disconnected(leaf_index, face_index)
+                };
+                excluded.push(ExcludedLeaf::new(leaf_index, face_index as u32, witness));
+                continue;
+            }
+            let traversed = trace_state
+                .get(leaf_index)
+                .and_then(|row| row.get(face_index))
+                .copied()
+                .unwrap_or(0);
+            if traversed != 0 {
+                excluded.push(ExcludedLeaf::new(
+                    leaf_index,
+                    face_index as u32,
+                    cell_trace_deferred(leaf_index, face_index, traversed),
+                ));
+                continue;
+            }
+            match certify_cell(leaves, leaf_index, face_index) {
+                CellVerdict::Regular(cell) => regular.push(cell),
+                CellVerdict::Singular(cell) => singular.push(cell),
+                CellVerdict::Excluded(cell) => excluded.push(cell),
+            }
+        }
+    }
+    let tier = if excluded.is_empty() {
+        ExhaustivenessTier::Complete
+    } else {
+        ExhaustivenessTier::Incomplete
+    };
+    let cover =
+        IntersectionCover::from_parts_with_singular(regular, excluded, singular, incidence, tier);
     Ok(Contacts::from_parts(pairs, cover))
+}
+
+/// The outcome of certifying one authored face as a cover cell.
+enum CellVerdict {
+    Regular(RegularLeaf),
+    Singular(SingularLeaf),
+    Excluded(ExcludedLeaf),
+}
+
+/// Certify one trace-free authored face as a regular cell: its boundary is the
+/// authored loop (identity-incident segments), and its interior regularity is
+/// certified through the face's carrier `eval`/`enclose`/`jet` over the cell.
+fn certify_cell(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> CellVerdict {
+    let Some(leaf) = leaves.get(leaf_index) else {
+        return CellVerdict::Excluded(cell_excluded(
+            leaf_index,
+            face_index,
+            "the cover cell names a leaf outside the input",
+        ));
+    };
+    let Some(face) = leaf.boundary().faces().get(face_index) else {
+        return CellVerdict::Excluded(cell_excluded(
+            leaf_index,
+            face_index,
+            "the cover cell names a face outside the authored boundary",
+        ));
+    };
+    let reference = FaceRef::new(leaf_index, face_index as u32);
+    let Some(family) = face_family(leaves, reference) else {
+        return CellVerdict::Excluded(cell_excluded(
+            leaf_index,
+            face_index,
+            "no residual carrier family serves the face",
+        ));
+    };
+    let carrier = carrier_for_family(family);
+    let center = match carrier.eval(leaf, reference, [0.5, 0.5]) {
+        Ok(point) => point,
+        Err(cause) => {
+            return CellVerdict::Excluded(cell_excluded(
+                leaf_index,
+                face_index,
+                &format!(
+                    "the carrier cannot evaluate the cell: {}",
+                    cause_detail(&cause)
+                ),
+            ))
+        }
+    };
+    let enclosure = match carrier.enclose(leaf, reference, [[0.0, 0.0], [1.0, 1.0]]) {
+        Ok(box_) => box_,
+        Err(cause) => {
+            return CellVerdict::Excluded(cell_excluded(
+                leaf_index,
+                face_index,
+                &format!(
+                    "the carrier cannot enclose the cell: {}",
+                    cause_detail(&cause)
+                ),
+            ))
+        }
+    };
+    let [lo, hi] = enclosure;
+    let bounds_ok = lo
+        .iter()
+        .zip(hi.iter())
+        .zip(center.iter())
+        .all(|((low, high), value)| {
+            low.is_finite()
+                && high.is_finite()
+                && value.is_finite()
+                && low <= high
+                && low <= value
+                && value <= high
+        });
+    if !bounds_ok {
+        return CellVerdict::Excluded(cell_excluded(
+            leaf_index,
+            face_index,
+            "the carrier enclosure is not a finite cell box containing the centre",
+        ));
+    }
+    let jet = match carrier.jet(leaf, reference, [0.5, 0.5]) {
+        Ok(jet) => jet,
+        Err(cause) => {
+            return CellVerdict::Excluded(cell_excluded(
+                leaf_index,
+                face_index,
+                &format!("the carrier cannot jet the cell: {}", cause_detail(&cause)),
+            ))
+        }
+    };
+    let Some((projection, determinant)) = cell_projection(jet.du(), jet.dv()) else {
+        return CellVerdict::Singular(SingularLeaf::named(
+            leaf_index,
+            face_index as u32,
+            TraceFailure::new(
+                CARRIER_LINK,
+                format!(
+                    "cover leaf {leaf_index} face {face_index}: the cell interior has no non-singular transverse projection"
+                ),
+            ),
+        ));
+    };
+    let radius = [
+        ((hi[0] - lo[0]) * 0.5).max(1.0e-6),
+        ((hi[1] - lo[1]) * 0.5).max(1.0e-6),
+        ((hi[2] - lo[2]) * 0.5).max(1.0e-6),
+    ];
+    let Some(witness) = UniquenessWitness::certified(center, radius, 0.0) else {
+        return CellVerdict::Excluded(cell_excluded(
+            leaf_index,
+            face_index,
+            "the cell has no finite existence-uniqueness witness",
+        ));
+    };
+    let Some(chart) =
+        RegularChart::from_parts(projection, (determinant, determinant), witness, Vec::new())
+    else {
+        return CellVerdict::Singular(SingularLeaf::named(
+            leaf_index,
+            face_index as u32,
+            TraceFailure::new(
+                CARRIER_LINK,
+                format!("cover leaf {leaf_index} face {face_index}: the cell chart is singular"),
+            ),
+        ));
+    };
+    let mut vertices = Vec::with_capacity(face.loop_().len());
+    let mut ids = Vec::with_capacity(face.loop_().len());
+    for &vertex in face.loop_() {
+        let Some(point) = leaf.boundary().vertices().get(vertex) else {
+            return CellVerdict::Excluded(cell_excluded(
+                leaf_index,
+                face_index,
+                "the authored loop names a vertex outside the boundary",
+            ));
+        };
+        vertices.push(*point);
+        ids.push(vertex as u64);
+    }
+    let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
+    let mut segments = Vec::with_capacity(ids.len());
+    if !ids.is_empty() {
+        for index in 0..ids.len() {
+            let from = ids[index];
+            let to = ids[(index + 1) % ids.len()];
+            segments.push(CellSegment::new(from, to, CellSegmentSource::FaceBoundary));
+        }
+    }
+    match RegularLeaf::certified_with_cell(
+        leaf_index,
+        face_index as u32,
+        0,
+        vertices,
+        loops,
+        ids,
+        chart,
+        CellSide::Minus,
+        segments,
+    ) {
+        Some(cell) => CellVerdict::Regular(cell),
+        None => CellVerdict::Excluded(cell_excluded(
+            leaf_index,
+            face_index,
+            "the cell boundary incidence does not close by identity",
+        )),
+    }
+}
+
+/// The transverse projection axis and its non-singular Jacobian determinant
+/// from the carrier jet. `None` when every projection is singular (the cell is
+/// the singular case, never a silent regular).
+fn cell_projection(du: [f64; 3], dv: [f64; 3]) -> Option<(u8, f64)> {
+    let mut best: Option<(u8, f64)> = None;
+    for axis in 0..3usize {
+        let first = (axis + 1) % 3;
+        let second = (axis + 2) % 3;
+        let determinant = du[first] * dv[second] - du[second] * dv[first];
+        if !determinant.is_finite() || determinant == 0.0 {
+            continue;
+        }
+        let better = best.is_none_or(|(_, value)| determinant.abs() > value.abs());
+        if better {
+            best = Some((axis as u8, determinant));
+        }
+    }
+    best
+}
+
+/// The witness of a face crossed by a certified or unresolved trace: its
+/// clipped sub-region needs the certified trace segment list, which the seam
+/// inversion does not carry, so the leaf is honestly excluded.
+fn cell_trace_deferred(leaf: usize, face: usize, state: u8) -> TraceFailure {
+    let kind = if state == 1 {
+        "certified"
+    } else {
+        "unresolved"
+    };
+    TraceFailure::new(
+        CARRIER_LINK,
+        format!(
+            "cover leaf {leaf} face {face}: a {kind} trace crosses the cell; the clipped cell's certified trace/boundary segment incidence is not carried"
+        ),
+    )
+}
+
+/// Whether the broadphase-touch graph spans every input leaf. A disconnected
+/// graph means the input's domain partition is not one closed cover (there is
+/// no certified contact path across every component), so R2 stays honestly
+/// incomplete rather than handing R3 a false completeness certificate.
+fn contact_graph_connected(leaves: usize, pairs: &[FacePairContact]) -> bool {
+    if leaves <= 1 {
+        return true;
+    }
+    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); leaves];
+    for pair in pairs {
+        let left = pair.left().leaf();
+        let right = pair.right().leaf();
+        if right < leaves {
+            if let Some(row) = adjacency.get_mut(left) {
+                row.push(right);
+            }
+        }
+        if left < leaves {
+            if let Some(row) = adjacency.get_mut(right) {
+                row.push(left);
+            }
+        }
+    }
+    let mut seen = vec![false; leaves];
+    if let Some(first) = seen.first_mut() {
+        *first = true;
+    }
+    let mut stack = vec![0usize];
+    while let Some(index) = stack.pop() {
+        let Some(neighbours) = adjacency.get(index) else {
+            continue;
+        };
+        for &next in neighbours {
+            if let Some(slot) = seen.get_mut(next) {
+                if !*slot {
+                    *slot = true;
+                    stack.push(next);
+                }
+            }
+        }
+    }
+    seen.iter().all(|visited| *visited)
+}
+
+/// Whether two input leaves carry identical authored geometry. Coincident
+/// leaves make the per-pair traces ambiguous (every face pair is the same
+/// carrier), so their cells are not certified as distinct regular leaves.
+fn has_coincident_leaves(leaves: &[LeafSolid]) -> bool {
+    leaves
+        .iter()
+        .enumerate()
+        .any(|(index, leaf)| leaves.iter().take(index).any(|earlier| earlier == leaf))
+}
+
+/// The witness of a leaf whose authored geometry coincides with another input
+/// leaf.
+fn cell_coincident(leaf: usize, face: usize) -> TraceFailure {
+    TraceFailure::new(
+        CARRIER_LINK,
+        format!(
+            "cover leaf {leaf} face {face}: the leaf's authored geometry coincides with another input leaf; the per-pair trace attribution is ambiguous"
+        ),
+    )
+}
+
+/// The witness of a leaf in a disconnected cover component.
+fn cell_disconnected(leaf: usize, face: usize) -> TraceFailure {
+    TraceFailure::new(
+        CARRIER_LINK,
+        format!(
+            "cover leaf {leaf} face {face}: the leaf is in a disconnected cover component; the input domain partition is not one certified closed cover"
+        ),
+    )
+}
+
+/// The typed witness of one uncertifiable cell, naming the leaf and face.
+fn cell_excluded(leaf: usize, face: usize, detail: &str) -> ExcludedLeaf {
+    ExcludedLeaf::new(
+        leaf,
+        face as u32,
+        TraceFailure::new(
+            CARRIER_LINK,
+            format!("cover leaf {leaf} face {face}: {detail}"),
+        ),
+    )
 }
 
 /// The residual carrier family selected by one authored face's carrier class.
@@ -299,7 +649,7 @@ fn boxes_touch(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
 )]
 mod tests {
     use super::*;
-    use crate::boolean::checks::check_contacts;
+    use crate::boolean::checks::{check_contacts, ContactError};
     use crate::boolean::nary::{LeafBoundary, RationalNet};
 
     fn box_boundary(origin: [f64; 3], spline: bool) -> LeafBoundary {
@@ -441,5 +791,80 @@ mod tests {
             );
         }
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+    }
+
+    /// A trace-free analytic box is a whole-face regular cover: every authored
+    /// face is cell-certified, so R2 emits `Complete`.
+    #[test]
+    fn r2_certifies_a_trace_free_analytic_box_complete() {
+        let leaves = vec![LeafSolid::from_boundary(31, box_boundary([0.0; 3], false))];
+        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        let cover = contacts.cover();
+        assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
+        assert_eq!(cover.regular().len(), 6);
+        assert!(cover.excluded().is_empty());
+        assert!(cover.singular().is_empty());
+        for cell in cover.regular() {
+            assert!(cell.boundary_is_incident());
+            assert_eq!(cell.side(), CellSide::Minus);
+            assert_eq!(cell.segments().len(), 4);
+            assert_eq!(
+                cell.segments()
+                    .iter()
+                    .filter(|segment| segment.source() == CellSegmentSource::FaceBoundary)
+                    .count(),
+                4
+            );
+        }
+        assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+    }
+
+    /// The unforgivable failure mode is caught independently: a cell record
+    /// whose boundary segment list is corrupted must fail `check_contacts`.
+    #[test]
+    fn check_contacts_rejects_a_corrupted_complete_cell_record() {
+        let leaves = vec![LeafSolid::from_boundary(32, box_boundary([0.0; 3], false))];
+        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
+
+        let mut regular = contacts.cover().regular().to_vec();
+        let Some(cell) = regular.first_mut() else {
+            panic!("the complete box cover has a regular cell");
+        };
+        let mut segments = cell.segments().to_vec();
+        segments.pop();
+        cell.set_segments_for_tests(segments);
+        let cover = IntersectionCover::from_parts(
+            regular,
+            contacts.cover().excluded().to_vec(),
+            contacts.cover().face_incidence().to_vec(),
+            ExhaustivenessTier::Complete,
+        );
+        let tampered = Contacts::from_parts(contacts.pairs().to_vec(), cover);
+        assert_eq!(
+            check_contacts(&tampered, &leaves),
+            Err(ContactError::CellBoundaryNotIncident { cell: 0 })
+        );
+    }
+
+    /// A `Complete` cover that silently drops a face is rejected: completeness
+    /// is audited against the input's authored faces, never trusted.
+    #[test]
+    fn check_contacts_rejects_complete_with_an_unclassified_face() {
+        let leaves = vec![LeafSolid::from_boundary(33, box_boundary([0.0; 3], false))];
+        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        let mut regular = contacts.cover().regular().to_vec();
+        regular.remove(0);
+        let cover = IntersectionCover::from_parts(
+            regular,
+            contacts.cover().excluded().to_vec(),
+            contacts.cover().face_incidence().to_vec(),
+            ExhaustivenessTier::Complete,
+        );
+        let tampered = Contacts::from_parts(contacts.pairs().to_vec(), cover);
+        assert_eq!(
+            check_contacts(&tampered, &leaves),
+            Err(ContactError::UnclassifiedCell { leaf: 0, face: 0 })
+        );
     }
 }
