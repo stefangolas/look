@@ -200,6 +200,54 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 â†’ RZ-30 â†’ RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-18T05:00Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **0fc220a5** on integration/kernel-bg (the main
+session's 00:11 local RZ-43 merge; this cycle's RZ-43 bookkeeping commit
+follows). This cycle: **1 bookkeeping close-out (RZ-43), 1 dispatch, 0
+registry flips**. cargoq ping ok (`{"ok":true,"queued":0,"running":true}`);
+heartbeat exactly one (pid 15356; the second regex match is this cycle's own
+query process); watchdog UP as ONE logical instance (launcher 30264 + child
+1888, one lock). **Disk free 9.8 GiB (floor 15 - breach persists), RAM free
+5.30 GiB (>3.0 floor).** MAIN_SESSION_ACTIVE (written 2026-10-17T20:38
+local, 257 min old) is stale by the runner's 240-min rule; its last commits
+were 00:07/00:11 local. Left untouched (charter). AWAY_MODE ON (FULL
+ADJUDICATION); IN_SESSION_EDITS absent; RUNNER_DISABLED present - recorded,
+not modified (the runner checks OPERATOR_DISABLED and is alive and cycling).
+
+Board: **1 live worker** - slot 4 RZ-45 (pid 2640, dispatched this cycle at
+base 0fc220a after RZ-43 flipped DONE). FINISHED slots: 5 RZ-43 DONE and
+bookkept (merge 0fc220a5); 0 BC-090 spec_gap; 1 LP-ADM-2E done-but-SUSPENDED;
+2 RZ-42 SPEC_GAP; 3 RZ-50 done-unlanded (row SUPERSEDED into RZ-45); 6 RZ-44
+STOPPED; 7 RZ-32 landed (6e44a5ea); 8 RZ-44 done_with_recorded_adaptation
+landed (771bee4c); 9 IDLE residue of landed LP-L3 (no worktree; reset-only
+refused, nothing to reset); 10 SURVEY-SEAM-EVIDENCE DONE-unlanded (deliverable
+home collides with landed RZ-34 SURVEY.json 98af3461).
+
+**Where we are:** RZ-43 closed out by the operator for the main-session
+merge: RESULT filed to loop/results/RZ-43.json, ledger ACCEPTED, registry
+DONE, claim released. Write-set byte-identity `git diff d702ba52 0fc220a5 --
+contact.rs checks.rs nary.rs` EMPTY; at merged HEAD `cargo fmt -p
+truck-shapeops -- --check` exit 0 and `cargo check --profile quick --locked -p
+truck-shapeops --all-targets` exit 0 - the worker's verified battery (lib
+141/141 with the recorded pre-existing healing::tests::step_import skip,
+analytic_box_row R2-Complete -> R3 six fragments -> R4-R6 solid, corrupted-cell
+checker) stands. Clipped trace-crossed cells remain honestly
+Excluded/Incomplete (carrier charts carry no trace/boundary incidence) - the
+named next capability, gates not loosened. check_registry **721 good / 0 bad**;
+**0 BLOCKED->READY flips** (documented holds: BG-CK-SPLINE-CENSUS
+owner-CANCELLED, DEF-TESS-ANALYTIC-SEAM superseded, DEF-SEEDRAY-B
+human-gated). EVID-1/2/3 packet .md still missing (anchor precheck fails;
+EVID-4 blocked on EVID-1). dispatch_ready -> **1 dispatched** (RZ-45/0001 to
+slot 4; no warm-build failures); EVID carries unchanged.
+
+**Next:** adjudicate RZ-45 when FINISHED (multi-span net admission +
+TreeNode.net + LOOK_REALIZE default-on; RZ-50 absorbed). Carries: RZ-42
+write_allow amendment, SURVEY-SEAM-EVIDENCE deliverable home, RZ-50
+SUPERSEDED slot-3 residue, LP-ADM-2E SUSPENDED, BC-090 spec_gap, EVID .md
+authoring. Disk still under the 15 GiB floor - no trim (live worker); trim at
+the next worker boundary.
+
 ## [operator 2026-10-18T00:28Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **70bb5e3e** on integration/kernel-bg (the main
