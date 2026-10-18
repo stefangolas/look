@@ -279,6 +279,57 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 â†’ RZ-30 â†’ RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-18T09:52Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **dfca54cc** on integration/kernel-bg (the 09:17Z
+operator report commit; this cycle's report commit follows). This cycle:
+**0 landings, 0 registry flips, 1 dispatch** (RZ-45 fresh re-dispatch after a
+slot reset). cargoq ping ok (`{"ok":true,"queued":0,"running":false}`);
+heartbeat exactly one (pid 15356; the second regex match is this cycle's own
+query process); watchdog UP as ONE logical instance (launcher 30264 + child
+1888, one lock). RAM free 6.1 GiB at report (>3.0 floor). **Disk free 10.2 GB
+at `janitor.py status` / 10.8 GB at report (floor 15 - breach persists).**
+MAIN_SESSION_ACTIVE absent; AWAY_MODE ON (FULL ADJUDICATION); IN_SESSION_EDITS
+absent; RUNNER_DISABLED present - recorded, not modified.
+
+Board: **1 live worker** - slot 10 RZ-45 (fresh attempt RZ-45/0001, base
+dfca54c, pid 4140; started 09:51Z; leave it). Slot 4 was reset this cycle (see
+below) and is free. FINISHED slots are terminal residues: 0 BC-090 spec_gap;
+1 LP-ADM-2E done-but-SUSPENDED (registry SUSPENDED 2026-10-09; branch cac34831
+not in HEAD; checks never ran); 2 RZ-42 SPEC_GAP (empty write_allow); 3 RZ-50
+done but row SUPERSEDED into RZ-45; 5 IDLE residue of landed RZ-43 0fc220a5;
+6 RZ-44 STOPPED (design); 7 RZ-32 landed 6c2a5c4d; 8 RZ-44 landed 771bee4c;
+9 IDLE residue of landed LP-L3 191093a5. Ancestry re-verified at dfca54cc:
+0fc220a5, 771bee4c, 6c2a5c4d, 191093a5, 0b222b22 all ancestors.
+
+**Where we are:** **slot 4's 06:27Z RZ-45 attempt was killed by the watchdog
+at 09:44:45Z as SILENT_HANG** (events frozen 1200s while a long `cargo test`
+was compiling - rustc was observed active at 09:40:47Z, so this was a false
+positive). No commit, no RESULT, no QUESTION; 32 uncommitted files. Per charter
+step 3(c): `run_packet --reset-only` archived them to
+`loop/slots/4/abandoned-20261018-055051.patch` (+2 untracked) and RZ-45 was
+re-dispatched **fresh** to slot 10 (attempt RZ-45/0001, base dfca54c, pid
+4140). The watchdog's own resume re-dispatch had refused on the dirty tree
+(restart 2/3). check_registry **721 good / 0 bad**; statuses **614 DONE /
+7 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 23 SUPERSEDED / 4 WITHDRAWN**;
+**0 BLOCKED->READY flips** - all 12 BLOCKED rows carry documented holds
+(owner-CANCELLED census, DEF-TESS r1 reverted/r2 re-aim, DEF-SEEDRAY-B
+adjudicated re-sequencing, DEF-SPINEFRAME-GRAZE r1 SPEC_GAP, owner decisions,
+scheduled-in-other-sweep, TTC BOOKED-BLOCKED, OWNER_BLOCKED). gen_packet
+--check: BC-090 anchors hold (A1 1/1, A2 1/1, A3 9/1; path WARNs only), RZ-42
+and RZ-45 have no runnable anchors (unchecked, not failed); packet_lint clean
+on BC-090/RZ-42/RZ-45. EVID-1/2/3 packet .md still missing (ANCHOR CHECK
+FAILED; EVID-4 blocked). dispatch_ready -> **1 dispatched** (RZ-45 -> slot 10;
+EVID anchor failures remain; no warm-build failures).
+
+**Next:** adjudicate RZ-45 when its fresh attempt finishes (multi-span net
+admission + TreeNode.net + LOOK_REALIZE default-on; RZ-50 absorbed). Carries
+unchanged: RZ-42 write_allow amendment, RZ-50 SUPERSEDED residue, LP-ADM-2E
+SUSPENDED, BC-090 spec_gap, EVID .md authoring. Disk 10.2 GB - **no trim of a
+live target**; the fresh RZ-45 build will regrow slot 10's target; ENOSPC risk
+persists; escalate. Watchdog stall threshold (<1200s event silence) is shorter
+than the long cargo-test tool calls - see ESCALATIONS.
+
 ## [operator 2026-10-18T09:10Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **d4ffa09a** on integration/kernel-bg (the 07:40Z
