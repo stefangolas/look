@@ -56,6 +56,22 @@ TRAPS/EVIDENCE PAID THIS SESSION (do not relearn):
   coincident_loft_pair no longer refuses at transversality + loft_loft_cut
   bracket [25,28] does not close; (c) bo080_ec:
   chain_result_tessellates_deterministically (UnsupportedEnvelope).
+  **ROOT CAUSE DIAGNOSED 2026-10-18 ~13:10 local (main session, probe
+  evidence via staged pyd + bd_facts):** all three are PRE-CARRIER test
+  expectations invalidated by the carrier wave + n-ary core's DESIGNED
+  behavior changes, not kernel regressions. (1) The coincident spline-loft
+  union NO LONGER REFUSES: the n-ary collapse measures A u A exactly
+  (volume 3.0, bracket [2.0,4.0], boolean_events [{base: swept, tool:
+  swept}]) where the old binary pipeline refused ContactReductionDeferred;
+  the test must assert the collapse facts instead. (2)+(3) Recipe splines
+  carry NO rational net (D9), so R2 refuses the spline family with a named
+  cell and the volume funnel falls back to the honest enclosure
+  [V(A)-V(B), V(A)] = [25,28] for the loft x loft cut; bo080's chain hits
+  the same R2 refusal as UnsupportedEnvelope(ConstructRefused). RE-BASELINE
+  PACKET (after RZ-45 lands): assert the collapse facts for (1); for (2)+(3)
+  re-baseline the refusal to the R2 named-cell class AND re-arm the
+  certified-cut/chain expectations on net-bearing fixtures (RZ-44's corpus
+  fixtures carry nets) once the spline carrier consumes them.
 - **realize_laws cost after RZ-43:** the two heaviest boolean-law rows are
   ~6x slower (difference_self_is_empty + idempotence = 2552s as a pair;
   full suite now ~>55 min single-threaded). Correct, not wedged. Size
