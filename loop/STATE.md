@@ -200,6 +200,53 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 â†’ RZ-30 â†’ RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-18T06:08Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **06976b6f** on integration/kernel-bg (the 01:31
+local skipped-commit landing of SURVEY-SEAM-EVIDENCE; no commits by this
+cycle). This cycle: **0 landings, 0 dispatches, 0 registry flips**. cargoq ping
+ok (`{"ok":true,"queued":0,"running":true}`); heartbeat exactly one (pid 15356;
+the second regex match is this cycle's own query process); watchdog UP as ONE
+logical instance (launcher 30264 + child 1888, one lock). **Disk free 9.4 GiB
+(floor 15 - breach persists), RAM free 4.4 GiB (>3.0 floor).**
+MAIN_SESSION_ACTIVE (written 2026-10-17T20:38 local, ~330 min old) is stale by
+the runner's 240-min rule; left untouched (charter). AWAY_MODE ON (FULL
+ADJUDICATION); IN_SESSION_EDITS absent; RUNNER_DISABLED present - recorded, not
+modified.
+
+Board: **1 live worker** - slot 4 RZ-45 (pid 2640, events fresh 06:05Z, leave
+it). Other slots are residues of terminal rows: 0 BC-090 spec_gap; 1
+LP-ADM-2E done-but-SUSPENDED; 2 RZ-42 SPEC_GAP (empty write_allow); 3 RZ-50
+done-unlanded but row SUPERSEDED into RZ-45; 5 IDLE residue of landed RZ-43
+(merge 0fc220a5 in HEAD, no RESULT); 6 RZ-44 STOPPED; 7 RZ-32 landed 6e44a5ea;
+8 RZ-44 landed 771bee4c; 9 IDLE residue of landed LP-L3 191093a5 (no
+worktree); 10 SURVEY-SEAM-EVIDENCE landed/merged 0b222b22.
+
+**Where we are:** The prior agent's 01:31 local SURVEY-SEAM-EVIDENCE landing is
+confirmed in HEAD and registry: skipped-commit class under AWAY_MODE, worker AS
+DELIVERED e139e9dd, merge 0b222b22, done-when scoped checks green (12/12 rows
+complete, class sum 156 == deduped, 32/32 symbols resolve); its
+OPERATOR_LOG/STATE append was never written (that cycle was cut off), now
+recorded. No FINISHED slot is mechanically landable. check_registry **721 good
+/ 0 bad**; statuses **614 DONE / 7 READY / 12 BLOCKED / 8 BOOKED / 54
+SUSPENDED / 23 SUPERSEDED / 4 WITHDRAWN**; **0 BLOCKED->READY flips** (all 12
+BLOCKED rows carry documented non-dependency holds: owner-CANCELLED
+BG-CK-SPLINE-CENSUS, DEF-TESS superseded, DEF-SEEDRAY-B human-gated,
+RDEF-M4/M5 owner decisions, LP-DIAG-2 scheduled-in-other-sweep,
+TTC-*-VENDOR BOOKED-BLOCKED, BG-AUD-FIX-004 OWNER_BLOCKED). gen_packet --check
+and packet_lint clean on the present READY .md checked (BC-090 / RZ-42 /
+RZ-45; RZ-42/RZ-45 carry no runnable anchors); EVID-1/2/3 packet .md still
+missing (missing-file ANCHOR CHECK FAILED; EVID-4 blocked on EVID-1).
+dispatch_ready -> **0 dispatched** (`slots: 11 (1 running, 5 free)`;
+EVID-1/2/3 anchor-check failed on the missing .md; EVID-4 blocked); no
+warm-build failures.
+
+**Next:** adjudicate RZ-45 when FINISHED (multi-span net admission +
+TreeNode.net + LOOK_REALIZE default-on; RZ-50 absorbed). Carries unchanged:
+RZ-42 write_allow amendment, RZ-50 SUPERSEDED slot-3 residue, LP-ADM-2E
+SUSPENDED, BC-090 spec_gap, EVID .md authoring. Disk still under the 15 GiB
+floor - no trim (live worker); trim at the next worker boundary.
+
 ## [operator 2026-10-18T05:00Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **0fc220a5** on integration/kernel-bg (the main
