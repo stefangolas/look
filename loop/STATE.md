@@ -295,6 +295,44 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 â†’ RZ-30 â†’ RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-18T13:51Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **e7955ad4** on integration/kernel-bg (main-session
+root-cause commit; the 13:22Z operator report is ba028006; this cycle's report
+commit follows). This cycle: **0 landings, 0 registry flips, 0 dispatches**.
+cargoq ping ok (`{"ok":true,"queued":0,"running":true}` - one build in flight);
+heartbeat exactly one (pid 15356); **watchdog DOWN** (carried: stopped
+2026-10-18T12:52Z; no process). RAM free 5.8 GiB (>3.0 floor). Disk free
+38.8 GB (>15 floor). MAIN_SESSION_ACTIVE absent; AWAY_MODE ON (FULL
+ADJUDICATION, newest dated directive 2026-09-18); IN_SESSION_EDITS absent;
+RUNNER_DISABLED present - recorded, not modified.
+
+Board: **1 live worker** - slot 10 RZ-45 (pid 34656, events fresh 13:51Z,
+cargo/rustc compiling; leave it). Terminal residues unchanged: 0 BC-090
+spec_gap; 1 LP-ADM-2E done-but-SUSPENDED (registry SUSPENDED 2026-10-09;
+cac34831 not in HEAD; checks never ran); 2 RZ-42 SPEC_GAP (empty write_allow);
+3 RZ-50 done but SUPERSEDED into RZ-45; 4 RZ-45 abandoned (detached HEAD);
+5 IDLE residue of landed RZ-43 0fc220a5; 6 RZ-44 STOPPED (design); 7 RZ-32
+landed 6c2a5c4d (stale pid 11388 recycled); 8 RZ-44 landed 771bee4c; 9 IDLE
+residue of landed LP-L3 191093a5. Ancestry re-verified at e7955ad4: 0fc220a5,
+771bee4c, 6c2a5c4d, 191093a5, 0b222b22, df223a8b, d702ba52 all ancestors.
+
+**Where we are:** RZ-45 live on its fresh re-dispatch (multi-span net
+admission + TreeNode.net + LOOK_REALIZE default-on). check_registry **721
+good / 0 bad**; statuses **614 DONE / 7 READY / 12 BLOCKED / 8 BOOKED / 54
+SUSPENDED / 23 SUPERSEDED / 4 WITHDRAWN**; **0 BLOCKED->READY flips**
+(needs-landed BLOCKED rows carry documented non-needs holds). gen_packet
+--check: BC-090 anchors hold (A1 1/1, A2 1/1, A3 9/1; path WARNs only),
+RZ-42/RZ-45 unchecked (no runnable anchors); packet_lint clean on all three.
+`dispatch_ready --max-workers=4` -> **0 dispatched** (EVID-1/2/3 missing
+packet .md; EVID-4 blocked on EVID-1; RZ-42/BC-090 still held by stale
+claims; RZ-45 running). No warm-build failures.
+
+**Next:** adjudicate RZ-45 when FINISHED. Carries unchanged (see ESCALATIONS
+13:22Z): RZ-42 write_allow, RZ-50 SUPERSEDED residue, LP-ADM-2E SUSPENDED,
+BC-090 spec_gap, EVID .md authoring, stale dispatch claims, watchdog DOWN,
+RZ-45 WIP-reset work-loss bug.
+
 ## [operator 2026-10-18T13:22Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **3d9a397b** on integration/kernel-bg (the 12:24Z
