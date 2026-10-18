@@ -200,6 +200,52 @@ adjudicated; every owner decision (D1/D3/D4/D5) discharged; the operator
 loop is trusted infrastructure. The mono milestone (RZ-40 exit) is
 three landings deep: RZ-29 â†’ RZ-30 â†’ RZ-40, with RZ-22d in parallel.
 
+## [operator 2026-10-18T06:36Z] volatile refresh (measured this cycle)
+
+**Machine as left:** HEAD **8a886e4e** on integration/kernel-bg (this cycle's
+report commit follows). This cycle: **0 landings, 0 dispatches, 0 registry
+flips; 1 disk reclaim (janitor ensure --need 8)**. cargoq ping ok
+(`{"ok":true,"queued":0,"running":false}`); heartbeat exactly one (pid 15356;
+the second regex match is this cycle's own query process); watchdog UP as ONE
+logical instance (launcher 30264 + child 1888, one lock). **Disk free 2.2 GiB
+at sweep (ENOSPC-critical; floor 15) -> `python loop/janitor.py ensure --need 8`
+reclaimed ~10.1 GB -> 11.84 GiB free at report (still below the 15 floor, above
+the 8 GiB trim trigger).** RAM free 4.5 GiB at sweep (>3.0 floor).
+MAIN_SESSION_ACTIVE (written 2026-10-17T20:38 local, ~358 min old) is stale by
+the runner's 240-min rule; left untouched (charter). AWAY_MODE ON (FULL
+ADJUDICATION); IN_SESSION_EDITS absent; RUNNER_DISABLED present - recorded, not
+modified.
+
+Board: **1 live worker** - slot 4 RZ-45 (pid 22740, fresh attempt started
+06:27Z at base 8a886e4e; events fresh 06:31Z; branch at base, no work yet; the
+prior attempt was abandoned to `abandoned-20261018-022706.patch` and reset -
+leave the live one). FINISHED slots are all terminal residues: 0 BC-090
+spec_gap; 1 LP-ADM-2E done-but-SUSPENDED (registry SUSPENDED); 2 RZ-42 SPEC_GAP
+(empty write_allow); 3 RZ-50 done but row SUPERSEDED into RZ-45; 5 RZ-43 landed
+0fc220a5; 6 RZ-44 STOPPED (design); 7 RZ-32 landed 6e44a5ea; 8 RZ-44 landed
+771bee4c (ancestor of HEAD); 9 LP-L3 landed 191093a5; 10 SURVEY-SEAM-EVIDENCE
+landed 0b222b22.
+
+**Where we are:** no FINISHED slot was mechanically landable; every DONE result
+is either already in HEAD or held (SUSPENDED/SUPERSEDED/design STOP).
+check_registry **721 good / 0 bad**; statuses **614 DONE / 7 READY / 12 BLOCKED
+/ 8 BOOKED / 54 SUSPENDED / 23 SUPERSEDED / 4 WITHDRAWN**; **0 BLOCKED->READY
+flips** (all 12 BLOCKED rows carry documented non-dependency holds:
+owner-CANCELLED census, superseded, human-gated, owner decisions,
+scheduled-in-other-sweep, TTC BOOKED-BLOCKED, OWNER_BLOCKED). gen_packet
+--check: BC-090 anchors hold (A1 1/1, A2 1/1, A3 9/1; path WARNs only), RZ-42
+and RZ-45 have no runnable anchors (unchecked, not failed); packet_lint clean
+on BC-090/RZ-42. EVID-1/2/3 packet .md still missing (anchor precheck fails;
+EVID-4 blocked). dispatch_ready -> **0 dispatched** (`slots: 11 (1 running, 5
+free)`; EVID anchor failures; no warm-build failures).
+
+**Next:** adjudicate RZ-45 when FINISHED (multi-span net admission +
+TreeNode.net + LOOK_REALIZE default-on; RZ-50 absorbed). Carries unchanged:
+RZ-42 write_allow amendment, RZ-50 SUPERSEDED residue, LP-ADM-2E SUSPENDED,
+BC-090 spec_gap, EVID .md authoring. Disk 11.8 GiB - below the 15 floor but
+above the 8 GiB trim trigger; at the next worker boundary trim
+`loop/target-shared/quick/incremental` (measured 22.16 GiB this cycle).
+
 ## [operator 2026-10-18T06:08Z] volatile refresh (measured this cycle)
 
 **Machine as left:** HEAD **06976b6f** on integration/kernel-bg (the 01:31

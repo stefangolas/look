@@ -21814,3 +21814,20 @@ Actions:
 6. REPORT (step 7): this entry; carries + disk escalation lines appended. Commit follows: STATE/LOG/ESCALATIONS only.
 
 Leaving: HEAD 06976b6f + this cycle's report commit on integration/kernel-bg; dispatcher/heartbeat/watchdog UP; **RZ-45 LIVE slot 4 (leave it)**. NEXT cycle: adjudicate RZ-45 when FINISHED; do not redispatch RZ-44/RZ-50; carries unchanged. Disk 9.4 GiB - no trim (live worker).
+
+[operator 2026-10-18T06:36Z] CYCLE: 0 landings, 0 dispatches, 0 registry flips; 1 disk reclaim.
+
+Health sweep: cargoq ping ok {"ok":true,"queued":0,"running":false}; heartbeat exactly one (pid 15356; the second regex match is this cycle's own query process); watchdog one logical instance (launcher 30264 + child 1888, one lock); **disk free 2.2 GiB at sweep - ENOSPC-critical** (floor 15; the 06:08Z block recorded 9.4 GiB, so ~7 GB was consumed in ~27 min); RAM free 4.5 GiB (>3.0). HEAD 8a886e4e on integration/kernel-bg. MAIN_SESSION_ACTIVE written 2026-10-17T20:38 local (~358 min old, stale by the runner's 240-min rule) - left untouched per the charter. AWAY_MODE ON (FULL ADJUDICATION); IN_SESSION_EDITS absent; RUNNER_DISABLED present - recorded, not modified.
+
+Board at sweep: 11 slots, 1 running (slot 4 RZ-45, pid 22740, fresh attempt started 06:27Z, events fresh 06:31Z, branch at base), 5 free. Slots 0/1/2/3/5/6/7/8/9/10 are residues of terminal rows.
+
+Actions:
+1. HEALTH/DISK (step 1): free space was 2.2 GiB, threatening the repo and the live worker. Ran the documented loop script `python loop/janitor.py ensure --need 8` (cargoq idle; it honors live slot targets and reclaims only rebuildable caches): reclaimed ~10.1 GB -> 11.84 GiB free. Did NOT trim `target-shared/quick/incremental` (22.16 GiB measured): 11.8 GiB is above the 8 GiB trim trigger and a worker is live; noted for the next worker boundary.
+2. LAND (step 2): **0 landings.** Re-verified every FINISHED RESULT/ancestry: slot 5 RZ-43 0fc220a5, slot 7 RZ-32 6e44a5ea, slot 8 RZ-44 771bee4c, slot 9 LP-L3 191093a5, slot 10 SURVEY 0b222b22 are all ancestors of HEAD; slot 3 RZ-50 row SUPERSEDED into RZ-45; slot 1 LP-ADM-2E registry SUSPENDED (checks never ran); slots 0 BC-090 and 2 RZ-42 SPEC_GAP; slot 6 RZ-44 STOPPED (design). Nothing merged.
+3. UNBLOCK (step 3): none. Slot 4 live and progressing (the 06:27Z attempt replaced an abandoned/reset attempt; leave it). Slots 5/7/9 IDLE/DEAD are residues of landed rows - no reset or redispatch of a landed packet. No QUESTION / APIError-402 / dead worker with work left.
+4. REGISTRY (step 4): check_registry **721 good / 0 bad**; statuses 614 DONE / 7 READY / 12 BLOCKED / 8 BOOKED / 54 SUSPENDED / 23 SUPERSEDED / 4 WITHDRAWN; **0 BLOCKED->READY flips** - all 12 BLOCKED rows carry documented non-dependency holds (owner-CANCELLED BG-CK-SPLINE-CENSUS, DEF-TESS superseded, DEF-SEEDRAY-B human-gated, RDEF-M4/M5 owner decisions, LP-DIAG-2 scheduled-in-other-sweep, TTC-*-VENDOR BOOKED-BLOCKED, BG-AUD-FIX-004 OWNER_BLOCKED). gen_packet --check: BC-090 anchors hold (A1 1/1, A2 1/1, A3 9/1; path WARNs only); RZ-42/RZ-45 no runnable anchors (unchecked, not failed). packet_lint clean on BC-090/RZ-42. EVID-1/2/3 remain READY with the packet .md missing (anchor precheck fails; EVID-4 blocked) - authoring, not an anchor re-measure.
+5. DISPATCH (step 5): python loop/dispatch_ready.py --max-workers=4 -> **0 dispatched** (`slots: 11 (1 running, 5 free)`; EVID-1/2/3 ANCHOR CHECK FAILED on the missing .md; EVID-4 blocked). No warm-build failures.
+6. STATE (step 6): new [operator 2026-10-18T06:36Z] volatile block inserted above the 06:08Z block; traps/history and the main-session handoff untouched.
+7. REPORT (step 7): this entry; carries + disk escalation lines appended. Commit follows: STATE/LOG/ESCALATIONS only.
+
+Leaving: HEAD 8a886e4e + this cycle's report commit on integration/kernel-bg; dispatcher/heartbeat/watchdog UP; **RZ-45 LIVE slot 4 (leave it)**. NEXT cycle: adjudicate RZ-45 when FINISHED; do not redispatch RZ-44/RZ-50; carries unchanged. Disk 11.84 GiB after the janitor reclaim - still below the 15 floor; trim target-shared quick incremental at the next worker boundary.
