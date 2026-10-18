@@ -1,5 +1,84 @@
 # Autobuild loop - STATE
 
+# Autobuild loop - STATE
+
+
+**HANDOFF 2026-10-18 ~07:00 local (main session -> operator). Read this, then
+loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
+HEAD: c25c22f1 on integration/kernel-bg. Machinery: cargoq UP; watchdog UP;
+operator runner UP and cycling (it landed SURVEY-SEAM-EVIDENCE 0b222b22 and
+dispatched RZ-45 to slot 4 mid-session). **RZ-45 IS LIVE (slot 4) - its
+RESULT is the next adjudication.** MAIN_SESSION_ACTIVE deleted at handoff.
+
+WHAT THIS SESSION LANDED (all four critical-path items except RZ-45 itself):
+1. **RZ-44 landed 771bee4c** (merge of worker 8bca05b4, adjudicated
+   done_with_recorded_adaptation). Verified independently before merge:
+   corpus/ttc/reference/monocoque.json byte-unchanged; strip_net(recorded) ==
+   banked structural equality for mono_skin (42 nets) + mono_cavity (25 nets);
+   merge-tree clean. The net is stripped at the kernel boundary
+   (_kernel_node); consumption is RZ-45's job. Bookkeeping 7f83c3d4.
+2. **RZ-39 digest repair landed 16dcf59d** (orchestrator amendment): the RZ-39
+   merge (d0264d02) nested the entire nets identity block INSIDE the
+   run_reversals conditional - the committed blob did not compile (verified:
+   check exit 101, unclosed delimiter) and would have skipped the net digest
+   whenever no run was reversed. The two-brace fix had sat uncommitted in the
+   main worktree since 10/16; the operator cycles' "tracked mod.rs edit" is
+   resolved by this commit. RZ-43's worker independently hit the same defect.
+3. **RZ-37 landed 6ff47722** (three-way semantic compose: worker 4c9f4853 +
+   RZ-36 run_reversals + RZ-39 nets). Ring = pts/geoms/segments/closed/
+   reversed/run_reversals/candidates in reconcile.rs; reverse_ring recomputes
+   segments AND permutes candidates; rotate_ring permutes segments;
+   certify_seam_origin deleted (superseded); AuthoredK digest carries the
+   RZ-39 nets block and the RZ-37 reconciliation block sequentially.
+   reconcile flag kernel-defaults true (OCCT CheckCompatibility default).
+   Battery green except the three carried failures below. Bookkeeping
+   235f11d1.
+4. **RZ-43 landed 0fc220a5** (worker d702ba52, adjudicated done; the operator
+   completed RESULT/ledger/registry at b7d4e2eb). Cover completeness: regular-
+   leaf cell records, Complete tier over fully classified covers, the composed
+   analytic box row CONSTRUCTS from a Complete cover. Deviations are
+   conservative (ExcludedLeaf witnesses; trace-segment population deferred to
+   a later carrier packet - the record type and checker already support it).
+   Merged-HEAD battery: shapeops lib 141/141, named truck123d suites green,
+   realize_laws 10/10.
+
+TRAPS/EVIDENCE PAID THIS SESSION (do not relearn):
+- **Python default moved to 3.14** (PyManager): truck123d test binaries bind
+  python314.dll, which is NOT on PATH -> 0xc0000135 STATUS_DLL_NOT_FOUND on
+  every truck123d test run. Fix: prepend `C:\Program Files\PyManager\runtime`
+  to PATH before cargoq calls - the server forwards the client env verbatim
+  (server.py 2026-10-14 note; the 2026-09-15 fallback.log precedent).
+- **Three carried failures, verified bit-identical at pre-merge HEAD 16dcf59d
+  (NOT caused by RZ-37/RZ-43; carrier-wave aftermath, follow-up packets owed,
+  gates not loosened):** (a) loft_multistation: uniform_stack_is_bit_identical
+  / equal_span_different_breakpoints / mismatched_stack - 1-ulp fact-pin
+  failures (pins measured 2026-09-16); (b) lpadm_loft_admission:
+  coincident_loft_pair no longer refuses at transversality + loft_loft_cut
+  bracket [25,28] does not close; (c) bo080_ec:
+  chain_result_tessellates_deterministically (UnsupportedEnvelope).
+- **realize_laws cost after RZ-43:** the two heaviest boolean-law rows are
+  ~6x slower (difference_self_is_empty + idempotence = 2552s as a pair;
+  full suite now ~>55 min single-threaded). Correct, not wedged. Size
+  CARGOQ_TIMEOUT (default 2400s) accordingly; a 9-suite batch exceeds it.
+- Disk dipped to ~2.2 GiB mid-session; the operator's janitor reclaimed to
+  ~11.8 GiB (still under the 15 floor). Trim again at the next boundary.
+- A shell-tool timeout does NOT kill a queued cargoq job - check
+  loop/cargoq/server.log for DONE/TIMEOUT before re-running a battery batch.
+
+THE CRITICAL PATH (everything landed except the last two steps):
+1. **RZ-45 LIVE slot 4** (multi-span RationalNet admission + TreeNode `net` +
+   LOOK_REALIZE default-on + V6 live; needs RZ-43+44+38, all landed). Leave
+   the worker alone; adjudicate its RESULT when FINISHED.
+2. Then: census default-on -> the corpus enrollment wave (w16/radial/f14d
+   upstream models, boolean-heavy; owner has the listing - SEQUENCED after
+   the carriers close, do not enroll early).
+
+CARRIES: RZ-42 re-scope (empty write_allow); BC-090 spec_gap; LP-ADM-2E
+owner-SUSPENDED; EVID-1/2/3 missing packet .md; the three carried test
+failures above; the stale mono reference re-record (RZ-45 umbrella).
+
+OWNER DECISIONS ON RECORD: pagefile stays as-is (61b24dd4); RZ-45 absorbs
+RZ-50 (a39b2855); corpus enrollment sequenced after carriers close.
 
 **HANDOFF 2026-10-17 ~20:4x (main session -> next session). Read this, then
 loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
