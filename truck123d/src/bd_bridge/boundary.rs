@@ -566,8 +566,9 @@ pub(crate) fn member_sections(
                     a: station.apply(*a),
                     b: station.apply(*b),
                 }),
-                ProfileEdge::Spline { points } => edges.push(ProfileEdge::Spline {
+                ProfileEdge::Spline { points, net } => edges.push(ProfileEdge::Spline {
                     points: points.iter().map(|p| station.apply(*p)).collect(),
+                    net: net.as_ref().map(|net| net.map_points(|p| station.apply(p))),
                 }),
                 ProfileEdge::Circle {
                     center,

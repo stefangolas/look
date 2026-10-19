@@ -80,7 +80,7 @@ fn open_gap(section: &[ProfileEdge]) -> f64 {
     let mut ends: Vec<[f64; 3]> = Vec::new();
     for e in section {
         match e {
-            ProfileEdge::Spline { points } => {
+            ProfileEdge::Spline { points, .. } => {
                 if let (Some(first), Some(last)) = (points.first(), points.last()) {
                     ends.push(*first);
                     ends.push(*last);

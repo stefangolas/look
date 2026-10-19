@@ -81,6 +81,7 @@ fn spline_square(z: f64) -> Vec<ProfileEdge> {
             ];
             ProfileEdge::Spline {
                 points: vec![a, mid, b],
+                net: None,
             }
         })
         .collect()
@@ -102,6 +103,7 @@ fn spline_lens(z: f64) -> Vec<ProfileEdge> {
             let outward = [mid[0] + 0.15 * dx / len, mid[1] + 0.15 * dy / len, z];
             ProfileEdge::Spline {
                 points: vec![a, outward, b],
+                net: None,
             }
         })
         .collect()
@@ -123,6 +125,7 @@ fn nstation_lens(z: f64, scale: f64) -> Vec<ProfileEdge> {
             let point = |q: [f64; 2]| [scale * (q[0] - 0.5), scale * (q[1] - 0.5), z];
             ProfileEdge::Spline {
                 points: vec![point(a), point(outward), point(b)],
+                net: None,
             }
         })
         .collect()

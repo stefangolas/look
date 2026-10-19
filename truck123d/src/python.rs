@@ -221,12 +221,27 @@ fn finite_or_null(value: f64) -> serde_json::Value {
 pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String> {
     let tree: crate::bd_bridge::TreeNode = serde_json::from_str(tree_json)
         .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
-    let outcome = gil::with_kernel_gil_released(py, move || crate::realize::realize_tree(&tree));
+    let (outcome, v6) = gil::with_kernel_gil_released(py, move || {
+        let outcome = crate::realize::realize_tree(&tree);
+        // V6 is the constructed-row cross-engine observation; `realize_tree`
+        // already refuses on a disagreement, so this is report-only.
+        let v6 = match &outcome {
+            Ok(_) => crate::realize::v6_volume_check(&tree).ok(),
+            Err(_) => None,
+        };
+        (outcome, v6)
+    });
     match outcome {
         Ok(realized) => Ok(serde_json::json!({
             "ok": true,
             "kind": "realized",
             "witness": realized.witness(),
+            "v6": v6.map(|report| serde_json::json!({
+                "funnel": report.funnel,
+                "facts_volume": report.facts_volume,
+                "intersects": report.intersects,
+                "skipped": report.skipped,
+            })),
         })
         .to_string()),
         Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),

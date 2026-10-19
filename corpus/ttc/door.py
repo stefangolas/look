@@ -132,10 +132,12 @@ def install_truck_alias():
 # The native geometry bridge (set by install_truck_alias).
 _T123D = None
 
-# RZ-12: the CSG-realization door flag. `LOOK_REALIZE=1` routes the door's
-# facts/mesh queries to the realize entry (`truck123d.bd_realize`); unset (or
-# any other value) keeps the landed legacy path byte-identical.
-_REALIZE = os.environ.get("LOOK_REALIZE", "") not in ("", "0")
+# RZ-12/RZ-45: the CSG-realization door flag. The realize pipeline is the
+# DEFAULT: unset/empty (or any value other than `0`) routes the door's
+# facts/mesh queries to the realize entry (`truck123d.bd_realize`).
+# `LOOK_REALIZE=0` is the escape hatch that keeps the landed legacy path
+# byte-identical.
+_REALIZE = os.environ.get("LOOK_REALIZE", "1") != "0"
 
 
 # ---------------------------------------------------------------------------
@@ -287,24 +289,13 @@ def _augment_refusal(exc, verb=None, carrier=None, phase=None, via=None):
 def _kernel_node(node):
     """The kernel's view of a recorded node tree.
 
-    The recording layer carries the additive spline control net (``net``) for
-    the corpus fixtures. The landed executor's ``ProfileEdge`` vocabulary does
-    not declare that field yet, so the net is stripped at the kernel boundary:
-    the kernel still sees exactly the sampled curve it saw before (same
-    geometry, byte-identical refusal/facts behaviour), while the recording
-    (``_node`` / ``LOOK_DUMP_NODES``) keeps the net. This is representation
-    separation, never a geometry change.
+    RZ-45: the executor now declares the additive spline control net (``net``)
+    on its spline edge vocabulary, so the recording crosses the boundary
+    verbatim. This is representation, never a geometry change: the samples and
+    every recorded fact are unchanged. The helper remains the ONE boundary
+    point so any future boundary-only shaping stays visible here.
     """
-    if isinstance(node, list):
-        return [_kernel_node(item) for item in node]
-    if not isinstance(node, dict):
-        return node
-    out = {}
-    for key, value in node.items():
-        if key == "net" and node.get("kind") == "spline":
-            continue
-        out[key] = _kernel_node(value)
-    return out
+    return node
 
 
 def _kernel_realize(node, verb=None, carrier=None, phase=None, via=None):

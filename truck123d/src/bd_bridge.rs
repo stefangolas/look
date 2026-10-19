@@ -185,6 +185,81 @@ const TAU: f64 = std::f64::consts::TAU;
 /// count, so this is a fixed, deterministic exact integration.
 const CIRCLE_QUAD: usize = 16;
 
+/// The rational control net OCC authors for one recorded spline edge (RZ-44),
+/// carried beside the defining samples. The `knots` list is the expanded,
+/// clamped knot vector (`control_points.len() + degree + 1` entries);
+/// `knot_multiplicities` is the same vector in (value, multiplicity) form.
+/// Weights are all one for a non-rational spline: the rational form degenerates
+/// exactly, so there is no separate non-rational type.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SplineNet {
+    /// The curve degree.
+    pub degree: usize,
+    /// The Euclidean control points.
+    pub control_points: Vec<[f64; 3]>,
+    /// The rational weights, aligned with `control_points`.
+    pub weights: Vec<f64>,
+    /// The expanded, clamped knot vector.
+    #[serde(default)]
+    pub knots: Vec<f64>,
+    /// The knot vector in (value, multiplicity) form (used when `knots` is
+    /// absent).
+    #[serde(default)]
+    pub knot_multiplicities: Vec<(f64, usize)>,
+}
+
+impl SplineNet {
+    /// The same curve with every control point mapped through `map` (the exact
+    /// rigid-motion transform of a recorded net).
+    pub fn map_points(&self, map: impl Fn([f64; 3]) -> [f64; 3]) -> Self {
+        Self {
+            degree: self.degree,
+            control_points: self.control_points.iter().copied().map(map).collect(),
+            weights: self.weights.clone(),
+            knots: self.knots.clone(),
+            knot_multiplicities: self.knot_multiplicities.clone(),
+        }
+    }
+
+    /// The same curve traversed in the opposite direction. Reversing a B-spline
+    /// curve reverses the control points/weights and mirrors the knot vector
+    /// (`k -> first + last - k`), which is exact.
+    pub fn reversed(&self) -> Self {
+        let first = self
+            .knots
+            .first()
+            .copied()
+            .or_else(|| self.knot_multiplicities.first().map(|(k, _)| *k))
+            .unwrap_or(0.0);
+        let last = self
+            .knots
+            .last()
+            .copied()
+            .or_else(|| self.knot_multiplicities.last().map(|(k, _)| *k))
+            .unwrap_or(1.0);
+        let mirror = |k: f64| first + last - k;
+        let knots = self.knots.iter().rev().map(|k| mirror(*k)).collect();
+        let knot_multiplicities = self
+            .knot_multiplicities
+            .iter()
+            .rev()
+            .map(|(k, m)| (mirror(*k), *m))
+            .collect();
+        let mut control_points = self.control_points.clone();
+        control_points.reverse();
+        let mut weights = self.weights.clone();
+        weights.reverse();
+        Self {
+            degree: self.degree,
+            control_points,
+            weights,
+            knots,
+            knot_multiplicities,
+        }
+    }
+}
+
 /// The census-recorded curve of one lathe profile edge, in the `y = 0`
 /// profile plane. Profile coordinates are `(x, z)` with `x >= 0` the revolve
 /// radius (so `y == 0`).
@@ -192,8 +267,8 @@ const CIRCLE_QUAD: usize = 16;
 /// A spline edge records its DEFINING samples (the points the corpus passed
 /// to `Edge.make_spline`, which is how a data-only surface can record the
 /// carrier without any geometry computing in Python). The kernel reconstructs
-/// the interpolating curve from the samples; it never sees a flattening
-/// polygon.
+/// the interpolating curve from the samples or consumes the recorded rational
+/// net when the recording carries one; it never sees a flattening polygon.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LatheEdge {
@@ -204,8 +279,13 @@ pub enum LatheEdge {
     /// interpolation convention is recoverable from the sample list (chord
     /// length parameters, clamped cubic, endpoint tangents from the Lagrange
     /// derivative of the first/last four samples), so the recorded data is the
-    /// carrier's defining data.
-    Spline { points: Vec<[f64; 2]> },
+    /// carrier's defining data. The additive `net` is the exact OCC control
+    /// net (RZ-44); `None` on a recording that predates it.
+    Spline {
+        points: Vec<[f64; 2]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<SplineNet>,
+    },
 }
 
 /// The census-recorded curve of one profile edge of a general authoring arm
@@ -220,8 +300,15 @@ pub enum ProfileEdge {
     /// A straight profile edge from `a` to `b`.
     Line { a: [f64; 3], b: [f64; 3] },
     /// A spline profile edge: the interpolation samples passed to
-    /// `Edge.make_spline(points)` with no tangents/parameters.
-    Spline { points: Vec<[f64; 3]> },
+    /// `Edge.make_spline(points)` with no tangents/parameters. The additive
+    /// `net` is the exact OCC rational control net recorded by RZ-44 (multi-span,
+    /// all-ones weights for a non-rational spline); `None` on a recording that
+    /// predates it or when OCC could not expose the curve.
+    Spline {
+        points: Vec<[f64; 3]>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        net: Option<SplineNet>,
+    },
     /// A closed circular section edge (the PB-014 circle carrier): an exact
     /// conic recorded by its centre, radius and the unit normal of its plane.
     /// The circle is never flattened to a polygon at record time; the kernel
@@ -1322,7 +1409,7 @@ impl CanonicalHash for LatheEdge {
                 a.canonical_hash(state);
                 b.canonical_hash(state);
             }
-            LatheEdge::Spline { points } => {
+            LatheEdge::Spline { points, .. } => {
                 hash_tag(state, 1);
                 points.canonical_hash(state);
             }
@@ -1338,7 +1425,7 @@ impl CanonicalHash for ProfileEdge {
                 a.canonical_hash(state);
                 b.canonical_hash(state);
             }
-            ProfileEdge::Spline { points } => {
+            ProfileEdge::Spline { points, .. } => {
                 hash_tag(state, 1);
                 points.canonical_hash(state);
             }
@@ -4839,8 +4926,9 @@ fn offset_profile_edge(edge: &ProfileEdge, normal: [f64; 3], t: f64) -> Option<P
             a: move_point(*a),
             b: move_point(*b),
         }),
-        ProfileEdge::Spline { points } => Some(ProfileEdge::Spline {
+        ProfileEdge::Spline { points, net } => Some(ProfileEdge::Spline {
             points: points.iter().map(|p| move_point(*p)).collect(),
+            net: net.as_ref().map(|net| net.map_points(|p| move_point(p))),
         }),
         // The exact conic carriers translate by their centre; the axis frame
         // is unchanged (the offset is along the plane normal).
@@ -5105,7 +5193,7 @@ fn profile_edge_segments(
             num: vec![*a, *b],
             w: vec![1.0, 1.0],
         }]),
-        ProfileEdge::Spline { points } => {
+        ProfileEdge::Spline { points, .. } => {
             let spans =
                 spline_spans3(points).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
             let mut out = Vec::with_capacity(spans.len());
@@ -5192,7 +5280,7 @@ fn lathe_edge_segments(edge: &LatheEdge) -> Result<Vec<RationalSegment>, SweptAd
             num: vec![[a[0], a[1], 0.0], [b[0], b[1], 0.0]],
             w: vec![1.0, 1.0],
         }]),
-        LatheEdge::Spline { points } => {
+        LatheEdge::Spline { points, .. } => {
             let spans =
                 spline_spans(points).map_err(|_| SweptAdmissionRefusal::ExtractionUnavailable)?;
             let mut out = Vec::with_capacity(spans.len());
@@ -7090,6 +7178,7 @@ mod tests {
         vec![
             LatheEdge::Spline {
                 points: inner.to_vec(),
+                net: None,
             },
             LatheEdge::Line {
                 a: inner[3],
@@ -7097,6 +7186,7 @@ mod tests {
             },
             LatheEdge::Spline {
                 points: outer.to_vec(),
+                net: None,
             },
             LatheEdge::Line {
                 a: outer[3],
@@ -7139,7 +7229,7 @@ mod tests {
         // against an independent high-order quadrature of the same
         // reconstructed spans (exact for the degree-8 integrand).
         for edge in dome_shell_profile() {
-            if let LatheEdge::Spline { points } = edge {
+            if let LatheEdge::Spline { points, .. } = edge {
                 let spans = spline_spans(&points).expect("synthetic spline reconstructs");
                 for span in &spans {
                     let exact = span_volume(span);
@@ -7183,7 +7273,7 @@ mod tests {
                             vertices.push(b);
                         }
                     }
-                    LatheEdge::Spline { points } => {
+                    LatheEdge::Spline { points, .. } => {
                         for p in &points {
                             if vertices.last() != Some(p) {
                                 vertices.push(*p);
@@ -7232,7 +7322,7 @@ mod tests {
         let bbox = solid_local_bbox(&solid).expect("spline profile bbox");
         let mut sampled_max_r = 0.0f64;
         for edge in &dome_shell_profile() {
-            if let LatheEdge::Spline { points } = edge {
+            if let LatheEdge::Spline { points, .. } = edge {
                 for span in spline_spans(points).expect("reconstructs") {
                     for i in 0..=1000 {
                         let u = i as f64 / 1000.0;
@@ -8247,6 +8337,7 @@ print(json.dumps([z_row, loft_row]))
             ];
             edges.push(ProfileEdge::Spline {
                 points: vec![a, mid, b],
+                net: None,
             });
         }
         edges
@@ -8276,6 +8367,7 @@ print(json.dumps([z_row, loft_row]))
             let outward = [mid[0] + 0.15 * dx / len, mid[1] + 0.15 * dy / len, z0];
             edges.push(ProfileEdge::Spline {
                 points: vec![a, outward, b],
+                net: None,
             });
         }
         edges
@@ -8416,6 +8508,7 @@ print(json.dumps([z_row, loft_row]))
             let point = |q: [f64; 2]| [scale * (q[0] - 0.5), scale * (q[1] - 0.5), z];
             edges.push(ProfileEdge::Spline {
                 points: vec![point(a), point(outward), point(b)],
+                net: None,
             });
         }
         edges
@@ -8546,6 +8639,7 @@ print(json.dumps([z_row, loft_row]))
                 [0.6, 0.0, 0.0],
                 [1.0, 0.0, 0.0],
             ],
+            net: None,
         };
         let mismatched = SolidSpec::Loft {
             sections: vec![six_span, spline_square(5.0)],
@@ -8573,9 +8667,11 @@ print(json.dumps([z_row, loft_row]))
         let open_loop = vec![
             ProfileEdge::Spline {
                 points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+                net: None,
             },
             ProfileEdge::Spline {
                 points: vec![[1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.2, 0.2, 0.0]],
+                net: None,
             },
         ];
         let non_closing = SolidSpec::Loft {
@@ -9811,6 +9907,7 @@ print(json.dumps([z_row, loft_row]))
                 ];
                 edges.push(ProfileEdge::Spline {
                     points: vec![a, mid, b],
+                    net: None,
                 });
             }
             sections.push(edges);

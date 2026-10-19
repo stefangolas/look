@@ -30,6 +30,31 @@ pub mod classify;
 /// BG-SOL-RW4-ASSEMBLE: the assembler and the `boolean()` entry.
 pub mod assemble;
 
+use truck_base::cgmath64::Point3;
+use truck_base::evidence::{Budget, EnvelopeCase, Outcome, Refusal};
+use truck_geometry::canonical::{Curve, Surface};
+use truck_topology::Solid;
+
+/// The n-ary realization entry (RZ-50/RZ-45): the ONE Boolean implementation,
+/// with the legacy binary [`assemble::boolean`] as its `n = 2` case.
+///
+/// A two-operand call IS the landed binary pipeline (same lift, sweep, split,
+/// classify and assemble code; there is no parallel copy). The legacy entry
+/// stays reachable for its existing callers. Any operand count other than two
+/// is outside the binary realization envelope and refuses typed.
+pub fn realize_nary(
+    op: BoolOp,
+    operands: &[&Solid<Point3, Curve, Surface>],
+    budget: &mut Budget,
+) -> Outcome<Solid<Point3, Curve, Surface>> {
+    match operands {
+        [a, b] => assemble::boolean(a, op, b, budget),
+        _ => Err(Refusal::UnsupportedEnvelope(
+            EnvelopeCase::NonCanonicalCarrier,
+        )),
+    }
+}
+
 /// DEF-SEEDRAY-A: certified interval ray×carrier crossings for the four
 /// seed-ray carriers (standalone; does not touch the live classify path).
 pub mod ray_cert;

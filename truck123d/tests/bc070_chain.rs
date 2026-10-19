@@ -116,6 +116,7 @@ fn spline_square(z0: f64) -> Vec<ProfileEdge> {
             ];
             ProfileEdge::Spline {
                 points: vec![a, mid, b],
+                net: None,
             }
         })
         .collect()

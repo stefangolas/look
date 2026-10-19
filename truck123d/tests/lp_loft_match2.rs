@@ -193,6 +193,7 @@ fn ellipse_section(z: f64, a: f64, b: f64) -> Vec<ProfileEdge> {
 fn spline_section(z: f64) -> Vec<ProfileEdge> {
     vec![ProfileEdge::Spline {
         points: vec![[0.0, z, 0.0], [1.0, z, 0.0], [1.0, z, 1.0], [0.0, z, 1.0]],
+        net: None,
     }]
 }
 

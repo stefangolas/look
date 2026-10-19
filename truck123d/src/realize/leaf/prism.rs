@@ -1216,7 +1216,7 @@ pub(crate) fn reconcile_sections(
 fn edge_points(edge: &ProfileEdge) -> (Vec<P3>, EdgeGeom) {
     match edge {
         ProfileEdge::Line { a, b } => (vec![*a, *b], EdgeGeom::Line),
-        ProfileEdge::Spline { points } => (points.clone(), EdgeGeom::Spline),
+        ProfileEdge::Spline { points, .. } => (points.clone(), EdgeGeom::Spline),
         ProfileEdge::Circle {
             center,
             radius,

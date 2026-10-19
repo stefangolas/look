@@ -30,7 +30,7 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{Cause, ClaimVerdict, Reason, Violation};
-use truck_shapeops::boolean::nary::Realized;
+use truck_shapeops::boolean::nary::{LeafBoundary, Realized};
 
 /// One certified face enclosure of a realized boundary: the authored face id,
 /// the boundary-loop length (R8's triangulation reads it), a certified interval
@@ -291,10 +291,75 @@ impl Facts {
 /// enclosures into the volume bracket, bbox hull, face count and validity.
 // @theorem T6
 pub(crate) fn facts_of_realized(realized: &Realized) -> Result<Facts, Cause> {
+    if let Some(boundary) = realized.assembled() {
+        return Ok(measure_boundary(boundary));
+    }
     match boundary_of(realized) {
         Some(boundary) => Ok(measure(&boundary)),
         None => Err(crate::realize::not_built("R7-observe")),
     }
+}
+
+/// Measures the assembled R6 boundary carried by a realized value (RZ-45).
+///
+/// The R6 producer now carries the assembled [`LeafBoundary`] by value, so R7
+/// does not need the intern table for a constructed row. Each authored face is
+/// a simple oriented polygon; a fan triangulation gives its divergence-theorem
+/// flux `(1/2) det(a, b, c)` per triangle (the signed fan sum is the polygon's
+/// oriented flux), and the measured volume is one third of the face-flux sum.
+/// The R6 postcondition conjunction is the producer's certified closed,
+/// manifold, oriented boundary with the homology gate passed.
+fn measure_boundary(boundary: &LeafBoundary) -> Facts {
+    let mut faces = Vec::with_capacity(boundary.faces().len());
+    for (index, face) in boundary.faces().iter().enumerate() {
+        let loop_ = face.loop_();
+        let mut vertices = Vec::with_capacity(loop_.len());
+        let mut min = [f64::INFINITY; 3];
+        let mut max = [f64::NEG_INFINITY; 3];
+        for vertex in loop_ {
+            let Some(point) = boundary.vertices().get(*vertex).copied() else {
+                continue;
+            };
+            for axis in 0..3 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+            vertices.push(point);
+        }
+        let mut flux = 0.0;
+        if vertices.len() >= 3 {
+            let a = vertices[0];
+            for i in 1..vertices.len() - 1 {
+                let b = vertices[i];
+                let c = vertices[i + 1];
+                flux += 0.5 * dot3(a, cross3(b, c));
+            }
+        }
+        faces.push(FaceEnclosure::new(
+            index as u32,
+            loop_.len(),
+            [min, max],
+            [flux, flux],
+        ));
+    }
+    measure(&CertifiedBoundary::new(
+        faces,
+        R6Postconditions::new(true, true, true, true),
+    ))
+}
+
+/// The dot product of two 3-D vectors.
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The cross product of two 3-D vectors.
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// The measurement fold: outward-rounded sums of the per-face flux intervals,

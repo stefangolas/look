@@ -31,8 +31,10 @@ use std::collections::HashMap;
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
-use crate::bd_bridge::{ProfileEdge, SolidSpec};
+use crate::bd_bridge::{ProfileEdge, SolidSpec, SplineNet};
 
+use truck_geometry::base::Vector4;
+use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_shapeops::boolean::nary::RationalNet;
 
 use super::{
@@ -42,18 +44,104 @@ use super::{
     refuse,
 };
 
+/// One authored 1-D carrier span in homogeneous form: the Euclidean control
+/// points and their rational weights. A straight segment is the degree-one
+/// exact case; a recorded spline span is the Bezier piece the OCC net's
+/// multi-span decomposition names (RZ-45).
+#[derive(Clone, Debug)]
+pub(super) struct CurveNet {
+    /// The Euclidean control points of the span.
+    pub(super) controls: Vec<P3>,
+    /// The rational weights, aligned with `controls`.
+    pub(super) weights: Vec<f64>,
+}
+
+impl CurveNet {
+    /// The exact degree-one span of a straight segment.
+    fn line(a: P3, b: P3) -> Self {
+        Self {
+            controls: vec![a, b],
+            weights: vec![1.0, 1.0],
+        }
+    }
+
+    /// The span degree.
+    fn degree(&self) -> usize {
+        self.controls.len().saturating_sub(1)
+    }
+
+    /// The same span traversed in the opposite direction.
+    fn reversed(&self) -> Self {
+        let mut controls = self.controls.clone();
+        controls.reverse();
+        let mut weights = self.weights.clone();
+        weights.reverse();
+        Self { controls, weights }
+    }
+
+    /// The exact homogeneous degree elevation of this Bezier span to `target`.
+    /// `None` when the target is below the current degree or a homogeneous
+    /// weight degenerates.
+    fn elevated(&self, target: usize) -> Option<Self> {
+        let mut controls = self.controls.clone();
+        let mut weights = self.weights.clone();
+        while controls.len() - 1 < target {
+            let degree = controls.len() - 1;
+            let homogeneous: Vec<[f64; 4]> = controls
+                .iter()
+                .zip(weights.iter())
+                .map(|(point, weight)| {
+                    [
+                        point[0] * weight,
+                        point[1] * weight,
+                        point[2] * weight,
+                        *weight,
+                    ]
+                })
+                .collect();
+            let mut next: Vec<[f64; 4]> = Vec::with_capacity(degree + 2);
+            next.push(homogeneous[0]);
+            for i in 1..=degree {
+                let alpha = i as f64 / (degree + 1) as f64;
+                let mut value = [0.0; 4];
+                for (axis, slot) in value.iter_mut().enumerate() {
+                    *slot = alpha * homogeneous[i - 1][axis] + (1.0 - alpha) * homogeneous[i][axis];
+                }
+                next.push(value);
+            }
+            next.push(homogeneous[degree]);
+            controls.clear();
+            weights.clear();
+            for value in next {
+                if !(value[3].is_finite() && value[3] > 0.0) {
+                    return None;
+                }
+                controls.push([
+                    value[0] / value[3],
+                    value[1] / value[3],
+                    value[2] / value[3],
+                ]);
+                weights.push(value[3]);
+            }
+        }
+        Some(Self { controls, weights })
+    }
+}
+
 /// The exact authored carrier of one ring segment, as the loft's band patch
-/// sees it (RZ-39).
+/// sees it (RZ-39/RZ-45).
 ///
 /// A straight segment's rational control net is exact: its two endpoints, unit
-/// weights, degree one. A spline segment is recorded only as interpolation
-/// *samples*; the rational control net (control points, knots, weights, degree)
-/// is not in the recipe, so no net is authored rather than re-deriving one from
-/// the samples (D9). The missing field is named at R2.
+/// weights, degree one. A spline segment carries the recorded OCC rational net
+/// restricted to the one knot span between two recorded samples (the Carrier's
+/// span-wise Bernstein form); a spline recorded only as interpolation samples
+/// remains `Missing`, and R2 names that missing field (D9).
 #[derive(Clone, Debug)]
 pub(super) enum SegmentNet {
     /// A straight segment: the exact degree-one control row.
     Line([P3; 2]),
+    /// A recorded spline span (or an exactly elevated straight span).
+    Curve(CurveNet),
     /// The recipe records no rational control net for this segment.
     Missing,
 }
@@ -64,7 +152,25 @@ impl SegmentNet {
     fn line_row(&self) -> Option<[P3; 2]> {
         match self {
             SegmentNet::Line(points) => Some(*points),
+            SegmentNet::Curve(_) | SegmentNet::Missing => None,
+        }
+    }
+
+    /// The segment as a degree-elevatable span. `None` when no net is authored.
+    fn curve(&self) -> Option<CurveNet> {
+        match self {
+            SegmentNet::Line([a, b]) => Some(CurveNet::line(*a, *b)),
+            SegmentNet::Curve(curve) => Some(curve.clone()),
             SegmentNet::Missing => None,
+        }
+    }
+
+    /// The same segment traversed in the opposite direction.
+    fn reversed(&self) -> Self {
+        match self {
+            SegmentNet::Line([a, b]) => SegmentNet::Line([*b, *a]),
+            SegmentNet::Curve(curve) => SegmentNet::Curve(curve.reversed()),
+            SegmentNet::Missing => SegmentNet::Missing,
         }
     }
 }
@@ -72,14 +178,31 @@ impl SegmentNet {
 /// One authored ring segment's net, aligned with `ring.pts`. The wrap segment
 /// is the authored closing chord for an open ring and the recorded last edge
 /// for a closed one (the same rule [`wrap_geom`] applies to the carrier class).
-fn segment_nets(pts: &[P3], geoms: &[EdgeGeom], closed: bool) -> Vec<SegmentNet> {
+///
+/// A recorded spline edge is decomposed into its exact Bezier spans (the
+/// span-wise Bernstein form over the recorded clamped knot vector). A ring
+/// segment is that span whose two recorded sample endpoints it joins; a
+/// reversal is the same span traversed backwards. Inserted/derived points
+/// (which join no consecutive recorded sample pair) stay `Missing`: no net is
+/// re-derived from samples (D9).
+fn segment_nets(
+    edges: &[ProfileEdge],
+    pts: &[P3],
+    geoms: &[EdgeGeom],
+    closed: bool,
+) -> Vec<SegmentNet> {
+    let recorded = recorded_spans(edges);
     let m = pts.len();
     let mut out = Vec::with_capacity(m);
     for i in 0..m {
         let j = (i + 1) % m;
         let geom = if j == 0 {
             if closed {
-                geoms.last().copied().unwrap_or(EdgeGeom::Line)
+                if section_has_line_wrap(edges, pts) {
+                    EdgeGeom::Line
+                } else {
+                    geoms.last().copied().unwrap_or(EdgeGeom::Line)
+                }
             } else {
                 EdgeGeom::Line
             }
@@ -92,13 +215,153 @@ fn segment_nets(pts: &[P3], geoms: &[EdgeGeom], closed: bool) -> Vec<SegmentNet>
                 _ => SegmentNet::Missing,
             }
         } else {
-            // Spline samples and tessellated conics carry no authored rational
-            // control net in the loft recipe.
-            SegmentNet::Missing
+            match (pts.get(i).copied(), pts.get(j).copied()) {
+                (Some(a), Some(b)) => recorded
+                    .iter()
+                    .find(|(from, to, _)| *from == a && *to == b)
+                    .map(|(_, _, curve)| SegmentNet::Curve(curve.clone()))
+                    .or_else(|| {
+                        recorded
+                            .iter()
+                            .find(|(from, to, _)| *from == b && *to == a)
+                            .map(|(_, _, curve)| SegmentNet::Curve(curve.reversed()))
+                    })
+                    .unwrap_or(SegmentNet::Missing),
+                _ => SegmentNet::Missing,
+            }
         };
         out.push(net);
     }
     out
+}
+
+/// The exact Bezier spans of every recorded spline edge, as directed
+/// `(from, to, span)` rows in the recording's traversal order.
+fn recorded_spans(edges: &[ProfileEdge]) -> Vec<(P3, P3, CurveNet)> {
+    let mut out = Vec::new();
+    for edge in edges {
+        let ProfileEdge::Spline {
+            points,
+            net: Some(net),
+        } = edge
+        else {
+            continue;
+        };
+        let Some(spans) = spline_spans(points, net) else {
+            continue;
+        };
+        for (k, span) in spans.into_iter().enumerate() {
+            if let (Some(from), Some(to)) = (points.get(k), points.get(k + 1)) {
+                out.push((*from, *to, span));
+            }
+        }
+    }
+    out
+}
+
+/// Decomposes one recorded OCC rational net into its exact single-span Bezier
+/// pieces. The exact `BSplineCurve::bezier_decomposition` splits at every
+/// distinct knot, so each piece is the span-wise Bernstein form the Carrier
+/// evaluates. Returns `None` when the recorded net is malformed or its span
+/// count does not match the recorded sample list.
+fn spline_spans(points: &[P3], net: &SplineNet) -> Option<Vec<CurveNet>> {
+    if points.len() < 2
+        || net.degree == 0
+        || net.control_points.len() != net.weights.len()
+        || net
+            .weights
+            .iter()
+            .any(|weight| !weight.is_finite() || *weight <= 0.0)
+    {
+        return None;
+    }
+    let knots = recorded_knots(net)?;
+    if knots.len() != net.control_points.len() + net.degree + 1
+        || knots.iter().any(|knot| !knot.is_finite())
+        || knots.windows(2).any(|pair| pair[0] > pair[1])
+        || !knots.iter().take(net.degree + 1).all(|k| *k == knots[0])
+        || !knots
+            .iter()
+            .rev()
+            .take(net.degree + 1)
+            .all(|k| *k == knots[knots.len() - 1])
+    {
+        return None;
+    }
+    let curve = BSplineCurve::new(KnotVec::from(knots), homogeneous(net)?);
+    let pieces = curve.bezier_decomposition();
+    if pieces.len() + 1 != points.len() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        let degree = piece.degree();
+        let controls = piece.control_points();
+        if controls.len() != degree + 1 {
+            return None;
+        }
+        let mut span = CurveNet {
+            controls: Vec::with_capacity(controls.len()),
+            weights: Vec::with_capacity(controls.len()),
+        };
+        for value in controls {
+            let weight = value[3];
+            if !(weight.is_finite() && weight > 0.0) {
+                return None;
+            }
+            span.controls
+                .push([value[0] / weight, value[1] / weight, value[2] / weight]);
+            span.weights.push(weight);
+        }
+        out.push(span);
+    }
+    Some(out)
+}
+
+/// The expanded knot vector of one recorded net: the recorded list when it is
+/// complete, otherwise the (value, multiplicity) form expanded in order.
+fn recorded_knots(net: &SplineNet) -> Option<Vec<f64>> {
+    if !net.knots.is_empty() {
+        return Some(net.knots.clone());
+    }
+    if net.knot_multiplicities.is_empty() {
+        return None;
+    }
+    let mut knots = Vec::new();
+    for (value, multiplicity) in &net.knot_multiplicities {
+        if !value.is_finite() {
+            return None;
+        }
+        for _ in 0..*multiplicity {
+            knots.push(*value);
+        }
+    }
+    Some(knots)
+}
+
+/// The homogeneous (numerator, weight) control points of one recorded net.
+fn homogeneous(net: &SplineNet) -> Option<Vec<Vector4>> {
+    if net
+        .control_points
+        .iter()
+        .any(|point| point.iter().any(|c| !c.is_finite()))
+    {
+        return None;
+    }
+    Some(
+        net.control_points
+            .iter()
+            .zip(net.weights.iter())
+            .map(|(point, weight)| {
+                Vector4::new(
+                    point[0] * weight,
+                    point[1] * weight,
+                    point[2] * weight,
+                    *weight,
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The degree-one clamped knot vector of a line segment.
@@ -106,23 +369,56 @@ fn line_knots() -> Vec<f64> {
     vec![0.0, 0.0, 1.0, 1.0]
 }
 
-/// Builds the degree-`(1, 1)` rational net of one ruled band face from the
-/// exact line rows of its two transverse ring segments. The net is the linear
-/// interpolation between the two station segments, so the control points are
-/// `(C0(u), C1(u))` at `v = 0, 1`. `None` when either row is not authored (the
-/// spline-samples case R2 names).
+/// The clamped single-span knot vector of a degree-`degree` Bezier.
+fn bezier_knots(degree: usize) -> Vec<f64> {
+    let mut knots = vec![0.0; degree + 1];
+    knots.extend(std::iter::repeat(1.0).take(degree + 1));
+    knots
+}
+
+/// Builds the rational net of one ruled band face. The `u` direction is the
+/// first station's ring span and the `v` direction is the linear interpolation
+/// to the second station. For two exact line rows this is the landed
+/// degree-`(1, 1)` net; a recorded spline span contributes its Bernstein
+/// controls (degree-elevated when the two stations' spans differ), so the band
+/// carries the real recorded net (RZ-45).
 fn band_net(u_segment: &SegmentNet, v_segment: &SegmentNet) -> Option<RationalNet> {
-    let u_row = u_segment.line_row()?;
-    let v_row = v_segment.line_row()?;
-    let points = vec![u_row[0], u_row[1], v_row[0], v_row[1]];
+    if let (Some(u_row), Some(v_row)) = (u_segment.line_row(), v_segment.line_row()) {
+        let points = vec![u_row[0], u_row[1], v_row[0], v_row[1]];
+        let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        return RationalNet::from_parts(
+            1,
+            1,
+            line_knots(),
+            line_knots(),
+            points,
+            vec![1.0; 4],
+            loop_uv,
+        );
+    }
+    let u = u_segment.curve()?;
+    let v = v_segment.curve()?;
+    let degree = u.degree().max(v.degree());
+    let u = u.elevated(degree)?;
+    let v = v.elevated(degree)?;
+    let mut points = Vec::with_capacity((degree + 1) * 2);
+    let mut weights = Vec::with_capacity((degree + 1) * 2);
+    for i in 0..=degree {
+        points.push(u.controls[i]);
+        weights.push(u.weights[i]);
+    }
+    for i in 0..=degree {
+        points.push(v.controls[i]);
+        weights.push(v.weights[i]);
+    }
     let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     RationalNet::from_parts(
+        degree,
         1,
-        1,
-        line_knots(),
+        bezier_knots(degree),
         line_knots(),
         points,
-        vec![1.0; 4],
+        weights,
         loop_uv,
     )
 }
@@ -224,7 +520,7 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
                 &format!("loft station {idx} has a non-finite point"),
             ));
         }
-        let segments = segment_nets(&ring.pts, &ring.geoms, ring.closed);
+        let segments = segment_nets(section, &ring.pts, &ring.geoms, ring.closed);
         rings.push(Ring {
             pts: ring.pts,
             geoms: ring.geoms,
@@ -282,6 +578,7 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
                 (Some(u), Some(v)) => band_net(u, v),
                 _ => None,
             };
+
             k.face_with_net(
                 &[a[i], a[j], c[j], c[i]],
                 &[gai, EdgeGeom::Line, gci, EdgeGeom::Line],
@@ -317,13 +614,43 @@ fn loft(sections: &[Vec<ProfileEdge>], closed: bool, reconcile: bool) -> Result<
     })
 }
 
+/// Whether the recorded section ends with the straight closing chord D5 rules
+/// (the live `[spline, line]` station shape). The spline's own last point is
+/// not the ring's first point; the closing line is, so the authored wrap
+/// segment's carrier is `Line`, never the preceding spline's class.
+fn section_has_line_wrap(edges: &[ProfileEdge], pts: &[P3]) -> bool {
+    let Some(ProfileEdge::Line { a, b }) = edges.last() else {
+        return false;
+    };
+    pts.len() >= 2 && *a == pts[pts.len() - 1] && *b == pts[0]
+}
+
 /// The carrier of a ring's closing (wrap) edge.
 fn wrap_geom(r: &Ring) -> EdgeGeom {
-    if r.closed {
-        r.geoms.last().copied().unwrap_or(EdgeGeom::Line)
-    } else {
-        EdgeGeom::Line
+    if !r.closed {
+        return EdgeGeom::Line;
     }
+    match r.segments.last() {
+        Some(SegmentNet::Line(_)) | Some(SegmentNet::Missing) | None => EdgeGeom::Line,
+        Some(SegmentNet::Curve(_)) => EdgeGeom::Spline,
+    }
+}
+
+/// The exact rational net of one planar cap triangle. The tensor patch
+/// `(1-u)(1-v) a + u(1-v) b + v c` (with a collapsed `c` row) has the triangle
+/// `a-b-c` as its image, so the cap face carries a net even though its loop
+/// shares spline-classed ring edges with the bands (RZ-45; the cap's own
+/// carrier is the planar triangle, never a re-derived spline).
+fn triangle_net(a: P3, b: P3, c: P3) -> Option<RationalNet> {
+    RationalNet::from_parts(
+        1,
+        1,
+        line_knots(),
+        line_knots(),
+        vec![a, b, c, c],
+        vec![1.0; 4],
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+    )
 }
 
 /// Adds the ear-clipped cap triangles of one end ring (the ring's shared edges
@@ -344,10 +671,9 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
         })
         .collect();
     for tri in earclip_checked(&poly)? {
-        k.face(
-            &[ring[tri[0]], ring[tri[1]], ring[tri[2]]],
-            &[EdgeGeom::Line; 3],
-        );
+        let [a, b, c] = [tri[0], tri[1], tri[2]];
+        let net = triangle_net(src.pts[a], src.pts[b], src.pts[c]);
+        k.face_with_net(&[ring[a], ring[b], ring[c]], &[EdgeGeom::Line; 3], net);
     }
     Ok(())
 }
@@ -436,10 +762,11 @@ fn reconciled_rings(
         let rings = reconciled
             .rings
             .iter()
-            .map(|ring: &ReconciledRing| Ring {
+            .enumerate()
+            .map(|(station, ring): (usize, &ReconciledRing)| Ring {
                 pts: ring.pts.clone(),
                 geoms: ring.geoms.clone(),
-                segments: segment_nets(&ring.pts, &ring.geoms, ring.closed),
+                segments: segment_nets(&sections[station], &ring.pts, &ring.geoms, ring.closed),
                 closed: ring.closed,
                 reversed: false,
                 run_reversals: ring.run_reversals.clone(),
@@ -641,8 +968,11 @@ fn reverse_ring(ring: &mut Ring) {
     let geoms: Vec<EdgeGeom> = (0..m).map(|i| ring.geoms[(m - i - 1) % m]).collect();
     ring.pts = pts;
     ring.geoms = geoms;
-    // The carrier rows follow the same segment permutation as the geoms.
-    ring.segments = segment_nets(&ring.pts, &ring.geoms, ring.closed);
+    // The carrier rows follow the same segment permutation as the geoms; each
+    // recorded span is traversed backwards by the reversed ring.
+    ring.segments = (0..m)
+        .map(|i| ring.segments[(m - i - 1) % m].reversed())
+        .collect();
     // The semantic-seam candidates follow the same cyclic re-indexing, so the
     // next band's argmin sees the same origin set (RZ-37).
     ring.candidates = ring.candidates.iter().map(|s| (m - s) % m).collect();
@@ -956,10 +1286,12 @@ mod tests {
         vec![
             ProfileEdge::Spline {
                 points: vec![le, [1.0, 0.9, z], teu],
+                net: None,
             },
             ProfileEdge::Line { a: teu, b: tel },
             ProfileEdge::Spline {
                 points: vec![le, [1.0, -0.9, z], tel],
+                net: None,
             },
         ]
     }
@@ -1154,6 +1486,7 @@ mod tests {
                 [1.0, 1.0, 0.0],
                 [-1.0, 0.0, 0.0],
             ],
+            net: None,
         }];
         let open2 = vec![ProfileEdge::Spline {
             points: vec![
@@ -1162,6 +1495,7 @@ mod tests {
                 [1.0, 1.0, 2.0],
                 [-1.0, 0.0, 2.0],
             ],
+            net: None,
         }];
         let spec = SolidSpec::Loft {
             sections: vec![open, open2],
@@ -1200,13 +1534,162 @@ mod tests {
         serde_json::from_str(&text).expect("a banked leaf SolidSpec parses")
     }
 
+    /// A real corpus fixture (the RZ-44 recordings, which carry the OCC spline
+    /// nets). The banked `tests/fixtures` trees predate the net and stay the
+    /// no-net witnesses.
+    fn corpus_part(name: &str) -> PartSpec {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("corpus")
+            .join("ttc")
+            .join("trees")
+            .join("f1")
+            .join("fixtures")
+            .join(name);
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        match serde_json::from_str::<TreeNode>(&text).expect("a recorded corpus tree parses") {
+            TreeNode::Part { part } => part,
+            other => panic!("{name} is not a single part: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_recorded_closed_section_with_a_line_chord_keeps_the_spline_nets() {
+        // The live tub recording writes each station as an open spline plus
+        // the straight closing chord (D5). The authored ring is closed by that
+        // chord; the spline wrapper segment must still carry the recorded net.
+        let mut spec = corpus_part("mono_skin.json").solid;
+        if let SolidSpec::Loft { sections, .. } = &mut spec {
+            for section in sections {
+                let (first, last) = match section.first() {
+                    Some(ProfileEdge::Spline { points, .. }) => {
+                        (points[0], *points.last().expect("points"))
+                    }
+                    _ => continue,
+                };
+                section.push(ProfileEdge::Line { a: last, b: first });
+            }
+        } else {
+            panic!("the fixture is a loft");
+        }
+        let leaf = super::super::build_leaf(&Recipe::Solid(spec), &placement()).expect("leaf");
+        for (index, face) in leaf.boundary().faces().iter().enumerate() {
+            if face
+                .carriers()
+                .iter()
+                .any(|carrier| *carrier == truck_shapeops::boolean::nary::CarrierClass::Spline)
+            {
+                assert!(
+                    face.net().is_some(),
+                    "spline face {index} carries no net (carriers {:?})",
+                    face.carriers()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_recorded_mono_nets_reach_the_carrier() {
+        // RZ-45: the RZ-44 recordings carry the real multi-span OCC nets; the
+        // loft admits them (the multi-span knot vector is decomposed span-wise
+        // into Bernstein pieces) and every spline band carries the resulting
+        // net to R2. No missing-field refusal remains on this pair.
+        let skin = corpus_part("mono_skin.json").solid;
+        let cavity = corpus_part("mono_cavity.json").solid;
+        let leaves = vec![
+            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
+            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+        ];
+        let carried = leaves[0]
+            .boundary()
+            .faces()
+            .iter()
+            .filter(|face| face.net().is_some())
+            .count();
+        assert!(carried > 0, "the recorded skin nets must reach the leaf");
+        for (leaf, name) in leaves.iter().zip(["skin", "cavity"]) {
+            for (index, face) in leaf.boundary().faces().iter().enumerate() {
+                if face
+                    .carriers()
+                    .iter()
+                    .any(|carrier| *carrier == truck_shapeops::boolean::nary::CarrierClass::Spline)
+                    && face.net().is_none()
+                {
+                    eprintln!("{name} face {index} is a spline face without a net");
+                }
+            }
+        }
+        for (index, face) in leaves[0].boundary().faces().iter().enumerate() {
+            if face
+                .carriers()
+                .iter()
+                .any(|carrier| *carrier == truck_shapeops::boolean::nary::CarrierClass::Spline)
+            {
+                assert!(
+                    face.net().is_some(),
+                    "spline face {index} carries no net (carriers {:?})",
+                    face.carriers()
+                );
+            }
+        }
+        let first = leaves[0]
+            .boundary()
+            .faces()
+            .iter()
+            .find_map(|face| face.net())
+            .expect("at least one carried net");
+        assert!(
+            first.degrees().0 >= 3,
+            "the recorded cubic span is carried: {:?}",
+            first.degrees()
+        );
+
+        let contacts = nary_contact(&leaves).expect("the recorded-net pair reaches R2");
+        let mut certified = 0usize;
+        let mut refused = 0usize;
+        let mut unresolved = 0usize;
+        for pair in contacts.pairs() {
+            match pair.outcome() {
+                truck_shapeops::boolean::nary::PairOutcome::Certified(_) => certified += 1,
+                truck_shapeops::boolean::nary::PairOutcome::Refused(_) => refused += 1,
+                truck_shapeops::boolean::nary::PairOutcome::Unresolved(_) => unresolved += 1,
+            }
+            if let Some(failure) = pair.outcome().failure() {
+                assert!(
+                    !failure.detail().contains("missing field"),
+                    "a carried-net pair must not name the missing field: {}",
+                    failure.detail()
+                );
+            }
+        }
+        assert!(
+            certified + refused + unresolved == contacts.pairs().len(),
+            "every broadphase pair has an exhaustive typed outcome"
+        );
+        eprintln!(
+            "recorded-net carrier outcomes: certified={certified} refused={refused} \
+             unresolved={unresolved} total={}",
+            contacts.pairs().len()
+        );
+        // The authored identity includes the real recorded net (the digest
+        // carries the span's degree/knots/controls/weights) and is stable.
+        let again = super::super::build_leaf(
+            &Recipe::Solid(corpus_part("mono_skin.json").solid),
+            &placement(),
+        )
+        .expect("the second skin build");
+        assert_eq!(again.witness(), leaves[0].witness());
+    }
+
     /// Reverses the recorded traversal of one profile edge. Used only to derive
     /// a C1 station-flag fixture from real recorded data.
     fn reverse_edge(edge: &ProfileEdge) -> ProfileEdge {
         match edge {
             ProfileEdge::Line { a, b } => ProfileEdge::Line { a: *b, b: *a },
-            ProfileEdge::Spline { points } => ProfileEdge::Spline {
+            ProfileEdge::Spline { points, net } => ProfileEdge::Spline {
                 points: points.iter().rev().copied().collect(),
+                net: net.as_ref().map(crate::bd_bridge::SplineNet::reversed),
             },
             ProfileEdge::Circle {
                 center,

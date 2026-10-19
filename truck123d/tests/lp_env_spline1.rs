@@ -148,7 +148,7 @@ fn closed_blob() -> Vec<[f64; 3]> {
 }
 
 fn spline_profile(points: Vec<[f64; 3]>) -> Vec<ProfileEdge> {
-    vec![ProfileEdge::Spline { points }]
+    vec![ProfileEdge::Spline { points, net: None }]
 }
 
 // ---------------------------------------------------------------------------

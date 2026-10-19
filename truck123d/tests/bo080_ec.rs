@@ -143,6 +143,7 @@ fn straight_loft(n: usize, z0: f64, dz: f64, x0: f64, y0: f64, s: f64) -> SolidS
             ];
             edges.push(ProfileEdge::Spline {
                 points: vec![a, mid, b],
+                net: None,
             });
         }
         sections.push(edges);
