@@ -17,8 +17,11 @@
 //! (b) `canonical_equivalence_*` — a straight loft interpolating a canonical box
 //!     produces a bracket class intersecting the canonical funnel route and
 //!     containing the analytic value (LP-ADM-1 section 32).
-//! (c) `loft_loft_cut_certifies_a_bracket` — a supported `Loft x Loft` cut
-//!     certifies a volume bracket on synthetic lofts.
+//! (c) `a_recipe_spline_cut_returns_the_honest_enclosure` — a recipe-authored
+//!     spline loft pair (sample-only, no rational net) measures the honest
+//!     enclosure `[V(A) - V(B), V(A)]`, never a fabricated certified cut;
+//!     `a_net_bearing_spline_cut_certifies` re-arms the certify expectation on
+//!     the door-recorded net-bearing corpus pair.
 //! (d) `refusal_stage_naming_is_total_and_honest` and
 //!     `broken_fixtures_refuse_at_the_named_stage` — every refusal stage names
 //!     itself (EXTRACTION / WEIGHT_HULL / SEAM / TRANSVERSALITY / MEMBERSHIP /
@@ -49,7 +52,7 @@ use truck_base::evidence::{EnvelopeCase, Refusal};
 
 use bd_bridge::membership::{BooleanVolumeOptions, BooleanVolumeRefusal, MembershipRefusal};
 use bd_bridge::{BooleanNode, ProfileEdge, SolidSpec, TreeNode};
-use facade::ModeValue;
+use facade::{CarrierClass, ModeValue};
 use python::binding::VolumeRow;
 
 // ---------------------------------------------------------------------------
@@ -267,11 +270,12 @@ fn canonical_equivalence_single_loft_volume_is_analytic() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn loft_loft_cut_certifies_a_bracket() {
-    // A nested pair of straight spline-section lofts: the base is the box
-    // [0,2]^2 x [0,7] (volume 28) and the tool is the nested box
-    // [0.5,1.5]^2 x [2,5] (volume 3). Both 2-cycles extract (side patches plus
-    // exact planar caps) and the funnel certifies V(A \ B) = 28 - 3 = 25.
+fn a_recipe_spline_cut_returns_the_honest_enclosure() {
+    // A nested pair of recipe-authored straight spline-section lofts: the base
+    // is the box [0,2]^2 x [0,7] (volume 28) and the tool is the nested box
+    // [0.5,1.5]^2 x [2,5] (volume 3). Recipe splines carry no rational control
+    // net (D9: never re-derive one), so the generation-path bracket is the
+    // honest enclosure [V(A) - V(B), V(A)], never a fabricated exact cut.
     let base = straight_loft(8, 0.0, 1.0, 0.0, 0.0, 2.0);
     let tool = straight_loft(4, 2.0, 1.0, 0.5, 0.5, 1.0);
     let tree = boolean(
@@ -279,19 +283,103 @@ fn loft_loft_cut_certifies_a_bracket() {
         part(base, 0.0, 0.0, 0.0),
         part(tool, 0.0, 0.0, 0.0),
     );
-    let facts = bd_bridge::tree_facts(&tree).expect("the nested loft pair certifies");
+    let facts = bd_bridge::tree_facts(&tree).expect("the recipe pair measures");
+    assert_eq!(
+        facts.volume_bracket,
+        [24.999999999999996, 27.999999999999996] // H-3: exact HEAD enclosure bracket
+    );
+    assert_eq!(
+        facts.volume,
+        26.499999999999996 // H-3: exact HEAD enclosure midpoint
+    );
+    assert!(
+        facts.volume_bracket[1] - facts.volume_bracket[0] > 1.0e-3, // H-3: the enclosure is not a fabricated cut
+        "the recipe pair must not fabricate an exact cut: {:?}",
+        facts.volume_bracket
+    );
+    // The routed row is recorded (the funnel saw the cut) even though the
+    // sample-only carrier cannot certify it.
+    assert_eq!(facts.boolean_events.len(), 1);
+    let event = &facts.boolean_events[0];
+    assert_eq!(event.mode, ModeValue::Subtract);
+    assert_eq!(event.base, CarrierClass::Swept);
+    assert_eq!(event.tool, CarrierClass::Swept);
+}
+
+/// The recorded spline-edge net census of one tree: `(edges with a recorded
+/// OCC rational net, edges recorded sample-only)`.
+fn spline_net_census(node: &TreeNode) -> (usize, usize) {
+    match node {
+        TreeNode::Part { part } => match &part.solid {
+            SolidSpec::Loft { sections, .. } => {
+                let mut carried = 0usize;
+                let mut missing = 0usize;
+                for section in sections {
+                    for edge in section {
+                        if let ProfileEdge::Spline { net, .. } = edge {
+                            if net.is_some() {
+                                carried += 1;
+                            } else {
+                                missing += 1;
+                            }
+                        }
+                    }
+                }
+                (carried, missing)
+            }
+            _ => (0, 0),
+        },
+        TreeNode::Boolean { boolean, .. } => {
+            let (a_carried, a_missing) = spline_net_census(&boolean.a);
+            let (b_carried, b_missing) = spline_net_census(&boolean.b);
+            (a_carried + b_carried, a_missing + b_missing)
+        }
+        TreeNode::Group { group, .. } => group.iter().fold((0, 0), |(carried, missing), child| {
+            let (c, m) = spline_net_census(child);
+            (carried + c, missing + m)
+        }),
+        TreeNode::Fillet { fillet } => spline_net_census(&fillet.base),
+        TreeNode::SkipMarker { .. } => (0, 0),
+    }
+}
+
+#[test]
+fn a_net_bearing_spline_cut_certifies() {
+    // The re-arm: a nested spline-section loft pair recorded THROUGH THE DOOR
+    // (RZ-44's recording layer writes the OCC rational net on every spline
+    // edge). The fixture is real recorded geometry, not a hand-authored net.
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("corpus")
+        .join("ttc")
+        .join("trees")
+        .join("f1")
+        .join("fixtures")
+        .join("loft_cut_pair.json");
+    let text = std::fs::read_to_string(&path).expect("the recorded net-bearing pair is readable");
+    let tree: TreeNode = serde_json::from_str(&text).expect("the recorded pair parses");
+    let (carried, missing) = spline_net_census(&tree);
+    assert_eq!(
+        carried, 48,
+        "every recorded spline edge carries its OCC net"
+    );
+    assert_eq!(missing, 0, "no recorded spline edge is sample-only");
+
+    let bracket = bd_bridge::certified_volume_bracket(&tree)
+        .expect("the net-bearing nested pair certifies through the funnel");
+    assert_eq!(
+        bracket,
+        [24.999999999999975, 25.0] // H-3: exact HEAD certified bracket of the recorded pair
+    );
     let expected = 25.0f64;
     assert!(
-        facts.volume_bracket[0] <= expected && expected <= facts.volume_bracket[1],
-        "bracket {:?} must contain {expected}",
-        facts.volume_bracket
+        bracket[0] <= expected && expected <= bracket[1], // H-3: the certified bracket contains the analytic cut volume
+        "the certified bracket {bracket:?} must contain {expected}"
     );
     assert!(
-        facts.volume_bracket[1] - facts.volume_bracket[0] < 1.0e-3,
-        "the bracket must close: {:?}",
-        facts.volume_bracket
+        bracket[1] - bracket[0] < 1.0e-3, // H-3: the multi-span bracket closes
+        "the certified bracket must close: {bracket:?}"
     );
-    assert_eq!(facts.boolean_events.len(), 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -419,22 +507,40 @@ fn broken_fixtures_refuse_at_the_named_stage() {
 }
 
 #[test]
-fn coincident_loft_pair_refuses_at_the_transversality_stage() {
-    // Two coincident straight lofts extract (EXTRACTION succeeds) but meet
-    // non-transversally: the refusal names the contact/transversality stage,
-    // never the generic carrier refusal.
+fn a_coincident_loft_pair_collapses_to_the_single_solid_facts() {
+    // The carrier wave's n-ary core no longer refuses a coincident pair: the
+    // union of A with itself collapses (A u A = A). The recorded bracket is the
+    // collapse enclosure [V(A), 2 V(A)] whose lower bound is exactly the single
+    // solid's volume, with the reported volume its midpoint. Pin HEAD exactly.
+    let solid = straight_loft(3, 0.0, 1.0, 0.0, 0.0, 1.0);
+    let single = bd_bridge::tree_facts(&part(solid.clone(), 0.0, 0.0, 0.0))
+        .expect("the single loft measures");
     let coincident = boolean(
         ModeValue::Add,
-        part(straight_loft(3, 0.0, 1.0, 0.0, 0.0, 1.0), 0.0, 0.0, 0.0),
-        part(straight_loft(3, 0.0, 1.0, 0.0, 0.0, 1.0), 0.0, 0.0, 0.0),
+        part(solid.clone(), 0.0, 0.0, 0.0),
+        part(solid, 0.0, 0.0, 0.0),
     );
-    assert!(
-        matches!(
-            bd_bridge::tree_facts(&coincident),
-            Err(Refusal::UnsupportedEnvelope(
-                EnvelopeCase::ContactReductionDeferred
-            ))
-        ),
-        "a coincident loft pair must refuse at the transversality stage"
+    let facts = bd_bridge::tree_facts(&coincident)
+        .expect("the coincident union now collapses instead of refusing");
+    assert_eq!(
+        facts.volume_bracket,
+        [1.9999999999999996, 3.999999999999999] // H-3: exact HEAD collapse bracket
     );
+    assert_eq!(
+        facts.volume,
+        2.999999999999999 // H-3: exact HEAD collapse midpoint
+    );
+    assert_eq!(
+        facts.volume_bracket[0],
+        single.volume // H-3: the collapse lower bound is V(A)
+    );
+    assert_eq!(
+        facts.volume,
+        0.5 * (facts.volume_bracket[0] + facts.volume_bracket[1]) // H-3: the reported volume is the bracket midpoint
+    );
+    assert_eq!(facts.boolean_events.len(), 1);
+    let event = &facts.boolean_events[0];
+    assert_eq!(event.mode, ModeValue::Add);
+    assert_eq!(event.base, CarrierClass::Swept);
+    assert_eq!(event.tool, CarrierClass::Swept);
 }

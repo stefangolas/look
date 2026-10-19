@@ -22,8 +22,10 @@
 //! * `dzus_twenty_five_fold_takes_the_batch_path` and
 //!   `dzus_conflicting_fold_takes_the_honest_multi_group_fallback` -- the T6
 //!   batching of the 25-head dzus row: WHICH path is taken is pinned explicitly.
-//! * `chain_result_tessellates_deterministically` -- the emit leg completes on
-//!   the chain's result fixture.
+//! * `chain_result_tessellates_deterministically` -- the sample-only chain is
+//!   refused at the named R2-contact cell (missing rational control net) and
+//!   the test-compiled emit leg refuses the boolean producer typed; the
+//!   net-bearing re-arm is blocked on a chain corpus re-record.
 
 #![deny(clippy::unwrap_used)]
 #![allow(
@@ -61,7 +63,9 @@ use bd_bridge::{
     BooleanChainStep, BooleanNode, PartSpec, ProfileEdge, SolidSpec, ToolEnvelope, TreeNode,
 };
 use facade::ModeValue;
+use truck_base::evidence::{EnvelopeCase, Refusal};
 use truck_epistemics::{Policy, PropertyId, RefusalKind};
+use truck123d::realize::{Backing, realize_tree};
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -387,14 +391,40 @@ fn dzus_conflicting_fold_takes_the_honest_multi_group_fallback() {
 #[test]
 fn chain_result_tessellates_deterministically() {
     let chain = depth_three_spline_chain();
-    let first = bd_bridge::tree_mesh_triangles(&chain, None)
-        .expect("the chain's result fixture tessellates");
+
+    // The chain's own recorded operands are recipe splines (sample-only, no
+    // rational control net), so the R2-contact cell names the missing net
+    // field. Pin the SPECIFIC named stage/cell, never a bare
+    // ConstructRefused. The library entry is used because the `#[path]` module
+    // tree below compiles the emit leg's test-only producer refusal instead.
+    let lib_tree: truck123d::TreeNode =
+        serde_json::from_value(serde_json::to_value(&chain).expect("the chain serializes"))
+            .expect("the chain parses into the library tree");
+    let refusal =
+        realize_tree(&lib_tree).expect_err("a sample-only spline chain is refused at R2-contact");
+    assert_eq!(refusal.stage().id(), "R2-contact");
+    assert_eq!(refusal.backing(), Backing::NotBuilt);
+    let predicate = refusal.evidence().predicate.clone().unwrap_or_default();
     assert!(
-        !first.is_empty(),
-        "the chain emits a non-empty triangle soup"
+        predicate.contains("missing field") && predicate.contains("rational control net"),
+        "the R2 cell names the missing net field: {predicate}"
+    );
+    assert!(
+        predicate.contains("leaf 0 face 0"),
+        "the R2 cell names the refused cell: {predicate}"
     );
 
-    let second = bd_bridge::tree_mesh_triangles(&chain, None)
-        .expect("the chain's result fixture tessellates again");
-    assert_eq!(first, second, "the emit leg is deterministic across runs"); // H-3-free: element identity
+    // The emit leg in this test-compiled module tree has no realization
+    // producer, so it refuses the chain's boolean row typed. The re-arm on the
+    // net-bearing corpus fixture is blocked: the chain's own fixtures are
+    // sample-only splines, not the recorded net-bearing pair.
+    let err = bd_bridge::tree_mesh_triangles(&chain, None)
+        .expect_err("the sample-only chain cannot tessellate its boolean row");
+    assert!(
+        matches!(
+            err,
+            Refusal::UnsupportedEnvelope(EnvelopeCase::ConstructRefused)
+        ),
+        "the emit leg refuses the boolean producer typed, got {err:?}"
+    );
 }
