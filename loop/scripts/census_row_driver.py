@@ -684,6 +684,16 @@ def derive_verdict(first, others, reference):
         )
         derived["refusal_where"] = refusal.get("client_site")
         derived["verdict"] = "refused"
+        # M2 witness discipline (loop/STATE.md 2026-10-19): a refusal whose
+        # kernel leaves list is empty carries NO location data - record that
+        # as `unverified`, never as neutral. Interpretation of the payload
+        # tags goes through loop/census_vocab.py (M1), not prose.
+        rp = derived["refusal_property"]
+        if isinstance(rp, dict):
+            kernel = rp.get("kernel") or {}
+            if not kernel.get("leaves"):
+                kernel["witness_status"] = "unverified"
+                rp["kernel"] = kernel
     else:
         check = not_built_check(first)
         derived["not_built_check"] = check
