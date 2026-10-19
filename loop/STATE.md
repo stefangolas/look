@@ -1,5 +1,56 @@
 # Autobuild loop - STATE
 
+**HANDOFF 2026-10-19 ~19:00 local (main session -> next session). Read this,
+then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
+HEAD: 3e802c34 on integration/kernel-bg. Machinery: cargoq UP; watchdog UP
+(WMI pid 9924); operator runner OFF (RUNNER_DISABLED sentinel present - the
+abrupt session end killed runner/heartbeat; only the watchdog was restarted).
+MAIN_SESSION_ACTIVE absent. Disk ~40 GiB free. RZ-45 landed; **RZ-46 is LIVE
+on slot 10** - adjudicate its RESULT next.
+
+THE CRITICAL PATH IS COMPLETE (2026-10-19):
+- **RZ-45 landed 87226948** (worker 8e50b9a5, adjudicated
+  done_with_recorded_frontier; bookkeeping b8754b81). Multi-span OCC spline
+  nets cross the kernel boundary (exact Bezier-span decomposition, degree
+  elevation, multi-span clamped admission, non-rational = all-ones weights);
+  the real mono pair census is certified=154 / refused=0 / unresolved=34
+  with NO 'missing field' outcome. LOOK_REALIZE defaults ON (zero flag =
+  legacy escape hatch); the legacy boolean is the n=2 case of realize_nary;
+  V6 runs on every constructed row (analytic box row: funnel [8,8], volume
+  8, intersects true). Census default-on deterministic 2/2. Merged-HEAD
+  battery green INCLUDING the heavy realize_laws proptests (2/2, 2220s).
+- Recorded frontier (named, not papered over): boolean-heavy rows still
+  refuse at R2/R3 until (a) the trace-segment carrier packet populates
+  CellSegmentSource::Trace (the RZ-43 cell record and checker already
+  support it) and (b) corpus fixtures carry nets (RZ-44 machinery exists).
+- **RZ-46 authored + dispatched** (3e802c34, slot 10): re-baselines the
+  three carried suite failures to the designed contracts and re-arms the
+  certified-cut expectation on a door-recorded net-bearing fixture
+  (corpus/ttc/trees/f1/fixtures/loft_cut_pair.json). Root cause + probe
+  evidence in the 2026-10-18 STATE entry below.
+
+TRAPS PAID THIS SESSION (do not relearn):
+- **The abrupt session end killed runner/heartbeat/watchdog silently.**
+  First act after any abrupt end: re-derive machinery (slot_status +
+  process scan); only the watchdog was restarted here.
+- **Registry corruption caught and repaired**: an inverted condition in an
+  inline registration snippet replaced ALL 722 PACKETS.jsonl rows with
+  RZ-46 copies. Symptom: dispatch_ready printing the same "blocked on"
+  line once per corrupted row. Repair: `git checkout -- loop/PACKETS.jsonl`
+  (the last bookkeeping commit had everything), then append the new row
+  correctly. Lesson: registry edits go through a scratch script file with
+  an assertion, never a one-liner with an inverted ternary.
+
+NEXT (in order): (1) adjudicate RZ-46 when FINISHED (its done-when: both
+suites green + the net-bearing cut certifies with a closing bracket);
+(2) author the trace-segment carrier packet (design class - main-session
+work; RZ-43's cell record is ready for it); (3) the corpus enrollment wave
+is UNBLOCKED per the recorded sequencing (carriers closed) but the owner
+holds the listing - do not enroll without it; (4) loft_multistation's
+1-ulp fact pins remain carried (separate investigation, NOT part of the
+carrier-wave re-baseline). To resume the operator: RUNNER_DISABLED is the
+sentinel - only the owner or an explicit main-session decision removes it.
+
 # Autobuild loop - STATE
 
 
