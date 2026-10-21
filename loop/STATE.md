@@ -1,5 +1,100 @@
 # Autobuild loop - STATE
 
+**HANDOFF 2026-10-19 ~23:00 local (main session -> next session). Read this,
+then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
+HEAD: fdcbe30d on integration/kernel-bg. Machinery: cargoq UP; watchdog UP
+(WMI 9924+9732, one logical instance); operator runner OFF (RUNNER_DISABLED
+sentinel present, untouched); heartbeat not restarted. MAIN_SESSION_ACTIVE
+absent. Disk ~19 GiB free. **RZ-48 is LIVE on slot 5 - leave the worker
+alone. RZ-47 just FINISHED with outcome=stopped on slot 4 - its RESULT is
+the next session's FIRST adjudication.**
+
+WHAT THIS SESSION LANDED:
+1. **RZ-45 landed 87226948** (bookkeeping b8754b81) - THE CRITICAL PATH IS
+   COMPLETE: multi-span OCC nets cross the kernel boundary (mono pair census
+   certified=154 / refused=0 / unresolved=34, no missing-field outcome);
+   LOOK_REALIZE default-on; legacy boolean = n=2 of realize_nary; V6 live on
+   every constructed row; census default-on deterministic 2/2. Heavy
+   realize_laws proptests green at merged HEAD (2/2, 2220s).
+2. **Census V4 ran** (loop/results/CENSUS-V4-*.json) - the first full-row
+   measurement since 10/16. Mono: refuses at the split stage's
+   incomplete-cover refusal ( ClassificationParity/R3-split/cover_complete =
+   the fixed tag of nsplit.rs::incomplete_cover, NOT a parity diagnosis);
+   12.6-18.7s of real carrier work vs V3's 0.85-1.9s not_built. The refusal
+   payload's leaves list was EMPTY - exclusion distribution UNMEASURED.
+   engine_cover: missing-net refusal (its fixtures predate RZ-44 recording).
+   hypercar/body: run 2 hit the 600s ceiling (verdict "nondeterministic" was
+   the ceiling, not the row). track_rod_left: R0-normalize NotBuilt (tree
+   compiler, BEFORE any geometry).
+3. **RZ-46 landed 1e21257a** (bookkeeping fdcbe30d): the three carried suite
+   failures re-baselined to the designed contracts; both suites fully green
+   (bo080_ec 99/99, lpadm_loft_admission 100/100) for the first time since
+   the carrier wave. HEADLINE: the net-bearing nested spline cut CERTIFIES
+   through the RZ-45 multi-span path - bracket [24.999999999999975, 25.0]
+   contains 25.0. Nets in, cut certified. bo080's chain tessellation re-arm
+   honestly blocked on a net-bearing chain corpus re-record.
+4. **M1+M2-harness landed 6a65514e** (the epistemic architecture, owner
+   directive): loop/census_vocab.py (emitter-anchored vocabulary: every
+   census payload triple maps to its emitting site + meaning + formal
+   licensed/unlicensed claim scope; --check re-resolves all entries against
+   the tree; unmapped triples exit 2; wildcard matches flagged
+   stage-unlicensed - it caught its own over-match in bring-up: track_rod's
+   R0-normalize is the tree-compiler layer, not the R2 budget path; there
+   are TWO ClassificationParity emitters - nsplit's incomplete-cover and
+   nclassify's real parity - so kind alone is ambiguous by construction).
+   census_row_driver.py records empty witness lists as
+   witness_status:unverified, never neutral.
+5. **RZ-47 authored + dispatched** (witness completeness: the
+   incomplete-cover refusal carries the excluded-cell list (leaf, face,
+   cause class) + counts; its real-geometry run measures the monocoque
+   exclusion-class distribution). FINISHED outcome=stopped - ADJUDICATE ITS
+   RESULT FIRST THING: why did the worker stop at its honesty gate?
+6. **RZ-48 authored + dispatched + LIVE** (re-record the net-less corpus
+   fixtures through the door; engine_cover's missing-net refusal must clear;
+   facts byte-unchanged per the RZ-44 honesty gate).
+7. **Census V5 script staged** (f4fb12eb): 1800s ceiling (V4's hypercar
+   lesson), launch gated on RZ-47's witnesses landing.
+
+THE EPISTEMIC CONVENTIONS NOW IN FORCE (owner directive 2026-10-19, paid for
+by the over-reading incident - do not regress):
+- Every interpretation of an instrument payload in STATE/ledger/adjudication
+  quotes the census_vocab lookup beside it. Unmapped triple = instrument
+  defect, interpret nothing.
+- Claims typed M (measured: artifact + command) / I (inferred: emitter not
+  consulted) / B (bridged: cross-instrument, no shared observable). NO
+  packet is scoped on an I or B.
+- Empty witness lists are `unverified`, never neutral.
+- The full-row census runs at every milestone; sub-row green never measures
+  row progress (the 10/16-10/19 drift was exactly this gap).
+
+NEXT (in order): (1) adjudicate RZ-47's STOPPED RESULT on slot 4 - read why
+the worker stopped before touching anything; if the honesty gate fired on a
+design question, that question is the loop's most valuable output (fix the
+spec + packet, then redispatch); (2) when RZ-48 lands: adjudicate, then (3)
+launch census V5 (one command: the staged script via WMI) and read mono's
+exclusion-class distribution through census_vocab lookups; (4) scope the
+trace-segment carrier packet (design class, main-session work) against the
+MEASURED distribution - its outcome table keys to witness counts. The
+corpus enrollment wave remains owner-sequenced (the owner holds the
+listing); loft_multistation's 1-ulp fact pins remain carried (separate
+investigation). To resume the operator: RUNNER_DISABLED is the sentinel.
+
+OWNER DECISIONS ON RECORD: M1+M2 implement-with-modifications, high
+priority (done); the census self-description proposal (generated manifest +
+formal claim scopes) is DESIGN-APPROVED in principle - M2's kernel half
+(RZ-47) implements the witness half, the manifest-embedding half rides the
+next schema revision; pagefile stays as-is; corpus enrollment sequenced.
+
+TRAPS PAID THIS SESSION (do not relearn): python314.dll not on PATH ->
+0xc0000135 on truck123d tests; prepend C:\Program Files\PyManager\runtime
+(cargoq forwards client env verbatim). Registry one-liner corruption
+(inverted condition) - registry edits via scratch script files with
+assertions only. Shell-tool timeout does not kill queued cargoq jobs -
+check server.log before re-running. The janitor may wipe repo-root target
+mid-build (os-error-3 symptom). ModeValue vocabulary is union/subtract/
+intersect, not add. Stage labels in census payloads are emitter-fixed tags,
+not diagnoses - census_vocab is the reader.
+
 **HANDOFF 2026-10-19 ~19:00 local (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
 HEAD: 3e802c34 on integration/kernel-bg. Machinery: cargoq UP; watchdog UP
