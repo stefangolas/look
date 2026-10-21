@@ -3848,6 +3848,15 @@ def _spline_rational_net(points, periodic=False):
     recordings are byte-identical. Returns ``None`` when the installed OCC
     build cannot expose the curve; the caller then records samples only (the
     landed behaviour), never a guessed net.
+
+    A periodic OCC curve has one extra wrap span (last sample back to the
+    first) and an unclamped knot vector. The recorded edge is the open chain
+    through its samples; the executor closes that ring with the authored
+    chord, so the net is recorded for the same open chain: the exact clamped
+    subcurve from the first sample parameter to the last (OCC's own chord
+    parameterization). The full periodic curve differs only by the wrap span,
+    which is not part of the recorded sample chain; no sample changes and no
+    curve point on the recorded chain is re-derived.
     """
     try:
         import build123d as occ
@@ -3862,6 +3871,16 @@ def _spline_rational_net(points, periodic=False):
         if adaptor.GetType() != GeomAbs_CurveType.GeomAbs_BSplineCurve:
             return None
         curve = adaptor.BSpline()
+        if curve.IsPeriodic() and len(points) >= 2:
+            first = float(curve.FirstParameter())
+            last = float(curve.LastParameter())
+            chord = sum(
+                math.dist(a, b) for a, b in zip(points, points[1:])
+            )
+            end = first + chord
+            if first < end < last:
+                curve = curve.Copy()
+                curve.Segment(first, end)
         distinct = [
             (
                 float(curve.Knot(index + 1)),
