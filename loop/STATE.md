@@ -1,5 +1,67 @@
 # Autobuild loop - STATE
 
+**ROOT-CAUSE REPORT 2026-10-21 ~10:xx local (main session, owner-directed
+investigation). HEAD: bd487957.**
+
+All three row refusals root-caused on real data (temporary unit-test probe in
+loft.rs, run once, REVERTED without commit - no kernel change):
+
+1. **mono (42) + engine_cover (25): a CARRIER DISPATCH DEFECT, not a
+   geometric verdict.** The excluded faces are exactly each loft's
+   section-closing chord faces (skin: 2920 faces, 2878 spline-tagged,
+   42 non-spline = the 42 excluded; indices 67+68k = last face of each
+   section ring of 68). Raw witness detail (discarded by the census
+   rendering): "the carrier cannot evaluate the cell: the analytic carrier
+   does not serve spline carriers". Chain: a chord face tags Line-only ->
+   face_family (contact.rs:472) selects the Analytic family ->
+   certify_cell's carrier.eval -> analyse_leaf (carrier_analytic.rs:210)
+   refuses because the LEAF contains spline faces ELSEWHERE - a leaf-global
+   gate applied to a face-local dispatch. The face itself is fine.
+   **FIX (RZ-49 candidate, mechanical, vendor/truck packet):** in
+   face_family, a Line/Conic face on a leaf carrying spline faces dispatches
+   to the BSpline family - seam_patch's bilinear corner-net path
+   (carrier_bspline.rs:756) is the exact polynomial of a quad face's four
+   corners and refuses NotBuilt honestly for non-quads. Alternatively make
+   the analytic carrier's gate face-local (riskier: analyse_leaf also serves
+   pair invert).
+2. **hypercar/body (1430): the genuine trace-crossed class** (exclusion
+   counts: trace-crossed=1430, carrier-refused=0). This is the booked
+   trace-segment carrier packet's population (CellSegmentSource::Trace,
+   RZ-43's record supports it). No dispatch defect on this row.
+3. **track_rod_left (R0-normalize): the GROUP COMPOSITION LINK IS A STUB.**
+   realize_csg_uncached -> collect()'s Csg::Compound arm
+   (truck123d/src/realize/mod.rs:273-280) realizes every group member
+   individually (the lofts construct!) and then refuses
+   not_built("R0-normalize") - composing a multi-body group into one row
+   result is not implemented. Design note: the members are disconnected
+   solids (shaft + rod ends), so composing them as one n-ary union would hit
+   R2's contact-graph-connected refusal; the fix is a multi-body/compound
+   realization path, DESIGN class (main-session work), not a one-liner.
+   The "Budget (NotBuilt)" rendering is just not_built()'s kind+backing
+   shape (realize/mod.rs:58-69), not a budget-exhaustion event.
+
+4. **Census driver witness_status defect FIXED** (bd487957): the M2
+   annotation mutated run 1's parsed payload in place before serialization,
+   so saved artifacts differed run-to-run (V5 track_rod run1 had
+   witness_status=unverified, run2 lacked the field). Now deep-copied before
+   annotation; py_compile clean. The driver's own determinism comparison was
+   never affected (it runs before the mutation).
+
+**ANSWER TO "any faces recovered this week (mono)": the row outcome is
+unchanged - mono refused at the same (classification_parity, R3-split,
+cover_complete) triple on 10/19 (V4) and today (V5); zero faces recovered,
+the 42 are diagnosed but not yet fixed.** What moved: 10/16 (V3) mono
+refused at R2-contact budget with no measurable cover; the cover now
+certifies ~3.8k regular cells on the pair (probe) and its exclusion residual
+is 42 named faces of one class with a one-site fix designed. Hypercar's
+1430 trace-crossed cells are the next mechanism's measured population.
+
+NEXT: (1) author + dispatch RZ-49 (the face_family dispatch fix, mechanical,
+vendor/truck: contact.rs + tests); (2) scope the trace-segment carrier
+packet against hypercar's 1430 (design class); (3) the compound/multi-body
+realization design for groups (track_rod; main session); (4) re-arm cargoq
+before any dispatch (still DOWN).
+
 **SESSION ENTRY 2026-10-21 ~08:4x local (main session). HEAD: a38a9efa on
 integration/kernel-bg.**
 
