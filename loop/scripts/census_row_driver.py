@@ -44,6 +44,7 @@ staging dir is per-row; the door, corpus/ttc and vendor/truck are untouched.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -690,6 +691,13 @@ def derive_verdict(first, others, reference):
         # tags goes through loop/census_vocab.py (M1), not prose.
         rp = derived["refusal_property"]
         if isinstance(rp, dict):
+            # Copy before annotating: the run records were already compared
+            # for determinism above, and the saved per-run payloads must stay
+            # byte-consistent across runs (the in-place annotation of run 1
+            # only made the saved artifacts differ run-to-run - the V5
+            # track_rod incident, 2026-10-21).
+            rp = copy.deepcopy(rp)
+            derived["refusal_property"] = rp
             kernel = rp.get("kernel") or {}
             if not kernel.get("leaves"):
                 kernel["witness_status"] = "unverified"
