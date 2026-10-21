@@ -3,6 +3,33 @@
 **SESSION ENTRY 2026-10-21 ~08:4x local (main session). HEAD: a38a9efa on
 integration/kernel-bg.**
 
+**CENSUS V5 COMPLETE (2026-10-21 ~08:42 local, loop/results/CENSUS-V5-*.json,
+HEAD b65f227a, release pyd de8f5434):** all four rows refused (rc=2 is the
+driver's refused exit, not a crash). Refusal triples through census_vocab:
+- **f1/monocoque**: (classification_parity, R3-split, cover_complete) =
+  `nary_split::incomplete_cover`, **leaves=42 POPULATED** (RZ-47 confirmed
+  end-to-end at merged HEAD), refusal payloads equal across 2 runs
+  (timing-stripped compare; run walls 8.0/5.0s, no ceiling hit).
+- **f1/engine_cover**: same triple, **leaves=25 populated** - the row has
+  moved from the missing-net recording gap (V4) through RZ-48's re-record to
+  the same split-stage exclusion class as mono. 2/2 payload-equal (5.4/5.2s).
+- **hypercar/body**: same triple, **leaves=1430 populated**, 2/2
+  payload-equal, walls 98.4/100.0s against the 1800s ceiling - the V4
+  "nondeterministic" verdict WAS the 600s ceiling, now measured as a clean
+  deterministic refusal. The 435s->98s wall drop vs V4 is NOT interpreted
+  here (different fixtures/cache state across censuses; no claim licensed).
+- **f1/track_rod_left**: (budget, R0-normalize) tree-compiler refusal,
+  unchanged from V4, leaves empty. **INSTRUMENT DEFECT (new): run1's kernel
+  payload carries witness_status=unverified, run2 omits the field - the
+  driver's M2 marshaling of empty-witness refusals is not
+  run-deterministic.** Harness follow-up owed (loop/scripts/
+  census_row_driver.py, orchestrator-owned); the refusal itself is
+  unchanged.
+
+The mono exclusion residual stands at carrier-refused=42/42 - the
+trace-segment carrier packet is now scoped against three measured
+distributions (mono 42, engine_cover 25, hypercar 1430, all one class).
+
 WHAT THIS SESSION DID:
 1. **RZ-47 ADJUDICATED ACCEPTED, LANDED** (worker f930eff3, merge 129e0eb8,
    bookkeeping a38a9efa). The handoff's FIRST-adjudication alarm ("why did the
