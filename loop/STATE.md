@@ -1,5 +1,91 @@
 # Autobuild loop - STATE
 
+**SESSION ENTRY 2026-10-21 ~08:4x local (main session). HEAD: a38a9efa on
+integration/kernel-bg.**
+
+WHAT THIS SESSION DID:
+1. **RZ-47 ADJUDICATED ACCEPTED, LANDED** (worker f930eff3, merge 129e0eb8,
+   bookkeeping a38a9efa). The handoff's FIRST-adjudication alarm ("why did the
+   worker stop at its honesty gate?") resolved as a HARNESS ARTIFACT, not a
+   design output: the worker's RESULT says status=done with
+   "None of the packet's stop conditions fired" and its events tail ends with
+   a normal `reason: stop` completion message. The `outcome=stopped` label
+   came from slot 4's outbox holding RZ-30's STALE SPEC_GAP RESULT
+   (2026-10-16) - `slot_status.read_result` prefers
+   `slot/outbox/RESULT.json` over the wt RESULT. Stale outbox deleted; see
+   TRAPS. Merged-HEAD scoped checks by the orchestrator: cargo qcheck -p
+   truck-shapeops --all-targets exit 0; the new test
+   r3_incomplete_cover_names_the_excluded_cells_and_their_classes 1/1.
+2. **THE MEASURED MONOCOQUE EXCLUSION DISTRIBUTION (RZ-47's deliverable,
+   row f1/monocoque, commit f930eff3, tier incomplete, 42-entry witness
+   list, 2/2 deterministic): carrier-refused=42, trace-crossed=0,
+   singular=0, coincident=0, disconnected=0.** census_vocab lookup: the
+   refusal triple (classification_parity, R3-split, cover_complete) maps to
+   emitter `nary_split::incomplete_cover` (nsplit.rs) - "R2's cover is not a
+   completeness certificate... R3 refuses to partition a cover R2 did not
+   close" - NOT nclassify's real parity (kind alone is ambiguous by
+   construction). Interpretation (typed M: census record + driver command
+   in loop/results/RZ-47.json): the ENTIRE split-stage exclusion residual on
+   the target row is the carrier-refused class - the trace-segment carrier
+   packet's outcome table keys to 42 witnesses, all one class.
+3. **RZ-48 ADJUDICATED ACCEPTED, LANDED** (worker 4c172666, merge 91730b6 is
+   a typo for 917309b6; ledger carries the correct SHA). Net-less corpus
+   fixtures re-recorded: engine_cover_sheets (54 nets), engine_cover_core
+   (112), track_rod_left (28) - net counts verified at merged HEAD;
+   strip_net equality + cross-process byte determinism + de Boor eval
+   <=1.384e-12 per the worker's checks; commit = exactly door.py + 3
+   fixtures, no reference JSON touched (verified from the merge diff). One
+   recorded adaptation: OCC periodic splines are recorded as the exact
+   clamped subcurve over the open sample chain (RZ-45's executor admits
+   only the clamped form) - recording layer, no kernel source. CENSUS
+   FACT (census_vocab emitter `contact::spline_net_missing`, meaning
+   "a recording-layer gap, not a geometric verdict"): engine_cover's
+   missing-rational-net refusal is GONE; the row now refuses at
+   (classification_parity / cover_complete / residual R3-split) with an
+   EMPTY leaves list -> witness_status=unverified (never neutral).
+   track_rod_left still refuses at (budget, R0-normalize) - tree-compiler
+   layer, no geometry statement licensed, unchanged. hypercar/body has no
+   corpus fixture; its test-only Loft leaf (156 net-less edges) recorded
+   for a follow-up.
+4. **CENSUS V5 LAUNCHED** (staged script loop/scripts/census_v5_run.ps1 via
+   WMI, pid 31256; driver builds the release pyd at merged HEAD then runs
+   mono/engine_cover/hypercar/track_rod at the 1800s ceiling; log
+   loop/census_v5_run.log, detail .log.detail, outputs
+   loop/results/CENSUS-V5-*.json). Read its results through census_vocab
+   lookups; mono's leaves list should now be non-empty (RZ-47) - if V5 mono
+   still shows empty witnesses or witness_status=unverified, that is an
+   instrument defect, interpret nothing.
+
+MACHINERY AS LEFT: watchdog UP (WMI 9924+9732, one logical instance);
+cargoq server DOWN (the cargoq.py wrapper reports "server unreachable,
+running DIRECT" and records fallback.log - single invocations ran fine, but
+re-arm cargoq before any parallel worker dispatch); operator runner OFF
+(RUNNER_DISABLED present, untouched); heartbeat not restarted;
+MAIN_SESSION_ACTIVE absent (no sentinel created this session). Disk
+~22.6 GiB free at census launch. RAM check not taken.
+
+NEXT (in order): (1) read CENSUS-V5-*.json when the run completes; every
+payload triple through census_vocab before interpretation; engine_cover and
+mono should now refuse at the split-stage incomplete-cover triple with
+witnesses (mono) / unverified-empty (engine_cover); hypercar's 1800s ceiling
+answer decides if the V4 "nondeterministic" verdict was purely the ceiling;
+(2) scope the trace-segment carrier packet (design class, main-session work)
+against mono's measured carrier-refused=42 distribution - the outcome table
+keys to witness counts per RZ-47's record; (3) re-arm cargoq before any
+redispatch; (4) corpus enrollment wave remains owner-sequenced (the owner
+holds the listing); loft_multistation 1-ulp fact pins remain carried.
+
+TRAPS PAID THIS SESSION (do not relearn):
+- **slot_status read_result prefers `slot/outbox/RESULT.json` over the wt
+  RESULT** - a stale outbox RESULT from a PREVIOUS packet on the same slot
+  mislabels the current run's outcome (RZ-30's SPEC_GAP "stopped" shadowed
+  RZ-47's done for a full handoff cycle and nearly cost a misadjudication).
+  On adjudication, prune `loop/slots/N/outbox/RESULT.json` when it belongs
+  to an already-landed packet, or read the wt RESULT directly.
+- cargoq server was down while the handoff claimed UP - the wrapper's
+  "running DIRECT" fallback is visible only in its stderr/fallback.log;
+  check before assuming queue serialization.
+
 **HANDOFF 2026-10-19 ~23:00 local (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
 HEAD: fdcbe30d on integration/kernel-bg. Machinery: cargoq UP; watchdog UP
