@@ -22,11 +22,14 @@
 //! certified cells, so the E7 defect (refusing a spline trace because of its
 //! surface kind) is unrepresentable here.
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use std::collections::BTreeMap;
+
+use truck_epistemics::realize::{AuthoredFaceId, Backing, Cause, Evidence, NodeId, RefusalKind};
 
 use super::boolfn::Signature;
 use super::nary::{
-    not_built, Contacts, ExhaustivenessTier, FragmentGeometry, Fragments, LeafSolid,
+    not_built, Contacts, ExhaustivenessTier, FragmentGeometry, Fragments, IntersectionCover,
+    LeafSolid, TraceFailure,
 };
 use super::select::Fragment;
 
@@ -44,7 +47,7 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
     // tier or an excluded leaf means R2 did not certify the arrangement, so
     // R3 refuses rather than approximate (D2).
     if cover.tier() != ExhaustivenessTier::Complete || !cover.excluded().is_empty() {
-        return Err(incomplete_cover());
+        return Err(incomplete_cover(cover, leaves));
     }
 
     let mut fragments: Vec<Fragment> = Vec::new();
@@ -74,17 +77,144 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
     Ok(Fragments::with_cover(fragments, cover.clone()))
 }
 
+/// The landed exclusion-cause vocabulary of a cover-completeness refusal. The
+/// labels are data: they name the R2 emitter's exclusion reason, never a new
+/// R3 diagnosis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ExclusionClass {
+    /// A certified or unresolved trace crosses the cell (trace-segment carrier
+    /// not yet populated).
+    TraceCrossed,
+    /// The cell's chart is singular.
+    Singular,
+    /// The leaf's authored geometry coincides with another input leaf.
+    Coincident,
+    /// The leaf is in a disconnected cover component.
+    Disconnected,
+    /// The carrier could not certify the cell (eval/enclose/jet/incidence).
+    CarrierRefused,
+}
+
+impl ExclusionClass {
+    /// Every class in the vocabulary's stable reporting order.
+    const ALL: [Self; 5] = [
+        Self::TraceCrossed,
+        Self::Singular,
+        Self::Coincident,
+        Self::Disconnected,
+        Self::CarrierRefused,
+    ];
+
+    /// The stable class label.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::TraceCrossed => "trace-crossed",
+            Self::Singular => "singular",
+            Self::Coincident => "coincident",
+            Self::Disconnected => "disconnected",
+            Self::CarrierRefused => "carrier-refused",
+        }
+    }
+
+    /// The class of one excluded cell, read from the landed R2 witness text.
+    fn of_excluded(witness: &TraceFailure) -> Self {
+        let detail = witness.detail();
+        if detail.contains("trace crosses the cell") {
+            Self::TraceCrossed
+        } else if detail.contains("coincides with another input leaf") {
+            Self::Coincident
+        } else if detail.contains("disconnected cover component") {
+            Self::Disconnected
+        } else if detail.contains("singular") {
+            Self::Singular
+        } else {
+            Self::CarrierRefused
+        }
+    }
+}
+
+/// The stable tier label carried with the witness list.
+fn tier_label(tier: ExhaustivenessTier) -> &'static str {
+    match tier {
+        ExhaustivenessTier::Complete => "complete",
+        ExhaustivenessTier::Incomplete => "incomplete",
+    }
+}
+
+/// The `LeafRef` node half of an input leaf: its identity digest, zero-padded
+/// into the content-address shape the refusal carrier expects.
+fn leaf_node(witness: u64) -> NodeId {
+    let mut bytes = [0u8; 32];
+    bytes[..8].copy_from_slice(&witness.to_le_bytes());
+    NodeId::new(bytes)
+}
+
+/// The witness list of a cover R2 did not close: one entry per non-regular
+/// (excluded or singular) cell, grouped by leaf, plus the per-class counts and
+/// the tier. The list is data only; the refusal semantics are unchanged.
+fn witness_rows(cover: &IntersectionCover) -> BTreeMap<usize, Vec<(u32, ExclusionClass)>> {
+    let mut per_leaf: BTreeMap<usize, Vec<(u32, ExclusionClass)>> = BTreeMap::new();
+    for cell in cover.excluded() {
+        per_leaf
+            .entry(cell.leaf())
+            .or_default()
+            .push((cell.face(), ExclusionClass::of_excluded(cell.witness())));
+    }
+    for cell in cover.singular() {
+        per_leaf
+            .entry(cell.leaf())
+            .or_default()
+            .push((cell.face(), ExclusionClass::Singular));
+    }
+    per_leaf
+}
+
 /// The honest refusal of a partition R2 did not close: an UPSTREAM
 /// incompleteness surfaced under `ClassificationParity` (`Inconclusive`), never
-/// a silent approximation.
-fn incomplete_cover() -> Cause {
+/// a silent approximation. The payload is widened with the excluded-cell
+/// witness list (leaf, faces, cause class, per-class counts, tier); the
+/// emitter-fixed tags stay exactly as landed.
+fn incomplete_cover(cover: &IntersectionCover, leaves: &[LeafSolid]) -> Cause {
+    let per_leaf = witness_rows(cover);
+    let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut leaves_carried = Vec::new();
+    let mut causes = Vec::new();
+    for (&leaf_index, cells) in &per_leaf {
+        let node = leaves
+            .get(leaf_index)
+            .map_or_else(|| leaf_node(0), |leaf| leaf_node(leaf.witness()));
+        let mut faces = String::new();
+        for &(face, class) in cells {
+            if !faces.is_empty() {
+                faces.push(',');
+            }
+            faces.push_str(&format!("{face}:{}", class.label()));
+            *counts.entry(class.label()).or_insert(0) += 1;
+            leaves_carried.push((node, Some(AuthoredFaceId(face))));
+        }
+        causes.push(format!("excluded leaf={leaf_index} faces={faces}"));
+    }
+    let per_class = ExclusionClass::ALL
+        .iter()
+        .map(|class| {
+            format!(
+                "{}={}",
+                class.label(),
+                counts.get(class.label()).copied().unwrap_or(0)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    causes.push(format!("exclusion_counts {per_class}"));
+    causes.push(format!("cover_tier={}", tier_label(cover.tier())));
     Cause::Local {
         backing: Backing::Inconclusive,
         kind: RefusalKind::ClassificationParity,
-        leaves: Vec::new(),
+        leaves: leaves_carried,
         evidence: Evidence {
             residual: Some("R3-split".to_string()),
             predicate: Some("cover_complete".to_string()),
+            causes,
             ..Evidence::default()
         },
         partial: None,

@@ -1913,7 +1913,7 @@ mod tests {
 // producers live).
 #[cfg(test)]
 mod seam_tests {
-    use truck_epistemics::realize::CauseInfo;
+    use truck_epistemics::realize::{AuthoredFaceId, Backing, CauseInfo, NodeId, RefusalKind};
 
     use crate::boolean::boolfn::{BoolFn, Expr, Signature};
     use crate::boolean::checks::{
@@ -1924,7 +1924,7 @@ mod seam_tests {
     use crate::boolean::nary::{
         CarrierClass, Contacts, ExcludedLeaf, ExhaustivenessTier, FaceRef, FragmentGeometry,
         IntersectionCover, LeafBoundary, LeafSolid, Realized, RegularChart, RegularLeaf,
-        TraceFailure, UniquenessWitness,
+        SingularLeaf, TraceFailure, UniquenessWitness,
     };
     use crate::boolean::nassemble::nary_assemble;
     use crate::boolean::nclassify::nary_classify;
@@ -2043,6 +2043,91 @@ mod seam_tests {
         // The default cover is honestly incomplete.
         let contacts = Contacts::from_parts(Vec::new(), IntersectionCover::default());
         assert!(nary_split(&leaves, &contacts).is_err());
+    }
+
+    /// RZ-47: the incomplete-cover refusal carries the excluded-cell witness
+    /// list, the per-class counts and the tier; its emitter-fixed tags stay put.
+    #[test]
+    fn r3_incomplete_cover_names_the_excluded_cells_and_their_classes() {
+        let leaves = vec![
+            LeafSolid::from_boundary(9, tetra_boundary()),
+            LeafSolid::from_boundary(10, tetra_boundary()),
+        ];
+        let excluded = vec![
+            ExcludedLeaf::new(
+                0,
+                0,
+                TraceFailure::new(
+                    "R2-contact",
+                    "cover leaf 0 face 0: a certified trace crosses the cell; the clipped cell's certified trace/boundary segment incidence is not carried",
+                ),
+            ),
+            ExcludedLeaf::new(
+                0,
+                1,
+                TraceFailure::new(
+                    "R2-contact",
+                    "cover leaf 0 face 1: the carrier cannot evaluate the cell: budget",
+                ),
+            ),
+            ExcludedLeaf::new(
+                0,
+                2,
+                TraceFailure::new(
+                    "R2-contact",
+                    "cover leaf 0 face 2: the leaf's authored geometry coincides with another input leaf; the per-pair trace attribution is ambiguous",
+                ),
+            ),
+            ExcludedLeaf::new(
+                0,
+                3,
+                TraceFailure::new(
+                    "R2-contact",
+                    "cover leaf 0 face 3: the leaf is in a disconnected cover component; the input domain partition is not one certified closed cover",
+                ),
+            ),
+        ];
+        let singular = vec![SingularLeaf::named(
+            1,
+            0,
+            TraceFailure::new(
+                "R2-contact",
+                "cover leaf 1 face 0: the cell interior has no non-singular transverse projection",
+            ),
+        )];
+        let cover = IntersectionCover::from_parts_with_singular(
+            Vec::new(),
+            excluded,
+            singular,
+            Vec::new(),
+            ExhaustivenessTier::Incomplete,
+        );
+        let contacts = Contacts::from_parts(Vec::new(), cover);
+        let cause = nary_split(&leaves, &contacts).expect_err("an incomplete cover refuses");
+
+        assert_eq!(cause.backing(), Backing::Inconclusive);
+        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
+        let evidence = cause.evidence();
+        assert_eq!(evidence.residual.as_deref(), Some("R3-split"));
+        assert_eq!(evidence.predicate.as_deref(), Some("cover_complete"));
+        let rendered = evidence.causes.join("\n");
+        assert!(rendered.contains(
+            "excluded leaf=0 faces=0:trace-crossed,1:carrier-refused,2:coincident,3:disconnected"
+        ));
+        assert!(rendered.contains("excluded leaf=1 faces=0:singular"));
+        assert!(rendered.contains(
+            "exclusion_counts trace-crossed=1 singular=1 coincident=1 disconnected=1 carrier-refused=1"
+        ));
+        assert!(rendered.contains("cover_tier=incomplete"));
+
+        let mut node = [0u8; 32];
+        node[..8].copy_from_slice(&9u64.to_le_bytes());
+        let carried = cause.leaves();
+        assert_eq!(carried.len(), 5);
+        assert!(carried.contains(&(NodeId::new(node), Some(AuthoredFaceId(0)))));
+        assert!(carried
+            .iter()
+            .any(|(_, face)| *face == Some(AuthoredFaceId(3))));
     }
 
     #[test]
@@ -2231,10 +2316,7 @@ mod seam_tests {
         let fragments = Fragments::new(vec![Fragment::new(Signature::from_bits(&[true]))]);
         let cause = nary_classify(&fragments, &[LeafSolid::from_boundary(1, tetra_boundary())])
             .expect_err("no geometry, no seed");
-        assert_eq!(
-            cause.kind(),
-            truck_epistemics::realize::RefusalKind::SeedUncertified
-        );
+        assert_eq!(cause.kind(), RefusalKind::SeedUncertified);
     }
 
     /// R4 refuses typed when the fragment's incident indicator disagrees with
@@ -2256,10 +2338,7 @@ mod seam_tests {
         )]);
         let cause = nary_classify(&fragments, &[LeafSolid::from_boundary(1, tetra_boundary())])
             .expect_err("the incident indicator disagrees");
-        assert_eq!(
-            cause.kind(),
-            truck_epistemics::realize::RefusalKind::ClassificationParity
-        );
+        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
     }
 
     /// The independent R4 checker rejects a tampered composition signature.
