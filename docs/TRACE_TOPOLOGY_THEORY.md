@@ -403,6 +403,8 @@ Problem A certifies the four-dimensional source \(Z\). A face-trace certificate 
 
 **[Amendment 3] Projection folds are a first-class event.** The projection \(\pi_i\) is an immersion on a branch exactly when the branch tangent is transverse to the other patch's parameter fibers; where the tangent becomes parallel to a fiber direction, the face trace folds (cusp/turning point) even though the space curve is perfectly regular. Real loft data is expected to contain such points (crossing curves running along the ruling direction). The vocabulary therefore carries an explicit \(\mathsf{TraceFold}\) event class with its own vertex/arc treatment and a census counter \(N_P\) (Part D); the cyclic-order machinery of §9 must not assume the projection is an immersion.
 
+**[Adjudicated narrowing, TT-0/F2, 2026-10-22 — supersedes the broad reading above.]** A regular spatial curve lying on a face whose parameterization is a certified regular chart (rank \(DS_i = 2\), the §12 cell-obligation) has a **nonvanishing** projected derivative: \(p'(t) = dS_i^{-1}\,C'(t)\) and \(dS_i^{-1}\) is nonsingular on the face. A vanishing projected derivative therefore signals a **singular chart**, not a fold — and the existing cover machinery already routes singular-chart faces to excluded/singular cells. The \(\mathsf{TraceFold}\) class is thereby narrowed to the **scalar coordinate fold** (one parameter derivative vanishing with the other and the second derivative nonvanishing — the TT-0/F2 certificate, valence two, antipodal tangent rays, continuation permutation); full-projection cusps and retraced images require a chart-singularity event and are certified only through that route. The census counter \(N_P\) counts certified scalar folds, with the root-to-event bijection the TT-0 addendum specifies. See the TT-0 Addendum, F2.
+
 When an appropriate scalar representation \(G:D_i\to\mathbb R\) exists,
 
 \[
@@ -728,3 +730,248 @@ If any obligation fails, the system returns a typed unresolved region with a cer
 **The essential construction is therefore a finite cover of the zero set by exhaustive graph neighborhoods, a certified exclusion of their complement, and a verified composition of their planar projections.**
 
 This closes the gap between locally certified intersection curves and globally certified subdivision boundaries without requiring general-purpose algebraic decomposition in the regular case.
+
+---
+
+# TT-0 Addendum — F1–F3 (external theory agent, 2026-10-22; adjudicated and applied)
+
+*Submitted against the assignment in `docs/TRACE_TOPOLOGY_FORMALIZATION_NOTES.md`.
+Adjudicated by the main session, 2026-10-22: F1 and F3 accepted as
+extensions; F2 accepted as an extension **and** an amendment (the
+§8/Amendment-3 narrowing above). One cross-reference added at adjudication:
+F3's hypothesis 1 (broadphase exclusion certificates) is the same
+obligation RZ-63 audits — the omitted-pair exclusion certificate is the
+certified-box disjointness, valid only if `face_bbox` is a certified
+enclosure. The text below is the agent's deliverable, normative as
+numbered.*
+
+## TT-0/F1 — Constructible separator certificate
+
+Gates TT-3.
+
+Proposition F1 (finite piecewise-affine separation).
+
+Let \(U=[a,b]\) be a compact certified interval, and let \(\phi_1,\phi_2:U\to\mathbb R\) be continuous, individually certified single-valued trace graphs. Define their oriented gap by
+\[
+\delta=\inf_{u\in U}\bigl(\phi_2(u)-\phi_1(u)\bigr).
+\]
+
+A GraphSeparator certificate consists of a finite conforming rational partition
+\[
+a=u_0<u_1<\cdots<u_n=b
+\]
+
+and rational ordinates \(m_0,\ldots,m_n\), defining the continuous piecewise-affine function
+\[
+m(u)=
+\frac{u_{i+1}-u}{u_{i+1}-u_i}m_i+
+\frac{u-u_i}{u_{i+1}-u_i}m_{i+1}
+\quad (u\in U_i).
+\]
+
+For every \(U_i=[u_i,u_{i+1}]\), the checker verifies strict positivity of both differences:
+\[
+\boxed{
+\operatorname{Bern}_{U_i}(m-\phi_1)>0,\qquad
+\operatorname{Bern}_{U_i}(\phi_2-m)>0.
+}
+\tag{F1.1}
+\]
+
+Here positivity means that the outward-rounded lower endpoint of the corresponding Bernstein range enclosure is strictly positive. Rational graph expressions must have certified positive denominators before polynomial Bernstein bounds are applied.
+
+Soundness. If the checker accepts (F1.1) for every piece, then
+\[
+\phi_1(u)<m(u)<\phi_2(u)
+\quad\forall u\in U.
+\]
+
+Consequently their zero-set graphs are disjoint throughout \(U\).
+
+Proof. The Bernstein convex-hull property, together with denominator positivity, proves both strict inequalities on each closed partition element. The elements cover \(U\), including their endpoints. Thus equality of the two graphs is impossible anywhere on \(U\). \(\square\)
+
+Conditional completeness. Suppose \(\delta>0\), both graphs have computable uniform continuity moduli, and their rational/Bernstein enclosures converge under subdivision. Then a fair search over dyadic partitions and rational vertex ordinates terminates with an accepted separator.
+
+Proof. The continuous midpoint graph
+\[
+h=(\phi_1+\phi_2)/2
+\]
+
+has distance at least \(\delta/2\) from each graph. By uniform continuity, a sufficiently fine piecewise-affine rational approximation \(m\) satisfies
+\[
+\|m-h\|_\infty<\delta/4.
+\]
+
+Both resulting gaps exceed \(\delta/4\). Convergence of the certified difference enclosures ensures that sufficiently fine Bernstein refinements also prove strict positivity. Fair enumeration eventually reaches such a candidate and refinement. \(\square\)
+
+The margin is the minimum vertical gap in the certified graph coordinate, not Euclidean curve distance. It is coordinate-dependent and meaningful only over a common graph domain with a fixed ordering.
+
+Checker fields: graph IDs and carrier hashes; common domain \(U\); chart and ordering orientation; partition endpoints; rational separator ordinates; per-piece denominator-positivity witnesses; Bernstein coefficients or recomputable subdivision witnesses for both differences; directed-rounding metadata; positive lower bounds; shared-endpoint consistency.
+
+Boundary of the claim. For \(\delta=0\), this proposition makes no termination claim. Possible contact is assigned to §9 junction isolation or a typed unresolved region. A failed search never constitutes evidence of separation or intersection.
+
+## TT-0/F2 — Projection-fold certificate
+
+Gates the TraceFold vertex class.
+
+Proposition F2 (ordinary fold isolation and continuation).
+
+Let \(C:I\to\mathbb R^3\) be a certified regular spatial curve, with \(C'(t)\ne0\), and let \(p\) denote its certified projection into the relevant face coordinates.
+
+For an ordinary scalar projection fold, choose a regular face-plane trace parameterization
+\[
+p(t)=(u(t),v(t))
+\]
+
+and assume that at a unique \(t_*\in I_*\),
+\[
+u'(t_*)=0,\qquad
+u''(t_*)\ne0,\qquad
+v'(t_*)\ne0.
+\tag{F2.1}
+\]
+
+The certificate isolates the zero of \(u'\) using interval Newton/Krawczyk or certified exhaustive root counting, verifies no other zeros of \(u'\) in the fold neighborhood, and certifies constant nonzero signs for \(u''\) and \(v'\).
+
+Local topology. Taylor expansion gives
+\[
+u(t)=u_*+\tfrac12u''_*s^2+O(s^3),
+\qquad
+v(t)=v_*+v'_*s+O(s^2),
+\quad s=t-t_*.
+\]
+
+There are two local trace half-arcs meeting at the fold, and they form one continuous embedded curve. On the admitted side of the scalar projection \(u=u_*+\varepsilon\), there are two roots of \(u(t)=u_*+\varepsilon\); on the opposite side, none.
+
+The vertex has valence two. Its cyclic half-edge order is certified by the nonzero oriented tangent vectors
+\[
+p'_-= -\operatorname{sgn}(v'_*)\,e_v,
+\qquad
+p'_+= \operatorname{sgn}(v'_*)\,e_v
+\]
+
+for the two rays directed outward from the vertex. Thus the two half-edges are antipodal locally and are linked by a continuation permutation, not terminated.
+
+Proof. Nonvanishing \(u''\) makes \(u'\) strictly monotone near its unique zero; hence \(u\) has a strict local extremum. Nonvanishing \(v'\) makes \(v\) a valid local parameter and proves that the planar trace remains regular. The asserted root counts, incident arcs, and order follow from Taylor's theorem and monotonicity. \(\square\)
+
+Distinction for full face-projection singularities. If instead \(p'(t_*)=0\), condition (F2.1) fails. The projected trace may have a semicubical cusp,
+\[
+p(t)=(t^2,t^3),
+\]
+
+or a locally retraced image,
+\[
+p(t)=(t^2,0).
+\]
+
+Both have vanishing projected derivative, but different geometric and incidence behavior.
+
+For an implicit plane-curve equation \(G(u,v)=0\), the relevant local classification is:
+
+| Certified local data | Local real branches | Classification |
+|---|---|---|
+| \(\nabla G\ne0\) | One smooth branch, two half-edges | Regular turning point possible |
+| \(\nabla G=0,\ \det H_G<0\) | Two transverse branches, four half-edges | Morse saddle/node |
+| \(\nabla G=0,\ H_G\) definite | No punctured local real branch | Morse extremum/isolated zero |
+| \(\nabla G=0,\ \operatorname{rank}H_G=1\), certified cusp normal form | One cuspidal image branch, two half-edges | Ordinary cusp |
+| Any other degenerate signature | Not determined | Typed unresolved singularity |
+
+The cusp case requires higher-order information: after certified local coordinates, a normal form with nonzero quadratic transverse and cubic tangent terms, plus isolation of the singular point. Hessian signature alone cannot distinguish it from retracing or higher degeneracy.
+
+For a genuine cusp, half-edge cyclic order must be certified from one-sided tangent jets and the leading nonzero oriented separation term. Both half-edges continue as incidences of the same lifted branch, even though their limiting tangent rays coincide. Coincident geometric images additionally require multiplicity and overlap handling.
+
+Checker fields: source pair and lifted branch ID; face chart/projection map; isolation box and uniqueness witness; spatial regularity witness; projection derivative/jet enclosures; event classification; Hessian and higher-jet witnesses when applicable; incident arc IDs; oriented one-sided jets; cyclic order; branch-continuation permutation; overlap/multiplicity status; exclusion certificates for other events inside the neighborhood.
+
+Census obligation. Define
+\[
+N_P=
+\#\{\text{distinct certified projection-fold events
+in the accepted face arrangement}\}.
+\]
+
+The checker must establish a bijection between the set of fold roots proved by exhaustive isolation and the canonical TraceFold event IDs. Every root is represented once, every event ID has a root witness, and every incident half-edge is consumed exactly once by the continuation relation. Counting emitted records is insufficient.
+
+Required amendment to §8 / Amendment 3. The theory must explicitly distinguish scalar coordinate folds, full-projection cusps, and retraced/overlap images. A regular spatial curve need not have a regular two-dimensional projection. An ordinary Morse classification of \(G=0\) does not, by itself, certify the latter cases.
+
+In particular, if the projection into the face is an inverse regular surface chart applied to a spatial curve lying on that face, its derivative cannot vanish while the spatial curve is regular. A claimed full-projection fold in that setting signals a singular chart, a non-injective projection from another space, or a different geometric event. This distinction must be adjudicated before enabling that vertex class.
+
+**[Adjudicated 2026-10-22: the distinction is adopted; see the §8 narrowing above. In this program's setting the consequence is a simplification — full-projection degeneracies route to the existing chart-singularity handling, and \(\mathsf{TraceFold}\) certifies scalar folds only.]**
+
+## TT-0/F3 — Multi-pair composition and face coverage
+
+Gates TT-2 coverage audit.
+
+Lemma F3 (conservative multi-pair trace composition).
+
+Fix a face \(f\), with parameter domain \(D_f\), and let \(J\) be the finite set of all geometrically possible pairs between \(f\) and faces of other leaves. For pair \(j\), let \(Z_j\) be its exact product-space intersection and
+\[
+\Gamma_j=\pi_j(Z_j)\subseteq D_f,
+\qquad
+\Gamma=\bigcup_{j\in J}\Gamma_j.
+\]
+
+Suppose:
+1. Every pair omitted by broadphase has a checked conservative exclusion certificate proving \(\Gamma_j=\varnothing\).
+2. Every admitted pair satisfies Part A's exhaustive partition certificate: each cell is excluded, covered by a complete certified trace atlas, or marked as a typed unresolved \(U_j\) region.
+3. All projected atlases use certified compatible face-chart coordinates, including chart-transition and boundary identifications.
+
+Then
+\[
+\boxed{
+\Gamma\subseteq
+\bigcup_{j\in J_{\rm adm}}
+\left(A_j\cup U_j\right),
+}
+\tag{F3.1}
+\]
+
+where \(A_j\) is the geometric support of the pair's complete certified atlas and \(U_j\) its typed-unresolved support.
+
+Proof. Take \(x\in\Gamma\). By definition \(x\in\Gamma_j\) for some \(j\in J\). Conservative broadphase cannot exclude that pair. Its exhaustive Part A partition places every preimage of \(x\) either in a certified trace cell or a typed-unresolved cell; an excluded cell cannot contain it. Projection puts \(x\) in \(A_j\cup U_j\). Taking the finite union proves (F3.1). \(\square\)
+
+Arrangement composition. Suppose additionally that every pair of distinct local trace arcs, including arcs contributed by different source pairs, is resolved into one of: certified disjointness, a unique isolated regular crossing, a certified junction/tangency, a certified overlap, or a typed unresolved event. All crossings must be exhaustively enumerated and isolated, with no unregistered triple incidences or intersections on artificial cell boundaries.
+
+For local scalar definitions
+\[
+g_i(u,v)=0,\qquad g_j(u,v)=0,
+\]
+
+an ordinary cross-pair crossing requires the additional certified hypothesis
+\[
+\boxed{
+0\notin
+\det\!\begin{pmatrix}
+\partial_u g_i&\partial_v g_i\\
+\partial_u g_j&\partial_v g_j
+\end{pmatrix}(B).
+}
+\tag{F3.2}
+\]
+
+The scalars originate from distinct other-patch carriers, and their certified chart/domain validity must be established independently. The cross-pair intersection is isolated by an exhaustive two-equation root certificate, not inferred from either pair's one-dimensional completeness certificate.
+
+Under these hypotheses, and after subdivision at every event and certified deduplication of shared geometric arcs, the union atlas satisfies Theorem B's finite arrangement hypotheses on the resolved region
+\[
+D_f^{\rm resolved}
+=
+D_f\setminus\bigcup_j U_j.
+\]
+
+Proof. Per-pair completeness supplies every constituent arc. Exhaustive cross-pair event isolation supplies every additional vertex needed to subdivide the union into nonintersecting open edges. Condition (F3.2) makes regular crossings isolated and locally four-valent; the §9 junction and overlap certificates handle the other admitted incidences. Canonical subdivision, edge identity, and certified cyclic ordering therefore give a finite embedded face graph. Theorem B applies to that graph on the resolved domain. \(\square\)
+
+A nonempty unresolved region prevents claiming a complete certified arrangement for the whole face, even when (F3.1) proves that no pairwise trace has escaped the coverage audit.
+
+Per-face checker obligations: exhaustive source-pair inventory; source-face and leaf hashes; broadphase rejection witnesses; Part A certificate references for every admitted pair; complete parameter-cell coverage; atlas and typed-\(U\) supports; chart-transition witnesses; exhaustive cross-pair candidate enumeration; root isolation and transversality witnesses; junction/overlap dispositions; canonical shared-arc identity; incident-edge and cyclic-order checks; and final face-domain coverage with no unclassified remainder.
+
+The TT-2 coverage audit may cite Lemma F3 (conservative multi-pair trace composition) only after all these obligations are satisfied. Set coverage (F3.1) alone does not license Theorem B's arrangement conclusion.
+
+## TT-0 Adjudication register
+
+| Section | Disposition | Required action |
+|---|---|---|
+| F1 | Extension (accepted) | Add the GraphSeparator certificate and conditional termination proposition |
+| F2, scalar projection fold | Extension (accepted) | Add fold-isolation and valence-two continuation certificate |
+| F2, full-projection singularity | Amendment (accepted, applied in §8) | Reconcile §8 and Amendment 3 with cusp, retracing, and regular face-chart geometry — done: the narrowing block |
+| F2, census | Extension (accepted) | Make \(N_P\) a checked root-to-event bijection |
+| F3 | Extension (accepted; cross-referenced to RZ-63 at adjudication) | Add Lemma F3 with explicit cross-pair event exhaustiveness and transversality |
+| F3, unresolved regions | Existing theory reconciliation (accepted) | Theorem B is invoked only on the fully resolved arrangement domain |

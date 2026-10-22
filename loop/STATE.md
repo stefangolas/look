@@ -1,5 +1,31 @@
 # Autobuild loop - STATE
 
+**TT-0 FORMALIZATION NOTES DELIVERED + ADJUDICATED (2026-10-22 ~18:xx
+local).** The external theory agent returned F1/F2/F3 (relayed by the
+owner); all three adjudicated and applied to
+docs/TRACE_TOPOLOGY_THEORY.md as the TT-0 Addendum (normative, numbered):
+- **F1** (GraphSeparator): piecewise-affine separator, per-piece Bernstein
+  positivity, conditional termination under a positive VERTICAL margin —
+  accepted as an extension. TT-3's checker interface is now concrete.
+- **F2** (projection folds): the scalar-fold certificate (valence two,
+  antipodal rays, continuation permutation) accepted; the agent's
+  full-projection distinction is **correct and simplifies the pipeline** —
+  a certified-regular face chart cannot vanish a regular curve's projected
+  derivative, so full-projection cusps/retracing signal a SINGULAR CHART
+  (existing cover handling), and **TraceFold narrows to scalar folds**.
+  Applied as the §8 adjudicated narrowing. N_P becomes a checked
+  root-to-event bijection.
+- **F3** (multi-pair composition): accepted as an extension, with the
+  adjudication cross-reference: **F3's hypothesis 1 (broadphase exclusion
+  certificates) is the same obligation RZ-63 audits** — the omitted-pair
+  exclusion is certified-box disjointness, valid only if face_bbox is a
+  certified enclosure. RZ-63 is now a prerequisite for the TT-2 coverage
+  audit's citation of F3.
+Consequence: TT-3 and TT-2 have concrete finite checker interfaces; the
+TraceFold class narrowed (TT-4's fold work shrinks); no new open theory
+items. F3.2's cross-pair transversality determinant is a new certified
+hypothesis the arrangement checker must carry.
+
 **RZ-56/58/59 ADJUDICATED + THE CENSUS READ (2026-10-22 ~17:xx local).**
 Three ACCEPTED; merges + ledger + registry consistent (all ancestors
 verified).
