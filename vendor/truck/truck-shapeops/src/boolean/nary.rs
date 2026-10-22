@@ -1528,11 +1528,163 @@ static ANALYTIC_CARRIER: carrier_analytic::AnalyticCarrier = carrier_analytic::A
 static BSPLINE_CARRIER: carrier_bspline::BSplineCarrier = carrier_bspline::BSplineCarrier;
 static SWEEP_CARRIER: carrier_sweep::SweepCarrier = carrier_sweep::SweepCarrier;
 
+/// The residual-detail cause of a face-local patch that cannot be authored.
+fn face_local_cause(kind: RefusalKind, backing: Backing, detail: &str) -> Cause {
+    Cause::Local {
+        backing,
+        kind,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            residual: Some(CARRIER_LINK.to_string()),
+            predicate: Some(detail.to_string()),
+            ..Evidence::default()
+        },
+        partial: None,
+    }
+}
+
+/// The face-local exact patch of one authored face (RZ-49): the authored
+/// rational net when the seam carries one, otherwise the exact bilinear corner
+/// net of a straight-edge quad.
+///
+/// This is the face-local capability the B-spline family contributes to a
+/// mixed leaf: it reads only the requested face's own representation, never
+/// another face's carrier tags. It mirrors `carrier_bspline::seam_patch`'s
+/// data rule while the dispatch seam, not the carrier's own class gate, decides
+/// which faces belong to this family.
+fn face_local_patch(
+    leaf: &LeafSolid,
+    face: FaceRef,
+) -> Result<carrier_bspline::RationalPatch, Cause> {
+    let boundary = leaf.boundary();
+    let authored = boundary.faces().get(face.face() as usize).ok_or_else(|| {
+        face_local_cause(
+            RefusalKind::ChartExhausted,
+            Backing::Disproven,
+            "the face index is outside the leaf boundary",
+        )
+    })?;
+    if let Some(net) = authored.net() {
+        let (degree_u, degree_v) = net.degrees();
+        return carrier_bspline::RationalPatch::new(
+            net.points().to_vec(),
+            net.weights().to_vec(),
+            degree_u,
+            degree_v,
+        );
+    }
+    let loop_ = authored.loop_();
+    if loop_.len() != 4 {
+        return Err(face_local_cause(
+            RefusalKind::NotBuilt {
+                link: CARRIER_LINK.to_string(),
+            },
+            Backing::NotBuilt,
+            "the seam carries no control net for a non-quad face",
+        ));
+    }
+    let mut corners = Vec::with_capacity(4);
+    for index in loop_ {
+        let point = boundary.vertices().get(*index).copied().ok_or_else(|| {
+            face_local_cause(
+                RefusalKind::LeafComplexInvalid,
+                Backing::Disproven,
+                "the face loop names a vertex outside the boundary",
+            )
+        })?;
+        corners.push(point);
+    }
+    let points = vec![corners[0], corners[1], corners[3], corners[2]];
+    carrier_bspline::RationalPatch::new(points, vec![1.0; 4], 1, 1)
+}
+
+/// Whether one leaf face carries the given authored carrier class.
+fn face_has_class(leaf: &LeafSolid, face: FaceRef, class: CarrierClass) -> bool {
+    leaf.boundary()
+        .faces()
+        .get(face.face() as usize)
+        .is_some_and(|record| record.carriers().contains(&class))
+}
+
+/// Whether one pair endpoint's leaf face carries the given carrier class.
+fn pair_face_has_class(leaves: &[LeafSolid], face: FaceRef, class: CarrierClass) -> bool {
+    leaves
+        .get(face.leaf())
+        .is_some_and(|leaf| face_has_class(leaf, face, class))
+}
+
+/// RZ-49's mixed-leaf B-spline dispatch: face-local cover operations on a
+/// straight-edge face use the B-spline family's exact face-local patch method,
+/// while a genuinely spline-tagged face keeps the landed B-spline carrier.
+///
+/// Pair inversion stays on the pre-RZ-49 family selection: the analytic
+/// carrier's whole-leaf pair model is mathematically defined over the whole
+/// leaf, so a pair with no spline-tagged endpoint still inverts analytically,
+/// and a pair with a spline endpoint still inverts through the B-spline
+/// carrier (which names the non-spline endpoint, exactly as before).
+#[derive(Clone, Copy, Debug, Default)]
+struct MixedLeafBSplineCarrier;
+
+impl Carrier for MixedLeafBSplineCarrier {
+    fn eval(&self, leaf: &LeafSolid, face: FaceRef, param: FaceParam) -> Result<[f64; 3], Cause> {
+        if face_has_class(leaf, face, CarrierClass::Spline) {
+            return BSPLINE_CARRIER.eval(leaf, face, param);
+        }
+        face_local_patch(leaf, face)?.eval(param[0], param[1])
+    }
+
+    fn jet(&self, leaf: &LeafSolid, face: FaceRef, param: FaceParam) -> Result<CarrierJet, Cause> {
+        if face_has_class(leaf, face, CarrierClass::Spline) {
+            return BSPLINE_CARRIER.jet(leaf, face, param);
+        }
+        let (point, du, dv) = face_local_patch(leaf, face)?.jet(param[0], param[1])?;
+        Ok(CarrierJet::new(point, du, dv))
+    }
+
+    fn enclose(
+        &self,
+        leaf: &LeafSolid,
+        face: FaceRef,
+        domain: [FaceParam; 2],
+    ) -> Result<[[f64; 3]; 2], Cause> {
+        if face_has_class(leaf, face, CarrierClass::Spline) {
+            return BSPLINE_CARRIER.enclose(leaf, face, domain);
+        }
+        face_local_patch(leaf, face)?.enclose(
+            domain[0][0],
+            domain[1][0],
+            domain[0][1],
+            domain[1][1],
+        )
+    }
+
+    fn invert(
+        &self,
+        leaves: &[LeafSolid],
+        pair: FaceIncidencePair,
+        cover: &IntersectionCover,
+    ) -> ClaimVerdict {
+        let touches_spline = pair_face_has_class(leaves, pair.left(), CarrierClass::Spline)
+            || pair_face_has_class(leaves, pair.right(), CarrierClass::Spline);
+        if touches_spline {
+            BSPLINE_CARRIER.invert(leaves, pair, cover)
+        } else {
+            ANALYTIC_CARRIER.invert(leaves, pair, cover)
+        }
+    }
+
+    fn class(&self) -> CarrierFamily {
+        CarrierFamily::BSpline
+    }
+}
+
+static MIXED_LEAF_BSPLINE_CARRIER: MixedLeafBSplineCarrier = MixedLeafBSplineCarrier;
+
 /// The carrier for one residual family (R3-R6 dispatch later reuses this).
 pub fn carrier_for_family(family: CarrierFamily) -> &'static dyn Carrier {
     match family {
         CarrierFamily::Analytic => &ANALYTIC_CARRIER,
-        CarrierFamily::BSpline => &BSPLINE_CARRIER,
+        CarrierFamily::BSpline => &MIXED_LEAF_BSPLINE_CARRIER,
         CarrierFamily::Sweep => &SWEEP_CARRIER,
     }
 }

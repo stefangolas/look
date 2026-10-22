@@ -2012,6 +2012,331 @@ mod tests {
         oracle(&reference, &reversed, &built);
     }
 
+    /// The authored non-spline faces of one leaf as `(face, loop length, net
+    /// present)`, in ascending face order.
+    fn non_spline_faces(
+        leaf: &truck_shapeops::boolean::nary::LeafSolid,
+    ) -> Vec<(usize, usize, bool)> {
+        use truck_shapeops::boolean::nary::CarrierClass;
+        leaf.boundary()
+            .faces()
+            .iter()
+            .enumerate()
+            .filter(|(_, face)| !face.carriers().contains(&CarrierClass::Spline))
+            .map(|(index, face)| (index, face.loop_().len(), face.net().is_some()))
+            .collect()
+    }
+
+    /// RZ-49's bilinear invariant on the recorded chord quads: the authored
+    /// net is the exact corner bilinear patch, and that patch has no fold. The
+    /// returned maximum is the sampled `|authored - corner bilinear|` in the
+    /// fixture's coordinate units.
+    fn measure_bilinear_invariant(
+        leaf: &truck_shapeops::boolean::nary::LeafSolid,
+        chord_faces: &[usize],
+    ) -> (f64, f64) {
+        use truck_shapeops::boolean::nary::CarrierClass;
+        use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
+        let faces = leaf.boundary().faces();
+        let vertices = leaf.boundary().vertices();
+        let mut max_deviation = 0.0f64;
+        let mut scale = 1.0f64;
+        for &index in chord_faces {
+            let face = &faces[index];
+            assert_eq!(face.loop_().len(), 4, "chord face {index} is a quad");
+            assert!(
+                face.carriers().iter().all(|c| *c == CarrierClass::Line),
+                "chord face {index} has four straight boundary edges: {:?}",
+                face.carriers()
+            );
+            let corner = |slot: usize| vertices[face.loop_()[slot]];
+            let corners = [corner(0), corner(1), corner(2), corner(3)];
+            for point in corners {
+                for coordinate in point {
+                    scale = scale.max(coordinate.abs());
+                }
+            }
+            let net = face.net().expect("the chord band carries its authored net");
+            assert_eq!(
+                net.degrees(),
+                (1, 1),
+                "chord face {index} is the authored bilinear control net"
+            );
+            assert!(
+                net.weights().iter().all(|weight| *weight == 1.0),
+                "chord face {index} is a unit-weight bilinear net"
+            );
+            // The four parameter-corner control points are exactly the four
+            // authored face corners, under a bijection (the loop may have been
+            // reversed by the global orientation pass, so the assignment is
+            // matched geometrically rather than assumed from loop order).
+            let mut ordered_corners = [corners[0]; 4];
+            let mut used = [false; 4];
+            for (slot, control) in net.points().iter().enumerate() {
+                let (corner_index, point) = corners
+                    .iter()
+                    .enumerate()
+                    .find(|(corner_index, point)| !used[*corner_index] && *point == control)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "chord face {index} net corner {slot} {control:?} is not a \
+                             face corner {corners:?}"
+                        )
+                    });
+                used[corner_index] = true;
+                ordered_corners[slot] = *point;
+            }
+            let authored = RationalPatch::new(net.points().to_vec(), net.weights().to_vec(), 1, 1)
+                .expect("the authored bilinear net admits");
+            let corner_bilinear = RationalPatch::new(ordered_corners.to_vec(), vec![1.0; 4], 1, 1)
+                .expect("the corner bilinear patch admits");
+            for &(u, v) in &[(0.1, 0.2), (0.25, 0.75), (0.5, 0.5), (0.8, 0.4), (0.9, 0.9)] {
+                let a = authored.eval(u, v).expect("authored sample");
+                let b = corner_bilinear.eval(u, v).expect("bilinear sample");
+                let deviation = norm(sub(a, b));
+                max_deviation = max_deviation.max(deviation);
+            }
+            // Nondegeneracy: every corner Jacobian is nonzero and the four
+            // corner windings agree (the bilinear patch has no fold).
+            let reference = cross(sub(corners[1], corners[0]), sub(corners[3], corners[0]));
+            assert!(
+                norm(reference) > 1.0e-12 * scale * scale,
+                "chord face {index} has a degenerate corner"
+            );
+            for (apex, first, second) in [(0, 1, 3), (1, 2, 0), (2, 3, 1), (3, 0, 2)] {
+                let corner_jacobian = cross(
+                    sub(corners[first], corners[apex]),
+                    sub(corners[second], corners[apex]),
+                );
+                assert!(
+                    dot(corner_jacobian, reference) > 0.0,
+                    "chord face {index} corner winding is inconsistent"
+                );
+            }
+        }
+        (max_deviation, scale)
+    }
+
+    #[test]
+    fn the_recorded_mono_pair_certifies_every_chord_face() {
+        use truck_shapeops::boolean::nary::ExhaustivenessTier;
+        let skin = corpus_part("mono_skin.json").solid;
+        let cavity = corpus_part("mono_cavity.json").solid;
+        let leaves = vec![
+            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
+            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+        ];
+
+        // The measured non-spline structure: 42 skin faces (41 closing-chord
+        // quads + one authored cap triangle) and 26 cavity faces (24 chord
+        // quads + two cap triangles). Every closing chord is a quad; the only
+        // non-quad non-spline faces are cap triangles that carry an authored
+        // net (never the corner-bilinear inference).
+        let skin_nonspline = non_spline_faces(&leaves[0]);
+        let cavity_nonspline = non_spline_faces(&leaves[1]);
+        assert_eq!(skin_nonspline.len(), 42);
+        assert_eq!(cavity_nonspline.len(), 26);
+        let skin_chords: Vec<usize> = skin_nonspline
+            .iter()
+            .filter(|(_, len, _)| *len == 4)
+            .map(|(index, _, _)| *index)
+            .collect();
+        let cavity_chords: Vec<usize> = cavity_nonspline
+            .iter()
+            .filter(|(_, len, _)| *len == 4)
+            .map(|(index, _, _)| *index)
+            .collect();
+        assert_eq!(
+            skin_chords,
+            (0..41).map(|k| 67 + 68 * k).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            cavity_chords,
+            (0..24).map(|k| 41 + 42 * k).collect::<Vec<_>>()
+        );
+        for (index, len, has_net) in skin_nonspline.iter().chain(cavity_nonspline.iter()) {
+            if *len != 4 {
+                assert_eq!(*len, 3, "non-spline face {index} is a triangle");
+                assert!(has_net, "cap triangle {index} carries its authored net");
+            }
+        }
+
+        // Route (b): the authored chord net and the corner bilinear agree at
+        // interior parameters, and the corner net has no fold.
+        let (skin_deviation, skin_scale) = measure_bilinear_invariant(&leaves[0], &skin_chords);
+        let (cavity_deviation, cavity_scale) =
+            measure_bilinear_invariant(&leaves[1], &cavity_chords);
+        let max_deviation = skin_deviation.max(cavity_deviation);
+        let scale = skin_scale.max(cavity_scale);
+        let tolerance = 1.0e-9 * scale;
+        assert!(
+            max_deviation <= tolerance,
+            "max |authored - corner bilinear| = {max_deviation:e} exceeds {tolerance:e}"
+        );
+        eprintln!(
+            "RZ-49 bilinear invariant: max |authored - corner bilinear| = {max_deviation:e} \
+             (scale {scale}, tolerance {tolerance:e})"
+        );
+
+        let contacts = nary_contact(&leaves).expect("the mono pair reaches R2");
+        let cover = contacts.cover();
+        let carrier_refused = cover
+            .excluded()
+            .iter()
+            .filter(|cell| cell.witness().detail().contains("carrier"))
+            .count();
+        let trace_crossed = cover
+            .excluded()
+            .iter()
+            .filter(|cell| cell.witness().detail().contains("trace"))
+            .count();
+        eprintln!(
+            "RZ-49 mono after: exclusion_counts trace-crossed={trace_crossed} singular={} \
+             coincident=0 disconnected=0 carrier-refused={carrier_refused}; tier={:?} \
+             regular={} excluded={}",
+            cover.singular().len(),
+            cover.tier(),
+            cover.regular().len(),
+            cover.excluded().len()
+        );
+        assert_eq!(carrier_refused, 0, "no carrier-refused cover cell remains");
+        assert_eq!(trace_crossed, 176);
+        assert_eq!(cover.singular().len(), 0);
+        assert_eq!(cover.regular().len(), 3832);
+        assert_eq!(cover.excluded().len(), 176);
+        assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
+
+        // Every skin non-spline face (the 42) is now a regular cell. On the
+        // cavity, the 24 chord quads are regular and the two cap triangles are
+        // regular; the two chord faces crossed by a trace stay trace-deferred.
+        for &(index, _, _) in &skin_nonspline {
+            assert!(
+                cover
+                    .regular()
+                    .iter()
+                    .any(|cell| cell.leaf() == 0 && cell.face() as usize == index),
+                "skin non-spline face {index} is a regular cell"
+            );
+        }
+        for &(index, _, _) in &cavity_nonspline {
+            let regular = cover
+                .regular()
+                .iter()
+                .any(|cell| cell.leaf() == 1 && cell.face() as usize == index);
+            let excluded = cover
+                .excluded()
+                .iter()
+                .find(|cell| cell.leaf() == 1 && cell.face() as usize == index);
+            assert!(
+                regular || excluded.is_some_and(|cell| cell.witness().detail().contains("trace")),
+                "cavity non-spline face {index} is regular or trace-deferred"
+            );
+            assert!(
+                excluded.is_none_or(|cell| !cell.witness().detail().contains("carrier")),
+                "cavity non-spline face {index} is never carrier-refused"
+            );
+        }
+
+        // G11: the real-data run is deterministic.
+        let again = nary_contact(&leaves).expect("the second mono run reaches R2");
+        assert_eq!(contacts, again, "the mono pair record is bit-identical");
+
+        // R3 sees the recovered cells: it now refuses only on the remaining
+        // trace-crossed frontier, with carrier-refused reading zero.
+        let split = truck_shapeops::boolean::nsplit::nary_split(&leaves, &contacts);
+        let cause = split.expect_err("the trace-crossed cover is still incomplete");
+        let causes = cause.evidence().causes.clone();
+        let counts = causes
+            .iter()
+            .find(|line| line.starts_with("exclusion_counts"))
+            .expect("R3 names the exclusion counts");
+        let tier = causes
+            .iter()
+            .find(|line| line.starts_with("cover_tier="))
+            .expect("R3 names the incomplete tier");
+        eprintln!("RZ-49 mono nary_split: {counts} <- {tier}");
+        assert!(
+            counts.contains("carrier-refused=0"),
+            "R3 sees zero carrier-refused cells: {counts}"
+        );
+        assert!(
+            counts.contains("trace-crossed=176"),
+            "R3 sees the 176 trace-crossed frontier: {counts}"
+        );
+        assert_eq!(tier, "cover_tier=incomplete");
+    }
+
+    #[test]
+    fn the_recorded_engine_cover_leaf_certifies_its_chord_faces() {
+        use truck_shapeops::boolean::nary::ExhaustivenessTier;
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("corpus")
+            .join("ttc")
+            .join("trees")
+            .join("f1")
+            .join("fixtures")
+            .join("engine_cover_sheets.json");
+        let text = std::fs::read_to_string(&path).expect("engine sheets fixture");
+        let TreeNode::Boolean { boolean, .. } =
+            serde_json::from_str::<TreeNode>(&text).expect("a boolean tree")
+        else {
+            panic!("engine sheets is not a boolean");
+        };
+        let operand = |node: &TreeNode| -> SolidSpec {
+            match node {
+                TreeNode::Part { part } => part.solid.clone(),
+                other => panic!("engine sheet operand is not a part: {other:?}"),
+            }
+        };
+        // Leaf 0 is the recorded engine-cover skin: 1616 faces with 25
+        // non-spline closing-chord quads at 59 + 60k (the census's 25).
+        let leaf = super::super::build_leaf(&Recipe::Solid(operand(&boolean.a)), &placement())
+            .expect("engine sheet leaf");
+        let nonspline = non_spline_faces(&leaf);
+        assert_eq!(nonspline.len(), 25);
+        assert_eq!(
+            nonspline
+                .iter()
+                .map(|(index, _, _)| *index)
+                .collect::<Vec<_>>(),
+            (0..25).map(|k| 59 + 60 * k).collect::<Vec<_>>()
+        );
+        assert!(
+            nonspline
+                .iter()
+                .all(|(_, len, has_net)| *len == 4 && *has_net),
+            "every engine chord face is a quad with its authored net"
+        );
+        let chord_faces: Vec<usize> = nonspline.iter().map(|(index, _, _)| *index).collect();
+        let (deviation, scale) = measure_bilinear_invariant(&leaf, &chord_faces);
+        assert!(
+            deviation <= 1.0e-9 * scale,
+            "engine chord bilinear deviation {deviation:e} exceeds tolerance"
+        );
+        let contacts =
+            nary_contact(std::slice::from_ref(&leaf)).expect("the engine leaf reaches R2");
+        let cover = contacts.cover();
+        let carrier_refused = cover
+            .excluded()
+            .iter()
+            .filter(|cell| cell.witness().detail().contains("carrier"))
+            .count();
+        assert_eq!(carrier_refused, 0);
+        assert_eq!(cover.excluded().len(), 0);
+        assert_eq!(cover.regular().len(), 1616);
+        assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
+        for &(index, _, _) in &nonspline {
+            assert!(
+                cover
+                    .regular()
+                    .iter()
+                    .any(|cell| cell.face() as usize == index),
+                "engine chord face {index} is a regular cell"
+            );
+        }
+    }
+
     #[test]
     fn reconciliation_is_idempotent_and_fires_on_zero_previously_passing_rows() {
         // The idempotence witness: every previously-passing loft still authors
