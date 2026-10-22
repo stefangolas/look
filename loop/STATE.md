@@ -1,6 +1,24 @@
 # Autobuild loop - STATE
 
-**TRACE-TOPOLOGY THEORY BANKED + RZ-51 DISPATCHED 2026-10-21 ~late (main
+**REGISTRY ANOMALY + ID COLLISION (2026-10-22 ~13:xx local, do not relearn).**
+(1) **RZ-51..55 were already taken** by BOOKED rows of the 10-14 wave
+authoring ("the full RZ graph" 9fbb5ca9); the old RZ-51 ("deletions, one
+region per instance") has NO packet .md — the same class as the carried
+EVID rows. The census instrument packet is therefore **RZ-56**. Check
+`ids` for the full RZ-\d+ set, not just the recent range, before minting.
+(2) **The first registration (as RZ-51) was silently lost**: the register
+script's post-write state was correct (727 rows observed... at write time
+it printed 726 with the assert passing on a pre-append read of 725), but
+the committed blob at 9ebedf61 was byte-identical to afb0c445's — the
+worktree PACKETS.jsonl was reverted to HEAD's version between the register
+write (~12:31) and the commit (~12:33) by an UNIDENTIFIED process (census
+driver only reads the registry; watchdog/runner not implicated). The
+register script's assertions were correct but could not survive an
+external revert. **Rule hardened: after any registry write, re-verify from
+a FRESH read immediately before `git add`, and make the commit itself show
+the +1 row (as 7543bda8 does).**
+
+**TRACE-TOPOLOGY THEORY BANKED + RZ-56 DISPATCHED 2026-10-21 ~late (main
 session).** The owner's external theory agent answered the two problem
 statements with "Certified Completeness and Arrangement of Surface
 Intersection Curves" — three proof primitives (Exclude / Graph / Compose),
@@ -20,7 +38,7 @@ modules carry the deny attributes), registered READY, DISPATCHED** — the
 first instrument slice: per-crossed-face trace census on the real mono
 pair, evidence-class honesty binding, outcome table deciding Stage B1
 (regular case) vs Stage A1 (exclusion operators) as the next packet.
-Adjudicate RZ-51's RESULT next; then census V6's row-level read (V6 was
+Adjudicate RZ-56's RESULT next; then census V6's row-level read (V6 was
 launched pre-RZ-49-landing at ca4491af — actually launched from the
 pre-merge tree, so its release pyd build raced the merge; if V6's mono
 numbers show carrier-refused=0 with the 42 recovered, it measured the
