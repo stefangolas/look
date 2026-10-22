@@ -1235,6 +1235,7 @@ mod tests {
     use std::path::PathBuf;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
     use truck_shapeops::boolean::contact::nary_contact;
+    use truck_shapeops::boolean::trace_census::{EndpointClass, census};
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -2264,6 +2265,104 @@ mod tests {
             "R3 sees the 176 trace-crossed frontier: {counts}"
         );
         assert_eq!(tier, "cover_tier=incomplete");
+    }
+
+    /// RZ-56: the trace-topology face census on the recorded mono pair. The
+    /// instrument is additive and diagnostic: it reads the landed R2 `Contacts`
+    /// (the same 176 trace-crossed cells RZ-49 measured) and emits the per-face
+    /// census plus the deterministic aggregate. Two runs must agree (G11).
+    #[test]
+    fn the_recorded_mono_pair_trace_census_reads_the_176_crossed_faces() {
+        let skin = corpus_part("mono_skin.json").solid;
+        let cavity = corpus_part("mono_cavity.json").solid;
+        let leaves = vec![
+            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
+            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+        ];
+        let contacts = nary_contact(&leaves).expect("the mono pair reaches R2");
+
+        let first = census(&leaves, &contacts);
+        let second = census(&leaves, &contacts);
+        assert_eq!(first, second, "G11: the census record is deterministic");
+
+        assert_eq!(
+            first.crossed_face_count(),
+            176,
+            "the RZ-47 trace-crossed witness class reads 176 faces"
+        );
+        assert!(
+            first.n_seg_certified_total() > 0,
+            "the instrument reads landed certified trace evidence"
+        );
+
+        let contributions: usize = first.segment_count_histogram().values().sum();
+        assert_eq!(contributions, first.crossed_face_count());
+        let total_segments: usize = first.faces().iter().map(|face| face.segments().len()).sum();
+        let endpoints: usize = first.endpoint_class_histogram().values().sum();
+        assert_eq!(endpoints, 2 * total_segments);
+
+        eprintln!(
+            "RZ-56 census crossed_faces={} n_seg_certified={} n_seg_unresolved={} \
+             n_pairs_certified={} n_pairs_unresolved={} simple_arc_candidates={} fraction={:.6}",
+            first.crossed_face_count(),
+            first.n_seg_certified_total(),
+            first.n_seg_unresolved_total(),
+            first.n_pairs_certified_total(),
+            first.n_pairs_unresolved_total(),
+            first.simple_arc_candidates(),
+            first.simple_arc_candidate_fraction()
+        );
+        let segment_counts = first
+            .segment_count_histogram()
+            .iter()
+            .map(|(segments, faces)| format!("{segments}:{faces}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        eprintln!("RZ-56 segment_count_histogram={segment_counts}");
+        let certified_counts = first
+            .certified_segment_count_histogram()
+            .iter()
+            .map(|(segments, faces)| format!("{segments}:{faces}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        eprintln!("RZ-56 certified_segment_count_histogram={certified_counts}");
+        let pair_counts = first
+            .pair_count_histogram()
+            .iter()
+            .map(|(pairs, faces)| format!("{pairs}:{faces}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        eprintln!("RZ-56 pair_count_histogram={pair_counts}");
+        let certified_pair_counts = first
+            .certified_pair_count_histogram()
+            .iter()
+            .map(|(pairs, faces)| format!("{pairs}:{faces}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        eprintln!("RZ-56 certified_pair_count_histogram={certified_pair_counts}");
+        let endpoint_counts = [
+            EndpointClass::Interior,
+            EndpointClass::BoundaryAdjacent,
+            EndpointClass::Undecidable,
+        ]
+        .iter()
+        .map(|class| {
+            format!(
+                "{}:{}",
+                class.label(),
+                first
+                    .endpoint_class_histogram()
+                    .get(class)
+                    .copied()
+                    .unwrap_or(0)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+        eprintln!("RZ-56 endpoint_class_histogram={endpoint_counts}");
+        for (field, class) in first.field_evidence() {
+            eprintln!("RZ-56 evidence {field}={}", class.label());
+        }
     }
 
     #[test]
