@@ -1,5 +1,41 @@
 # Autobuild loop - STATE
 
+**DISK EMERGENCY RESOLVED + RZ-57 LANDED + FOURTH CORRECTION (2026-10-22
+~16:xx local).** Disk hit 0.5 GB while four workers ran (the RZ-45
+pagefile-kill risk); recovered to 31.4 GB by deleting the main worktree
+target/ (16.6 GB, unused by slot workers), finished-slot targets, and both
+target-shared incremental caches (~19 GB of regrowth). Live slots
+untouched; all workers verified alive after.
+
+**RZ-57 LANDED (merge c3020c84, worker commit 78a56663 — the worker
+finished complete-but-uncommitted; the orchestrator committed its two files
+verbatim as an attributed amendment).** The pre-registered outcome row 2
+(ORDERING fix): under LOOK_REALIZE=1 a facts query runs bd_realize FIRST
+(refusals propagate verbatim) then bd_facts; the door-level selftest
+(--selftest-refusal-propagation) is green at merged HEAD; the census rerun
+surfaces the kernel refusal NATIVELY (no E_NOT_A_KERNEL_ROW, no kind=null).
+
+**FOURTH AND FINAL CORRECTION TO THE V6 READING (worker probe evidence):**
+the V6 "NonCanonicalCarrier" was NEVER a kernel refusal. At the failing
+site bd_realize SUCCEEDED (the skin part realizes — consistent with the
+fixture probes); the door parsed the realization report as a facts row,
+found no volume bracket, and _Shape.wrapped refused E_NOT_A_KERNEL_ROW —
+whose frozen v1 literal text happens to be identical to the kernel's
+non_canonical_carrier case. A string collision. The registered-gap §1
+reading is WITHDRAWN; the "reached assembly" reading is WITHDRAWN. **The
+full monocoque row's true frontier is the skin−cavity boolean's
+R2-contact classification_parity with 176 trace-crossed witnesses, now
+surfacing natively** — the same single frontier as hypercar and
+engine_cover_sheets. The program's blocking picture simplifies to: (1) the
+trace-crossed frontier (one mechanism, three rows), (2) engine_cover_core's
+coincident class (RZ-59 diagnosing now), (3) track_rod's group composition.
+RZ-58's Gate-2 experiment is still live (slot 5) but its premise changed:
+the NonCanonicalCarrier repro must be re-established — if the full row no
+longer produces it (it was the wrapped literal), the packet's outcome table
+row "misattributed / register stale" fires and RZ-58 collapses to a
+register correction. Do not dispatch RZ-60 against a pre-RZ-57 tree; its
+expected-refusal semantics assume native surfacing.
+
 **AUTHORING SWEEP COMPLETE + 3 DISPATCHED (2026-10-22 ~15:xx local).** The
 registry audit against the adjudicated plan found four authorable-now gaps;
 all authored, linted clean, registered (+4 rows verified in commit
