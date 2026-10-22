@@ -1,5 +1,38 @@
 # Autobuild loop - STATE
 
+**EXTERNAL REVIEW ADJUDICATED 2026-10-21 ~11:xx local (main session).** The
+owner relayed an external review of the root-cause report. Verdicts, all
+binding:
+1. **Dispatch contract reformulated (RZ-49 amended pre-dispatch):** face-level
+   carrier selection reads the face's own representation and the carrier's
+   certified face-local capability — never leaf composition. Leaf context is
+   admissible only for whole-leaf-defined operations. The leaf-context clause
+   in the implementation is documented as the current expression of the
+   face-local rule, not its justification. Future direction on record: a
+   face-level representation→capability dispatch table.
+2. **Bilinear constructor invariant (RZ-49 amended):** four corners do not
+   prove the authored face is their bilinear patch; the packet now requires
+   the invariant established by constructor citation OR interior-sample
+   measurement on the real fixtures, else STOP as a spec question.
+3. **Hypercar frontier re-scoped to AUDIT-FIRST:** certified intersection
+   loci are NOT certified subdivision boundaries. The landed machinery
+   covers location + per-side parameter traces (contact charts,
+   SplineTrace::from_component_a/b); branch completeness, certified
+   connectivity, matching two-sided traces at boundaries, branch/boundary
+   incidence, and tangency/coincidence handling have NO landed emitters
+   (emitter inventory checked). The trace-segment carrier packet's first
+   milestone is the capability audit against the reviewer's six-property
+   list; no packet scoped until it exists.
+4. **Census extension owed:** the next census reports DISTINCT emitting
+   causes and distinct intersection components alongside cell counts
+   (1,430 exclusions do not establish 1,430 problems). Language: the
+   hypercar exclusions are "currently unlicensed", never "genuinely
+   unavoidable".
+5. **Track-rod multi-body:** compositional assembly path (per-solid
+   certificates + separation/noninterference evidence) distinguished from a
+   regularized union; design class, likely cheaper than the spline
+   frontier.
+
 **ROOT-CAUSE REPORT 2026-10-21 ~10:xx local (main session, owner-directed
 investigation). HEAD: bd487957.**
 
