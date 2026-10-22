@@ -1,25 +1,49 @@
 # Autobuild loop - STATE
 
-**HANDOFF 2026-10-22 ~21:xx local (main session -> next session). Read this,
+**HANDOFF 2026-10-22 ~23:xx local (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
-HEAD: 44ec51e2 on integration/kernel-bg. Machinery: cargoq UP (server pid
+HEAD: 54849852 on integration/kernel-bg. Machinery: cargoq UP (server pid
 20072, port 8231); watchdog UP (WMI 9924+9732); operator runner OFF
 (RUNNER_DISABLED present, untouched); heartbeat not restarted;
-MAIN_SESSION_ACTIVE absent. Disk ~20.4 GB free (a 0.5 GB emergency was
-recovered mid-session — see TRAPS). **RZ-62 IS LIVE on slot 5 (pid 30840,
-5 files changed, events fresh) — its RESULT is the next adjudication. LEAVE
+MAIN_SESSION_ACTIVE absent. Disk ~21 GB free. **RZ-66 IS LIVE on slot 5
+(pid 33604, base 54849852) — its RESULT is the next adjudication. LEAVE
 THE WORKER ALONE.**
 
+**RZ-62 ADJUDICATED ACCEPTED + LANDED (2026-10-22 ~23:xx local).** Worker
+f42f48fa, merge d9c575b8, bookkeeping 54849852; attempt 1. TT-1 is in:
+`certify_intersection` retains its accepted Krawczyk 4D boxes as a
+CertifiedTraceChain (per-link (u,v,s,t) enclosure + uniqueness witness +
+guard-box adjacency); `PairOutcome::Certified` carries the chain; the
+census classifies chain ends from per-face footprint projections.
+**DONE-WHEN MET: every certified chain end classified (1288/1288: 1012
+interior, 276 boundary-adjacent, 0 certified-undecidable); the
+simple-arc question ANSWERED on the real mono pair at 10/176 = 0.0568
+(10 simple-arc candidate faces of 176); the 136 residual undecidables
+are all unresolved-broadphase-pair ends, itemized by reason.**
+Outcome table: the primary row "chains end interior (loops) or branch
+frequently" HIT -> the general-arrangement case dominates the measured
+chain topology; **Stage A1 ordering confirmed** per the build-spec
+matrix; the regular-case/simple-arc path is NOT the dominant outcome.
+Honesty note (recorded in RESULT + ledger): the chain is the
+accepted-box sequence, NOT an exhaustive Bernstein atlas — acceptance
+was not modified (10538 retained boxes == RZ-56's chart count). G11
+determinism green (two nary_contact runs carry identical chains).
+Orchestrator merged-HEAD scoped checks: fmt exit 0 (380s cold — the
+vendored workspace is big, do not use short timeouts on repo-wide fmt);
+qcheck -p truck-shapeops --all-targets exit 0; trace_census unit tests
+5/5; the_recorded_mono_pair tests 2/2 reproducing the RESULT verbatim.
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
-recovered on mono, engine-cover operand covers now Complete). RZ-56/57/58/
-59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped at its
-pre-registered gate (correctly). The census (RZ-56) read the trace
+recovered on mono, engine-cover operand covers now Complete).
+RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
+at its pre-registered gate (correctly). The census (RZ-56) read the trace
 frontier: 176 crossed faces, simple-arc fraction 0.0, endpoints
 undecidable — traced to a MISSING EVIDENCE SEAM (RegularChart carries no
 parameter-space footprint; the certified 4D chains are discarded inside
-certify_intersection). RZ-62 (running) reclaims that data as the
-CertifiedTraceChain and re-arms the census; the simple-arc question is
-answered after it lands. The V6 NonCanonicalCarrier story went through
+certify_intersection). **RZ-62 landed: the seam is CLOSED** — the
+CertifiedTraceChain exits the carrier, the census classifies chain ends,
+and the simple-arc question is ANSWERED (10/176 = 0.0568, general-
+arrangement dominant). The V6 NonCanonicalCarrier story went through
 FOUR corrections and is finally settled: it was the DOOR'S OWN frozen v1
 literal (string collision), fired because bd_realize succeeded while the
 door expected a facts row — RZ-57's ordering fix (realize-before-facts)
@@ -28,31 +52,38 @@ skin−cavity boolean's R2-contact classification_parity with 176
 trace-crossed witnesses — the same single mechanism as hypercar and
 engine_cover_sheets.
 
-NEXT (in order): (1) adjudicate RZ-62 when slot 5 FINISHES — its done-when:
-chains exit the carrier, the census reads CLASSIFIED endpoints (histogram
-verbatim in RESULT), the simple-arc fraction ANSWERED or itemized
-undecidables; determinism 2x; analytic row bit-identical; (2) RZ-66
-(face_bbox net-hull soundness fix — F3 hypothesis 1) is registered READY
-and HELD by RZ-62's write set: dispatch it the moment slot 5 frees; (3)
-dispatch RZ-60's successor census re-run (the chain-level instrument) —
-or fold it into RZ-66's adjudication; (4) the two DESIGN escalations owed
-(main-session work): R0 common-subexpression elimination (RZ-61's
-load-bearing sill — one LeafSolid referenced twice by the BoolFn) and the
-TT-7 coincidence semantics (RZ-60's shared-region divergence + RZ-61's
-whole-leaf-across-subtrees are siblings — one design covers both); (5)
-TT-0's three notes are DELIVERED and ADJUDICATED (F1/F3 extensions, F2
-extension + the §8 TraceFold narrowing — all in the theory doc's TT-0
-Addendum); the external agent's next deliverable is none — theory is
-current; (6) open owner decisions: O3 oracle-independence ruling, BO-070
+NEXT (in order): (1) adjudicate RZ-66 when slot 5 FINISHES — its done-when
+(soundness-fix class): face_bbox encloses the RationalNet hull
+(directed-rounded), a DIFFERENTIAL run is mandatory (the pair set grows;
+refusals may change shape on real rows), the analytic row stays
+bit-identical; (2) RZ-60's successor census re-run (the chain-level
+instrument) — or fold it into RZ-66's adjudication; (3) the two DESIGN
+escalations owed (main-session work): R0 common-subexpression elimination
+(RZ-61's load-bearing sill — one LeafSolid referenced twice by the BoolFn)
+and the TT-7 coincidence semantics (RZ-60's shared-region divergence +
+RZ-61's whole-leaf-across-subtrees are siblings — one design covers both);
+(4) open owner decisions: O3 oracle-independence ruling, BO-070
 convert-or-retire (RZ-58 Case 1), TT-7 commissioning.
 
-BOOKED/READY QUEUE: RZ-66 (READY, held); RZ-60's slot residue (slot 10
-IDLE, changed=3 — the wt holds the amended test; the branch has 8fb79bad;
-safe to reset via run_packet --reset when reusing slot 10). EVID-1/2/3
-remain long-carried. Old BOOKED RZ-51..55 = the 10-14 cleanup family,
-parked.
+BOOKED/READY QUEUE: RZ-66 (DISPATCHED, slot 5 RUNNING); RZ-60's slot
+residue (slot 10 IDLE, changed=3 — the wt holds the amended test; the
+branch has 8fb79bad; safe to reset via run_packet --reset when reusing
+slot 10). EVID-1/2/3 remain long-carried (their anchor checks still fail
+at dispatch_ready — known). Old BOOKED RZ-51..55 = the 10-14 cleanup
+family, parked. Next free packet ID: RZ-67.
 
 TRAPS PAID THIS SESSION (do not relearn):
+- **The JSONL registry/ledger files carry UTF-8 BOMs** — read them with
+  `utf-8-sig` in python. WORSE: a blanket `-replace '"utf-8"',
+  '"utf-8-sig"'` over a scratch script flips WRITE modes too, and
+  utf-8-sig WRITE adds a BOM (it landed one at PACKETS.jsonl's start;
+  caught in the staged diff and stripped byte-wise). Never blanket-
+  replace encodings; fix the specific read sites.
+- **`cargo fmt --all -- --check` takes ~380s cold through cargoq** on
+  the full vendored workspace — do not wrap it in a short shell timeout
+  (the cargoq job survives the shell kill; poll /ping instead).
+- **python314.dll / 0xc0000135 re-hit on main-worktree truck123d test
+  runs**: prepend `C:\Program Files\PyManager\runtime` to PATH.
 - **Workers can finish complete-but-uncommitted** (RZ-57): on
   adjudication, check `git log` in the wt — if the RESULT says complete
   with files modified and no commit, commit the worker's own files
