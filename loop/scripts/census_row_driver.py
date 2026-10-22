@@ -303,6 +303,159 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+REFUSAL_PROPAGATION_SCRIPT = r"""
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import door
+
+KERNEL = {
+    "kind": "unsupported_envelope",
+    "envelope": "non_canonical_carrier",
+    "refusal_code": "E_UNSUPPORTED_ENVELOPE",
+    "backing": "unsupported",
+    "stage": "R1-lift",
+    "property": "carrier",
+    "leaves": [[[1, 2, 3, 4], 7]],
+    "node": [0],
+    "evidence": {"predicate": "carrier_admission"},
+    "ibox": None,
+    "partial": None,
+}
+
+
+class Refused(Exception):
+    def __init__(self, message):
+        super().__init__(message)
+        self.typed = True
+        self.payload = {"kernel": KERNEL, "client": {}, "extensions": {}}
+        self.client = {}
+
+
+class Stub:
+    def __init__(self):
+        self.calls = []
+
+    def bd_realize(self, text):
+        self.calls.append("bd_realize")
+        raise Refused(
+            "kernel refusal: R1-lift refused: "
+            "UnsupportedEnvelope(NonCanonicalCarrier)"
+        )
+
+    def bd_facts(self, text):
+        # A valid facts row proves a facts-first call order would silently
+        # succeed: the regression only passes when realize runs first.
+        self.calls.append("bd_facts")
+        return json.dumps({
+            "solid_count": 1,
+            "volume": 8.0,
+            "volume_bracket": [8.0, 8.0],
+            "bbox": [[0.0, 0.0, 0.0], [2.0, 2.0, 2.0]],
+        })
+
+
+def capture(fn, record_error=False):
+    try:
+        value = fn()
+    except BaseException as exc:
+        caught = {
+            "raised": True,
+            "name": type(exc).__name__,
+            "code": getattr(exc, "refusal_code", None),
+            "payload": getattr(exc, "payload", None),
+            "message": str(exc),
+        }
+        if record_error:
+            caught["error"] = door._error_record(
+                exc, module="lib.test", entry="probe"
+            )
+        return caught
+    return {"raised": False, "value": value}
+
+
+stub = Stub()
+door._T123D = stub
+part = door._Part({"kind": "spline_loft", "sections": []})
+
+out = {
+    "kernel": KERNEL,
+    "facts": capture(part._facts),
+    "wrapped": capture(lambda: part.wrapped, record_error=True),
+}
+out["calls"] = stub.calls
+print(json.dumps(out))
+"""
+
+
+def run_refusal_propagation_selftest():
+    """RZ-57 regression: a kernel refusal crosses the door's row-walk layers
+    verbatim, never as the door's E_NOT_A_KERNEL_ROW probe refusal.
+
+    Mirrors the rz45_default.rs ROUTE_SCRIPT pattern: a subprocess imports the
+    door, installs a stub `_T123D` whose `bd_realize` raises the kernel
+    refusal while `bd_facts` would answer a valid facts row, then drives
+    `_facts` -> `wrapped` -> `_error_record`."""
+    env = dict(os.environ)
+    env["LOOK_REALIZE"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env.pop("LOOK_DRY_TRACE", None)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", REFUSAL_PROPAGATION_SCRIPT, str(CORPUS)],
+            cwd=str(REPO), env=env, capture_output=True, text=True, timeout=120.0,
+        )
+    except subprocess.TimeoutExpired:
+        print("RZ-57 refusal propagation selftest: FAIL (timeout)", flush=True)
+        return 1
+    if proc.returncode != 0:
+        print("RZ-57 refusal propagation selftest: FAIL (door subprocess)", flush=True)
+        print((proc.stderr or proc.stdout or "")[-1200:], flush=True)
+        return 1
+    try:
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        print("RZ-57 refusal propagation selftest: FAIL (unparsable output)", flush=True)
+        print((proc.stdout or "")[-1200:], flush=True)
+        return 1
+
+    kernel = out.get("kernel") or {}
+    facts = out.get("facts") or {}
+    wrapped = out.get("wrapped") or {}
+    error = wrapped.get("error") or {}
+    payload = error.get("payload") or {}
+    problems = []
+    if not facts.get("raised") or facts.get("name") != "Refused":
+        problems.append("_facts did not raise the kernel Refused")
+    if facts.get("code") == "E_NOT_A_KERNEL_ROW":
+        problems.append("_facts converted the kernel refusal to E_NOT_A_KERNEL_ROW")
+    if not wrapped.get("raised") or wrapped.get("name") != "Refused":
+        problems.append("wrapped did not raise the kernel Refused")
+    if ((wrapped.get("payload") or {}).get("kernel")) != kernel:
+        problems.append("wrapped did not carry the kernel namespace verbatim")
+    if error.get("kind") != "Refused":
+        problems.append("the surfaced record is not the kernel Refused")
+    if error.get("refusal_code") in (None, "E_NOT_A_KERNEL_ROW"):
+        problems.append("the surfaced record lost the kernel refusal category")
+    if kernel.get("refusal_code") and error.get("refusal_code") != kernel.get("refusal_code"):
+        problems.append("the surfaced record does not carry the kernel refusal_code")
+    if payload.get("kernel") != kernel:
+        problems.append("the surfaced record lost the kernel payload")
+    if out.get("calls") != ["bd_realize", "bd_realize"]:
+        problems.append(
+            "call order is not realize-first (calls=%r)" % (out.get("calls"),)
+        )
+    if problems:
+        print("RZ-57 refusal propagation selftest: FAIL", flush=True)
+        for problem in problems:
+            print("  - " + problem, flush=True)
+        print(json.dumps(out, indent=2), flush=True)
+        return 1
+    print("RZ-57 refusal propagation selftest: PASS", flush=True)
+    return 0
+
+
 def parse_tokens(body):
     fields = {}
     for token in body.split(" ")[1:]:
@@ -974,4 +1127,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if "--selftest-refusal-propagation" in sys.argv:
+        sys.exit(run_refusal_propagation_selftest())
     sys.exit(main())

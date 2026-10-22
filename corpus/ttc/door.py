@@ -314,10 +314,23 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
     """Calls the native facts entry and threads the refusal metadata onto a
     typed refusal before re-raising. A successful call is unchanged.
 
-    RZ-12: under `LOOK_REALIZE=1` the query routes to the realize entry
-    (`bd_realize`); unset keeps the landed `bd_facts` path byte-identical."""
+    RZ-12: under `LOOK_REALIZE=1` the query runs through the realize entry
+    (`bd_realize`); unset keeps the landed `bd_facts` path byte-identical.
+
+    RZ-57: `bd_realize` answers with the realization report (witness and the
+    V6 observation), not with the facts row. A facts query therefore runs
+    realize FIRST -- so a kernel refusal is raised and propagated verbatim,
+    never converted into a probe refusal -- and only then asks `bd_facts` for
+    the facts row. The order is the contract: a probe whose facts answer is
+    missing may refuse only when no kernel refusal is in flight."""
     if _REALIZE:
-        return _kernel_realize(node, verb=verb, carrier=carrier, phase=phase, via=via)
+        _kernel_realize(node, verb=verb, carrier=carrier, phase=phase, via=via)
+        try:
+            return _T123D.bd_facts(json.dumps(_kernel_node(node)))
+        except BaseException as exc:
+            if type(exc).__name__ in ("Refused", "Unresolved"):
+                _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
+            raise
     try:
         return _T123D.bd_facts(json.dumps(_kernel_node(node)))
     except BaseException as exc:
