@@ -656,6 +656,246 @@ impl RegularChart {
     }
 }
 
+/// The guard width that turns one accepted parameter box into its adjacency
+/// guard box. Two consecutive accepted boxes are adjacent when their guard
+/// boxes overlap in all four parameters: the overlap is the shared zero
+/// section the theory's Compose contract asks both neighbours to cover.
+const TRACE_ADJACENCY_GUARD: f64 = 1.0e-5;
+
+/// Whether a four-parameter enclosure is a finite ordered box.
+fn enclosure_valid(enclosure: [[f64; 2]; 4]) -> bool {
+    enclosure.iter().all(|interval| {
+        interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
+    })
+}
+
+/// The lexicographic order key of one accepted enclosure (its four interval
+/// midpoints). Pure f64 total order: no pointer, no hash, deterministic (G11).
+fn enclosure_order_key(enclosure: [[f64; 2]; 4]) -> [f64; 4] {
+    [
+        0.5 * (enclosure[0][0] + enclosure[0][1]),
+        0.5 * (enclosure[1][0] + enclosure[1][1]),
+        0.5 * (enclosure[2][0] + enclosure[2][1]),
+        0.5 * (enclosure[3][0] + enclosure[3][1]),
+    ]
+}
+
+/// Whether two accepted boxes' guard boxes overlap in all four parameters.
+fn guard_boxes_overlap(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
+    (0..4).all(|axis| {
+        left[axis][0] - TRACE_ADJACENCY_GUARD <= right[axis][1] + TRACE_ADJACENCY_GUARD
+            && right[axis][0] - TRACE_ADJACENCY_GUARD <= left[axis][1] + TRACE_ADJACENCY_GUARD
+    })
+}
+
+/// One accepted parameter box of a certified trace chain (RZ-62, build spec
+/// TT-1). The enclosure is the four-parameter box `(u, v, s, t)` that passed
+/// the Krawczyk acceptance inside `certify_intersection`; it is retained, not
+/// re-derived. The witness is the same existence-uniqueness certificate the
+/// landed chart carries.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TraceLink {
+    chart_index: usize,
+    enclosure: Option<[[f64; 2]; 4]>,
+    witness: UniquenessWitness,
+    predecessor: Option<usize>,
+    successor: Option<usize>,
+}
+
+impl TraceLink {
+    /// The index of this link's chart in [`CertifiedTraceChain::charts`].
+    pub const fn chart_index(&self) -> usize {
+        self.chart_index
+    }
+
+    /// The accepted four-parameter enclosure `(u, v, s, t)`, when the carrier
+    /// retained one. A chart landed before the chain was carried has no
+    /// parameter enclosure.
+    pub const fn enclosure(&self) -> Option<&[[f64; 2]; 4]> {
+        self.enclosure.as_ref()
+    }
+
+    /// The existence-uniqueness witness of the accepted box.
+    pub const fn witness(&self) -> &UniquenessWitness {
+        &self.witness
+    }
+
+    /// The adjacent link below this one in the chain, when its guard boxes
+    /// overlap.
+    pub const fn predecessor(&self) -> Option<usize> {
+        self.predecessor
+    }
+
+    /// The adjacent link above this one in the chain, when its guard boxes
+    /// overlap.
+    pub const fn successor(&self) -> Option<usize> {
+        self.successor
+    }
+}
+
+/// The certified parameter-trace chain of one face pair (RZ-62): the accepted
+/// subdivision/verification boxes retained instead of discarded, in the
+/// discovery order of [`certify_intersection`](super::carrier_bspline), with
+/// their adjacency read from overlapping guard boxes.
+///
+/// The chain is additive data on the certified outcome: the charts and the
+/// acceptance itself are unchanged, and an outcome minted before the chain was
+/// carried (every analytic/sweep carrier) simply has links with no parameter
+/// enclosure.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CertifiedTraceChain {
+    charts: Vec<RegularChart>,
+    links: Vec<TraceLink>,
+}
+
+impl CertifiedTraceChain {
+    /// Builds the chain from the accepted charts and their parameter boxes.
+    /// The boxes are paired with charts by index; a chart without a valid box
+    /// keeps a link with no enclosure. Adjacency is computed from guard-box
+    /// overlap over the lexicographic box order (deterministic, G11).
+    #[doc(hidden)]
+    pub fn from_accepted(charts: Vec<RegularChart>, enclosures: Vec<[[f64; 2]; 4]>) -> Self {
+        let mut links: Vec<TraceLink> = charts
+            .iter()
+            .enumerate()
+            .map(|(chart_index, chart)| {
+                let enclosure = enclosures
+                    .get(chart_index)
+                    .copied()
+                    .filter(|box_| enclosure_valid(*box_));
+                TraceLink {
+                    chart_index,
+                    enclosure,
+                    witness: *chart.existence(),
+                    predecessor: None,
+                    successor: None,
+                }
+            })
+            .collect();
+
+        let mut order: Vec<usize> = links
+            .iter()
+            .enumerate()
+            .filter_map(|(index, link)| link.enclosure.map(|_| index))
+            .collect();
+        order.sort_by(|left, right| {
+            let a = links.get(*left).and_then(TraceLink::enclosure);
+            let b = links.get(*right).and_then(TraceLink::enclosure);
+            match (a, b) {
+                (Some(a), Some(b)) => {
+                    let a = enclosure_order_key(*a);
+                    let b = enclosure_order_key(*b);
+                    (0..4)
+                        .map(|axis| a[axis].total_cmp(&b[axis]))
+                        .find(|ordering| *ordering != std::cmp::Ordering::Equal)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                }
+                _ => std::cmp::Ordering::Equal,
+            }
+        });
+        for pair in order.windows(2) {
+            let Some((&left, &right)) = pair.first().zip(pair.get(1)) else {
+                continue;
+            };
+            let left_box = links.get(left).and_then(TraceLink::enclosure);
+            let right_box = links.get(right).and_then(TraceLink::enclosure);
+            if let (Some(left_box), Some(right_box)) = (left_box, right_box) {
+                if guard_boxes_overlap(*left_box, *right_box) {
+                    if let Some(link) = links.get_mut(left) {
+                        link.successor = Some(right);
+                    }
+                    if let Some(link) = links.get_mut(right) {
+                        link.predecessor = Some(left);
+                    }
+                }
+            }
+        }
+        Self { charts, links }
+    }
+
+    /// Builds a chain from charts alone (the legacy analytic/sweep outcome, or
+    /// a carrier that does not retain parameter boxes).
+    #[doc(hidden)]
+    pub fn from_charts(charts: Vec<RegularChart>) -> Self {
+        Self::from_accepted(charts, Vec::new())
+    }
+
+    /// The landed charts, in carrier discovery order.
+    pub fn charts(&self) -> &[RegularChart] {
+        &self.charts
+    }
+
+    /// The retained links, in carrier discovery order.
+    pub fn links(&self) -> &[TraceLink] {
+        &self.links
+    }
+
+    /// Whether the chain carries no chart.
+    pub fn is_empty(&self) -> bool {
+        self.charts.is_empty()
+    }
+
+    /// The number of landed charts (= links).
+    pub fn len(&self) -> usize {
+        self.charts.len()
+    }
+
+    /// Iterate the landed charts.
+    pub fn iter(&self) -> std::slice::Iter<'_, RegularChart> {
+        self.charts.iter()
+    }
+
+    /// The maximal chains as index runs over [`Self::links`]: start at every
+    /// link with no predecessor and follow successors (deterministic).
+    pub fn maximal_chains(&self) -> Vec<Vec<usize>> {
+        let mut seen = vec![false; self.links.len()];
+        let mut chains = Vec::new();
+        for start in 0..self.links.len() {
+            if self
+                .links
+                .get(start)
+                .is_some_and(|link| link.predecessor.is_some())
+                || seen.get(start).copied().unwrap_or(true)
+            {
+                continue;
+            }
+            let mut chain = Vec::new();
+            let mut cursor = Some(start);
+            while let Some(index) = cursor {
+                if seen.get(index).copied().unwrap_or(true) {
+                    break;
+                }
+                if let Some(slot) = seen.get_mut(index) {
+                    *slot = true;
+                }
+                chain.push(index);
+                cursor = self.links.get(index).and_then(TraceLink::successor);
+            }
+            chains.push(chain);
+        }
+        // A cycle can only come from a malformed merge; keep every unvisited
+        // link visible as its own singleton rather than dropping it.
+        for index in 0..self.links.len() {
+            if !seen.get(index).copied().unwrap_or(true) {
+                if let Some(slot) = seen.get_mut(index) {
+                    *slot = true;
+                }
+                chains.push(vec![index]);
+            }
+        }
+        chains
+    }
+}
+
+impl<'a> IntoIterator for &'a CertifiedTraceChain {
+    type Item = &'a RegularChart;
+    type IntoIter = std::slice::Iter<'a, RegularChart>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.charts.iter()
+    }
+}
+
 /// The typed non-certified outcome of one face pair (the RZ-26 exhaustiveness
 /// tier): the pair was located but not certified within budget, or it was
 /// provably refuted. It names the stage and the residual.
@@ -691,8 +931,9 @@ impl TraceFailure {
 /// fourth case - a pair is either certified or honestly non-certified.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PairOutcome {
-    /// A certified trace set: one or more regular charts.
-    Certified(Vec<RegularChart>),
+    /// A certified trace set: one or more regular charts, carried together
+    /// with the accepted parameter-trace chain that produced them.
+    Certified(CertifiedTraceChain),
     /// Numerically unresolved: located, not certified within budget.
     Unresolved(TraceFailure),
     /// Provably no transverse trace.
@@ -712,9 +953,18 @@ impl PairOutcome {
     /// The certified charts, empty for a non-certified outcome.
     pub fn charts(&self) -> &[RegularChart] {
         match self {
-            PairOutcome::Certified(charts) => charts,
+            PairOutcome::Certified(chain) => chain.charts(),
             PairOutcome::Unresolved(_) => &[],
             PairOutcome::Refused(_) => &[],
+        }
+    }
+
+    /// The certified parameter-trace chain, when this pair is certified.
+    pub fn chain(&self) -> Option<&CertifiedTraceChain> {
+        match self {
+            PairOutcome::Certified(chain) => Some(chain),
+            PairOutcome::Unresolved(_) => None,
+            PairOutcome::Refused(_) => None,
         }
     }
 
@@ -1482,6 +1732,9 @@ impl CarrierJet {
 pub enum ClaimVerdict {
     /// The inversion certified one or more regular charts.
     Certified(Vec<RegularChart>),
+    /// The inversion certified one or more regular charts together with the
+    /// accepted parameter-trace chain (RZ-62: the carrier retained its boxes).
+    CertifiedChain(CertifiedTraceChain),
     /// The inversion provably found no transverse contact.
     Refuted(TraceFailure),
     /// The carrier cannot certify this input class; the cause names the link.
@@ -1870,9 +2123,9 @@ pub fn realize_nary(f: &BoolFn, leaves: &[LeafSolid]) -> Result<Realized, Cause>
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundaryIncidence, CarrierClass, Contacts, FacePairContact, FaceProvenance, FaceRef,
-        LeafBoundary, LeafSolid, PairOutcome, RationalNet, Realized, RegularChart, TraceFailure,
-        UniquenessWitness,
+        BoundaryIncidence, CarrierClass, CertifiedTraceChain, Contacts, FacePairContact,
+        FaceProvenance, FaceRef, LeafBoundary, LeafSolid, PairOutcome, RationalNet, Realized,
+        RegularChart, TraceFailure, UniquenessWitness,
     };
 
     fn valid_boundary() -> LeafBoundary {
@@ -2025,7 +2278,7 @@ mod tests {
             FacePairContact::new(
                 FaceRef::new(0, 0),
                 FaceRef::new(1, 3),
-                PairOutcome::Certified(vec![chart]),
+                PairOutcome::Certified(CertifiedTraceChain::from_charts(vec![chart])),
             ),
             FacePairContact::new(
                 FaceRef::new(0, 1),
