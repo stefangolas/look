@@ -2540,6 +2540,7 @@ mod carrier_tests {
     use super::{
         carrier_for, nary_contact, Carrier, CarrierClass, CarrierFamily, CarrierJet, ClaimVerdict,
         FaceIncidencePair, FaceParam, FaceRef, IntersectionCover, LeafBoundary, LeafSolid,
+        RationalNet,
     };
 
     fn tetra_boundary() -> LeafBoundary {
@@ -2652,6 +2653,79 @@ mod carrier_tests {
             );
             assert_eq!(cause.backing(), Backing::NotBuilt);
         }
+    }
+
+    fn tetra_with_face0_net(net: RationalNet) -> LeafBoundary {
+        let plain = tetra_boundary();
+        let faces = plain
+            .faces()
+            .iter()
+            .enumerate()
+            .map(|(index, face)| {
+                let mut carriers = face.carriers().to_vec();
+                if index == 0 {
+                    carriers[0] = CarrierClass::Spline;
+                    (face.loop_().to_vec(), carriers, Some(net.clone()))
+                } else {
+                    (face.loop_().to_vec(), carriers, None)
+                }
+            })
+            .collect();
+        LeafBoundary::from_parts_with_nets(plain.vertices().to_vec(), faces)
+            .expect("the audited tetra boundary admits a carried net")
+    }
+
+    fn tetra_net() -> RationalNet {
+        RationalNet::from_parts(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            vec![1.0; 4],
+            vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
+        )
+        .expect("a unit-weight bilinear net admits")
+    }
+
+    #[test]
+    fn a_non_finite_control_point_refuses_typed_at_admission() {
+        let mut net = tetra_net();
+        net.points[0][0] = f64::NAN;
+        let malformed = LeafSolid::from_boundary(901, tetra_with_face0_net(net));
+        let healthy = LeafSolid::from_boundary(902, tetra_with_face0_net(tetra_net()));
+        let leaves = vec![malformed, healthy];
+        let face = FaceRef::new(0, 0);
+        let cause = BSplineCarrier
+            .eval(&leaves[0], face, [0.5, 0.5])
+            .expect_err("a non-finite control point refuses admission");
+        // EXPECTED: the typed admission refusal `NonFinite`, never a NaN
+        // flowing downstream.
+        assert_eq!(
+            cause.kind(),
+            truck_epistemics::realize::RefusalKind::NonFinite
+        );
+        let predicate = cause.evidence().predicate.unwrap_or_default();
+        assert!(predicate.contains("non-finite"), "{predicate}");
+
+        let contacts = nary_contact(&leaves).expect("the malformed net still reaches R2");
+        let outcome = contacts
+            .pairs()
+            .iter()
+            .find(|pair| pair.left() == face && pair.right() == FaceRef::new(1, 0))
+            .expect("the malformed pair is in the broadphase")
+            .outcome();
+        assert!(
+            !outcome.is_certified(),
+            "the non-finite net is not certified"
+        );
+        let failure = outcome.failure().expect("the pair carries a typed witness");
+        assert!(failure.detail().contains("non-finite"), "{failure:?}");
     }
 
     #[test]
