@@ -1,5 +1,48 @@
 # Autobuild loop - STATE
 
+**RZ-56/58/59 ADJUDICATED + THE CENSUS READ (2026-10-22 ~17:xx local).**
+Three ACCEPTED; merges + ledger + registry consistent (all ancestors
+verified).
+
+**THE CENSUS READ (RZ-56, real mono pair, evidence-class honest): 176
+crossed faces; 10,538 certified chart segments from 308 certified pairs +
+68 unresolved pairs; simple_arc_candidates=0 (fraction 0.0); endpoint
+classes interior:0 / boundary-adjacent:0 / undecidable:21,212 — every
+landed RegularChart carries an EMPTY boundary-incidence list.** Both hard
+pre-registered rows hit (multi-segment dominates — 8..579 charts per face;
+endpoints undecidable from landed evidence). Pre-registered next move
+fired: report and stop. **The precise diagnosis: the evidence chain has a
+missing seam — per-face trace geometry lives at the assemble layer
+(SplineContact/SplineTrace), one seam over from RegularChart, whose
+boundary-incidence field is empty because nothing populates it.** The
+simple-arc question remains OPEN (the instrument cannot see arcs yet); the
+next build is the build spec's TT-1 (boundary-incidence certificate +
+pairing — converts undecidable → classified) with the instrument upgraded
+over the new evidence, then the matrix re-runs. Full A1 follows per
+docs/TRACE_TOPOLOGY_BUILD_SPEC.md; the branch-complete matrix holds.
+
+**RZ-58 (Gate-2): CASE 1 — admission failure, not missing semantics.** The
+NonCanonicalCarrier site is the BO-070 grouped-fuse emit/facts path
+refusing the 42-section open spline Loft tub skin (Swept) — a leaf the
+realize leaf builder ALREADY converts to canonical IR (band_net, D5
+closure). Caveat recorded: the probe ran pre-RZ-57, and RZ-57 proved the
+row-walk NonCanonicalCarrier was the door's wrapped literal — so the
+experiment's repro is the BO-070 legacy path. Next: owner-rankable decision
+— give the BO-070 path the certified conversion, or retire it in favor of
+the realize path (production).
+
+**RZ-59: the engine_cover_core COINCIDENT class is an EXACT DUPLICATE
+(recording artifact).** Leaves 2 and 20 are the same trim_prism authored
+twice (digest 0x73927e19eba3db8d), pinned by a real-fixture test at merged
+HEAD. The coincidence test is vindicated. Next: mechanical fixture
+re-record (RZ-48 pattern) — book it.
+
+**Machinery state:** the build spec (docs/TRACE_TOPOLOGY_BUILD_SPEC.md) is
+branch-complete and its matrix fired on the "endpoints undecidable" row;
+TT-0's formalization notes (F1 separator schema, F2 TraceFold certificate,
+F3 multi-pair lemma) are the external agent's next deliverables; TT-1 is
+authorable immediately from landed substrate + the RZ-56 instrument.
+
 **DISK EMERGENCY RESOLVED + RZ-57 LANDED + FOURTH CORRECTION (2026-10-22
 ~16:xx local).** Disk hit 0.5 GB while four workers ran (the RZ-45
 pagefile-kill risk); recovered to 31.4 GB by deleting the main worktree
