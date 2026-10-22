@@ -1,5 +1,81 @@
 # Autobuild loop - STATE
 
+**HANDOFF 2026-10-22 ~21:xx local (main session -> next session). Read this,
+then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
+HEAD: 44ec51e2 on integration/kernel-bg. Machinery: cargoq UP (server pid
+20072, port 8231); watchdog UP (WMI 9924+9732); operator runner OFF
+(RUNNER_DISABLED present, untouched); heartbeat not restarted;
+MAIN_SESSION_ACTIVE absent. Disk ~20.4 GB free (a 0.5 GB emergency was
+recovered mid-session — see TRAPS). **RZ-62 IS LIVE on slot 5 (pid 30840,
+5 files changed, events fresh) — its RESULT is the next adjudication. LEAVE
+THE WORKER ALONE.**
+
+THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
+recovered on mono, engine-cover operand covers now Complete). RZ-56/57/58/
+59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped at its
+pre-registered gate (correctly). The census (RZ-56) read the trace
+frontier: 176 crossed faces, simple-arc fraction 0.0, endpoints
+undecidable — traced to a MISSING EVIDENCE SEAM (RegularChart carries no
+parameter-space footprint; the certified 4D chains are discarded inside
+certify_intersection). RZ-62 (running) reclaims that data as the
+CertifiedTraceChain and re-arms the census; the simple-arc question is
+answered after it lands. The V6 NonCanonicalCarrier story went through
+FOUR corrections and is finally settled: it was the DOOR'S OWN frozen v1
+literal (string collision), fired because bd_realize succeeded while the
+door expected a facts row — RZ-57's ordering fix (realize-before-facts)
+made kernel refusals surface natively. The full row's true frontier is the
+skin−cavity boolean's R2-contact classification_parity with 176
+trace-crossed witnesses — the same single mechanism as hypercar and
+engine_cover_sheets.
+
+NEXT (in order): (1) adjudicate RZ-62 when slot 5 FINISHES — its done-when:
+chains exit the carrier, the census reads CLASSIFIED endpoints (histogram
+verbatim in RESULT), the simple-arc fraction ANSWERED or itemized
+undecidables; determinism 2x; analytic row bit-identical; (2) RZ-66
+(face_bbox net-hull soundness fix — F3 hypothesis 1) is registered READY
+and HELD by RZ-62's write set: dispatch it the moment slot 5 frees; (3)
+dispatch RZ-60's successor census re-run (the chain-level instrument) —
+or fold it into RZ-66's adjudication; (4) the two DESIGN escalations owed
+(main-session work): R0 common-subexpression elimination (RZ-61's
+load-bearing sill — one LeafSolid referenced twice by the BoolFn) and the
+TT-7 coincidence semantics (RZ-60's shared-region divergence + RZ-61's
+whole-leaf-across-subtrees are siblings — one design covers both); (5)
+TT-0's three notes are DELIVERED and ADJUDICATED (F1/F3 extensions, F2
+extension + the §8 TraceFold narrowing — all in the theory doc's TT-0
+Addendum); the external agent's next deliverable is none — theory is
+current; (6) open owner decisions: O3 oracle-independence ruling, BO-070
+convert-or-retire (RZ-58 Case 1), TT-7 commissioning.
+
+BOOKED/READY QUEUE: RZ-66 (READY, held); RZ-60's slot residue (slot 10
+IDLE, changed=3 — the wt holds the amended test; the branch has 8fb79bad;
+safe to reset via run_packet --reset when reusing slot 10). EVID-1/2/3
+remain long-carried. Old BOOKED RZ-51..55 = the 10-14 cleanup family,
+parked.
+
+TRAPS PAID THIS SESSION (do not relearn):
+- **Workers can finish complete-but-uncommitted** (RZ-57): on
+  adjudication, check `git log` in the wt — if the RESULT says complete
+  with files modified and no commit, commit the worker's own files
+  verbatim as an attributed orchestrator amendment, then merge.
+- **The outbox shadow** (from the earlier session, still binding):
+  slot_status read_result prefers slot/outbox/RESULT.json — prune stale
+  outbox residues on adjudication.
+- **The registry revert**: a registry write was silently reverted between
+  write and commit by an unidentified process; after ANY registry edit,
+  re-verify from a fresh read immediately before git add, and make the
+  commit show the +N rows.
+- **PowerShell `>` writes UTF-16** — byte-exact extraction goes through
+  `cmd /c`.
+- **ID minting**: RZ-51..55 were taken by old BOOKED rows — check the full
+  RZ-\d+ set before minting (next free is RZ-67).
+- **Disk emergency procedure** (0.5 GB event): delete the MAIN worktree
+  target/ (slot workers don't use it), finished-slot targets, and
+  loop/target-shared/{quick,debug}/incremental — NEVER the live slots'
+  targets; verify workers alive after.
+- cargoq was found DOWN mid-session (handoff said UP) — its wrapper falls
+  back to direct with only a stderr note; check server.log, re-arm via
+  WMI `python loop/cargoq/server.py` before parallel dispatch.
+
 **RZ-61 ESCALATION: THE DUPLICATE IS LOAD-BEARING (2026-10-22 ~20:xx local).**
 RZ-61 stopped at its binding semantic gate exactly as pre-registered: the
 two "duplicate" trim_prism leaves are the same authored `sill` tool in two
