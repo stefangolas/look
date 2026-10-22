@@ -85,6 +85,11 @@ pub mod nclassify;
 pub mod nsplit;
 /// RZ-23: the R5-select stage implementation (replaced RZ-12's NotBuilt stub).
 pub mod select;
+/// RZ-56: the trace-topology face census instrument (theory §17, first
+/// measurable slice). Additive and diagnostic: it reads R2's landed
+/// `Contacts` and emits per-crossed-face records plus a deterministic
+/// aggregate; it never changes the pipeline.
+pub mod trace_census;
 
 /// BIE-006-CLASSIFY: the sweep lift/path adapters + windowed sweep output
 /// (the pipeline tie-in that lets a `SpineFrameSweep` face through the funnel).
