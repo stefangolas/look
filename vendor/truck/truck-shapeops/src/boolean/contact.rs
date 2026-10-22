@@ -660,8 +660,9 @@ fn boxes_touch(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
 )]
 mod tests {
     use super::*;
-    use crate::boolean::checks::{check_contacts, ContactError};
+    use crate::boolean::checks::{check_contacts, check_fragments, ContactError};
     use crate::boolean::nary::{LeafBoundary, RationalNet};
+    use crate::boolean::nsplit::nary_split;
 
     fn box_boundary(origin: [f64; 3], spline: bool) -> LeafBoundary {
         let [x, y, z] = origin;
@@ -729,6 +730,122 @@ mod tests {
             })
             .collect();
         LeafBoundary::from_parts_with_nets(points, faces).expect("a box boundary is closed")
+    }
+
+    fn bezier_knots(degree: usize) -> Vec<f64> {
+        let mut knots = vec![0.0; degree + 1];
+        knots.extend(vec![1.0; degree + 1]);
+        knots
+    }
+
+    fn binomial(n: usize, k: usize) -> f64 {
+        let mut value = 1.0;
+        for step in 0..k {
+            value = value * (n - step) as f64 / (step + 1) as f64;
+        }
+        value
+    }
+
+    /// The degree-`(2, 2)` Bernstein coefficients of
+    /// `(u - c)^2 + (v - d)^2 - r^2`, indexed `[v][u]`.
+    fn circle_factor(c: f64, d: f64, r: f64) -> Vec<Vec<f64>> {
+        let u = [c * c, c * c - c, (1.0 - c) * (1.0 - c)];
+        let v = [d * d, d * d - d, (1.0 - d) * (1.0 - d)];
+        (0..3)
+            .map(|j| (0..3).map(|i| u[i] + v[j] - r * r).collect())
+            .collect()
+    }
+
+    /// The exact tensor-product product of two degree-`(2, 2)` Bernstein nets,
+    /// indexed `[v][u]`.
+    fn multiply_factors(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
+        let mut product = vec![vec![0.0; 5]; 5];
+        for k in 0..5usize {
+            for l in 0..5usize {
+                let mut sum = 0.0;
+                for i in 0..3 {
+                    let i2 = k.checked_sub(i);
+                    let Some(i2) = i2.filter(|value| *value < 3) else {
+                        continue;
+                    };
+                    let cu = binomial(2, i) * binomial(2, i2) / binomial(4, k);
+                    for j in 0..3 {
+                        let j2 = l.checked_sub(j);
+                        let Some(j2) = j2.filter(|value| *value < 3) else {
+                            continue;
+                        };
+                        let cv = binomial(2, j) * binomial(2, j2) / binomial(4, l);
+                        sum += cu * cv * a[j][i] * b[j2][i2];
+                    }
+                }
+                product[l][k] = sum;
+            }
+        }
+        product
+    }
+
+    /// The graph patch `(u, v) -> (u, v, coeff(u, v))` over `[0, 1]^2`.
+    fn graph_net(coeff: &[Vec<f64>]) -> RationalNet {
+        let degree_u = coeff[0].len() - 1;
+        let degree_v = coeff.len() - 1;
+        let mut points = Vec::with_capacity((degree_u + 1) * (degree_v + 1));
+        for (j, row) in coeff.iter().enumerate() {
+            for (i, value) in row.iter().enumerate() {
+                points.push([
+                    i as f64 / degree_u as f64,
+                    j as f64 / degree_v as f64,
+                    *value,
+                ]);
+            }
+        }
+        RationalNet::from_parts(
+            degree_u,
+            degree_v,
+            bezier_knots(degree_u),
+            bezier_knots(degree_v),
+            points,
+            vec![1.0; (degree_u + 1) * (degree_v + 1)],
+            vec![[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+        )
+        .expect("the synthetic graph net admits")
+    }
+
+    fn box_boundary_with_face_net(
+        origin: [f64; 3],
+        face_index: usize,
+        net: RationalNet,
+    ) -> LeafBoundary {
+        let plain = box_boundary(origin, false);
+        let points = plain.vertices().to_vec();
+        let faces = plain
+            .faces()
+            .iter()
+            .enumerate()
+            .map(|(index, face)| {
+                let mut carriers = face.carriers().to_vec();
+                if index == face_index {
+                    carriers[0] = CarrierClass::Spline;
+                    (face.loop_().to_vec(), carriers, Some(net.clone()))
+                } else {
+                    (face.loop_().to_vec(), carriers, None)
+                }
+            })
+            .collect();
+        LeafBoundary::from_parts_with_nets(points, faces).expect("a box boundary is closed")
+    }
+
+    fn two_loop_net() -> RationalNet {
+        let left = circle_factor(0.3, 0.5, 0.08);
+        let right = circle_factor(0.7, 0.5, 0.08);
+        graph_net(&multiply_factors(&left, &right))
+    }
+
+    fn plane_net() -> RationalNet {
+        graph_net(&[vec![0.0; 2], vec![0.0; 2]])
+    }
+
+    fn folded_trace_net() -> RationalNet {
+        graph_net(&circle_factor(0.5, 0.2, 0.3))
     }
 
     #[test]
@@ -883,6 +1000,388 @@ mod tests {
 
     /// The unforgivable failure mode is caught independently: a cell record
     /// whose boundary segment list is corrupted must fail `check_contacts`.
+    /// A folding parameterization `(u, v) -> ((u - 1/2)^2, v, 0)`: the
+    /// parameter square folds onto itself along `u = 1/2` and the image
+    /// self-overlaps.
+    fn folding_net() -> RationalNet {
+        let points = vec![
+            [0.25, 0.0, 0.0],
+            [-0.25, 0.0, 0.0],
+            [0.25, 0.0, 0.0],
+            [0.25, 1.0, 0.0],
+            [-0.25, 1.0, 0.0],
+            [0.25, 1.0, 0.0],
+        ];
+        RationalNet::from_parts(
+            2,
+            1,
+            bezier_knots(2),
+            bezier_knots(1),
+            points,
+            vec![1.0; 6],
+            vec![[0.0, 0.0], [1.0, 0.0], [0.5, 1.0], [0.0, 1.0]],
+        )
+        .expect("the folding net admits as data")
+    }
+
+    fn zero_weight_net() -> RationalNet {
+        RationalNet::from_parts(
+            1,
+            1,
+            bezier_knots(1),
+            bezier_knots(1),
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            vec![1.0, 1.0, 1.0, 0.0],
+            vec![[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+        )
+        .expect("a single zero weight is admissible data")
+    }
+
+    #[test]
+    fn disjoint_spline_shells_refuse_as_disconnected_never_a_fabricated_cover() {
+        let leaves = vec![
+            LeafSolid::from_boundary(101, box_boundary_with_net([0.0; 3])),
+            LeafSolid::from_boundary(102, box_boundary_with_net([4.0, 0.0, 0.0])),
+        ];
+        let contacts = nary_contact(&leaves).expect("disjoint spline shells still reach R2");
+        // EXPECTED: contact-graph-disconnected typed refusal (`disconnected`),
+        // never a fabricated complete cover.
+        assert!(contacts.pairs().is_empty(), "no broadphase pair touches");
+        assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Incomplete);
+        assert!(contacts.cover().regular().is_empty());
+        assert_eq!(contacts.cover().excluded().len(), 12);
+        for cell in contacts.cover().excluded() {
+            assert!(
+                cell.witness()
+                    .detail()
+                    .contains("disconnected cover component"),
+                "{:?}",
+                cell.witness()
+            );
+        }
+        let cause = nary_split(&leaves, &contacts).expect_err("a disconnected cover refuses");
+        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
+        assert_eq!(
+            cause.evidence().predicate.as_deref(),
+            Some("cover_complete")
+        );
+        let rendered = cause.evidence().causes.join("\n");
+        assert!(rendered.contains("disconnected"), "{rendered}");
+    }
+
+    #[test]
+    fn two_separate_intersection_loops_refuse_naming_both_loop_crossed_faces() {
+        let plane = plane_net();
+        let leaves = vec![
+            LeafSolid::from_boundary(
+                201,
+                box_boundary_with_face_net([0.0, 0.0, -1.0], 1, two_loop_net()),
+            ),
+            LeafSolid::from_boundary(202, box_boundary_with_face_net([0.0, 0.0, 0.0], 0, plane)),
+        ];
+        let contacts = nary_contact(&leaves).expect("the two-loop pair reaches R2");
+        let pair = contacts
+            .pairs()
+            .iter()
+            .find(|pair| pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0))
+            .expect("the loop-crossed face pair is in the broadphase");
+        // EXPECTED: certified charts on both loops, or the typed
+        // incomplete-cover refusal naming BOTH loop-crossed faces.
+        if pair.outcome().is_certified() {
+            assert!(
+                !pair.outcome().charts().is_empty(),
+                "a certified pair carries a non-empty chart set"
+            );
+        }
+        for (leaf, face) in [(0usize, 1u32), (1, 0)] {
+            assert!(
+                contacts.cover().excluded().iter().any(|cell| {
+                    cell.leaf() == leaf
+                        && cell.face() == face
+                        && cell.witness().detail().contains("trace crosses the cell")
+                }),
+                "loop-crossed leaf {leaf} face {face} is named trace-crossed"
+            );
+        }
+        let cause = nary_split(&leaves, &contacts).expect_err("an incomplete cover refuses");
+        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
+        let rendered = cause.evidence().causes.join("\n");
+        assert!(
+            rendered.contains("excluded leaf=0 faces=1:trace-crossed"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("excluded leaf=1 faces=0:trace-crossed"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn near_tangential_gaps_are_never_certified_across_the_gap() {
+        let base = graph_net(&circle_factor(0.5, 0.5, 0.2));
+        for delta in [1.0e-6, 1.0e-9] {
+            let shifted = base
+                .map_points(|point| [point[0], point[1], point[2] + delta])
+                .expect("the offset net admits");
+            let leaves = vec![
+                LeafSolid::from_boundary(
+                    301,
+                    box_boundary_with_face_net([0.0; 3], 0, base.clone()),
+                ),
+                LeafSolid::from_boundary(302, box_boundary_with_face_net([0.0; 3], 0, shifted)),
+            ];
+            let contacts = nary_contact(&leaves).expect("the near-tangential pair reaches R2");
+            let pair = contacts
+                .pairs()
+                .iter()
+                .find(|pair| {
+                    pair.left() == FaceRef::new(0, 0) && pair.right() == FaceRef::new(1, 0)
+                })
+                .expect("the near-tangential pair is in the broadphase");
+            // EXPECTED: never a certified claim across the positive gap; the
+            // outcome is the typed enclosure refutation or the search-budget
+            // unresolved witness (recorded by its predicate text).
+            assert!(
+                !pair.outcome().is_certified(),
+                "delta={delta}: a sub-tolerance gap was certified"
+            );
+            let failure = pair
+                .outcome()
+                .failure()
+                .expect("a non-certified pair carries a typed witness");
+            assert_eq!(failure.stage(), CARRIER_LINK);
+            assert!(
+                failure
+                    .detail()
+                    .contains("certified enclosure proves no transverse contact")
+                    || failure.detail().contains(
+                        "no transverse contact could be certified within the search budget"
+                    ),
+                "delta={delta}: unexpected interval decision: {}",
+                failure.detail()
+            );
+        }
+    }
+
+    #[test]
+    fn a_parameter_projection_fold_is_trace_crossed_and_the_fold_centre_is_evident() {
+        let plane = plane_net();
+        let leaves = vec![
+            LeafSolid::from_boundary(
+                401,
+                box_boundary_with_face_net([0.0, 0.0, -1.0], 1, folded_trace_net()),
+            ),
+            LeafSolid::from_boundary(402, box_boundary_with_face_net([0.0, 0.0, 0.0], 0, plane)),
+        ];
+        let contacts = nary_contact(&leaves).expect("the folded trace pair reaches R2");
+        let pair = contacts
+            .pairs()
+            .iter()
+            .find(|pair| pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0))
+            .expect("the folded-trace face pair is in the broadphase");
+        // EXPECTED: trace-crossed exclusion with the fold visible in the trace
+        // evidence; no panic, no silent mis-arrangement.
+        if let PairOutcome::Certified(charts) = pair.outcome() {
+            assert!(
+                charts.iter().any(|chart| {
+                    let centre = chart.existence().center();
+                    (centre[0] - 0.5).abs() < 1.0e-6
+                        && (centre[1] - 0.5).abs() < 1.0e-6
+                        && centre[2].abs() < 1.0e-6
+                }),
+                "the fold point (1/2, 1/2) is carried by a certified chart"
+            );
+        } else {
+            assert!(
+                pair.outcome().failure().is_some(),
+                "a non-certified fold pair carries a typed witness"
+            );
+        }
+        for (leaf, face) in [(0usize, 1u32), (1, 0)] {
+            assert!(
+                contacts.cover().excluded().iter().any(|cell| {
+                    cell.leaf() == leaf
+                        && cell.face() == face
+                        && cell.witness().detail().contains("trace crosses the cell")
+                }),
+                "fold-crossed leaf {leaf} face {face} is named trace-crossed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_positive_area_coincident_region_is_the_coincident_class() {
+        let leaves = vec![
+            LeafSolid::from_boundary(501, box_boundary([0.0, 0.0, 0.0], false)),
+            LeafSolid::from_boundary(502, box_boundary([0.0, 0.0, 1.0], false)),
+        ];
+        let contacts = nary_contact(&leaves).expect("the stacked boxes reach R2");
+        // EXPECTED: positive-dimensional contact is its own typed `coincident`
+        // class, never a complete regular cover over the shared region.
+        assert_eq!(
+            contacts.cover().tier(),
+            ExhaustivenessTier::Incomplete,
+            "a coincident positive-area region is not a complete regular cover"
+        );
+        for (leaf, face) in [(0usize, 1u32), (1, 0)] {
+            let cell = contacts
+                .cover()
+                .excluded()
+                .iter()
+                .find(|cell| cell.leaf() == leaf && cell.face() == face)
+                .expect("the shared-region face is classified");
+            assert!(
+                cell.witness()
+                    .detail()
+                    .contains("coincides with another input leaf"),
+                "expected the coincident witness for leaf {leaf} face {face}, observed: {}",
+                cell.witness().detail()
+            );
+        }
+        let cause = nary_split(&leaves, &contacts).expect_err("a coincident cover refuses");
+        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
+        let rendered = cause.evidence().causes.join("\n");
+        assert!(rendered.contains("coincident"), "{rendered}");
+    }
+
+    #[test]
+    fn three_faces_at_a_common_vertex_agree_on_every_shared_edge_record() {
+        // The literal three-faces-on-one-edge input is outside the manifold
+        // admission envelope: the audited boundary requires each undirected
+        // edge used exactly twice (once in each direction).
+        let triple_edge = LeafBoundary::from_parts(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, -1.0, 0.0],
+            ],
+            vec![
+                (vec![0, 1, 2], vec![CarrierClass::Line; 3]),
+                (vec![1, 0, 3], vec![CarrierClass::Line; 3]),
+                (vec![0, 1, 4], vec![CarrierClass::Line; 3]),
+            ],
+        );
+        assert!(
+            triple_edge.is_none(),
+            "a triple-incidence edge cannot be minted"
+        );
+        let boundary = box_boundary([0.0; 3], false);
+        let leaves = vec![LeafSolid::from_boundary(601, boundary)];
+        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        // EXPECTED: global incidence consistency; the cover's cell records and
+        // the gluing checker agree on every shared vertex/edge.
+        assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
+        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+        assert_eq!(check_fragments(&fragments), Ok(()));
+        let mut edge_uses: std::collections::BTreeMap<(u64, u64), Vec<bool>> =
+            std::collections::BTreeMap::new();
+        let mut at_vertex_zero = 0usize;
+        for cell in contacts.cover().regular() {
+            if cell.ids().contains(&0) {
+                at_vertex_zero += 1;
+            }
+            for segment in cell.segments() {
+                let (low, high) = if segment.from() <= segment.to() {
+                    (segment.from(), segment.to())
+                } else {
+                    (segment.to(), segment.from())
+                };
+                edge_uses
+                    .entry((low, high))
+                    .or_default()
+                    .push(segment.from() < segment.to());
+            }
+        }
+        assert_eq!(at_vertex_zero, 3, "three faces meet at the shared vertex");
+        assert!(!edge_uses.is_empty());
+        for (edge, uses) in edge_uses {
+            assert_eq!(uses.len(), 2, "edge {edge:?} is shared by two faces");
+            assert_eq!(
+                uses.iter().filter(|forward| **forward).count(),
+                1,
+                "edge {edge:?} is used once in each direction"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folding_parameterization_is_singular_typed_never_regular() {
+        let leaves = vec![LeafSolid::from_boundary(
+            701,
+            box_boundary_with_face_net([0.0; 3], 0, folding_net()),
+        )];
+        let contacts = nary_contact(&leaves).expect("the folding face reaches R2");
+        // EXPECTED: the fold is singular-typed (or excluded), never a regular
+        // cell silently certifying a self-overlapping parameterization.
+        assert!(
+            contacts.cover().singular().iter().any(|cell| {
+                cell.leaf() == 0
+                    && cell.face() == 0
+                    && cell
+                        .witness()
+                        .detail()
+                        .contains("no non-singular transverse projection")
+            }),
+            "the folding face is a named singular cell"
+        );
+        assert!(
+            !contacts
+                .cover()
+                .regular()
+                .iter()
+                .any(|cell| cell.leaf() == 0 && cell.face() == 0),
+            "the folding face is never a regular cell"
+        );
+    }
+
+    #[test]
+    fn a_zero_weight_control_net_refuses_typed_at_admission() {
+        let malformed = LeafSolid::from_boundary(
+            801,
+            box_boundary_with_face_net([0.0; 3], 0, zero_weight_net()),
+        );
+        let healthy = LeafSolid::from_boundary(802, box_boundary_with_net([0.0; 3]));
+        let leaves = vec![malformed, healthy];
+        let pair = FaceIncidencePair::new(FaceRef::new(0, 0), FaceRef::new(1, 0));
+        let verdict = carrier_for_family(CarrierFamily::BSpline).invert(
+            &leaves,
+            pair,
+            &IntersectionCover::default(),
+        );
+        // EXPECTED: the typed admission refusal `weight_degenerate`, never a
+        // NaN flowing downstream.
+        match verdict {
+            ClaimVerdict::Uncertifiable(cause) => {
+                assert_eq!(cause.kind(), RefusalKind::WeightDegenerate);
+                let predicate = cause.evidence().predicate.unwrap_or_default();
+                assert!(predicate.contains("denominator"), "{predicate}");
+            }
+            other => panic!("a zero weight must refuse admission: {other:?}"),
+        }
+        let contacts = nary_contact(&leaves).expect("a malformed net still reaches R2");
+        let outcome = contacts
+            .pairs()
+            .iter()
+            .find(|candidate| {
+                candidate.left() == FaceRef::new(0, 0) && candidate.right() == FaceRef::new(1, 0)
+            })
+            .expect("the malformed pair is in the broadphase")
+            .outcome();
+        assert!(
+            !outcome.is_certified(),
+            "the zero-weight net is not certified"
+        );
+        let failure = outcome.failure().expect("the pair carries a typed witness");
+        assert!(failure.detail().contains("denominator"), "{:?}", failure);
+    }
+
     #[test]
     fn check_contacts_rejects_a_corrupted_complete_cell_record() {
         let leaves = vec![LeafSolid::from_boundary(32, box_boundary([0.0; 3], false))];
