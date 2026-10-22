@@ -1,5 +1,31 @@
 # Autobuild loop - STATE
 
+**RZ-60 + RZ-63 ADJUDICATED; THE AUDITS PAID OFF (2026-10-22 ~19:xx local).**
+
+- **RZ-60 (adversarial fixtures, merge 5448791c): NO soundness gap** of the
+  accepted-where-refusal-expected class. Two documented vocabulary
+  divergences: (1) shared positive-area region coincidence between
+  DISTINCT leaves surfaces as the pair refusal / trace-crossed class, NOT
+  the coincident class — the landed coincident branch keys on whole-leaf
+  equality; the amended test (orchestrator amendment 8fb79bad) pins the
+  observed behavior and the shared-region coincidence vocabulary is
+  TT-7-scoped (it needs the theory's CoincidentRegion certificate — do not
+  ad-hoc it); (2) no TraceFold event in landed evidence — consistent with
+  the TT-0 narrowing. Row 6 pins the manifold admission boundary. The
+  suite is green at merged HEAD modulo the pre-existing step_import gap.
+- **RZ-63 (broadphase audit): SOUNDNESS-RELEVANT HOLE FOUND.**
+  `face_bbox` (nary.rs:429-443) encloses only the authored loop CORNERS —
+  never the RationalNet — so a spline patch bulging beyond its corner hull
+  gets its broadphase pairs PRUNED (in-tree counterexample: the
+  degree-(2,2) raised-centre net, corners z=0, patch z=0.25). Completeness
+  dies at the front door; **F3 hypothesis 1 is currently UNSATISFIED**.
+  The worker stopped exactly per its pre-registered table. **RZ-66
+  authored + registered READY** (the net-hull enclosure fix, directed-
+  rounded, differential run mandatory, analytic row bit-identical anchor);
+  it is held by RZ-62's write set (contact.rs) and dispatches when RZ-62
+  lands. Until RZ-66 lands, every completeness claim is scoped by this
+  hole — the census counts are pair-set-relative.
+
 **TT-0 FORMALIZATION NOTES DELIVERED + ADJUDICATED (2026-10-22 ~18:xx
 local).** The external theory agent returned F1/F2/F3 (relayed by the
 owner); all three adjudicated and applied to
