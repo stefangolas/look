@@ -2437,6 +2437,85 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_cover_core_fixture_names_one_exact_duplicate_leaf_pair() {
+        use crate::csg::{Csg, normalize_tree};
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("corpus")
+            .join("ttc")
+            .join("trees")
+            .join("f1")
+            .join("fixtures")
+            .join("engine_cover_core.json");
+        let text = std::fs::read_to_string(&path).expect("engine core fixture");
+        let tree: TreeNode = serde_json::from_str(&text).expect("recorded tree");
+        let csg = normalize_tree(&tree).expect("normalizes");
+
+        fn leaves(csg: &Csg, out: &mut Vec<(Recipe, Placement)>) {
+            match csg {
+                Csg::Leaf { recipe, place, .. } => out.push((recipe.clone(), *place)),
+                Csg::Op { args, .. } => {
+                    for arg in args {
+                        leaves(arg, out);
+                    }
+                }
+                Csg::Compound { members, .. } => {
+                    for member in members {
+                        leaves(member, out);
+                    }
+                }
+            }
+        }
+        let mut recipes = Vec::new();
+        leaves(&csg, &mut recipes);
+        assert_eq!(recipes.len(), 21);
+        let built: Vec<_> = recipes
+            .iter()
+            .map(|(recipe, place)| super::super::build_leaf(recipe, place).expect("leaf builds"))
+            .collect();
+
+        let mut equal_pairs = Vec::new();
+        for i in 0..built.len() {
+            for j in (i + 1)..built.len() {
+                if built[i] == built[j] {
+                    equal_pairs.push((i, j));
+                }
+            }
+        }
+        assert_eq!(equal_pairs, vec![(2, 20)]);
+
+        let left = &built[2];
+        let right = &built[20];
+        assert_eq!(left.witness(), 0x7392_7e19_eba3_db8d);
+        assert_eq!(right.witness(), left.witness());
+        assert_eq!(left.boundary().faces().len(), 8);
+        assert_eq!(left.boundary().vertices().len(), 8);
+        assert_eq!(left.boundary(), right.boundary());
+        assert!(
+            left.boundary()
+                .vertices()
+                .iter()
+                .zip(right.boundary().vertices())
+                .all(|(a, b)| a
+                    .iter()
+                    .zip(b.iter())
+                    .all(|(x, y)| x.to_bits() == y.to_bits())),
+            "the duplicate pair's vertices are bit-equal"
+        );
+
+        let contacts = nary_contact(&[left.clone(), right.clone()])
+            .expect("the duplicate trim-prism pair reaches R2");
+        assert_eq!(contacts.cover().excluded().len(), 16);
+        assert!(
+            contacts.cover().excluded().iter().all(|cell| cell
+                .witness()
+                .detail()
+                .contains("coincides with another input leaf")),
+            "every cell of the duplicate pair is excluded as coincident"
+        );
+    }
+
+    #[test]
     fn reconciliation_is_idempotent_and_fires_on_zero_previously_passing_rows() {
         // The idempotence witness: every previously-passing loft still authors
         // exactly the same K and records no reversal, twice in a row.
