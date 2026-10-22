@@ -1,5 +1,16 @@
 # Autobuild loop - STATE
 
+**RZ-49 DISPATCHED 2026-10-21 ~11:3x local (main session).** Slot 10, worker
+pid 27124, branch packet/RZ-49, base 2e26336d, model deepseek/deepseek-flash.
+Packet amended pre-dispatch per the external review (face-local dispatch
+contract; bilinear constructor invariant must be cited or measured, else
+STOP). cargoq re-armed (server pid 20072, port 8231, ping routed through the
+queue). Its RESULT is the next adjudication; the done-when is the mono
+pair's cover reading ZERO carrier-refused cells with the analytic box row
+bit-identical. Carried: EVID-1/2/3 anchor failures (missing packet .md,
+long-standing), the hypercar audit-first obligation, the census
+distinct-causes extension, the track-rod compositional assembly design.
+
 **EXTERNAL REVIEW ADJUDICATED 2026-10-21 ~11:xx local (main session).** The
 owner relayed an external review of the root-cause report. Verdicts, all
 binding:
