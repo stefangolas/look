@@ -1,5 +1,31 @@
 # Autobuild loop - STATE
 
+**TRACE-TOPOLOGY THEORY BANKED + RZ-51 DISPATCHED 2026-10-21 ~late (main
+session).** The owner's external theory agent answered the two problem
+statements with "Certified Completeness and Arrangement of Surface
+Intersection Curves" — three proof primitives (Exclude / Graph / Compose),
+exhaustive graph certificates, a finite-termination theorem under
+transversality, the completeness-implies-no-missing-cut corollary, and a
+mandatory census. **Adjudicated SOUND with five binding amendments**, all
+marked in the banked doc `docs/TRACE_TOPOLOGY_THEORY.md`: (1)
+denominator-positivity witness per leaf in the checker; (2) C-leaves
+single-graph preferred, multi-graph only with per-component complement
+exclusions; (3) `TraceFold` as a first-class projection event + census
+counter N_P; (4) transversally-overlapping certificates at branch
+parameterization swaps; (5) the degenerate-touch exact-zero problem named
+as the hardest open piece, expected to stay typed-U on early real runs.
+The doc's §17 census and its central question Pr(one simple transverse arc)
+govern the line. **RZ-51 authored, linted clean (H-1 catch: new vendor
+modules carry the deny attributes), registered READY, DISPATCHED** — the
+first instrument slice: per-crossed-face trace census on the real mono
+pair, evidence-class honesty binding, outcome table deciding Stage B1
+(regular case) vs Stage A1 (exclusion operators) as the next packet.
+Adjudicate RZ-51's RESULT next; then census V6's row-level read (V6 was
+launched pre-RZ-49-landing at ca4491af — actually launched from the
+pre-merge tree, so its release pyd build raced the merge; if V6's mono
+numbers show carrier-refused=0 with the 42 recovered, it measured the
+merged tree, else re-run. Check V6's recorded head before citing it).
+
 **RZ-49 LANDED 2026-10-21 ~23:xx local (main session). HEAD: ca4491af
 (bookkeeping commit follows).** Worker b83be58f, merge ca4491af, adjudicated
 ACCEPTED attempt 1. **THE FIRST FACES RECOVERED ON THE MONO ROW: 66 cells**
