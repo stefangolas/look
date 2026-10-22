@@ -1,5 +1,27 @@
 # Autobuild loop - STATE
 
+**AUTHORING SWEEP COMPLETE + 3 DISPATCHED (2026-10-22 ~15:xx local).** The
+registry audit against the adjudicated plan found four authorable-now gaps;
+all authored, linted clean, registered (+4 rows verified in commit
+7fd8450f), and dispatched: **RZ-57** slot 4 (typed-refusal propagation —
+review priority 1; the V6 E_NOT_A_KERNEL_ROW composite is the repro;
+diagnose-first pre-registered), **RZ-58** slot 5 (the review's required
+Gate-2 experiment: minimal failing subtree for NonCanonicalCarrier,
+Case-1-admission vs Case-2-missing-semantics classification, NO fix in this
+packet), **RZ-59** slot 6 (engine_cover_core COINCIDENT: duplicate leaves
+vs tolerance vs test bug). **RZ-60** (adversarial fixture set, 8
+expected-certified/expected-refusal tests; any expected-refusal fixture
+that gets ACCEPTED escalates as a soundness gap) registered READY, held by
+the worker cap (write-set overlaps RZ-58/59 on loft.rs) — dispatches next
+slot. Correctly NOT authored: Stage B1 vertical slice (gated on RZ-56's
+outcome table), multi-body SolidSet (design class, main session),
+tier-Complete theorem upgrade (theory), census distinct-causes extension
+(orchestrator-owned harness, in-session). Old BOOKED rows RZ-51..55 are the
+10-14 wave cleanup family (test rewrites / refusal conversions / door
+split) — parked, owner-sequenced, not blocking. Four workers at cap
+(RZ-56 slot 10 + the three new). RESULTs are the next adjudications, in
+landing order.
+
 **DECISIVE-EXPERIMENT CORRECTION + FIXTURE PROBE CENSUS (2026-10-22 ~14:xx
 local, main session). The external review's caution was vindicated: my V6
 "advanced through the split" interpretation was partly WRONG.** Direct pyd
