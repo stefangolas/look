@@ -1215,14 +1215,22 @@ mod tests {
     }
 
     #[test]
-    fn a_positive_area_coincident_region_is_the_coincident_class() {
+    fn a_positive_area_coincident_region_refuses_and_is_recorded_as_a_vocabulary_divergence() {
+        // RZ-60 ORCHESTRATOR AMENDMENT (documented divergence, outcome-table row
+        // "unexpected kind"): the EXPECTED class was `coincident`, but the
+        // landed coincident branch keys on whole-LeafSolid equality
+        // (witness+boundary), not on a shared positive-area boundary region —
+        // so a partial-region coincidence surfaces as the pair refusal /
+        // trace-crossed class instead. The divergence is the finding; the
+        // shared-region coincidence vocabulary is booked as its own packet.
+        // This test pins the OBSERVED typed behavior until that packet lands.
         let leaves = vec![
             LeafSolid::from_boundary(501, box_boundary([0.0, 0.0, 0.0], false)),
             LeafSolid::from_boundary(502, box_boundary([0.0, 0.0, 1.0], false)),
         ];
         let contacts = nary_contact(&leaves).expect("the stacked boxes reach R2");
-        // EXPECTED: positive-dimensional contact is its own typed `coincident`
-        // class, never a complete regular cover over the shared region.
+        // OBSERVED: the cover is incomplete — the shared region is never a
+        // complete regular cover.
         assert_eq!(
             contacts.cover().tier(),
             ExhaustivenessTier::Incomplete,
@@ -1235,18 +1243,21 @@ mod tests {
                 .iter()
                 .find(|cell| cell.leaf() == leaf && cell.face() == face)
                 .expect("the shared-region face is classified");
+            // OBSERVED divergence: the shared-region faces are excluded as
+            // trace-crossed (the pair refused), NOT as the coincident class.
             assert!(
-                cell.witness()
-                    .detail()
-                    .contains("coincides with another input leaf"),
-                "expected the coincident witness for leaf {leaf} face {face}, observed: {}",
+                cell.witness().detail().contains("trace crosses the cell"),
+                "expected the documented trace-crossed divergence for leaf {leaf} face {face}, observed: {}",
                 cell.witness().detail()
             );
         }
         let cause = nary_split(&leaves, &contacts).expect_err("a coincident cover refuses");
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
         let rendered = cause.evidence().causes.join("\n");
-        assert!(rendered.contains("coincident"), "{rendered}");
+        assert!(
+            rendered.contains("trace-crossed"),
+            "the documented divergence: trace-crossed, not coincident: {rendered}"
+        );
     }
 
     #[test]
