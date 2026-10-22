@@ -34,9 +34,9 @@
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::{
-    not_built, Carrier, CarrierClass, CarrierFamily, CarrierJet, ClaimVerdict, FaceIncidencePair,
-    FaceParam, FaceRef, IntersectionCover, LeafSolid, RegularChart, TraceFailure,
-    UniquenessWitness, CARRIER_LINK,
+    not_built, Carrier, CarrierClass, CarrierFamily, CarrierJet, CertifiedTraceChain, ClaimVerdict,
+    FaceIncidencePair, FaceParam, FaceRef, IntersectionCover, LeafSolid, RegularChart,
+    TraceFailure, UniquenessWitness, CARRIER_LINK,
 };
 
 /// The subdivision depth used to certify the rational denominator's sign.
@@ -837,9 +837,12 @@ fn solve3(matrix: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
     Some(solution)
 }
 
-/// One verified root of the fixed-`t` contact system.
+/// One verified root of the fixed-`t` contact system, together with the
+/// accepted four-parameter box `(u, v, s, t)` that certified it (RZ-62: the
+/// box is retained as a trace-chain link, never discarded).
 struct VerifiedRoot {
     chart: RegularChart,
+    enclosure: [[f64; 2]; 4],
 }
 
 /// The interval `3 x 4` Jacobian and residual of the pair at one parameter box.
@@ -1131,7 +1134,10 @@ fn verify_root(
         witness,
         Vec::new(),
     )?;
-    Some(VerifiedRoot { chart })
+    Some(VerifiedRoot {
+        chart,
+        enclosure: interval_parameters,
+    })
 }
 
 /// Runs a deterministic f64 Newton search with one parameter fixed.
@@ -1193,16 +1199,16 @@ fn newton_seed(
 fn certify_intersection(
     left: &RationalPatch,
     right: &RationalPatch,
-) -> Result<Vec<RegularChart>, Cause> {
+) -> Result<CertifiedTraceChain, Cause> {
     let left_box = left.enclose(0.0, 1.0, 0.0, 1.0)?;
     let right_box = right.enclose(0.0, 1.0, 0.0, 1.0)?;
     let disjoint = (0..3).any(|axis| {
         left_box[1][axis] < right_box[0][axis] || right_box[1][axis] < left_box[0][axis]
     });
     if disjoint {
-        return Ok(Vec::new());
+        return Ok(CertifiedTraceChain::from_charts(Vec::new()));
     }
-    let mut charts = Vec::new();
+    let mut accepted: Vec<(RegularChart, [[f64; 2]; 4])> = Vec::new();
     for fixed in 0..4 {
         for fixed_value in [0.0, 0.25, 0.5, 0.75, 1.0] {
             for seed_u in [0.2, 0.5, 0.8] {
@@ -1216,29 +1222,31 @@ fn certify_intersection(
                         if let Some(verified) =
                             verify_root(left, right, fixed, fixed_value, candidate)
                         {
-                            let duplicate = charts.iter().any(|chart: &RegularChart| {
+                            let duplicate = accepted.iter().any(|(chart, _)| {
                                 chart.existence().center() == verified.chart.existence().center()
                             });
                             if !duplicate {
-                                charts.push(verified.chart);
+                                accepted.push((verified.chart, verified.enclosure));
                             }
                         }
                     }
                 }
             }
         }
-        if !charts.is_empty() {
+        if !accepted.is_empty() {
             break;
         }
     }
-    if charts.is_empty() {
+    if accepted.is_empty() {
         return Err(uncertifiable(
             RefusalKind::Conditioning,
             Backing::Inconclusive,
             "no transverse contact could be certified within the search budget",
         ));
     }
-    Ok(charts)
+    let (charts, enclosures): (Vec<RegularChart>, Vec<[[f64; 2]; 4]>) =
+        accepted.into_iter().unzip();
+    Ok(CertifiedTraceChain::from_accepted(charts, enclosures))
 }
 
 /// The B-spline / rational carrier over the RZ-29 seam.
@@ -1296,11 +1304,11 @@ impl Carrier for BSplineCarrier {
             Err(cause) => return ClaimVerdict::Uncertifiable(cause),
         };
         match certify_intersection(&left, &right) {
-            Ok(charts) if charts.is_empty() => ClaimVerdict::Refuted(TraceFailure::new(
+            Ok(chain) if chain.is_empty() => ClaimVerdict::Refuted(TraceFailure::new(
                 CARRIER_LINK,
                 "the certified enclosure proves no transverse contact",
             )),
-            Ok(charts) => ClaimVerdict::Certified(charts),
+            Ok(chain) => ClaimVerdict::CertifiedChain(chain),
             Err(cause) => ClaimVerdict::Uncertifiable(cause),
         }
     }

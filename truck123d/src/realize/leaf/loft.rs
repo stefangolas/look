@@ -2284,6 +2284,12 @@ mod tests {
         let first = census(&leaves, &contacts);
         let second = census(&leaves, &contacts);
         assert_eq!(first, second, "G11: the census record is deterministic");
+        let repeated = nary_contact(&leaves).expect("the mono pair reaches R2 again");
+        assert_eq!(
+            contacts.pairs(),
+            repeated.pairs(),
+            "G11: two nary_contact runs carry identical chains"
+        );
 
         assert_eq!(
             first.crossed_face_count(),
@@ -2360,6 +2366,25 @@ mod tests {
         .collect::<Vec<_>>()
         .join(",");
         eprintln!("RZ-56 endpoint_class_histogram={endpoint_counts}");
+        let reason_counts = first
+            .endpoint_reason_histogram()
+            .iter()
+            .map(|(reason, count)| format!("{reason}:{count}"))
+            .collect::<Vec<_>>()
+            .join(" | ");
+        eprintln!("RZ-62 endpoint_reason_histogram={reason_counts}");
+        let chain_boxes: usize = first
+            .faces()
+            .iter()
+            .flat_map(|face| face.segments())
+            .filter(|segment| segment.certified())
+            .map(|segment| segment.box_count())
+            .sum();
+        eprintln!(
+            "RZ-62 maximal_chains={} retained_boxes={}",
+            first.n_seg_certified_total(),
+            chain_boxes
+        );
         for (field, class) in first.field_evidence() {
             eprintln!("RZ-56 evidence {field}={}", class.label());
         }

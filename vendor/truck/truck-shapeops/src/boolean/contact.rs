@@ -42,9 +42,9 @@ use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, RefusalKind
 
 use super::nary::{
     carrier_for_family, CarrierClass, CarrierFamily, CellSegment, CellSegmentSource, CellSide,
-    ClaimVerdict, Contacts, ExcludedLeaf, ExhaustivenessTier, FaceIncidencePair, FacePairContact,
-    FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularChart, RegularLeaf, SingularLeaf,
-    TraceFailure, UniquenessWitness, CARRIER_LINK,
+    CertifiedTraceChain, ClaimVerdict, Contacts, ExcludedLeaf, ExhaustivenessTier,
+    FaceIncidencePair, FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome,
+    RegularChart, RegularLeaf, SingularLeaf, TraceFailure, UniquenessWitness, CARRIER_LINK,
 };
 
 /// The certified contacts over every broadphase-overlapping face pair, together
@@ -567,7 +567,10 @@ fn pair_outcome(leaves: &[LeafSolid], pair: FaceIncidencePair) -> Result<PairOut
     };
     let carrier = carrier_for_family(family);
     match carrier.invert(leaves, pair, &IntersectionCover::default()) {
-        ClaimVerdict::Certified(charts) => Ok(PairOutcome::Certified(charts)),
+        ClaimVerdict::Certified(charts) => Ok(PairOutcome::Certified(
+            CertifiedTraceChain::from_charts(charts),
+        )),
+        ClaimVerdict::CertifiedChain(chain) => Ok(PairOutcome::Certified(chain)),
         ClaimVerdict::Refuted(failure) => Ok(PairOutcome::Refused(failure)),
         // A pair the carrier owns but cannot certify is a typed frontier
         // witness, never an R2 abort: R3 must see the exact residual and the
