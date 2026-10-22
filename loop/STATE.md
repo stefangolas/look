@@ -1,5 +1,24 @@
 # Autobuild loop - STATE
 
+**RZ-61 ESCALATION: THE DUPLICATE IS LOAD-BEARING (2026-10-22 ~20:xx local).**
+RZ-61 stopped at its binding semantic gate exactly as pre-registered: the
+two "duplicate" trim_prism leaves are the same authored `sill` tool in two
+DISTINCT subtractions (`shell = cut(shell, sill)`; the exit-bead chain
+`...cut(exit_bead, sill)...`). Removing either moves the constructed solid;
+factoring the shared subtraction out of the union also changes the OCC
+result (order-sensitive). **RZ-59's "recording artifact" classification is
+CORRECTED — the fixture is byte-as-is and stays.** The engine_cover_core
+COINCIDENT refusal is the pipeline failing a LEGITIMATE input: coincident
+identical tool instances across subtrees. DESIGN ESCALATION (main session,
+owner-rankable): preferred direction is tree-compiler common-subexpression
+elimination at R0 — one LeafSolid, referenced twice by the BoolFn (Var
+reuse), the cover partitions it once; alternative is coincidence-class
+a∪a semantics. Until this lands, engine_cover_core's COINCIDENT refusal is
+a named, understood, owned gap. RZ-60's shared-region divergence and this
+escalation are SIBLINGS (both are coincidence-semantics gaps, one
+partial-region, one whole-leaf-across-subtrees) — the TT-7 coincidence
+design should cover both.
+
 **RZ-60 + RZ-63 ADJUDICATED; THE AUDITS PAID OFF (2026-10-22 ~19:xx local).**
 
 - **RZ-60 (adversarial fixtures, merge 5448791c): NO soundness gap** of the
