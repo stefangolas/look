@@ -464,15 +464,26 @@ fn cell_excluded(leaf: usize, face: usize, detail: &str) -> ExcludedLeaf {
     )
 }
 
-/// The residual carrier family selected by one authored face's carrier class.
+/// The residual carrier family selected by one authored face's representation.
 ///
-/// This is R2's class-only dispatch: the highest-ranked class on the face
-/// selects the family (spline > conic > circle > line), and the family owns
-/// the carrier body. `None` when the face index is not real.
+/// The face's own tags select the family (spline > conic > circle > line).
+/// When the face itself carries no spline tag but its leaf carries spline-tagged
+/// faces, a pure-analytic family cannot serve the face (the analytic carrier's
+/// model is whole-leaf), so the face routes to the B-spline family, whose
+/// face-local patch method owns a straight-edge quad exactly. A pure-analytic
+/// leaf keeps the unchanged analytic routing. `None` when the face is not real.
 fn face_family(leaves: &[LeafSolid], reference: FaceRef) -> Option<CarrierFamily> {
     let leaf = leaves.get(reference.leaf())?;
     let face = leaf.boundary().faces().get(reference.face() as usize)?;
     if face.carriers().contains(&CarrierClass::Spline) {
+        return Some(CarrierClass::Spline.carrier_family());
+    }
+    if leaf
+        .boundary()
+        .faces()
+        .iter()
+        .any(|other| other.carriers().contains(&CarrierClass::Spline))
+    {
         return Some(CarrierClass::Spline.carrier_family());
     }
     if face.carriers().contains(&CarrierClass::Conic) {
@@ -791,6 +802,57 @@ mod tests {
             );
         }
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+    }
+
+    /// RZ-49: a flat (all-Line) quad inside a leaf that also carries a
+    /// spline-tagged face is served by the B-spline family's face-local patch
+    /// method, not refused by the analytic carrier's whole-leaf gate.
+    #[test]
+    fn a_mixed_leaf_flat_quad_certifies_through_the_bspline_family() {
+        let leaves = vec![LeafSolid::from_boundary(
+            41,
+            box_boundary_with_net([0.0; 3]),
+        )];
+        let spline_face = FaceRef::new(0, 0);
+        let flat_quad = FaceRef::new(0, 1);
+        assert_eq!(
+            face_family(&leaves, spline_face),
+            Some(CarrierFamily::BSpline)
+        );
+        assert_eq!(
+            face_family(&leaves, flat_quad),
+            Some(CarrierFamily::BSpline),
+            "a line face on a spline-bearing leaf routes to the B-spline family"
+        );
+
+        let contacts = nary_contact(&leaves).expect("the mixed leaf reaches R2");
+        let cover = contacts.cover();
+        assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
+        assert!(cover.excluded().is_empty());
+        assert_eq!(cover.regular().len(), 6);
+        for face in 1..6u32 {
+            assert!(
+                cover.regular().iter().any(|cell| cell.face() == face),
+                "flat quad {face} is a regular cell"
+            );
+        }
+        assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+    }
+
+    /// The mixed-leaf rule does not touch a pure-analytic leaf: every face of a
+    /// line-only box still dispatches to the analytic carrier.
+    #[test]
+    fn a_pure_line_leaf_still_dispatches_analytic() {
+        let leaves = vec![LeafSolid::from_boundary(42, box_boundary([0.0; 3], false))];
+        for face in 0..6u32 {
+            assert_eq!(
+                face_family(&leaves, FaceRef::new(0, face)),
+                Some(CarrierFamily::Analytic)
+            );
+        }
+        let contacts = nary_contact(&leaves).expect("the pure-line box reaches R2");
+        assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
+        assert_eq!(contacts.cover().regular().len(), 6);
     }
 
     /// A trace-free analytic box is a whole-face regular cover: every authored
