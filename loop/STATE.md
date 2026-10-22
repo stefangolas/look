@@ -1,5 +1,51 @@
 # Autobuild loop - STATE
 
+**DECISIVE-EXPERIMENT CORRECTION + FIXTURE PROBE CENSUS (2026-10-22 ~14:xx
+local, main session). The external review's caution was vindicated: my V6
+"advanced through the split" interpretation was partly WRONG.** Direct pyd
+probes (scratch/bd_realize_probe.py, bd_boolean_probe.py, bd_fixture_probe.py
+against the V6 release pyd dc65f1d4):
+- **mono_skin alone: CONSTRUCTED** (witness 9903136214503496889), V6
+  cross-engine agreement exact (funnel [738783692.275179, 738783692.275179]
+  == facts volume). **mono_cavity alone: CONSTRUCTED** (16931715526076480539,
+  bracket [160070582.64588892, 160070582.64588892]). **The first real-geometry
+  spline loft constructions through the realize pipeline.** [M]
+- skin − cavity: typed refusal, R2-contact, exclusion class **trace-crossed**
+  (faces 1255-1260, 1323-1328, 1390-...: the RZ-49 worker's 176) — correctly
+  propagated across the pyd boundary (Refused exception, kernel namespace
+  payload intact). The trace-segment frontier IS the skin-cavity blocker;
+  the trace-crossed refusal is NOT the door-flattening case. [M]
+- engine_cover_sheets (outer − cavity): R2-contact, trace-crossed. [M]
+- engine_cover_core (cover-panel subtree): R2-contact, class **COINCIDENT**
+  (358.7s of funnel work, then the typed refusal) — NEW class on a real row;
+  needs diagnosis (genuine duplicate leaves vs a recording artifact). [M]
+- **V6's NonCanonicalCarrier re-read**: the full-row walk (lib.monocoque)
+  progressed PAST the fixed 42-cell gap and hit the NEXT registered gap —
+  docs/F1_HYPERCAR_GAP_REGISTER.md §1 "canonical cylinder unions need
+  rational-patch flux" (known_gap was attached to the V6 payload all along).
+  The row walk's door wrapper surfaced it as E_NOT_A_KERNEL_ROW (the
+  cross-layer marshaling wrinkle the external review flagged). Not "through
+  the split" — through the row walk to the next named gap. [M, corrected]
+
+**EXTERNAL REVIEW #2 ADJUDICATED (2026-10-22):** tier-Complete-as-status-flag
+(theory upgrade owed), multi-body = output-representation contract (SolidSet),
+typed-error propagation as top priority, de Boor exactness distinction,
+proof-preserving canonical IR direction, adversarial fixture set, resequenced
+queue. All adopted; the propagation fix is SCOPED but not yet shipped
+(mechanism on the full-row walk not fully pinned — per the review, no fix
+without the experiment).
+
+**ROW-UNBLOCKING STATE (2026-10-22, honest):** leaf construction on real
+spline lofts: UNBLOCKED (constructs, V6-certified). mono/engine_cover full
+rows: two named gaps each (NonCanonicalCarrier cylinder-union subtree —
+registered, diagnosis packet owed; then the trace-crossed frontier — theory
+adjudicated, RZ-56 instrument running, vertical slice after the
+concentration number). engine_cover additionally: the coincident class on
+core (diagnosis owed). hypercar: trace frontier only (1430). track_rod:
+multi-body SolidSet composition (contained design). NO row is "one packet
+from done"; every row's blocking chain is fully enumerated with named
+owners.
+
 **REGISTRY ANOMALY + ID COLLISION (2026-10-22 ~13:xx local, do not relearn).**
 (1) **RZ-51..55 were already taken** by BOOKED rows of the 10-14 wave
 authoring ("the full RZ graph" 9fbb5ca9); the old RZ-51 ("deletions, one
