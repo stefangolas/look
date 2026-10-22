@@ -1,5 +1,26 @@
 # Autobuild loop - STATE
 
+**RZ-49 LANDED 2026-10-21 ~23:xx local (main session). HEAD: ca4491af
+(bookkeeping commit follows).** Worker b83be58f, merge ca4491af, adjudicated
+ACCEPTED attempt 1. **THE FIRST FACES RECOVERED ON THE MONO ROW: 66 cells**
+(mono pair carrier-refused 66->0: 42 skin + 24 cavity; the residual is now
+purely trace-crossed=176) and the engine-cover operand leaves' covers went
+Incomplete->**Complete** (25->0, 27->0). Merged-HEAD scoped checks green
+(check + 4 new tests incl. both real-fixture tests). Key honest findings:
+the 42nd skin face is an authored cap TRIANGLE with its own net (not a
+chord quad — the orchestrator's periodic-seam hypothesis was 41/42 right);
+the bilinear constructor invariant was established by BOTH routes (loft
+band_net citation + interior-sample measurement, max deviation 0.0). R3 on
+mono still refuses the incomplete cover — the only remaining exclusion
+class is the trace-crossed frontier (trace-segment carrier, audit-first).
+The census V5 mono leaf-0 count of 42 is reproduced and now recovered
+in-full. NEXT: (1) census V6 to confirm the row-level effect (mono should
+refuse at the same split-stage triple but with trace-crossed witnesses
+only, engine_cover row-level follow-through); (2) the trace-segment carrier
+capability audit (six-property list, STATE ~11:xx entry) — now the SOLE
+frontier class on mono/engine_cover; (3) hypercar audit + distinct-causes
+census extension; (4) track-rod compositional assembly design.
+
 **RZ-49 DISPATCHED 2026-10-21 ~11:3x local (main session).** Slot 10, worker
 pid 27124, branch packet/RZ-49, base 2e26336d, model deepseek/deepseek-flash.
 Packet amended pre-dispatch per the external review (face-local dispatch
