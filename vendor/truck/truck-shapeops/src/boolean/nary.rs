@@ -673,6 +673,262 @@ impl BoundaryIncidence {
     }
 }
 
+/// The identity of one face-domain boundary edge of one authored face (TT-1B,
+/// theory §10): the owning leaf and face, the face parameter axis (`0` or `1`)
+/// and the side sign (`-1` lower, `+1` upper). The edge's boundary coordinate
+/// is `0.0` on the lower side and `1.0` on the upper side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BoundaryEdge {
+    leaf: usize,
+    face: u32,
+    axis: u8,
+    side: i8,
+}
+
+impl BoundaryEdge {
+    /// The producer-only constructor (the census' restricted-root refinement).
+    /// Returns `None` unless the axis names a face parameter (`0` or `1`) and
+    /// the side is one of the two boundary signs.
+    #[doc(hidden)]
+    pub fn new(leaf: usize, face: u32, axis: u8, side: i8) -> Option<Self> {
+        if axis < 2 && (side == -1 || side == 1) {
+            Some(Self {
+                leaf,
+                face,
+                axis,
+                side,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The owning leaf index.
+    pub const fn leaf(&self) -> usize {
+        self.leaf
+    }
+
+    /// The owning face id within the leaf.
+    pub const fn face(&self) -> u32 {
+        self.face
+    }
+
+    /// The face parameter axis (`0` or `1`).
+    pub const fn axis(&self) -> u8 {
+        self.axis
+    }
+
+    /// The side sign (`-1` lower, `+1` upper).
+    pub const fn side(&self) -> i8 {
+        self.side
+    }
+
+    /// The fixed boundary coordinate of the edge (`0.0` lower, `1.0` upper).
+    pub const fn boundary_value(&self) -> f64 {
+        if self.side < 0 {
+            0.0
+        } else {
+            1.0
+        }
+    }
+}
+
+/// The typed reason a boundary-adjacent chain end could not be refined to a
+/// restricted-root certificate (TT-1B §10). A fallback records one of these;
+/// it never guesses an edge or a root.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RestrictionFailure {
+    /// The chain end carries no accepted parameter enclosure to restrict.
+    MissingParameterEnclosure,
+    /// The end's footprint is not a finite ordered parameter box.
+    DegenerateFootprint,
+    /// The owning face has no exact carrier patch to restrict.
+    MissingCarrierPatch,
+    /// The edge restriction is a constant (or otherwise non-isolable) system.
+    DegenerateRestriction,
+    /// The landed 1D isolator found no root inside the endpoint footprint.
+    NoIsolatedRoot,
+    /// More than one isolated root falls inside the endpoint footprint.
+    MultipleRoots,
+    /// The isolated root or its chain coordinates are not finite.
+    NonFiniteRoot,
+    /// The certificate constructor rejected the assembled coordinates.
+    CertificateRejected,
+}
+
+impl RestrictionFailure {
+    /// The stable label recorded in the census fallback reason histogram.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::MissingParameterEnclosure => "missing-parameter-enclosure",
+            Self::DegenerateFootprint => "degenerate-footprint",
+            Self::MissingCarrierPatch => "missing-carrier-patch",
+            Self::DegenerateRestriction => "degenerate-restriction",
+            Self::NoIsolatedRoot => "no-isolated-root",
+            Self::MultipleRoots => "multiple-roots",
+            Self::NonFiniteRoot => "non-finite-root",
+            Self::CertificateRejected => "certificate-rejected",
+        }
+    }
+}
+
+/// One restricted-root certificate of a boundary-adjacent chain end (TT-1B,
+/// theory §10 / the RZ-62 PS-1 refinement): the exact edge identity, the
+/// isolated root's interval in the edge parameter, the same root in the chain's
+/// four-parameter coordinates, and the endpoint footprint projection the root
+/// was restricted against.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestrictedRootCertificate {
+    edge: BoundaryEdge,
+    edge_parameter: [f64; 2],
+    footprint_projection: [f64; 2],
+    chain_parameters: [[f64; 2]; 4],
+}
+
+impl RestrictedRootCertificate {
+    /// The producer-only constructor. Returns `None` unless every interval is
+    /// finite and ordered, every chain coordinate lies in `[0, 1]`, the edge's
+    /// fixed coordinate lies inside the chain's edge-axis interval, and the
+    /// isolated root interval contains the footprint projection's centre (a
+    /// root that does not meet the chart's own footprint projection is
+    /// rejected as corrupted, never recorded).
+    #[doc(hidden)]
+    pub fn from_parts(
+        edge: BoundaryEdge,
+        edge_parameter: [f64; 2],
+        footprint_projection: [f64; 2],
+        chain_parameters: [[f64; 2]; 4],
+    ) -> Option<Self> {
+        if !valid_unit_interval(edge_parameter)
+            || !valid_unit_interval(footprint_projection)
+            || !chain_parameters.iter().copied().all(valid_unit_interval)
+        {
+            return None;
+        }
+        let fixed = edge.boundary_value();
+        let edge_axis = edge.axis() as usize;
+        let edge_interval = chain_parameters.get(edge_axis)?;
+        if fixed < edge_interval[0] || fixed > edge_interval[1] {
+            return None;
+        }
+        let centre = 0.5 * footprint_projection[0] + 0.5 * footprint_projection[1];
+        if centre < edge_parameter[0] || centre > edge_parameter[1] {
+            return None;
+        }
+        if edge_parameter[1] < footprint_projection[0]
+            || footprint_projection[1] < edge_parameter[0]
+        {
+            return None;
+        }
+        Some(Self {
+            edge,
+            edge_parameter,
+            footprint_projection,
+            chain_parameters,
+        })
+    }
+
+    /// The certified edge identity.
+    pub const fn edge(&self) -> BoundaryEdge {
+        self.edge
+    }
+
+    /// The isolated root's interval in the edge parameter.
+    pub const fn edge_parameter(&self) -> [f64; 2] {
+        self.edge_parameter
+    }
+
+    /// The isolated root's interval in the edge parameter.
+    pub const fn root_interval(&self) -> [f64; 2] {
+        self.edge_parameter
+    }
+
+    /// The endpoint footprint's projection along the edge parameter, which the
+    /// root interval was tested against.
+    pub const fn footprint_projection(&self) -> [f64; 2] {
+        self.footprint_projection
+    }
+
+    /// The root's coordinates in the chain's four parameters `(u, v, s, t)`.
+    pub const fn chain_parameters(&self) -> &[[f64; 2]; 4] {
+        &self.chain_parameters
+    }
+
+    /// The side sign of the edge (`-1` lower, `+1` upper).
+    pub const fn side(&self) -> i8 {
+        self.edge.side()
+    }
+}
+
+/// Whether an interval is finite, ordered and inside the unit parameter square.
+fn valid_unit_interval(interval: [f64; 2]) -> bool {
+    interval[0].is_finite()
+        && interval[1].is_finite()
+        && interval[0] <= interval[1]
+        && interval[0] >= 0.0
+        && interval[1] <= 1.0
+}
+
+/// Whether a world box is a finite ordered axis-aligned enclosure.
+fn valid_world_box(box_: [[f64; 3]; 2]) -> bool {
+    (0..3).all(|axis| {
+        box_[0][axis].is_finite() && box_[1][axis].is_finite() && box_[0][axis] <= box_[1][axis]
+    })
+}
+
+/// Two one-sided image enclosures of one physical trace segment (TT-1B,
+/// theory §13): the census recomputes both charts' world enclosures over the
+/// shared accepted parameter box and records their measured intersection. The
+/// constructor refuses boxes that do not overlap, so a recorded agreement is
+/// evidence, never an assertion.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PairingRecord {
+    left: [[f64; 3]; 2],
+    right: [[f64; 3]; 2],
+    shared: [[f64; 3]; 2],
+}
+
+impl PairingRecord {
+    /// The producer-only constructor. Returns `None` unless both boxes are
+    /// finite ordered world enclosures and they overlap on every axis.
+    #[doc(hidden)]
+    pub fn from_parts(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> Option<Self> {
+        if !valid_world_box(left) || !valid_world_box(right) {
+            return None;
+        }
+        let mut shared = [[0.0; 3]; 2];
+        for axis in 0..3 {
+            let lo = left[0][axis].max(right[0][axis]);
+            let hi = left[1][axis].min(right[1][axis]);
+            if lo > hi {
+                return None;
+            }
+            shared[0][axis] = lo;
+            shared[1][axis] = hi;
+        }
+        Some(Self {
+            left,
+            right,
+            shared,
+        })
+    }
+
+    /// The left face's image enclosure.
+    pub const fn left_enclosure(&self) -> [[f64; 3]; 2] {
+        self.left
+    }
+
+    /// The right face's image enclosure.
+    pub const fn right_enclosure(&self) -> [[f64; 3]; 2] {
+        self.right
+    }
+
+    /// The measured shared (intersection) world enclosure.
+    pub const fn shared_enclosure(&self) -> [[f64; 3]; 2] {
+        self.shared
+    }
+}
+
 /// The adjudicated regular-chart certificate of one contact trace
 /// (`loop/results/THEORY-ADJUDICATION-1.md` P2.1/P2.2/P4.1): the quantitative
 /// implicit-function chart the R2 checker verifies from the certificate fields
@@ -1888,7 +2144,7 @@ fn face_local_cause(kind: RefusalKind, backing: Backing, detail: &str) -> Cause 
 /// another face's carrier tags. It mirrors `carrier_bspline::seam_patch`'s
 /// data rule while the dispatch seam, not the carrier's own class gate, decides
 /// which faces belong to this family.
-fn face_local_patch(
+pub(crate) fn face_local_patch(
     leaf: &LeafSolid,
     face: FaceRef,
 ) -> Result<carrier_bspline::RationalPatch, Cause> {
