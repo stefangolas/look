@@ -645,10 +645,23 @@ def in_session_clash(writes, scope=None):
     return sorted(held)
 
 
+def row_writes(row):
+    """The packet's write set, normalized over BOTH registry key names.
+
+    2026-10-23 defect (paid: the RZ-68/TT-1B live contact.rs collision):
+    every read site used `row.get("writes", [])` only, but all modern
+    registry rows (RZ-5x onward, TT-*, PZ-*) carry `write_allow` -- so
+    the entire write-set disjointness machinery read an empty set for
+    every packet registered in the current era and never held anything.
+    """
+    return (set(row.get("writes", []) or [])
+            | set(row.get("write_allow", []) or []))
+
+
 def dispatchable(row, state, landed_ids, assigned, dead, running_writes):
     if state != "READY":
         return False
-    if in_session_clash(row.get("writes", [])):
+    if in_session_clash(row_writes(row)):
         return False
     if row["id"] in assigned or row["id"] in dead:
         return False
@@ -660,7 +673,7 @@ def dispatchable(row, state, landed_ids, assigned, dead, running_writes):
         return False
     if any(n not in landed_ids for n in row.get("depends_on", [])):
         return False
-    writes = set(row.get("writes", []))
+    writes = row_writes(row)
     if (writes - EXPECTED) & (running_writes - EXPECTED):
         return False
     return True
@@ -834,7 +847,7 @@ def main():
     running = [by_id[p] for p, s in slot_of.items()
                if states.get(s) == "RUNNING" and p in by_id
                and not landed(by_id[p])]
-    running_writes = {w for r in running for w in r.get("writes", [])}
+    running_writes = {w for r in running for w in row_writes(r)}
     # A FINISHED slot whose matched RESULT is not yet landed (registry row
     # not DONE) is PENDING ADJUDICATION - the slot is not free, its
     # worktree holds the only copy of the worker's evidence. Landed
@@ -925,7 +938,7 @@ def main():
         if unmet:
             print(f"  {r['id']}: blocked on {unmet}")
             continue
-        writes = set(r.get("writes", []))
+        writes = row_writes(r)
         # kernel/mod.rs is the standard one-line pub-mod registration file:
         # same-file work there is the DESIGNED textual conflict, resolved at
         # merge (build spec section 4) - it does not block dispatch. The CC
