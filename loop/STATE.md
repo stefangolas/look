@@ -121,6 +121,61 @@ question; T3.4 the zero-margin decision procedure — junction vs typed-U),
 each in the TT-0 half-page style, grounded in the banked F1, deliverable
 as the TT-3 Addendum. The external agent's next deliverable is T3.1-T3.4.
 
+**TT-3 ADDENDUM ADJUDICATED — ALL FOUR PROPOSITIONS ACCEPTED, A1-A5
+BINDING (2026-10-22, in session).** The external agent answered
+docs/TRACE_TOPOLOGY_TT3_PROBLEM_STATEMENT.md; the full normative text is
+appended to docs/TRACE_TOPOLOGY_THEORY.md as the TT-3 Addendum (with the
+adjudication register). HEADLINE: **TT-3 needs NO general 4D
+separator-hypersurface engine.** F1 separators certify graph
+ordering/disjointness; root-free regions need a nonvanishing witness on
+the defining system — which the landed Bernstein/Krawczyk machinery
+already supplies. Architecture: Exclude cells + exact GraphCells + Join
+certificates, F1 auxiliary only. Consequences booked:
+(1) **A1 — the landed RZ-62 chains are SampleChains** (sampled roots +
+adjacency, no completeness claim — exactly RZ-62's recorded honesty
+note); the **GraphCell upgrade** (uniform parameterized Krawczyk:
+existence+uniqueness+containment for every tau in the continuation
+interval) is TT-3 implementation scope; ONLY GraphCells participate in
+exhaustive composition. (2) **A2** — partition invariant LeafKind ∈
+{Exclude, Graph, TypedU}, closed cells with explicit boundary ownership
+(an almost-everywhere cover is insufficient). (3) **A3 — the 4D-to-2D
+projection completeness theorem is a NEW separate proof obligation**,
+booked ahead of TT-6's face-arrangement claims. (4) **A4/A5** —
+branch_count = certified real incident germs; unresolved-leaf ownership
+must be globally nonvacuous. (5) TT-3 implementation = the FIVE checker
+interfaces (check_exclude / check_graph / check_join / check_margin /
+check_partition) — logical interfaces over the landed range predicates;
+**TT-2 (running) grows into exactly these**. TT-1B (running) is
+unaffected (SampleChain-level instrumentation stays valid). Citation
+flag: the delivery's A1 arXiv reference is an unresolved placeholder —
+non-blocking (the contract is self-contained), must resolve before a
+packet quotes it.
+
+**RZ-67 ADJUDICATED (diagnosis ACCEPTED; ledger + registry filed).** The
+8 carrier-refused witnesses are the SINGLE-LEAF realize of the
+_sill_cutter trim_prism (engine_cover.py:460-476; via=extrude — the V7
+census's own client_site said so), NOT the sheets pair: an 8-face
+all-Line prism (4 side quads + 4 earclip cap triangles, no nets);
+face_family selects Analytic; the leaf-global analyse_leaf box gate
+(faces.len()==6) refuses all 8. MIXED: faces 0-3 = (a) dispatch defect
+(planar quads, deviation 0, servable by the RZ-49 corner net or the
+PlanarPatch quad branch; the RZ-49 escape never fired because no Spline
+tag); faces 4-7 = (b) honest refusal (non-quad without net; the analytic
+3-point branch is a PARALLELOGRAM chart, its [0.5,0.5] maps to the p1-p2
+edge midpoint — not a triangle chart; needs an authored rational triangle
+net or a certified triangular patch = TT-4/TT-6). **V7-READ CORRECTION
+(fifth-correction discipline): the engine_cover census row's refusal is
+at the extrude admission of the sill leaf, not the sheets boolean** — the
+sheets row itself reads trace-crossed (the worker's fixture probe:
+leaf 0 = 1616 faces, all trace-crossed). BONUS FINDING:
+prism.rs:62-67 ignores trim_curve/trim_net on TrimPrism — the realized
+solid is the chord prism, not the trimmed prism (separate representation
+caveat, not the R2 refusal). NEXT: RZ-68 = the quad-dispatch fix
+(carrier_analytic.rs + contact.rs; regression on the exact _sill_cutter
+node; 6-face Box routing bit-identical; triangles stay the honest
+limit); write set collides with TT-1B's contact.rs — registers READY and
+waits for the slot.
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped

@@ -975,3 +975,158 @@ The TT-2 coverage audit may cite Lemma F3 (conservative multi-pair trace composi
 | F2, census | Extension (accepted) | Make \(N_P\) a checked root-to-event bijection |
 | F3 | Extension (accepted; cross-referenced to RZ-63 at adjudication) | Add Lemma F3 with explicit cross-pair event exhaustiveness and transversality |
 | F3, unresolved regions | Existing theory reconciliation (accepted) | Theorem B is invoked only on the fully resolved arrangement domain |
+
+## TT-3 Addendum - Separator and Join Certificates (adjudicated 2026-10-22)
+
+Delivered against docs/TRACE_TOPOLOGY_TT3_PROBLEM_STATEMENT.md; adjudicated
+ACCEPTED in full, with FIVE BINDING AMENDMENTS (A1-A5) marked below. The
+central architectural ruling: **F1 separators certify ordering and
+disjointness of certified graphs; they cannot certify root-freeness of a
+4D region. Root-free regions require a nonvanishing witness on the
+defining system.** TT-3 therefore needs NO general 4D
+separator-hypersurface engine: direct multidimensional exclusion cells +
+exact Graph cells + join certificates, with F1 demoted to an auxiliary
+graph-order certificate. Three logically distinct certificates:
+
+- Exclude(R): Z ∩ R = ∅ (Nonzero(F,C) per cell: componentwise Bernstein
+  exclusion, interval exclusion, or Krawczyk exclusion - a checked
+  inclusion evaluation establishing 0 ∉ F(C); componentwise Bernstein
+  form: ∃ j, σ: the outward-rounded lower Bernstein bound of σN_j > 0,
+  with certified positive denominator H_j).
+- Graph(B): Z ∩ B = Γ_B (exact local zero-set content of an entire cell).
+- Join(B_i, B_j): Γ_i, Γ_j agree on the overlap.
+
+### T3.1 - Finite-cell composition of multidimensional exclusion (ACCEPTED)
+
+If a finite family of rational cells covers the declared region R and
+every cell carries an accepted Nonzero(F, C_i), then Z ∩ R = ∅ -
+irrespective of cell-boundary dimension, overlap, or continuation
+coordinates. Proof: cover identity + per-cell soundness; no foliation,
+generic-position, or rank hypothesis. Conditional termination: if the
+region's compact closure is disjoint from Z, the exclusion method is
+refinement-complete at nonzeros, and subdivision is fair, a finite
+strictly excluded subcover exists; closures meeting Z need Graph cells or
+stay unresolved. Certificate: ExclusionRegionCertificate (cells, checked
+rational coverage witness, predicate kind + component/sign, denominator
+witness, range witness, certified lower bound, rounding policy, optional
+F1 separator refs for boundary ordering only).
+
+### T3.2 - Exact join of certified trace charts (ACCEPTED, on A1's terms)
+
+Two certified charts with exact Graph certificates agree on a rational
+transition box T, and their union is one regular curve segment with no
+additional branches in the declared join region J - given: (1) both
+charts describe their ENTIRE local zero sets, not isolated sample roots;
+(2) T contains a certified root on a common parameter section; (3) both
+certificates are valid on T with unique graphs (or a certified common
+refinement supplies it); (4) unmatched portions of J carry exclusion or
+Graph coverage; (5) orientations and endpoint incidences agree. Boundary
+variant: a certified unique transversal boundary incidence plus exclusion
+of every unrepresented branch. **An overlap of Krawczyk sample boxes,
+even with matching endpoint footprints, is NOT sufficient** - the
+contract requires uniform branch coverage over the join. Rank witness: a
+certified nonzero 3x3 minor of DF in a suitable chart (finite alternate
+charts named where one choice fails). Certificate:
+TraceJoinCertificate (chain refs, end charts, transition box, chart
+witnesses, common section + unique-root witness, refinement identity,
+rank witness, join-region cover, orientation/incidence, optional boundary
+witness).
+
+### T3.3 - Noncircular margin acquisition (ACCEPTED)
+
+The acceptance condition min over pieces of the two certified lower
+bounds (m - phi_1, phi_2 - m) > 0 is sound and self-contained: the
+bounds are recomputed from the defining certified graphs and the
+candidate separator; no externally supplied delta is ever a proof input.
+Termination under delta > 0 follows F1's argument (midpoint h, uniform
+approximation to delta/4, convergent enclosures, fair enumeration).
+Implicit-graph case: where phi_i is certified only by Krawczyk, the
+checker uses a certified graph-value enclosure or a validated implicit
+side predicate - the scalar equation must come from a VALIDATED REDUCTION
+of the three-equation system; an arbitrary component of F is
+insufficient. No circularity provided the graph identities, the range
+evaluator, and its convergence are established independently of the
+separator being sought. Certificate: CertifiedMarginCertificate
+(graph/carrier identities, chart, partition, rational ordinates,
+denominator witnesses, difference witnesses, per-piece lower bounds,
+global margin, rounding policy). The driver may prioritize candidates
+with approximate floats; approximate values are never proof inputs.
+
+### T3.4 - Zero-margin junction or bounded unresolved region (ACCEPTED)
+
+Exactly one of two outcomes, by an effective bounded decision:
+CertifiedJunction - only via a CHECKED vertex certificate (unique
+junction point; isolation in the candidate-vertex set - NOT necessarily
+isolation in Z; certified finite local decomposition of Z ∩ R into
+exactly the declared incident germs; no additional components; correct
+incidence/orientation/multiplicity) - else TypedU carrying the exact
+enclosure R and no structural claim. A small enclosure, a near-zero
+Jacobian determinant, or two sampled chains that appear to meet is
+insufficient for junction status. An ordinary transverse branch with a
+vertical tangent is a regular Graph leaf under re-charting, not a
+junction. The driver may emit TypedU without proving no certificate
+exists. Downstream: any proof depending on an unresolved leaf refuses.
+
+### The five binding amendments
+
+- **A1 (Graph coverage strengthening).** The landed trace chains certify
+  sampled roots + adjacency; joins and composition require the exact
+  local identity Z ∩ B = Γ_B. Two certificate types, kept distinct:
+  **SampleChain** (certified sampled roots + adjacency, no completeness
+  claim) and **GraphCell** (certified exact zero-set content of the
+  whole cell, e.g. via a uniform parameterized Krawczyk certificate:
+  existence, uniqueness, containment for every tau in the stated
+  continuation interval). ONLY GraphCells participate in exhaustive
+  arrangement composition. Consequence booked: the RZ-62 chains are
+  SampleChains; the GraphCell upgrade is TT-3 implementation scope.
+- **A2 (Global partition invariant).** Every leaf of the finite
+  closed-cell cover carries exactly one LeafKind in {Exclude, Graph,
+  TypedU}; D = ∪ B over the cover; the composition checker reconciles
+  Graph representations where cells meet. Closed cells with explicit
+  boundary ownership or checked overlap identities - an
+  almost-everywhere cover is insufficient (an entire intersection curve
+  could lie on a cell boundary).
+- **A3 (Projection theorem is a separate obligation).** A complete 4D
+  zero-set atlas does not automatically imply a complete embedded 2D face
+  arrangement: projections introduce crossings and overlapping images.
+  The downstream projection theorem must certify that apparent crossings
+  are identified and subdivided, distinguishing genuine incidence from
+  distinct 4D points sharing a face projection. Booked as its own proof
+  obligation ahead of TT-6's face-arrangement claims.
+- **A4 (Junction multiplicity semantics).** branch_count means the number
+  of certified real incident germs; algebraic multiplicity is recorded
+  separately if needed. No checker may infer branch count from a
+  floating-point determinant, a root-multiplicity estimate, or the count
+  of approaching sampled chains.
+- **A5 (Nonvacuous unresolved ownership).** The global cover checker
+  must ensure every point of the domain belongs to at least one
+  classified or unresolved cell - local honest refusal becomes global
+  completeness of the uncertainty accounting.
+
+### Checker interfaces (the five primitives)
+
+check_exclude(cell, NonzeroWitness, RationalSystem); check_graph(cell,
+ParameterizedRootWitness, RationalSystem); check_join(GraphProof,
+GraphProof, JoinWitness); check_margin((GraphProof, GraphProof),
+SeparatorWitness); check_partition(RationalDomain, [CertifiedLeaf],
+[JoinProof]). These are logical interfaces: the existing Bernstein and
+interval routines implement the range predicates; new code validates
+chart identities, overlap coverage, and finite combinatorial
+composition. The search driver may use approximate numerics for
+subdivision/chart/candidate choices; only checked results are proof.
+
+### Adjudication register
+
+| Proposition | Disposition | Essential condition |
+|---|---|---|
+| T3.1 | Accepted with amendment | F1 ordering never substitutes for direct exclusion of F=0 |
+| T3.2 | Accepted with amendment | Joins require uniform exact Graph cells, not overlapping root samples |
+| T3.3 | Accepted | Margins recomputed from validated range predicates; implicit side test only from a validated system reduction |
+| T3.4 | Accepted | Only checked vertex certificates get junction status; everything else stays enclosed and unresolved |
+| A1-A5 | Binding as stated | Recorded above |
+
+Citation note (non-blocking): the delivery's A1 paragraph cites
+"recent work on certified Krawczyk approximations" with an unresolved
+arXiv placeholder; the parameterized-Krawczyk contract is self-contained
+and the propositions do not depend on the citation. It must resolve
+before any packet quotes it.
