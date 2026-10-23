@@ -1,13 +1,48 @@
 # Autobuild loop - STATE
 
-**HANDOFF 2026-10-22 ~23:xx local (main session -> next session). Read this,
+**HANDOFF 2026-10-22 ~late local (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
-HEAD: 54849852 on integration/kernel-bg. Machinery: cargoq UP (server pid
+HEAD: 9852f04e on integration/kernel-bg. Machinery: cargoq UP (server pid
 20072, port 8231); watchdog UP (WMI 9924+9732); operator runner OFF
 (RUNNER_DISABLED present, untouched); heartbeat not restarted;
-MAIN_SESSION_ACTIVE absent. Disk ~21 GB free. **RZ-66 IS LIVE on slot 5
-(pid 33604, base 54849852) — its RESULT is the next adjudication. LEAVE
-THE WORKER ALONE.**
+MAIN_SESSION_ACTIVE absent. Disk ~16-17 GB free (watch it — V7 builds a
+release pyd). All slots FREE/IDLE. **CENSUS V7 IS RUNNING (WMI pid 20344,
+staged script loop/scripts/census_v7_run.ps1, log loop/census_V7_run.log,
+outputs loop/results/CENSUS-V7-*.json) — its RESULTs are the next
+adjudication, every payload triple through census_vocab before
+interpretation. NO slot worker is live.**
+
+**RZ-66 ADJUDICATED ACCEPTED + LANDED (2026-10-22 ~late local).** Worker
+a259b6cb, merge be07f13a, bookkeeping 968e0fff + 9852f04e; attempt 1.
+face_bbox now returns a certified enclosure of the face's carrier image:
+the RationalNet control-net hull (next_down/next_up each bound) UNIONED
+with the exact corner hull — all-Line faces bit-identical, net-less
+non-line faces keep the defensive corner hull with a recorded
+undecidable-enclosure note. Design note (sound, worker's): UNION not
+substitution — a net-only hull REMOVED one pre-existing broadphase pair,
+breaking the pair-set-grows differential; the union keeps the screen
+monotone. **Done-when met: differential run mandatory and done — mono
+pair set 188->192 (+4 unresolved broadphase pairs, 0 removed, no verdict
+class changes; undecidable endpoints 136->152, exactly the new pairs'
+ends); analytic box row witness 0xa05207be412bc275 bit-identical.
+F3 hypothesis 1 (broadphase exclusion certificates) SATISFIED** — the
+TT-2 coverage audit's citation is unblocked. Failing-then-passing proof
+on the two new pins (base 17/2 -> fix 19/0). Orchestrator merged-HEAD
+scoped checks: qcheck exit 0, contact suite 19/19, mono pair 2/2 (176
+trace-crossed unchanged).
+
+**CENSUS V7 LAUNCHED (2026-10-22 ~late local): WHY NOW.** Every landed
+census count to date (V5/V6, and RZ-56/62's mono reads) was
+pair-set-relative to the RZ-63 hole — face_bbox pruned pairs whose curved
+images intersect but whose corner boxes are disjoint. RZ-66 closes that
+hole, so the full matrix re-runs at HEAD 9852f04e: mono, engine_cover,
+hypercar/body, track_rod_left, --realize, 1800s ceiling, release pyd
+built at V7 start. Expect: mono's unresolved-pair count to move (the
+instrument now sees the 4 screened-in pairs); hypercar's counts are the
+first PAIR-SET-SOUND measurement (do not compare against V5/V6 as if
+same-instrument — the pair set changed). Read every payload triple
+through census_vocab; empty/unmapped = instrument defect, interpret
+nothing.
 
 **RZ-62 ADJUDICATED ACCEPTED + LANDED (2026-10-22 ~23:xx local).** Worker
 f42f48fa, merge d9c575b8, bookkeeping 54849852; attempt 1. TT-1 is in:
@@ -52,20 +87,21 @@ skin−cavity boolean's R2-contact classification_parity with 176
 trace-crossed witnesses — the same single mechanism as hypercar and
 engine_cover_sheets.
 
-NEXT (in order): (1) adjudicate RZ-66 when slot 5 FINISHES — its done-when
-(soundness-fix class): face_bbox encloses the RationalNet hull
-(directed-rounded), a DIFFERENTIAL run is mandatory (the pair set grows;
-refusals may change shape on real rows), the analytic row stays
-bit-identical; (2) RZ-60's successor census re-run (the chain-level
-instrument) — or fold it into RZ-66's adjudication; (3) the two DESIGN
-escalations owed (main-session work): R0 common-subexpression elimination
-(RZ-61's load-bearing sill — one LeafSolid referenced twice by the BoolFn)
-and the TT-7 coincidence semantics (RZ-60's shared-region divergence +
-RZ-61's whole-leaf-across-subtrees are siblings — one design covers both);
+NEXT (in order): (1) read CENSUS-V7-*.json when the run completes — every
+payload triple through census_vocab; mono's pair set should now include
+RZ-66's 4 screened-in pairs; hypercar is the first pair-set-sound
+measurement; (2) the two DESIGN escalations owed (main-session work):
+R0 common-subexpression elimination (RZ-61's load-bearing sill — one
+LeafSolid referenced twice by the BoolFn) and the TT-7 coincidence
+semantics (RZ-60's shared-region divergence + RZ-61's
+whole-leaf-across-subtrees are siblings — one design covers both); (3)
+Stage A1 ordering was confirmed by RZ-62's outcome table — the next
+build-spec packet chain follows the build spec matrix from the V7 read;
 (4) open owner decisions: O3 oracle-independence ruling, BO-070
-convert-or-retire (RZ-58 Case 1), TT-7 commissioning.
+convert-or-retire (RZ-58 Case 1), TT-7 commissioning. No READY packets
+remain in the registry — the queue is empty until V7 is read.
 
-BOOKED/READY QUEUE: RZ-66 (DISPATCHED, slot 5 RUNNING); RZ-60's slot
+BOOKED/READY QUEUE: EMPTY (RZ-66 landed; no READY rows). RZ-60's slot
 residue (slot 10 IDLE, changed=3 — the wt holds the amended test; the
 branch has 8fb79bad; safe to reset via run_packet --reset when reusing
 slot 10). EVID-1/2/3 remain long-carried (their anchor checks still fail
