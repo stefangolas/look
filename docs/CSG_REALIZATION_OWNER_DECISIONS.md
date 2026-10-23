@@ -250,3 +250,49 @@ choice; D3 is an asset-disposition choice.
 > (authoring fix + fresh closed fixture dump + recorded mono census re-run);
 > RZ-22d retargets onto the closed fixture; the authoring-time typed refusal
 > for open-section lofts in solid contexts rides RZ-10b's kind set.
+
+## D6 — Oracle-independence ruling (parsimony-spec O3; trace-spec GO-1/OD-1)
+
+> **RESOLVED by the owner 2026-10-22 (in session). Verdict: OPTION B —
+> verified per-module adoption, with a sunset.**
+
+Note on IDs: this is the *parsimony* spec's O3 ("may oracle and production
+share primitives"), gated into the trace-topology build spec as GO-1/OD-1.
+It is NOT the CSG spec's O3 (volume-engine endgame), which was resolved as
+D3 above.
+
+**Ruling.** Production may adopt named oracle-side modules into production
+crates by E0-move + domain proof, module by module, each adoption
+conditioned on its recorded soundness gates. For the trace-topology program
+this names exactly: `atlas/arrangement.rs::build` (projected traces with
+certified tubes → faces + Euler check) and the `trace_tube`/`trace_march`
+machinery. Each is admitted only after (a) GO-2 — the atlas interval NaN
+semantics fix (PZ-73) — lands, and (b) GO-4 — the tube-separation check on
+any polyline-as-exact arrangement path (TQ8) — is present. Blanket
+class-based sharing is NOT approved (Option C declined): E1 merges stay
+within one side of the line.
+
+**Reasoning on record.** The oracle was never a correctness gate (owner
+directive 2026-10-10: no reference kernel and no volume value is ever a
+gate); correctness rests on the self-validating certificate chain. The
+oracle's demonstrated value is diagnostic (prototyping substrate, bring-up
+diffs, V6 cross-engine agreement as recorded evidence), so strict
+independence (Option A) buys diagnostic-grade insurance at ~1.5–2.5k LOC
+and the program's highest-variance component (the graph-atlas leaf
+builder, no in-repo precedent). Full sharing (Option C) would dissolve the
+differential property wholesale; B keeps it for everything not adopted.
+
+**Sunset.** The oracle stays runnable over the same inputs during the
+TT-4/TT-6 bring-up as a fast topology diff (the Euler-check disagreement
+is the cheap debugger). After the trace line's vertical slice holds on the
+real pair, the remaining oracle surface is retired per the D3 precedent
+("deletion after the validation window").
+
+**Consequences booked.** TT-4 re-scopes from full re-implementation
+(~2.5–4k LOC, 3–5 packets) to adoption + adapters (~1–1.5k, 1–2 packets);
+the trace line's remaining critical path is ~3.5–5k LOC over ~4–5 packets
+(TT-3 checker, TT-4 adoption, TT-6 vertical slice, plus TT-2's skeleton).
+Front-loading sequence before the first TT-3/TT-4 packet: GO-2 (PZ-73),
+GO-4 (TQ8 tube-separation), and the PZ-32 plan review of the R2
+reservoir candidates (`kernel/tracer`, `ssi_trace`, `kernel/contact`) —
+gate Z2 forbids silently duplicating them.

@@ -90,6 +90,23 @@ vendored workspace is big, do not use short timeouts on repo-wide fmt);
 qcheck -p truck-shapeops --all-targets exit 0; trace_census unit tests
 5/5; the_recorded_mono_pair tests 2/2 reproducing the RESULT verbatim.
 
+**O3 RESOLVED BY THE OWNER (2026-10-22, in session): OPTION B — verified
+per-module adoption, with a sunset.** Recorded as **D6** in
+docs/CSG_REALIZATION_OWNER_DECISIONS.md (note: this is the PARSIMONY
+spec's O3 / trace-spec GO-1/OD-1, not the CSG spec's O3 — that was D3).
+Production may adopt named oracle modules by E0-move + domain proof,
+per module, conditioned on GO-2 (PZ-73 NaN fix) + GO-4 (TQ8
+tube-separation check); for the trace line that names exactly
+`atlas/arrangement.rs::build` + `trace_tube`/`trace_march`. Option C
+(blanket sharing) declined; Option A declined. Sunset: the oracle stays
+runnable as a bring-up diagnostic through TT-4/TT-6, then retires per
+the D3 precedent. **Consequence: TT-4 re-scopes to adoption + adapters
+(~1-1.5k LOC, 1-2 packets); the trace line's critical path is now
+~3.5-5k LOC over ~4-5 packets; the graph-atlas leaf builder risk is
+DELETED, not estimated.** Front-load before the first TT-3/TT-4 packet:
+GO-2 (PZ-73), GO-4 (TQ8), PZ-32 plan review of kernel/tracer, ssi_trace,
+kernel/contact (gate Z2: never silently duplicate).
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
@@ -109,18 +126,19 @@ skin−cavity boolean's R2-contact classification_parity with 176
 trace-crossed witnesses — the same single mechanism as hypercar and
 engine_cover_sheets.
 
-NEXT (in order): (1) author + dispatch the engine_cover-8 diagnosis
-packet (RZ-67 free; mechanical: face-local read of leaf 0 faces 0-7 —
-family dispatch, refusal site, carrier-refused class vs the RZ-49
-contract); (2) the two DESIGN escalations owed (main-session work):
-R0 common-subexpression elimination (RZ-61's load-bearing sill — one
-LeafSolid referenced twice by the BoolFn) and the TT-7 coincidence
-semantics (RZ-60's shared-region divergence + RZ-61's
-whole-leaf-across-subtrees are siblings — one design covers both); (3)
-Stage A1 ordering was confirmed by RZ-62's outcome table — the next
-build-spec packet chain follows the build spec matrix from the V7 read;
-(4) open owner decisions: O3 oracle-independence ruling, BO-070
-convert-or-retire (RZ-58 Case 1), TT-7 commissioning.
+NEXT (in order): (1) adjudicate RZ-67 (engine_cover-8 diagnosis, RUNNING
+slot 10, pid 23368) when it FINISHES; (2) front-load the D6/Option-B
+preconditions — GO-2 (PZ-73 atlas NaN soundness fix, packet authorable),
+GO-4 (TQ8 tube-separation check), PZ-32 plan review of kernel/tracer,
+ssi_trace, kernel/contact (main-session, read-only) — then author TT-3
+(the F1 separator checker; design-class kernel work, main session) and
+the TT-4 adoption packet; (3) the two DESIGN escalations owed
+(main-session work): R0 common-subexpression elimination (RZ-61's
+load-bearing sill — one LeafSolid referenced twice by the BoolFn) and
+the TT-7 coincidence semantics (RZ-60's shared-region divergence +
+RZ-61's whole-leaf-across-subtrees are siblings — one design covers
+both); (4) remaining open owner decisions: BO-070 convert-or-retire
+(RZ-58 Case 1), TT-7 commissioning. (O3 is RESOLVED — D6.)
 
 BOOKED/READY QUEUE: EMPTY (RZ-66 landed; no READY rows). RZ-60's slot
 residue (slot 10 IDLE, changed=3 — the wt holds the amended test; the
