@@ -107,6 +107,20 @@ DELETED, not estimated.** Front-load before the first TT-3/TT-4 packet:
 GO-2 (PZ-73), GO-4 (TQ8), PZ-32 plan review of kernel/tracer, ssi_trace,
 kernel/contact (gate Z2: never silently duplicate).
 
+**PZ-73 DISPATCHED + TT-3 PROBLEM STATEMENT POSED (2026-10-22, in
+session).** PZ-73 (GO-2: the atlas NaN soundness fix — certified
+whole-interval contract on iv_mul/iv_add/iv_sub at every E1-identical
+atlas copy; E2 finite-input bit-identity; differential + sweep) authored,
+linted clean, registered, DISPATCHED slot 4 (pid 21644, base 0182b12).
+Registry had NO prior PZ- rows — the spec's planned IDs are mintable
+verbatim. **docs/TRACE_TOPOLOGY_TT3_PROBLEM_STATEMENT.md poses TT-3 for
+offline proof development**: four propositions (T3.1 1D-to-4D separator
+composition via foliation or direct multi-D; T3.2 join certificates at
+chain ends; T3.3 certified margin acquisition with the circularity
+question; T3.4 the zero-margin decision procedure — junction vs typed-U),
+each in the TT-0 half-page style, grounded in the banked F1, deliverable
+as the TT-3 Addendum. The external agent's next deliverable is T3.1-T3.4.
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
