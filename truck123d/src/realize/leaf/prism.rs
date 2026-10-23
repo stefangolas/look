@@ -1478,6 +1478,96 @@ mod tests {
         assert_eq!(contains(&spec, [0.0, 0.0, 0.0]), Some(true));
     }
 
+    /// The exact RZ-67 captured `_sill_cutter` trim prism: a three-line profile
+    /// closed by the authored chord, extruded symmetrically. Its 8-face leaf
+    /// has four all-Line side quads (faces 0-3) and four earclip cap triangles
+    /// (faces 4-7), with no authored nets.
+    fn sill_trim_prism() -> SolidSpec {
+        SolidSpec::TrimPrism {
+            profile: vec![
+                ProfileEdge::Line {
+                    a: [-3490.0, 0.0, 324.27528211805554],
+                    b: [-3490.0, 0.0, 90.0],
+                },
+                ProfileEdge::Line {
+                    a: [-3490.0, 0.0, 90.0],
+                    b: [-1650.0, 0.0, 90.0],
+                },
+                ProfileEdge::Line {
+                    a: [-1650.0, 0.0, 90.0],
+                    b: [-1650.0, 0.0, 593.0],
+                },
+            ],
+            amount: 1300.0,
+            both: true,
+            trim_curve: Vec::new(),
+            trim_net: Vec::new(),
+            tolerance: 0.001,
+        }
+    }
+
+    /// RZ-68: the face-local planar dispatch serves the sill leaf's four
+    /// all-Line side quads, while the four non-quad cap triangles keep the
+    /// typed (b) refusal. The carrier-refused count drops 8 -> 4.
+    #[test]
+    fn the_rz67_sill_trim_prism_quads_certify_face_locally() {
+        use crate::csg::{Placement, Recipe};
+        use truck_epistemics::realize::CauseInfo;
+        use truck_shapeops::boolean::contact::nary_contact;
+        use truck_shapeops::boolean::nary::ExhaustivenessTier;
+
+        let recipe = Recipe::Solid(sill_trim_prism());
+        let place: Placement = serde_json::from_value(serde_json::json!({
+            "m": {"rows": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                           [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
+            "det_sign": 1
+        }))
+        .expect("identity placement");
+        let leaf = super::super::build_leaf(&recipe, &place).expect("the sill leaf builds");
+        assert_eq!(leaf.boundary().faces().len(), 8);
+
+        let leaves = std::slice::from_ref(&leaf);
+        let contacts = nary_contact(leaves).expect("the sill leaf reaches R2");
+        let cover = contacts.cover();
+        assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
+        assert_eq!(cover.regular().len(), 4);
+        assert_eq!(cover.excluded().len(), 4);
+        for face in 0..4u32 {
+            assert!(
+                cover
+                    .regular()
+                    .iter()
+                    .any(|cell| cell.leaf() == 0 && cell.face() == face),
+                "side quad face {face} certifies face-locally"
+            );
+        }
+        for face in 4..8u32 {
+            let cell = cover
+                .excluded()
+                .iter()
+                .find(|cell| cell.leaf() == 0 && cell.face() == face)
+                .unwrap_or_else(|| panic!("cap triangle face {face} stays a typed refusal"));
+            let detail = cell.witness().detail();
+            assert!(
+                detail.contains("non-quad"),
+                "cap triangle face {face} keeps the typed non-quad reason: {detail}"
+            );
+        }
+
+        let cause = truck_shapeops::boolean::nsplit::nary_split(leaves, &contacts)
+            .expect_err("the four triangle refusals still leave the cover incomplete");
+        let evidence = cause.evidence();
+        let counts = evidence
+            .causes
+            .iter()
+            .find(|line| line.starts_with("exclusion_counts"))
+            .expect("R3 names the exclusion counts");
+        assert!(
+            counts.contains("carrier-refused=4"),
+            "the quads leave the carrier-refused set: {counts}"
+        );
+    }
+
     #[test]
     fn the_checker_proves_a_clean_prism() {
         use crate::csg::{Placement, Recipe};

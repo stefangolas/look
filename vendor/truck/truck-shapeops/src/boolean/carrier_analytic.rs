@@ -1084,9 +1084,9 @@ fn face_chart(leaf: &LeafSolid, face: FaceRef) -> Result<FaceChart, Cause> {
         .faces()
         .get(index)
         .ok_or_else(|| unsupported("the face index is out of range"))?;
-    match analyse_leaf(boundary)? {
-        LeafModel::Planar => PlanarPatch::from_face(boundary, leaf_face).map(FaceChart::Planar),
-        LeafModel::Revolution(surface) => {
+    match analyse_leaf(boundary) {
+        Ok(LeafModel::Planar) => PlanarPatch::from_face(boundary, leaf_face).map(FaceChart::Planar),
+        Ok(LeafModel::Revolution(surface)) => {
             let curved = leaf_face
                 .carriers()
                 .iter()
@@ -1112,7 +1112,68 @@ fn face_chart(leaf: &LeafSolid, face: FaceRef) -> Result<FaceChart, Cause> {
                 PlanarPatch::from_face(boundary, leaf_face).map(FaceChart::Planar)
             }
         }
+        // RZ-68: the whole-leaf model genuinely needs the whole leaf for pair
+        // inversion and revolution analysis, but a pure-Line face's OWN
+        // representation can still be served face-locally. A certified planar
+        // quad uses the landed PlanarPatch quad branch; a non-quad without an
+        // authored net keeps the RZ-49 typed non-quad refusal.
+        Err(whole_leaf) => {
+            if !boundary
+                .vertices()
+                .iter()
+                .all(|vertex| vertex.iter().all(|value| value.is_finite()))
+            {
+                return Err(whole_leaf);
+            }
+            if !leaf_face
+                .carriers()
+                .iter()
+                .all(|carrier| *carrier == CarrierClass::Line)
+            {
+                return Err(whole_leaf);
+            }
+            if leaf_face.loop_().len() != 4 {
+                return Err(unsupported(
+                    "the seam carries no control net for a non-quad face",
+                ));
+            }
+            if !certified_planar_quad(boundary, leaf_face) {
+                return Err(unsupported(
+                    "the analytic carrier serves only a certified planar all-Line quad face-locally",
+                ));
+            }
+            PlanarPatch::from_face(boundary, leaf_face).map(FaceChart::Planar)
+        }
     }
+}
+
+/// RZ-68: certify that one all-Line quad face is planar from its own loop
+/// vertices. The fourth corner must lie in the plane of the first three within
+/// a relative `1e-9` of the coordinate scale, and the first three must not be
+/// collinear (otherwise the face has no plane and no chart).
+fn certified_planar_quad(boundary: &LeafBoundary, face: &super::LeafFace) -> bool {
+    let loop_ = face.loop_();
+    if loop_.len() != 4 {
+        return false;
+    }
+    let mut points = [[0.0; 3]; 4];
+    for (slot, &index) in loop_.iter().enumerate() {
+        let Some(point) = boundary.vertices().get(index) else {
+            return false;
+        };
+        points[slot] = *point;
+    }
+    let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
+    let magnitude = norm(normal);
+    if !(magnitude > 1.0e-15) {
+        return false;
+    }
+    let deviation = dot(normal, sub(points[3], points[0])).abs() / magnitude;
+    let scale = points
+        .iter()
+        .flat_map(|point| point.iter())
+        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
+    deviation <= 1.0e-9 * scale
 }
 
 fn planar_pair_chart(
