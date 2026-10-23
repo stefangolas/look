@@ -69,6 +69,10 @@ pub mod boolfn;
 // honest `NotBuilt` stubs until Wave 2. These module declarations belong in
 // this file, which the packet write set omitted (the RZ-11 precedent: the map
 // is the packet's own check target).
+/// TT-2: the Gate-1 certificate checker skeleton (theory §14). An independent
+/// recompute over the landed trace chain and the exclusion-cause ledger; it
+/// reads `Contacts` and never changes the pipeline.
+pub mod cert_check;
 /// RZ-23 / R5-select: the ONE n-ary fragment selection rule (T2) and its seam
 /// types (`Fragments`/`Signatures`/`Selected`); also carries the independent
 /// R2–R6 postcondition checkers (G2).
