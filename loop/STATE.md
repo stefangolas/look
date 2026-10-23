@@ -223,6 +223,30 @@ stage 1 cap-triangle nets, sill carrier-refused 4 -> 0; stage 2 the trim
 composition, STOP-allowed). Their RESULTs are the next adjudications.
 Slot 6's outbox shadow (TT-2's RESULT) was pruned at dispatch.
 
+**AUTHORING PASS COMPLETE (2026-10-23 ~02:4x local, main session).**
+(1) **THE DISPATCHER HOLD DEFECT ROOT-CAUSED AND FIXED** (a67544ce): all
+five write-set read sites in dispatch_ready used the legacy `writes` key
+— every modern row carries `write_allow` — so disjointness was a NO-OP
+for the entire RZ/TT/PZ era (the root cause of the RZ-68/TT-1B
+collision; the write_locks table was also declared-but-never-wired).
+`row_writes()` normalizes both keys; watched it fail first (simulated
+RZ-68/TT-1B collision correctly HELD; disjoint + legacy paths pass).
+(2) **TT-4 authored, linted clean, registered READY-HELD** (needs
+TT-3+TQ8): the D6 adoption (arrangement + trace_tube + trace_march
+E0-move into truck-shapeops, adapters over the landed chain types) + the
+A2 partition driver; mono crossed faces subdivide into certified cells;
+projection claims deliberately wait for A3. (3) **A3 POSED**:
+docs/TRACE_TOPOLOGY_A3_PROBLEM_STATEMENT.md — three propositions
+(A3.1 the projection-crossing certificate: genuine incidence vs double
+point vs TypedU; A3.2 injectivity on segments + certified scalar folds
+per F2, overlapping-image resolution; A3.3 the completeness transfer
+theorem — the exact consistency relation between 2D cell signatures and
+the 4D atlas's two-sided incidence data). The external agent's next
+deliverable is A3.1-A3.3; TT-6's face-level claims gate on them.
+Remaining authorable-after-landing: TT-6 (needs TT-4's landed
+interface); the census driver's chain-field upgrade (needs TT-3's
+types). Owner-gated as before: R0-CSE, track_rod SolidSet, TT-7.
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
