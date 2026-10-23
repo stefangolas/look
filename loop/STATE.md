@@ -196,6 +196,33 @@ hand (slot_status RUNNING rows x packet yaml write_allow); the
 dispatcher's live-overlap check cannot be trusted (2026-10-22
 RZ-68/TT-1B contact.rs collision).**
 
+**THE FULL WAVE LANDED + THREE MORE DISPATCHED (2026-10-23 ~02:xx local,
+main session). HEAD: 51a887ca.** PZ-73 (GO-2 CLEARS — the atlas NaN
+soundness fix; E2 pin-tested by to_bits; merge 66d45c53), TT-1B (TT-1
+COMPLETE — restricted-root certificates: 136/276 boundary ends resolved
+on the real mono pair, 49.3% cooperation, rest typed fallbacks; pairing
+644 agreed / 0 DISAGREED; merge 34887470), TT-2 (the Gate-1 checker —
+cert_check.rs, 5 recompute families, 7-case negative suite; merge
+de0ce03f) all adjudicated ACCEPTED attempt 1, committed as delivered
+(all three completed uncommitted — the trap class), merged, booked.
+**RZ-68 LANDED — the RZ-67 sibling site is CLOSED** (merge 3b5fafa2):
+face-local planar dispatch; the sill trim_prism leaves the excluded set
+carrier-refused 8 -> 4, triangles stay typed (b). **Process incident,
+recorded honestly: the RZ-68 worker had COMPLETED (RESULT written, checks
+green) when the write-set-collision intervention killed it; the work
+survived in the worktree, was committed as delivered, and every check
+re-ran green at merged HEAD.** The kill was the orchestrator's (correct
+collision rule, wrong moment — dispatch_ready had put RZ-68 live against
+TT-1B's running contact.rs; the dispatcher's hold defect did the damage).
+**NEWLY DISPATCHED (3 live, base 51a887ca): TT-3** (slot 10, pid 3964 —
+the Addendum implementation: GraphCell uniform parameterized Krawczyk +
+the five checker families + A2 partition checker + negative growth),
+**TQ8** (slot 4, pid 19840 — the GO-4 tube-separation audit/fix on
+arrange_chart), **RZ-69** (slot 6, pid 15720 — TrimPrism fidelity:
+stage 1 cap-triangle nets, sill carrier-refused 4 -> 0; stage 2 the trim
+composition, STOP-allowed). Their RESULTs are the next adjudications.
+Slot 6's outbox shadow (TT-2's RESULT) was pruned at dispatch.
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
