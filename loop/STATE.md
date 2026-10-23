@@ -31,18 +31,40 @@ on the two new pins (base 17/2 -> fix 19/0). Orchestrator merged-HEAD
 scoped checks: qcheck exit 0, contact suite 19/19, mono pair 2/2 (176
 trace-crossed unchanged).
 
-**CENSUS V7 LAUNCHED (2026-10-22 ~late local): WHY NOW.** Every landed
-census count to date (V5/V6, and RZ-56/62's mono reads) was
-pair-set-relative to the RZ-63 hole — face_bbox pruned pairs whose curved
-images intersect but whose corner boxes are disjoint. RZ-66 closes that
-hole, so the full matrix re-runs at HEAD 9852f04e: mono, engine_cover,
-hypercar/body, track_rod_left, --realize, 1800s ceiling, release pyd
-built at V7 start. Expect: mono's unresolved-pair count to move (the
-instrument now sees the 4 screened-in pairs); hypercar's counts are the
-first PAIR-SET-SOUND measurement (do not compare against V5/V6 as if
-same-instrument — the pair set changed). Read every payload triple
-through census_vocab; empty/unmapped = instrument defect, interpret
-nothing.
+**CENSUS V7 READ (2026-10-22 ~late local, head 9852f04e/7c966d91 —
+kernel-identical; pyd built at V7 start). All four rows refused (rc=2 =
+the driver's refused exit); every payload triple mapped by census_vocab
+(rc=0 each); determinism 2x timing-stripped OK on all four rows
+(loop/scratch/v7_read.py).**
+
+- **f1/monocoque**: (classification_parity, R3-split, cover_complete) ->
+  `nsplit.rs::nary_split::incomplete_cover`. **Witness leaves=176, all
+  trace-crossed, carrier-refused=0 — IDENTICAL to V6's read.** RZ-66's 4
+  new broadphase pairs are unresolved pairs, not new exclusions — the
+  row-level effect of the net-hull fix on mono is zero, as the fixture
+  differential predicted. licensed: split stage reached, cover not
+  Complete; the witness list names the excluded cells and their class.
+- **f1/engine_cover**: same triple. **NEW NAMED POPULATION: 8
+  carrier-refused witness faces (leaf 0, faces 0-7), exclusion_counts
+  carrier-refused=8, trace-crossed=0.** V5's 25 carrier-refused were
+  recovered by RZ-49's mixed-leaf dispatch (covers went Complete); these
+  8 are a residual population on the sheets row the instrument had not
+  previously seen with a witness list. Evidence class M (artifact +
+  command). NOT yet diagnosed — no dispatch-defect vs honest-refusal
+  claim is licensed. Candidate next packet: diagnose the 8 (face-local
+  read: which family dispatches, what refuses).
+- **hypercar/body**: same triple. **Witness leaves=1494, all
+  trace-crossed — the first PAIR-SET-SOUND count** (V4/V5's 1430 was
+  relative to the RZ-63 hole). +64 faces vs 1430 = the screened-in
+  pairs surfacing. Do not read 1494 vs 1430 as regression or progress:
+  different (now sound) pair set.
+- **f1/track_rod_left**: (budget, R0-normalize) tree-compiler refusal,
+  empty witnesses, unchanged — no geometry statement licensed.
+
+Consequence: the trace-crossed frontier remains THE mechanism on
+mono/hypercar (one class, now pair-set-sound); engine_cover grows a new
+8-face carrier-refused diagnosis item; track_rod stays design-owned
+(R0/multi-body).
 
 **RZ-62 ADJUDICATED ACCEPTED + LANDED (2026-10-22 ~23:xx local).** Worker
 f42f48fa, merge d9c575b8, bookkeeping 54849852; attempt 1. TT-1 is in:
@@ -87,10 +109,10 @@ skin−cavity boolean's R2-contact classification_parity with 176
 trace-crossed witnesses — the same single mechanism as hypercar and
 engine_cover_sheets.
 
-NEXT (in order): (1) read CENSUS-V7-*.json when the run completes — every
-payload triple through census_vocab; mono's pair set should now include
-RZ-66's 4 screened-in pairs; hypercar is the first pair-set-sound
-measurement; (2) the two DESIGN escalations owed (main-session work):
+NEXT (in order): (1) author + dispatch the engine_cover-8 diagnosis
+packet (RZ-67 free; mechanical: face-local read of leaf 0 faces 0-7 —
+family dispatch, refusal site, carrier-refused class vs the RZ-49
+contract); (2) the two DESIGN escalations owed (main-session work):
 R0 common-subexpression elimination (RZ-61's load-bearing sill — one
 LeafSolid referenced twice by the BoolFn) and the TT-7 coincidence
 semantics (RZ-60's shared-region divergence + RZ-61's
@@ -98,8 +120,7 @@ whole-leaf-across-subtrees are siblings — one design covers both); (3)
 Stage A1 ordering was confirmed by RZ-62's outcome table — the next
 build-spec packet chain follows the build spec matrix from the V7 read;
 (4) open owner decisions: O3 oracle-independence ruling, BO-070
-convert-or-retire (RZ-58 Case 1), TT-7 commissioning. No READY packets
-remain in the registry — the queue is empty until V7 is read.
+convert-or-retire (RZ-58 Case 1), TT-7 commissioning.
 
 BOOKED/READY QUEUE: EMPTY (RZ-66 landed; no READY rows). RZ-60's slot
 residue (slot 10 IDLE, changed=3 — the wt holds the amended test; the
