@@ -256,6 +256,29 @@ impl RationalNet {
             self.loop_uv.clone(),
         )
     }
+
+    /// The outward-rounded axis-aligned hull of the control net. The
+    /// Bernstein convex-hull property encloses the patch image in this hull;
+    /// each bound is widened by one representable step so the result is a
+    /// certified enclosure, never an unrounded float min/max.
+    fn control_net_enclosure(&self) -> Option<[[f64; 3]; 2]> {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for point in &self.points {
+            for ((lo_axis, hi_axis), &coordinate) in
+                lo.iter_mut().zip(hi.iter_mut()).zip(point.iter())
+            {
+                if !coordinate.is_finite() {
+                    return None;
+                }
+                *lo_axis = (*lo_axis).min(coordinate);
+                *hi_axis = (*hi_axis).max(coordinate);
+            }
+        }
+        let lo = lo.map(f64::next_down);
+        let hi = hi.map(f64::next_up);
+        Some([lo, hi])
+    }
 }
 
 /// The number of control points named by a knot vector of `degree`:
@@ -326,6 +349,14 @@ impl LeafFace {
     pub fn is_empty(&self) -> bool {
         self.loop_.is_empty()
     }
+
+    /// Whether every loop edge is a straight line. The corner hull of such a
+    /// face is its exact image.
+    fn is_line_only(&self) -> bool {
+        self.carriers
+            .iter()
+            .all(|carrier| *carrier == CarrierClass::Line)
+    }
 }
 
 /// The certified boundary geometry of one built leaf (R1's authored `K`,
@@ -341,6 +372,11 @@ impl LeafFace {
 pub struct LeafBoundary {
     vertices: Vec<[f64; 3]>,
     faces: Vec<LeafFace>,
+    /// The face-enclosure audit trail: one recorded note for every face whose
+    /// box is only the defensive corner-vertex hull (neither a carried
+    /// rational control net nor an exact all-Line loop), so an undecidable
+    /// enclosure is never silent.
+    enclosure_notes: Vec<String>,
 }
 
 impl LeafBoundary {
@@ -378,6 +414,7 @@ impl LeafBoundary {
         let mut boundary = LeafBoundary {
             vertices,
             faces: Vec::new(),
+            enclosure_notes: Vec::new(),
         };
         for (loop_, carriers, net) in faces {
             if loop_.len() < 3 || carriers.len() != loop_.len() {
@@ -403,6 +440,7 @@ impl LeafBoundary {
         if boundary.faces.is_empty() || !boundary.audit() {
             return None;
         }
+        boundary.enclosure_notes = boundary.record_enclosure_notes();
         Some(boundary)
     }
 
@@ -424,10 +462,39 @@ impl LeafBoundary {
         self.faces.get(index)?.net()
     }
 
+    /// The recorded face-enclosure audit trail. A face with neither a carried
+    /// rational control net nor an exact all-Line loop contributes one
+    /// `undecidable-enclosure` note here: its box is the defensive corner hull
+    /// and is not certified to enclose the carrier image.
+    pub fn enclosure_notes(&self) -> &[String] {
+        &self.enclosure_notes
+    }
+
     /// The inclusive axis-aligned bounding box of one face, for R2's
     /// broadphase. `None` for an out-of-range face index.
+    ///
+    /// A face carrying a [`RationalNet`] returns the union of the exact corner
+    /// hull and the outward-rounded control-net hull (the Bernstein
+    /// convex-hull property encloses the authored patch), so the box only
+    /// grows relative to the corner-only screen. An all-Line face keeps the
+    /// exact corner hull. Any other face falls back to the corner hull and
+    /// records an `undecidable-enclosure` note in [`Self::enclosure_notes`].
     pub fn face_bbox(&self, index: usize) -> Option<[[f64; 3]; 2]> {
         let face = self.faces.get(index)?;
+        let [mut lo, mut hi] = self.corner_hull(face)?;
+        if let Some(net) = face.net.as_ref() {
+            if let Some([net_lo, net_hi]) = net.control_net_enclosure() {
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(net_lo[axis]);
+                    hi[axis] = hi[axis].max(net_hi[axis]);
+                }
+            }
+        }
+        Some([lo, hi])
+    }
+
+    /// The exact min/max hull of the face's authored loop vertices.
+    fn corner_hull(&self, face: &LeafFace) -> Option<[[f64; 3]; 2]> {
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         for &vertex in &face.loop_ {
@@ -440,6 +507,22 @@ impl LeafBoundary {
             }
         }
         Some([lo, hi])
+    }
+
+    /// The defensive enclosure records: every face whose box is only the
+    /// corner-vertex hull because it carries neither a rational net nor an
+    /// exact all-Line loop.
+    fn record_enclosure_notes(&self) -> Vec<String> {
+        self.faces
+            .iter()
+            .enumerate()
+            .filter(|(_, face)| face.net.is_none() && !face.is_line_only())
+            .map(|(index, _)| {
+                format!(
+                    "face {index}: undecidable-enclosure: no rational control net and a non-line carrier; the corner-vertex hull is not certified to enclose the carrier image"
+                )
+            })
+            .collect()
     }
 
     /// The boundary-closure / orientation incidence audit: every undirected
@@ -2170,6 +2253,37 @@ mod tests {
     }
 
     #[test]
+    fn a_non_line_face_without_a_net_records_an_undecidable_enclosure_note() {
+        let plain = valid_boundary();
+        let faces = plain
+            .faces()
+            .iter()
+            .enumerate()
+            .map(|(index, face)| {
+                let mut carriers = face.carriers().to_vec();
+                if index == 0 {
+                    carriers[0] = CarrierClass::Circle;
+                }
+                (face.loop_().to_vec(), carriers)
+            })
+            .collect();
+        let boundary = LeafBoundary::from_parts(plain.vertices().to_vec(), faces)
+            .expect("the tetrahedron still admits a circle-tagged face");
+        let notes = boundary.enclosure_notes();
+        assert_eq!(notes.len(), 1, "one defensive face is recorded: {notes:?}");
+        assert!(
+            notes[0].contains("face 0")
+                && notes[0].contains("undecidable-enclosure")
+                && notes[0].contains("not certified to enclose"),
+            "the defensive fallback is never silent: {notes:?}"
+        );
+        // The defensive box is still the corner hull (the fix does not guess).
+        let [lo, hi] = boundary.face_bbox(0).expect("face 0 has a box");
+        assert_eq!(lo, [0.0, 0.0, 0.0]);
+        assert_eq!(hi, [1.0, 1.0, 0.0]);
+    }
+
+    #[test]
     fn authored_net_audits_degrees_knots_and_loop_mapping() {
         let points = vec![
             [0.0, 0.0, 0.0],
@@ -2713,6 +2827,11 @@ mod seam_tests {
         let selected = nary_select(&f, &fragments, &signatures);
         let realized = nary_assemble(&fragments, &selected).expect("the box assembles");
         assert_eq!(check_realized(&realized), Ok(()));
+        assert_eq!(
+            realized.witness(),
+            0xa052_07be_412b_c275,
+            "the analytic box row is the bit-identical anchor"
+        );
     }
 
     /// R4 refuses typed when a fragment carries no geometry to seed.
