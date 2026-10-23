@@ -35,8 +35,9 @@ use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::{
     not_built, Carrier, CarrierClass, CarrierFamily, CarrierJet, CertifiedTraceChain, ClaimVerdict,
-    FaceIncidencePair, FaceParam, FaceRef, IntersectionCover, LeafSolid, RegularChart,
-    TraceFailure, UniquenessWitness, CARRIER_LINK,
+    FaceIncidencePair, FaceParam, FaceRef, GraphCell, IntersectionCover, LeafSolid,
+    ParameterizedRootWitness, RegularChart, TraceFailure, UniformKrawczykData, UniquenessWitness,
+    CARRIER_LINK,
 };
 
 /// The subdivision depth used to certify the rational denominator's sign.
@@ -901,6 +902,10 @@ fn solve3(matrix: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
 struct VerifiedRoot {
     chart: RegularChart,
     enclosure: [[f64; 2]; 4],
+    fixed: usize,
+    fixed_value: f64,
+    variables: [[f64; 2]; 3],
+    center: [f64; 3],
 }
 
 /// The interval `3 x 4` Jacobian and residual of the pair at one parameter box.
@@ -1016,6 +1021,17 @@ fn scatter_interval(values: [Iv; 3], fixed: usize, fixed_value: f64) -> [Iv; 4] 
         parameters[variables[slot]] = values[slot];
     }
     parameters[fixed] = [fixed_value, fixed_value];
+    parameters
+}
+
+/// Scatters three variable intervals around one fixed parameter interval.
+fn scatter_box(values: [Iv; 3], fixed: usize, fixed_interval: Iv) -> [Iv; 4] {
+    let mut parameters = [[0.0, 0.0]; 4];
+    let variables = variable_indices(fixed);
+    for slot in 0..3 {
+        parameters[variables[slot]] = values[slot];
+    }
+    parameters[fixed] = fixed_interval;
     parameters
 }
 
@@ -1195,6 +1211,10 @@ fn verify_root(
     Some(VerifiedRoot {
         chart,
         enclosure: interval_parameters,
+        fixed,
+        fixed_value,
+        variables: boxes,
+        center: candidate,
     })
 }
 
@@ -1253,6 +1273,133 @@ fn newton_seed(
     }
 }
 
+/// The uniform parameterized Krawczyk certificate of one accepted fixed-`tau`
+/// root over the continuation interval `tau`.
+///
+/// This is the landed fixed-parameter test generalized so its acceptance
+/// conditions hold over the whole continuation interval: the interval Jacobian
+/// is taken over `variables x tau`, the residual is evaluated at the Krawczyk
+/// centre over `tau`, and the defect/image containment uses the same landed
+/// interval arithmetic. No new arithmetic is introduced.
+fn uniform_root(
+    left: &RationalPatch,
+    right: &RationalPatch,
+    verified: &VerifiedRoot,
+    tau: [f64; 2],
+) -> Option<ParameterizedRootWitness> {
+    let fixed = verified.fixed;
+    let variables = variable_indices(fixed);
+    let full = scatter_box(verified.variables, fixed, tau);
+    let (jacobian4, _) = interval_jacobian(left, right, full[0], full[1], full[2], full[3])?;
+    let mut jacobian3 = [[[0.0, 0.0]; 3]; 3];
+    for row in 0..3 {
+        for column in 0..3 {
+            jacobian3[row][column] = jacobian4[row][variables[column]];
+        }
+    }
+    let midpoint = [
+        [
+            iv_center(jacobian3[0][0]),
+            iv_center(jacobian3[0][1]),
+            iv_center(jacobian3[0][2]),
+        ],
+        [
+            iv_center(jacobian3[1][0]),
+            iv_center(jacobian3[1][1]),
+            iv_center(jacobian3[1][2]),
+        ],
+        [
+            iv_center(jacobian3[2][0]),
+            iv_center(jacobian3[2][1]),
+            iv_center(jacobian3[2][2]),
+        ],
+    ];
+    let inverse = invert3(midpoint)?;
+    let defect = krawczyk_defect(inverse, jacobian3);
+    let contraction = contraction_norm(defect);
+    if !(contraction < 1.0) {
+        return None;
+    }
+    // The residual must be at the centre, not over the variable box: the
+    // Krawczyk mean-value form already accounts for the variable offset.
+    let mut center_parameters = [[0.0, 0.0]; 4];
+    for slot in 0..3 {
+        center_parameters[variables[slot]] = [verified.center[slot], verified.center[slot]];
+    }
+    center_parameters[fixed] = tau;
+    let (_, residual4) = interval_jacobian(
+        left,
+        right,
+        center_parameters[0],
+        center_parameters[1],
+        center_parameters[2],
+        center_parameters[3],
+    )?;
+    let residual = residual4;
+    let mut offset = [[0.0, 0.0]; 3];
+    for slot in 0..3 {
+        offset[slot] = iv_sub(
+            verified.variables[slot],
+            [verified.center[slot], verified.center[slot]],
+        );
+    }
+    let correction = mat_vec(defect, offset);
+    let mut image = [[0.0, 0.0]; 3];
+    for row in 0..3 {
+        let mut applied = [0.0, 0.0];
+        for column in 0..3 {
+            let coefficient = [inverse[row][column], inverse[row][column]];
+            applied = iv_add(applied, iv_mul(coefficient, residual[column]));
+        }
+        let start = [verified.center[row], verified.center[row]];
+        image[row] = iv_add(iv_sub(start, applied), correction[row]);
+    }
+    if !(0..3).all(|slot| iv_inside(image[slot], verified.variables[slot])) {
+        return None;
+    }
+    let determinant = det3_interval(jacobian3);
+    if iv_contains_zero(determinant) || !iv_finite(determinant) {
+        return None;
+    }
+    ParameterizedRootWitness::certified(UniformKrawczykData {
+        axis: fixed as u8,
+        interval: tau,
+        variables: verified.variables,
+        center: verified.center,
+        inverse,
+        jacobian: jacobian3,
+        residual,
+        defect,
+        image,
+        contraction,
+        determinant: (determinant[0], determinant[1]),
+    })
+}
+
+/// Attempts the uniform upgrade of one accepted root. The continuation interval
+/// shrinks deterministically until the uniform certificate passes; a root that
+/// cannot be certified at any stated width stays a typed sample chain.
+fn upgrade_cell(
+    left: &RationalPatch,
+    right: &RationalPatch,
+    verified: &VerifiedRoot,
+    chart_index: usize,
+) -> Option<GraphCell> {
+    for radius in [1.0e-5, 1.0e-6, 1.0e-7, 1.0e-8, 1.0e-9, 1.0e-10, 1.0e-12] {
+        let interval = [
+            (verified.fixed_value - radius).max(0.0),
+            (verified.fixed_value + radius).min(1.0),
+        ];
+        if !(interval[0] < interval[1]) {
+            continue;
+        }
+        if let Some(witness) = uniform_root(left, right, verified, interval) {
+            return Some(GraphCell::from_parts(chart_index, witness));
+        }
+    }
+    None
+}
+
 /// Certifies the transverse contact between two seam patches.
 fn certify_intersection(
     left: &RationalPatch,
@@ -1266,7 +1413,7 @@ fn certify_intersection(
     if disjoint {
         return Ok(CertifiedTraceChain::from_charts(Vec::new()));
     }
-    let mut accepted: Vec<(RegularChart, [[f64; 2]; 4])> = Vec::new();
+    let mut accepted: Vec<VerifiedRoot> = Vec::new();
     for fixed in 0..4 {
         for fixed_value in [0.0, 0.25, 0.5, 0.75, 1.0] {
             for seed_u in [0.2, 0.5, 0.8] {
@@ -1280,11 +1427,12 @@ fn certify_intersection(
                         if let Some(verified) =
                             verify_root(left, right, fixed, fixed_value, candidate)
                         {
-                            let duplicate = accepted.iter().any(|(chart, _)| {
-                                chart.existence().center() == verified.chart.existence().center()
+                            let duplicate = accepted.iter().any(|root| {
+                                root.chart.existence().center()
+                                    == verified.chart.existence().center()
                             });
                             if !duplicate {
-                                accepted.push((verified.chart, verified.enclosure));
+                                accepted.push(verified);
                             }
                         }
                     }
@@ -1302,9 +1450,19 @@ fn certify_intersection(
             "no transverse contact could be certified within the search budget",
         ));
     }
-    let (charts, enclosures): (Vec<RegularChart>, Vec<[[f64; 2]; 4]>) =
-        accepted.into_iter().unzip();
-    Ok(CertifiedTraceChain::from_accepted(charts, enclosures))
+    let mut charts = Vec::with_capacity(accepted.len());
+    let mut enclosures = Vec::with_capacity(accepted.len());
+    let mut graphs = Vec::new();
+    for (chart_index, verified) in accepted.into_iter().enumerate() {
+        if let Some(cell) = upgrade_cell(left, right, &verified, chart_index) {
+            graphs.push(cell);
+        }
+        charts.push(verified.chart);
+        enclosures.push(verified.enclosure);
+    }
+    Ok(CertifiedTraceChain::from_accepted_upgraded(
+        charts, enclosures, graphs,
+    ))
 }
 
 /// The B-spline / rational carrier over the RZ-29 seam.
@@ -1616,6 +1774,21 @@ mod tests {
         .expect("the vertical patch admits");
         let charts = certify_intersection(&left, &right).expect("the crossing certifies");
         assert!(!charts.is_empty());
+        let upgraded = charts.graph_cell_count();
+        eprintln!(
+            "TT-3 synthetic crossing: graph_cells={upgraded}/{}",
+            charts.len()
+        );
+        assert!(
+            upgraded > 0,
+            "at least one accepted root upgrades to a uniform GraphCell"
+        );
+        for cell in charts.cells() {
+            crate::boolean::cert_check::check_graph_cell(cell)
+                .expect("the carrier's graph cell satisfies check_graph");
+        }
+        let again = certify_intersection(&left, &right).expect("the crossing certifies again");
+        assert_eq!(charts, again, "two runs carry identical GraphCells (G11)");
     }
 
     #[test]
