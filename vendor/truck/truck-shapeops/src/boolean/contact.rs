@@ -664,7 +664,8 @@ fn boxes_touch(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
 mod tests {
     use super::*;
     use crate::boolean::checks::{check_contacts, check_fragments, ContactError};
-    use crate::boolean::nary::{LeafBoundary, RationalNet};
+    use crate::boolean::nary::carrier_bspline::BSplineCarrier;
+    use crate::boolean::nary::{Carrier, LeafBoundary, RationalNet};
     use crate::boolean::nsplit::nary_split;
 
     fn box_boundary(origin: [f64; 3], spline: bool) -> LeafBoundary {
@@ -837,6 +838,39 @@ mod tests {
         LeafBoundary::from_parts_with_nets(points, faces).expect("a box boundary is closed")
     }
 
+    /// A degree-`(2, 2)` net whose four corner controls are `corners` and whose
+    /// centre control is `centre` (the raised-centre counterexample shape).
+    fn raised_net(corners: [[f64; 3]; 4], centre: [f64; 3]) -> RationalNet {
+        let mid = |a: [f64; 3], b: [f64; 3]| {
+            [
+                0.5 * (a[0] + b[0]),
+                0.5 * (a[1] + b[1]),
+                0.5 * (a[2] + b[2]),
+            ]
+        };
+        let [c0, c1, c2, c3] = corners;
+        RationalNet::from_parts(
+            2,
+            2,
+            bezier_knots(2),
+            bezier_knots(2),
+            vec![
+                c0,
+                mid(c0, c1),
+                c1,
+                mid(c0, c3),
+                centre,
+                mid(c1, c2),
+                c3,
+                mid(c3, c2),
+                c2,
+            ],
+            vec![1.0; 9],
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .expect("a raised unit-weight net admits")
+    }
+
     fn two_loop_net() -> RationalNet {
         let left = circle_factor(0.3, 0.5, 0.08);
         let right = circle_factor(0.7, 0.5, 0.08);
@@ -870,6 +904,93 @@ mod tests {
             "the analytic carrier certifies at least one transverse pair"
         );
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+    }
+
+    /// RZ-66 pin (a): the raised-centre net counterexample. The face's corner
+    /// hull is z = [0, 0] while the evaluated patch centre is z = 0.25; the
+    /// certified face box must contain that image point.
+    #[test]
+    fn a_raised_net_face_box_contains_the_evaluated_patch_centre() {
+        let plain = box_boundary([0.0; 3], false);
+        let face = plain.faces().first().expect("face 0");
+        let corner = |index: usize| plain.vertices()[face.loop_()[index]];
+        let net = raised_net(
+            [corner(0), corner(1), corner(2), corner(3)],
+            [0.5, 0.5, 1.0],
+        );
+        let leaf = LeafSolid::from_boundary(901, box_boundary_with_face_net([0.0; 3], 0, net));
+        let centre = BSplineCarrier
+            .eval(&leaf, FaceRef::new(0, 0), [0.5, 0.5])
+            .expect("the raised net evaluates");
+        assert!(
+            (centre[2] - 0.25).abs() < 1.0e-12,
+            "the raised-centre counterexample evaluates to z = 0.25: {centre:?}"
+        );
+        let [lo, hi] = leaf.boundary().face_bbox(0).expect("face 0 has a box");
+        for axis in 0..3 {
+            assert!(
+                lo[axis] <= centre[axis] && centre[axis] <= hi[axis],
+                "axis {axis}: the box [{}, {}] does not contain the image point {}",
+                lo[axis],
+                hi[axis],
+                centre[axis]
+            );
+        }
+        assert!(hi[2] >= 0.25, "the box reaches the patch centre's z");
+    }
+
+    /// RZ-66 pin (b): two faces whose corner boxes are disjoint (z = 1 versus
+    /// z = 1.25) but whose net image reaches the partner's box must produce a
+    /// broadphase pair.
+    #[test]
+    fn a_net_bulge_admits_a_broadphase_pair_whose_corner_boxes_are_disjoint() {
+        let plain = box_boundary([0.0; 3], false);
+        let top = plain.faces().get(1).expect("top face");
+        let corner = |index: usize| plain.vertices()[top.loop_()[index]];
+        let net = raised_net(
+            [corner(0), corner(1), corner(2), corner(3)],
+            [0.5, 0.5, 2.5],
+        );
+        let left = LeafSolid::from_boundary(911, box_boundary_with_face_net([0.0; 3], 1, net));
+        let right = LeafSolid::from_boundary(912, box_boundary([0.0, 0.0, 1.25], false));
+        let left_corner = plain.face_bbox(1).expect("the top corner box");
+        let right_corner = right
+            .boundary()
+            .face_bbox(0)
+            .expect("the bottom corner box");
+        assert!(
+            !boxes_touch(left_corner, right_corner),
+            "the authored corner boxes are disjoint: {left_corner:?} vs {right_corner:?}"
+        );
+        let contacts = nary_contact(&[left, right]).expect("the bulged pair reaches R2");
+        assert!(
+            contacts.pairs().iter().any(|pair| {
+                pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0)
+            }),
+            "the net image reaches the partner's box, so the pair must be screened in"
+        );
+    }
+
+    /// RZ-66 pin (c): an all-Line face keeps the exact corner hull, bit for bit.
+    #[test]
+    fn an_all_line_face_box_stays_bit_identical() {
+        let boundary = box_boundary([0.0; 3], false);
+        for (index, face) in boundary.faces().iter().enumerate() {
+            let [lo, hi] = boundary.face_bbox(index).expect("face box");
+            let mut corner_lo = [f64::INFINITY; 3];
+            let mut corner_hi = [f64::NEG_INFINITY; 3];
+            for &vertex in face.loop_() {
+                let point = boundary.vertices()[vertex];
+                for axis in 0..3 {
+                    corner_lo[axis] = corner_lo[axis].min(point[axis]);
+                    corner_hi[axis] = corner_hi[axis].max(point[axis]);
+                }
+            }
+            for axis in 0..3 {
+                assert_eq!(lo[axis].to_bits(), corner_lo[axis].to_bits());
+                assert_eq!(hi[axis].to_bits(), corner_hi[axis].to_bits());
+            }
+        }
     }
 
     #[test]
