@@ -176,6 +176,26 @@ node; 6-face Box routing bit-identical; triangles stay the honest
 limit); write set collides with TT-1B's contact.rs — registers READY and
 waits for the slot.
 
+**RZ-68 AUTHORED + REGISTERED READY (held); DISPATCHER HOLD DEFECT
+PAID (2026-10-22 ~23:5x local).** RZ-68 (the RZ-67 sibling fix:
+face-local planar dispatch for all-Line non-box leaves; sill quads
+certify, triangles stay honest (b); box witness bit-identical) authored,
+lint-clean (one forecast WARN — the 8->4 count is RZ-67's measured
+per-face table), registered. **TRAP: dispatch_ready did NOT hold RZ-68
+against TT-1B's RUNNING contact.rs write set** — it dispatched live on
+slot 10 while TT-1B (slot 5) was mid-flight on the same file. The
+orchestrator killed the RZ-68 worker (~15 min loss), and the reset took
+three passes (run_packet --reset RE-DISPATCHES after resetting —
+--reset-only is the reset-only form; the killed worker's opencode child
+survived the parent kill and kept writing events; kill the whole tree
+and confirm via `Get-CimInstance CommandLine match slots.N` before
+trusting a reset). RZ-68 stays READY and dispatches MANUALLY only after
+TT-1B adjudicates. **Interim discipline until the dispatcher is fixed:
+before every dispatch_ready run, cross-check live-slot write sets by
+hand (slot_status RUNNING rows x packet yaml write_allow); the
+dispatcher's live-overlap check cannot be trusted (2026-10-22
+RZ-68/TT-1B contact.rs collision).**
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
