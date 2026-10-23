@@ -352,6 +352,64 @@ impl RationalPatch {
         (value, value_u, value_v, weight, weight_u, weight_v)
     }
 
+    /// The homogeneous numerator coordinates and denominator of the patch at
+    /// one parameter point, when the denominator is certified positive there.
+    /// This is the fixed-point half of the TT-1B restricted-root system.
+    pub(crate) fn homogeneous_at(&self, u: f64, v: f64) -> Option<([f64; 3], f64)> {
+        if !u.is_finite() || !v.is_finite() {
+            return None;
+        }
+        let (value, _, _, weight, _, _) = self.homogeneous(u, v);
+        if !weight.is_finite() || weight <= 0.0 || value.iter().any(|entry| !entry.is_finite()) {
+            return None;
+        }
+        Some((value, weight))
+    }
+
+    /// The homogeneous numerator coordinates and denominator along one boundary
+    /// edge, as Bernstein coefficient sequences in the edge's free parameter.
+    /// `axis` is the fixed face parameter (`0` or `1`); `side` selects its lower
+    /// (`-1`, value `0`) or upper (`+1`, value `1`) boundary. At a boundary the
+    /// fixed parameter's Bernstein basis collapses to one control row, so the
+    /// restricted homogeneous system is exactly that row, never a sample.
+    pub(crate) fn edge_homogeneous(
+        &self,
+        axis: usize,
+        side: i8,
+    ) -> Option<([Vec<f64>; 3], Vec<f64>)> {
+        if axis > 1 || (side != -1 && side != 1) {
+            return None;
+        }
+        let stride = self.degree_u + 1;
+        let indices: Vec<usize> = if axis == 0 {
+            let row = if side < 0 { 0 } else { self.degree_u };
+            (0..=self.degree_v)
+                .map(|column| row + stride * column)
+                .collect()
+        } else {
+            let column = if side < 0 { 0 } else { self.degree_v };
+            (0..=self.degree_u)
+                .map(|row| row + stride * column)
+                .collect()
+        };
+        let count = indices.len();
+        let mut numerator: [Vec<f64>; 3] = [
+            Vec::with_capacity(count),
+            Vec::with_capacity(count),
+            Vec::with_capacity(count),
+        ];
+        let mut denominator = Vec::with_capacity(count);
+        for index in indices {
+            let point = *self.points.get(index)?;
+            let weight = *self.weights.get(index)?;
+            denominator.push(weight);
+            for coordinate in 0..3 {
+                numerator[coordinate].push(weight * point[coordinate]);
+            }
+        }
+        Some((numerator, denominator))
+    }
+
     /// A certified world enclosure of the patch over the parameter box
     /// `[u0, u1] x [v0, v1]`.
     pub fn enclose(&self, u0: f64, u1: f64, v0: f64, v1: f64) -> Result<[[f64; 3]; 2], Cause> {
