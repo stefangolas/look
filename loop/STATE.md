@@ -247,6 +247,20 @@ Remaining authorable-after-landing: TT-6 (needs TT-4's landed
 interface); the census driver's chain-field upgrade (needs TT-3's
 types). Owner-gated as before: R0-CSE, track_rod SolidSet, TT-7.
 
+**OCC WALL BASELINES LAUNCHED (2026-10-23, WMI pid 32532,
+loop/scripts/occ_wall_run.ps1).** The gap: OCCT has correctness records
+only (reference volumes/bbox; V6 cross-engine agreement) — zero wall
+clocks anywhere. The probe runs the four census rows through the door's
+legacy path (LOOK_REALIZE=0, ceiling 1800, 1 run, --skip-build; the pyd
+is never imported) recording occ walls to loop/results/OCC-WALL-*.json.
+Diagnostics only, never a gate; the comparability caveat is recorded:
+OCC produces the full answer while the kernel refuses at R2 — the OCC
+wall is the target line for the kernel's post-TT-6 projected runtime,
+not a performance comparison. Rationale: the "over the hill" assessment
+(R2 completes at ~7% of ceiling, deterministic; policy refusal after)
+needs an external anchor for what full construction costs on this
+machine.
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
