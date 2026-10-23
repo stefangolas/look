@@ -2829,7 +2829,12 @@ fn rat_interval(value: &Rat) -> Interval {
 
 /// The outward-rounded interval difference.
 fn iv_sub(a: Interval, b: Interval) -> Interval {
-    [next_down(a[0] - b[1]), next_up(a[1] - b[0])]
+    let lo = a[0] - b[1];
+    let hi = a[1] - b[0];
+    if !lo.is_finite() || !hi.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    [next_down(lo), next_up(hi)]
 }
 
 /// The exact binomial ratio `C(j, k) / C(n, k)` as an outward interval.

@@ -63,7 +63,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::atlas::chart_inclusion::{ContactBox, ContactSystem, Interval};
-use crate::atlas::contract::{interval_add, interval_width, next_down, next_up};
+use crate::atlas::contract::{interval_width, next_down, next_up};
 use crate::atlas::coverage::JunctionBox;
 use crate::atlas::margin::{ContactJacobian as RankJacobian, RankMargin, certify_rank_margin};
 use crate::atlas::refusal::AtlasRefusal;
@@ -658,17 +658,30 @@ fn midpoint(a: Interval) -> f64 {
 
 /// The outward-rounded interval sum.
 fn iv_add(a: Interval, b: Interval) -> Interval {
-    interval_add(a, b)
+    let lo = a[0] + b[0];
+    let hi = a[1] + b[1];
+    if !lo.is_finite() || !hi.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    [next_down(lo), next_up(hi)]
 }
 
 /// The outward-rounded interval difference `a - b`.
 fn iv_sub(a: Interval, b: Interval) -> Interval {
-    [next_down(a[0] - b[1]), next_up(a[1] - b[0])]
+    let lo = a[0] - b[1];
+    let hi = a[1] - b[0];
+    if !lo.is_finite() || !hi.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    [next_down(lo), next_up(hi)]
 }
 
 /// The outward-rounded interval product `a * b`.
 fn iv_mul(a: Interval, b: Interval) -> Interval {
     let products = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+    if products.iter().any(|product| !product.is_finite()) {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
     let lo = products.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = products.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     [next_down(lo), next_up(hi)]
@@ -691,5 +704,83 @@ fn scale_interval(a: Interval, selector: f64) -> Interval {
         [next_down(a[0] * selector), next_up(a[1] * selector)]
     } else {
         [next_down(a[1] * selector), next_up(a[0] * selector)]
+    }
+}
+
+#[cfg(test)]
+mod interval_semantics_tests {
+    use super::{iv_add, iv_mul, iv_sub, next_down, next_up};
+
+    const WHOLE: [u64; 2] = [f64::NEG_INFINITY.to_bits(), f64::INFINITY.to_bits()];
+
+    fn bits(interval: [f64; 2]) -> [u64; 2] {
+        interval.map(f64::to_bits)
+    }
+
+    #[test]
+    fn iv_mul_non_finite_corner_is_whole_interval() {
+        assert_eq!(
+            bits(iv_mul([0.0, 0.0], [f64::NEG_INFINITY, f64::INFINITY])),
+            WHOLE
+        );
+        assert_eq!(
+            bits(iv_mul([f64::NEG_INFINITY, f64::INFINITY], [0.0, 0.0])),
+            WHOLE
+        );
+    }
+
+    #[test]
+    fn iv_sub_non_finite_corner_is_whole_interval() {
+        assert_eq!(
+            bits(iv_sub(
+                [f64::INFINITY, f64::INFINITY],
+                [f64::INFINITY, f64::INFINITY]
+            )),
+            WHOLE
+        );
+        assert_eq!(
+            bits(iv_sub(
+                [f64::NEG_INFINITY, f64::INFINITY],
+                [f64::NEG_INFINITY, f64::INFINITY]
+            )),
+            WHOLE
+        );
+    }
+
+    #[test]
+    fn iv_add_non_finite_corner_is_whole_interval() {
+        assert_eq!(
+            bits(iv_add(
+                [f64::INFINITY, f64::INFINITY],
+                [f64::NEG_INFINITY, f64::NEG_INFINITY]
+            )),
+            WHOLE
+        );
+    }
+
+    #[test]
+    fn iv_mul_finite_bounds_are_bit_identical_to_old_body() {
+        let a = [-2.5, 3.25];
+        let b = [-1.5, 4.0];
+        let products = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+        let lo = products.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = products.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert_eq!(bits(iv_mul(a, b)), bits([next_down(lo), next_up(hi)]));
+    }
+
+    #[test]
+    fn iv_sub_finite_bounds_are_bit_identical_to_old_body() {
+        let a = [-2.5, 3.25];
+        let b = [-1.5, 4.0];
+        let old = [next_down(a[0] - b[1]), next_up(a[1] - b[0])];
+        assert_eq!(bits(iv_sub(a, b)), bits(old));
+    }
+
+    #[test]
+    fn iv_add_finite_bounds_are_bit_identical_to_old_body() {
+        let a = [-2.5, 3.25];
+        let b = [-1.5, 4.0];
+        let old = [next_down(a[0] + b[0]), next_up(a[1] + b[1])];
+        assert_eq!(bits(iv_add(a, b)), bits(old));
     }
 }
