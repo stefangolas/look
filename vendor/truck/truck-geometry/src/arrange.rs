@@ -2709,6 +2709,21 @@ pub struct ChartArrangement {
     pub arrangement: Arrangement,
 }
 
+// TQ8 audit (GO-4): no tube-separation or crossing-box-uniqueness admission
+// exists here or anywhere on this path. `ChartCurve` carries only the certified
+// polyline `vertices` and its `closed` flag; its certificate margin is
+// `Margin::UNBOUNDED` (`ChartCurve::try_new`), and `arrange_chart` flattens each
+// chart curve to zero-width `Curve::Line` segments before handing the profile
+// to `arrange`. `arrange` checks only the dyadic lattice, chain closure, and
+// same-chain interior self-crossings; inter-curve crossings are split, not
+// required to be unique. `chart_crossings` returns crossing points and
+// parameters, never a certified box, and `arrange_chart` does not call it.
+// Thus no certified tubes and no certified crossing boxes reach this layer, so
+// the sufficient condition (pairwise disjoint tubes outside certified crossing
+// boxes, exactly one polyline crossing per box) cannot be checked here (TQ8
+// outcome row 4). The atlas adoption needs a tube-carrying
+// `ChartCurve`/`arrange_chart` interface (a certified tube width per true-curve
+// sample plus certified crossing boxes) before TT-4.
 /// Builds the certified `(s, v)` chart arrangement over a sweep face's chart
 /// boundary: analytic profile curves (`Curve::Line`/`Curve::Circle`) plus
 /// certified chart curves (`BIE-005-ARRANGE`). Each chart curve is flattened
