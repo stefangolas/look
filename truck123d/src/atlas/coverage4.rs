@@ -1430,7 +1430,12 @@ fn uf_union(parent: &mut [usize], a: usize, b: usize) {
 // ---------------------------------------------------------------------------
 
 fn iv_sub(a: Interval, b: Interval) -> Interval {
-    [next_down(a[0] - b[1]), next_up(a[1] - b[0])]
+    let lo = a[0] - b[1];
+    let hi = a[1] - b[0];
+    if !lo.is_finite() || !hi.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    [next_down(lo), next_up(hi)]
 }
 
 fn iv_neg(a: Interval) -> Interval {

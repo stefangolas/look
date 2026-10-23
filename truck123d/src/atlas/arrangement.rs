@@ -2381,15 +2381,28 @@ fn iv(value: f64) -> [f64; 2] {
 }
 
 fn iv_add(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
-    [next_down(a[0] + b[0]), next_up(a[1] + b[1])]
+    let low = a[0] + b[0];
+    let high = a[1] + b[1];
+    if !low.is_finite() || !high.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    [next_down(low), next_up(high)]
 }
 
 fn iv_sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
-    [next_down(a[0] - b[1]), next_up(a[1] - b[0])]
+    let low = a[0] - b[1];
+    let high = a[1] - b[0];
+    if !low.is_finite() || !high.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    [next_down(low), next_up(high)]
 }
 
 fn iv_mul(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     let products = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+    if products.iter().any(|product| !product.is_finite()) {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
     let low = products.iter().copied().fold(f64::INFINITY, f64::min);
     let high = products.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     [next_down(low), next_up(high)]

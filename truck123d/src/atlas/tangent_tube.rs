@@ -73,15 +73,28 @@ fn deg(x: f64) -> Interval {
 }
 
 fn iv_add(a: Interval, b: Interval) -> Interval {
-    [next_down(a[0] + b[0]), next_up(a[1] + b[1])]
+    let lo = a[0] + b[0];
+    let hi = a[1] + b[1];
+    if !lo.is_finite() || !hi.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    [next_down(lo), next_up(hi)]
 }
 
 fn iv_sub(a: Interval, b: Interval) -> Interval {
-    [next_down(a[0] - b[1]), next_up(a[1] - b[0])]
+    let lo = a[0] - b[1];
+    let hi = a[1] - b[0];
+    if !lo.is_finite() || !hi.is_finite() {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
+    [next_down(lo), next_up(hi)]
 }
 
 fn iv_mul(a: Interval, b: Interval) -> Interval {
     let products = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+    if products.iter().any(|product| !product.is_finite()) {
+        return [f64::NEG_INFINITY, f64::INFINITY];
+    }
     let lo = products.iter().copied().fold(f64::INFINITY, f64::min);
     let hi = products.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     [next_down(lo), next_up(hi)]
