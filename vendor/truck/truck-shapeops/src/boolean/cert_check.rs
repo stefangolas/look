@@ -55,7 +55,10 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use super::nary::{CertifiedTraceChain, Contacts, PairOutcome};
+use super::nary::{
+    CertifiedTraceChain, ChainCell, Contacts, GraphCell, LeafKind, PairOutcome,
+    ParameterizedRootWitness,
+};
 
 /// The guard width of the landed trace-chain adjacency contract, mirrored from
 /// `nary.rs`'s `TRACE_ADJACENCY_GUARD`. Two consecutive accepted boxes are
@@ -75,16 +78,33 @@ pub enum CertFamily {
     Maximality,
     /// The exclusion-cause records parse and their counts sum to the total.
     ExclusionCauses,
+    /// The nonvanishing exclusion witness has a strictly positive recompute.
+    Exclude,
+    /// The uniform parameterized-root witness certifies a graph cell.
+    Graph,
+    /// Two graph proofs join through a transition box and common root.
+    Join,
+    /// A separator's signed difference lower bounds are strictly positive.
+    Margin,
+    /// Every partition leaf has one kind and the closed cover has no boundary
+    /// gap.
+    Partition,
 }
 
 impl CertFamily {
-    /// Every family in stable reporting order.
-    pub const ALL: [Self; 5] = [
+    /// Every family in stable reporting order (TT-2's five first, then TT-3's
+    /// five).
+    pub const ALL: [Self; 10] = [
         Self::Adjacency,
         Self::EnclosureSanity,
         Self::FootprintConsistency,
         Self::Maximality,
         Self::ExclusionCauses,
+        Self::Exclude,
+        Self::Graph,
+        Self::Join,
+        Self::Margin,
+        Self::Partition,
     ];
 
     /// The stable family label.
@@ -95,6 +115,11 @@ impl CertFamily {
             Self::FootprintConsistency => "footprint-consistency",
             Self::Maximality => "maximality",
             Self::ExclusionCauses => "exclusion-causes",
+            Self::Exclude => "exclude",
+            Self::Graph => "graph",
+            Self::Join => "join",
+            Self::Margin => "margin",
+            Self::Partition => "partition",
         }
     }
 }
@@ -927,6 +952,1033 @@ fn check_cause_ledger(ledger: &CauseLedger, audit: &mut Audit) {
     });
 }
 
+// ---------------------------------------------------------------------------
+// TT-3: the five Addendum checker families.
+// ---------------------------------------------------------------------------
+
+/// The arithmetic form of a nonvanishing witness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NonzeroKind {
+    /// Componentwise Bernstein exclusion with a certified positive denominator.
+    Bernstein,
+    /// A plain interval (or Krawczyk) exclusion bound.
+    Interval,
+}
+
+/// A nonvanishing witness over a rational cell. The checker recomputes the
+/// lower bound from the component intervals and the certified denominator and
+/// requires it to be strictly positive and equal to the stored bound.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NonzeroWitness {
+    kind: NonzeroKind,
+    cell: [[f64; 2]; 4],
+    components: Vec<(f64, f64)>,
+    denominator_lower: f64,
+    sign: i8,
+    lower_bound: f64,
+}
+
+impl NonzeroWitness {
+    /// The producer-only constructor. It checks structure, not the claim: the
+    /// checker owns the recompute.
+    #[doc(hidden)]
+    pub fn from_parts(
+        kind: NonzeroKind,
+        cell: [[f64; 2]; 4],
+        components: Vec<(f64, f64)>,
+        denominator_lower: f64,
+        sign: i8,
+        lower_bound: f64,
+    ) -> Option<Self> {
+        if !box_ordered(cell)
+            || components
+                .iter()
+                .any(|&(lo, hi)| !lo.is_finite() || !hi.is_finite() || lo > hi)
+            || !denominator_lower.is_finite()
+            || denominator_lower <= 0.0
+            || !(sign == -1 || sign == 1)
+            || !lower_bound.is_finite()
+        {
+            return None;
+        }
+        Some(Self {
+            kind,
+            cell,
+            components,
+            denominator_lower,
+            sign,
+            lower_bound,
+        })
+    }
+
+    /// The arithmetic form.
+    pub const fn kind(&self) -> NonzeroKind {
+        self.kind
+    }
+
+    /// The rational parameter cell.
+    pub const fn cell(&self) -> [[f64; 2]; 4] {
+        self.cell
+    }
+
+    /// The component intervals of the defining numerator.
+    pub fn components(&self) -> &[(f64, f64)] {
+        &self.components
+    }
+
+    /// The certified positive denominator lower bound.
+    pub const fn denominator_lower(&self) -> f64 {
+        self.denominator_lower
+    }
+
+    /// The certified sign.
+    pub const fn sign(&self) -> i8 {
+        self.sign
+    }
+
+    /// The recorded lower bound the checker must reproduce.
+    pub const fn lower_bound(&self) -> f64 {
+        self.lower_bound
+    }
+}
+
+/// One graph proof: a [`GraphCell`] plus the chart data a join needs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphProof {
+    cell: GraphCell,
+    projection: u8,
+    incidences: Vec<(u8, i8)>,
+}
+
+impl GraphProof {
+    /// The producer-only constructor. The projection is a world axis and every
+    /// incidence is a valid face axis/side pair.
+    #[doc(hidden)]
+    pub fn from_parts(cell: GraphCell, projection: u8, incidences: Vec<(u8, i8)>) -> Option<Self> {
+        if projection < 3
+            && incidences
+                .iter()
+                .all(|&(axis, side)| axis < 3 && (side == -1 || side == 1))
+        {
+            Some(Self {
+                cell,
+                projection,
+                incidences,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The exact graph cell.
+    pub const fn cell(&self) -> &GraphCell {
+        &self.cell
+    }
+
+    /// The transverse projection axis.
+    pub const fn projection(&self) -> u8 {
+        self.projection
+    }
+
+    /// The chart's boundary incidences.
+    pub fn incidences(&self) -> &[(u8, i8)] {
+        &self.incidences
+    }
+}
+
+/// One join witness over two graph proofs: the transition box, the
+/// common-section root, the rank minor, orientation/incidence and join-region
+/// coverage.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JoinWitness {
+    first: GraphProof,
+    second: GraphProof,
+    transition_box: [[f64; 2]; 4],
+    common_root: ParameterizedRootWitness,
+    rank_minor: [[f64; 3]; 3],
+    rank_interval: (f64, f64),
+    orientation: i8,
+    join_region: Vec<[[f64; 2]; 4]>,
+}
+
+impl JoinWitness {
+    /// The producer-only constructor. Structural validation only; the checker
+    /// recomputes the join conditions.
+    #[doc(hidden)]
+    pub fn from_parts(
+        first: GraphProof,
+        second: GraphProof,
+        transition_box: [[f64; 2]; 4],
+        common_root: ParameterizedRootWitness,
+        rank_minor: [[f64; 3]; 3],
+        rank_interval: (f64, f64),
+        orientation: i8,
+        join_region: Vec<[[f64; 2]; 4]>,
+    ) -> Option<Self> {
+        if !box_ordered(transition_box)
+            || !rank_interval.0.is_finite()
+            || !rank_interval.1.is_finite()
+            || !(orientation == -1 || orientation == 1)
+            || join_region.is_empty()
+            || join_region.iter().any(|&box_| !box_ordered(box_))
+        {
+            return None;
+        }
+        Some(Self {
+            first,
+            second,
+            transition_box,
+            common_root,
+            rank_minor,
+            rank_interval,
+            orientation,
+            join_region,
+        })
+    }
+
+    /// The first graph proof.
+    pub const fn first(&self) -> &GraphProof {
+        &self.first
+    }
+
+    /// The second graph proof.
+    pub const fn second(&self) -> &GraphProof {
+        &self.second
+    }
+
+    /// The transition box `(u, v, s, t)`.
+    pub const fn transition_box(&self) -> [[f64; 2]; 4] {
+        self.transition_box
+    }
+
+    /// The common-section root witness.
+    pub const fn common_root(&self) -> &ParameterizedRootWitness {
+        &self.common_root
+    }
+
+    /// The rank witness minor.
+    pub const fn rank_minor(&self) -> [[f64; 3]; 3] {
+        self.rank_minor
+    }
+
+    /// The certified nonzero determinant interval of the rank minor.
+    pub const fn rank_interval(&self) -> (f64, f64) {
+        self.rank_interval
+    }
+
+    /// The orientation sign.
+    pub const fn orientation(&self) -> i8 {
+        self.orientation
+    }
+
+    /// The join-region coverage pieces.
+    pub fn join_region(&self) -> &[[[f64; 2]; 4]] {
+        &self.join_region
+    }
+}
+
+/// One separator piece: both signed difference intervals and their recorded
+/// lower bounds. No external delta enters the checker.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarginPiece {
+    first_difference: (f64, f64),
+    second_difference: (f64, f64),
+    first_lower: f64,
+    second_lower: f64,
+}
+
+impl MarginPiece {
+    /// The producer-only constructor.
+    #[doc(hidden)]
+    pub fn from_parts(
+        first_difference: (f64, f64),
+        second_difference: (f64, f64),
+        first_lower: f64,
+        second_lower: f64,
+    ) -> Self {
+        Self {
+            first_difference,
+            second_difference,
+            first_lower,
+            second_lower,
+        }
+    }
+
+    /// The signed difference interval on the first side.
+    pub const fn first_difference(&self) -> (f64, f64) {
+        self.first_difference
+    }
+
+    /// The signed difference interval on the second side.
+    pub const fn second_difference(&self) -> (f64, f64) {
+        self.second_difference
+    }
+
+    /// The recorded first lower bound.
+    pub const fn first_lower(&self) -> f64 {
+        self.first_lower
+    }
+
+    /// The recorded second lower bound.
+    pub const fn second_lower(&self) -> f64 {
+        self.second_lower
+    }
+}
+
+/// A separator witness over two graph proofs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeparatorWitness {
+    first: GraphProof,
+    second: GraphProof,
+    pieces: Vec<MarginPiece>,
+}
+
+impl SeparatorWitness {
+    /// The producer-only constructor.
+    #[doc(hidden)]
+    pub fn from_parts(
+        first: GraphProof,
+        second: GraphProof,
+        pieces: Vec<MarginPiece>,
+    ) -> Option<Self> {
+        if pieces.is_empty() {
+            return None;
+        }
+        Some(Self {
+            first,
+            second,
+            pieces,
+        })
+    }
+
+    /// The first graph proof.
+    pub const fn first(&self) -> &GraphProof {
+        &self.first
+    }
+
+    /// The second graph proof.
+    pub const fn second(&self) -> &GraphProof {
+        &self.second
+    }
+
+    /// The separator pieces.
+    pub fn pieces(&self) -> &[MarginPiece] {
+        &self.pieces
+    }
+}
+
+/// One partition leaf: exactly one kind, its closed cell, and its boundary
+/// ownership/overlap record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartitionLeaf {
+    kind: LeafKind,
+    cell: [[f64; 2]; 4],
+    classified: bool,
+    boundary_owner: bool,
+    overlaps: Vec<usize>,
+}
+
+impl PartitionLeaf {
+    /// The producer-only constructor.
+    #[doc(hidden)]
+    pub fn from_parts(
+        kind: LeafKind,
+        cell: [[f64; 2]; 4],
+        classified: bool,
+        boundary_owner: bool,
+        overlaps: Vec<usize>,
+    ) -> Self {
+        Self {
+            kind,
+            cell,
+            classified,
+            boundary_owner,
+            overlaps,
+        }
+    }
+
+    /// The leaf kind (A2).
+    pub const fn kind(&self) -> LeafKind {
+        self.kind
+    }
+
+    /// The closed cell.
+    pub const fn cell(&self) -> [[f64; 2]; 4] {
+        self.cell
+    }
+
+    /// Whether the emitter claims this leaf as classified.
+    pub const fn classified(&self) -> bool {
+        self.classified
+    }
+
+    /// Whether the leaf explicitly owns its boundary.
+    pub const fn boundary_owner(&self) -> bool {
+        self.boundary_owner
+    }
+
+    /// The checked overlap identities.
+    pub fn overlaps(&self) -> &[usize] {
+        &self.overlaps
+    }
+}
+
+/// The partition witness A2/A5 requires: a closed-cell cover of the domain by
+/// leaves carrying exactly one `LeafKind`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartitionWitness {
+    domain: [[f64; 2]; 4],
+    leaves: Vec<PartitionLeaf>,
+}
+
+impl PartitionWitness {
+    /// The producer-only constructor.
+    #[doc(hidden)]
+    pub fn from_parts(domain: [[f64; 2]; 4], leaves: Vec<PartitionLeaf>) -> Option<Self> {
+        if !box_ordered(domain) || leaves.is_empty() {
+            return None;
+        }
+        Some(Self { domain, leaves })
+    }
+
+    /// The closed domain box.
+    pub const fn domain(&self) -> [[f64; 2]; 4] {
+        self.domain
+    }
+
+    /// The partition leaves.
+    pub fn leaves(&self) -> &[PartitionLeaf] {
+        &self.leaves
+    }
+}
+
+type Iv = [f64; 2];
+
+fn iv_add(a: Iv, b: Iv) -> Iv {
+    [(a[0] + b[0]).next_down(), (a[1] + b[1]).next_up()]
+}
+
+fn iv_sub(a: Iv, b: Iv) -> Iv {
+    [(a[0] - b[1]).next_down(), (a[1] - b[0]).next_up()]
+}
+
+fn iv_mul(a: Iv, b: Iv) -> Iv {
+    let products = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]];
+    let lo = products.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = products.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    [lo.next_down(), hi.next_up()]
+}
+
+fn iv_sup(a: Iv) -> f64 {
+    a[0].abs().max(a[1].abs())
+}
+
+fn iv_inside(inner: Iv, outer: Iv) -> bool {
+    inner[0] > outer[0] && inner[1] < outer[1]
+}
+
+fn interval_ordered(interval: (f64, f64)) -> bool {
+    interval.0.is_finite() && interval.1.is_finite() && interval.0 <= interval.1
+}
+
+fn interval_ordered_iv(interval: Iv) -> bool {
+    interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
+}
+
+fn box_ordered(box_: [[f64; 2]; 4]) -> bool {
+    box_.iter().copied().all(interval_ordered_iv)
+}
+
+fn units_box(box_: [[f64; 2]; 4]) -> bool {
+    box_.iter()
+        .all(|interval| interval_ordered_iv(*interval) && interval[0] >= 0.0 && interval[1] <= 1.0)
+}
+
+fn box_inside(inner: [[f64; 2]; 4], outer: [[f64; 2]; 4]) -> bool {
+    (0..4).all(|axis| inner[axis][0] >= outer[axis][0] && inner[axis][1] <= outer[axis][1])
+}
+
+fn boxes_overlap(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
+    (0..4).all(|axis| left[axis][0] <= right[axis][1] && right[axis][0] <= left[axis][1])
+}
+
+fn approx_eq(left: f64, right: f64) -> bool {
+    (left - right).abs() <= 1.0e-9 * (1.0 + left.abs().max(right.abs()))
+}
+
+fn strictly_one_signed(interval: (f64, f64)) -> bool {
+    let (lo, hi) = interval;
+    lo.is_finite() && hi.is_finite() && ((lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0))
+}
+
+fn det3(matrix: [[f64; 3]; 3]) -> f64 {
+    matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
+        - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
+        + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0])
+}
+
+fn det3_interval(matrix: [[Iv; 3]; 3]) -> Iv {
+    let a = iv_mul(
+        matrix[0][0],
+        iv_sub(
+            iv_mul(matrix[1][1], matrix[2][2]),
+            iv_mul(matrix[1][2], matrix[2][1]),
+        ),
+    );
+    let b = iv_mul(
+        matrix[0][1],
+        iv_sub(
+            iv_mul(matrix[1][0], matrix[2][2]),
+            iv_mul(matrix[1][2], matrix[2][0]),
+        ),
+    );
+    let c = iv_mul(
+        matrix[0][2],
+        iv_sub(
+            iv_mul(matrix[1][0], matrix[2][1]),
+            iv_mul(matrix[1][1], matrix[2][0]),
+        ),
+    );
+    iv_add(iv_sub(a, b), c)
+}
+
+fn defect_from(inverse: [[f64; 3]; 3], jacobian: [[[f64; 2]; 3]; 3]) -> [[[f64; 2]; 3]; 3] {
+    let mut defect = [[[0.0, 0.0]; 3]; 3];
+    for row in 0..3 {
+        for column in 0..3 {
+            let mut sum = [0.0, 0.0];
+            for k in 0..3 {
+                sum = iv_add(
+                    sum,
+                    iv_mul([inverse[row][k], inverse[row][k]], jacobian[k][column]),
+                );
+            }
+            let identity = if row == column { 1.0 } else { 0.0 };
+            defect[row][column] = iv_sub([identity, identity], sum);
+        }
+    }
+    defect
+}
+
+fn contraction_of(defect: [[[f64; 2]; 3]; 3]) -> f64 {
+    let mut norm: f64 = 0.0;
+    for row in 0..3 {
+        let mut sum = 0.0;
+        for column in 0..3 {
+            sum += iv_sup(defect[row][column]);
+        }
+        norm = norm.max(sum);
+    }
+    norm
+}
+
+fn image_from(witness: &ParameterizedRootWitness, defect: [[[f64; 2]; 3]; 3]) -> [[f64; 2]; 3] {
+    let mut image = [[0.0, 0.0]; 3];
+    let inverse = witness.inverse();
+    let residual = witness.residual();
+    let center = witness.center();
+    let variables = witness.variables();
+    for row in 0..3 {
+        let mut applied = [0.0, 0.0];
+        for column in 0..3 {
+            applied = iv_add(
+                applied,
+                iv_mul(
+                    [inverse[row][column], inverse[row][column]],
+                    residual[column],
+                ),
+            );
+        }
+        let mut correction = [0.0, 0.0];
+        for column in 0..3 {
+            let offset = iv_sub(variables[column], [center[column], center[column]]);
+            correction = iv_add(correction, iv_mul(defect[row][column], offset));
+        }
+        let start = [center[row], center[row]];
+        image[row] = iv_add(iv_sub(start, applied), correction);
+    }
+    image
+}
+
+fn witness_box(witness: &ParameterizedRootWitness) -> [[f64; 2]; 4] {
+    let mut box_ = [[0.0, 0.0]; 4];
+    let axis = witness.continuation_axis() as usize;
+    let mut slot = 0;
+    for index in 0..4usize {
+        if index == axis {
+            box_[index] = witness.continuation_interval();
+        } else if let Some(variable) = witness.variables().get(slot) {
+            box_[index] = *variable;
+            slot += 1;
+        }
+    }
+    box_
+}
+
+fn family_failure(family: CertFamily, source: &CertFailure, context: &str) -> CertFailure {
+    CertFailure::new(
+        family,
+        source.pair_index(),
+        source.link_index(),
+        format!("{context}: {}", source.detail()),
+    )
+}
+
+/// A nonvanishing-witness recompute: componentwise sign exclusion against a
+/// certified positive denominator, with a strictly positive lower bound.
+pub fn check_exclude(witness: &NonzeroWitness) -> Result<f64, CertFailure> {
+    let reject = |detail: String| Err(CertFailure::new(CertFamily::Exclude, None, None, detail));
+    if !box_ordered(witness.cell()) {
+        return reject("the rational cell is not a finite ordered box".to_string());
+    }
+    if witness.denominator_lower() <= 0.0 || !witness.denominator_lower().is_finite() {
+        return reject("the denominator lower bound is not strictly positive".to_string());
+    }
+    if witness.components().is_empty() {
+        return reject("the nonvanishing witness has no component".to_string());
+    }
+    let mut margin = f64::INFINITY;
+    for (index, &(lo, hi)) in witness.components().iter().enumerate() {
+        if !interval_ordered((lo, hi)) {
+            return reject(format!(
+                "component {index} is not a finite ordered interval"
+            ));
+        }
+        let component_margin = if witness.sign() > 0 { lo } else { -hi };
+        if !(component_margin > 0.0) || !component_margin.is_finite() {
+            return reject(format!(
+                "component {index} does not certify the recorded sign"
+            ));
+        }
+        margin = margin.min(component_margin);
+    }
+    let lower = match witness.kind() {
+        NonzeroKind::Bernstein => margin / witness.denominator_lower(),
+        NonzeroKind::Interval => margin,
+    };
+    if !(lower > 0.0) || !lower.is_finite() {
+        return reject("the recomputed exclusion lower bound is not strictly positive".to_string());
+    }
+    if !approx_eq(lower, witness.lower_bound()) {
+        return reject(format!(
+            "the stored lower bound {} disagrees with the recompute {lower}",
+            witness.lower_bound()
+        ));
+    }
+    Ok(lower)
+}
+
+/// The A1 checker: a graph cell's uniform parameterized Krawczyk conditions are
+/// recomputed from its stored data. A sample chain presented as a graph cell is
+/// rejected by type, never reinterpreted.
+pub fn check_graph_cell(cell: &ChainCell) -> Result<(), CertFailure> {
+    let graph = match cell {
+        ChainCell::Sample(sample) => {
+            return Err(CertFailure::new(
+                CertFamily::Graph,
+                None,
+                None,
+                format!(
+                    "chart {} is a SampleChain (sampled root + adjacency, no completeness); it is not a GraphCell (A1)",
+                    sample.chart_index()
+                ),
+            ))
+        }
+        ChainCell::Graph(graph) => graph,
+    };
+    check_graph_witness(graph.witness())
+}
+
+fn check_graph_witness(witness: &ParameterizedRootWitness) -> Result<(), CertFailure> {
+    let reject = |detail: String| Err(CertFailure::new(CertFamily::Graph, None, None, detail));
+    if witness.continuation_axis() >= 4 {
+        return reject("the continuation axis is outside 0..4".to_string());
+    }
+    let tau = witness.continuation_interval();
+    if !interval_ordered_iv(tau) || tau[0] < 0.0 || tau[1] > 1.0 || tau[0] >= tau[1] {
+        return reject(
+            "the continuation interval is not a non-degenerate unit interval".to_string(),
+        );
+    }
+    if !witness
+        .variables()
+        .iter()
+        .copied()
+        .all(|interval| interval_ordered_iv(interval) && interval[0] >= 0.0 && interval[1] <= 1.0)
+    {
+        return reject("the variable boxes are not finite ordered unit intervals".to_string());
+    }
+    if witness
+        .center()
+        .iter()
+        .zip(witness.variables().iter())
+        .any(|(&value, box_)| !value.is_finite() || value < box_[0] || value > box_[1])
+    {
+        return reject("the Krawczyk centre is outside the variable box".to_string());
+    }
+    let defect = defect_from(witness.inverse(), *witness.jacobian());
+    let contraction = contraction_of(defect);
+    if !(contraction < 1.0) || !approx_eq(contraction, witness.contraction()) {
+        return reject(format!(
+            "the uniform contraction {contraction} does not reproduce the stored {}",
+            witness.contraction()
+        ));
+    }
+    let image = image_from(witness, defect);
+    for (slot, variable) in witness.variables().iter().enumerate() {
+        let Some(computed) = image.get(slot) else {
+            return reject("the Krawczyk image is incomplete".to_string());
+        };
+        if !iv_inside(*computed, *variable) {
+            return reject(format!(
+                "the Krawczyk image on variable {slot} is not strictly inside the box"
+            ));
+        }
+    }
+    let determinant = det3_interval(*witness.jacobian());
+    if !strictly_one_signed((determinant[0], determinant[1]))
+        || !strictly_one_signed(witness.determinant())
+    {
+        return reject("the transversality determinant does not strictly exclude zero".to_string());
+    }
+    Ok(())
+}
+
+/// The graph proof checker (the chart plus its uniform witness).
+pub fn check_graph(proof: &GraphProof) -> Result<(), CertFailure> {
+    check_graph_cell(&ChainCell::Graph(proof.cell().clone()))
+}
+
+/// The join checker over two graph proofs and a join witness.
+pub fn check_join(join: &JoinWitness) -> Result<(), CertFailure> {
+    if let Err(failure) = check_graph(join.first()) {
+        return Err(family_failure(
+            CertFamily::Join,
+            &failure,
+            "the first graph proof is rejected",
+        ));
+    }
+    if let Err(failure) = check_graph(join.second()) {
+        return Err(family_failure(
+            CertFamily::Join,
+            &failure,
+            "the second graph proof is rejected",
+        ));
+    }
+    if let Err(failure) = check_graph_witness(join.common_root()) {
+        return Err(family_failure(
+            CertFamily::Join,
+            &failure,
+            "the common-section root witness is rejected",
+        ));
+    }
+    let transition = join.transition_box();
+    if !box_ordered(transition) || !units_box(transition) {
+        return Err(CertFailure::new(
+            CertFamily::Join,
+            None,
+            None,
+            "the transition box is not a finite ordered unit box",
+        ));
+    }
+    let root_box = witness_box(join.common_root());
+    if !box_inside(root_box, transition) {
+        return Err(CertFailure::new(
+            CertFamily::Join,
+            None,
+            None,
+            "the transition box lacks the common-section root",
+        ));
+    }
+    if !boxes_overlap(root_box, join.first().cell().chart_box())
+        || !boxes_overlap(root_box, join.second().cell().chart_box())
+    {
+        return Err(CertFailure::new(
+            CertFamily::Join,
+            None,
+            None,
+            "the common-section root is not chart-compatible with both graph proofs",
+        ));
+    }
+    let determinant = det3(join.rank_minor());
+    let rank = join.rank_interval();
+    if !strictly_one_signed(rank)
+        || determinant < rank.0
+        || determinant > rank.1
+        || !(determinant != 0.0)
+    {
+        return Err(CertFailure::new(
+            CertFamily::Join,
+            None,
+            None,
+            "the stored rank witness does not certify a nonzero 3x3 minor",
+        ));
+    }
+    let first_incidences = join.first().incidences();
+    let second_incidences = join.second().incidences();
+    let mut shared_orientation = 1i8;
+    for &(axis, side) in first_incidences {
+        if let Some(&(_, other)) = second_incidences.iter().find(|&&(other, _)| other == axis) {
+            shared_orientation *= side * other;
+        }
+    }
+    if join.orientation() != shared_orientation {
+        return Err(CertFailure::new(
+            CertFamily::Join,
+            None,
+            None,
+            "the orientation/incidence witness does not agree with the shared incidences",
+        ));
+    }
+    if join
+        .join_region()
+        .iter()
+        .any(|&piece| !box_inside(piece, transition))
+    {
+        return Err(CertFailure::new(
+            CertFamily::Join,
+            None,
+            None,
+            "a join-region piece lies outside the transition box",
+        ));
+    }
+    if cover_gap(transition, join.join_region()).is_some() {
+        return Err(CertFailure::new(
+            CertFamily::Join,
+            None,
+            None,
+            "the join-region pieces do not cover the transition box",
+        ));
+    }
+    Ok(())
+}
+
+/// The separator/margin checker: both signed difference lower bounds are
+/// recomputed per piece and must be strictly positive (T3.3). There is no
+/// external delta input.
+pub fn check_margin(separator: &SeparatorWitness) -> Result<(), CertFailure> {
+    if let Err(failure) = check_graph(separator.first()) {
+        return Err(family_failure(
+            CertFamily::Margin,
+            &failure,
+            "the first graph proof is rejected",
+        ));
+    }
+    if let Err(failure) = check_graph(separator.second()) {
+        return Err(family_failure(
+            CertFamily::Margin,
+            &failure,
+            "the second graph proof is rejected",
+        ));
+    }
+    for (index, piece) in separator.pieces().iter().enumerate() {
+        let first = piece.first_difference();
+        let second = piece.second_difference();
+        if !interval_ordered(first) || !interval_ordered(second) {
+            return Err(CertFailure::new(
+                CertFamily::Margin,
+                None,
+                None,
+                format!("margin piece {index} is not a finite ordered interval"),
+            ));
+        }
+        let first_lower = first.0;
+        let second_lower = second.0;
+        if !(first_lower > 0.0) || !(second_lower > 0.0) {
+            return Err(CertFailure::new(
+                CertFamily::Margin,
+                None,
+                None,
+                format!("margin piece {index} has a non-positive signed difference bound"),
+            ));
+        }
+        if !approx_eq(first_lower, piece.first_lower())
+            || !approx_eq(second_lower, piece.second_lower())
+        {
+            return Err(CertFailure::new(
+                CertFamily::Margin,
+                None,
+                None,
+                format!(
+                    "margin piece {index} stores a lower bound that disagrees with the recompute"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The A2/A5 partition checker: exactly one leaf kind, a closed-cell cover (no
+/// almost-everywhere gap), explicit boundary ownership or checked overlap
+/// identities, and nonvacuous unresolved ownership.
+pub fn check_partition(partition: &PartitionWitness) -> Result<(), CertFailure> {
+    let domain = partition.domain();
+    let leaves = partition.leaves();
+    if !box_ordered(domain) {
+        return Err(CertFailure::new(
+            CertFamily::Partition,
+            None,
+            None,
+            "the partition domain is not a finite ordered box",
+        ));
+    }
+    let mut cells = Vec::with_capacity(leaves.len());
+    for (index, leaf) in leaves.iter().enumerate() {
+        if !box_ordered(leaf.cell()) || !box_inside(leaf.cell(), domain) {
+            return Err(CertFailure::new(
+                CertFamily::Partition,
+                None,
+                None,
+                format!("partition leaf {index} is not a closed cell inside the domain"),
+            ));
+        }
+        if leaf.classified() != (leaf.kind() != LeafKind::TypedU) {
+            return Err(CertFailure::new(
+                CertFamily::Partition,
+                None,
+                None,
+                format!(
+                    "partition leaf {index} carries kind {} with a contradictory classification flag (A2)",
+                    leaf.kind().label()
+                ),
+            ));
+        }
+        for &other in leaf.overlaps() {
+            let Some(neighbor) = leaves.get(other) else {
+                return Err(CertFailure::new(
+                    CertFamily::Partition,
+                    None,
+                    None,
+                    format!("partition leaf {index} names a dangling overlap {other}"),
+                ));
+            };
+            if other == index || !neighbor.overlaps().contains(&index) {
+                return Err(CertFailure::new(
+                    CertFamily::Partition,
+                    None,
+                    None,
+                    format!(
+                        "partition leaf {index} has an unchecked overlap identity with {other}"
+                    ),
+                ));
+            }
+            if !boxes_overlap(leaf.cell(), neighbor.cell()) {
+                return Err(CertFailure::new(
+                    CertFamily::Partition,
+                    None,
+                    None,
+                    format!("partition leaf {index} claims an overlap with disjoint leaf {other}"),
+                ));
+            }
+        }
+        cells.push(leaf.cell());
+    }
+    if cover_gap(domain, &cells).is_some() {
+        return Err(CertFailure::new(
+            CertFamily::Partition,
+            None,
+            None,
+            "the partition cover has a boundary gap; an almost-everywhere cover is rejected (A2)",
+        ));
+    }
+    for (index, leaf) in leaves.iter().enumerate() {
+        for axis in 0..4 {
+            for (side, sign) in [(0usize, -1i8), (1usize, 1i8)] {
+                let value = leaf.cell()[axis][side];
+                let on_domain = if sign < 0 {
+                    value <= domain[axis][0]
+                } else {
+                    value >= domain[axis][1]
+                };
+                if on_domain {
+                    continue;
+                }
+                let overlap_owns = leaf.overlaps().iter().any(|&other| {
+                    leaves.get(other).is_some_and(|neighbor| {
+                        let neighbor_value = neighbor.cell()[axis][side];
+                        (neighbor_value - value).abs() <= 0.0 && neighbor.boundary_owner()
+                    })
+                });
+                if !leaf.boundary_owner() && !overlap_owns {
+                    return Err(CertFailure::new(
+                        CertFamily::Partition,
+                        None,
+                        None,
+                        format!(
+                            "partition leaf {index} has an unowned interior boundary on axis {axis}"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The first uncovered midpoint of `domain` by the closed `boxes`, if any. The
+/// elementary-cell walk is coordinate-compressed in four dimensions, so it is
+/// exact for the finite stored boxes (no sampling tolerance).
+fn cover_gap(domain: [[f64; 2]; 4], boxes: &[[[f64; 2]; 4]]) -> Option<[f64; 4]> {
+    let mut coords: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for axis in 0..4 {
+        coords[axis].push(domain[axis][0]);
+        coords[axis].push(domain[axis][1]);
+    }
+    for box_ in boxes {
+        for axis in 0..4 {
+            let lo = box_[axis][0].max(domain[axis][0]);
+            let hi = box_[axis][1].min(domain[axis][1]);
+            if lo < hi {
+                coords[axis].push(lo);
+                coords[axis].push(hi);
+            }
+        }
+    }
+    for axis in 0..4 {
+        coords[axis].sort_by(|left, right| left.total_cmp(right));
+        coords[axis].dedup();
+        if coords[axis].len() < 2 {
+            return Some([
+                domain[axis][0],
+                domain[axis][0],
+                domain[axis][0],
+                domain[axis][0],
+            ]);
+        }
+    }
+    let lengths = [
+        coords[0].len() - 1,
+        coords[1].len() - 1,
+        coords[2].len() - 1,
+        coords[3].len() - 1,
+    ];
+    for i0 in 0..lengths[0] {
+        for i1 in 0..lengths[1] {
+            for i2 in 0..lengths[2] {
+                for i3 in 0..lengths[3] {
+                    let indices = [i0, i1, i2, i3];
+                    let mut midpoint = [0.0; 4];
+                    for axis in 0..4 {
+                        let index = indices[axis];
+                        let lo = coords[axis][index];
+                        let hi = coords[axis][index + 1];
+                        midpoint[axis] = 0.5 * (lo + hi);
+                    }
+                    let covered = boxes.iter().any(|box_| {
+                        (0..4).all(|axis| {
+                            box_[axis][0] <= midpoint[axis] && midpoint[axis] <= box_[axis][1]
+                        })
+                    });
+                    if !covered {
+                        return Some(midpoint);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -939,7 +1991,8 @@ mod tests {
     use super::*;
     use crate::boolean::nary::{
         BoundaryIncidence, ExcludedLeaf, ExhaustivenessTier, FacePairContact, FaceRef,
-        IntersectionCover, RegularChart, SingularLeaf, TraceFailure, UniquenessWitness,
+        IntersectionCover, RegularChart, SampleChain, SingularLeaf, TraceFailure,
+        UniformKrawczykData, UniquenessWitness,
     };
 
     fn witness() -> UniquenessWitness {
@@ -1195,5 +2248,181 @@ mod tests {
         );
         let audit = audit_chain(&chain_view);
         assert!(has_failure(&audit, CertFamily::Maximality));
+    }
+
+    fn graph_witness(axis: u8) -> ParameterizedRootWitness {
+        let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let mut jacobian = [[[0.0, 0.0]; 3]; 3];
+        for row in 0..3 {
+            for column in 0..3 {
+                jacobian[row][column] = if row == column {
+                    [1.0, 1.0]
+                } else {
+                    [0.0, 0.0]
+                };
+            }
+        }
+        ParameterizedRootWitness::certified(UniformKrawczykData {
+            axis,
+            interval: [0.0, 0.25],
+            variables: [[0.0, 1.0]; 3],
+            center: [0.5; 3],
+            inverse: identity,
+            jacobian,
+            residual: [[0.0, 0.0]; 3],
+            defect: [[[0.0, 0.0]; 3]; 3],
+            image: [[0.5, 0.5]; 3],
+            contraction: 0.0,
+            determinant: (1.0, 1.0),
+        })
+        .expect("the uniform witness is well formed")
+    }
+
+    fn graph_cell() -> GraphCell {
+        GraphCell::from_parts(0, graph_witness(0))
+    }
+
+    fn graph_proof() -> GraphProof {
+        GraphProof::from_parts(graph_cell(), 0, vec![(0, -1)]).expect("the proof admits")
+    }
+
+    #[test]
+    fn a_nonzero_witness_is_recomputed_and_a_tampered_bound_is_rejected() {
+        let witness = NonzeroWitness::from_parts(
+            NonzeroKind::Bernstein,
+            box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
+            vec![(0.2, 0.4), (0.3, 0.5)],
+            2.0,
+            1,
+            0.1,
+        )
+        .expect("the exclusion witness admits");
+        assert_eq!(
+            check_exclude(&witness).expect("the lower bound recomputes"),
+            0.1
+        );
+
+        let tampered = NonzeroWitness::from_parts(
+            NonzeroKind::Bernstein,
+            box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
+            vec![(0.2, 0.4), (0.3, 0.5)],
+            2.0,
+            1,
+            0.9,
+        )
+        .expect("the malformed claim still has structure");
+        let failure = check_exclude(&tampered).expect_err("a disagreeing bound is rejected");
+        assert_eq!(failure.family(), CertFamily::Exclude);
+        assert!(failure.detail().contains("disagrees"));
+    }
+
+    #[test]
+    fn check_graph_accepts_a_uniform_cell_and_rejects_a_sample_chain_masquerade() {
+        assert!(check_graph(&graph_proof()).is_ok());
+        let sample = ChainCell::Sample(SampleChain::new(0));
+        let failure = check_graph_cell(&sample).expect_err("a SampleChain is not a GraphCell (A1)");
+        assert_eq!(failure.family(), CertFamily::Graph);
+        assert!(failure.detail().contains("SampleChain"));
+    }
+
+    #[test]
+    fn a_join_without_the_common_section_root_is_rejected() {
+        let root = graph_witness(0);
+        let first = graph_proof();
+        let second = graph_proof();
+        let transition = witness_box(&root);
+        let rank = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        let join = JoinWitness::from_parts(
+            first.clone(),
+            second.clone(),
+            transition,
+            root.clone(),
+            rank,
+            (1.0, 1.0),
+            1,
+            vec![transition],
+        )
+        .expect("the join witness admits");
+        assert!(check_join(&join).is_ok());
+
+        let mut shifted = transition;
+        shifted[0] = [0.5, 0.75];
+        let broken = JoinWitness::from_parts(
+            first,
+            second,
+            shifted,
+            root,
+            rank,
+            (1.0, 1.0),
+            1,
+            vec![shifted],
+        )
+        .expect("the structurally valid join admits");
+        let failure =
+            check_join(&broken).expect_err("a transition box without the root is rejected");
+        assert_eq!(failure.family(), CertFamily::Join);
+        assert!(failure.detail().contains("common-section root"));
+    }
+
+    #[test]
+    fn a_margin_whose_stored_bound_disagrees_is_rejected() {
+        let piece = MarginPiece::from_parts((0.2, 0.4), (0.3, 0.5), 0.2, 0.3);
+        let separator = SeparatorWitness::from_parts(graph_proof(), graph_proof(), vec![piece])
+            .expect("the separator admits");
+        assert!(check_margin(&separator).is_ok());
+
+        let tampered = MarginPiece::from_parts((0.2, 0.4), (0.3, 0.5), 0.9, 0.3);
+        let separator = SeparatorWitness::from_parts(graph_proof(), graph_proof(), vec![tampered])
+            .expect("the structurally valid separator admits");
+        let failure = check_margin(&separator).expect_err("a disagreeing margin is rejected");
+        assert_eq!(failure.family(), CertFamily::Margin);
+        assert!(failure.detail().contains("disagrees"));
+    }
+
+    fn partition_leaf(kind: LeafKind, lo: f64, hi: f64) -> PartitionLeaf {
+        PartitionLeaf::from_parts(
+            kind,
+            box_([lo, hi], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
+            kind != LeafKind::TypedU,
+            true,
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn a_partition_with_a_boundary_gap_is_rejected() {
+        let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
+        let closed = PartitionWitness::from_parts(
+            domain,
+            vec![
+                partition_leaf(LeafKind::Graph, 0.0, 0.5),
+                partition_leaf(LeafKind::Exclude, 0.5, 1.0),
+            ],
+        )
+        .expect("the closed cover admits");
+        assert!(check_partition(&closed).is_ok());
+
+        let gapped = PartitionWitness::from_parts(
+            domain,
+            vec![
+                partition_leaf(LeafKind::Graph, 0.0, 0.4),
+                partition_leaf(LeafKind::Exclude, 0.6, 1.0),
+            ],
+        )
+        .expect("the structurally valid cover admits");
+        let failure = check_partition(&gapped).expect_err("an almost-everywhere cover is rejected");
+        assert_eq!(failure.family(), CertFamily::Partition);
+        assert!(failure.detail().contains("boundary gap"));
+    }
+
+    #[test]
+    fn a_typed_u_leaf_used_as_classified_is_rejected() {
+        let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
+        let leaf = PartitionLeaf::from_parts(LeafKind::TypedU, domain, true, true, Vec::new());
+        let partition = PartitionWitness::from_parts(domain, vec![leaf])
+            .expect("the structurally valid partition admits");
+        let failure = check_partition(&partition).expect_err("a TypedU leaf cannot be classified");
+        assert_eq!(failure.family(), CertFamily::Partition);
+        assert!(failure.detail().contains("typed-u"));
     }
 }

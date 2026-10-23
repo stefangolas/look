@@ -169,7 +169,17 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     };
     let cover =
         IntersectionCover::from_parts_with_singular(regular, excluded, singular, incidence, tier);
-    Ok(Contacts::from_parts(pairs, cover))
+    let contacts = Contacts::from_parts(pairs, cover);
+    // TT-3's real-fixture observable: the landed RZ-62 charts are SampleChains;
+    // the uniform parameterized certificate upgrades the ones it can prove and
+    // leaves the residual typed.
+    eprintln!(
+        "TT-3 census: graph_cells={} sample_chains={} total={}",
+        contacts.graph_cell_count(),
+        contacts.sample_chain_count(),
+        contacts.graph_cell_count() + contacts.sample_chain_count()
+    );
+    Ok(contacts)
 }
 
 /// The outcome of certifying one authored face as a cover cell.
@@ -1041,6 +1051,12 @@ mod tests {
                 "a carried-net pair must carry a typed outcome: {:?}",
                 pair.outcome()
             );
+            if let Some(chain) = pair.outcome().chain() {
+                for cell in chain.cells() {
+                    crate::boolean::cert_check::check_graph_cell(cell)
+                        .expect("a landed graph cell satisfies check_graph");
+                }
+            }
         }
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
     }

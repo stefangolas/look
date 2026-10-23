@@ -1027,6 +1027,327 @@ fn guard_boxes_overlap(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
     })
 }
 
+/// The leaf kind A2 requires of every partition cell. A leaf carries exactly
+/// one kind: an exclusion cell, an exact graph cell, or a typed unresolved cell
+/// (a [`SampleChain`] that did not upgrade).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LeafKind {
+    /// The cell is excluded by a nonvanishing witness.
+    Exclude,
+    /// The cell is an exact [`GraphCell`].
+    Graph,
+    /// The cell is typed but unresolved (A1's [`SampleChain`]).
+    TypedU,
+}
+
+impl LeafKind {
+    /// The stable label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Exclude => "exclude",
+            Self::Graph => "graph",
+            Self::TypedU => "typed-u",
+        }
+    }
+}
+
+/// The stored data of one uniform parameterized Krawczyk witness. The producer
+/// (the B-spline carrier) computes every field with the landed interval
+/// substrate; the checker recomputes the acceptance conditions from these
+/// fields alone (TT-3).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UniformKrawczykData {
+    /// The continuation parameter index in `0..4` (the axis held fixed by the
+    /// landed per-sample system).
+    pub axis: u8,
+    /// The continuation interval `[tau_lo, tau_hi]` over which the certificate
+    /// holds uniformly. It is non-degenerate: a fixed-parameter sample is not a
+    /// uniform witness.
+    pub interval: [f64; 2],
+    /// The three variable-parameter boxes, in the order of the parameters other
+    /// than `axis`.
+    pub variables: [[f64; 2]; 3],
+    /// The Krawczyk centre in the three variable parameters.
+    pub center: [f64; 3],
+    /// The approximate inverse of the variable Jacobian at the centre.
+    pub inverse: [[f64; 3]; 3],
+    /// The interval variable Jacobian over `variables x interval`.
+    pub jacobian: [[[f64; 2]; 3]; 3],
+    /// The interval residual at the centre over the continuation interval.
+    pub residual: [[f64; 2]; 3],
+    /// The interval Krawczyk defect `I - inverse * jacobian`.
+    pub defect: [[[f64; 2]; 3]; 3],
+    /// The interval Krawczyk image over `variables x interval`.
+    pub image: [[f64; 2]; 3],
+    /// The stored contraction norm of `defect`.
+    pub contraction: f64,
+    /// The interval determinant of the variable Jacobian (the transversality
+    /// minor).
+    pub determinant: (f64, f64),
+}
+
+/// The uniform parameterized-root witness of one [`GraphCell`]: existence,
+/// uniqueness and containment for every value of the continuation parameter
+/// `tau` in [`Self::continuation_interval`].
+///
+/// A chart that cannot be upgraded to this witness stays a [`SampleChain`]; it
+/// is typed, never guessed (A1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParameterizedRootWitness {
+    axis: u8,
+    interval: [f64; 2],
+    variables: [[f64; 2]; 3],
+    center: [f64; 3],
+    inverse: [[f64; 3]; 3],
+    jacobian: [[[f64; 2]; 3]; 3],
+    residual: [[f64; 2]; 3],
+    defect: [[[f64; 2]; 3]; 3],
+    image: [[f64; 2]; 3],
+    contraction: f64,
+    determinant: (f64, f64),
+}
+
+impl ParameterizedRootWitness {
+    /// The producer-only constructor. Returns `None` unless the continuation
+    /// interval is non-degenerate and every stored interval is finite, ordered
+    /// and contained in the unit parameter domain, the contraction is strictly
+    /// below one, the determinant strictly excludes zero and the image lies
+    /// strictly inside the variable box.
+    #[doc(hidden)]
+    pub fn certified(data: UniformKrawczykData) -> Option<Self> {
+        if data.axis >= 4
+            || !unit_interval(data.interval)
+            || data.interval[0] >= data.interval[1]
+            || !data.variables.iter().copied().all(unit_interval)
+            || !data
+                .center
+                .iter()
+                .zip(data.variables.iter())
+                .all(|(&value, box_)| value.is_finite() && box_[0] <= value && value <= box_[1])
+            || !data.inverse.iter().flatten().copied().all(f64::is_finite)
+            || !data.jacobian.iter().flatten().copied().all(interval_finite)
+            || !data.residual.iter().copied().all(interval_finite)
+            || !data.defect.iter().flatten().copied().all(interval_finite)
+            || !data.image.iter().copied().all(interval_finite)
+            || !data.contraction.is_finite()
+            || data.contraction < 0.0
+            || data.contraction >= 1.0
+            || !strictly_one_signed(data.determinant)
+            || !data
+                .image
+                .iter()
+                .zip(data.variables.iter())
+                .all(|(image, variable)| image[0] > variable[0] && image[1] < variable[1])
+        {
+            return None;
+        }
+        Some(Self {
+            axis: data.axis,
+            interval: data.interval,
+            variables: data.variables,
+            center: data.center,
+            inverse: data.inverse,
+            jacobian: data.jacobian,
+            residual: data.residual,
+            defect: data.defect,
+            image: data.image,
+            contraction: data.contraction,
+            determinant: data.determinant,
+        })
+    }
+
+    /// The continuation-axis identity (`0..4`), the datum TT-2 did not store.
+    pub const fn continuation_axis(&self) -> u8 {
+        self.axis
+    }
+
+    /// The continuation interval over which the witness holds uniformly.
+    pub const fn continuation_interval(&self) -> [f64; 2] {
+        self.interval
+    }
+
+    /// The three variable-parameter boxes.
+    pub const fn variables(&self) -> [[f64; 2]; 3] {
+        self.variables
+    }
+
+    /// The Krawczyk centre.
+    pub const fn center(&self) -> [f64; 3] {
+        self.center
+    }
+
+    /// The approximate inverse of the variable Jacobian at the centre.
+    pub const fn inverse(&self) -> [[f64; 3]; 3] {
+        self.inverse
+    }
+
+    /// The interval variable Jacobian over `variables x interval`.
+    pub const fn jacobian(&self) -> &[[[f64; 2]; 3]; 3] {
+        &self.jacobian
+    }
+
+    /// The interval residual at the centre over the continuation interval.
+    pub const fn residual(&self) -> &[[f64; 2]; 3] {
+        &self.residual
+    }
+
+    /// The interval Krawczyk defect `I - inverse * jacobian`.
+    pub const fn defect(&self) -> &[[[f64; 2]; 3]; 3] {
+        &self.defect
+    }
+
+    /// The interval Krawczyk image over `variables x interval`.
+    pub const fn image(&self) -> &[[f64; 2]; 3] {
+        &self.image
+    }
+
+    /// The stored contraction norm.
+    pub const fn contraction(&self) -> f64 {
+        self.contraction
+    }
+
+    /// The interval transversality minor's determinant.
+    pub const fn determinant(&self) -> (f64, f64) {
+        self.determinant
+    }
+}
+
+/// One sample-chain cell: a landed RZ-62 chart whose fixed-parameter Krawczyk
+/// acceptance did not upgrade to a [`GraphCell`]. It carries adjacency and a
+/// sampled root, never a completeness claim (A1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SampleChain {
+    chart_index: usize,
+}
+
+impl SampleChain {
+    /// The producer-only constructor.
+    #[doc(hidden)]
+    pub const fn new(chart_index: usize) -> Self {
+        Self { chart_index }
+    }
+
+    /// The chart this sample chain carries.
+    pub const fn chart_index(&self) -> usize {
+        self.chart_index
+    }
+}
+
+/// One exact graph cell: a chart upgraded by a [`ParameterizedRootWitness`].
+/// Its witness stores the continuation axis and interval, so the fixed
+/// parameter of the landed system is no longer lost (TT-2's recorded
+/// limitation).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphCell {
+    chart_index: usize,
+    witness: ParameterizedRootWitness,
+}
+
+impl GraphCell {
+    /// The producer-only constructor.
+    #[doc(hidden)]
+    pub fn from_parts(chart_index: usize, witness: ParameterizedRootWitness) -> Self {
+        Self {
+            chart_index,
+            witness,
+        }
+    }
+
+    /// The chart this graph cell carries.
+    pub const fn chart_index(&self) -> usize {
+        self.chart_index
+    }
+
+    /// The uniform parameterized-root witness.
+    pub const fn witness(&self) -> &ParameterizedRootWitness {
+        &self.witness
+    }
+
+    /// The continuation-axis identity.
+    pub const fn continuation_axis(&self) -> u8 {
+        self.witness.continuation_axis()
+    }
+
+    /// The continuation interval.
+    pub const fn continuation_interval(&self) -> [f64; 2] {
+        self.witness.continuation_interval()
+    }
+
+    /// The four-parameter chart box `(u, v, s, t)`: the three variable boxes
+    /// scattered around the continuation axis, whose interval is the stored
+    /// continuation interval.
+    pub fn chart_box(&self) -> [[f64; 2]; 4] {
+        let mut box_ = [[0.0, 0.0]; 4];
+        let axis = self.witness.axis;
+        let mut slot = 0;
+        for index in 0..4usize {
+            if index == axis as usize {
+                box_[index] = self.witness.interval;
+            } else if let Some(variable) = self.witness.variables.get(slot) {
+                box_[index] = *variable;
+                slot += 1;
+            }
+        }
+        box_
+    }
+}
+
+/// One trace-chain cell: either an exact graph cell or a typed sample chain.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChainCell {
+    /// The chart did not upgrade: sampled root + adjacency only (A1).
+    Sample(SampleChain),
+    /// The chart upgraded to a uniform graph certificate.
+    Graph(GraphCell),
+}
+
+impl ChainCell {
+    /// The cell's partition kind.
+    pub const fn leaf_kind(&self) -> LeafKind {
+        match self {
+            Self::Sample(_) => LeafKind::TypedU,
+            Self::Graph(_) => LeafKind::Graph,
+        }
+    }
+
+    /// The graph cell, when this cell upgraded.
+    pub const fn graph(&self) -> Option<&GraphCell> {
+        match self {
+            Self::Sample(_) => None,
+            Self::Graph(cell) => Some(cell),
+        }
+    }
+
+    /// The sample chain, when this cell stayed sampled.
+    pub const fn sample(&self) -> Option<&SampleChain> {
+        match self {
+            Self::Graph(_) => None,
+            Self::Sample(cell) => Some(cell),
+        }
+    }
+
+    /// The chart index this cell carries.
+    pub const fn chart_index(&self) -> usize {
+        match self {
+            Self::Sample(cell) => cell.chart_index(),
+            Self::Graph(cell) => cell.chart_index(),
+        }
+    }
+}
+
+fn interval_finite(interval: [f64; 2]) -> bool {
+    interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
+}
+
+fn unit_interval(interval: [f64; 2]) -> bool {
+    interval_finite(interval) && interval[0] >= 0.0 && interval[1] <= 1.0
+}
+
+fn strictly_one_signed(interval: (f64, f64)) -> bool {
+    let (lo, hi) = interval;
+    lo.is_finite() && hi.is_finite() && ((lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0))
+}
+
 /// One accepted parameter box of a certified trace chain (RZ-62, build spec
 /// TT-1). The enclosure is the four-parameter box `(u, v, s, t)` that passed
 /// the Krawczyk acceptance inside `certify_intersection`; it is retained, not
@@ -1085,6 +1406,7 @@ impl TraceLink {
 pub struct CertifiedTraceChain {
     charts: Vec<RegularChart>,
     links: Vec<TraceLink>,
+    cells: Vec<ChainCell>,
 }
 
 impl CertifiedTraceChain {
@@ -1149,7 +1471,44 @@ impl CertifiedTraceChain {
                 }
             }
         }
-        Self { charts, links }
+        let cells = links
+            .iter()
+            .map(|link| ChainCell::Sample(SampleChain::new(link.chart_index)))
+            .collect();
+        Self {
+            charts,
+            links,
+            cells,
+        }
+    }
+
+    /// Builds a chain whose accepted charts may carry uniform graph cells.
+    /// Every chart without a supplied graph cell stays a typed
+    /// [`SampleChain`]; graph cells whose chart index is outside the chain are
+    /// ignored, and the first graph cell for a chart wins (deterministic).
+    #[doc(hidden)]
+    pub fn from_accepted_upgraded(
+        charts: Vec<RegularChart>,
+        enclosures: Vec<[[f64; 2]; 4]>,
+        graphs: Vec<GraphCell>,
+    ) -> Self {
+        let mut chain = Self::from_accepted(charts, enclosures);
+        let cells = chain
+            .cells
+            .iter()
+            .map(|cell| {
+                let chart_index = cell.chart_index();
+                match graphs
+                    .iter()
+                    .find(|graph| graph.chart_index() == chart_index)
+                {
+                    Some(graph) => ChainCell::Graph(graph.clone()),
+                    None => ChainCell::Sample(SampleChain::new(chart_index)),
+                }
+            })
+            .collect();
+        chain.cells = cells;
+        chain
     }
 
     /// Builds a chain from charts alone (the legacy analytic/sweep outcome, or
@@ -1167,6 +1526,37 @@ impl CertifiedTraceChain {
     /// The retained links, in carrier discovery order.
     pub fn links(&self) -> &[TraceLink] {
         &self.links
+    }
+
+    /// The per-chart cells: exact [`GraphCell`]s or typed [`SampleChain`]s.
+    pub fn cells(&self) -> &[ChainCell] {
+        &self.cells
+    }
+
+    /// The exact graph cells, in chart order.
+    pub fn graph_cells(&self) -> Vec<&GraphCell> {
+        self.cells.iter().filter_map(ChainCell::graph).collect()
+    }
+
+    /// The residual sample chains, in chart order.
+    pub fn sample_chains(&self) -> Vec<&SampleChain> {
+        self.cells.iter().filter_map(ChainCell::sample).collect()
+    }
+
+    /// The number of charts upgraded to exact graph cells.
+    pub fn graph_cell_count(&self) -> usize {
+        self.cells
+            .iter()
+            .filter(|cell| cell.graph().is_some())
+            .count()
+    }
+
+    /// The number of charts that stayed typed sample chains.
+    pub fn sample_chain_count(&self) -> usize {
+        self.cells
+            .iter()
+            .filter(|cell| cell.sample().is_some())
+            .count()
     }
 
     /// Whether the chain carries no chart.
@@ -1992,6 +2382,34 @@ impl Contacts {
     /// All pairs, in broadphase order.
     pub fn pairs(&self) -> &[FacePairContact] {
         &self.pairs
+    }
+
+    /// Every exact graph cell over all certified pairs, in pair/chart order.
+    pub fn graph_cells(&self) -> Vec<&GraphCell> {
+        self.pairs
+            .iter()
+            .filter_map(|pair| pair.outcome().chain())
+            .flat_map(CertifiedTraceChain::graph_cells)
+            .collect()
+    }
+
+    /// The number of landed charts upgraded to exact graph cells (the TT-3
+    /// SampleChain -> GraphCell observable).
+    pub fn graph_cell_count(&self) -> usize {
+        self.pairs
+            .iter()
+            .filter_map(|pair| pair.outcome().chain())
+            .map(CertifiedTraceChain::graph_cell_count)
+            .sum()
+    }
+
+    /// The number of landed charts that stayed typed sample chains.
+    pub fn sample_chain_count(&self) -> usize {
+        self.pairs
+            .iter()
+            .filter_map(|pair| pair.outcome().chain())
+            .map(CertifiedTraceChain::sample_chain_count)
+            .sum()
     }
 
     /// Iterate the pairs in order.
