@@ -40,12 +40,15 @@
 
 use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, RefusalKind};
 
+use super::arrangement::exclusion::{census_pair, Tt5CensusReport};
+use super::nary::carrier_bspline::PairExclusionSystem;
 use super::nary::{
     carrier_for_family, CarrierClass, CarrierFamily, CellSegment, CellSegmentSource, CellSide,
     CertifiedTraceChain, ClaimVerdict, Contacts, ExcludedLeaf, ExhaustivenessTier,
     FaceIncidencePair, FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome,
     RegularChart, RegularLeaf, SingularLeaf, TraceFailure, UniquenessWitness, CARRIER_LINK,
 };
+use truck_base::evidence::Budget;
 
 /// The certified contacts over every broadphase-overlapping face pair, together
 /// with the adjudicated intersection cover.
@@ -179,7 +182,95 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
         contacts.sample_chain_count(),
         contacts.graph_cell_count() + contacts.sample_chain_count()
     );
+    // TT-5's staged census: the smallest certified pair by default, the full
+    // certified-pair sweep under LOOK_TT5_CENSUS=sweep, and silence under
+    // LOOK_TT5_CENSUS=off. The contact row itself is never changed.
+    let tt5_mode = std::env::var("LOOK_TT5_CENSUS").unwrap_or_default();
+    if tt5_mode != "off" {
+        tt5_census(leaves, &contacts, tt5_mode == "sweep");
+    }
     Ok(contacts)
+}
+
+/// The deterministic subdivision budget of one pair's exclusion drive.
+const TT5_PAIR_SUBDIVISIONS: u32 = 1024;
+/// The deterministic depth cap of one pair's exclusion drive.
+const TT5_PAIR_DEPTH: u32 = 64;
+/// The largest Graph-cell count the Stage-A1 pre-subtraction driver attempts in
+/// one pair. The complement of a very dense graph set is itself a large 4D
+/// decomposition; the pair is reported as skipped (an honest budget outcome)
+/// rather than hanging the sweep.
+const TT5_MAX_GRAPH_CELLS: usize = 64;
+
+/// Runs the Stage-A1 exclusion census over the certified pairs of `contacts`.
+///
+/// The staged default evaluates only the smallest certified pair (the TT-4
+/// evidence pair); `sweep` evaluates the full certified-pair set. A pair whose
+/// faces do not carry a spline net is skipped (it has no Stage-A1 oracle). The
+/// contacts themselves are never mutated: this instrument only reads the
+/// landed chains and reports the certificate or the itemized residue.
+pub fn tt5_census(leaves: &[LeafSolid], contacts: &Contacts, sweep: bool) -> Tt5CensusReport {
+    let mut candidates: Vec<&FacePairContact> = contacts
+        .pairs()
+        .iter()
+        .filter(|pair| pair.outcome().chain().is_some())
+        .collect();
+    candidates.sort_by(|left, right| {
+        let left_len = left
+            .outcome()
+            .chain()
+            .map(CertifiedTraceChain::len)
+            .unwrap_or(usize::MAX);
+        let right_len = right
+            .outcome()
+            .chain()
+            .map(CertifiedTraceChain::len)
+            .unwrap_or(usize::MAX);
+        left_len
+            .cmp(&right_len)
+            .then_with(|| left.left().leaf().cmp(&right.left().leaf()))
+            .then_with(|| left.left().face().cmp(&right.left().face()))
+            .then_with(|| left.right().leaf().cmp(&right.right().leaf()))
+            .then_with(|| left.right().face().cmp(&right.right().face()))
+    });
+    if !sweep {
+        candidates.truncate(1);
+    }
+    let mut report = Tt5CensusReport::default();
+    for pair in candidates {
+        let Some(chain) = pair.outcome().chain() else {
+            continue;
+        };
+        if chain.graph_cell_count() > TT5_MAX_GRAPH_CELLS {
+            report.skip();
+            continue;
+        }
+        let incidence = FaceIncidencePair::new(pair.left(), pair.right());
+        let system = match PairExclusionSystem::from_leaves(leaves, incidence) {
+            Ok(system) => system,
+            Err(_) => {
+                report.skip();
+                continue;
+            }
+        };
+        let subdivisions = std::env::var("LOOK_TT5_BUDGET")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(TT5_PAIR_SUBDIVISIONS);
+        let mut budget = Budget::new(subdivisions, 0, TT5_PAIR_DEPTH);
+        match census_pair([[0.0, 1.0]; 4], chain, &system, &mut budget) {
+            Ok(census) => {
+                eprintln!("{}", census.summary_line());
+                report.record(&census);
+            }
+            Err(refusal) => {
+                eprintln!("TT-5 pair refused: {}", refusal.code());
+                report.skip();
+            }
+        }
+    }
+    eprintln!("{}", report.summary_line());
+    report
 }
 
 /// The outcome of certifying one authored face as a cover cell.

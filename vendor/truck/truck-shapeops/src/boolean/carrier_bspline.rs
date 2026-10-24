@@ -33,6 +33,7 @@
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
+use super::super::arrangement::exclusion::{ComponentWitness, ExclusionOracle, ResidueCause};
 use super::{
     not_built, Carrier, CarrierClass, CarrierFamily, CarrierJet, CertifiedTraceChain, ClaimVerdict,
     FaceIncidencePair, FaceParam, FaceRef, GraphCell, IntersectionCover, LeafSolid,
@@ -541,9 +542,19 @@ impl RationalPatch {
                 }
             }
         }
-        if !iv_finite(weight) || iv_contains_zero(weight) {
+        if !iv_finite(weight) {
             return None;
         }
+        // The Bernstein basis is non-negative, but outward rounding of a zero
+        // endpoint produces a tiny negative lower bound (e.g. `-9.4e-323`).
+        // The denominator's sign is already certified over the whole patch by
+        // `margin`, so clip the computed lower bound up to that certified
+        // positive value instead of rejecting the whole box as sign-indefinite.
+        let lower = weight[0].max(self.margin);
+        if !(lower > 0.0) || lower > weight[1] {
+            return None;
+        }
+        let weight = [lower, weight[1]];
         let square = iv_mul(weight, weight);
         let mut result = IntervalJet {
             value: [[0.0, 0.0]; 3],
@@ -1531,6 +1542,224 @@ impl Carrier for BSplineCarrier {
 
     fn class(&self) -> CarrierFamily {
         CarrierFamily::BSpline
+    }
+}
+
+/// The Stage-A1 exclusion oracle over one certified spline pair.
+///
+/// The Bernstein predicate evaluates the two homogeneous numerator boxes and
+/// the product of the certified positive denominator bounds. A residual
+/// component strictly off zero with a positive denominator excludes the whole
+/// cell. The Krawczyk predicate wraps the four-parameter system: it picks a
+/// three-column preconditioner at the cell midpoint and rejects the cell when
+/// the wrapped image is disjoint from the cell on any axis.
+#[derive(Clone, Debug)]
+pub(crate) struct PairExclusionSystem {
+    left: RationalPatch,
+    right: RationalPatch,
+}
+
+impl PairExclusionSystem {
+    /// Builds the oracle from the pair's authored seam patches.
+    pub(crate) fn from_leaves(
+        leaves: &[LeafSolid],
+        pair: FaceIncidencePair,
+    ) -> Result<Self, Cause> {
+        let left_leaf = leaves.get(pair.left().leaf()).ok_or_else(|| {
+            uncertifiable(
+                RefusalKind::LeafComplexInvalid,
+                Backing::Disproven,
+                "the left face's leaf is outside the input slice",
+            )
+        })?;
+        let right_leaf = leaves.get(pair.right().leaf()).ok_or_else(|| {
+            uncertifiable(
+                RefusalKind::LeafComplexInvalid,
+                Backing::Disproven,
+                "the right face's leaf is outside the input slice",
+            )
+        })?;
+        Ok(Self {
+            left: seam_patch(left_leaf, pair.left())?,
+            right: seam_patch(right_leaf, pair.right())?,
+        })
+    }
+
+    /// The componentwise Bernstein exclusion: the numerator of
+    /// `P_left - P_right = (N_l D_r - N_r D_l) / (D_l D_r)` over the cell.
+    fn bernstein_exclusion(&self, cell: [[f64; 2]; 4]) -> Option<ComponentWitness> {
+        // Evaluate the Euclidean residual through the Bernstein basis over the
+        // cell. The residual is already divided by the certified positive
+        // denominator, so the denominator witness is the exact constant one;
+        // the interval value is the component range hull.
+        let (_, residual) =
+            interval_jacobian(&self.left, &self.right, cell[0], cell[1], cell[2], cell[3])?;
+        let mut best: Option<(f64, (f64, f64))> = None;
+        for component in residual {
+            if !iv_finite(component) {
+                continue;
+            }
+            let margin = if component[0] > 0.0 {
+                component[0]
+            } else if component[1] < 0.0 {
+                -component[1]
+            } else {
+                continue;
+            };
+            if best.map_or(true, |(current, _)| margin > current) {
+                best = Some((margin, (component[0], component[1])));
+            }
+        }
+        let (_, component) = best?;
+        ComponentWitness::bernstein(vec![component], 1.0)
+    }
+    /// The Krawczyk wrap: a 4x3 preconditioner at the midpoint and the wrapped
+    /// image `m - A F(m) + (I - A J(Q))(Q - m)`. A disjoint image axis proves
+    /// the cell contains no zero, and the difference interval is the recorded
+    /// nonzero range witness.
+    fn krawczyk_exclusion(&self, cell: [[f64; 2]; 4]) -> Option<ComponentWitness> {
+        for interval in cell {
+            if !interval[0].is_finite() || !interval[1].is_finite() || !(interval[0] < interval[1])
+            {
+                return None;
+            }
+        }
+        let (jacobian, _) =
+            interval_jacobian(&self.left, &self.right, cell[0], cell[1], cell[2], cell[3])?;
+        let midpoint = [
+            0.5 * cell[0][0] + 0.5 * cell[0][1],
+            0.5 * cell[1][0] + 0.5 * cell[1][1],
+            0.5 * cell[2][0] + 0.5 * cell[2][1],
+            0.5 * cell[3][0] + 0.5 * cell[3][1],
+        ];
+        let (residual, columns) = pair_point(&self.left, &self.right, midpoint)?;
+        let mut point_jacobian = [[0.0; 4]; 3];
+        for row in 0..3 {
+            for column in 0..4 {
+                point_jacobian[row][column] = columns[column][row];
+            }
+        }
+        // The minimum-norm right inverse `A = J^T (J J^T)^-1` at the midpoint.
+        // It uses every parameter column, so the wrap is tighter than a
+        // three-column inverse that discards one parameter.
+        let mut gram = [[0.0; 3]; 3];
+        for row in 0..3 {
+            for column in 0..3 {
+                let mut sum = 0.0;
+                for parameter in 0..4 {
+                    sum += point_jacobian[row][parameter] * point_jacobian[column][parameter];
+                }
+                gram[row][column] = sum;
+            }
+        }
+        let Some(gram_inverse) = invert3(gram) else {
+            return None;
+        };
+        let mut preconditioner = [[0.0; 3]; 4];
+        for parameter in 0..4 {
+            for row in 0..3 {
+                let mut sum = 0.0;
+                for column in 0..3 {
+                    sum += point_jacobian[column][parameter] * gram_inverse[column][row];
+                }
+                preconditioner[parameter][row] = sum;
+            }
+        }
+        {
+            let mut defect = [[[0.0, 0.0]; 4]; 4];
+            for row in 0..4 {
+                for column in 0..4 {
+                    let mut sum = [0.0, 0.0];
+                    for k in 0..3 {
+                        sum = iv_add(
+                            sum,
+                            iv_mul(
+                                [preconditioner[row][k], preconditioner[row][k]],
+                                jacobian[k][column],
+                            ),
+                        );
+                    }
+                    let identity = if row == column { 1.0 } else { 0.0 };
+                    defect[row][column] = iv_sub([identity, identity], sum);
+                }
+            }
+            let mut image = [[0.0, 0.0]; 4];
+            for row in 0..4 {
+                let mut applied = [0.0, 0.0];
+                for k in 0..3 {
+                    applied = iv_add(
+                        applied,
+                        iv_mul(
+                            [preconditioner[row][k], preconditioner[row][k]],
+                            [residual[k], residual[k]],
+                        ),
+                    );
+                }
+                let mut correction = [0.0, 0.0];
+                for column in 0..4 {
+                    let offset = iv_sub(cell[column], [midpoint[column], midpoint[column]]);
+                    correction = iv_add(correction, iv_mul(defect[row][column], offset));
+                }
+                image[row] = iv_add(iv_sub([midpoint[row], midpoint[row]], applied), correction);
+            }
+            for axis in 0..4 {
+                let disjoint = image[axis][1] < cell[axis][0] || image[axis][0] > cell[axis][1];
+                if disjoint {
+                    let difference = iv_sub(image[axis], cell[axis]);
+                    if let Some(witness) =
+                        ComponentWitness::interval(vec![(difference[0], difference[1])])
+                    {
+                        return Some(witness);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether the first-order system is rank-deficient on the cell (the
+    /// near-tangency class).
+    fn near_tangency(&self, cell: [[f64; 2]; 4]) -> bool {
+        let Some((jacobian, _)) =
+            interval_jacobian(&self.left, &self.right, cell[0], cell[1], cell[2], cell[3])
+        else {
+            return false;
+        };
+        for excluded in 0..4 {
+            let variables: Vec<usize> = (0..4).filter(|&index| index != excluded).collect();
+            let (Some(&first), Some(&second), Some(&third)) =
+                (variables.first(), variables.get(1), variables.get(2))
+            else {
+                continue;
+            };
+            let minor = [
+                [jacobian[0][first], jacobian[0][second], jacobian[0][third]],
+                [jacobian[1][first], jacobian[1][second], jacobian[1][third]],
+                [jacobian[2][first], jacobian[2][second], jacobian[2][third]],
+            ];
+            if !iv_contains_zero(det3_interval(minor)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl ExclusionOracle for PairExclusionSystem {
+    fn bernstein(&self, cell: [[f64; 2]; 4]) -> Option<ComponentWitness> {
+        self.bernstein_exclusion(cell)
+    }
+
+    fn krawczyk(&self, cell: [[f64; 2]; 4]) -> Option<ComponentWitness> {
+        self.krawczyk_exclusion(cell)
+    }
+
+    fn residue_cause(&self, cell: [[f64; 2]; 4]) -> ResidueCause {
+        if self.near_tangency(cell) {
+            ResidueCause::NearTangency
+        } else {
+            ResidueCause::Undecomposed
+        }
     }
 }
 

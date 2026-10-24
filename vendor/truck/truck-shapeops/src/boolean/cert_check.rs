@@ -1352,6 +1352,238 @@ impl PartitionWitness {
     }
 }
 
+/// The measured composition of one complete partition record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartitionRecord {
+    leaves: usize,
+    graph_leaves: usize,
+    exclude_leaves: usize,
+    typed_u_leaves: usize,
+}
+
+impl PartitionRecord {
+    /// A recorded partition composition.
+    pub const fn new(
+        leaves: usize,
+        graph_leaves: usize,
+        exclude_leaves: usize,
+        typed_u_leaves: usize,
+    ) -> Self {
+        Self {
+            leaves,
+            graph_leaves,
+            exclude_leaves,
+            typed_u_leaves,
+        }
+    }
+
+    /// Counts the leaves of a partition witness by kind.
+    pub fn of(partition: &PartitionWitness) -> Self {
+        let mut record = Self::new(partition.leaves().len(), 0, 0, 0);
+        for leaf in partition.leaves() {
+            match leaf.kind() {
+                LeafKind::Graph => record.graph_leaves += 1,
+                LeafKind::Exclude => record.exclude_leaves += 1,
+                LeafKind::TypedU => record.typed_u_leaves += 1,
+            }
+        }
+        record
+    }
+
+    /// The total number of leaves.
+    pub const fn leaves(&self) -> usize {
+        self.leaves
+    }
+
+    /// The exact Graph leaves.
+    pub const fn graph_leaves(&self) -> usize {
+        self.graph_leaves
+    }
+
+    /// The excluded leaves.
+    pub const fn exclude_leaves(&self) -> usize {
+        self.exclude_leaves
+    }
+
+    /// The typed-unresolved leaves.
+    pub const fn typed_u_leaves(&self) -> usize {
+        self.typed_u_leaves
+    }
+}
+
+/// The §5 completeness identity certificate of one pair domain (T3.1's
+/// `ExclusionRegionCertificate` fields plus the partition record).
+///
+/// A certificate exists only for a checked cover with no TypedU leaf: every
+/// cell is either an exact Graph leaf or an Exclude leaf carrying a
+/// componentwise nonvanishing witness. The rounding policy is the declared
+/// certified RN+ulp arithmetic; separator refs are optional boundary-ordering
+/// data and never substitute for direct exclusion.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompletenessCertificate {
+    domain: [[f64; 2]; 4],
+    partition: PartitionWitness,
+    exclusions: Vec<NonzeroWitness>,
+    record: PartitionRecord,
+    rounding_policy: String,
+    separator_refs: Vec<usize>,
+}
+
+impl CompletenessCertificate {
+    /// The producer-only constructor. It refuses a partition with any TypedU
+    /// leaf, or whose Exclude leaves do not match the supplied witnesses.
+    #[doc(hidden)]
+    pub fn from_parts(
+        partition: PartitionWitness,
+        exclusions: Vec<NonzeroWitness>,
+    ) -> Option<Self> {
+        let record = PartitionRecord::of(&partition);
+        if record.typed_u_leaves != 0 || record.leaves == 0 {
+            return None;
+        }
+        if record.exclude_leaves != exclusions.len() {
+            return None;
+        }
+        let domain = partition.domain();
+        for leaf in partition.leaves() {
+            if leaf.kind() != LeafKind::Exclude {
+                continue;
+            }
+            let found = exclusions
+                .iter()
+                .any(|witness| clip_cell(witness.cell(), domain) == leaf.cell());
+            if !found {
+                return None;
+            }
+        }
+        Some(Self {
+            domain,
+            partition,
+            exclusions,
+            record,
+            rounding_policy: "RN+ulp".to_string(),
+            separator_refs: Vec::new(),
+        })
+    }
+
+    /// The certified pair domain.
+    pub const fn domain(&self) -> [[f64; 2]; 4] {
+        self.domain
+    }
+
+    /// The checked closed-cell cover.
+    pub const fn partition(&self) -> &PartitionWitness {
+        &self.partition
+    }
+
+    /// The admitted nonvanishing witnesses, one per Exclude leaf.
+    pub fn exclusions(&self) -> &[NonzeroWitness] {
+        &self.exclusions
+    }
+
+    /// The partition composition record.
+    pub const fn record(&self) -> PartitionRecord {
+        self.record
+    }
+
+    /// The declared arithmetic of the certificate.
+    pub fn rounding_policy(&self) -> &str {
+        &self.rounding_policy
+    }
+
+    /// The optional F1 separator refs (boundary ordering only).
+    pub fn separator_refs(&self) -> &[usize] {
+        &self.separator_refs
+    }
+}
+
+fn clip_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
+    let mut out = [[0.0, 0.0]; 4];
+    for axis in 0..4 {
+        out[axis] = [
+            cell[axis][0].max(domain[axis][0]),
+            cell[axis][1].min(domain[axis][1]),
+        ];
+    }
+    out
+}
+
+/// The positive completeness branch of the partition checker (theory §5): the
+/// cover is checked by [`check_partition`] and additionally requires zero
+/// TypedU leaves, the recorded composition, and one admitted nonvanishing
+/// witness per Exclude leaf.
+pub fn check_completeness(certificate: &CompletenessCertificate) -> Result<(), CertFailure> {
+    check_partition(&certificate.partition)?;
+    if certificate.partition.domain() != certificate.domain {
+        return Err(CertFailure::new(
+            CertFamily::Partition,
+            None,
+            None,
+            "the completeness certificate domain disagrees with its partition",
+        ));
+    }
+    let record = PartitionRecord::of(&certificate.partition);
+    if record != certificate.record {
+        return Err(CertFailure::new(
+            CertFamily::Partition,
+            None,
+            None,
+            "the completeness certificate composition does not recompute",
+        ));
+    }
+    if record.typed_u_leaves != 0 {
+        return Err(CertFailure::new(
+            CertFamily::Partition,
+            None,
+            None,
+            "a cover with a TypedU leaf can never be accepted Complete",
+        ));
+    }
+    let leaves = certificate.partition.leaves();
+    let mut matched = vec![false; certificate.exclusions.len()];
+    for leaf in leaves
+        .iter()
+        .filter(|leaf| leaf.kind() == LeafKind::Exclude)
+    {
+        let mut found = false;
+        for (index, witness) in certificate.exclusions.iter().enumerate() {
+            if clip_cell(witness.cell(), certificate.domain) == leaf.cell() {
+                matched[index] = true;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Err(CertFailure::new(
+                CertFamily::Partition,
+                None,
+                None,
+                "an Exclude leaf has no admitted nonvanishing witness",
+            ));
+        }
+    }
+    if matched.iter().any(|matched| !matched) {
+        return Err(CertFailure::new(
+            CertFamily::Partition,
+            None,
+            None,
+            "a completeness witness is not owned by an Exclude leaf",
+        ));
+    }
+    for witness in &certificate.exclusions {
+        check_exclude(witness)?;
+    }
+    if certificate.rounding_policy != "RN+ulp" {
+        return Err(CertFailure::new(
+            CertFamily::Partition,
+            None,
+            None,
+            "the completeness certificate does not declare the certified RN+ulp arithmetic",
+        ));
+    }
+    Ok(())
+}
+
 type Iv = [f64; 2];
 
 fn iv_add(a: Iv, b: Iv) -> Iv {
@@ -2424,5 +2656,60 @@ mod tests {
         let failure = check_partition(&partition).expect_err("a TypedU leaf cannot be classified");
         assert_eq!(failure.family(), CertFamily::Partition);
         assert!(failure.detail().contains("typed-u"));
+    }
+
+    fn exclude_witness(lo: f64, hi: f64) -> NonzeroWitness {
+        NonzeroWitness::from_parts(
+            NonzeroKind::Bernstein,
+            box_([lo, hi], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
+            vec![(0.2, 0.4)],
+            1.0,
+            1,
+            0.2,
+        )
+        .expect("the exclusion witness admits")
+    }
+
+    #[test]
+    fn a_complete_zero_typed_u_partition_emits_and_checks_the_identity() {
+        let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
+        let partition = PartitionWitness::from_parts(
+            domain,
+            vec![
+                partition_leaf(LeafKind::Graph, 0.0, 0.4),
+                PartitionLeaf::from_parts(
+                    LeafKind::Exclude,
+                    box_([0.4, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
+                    true,
+                    true,
+                    Vec::new(),
+                ),
+            ],
+        )
+        .expect("the complete cover admits");
+        let certificate =
+            CompletenessCertificate::from_parts(partition, vec![exclude_witness(0.4, 1.0)])
+                .expect("zero TypedU emits the identity");
+        assert_eq!(certificate.record().typed_u_leaves(), 0);
+        assert_eq!(certificate.record().exclude_leaves(), 1);
+        assert_eq!(certificate.rounding_policy(), "RN+ulp");
+        assert!(check_completeness(&certificate).is_ok());
+    }
+
+    #[test]
+    fn a_partition_with_a_typed_u_leaf_never_emits_completeness() {
+        let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
+        let partition = PartitionWitness::from_parts(
+            domain,
+            vec![
+                partition_leaf(LeafKind::Graph, 0.0, 0.4),
+                partition_leaf(LeafKind::TypedU, 0.4, 1.0),
+            ],
+        )
+        .expect("the partition admits");
+        assert!(
+            CompletenessCertificate::from_parts(partition, Vec::new()).is_none(),
+            "any TypedU leaf forbids the completeness identity"
+        );
     }
 }
