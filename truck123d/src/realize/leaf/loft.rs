@@ -2511,10 +2511,15 @@ mod tests {
 
         let left = &built[2];
         let right = &built[20];
-        assert_eq!(left.witness(), 0x4819_9b1d_1ef1_af17);
+        // RZ-70 stage 2: the trim composition changed the authored boundary
+        // from the chord prism (8 faces / 8 vertices, digest
+        // 0x4819_9b1d_1ef1_af17) to the recorded trimmed prism (143 faces /
+        // 98 vertices). This is a designed representation change: the same
+        // authored net plus trim curve is now the realized leaf.
+        assert_eq!(left.witness(), 0xfe6f_9fb4_ea38_03d0);
         assert_eq!(right.witness(), left.witness());
-        assert_eq!(left.boundary().faces().len(), 8);
-        assert_eq!(left.boundary().vertices().len(), 8);
+        assert_eq!(left.boundary().faces().len(), 143);
+        assert_eq!(left.boundary().vertices().len(), 98);
         assert_eq!(left.boundary(), right.boundary());
         assert!(
             left.boundary()
@@ -2530,7 +2535,9 @@ mod tests {
 
         let contacts = nary_contact(&[left.clone(), right.clone()])
             .expect("the duplicate trim-prism pair reaches R2");
-        assert_eq!(contacts.cover().excluded().len(), 16);
+        // Both trimmed leaves exclude every face: 2 x 143 (was 2 x 8 for the
+        // chord prism before RZ-70).
+        assert_eq!(contacts.cover().excluded().len(), 286);
         assert!(
             contacts.cover().excluded().iter().all(|cell| cell
                 .witness()
