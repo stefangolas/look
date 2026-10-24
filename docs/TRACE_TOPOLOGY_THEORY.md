@@ -1130,3 +1130,176 @@ Citation note (non-blocking): the delivery's A1 paragraph cites
 arXiv placeholder; the parameterized-Krawczyk contract is self-contained
 and the propositions do not depend on the citation. It must resolve
 before any packet quotes it.
+
+---
+
+# GO-5 Addendum — the certificate stack's one arithmetic (adjudicated 2026-10-23)
+
+*GO-5 (survey; TQ3-scoped). The full evidence table — every family and
+every width-consuming site with `file:line` — is the `RESULT.json` at the
+worktree root. This addendum summarizes that enumeration and is normative
+for the certificate stack's arithmetic. It is additive: no earlier section
+is rewritten.*
+
+## 19. GO-5 Declaration — normative (TQ3-scoped)
+
+### 19.1 The declared arithmetic
+
+**The certificate families are declared in certified RN+ulp.** Every
+interval operation on the exclusion, graph, and partition certificate paths
+is evaluated in IEEE-754 round-to-nearest and both result endpoints are then
+widened outward by one representable step (`f64::next_down` /
+`f64::next_up`). The families are:
+
+| Family | Evidence | Semantics |
+|---|---|---|
+| carrier exclusion/graph producer (`iv_*`, `krawczyk_defect`, `contraction_norm`) | `vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs:46-114, 414-451, 934-988, 1074-1377` | RN+ulp |
+| n-ary enclosures and witness acceptance | `.../nary.rs:260-281, 473-494, 593-642, 932-996, 1002, 1054-1157` | RN+ulp inputs; exact f64 validity/sign predicates |
+| checker recomputes | `.../cert_check.rs:1355-1501, 1405-1413, 1529-1645, 1653-1716` | RN+ulp recompute; two raw-f64 scalars (H-3); exact dyadic partition coverage at `1814-1980` |
+| adopted arrangement | `.../arrangement.rs:43-52, 1303-1343, 1359-1413, 1787-1837, 1896-1952, 2061-2123, 2163-2410` | RN+ulp with the PZ-73 whole-interval guard; raw-f64 vertex geometry (H-5) |
+
+`inari` is not imported by any of these modules, and no exact-rational
+(non-dyadic) arithmetic appears on these paths. The certificate stack
+therefore has ONE arithmetic — RN+ulp — not a mixture of RN+ulp and inari.
+
+**Soundness for the directed-outward requirement.** The theory's predicates
+(§1: every predicate uses outward-rounded interval or exact rational
+arithmetic) are stated in directed outward rounding. Certified RN+ulp is a
+sound implementation of that semantics: for each of `+,-,*,/` the
+round-to-nearest `f64` result is within half a representable step of the
+exact result, so stepping the lower endpoint down and the upper endpoint up
+encloses the exact result; composition of outward inclusions stays outward.
+The predicates that accept — `0 notin [lo, hi]`, strict interval inclusion,
+strictly one-signed determinants, `q < 1` — are monotone in the enclosure
+order, so a tighter enclosure can only add acceptance for these predicates.
+
+**Non-finite values.** The declared handling is the PZ-73 rule where an
+interval value must be returned: the adopted arrangement's `iv_add`,
+`iv_sub`, and `iv_mul` widen a non-finite result to `[-inf, +inf]`
+(`arrangement.rs:1307-1333`), so no sign or inclusion can be read from it.
+Where a producer or checker cannot return a meaningful interval it returns a
+typed refusal instead (`carrier_bspline.rs:97-99, 1160, 1361`;
+`nary.rs:1117-1143`; `cert_check.rs:1380-1395`). Refusal is the conservative
+equivalent of the whole interval for every predicate these families consume:
+a non-finite input can only remove a certification, never create one. Both
+behaviours are sound; neither asserts a bound it has not proved.
+
+### 19.2 The crossing points
+
+The families are not mixed between inari and RN+ulp, so there is no
+arithmetic-semantics crossing. The same-semantics seams are:
+
+- **producer → n-ary.** The n-ary witnesses store the interval fields the
+  B-spline producer computed (`nary.rs:1054-1157`); no re-arithmetic occurs,
+  and the acceptance predicates are the producer's own outward predicates.
+- **n-ary → checker.** `check_graph_witness` recomputes the defect,
+  contraction, image, and determinant from the stored intervals with the same
+  RN+ulp operation order (`cert_check.rs:1357-1501, 1592-1645`). Within one
+  semantics the recompute is bit-identical; `approx_eq` is a tolerance belt,
+  not a semantics bridge (H-3).
+- **n-ary → adopted arrangement.** `project_chain` reads the chart's stored
+  `f64` endpoint boxes and forms the tube half-width outward
+  (`arrangement.rs:2061-2123`); the arrangement then uses its own RN+ulp
+  primitives. Same semantics; only the non-finite convention differs, and it
+  is outward-safe as above.
+- **exact dyadic partition → RN+ulp leaf predicates.** The A2 cover is built
+  by endpoint `min`/`max` only (`arrangement.rs:2269-2296`) and checked by
+  coordinate-compressed exact comparison (`cert_check.rs:1921-1980`); it
+  performs no interval arithmetic. Leaf predicates are the independently
+  checked RN+ulp certificates. The two are orthogonal, hence no unsafe seam.
+
+No crossing in the stack reaches a certificate verdict through a different
+arithmetic without an outward-safe argument. The raw scalar sites in §19.3
+are not family crossings; they are named hazards inside the RN+ulp family.
+
+### 19.3 Width-consuming control-flow sites
+
+These are the sites where an interval (or geometric) **width**, not merely an
+inclusion, drives a decision. Full `file:line` evidence is in `RESULT.json`.
+Labels: **AM** = acceptance-monotone (tighter only adds certifications);
+**NM** = potentially non-monotone (tighter could flip a verdict).
+
+| # | Site | Width drives | Class |
+|---|---|---|---|
+| W1 | `carrier_bspline.rs:44, 717-755` | weight-sign subdivision depth / coefficient margin | AM |
+| W2 | `carrier_bspline.rs:1082, 1128-1162, 1388-1398` | Krawczyk seed/continuation box width → contraction and inclusion | AM (existence); selected width may change |
+| W3 | `nary.rs:611-616, 1117-1143` | contraction, radius, strict inclusion → uniqueness/graph acceptance | AM |
+| W4 | `nary.rs:1002, 1022-1028`; `cert_check.rs:66, 656-673` | fixed 1e-5 adjacency guard | **NM** (H-2) |
+| W5 | `cert_check.rs:1405-1407, 1562, 1621` | 1e-9 recompute tolerance | **NM** under a semantics swap (H-3) |
+| W6 | `cert_check.rs:1555-1559` | denominator lower bound → exclusion margin | AM for sign; magnitude **NM** (H-3) |
+| W7 | `arrangement.rs:91, 1031-1050` | 4096 seed budget, 1e-12 min width | **NM** (H-4) |
+| W8 | `arrangement.rs:97, 464, 711-739, 1289-1291` | 1e-9 vertex merge tolerance | **NM** (H-1) |
+| W9 | `arrangement.rs:1092-1119, 1395-1413` | tube half-width / vertex radius → seed class | AM for interior certification; seed may change |
+| W10 | `arrangement.rs:1787-1821, 1941-1952` | span width → tube-flux bound and budget refusal | AM |
+| W11 | `arrangement.rs:2061-2123` | chart-box width → projected half-width; 1e-9 closure | half-width AM; closure **NM** (H-1) |
+| W12 | `arrangement.rs:2234, 2381` | 65,536-piece partition budget | **NM** (H-4) |
+| W13 | `arrangement.rs:2489` | 1e-9 area-recovery tolerance | **NM** (H-1) |
+| W14 | `arrangement.rs:649-674, 677-705` | Gershgorin rank margin; raw-f64 intersection thresholds | margin AM; raw geometry **NM** (H-5) |
+
+**Declared hazards for the TT-5 driver.** These are the non-monotone classes;
+TT-5's outcome table carries them by identifier.
+
+- **H-1 Tolerance snapping.** `POINT_TOL = 1e-9` (`arrangement.rs:97`) merges
+  projected vertices, the closed-trace test uses `1e-9` (`:2114`), and
+  `build_face` uses a `1e-9` area-recovery tolerance (`:2489`). These are
+  fixed absolute thresholds on structural decisions: an ulp-scale change can
+  merge or split a vertex, open a closed trace, or flip the area check. They
+  must not be cited as certified incidence (cf. §10: there is no
+  tolerance-based snapping).
+- **H-2 Fixed adjacency guard.** `TRACE_ADJACENCY_GUARD = 1e-5`
+  (`nary.rs:1002`, mirrored at `cert_check.rs:66`) accepts an adjacency when
+  the guard-widened boxes overlap. A tighter enclosure shrinks the boxes and
+  can turn an accepted adjacency into a rejection. Adjacency is a guard
+  contract, not a monotone consequence of tighter arithmetic.
+- **H-3 Recompute tolerance and uncertified margin magnitude.** `approx_eq`
+  (`cert_check.rs:1405-1407`) is the only place a producer/checker semantics
+  swap would be visible. `check_exclude` computes
+  `margin / denominator_lower` (`:1556`): because `denominator_lower` is a
+  **lower** bound of the denominator, the quotient is not a proven lower
+  bound of `N/W`; positivity of the quotient is still a sound sign proof, but
+  the reported margin is not certified. No consumer may use it as a
+  certified magnitude.
+- **H-4 Search and partition budgets.** `SEED_SEARCH_BUDGET = 4096`
+  (`arrangement.rs:91`), the 1e-12 minimum search width (`:94`), and
+  `MAX_PIECES = 65_536` (`:2234`, checked `:2381`) refuse on exhaustion.
+  Tighter arithmetic changes which candidates are resolved and can change
+  budget consumption and piece counts, so the accepted verdict is not
+  monotone in tightness; exhaustion is always a typed refusal, never an
+  acceptance.
+- **H-5 Raw-f64 arrangement geometry.** `intersect` (`arrangement.rs:677-705`),
+  `canonical_points`/`vertex_index` (`:711-739`), and the closure test compute
+  vertex coordinates in round-to-nearest f64, not in outward intervals. The
+  resulting Euler/face count is a structural self-check of the sampled
+  projected arrangement, not a certificate of exact planar incidence. TT-5
+  must not cite it as a certified embedding (A3 remains a separate
+  obligation).
+
+The **core sign/inclusion predicates** of the exclusion and graph leaf
+certificates are AM: they accept only through strict interval sign/inclusion
+and `q < 1`. H-3's recompute-equality (`approx_eq`) and margin magnitude do
+sit on the leaf checkers' acceptance path; within the declared single
+semantics the recompute is bit-identical, so H-3 is a hazard exactly under the
+tighter-enclosure swap TQ3 asks about, and it is the site that would flip
+there. H-2 sits on the checker's adjacency acceptance path; H-1, H-4, and H-5
+sit on the arrangement/partition driver's structural acceptance and refusal
+paths. That is the exact frontier TT-5 inherits.
+
+### 19.4 Consequence for TT-5
+
+TT-5's certificate stack may be stated in certified RN+ulp with the PZ-73
+non-finite rule; no arithmetic-crossing repair is required before TT-5. The
+driver must, however, treat H-1…H-5 as declared hazards: it must not promote a
+tolerance-merged vertex, a budget-limited seed, a guard-widened adjacency, a
+recompute-tolerance equality, or an uncertified exclusion magnitude to a
+certified fact. The one-arithmetic declaration is now operational for the
+certificate stack; the hazards are carried into TT-5's outcome table rather
+than silently assumed monotone.
+
+### GO-5 Adjudication register
+
+| Item | Disposition | Essential condition |
+|---|---|---|
+| One-arithmetic declaration | Accepted (normative) | Certificate stack is stated in certified RN+ulp; PZ-73 whole interval where an interval is returned, typed refusal elsewhere; both sound |
+| Crossings | Accepted (no unsound crossing) | Producer/n-ary/checker share the RN+ulp operation order; n-ary→arrangement is outward-safe; partition coverage is exact dyadic |
+| Width-consuming sites | Accepted with declared hazards H-1…H-5 | TT-5's outcome table carries them; none is promoted to certified monotone |
+| Outcome row | Row 3 (non-monotone sites on acceptance paths) | Enumerated above; TT-5 gates open under the declared hazards |
