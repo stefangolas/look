@@ -1303,3 +1303,116 @@ than silently assumed monotone.
 | Crossings | Accepted (no unsound crossing) | Producer/n-ary/checker share the RN+ulp operation order; n-ary→arrangement is outward-safe; partition coverage is exact dyadic |
 | Width-consuming sites | Accepted with declared hazards H-1…H-5 | TT-5's outcome table carries them; none is promoted to certified monotone |
 | Outcome row | Row 3 (non-monotone sites on acceptance paths) | Enumerated above; TT-5 gates open under the declared hazards |
+
+## 20. A3 Addendum - The Projection Completeness Transfer (adjudicated 2026-10-23)
+
+Delivered against docs/TRACE_TOPOLOGY_A3_PROBLEM_STATEMENT.md (the
+self-contained rewrite); the full deliverable (preliminaries, the three
+propositions with proofs, certificate field lists, and five-stage
+checker specifications) is preserved verbatim in
+docs/TRACE_TOPOLOGY_A3_DELIVERABLE.md. **Adjudicated: ALL THREE
+PROPOSITIONS ACCEPTED AS SOUND, with FOUR BINDING AMENDMENTS.**
+
+The theorem: a complete 4D atlas (Exclude/Graph/Unresolved closed-cell
+cover of D = D_P x D_Q with join and boundary certificates, no
+Unresolved cells) transfers to a complete and correct planar
+arrangement of pi_A(Z) on D_P, provided every projected crossing
+carries an A3.1 certificate and every projected arc carries an A3.2
+certificate. Where Unresolved cells exist, the excised arrangement
+(unresolved planar regions U_2D as certified holes) preserves: point
+classification off-cut/on-cut/explicitly-unresolved on
+D_P \ U_2D, sign constancy on safe faces with sign transfer lost only
+across the unresolved boundary, and the relative combinatorial
+identities.
+
+### The propositions (see the deliverable for proofs and fields)
+
+- **A3.1 Projection-Crossing Certificate**: four mutually exclusive
+  classes - NoCross (box bloat, discharged by an Exclude certificate on
+  the overlap), GenuineMeet (a 4D join transition of ONE curve
+  component), DoublePoint (two strictly separated 4D preimages, proven
+  via the 6D paired-preimage system H = (P - Q_1, P - Q_2) under a 6D
+  Krawczyk contraction, with sep_coord disjointness and the Exhaustion
+  Condition), UnresolvedCross. Lemma A3.1.1: det DH != 0 iff both arcs
+  are pi_A-immersed and the projected tangents are transverse.
+- **A3.2 Arc Certificates**: EmbeddedArc (strict monotonicity of one
+  planar coordinate over the sub-arc - a graph, hence embedded),
+  CuspFold and RetraceFold (Q-singular contacts only - see
+  Amendment A3-2), CoincidentOverlap (EXACT rational cofactor identity
+  g = sum a_ik F_k over Q[u,v,s,t] - see Amendment A3-3), UnresolvedArc
+  / UnresolvedOverlap. Includes the Boundary-Incidence certificate
+  (failure mode O4): an arc transversal to dD projects transversally to
+  dD_P; tangential/corner contacts resolve to U_2D.
+- **A3.3 Completeness Transfer**: (i) exhaustive point classification
+  (off-cut / cut edge with certified multiplicity / cut vertex with
+  certified preimage set / explicitly unresolved); (ii) the
+  sign-flip theorem via the tubular-neighborhood signed distance
+  (phi = d_Q o P vanishes exactly on the image arc; transversality
+  gives the strict constant sign of the normal derivative; the MVT
+  gives the flip; face-connectedness gives constancy); (iii) the
+  mechanical identities C1-C3 (lifted arc-multiplicity conservation +
+  per-vertex lifted degree law with k_int/k_bdy) and C4-C5 (planar
+  Euler-Poincare + DCEL cycle count), with the
+  atomic-segment-to-(edge, slot) BIJECTION as the primary completeness
+  witness.
+
+### The four binding amendments
+
+- **A3-1 (the structural dichotomy)**: two distinct branches of Z can
+  never meet in 4D inside a Graph cell (rank DF = 3 makes Z a 1-manifold
+  there). Case (a) is restricted to join transitions of a single
+  component (valence-2 continuation vertices); EVERY planar crossing of
+  distinct arcs is a DoublePoint (case b) with two separated preimages.
+  This corrects the original problem statement's framing of case (a)
+  and is a genuine sharpening delivered by the agent.
+- **A3-2 (O3 narrows - the major simplification)**: Lemma A3.2.1 - at a
+  regular point of Z (rank DF = 3, ker DF one-dimensional), a
+  projection fold ((u',v') = 0 with tau in {s,t}) forces
+  DQ(s',t') = 0 with (s',t') != 0, i.e. rank DQ < 2; conversely a
+  Q-singular contact with rank DF = 3 lies in the one-dimensional kernel
+  and is a fold. **For regular immersed patches, pi_A restricted to Z
+  is an IMMERSION everywhere**: coordinate turning points (u' = 0,
+  v' != 0) are EmbeddedArcs under a coordinate switch; CuspFold
+  (ordinary A_2 cusp, certified via u''v''' - u'''v'' != 0) and
+  RetraceFold (certified rational involution sigma with
+  Q o sigma = Q) exist ONLY at Q-singular contacts. TT-6's fold
+  machinery shrinks accordingly.
+- **A3-3 (exact coincidence requires exact arithmetic)**:
+  CoincidentOverlap is certified ONLY by an exact rational cofactor
+  identity (g(u,v) = sum_k a_ik F_k in Q[u,v,s,t], after clearing
+  denominators) - interval data of positive width cannot distinguish
+  exact coincidence from near-coincidence (|c_1 - c_2| < 1e-100).
+  UnresolvedOverlap is the sound fallback. In the coincident case the
+  planar edge carries the ordered preimage branch list with per-branch
+  transversality parity (the classification jump across the edge is
+  sum epsilon_k).
+- **A3-4 (editorial)**: the deliverable's embedded self-corrections are
+  folded into clean lemma statements in the normative record; no
+  mathematical content is lost.
+
+### Consequences booked
+
+- **TT-6's contract**: the projected-arrangement checker consumes the
+  A3.1 four-case certificates, the A3.2 arc certificates, and the A3.3
+  five-stage verification (atlas partition table + bijection, geometric
+  disjointness + cyclic vertex order, DCEL permutations + C4/C5,
+  sign-flip consistency, unresolved propagation). The restricted first
+  theorem's 2D statement (one certified arc, two fragments, union
+  recovers the face) is now stated in A3.3's terms and must hold on the
+  real mono pair.
+- **The hazard mapping**: A3.3's structural verification (vertices,
+  corridors, Euler) is exactly GO-5's H-1/H-5 class - structural only,
+  never promoted to certified incidence; the certified content rides
+  the leaf-level Exclude/Graph/Join certificates.
+- **The theoretical pipeline is now CLOSED for the critical path**: no
+  further external propositions are required before construction -
+  TT-5 (running) -> TT-6 (consumes this Addendum) -> construct.
+
+### A3 Adjudication register
+
+| Proposition | Disposition | Essential condition |
+|---|---|---|
+| A3.1 | Accepted (4-case refinement accepted) | the structural dichotomy: distinct-branch 4D meetings are impossible in Graph cells; DoublePoint via the 6D Krawczyk system |
+| A3.2 | Accepted (Lemma A3.2.1 adopted) | immersion of pi_A on Z for regular patches; folds only at Q-singularities; exact-rational coincidence gate |
+| A3.3 | Accepted | transfer holds under A3.1+A3.2 coverage; excised-unresolved accounting is sound and nonvacuous |
+| Amendments A3-1..A3-4 | Binding as stated | recorded above |
