@@ -1,124 +1,267 @@
-# A3 Problem Statement — From Complete 4D Trace Atlas to Complete 2D Face Arrangement
+# Problem Statement — When Does a Certified Curve Atlas on a Surface Pair Imply a Certified Arrangement on Each Face?
 
-*Formal problem statement for offline proof development (amendment A3 of
-the TT-3 Addendum; blocks TT-6's face-level claims). Audience: an
-external formalization agent. Deliverable: half-page propositions
-A3.1–A3.3 in the TT-0 style, to be adjudicated into
-docs/TRACE_TOPOLOGY_THEORY.md as the A3 Addendum.*
+*A formal problem statement for offline proof development. Audience: a
+mathematician or formalization agent with **no** knowledge of any
+codebase. Everything needed is defined here. The deliverable is a set of
+propositions (A3.1–A3.3 below), each with a statement, a proof, an
+explicit list of the data its certificate must carry, and a paragraph
+specifying what a mechanical checker would verify.*
 
 ---
 
-## 0. Setting
+## 1. The geometric setting
 
-By the TT-3 machinery, the pair domain \(D = D_P \times D_Q\) carries a
-finite closed-cell partition whose leaves are exactly of three kinds
-(A2): **Exclude** (certified \(F \neq 0\)), **Graph** (certified
-\(Z \cap B = \Gamma_B\): the entire local zero set, a regular embedded
-curve segment), and **TypedU** (certified enclosure, no structural
-claim). Where no TypedU leaf exists, the 4D zero set
-\(Z = \{F = 0\}\) is *completely covered*: every point of \(Z\) lies in
-some Graph leaf, and the joins certify that the Graph leaves compose
-into whole curve components (T3.2). Call this the **complete 4D trace
-atlas**.
+Let
 
-The Boolean operation, however, consumes **face arrangements**: for each
-face of operand \(P\), its parameter domain \(D_P\) subdivided by the
-projection of \(Z\) into cells that classify inside/outside. The bridge
-is the projection
+\[
+P : D_P \to \mathbb{R}^3, \qquad Q : D_Q \to \mathbb{R}^3
+\]
+
+be two compact parametric surface patches — tensor-product rational
+Bézier or B-spline patches — with rectangular parameter domains
+\(D_P \subset \mathbb{R}^2\) and \(D_Q \subset \mathbb{R}^2\). These are
+the smooth curved pieces that bound two solid objects; a Boolean
+operation on the objects (union, intersection, difference) requires
+knowing exactly where the two boundaries meet.
+
+The meeting locus is the zero set, in the four-dimensional product
+domain \(D = D_P \times D_Q\), of
+
+\[
+F(u,v,s,t) \;=\; P(u,v) - Q(s,t) \;\in\; \mathbb{R}^3 :
+\qquad Z \;=\; \{\, x \in D \;:\; F(x) = 0 \,\}.
+\]
+
+Three equations in four unknowns: **generically \(Z\) is a compact
+one-dimensional set** — finitely many smooth curve arcs, closed loops,
+and arcs that end on the boundary \(\partial D\). Degenerate
+possibilities (tangential contact, coincident surface regions, isolated
+points) exist; the machinery below treats them honestly by refusing to
+classify rather than by guessing (see §2).
+
+Each curve of \(Z\), projected to \(D_P\), cuts face \(P\)'s parameter
+domain into regions; the same curve projected to \(D_Q\) cuts face
+\(Q\). **The Boolean operation is, at its core, this pair of planar
+subdivisions**: every point of \(D_P\) must be classifiable as "off the
+cut", "on the cut", or "in a region the machinery explicitly declined
+to classify", and the classification of two nearby points separated by
+the cut must be *opposite* — that is what lets each fragment be assigned
+to one solid or the other.
+
+## 2. The assumed starting point: a certified atlas of \(Z\)
+
+Assume the following has already been achieved for \(D\) (this is the
+output of a subdivision-based certification process whose soundness is
+not at issue here; the question is what can be built **on top of** it):
+
+The domain \(D\) is covered by finitely many closed cells, and each cell
+\(B\) carries exactly one of three certificates, each **machine-
+checkable from finite data** (a checker — a small program doing only
+arithmetic and comparisons, never search — can verify it):
+
+1. **Exclude(B)**: a rigorous interval-arithmetic evaluation proves
+   \(F \neq 0\) on all of \(B\). (For instance: a componentwise
+   Bernstein range bound shows one coordinate of \(F\) is strictly
+   positive or strictly negative on \(B\), with outward-rounded
+   endpoints.) Conclusion: \(B \cap Z = \emptyset\).
+
+2. **Graph(B)**: a rigorous certificate proves that \(B \cap Z\) is
+   *exactly* one smooth curve segment — i.e. there is a continuation
+   coordinate \(\tau\) on an interval and, for **every** value of
+   \(\tau\) in that interval, exactly one solution of \(F=0\) in the
+   box, depending smoothly on \(\tau\) (a uniform implicit-function /
+   Krawczyk-style existence-and-uniqueness certificate, valid across
+   the whole interval at once, not merely at sampled points).
+   Conclusion: \(Z \cap B = \Gamma_B\), a single embedded arc.
+
+3. **Unresolved(B)**: a closed box \(B\) is carried forward with no
+   structural claim at all except its own enclosure. This is the honest
+   failure class: the machinery asserts nothing about
+   \(Z \cap B\) except \(Z \cap B \subseteq B\).
+
+Additionally assume **join certificates** between adjacent Graph cells:
+where two Graph cells overlap or touch, a certificate proves their arcs
+agree on the overlap and compose into one continuous arc, with no
+additional branch hidden in the join region. Where an arc of \(Z\)
+reaches \(\partial D\), a certificate proves the arc terminates there
+transversally and exactly once.
+
+Call the resulting structure the **complete atlas** when **no
+Unresolved cell remains**: then every point of \(Z\) lies in some Graph
+cell, the Graph cells compose into whole curve components, and — this
+is the part already proved and not in question here — *no component of
+\(Z\) has been missed*, in the sense that any point of \(D\) where
+\(F = 0\) is accounted for by the atlas.
+
+## 3. The question: projection
+
+The atlas lives in \(D \subset \mathbb{R}^4\). The face subdivision
+lives in \(D_P \subset \mathbb{R}^2\), via the projection
 
 \[
 \pi_A : D \to \bar{D_P}, \qquad (u,v,s,t) \mapsto (u,v)
 \]
 
-(and \(\pi_B\) symmetrically). The question A3 must answer:
+(\(\pi_B\) is symmetric, projecting to \(D_Q\)). Project each certified
+arc \(\Gamma_B\) through \(\pi_A\): the images are curved segments in
+the plane. Taking all of them together suggests a planar arrangement of
+\(D_P\): vertices where image arcs meet or end, edges along the images,
+cells in between.
 
-\[
-\boxed{\text{complete 4D atlas} \;\Rightarrow\; \text{complete 2D face
-arrangement under } \pi_A \text{?}}
-\]
+**The naive inference is false.** A complete atlas of \(Z\) in 4D does
+**not** automatically give a correct, complete planar arrangement of
+\(\pi_A(Z)\) in 2D, because the projection can create structure the 4D
+atlas cannot see. Concretely, four failure modes:
 
-As the Addendum's A3 records: **not automatically.** Four obstructions,
-each a place where the projection introduces structure the 4D atlas
-does not see:
+- **(O1) Projection double points.** Two *distinct* points
+  \(x_1 \neq x_2\), both on \(Z\), may project to the same planar
+  point: \(\pi_A(x_1) = \pi_A(x_2)\). In the face domain the curve
+  crosses *itself* — a genuine vertex of the 2D arrangement — yet in 4D
+  nothing meets there. The atlas has no record of this vertex; it
+  exists only in the projection. Conversely, an apparent crossing in
+  the projection may be two curves passing at different "depths"
+  (different \(s,t\)), which must **not** be treated as a meeting.
 
-1. **Projection crossings** (double points): two distinct 4D points
-   \(x_1 \neq x_2\), both on \(Z\), with \(\pi_A(x_1) = \pi_A(x_2)\) —
-   the trace crosses *itself in the face domain* without any 4D
-   intersection. The 2D arrangement must subdivide there; the 4D atlas
-   has no vertex.
-2. **Overlapping images**: two distinct curve branches project to the
-   same 2D arc (the branches are separated only in the \((s,t)\)
-   coordinates). The 2D image is one curve; the classification along it
-   is two-valued (each 4D branch carries its own two-sided face
-   incidence on the OTHER operand).
-3. **Folds**: a regular 4D curve point where \(\pi_A\) is singular
-   (\(d\pi_A\) drops rank along the curve) — the projected image has a
-   cusp or retracing. F2's narrowing applies: full-projection folds
-   signal a SINGULAR chart; scalar folds are certified events.
-4. **Boundary tangency**: the projected image tangent to
-   \(\partial D_P\) — near-boundary incidence classification (which
-   side) degrades exactly where the arrangement is cut.
+- **(O2) Overlapping images.** Two distinct 4D arcs may project onto
+  the *same* planar arc (they differ only in their \(Q\)-side
+  coordinates). The 2D image is a single curve, but a point of it
+  corresponds to two different points of \(Z\) — and the two
+  preimages carry different incidence information on face \(Q\).
+  Classification along the image is then two-valued.
 
-## 1. The propositions requested
+- **(O3) Folds.** At a point of a 4D arc, the differential of
+  \(\pi_A\) restricted to the arc may drop rank: the projected image
+  has a cusp or reverses direction even though the 4D curve is
+  perfectly smooth. Near such a point the projection is not locally
+  one-to-one, and the "arc between two vertices" picture breaks down.
 
-**A3.1 — The projection-crossing certificate.** For each apparent
-crossing of projected trace images in \(D_P\): a finite, machine-
-checkable certificate that either (a) identifies a single 4D preimage
-(the curves genuinely meet ON face A — the 2D vertex is real), or (b)
-certifies two distinct 4D preimages (a projection double point — the 2D
-vertex is a subdivision vertex with two preimages, and the two incident
-image branches carry their separate \((s,t)\) data), or (c) resolves to
-TypedU. State the certificate fields (enclosures of both preimages, the
-separation witness in the excluded coordinates, recomputation data) and
-prove soundness. The checker must distinguish case (a) from (b) from
-certified data alone — this is the "genuine incidence vs two separate
-4D points with the same face projection" distinction A3 demands.
+- **(O4) Boundary tangency.** The projected image may touch
+  \(\partial D_P\) tangentially, making the classification of points
+  just inside versus just outside the face ambiguous in the projection
+  even though the 4D data is perfectly regular.
 
-**A3.2 — Injectivity on segments, folds excepted.** For each projected
-image arc between 2D vertices: a certificate that \(\pi_A\) restricted
-to the underlying 4D curve segment is injective (the image arc is
-embedded), OR a certified scalar fold event per F2 (valence two,
-antipodal rays, continuation permutation) at a certified fold point, OR
-TypedU. Overlapping-image configurations (obstruction 2) must be
-detected and resolved: two 4D segments with identical image arcs are
-NOT injective-on-segment — state what certificate distinguishes a
-genuine overlap from near-overlap, and what the 2D arrangement records
-in the overlap case (two coincident image curves with separate
-incidence data — how the cell classification consumes both).
+The problem: **turn the complete atlas into a complete, correct planar
+arrangement of \(\pi_A(Z)\) on \(D_P\), with certificates for every
+structural decision the projection introduces.**
 
-**A3.3 — The completeness transfer theorem.** Under A3.1 + A3.2
-certificates on every vertex and arc (and no TypedU residue), prove:
-the 2D subdivision of \(D_P\) by the projected, certified arrangement —
-vertices at real-meeting points, certified double points, fold
-projections, and boundary incidences; arcs as the embedded images — is
-a **complete face arrangement**: every point of \(D_P\) is classified
-as off-trace, on exactly one image arc, on a certified multiple image,
-or in a TypedU region, consistently with the 4D atlas (i.e. the 2D
-classification, lifted through the certified preimage data, agrees with
-the 4D classification of \(Z\)). State the exact consistency relation
-between the 2D cell signatures and the two-sided incidence data the 4D
-atlas carries (theory §13), and the Euler-type identity the composed
-checker verifies.
+## 4. The propositions requested
 
-## 2. Ground rules
+Each proposition below asks for: a precise statement, a proof, the
+**finite list of data fields its certificate carries** (you specify
+them — the only requirement is that a checker can verify them by
+arithmetic and comparisons alone, with outward-rounded or exact
+rational evaluation, no search), and the failure mode that resolves to
+the Unresolved class.
 
-- Same as TT-3: outward rounding everywhere; certificates finite and
-  machine-checkable; search lives in the driver; coordinate-dependence
-  declared. The 4D atlas data available to the certificates: GraphCell
-  enclosures and witnesses, join certificates, the partition cover —
-  cite fields from the TT-3 Addendum's certificate tables; do not invent
-  data production does not carry.
-- TypedU is always an acceptable leaf — A3's job is the sound decision
-  procedure and the accounting, not the elimination of TypedU.
-- Where an obstruction interacts with the banked theory (§9 vertex
-  certification, §10 boundary incidence, §13 two-sided consistency, F2),
-  cite and build; do not reprove.
+### A3.1 — The projection-crossing certificate
 
-## 3. Deliverable and adjudication
+For each apparent crossing of projected image arcs in \(D_P\) (two
+image arcs whose planar enclosures intersect), a certificate that
+resolves it into exactly one of:
 
-Three propositions (A3.1–A3.3), each with statement, proof, certificate
-field list, and the "what the checker verifies" paragraph; adjudicated
-into the theory doc as the A3 Addendum. TT-6's face-level claims gate on
-A3.1+A3.2 landing; the restricted first theorem's 2D statement (one
-certified arc, two fragments, union recovers the face) is restated in
-A3.3's terms and must hold on the real mono pair.
+  (a) **a genuine meeting on face A**: there is a *single* 4D point
+  \(x \in Z\) with \(\pi_A(x)\) equal to the crossing point, lying on
+  both arcs — the curves truly intersect on this face, and the 2D
+  vertex is a real vertex of \(Z\)'s projection;
+
+  (b) **a projection double point**: there are two *distinct* certified
+  4D points \(x_1 \neq x_2\), both on \(Z\), both projecting to the
+  crossing point, on the two arcs respectively — the 2D vertex is a
+  subdivision vertex of the *image*, the two incident image edges keep
+  their separate preimage data, and the underlying 4D curves do not
+  meet;
+
+  (c) **Unresolved**: the crossing point's neighborhood is carried as
+  an unresolved planar region with a certified enclosure.
+
+Prove the certificate sound: (a) and (b) are mutually exclusive when
+accepted, (a) implies the two arcs share the preimage point, (b)
+implies they do not, and in both cases the incident image edges are
+correctly attributed to their preimages. Pay attention to the
+separation data: case (b) must prove the two preimages are distinct —
+state what makes that proof rigorous (e.g. disjoint enclosures in the
+\((s,t)\) coordinates, or a certified lower bound on their distance)
+and what happens when that proof is unavailable.
+
+### A3.2 — Embeddedness of image arcs, folds excepted
+
+For each projected image arc: a certificate that the projection
+\(\pi_A\), restricted to the underlying 4D arc segment, is **injective**
+(so the image is a simple arc, and the planar arrangement along it is
+faithful), **or** a certificate that the segment contains a *fold* — a
+point where the projection degenerates — with the fold's local
+structure certified (state what must be certified: e.g. that the fold
+is an ordinary cusp of the image, that the arc retraces with a
+valence-two structure, and how the image is subdivided at the fold), or
+**Unresolved** for the segment.
+
+The overlapping-image mode (O2) interacts here: two distinct 4D
+segments whose images coincide are *not* injective-on-segment in any
+pointwise sense, yet neither is a fold. State what certificate
+distinguishes "two arcs genuinely mapping to the same image arc" from
+"two arcs whose images merely come close", and what the planar
+arrangement records in the genuine-overlap case (two coincident image
+curves with separate preimage data — and what the classification of a
+2D cell adjacent to the overlap consumes).
+
+### A3.3 — The completeness transfer theorem
+
+Assume every vertex carries an A3.1 certificate and every arc carries
+an A3.2 certificate, and there are no Unresolved cells anywhere in the
+atlas. Define the **projected arrangement** of \(D_P\): the planar
+subdivision whose vertices are the certified meeting points (case a),
+certified double points (case b), fold images, and the images of arc
+endpoints on \(\partial D_P\); whose edges are the embedded image arcs
+between them; whose faces are the connected components of the
+complement.
+
+Prove: this projected arrangement is **complete and correct** —
+meaning, minimally:
+
+  (i) every point of \(D_P\) is either off the image of \(Z\), on
+  exactly one image arc, on a certified multiple image (with its
+  preimage multiplicity recorded), or in a region declared Unresolved;
+
+  (ii) the classification is *consistent with the atlas*: two nearby
+  points in \(D_P\) separated by an image arc have preimages on
+  opposite sides of the corresponding 4D curve — so that any
+  inside/outside labeling inherited through the atlas flips exactly
+  across the arc, and nowhere else;
+
+  (iii) a combinatorial identity holds that a mechanical checker can
+  verify on the finite data (state it: an Euler-type relation over the
+  projected arrangement's vertices, edges, and faces, together with the
+  atlas's arc composition, that closes if and only if the projected
+  arrangement accounts for every arc of the atlas exactly once).
+
+Also state precisely what breaks when an Unresolved cell *is* present:
+which parts of (i)–(iii) survive, and what the honest accounting is
+(every point of \(D_P\) is still either classified or inside a declared
+unresolved planar region — the refusal propagates, nothing is guessed).
+
+## 5. Ground rules
+
+- Every bound is outward-rounded (interval endpoints rounded away from
+  the region being enclosed) or exact rational; name the rounding at
+  each step. A "certificate" whose verification relies on an
+  unrounded floating-point comparison is not acceptable.
+- Certificates are finite and machine-checkable: verification is
+  arithmetic and comparisons only. Search may be used to *find* a
+  certificate; it never appears in the verification.
+- Certificates may be **conditional**: if termination of the search
+  that finds them requires a hypothesis (e.g. a positive separation
+  margin), state the hypothesis and prove termination under it.
+- The honest unresolved class is always available and always sound;
+  the propositions' job is the sound decision procedure and the
+  accounting, not the elimination of failures.
+- Do not assume any data beyond what §2 defines. If a proposition
+  needs an additional field in the atlas's certificates, say so
+  explicitly and prove the atlas can carry it (i.e. the field is
+  computable from the same interval machinery).
+
+## 6. Deliverable
+
+Propositions A3.1, A3.2, A3.3 — each with statement, proof, certificate
+field list, and the checker specification — sufficient for an
+implementation to verify, on finite data, that a projected face
+arrangement is a complete and correct image of a complete 4D atlas.
