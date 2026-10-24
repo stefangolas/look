@@ -22,8 +22,8 @@ use std::path::PathBuf;
 use truck_shapeops::boolean::checks::check_contacts;
 use truck_shapeops::boolean::contact::nary_contact;
 use truck_shapeops::boolean::nary::{
-    BoundaryIncidence, CarrierClass, Contacts, FacePairContact, FaceRef, LeafBoundary, PairOutcome,
-    RegularChart, UniquenessWitness,
+    BoundaryIncidence, CarrierClass, CertifiedTraceChain, Contacts, FacePairContact, FaceRef,
+    LeafBoundary, PairOutcome, RegularChart, UniquenessWitness,
 };
 use truck123d::realize::leaf::{LeafSolid, seam_analytic_box_leaf};
 
@@ -134,10 +134,11 @@ fn contacts_round_trip_the_regular_chart_certificate() {
     let incidence = BoundaryIncidence::at(1, -1).expect("a lower y incidence");
     let chart = RegularChart::from_parts(0, (0.5, 2.0), witness, vec![incidence])
         .expect("a non-singular transverse chart");
+    let chain = CertifiedTraceChain::from_charts(vec![chart.clone()]);
     let contacts = Contacts::from_pairs(vec![FacePairContact::new(
         FaceRef::new(0, 0),
         FaceRef::new(1, 3),
-        PairOutcome::Certified(vec![chart.clone()]),
+        PairOutcome::Certified(chain.clone()),
     )]);
 
     // The value copies bit-for-bit (the sanctioned comparison path; the census
@@ -145,6 +146,16 @@ fn contacts_round_trip_the_regular_chart_certificate() {
     // derive across this seam).
     let copy = contacts.clone();
     assert_eq!(contacts, copy);
+
+    // The certified outcome round-trips at its landed type: the whole
+    // parameter-trace chain survives the value copy, not just its charts.
+    let recovered_chain = copy
+        .get(0)
+        .expect("pair 0")
+        .outcome()
+        .chain()
+        .expect("certified chain");
+    assert_eq!(recovered_chain, &chain);
 
     let recovered = copy
         .get(0)
