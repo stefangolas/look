@@ -261,6 +261,34 @@ not a performance comparison. Rationale: the "over the hill" assessment
 needs an external anchor for what full construction costs on this
 machine.
 
+**TT-4 ADJUDICATED — OUTCOME ROW 3, THE MEASURED FRONTIER (2026-10-23
+~late, main session).** Worker e1c7ba7e, merge c8479a72, bookkeeping
+2d395e75 + 08da5106; attempt 1. **The D6 adoption lands (2,782 LOC)**:
+the planar build engine + tube flux E0-moved into
+`truck-shapeops/src/boolean/arrangement.rs` plus a NEW chain-driven
+trace_march re-seamed over CertifiedTraceChain/GraphCell; the A2
+partition driver emits checker-admitted leaves (Exclude/Graph/TypedU
+priority, closed cells, boundary ownership, 65,536-piece dense-domain
+budget); 8 tests; determinism 2x; arrangement 9/9 + mono 2/2 at merged
+HEAD. **The measured frontier (on the smallest real crossed pair): 6
+Graph leaves, 0 Exclude, 3,612 TypedU residues — 99.83% of leaves; the
+partition identity is NOT Complete; the chain-derived 2D face
+arrangement refuses TangentCrossing** (A3's obstruction, live).
+**ADJUDICATION CORRECTION to the worker's next-move: the TypedU share
+is NOT a TT-7 question — the driver is a leaf CONSUMER and no
+Exclude-leaf generator ran over the domain; the residue is dominated by
+UN-ATTEMPTED EXCLUSION. The next tranche is TT-5** (the Stage-A1
+exclusion driver: Bernstein-hull + Krawczyk subdivision producing
+NonzeroWitnesses over the pair domains), **gated on GO-3** (the TQ15
+contraction-form survey across the 11 Krawczyk sites — authorable as a
+read-only survey) **+ GO-5** (one arithmetic declaration for the
+certificate families). TT-7 commissioning awaits TT-5's numbers
+(exceptional topology = whatever stays TypedU after exclusion runs).
+Also booked: the rz29_seam all-targets failure (TT-3 changed
+PairOutcome; the test was not updated; small fix owed). **RZ-70
+dispatched** (slot 10, pid 13376, base 08da5106) — the trim composition;
+its fresh dump gives BO-070 its production data point.
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
