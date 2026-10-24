@@ -2241,13 +2241,13 @@ pub mod partition {
         }
     }
 
-    fn ordered_box(cell: [[f64; 2]; 4]) -> bool {
+    pub(super) fn ordered_box(cell: [[f64; 2]; 4]) -> bool {
         cell.iter().copied().all(|interval| {
             interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
         })
     }
 
-    fn clip(cell: [[f64; 2]; 4], domain: [[f64; 2]; 4]) -> Option<[[f64; 2]; 4]> {
+    pub(super) fn clip(cell: [[f64; 2]; 4], domain: [[f64; 2]; 4]) -> Option<[[f64; 2]; 4]> {
         let mut out = [[0.0, 0.0]; 4];
         for axis in 0..4 {
             let lo = cell[axis][0].max(domain[axis][0]);
@@ -2260,15 +2260,20 @@ pub mod partition {
         Some(out)
     }
 
-    fn covers(outer: [[f64; 2]; 4], inner: [[f64; 2]; 4]) -> bool {
+    pub(super) fn covers(outer: [[f64; 2]; 4], inner: [[f64; 2]; 4]) -> bool {
         (0..4).all(|axis| outer[axis][0] <= inner[axis][0] && outer[axis][1] >= inner[axis][1])
     }
 
     /// Subtracts the interior of `hole` from `cell`, returning closed pieces
     /// that tile the remainder (shared boundary pieces are retained).
-    fn subtract(cell: [[f64; 2]; 4], hole: [[f64; 2]; 4]) -> Vec<[[f64; 2]; 4]> {
+    pub(super) fn subtract(cell: [[f64; 2]; 4], hole: [[f64; 2]; 4]) -> Vec<[[f64; 2]; 4]> {
         if covers(hole, cell) {
             return Vec::new();
+        }
+        let interiors_overlap =
+            (0..4).all(|axis| hole[axis][0] < cell[axis][1] && cell[axis][0] < hole[axis][1]);
+        if !interiors_overlap {
+            return vec![cell];
         }
         for axis in 0..4 {
             let lo = hole[axis][0];
@@ -2295,7 +2300,7 @@ pub mod partition {
         vec![cell]
     }
 
-    fn compare_box(left: &[[f64; 2]; 4], right: &[[f64; 2]; 4]) -> std::cmp::Ordering {
+    pub(super) fn compare_box(left: &[[f64; 2]; 4], right: &[[f64; 2]; 4]) -> std::cmp::Ordering {
         for axis in 0..4 {
             let ordering = left[axis][0]
                 .total_cmp(&right[axis][0])
@@ -2421,6 +2426,806 @@ pub mod partition {
     }
 }
 
+/// The Stage-A1 exclusion driver.
+///
+/// The driver subdivides one pair domain into closed cells and emits a
+/// [`NonzeroWitness`](super::cert_check::NonzeroWitness) for every cell the
+/// oracle can exclude. The first predicate is the landed componentwise
+/// Bernstein exclusion (a certified positive denominator and a one-signed
+/// numerator component); the second is the Krawczyk wrap. Every generated
+/// witness is admitted by the landed `check_exclude` before it is returned, so
+/// the checker, never the generator, is the admission authority.
+///
+/// The worklist and its spend semantics mirror the landed truck-evidence
+/// Krawczyk operator: pop a cell, certify it, or bisect the widest axis (ties
+/// toward the lowest index) under a [`Budget`]. A cell that cannot be excluded
+/// and cannot be subdivided is returned as a typed residue with one of the
+/// four census cause classes (near-tangency / boundary / budget / undecomposed)
+/// - never guessed into the cover.
+pub mod exclusion {
+    use super::super::cert_check::{
+        check_completeness, check_exclude, CertFailure, CompletenessCertificate, NonzeroKind,
+        NonzeroWitness,
+    };
+    use super::super::nary::{CertifiedTraceChain, ChainCell};
+    use super::partition::{
+        compare_box, covers, ordered_box, partition_pair, subtract, PartitionOutcome,
+        PartitionRefusal,
+    };
+    use truck_base::evidence::Budget;
+
+    /// The four distinct cause classes of a TypedU residue.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    pub enum ResidueCause {
+        /// The cell sits on a near-tangential region where the sign is not
+        /// dominated and the Krawczyk wrap is indeterminate.
+        NearTangency,
+        /// The cell touches the declared domain boundary.
+        Boundary,
+        /// The subdivision budget was exhausted before the cell could be
+        /// decided (an honest typed outcome, never a monotone survival claim).
+        Budget,
+        /// The oracle could not decompose the cell into a certified predicate.
+        Undecomposed,
+    }
+
+    impl ResidueCause {
+        /// Every cause in stable reporting order.
+        pub const ALL: [Self; 4] = [
+            Self::NearTangency,
+            Self::Boundary,
+            Self::Budget,
+            Self::Undecomposed,
+        ];
+
+        /// The stable class label carried in the census.
+        pub const fn label(self) -> &'static str {
+            match self {
+                Self::NearTangency => "near-tangency",
+                Self::Boundary => "boundary",
+                Self::Budget => "budget",
+                Self::Undecomposed => "undecomposed",
+            }
+        }
+
+        /// Parse a recorded label. Unknown labels are rejected.
+        pub fn parse(label: &str) -> Option<Self> {
+            Self::ALL
+                .iter()
+                .copied()
+                .find(|cause| cause.label() == label)
+        }
+
+        const fn index(self) -> usize {
+            match self {
+                Self::NearTangency => 0,
+                Self::Boundary => 1,
+                Self::Budget => 2,
+                Self::Undecomposed => 3,
+            }
+        }
+    }
+
+    /// A candidate componentwise exclusion produced by an oracle.
+    ///
+    /// `components` are the interval enclosures of the defining numerator's
+    /// components; `denominator_lower` is the certified positive denominator
+    /// lower bound. The constructor is the only place a sign and lower bound
+    /// are derived, using exactly the arithmetic `check_exclude` recomputes.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ComponentWitness {
+        kind: NonzeroKind,
+        components: Vec<(f64, f64)>,
+        denominator_lower: f64,
+        sign: i8,
+        lower_bound: f64,
+    }
+
+    impl ComponentWitness {
+        /// Builds a candidate witness from component intervals. Returns `None`
+        /// unless every component is finite and ordered, all components certify
+        /// one common sign, and the resulting lower bound is strictly positive.
+        pub fn from_parts(
+            kind: NonzeroKind,
+            components: Vec<(f64, f64)>,
+            denominator_lower: f64,
+        ) -> Option<Self> {
+            if components.is_empty() || !denominator_lower.is_finite() || denominator_lower <= 0.0 {
+                return None;
+            }
+            let mut sign = 0i8;
+            let mut margin = f64::INFINITY;
+            for &(lo, hi) in &components {
+                if !lo.is_finite() || !hi.is_finite() || lo > hi {
+                    return None;
+                }
+                let component_sign = if lo > 0.0 && hi > 0.0 {
+                    1i8
+                } else if lo < 0.0 && hi < 0.0 {
+                    -1i8
+                } else {
+                    return None;
+                };
+                if sign == 0 {
+                    sign = component_sign;
+                } else if sign != component_sign {
+                    return None;
+                }
+                let component_margin = if component_sign > 0 { lo } else { -hi };
+                margin = margin.min(component_margin);
+            }
+            let lower_bound = match kind {
+                NonzeroKind::Bernstein => margin / denominator_lower,
+                NonzeroKind::Interval => margin,
+            };
+            if !(lower_bound > 0.0) || !lower_bound.is_finite() {
+                return None;
+            }
+            Some(Self {
+                kind,
+                components,
+                denominator_lower,
+                sign,
+                lower_bound,
+            })
+        }
+
+        /// A componentwise Bernstein exclusion.
+        pub fn bernstein(components: Vec<(f64, f64)>, denominator_lower: f64) -> Option<Self> {
+            Self::from_parts(NonzeroKind::Bernstein, components, denominator_lower)
+        }
+
+        /// A Krawczyk/interval exclusion range.
+        pub fn interval(components: Vec<(f64, f64)>) -> Option<Self> {
+            Self::from_parts(NonzeroKind::Interval, components, 1.0)
+        }
+
+        /// The arithmetic form.
+        pub const fn kind(&self) -> NonzeroKind {
+            self.kind
+        }
+
+        /// The component intervals.
+        pub fn components(&self) -> &[(f64, f64)] {
+            &self.components
+        }
+
+        /// The certified denominator lower bound.
+        pub const fn denominator_lower(&self) -> f64 {
+            self.denominator_lower
+        }
+
+        /// The certified common sign.
+        pub const fn sign(&self) -> i8 {
+            self.sign
+        }
+
+        /// The recomputed lower bound.
+        pub const fn lower_bound(&self) -> f64 {
+            self.lower_bound
+        }
+    }
+
+    /// The producer interface the driver consumes: a Bernstein predicate and a
+    /// Krawczyk predicate over one closed pair cell.
+    pub trait ExclusionOracle {
+        /// The componentwise Bernstein exclusion of the cell, when the range
+        /// hull certifies every component's sign against a positive
+        /// denominator.
+        fn bernstein(&self, cell: [[f64; 2]; 4]) -> Option<ComponentWitness>;
+
+        /// The Krawczyk wrap exclusion of the cell, when its image is disjoint
+        /// from the cell on at least one axis. The default is no Krawczyk
+        /// exclusion; an oracle that has the operator overrides it.
+        fn krawczyk(&self, cell: [[f64; 2]; 4]) -> Option<ComponentWitness> {
+            let _ = cell;
+            None
+        }
+
+        /// The residue cause this oracle assigns to an undecided cell. The
+        /// driver overrides it with `Budget`/`Boundary` when those causes are
+        /// structurally the reason.
+        fn residue_cause(&self, cell: [[f64; 2]; 4]) -> ResidueCause {
+            let _ = cell;
+            ResidueCause::Undecomposed
+        }
+    }
+
+    /// One undecided cell and its cause.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ResidueCell {
+        cell: [[f64; 2]; 4],
+        cause: ResidueCause,
+    }
+
+    impl ResidueCell {
+        /// The residue cell.
+        pub const fn cell(&self) -> [[f64; 2]; 4] {
+            self.cell
+        }
+
+        /// The recorded cause class.
+        pub const fn cause(&self) -> ResidueCause {
+            self.cause
+        }
+    }
+
+    /// The driver's deterministic counters (the census observables).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct ExclusionCounters {
+        cells_evaluated: usize,
+        cells_subdivided: usize,
+        exclude_cells_generated: usize,
+        exclude_accepts: usize,
+        exclude_rejects: usize,
+        bernstein_exclusions: usize,
+        krawczyk_exclusions: usize,
+        budget_exhausted: usize,
+    }
+
+    impl ExclusionCounters {
+        /// Cells whose predicates were evaluated.
+        pub const fn cells_evaluated(&self) -> usize {
+            self.cells_evaluated
+        }
+
+        /// Bisections actually spent.
+        pub const fn cells_subdivided(&self) -> usize {
+            self.cells_subdivided
+        }
+
+        /// Witnesses emitted by the generator before admission.
+        pub const fn exclude_cells_generated(&self) -> usize {
+            self.exclude_cells_generated
+        }
+
+        /// Witnesses admitted by `check_exclude`.
+        pub const fn exclude_accepts(&self) -> usize {
+            self.exclude_accepts
+        }
+
+        /// Witnesses rejected by `check_exclude` (a soundness STOP).
+        pub const fn exclude_rejects(&self) -> usize {
+            self.exclude_rejects
+        }
+
+        /// Exclusions proved by the Bernstein predicate.
+        pub const fn bernstein_exclusions(&self) -> usize {
+            self.bernstein_exclusions
+        }
+
+        /// Exclusions proved by the Krawczyk predicate.
+        pub const fn krawczyk_exclusions(&self) -> usize {
+            self.krawczyk_exclusions
+        }
+
+        /// Cells left because the subdivision budget was exhausted.
+        pub const fn budget_exhausted(&self) -> usize {
+            self.budget_exhausted
+        }
+
+        fn merge(&mut self, other: &Self) {
+            self.cells_evaluated += other.cells_evaluated;
+            self.cells_subdivided += other.cells_subdivided;
+            self.exclude_cells_generated += other.exclude_cells_generated;
+            self.exclude_accepts += other.exclude_accepts;
+            self.exclude_rejects += other.exclude_rejects;
+            self.bernstein_exclusions += other.bernstein_exclusions;
+            self.krawczyk_exclusions += other.krawczyk_exclusions;
+            self.budget_exhausted += other.budget_exhausted;
+        }
+    }
+
+    /// The checked output of one exclusion drive.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ExclusionDrive {
+        witnesses: Vec<NonzeroWitness>,
+        residues: Vec<ResidueCell>,
+        counters: ExclusionCounters,
+    }
+
+    impl ExclusionDrive {
+        /// The admitted witnesses, sorted by cell (deterministic).
+        pub fn witnesses(&self) -> &[NonzeroWitness] {
+            &self.witnesses
+        }
+
+        /// The undecided residue cells with their distinct causes.
+        pub fn residues(&self) -> &[ResidueCell] {
+            &self.residues
+        }
+
+        /// The deterministic counters.
+        pub const fn counters(&self) -> ExclusionCounters {
+            self.counters
+        }
+    }
+
+    /// Why the exclusion drive refused.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum ExclusionRefusal {
+        /// The declared domain is not a finite ordered box with positive
+        /// measure.
+        EmptyDomain,
+        /// A generated witness could not even be structured.
+        MalformedWitness,
+        /// `check_exclude` rejected a generated witness. This is a soundness
+        /// finding: the generator must be fixed before anything consumes it.
+        Checker(CertFailure),
+    }
+
+    impl ExclusionRefusal {
+        /// The stable machine slug.
+        pub const fn code(&self) -> &'static str {
+            match self {
+                ExclusionRefusal::EmptyDomain => "empty_domain",
+                ExclusionRefusal::MalformedWitness => "malformed_witness",
+                ExclusionRefusal::Checker(_) => "checker_rejected",
+            }
+        }
+    }
+
+    /// The smallest cell side worth subdividing. Below this the driver records
+    /// a typed near-tangency/boundary residue instead of spending the rest of
+    /// the budget on f64 resolution (H-2/H-4: honest refusal, never a silent
+    /// zero-measure exclusion).
+    const MIN_CELL_WIDTH: f64 = 1.0e-12;
+
+    fn measure(cell: [[f64; 2]; 4]) -> f64 {
+        let mut volume = 1.0;
+        for interval in cell {
+            volume *= (interval[1] - interval[0]).max(0.0);
+        }
+        volume
+    }
+
+    fn touches_boundary(domain: [[f64; 2]; 4], cell: [[f64; 2]; 4]) -> bool {
+        (0..4).any(|axis| cell[axis][0] <= domain[axis][0] || cell[axis][1] >= domain[axis][1])
+    }
+
+    /// Bisects the widest axis (ties toward the lowest index), mirroring the
+    /// landed truck-evidence Krawczyk operator. `None` when no axis can be
+    /// bisected in f64.
+    fn split_cell(cell: [[f64; 2]; 4]) -> Option<([[f64; 2]; 4], [[f64; 2]; 4])> {
+        let mut axis = 0usize;
+        let mut width = f64::NEG_INFINITY;
+        for (index, interval) in cell.iter().enumerate() {
+            let candidate = interval[1] - interval[0];
+            if candidate.total_cmp(&width).is_gt()
+                || (candidate.total_cmp(&width).is_eq() && index < axis)
+            {
+                axis = index;
+                width = candidate;
+            }
+        }
+        if !(width >= MIN_CELL_WIDTH) {
+            return None;
+        }
+        let (lo, hi) = (cell[axis][0], cell[axis][1]);
+        let middle = 0.5 * lo + 0.5 * hi;
+        if middle == lo || middle == hi || !middle.is_finite() {
+            return None;
+        }
+        let mut lower = cell;
+        lower[axis] = [lo, middle];
+        let mut upper = cell;
+        upper[axis] = [middle, hi];
+        Some((lower, upper))
+    }
+
+    fn admit(
+        cell: [[f64; 2]; 4],
+        candidate: ComponentWitness,
+        witnesses: &mut Vec<NonzeroWitness>,
+        counters: &mut ExclusionCounters,
+    ) -> Result<(), ExclusionRefusal> {
+        counters.exclude_cells_generated += 1;
+        let witness = NonzeroWitness::from_parts(
+            candidate.kind,
+            cell,
+            candidate.components,
+            candidate.denominator_lower,
+            candidate.sign,
+            candidate.lower_bound,
+        )
+        .ok_or(ExclusionRefusal::MalformedWitness)?;
+        match check_exclude(&witness) {
+            Ok(_) => {
+                counters.exclude_accepts += 1;
+                match candidate.kind {
+                    NonzeroKind::Bernstein => counters.bernstein_exclusions += 1,
+                    NonzeroKind::Interval => counters.krawczyk_exclusions += 1,
+                }
+                witnesses.push(witness);
+                Ok(())
+            }
+            Err(failure) => {
+                counters.exclude_rejects += 1;
+                Err(ExclusionRefusal::Checker(failure))
+            }
+        }
+    }
+
+    /// Drives the exclusion predicates over `domain` minus the already covered
+    /// Graph cells. Every emitted witness has passed `check_exclude`.
+    pub fn drive<O: ExclusionOracle + ?Sized>(
+        domain: [[f64; 2]; 4],
+        covered: &[[[f64; 2]; 4]],
+        oracle: &O,
+        budget: &mut Budget,
+    ) -> Result<ExclusionDrive, ExclusionRefusal> {
+        if !ordered_box(domain) || !(measure(domain) > 0.0) {
+            return Err(ExclusionRefusal::EmptyDomain);
+        }
+        let mut initial = vec![domain];
+        for hole in covered {
+            if !ordered_box(*hole) {
+                continue;
+            }
+            let mut next = Vec::new();
+            for piece in initial {
+                next.extend(subtract(piece, *hole));
+            }
+            initial = next;
+        }
+        initial.retain(|cell| measure(*cell) > 0.0);
+        initial.sort_by(compare_box);
+
+        let max_depth = budget.depth;
+        // A fair FIFO worklist: every live cell gets a share of the budget
+        // before any branch is refined to resolution. This is the fairness
+        // hypothesis of the conditional-termination argument; a LIFO dive can
+        // spend the whole budget in one corner and leave large residue cells.
+        let mut worklist: std::collections::VecDeque<([[f64; 2]; 4], u32)> =
+            std::collections::VecDeque::with_capacity(initial.len());
+        for cell in initial {
+            worklist.push_back((cell, 0));
+        }
+
+        let mut counters = ExclusionCounters::default();
+        let mut witnesses: Vec<NonzeroWitness> = Vec::new();
+        let mut residues: Vec<ResidueCell> = Vec::new();
+
+        while let Some((cell, depth)) = worklist.pop_front() {
+            counters.cells_evaluated += 1;
+            if let Some(candidate) = oracle.bernstein(cell) {
+                admit(cell, candidate, &mut witnesses, &mut counters)?;
+                continue;
+            }
+            if let Some(candidate) = oracle.krawczyk(cell) {
+                admit(cell, candidate, &mut witnesses, &mut counters)?;
+                continue;
+            }
+            let children = split_cell(cell);
+            let can_subdivide = depth < max_depth && budget.spend_subdiv(1).is_ok();
+            match children {
+                Some((lower, upper)) if can_subdivide => {
+                    counters.cells_subdivided += 1;
+                    worklist.push_back((lower, depth + 1));
+                    worklist.push_back((upper, depth + 1));
+                }
+                _ => {
+                    let (cause, exhausted) = if depth >= max_depth || children.is_some() {
+                        (ResidueCause::Budget, true)
+                    } else {
+                        (
+                            if touches_boundary(domain, cell) {
+                                ResidueCause::Boundary
+                            } else {
+                                oracle.residue_cause(cell)
+                            },
+                            false,
+                        )
+                    };
+                    if exhausted {
+                        counters.budget_exhausted += 1;
+                    }
+                    residues.push(ResidueCell { cell, cause });
+                }
+            }
+        }
+
+        witnesses.sort_by(|left, right| compare_box(&left.cell(), &right.cell()));
+        residues.sort_by(|left, right| compare_box(&left.cell(), &right.cell()));
+        Ok(ExclusionDrive {
+            witnesses,
+            residues,
+            counters,
+        })
+    }
+
+    /// The per-pair census verdict: the completeness identity where the cover
+    /// reaches zero TypedU leaves, or the itemized residue with distinct cause
+    /// classes and the `rho_f` measure share otherwise.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct PairCensus {
+        outcome: PartitionOutcome,
+        drive: ExclusionDrive,
+        residue_causes: [usize; 4],
+        completeness: Option<CompletenessCertificate>,
+        rho_f: f64,
+    }
+
+    impl PairCensus {
+        /// The checked A2 cover.
+        pub const fn outcome(&self) -> &PartitionOutcome {
+            &self.outcome
+        }
+
+        /// The exclusion drive that fed the cover.
+        pub const fn drive(&self) -> &ExclusionDrive {
+            &self.drive
+        }
+
+        /// The residue count of one cause class.
+        pub fn residue_count(&self, cause: ResidueCause) -> usize {
+            self.residue_causes.get(cause.index()).copied().unwrap_or(0)
+        }
+
+        /// The emitted completeness identity, when TypedU is zero.
+        pub const fn completeness(&self) -> Option<&CompletenessCertificate> {
+            self.completeness.as_ref()
+        }
+
+        /// Whether this pair's cover is a complete identity.
+        pub const fn is_complete(&self) -> bool {
+            self.completeness.is_some()
+        }
+
+        /// The TypedU measure share of the pair domain (`rho_f`).
+        pub const fn rho_f(&self) -> f64 {
+            self.rho_f
+        }
+
+        /// The TypedU share of the partition leaves.
+        pub fn typed_u_share_of_leaves(&self) -> f64 {
+            let total = self.outcome.witness().leaves().len();
+            if total == 0 {
+                0.0
+            } else {
+                self.outcome.typed_u_leaves() as f64 / total as f64
+            }
+        }
+
+        /// The one-line verdict of this pair: the certificate, or the itemized
+        /// residue with its cause classes and `rho_f`.
+        pub fn summary_line(&self) -> String {
+            let witness_measure: f64 = self
+                .drive
+                .witnesses()
+                .iter()
+                .map(|witness| measure(witness.cell()))
+                .sum();
+            let drive_residue_measure: f64 = self
+                .drive
+                .residues()
+                .iter()
+                .map(|residue| measure(residue.cell()))
+                .sum();
+            let typed_u_measure: f64 = self.outcome.residues().iter().copied().map(measure).sum();
+            format!(
+                "TT-5 pair: complete={} typed_u_share={:.6} rho_f={:.6} residues[near-tangency={},boundary={},budget={},undecomposed={}] exclude_cells_generated={} check_exclude_passes={} bernstein={} krawczyk={} cells_subdivided={} cells_evaluated={} witnesses={} drive_residues={} measures[witness={:.6},drive_residue={:.6},typed_u={:.6}]",
+                self.is_complete(),
+                self.typed_u_share_of_leaves(),
+                self.rho_f,
+                self.residue_count(ResidueCause::NearTangency),
+                self.residue_count(ResidueCause::Boundary),
+                self.residue_count(ResidueCause::Budget),
+                self.residue_count(ResidueCause::Undecomposed),
+                self.drive.counters().exclude_cells_generated(),
+                self.drive.counters().exclude_accepts(),
+                self.drive.counters().bernstein_exclusions(),
+                self.drive.counters().krawczyk_exclusions(),
+                self.drive.counters().cells_subdivided(),
+                self.drive.counters().cells_evaluated(),
+                self.drive.witnesses().len(),
+                self.drive.residues().len(),
+                witness_measure,
+                drive_residue_measure,
+                typed_u_measure,
+            )
+        }
+    }
+
+    /// Why one pair's census verdict refused.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum CensusRefusal {
+        /// The exclusion drive refused (including a soundness STOP).
+        Exclusion(ExclusionRefusal),
+        /// The A2 partition refused.
+        Partition(PartitionRefusal),
+        /// The emitted completeness identity failed its checker.
+        Checker(CertFailure),
+    }
+
+    impl CensusRefusal {
+        /// The stable machine slug.
+        pub const fn code(&self) -> &'static str {
+            match self {
+                CensusRefusal::Exclusion(refusal) => refusal.code(),
+                CensusRefusal::Partition(refusal) => refusal.code(),
+                CensusRefusal::Checker(_) => "checker_rejected",
+            }
+        }
+    }
+
+    /// Runs the exclusion drive, feeds the admitted witnesses to the A2
+    /// partition, classifies the TypedU residue, and emits the completeness
+    /// identity when the cover reaches zero TypedU leaves.
+    pub fn census_pair<O: ExclusionOracle + ?Sized>(
+        domain: [[f64; 2]; 4],
+        chain: &CertifiedTraceChain,
+        oracle: &O,
+        budget: &mut Budget,
+    ) -> Result<PairCensus, CensusRefusal> {
+        let covered: Vec<[[f64; 2]; 4]> = chain
+            .cells()
+            .iter()
+            .filter_map(|cell| match cell {
+                ChainCell::Graph(graph) => Some(graph.chart_box()),
+                ChainCell::Sample(_) => None,
+            })
+            .collect();
+        let drive = drive(domain, &covered, oracle, budget).map_err(CensusRefusal::Exclusion)?;
+        let outcome =
+            partition_pair(domain, chain, drive.witnesses()).map_err(CensusRefusal::Partition)?;
+
+        let mut residue_causes = [0usize; 4];
+        for residue in outcome.residues() {
+            let cause = drive
+                .residues()
+                .iter()
+                .find(|candidate| covers(candidate.cell(), *residue))
+                .map(|candidate| candidate.cause())
+                .unwrap_or_else(|| {
+                    if touches_boundary(domain, *residue) {
+                        ResidueCause::Boundary
+                    } else {
+                        oracle.residue_cause(*residue)
+                    }
+                });
+            residue_causes[cause.index()] += 1;
+        }
+        let domain_measure = measure(domain);
+        let typed_u_measure: f64 = outcome.residues().iter().copied().map(measure).sum();
+        let rho_f = if domain_measure > 0.0 {
+            typed_u_measure / domain_measure
+        } else {
+            0.0
+        };
+
+        let completeness = if outcome.typed_u_leaves() == 0 {
+            let certificate = CompletenessCertificate::from_parts(
+                outcome.witness().clone(),
+                drive.witnesses().to_vec(),
+            );
+            if let Some(certificate) = &certificate {
+                check_completeness(certificate).map_err(CensusRefusal::Checker)?;
+            }
+            certificate
+        } else {
+            None
+        };
+
+        Ok(PairCensus {
+            outcome,
+            drive,
+            residue_causes,
+            completeness,
+            rho_f,
+        })
+    }
+
+    /// The aggregate Stage-A1 census over a staged sweep.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Tt5CensusReport {
+        pairs: usize,
+        certificates: usize,
+        skipped: usize,
+        counters: ExclusionCounters,
+        residue_causes: [usize; 4],
+        graph_leaves: usize,
+        exclude_leaves: usize,
+        typed_u_leaves: usize,
+        total_leaves: usize,
+        typed_u_measure: f64,
+        domain_measure: f64,
+    }
+
+    impl Tt5CensusReport {
+        /// Records one pair's verdict.
+        pub fn record(&mut self, census: &PairCensus) {
+            self.pairs += 1;
+            if census.is_complete() {
+                self.certificates += 1;
+            }
+            self.counters.merge(&census.drive.counters());
+            for cause in ResidueCause::ALL {
+                let slot = &mut self.residue_causes[cause.index()];
+                *slot += census.residue_count(cause);
+            }
+            self.graph_leaves += census.outcome.graph_leaves();
+            self.exclude_leaves += census.outcome.exclude_leaves();
+            self.typed_u_leaves += census.outcome.typed_u_leaves();
+            self.total_leaves += census.outcome.witness().leaves().len();
+            self.typed_u_measure += census.rho_f * measure(census.outcome.witness().domain());
+            self.domain_measure += measure(census.outcome.witness().domain());
+        }
+
+        /// Records a pair the driver could not evaluate.
+        pub fn skip(&mut self) {
+            self.skipped += 1;
+        }
+
+        /// The number of evaluated pairs.
+        pub const fn pairs(&self) -> usize {
+            self.pairs
+        }
+
+        /// The number of emitted completeness identities.
+        pub const fn completeness_certificates_emitted(&self) -> usize {
+            self.certificates
+        }
+
+        /// The number of skipped (non-certified or non-spline) pairs.
+        pub const fn skipped(&self) -> usize {
+            self.skipped
+        }
+
+        /// The aggregate counters.
+        pub const fn counters(&self) -> ExclusionCounters {
+            self.counters
+        }
+
+        /// The aggregate residue count of one cause.
+        pub fn residue_count(&self, cause: ResidueCause) -> usize {
+            self.residue_causes.get(cause.index()).copied().unwrap_or(0)
+        }
+
+        /// The aggregate TypedU leaf share.
+        pub fn typed_u_share_of_leaves(&self) -> f64 {
+            if self.total_leaves == 0 {
+                0.0
+            } else {
+                self.typed_u_leaves as f64 / self.total_leaves as f64
+            }
+        }
+
+        /// The aggregate TypedU measure share.
+        pub fn rho_f(&self) -> f64 {
+            if self.domain_measure > 0.0 {
+                self.typed_u_measure / self.domain_measure
+            } else {
+                0.0
+            }
+        }
+
+        /// The one-line census verdict (the L1-L4 observables).
+        pub fn summary_line(&self) -> String {
+            format!(
+                "TT-5 census: pairs={} certificates={} skipped={} exclude_cells_generated={} exclude_accepts={} exclude_rejects={} check_exclude_passes={} cells_subdivided={} typed_u_share={:.6} rho_f={:.6} residues[near-tangency={},boundary={},budget={},undecomposed={}] graph_leaves={} exclude_leaves={} typed_u_leaves={}",
+                self.pairs,
+                self.certificates,
+                self.skipped,
+                self.counters.exclude_cells_generated,
+                self.counters.exclude_accepts,
+                self.counters.exclude_rejects,
+                self.counters.exclude_accepts,
+                self.counters.cells_subdivided,
+                self.typed_u_share_of_leaves(),
+                self.rho_f(),
+                self.residue_count(ResidueCause::NearTangency),
+                self.residue_count(ResidueCause::Boundary),
+                self.residue_count(ResidueCause::Budget),
+                self.residue_count(ResidueCause::Undecomposed),
+                self.graph_leaves,
+                self.exclude_leaves,
+                self.typed_u_leaves,
+            )
+        }
+    }
+}
+
 /// The face-arrangement outcome: the certified planar cells of one face plus
 /// the two structural tests TT-4 names (closed boundary cycles and the union
 /// recovering the face).
@@ -2506,7 +3311,9 @@ pub fn build_face(projection: &ChartProjection) -> Result<FaceArrangement, Arran
     clippy::wildcard_enum_match_arm
 )]
 mod tests {
-    use super::super::cert_check::{check_partition, NonzeroKind, NonzeroWitness};
+    use super::super::cert_check::{
+        check_completeness, check_exclude, check_partition, NonzeroKind, NonzeroWitness,
+    };
     use super::super::nary::{
         CertifiedTraceChain, GraphCell, ParameterizedRootWitness, RegularChart,
         UniformKrawczykData, UniquenessWitness,
@@ -2773,5 +3580,117 @@ mod tests {
         let chain = chain(Vec::new(), Vec::new());
         let outcome = partition_pair([[1.0, 0.0]; 4], &chain, &[]);
         assert_eq!(outcome, Err(PartitionRefusal::EmptyDomain));
+    }
+
+    struct StripOracle {
+        excluded: [f64; 2],
+    }
+
+    impl exclusion::ExclusionOracle for StripOracle {
+        fn bernstein(&self, cell: [[f64; 2]; 4]) -> Option<exclusion::ComponentWitness> {
+            let interval = cell[0];
+            if interval[0] >= self.excluded[0] && interval[1] <= self.excluded[1] {
+                exclusion::ComponentWitness::bernstein(vec![(1.0, 2.0)], 1.0)
+            } else {
+                None
+            }
+        }
+
+        fn residue_cause(&self, _cell: [[f64; 2]; 4]) -> exclusion::ResidueCause {
+            exclusion::ResidueCause::NearTangency
+        }
+    }
+
+    #[test]
+    fn the_exclusion_drive_admits_every_generated_witness_and_is_deterministic() {
+        use truck_base::evidence::Budget;
+
+        let oracle = StripOracle {
+            excluded: [0.0, 1.0],
+        };
+        let mut budget = Budget::new(1024, 0, 64);
+        let first = exclusion::drive([[0.0, 1.0]; 4], &[], &oracle, &mut budget)
+            .expect("the drive certifies the whole domain");
+        assert_eq!(first.counters().exclude_cells_generated(), 1);
+        assert_eq!(first.counters().exclude_accepts(), 1);
+        assert_eq!(first.counters().exclude_rejects(), 0);
+        assert_eq!(
+            first.counters().exclude_accepts(),
+            first.counters().exclude_cells_generated(),
+            "check_exclude_passes == exclude_accepts"
+        );
+        assert!(first.residues().is_empty());
+        assert!(first
+            .witnesses()
+            .iter()
+            .all(|witness| check_exclude(witness).is_ok()));
+
+        let mut again_budget = Budget::new(1024, 0, 64);
+        let again = exclusion::drive([[0.0, 1.0]; 4], &[], &oracle, &mut again_budget)
+            .expect("the second drive");
+        assert_eq!(first, again, "the drive is deterministic");
+    }
+
+    #[test]
+    fn a_fully_excluded_domain_emits_the_completeness_identity() {
+        use truck_base::evidence::Budget;
+
+        let chain = chain(Vec::new(), Vec::new());
+        let oracle = StripOracle {
+            excluded: [0.0, 1.0],
+        };
+        let mut budget = Budget::new(1024, 0, 64);
+        let census = exclusion::census_pair([[0.0, 1.0]; 4], &chain, &oracle, &mut budget)
+            .expect("the pair reaches the completeness identity");
+        assert!(census.is_complete());
+        assert_eq!(census.outcome().typed_u_leaves(), 0);
+        assert_eq!(census.outcome().exclude_leaves(), 1);
+        assert_eq!(census.typed_u_share_of_leaves(), 0.0);
+        assert_eq!(census.rho_f(), 0.0);
+        let certificate = census
+            .completeness()
+            .expect("zero TypedU emits the identity");
+        assert!(check_completeness(certificate).is_ok());
+    }
+
+    #[test]
+    fn a_budget_residue_is_typed_and_never_enters_the_cover() {
+        use truck_base::evidence::Budget;
+
+        let chain = chain(Vec::new(), Vec::new());
+        let oracle = StripOracle {
+            excluded: [0.0, 0.4],
+        };
+        let mut budget = Budget::new(0, 0, 0);
+        let census = exclusion::census_pair([[0.0, 1.0]; 4], &chain, &oracle, &mut budget)
+            .expect("the budget refusal is an honest typed outcome");
+        assert!(!census.is_complete());
+        assert!(census.outcome().typed_u_leaves() > 0);
+        assert!(census.typed_u_share_of_leaves() > 0.0);
+        assert_eq!(
+            census.residue_count(exclusion::ResidueCause::Budget),
+            census.outcome().typed_u_leaves()
+        );
+        assert_eq!(
+            exclusion::ResidueCause::ALL
+                .iter()
+                .map(|cause| cause.label())
+                .collect::<Vec<_>>(),
+            vec!["near-tangency", "boundary", "budget", "undecomposed"]
+        );
+    }
+
+    #[test]
+    fn an_empty_exclusion_domain_is_refused() {
+        use truck_base::evidence::Budget;
+
+        let oracle = StripOracle {
+            excluded: [0.0, 1.0],
+        };
+        let mut budget = Budget::new(1, 0, 1);
+        assert_eq!(
+            exclusion::drive([[1.0, 0.0]; 4], &[], &oracle, &mut budget),
+            Err(exclusion::ExclusionRefusal::EmptyDomain)
+        );
     }
 }
