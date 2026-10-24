@@ -41,7 +41,27 @@ measure-share wall: closing it is an owner-level decision (TT-7
 coincidence semantics commissioning, or a new exclusion predicate), not
 a mechanical next packet.**
 
+**OWNER DECISION TAKEN + RZ-72 DISPATCHED (2026-10-24, in session).** The
+owner chose: diagnose before TT-7/TT-6 sequencing. **RZ-72 authored,
+linted clean, registered, DISPATCHED** (slot 10, pid 34276, base
+dab4dd06): the coincidence diagnostic — the recorded smallest certified
+pair (leaf 0 face 1256 / leaf 1 face 7) tested for EXACT
+functional identity (exact dyadic i128 arithmetic on homogeneous
+control points after common piecewise-Bernstein form) plus a certified
+outward-rounded gap map (per-piece squared-gap enclosures; NO vendor
+edits, no new deps, write_allow = one new test file). Its outcome table
+decides: identity=TRUE -> TT-7 snap machinery commissioned with
+evidence; distinct+tiny gap -> the wall is a tolerance-semantics owner
+decision; distinct+large gap -> the TT-5 residue diagnosis re-opens.
+KNOWN LIMIT named in the packet: direct-parameterization only —
+reparameterized coincidence is a separately-booked question. **RZ-72's
+RESULT is the next adjudication. TT-6 remains HELD until the diagnostic
+reads.** Machinery note: dispatch_ready auto-dispatched cleanly (the
+EVID-1/2/3 anchor failures are the long-carried known rows); loop/
+target-shared is EMPTY (reclaimed) so the worker's first build is cold.
+
 **REMAINING NEXT (in order): (1) owner decisions now carrying numbers:
+
 TT-7 commissioning (TT-5's measured residue), BO-070 convert-or-retire
 (production data point landed with RZ-70), R0-CSE design, track_rod
 SolidSet; (2) census V8 at the milestone (chain/certificate fields now
