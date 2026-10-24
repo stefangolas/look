@@ -289,6 +289,17 @@ PairOutcome; the test was not updated; small fix owed). **RZ-70
 dispatched** (slot 10, pid 13376, base 08da5106) — the trim composition;
 its fresh dump gives BO-070 its production data point.
 
+**GO-3 + GO-5 + RZ-71 DISPATCHED (2026-10-23 ~late).** The last two
+TT-5 gates plus the owed all-targets repair, all linted clean, all
+write-sets mutually disjoint and disjoint from RZ-70: **GO-3** (slot 4,
+pid 26708 — the contraction survey over the parsimony §4.2 operator
+sites; survey class, no source writes), **GO-5** (slot 5, pid 16088 —
+the one-arithmetic declaration + width-consuming site enumeration,
+additive section in the theory doc), **RZ-71** (slot 6, pid 6752 — the
+rz29_seam PairOutcome signature repair; all-targets has been failing
+since TT-3). 4 workers at cap. Next authoring when these land: **TT-5**
+(the Stage-A1 exclusion driver — the critical path to Complete covers).
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
