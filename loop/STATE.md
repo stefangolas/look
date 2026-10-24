@@ -335,6 +335,131 @@ the outcome table. Staged real-data run: smallest pair first, then the
 154-pair sweep. **After TT-4's measured frontier, this is the last
 kernel tranche before TT-6's vertical slice — the endgame.**
 
+**A3 ADJUDICATED — THE THEORETICAL PIPELINE IS CLOSED (2026-10-23
+~late).** The external agent answered the A3 problem statement; all
+three propositions ACCEPTED AS SOUND with amendments A3-1..A3-4
+binding, recorded as Addendum §20 in the theory doc (402589d1). The
+transfer theorem holds: a complete 4D atlas + A3.1/A3.2 certificates
+give a complete, correct, mechanically-checkable planar face
+arrangement, with sound excised-unresolved accounting where residue
+exists. **The two headline results: (1) the STRUCTURAL DICHOTOMY —
+distinct branches of Z never meet in 4D inside Graph cells (rank DF = 3
+⇒ 1-manifold), so every planar crossing of distinct arcs is a
+DoublePoint with two separated preimages (case (a) restricted to
+same-component joins); (2) Lemma A3.2.1 — for regular immersed patches
+pi_A restricted to Z is an IMMERSION everywhere (folds force rank
+DQ < 2): O3 narrows to Q-singular contacts, TT-6's fold machinery
+shrinks to coordinate-switching.** CoincidentOverlap requires EXACT
+rational cofactor identities (interval data can never certify exact
+coincidence); UnresolvedOverlap is the fallback. A3.3 gives TT-6's
+checker: the five-stage verification (partition table + bijection,
+disjointness + cyclic order, DCEL + C4/C5, sign-flip, unresolved
+propagation). **No further external propositions are required before
+construction.** Critical path: TT-5 (running) -> TT-6 (consumes the
+A3.3 checker spec + the TT-3 join/junction machinery) -> construct.
+
+**HANDOFF 2026-10-23 ~late local (main session -> next session). Read this,
+then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
+HEAD: 4d328834+ on integration/kernel-bg (through the A3 Addendum).
+Machinery: cargoq UP (pid 20072, port 8231); watchdog UP (WMI 9924+9732);
+operator runner OFF; heartbeat off; MAIN_SESSION_ACTIVE absent.
+**TT-5 IS LIVE on slot 10 (pid 24272, base 67b92fd5, 17 files changed,
+events fresh) — its RESULT is the next adjudication. LEAVE THE WORKER
+ALONE. RZ-71 landed; all other slots free.**
+
+**IMMEDIATE ACTION ON TT-5 COMPLETION: reclaim loop/target-shared
+(22.8 GB) wholesale BEFORE any redispatch** — the shared target
+accumulated across every wave this session; TT-5 is building inside it
+RIGHT NOW so it is LIVE and untouchable, but the moment TT-5's RESULT is
+adjudicated it is dead weight. Disk was at 2.2-2.7 GB at handoff (the
+janitor's floor is 8 GB and it could not reclaim — target-shared was the
+blocker and it was live). If TT-5's build dies ENOSPC: reclaim
+target-shared (22.8 GB) FIRST, then redispatch TT-5 unchanged
+(BLOCKED-class reset, not a rejection).
+
+**THIS SESSION (2026-10-22 evening -> 2026-10-23): the completeness
+substrate, the adoption, the gates, and the theory closure.**
+1. **WAVE LANDED + ADJUDICATED (all attempt 1, all completed
+   uncommitted — committed as delivered):** PZ-73 (GO-2 CLEARS: the
+   atlas NaN fix — iv_mul/iv_add/iv_sub whole-interval contract at 24
+   sites; merge 66d45c53), TT-1B (TT-1 COMPLETE: restricted-root
+   certificates 136/276 boundary ends on the real mono pair, pairing
+   644 agreed / 0 disagreed; merge 34887470), TT-2 (the Gate-1 checker:
+   cert_check.rs, 5 recompute families, 7-case negative suite; merge
+   de0ce03f), RZ-68 (the RZ-67 sibling fix: sill quads certify
+   face-locally, carrier-refused 8 -> 4; merge 3b5fafa2 — the worker
+   was killed POST-COMPLETION in the write-set collision and the work
+   was recovered verbatim from the worktree).
+2. **TT-3 + TT-4 + GO-5 + GO-3 LANDED:** TT-3 (merge f229ce41):
+   GraphCell uniform parameterized Krawczyk upgrades **5269/5269 real
+   mono chart cells, zero residual**; five Addendum checker families;
+   A1 satisfied on real data. TT-4 (merge c8479a72, 2,782 LOC): the D6
+   adoption (E0-moved arrangement engine + tubes + chain-driven
+   trace_march) + the A2 partition driver; **measured frontier =
+   outcome row 3: 3,612 TypedU residues (99.83% of leaves) on the
+   smallest real pair — the driver is a leaf CONSUMER and no exclusion
+   generator existed; the residue is un-attempted exclusion, NOT TT-7**
+   (adjudication correction). GO-3 (survey, 634a6e5d): all 11 Krawczyk
+   sites, 0 production-feeding non-compliant — **CLEARS**. GO-5
+   (c66d48ac): ONE arithmetic declared (certified RN+ulp, no inari on
+   the stack), 22 width sites enumerated, **hazards H-1..H-5 declared
+   as TT-5 obligations** — **CLEARS**.
+3. **THE SILL ARC COMPLETED:** RZ-67 (diagnosis: the 8 witnesses were
+   the sill trim_prism leaf, NOT the sheets pair — V7-read corrected;
+   mixed a/b classification) -> RZ-68 (quads) -> RZ-69 stage 1
+   (triangle nets; orchestrator amendment 53c8225e + the digest pin
+   0x7392... -> 0x4819...) -> RZ-70 (the trim composition; merge
+   pending SHAs in LEDGER): **the sill leaf certifies COMPLETE / 143
+   regular / 0 excluded as the authored trimmed prism** — the first
+   real leaf end to end, and BO-070's production data point.
+4. **THE THEORY IS CLOSED FOR THE CRITICAL PATH:** the TT-3 Addendum
+   (T3.1-T3.4 accepted, A1-A5 binding — no 4D separator engine needed;
+   chains are SampleChains, GraphCells compose) and the A3 Addendum
+   (all three propositions accepted; amendments A3-1..A3-4 — the
+   structural dichotomy: distinct-branch 4D meetings impossible in
+   Graph cells, so every planar crossing of distinct arcs is a
+   DoublePoint; **Lemma A3.2.1: pi_A restricted to Z is an IMMERSION
+   for regular patches — folds force rank DQ < 2, O3 narrows**;
+   exact-rational coincidence gate; the A3.3 five-stage transfer
+   checker). Both deliverables preserved verbatim in docs/
+   (TRACE_TOPOLOGY_TT3_PROBLEM_STATEMENT.md, TRACE_TOPOLOGY_A3_*
+   .md). **No further external propositions are required before
+   construction.**
+5. **HARNESS:** the dispatcher hold defect ROOT-CAUSED AND FIXED
+   (a67544ce): all five write-set read sites used the legacy `writes`
+   key — every modern row carries `write_allow`, so disjointness was a
+   no-op for the whole RZ/TT/PZ era (the RZ-68/TT-1B collision's root
+   cause); `row_writes()` normalizes both keys, watched it fail first.
+   Traps: run_packet --reset RE-DISPATCHES (--reset-only is the
+   reset-only form); killed workers leave live opencode children (kill
+   the whole tree, confirm via Win32 CommandLine match); rustfmt OOMs
+   under RAM contention (scoped rustfmt on touched files instead);
+   dispatch_ready silently skips stale-slot-assigned rows (RZ-68/RZ-70
+   both needed manual run_packet dispatch).
+6. **OCC WALL BASELINES: negative result** — the door has NO pure-OCC
+   full-row path (D3 deleted the volume engine; grouped-fuse refuses
+   non_canonical_carrier = the open BO-070 decision). A standalone
+   build123d timing script over the row modules is the remaining option
+   (booked, unstarted).
+
+**NEXT (in order): (1) adjudicate TT-5 when slot 10 FINISHES — its
+done-when: the smallest real pair's TypedU share collapses from 99.83%
+(target < 5%, residual itemized by cause), identities emitted where
+zero, the 154-pair sweep inside the pre-registered cost band (wall >
+5x = STOP), H-1..H-5 respected, check_exclude rejects tampered
+witnesses, acceptance unchanged everywhere; (2) RECLAIM loop/
+target-shared (22.8 GB) immediately after that adjudication, BEFORE
+any redispatch; (3) author + dispatch TT-6 — the vertical slice into
+R3 — consuming TT-5's landed certificate types and the A3.3 five-stage
+checker spec (both Addenda are its contract); the restricted first
+theorem on one real face; (4) census V8 at the milestone (the chain/
+certificate fields now exist); (5) open owner decisions: BO-070
+convert-or-retire (now has a production data point), TT-7 commissioning
+(waits for TT-5's measured residue), R0-CSE design (engine_cover_core
+COINCIDENT), track_rod SolidSet design, the standalone OCC timing
+script. The theory pipeline is CLOSED — no external propositions
+outstanding.**
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
