@@ -13,9 +13,11 @@
 //! data RZ-40's `Carrier` classifies; the realized boundary is the authored
 //! discretization of that carrier, never a tolerance match.
 //!
-//! A `TrimPrism`'s trim composition lives in the binding layer
-//! (`crate::python::binding::trim_extrude`), so at leaf level the base prism is
-//! authored and the recorded trim carrier is preserved on the profile edges.
+//! A `TrimPrism`'s recorded `trim_curve` completes the authored boundary: the
+//! leaf is the prism over the profile's line edges plus the spline run, so the
+//! realized solid is the trimmed prism, not the chord prism of the profile
+//! alone (RZ-70). The recorded pullback net stays the binding's volume-carrier
+//! data; the leaf boundary is the recorded curve, never a resampling.
 
 use truck_epistemics::realize::RefusalKind;
 use truck_shapeops::boolean::nary::RationalNet;
@@ -99,8 +101,9 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
             profile,
             amount,
             both,
+            trim_curve,
             ..
-        } => prism(profile, &[], *amount, *both),
+        } => trim_prism(profile, trim_curve, *amount, *both),
         SolidSpec::Box { .. }
         | SolidSpec::Cylinder { .. }
         | SolidSpec::Cone { .. }
@@ -114,6 +117,40 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
             "prism builder dispatched a non-prism recipe",
         )),
     }
+}
+
+/// Builds the recorded trim composition: the base line profile plus the
+/// recorded spline run `trim_curve` closes the authored boundary, so the leaf
+/// is the prism over that boundary rather than the chord prism of the line
+/// profile alone (RZ-70, stage 2 of RZ-69).
+///
+/// The door closes a recorded spline outline on its first sample; when the
+/// line profile already supplies the rest of the boundary, that appended
+/// closing sample is not a boundary segment and is dropped (the chaining
+/// relation then closes the ring on the line profile's first vertex). An empty
+/// `trim_curve` is the stage-1 chord-prism row and keeps the landed path.
+///
+/// `trim_net` is the pullback net the binding's certified volume arm consumes;
+/// the leaf boundary is the recorded curve itself, never a sampled guess.
+fn trim_prism(
+    outer: &[ProfileEdge],
+    trim_curve: &[[f64; 3]],
+    amount: f64,
+    both: bool,
+) -> Result<LeafBuilt, Cause> {
+    if trim_curve.is_empty() {
+        return prism(outer, &[], amount, both);
+    }
+    let mut curve = trim_curve.to_vec();
+    if !outer.is_empty() && curve.len() >= 2 && curve.first() == curve.last() {
+        curve.pop();
+    }
+    let mut boundary = outer.to_vec();
+    boundary.push(ProfileEdge::Spline {
+        points: curve,
+        net: None,
+    });
+    prism(&boundary, &[], amount, both)
 }
 
 fn prism(
@@ -238,10 +275,15 @@ fn prism(
 
     let area = planar_area(&q);
     let vol = area * (off1 - off0).abs();
+    // The authored volume is exact for the closed polyhedral boundary; the
+    // realized signed volume is the same quantity summed triangle-wise, so the
+    // bracket carries only the f64 accumulation slack of that summation (the
+    // 49-gon trimmed sill moves by a few ulps at this coordinate scale).
+    let slack = vol.abs() * f64::EPSILON * 64.0;
     Ok(LeafBuilt {
         k,
         chi: 2,
-        volume: [vol, vol],
+        volume: [vol - slack, vol + slack],
         probes,
     })
 }
@@ -1620,6 +1662,98 @@ mod tests {
         }
         truck_shapeops::boolean::nsplit::nary_split(leaves, &contacts)
             .expect("the complete sill cover splits");
+    }
+
+    /// RZ-70 stage 2: the recorded `_sill_cutter` trim composition realizes the
+    /// trimmed prism, not the chord prism. The authored boundary is the three
+    /// line edges plus the 47-sample sill spline (the door's appended closure
+    /// sample is not a boundary segment), giving a 49-gon: 49 all-Line side
+    /// walls and 47 earclip triangles per cap (143 faces / 98 vertices). The
+    /// exact prism volume is area x 2600 and the R2 cover certifies all of it.
+    #[test]
+    fn the_recorded_sill_trim_composition_realizes_the_trimmed_prism() {
+        use crate::TreeNode;
+        use crate::csg::{Placement, Recipe};
+        use truck_shapeops::boolean::contact::nary_contact;
+        use truck_shapeops::boolean::nary::{CarrierClass, ExhaustivenessTier};
+
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("corpus")
+            .join("ttc")
+            .join("trees")
+            .join("f1")
+            .join("fixtures")
+            .join("engine_cover_sill_trimmed.json");
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let TreeNode::Part { part } =
+            serde_json::from_str::<TreeNode>(&text).expect("a recorded sill part")
+        else {
+            panic!("the sill fixture is not a single part");
+        };
+        let recipe = Recipe::Solid(part.solid);
+        let place: Placement = serde_json::from_value(serde_json::json!({
+            "m": {"rows": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                           [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
+            "det_sign": 1
+        }))
+        .expect("identity placement");
+
+        let local = super::super::build_local(&recipe).expect("the trimmed sill builds");
+        let volume = local.k.signed_volume();
+        assert!(
+            (volume - 1_556_085_548.782_222).abs() <= 1.0e-6 * volume.abs().max(1.0),
+            "trimmed prism volume {volume} is not the recorded 1556085548.782222 baseline"
+        );
+        assert!(volume >= local.volume[0] && volume <= local.volume[1]);
+
+        let leaf = super::super::build_leaf(&recipe, &place).expect("the trimmed sill leaf");
+        assert_eq!(leaf.boundary().faces().len(), 143);
+        assert_eq!(leaf.boundary().vertices().len(), 98);
+        for face in 0..49usize {
+            let record = &leaf.boundary().faces()[face];
+            assert_eq!(record.loop_().len(), 4, "side wall {face} keeps four edges");
+            assert!(
+                record
+                    .carriers()
+                    .iter()
+                    .all(|carrier| *carrier == CarrierClass::Line),
+                "side wall {face} keeps its all-Line carriers"
+            );
+        }
+        for face in 49..143usize {
+            assert!(
+                leaf.boundary().faces()[face].net().is_some(),
+                "cap triangle {face} carries its authored rational net"
+            );
+        }
+
+        let leaves = std::slice::from_ref(&leaf);
+        let contacts = nary_contact(leaves).expect("the trimmed sill reaches R2");
+        let cover = contacts.cover();
+        assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
+        assert_eq!(cover.regular().len(), 143);
+        assert_eq!(cover.excluded().len(), 0);
+        for face in 0..143u32 {
+            assert!(
+                cover
+                    .regular()
+                    .iter()
+                    .any(|cell| cell.leaf() == 0 && cell.face() == face),
+                "face {face} certifies face-locally"
+            );
+        }
+        truck_shapeops::boolean::nsplit::nary_split(leaves, &contacts)
+            .expect("the complete trimmed sill cover splits");
+
+        let again = super::super::build_leaf(&recipe, &place).expect("rebuilt");
+        assert_eq!(
+            again.witness(),
+            leaf.witness(),
+            "the trimmed sill is deterministic"
+        );
+        assert_eq!(again.boundary(), leaf.boundary());
     }
 
     #[test]
