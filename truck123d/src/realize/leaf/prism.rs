@@ -18,6 +18,7 @@
 //! authored and the recorded trim carrier is preserved on the profile edges.
 
 use truck_epistemics::realize::RefusalKind;
+use truck_shapeops::boolean::nary::RationalNet;
 
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
@@ -44,6 +45,41 @@ pub(crate) const CORRESPONDENCE_MARGIN_REL: f64 = 1.0e-9;
 /// recorded landmark (so no duplicate split is authored); it never decides
 /// correspondence or geometry.
 const LANDMARK_EPS: f64 = 1.0e-12;
+
+/// The exact rational net of one planar cap triangle (RZ-69). The tensor patch
+/// `(1-u)(1-v) a + u(1-v) b + v c` has the collapsed `c` row of the mono-42
+/// loft cap net, so the triangle `a-b-c` is its exact image. The affine 3-corner
+/// map IS the net: three loop parameters against the degree-`(1,1)` control row
+/// `[a, b, c, c]`, all weights one.
+fn triangle_net(a: P3, b: P3, c: P3) -> Option<RationalNet> {
+    RationalNet::from_parts(
+        1,
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![a, b, c, c],
+        vec![1.0; 4],
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
+    )
+}
+
+/// The carrier tag of each cap-triangle loop edge. A ring-boundary edge is
+/// shared with a side wall and keeps `Line` (the side quads are unchanged); an
+/// ear-clip interior diagonal names the authored triangle net's family
+/// (`Spline`), exactly as the mono-42 cap's spline-classed ring edges route its
+/// cap to the face-local net path. A tag never changes a shared edge's object.
+fn cap_triangle_geoms(tri: &[usize; 3], m: usize) -> [EdgeGeom; 3] {
+    let mut geoms = [EdgeGeom::Line; 3];
+    for (slot, geom) in geoms.iter_mut().enumerate() {
+        let a = tri[slot];
+        let b = tri[(slot + 1) % 3];
+        let on_ring = b == (a + 1) % m || a == (b + 1) % m;
+        if !on_ring {
+            *geom = EdgeGeom::Spline;
+        }
+    }
+    geoms
+}
 
 /// Builds a prism-family `K`.
 pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
@@ -136,8 +172,29 @@ fn prism(
 
     if holes.is_empty() {
         for tri in earclip_checked(&q)? {
-            k.face(&[r1[tri[0]], r1[tri[1]], r1[tri[2]]], &[EdgeGeom::Line; 3]);
-            k.face(&[r0[tri[2]], r0[tri[1]], r0[tri[0]]], &[EdgeGeom::Line; 3]);
+            let geoms = cap_triangle_geoms(&tri, m);
+            let top = [
+                add(op[tri[0]], scale(plane.n, off1)),
+                add(op[tri[1]], scale(plane.n, off1)),
+                add(op[tri[2]], scale(plane.n, off1)),
+            ];
+            k.face_with_net(
+                &[r1[tri[0]], r1[tri[1]], r1[tri[2]]],
+                &geoms,
+                triangle_net(top[0], top[1], top[2]),
+            );
+            let bottom_loop = [tri[2], tri[1], tri[0]];
+            let bottom_geoms = cap_triangle_geoms(&bottom_loop, m);
+            let bottom = [
+                add(op[bottom_loop[0]], scale(plane.n, off0)),
+                add(op[bottom_loop[1]], scale(plane.n, off0)),
+                add(op[bottom_loop[2]], scale(plane.n, off0)),
+            ];
+            k.face_with_net(
+                &[r0[bottom_loop[0]], r0[bottom_loop[1]], r0[bottom_loop[2]]],
+                &bottom_geoms,
+                triangle_net(bottom[0], bottom[1], bottom[2]),
+            );
         }
     } else if holes.len() == 1 {
         let (hp, _hg) = profile_points(&holes[0]);
@@ -1506,15 +1563,15 @@ mod tests {
         }
     }
 
-    /// RZ-68: the face-local planar dispatch serves the sill leaf's four
-    /// all-Line side quads, while the four non-quad cap triangles keep the
-    /// typed (b) refusal. The carrier-refused count drops 8 -> 4.
+    /// RZ-69 stage 1: every earclip cap triangle carries its authored rational
+    /// net, so the sill leaf's four cap triangles join the four all-Line side
+    /// quads. The cover is complete and the carrier-refused count is 0. The
+    /// side quads themselves are unchanged: four-vertex all-Line faces 0-3.
     #[test]
     fn the_rz67_sill_trim_prism_quads_certify_face_locally() {
         use crate::csg::{Placement, Recipe};
-        use truck_epistemics::realize::CauseInfo;
         use truck_shapeops::boolean::contact::nary_contact;
-        use truck_shapeops::boolean::nary::ExhaustivenessTier;
+        use truck_shapeops::boolean::nary::{CarrierClass, ExhaustivenessTier};
 
         let recipe = Recipe::Solid(sill_trim_prism());
         let place: Placement = serde_json::from_value(serde_json::json!({
@@ -1526,46 +1583,43 @@ mod tests {
         let leaf = super::super::build_leaf(&recipe, &place).expect("the sill leaf builds");
         assert_eq!(leaf.boundary().faces().len(), 8);
 
+        // The four side quads are the unchanged faces 0-3: four all-Line edges.
+        for face in 0..4usize {
+            let record = &leaf.boundary().faces()[face];
+            assert_eq!(record.loop_().len(), 4, "side quad {face} keeps four edges");
+            assert!(
+                record
+                    .carriers()
+                    .iter()
+                    .all(|carrier| *carrier == CarrierClass::Line),
+                "side quad {face} keeps its all-Line carriers"
+            );
+        }
+        // The four cap triangles carry the authored triangle net.
+        for face in 4..8usize {
+            assert!(
+                leaf.boundary().faces()[face].net().is_some(),
+                "cap triangle {face} carries its authored rational net"
+            );
+        }
+
         let leaves = std::slice::from_ref(&leaf);
         let contacts = nary_contact(leaves).expect("the sill leaf reaches R2");
         let cover = contacts.cover();
-        assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
-        assert_eq!(cover.regular().len(), 4);
-        assert_eq!(cover.excluded().len(), 4);
-        for face in 0..4u32 {
+        assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
+        assert_eq!(cover.regular().len(), 8);
+        assert_eq!(cover.excluded().len(), 0, "carrier-refused 4 -> 0");
+        for face in 0..8u32 {
             assert!(
                 cover
                     .regular()
                     .iter()
                     .any(|cell| cell.leaf() == 0 && cell.face() == face),
-                "side quad face {face} certifies face-locally"
+                "face {face} certifies face-locally"
             );
         }
-        for face in 4..8u32 {
-            let cell = cover
-                .excluded()
-                .iter()
-                .find(|cell| cell.leaf() == 0 && cell.face() == face)
-                .unwrap_or_else(|| panic!("cap triangle face {face} stays a typed refusal"));
-            let detail = cell.witness().detail();
-            assert!(
-                detail.contains("non-quad"),
-                "cap triangle face {face} keeps the typed non-quad reason: {detail}"
-            );
-        }
-
-        let cause = truck_shapeops::boolean::nsplit::nary_split(leaves, &contacts)
-            .expect_err("the four triangle refusals still leave the cover incomplete");
-        let evidence = cause.evidence();
-        let counts = evidence
-            .causes
-            .iter()
-            .find(|line| line.starts_with("exclusion_counts"))
-            .expect("R3 names the exclusion counts");
-        assert!(
-            counts.contains("carrier-refused=4"),
-            "the quads leave the carrier-refused set: {counts}"
-        );
+        truck_shapeops::boolean::nsplit::nary_split(leaves, &contacts)
+            .expect("the complete sill cover splits");
     }
 
     #[test]

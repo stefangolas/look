@@ -2511,7 +2511,7 @@ mod tests {
 
         let left = &built[2];
         let right = &built[20];
-        assert_eq!(left.witness(), 0x7392_7e19_eba3_db8d);
+        assert_eq!(left.witness(), 0x4819_9b1d_1ef1_af17);
         assert_eq!(right.witness(), left.witness());
         assert_eq!(left.boundary().faces().len(), 8);
         assert_eq!(left.boundary().vertices().len(), 8);
