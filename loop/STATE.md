@@ -300,6 +300,26 @@ rz29_seam PairOutcome signature repair; all-targets has been failing
 since TT-3). 4 workers at cap. Next authoring when these land: **TT-5**
 (the Stage-A1 exclusion driver — the critical path to Complete covers).
 
+**RZ-70 + GO-5 ADJUDICATED (2026-10-23 ~late).** **RZ-70** (735f3df6,
+merged): the representation caveat CLOSES — TrimPrism consumes the
+recorded trim composition; the sill realizes the TRIMMED prism
+(143/98, Complete / 143 regular / 0 excluded, volume bracket-closed,
+the prototype reproduced exactly); fresh fixture dumped; all anchors
+held; baselines updated with reasons. The sill leaf is now authored
+geometry end to end (RZ-67 diagnosis -> RZ-68 quads -> RZ-69 nets ->
+RZ-70 trim), and **BO-070 gains its production data point**. **GO-5**
+(c66d48ac, merged): **CLEARS — outcome row 3 with hazards declared.**
+ONE arithmetic (certified RN+ulp; no inari on the certificate stack);
+all 7 crossings outward-safe; 22 width sites enumerated; **H-1..H-5
+declared as TT-5's outcome-table obligations** (tolerance snapping, the
+adjacency guard, recompute tolerance/uncertified margin magnitude,
+budgets, raw-f64 arrangement geometry). Additive normative section 19
+in the theory doc. **BOTH TT-5 GATES ARE NOW OPEN** (GO-3 survey still
+running — its verdict is the last gate input). RZ-71 still building
+(cargoq-contended). Pending next turn: the core-fixture test at merged
+HEAD (the trim merge's compile was queue-contended; worker-side 184/0),
+and TT-5 authoring with H-1..H-5 in its outcome table.
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
