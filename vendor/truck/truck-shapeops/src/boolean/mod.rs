@@ -69,6 +69,11 @@ pub mod boolfn;
 // honest `NotBuilt` stubs until Wave 2. These module declarations belong in
 // this file, which the packet write set omitted (the RZ-11 precedent: the map
 // is the packet's own check target).
+/// TT-4: the adopted certified face arrangement (D6/Option B): the E0-moved
+/// planar engine, the E0-moved tube flux bound, the chain-driven trace
+/// marcher, and the A2 partition driver. Additive: the landed funnel is
+/// untouched.
+pub mod arrangement;
 /// TT-2: the Gate-1 certificate checker skeleton (theory §14). An independent
 /// recompute over the landed trace chain and the exclusion-cause ledger; it
 /// reads `Contacts` and never changes the pipeline.
