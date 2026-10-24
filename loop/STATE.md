@@ -1,16 +1,55 @@
 # Autobuild loop - STATE
 
-**HANDOFF 2026-10-22 ~late local (main session -> next session). Read this,
+**HANDOFF 2026-10-24 (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
-HEAD: 9852f04e on integration/kernel-bg. Machinery: cargoq UP (server pid
-20072, port 8231); watchdog UP (WMI 9924+9732); operator runner OFF
-(RUNNER_DISABLED present, untouched); heartbeat not restarted;
-MAIN_SESSION_ACTIVE absent. Disk ~16-17 GB free (watch it — V7 builds a
-release pyd). All slots FREE/IDLE. **CENSUS V7 IS RUNNING (WMI pid 20344,
-staged script loop/scripts/census_v7_run.ps1, log loop/census_V7_run.log,
-outputs loop/results/CENSUS-V7-*.json) — its RESULTs are the next
-adjudication, every payload triple through census_vocab before
-interpretation. NO slot worker is live.**
+HEAD: 3cfa037d on integration/kernel-bg (through the TT-5 landing).
+Machinery: cargoq UP (port 8231, pinged ok); operator runner OFF; all
+slots FINISHED/IDLE, no worker live. Disk 33 GB free — **loop/target-shared
+was RECLAIMED 2026-10-24 (11.5 GB actual; the 22.8 GB figure was stale);
+rebuild cost on next dispatch is cold.**
+
+**TT-5 ADJUDICATED ACCEPTED + LANDED — OUTCOME ROW 2, THE MEASURED
+FRONTIER (2026-10-24).** Commit 7b7b0dad (worker finished complete-but-
+uncommitted — the known trap class — committed verbatim as an attributed
+orchestrator amendment), merge 9cfefd00, bookkeeping 3cfa037d; attempt 1.
+The Stage-A1 exclusion driver lands (1,533 LOC): fair-FIFO subdivision
+emitting Bernstein/Krawczyk NonzeroWitnesses, every witness admitted
+through check_exclude BEFORE it can enter the cover (3,688 generated, 0
+rejects), the partition::subtract interior-overlap fix, the
+CompletenessCertificate + check_completeness zero-TypedU gate, and
+tt5_census verdict lines. **The real-data read is honest and stays the
+frontier: leaf share 24.44% at budget 1024, 2.36% at 8192, but rho_f=1.0
+AT EVERY BUDGET — the admitted witnesses are boundary-dominated and cover
+no positive measure; no completeness certificate emits on any real pair;
+the 124-pair staged sweep reads 92.23% TypedU; the 154-pair sweep fired
+the pre-registered cost-model STOP (>40 min, not scaled). The decisive
+lesson, recorded: the leaf-share metric is gameable by boundary
+witnesses — rho_f (measure share) is the number that decides.** Two
+arithmetic fixes carried soundly (no acceptance change): carrier_bspline
+interval_jet zero-endpoint outward rounding clipped to the certified
+denominator margin; partition subtract no longer fragments on
+disjoint/touching holes. H-1..H-5 respected; determinism 2x green.
+Orchestrator merged-HEAD scoped checks: qcheck -p truck-shapeops
+--all-targets exit 0; the_recorded_mono_pair census 1/1 reproducing the
+RESULT verbatim (TT-3 5269 graph cells and RZ-56 176-crossed anchors
+unchanged). **Consequence: the landed predicate class cannot separate
+the near-coincident pair's interior — that residue is now precisely
+characterized (75 boundary + 7 budget leaves at budget 8192, rho_f=1.0).
+TT-6 is NOT booked from this result. TT-7 commissioning numbers handed
+to the owner (RESULT's numbers_for_tt7). The endgame is paused at the
+measure-share wall: closing it is an owner-level decision (TT-7
+coincidence semantics commissioning, or a new exclusion predicate), not
+a mechanical next packet.**
+
+**REMAINING NEXT (in order): (1) owner decisions now carrying numbers:
+TT-7 commissioning (TT-5's measured residue), BO-070 convert-or-retire
+(production data point landed with RZ-70), R0-CSE design, track_rod
+SolidSet; (2) census V8 at the milestone (chain/certificate fields now
+exist — reads TT-5's typed_u_share/rho_f per row); (3) TT-6 authoring is
+HELD pending the TT-7 decision — its contract (A3.3 five-stage checker
++ TT-3 join machinery) is intact, but the measured frontier says the
+vertical slice would land on the same rho_f wall without the
+coincidence-semantics decision.**
 
 **RZ-66 ADJUDICATED ACCEPTED + LANDED (2026-10-22 ~late local).** Worker
 a259b6cb, merge be07f13a, bookkeeping 968e0fff + 9852f04e; attempt 1.
