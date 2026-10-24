@@ -320,6 +320,21 @@ running — its verdict is the last gate input). RZ-71 still building
 HEAD (the trim merge's compile was queue-contended; worker-side 184/0),
 and TT-5 authoring with H-1..H-5 in its outcome table.
 
+**RZ-71 ADJUDICATED + TT-5 DISPATCHED — THE ENDGAME OPENS (2026-10-23
+~late).** RZ-71 (11de414a, merged): rz29_seam rebuilt at the landed
+CertifiedTraceChain signature; --all-targets contract restored. **TT-5
+authored, linted clean, registered, DISPATCHED** (slot 10, pid 24272,
+base 67b92fd5): the Stage-A1 exclusion driver — NonzeroWitness
+generation over the pair domains feeding the A2 partition, the
+completeness identity (theory §5) emitted where TypedU reaches zero,
+the census verdict upgrade (tier flag -> certificate; distinct causes +
+rho_f). Claim in gap units: smallest real pair TypedU 99.83% ->
+measured residue (target < 5%). Cost model pre-registered (~2ms/cell x
+1e3-1e5 cells; wall > 5x = STOP). GO-5's hazards H-1..H-5 BINDING in
+the outcome table. Staged real-data run: smallest pair first, then the
+154-pair sweep. **After TT-4's measured frontier, this is the last
+kernel tranche before TT-6's vertical slice — the endgame.**
+
 THE DAY IN ONE PARAGRAPH: RZ-49 landed (mixed-leaf dispatch — 66 faces
 recovered on mono, engine-cover operand covers now Complete).
 RZ-56/57/58/59/60/63 all adjudicated ACCEPTED and landed; RZ-61 stopped
