@@ -1960,3 +1960,233 @@ fn the_tt5_typed_u_residue_cells_are_classified() {
         "RZ-73 L3: the joint table covers every measured cell"
     );
 }
+
+// ===========================================================================
+// M1/M2 measure-wall probe (2026-10-25, ORCHESTRATOR-authored per the STATE
+// measure-wall decision tree; read-only measurement, no vendor edits).
+// Cell #0 = [0, 0.9999999] x [0,1]^3 carries 0.9999999 of the 4D measure.
+// M1: at uniform grids (8^4 = drive-ish resolution, 16^4 = one level
+// finer), compare (i) the drive's natural-interval-extension enclosure
+// (independent Bernstein basis ranges -- the interval_jet quality) against
+// (ii) the de Casteljau sub-net hull (RZ-73's instrument -- the port
+// target). Excludable := some axis k has 0 outside [F_k] (the drive's
+// componentwise witness criterion).
+// M2: the hull straddle set's u-extent -- where the curve can live.
+// ===========================================================================
+
+fn probe_bernstein_basis_at(t: f64, i: usize, p: usize) -> f64 {
+    fn binomial(n: usize, k: usize) -> f64 {
+        let mut acc = 1.0f64;
+        for step in 0..k {
+            acc *= (n - step) as f64 / (step + 1) as f64;
+        }
+        acc
+    }
+    binomial(p, i) * t.powi(i as i32) * (1.0 - t).powi((p - i) as i32)
+}
+
+/// The range of `B_i^p` over `[a, b]`. Bernstein basis functions are
+/// non-negative and unimodal with the interior maximum at `i/p`, so the
+/// minimum sits at an endpoint and the maximum at an endpoint or the
+/// critical point. Endpoints wrapped outward (soundness of the extension).
+fn probe_basis_range(i: usize, p: usize, a: f64, b: f64) -> Iv {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for t in [a, b] {
+        let v = probe_bernstein_basis_at(t, i, p);
+        lo = lo.min(v);
+        hi = hi.max(v);
+    }
+    let critical = i as f64 / p as f64;
+    if critical > a && critical < b {
+        let v = probe_bernstein_basis_at(critical, i, p);
+        hi = hi.max(v);
+    }
+    Iv {
+        lo: next_down(lo),
+        hi: next_up(hi),
+    }
+}
+
+/// The drive's predicate quality, reproduced: the natural interval extension
+/// `sum_ij c_ij [B_i(u)][B_j(v)]` with each basis range independent (the
+/// partition of unity is ignored -- this is what makes the width scale with
+/// the absolute control-point magnitude).
+fn probe_natural_hull(
+    piece: &AnalysisPiece,
+    component: usize,
+    u: [f64; 2],
+    v: [f64; 2],
+) -> Iv {
+    let rows = piece.h.len();
+    let cols = piece.h[0].len();
+    let degree_u = rows - 1;
+    let degree_v = cols - 1;
+    let mut acc = Iv::point(0.0);
+    for j in 0..cols {
+        for i in 0..rows {
+            let bu = probe_basis_range(i, degree_u, u[0], u[1]);
+            let bv = probe_basis_range(j, degree_v, v[0], v[1]);
+            let coefficient = Iv::point(piece.h[i][j][component]);
+            acc = acc.add(coefficient.mul(bu.mul(bv)));
+        }
+    }
+    acc
+}
+
+fn probe_natural_residual(
+    left: &AnalysisPiece,
+    right: &AnalysisPiece,
+    ubox: [f64; 2],
+    vbox: [f64; 2],
+    sbox: [f64; 2],
+    tbox: [f64; 2],
+) -> [Iv; 3] {
+    let mut components = [Iv::point(0.0); 3];
+    for component in 0..3 {
+        let n1 = probe_natural_hull(left, component, ubox, vbox);
+        let w1 = probe_natural_hull(left, 3, ubox, vbox);
+        let n2 = probe_natural_hull(right, component, sbox, tbox);
+        let w2 = probe_natural_hull(right, 3, sbox, tbox);
+        if !(w1.lo > 0.0 && w2.lo > 0.0) {
+            components[component] = Iv {
+                lo: f64::NEG_INFINITY,
+                hi: f64::INFINITY,
+            };
+        } else {
+            components[component] = n1.div_positive(w1).sub(n2.div_positive(w2));
+        }
+    }
+    components
+}
+
+#[test]
+fn the_measure_wall_probe_natural_vs_hull_inside_cell_zero() {
+    let started = std::time::Instant::now();
+    let leaves = recorded_mono_pair();
+    let contacts = nary_contact(&leaves).expect("the recorded mono pair reaches R2");
+    let report = measure_residues(&leaves, &contacts);
+    assert!(
+        report.l1_reproduced,
+        "the probe requires the TT-5 partition to reproduce"
+    );
+    let cell0 = report
+        .residues
+        .iter()
+        .find(|r| r.index == 0)
+        .expect("cell #0 exists in the residue list")
+        .cell;
+
+    let left_net = leaves[0].boundary().faces()[1256usize]
+        .net()
+        .expect("the left face carries its authored net");
+    let right_net = leaves[1].boundary().faces()[7usize]
+        .net()
+        .expect("the right face carries its authored net");
+    let left_piece = analysis_piece(left_net);
+    let right_piece = analysis_piece(right_net);
+
+    // The recorded pair (RZ-73 evidence pair): left leaf 0 face 1256,
+    // right leaf 1 face 7. Hard-coded here to match the residue report's
+    // pair field; the assertions below pin it.
+    assert_eq!(report.pair[0].leaf, 0, "the probe pins the left leaf");
+    assert_eq!(report.pair[0].face, 1256, "the probe pins the left face");
+    assert_eq!(report.pair[1].leaf, 1, "the probe pins the right leaf");
+    assert_eq!(report.pair[1].face, 7, "the probe pins the right face");
+
+    let cell_measure: f64 = cell0.iter().map(|a| a[1] - a[0]).product();
+    for depth in [3usize, 4] {
+        let n = 1usize << depth;
+        let widths: Vec<f64> = cell0.iter().map(|a| (a[1] - a[0]) / n as f64).collect();
+        let sub_measure: f64 = widths.iter().product();
+        let mut natural_excludable = 0usize;
+        let mut hull_excludable = 0usize;
+        let mut hull_refused = 0usize;
+        let mut straddle_measure = 0.0f64;
+        let mut straddle_u_max = f64::NEG_INFINITY;
+        let mut straddle_interior_cells = 0usize;
+        let mut natural_width_sum = 0.0f64;
+        let mut hull_width_sum = 0.0f64;
+        let mut cells = 0usize;
+        for i in 0..n {
+            let ubox = [
+                cell0[0][0] + i as f64 * widths[0],
+                cell0[0][0] + (i + 1) as f64 * widths[0],
+            ];
+            for j in 0..n {
+                let vbox = [
+                    cell0[1][0] + j as f64 * widths[1],
+                    cell0[1][0] + (j + 1) as f64 * widths[1],
+                ];
+                for s in 0..n {
+                    let sbox = [
+                        cell0[2][0] + s as f64 * widths[2],
+                        cell0[2][0] + (s + 1) as f64 * widths[2],
+                    ];
+                    for t in 0..n {
+                        let tbox = [
+                            cell0[3][0] + t as f64 * widths[3],
+                            cell0[3][0] + (t + 1) as f64 * widths[3],
+                        ];
+                        cells += 1;
+                        // (i) the natural extension (the drive's quality)
+                        let components =
+                            probe_natural_residual(&left_piece, &right_piece, ubox, vbox, sbox, tbox);
+                        let nat = components
+                            .iter()
+                            .any(|c| c.lo > 0.0 || c.hi < 0.0);
+                        if nat {
+                            natural_excludable += 1;
+                        }
+                        for c in &components {
+                            natural_width_sum += c.hi - c.lo;
+                        }
+                        // (ii) the de Casteljau sub-net hull (the port target)
+                        let lbox = patch_box(&left_piece, ubox, vbox);
+                        let rbox = patch_box(&right_piece, sbox, tbox);
+                        match certified_residual(&lbox, &rbox) {
+                            Some((_, lower, _)) => {
+                                if lower > 0.0 {
+                                    hull_excludable += 1;
+                                } else {
+                                    straddle_measure += sub_measure;
+                                    straddle_u_max = straddle_u_max.max(ubox[1]);
+                                    if ubox[1] < 0.9999999 {
+                                        straddle_interior_cells += 1;
+                                    }
+                                }
+                            }
+                            None => hull_refused += 1,
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "M1 depth={} ({} per axis, {} cells): natural excludable {}/{} ({:.4} by measure), \
+             hull excludable {}/{} refused={}, straddle measure {:.6}, straddle u_max {:.7}, \
+             straddle interior cells {}",
+            depth,
+            n,
+            cells,
+            natural_excludable,
+            cells,
+            natural_excludable as f64 / cells as f64,
+            hull_excludable,
+            cells,
+            hull_refused,
+            straddle_measure / cell_measure,
+            straddle_u_max,
+            straddle_interior_cells
+        );
+        let _ = (natural_width_sum, hull_width_sum);
+    }
+    eprintln!(
+        "M-probe wall={:.1}s",
+        started.elapsed().as_secs_f64()
+    );
+    assert!(
+        started.elapsed().as_secs_f64() <= 900.0,
+        "the probe exceeded its cost band"
+    );
+}
