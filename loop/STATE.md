@@ -60,6 +60,38 @@ reads.** Machinery note: dispatch_ready auto-dispatched cleanly (the
 EVID-1/2/3 anchor failures are the long-carried known rows); loop/
 target-shared is EMPTY (reclaimed) so the worker's first build is cold.
 
+**RZ-72 ADJUDICATED ACCEPTED + LANDED — WITH AN ADJUDICATION CORRECTION
+(2026-10-25).** Commit 228aeec5 (worker complete-but-uncommitted again —
+committed verbatim), merge 47f4be3a, bookkeeping 321d0ea3; attempt 1.
+**DECISIVE DELIVERABLE: functional_identity=FALSE by exact i128 dyadic
+comparison of all 8 homogeneous control points (zero float decisions) —
+the recorded smallest certified pair is NOT an exact direct-
+parameterization coincidence anywhere. TT-7's snap machinery is DEAD
+for this pair on the direct-parameterization branch.** **THE CORRECTION
+(fifth-correction discipline): the RESULT's gap-map interpretation —
+"the images are separated, not merely near" — is OVERCLAIMED.** The
+implemented gap map zips left/right cells 1:1, so it measures the
+same-parameter map difference G(u,v)=S_left(u,v)−S_right(u,v) (256 2D
+cells), NOT the 4-variable residual; a positive lower bound on G does
+not separate the images, and the pair carries 6 CERTIFIED intersection
+roots (the images provably meet at independent parameters). The packet
+wording ("per common Bézier sub-rectangle") was the orchestrator
+authoring miss; the instrument file is sound and carries forward. The
+near-coincident-vs-not question for the TT-5 TypedU residue is still
+OPEN. Test file 161/161 at merged HEAD.
+
+**RZ-73 DISPATCHED (2026-10-25, slot 10, pid 23524, base d249a714):**
+the residue-cell measurement — the TT-5 8192-budget TypedU leaves
+(recorded: 82) measured directly in 4D with the RZ-72 instrument:
+certified |F|² enclosures + the four 3×3 DF minor enclosures
+(rank-definiteness), pre-registered relative thresholds, joint
+3×2 classification table to loop/results/RZ-73-RESIDUE.json. Its
+outcome table routes the endgame: regular-but-unexcluded → MECHANICAL
+predicate/granularity fix; tiny-residual → owner tolerance-semantics
+decision; rank-uncertain → the Amendment-5 hard class (TT-7 tangency
+vs permanent typed-U). **RZ-73's RESULT is the next adjudication; TT-6
+stays HELD until it reads.**
+
 **REMAINING NEXT (in order): (1) owner decisions now carrying numbers:
 
 TT-7 commissioning (TT-5's measured residue), BO-070 convert-or-retire
