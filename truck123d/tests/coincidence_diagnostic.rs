@@ -75,6 +75,44 @@ mod python;
 #[path = "../src/stitch.rs"]
 mod stitch;
 
+// RZ-73: the landed Stage-A1 oracle (`PairExclusionSystem`) is `pub(crate)`
+// inside `truck-shapeops`. Compiling just that one vendor module inside this
+// test crate (the IRON / LP-ADM-1A `#[path]` precedent) makes its
+// `pub(crate)` surface reachable without editing any vendor file. Everything
+// else is re-exported from the real crate, so the census below runs the
+// landed implementation, not a copy.
+mod kernel {
+    pub mod boolean {
+        pub mod nary {
+            pub use truck_shapeops::boolean::nary::*;
+
+            pub(crate) fn not_built(link: &'static str) -> truck_epistemics::realize::Cause {
+                use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+                Cause::Local {
+                    backing: Backing::NotBuilt,
+                    kind: RefusalKind::Budget,
+                    leaves: Vec::new(),
+                    evidence: Evidence {
+                        residual: Some(link.to_string()),
+                        ..Evidence::default()
+                    },
+                    partial: None,
+                }
+            }
+
+            #[path = "../../../../../vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs"]
+            pub mod carrier_bspline;
+        }
+        pub mod arrangement {
+            pub use truck_shapeops::boolean::arrangement::*;
+        }
+        pub mod cert_check {
+            pub use truck_shapeops::boolean::cert_check::*;
+        }
+    }
+}
+pub use kernel::boolean;
+
 pub use bd_bridge::{PartSpec, ProfileEdge, SolidSpec, TreeNode};
 pub use exceptions::{Refused, TruckError, Unresolved};
 pub use marshal::ExceptionClass;
@@ -82,9 +120,14 @@ pub use marshal::ExceptionClass;
 use std::path::PathBuf;
 
 use serde::Serialize;
+use truck_base::evidence::Budget;
 use truck_geometry::base::Vector4;
 use truck_geometry::nurbs::{BSplineSurface, KnotVec};
-use truck_shapeops::boolean::nary::RationalNet;
+use truck_shapeops::boolean::arrangement::exclusion::{ResidueCause, census_pair};
+use truck_shapeops::boolean::contact::nary_contact;
+use truck_shapeops::boolean::nary::{
+    CertifiedTraceChain, Contacts, FaceIncidencePair, FacePairContact, LeafSolid, RationalNet,
+};
 
 use crate::csg::{Placement, Recipe};
 
@@ -540,6 +583,13 @@ impl Iv {
         }
     }
 
+    fn neg(self) -> Self {
+        Self {
+            lo: -self.hi,
+            hi: -self.lo,
+        }
+    }
+
     fn mul(self, other: Self) -> Self {
         let products = [
             self.lo * other.lo,
@@ -668,21 +718,24 @@ fn ratio_interval(numerator: u128, denominator: u128) -> Iv {
     }
 }
 
-/// Bernstein-product coefficients of two scalar polynomials of the same
-/// bidegree `(p, q)`: `B_i^p B_k^p = C(p,i) C(p,k) / C(2p,i+k) B_{i+k}^{2p}`.
+/// Bernstein-product coefficients of two scalar polynomials of bidegrees
+/// `(p, q)` and `(r, s)`: `B_i^p B_k^r = C(p,i) C(r,k) / C(p+r,i+k)
+/// B_{i+k}^{p+r}` (and likewise in `v`). The RZ-72 case `(r, s) = (p, q)`
+/// is the specialization; RZ-73 needs different left/right degrees.
 fn bernstein_product(a: &Matrix, b: &Matrix) -> Matrix {
     let p = a.len() - 1;
     let q = a[0].len() - 1;
-    assert_eq!((b.len() - 1, b[0].len() - 1), (p, q));
-    let mut out = vec![vec![Iv::zero(); 2 * q + 1]; 2 * p + 1];
+    let r = b.len() - 1;
+    let s = b[0].len() - 1;
+    let mut out = vec![vec![Iv::zero(); q + s + 1]; p + r + 1];
     for i in 0..=p {
         for j in 0..=q {
-            for k in 0..=p {
-                for l in 0..=q {
+            for k in 0..=r {
+                for l in 0..=s {
                     let m = i + k;
                     let n = j + l;
-                    let factor_u = ratio_interval(binom(p, i) * binom(p, k), binom(2 * p, m));
-                    let factor_v = ratio_interval(binom(q, j) * binom(q, l), binom(2 * q, n));
+                    let factor_u = ratio_interval(binom(p, i) * binom(r, k), binom(p + r, m));
+                    let factor_v = ratio_interval(binom(q, j) * binom(s, l), binom(q + s, n));
                     let term = a[i][j].mul(b[k][l]).mul(factor_u).mul(factor_v);
                     out[m][n] = out[m][n].add(term);
                 }
@@ -1224,4 +1277,686 @@ fn the_recorded_mono_frontier_pair_is_measured_exactly() {
     }
     assert_eq!(first.verdict.cells_refused, first.gap.cells_refused);
     assert_eq!(first.verdict.cells_evaluated, first.gap.cells.len());
+}
+
+// ---------------------------------------------------------------------------
+// RZ-73 - the residue-cell measurement.
+//
+// RZ-72 closed the exact-coincidence branch. This extends the same file with
+// the 4D residual |S_left(u,v) - S_right(s,t)|^2 over each TypedU residue cell
+// of the pair's TT-5 partition at the pre-registered 8192 budget, plus the
+// four certified 3x3 minor enclosures of the 4x3 Jacobian DF. Every bound is
+// outward-rounded dyadic interval arithmetic; every decision is a sign test,
+// never a float tolerance.
+// ---------------------------------------------------------------------------
+
+const RZ73_BUDGET_SUBDIVISIONS: u32 = 8192;
+const RZ73_BUDGET_DEPTH: u32 = 64;
+const RZ73_EXPECTED_TYPED_U: usize = 82;
+
+/// A bivariate homogeneous Bernstein control net, ordered `[i][j]` (u then v).
+#[derive(Clone, Debug)]
+struct AnalysisPiece {
+    degree_u: usize,
+    degree_v: usize,
+    h: Vec<Vec<[f64; 4]>>,
+}
+
+fn analysis_piece(net: &RationalNet) -> AnalysisPiece {
+    let (degree_u, degree_v) = net.degrees();
+    let control_u = net.knots_u().len() - degree_u - 1;
+    let control_v = net.knots_v().len() - degree_v - 1;
+    let points = net.points();
+    let weights = net.weights();
+    let mut h = vec![vec![[0.0; 4]; control_v]; control_u];
+    for i in 0..control_u {
+        for j in 0..control_v {
+            let index = i + control_u * j;
+            let weight = weights[index];
+            h[i][j] = [
+                points[index][0] * weight,
+                points[index][1] * weight,
+                points[index][2] * weight,
+                weight,
+            ];
+        }
+    }
+    // `RationalPatch` normalizes a certified-negative denominator by negating
+    // every weight. Mirror that here so the residual quotient has a positive
+    // denominator; the Euclidean surface (and hence F) is unchanged.
+    if weights.iter().all(|weight| *weight < 0.0) {
+        for row in &mut h {
+            for value in row {
+                for component in value {
+                    *component = -*component;
+                }
+            }
+        }
+    } else {
+        assert!(
+            weights.iter().all(|weight| *weight > 0.0),
+            "RZ-73 expects a one-signed (positive) recorded weight net"
+        );
+    }
+    AnalysisPiece {
+        degree_u,
+        degree_v,
+        h,
+    }
+}
+
+fn analysis_coordinate_scale(left: &AnalysisPiece, right: &AnalysisPiece) -> f64 {
+    left.h
+        .iter()
+        .chain(right.h.iter())
+        .flatten()
+        .map(|h| {
+            let weight = h[3];
+            (h[0] / weight)
+                .abs()
+                .max((h[1] / weight).abs())
+                .max((h[2] / weight).abs())
+        })
+        .fold(0.0f64, f64::max)
+}
+
+/// de Casteljau split of a Bernstein coefficient sequence at an interval `t`.
+fn split_1d_at(coefficients: &[Iv], t: Iv) -> (Vec<Iv>, Vec<Iv>) {
+    let n = coefficients.len();
+    if n == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let complement = Iv::point(1.0).sub(t);
+    let mut triangle = coefficients.to_vec();
+    let mut left = vec![coefficients[0]; n];
+    let mut right = vec![coefficients[n - 1]; n];
+    for level in 1..n {
+        for i in 0..(n - level) {
+            triangle[i] = triangle[i].mul(complement).add(triangle[i + 1].mul(t));
+        }
+        left[level] = triangle[0];
+        right[n - 1 - level] = triangle[n - 1 - level];
+    }
+    (left, right)
+}
+
+/// Restricts a Bernstein coefficient sequence to a parameter sub-interval.
+fn restrict_1d(coefficients: &[Iv], lo: f64, hi: f64) -> Vec<Iv> {
+    let mut current = coefficients.to_vec();
+    if lo > 0.0 {
+        let t = Iv {
+            lo: next_down(lo),
+            hi: next_up(lo),
+        };
+        let (_, right) = split_1d_at(&current, t);
+        current = right;
+    }
+    if hi < 1.0 {
+        let width = 1.0 - lo;
+        if width > 0.0 {
+            let mapped = (hi - lo) / width;
+            let t = Iv {
+                lo: next_down(mapped),
+                hi: next_up(mapped),
+            };
+            let (left, _) = split_1d_at(&current, t);
+            current = left;
+        }
+    }
+    current
+}
+
+fn restrict_matrix(matrix: &Matrix, u: [f64; 2], v: [f64; 2]) -> Matrix {
+    let rows = matrix.len();
+    let cols = matrix[0].len();
+    let mut by_u = vec![vec![Iv::zero(); cols]; rows];
+    for j in 0..cols {
+        let column = (0..rows).map(|i| matrix[i][j]).collect::<Vec<_>>();
+        let restricted = restrict_1d(&column, u[0], u[1]);
+        for i in 0..rows {
+            by_u[i][j] = restricted[i];
+        }
+    }
+    let mut out = vec![vec![Iv::zero(); cols]; rows];
+    for i in 0..rows {
+        out[i] = restrict_1d(&by_u[i], v[0], v[1]);
+    }
+    out
+}
+
+/// `d/du` of a bivariate Bernstein net: `p * sum (b_{i+1,j} - b_{i,j}) B_i^{p-1} B_j^q`.
+fn derivative_u(matrix: &Matrix) -> Matrix {
+    let rows = matrix.len();
+    let cols = matrix[0].len();
+    if rows <= 1 {
+        return vec![vec![Iv::zero(); cols]];
+    }
+    let scale = Iv::point((rows - 1) as f64);
+    let mut out = vec![vec![Iv::zero(); cols]; rows - 1];
+    for i in 0..(rows - 1) {
+        for j in 0..cols {
+            out[i][j] = matrix[i + 1][j].sub(matrix[i][j]).mul(scale);
+        }
+    }
+    out
+}
+
+/// `d/dv` of a bivariate Bernstein net: `q * sum (b_{i,j+1} - b_{i,j}) B_i^p B_j^{q-1}`.
+fn derivative_v(matrix: &Matrix) -> Matrix {
+    let rows = matrix.len();
+    let cols = matrix[0].len();
+    if cols <= 1 {
+        return vec![vec![Iv::zero(); rows]];
+    }
+    let scale = Iv::point((cols - 1) as f64);
+    let mut out = vec![vec![Iv::zero(); cols - 1]; rows];
+    for i in 0..rows {
+        for j in 0..(cols - 1) {
+            out[i][j] = matrix[i][j + 1].sub(matrix[i][j]).mul(scale);
+        }
+    }
+    out
+}
+
+/// The restricted homogeneous value/derivative coefficients of one patch over
+/// its own parameter box.
+struct PatchBox {
+    value: Vec<Matrix>,
+    du: Vec<Matrix>,
+    dv: Vec<Matrix>,
+}
+
+fn patch_box(patch: &AnalysisPiece, u: [f64; 2], v: [f64; 2]) -> PatchBox {
+    let mut value = Vec::with_capacity(4);
+    for component in 0..4 {
+        let matrix = patch
+            .h
+            .iter()
+            .map(|row| row.iter().map(|h| Iv::point(h[component])).collect())
+            .collect::<Matrix>();
+        value.push(restrict_matrix(&matrix, u, v));
+    }
+    let du = value.iter().map(derivative_u).collect();
+    let dv = value.iter().map(derivative_v).collect();
+    PatchBox { value, du, dv }
+}
+
+/// Certified `|F|^2` enclosure over the full 4D cell. Both parameter pairs use
+/// the cell's own box (the RZ-72 correction: never the shared uv box).
+fn certified_residual(left: &PatchBox, right: &PatchBox) -> Option<([Iv; 3], f64, f64)> {
+    let w1 = bernstein_hull(&left.value[3]);
+    let w2 = bernstein_hull(&right.value[3]);
+    if !(w1.lo > 0.0 && w2.lo > 0.0 && w1.hi.is_finite() && w2.hi.is_finite()) {
+        return None;
+    }
+    let denominator = Iv {
+        lo: next_down(w1.lo * w2.lo),
+        hi: next_up(w1.hi * w2.hi),
+    };
+    let mut components = [Iv::zero(); 3];
+    let mut lower = 0.0f64;
+    let mut upper = 0.0f64;
+    for component in 0..3 {
+        let first = bernstein_product(&left.value[component], &right.value[3]);
+        let second = bernstein_product(&right.value[component], &left.value[3]);
+        let difference = matrix_sub(&first, &second);
+        let residual = bernstein_hull(&difference).div_positive(denominator);
+        let (min_abs, max_abs) = abs_bounds(residual);
+        lower = next_down(lower + next_down(min_abs * min_abs));
+        upper = next_up(upper + next_up(max_abs * max_abs));
+        components[component] = residual;
+    }
+    Some((components, lower, upper))
+}
+
+/// One Euclidean partial derivative of the rational patch, by the quotient
+/// rule over the homogeneous derivative hulls:
+/// `dS_k = (dN_k W - N_k dW) / W^2`.
+fn euclidean_partial(patch: &PatchBox, component: usize, along_u: bool) -> Option<Iv> {
+    let value = bernstein_hull(&patch.value[component]);
+    let weight = bernstein_hull(&patch.value[3]);
+    if !(weight.lo > 0.0 && weight.hi.is_finite()) {
+        return None;
+    }
+    let (value_derivative, weight_derivative) = if along_u {
+        (
+            bernstein_hull(&patch.du[component]),
+            bernstein_hull(&patch.du[3]),
+        )
+    } else {
+        (
+            bernstein_hull(&patch.dv[component]),
+            bernstein_hull(&patch.dv[3]),
+        )
+    };
+    let denominator = Iv {
+        lo: next_down(weight.lo * weight.lo),
+        hi: next_up(weight.hi * weight.hi),
+    };
+    let numerator = value_derivative
+        .mul(weight)
+        .sub(value.mul(weight_derivative));
+    Some(numerator.div_positive(denominator))
+}
+
+/// The 3x4 interval Jacobian DF = [dF/du, dF/dv, dF/ds, dF/dt].
+fn interval_jacobian(left: &PatchBox, right: &PatchBox) -> Option<[[Iv; 4]; 3]> {
+    let mut jacobian = [[Iv::zero(); 4]; 3];
+    for component in 0..3 {
+        jacobian[component][0] = euclidean_partial(left, component, true)?;
+        jacobian[component][1] = euclidean_partial(left, component, false)?;
+        jacobian[component][2] = euclidean_partial(right, component, true)?.neg();
+        jacobian[component][3] = euclidean_partial(right, component, false)?.neg();
+    }
+    Some(jacobian)
+}
+
+fn det3(matrix: [[Iv; 3]; 3]) -> Iv {
+    let a = matrix[0][0];
+    let b = matrix[0][1];
+    let c = matrix[0][2];
+    let d = matrix[1][0];
+    let e = matrix[1][1];
+    let f = matrix[1][2];
+    let g = matrix[2][0];
+    let h = matrix[2][1];
+    let i = matrix[2][2];
+    a.mul(e.mul(i).sub(f.mul(h)))
+        .sub(b.mul(d.mul(i).sub(f.mul(g))))
+        .add(c.mul(d.mul(h).sub(e.mul(g))))
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct IvRecord {
+    lo: f64,
+    hi: f64,
+}
+
+impl From<Iv> for IvRecord {
+    fn from(value: Iv) -> Self {
+        Self {
+            lo: value.lo,
+            hi: value.hi,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct MinorRecord {
+    excluded_axis: usize,
+    lo: f64,
+    hi: f64,
+    excludes_zero: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct ResidueRecord {
+    index: usize,
+    cell: [[f64; 2]; 4],
+    cause: &'static str,
+    residual: [IvRecord; 3],
+    gap_sq_lo: f64,
+    gap_sq_hi: f64,
+    residual_band: &'static str,
+    rank: &'static str,
+    minors: Vec<MinorRecord>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct CauseCount {
+    cause: &'static str,
+    cells: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct JointRow {
+    residual_band: &'static str,
+    rank_definite: usize,
+    rank_uncertain: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct ResidueReport {
+    packet: &'static str,
+    budget_subdivisions: u32,
+    budget_depth: u32,
+    pair: [PatchRecord; 2],
+    coordinate_scale: f64,
+    tiny_threshold_sq: f64,
+    large_threshold_sq: f64,
+    expected_typed_u_leaves: usize,
+    typed_u_leaves: usize,
+    l1_reproduced: bool,
+    cells_measured: usize,
+    cells_refused: usize,
+    causes: Vec<CauseCount>,
+    joint_table: Vec<JointRow>,
+    residues: Vec<ResidueRecord>,
+}
+
+fn covers_cell(outer: &[[f64; 2]; 4], inner: &[[f64; 2]; 4]) -> bool {
+    (0..4).all(|axis| outer[axis][0] <= inner[axis][0] && outer[axis][1] >= inner[axis][1])
+}
+
+fn touches_domain_boundary(domain: &[[f64; 2]; 4], cell: &[[f64; 2]; 4]) -> bool {
+    (0..4).any(|axis| cell[axis][0] <= domain[axis][0] || cell[axis][1] >= domain[axis][1])
+}
+
+fn cause_for_cell(
+    domain: &[[f64; 2]; 4],
+    residue: &[[f64; 2]; 4],
+    drive_residues: &[truck_shapeops::boolean::arrangement::exclusion::ResidueCell],
+) -> ResidueCause {
+    if let Some(candidate) = drive_residues
+        .iter()
+        .find(|candidate| covers_cell(&candidate.cell(), residue))
+    {
+        return candidate.cause();
+    }
+    if touches_domain_boundary(domain, residue) {
+        ResidueCause::Boundary
+    } else {
+        ResidueCause::Undecomposed
+    }
+}
+
+fn measure_residues(leaves: &[LeafSolid], contacts: &Contacts) -> ResidueReport {
+    let domain = [[0.0, 1.0]; 4];
+    let mut candidates: Vec<&FacePairContact> = contacts
+        .pairs()
+        .iter()
+        .filter(|pair| pair.outcome().chain().is_some())
+        .collect();
+    candidates.sort_by(|left, right| {
+        let left_len = left
+            .outcome()
+            .chain()
+            .map(CertifiedTraceChain::len)
+            .unwrap_or(usize::MAX);
+        let right_len = right
+            .outcome()
+            .chain()
+            .map(CertifiedTraceChain::len)
+            .unwrap_or(usize::MAX);
+        left_len
+            .cmp(&right_len)
+            .then_with(|| left.left().leaf().cmp(&right.left().leaf()))
+            .then_with(|| left.left().face().cmp(&right.left().face()))
+            .then_with(|| right.right().leaf().cmp(&right.right().leaf()))
+            .then_with(|| right.right().face().cmp(&right.right().face()))
+    });
+    let pair = *candidates
+        .first()
+        .expect("the TT-5 staged census names a certified pair");
+    let chain = pair
+        .outcome()
+        .chain()
+        .expect("the selected candidate carries its certified chain");
+    let incidence = FaceIncidencePair::new(pair.left(), pair.right());
+    let system =
+        boolean::nary::carrier_bspline::PairExclusionSystem::from_leaves(leaves, incidence)
+            .expect("the landed oracle admits the recorded pair");
+    let mut budget = Budget::new(RZ73_BUDGET_SUBDIVISIONS, 0, RZ73_BUDGET_DEPTH);
+    let census = census_pair(domain, chain, &system, &mut budget)
+        .expect("the landed TT-5 census reproduces at budget 8192");
+    let typed_u = census.outcome().typed_u_leaves();
+
+    let left_net = leaves[pair.left().leaf()].boundary().faces()[pair.left().face() as usize]
+        .net()
+        .expect("the left face carries its authored net");
+    let right_net = leaves[pair.right().leaf()].boundary().faces()[pair.right().face() as usize]
+        .net()
+        .expect("the right face carries its authored net");
+    let left_piece = analysis_piece(left_net);
+    let right_piece = analysis_piece(right_net);
+    let coordinate_scale = analysis_coordinate_scale(&left_piece, &right_piece);
+    let tiny_threshold_sq = (1.0e-6 * coordinate_scale).powi(2);
+    let large_threshold_sq = (1.0e-3 * coordinate_scale).powi(2);
+
+    let mut records = Vec::with_capacity(typed_u);
+    let mut causes: Vec<CauseCount> = Vec::new();
+    let mut cells_refused = 0usize;
+    let mut cells_measured = 0usize;
+    let mut joint = vec![
+        JointRow {
+            residual_band: "tiny",
+            rank_definite: 0,
+            rank_uncertain: 0,
+        },
+        JointRow {
+            residual_band: "intermediate",
+            rank_definite: 0,
+            rank_uncertain: 0,
+        },
+        JointRow {
+            residual_band: "large",
+            rank_definite: 0,
+            rank_uncertain: 0,
+        },
+    ];
+
+    let drive_residues = census.drive().residues();
+    for (index, cell) in census.outcome().residues().iter().copied().enumerate() {
+        let cause = cause_for_cell(&domain, &cell, drive_residues);
+        let cause_label = cause.label();
+        if let Some(entry) = causes.iter_mut().find(|entry| entry.cause == cause_label) {
+            entry.cells += 1;
+        } else {
+            causes.push(CauseCount {
+                cause: cause_label,
+                cells: 1,
+            });
+        }
+
+        let left_box = patch_box(&left_piece, cell[0], cell[1]);
+        let right_box = patch_box(&right_piece, cell[2], cell[3]);
+        let Some((residual, gap_sq_lo, gap_sq_hi)) = certified_residual(&left_box, &right_box)
+        else {
+            cells_refused += 1;
+            records.push(ResidueRecord {
+                index,
+                cell,
+                cause: cause_label,
+                residual: [
+                    IvRecord { lo: 0.0, hi: 0.0 },
+                    IvRecord { lo: 0.0, hi: 0.0 },
+                    IvRecord { lo: 0.0, hi: 0.0 },
+                ],
+                gap_sq_lo: 0.0,
+                gap_sq_hi: f64::INFINITY,
+                residual_band: "refused",
+                rank: "refused",
+                minors: Vec::new(),
+            });
+            continue;
+        };
+        let Some(jacobian) = interval_jacobian(&left_box, &right_box) else {
+            cells_refused += 1;
+            records.push(ResidueRecord {
+                index,
+                cell,
+                cause: cause_label,
+                residual: residual.map(IvRecord::from),
+                gap_sq_lo,
+                gap_sq_hi,
+                residual_band: "refused",
+                rank: "refused",
+                minors: Vec::new(),
+            });
+            continue;
+        };
+        cells_measured += 1;
+
+        let residual_band = if gap_sq_hi < tiny_threshold_sq {
+            "tiny"
+        } else if gap_sq_lo > large_threshold_sq {
+            "large"
+        } else {
+            "intermediate"
+        };
+
+        let mut minors = Vec::with_capacity(4);
+        let mut rank_definite = false;
+        for excluded in 0..4 {
+            let variables: Vec<usize> = (0..4).filter(|&axis| axis != excluded).collect();
+            let minor = [
+                [
+                    jacobian[0][variables[0]],
+                    jacobian[0][variables[1]],
+                    jacobian[0][variables[2]],
+                ],
+                [
+                    jacobian[1][variables[0]],
+                    jacobian[1][variables[1]],
+                    jacobian[1][variables[2]],
+                ],
+                [
+                    jacobian[2][variables[0]],
+                    jacobian[2][variables[1]],
+                    jacobian[2][variables[2]],
+                ],
+            ];
+            let determinant = det3(minor);
+            let finite = determinant.lo.is_finite() && determinant.hi.is_finite();
+            let excludes_zero = finite && (determinant.lo > 0.0 || determinant.hi < 0.0);
+            rank_definite |= excludes_zero;
+            minors.push(MinorRecord {
+                excluded_axis: excluded,
+                lo: determinant.lo,
+                hi: determinant.hi,
+                excludes_zero,
+            });
+        }
+        let rank = if rank_definite {
+            "definite"
+        } else {
+            "uncertain"
+        };
+        let row = joint
+            .iter_mut()
+            .find(|row| row.residual_band == residual_band)
+            .expect("the residual band is one of the three pre-registered rows");
+        if rank_definite {
+            row.rank_definite += 1;
+        } else {
+            row.rank_uncertain += 1;
+        }
+
+        records.push(ResidueRecord {
+            index,
+            cell,
+            cause: cause_label,
+            residual: residual.map(IvRecord::from),
+            gap_sq_lo,
+            gap_sq_hi,
+            residual_band,
+            rank,
+            minors,
+        });
+    }
+    causes.sort_by(|left, right| left.cause.cmp(right.cause));
+
+    ResidueReport {
+        packet: "RZ-73",
+        budget_subdivisions: RZ73_BUDGET_SUBDIVISIONS,
+        budget_depth: RZ73_BUDGET_DEPTH,
+        pair: [
+            patch_record(pair.left().leaf(), pair.left().face() as usize, left_net),
+            patch_record(pair.right().leaf(), pair.right().face() as usize, right_net),
+        ],
+        coordinate_scale,
+        tiny_threshold_sq,
+        large_threshold_sq,
+        expected_typed_u_leaves: RZ73_EXPECTED_TYPED_U,
+        typed_u_leaves: typed_u,
+        l1_reproduced: typed_u == RZ73_EXPECTED_TYPED_U,
+        cells_measured,
+        cells_refused,
+        causes,
+        joint_table: joint,
+        residues: records,
+    }
+}
+
+#[test]
+fn the_tt5_typed_u_residue_cells_are_classified() {
+    let started = std::time::Instant::now();
+    let leaves = recorded_mono_pair();
+    let contacts = nary_contact(&leaves).expect("the recorded mono pair reaches R2");
+
+    let first = measure_residues(&leaves, &contacts);
+    let second = measure_residues(&leaves, &contacts);
+    let first_json = serde_json::to_string_pretty(&first).expect("the residue report serializes");
+    let second_json = serde_json::to_string_pretty(&second).expect("the residue report serializes");
+    assert_eq!(
+        first_json, second_json,
+        "RZ-73 L4: the residue measurement must be bitwise identical"
+    );
+
+    eprintln!(
+        "RZ-73 L1: typed_u_leaves={} expected={} reproduced={}",
+        first.typed_u_leaves, first.expected_typed_u_leaves, first.l1_reproduced
+    );
+    eprintln!(
+        "RZ-73 L2: cells_measured={} cells_refused={} coordinate_scale={:e} \
+         tiny_threshold_sq={:e} large_threshold_sq={:e}",
+        first.cells_measured,
+        first.cells_refused,
+        first.coordinate_scale,
+        first.tiny_threshold_sq,
+        first.large_threshold_sq
+    );
+    for cause in &first.causes {
+        eprintln!("RZ-73 cause: {}={}", cause.cause, cause.cells);
+    }
+    for row in &first.joint_table {
+        eprintln!(
+            "RZ-73 joint: band={} rank_definite={} rank_uncertain={}",
+            row.residual_band, row.rank_definite, row.rank_uncertain
+        );
+    }
+
+    let result_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("loop")
+        .join("results")
+        .join("RZ-73-RESIDUE.json");
+    if let Some(parent) = result_path.parent() {
+        std::fs::create_dir_all(parent).expect("the results directory exists");
+    }
+    std::fs::write(&result_path, &first_json).expect("the residue result writes");
+    eprintln!(
+        "RZ-73 wrote {} ({} bytes); wall={:.3}s",
+        result_path.display(),
+        first_json.len(),
+        started.elapsed().as_secs_f64()
+    );
+
+    assert!(
+        started.elapsed().as_secs_f64() <= 600.0,
+        "RZ-73 cost model exceeded 5x the ~2 minute prediction"
+    );
+    assert!(
+        first.l1_reproduced,
+        "RZ-73 L1 reproduction failed: TT-5 recorded 82 TypedU leaves, measured {}",
+        first.typed_u_leaves
+    );
+    assert_eq!(
+        first.cells_measured + first.cells_refused,
+        first.typed_u_leaves,
+        "RZ-73 L2: every residue leaf is measured or honestly refused"
+    );
+    assert_eq!(
+        first.cells_measured, first.typed_u_leaves,
+        "RZ-73 L2: the recorded pair's residue cells must all be measurable"
+    );
+    let joint_total: usize = first
+        .joint_table
+        .iter()
+        .map(|row| row.rank_definite + row.rank_uncertain)
+        .sum();
+    assert_eq!(
+        joint_total, first.cells_measured,
+        "RZ-73 L3: the joint table covers every measured cell"
+    );
 }
