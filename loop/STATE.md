@@ -1,5 +1,106 @@
 # Autobuild loop - STATE
 
+## CLAIM REGISTER (load-bearing claims only; notation and rules: ORCHESTRATOR.md "Program epistemics: K1 applied to the loop"). Updated 2026-10-25 evening, HEAD 16bb12b5.
+
+Objects: p₀ = the recorded smallest real mono pair (leaf 0 face 1256 / leaf
+1 face 7; cubic x linear rational, knots [0,1]; coordinate_scale ~676).
+cell₀ = `[0, 0.9999999] x [0,1]^3`. slab = {u >= 0.9999999}. B = drive
+subdivision budget. P_ij = the drive's `bernstein_exclusion` (interval_jet).
+All R certificates below are at 16bb12b5 unless stated (arrangement.rs,
+carrier_bspline.rs, coincidence_diagnostic.rs unchanged since 43433603).
+
+**Facts (Proven)**
+
+```
+C-1  ⊢ μ(cell₀) = 0.9999999;  Σ_{other 81 TypedU} μ ≈ 9.9e-8, all ⊂ slab;
+       ρ_f(p₀; B=8192, P_ij) = 0.99999999856 is cell₀
+       Proven  M[loop/results/RZ-73-RESIDUE.json; sum of Π(hi−lo) per residue; 45a8bf00]
+C-2  ⊢ TT-5 @ B=8192 on p₀: cells_evaluated 16457 = 2·8192 + 73;
+       cells_subdivided 8192; bernstein_exclusions 0; krawczyk_exclusions 3388
+       Proven  M[loop/results/TT-5.json budget_8192.counters]
+C-3  ⊢ the drive evaluated cell₀ (cell₀ ⊆ an initial piece; FIFO pops every piece)
+       Proven  I[C-1, C-2, R[arrangement.rs:2851-2926], R[arrangement.rs:2327-2390];
+               lemma: drive and partition subtract the same Graph boxes; FIFO is exhaustive until budget]
+C-4  ⊢ no Graph box and no Exclude witness overlaps int(cell₀)
+       Proven  I[C-1, R[arrangement.rs:2236-2242, 2366-2389]; lemma: priority carving
+               (Exclude 2 > Graph 1 > TypedU 0) carves any overlapped TypedU piece]
+C-5  ⊢ cell₀'s cause label "boundary" is census_pair's fallback, not a drive verdict
+       Proven  I[C-3, R[arrangement.rs:3074-3086, 2907-2919];
+               lemma: drive emits Boundary only when split_cell returns None (width < 1e-12)]
+C-6  ⊢ P_ij = natural interval extension Σ wᵢPᵢ[Bᵢ(u)][Bⱼ(v)] (independent basis ranges),
+       width ∝ absolute coordinates; sound, not a hull
+       Proven  R[carrier_bspline.rs:1590-1615, 923-943, 513-553]
+C-7  ⊢ the Krawczyk exclusion is sound for any preconditioner A; at the point
+       Jacobian, I − A·J has eigenvalue 1 on ker J (J is 3x4)
+       Proven  I[R[carrier_bspline.rs:1620-1718]; lemma: componentwise mean value;
+               rank(A·J) <= 3]
+C-8  ⊢ cell₀: all four 3x3 DF minors exclude 0; gap_sq_lo = −3e-323 (≤ 0)
+       Proven  M[RZ-73-RESIDUE.json residues[0]]
+C-9  ⊢ an interval-certified sub-net hull exists (RZ-73 instrument)
+       Proven  R[truck123d/tests/coincidence_diagnostic.rs:760, 1409, 1469, 1486]
+C-10 ⊢ a float restricted-net hull RationalPatch::enclose exists in the SAME file
+       as P_ij and is NOT called by it
+       Proven  R[carrier_bspline.rs:415-509, 1590-1615]
+C-11 ⊢ the build spec requires Bernstein-HULL exclusion and lists "range hull" landed
+       Proven  R[docs/TRACE_TOPOLOGY_BUILD_SPEC.md:79, 160 @16bb12b5]
+C-12 ⊢ TT-6 landed (machinery accepted); real face filed at row 5 (whole-domain hole,
+       ρ_f = 0.99999999856); restricted first theorem NOT claimed
+       Proven  M[loop/results/TT-6.json; merge 3f346405, bookkeeping 16bb12b5]
+```
+
+**Refuted (Disproven)** — reopening conditions stated
+
+```
+D-1  ✗ p₀ is an exact direct-parameterization coincidence
+       Disproven  M[RZ-72-COINCIDENCE.json functional_identity=false; exact i128]
+       reopen: only for reparameterized coincidence (separately booked)
+D-2  ✗ the TT-5 TypedU residue on p₀ contains tiny-residual cells (tolerance semantics)
+       Disproven  M[RZ-73-RESIDUE.json joint_table: tiny = 0]
+       reopen: if RZ-73's thresholds change, or on another pair
+D-3  ✗ "the drive never visited cell₀" (this session's first reading)
+       Disproven  by C-3
+D-4  ✗ "TT-5's frontier is near-coincidence" (TT-5 worker; adopted 2026-10-24)
+       Disproven  by D-2 + C-1 (the measure is cell₀; K1.3: 0 exclusions licenses no geometric claim)
+```
+
+**Open (Inconclusive) — each with its falsifier**
+
+```
+H-1  ? P_ij's weakness suffices to explain cell₀ (a hull excludes most of cell₀
+       at the drive's depth ~7)
+       Inconclusive(no per-cell comparison on cell₀'s descendants)
+       falsifier M1: interval_jet vs C-9 hull on cell₀ sub-cells at depth 7 and 8;
+       excludable fraction by measure and count; width ratio
+H-2  ? the intersection curve Z of p₀ lies in the slab (Z ∩ int(cell₀) = ∅)
+       Inconclusive(root positions unrecorded; chain ends not located)
+       falsifier M2: 6 Graph box extents; chain-end positions; certified roots;
+       coarse hull-straddles-0 scan over cell₀
+H-3  ? with a hull in the drive, ρ_f(p₀; B) decreases materially from 8192 to 65536
+       Inconclusive(not run); falsifier M3
+H-4  ? the 124-pair sweep's ρ_f = 1.0 (46,170 TypedU leaves) has the same cause as p₀
+       Inconclusive; falsifier: per-pair top-cell measure + bernstein counter after the fix
+H-5  ? RationalPatch::enclose (C-10) is certified under GO-5 (rounding inside split_u/
+       split_v is bounded by its final 1-ulp widening)
+       Inconclusive(not audited); falsifier: R audit of split_u/split_v rounding, or
+       M: compare against the C-9 interval hull on a cell set
+```
+
+**Decisions**
+
+```
+B-1  ▷ run M1 + M2 IN-SESSION before RZ-75 dispatches  ⇐ C-6 ∧ C-9 ∧ C-10
+       rationale: H-1/H-2 select RZ-75's branch; a cycle on the wrong branch costs more
+B-2  ▷ RZ-75 per Amendment 1: port a certified hull into P_ij; ρ_f claim; fix the
+       fallback label  ⇐ C-1 ∧ C-5 ∧ C-6 ∧ C-11 ∧ H-1
+       bet on H-1; re-route: if M1 shows the hull also fails (M1-B), add graded
+       refinement; if H-2 falls (curve crosses cell₀), book the domain-driven
+       GraphCell producer (design)
+       hull choice: C-10's `enclose` is the cheapest wiring IF H-5 holds; else the
+       C-9 interval form
+B-3  ▷ census V8 waits until after RZ-75  ⇐ C-1 (count readouts uninformative on p₀)
+B-4  ▷ RZ-74 (R0-CSE) independent of this line; dispatchable  ⇐ R[loop/packets/RZ-74.md write_allow]
+```
+
 **ROADMAP SOUNDNESS AUDIT + RZ-75 AMENDMENT 1 (2026-10-25 evening, main
 session, owner-requested). Read before adjudicating TT-6 or dispatching
 RZ-75.** No source edits; read-only audit of the code, RZ-72/73 and TT-5

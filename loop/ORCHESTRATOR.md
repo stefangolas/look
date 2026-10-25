@@ -604,6 +604,110 @@ The failure mode is not writing bad packets. It is **accepting a plausible
 wrong answer**, and plausibility is exactly what a survey, a worker's
 `RESULT.json`, and the previous session's summary are all optimised for.
 
+## Program epistemics: K1 applied to the loop (2026-10-25, owner-directed — binding for STATE, packets, adjudications)
+
+The kernel's evidence algebra (docs/CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md
+§2, K1) governs the program's claims about itself, not only the kernel's
+claims about geometry. **Every load-bearing claim is provable or
+disprovable and names the measurement that justifies it.** A claim is
+load-bearing if it chooses an outcome row, marks a question DEAD, holds or
+releases a packet, or names a cause. Narrative (what happened, what was
+tried) stays prose and is exempt.
+
+### Claim forms
+
+Each load-bearing claim is a `ClaimVerdict<T, E, R>`:
+
+- **Proven(T)** — T is a re-checkable certificate, exactly one of:
+  - `M[artifact; command; sha]` — measured: the artifact exists, the
+    command reproduces it at that SHA;
+  - `R[file:lines @ sha]` — read: the cited code says it at that SHA.
+- **Disproven(E)** — E is a counterexample artifact (same forms).
+- **Inconclusive(R)** — a hypothesis. R states what is missing, and the
+  claim names its **falsifier**: the measurement that would decide it.
+
+An **inference** is `premises ⊢ conclusion` by a **named lemma**. Its
+verdict is the MEET of its premises: Proven only if every premise is
+Proven and the lemma is stated and holds; otherwise Inconclusive. A
+**decision** cites the claims it rests on; if any is Inconclusive the
+decision is an explicit BET, with its falsifier and re-route named.
+
+### Notation (STATE, packets, RESULT adjudications)
+
+```
+C-n  ⊢ <proposition, with its measure, object and instrument named>
+       Proven  M[...] | R[...] | I[C-a, C-b; lemma: <name>]
+D-n  ✗ <proposition>
+       Disproven  M[...]
+H-n  ? <proposition>
+       Inconclusive(<what is missing>); falsifier: <measurement>
+B-n  ▷ <decision>  ⇐ C-a ∧ H-b
+       bet on H-b; re-route: <what changes if H-b falls>
+```
+
+IDs are local to the STATE entry that defines them; cross-entry citations
+write `<entry date>/C-n`.
+
+### The rules (each is a K1 rule, restated for the loop; each was broken)
+
+1. **Instrument failure is not evidence about the object (K1.3).** "The
+   predicate failed to certify X" licenses only shrink, reframe,
+   escalate, or refuse — never "X is hard / coincident / absent". The
+   inference from a counter to a geometric cause needs a lemma such as
+   "the predicate is complete on cells with positive margin", and that
+   lemma must itself be Proven. *Broken by:* TT-5 (0 exclusions read as
+   near-coincidence; ~4 packet cycles lost).
+2. **A certificate names its residual; never compare across residuals
+   (K1.4).** Every number names its measure, object and instrument;
+   claims about F need certificates on F. *Broken by:* TT-5 (leaf share
+   read as rho_f); RZ-72 (a certificate on G = S_l(u,v) − S_r(u,v)
+   claimed separation of the 4-variable F).
+3. **Compression never changes verdict class (K1.5).** A summary may
+   shorten a claim; it may not upgrade Inconclusive to Proven or drop
+   the instrument from the type. Worker prose enters STATE as `H-n`
+   until certified. *Broken by:* "the worker suspects near-coincidence"
+   becoming "the near-coincident pair" within two sessions.
+4. **Instrument-relative claims carry the instrument (K1.7).** "TypedU at
+   B=8192 under P=interval_jet", never bare "TypedU".
+5. **Inconclusive is not Disproven (K1.2).** A DEAD question needs a
+   Disproven certificate and a stated reopening condition.
+6. **A load-bearing claim with no falsifier is inadmissible.** Rewrite it
+   operationally ("RZ-75 brings rho_f below ε at B") or mark it narrative.
+   *Example:* "the endgame is fully mechanical" was untestable as written.
+7. **Premises are written down.** Most expensive errors were a sound
+   measurement plus an unstated, false bridging premise. An inference or
+   decision lists every premise it uses, including "the instrument is
+   adequate".
+8. **R certificates go stale.** When the cited lines change after the
+   certificate's SHA, the claim drops to Inconclusive(stale) until
+   re-read. Before acting on any R claim from a previous session, run
+   `git diff <sha>..HEAD -- <file>`.
+9. **Names, doc comments and labels are not certificates.** A function
+   named `bernstein` is evidence of intent, not of a Bernstein hull. Read
+   the body (R) or test the property (M). Fallback labels must say so
+   (`Unattributed`), never borrow a structural word (`Boundary`).
+
+### Companion instrument rules (agreed 2026-10-25; lint/gate support booked, not yet built)
+
+- **Expected ranges for counters.** A packet declares the expected range
+  of each decisive counter. A counter outside its range (in particular 0
+  over >1k evaluations) makes the verdict *instrument suspect* — a
+  pre-registered STOP row, never a geometric reading.
+- **Positive control beside every negative suite.** If a packet proves
+  its checker rejects bad input, it also proves the named predicate
+  DECIDES an easy real-scale case (and, for enclosures, is
+  translation-invariant). Sound-but-useless must fail a gate.
+- **RESULT separates `observations` from `hypotheses`.** Adjudication
+  copies observations into STATE as C-claims (with certificates) and
+  hypotheses as H-claims (with falsifiers), never the worker's prose
+  verbatim as fact.
+
+Session discipline: the top of STATE carries a **claim register** in this
+notation; the dated prose entries below it are history. `claims_check.py`
+(structure only: certificate forms well-formed, M artifacts exist, R
+staleness by diff, decision premises resolve, verdict = meet) is booked
+after a few sessions of real usage so it codifies practice, not a guess.
+
 ## Recurring failure modes, each one hit more than once
 
 **A green line can be dropping rows, not just stating something false.**
@@ -1039,7 +1143,10 @@ the world — that happens once, at the end.
 ## What a session should leave behind
 
 Rewrite `loop/STATE.md` — it is the next session's only cold-start read, and it
-being stale is the failure mode that matters most. **Its first content after
+being stale is the failure mode that matters most. **Its very top is the claim
+register (see "Program epistemics: K1 applied to the loop"): every
+load-bearing claim as C/D/H/B with its certificate or falsifier. Update the
+register, do not append contradicting prose below it.** **Its first content after
 the handoff paragraph is the OUTCOME block**. That
 block holds the outcome-check result at HEAD, what changed in the picture,
 the outcome gap list, and the open lines of attack with their packet budgets
