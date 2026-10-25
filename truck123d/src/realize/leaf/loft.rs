@@ -38,10 +38,10 @@ use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_shapeops::boolean::nary::RationalNet;
 
 use super::{
-    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
-    prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
-    reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
-    refuse,
+    earclip_checked, orient_outward,
+    prism::{profile_ring, reconcile_sections, ProfileRing, ReconciledRing},
+    reconcile::{apply_reconciliation_shifts, loft_refuse, reconcile_refuse, LoftRefusal, Ring},
+    refuse, AuthoredK, EdgeGeom, LeafBuilt, P3,
 };
 
 /// One authored 1-D carrier span in homogeneous form: the Euclidean control
@@ -1235,7 +1235,7 @@ mod tests {
     use std::path::PathBuf;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
     use truck_shapeops::boolean::contact::nary_contact;
-    use truck_shapeops::boolean::trace_census::{EndpointClass, census};
+    use truck_shapeops::boolean::trace_census::{census, EndpointClass};
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -2036,8 +2036,8 @@ mod tests {
         leaf: &truck_shapeops::boolean::nary::LeafSolid,
         chord_faces: &[usize],
     ) -> (f64, f64) {
-        use truck_shapeops::boolean::nary::CarrierClass;
         use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
+        use truck_shapeops::boolean::nary::CarrierClass;
         let faces = leaf.boundary().faces();
         let vertices = leaf.boundary().vertices();
         let mut max_deviation = 0.0f64;
@@ -2463,7 +2463,7 @@ mod tests {
 
     #[test]
     fn the_engine_cover_core_fixture_names_one_exact_duplicate_leaf_pair() {
-        use crate::csg::{Csg, normalize_tree};
+        use crate::csg::{normalize_tree, Csg};
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("corpus")
@@ -2544,6 +2544,216 @@ mod tests {
                 .detail()
                 .contains("coincides with another input leaf")),
             "every cell of the duplicate pair is excluded as coincident"
+        );
+    }
+
+    /// TT-6: the restricted A3.3 transfer on the recorded smallest pair's left
+    /// face (leaf 0 face 1256). The full pipeline is R2 -> the 8192-budget
+    /// partition -> the planar arrangement -> the five-stage checker -> the
+    /// R3-split seam values, twice (L5).
+    #[test]
+    fn the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes() {
+        use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
+        use truck_shapeops::boolean::cert_check::{check_face_arrangement, ArrangementStage};
+        use truck_shapeops::boolean::nary::{
+            CertifiedTraceChain, ExhaustivenessTier, FaceIncidencePair, FaceRef,
+        };
+        use truck_shapeops::face_arrangement::{
+            build_from_census, census_real_pair, REAL_PAIR_SUBDIVISIONS,
+        };
+
+        let skin = corpus_part("mono_skin.json").solid;
+        let cavity = corpus_part("mono_cavity.json").solid;
+        let leaves = vec![
+            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
+            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+        ];
+        let contacts = nary_contact(&leaves).expect("the mono pair reaches R2");
+
+        // L1: the TT-5 smallest certified pair (6 Graph cells).
+        let mut candidates: Vec<_> = contacts
+            .pairs()
+            .iter()
+            .filter(|pair| pair.outcome().chain().is_some())
+            .collect();
+        candidates.sort_by_key(|pair| {
+            let len = pair
+                .outcome()
+                .chain()
+                .map(CertifiedTraceChain::len)
+                .unwrap_or(usize::MAX);
+            (
+                len,
+                pair.left().leaf(),
+                pair.left().face(),
+                pair.right().leaf(),
+                pair.right().face(),
+            )
+        });
+        let pair = candidates[0];
+        assert_eq!(pair.left(), FaceRef::new(0, 1256));
+        assert_eq!(pair.right(), FaceRef::new(1, 7));
+        let chain = pair
+            .outcome()
+            .chain()
+            .expect("the smallest pair carries a chain");
+        assert_eq!(chain.len(), 6);
+        assert_eq!(chain.graph_cell_count(), 6);
+        let incidence = FaceIncidencePair::new(pair.left(), pair.right());
+
+        // L2/L3: the 8192-budget cover and the five-stage verdict.
+        let census = census_real_pair(&leaves, chain, incidence, REAL_PAIR_SUBDIVISIONS)
+            .expect("the TT-6 budget partition runs");
+        assert_eq!(census.outcome().graph_leaves(), 6);
+        assert_eq!(census.outcome().exclude_leaves(), 3388);
+        assert_eq!(census.outcome().typed_u_leaves(), 82);
+        assert!(!census.is_complete());
+        eprintln!(
+            "TT-6 L1 partition: chain_cells={} graph_cells={} graph_leaves={} exclude_leaves={} \
+             typed_u_leaves={} rho_f={:.17e}",
+            chain.len(),
+            chain.graph_cell_count(),
+            census.outcome().graph_leaves(),
+            census.outcome().exclude_leaves(),
+            census.outcome().typed_u_leaves(),
+            census.rho_f()
+        );
+
+        let certificate =
+            build_from_census(&census, chain, incidence).expect("the planar arrangement assembles");
+        let a3_1_decided = certificate.crossings.len();
+        let a3_1_unresolved = certificate
+            .crossings
+            .iter()
+            .filter(|crossing| match crossing.verdict {
+                truck_shapeops::face_arrangement::CrossingVerdict::Unresolved { .. } => true,
+                truck_shapeops::face_arrangement::CrossingVerdict::DoublePoint { .. } => false,
+                truck_shapeops::face_arrangement::CrossingVerdict::GenuineIncidence { .. } => false,
+            })
+            .count();
+        let a3_2_decided: usize = certificate.arcs.iter().map(|arc| arc.segments.len()).sum();
+        let a3_2_unresolved = certificate
+            .arcs
+            .iter()
+            .flat_map(|arc| arc.segments.iter())
+            .filter(|segment| match segment.injectivity {
+                truck_shapeops::face_arrangement::InjectivityCertificate::Unresolved { .. } => true,
+                truck_shapeops::face_arrangement::InjectivityCertificate::Immersion { .. } => false,
+                truck_shapeops::face_arrangement::InjectivityCertificate::Fold { .. } => false,
+            })
+            .count();
+        let a3_2_folds = certificate
+            .arcs
+            .iter()
+            .filter(|arc| arc.fold.is_some())
+            .count();
+        eprintln!(
+            "TT-6 L2 certificates: a3_1_crossings_decided={a3_1_decided} \
+             a3_1_unresolved={a3_1_unresolved} a3_2_segments_decided={a3_2_decided} \
+             a3_2_unresolved={a3_2_unresolved} a3_2_folds={a3_2_folds}"
+        );
+        let verdict = check_face_arrangement(&certificate);
+        eprintln!("TT-6 L3 verdict: {}", verdict.summary_line());
+        for stage in ArrangementStage::ALL {
+            let record = verdict
+                .stage(stage)
+                .unwrap_or_else(|| panic!("stage {} is missing", stage.label()));
+            eprintln!(
+                "TT-6 stage {}: {} ({})",
+                stage.label(),
+                if record.accepted { "accept" } else { "REFUSE" },
+                record.detail
+            );
+            assert!(
+                record.accepted,
+                "stage {} refused: {}",
+                stage.label(),
+                record.detail
+            );
+        }
+        assert!(verdict.accepted, "{}", verdict.summary_line());
+
+        // The excised holes are itemized with the TT-5 cause vocabulary.
+        let mut counts = [0usize; 4];
+        for hole in &certificate.holes {
+            for (index, cause) in ResidueCause::ALL.iter().enumerate() {
+                if *cause == hole.cause {
+                    counts[index] += 1;
+                }
+            }
+        }
+        eprintln!(
+            "TT-6 holes: total={} near-tangency={} boundary={} budget={} undecomposed={} \
+             area={:.17e} covers_domain={} excised_arcs={} certified_faces={} hole_faces={}",
+            certificate.holes.len(),
+            counts[0],
+            counts[1],
+            counts[2],
+            counts[3],
+            certificate.hole_area,
+            certificate.domain_covered_by_holes,
+            certificate.excised_arcs.len(),
+            certificate.certified_face_count,
+            certificate.hole_face_count
+        );
+
+        // L4: the R3-split seam values construct from the accepted arrangement.
+        let cover = certificate
+            .cover
+            .as_ref()
+            .expect("the IntersectionCover seam value constructs");
+        assert_eq!(cover.face_incidence().len(), 1);
+        assert_eq!(
+            cover.excluded().len(),
+            certificate.holes.len() + certificate.excised_arcs.len()
+        );
+        assert_eq!(cover.regular().len(), 0);
+        assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
+        assert!(cover
+            .excluded()
+            .iter()
+            .any(|cell| cell.witness().detail().contains("excised hole")));
+        assert!(cover
+            .excluded()
+            .iter()
+            .any(|cell| cell.witness().detail().contains("excised arc")));
+        eprintln!(
+            "TT-6 L4 seam: excluded={} regular={} incidence={} tier={:?}",
+            cover.excluded().len(),
+            cover.regular().len(),
+            cover.face_incidence().len(),
+            cover.tier()
+        );
+
+        // The pre-registered outcome row 5: the TypedU holes cover the domain.
+        if certificate.domain_covered_by_holes {
+            assert_eq!(certificate.certified_face_count, 0);
+            eprintln!(
+                "TT-6 outcome row 5: the TypedU holes cover the whole face domain; \
+                 nothing survives outside the excised region"
+            );
+        }
+
+        // L5: two builds and two verdicts are bit-identical.
+        let again = build_from_census(&census, chain, incidence)
+            .expect("the second planar arrangement assembles");
+        let verdict_again = check_face_arrangement(&again);
+        assert!(verdict_again.accepted);
+        assert_eq!(
+            certificate, again,
+            "L5: the whole arrangement certificate (including the seam) is bit-identical"
+        );
+        assert_eq!(
+            certificate.record(),
+            again.record(),
+            "L5: the arrangement record is bit-identical"
+        );
+        assert_eq!(certificate.fingerprint(), again.fingerprint());
+        assert_eq!(verdict, verdict_again, "L5: the verdict is bit-identical");
+        eprintln!(
+            "TT-6 L5: record_bytes={} fingerprint={:#018x} identical=true",
+            certificate.record().len(),
+            certificate.fingerprint()
         );
     }
 

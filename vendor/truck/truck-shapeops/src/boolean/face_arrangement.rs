@@ -1,0 +1,1645 @@
+#![deny(clippy::unwrap_used)]
+#![deny(clippy::wildcard_enum_match_arm)]
+
+//! TT-6: the certified planar face arrangement.
+//!
+//! The A3.3 transfer turns the landed four-parameter cover of one face pair
+//! into a certified planar arrangement over the left face's parameter square:
+//! the certified Graph cells project to arcs, their pairwise projected
+//! meetings are decided by the A3.1 producer, each arc segment carries the
+//! A3.2 injectivity-or-fold certificate, the typed-unresolved leaves become
+//! excised holes with their landed [`ResidueCause`] labels, and the whole
+//! picture is closed into a half-edge DCEL.
+//!
+//! This module is the producer side. The independent five-stage accept/refuse
+//! decision lives in [`crate::boolean::cert_check`]; nothing here may be
+//! consumed without that verdict.
+
+use std::cmp::Ordering;
+
+use truck_base::evidence::Budget;
+
+use crate::boolean::arrangement::exclusion::{
+    census_pair, CensusRefusal, PairCensus, ResidueCause,
+};
+use crate::boolean::arrangement::Point2;
+use crate::boolean::nary::carrier_bspline::PairExclusionSystem;
+use crate::boolean::nary::{
+    CertifiedTraceChain, ChainCell, ExcludedLeaf, ExhaustivenessTier, FaceIncidencePair,
+    IntersectionCover, LeafKind, LeafSolid, TraceFailure,
+};
+
+/// The TT-5 budget at which the recorded smallest pair's partition is read.
+pub const REAL_PAIR_SUBDIVISIONS: u32 = 8_192;
+
+/// The TT-5 depth cap of the recorded smallest pair's exclusion drive.
+pub const REAL_PAIR_DEPTH: u32 = 64;
+
+/// The canonical point-merge tolerance of the arrangement's vertex set.
+pub const POINT_TOL: f64 = 1.0e-12;
+
+/// Why the TT-6 producer could not assemble its input.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FaceArrangementRefusal {
+    /// The pair's authored seam patches do not build the exclusion oracle.
+    MissingCarrier,
+    /// The landed census / partition driver refused.
+    Census(CensusRefusal),
+    /// The declared domain is not a finite ordered square.
+    EmptyDomain,
+    /// A Graph run projects to a single point in both face parameters.
+    DegenerateArc {
+        /// The maximal-chain run index.
+        run: usize,
+    },
+    /// A regular arc segment carries a vanishing projected chart. This is the
+    /// pre-registered THEORY-LEVEL sounding row: it contradicts A3.2.1.
+    VanishingChart {
+        /// The arc index.
+        arc: usize,
+        /// The segment index inside the arc.
+        segment: usize,
+    },
+    /// A Graph preimage of the landed partition could not be matched to a
+    /// chain cell.
+    MissingGraphPreimage {
+        /// The chart index the partition Graph cell names.
+        chart: usize,
+    },
+}
+
+impl FaceArrangementRefusal {
+    /// The stable machine slug.
+    pub const fn code(&self) -> &'static str {
+        match self {
+            FaceArrangementRefusal::MissingCarrier => "missing_carrier",
+            FaceArrangementRefusal::Census(_) => "census_refused",
+            FaceArrangementRefusal::EmptyDomain => "empty_domain",
+            FaceArrangementRefusal::DegenerateArc { .. } => "degenerate_arc",
+            FaceArrangementRefusal::VanishingChart { .. } => "vanishing_chart",
+            FaceArrangementRefusal::MissingGraphPreimage { .. } => "missing_graph_preimage",
+        }
+    }
+}
+
+/// Runs the landed Stage-A1 drive + A2 partition over one certified pair at
+/// the TT-6 budget. This is the L1 input to the planar arrangement; the
+/// returned cover is the exact 4D picture the transfer consumes.
+pub fn census_real_pair(
+    leaves: &[LeafSolid],
+    chain: &CertifiedTraceChain,
+    pair: FaceIncidencePair,
+    subdivisions: u32,
+) -> Result<PairCensus, FaceArrangementRefusal> {
+    let system = PairExclusionSystem::from_leaves(leaves, pair)
+        .map_err(|_| FaceArrangementRefusal::MissingCarrier)?;
+    let mut budget = Budget::new(subdivisions, 0, REAL_PAIR_DEPTH);
+    census_pair([[0.0, 1.0]; 4], chain, &system, &mut budget)
+        .map_err(FaceArrangementRefusal::Census)
+}
+
+/// One projected row of the landed 4D cover.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FacePreimage {
+    /// The cover leaf index in the landed partition record.
+    pub leaf: usize,
+    /// The leaf kind.
+    pub kind: LeafKind,
+    /// The exact 4D cover cell `(u, v, s, t)`.
+    pub cell: [[f64; 2]; 4],
+    /// The projected face-domain box `(u, v)`.
+    pub projected: [[f64; 2]; 2],
+}
+
+/// The A3.2 verdict of one projected arc segment.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InjectivityCertificate {
+    /// The projected tangent is certified away from zero: a positive projected
+    /// minor over the segment.
+    Immersion {
+        /// The certified positive minor.
+        minor: f64,
+    },
+    /// A certified scalar fold: the projection turns a ray back on itself.
+    Fold {
+        /// The turn axis (`0` or `1`).
+        axis: u8,
+        /// The incident germ count at the fold.
+        valence: u8,
+        /// Whether the two rays are antipodal.
+        antipodal: bool,
+        /// The F2 continuation permutation parity.
+        continuation_parity: bool,
+    },
+    /// The producer could not certify the segment.
+    Unresolved {
+        /// The typed reason.
+        detail: String,
+    },
+}
+
+/// One projected arc segment with its A3.2 certificate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArcSegmentCertificate {
+    /// The segment's start point.
+    pub from: Point2,
+    /// The segment's end point.
+    pub to: Point2,
+    /// The A3.2 verdict.
+    pub injectivity: InjectivityCertificate,
+}
+
+/// One projected Graph-cell run (one maximal chain).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArcCertificate {
+    /// The arc's index in the arrangement.
+    pub index: usize,
+    /// The source maximal-chain run index.
+    pub run: usize,
+    /// The Graph preimage rows this arc aggregates.
+    pub preimages: Vec<usize>,
+    /// The projected polyline.
+    pub vertices: Vec<Point2>,
+    /// The per-segment A3.2 certificates.
+    pub segments: Vec<ArcSegmentCertificate>,
+    /// The union projected footprint `[lo, hi]`.
+    pub footprint: [[f64; 2]; 2],
+    /// The certified projected tube radius.
+    pub tube_radius: f64,
+    /// Whether crossing the arc flips the material-side signature.
+    pub flip: bool,
+    /// The certified scalar fold, when the arc is a fold.
+    pub fold: Option<(u8, u8, bool, bool)>,
+}
+
+/// The A3.1 verdict at one projected meeting of two arcs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CrossingVerdict {
+    /// One 4D branch projects to the point: no planar crossing exists.
+    GenuineIncidence {
+        /// The unique Graph preimage.
+        preimage: usize,
+    },
+    /// Two separated 4D preimages project to the point: a true DoublePoint.
+    DoublePoint {
+        /// The two separated Graph preimages.
+        preimages: [usize; 2],
+    },
+    /// The producer could not classify the meeting.
+    Unresolved {
+        /// The typed reason.
+        detail: String,
+    },
+}
+
+/// One A3.1 projected crossing certificate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CrossingCertificate {
+    /// The projected crossing point.
+    pub point: Point2,
+    /// The two arcs that meet.
+    pub arcs: [usize; 2],
+    /// The A3.1 verdict.
+    pub verdict: CrossingVerdict,
+    /// The certified incident real germs at the junction.
+    pub branch_count: usize,
+    /// The certified cyclic order (ray angles, ascending).
+    pub cyclic_order: Vec<f64>,
+}
+
+/// One excised planar region: a TypedU leaf's projected rectangle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExcisedHole {
+    /// The TypedU preimage row.
+    pub preimage: usize,
+    /// The projected rectangle `[lo, hi]`.
+    pub projected: [[f64; 2]; 2],
+    /// The landed TT-5 residue cause.
+    pub cause: ResidueCause,
+}
+
+/// An arc wholly inside the unresolved region, carried with its cause.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExcisedArc {
+    /// The arc index.
+    pub arc: usize,
+    /// The cause inherited from the covering hole.
+    pub cause: ResidueCause,
+}
+
+/// One DCEL edge: an undirected planar piece with its two incident faces.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DcelEdge {
+    /// The tail vertex.
+    pub from: usize,
+    /// The head vertex.
+    pub to: usize,
+    /// The owning arc, when the edge is a projected trace piece.
+    pub arc: Option<usize>,
+    /// The segment index inside the arc (`usize::MAX` for a boundary bridge).
+    pub segment: usize,
+    /// The face to the left of the forward dart.
+    pub left_face: usize,
+    /// The face to the left of the reverse dart.
+    pub right_face: usize,
+}
+
+/// One DCEL face cycle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DcelFace {
+    /// The closed vertex-index cycle.
+    pub cycle: Vec<usize>,
+    /// A certified interior seed (the unbounded face uses an exterior seed).
+    pub seed: Point2,
+    /// Whether the cycle is a bounded face.
+    pub bounded: bool,
+    /// The material-side signature.
+    pub signature: u8,
+    /// The 4D preimage rows naming this 2D cell.
+    pub preimages: Vec<usize>,
+}
+
+/// The planar half-edge DCEL.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanarDcel {
+    /// The canonical vertex set.
+    pub vertices: Vec<Point2>,
+    /// The undirected edges with their incident faces.
+    pub edges: Vec<DcelEdge>,
+    /// The face cycles (bounded first in traversal order, then the unbounded).
+    pub faces: Vec<DcelFace>,
+}
+
+/// The accepted-artifact candidate: the complete planar picture plus the
+/// excised accounting. It is only authoritative after
+/// [`check_face_arrangement`](crate::boolean::cert_check::check_face_arrangement).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceArrangementCertificate {
+    /// The face-domain square `[lo, hi]`.
+    pub domain: [Point2; 2],
+    /// The projected rows of the landed 4D cover.
+    pub preimages: Vec<FacePreimage>,
+    /// The projected intersection arcs.
+    pub arcs: Vec<ArcCertificate>,
+    /// The A3.1 projected crossings.
+    pub crossings: Vec<CrossingCertificate>,
+    /// The closed planar DCEL.
+    pub dcel: PlanarDcel,
+    /// The excised unresolved regions.
+    pub holes: Vec<ExcisedHole>,
+    /// The arcs wholly inside the unresolved region.
+    pub excised_arcs: Vec<ExcisedArc>,
+    /// The face-incidence pair the seam names.
+    pub incidence: Option<FaceIncidencePair>,
+    /// The R3-split IntersectionCover seam values, when emitted.
+    pub cover: Option<IntersectionCover>,
+    /// Whether the hole projections cover the whole face domain.
+    pub domain_covered_by_holes: bool,
+    /// The measured area of the hole union.
+    pub hole_area: f64,
+    /// Bounded DCEL faces whose seed is outside every hole.
+    pub certified_face_count: usize,
+    /// Bounded DCEL faces whose seed is inside a hole.
+    pub hole_face_count: usize,
+    /// Dual-graph signature conflicts seen by the producer.
+    pub sign_conflicts: usize,
+}
+
+impl FaceArrangementCertificate {
+    /// The deterministic structural record. Two independent builds of the same
+    /// input render this string bit-for-bit identically (L5).
+    pub fn record(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!(
+            "domain={:?} preimages={} arcs={} crossings={} vertices={} edges={} faces={} holes={} excised_arcs={} covered={} hole_area={:.17e} certified_faces={} hole_faces={} sign_conflicts={}\n",
+            self.domain,
+            self.preimages.len(),
+            self.arcs.len(),
+            self.crossings.len(),
+            self.dcel.vertices.len(),
+            self.dcel.edges.len(),
+            self.dcel.faces.len(),
+            self.holes.len(),
+            self.excised_arcs.len(),
+            self.domain_covered_by_holes,
+            self.hole_area,
+            self.certified_face_count,
+            self.hole_face_count,
+            self.sign_conflicts
+        ));
+        for preimage in &self.preimages {
+            out.push_str(&format!(
+                "preimage leaf={} kind={} cell={:?} projected={:?}\n",
+                preimage.leaf,
+                preimage.kind.label(),
+                preimage.cell,
+                preimage.projected
+            ));
+        }
+        for arc in &self.arcs {
+            out.push_str(&format!(
+                "arc={} run={} preimages={:?} vertices={:?} footprint={:?} tube={:.17e} flip={} fold={:?}\n",
+                arc.index,
+                arc.run,
+                arc.preimages,
+                arc.vertices,
+                arc.footprint,
+                arc.tube_radius,
+                arc.flip,
+                arc.fold
+            ));
+            for segment in &arc.segments {
+                out.push_str(&format!(
+                    "segment {:?}->{:?} {:?}\n",
+                    segment.from, segment.to, segment.injectivity
+                ));
+            }
+        }
+        for crossing in &self.crossings {
+            out.push_str(&format!(
+                "crossing point={:?} arcs={:?} verdict={:?} branches={} order={:?}\n",
+                crossing.point,
+                crossing.arcs,
+                crossing.verdict,
+                crossing.branch_count,
+                crossing.cyclic_order
+            ));
+        }
+        for hole in &self.holes {
+            out.push_str(&format!(
+                "hole preimage={} projected={:?} cause={}\n",
+                hole.preimage,
+                hole.projected,
+                hole.cause.label()
+            ));
+        }
+        for excised in &self.excised_arcs {
+            out.push_str(&format!(
+                "excised_arc={} cause={}\n",
+                excised.arc,
+                excised.cause.label()
+            ));
+        }
+        for (index, face) in self.dcel.faces.iter().enumerate() {
+            out.push_str(&format!(
+                "face={} bounded={} cycle={:?} seed={:?} signature={} preimages={:?}\n",
+                index, face.bounded, face.cycle, face.seed, face.signature, face.preimages
+            ));
+        }
+        out
+    }
+
+    /// The stable content fingerprint of [`Self::record`].
+    pub fn fingerprint(&self) -> u64 {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in self.record().bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        hash
+    }
+
+    /// The point classification of the accepted picture: explicitly unresolved
+    /// inside a carried hole, a certified material-side signature elsewhere in
+    /// the face domain.
+    pub fn classify_point(&self, point: Point2) -> PointClassification {
+        if let Some(hole) = self
+            .holes
+            .iter()
+            .find(|hole| point_in_box(point, hole.projected))
+        {
+            return PointClassification::Unresolved { cause: hole.cause };
+        }
+        for face in self.dcel.faces.iter().filter(|face| face.bounded) {
+            let polygon = cycle_points(&face.cycle, &self.dcel.vertices);
+            if point_in_polygon(point, &polygon) {
+                return PointClassification::Certified {
+                    signature: face.signature,
+                };
+            }
+        }
+        PointClassification::Unresolved {
+            cause: ResidueCause::Boundary,
+        }
+    }
+
+    /// Emits the R3-split seam values from the accepted arrangement: every
+    /// excised hole and excised arc becomes an excluded leaf with its witness,
+    /// the face-incidence pair is carried, and the tier is `Complete` only when
+    /// nothing is excised and no certified face needs clipped geometry.
+    /// Regular leaves require the clipped R3 geometry and are never fabricated
+    /// here, so a certified face keeps the producer seam `Incomplete` rather
+    /// than silently emitting an empty complete cover.
+    pub fn emit_intersection_cover(&self) -> IntersectionCover {
+        let Some(pair) = self.incidence else {
+            return IntersectionCover::default();
+        };
+        let left = pair.left();
+        let mut excluded = Vec::new();
+        for (index, hole) in self.holes.iter().enumerate() {
+            excluded.push(ExcludedLeaf::new(
+                left.leaf(),
+                left.face(),
+                TraceFailure::new(
+                    "TT-6",
+                    format!(
+                        "excised hole {index}: cause={} projected={:?}",
+                        hole.cause.label(),
+                        hole.projected
+                    ),
+                ),
+            ));
+        }
+        for excised in &self.excised_arcs {
+            excluded.push(ExcludedLeaf::new(
+                left.leaf(),
+                left.face(),
+                TraceFailure::new(
+                    "TT-6",
+                    format!(
+                        "excised arc {}: cause={}",
+                        excised.arc,
+                        excised.cause.label()
+                    ),
+                ),
+            ));
+        }
+        let tier = if excluded.is_empty() && self.certified_face_count == 0 {
+            ExhaustivenessTier::Complete
+        } else {
+            ExhaustivenessTier::Incomplete
+        };
+        IntersectionCover::from_parts(Vec::new(), excluded, vec![pair], tier)
+    }
+}
+
+/// The point classification of the accepted arrangement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointClassification {
+    /// The point is in the certified sub-domain with this side signature.
+    Certified {
+        /// The material-side signature.
+        signature: u8,
+    },
+    /// The point is inside an explicitly unresolved region.
+    Unresolved {
+        /// The carried cause.
+        cause: ResidueCause,
+    },
+}
+
+/// One producer arc draft.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArcDraft {
+    /// The source maximal-chain run index.
+    pub run: usize,
+    /// The Graph preimage rows.
+    pub preimages: Vec<usize>,
+    /// The projected polyline (at least two vertices).
+    pub vertices: Vec<Point2>,
+    /// The certified projected tube radius.
+    pub tube_radius: f64,
+}
+
+/// One producer hole draft.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HoleDraft {
+    /// The TypedU preimage row.
+    pub preimage: usize,
+    /// The projected rectangle.
+    pub projected: [[f64; 2]; 2],
+    /// The landed residue cause.
+    pub cause: ResidueCause,
+}
+
+/// The producer input shared by the real-face path and the unit fixtures.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArrangementInput {
+    /// The face-domain square.
+    pub domain: [Point2; 2],
+    /// The projected 4D cover rows.
+    pub preimages: Vec<FacePreimage>,
+    /// The projected Graph runs.
+    pub arcs: Vec<ArcDraft>,
+    /// The projected TypedU regions.
+    pub holes: Vec<HoleDraft>,
+    /// The face-incidence pair, when the seam is known.
+    pub incidence: Option<FaceIncidencePair>,
+}
+
+/// Builds the arrangement certificate from the landed census at the recorded
+/// smallest pair's budget.
+pub fn build_from_census(
+    census: &PairCensus,
+    chain: &CertifiedTraceChain,
+    incidence: FaceIncidencePair,
+) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
+    let witness = census.outcome().witness();
+    let domain = [[0.0, 0.0], [1.0, 1.0]];
+    let mut preimages = Vec::with_capacity(witness.leaves().len());
+    for (leaf, partition_leaf) in witness.leaves().iter().enumerate() {
+        let cell = partition_leaf.cell();
+        preimages.push(FacePreimage {
+            leaf,
+            kind: partition_leaf.kind(),
+            cell,
+            projected: projected_cell(cell, domain),
+        });
+    }
+
+    let mut drafts: Vec<ArcDraft> = Vec::new();
+    for (run, links) in chain.maximal_chains().iter().enumerate() {
+        let mut run_preimages = Vec::new();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        let mut tube_radius = 0.0_f64;
+        let mut cells_seen = 0usize;
+        for &link_index in links {
+            let Some(cell) = chain.cells().get(link_index) else {
+                continue;
+            };
+            let ChainCell::Graph(graph) = cell else {
+                continue;
+            };
+            cells_seen += 1;
+            let chart = graph.chart_index();
+            let box_ = graph.chart_box();
+            let clipped = clip_cell(box_, domain);
+            let Some(index) = preimages
+                .iter()
+                .position(|preimage| preimage.kind == LeafKind::Graph && preimage.cell == clipped)
+            else {
+                return Err(FaceArrangementRefusal::MissingGraphPreimage { chart });
+            };
+            if !run_preimages.contains(&index) {
+                run_preimages.push(index);
+            }
+            for axis in 0..2 {
+                lo[axis] = lo[axis].min(clipped[axis][0]);
+                hi[axis] = hi[axis].max(clipped[axis][1]);
+                let width = clipped[axis][1] - clipped[axis][0];
+                tube_radius = tube_radius.max(0.5 * width);
+            }
+        }
+        if cells_seen == 0 || run_preimages.is_empty() {
+            continue;
+        }
+        let width_u = hi[0] - lo[0];
+        let width_v = hi[1] - lo[1];
+        if width_u <= POINT_TOL && width_v <= POINT_TOL {
+            return Err(FaceArrangementRefusal::DegenerateArc { run });
+        }
+        let vertices = if width_v >= width_u {
+            let u = 0.5 * lo[0] + 0.5 * hi[0];
+            vec![[u, lo[1]], [u, hi[1]]]
+        } else {
+            let v = 0.5 * lo[1] + 0.5 * hi[1];
+            vec![[lo[0], v], [hi[0], v]]
+        };
+        drafts.push(ArcDraft {
+            run,
+            preimages: run_preimages,
+            vertices,
+            tube_radius,
+        });
+    }
+    if drafts.is_empty() {
+        return Err(FaceArrangementRefusal::EmptyDomain);
+    }
+
+    let mut holes = Vec::new();
+    for (index, preimage) in preimages.iter().enumerate() {
+        if preimage.kind != LeafKind::TypedU {
+            continue;
+        }
+        holes.push(HoleDraft {
+            preimage: index,
+            projected: preimage.projected,
+            cause: residue_cause(census, preimage.cell, [[0.0, 1.0]; 4]),
+        });
+    }
+
+    assemble(ArrangementInput {
+        domain,
+        preimages,
+        arcs: drafts,
+        holes,
+        incidence: Some(incidence),
+    })
+}
+
+fn residue_cause(census: &PairCensus, cell: [[f64; 2]; 4], domain: [[f64; 2]; 4]) -> ResidueCause {
+    for residue in census.drive().residues() {
+        if covers_box(residue.cell(), cell) {
+            return residue.cause();
+        }
+    }
+    if touches_domain(domain, cell) {
+        ResidueCause::Boundary
+    } else {
+        ResidueCause::Undecomposed
+    }
+}
+
+fn touches_domain(domain: [[f64; 2]; 4], cell: [[f64; 2]; 4]) -> bool {
+    (0..4).any(|axis| cell[axis][0] <= domain[axis][0] || cell[axis][1] >= domain[axis][1])
+}
+
+fn covers_box(outer: [[f64; 2]; 4], inner: [[f64; 2]; 4]) -> bool {
+    (0..4).all(|axis| outer[axis][0] <= inner[axis][0] && outer[axis][1] >= inner[axis][1])
+}
+
+fn clip_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 2]) -> [[f64; 2]; 4] {
+    let mut out = cell;
+    for axis in 0..2 {
+        out[axis] = [
+            cell[axis][0].max(domain[0][axis]),
+            cell[axis][1].min(domain[1][axis]),
+        ];
+    }
+    out
+}
+
+fn projected_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
+    [
+        [
+            cell[0][0].max(domain[0][0]).min(domain[1][0]),
+            cell[0][1].max(domain[0][0]).min(domain[1][0]),
+        ],
+        [
+            cell[1][0].max(domain[0][1]).min(domain[1][1]),
+            cell[1][1].max(domain[0][1]).min(domain[1][1]),
+        ],
+    ]
+}
+
+/// Assembles the planar arrangement from the projected cover rows.
+pub fn assemble(
+    input: ArrangementInput,
+) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
+    let domain = input.domain;
+    if !(domain[0][0].is_finite()
+        && domain[0][1].is_finite()
+        && domain[1][0].is_finite()
+        && domain[1][1].is_finite()
+        && domain[0][0] < domain[1][0]
+        && domain[0][1] < domain[1][1])
+    {
+        return Err(FaceArrangementRefusal::EmptyDomain);
+    }
+
+    let mut arcs = Vec::with_capacity(input.arcs.len());
+    for (index, draft) in input.arcs.iter().enumerate() {
+        if draft.vertices.len() < 2 {
+            return Err(FaceArrangementRefusal::EmptyDomain);
+        }
+        let mut segments = Vec::new();
+        let mut footprint_lo = [f64::INFINITY; 2];
+        let mut footprint_hi = [f64::NEG_INFINITY; 2];
+        let mut all_immersion = true;
+        for pair in draft.vertices.windows(2) {
+            let (Some(&from), Some(&to)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
+            let dx = to[0] - from[0];
+            let dy = to[1] - from[1];
+            let minor = (dx * dx + dy * dy).sqrt();
+            let injectivity = if minor > POINT_TOL {
+                InjectivityCertificate::Immersion { minor }
+            } else {
+                all_immersion = false;
+                InjectivityCertificate::Unresolved {
+                    detail: "zero projected tangent".to_string(),
+                }
+            };
+            segments.push(ArcSegmentCertificate {
+                from,
+                to,
+                injectivity,
+            });
+            footprint_lo[0] = footprint_lo[0].min(from[0]).min(to[0]);
+            footprint_lo[1] = footprint_lo[1].min(from[1]).min(to[1]);
+            footprint_hi[0] = footprint_hi[0].max(from[0]).max(to[0]);
+            footprint_hi[1] = footprint_hi[1].max(from[1]).max(to[1]);
+        }
+        arcs.push(ArcCertificate {
+            index,
+            run: draft.run,
+            preimages: draft.preimages.clone(),
+            vertices: draft.vertices.clone(),
+            segments,
+            footprint: [footprint_lo, footprint_hi],
+            tube_radius: draft.tube_radius,
+            flip: all_immersion,
+            fold: None,
+        });
+    }
+
+    let mut holes = Vec::with_capacity(input.holes.len());
+    for hole in &input.holes {
+        if hole.preimage >= input.preimages.len() {
+            return Err(FaceArrangementRefusal::EmptyDomain);
+        }
+        holes.push(ExcisedHole {
+            preimage: hole.preimage,
+            projected: hole.projected,
+            cause: hole.cause,
+        });
+    }
+
+    let mut crossings = detect_crossings(&arcs, &input.preimages);
+    crossings.sort_by(|left, right| compare_points(left.point, right.point));
+
+    let hole_boxes: Vec<[[f64; 2]; 2]> = holes.iter().map(|hole| hole.projected).collect();
+    let domain_covered_by_holes = cover_gap_2d(domain, &hole_boxes).is_none();
+    let hole_area = union_area_2d(domain, &hole_boxes);
+
+    let mut excised_arcs = Vec::new();
+    for arc in &arcs {
+        let center = [
+            0.5 * arc.footprint[0][0] + 0.5 * arc.footprint[1][0],
+            0.5 * arc.footprint[0][1] + 0.5 * arc.footprint[1][1],
+        ];
+        if let Some(hole) = holes
+            .iter()
+            .find(|hole| point_in_box(center, hole.projected))
+        {
+            excised_arcs.push(ExcisedArc {
+                arc: arc.index,
+                cause: hole.cause,
+            });
+        }
+    }
+
+    for arc in &arcs {
+        for (segment_index, segment) in arc.segments.iter().enumerate() {
+            if let InjectivityCertificate::Unresolved { .. } = segment.injectivity {
+                let excised = excised_arcs.iter().any(|entry| entry.arc == arc.index);
+                if !excised {
+                    return Err(FaceArrangementRefusal::VanishingChart {
+                        arc: arc.index,
+                        segment: segment_index,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut dcel = build_dcel(&arcs, domain);
+    let (certified_face_count, hole_face_count) =
+        assign_face_preimages(&mut dcel, &input.preimages, &holes);
+    let sign_conflicts = assign_signatures(&mut dcel, &arcs);
+
+    let mut certificate = FaceArrangementCertificate {
+        domain,
+        preimages: input.preimages,
+        arcs,
+        crossings,
+        dcel,
+        holes,
+        excised_arcs,
+        incidence: input.incidence,
+        cover: None,
+        domain_covered_by_holes,
+        hole_area,
+        certified_face_count,
+        hole_face_count,
+        sign_conflicts,
+    };
+    let cover = certificate.emit_intersection_cover();
+    certificate.cover = Some(cover);
+    Ok(certificate)
+}
+
+fn detect_crossings(
+    arcs: &[ArcCertificate],
+    preimages: &[FacePreimage],
+) -> Vec<CrossingCertificate> {
+    let mut crossings: Vec<CrossingCertificate> = Vec::new();
+    for first in 0..arcs.len() {
+        for second in (first + 1)..arcs.len() {
+            for left in &arcs[first].segments {
+                for right in &arcs[second].segments {
+                    let Hit::Point(point) =
+                        intersect_segments(left.from, left.to, right.from, right.to)
+                    else {
+                        continue;
+                    };
+                    if crossings.iter().any(|existing| {
+                        existing.arcs == [first, second] && close_points(existing.point, point)
+                    }) {
+                        continue;
+                    }
+                    let mut meeting = Vec::new();
+                    for arc in [first, second] {
+                        for &preimage in &arcs[arc].preimages {
+                            if preimages
+                                .get(preimage)
+                                .is_some_and(|row| point_in_box(point, row.projected))
+                                && !meeting.contains(&preimage)
+                            {
+                                meeting.push(preimage);
+                            }
+                        }
+                    }
+                    let verdict = match meeting.as_slice() {
+                        [only] => CrossingVerdict::GenuineIncidence { preimage: *only },
+                        [a, b] => {
+                            if separated(
+                                preimages.get(*a).map(|row| row.cell),
+                                preimages.get(*b).map(|row| row.cell),
+                            ) {
+                                CrossingVerdict::DoublePoint {
+                                    preimages: [*a, *b],
+                                }
+                            } else {
+                                CrossingVerdict::Unresolved {
+                                    detail: "the two projected preimages are not separated in 4D"
+                                        .to_string(),
+                                }
+                            }
+                        }
+                        _ => CrossingVerdict::Unresolved {
+                            detail: format!(
+                                "the meeting names {} projected preimages",
+                                meeting.len()
+                            ),
+                        },
+                    };
+                    let (branch_count, cyclic_order) = junction_rays(arcs, point);
+                    crossings.push(CrossingCertificate {
+                        point,
+                        arcs: [first, second],
+                        verdict,
+                        branch_count,
+                        cyclic_order,
+                    });
+                }
+            }
+        }
+    }
+    crossings
+}
+
+fn separated(left: Option<[[f64; 2]; 4]>, right: Option<[[f64; 2]; 4]>) -> bool {
+    let (Some(left), Some(right)) = (left, right) else {
+        return false;
+    };
+    (0..4).any(|axis| left[axis][1] < right[axis][0] || right[axis][1] < left[axis][0])
+}
+
+fn junction_rays(arcs: &[ArcCertificate], point: Point2) -> (usize, Vec<f64>) {
+    let mut angles = Vec::new();
+    for arc in arcs {
+        for segment in &arc.segments {
+            if !point_on_segment(point, segment.from, segment.to, POINT_TOL) {
+                continue;
+            }
+            for endpoint in [segment.from, segment.to] {
+                let dx = endpoint[0] - point[0];
+                let dy = endpoint[1] - point[1];
+                if dx.abs() <= POINT_TOL && dy.abs() <= POINT_TOL {
+                    continue;
+                }
+                let angle = dy.atan2(dx);
+                if !angles
+                    .iter()
+                    .any(|existing: &f64| (existing - angle).abs() <= POINT_TOL)
+                {
+                    angles.push(angle);
+                }
+            }
+        }
+    }
+    angles.sort_by(|left, right| left.total_cmp(right));
+    (angles.len(), angles)
+}
+
+fn assign_face_preimages(
+    dcel: &mut PlanarDcel,
+    preimages: &[FacePreimage],
+    holes: &[ExcisedHole],
+) -> (usize, usize) {
+    let mut certified = 0usize;
+    let mut hole_faces = 0usize;
+    for face in &mut dcel.faces {
+        if !face.bounded {
+            continue;
+        }
+        let mut covering = Vec::new();
+        for (index, preimage) in preimages.iter().enumerate() {
+            if point_in_box(face.seed, preimage.projected) {
+                covering.push(index);
+            }
+        }
+        let typed: Vec<usize> = covering
+            .iter()
+            .copied()
+            .filter(|&index| {
+                preimages
+                    .get(index)
+                    .is_some_and(|row| row.kind == LeafKind::TypedU)
+            })
+            .collect();
+        let chosen = if typed.is_empty() {
+            covering.first().copied().into_iter().collect()
+        } else {
+            vec![typed[0]]
+        };
+        let inside_hole = holes
+            .iter()
+            .any(|hole| point_in_box(face.seed, hole.projected));
+        if inside_hole {
+            hole_faces += 1;
+        } else {
+            certified += 1;
+        }
+        face.preimages = chosen;
+    }
+    (certified, hole_faces)
+}
+
+fn assign_signatures(dcel: &mut PlanarDcel, arcs: &[ArcCertificate]) -> usize {
+    let count = dcel.faces.len();
+    let mut assigned: Vec<Option<u8>> = vec![None; count];
+    let mut conflicts = 0usize;
+    for start in 0..count {
+        if assigned.get(start).is_some_and(|value| value.is_some()) {
+            continue;
+        }
+        if let Some(slot) = assigned.get_mut(start) {
+            *slot = Some(0);
+        }
+        let mut queue = vec![start];
+        while let Some(current) = queue.pop() {
+            let current_sign = assigned.get(current).copied().flatten().unwrap_or(0);
+            for edge in &dcel.edges {
+                if edge.arc.is_none() {
+                    continue;
+                }
+                let bounded = |face: usize| dcel.faces.get(face).is_some_and(|face| face.bounded);
+                if !bounded(edge.left_face) || !bounded(edge.right_face) {
+                    continue;
+                }
+                let (other, flip) = if edge.left_face == current && edge.right_face != current {
+                    (
+                        edge.right_face,
+                        edge.arc.and_then(|a| arcs.get(a)).is_some_and(|a| a.flip),
+                    )
+                } else if edge.right_face == current && edge.left_face != current {
+                    (
+                        edge.left_face,
+                        edge.arc.and_then(|a| arcs.get(a)).is_some_and(|a| a.flip),
+                    )
+                } else {
+                    continue;
+                };
+                let expected = current_sign ^ u8::from(flip);
+                match assigned.get(other).copied().flatten() {
+                    Some(sign) => {
+                        if sign != expected {
+                            conflicts += 1;
+                        }
+                    }
+                    None => {
+                        if let Some(slot) = assigned.get_mut(other) {
+                            *slot = Some(expected);
+                        }
+                        queue.push(other);
+                    }
+                }
+            }
+        }
+    }
+    for (index, sign) in assigned.iter().enumerate() {
+        if let Some(face) = dcel.faces.get_mut(index) {
+            face.signature = sign.unwrap_or(0);
+        }
+    }
+    conflicts
+}
+
+#[derive(Clone, Copy, Debug)]
+struct RawSegment {
+    a: Point2,
+    b: Point2,
+    arc: Option<usize>,
+    segment: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HalfDart {
+    from: usize,
+    to: usize,
+    twin: usize,
+    next: usize,
+}
+
+fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
+    let mut segments: Vec<RawSegment> = Vec::new();
+    let [lo, hi] = domain;
+    let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+    for index in 0..4 {
+        let a = corners[index];
+        let b = corners[(index + 1) % 4];
+        segments.push(RawSegment {
+            a,
+            b,
+            arc: None,
+            segment: index,
+        });
+    }
+    for arc in arcs {
+        for (segment, pair) in arc.vertices.windows(2).enumerate() {
+            let (Some(&a), Some(&b)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
+            if a == b {
+                continue;
+            }
+            segments.push(RawSegment {
+                a,
+                b,
+                arc: Some(arc.index),
+                segment,
+            });
+        }
+        if arc.vertices.first() == arc.vertices.last() {
+            continue;
+        }
+        let Some(&first) = arc.vertices.first() else {
+            continue;
+        };
+        let Some(&last) = arc.vertices.last() else {
+            continue;
+        };
+        let tolerance = arc.tube_radius.max(POINT_TOL);
+        for endpoint in [first, last] {
+            if on_boundary(endpoint, domain, POINT_TOL) {
+                continue;
+            }
+            let target = nearest_boundary_point(endpoint, domain);
+            let distance =
+                ((target[0] - endpoint[0]).powi(2) + (target[1] - endpoint[1]).powi(2)).sqrt();
+            if distance > tolerance {
+                continue;
+            }
+            if distance > POINT_TOL {
+                segments.push(RawSegment {
+                    a: endpoint,
+                    b: target,
+                    arc: None,
+                    segment: usize::MAX,
+                });
+            }
+        }
+    }
+
+    let mut splits: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; segments.len()];
+    for first in 0..segments.len() {
+        for second in (first + 1)..segments.len() {
+            let left = segments[first];
+            let right = segments[second];
+            if left.arc.is_some() && left.arc == right.arc {
+                let adjacent = left.segment.abs_diff(right.segment) <= 1
+                    || left.segment == usize::MAX
+                    || right.segment == usize::MAX;
+                if adjacent {
+                    continue;
+                }
+            }
+            match intersect_segments(left.a, left.b, right.a, right.b) {
+                Hit::None => {}
+                Hit::Overlap => {}
+                Hit::Point(point) => {
+                    if let Some(parameter) = segment_parameter(left.a, left.b, point) {
+                        if let Some(list) = splits.get_mut(first) {
+                            list.push(parameter);
+                        }
+                    }
+                    if let Some(parameter) = segment_parameter(right.a, right.b, point) {
+                        if let Some(list) = splits.get_mut(second) {
+                            list.push(parameter);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut points: Vec<Point2> = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let Some(list) = splits.get_mut(index) else {
+            continue;
+        };
+        list.sort_by(|left, right| left.total_cmp(right));
+        list.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+        for &parameter in list.iter() {
+            let point = if parameter <= 0.0 {
+                segment.a
+            } else if parameter >= 1.0 {
+                segment.b
+            } else {
+                [
+                    segment.a[0] + parameter * (segment.b[0] - segment.a[0]),
+                    segment.a[1] + parameter * (segment.b[1] - segment.a[1]),
+                ]
+            };
+            points.push(point);
+        }
+    }
+    let vertices = canonical_points(&points);
+    let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let Some(list) = splits.get(index) else {
+            continue;
+        };
+        let mut indices: Vec<usize> = Vec::new();
+        for &parameter in list.iter() {
+            let point = if parameter <= 0.0 {
+                segment.a
+            } else if parameter >= 1.0 {
+                segment.b
+            } else {
+                [
+                    segment.a[0] + parameter * (segment.b[0] - segment.a[0]),
+                    segment.a[1] + parameter * (segment.b[1] - segment.a[1]),
+                ]
+            };
+            let Some(vertex) = vertex_index(&vertices, point) else {
+                continue;
+            };
+            if indices.last() != Some(&vertex) {
+                indices.push(vertex);
+            }
+        }
+        for pair in indices.windows(2) {
+            let (Some(&from), Some(&to)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
+            if from == to {
+                continue;
+            }
+            let key = if from < to { (from, to) } else { (to, from) };
+            if let Some(existing) = edges.iter_mut().find(|edge| (edge.0, edge.1) == key) {
+                if existing.2.is_none() && segment.arc.is_some() {
+                    *existing = (key.0, key.1, segment.arc, segment.segment);
+                }
+            } else {
+                edges.push((key.0, key.1, segment.arc, segment.segment));
+            }
+        }
+    }
+
+    let mut half_edges: Vec<HalfDart> = Vec::with_capacity(edges.len() * 2);
+    for (from, to, _, _) in &edges {
+        let index = half_edges.len();
+        half_edges.push(HalfDart {
+            from: *from,
+            to: *to,
+            twin: index + 1,
+            next: usize::MAX,
+        });
+        half_edges.push(HalfDart {
+            from: *to,
+            to: *from,
+            twin: index,
+            next: usize::MAX,
+        });
+    }
+    let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); vertices.len()];
+    for (index, half) in half_edges.iter().enumerate() {
+        if let Some(list) = outgoing.get_mut(half.from) {
+            list.push(index);
+        }
+    }
+    for list in &mut outgoing {
+        list.sort_by(|left, right| {
+            let angle_left = dart_angle(half_edges.get(*left), &vertices);
+            let angle_right = dart_angle(half_edges.get(*right), &vertices);
+            angle_left
+                .partial_cmp(&angle_right)
+                .unwrap_or(Ordering::Equal)
+                .then(left.cmp(right))
+        });
+    }
+    for index in 0..half_edges.len() {
+        let Some(half) = half_edges.get(index).copied() else {
+            continue;
+        };
+        let tail = half.to;
+        let twin = half.twin;
+        let Some(list) = outgoing.get(tail) else {
+            continue;
+        };
+        let position = list
+            .iter()
+            .position(|&candidate| candidate == twin)
+            .unwrap_or(0);
+        let previous = if position == 0 {
+            list.len().saturating_sub(1)
+        } else {
+            position - 1
+        };
+        let next = list.get(previous).copied();
+        if let (Some(slot), Some(next)) = (half_edges.get_mut(index), next) {
+            slot.next = next;
+        }
+    }
+
+    let mut visited = vec![false; half_edges.len()];
+    let mut cycle_of_dart = vec![0usize; half_edges.len()];
+    let mut cycles: Vec<Vec<usize>> = Vec::new();
+    for start in 0..half_edges.len() {
+        if visited.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        let mut cycle = Vec::new();
+        let mut current = start;
+        let face = cycles.len();
+        loop {
+            if current >= half_edges.len() {
+                break;
+            }
+            if let Some(slot) = visited.get_mut(current) {
+                *slot = true;
+            }
+            if let Some(slot) = cycle_of_dart.get_mut(current) {
+                *slot = face;
+            }
+            if let Some(half) = half_edges.get(current) {
+                cycle.push(half.from);
+                current = half.next;
+            }
+            if current == start || current == usize::MAX {
+                break;
+            }
+        }
+        cycles.push(cycle);
+    }
+
+    let mut faces = Vec::with_capacity(cycles.len());
+    for cycle in &cycles {
+        let polygon = cycle_points(cycle, &vertices);
+        let area = polygon_area(&polygon);
+        let bounded = area > 0.0;
+        let seed = if bounded {
+            face_seed(&polygon, domain)
+        } else {
+            [domain[0][0] - 1.0, domain[0][1] - 1.0]
+        };
+        faces.push(DcelFace {
+            cycle: cycle.clone(),
+            seed,
+            bounded,
+            signature: 0,
+            preimages: Vec::new(),
+        });
+    }
+
+    let dcel_edges = edges
+        .iter()
+        .enumerate()
+        .map(|(index, (from, to, arc, segment))| DcelEdge {
+            from: *from,
+            to: *to,
+            arc: *arc,
+            segment: *segment,
+            left_face: cycle_of_dart.get(index * 2).copied().unwrap_or(usize::MAX),
+            right_face: cycle_of_dart
+                .get(index * 2 + 1)
+                .copied()
+                .unwrap_or(usize::MAX),
+        })
+        .collect();
+
+    PlanarDcel {
+        vertices,
+        edges: dcel_edges,
+        faces,
+    }
+}
+
+fn dart_angle(dart: Option<&HalfDart>, vertices: &[Point2]) -> f64 {
+    let Some(dart) = dart else {
+        return 0.0;
+    };
+    let from = vertices.get(dart.from).copied().unwrap_or([0.0, 0.0]);
+    let to = vertices.get(dart.to).copied().unwrap_or([0.0, 0.0]);
+    (to[1] - from[1]).atan2(to[0] - from[0])
+}
+
+fn canonical_points(points: &[Point2]) -> Vec<Point2> {
+    let mut sorted = points.to_vec();
+    sorted.sort_by(|left, right| compare_points(*left, *right));
+    let mut out: Vec<Point2> = Vec::new();
+    for point in sorted {
+        if let Some(last) = out.last() {
+            if close_points(*last, point) {
+                continue;
+            }
+        }
+        out.push(point);
+    }
+    out
+}
+
+fn vertex_index(vertices: &[Point2], point: Point2) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (index, candidate) in vertices.iter().enumerate() {
+        let dx = candidate[0] - point[0];
+        let dy = candidate[1] - point[1];
+        let distance = dx * dx + dy * dy;
+        if distance <= POINT_TOL * POINT_TOL {
+            match best {
+                Some((_, best_distance)) if best_distance <= distance => {}
+                _ => best = Some((index, distance)),
+            }
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
+fn on_boundary(point: Point2, domain: [Point2; 2], tolerance: f64) -> bool {
+    (point[0] - domain[0][0]).abs() <= tolerance
+        || (point[0] - domain[1][0]).abs() <= tolerance
+        || (point[1] - domain[0][1]).abs() <= tolerance
+        || (point[1] - domain[1][1]).abs() <= tolerance
+}
+
+fn nearest_boundary_point(point: Point2, domain: [Point2; 2]) -> Point2 {
+    let [lo, hi] = domain;
+    let candidates = [
+        [lo[0], point[1]],
+        [hi[0], point[1]],
+        [point[0], lo[1]],
+        [point[0], hi[1]],
+    ];
+    let mut best = candidates[0];
+    let mut best_distance = f64::INFINITY;
+    for candidate in candidates {
+        let distance = (candidate[0] - point[0]).powi(2) + (candidate[1] - point[1]).powi(2);
+        if distance < best_distance {
+            best_distance = distance;
+            best = candidate;
+        }
+    }
+    best
+}
+
+fn cycle_points(cycle: &[usize], vertices: &[Point2]) -> Vec<Point2> {
+    cycle
+        .iter()
+        .filter_map(|&index| vertices.get(index).copied())
+        .collect()
+}
+
+fn polygon_area(points: &[Point2]) -> f64 {
+    let mut area = 0.0;
+    for index in 0..points.len() {
+        let current = points[index];
+        let next = points[(index + 1) % points.len()];
+        area += current[0] * next[1] - next[0] * current[1];
+    }
+    0.5 * area
+}
+
+fn face_seed(polygon: &[Point2], domain: [Point2; 2]) -> Point2 {
+    if polygon.is_empty() {
+        return [
+            0.5 * (domain[0][0] + domain[1][0]),
+            0.5 * (domain[0][1] + domain[1][1]),
+        ];
+    }
+    let mut seed = [0.0, 0.0];
+    for point in polygon {
+        seed[0] += point[0];
+        seed[1] += point[1];
+    }
+    seed[0] /= polygon.len() as f64;
+    seed[1] /= polygon.len() as f64;
+    if point_in_polygon(seed, polygon) {
+        return seed;
+    }
+    let mut scale = 0.0_f64;
+    for point in polygon {
+        scale = scale
+            .max((point[0] - seed[0]).abs())
+            .max((point[1] - seed[1]).abs());
+    }
+    let step = (scale * 1.0e-6).max(1.0e-9);
+    for index in 0..polygon.len() {
+        let current = polygon[index];
+        let next = polygon[(index + 1) % polygon.len()];
+        let midpoint = [0.5 * (current[0] + next[0]), 0.5 * (current[1] + next[1])];
+        let dx = next[0] - current[0];
+        let dy = next[1] - current[1];
+        let length = (dx * dx + dy * dy).sqrt();
+        if length <= POINT_TOL {
+            continue;
+        }
+        for sign in [-1.0, 1.0] {
+            let candidate = [
+                midpoint[0] - sign * dy / length * step,
+                midpoint[1] + sign * dx / length * step,
+            ];
+            if point_in_polygon(candidate, polygon) {
+                return candidate;
+            }
+        }
+    }
+    seed
+}
+
+/// A segment intersection: none, one point, or a collinear overlap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hit {
+    None,
+    Point(Point2),
+    Overlap,
+}
+
+fn intersect_segments(a: Point2, b: Point2, c: Point2, d: Point2) -> Hit {
+    let da = sub(b, a);
+    let db = sub(d, c);
+    let denominator = cross2(da, db);
+    let offset = sub(c, a);
+    if denominator == 0.0 {
+        if cross2(offset, da) == 0.0 {
+            let length_squared = dot2(da, da);
+            if length_squared == 0.0 {
+                return Hit::None;
+            }
+            let t0 = dot2(sub(c, a), da) / length_squared;
+            let t1 = dot2(sub(d, a), da) / length_squared;
+            let (low, high) = (t0.min(t1), t0.max(t1));
+            if high < 0.0 || low > 1.0 {
+                return Hit::None;
+            }
+            return Hit::Overlap;
+        }
+        return Hit::None;
+    }
+    let t = cross2(offset, db) / denominator;
+    let s = cross2(offset, da) / denominator;
+    if !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&s) {
+        return Hit::None;
+    }
+    Hit::Point(add(a, scale(da, t)))
+}
+
+fn segment_parameter(a: Point2, b: Point2, point: Point2) -> Option<f64> {
+    let direction = sub(b, a);
+    let length_squared = dot2(direction, direction);
+    if length_squared == 0.0 {
+        return None;
+    }
+    let parameter = dot2(sub(point, a), direction) / length_squared;
+    if (-POINT_TOL..=1.0 + POINT_TOL).contains(&parameter) {
+        Some(parameter.clamp(0.0, 1.0))
+    } else {
+        None
+    }
+}
+
+fn point_on_segment(point: Point2, a: Point2, b: Point2, tolerance: f64) -> bool {
+    let Some(parameter) = segment_parameter(a, b, point) else {
+        return false;
+    };
+    let nearest = add(a, scale(sub(b, a), parameter));
+    let dx = nearest[0] - point[0];
+    let dy = nearest[1] - point[1];
+    (dx * dx + dy * dy).sqrt() <= tolerance
+}
+
+fn point_in_box(point: Point2, box_: [[f64; 2]; 2]) -> bool {
+    box_[0][0] <= point[0]
+        && point[0] <= box_[0][1]
+        && box_[1][0] <= point[1]
+        && point[1] <= box_[1][1]
+}
+
+fn point_in_polygon(point: Point2, polygon: &[Point2]) -> bool {
+    let mut inside = false;
+    let count = polygon.len();
+    for index in 0..count {
+        let current = polygon[index];
+        let next = polygon[(index + 1) % count];
+        if (current[1] > point[1]) != (next[1] > point[1]) {
+            let intersection = current[0]
+                + (point[1] - current[1]) * (next[0] - current[0]) / (next[1] - current[1]);
+            if point[0] < intersection {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+fn close_points(left: Point2, right: Point2) -> bool {
+    (left[0] - right[0]).abs() <= POINT_TOL && (left[1] - right[1]).abs() <= POINT_TOL
+}
+
+fn compare_points(left: Point2, right: Point2) -> Ordering {
+    left[0]
+        .total_cmp(&right[0])
+        .then_with(|| left[1].total_cmp(&right[1]))
+}
+
+fn add(a: Point2, b: Point2) -> Point2 {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+fn sub(a: Point2, b: Point2) -> Point2 {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn scale(a: Point2, factor: f64) -> Point2 {
+    [a[0] * factor, a[1] * factor]
+}
+
+fn dot2(a: Point2, b: Point2) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+fn cross2(a: Point2, b: Point2) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+/// The first uncovered midpoint of the domain by the closed 2D boxes, if any.
+fn cover_gap_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> Option<Point2> {
+    let mut xs = vec![domain[0][0], domain[1][0]];
+    let mut ys = vec![domain[0][1], domain[1][1]];
+    for box_ in boxes {
+        let lo_x = box_[0][0].max(domain[0][0]);
+        let hi_x = box_[0][1].min(domain[1][0]);
+        let lo_y = box_[1][0].max(domain[0][1]);
+        let hi_y = box_[1][1].min(domain[1][1]);
+        if lo_x < hi_x {
+            xs.push(lo_x);
+            xs.push(hi_x);
+        }
+        if lo_y < hi_y {
+            ys.push(lo_y);
+            ys.push(hi_y);
+        }
+    }
+    xs.sort_by(|left, right| left.total_cmp(right));
+    xs.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    ys.sort_by(|left, right| left.total_cmp(right));
+    ys.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    for x in xs.windows(2) {
+        for y in ys.windows(2) {
+            let (Some(&x0), Some(&x1)) = (x.first(), x.get(1)) else {
+                continue;
+            };
+            let (Some(&y0), Some(&y1)) = (y.first(), y.get(1)) else {
+                continue;
+            };
+            let midpoint = [0.5 * (x0 + x1), 0.5 * (y0 + y1)];
+            if !boxes.iter().any(|box_| point_in_box(midpoint, *box_)) {
+                return Some(midpoint);
+            }
+        }
+    }
+    None
+}
+
+fn union_area_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> f64 {
+    let mut xs = vec![domain[0][0], domain[1][0]];
+    let mut ys = vec![domain[0][1], domain[1][1]];
+    for box_ in boxes {
+        let lo_x = box_[0][0].max(domain[0][0]);
+        let hi_x = box_[0][1].min(domain[1][0]);
+        let lo_y = box_[1][0].max(domain[0][1]);
+        let hi_y = box_[1][1].min(domain[1][1]);
+        if lo_x < hi_x {
+            xs.push(lo_x);
+            xs.push(hi_x);
+        }
+        if lo_y < hi_y {
+            ys.push(lo_y);
+            ys.push(hi_y);
+        }
+    }
+    xs.sort_by(|left, right| left.total_cmp(right));
+    xs.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    ys.sort_by(|left, right| left.total_cmp(right));
+    ys.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    let mut area = 0.0;
+    for x in xs.windows(2) {
+        for y in ys.windows(2) {
+            let (Some(&x0), Some(&x1)) = (x.first(), x.get(1)) else {
+                continue;
+            };
+            let (Some(&y0), Some(&y1)) = (y.first(), y.get(1)) else {
+                continue;
+            };
+            let midpoint = [0.5 * (x0 + x1), 0.5 * (y0 + y1)];
+            if boxes.iter().any(|box_| point_in_box(midpoint, *box_)) {
+                area += (x1 - x0) * (y1 - y0);
+            }
+        }
+    }
+    area
+}
