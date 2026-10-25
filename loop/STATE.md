@@ -1,5 +1,66 @@
 # Autobuild loop - STATE
 
+**SESSION OVERVIEW (2026-10-25, owner-requested — the roadmap and the
+error audit in one place; details below in the dated entries).**
+
+*The roadmap, as it stands:*
+
+- **DONE (theory):** TT-0, the TT-3 Addendum, the A3 Addendum — the
+  theory pipeline is CLOSED; no external propositions outstanding.
+- **DONE (machinery):** TT-1/TT-1B (chains), TT-2 (Gate-1 checker),
+  TT-3 (GraphCells), TT-4 (adoption + A2 partition), TT-5 (exclusion
+  driver), RZ-72 (exact-coincidence ruled out), RZ-73 (the residue
+  classified — 81/82 regular-but-unexcluded, 0 tiny, 1 hard), the
+  sill arc RZ-67..70, the dispatcher fix, GO-2/3/5 gates.
+- **RUNNING:** TT-6 on slot 4 (the A3.3 vertical slice, one real
+  face) — ALIVE despite slot_status's DEAD? flag (verify the process
+  tree before believing that flag).
+- **HELD, auto-dispatches when TT-6 lands:** RZ-75 (the exclusion
+  predicate fix — diagnose-first D1-D4, then the residual-form
+  substitution, target TypedU -> 0 rank-definite) and RZ-74 (R0-CSE
+  leaf interning per docs/R0_CSE_DESIGN.md).
+- **THEN:** census V8 at the milestone -> multi-face generalization ->
+  row close-out: mono/hypercar ride the trace line; engine_cover needs
+  RZ-74; track_rod needs the SolidSet design (TT-8, separate spec,
+  owner-gated).
+- **OWNER-GATED, still open:** BO-070 (door's legacy grouped-fuse:
+  convert-or-retire; has a production data point), track_rod
+  SolidSet design, the standalone OCC timing script (booked,
+  unstarted), TT-7 commissioning (now scoped to ~1 cell — probably
+  never), RZ-61's sibling TT-7 coincidence semantics (RZ-60 shared-
+  region divergence — NOT covered by CSE).
+- **DEAD questions (do not reopen without new evidence):** the
+  tolerance-semantics decision (RZ-73: 0 tiny cells); exact
+  coincidence on the frontier pair (RZ-72: no identity).
+
+*The error audit of the near-coincidence episode (owner-requested;
+each was caught by a pre-registered check, not by judgment after the
+fact):*
+
+1. TT-5's worker read rho_f=1.0 as "near-coincident over the domain"
+   — a hypothesis stated as a diagnosis. WRONG (RZ-73: 0 tiny cells;
+   the real cause is predicate weakness on ordinary regular cells).
+2. The main session ADOPTED that reading and ranked "distinct, tiny
+   gap" as most likely to the owner, and held TT-6 partly on it. WRONG
+   on both counts — TT-6 was never blocked by the wall. Rule
+   reinforced: an unverified worker interpretation is never "my read".
+3. The TT-5 packet's claim was authored in leaf-share units, not
+   measure units (rho_f) — the target was hit vacuously while the gap
+   did not move. The theory already had the right metric.
+4. The TT-5 cost model was wrong: the 154-pair sweep fired the
+   pre-registered 5x STOP (correctly).
+5. The RZ-72 packet's "per common Bézier sub-rectangle" wording led
+   the worker to implement the 2D same-parameter map difference, and
+   the RESULT overclaimed "the images are separated" — the 4-variable
+   residual is the only separating quantity, and the pair carries 6
+   CERTIFIED intersection roots. Caught at adjudication; the packet
+   ambiguity was the orchestrator authoring miss.
+6. Even the theory's Amendment 5 framing ("the degenerate-touch hard
+   class") pointed at the wrong mechanism — the residue was ordinarily
+   excludable cells. The lesson that survives: the pre-registered
+   outcome tables and the measure-first rule are what converted every
+   one of these into cheap corrections instead of a treadmill.
+
 **HANDOFF 2026-10-24 (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
 HEAD: 3cfa037d on integration/kernel-bg (through the TT-5 landing).
