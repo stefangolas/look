@@ -1,5 +1,111 @@
 # Autobuild loop - STATE
 
+**ROADMAP SOUNDNESS AUDIT + RZ-75 AMENDMENT 1 (2026-10-25 evening, main
+session, owner-requested). Read before adjudicating TT-6 or dispatching
+RZ-75.** No source edits; read-only audit of the code, RZ-72/73 and TT-5
+results, and TT-6's live journal.
+
+1. **rho_f = 1.0 is ONE cell.** Measured from RZ-73-RESIDUE.json by 4D
+   measure, not count: residue #0 = `[0, 0.9999999] x [0,1]^3`, measure
+   0.9999999; the other 81 cells total ~1e-7 and all lie in the slab
+   u in [0.9999999, 1]. Every count-based read so far (82 TypedU, "81/82
+   regular-but-unexcluded", 2.36% leaf share) describes ~1e-7 of the
+   domain. RZ-73's classification is correct for those 81 cells and
+   irrelevant to the wall.
+2. **Cell #0's "boundary" label is an instrument artifact.** The drive
+   DID visit it (TT-5 @8192: cells_evaluated 16457 = 2x8192 + 73 initial
+   pieces; cells_subdivided 8192 — budget fully spent; cell #0 is one of
+   the 73, sorted first, fair FIFO). `partition_pair` carves TypedU only
+   by Exclude/Graph leaves, never by drive residues, so ~4.9k terminal
+   drive cells inside cell #0 coalesce into one uncarved partition cell;
+   `census_pair` (arrangement.rs ~3074-3086) finds no single drive
+   residue covering it and falls back to `Boundary`. (I first read the
+   label as "the drive never visited cell #0" — REFUTED by this audit
+   before it reached a packet; recorded per the fifth-correction
+   discipline.)
+3. **The actual blocker is the predicate.** bernstein_exclusions = 0 of
+   16457 evaluations; all 3388 exclusions are Krawczyk and all lie in the
+   1e-7 slab — plausibly because a thin cell is effectively 3D, where the
+   underdetermined 3x4 wrap behaves like a square Krawczyk. On full-width
+   cells neither predicate fires. That is RZ-75's original D1/D2, now
+   located on the cells that carry the measure. **Code read (D2
+   confirmed in the code, its effect not yet measured):** the
+   "Bernstein" predicate
+   (carrier_bspline.rs `bernstein_exclusion` -> `interval_jacobian` ->
+   `RationalPatch::interval_jet`, ~l.513) is NOT a control-net hull. It
+   is the natural interval extension sum_i w_i P_i [B_i(u)] [B_j(v)],
+   each basis range taken independently. It ignores partition of unity,
+   so its width scales with the ABSOLUTE coordinate magnitude
+   (sum |P_i| x basis width; coordinate_scale ~676 here), not with the
+   patch's local extent, and it is not translation-invariant. Gaps on
+   this pair are 1.35-76 units (RZ-72 same-parameter), so it cannot
+   exclude until cells are tiny. Sound (over-wide), but far weaker than
+   the de Casteljau sub-net hull the theory/spec name ("Bernstein-hull")
+   and RZ-73's instrument uses. The Krawczyk wrap is sound for any A
+   (mean-value argument) but structurally weak on wide cells: I - A J(Q)
+   keeps a unit eigenvalue along ker J, so the image keeps roughly the
+   cell's width in the null direction.
+   **Layer attribution:** theory OK; build spec OK (asks for a Bernstein
+   hull); TT-5 packet — authoring miss (leaf-share metric; no
+   pre-registered check that the Bernstein predicate fires on a
+   trivially separated cell); implementation — the predicate is a naive
+   extension under a doc comment that claims a Bernstein evaluation;
+   adjudication — TT-5 was accepted with bernstein_exclusions = 0 and
+   rho_f = 1.0 read as geometry, not as an instrument failure signal.
+   Not a small plumbing bug: an enclosure-quality defect with a known
+   fix (subdivide each control net to the cell, take the hull,
+   ~100-300 lines). Geometry may still demand fine resolution near where
+   the sheets converge, even with a correct hull.
+4. **All 6 Graph cells lie in the u >= 0.9999999 slab** (established:
+   Graph outranks TypedU in the partition, so a Graph box overlapping cell
+   #0's interior would have carved it). Open: does the curve itself hug
+   the u = 1 edge (cell #0 curve-free, excludable with a working predicate
+   + graded refinement toward the edge), or cross cell #0 with the chain
+   certifying only its slab piece (then a domain-driven GraphCell
+   producer is needed)? RZ-72's 6 certified roots' positions are not
+   recorded — RZ-75 Stage 0 recomputes them.
+5. **Cell #0 is rank-definite** (all four 3x3 minors exclude 0 over the
+   whole cell): no tangency on this pair; TT-7 is not needed here (the 1
+   rank-uncertain cell is a slab cell). Consistent with Lemma A3.2.1.
+   Theory stack (TT-3 + A3 Addenda, GO-5) shows no defect; every problem
+   found is in instruments and claim metrics.
+6. **TT-6 (slot 4, still live, waiting in cargoq on fmt --check since
+   ~17:29) will report a vacuous accept.** Its journal's real-face probe:
+   `graph=6 exclude=3388 typed_u=82 rho_f=0.9999999985`, `accepted=true`
+   on all five stages, and "graph cells overlapping a typed_u projection:
+   6/6". Cell #0 projects onto ~the whole left face, so the "certified
+   sub-domain" is ~1e-7 of the face. Adjudicate it at the pre-registered
+   row "TypedU holes cover the whole domain", NOT row 1; accept the
+   machinery (the checker is needed once covers are real). Check whether
+   stage 5 enforces A5 nonvacuity — a hole covering the whole face should
+   not pass a nonvacuity check. The build spec's restricted first theorem
+   is not met.
+7. **RZ-75 AMENDED (Amendment 1, re-linted clean; still READY-HELD by
+   TT-6):** claim metric = rho_f (original target "0 rank-definite TypedU"
+   was vacuous AND unattainable — cell #0 is rank-definite and its
+   closure meets the curve); new Stage 0 = D5 measurement (Graph box
+   extents, root positions, the drive's own Bernstein enclosures on cell
+   #0's descendants vs RZ-73's form) deciding D5a edge-hugging curve vs
+   D5b sliver chain; the census fallback label fixed; outcome rows for
+   both; rho_f reported at 8192 and 65536.
+8. **Minor:** coincidence_diagnostic.rs:1685-1686 compares
+   `right.right()` with itself (no-op tie-break). Disk at 4.0 GB free at
+   audit time — below the janitor floor; free space before RZ-75's build.
+
+**Distance, honestly:** the pair-level wall is one predicate + possibly
+one producer, not open mathematics. One real pair at rho_f ~ 0: ~1-2
+packet cycles under D5a, ~3-4 under D5b. The sweep's cost on the real
+domain is UNMEASURED (TT-5's 154-pair sweep tripped its 5x STOP while
+effectively excluding only slivers; 124-pair sweep: 46,170 TypedU
+partition leaves, rho_f = 1.0). Then multi-face, R4-R9 (never exercised
+on real data), mono end to end; hypercar (1494 crossed faces),
+engine_cover (RZ-74), track_rod (TT-8, owner-gated) after.
+
+**NEXT (in order):** (1) let TT-6 finish; adjudicate at the whole-domain-
+hole row; (2) free disk; (3) RZ-75 dispatches automatically (Amendment 1
+governs); its Stage 0 decides D5a vs D5b; (4) census V8 only after RZ-75,
+reading rho_f, never leaf share.
+
 **SESSION OVERVIEW (2026-10-25, owner-requested — the roadmap and the
 error audit in one place; details below in the dated entries).**
 
