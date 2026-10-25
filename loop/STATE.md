@@ -92,6 +92,32 @@ decision; rank-uncertain → the Amendment-5 hard class (TT-7 tangency
 vs permanent typed-U). **RZ-73's RESULT is the next adjudication; TT-6
 stays HELD until it reads.**
 
+**TT-6 AUTHORED + DISPATCHED; R0-CSE DESIGNED + RZ-74 REGISTERED (2026-10-25,
+in session, owner-directed "do your thing").** (1) **TT-6** (the A3.3
+vertical slice — restricted first theorem on one real face) authored,
+linted clean (one H-1 catch: the new-module deny-attribute rule —
+added), registered, **DISPATCHED slot 4** (base cb72f71c): the A3.1
+crossing decider + A3.2 segment certificates + the five-stage transfer
+checker + the excised-hole map + the IntersectionCover producer-side
+emission, on the recorded smallest pair's left face. Outcome table
+includes the theory-level row (a vanishing chart on a regular patch
+would CONTRADICT Lemma A3.2.1 — the most valuable possible outcome).
+One pagefile-spawn failure (WinError 1455, the known class) cost one
+retry; RZ-73 was verified alive first. (2) **R0-CSE designed** —
+docs/R0_CSE_DESIGN.md: leaf interning by `LeafSolid::digest` at
+`collect` (one LeafSolid, Var reuse, cover partitions once), four
+pinned invariants (I1 evaluation equivalence with a REAL
+`check_normalized` body — a gate strengthening; I2 bit-identical
+witnesses; I3 the deliberate owner-decided supersession of the RZ-59
+pin; I4 digest-coverage proof BEFORE interning ships — the only
+soundness risk), explicit non-goals (no shared-region semantics, no
+expression CSE, no reordering). **RZ-74** authored from the design,
+linted clean, registered READY — **HELD by TT-6's live loft.rs write
+set** (the fixed dispatcher will hold it automatically; RZ-59's pin
+test lives in loft.rs). **THREE workers can now run: RZ-73 (slot 10) +
+TT-6 (slot 4), RZ-74 queued.** Their RESULTs are the next
+adjudications, RZ-73 first (it routes the endgame).
+
 **REMAINING NEXT (in order): (1) owner decisions now carrying numbers:
 
 TT-7 commissioning (TT-5's measured residue), BO-070 convert-or-retire
