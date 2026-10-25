@@ -399,6 +399,24 @@ fact):*
    outcome tables and the measure-first rule are what converted every
    one of these into cheap corrections instead of a treadmill.
 
+**TT-6 LANDED + M1/M2 PROBES ANSWERED + RZ-74/RZ-75 DISPATCHED (2026-10-25
+late).** TT-6 adjudicated ACCEPTED (commit 35386f08, merge 3f346405):
+the A3.3 five-stage machinery + DCEL + IntersectionCover emission are
+real and reusable; the real-face outcome honestly at row 5 (whole-
+domain hole) exactly as the audit predicted. **M1/M2 in-session probe
+(orchestrator-authored, commit 23c25712): M1-A CONFIRMED - inside cell
+#0 at drive resolution the natural extension excludes 0/4096 cells
+while the de Casteljau hull excludes 4094/4096 (one level finer: 5.2%
+vs 65533/65536) - the predicate is THE cause; M2-X CONFIRMED - the
+hull straddle set shrinks geometrically (4.9e-4 -> 4.6e-5 measure per
+refinement) and every straddling cell touches the u=1 slab (interior
+cells: 0) - cell #0's interior is CURVE-FREE; the curve hugs the
+edge; exclusion alone can drive rho_f to a thin band.** Disk reclaimed
+(target-shared 28 GB; 32.6 GB free). **RZ-74 (slot 10, pid 9528) and
+RZ-75 (slot 4, pid 20276) dispatched at base bbbf292b** - their
+RESULTs are the next adjudications; RZ-75 carries Amendment 1 (rho_f
+metric, Stage 0 D5, the hull port that M1-A now mandates).
+
 **HANDOFF 2026-10-24 (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
 HEAD: 3cfa037d on integration/kernel-bg (through the TT-5 landing).
