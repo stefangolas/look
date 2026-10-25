@@ -73,6 +73,9 @@ pub mod fillet;
 /// primitive.
 pub mod boolean;
 
+#[path = "boolean/face_arrangement.rs"]
+pub mod face_arrangement;
+
 /// BG-CAD-P3-SPLIT: section + split by plane via the landed Boolean.
 pub mod section;
 

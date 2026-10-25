@@ -55,6 +55,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::boolean::arrangement::Point2;
+use crate::face_arrangement::{
+    CrossingVerdict, FaceArrangementCertificate, InjectivityCertificate, PointClassification,
+    POINT_TOL,
+};
+
 use super::nary::{
     CertifiedTraceChain, ChainCell, Contacts, GraphCell, LeafKind, PairOutcome,
     ParameterizedRootWitness,
@@ -1584,6 +1590,1195 @@ pub fn check_completeness(certificate: &CompletenessCertificate) -> Result<(), C
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// TT-6: the five-stage planar face-arrangement checker (A3.3).
+// ---------------------------------------------------------------------------
+
+/// One stage of the A3.3 five-stage accept verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ArrangementStage {
+    /// Stage 1: the 2D partition table and its 4D preimage bijection.
+    PartitionBijection,
+    /// Stage 2: pairwise arc disjointness and the certified cyclic order.
+    Disjointness,
+    /// Stage 3: the DCEL, C4 valence and C5 face closure.
+    Dcel,
+    /// Stage 4: the material-side sign flip at every transversal arc.
+    SignFlip,
+    /// Stage 5: unresolved regions carried as certified excised holes.
+    Unresolved,
+}
+
+impl ArrangementStage {
+    /// The five stages in reporting order.
+    pub const ALL: [Self; 5] = [
+        Self::PartitionBijection,
+        Self::Disjointness,
+        Self::Dcel,
+        Self::SignFlip,
+        Self::Unresolved,
+    ];
+
+    /// The stable stage label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PartitionBijection => "partition-bijection",
+            Self::Disjointness => "disjointness",
+            Self::Dcel => "dcel",
+            Self::SignFlip => "sign-flip",
+            Self::Unresolved => "unresolved",
+        }
+    }
+}
+
+/// The pass/fail record of one stage.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageVerdict {
+    /// The stage.
+    pub stage: ArrangementStage,
+    /// Whether the stage accepted.
+    pub accepted: bool,
+    /// The stage's itemized detail.
+    pub detail: String,
+}
+
+/// The one accept verdict of the five-stage A3.3 checker.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArrangementVerdict {
+    /// Whether all five stages accepted.
+    pub accepted: bool,
+    /// The stage-by-stage table, in [`ArrangementStage::ALL`] order.
+    pub stages: Vec<StageVerdict>,
+    /// Every named refusal (empty on an accepted arrangement).
+    pub refusals: Vec<String>,
+}
+
+impl ArrangementVerdict {
+    /// The stage record, when present.
+    pub fn stage(&self, stage: ArrangementStage) -> Option<&StageVerdict> {
+        self.stages.iter().find(|record| record.stage == stage)
+    }
+
+    /// The deterministic one-line verdict (the L3 observable).
+    pub fn summary_line(&self) -> String {
+        let table = self
+            .stages
+            .iter()
+            .map(|record| {
+                format!(
+                    "{}={}",
+                    record.stage.label(),
+                    if record.accepted { "accept" } else { "REFUSE" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "TT-6 A3.3: accepted={} stages[{}] refusals[{}]",
+            self.accepted,
+            table,
+            self.refusals.join("; ")
+        )
+    }
+}
+
+/// The one accept verdict of the five-stage A3.3 checker. Every stage
+/// recomputes its claim from the stored certificate data.
+pub fn check_face_arrangement(certificate: &FaceArrangementCertificate) -> ArrangementVerdict {
+    let mut stages = Vec::with_capacity(5);
+    let mut refusals = Vec::new();
+    let stage_results = [
+        (
+            ArrangementStage::PartitionBijection,
+            check_arrangement_partition(certificate),
+        ),
+        (
+            ArrangementStage::Disjointness,
+            check_arrangement_disjointness(certificate),
+        ),
+        (ArrangementStage::Dcel, check_arrangement_dcel(certificate)),
+        (
+            ArrangementStage::SignFlip,
+            check_arrangement_signs(certificate),
+        ),
+        (
+            ArrangementStage::Unresolved,
+            check_arrangement_unresolved(certificate),
+        ),
+    ];
+    for (stage, failures) in stage_results {
+        let accepted = failures.is_empty();
+        let detail = if accepted {
+            format!("{}: accept", stage.label())
+        } else {
+            format!("{}: {} refusal(s)", stage.label(), failures.len())
+        };
+        refusals.extend(failures.iter().cloned());
+        stages.push(StageVerdict {
+            stage,
+            accepted,
+            detail,
+        });
+    }
+    ArrangementVerdict {
+        accepted: stages.iter().all(|record| record.accepted),
+        stages,
+        refusals,
+    }
+}
+
+fn check_arrangement_partition(certificate: &FaceArrangementCertificate) -> Vec<String> {
+    let mut failures = Vec::new();
+    let domain = certificate.domain;
+    if !domain_ordered(domain) {
+        failures.push("stage 1: the face domain is not a finite ordered square".to_string());
+        return failures;
+    }
+    let mut graph_refs = vec![0usize; certificate.preimages.len()];
+    let mut typed_refs = vec![0usize; certificate.preimages.len()];
+    for (index, preimage) in certificate.preimages.iter().enumerate() {
+        if !box4_ordered(preimage.cell) {
+            failures.push(format!(
+                "stage 1: preimage {index} is not an ordered 4D cell"
+            ));
+            continue;
+        }
+        if !box2_ordered(preimage.projected) {
+            failures.push(format!(
+                "stage 1: preimage {index} is not an ordered 2D projection"
+            ));
+            continue;
+        }
+        let expected = projected_2d(preimage.cell, domain);
+        if !box2_close(preimage.projected, expected) {
+            failures.push(format!(
+                "stage 1: preimage {index} projection disagrees with its 4D cell"
+            ));
+        }
+        if !box2_inside(preimage.projected, domain) {
+            failures.push(format!(
+                "stage 1: preimage {index} projects outside the face domain"
+            ));
+        }
+    }
+    for arc in &certificate.arcs {
+        if arc.preimages.is_empty() {
+            failures.push(format!("stage 1: arc {} carries no 4D preimage", arc.index));
+            continue;
+        }
+        let mut seen = Vec::new();
+        for &preimage in &arc.preimages {
+            let Some(row) = certificate.preimages.get(preimage) else {
+                failures.push(format!(
+                    "stage 1: arc {} names dangling preimage {preimage}",
+                    arc.index
+                ));
+                continue;
+            };
+            if row.kind != LeafKind::Graph {
+                failures.push(format!(
+                    "stage 1: arc {} names a {} preimage",
+                    arc.index,
+                    row.kind.label()
+                ));
+            }
+            if seen.contains(&preimage) {
+                failures.push(format!(
+                    "stage 1: arc {} repeats preimage {preimage}",
+                    arc.index
+                ));
+            }
+            seen.push(preimage);
+            if let Some(slot) = graph_refs.get_mut(preimage) {
+                *slot += 1;
+            }
+        }
+    }
+    for (index, preimage) in certificate.preimages.iter().enumerate() {
+        if preimage.kind == LeafKind::Graph && graph_refs.get(index).copied().unwrap_or(0) != 1 {
+            failures.push(format!(
+                "stage 1: Graph preimage {index} is not owned by exactly one arc"
+            ));
+        }
+    }
+    for (index, hole) in certificate.holes.iter().enumerate() {
+        let Some(row) = certificate.preimages.get(hole.preimage) else {
+            failures.push(format!(
+                "stage 1: hole {index} names dangling preimage {}",
+                hole.preimage
+            ));
+            continue;
+        };
+        if row.kind != LeafKind::TypedU {
+            failures.push(format!(
+                "stage 1: hole {index} names a {} preimage",
+                row.kind.label()
+            ));
+        }
+        if let Some(slot) = typed_refs.get_mut(hole.preimage) {
+            *slot += 1;
+        }
+        if !box2_ordered(hole.projected) || !box2_inside(hole.projected, domain) {
+            failures.push(format!(
+                "stage 1: hole {index} is not a closed rectangle inside the domain"
+            ));
+        }
+    }
+    for (index, preimage) in certificate.preimages.iter().enumerate() {
+        if preimage.kind == LeafKind::TypedU && typed_refs.get(index).copied().unwrap_or(0) != 1 {
+            failures.push(format!(
+                "stage 1: TypedU preimage {index} is not carried by exactly one hole"
+            ));
+        }
+    }
+    for crossing in &certificate.crossings {
+        if crossing.arcs[0] == crossing.arcs[1] {
+            failures.push("stage 1: a crossing names one arc twice".to_string());
+        }
+        match &crossing.verdict {
+            CrossingVerdict::GenuineIncidence { preimage } => {
+                match certificate.preimages.get(*preimage) {
+                    Some(row) if row.kind == LeafKind::Graph => {
+                        if !point_in_box(crossing.point, row.projected) {
+                            failures.push(format!(
+                                "stage 1: genuine incidence preimage {preimage} does not project over the junction"
+                            ));
+                        }
+                    }
+                    _ => failures.push(format!(
+                        "stage 1: genuine incidence names non-Graph preimage {preimage}"
+                    )),
+                }
+            }
+            CrossingVerdict::DoublePoint { preimages } => {
+                let (first, second) = (preimages[0], preimages[1]);
+                if first == second {
+                    failures.push("stage 1: a DoublePoint names one preimage twice".to_string());
+                    continue;
+                }
+                let Some(left) = certificate.preimages.get(first) else {
+                    failures.push(format!(
+                        "stage 1: a DoublePoint names dangling preimage {first}"
+                    ));
+                    continue;
+                };
+                let Some(right) = certificate.preimages.get(second) else {
+                    failures.push(format!(
+                        "stage 1: a DoublePoint names dangling preimage {second}"
+                    ));
+                    continue;
+                };
+                if left.kind != LeafKind::Graph || right.kind != LeafKind::Graph {
+                    failures.push(
+                        "stage 1: a DoublePoint preimage is not an exact Graph cell".to_string(),
+                    );
+                }
+                if !point_in_box(crossing.point, left.projected)
+                    || !point_in_box(crossing.point, right.projected)
+                {
+                    failures.push(
+                        "stage 1: a DoublePoint preimage does not project over the junction"
+                            .to_string(),
+                    );
+                }
+                if !separated_4d(left.cell, right.cell) {
+                    failures.push(
+                        "stage 1: a DoublePoint's two preimages are not separated in 4D"
+                            .to_string(),
+                    );
+                }
+            }
+            CrossingVerdict::Unresolved { detail } => {
+                if detail.is_empty() {
+                    failures.push("stage 1: an unresolved crossing carries no reason".to_string());
+                }
+            }
+        }
+    }
+    for (index, face) in certificate.dcel.faces.iter().enumerate() {
+        if !face.bounded {
+            continue;
+        }
+        if face.preimages.is_empty() {
+            failures.push(format!(
+                "stage 1: bounded 2D face {index} names no 4D preimage"
+            ));
+            continue;
+        }
+        let mut typed_present = false;
+        for &preimage in &face.preimages {
+            let Some(row) = certificate.preimages.get(preimage) else {
+                failures.push(format!(
+                    "stage 1: bounded face {index} names dangling preimage {preimage}"
+                ));
+                continue;
+            };
+            if !point_in_box(face.seed, row.projected) {
+                failures.push(format!(
+                    "stage 1: bounded face {index} names a preimage that does not project over it"
+                ));
+            }
+            if row.kind == LeafKind::TypedU {
+                typed_present = true;
+            }
+        }
+        let inside_hole = certificate
+            .holes
+            .iter()
+            .any(|hole| point_in_box(face.seed, hole.projected));
+        if inside_hole && !typed_present {
+            failures.push(format!(
+                "stage 1: bounded face {index} lies in a hole but names no TypedU preimage"
+            ));
+        }
+    }
+    failures
+}
+
+fn check_arrangement_disjointness(certificate: &FaceArrangementCertificate) -> Vec<String> {
+    let mut failures = Vec::new();
+    for first in 0..certificate.arcs.len() {
+        let Some(left) = certificate.arcs.get(first) else {
+            continue;
+        };
+        for second in first..certificate.arcs.len() {
+            let Some(right) = certificate.arcs.get(second) else {
+                continue;
+            };
+            for (left_index, left_segment) in left.segments.iter().enumerate() {
+                for (right_index, right_segment) in right.segments.iter().enumerate() {
+                    if first == second && same_arc_adjacent(left, left_index, right_index) {
+                        continue;
+                    }
+                    if first == second && left_index >= right_index {
+                        continue;
+                    }
+                    match segment_meeting(
+                        left_segment.from,
+                        left_segment.to,
+                        right_segment.from,
+                        right_segment.to,
+                    ) {
+                        SegmentMeeting::None => {}
+                        SegmentMeeting::Overlap => {
+                            failures.push(format!(
+                                "stage 2: arcs {first} and {second} overlap off a certified junction"
+                            ));
+                        }
+                        SegmentMeeting::Point(point) => {
+                            let recorded = certificate.crossings.iter().any(|crossing| {
+                                ((crossing.arcs == [first, second])
+                                    || (crossing.arcs == [second, first]))
+                                    && points_close(crossing.point, point)
+                            });
+                            if !recorded {
+                                failures.push(format!(
+                                    "stage 2: arcs {first} and {second} meet at an uncertified point"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for crossing in &certificate.crossings {
+        let (Some(first), Some(second)) = (
+            certificate.arcs.get(crossing.arcs[0]),
+            certificate.arcs.get(crossing.arcs[1]),
+        ) else {
+            failures.push("stage 2: a crossing names a dangling arc".to_string());
+            continue;
+        };
+        let mut found = false;
+        for left in &first.segments {
+            for right in &second.segments {
+                if point_on_segment(crossing.point, left.from, left.to)
+                    && point_on_segment(crossing.point, right.from, right.to)
+                {
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            failures.push(format!(
+                "stage 2: crossing at {:?} is not on both named arcs",
+                crossing.point
+            ));
+        }
+        let (branch_count, cyclic_order) = junction_rays(certificate, crossing.point);
+        if crossing.branch_count != branch_count {
+            failures.push(format!(
+                "stage 2: crossing at {:?} records branch_count {} but recomputes {branch_count}",
+                crossing.point, crossing.branch_count
+            ));
+        }
+        if crossing.cyclic_order.len() != cyclic_order.len()
+            || crossing
+                .cyclic_order
+                .iter()
+                .zip(cyclic_order.iter())
+                .any(|(left, right)| (left - right).abs() > POINT_TOL)
+        {
+            failures.push(format!(
+                "stage 2: crossing at {:?} carries an uncertified cyclic order",
+                crossing.point
+            ));
+        }
+    }
+    failures
+}
+
+fn check_arrangement_dcel(certificate: &FaceArrangementCertificate) -> Vec<String> {
+    let mut failures = Vec::new();
+    let dcel = &certificate.dcel;
+    if dcel.faces.is_empty() || dcel.edges.is_empty() {
+        failures.push("stage 3: the DCEL was not built".to_string());
+        return failures;
+    }
+    let mut valence = vec![0usize; dcel.vertices.len()];
+    for (index, edge) in dcel.edges.iter().enumerate() {
+        if edge.from >= dcel.vertices.len() || edge.to >= dcel.vertices.len() {
+            failures.push(format!("stage 3: edge {index} names a dangling vertex"));
+            continue;
+        }
+        if edge.from == edge.to {
+            failures.push(format!("stage 3: edge {index} is a self-loop"));
+        }
+        if let Some(slot) = valence.get_mut(edge.from) {
+            *slot += 1;
+        }
+        if let Some(slot) = valence.get_mut(edge.to) {
+            *slot += 1;
+        }
+    }
+    for (index, count) in valence.iter().enumerate() {
+        if *count < 2 {
+            failures.push(format!(
+                "stage 3: vertex {index} has valence {count} (< 2, C4)"
+            ));
+        }
+    }
+    match recompute_cycles(certificate) {
+        Err(detail) => failures.push(detail),
+        Ok((cycle_of_dart, cycles)) => {
+            if cycles.len() != dcel.faces.len() {
+                failures.push(format!(
+                    "stage 3: the DCEL records {} faces but recomputes {}",
+                    dcel.faces.len(),
+                    cycles.len()
+                ));
+            }
+            let mut expected: Vec<Vec<usize>> =
+                cycles.iter().map(|cycle| canonical_cycle(cycle)).collect();
+            let mut recorded: Vec<Vec<usize>> = dcel
+                .faces
+                .iter()
+                .map(|face| canonical_cycle(&face.cycle))
+                .collect();
+            expected.sort();
+            recorded.sort();
+            if expected != recorded {
+                failures.push("stage 3: a face boundary does not close (C5)".to_string());
+            }
+            let points = &dcel.vertices;
+            for (index, edge) in dcel.edges.iter().enumerate() {
+                let left = cycle_of_dart.get(index * 2).copied().unwrap_or(usize::MAX);
+                let right = cycle_of_dart
+                    .get(index * 2 + 1)
+                    .copied()
+                    .unwrap_or(usize::MAX);
+                if edge.left_face != left || edge.right_face != right {
+                    failures.push(format!(
+                        "stage 3: edge {index} has an inconsistent half-edge pairing"
+                    ));
+                }
+            }
+            for (index, face) in dcel.faces.iter().enumerate() {
+                if face.cycle.len() < 1 {
+                    failures.push(format!("stage 3: face {index} has an empty boundary"));
+                    continue;
+                }
+                for pair in face.cycle.windows(2) {
+                    if !dcel
+                        .edges
+                        .iter()
+                        .any(|edge| edge_between(edge, pair[0], pair[1]))
+                    {
+                        failures.push(format!(
+                            "stage 3: face {index} boundary is not an edge sequence"
+                        ));
+                        break;
+                    }
+                }
+                let (Some(first), Some(last)) = (face.cycle.first(), face.cycle.last()) else {
+                    continue;
+                };
+                if !dcel
+                    .edges
+                    .iter()
+                    .any(|edge| edge_between(edge, *last, *first))
+                {
+                    failures.push(format!("stage 3: face {index} boundary does not close"));
+                }
+                let polygon: Vec<Point2> = face
+                    .cycle
+                    .iter()
+                    .filter_map(|&vertex| points.get(vertex).copied())
+                    .collect();
+                let bounded = polygon_area(&polygon) > 0.0;
+                if face.bounded != bounded {
+                    failures.push(format!(
+                        "stage 3: face {index} bounded flag disagrees with its orientation"
+                    ));
+                }
+            }
+        }
+    }
+    failures
+}
+
+fn check_arrangement_signs(certificate: &FaceArrangementCertificate) -> Vec<String> {
+    let mut failures = Vec::new();
+    if certificate.sign_conflicts != 0 {
+        failures.push(format!(
+            "stage 4: {} dual-graph sign conflict(s)",
+            certificate.sign_conflicts
+        ));
+    }
+    for (index, arc) in certificate.arcs.iter().enumerate() {
+        let all_immersion = arc
+            .segments
+            .iter()
+            .all(|segment| is_immersion(&segment.injectivity));
+        let has_fold = arc
+            .segments
+            .iter()
+            .any(|segment| is_fold(&segment.injectivity));
+        if all_immersion && !arc.flip {
+            failures.push(format!(
+                "stage 4: arc {index} suppresses the flip of a transversal arc"
+            ));
+        }
+        if !all_immersion && !has_fold && arc.flip {
+            failures.push(format!(
+                "stage 4: arc {index} claims a flip without a transversal certificate"
+            ));
+        }
+        if let Some((axis, valence, antipodal, parity)) = arc.fold {
+            if axis > 1 || valence < 2 || !antipodal || !parity {
+                failures.push(format!(
+                    "stage 4: arc {index} carries a malformed fold certificate"
+                ));
+            }
+        }
+    }
+    let signatures: Vec<u8> = certificate
+        .dcel
+        .faces
+        .iter()
+        .map(|face| face.signature)
+        .collect();
+    for (index, edge) in certificate.dcel.edges.iter().enumerate() {
+        let (Some(left), Some(right)) = (
+            signatures.get(edge.left_face),
+            signatures.get(edge.right_face),
+        ) else {
+            failures.push(format!(
+                "stage 4: edge {index} names a dangling face signature"
+            ));
+            continue;
+        };
+        if edge.arc.is_none() {
+            continue;
+        }
+        if edge.left_face == edge.right_face {
+            if let Some(arc) = edge.arc.and_then(|arc| certificate.arcs.get(arc)) {
+                if arc.flip {
+                    failures.push(format!(
+                        "stage 4: transversal arc edge {index} does not separate two faces"
+                    ));
+                }
+            }
+            continue;
+        }
+        let left_bounded = certificate
+            .dcel
+            .faces
+            .get(edge.left_face)
+            .is_some_and(|face| face.bounded);
+        let right_bounded = certificate
+            .dcel
+            .faces
+            .get(edge.right_face)
+            .is_some_and(|face| face.bounded);
+        if !left_bounded || !right_bounded {
+            continue;
+        }
+        let expected = if let Some(arc) = edge.arc.and_then(|arc| certificate.arcs.get(arc)) {
+            u8::from(arc.flip)
+        } else {
+            0
+        };
+        if (left ^ right) != expected {
+            failures.push(format!(
+                "stage 4: edge {index} signature flip {} does not match its certificate {expected}",
+                left ^ right
+            ));
+        }
+    }
+    failures
+}
+
+fn check_arrangement_unresolved(certificate: &FaceArrangementCertificate) -> Vec<String> {
+    let mut failures = Vec::new();
+    let typed_total = certificate
+        .preimages
+        .iter()
+        .filter(|preimage| preimage.kind == LeafKind::TypedU)
+        .count();
+    if certificate.holes.len() != typed_total {
+        failures.push(format!(
+            "stage 5: {} TypedU leaves but {} excised holes (a hole was dropped)",
+            typed_total,
+            certificate.holes.len()
+        ));
+    }
+    let hole_boxes: Vec<[[f64; 2]; 2]> = certificate
+        .holes
+        .iter()
+        .map(|hole| hole.projected)
+        .collect();
+    let recomputed_covered = cover_gap_2d(certificate.domain, &hole_boxes).is_none();
+    if recomputed_covered != certificate.domain_covered_by_holes {
+        failures.push("stage 5: the recorded hole coverage does not recompute".to_string());
+    }
+    let recomputed_area = union_area_2d(certificate.domain, &hole_boxes);
+    if (recomputed_area - certificate.hole_area).abs() > 1.0e-9 {
+        failures.push("stage 5: the recorded hole area does not recompute".to_string());
+    }
+    let mut certified_faces = 0usize;
+    let mut hole_faces = 0usize;
+    for face in certificate.dcel.faces.iter().filter(|face| face.bounded) {
+        if certificate
+            .holes
+            .iter()
+            .any(|hole| point_in_box(face.seed, hole.projected))
+        {
+            hole_faces += 1;
+        } else {
+            certified_faces += 1;
+        }
+    }
+    if certified_faces != certificate.certified_face_count
+        || hole_faces != certificate.hole_face_count
+    {
+        failures.push("stage 5: the certified/hole face accounting does not recompute".to_string());
+    }
+    let total_faces = certificate
+        .dcel
+        .faces
+        .iter()
+        .filter(|face| face.bounded)
+        .count();
+    if total_faces != certified_faces + hole_faces {
+        failures.push("stage 5: the bounded face accounting does not sum".to_string());
+    }
+    let mut excised = vec![false; certificate.arcs.len()];
+    for entry in &certificate.excised_arcs {
+        let Some(arc) = certificate.arcs.get(entry.arc) else {
+            failures.push(format!(
+                "stage 5: an excised arc names dangling arc {}",
+                entry.arc
+            ));
+            continue;
+        };
+        if let Some(slot) = excised.get_mut(entry.arc) {
+            *slot = true;
+        }
+        let center = [
+            0.5 * arc.footprint[0][0] + 0.5 * arc.footprint[1][0],
+            0.5 * arc.footprint[0][1] + 0.5 * arc.footprint[1][1],
+        ];
+        let cause = certificate
+            .holes
+            .iter()
+            .find(|hole| point_in_box(center, hole.projected))
+            .map(|hole| hole.cause);
+        if cause != Some(entry.cause) {
+            failures.push(format!(
+                "stage 5: excised arc {} cause does not match its covering hole",
+                entry.arc
+            ));
+        }
+    }
+    for (index, arc) in certificate.arcs.iter().enumerate() {
+        let center = [
+            0.5 * arc.footprint[0][0] + 0.5 * arc.footprint[1][0],
+            0.5 * arc.footprint[0][1] + 0.5 * arc.footprint[1][1],
+        ];
+        let inside = certificate
+            .holes
+            .iter()
+            .any(|hole| point_in_box(center, hole.projected));
+        if inside != excised.get(index).copied().unwrap_or(false) {
+            failures.push(format!(
+                "stage 5: arc {index} is not carried with the right excised status"
+            ));
+        }
+    }
+    if typed_total == 0 {
+        if !certificate.holes.is_empty() {
+            failures.push("stage 5: holes exist without a TypedU preimage".to_string());
+        }
+        if certificate.domain_covered_by_holes {
+            failures.push("stage 5: a hole-free arrangement cannot cover the domain".to_string());
+        }
+    } else if certificate.holes.is_empty() || !(certificate.hole_area > 0.0) {
+        failures.push("stage 5: the excised region is vacuous".to_string());
+    }
+    if certificate.hole_area > 1.0 + 1.0e-9 {
+        failures.push("stage 5: the excised area exceeds the domain".to_string());
+    }
+    if certificate.domain_covered_by_holes {
+        if certificate.certified_face_count != 0 {
+            failures
+                .push("stage 5: a fully excised domain still claims certified faces".to_string());
+        }
+        if (certificate.hole_area - 1.0).abs() > 1.0e-9 {
+            failures.push(
+                "stage 5: a fully excised domain does not account for the whole area".to_string(),
+            );
+        }
+    }
+    for face in certificate.dcel.faces.iter().filter(|face| face.bounded) {
+        let expected = match certificate
+            .holes
+            .iter()
+            .find(|hole| point_in_box(face.seed, hole.projected))
+        {
+            Some(hole) => PointClassification::Unresolved { cause: hole.cause },
+            None => PointClassification::Certified {
+                signature: face.signature,
+            },
+        };
+        if certificate.classify_point(face.seed) != expected {
+            failures.push(format!(
+                "stage 5: the face seed {:?} is classified against its carried region",
+                face.seed
+            ));
+        }
+    }
+    for (index, hole) in certificate.holes.iter().enumerate() {
+        let center = [
+            0.5 * (hole.projected[0][0] + hole.projected[1][0]),
+            0.5 * (hole.projected[0][1] + hole.projected[1][1]),
+        ];
+        if let Some(candidate) = certificate
+            .holes
+            .iter()
+            .find(|candidate| point_in_box(center, candidate.projected))
+        {
+            let expected = PointClassification::Unresolved {
+                cause: candidate.cause,
+            };
+            if certificate.classify_point(center) != expected {
+                failures.push(format!(
+                    "stage 5: the hole {index} center is not explicitly unresolved"
+                ));
+            }
+        }
+    }
+    failures
+}
+
+fn is_immersion(certificate: &InjectivityCertificate) -> bool {
+    match certificate {
+        InjectivityCertificate::Immersion { minor } => *minor > 0.0,
+        InjectivityCertificate::Fold { .. } => false,
+        InjectivityCertificate::Unresolved { .. } => false,
+    }
+}
+
+fn is_fold(certificate: &InjectivityCertificate) -> bool {
+    match certificate {
+        InjectivityCertificate::Immersion { .. } => false,
+        InjectivityCertificate::Fold { .. } => true,
+        InjectivityCertificate::Unresolved { .. } => false,
+    }
+}
+
+fn domain_ordered(domain: [Point2; 2]) -> bool {
+    domain[0][0].is_finite()
+        && domain[0][1].is_finite()
+        && domain[1][0].is_finite()
+        && domain[1][1].is_finite()
+        && domain[0][0] < domain[1][0]
+        && domain[0][1] < domain[1][1]
+}
+
+fn box4_ordered(box_: [[f64; 2]; 4]) -> bool {
+    box_.iter().all(|interval| {
+        interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
+    })
+}
+
+fn box2_ordered(box_: [[f64; 2]; 2]) -> bool {
+    box_.iter().all(|interval| {
+        interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
+    })
+}
+
+fn box2_inside(box_: [[f64; 2]; 2], domain: [Point2; 2]) -> bool {
+    box_[0][0] >= domain[0][0]
+        && box_[0][1] <= domain[1][0]
+        && box_[1][0] >= domain[0][1]
+        && box_[1][1] <= domain[1][1]
+}
+
+fn box2_close(left: [[f64; 2]; 2], right: [[f64; 2]; 2]) -> bool {
+    (left[0][0] - right[0][0]).abs() <= POINT_TOL
+        && (left[0][1] - right[0][1]).abs() <= POINT_TOL
+        && (left[1][0] - right[1][0]).abs() <= POINT_TOL
+        && (left[1][1] - right[1][1]).abs() <= POINT_TOL
+}
+
+fn projected_2d(cell: [[f64; 2]; 4], domain: [Point2; 2]) -> [[f64; 2]; 2] {
+    [
+        [
+            cell[0][0].max(domain[0][0]).min(domain[1][0]),
+            cell[0][1].max(domain[0][0]).min(domain[1][0]),
+        ],
+        [
+            cell[1][0].max(domain[0][1]).min(domain[1][1]),
+            cell[1][1].max(domain[0][1]).min(domain[1][1]),
+        ],
+    ]
+}
+
+fn separated_4d(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
+    (0..4).any(|axis| left[axis][1] < right[axis][0] || right[axis][1] < left[axis][0])
+}
+
+fn point_in_box(point: Point2, box_: [[f64; 2]; 2]) -> bool {
+    box_[0][0] <= point[0]
+        && point[0] <= box_[0][1]
+        && box_[1][0] <= point[1]
+        && point[1] <= box_[1][1]
+}
+
+fn points_close(left: Point2, right: Point2) -> bool {
+    (left[0] - right[0]).abs() <= POINT_TOL && (left[1] - right[1]).abs() <= POINT_TOL
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SegmentMeeting {
+    None,
+    Point(Point2),
+    Overlap,
+}
+
+fn segment_meeting(a: Point2, b: Point2, c: Point2, d: Point2) -> SegmentMeeting {
+    let da = [b[0] - a[0], b[1] - a[1]];
+    let db = [d[0] - c[0], d[1] - c[1]];
+    let denominator = da[0] * db[1] - da[1] * db[0];
+    let offset = [c[0] - a[0], c[1] - a[1]];
+    if denominator == 0.0 {
+        if offset[0] * da[1] - offset[1] * da[0] == 0.0 {
+            let length_squared = da[0] * da[0] + da[1] * da[1];
+            if length_squared == 0.0 {
+                return SegmentMeeting::None;
+            }
+            let t0 = (offset[0] * da[0] + offset[1] * da[1]) / length_squared;
+            let t1 = ((d[0] - a[0]) * da[0] + (d[1] - a[1]) * da[1]) / length_squared;
+            let (low, high) = (t0.min(t1), t0.max(t1));
+            if high < 0.0 || low > 1.0 {
+                return SegmentMeeting::None;
+            }
+            return SegmentMeeting::Overlap;
+        }
+        return SegmentMeeting::None;
+    }
+    let t = (offset[0] * db[1] - offset[1] * db[0]) / denominator;
+    let s = (offset[0] * da[1] - offset[1] * da[0]) / denominator;
+    if !(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&s) {
+        return SegmentMeeting::None;
+    }
+    SegmentMeeting::Point([a[0] + t * da[0], a[1] + t * da[1]])
+}
+
+fn point_on_segment(point: Point2, a: Point2, b: Point2) -> bool {
+    let direction = [b[0] - a[0], b[1] - a[1]];
+    let length_squared = direction[0] * direction[0] + direction[1] * direction[1];
+    if length_squared == 0.0 {
+        return points_close(point, a);
+    }
+    let parameter =
+        ((point[0] - a[0]) * direction[0] + (point[1] - a[1]) * direction[1]) / length_squared;
+    if !(-POINT_TOL..=1.0 + POINT_TOL).contains(&parameter) {
+        return false;
+    }
+    let nearest = [
+        a[0] + parameter * direction[0],
+        a[1] + parameter * direction[1],
+    ];
+    points_close(nearest, point)
+}
+
+fn same_arc_adjacent(
+    arc: &crate::face_arrangement::ArcCertificate,
+    first: usize,
+    second: usize,
+) -> bool {
+    let closed = arc.vertices.first() == arc.vertices.last();
+    if closed {
+        let count = arc.segments.len();
+        (first + 1) % count == second || (second + 1) % count == first
+    } else {
+        first.abs_diff(second) <= 1
+    }
+}
+
+fn junction_rays(certificate: &FaceArrangementCertificate, point: Point2) -> (usize, Vec<f64>) {
+    let mut angles: Vec<f64> = Vec::new();
+    for arc in &certificate.arcs {
+        for segment in &arc.segments {
+            if !point_on_segment(point, segment.from, segment.to) {
+                continue;
+            }
+            for endpoint in [segment.from, segment.to] {
+                let dx = endpoint[0] - point[0];
+                let dy = endpoint[1] - point[1];
+                if dx.abs() <= POINT_TOL && dy.abs() <= POINT_TOL {
+                    continue;
+                }
+                let angle = dy.atan2(dx);
+                if !angles
+                    .iter()
+                    .any(|existing| (existing - angle).abs() <= POINT_TOL)
+                {
+                    angles.push(angle);
+                }
+            }
+        }
+    }
+    angles.sort_by(|left, right| left.total_cmp(right));
+    (angles.len(), angles)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CheckDart {
+    from: usize,
+    to: usize,
+    twin: usize,
+    next: usize,
+}
+
+fn recompute_cycles(
+    certificate: &FaceArrangementCertificate,
+) -> Result<(Vec<usize>, Vec<Vec<usize>>), String> {
+    let dcel = &certificate.dcel;
+    let mut darts: Vec<CheckDart> = Vec::with_capacity(dcel.edges.len() * 2);
+    for edge in &dcel.edges {
+        let index = darts.len();
+        darts.push(CheckDart {
+            from: edge.from,
+            to: edge.to,
+            twin: index + 1,
+            next: usize::MAX,
+        });
+        darts.push(CheckDart {
+            from: edge.to,
+            to: edge.from,
+            twin: index,
+            next: usize::MAX,
+        });
+    }
+    let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); dcel.vertices.len()];
+    for (index, dart) in darts.iter().enumerate() {
+        if let Some(list) = outgoing.get_mut(dart.from) {
+            list.push(index);
+        }
+    }
+    for list in &mut outgoing {
+        list.sort_by(|left, right| {
+            let angle_left = check_dart_angle(darts.get(*left), &dcel.vertices);
+            let angle_right = check_dart_angle(darts.get(*right), &dcel.vertices);
+            angle_left
+                .partial_cmp(&angle_right)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(left.cmp(right))
+        });
+    }
+    for index in 0..darts.len() {
+        let Some(dart) = darts.get(index).copied() else {
+            continue;
+        };
+        let Some(list) = outgoing.get(dart.to) else {
+            return Err("stage 3: a dart head has no outgoing list".to_string());
+        };
+        let position = list
+            .iter()
+            .position(|&candidate| candidate == dart.twin)
+            .unwrap_or(0);
+        let previous = if position == 0 {
+            list.len().saturating_sub(1)
+        } else {
+            position - 1
+        };
+        let next = list.get(previous).copied();
+        if let (Some(slot), Some(next)) = (darts.get_mut(index), next) {
+            slot.next = next;
+        }
+    }
+    let mut visited = vec![false; darts.len()];
+    let mut cycle_of_dart = vec![0usize; darts.len()];
+    let mut cycles: Vec<Vec<usize>> = Vec::new();
+    for start in 0..darts.len() {
+        if visited.get(start).copied().unwrap_or(true) {
+            continue;
+        }
+        let mut cycle = Vec::new();
+        let mut current = start;
+        let face = cycles.len();
+        let mut guard = 0usize;
+        loop {
+            if current >= darts.len() {
+                return Err("stage 3: a dart cycle leaves the half-edge set".to_string());
+            }
+            if let Some(slot) = visited.get_mut(current) {
+                *slot = true;
+            }
+            if let Some(slot) = cycle_of_dart.get_mut(current) {
+                *slot = face;
+            }
+            if let Some(dart) = darts.get(current) {
+                cycle.push(dart.from);
+                current = dart.next;
+            }
+            guard += 1;
+            if current == start {
+                break;
+            }
+            if current == usize::MAX || guard > darts.len() {
+                return Err("stage 3: a face boundary does not close".to_string());
+            }
+        }
+        cycles.push(cycle);
+    }
+    if visited.iter().any(|value| !value) {
+        return Err("stage 3: a half-edge is not on any face cycle".to_string());
+    }
+    Ok((cycle_of_dart, cycles))
+}
+
+fn check_dart_angle(dart: Option<&CheckDart>, vertices: &[Point2]) -> f64 {
+    let Some(dart) = dart else {
+        return 0.0;
+    };
+    let from = vertices.get(dart.from).copied().unwrap_or([0.0, 0.0]);
+    let to = vertices.get(dart.to).copied().unwrap_or([0.0, 0.0]);
+    (to[1] - from[1]).atan2(to[0] - from[0])
+}
+
+fn canonical_cycle(cycle: &[usize]) -> Vec<usize> {
+    if cycle.is_empty() {
+        return Vec::new();
+    }
+    let mut best: Option<Vec<usize>> = None;
+    for rotation in 0..cycle.len() {
+        let mut candidate = Vec::with_capacity(cycle.len());
+        for offset in 0..cycle.len() {
+            if let Some(&value) = cycle.get((rotation + offset) % cycle.len()) {
+                candidate.push(value);
+            }
+        }
+        if best.as_ref().is_none_or(|current| candidate < *current) {
+            best = Some(candidate);
+        }
+    }
+    best.unwrap_or_default()
+}
+
+fn edge_between(edge: &crate::face_arrangement::DcelEdge, first: usize, second: usize) -> bool {
+    (edge.from == first && edge.to == second) || (edge.from == second && edge.to == first)
+}
+
+fn polygon_area(points: &[Point2]) -> f64 {
+    let mut area = 0.0;
+    for index in 0..points.len() {
+        let current = points[index];
+        let next = points[(index + 1) % points.len()];
+        area += current[0] * next[1] - next[0] * current[1];
+    }
+    0.5 * area
+}
+
+fn cover_gap_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> Option<Point2> {
+    let mut xs = vec![domain[0][0], domain[1][0]];
+    let mut ys = vec![domain[0][1], domain[1][1]];
+    for box_ in boxes {
+        let lo_x = box_[0][0].max(domain[0][0]);
+        let hi_x = box_[0][1].min(domain[1][0]);
+        let lo_y = box_[1][0].max(domain[0][1]);
+        let hi_y = box_[1][1].min(domain[1][1]);
+        if lo_x < hi_x {
+            xs.push(lo_x);
+            xs.push(hi_x);
+        }
+        if lo_y < hi_y {
+            ys.push(lo_y);
+            ys.push(hi_y);
+        }
+    }
+    xs.sort_by(|left, right| left.total_cmp(right));
+    xs.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    ys.sort_by(|left, right| left.total_cmp(right));
+    ys.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    for x in xs.windows(2) {
+        for y in ys.windows(2) {
+            let midpoint = [0.5 * (x[0] + x[1]), 0.5 * (y[0] + y[1])];
+            if !boxes.iter().any(|box_| point_in_box(midpoint, *box_)) {
+                return Some(midpoint);
+            }
+        }
+    }
+    None
+}
+
+fn union_area_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> f64 {
+    let mut xs = vec![domain[0][0], domain[1][0]];
+    let mut ys = vec![domain[0][1], domain[1][1]];
+    for box_ in boxes {
+        let lo_x = box_[0][0].max(domain[0][0]);
+        let hi_x = box_[0][1].min(domain[1][0]);
+        let lo_y = box_[1][0].max(domain[0][1]);
+        let hi_y = box_[1][1].min(domain[1][1]);
+        if lo_x < hi_x {
+            xs.push(lo_x);
+            xs.push(hi_x);
+        }
+        if lo_y < hi_y {
+            ys.push(lo_y);
+            ys.push(hi_y);
+        }
+    }
+    xs.sort_by(|left, right| left.total_cmp(right));
+    xs.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    ys.sort_by(|left, right| left.total_cmp(right));
+    ys.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    let mut area = 0.0;
+    for x in xs.windows(2) {
+        for y in ys.windows(2) {
+            let midpoint = [0.5 * (x[0] + x[1]), 0.5 * (y[0] + y[1])];
+            if boxes.iter().any(|box_| point_in_box(midpoint, *box_)) {
+                area += (x[1] - x[0]) * (y[1] - y[0]);
+            }
+        }
+    }
+    area
+}
+
 type Iv = [f64; 2];
 
 fn iv_add(a: Iv, b: Iv) -> Iv {
@@ -2710,6 +3905,248 @@ mod tests {
         assert!(
             CompletenessCertificate::from_parts(partition, Vec::new()).is_none(),
             "any TypedU leaf forbids the completeness identity"
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::wildcard_enum_match_arm
+)]
+mod tt6_tests {
+    use super::*;
+    use crate::boolean::arrangement::exclusion::ResidueCause;
+    use crate::boolean::nary::{ExhaustivenessTier, FaceIncidencePair, FaceRef, LeafKind};
+    use crate::face_arrangement::{assemble, ArcDraft, ArrangementInput, FacePreimage, HoleDraft};
+
+    fn preimage(leaf: usize, kind: LeafKind, cell: [[f64; 2]; 4]) -> FacePreimage {
+        FacePreimage {
+            leaf,
+            kind,
+            cell,
+            projected: [[cell[0][0], cell[0][1]], [cell[1][0], cell[1][1]]],
+        }
+    }
+
+    fn graph_row(leaf: usize, u: [f64; 2], v: [f64; 2], s: [f64; 2], t: [f64; 2]) -> FacePreimage {
+        preimage(leaf, LeafKind::Graph, [u, v, s, t])
+    }
+
+    fn incidence() -> FaceIncidencePair {
+        FaceIncidencePair::new(FaceRef::new(0, 0), FaceRef::new(1, 0))
+    }
+
+    fn crossing_input(holes: Vec<HoleDraft>) -> ArrangementInput {
+        ArrangementInput {
+            domain: [[0.0, 0.0], [1.0, 1.0]],
+            preimages: vec![
+                graph_row(0, [0.0, 1.0], [0.49, 0.51], [0.1, 0.2], [0.1, 0.2]),
+                graph_row(1, [0.49, 0.51], [0.0, 1.0], [0.8, 0.9], [0.8, 0.9]),
+                preimage(2, LeafKind::Exclude, [[0.0, 1.0]; 4]),
+            ],
+            arcs: vec![
+                ArcDraft {
+                    run: 0,
+                    preimages: vec![0],
+                    vertices: vec![[0.0, 0.5], [1.0, 0.5]],
+                    tube_radius: 0.01,
+                },
+                ArcDraft {
+                    run: 1,
+                    preimages: vec![1],
+                    vertices: vec![[0.5, 0.0], [0.5, 1.0]],
+                    tube_radius: 0.01,
+                },
+            ],
+            holes,
+            incidence: Some(incidence()),
+        }
+    }
+
+    fn crossing_certificate() -> FaceArrangementCertificate {
+        assemble(crossing_input(Vec::new())).expect("the synthetic crossing face assembles")
+    }
+
+    #[test]
+    fn a_fully_complete_synthetic_face_emits_the_complete_arrangement() {
+        let certificate = crossing_certificate();
+        let verdict = check_face_arrangement(&certificate);
+        assert!(verdict.accepted, "{}", verdict.summary_line());
+        for stage in ArrangementStage::ALL {
+            assert!(
+                verdict.stage(stage).is_some_and(|record| record.accepted),
+                "stage {} must accept",
+                stage.label()
+            );
+        }
+        assert_eq!(certificate.crossings.len(), 1);
+        assert!(matches!(
+            certificate.crossings[0].verdict,
+            CrossingVerdict::DoublePoint { preimages } if preimages[0] != preimages[1]
+        ));
+        assert_eq!(certificate.holes.len(), 0);
+        assert_eq!(certificate.domain_covered_by_holes, false);
+        assert!(certificate.certified_face_count > 0);
+        let cover = certificate
+            .cover
+            .as_ref()
+            .expect("the seam value constructs");
+        // The producer does not fabricate clipped regular-leaf geometry, so a
+        // certified face keeps the seam Incomplete instead of an empty
+        // complete cover.
+        assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
+        assert!(cover.excluded().is_empty());
+        assert_eq!(cover.face_incidence().len(), 1);
+        eprintln!("TT-6 synthetic complete: {}", verdict.summary_line());
+    }
+
+    #[test]
+    fn a_tampered_double_point_refuses_stage_one() {
+        let mut certificate = crossing_certificate();
+        let crossing = certificate
+            .crossings
+            .iter_mut()
+            .find(|crossing| matches!(crossing.verdict, CrossingVerdict::DoublePoint { .. }))
+            .expect("the synthetic face carries a DoublePoint");
+        if let CrossingVerdict::DoublePoint { preimages } = &mut crossing.verdict {
+            preimages[1] = preimages[0];
+        }
+        let verdict = check_face_arrangement(&certificate);
+        assert!(!verdict.accepted);
+        assert!(
+            verdict
+                .refusals
+                .iter()
+                .any(|line| line.contains("DoublePoint")),
+            "the stage-1 refusal names the tampered DoublePoint: {}",
+            verdict.summary_line()
+        );
+        assert!(
+            verdict
+                .stage(ArrangementStage::PartitionBijection)
+                .is_some_and(|record| !record.accepted),
+            "stage 1 must refuse a DoublePoint with one preimage: {}",
+            verdict.summary_line()
+        );
+    }
+
+    #[test]
+    fn an_artificially_overlapping_arc_pair_refuses_stage_two() {
+        let mut input = crossing_input(Vec::new());
+        input.arcs = vec![
+            ArcDraft {
+                run: 0,
+                preimages: vec![0],
+                vertices: vec![[0.0, 0.5], [1.0, 0.5]],
+                tube_radius: 0.01,
+            },
+            ArcDraft {
+                run: 1,
+                preimages: vec![1],
+                vertices: vec![[0.2, 0.5], [0.8, 0.5]],
+                tube_radius: 0.01,
+            },
+        ];
+        let certificate = assemble(input).expect("the overlapping pair still assembles");
+        let verdict = check_face_arrangement(&certificate);
+        assert!(!verdict.accepted);
+        assert!(
+            verdict.refusals.iter().any(|line| line.contains("overlap")),
+            "the stage-2 refusal names the artificial overlap: {}",
+            verdict.summary_line()
+        );
+        assert!(
+            verdict
+                .stage(ArrangementStage::Disjointness)
+                .is_some_and(|record| !record.accepted),
+            "stage 2 must refuse an uncertified overlap: {}",
+            verdict.summary_line()
+        );
+    }
+
+    #[test]
+    fn a_valence_one_dcel_vertex_refuses_stage_three() {
+        let mut certificate = crossing_certificate();
+        certificate.dcel.vertices.push([0.123, 0.456]);
+        let verdict = check_face_arrangement(&certificate);
+        assert!(!verdict.accepted);
+        assert!(
+            verdict.refusals.iter().any(|line| line.contains("valence")),
+            "the stage-3 refusal names the valence-1 vertex: {}",
+            verdict.summary_line()
+        );
+        assert!(
+            verdict
+                .stage(ArrangementStage::Dcel)
+                .is_some_and(|record| !record.accepted),
+            "stage 3 must refuse a valence-1 vertex: {}",
+            verdict.summary_line()
+        );
+    }
+
+    #[test]
+    fn a_suppressed_sign_flip_refuses_stage_four() {
+        let mut certificate = crossing_certificate();
+        if let Some(arc) = certificate.arcs.first_mut() {
+            arc.flip = false;
+        }
+        let verdict = check_face_arrangement(&certificate);
+        assert!(!verdict.accepted);
+        assert!(
+            verdict
+                .refusals
+                .iter()
+                .any(|line| line.contains("suppresses the flip")),
+            "the stage-4 refusal names the suppressed flip: {}",
+            verdict.summary_line()
+        );
+        assert!(
+            verdict
+                .stage(ArrangementStage::SignFlip)
+                .is_some_and(|record| !record.accepted),
+            "stage 4 must refuse a suppressed transversal flip: {}",
+            verdict.summary_line()
+        );
+    }
+
+    #[test]
+    fn a_silently_dropped_hole_refuses_stage_five() {
+        let mut input = crossing_input(vec![HoleDraft {
+            preimage: 3,
+            projected: [[0.6, 0.7], [0.6, 0.7]],
+            cause: ResidueCause::Budget,
+        }]);
+        input.preimages.push(preimage(
+            3,
+            LeafKind::TypedU,
+            [[0.6, 0.7], [0.6, 0.7], [0.5, 0.6], [0.5, 0.6]],
+        ));
+        let mut certificate = assemble(input).expect("the holed synthetic face assembles");
+        assert!(
+            check_face_arrangement(&certificate).accepted,
+            "the holed synthetic face is accepted before tampering"
+        );
+        certificate.holes.clear();
+        let verdict = check_face_arrangement(&certificate);
+        assert!(!verdict.accepted);
+        assert!(
+            verdict
+                .refusals
+                .iter()
+                .any(|line| line.contains("hole was dropped")),
+            "the stage-5 refusal names the dropped hole: {}",
+            verdict.summary_line()
+        );
+        assert!(
+            verdict
+                .stage(ArrangementStage::Unresolved)
+                .is_some_and(|record| !record.accepted),
+            "stage 5 must refuse a silently dropped hole: {}",
+            verdict.summary_line()
         );
     }
 }
