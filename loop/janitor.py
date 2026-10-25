@@ -181,6 +181,26 @@ def reclaim(skip_slots, dry=False):
                 freed += s
             except OSError:
                 pass
+        # 3.6. the opencode temp cache grows without bound across
+        #    sessions (2026-10-25: 1594 stale files / 0.67 GB in one
+        #    sweep; the owner flagged the growth pattern). Sweep EVERY
+        #    file older than 48 h under %TEMP%\opencode - sessions
+        #    never touch scratch older than two days, so the cutoff is
+        #    conservative. This is the broad rule; the pattern rule
+        #    above stays for the hot 6 h window.
+        broad_cutoff = time.time() - 48 * 3600
+        for root, _dirs, files in os.walk(openc):
+            for name in files:
+                p = os.path.join(root, name)
+                try:
+                    if os.path.getmtime(p) > broad_cutoff:
+                        continue
+                    s = os.path.getsize(p) / (1024 * 1024 * 1024)
+                    if not dry:
+                        os.remove(p)
+                    freed += s
+                except OSError:
+                    pass
     # 4. worktree prune (metadata; frees little but is safe)
     if not dry:
         subprocess.run(["git", "worktree", "prune"], cwd=ROOT,
