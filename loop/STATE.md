@@ -118,6 +118,34 @@ test lives in loft.rs). **THREE workers can now run: RZ-73 (slot 10) +
 TT-6 (slot 4), RZ-74 queued.** Their RESULTs are the next
 adjudications, RZ-73 first (it routes the endgame).
 
+**RZ-73 ADJUDICATED ACCEPTED + LANDED — THE ENDGAME DECIDER (2026-10-25).**
+Commit f8670f48 (uncommitted-again, committed verbatim), merge 8d9f2a6c,
+bookkeeping 4493de13; attempt 1. The three-way distribution on the TT-5
+8192-budget TypedU residue (82 cells, L1 reproduced exactly, 0 refused,
+determinism 2x): **near-coincident-like 0, regular-but-unexcluded
+(rank-definite Jacobian, residual NOT tiny) 81, rank-uncertain 1.**
+**THE WALL WAS NEVER COINCIDENCE — the landed exclusion predicate class
+failed on ordinary regular cells: a MECHANICAL gap.** The
+tolerance-semantics owner question is DEAD (0 tiny cells); TT-7's
+tangency tranche is nearly moot (1/82). Joint table: 53 intermediate +
+28 large among the rank-definite. **NOTABLE: TT-5's drive emitted 0
+bernstein exclusions while the RZ-73 instrument certifies positive
+residual lower bounds on the same cells — the discrepancy IS the
+diagnosis target.** Orchestrator merged-HEAD: diagnostic suite 171/171.
+**RZ-75 authored, linted clean, registered READY — HELD by TT-6's live
+write set (arrangement.rs shared): the exclusion predicate fix,
+diagnose-first (causes pre-listed D1-D4: wrong residual form /
+coarser enclosure / admission loss / budget starvation), then the
+certified residual-form substitution, then the re-measure with the
+TypedU-collapse target (0 rank-definite cells TypedU; the 1
+rank-uncertain cell may honestly survive).** **TT-6 (slot 4) is ALIVE
+despite slot_status's DEAD? flag — the known trap: the full tree runs
+(cmd -> opencode -> rustc, 7 files changed, truck123d lib 185/0 in its
+journal); its last agent event is a model turn 6h old — watchful
+waiting, kill only if it stays wedged with stale events and no rustc
+activity.** NEXT: adjudicate TT-6 when it finishes -> RZ-75 auto-dispatches
+-> census V8. The endgame is fully mechanical.
+
 **REMAINING NEXT (in order): (1) owner decisions now carrying numbers:
 
 TT-7 commissioning (TT-5's measured residue), BO-070 convert-or-retire
