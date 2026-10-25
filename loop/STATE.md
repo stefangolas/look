@@ -101,10 +101,141 @@ partition leaves, rho_f = 1.0). Then multi-face, R4-R9 (never exercised
 on real data), mono end to end; hypercar (1494 crossed faces),
 engine_cover (RZ-74), track_rod (TT-8, owner-gated) after.
 
-**NEXT (in order):** (1) let TT-6 finish; adjudicate at the whole-domain-
-hole row; (2) free disk; (3) RZ-75 dispatches automatically (Amendment 1
-governs); its Stage 0 decides D5a vs D5b; (4) census V8 only after RZ-75,
-reading rho_f, never leaf share.
+**NEXT (in order) — SUPERSEDED by the decision tree below: do the
+in-session M1/M2 probe BEFORE RZ-75 dispatches.** (1) let TT-6 finish;
+adjudicate at the whole-domain-hole row; (2) free disk; (3) M1 + M2
+in-session; (4) RZ-75 dispatches on the branch the probe selects; (5)
+census V8 only after RZ-75, reading rho_f, never leaf share.
+
+### THE MEASURE-WALL DECISION TREE (for packet authoring; 2026-10-25)
+
+Scope: the recorded smallest real pair (mono, leaf 0 face 1256 / leaf 1
+face 7; cubic x linear rational patches, knots [0,1]; coordinate_scale
+~676). "Cell #0" = the RZ-73 residue `[0, 0.9999999] x [0,1]^3`. The
+"slab" = u in [0.9999999, 1].
+
+**A. KNOWN FOR CERTAIN (code read + recorded data; do not re-litigate):**
+
+| # | Fact | Evidence |
+|---|---|---|
+| K1 | Cell #0 carries 0.9999999 of the 4D measure; the other 81 TypedU cells total ~1e-7, all in the slab. rho_f=1.0 IS cell #0. | volumes summed from loop/results/RZ-73-RESIDUE.json |
+| K2 | The drive EVALUATED cell #0 (it was one of 73 initial pieces, sorted first, fair FIFO; budget fully spent). | TT-5 counters @8192: cells_evaluated 16457 = 2x8192 + 73; cells_subdivided 8192; `drive` and `partition_pair` subtract the same Graph boxes (arrangement.rs ~2851-2926, ~2327-2390) |
+| K3 | Cell #0's "boundary" cause label is a FALLBACK artifact: partition TypedU is carved only by Exclude/Graph leaves, never by drive residues, so ~4.9k drive residues inside cell #0 coalesce into one partition cell; `census_pair` finds no single covering drive residue and labels it `Boundary`. | arrangement.rs ~3074-3086 |
+| K4 | The drive's "Bernstein" predicate is the NATURAL INTERVAL EXTENSION sum_i w_i P_i [B_i(u)][B_j(v)] (basis ranges taken independently), NOT a control-net hull. Width scales with absolute coordinate magnitude; not translation-invariant. Sound (over-wide), weak. bernstein_exclusions = 0 of 16457. | carrier_bspline.rs `bernstein_exclusion` ~1590 -> `interval_jacobian` ~923 -> `RationalPatch::interval_jet` ~513; TT-5.json counters |
+| K5 | The Krawczyk wrap is SOUND for any preconditioner (mean-value argument) but structurally weak on wide 4D cells: J is 3x4, so I - A J(Q) keeps a unit eigenvalue along ker J. All 3388 exclusions are Krawczyk, all in the slab. | carrier_bspline.rs `krawczyk_exclusion` ~1620; TT-5.json |
+| K6 | All 6 Graph cells (the traced chain) lie in the slab. | Graph priority 1 > TypedU 0 in `partition_pair`; cell #0 is an uncarved box, so no Graph box overlaps its interior |
+| K7 | Cell #0 is rank-definite (all four 3x3 DF minors exclude 0) and its residual enclosure touches/straddles 0 (gap_sq_lo = -3e-323). No tangency on this pair; TT-7 not needed here. | RZ-73-RESIDUE.json residue 0 |
+| K8 | The correct enclosure already exists: de Casteljau restriction of each homogeneous net to the cell + per-coordinate hull. | truck123d/tests/coincidence_diagnostic.rs `restrict_matrix` ~1409, `bernstein_hull` ~760, `patch_box` ~1469, `certified_residual` ~1486 |
+| K9 | TT-6's real-face accept is near-vacuous: `rho_f=0.9999999985`, five stages accept, all 6 graph cells overlap the hole projection; cell #0 projects onto ~the whole left face. | slot 4 events.jsonl (TT6 probe lines) |
+| K10 | Theory (TT-3 + A3 Addenda, GO-5) and build spec show no defect; they specify Bernstein-HULL exclusion. | docs/TRACE_TOPOLOGY_THEORY.md, docs/TRACE_TOPOLOGY_BUILD_SPEC.md §7 TT-5 |
+
+**B. NOT KNOWN — what must be measured (all on this one pair; cheap):**
+
+- **M1 — is the weak predicate sufficient to explain cell #0?** Take
+  cell #0's sub-cells at the drive's actual resolution (~7 levels deep,
+  ~1/4 per axis; also one level finer). For each, compute (i) the
+  drive's `interval_jet` residual enclosure, (ii) RZ-73's sub-net hull
+  enclosure. Report: fraction excludable by each, by measure and count;
+  the ratio of enclosure widths.
+- **M2 — where is the intersection curve?** Report: the 6 Graph boxes'
+  extents; where the slab chain's ends sit (on the domain boundary or
+  interior); the certified roots' positions (RZ-72 counted 6 but did
+  not record positions — recompute); a coarse grid sign/zero scan of the
+  residual hull over cell #0 (cells whose hull straddles 0 vs not).
+- **M3 — convergence (only after the hull is in the drive):** rho_f at
+  budget 8192 and 65536, wall for each.
+
+**C. DISCRETE OUTCOMES:**
+
+- M1-A: the hull excludes most of cell #0 at the current depth -> the
+  predicate is THE cause; porting the hull is the main fix.
+- M1-B: the hull also fails at that depth -> the sheets are close
+  relative to cell size; the hull is necessary but insufficient;
+  refinement order/budget becomes the problem.
+- M1-C: (after the port) a cell with a certified positive hull bound
+  still refuses -> admission plumbing (D3); fix in scope.
+- M2-X: the curve lies in/along the u = 1 edge slab -> cell #0's interior
+  is curve-free; exclusion alone can drive rho_f to a thin band at the
+  edge.
+- M2-Y: the curve crosses cell #0's interior -> the chain certifies only
+  its slab piece; exclusion cannot finish; needs a domain-driven
+  GraphCell producer AND an answer to why `certify_intersection`
+  stopped at the slab.
+- M3: rho_f shrinks with budget (cost question only) vs stalls (re-plan).
+
+**D. ROUTES (what to author for each result):**
+
+| Result | Packets | Rough size |
+|---|---|---|
+| A + X | RZ-75 as amended (port the hull into `bernstein_exclusion`; fix the census fallback label; rho_f claim) finishes the pair | 1-2 cycles |
+| B + X | RZ-75 + a refinement-order change in `drive` (graded toward the u=1 edge; same budget semantics; acceptance unchanged) — same packet if it fits write_allow, else RZ-75b | 2-3 cycles; cost per M3 |
+| A + Y | RZ-75, then a DESIGN packet: domain-driven GraphCell producer (TT-3 uniform parameterized Krawczyk on cells whose hull straddles 0 with rank-definite DF) + a tracer-coverage diagnosis (why the chain stops at the slab) | 3-4 cycles |
+| B + Y | all of the above; STOP and re-plan with M1-M3 numbers before authoring | unknown |
+| C | plumbing fix inside RZ-75 | small |
+
+None of these routes changes the TT-6 adjudication (whole-domain-hole
+row, machinery accepted). After the pair closes: re-run the 124-pair
+sweep (46,170 TypedU leaves, rho_f=1.0 on every pair — plausibly the same
+predicate) and report rho_f per pair; then census V8.
+
+**E. AUTHORING RULES FOR EVERY PACKET ON THIS LINE (binding, from the
+miss below):**
+
+1. Claims and done-whens in MEASURE (rho_f), never leaf share or cell
+   counts. Every RESULT prints the top-10 residue cells by 4D measure.
+2. Every predicate/enclosure packet carries a POSITIVE CONTROL at real
+   coordinate scale: a trivially separated cell of the real pair MUST
+   be excluded by the named predicate; plus a translation-invariance
+   test (shift both patches by ~1000 units; exclusion verdicts must not
+   change).
+3. A predicate counter at 0 over >1k evaluations is a pre-registered
+   STOP row ("instrument suspect"), never read as geometry.
+4. No invented cause labels: a residue with no attributable drive cause
+   reads `Unattributed` (or the tiling residues' majority cause), never
+   a structural word like `Boundary`.
+5. Adjudication reads the core function body of any predicate the
+   RESULT relies on — not its name or doc comment.
+
+### HOW WE MISSED IT (root causes, most important first)
+
+1. **Counts instead of measure, again.** Every instrument (TT-4, TT-5,
+   RZ-73, and RZ-75 as first authored) reported leaf counts. The
+   per-cell boxes sat in RZ-73-RESIDUE.json the whole time; sorting
+   them by volume takes five lines. The TT-5 error audit (item 3)
+   named this exact failure and the next two packets repeated it: the
+   lesson was RECORDED but not turned into a rule or gate.
+2. **A dead instrument was read as geometry.** bernstein_exclusions = 0
+   over 16,457 cells — including cells far from any curve — is a signal
+   that the predicate is broken, not that the geometry is hard. TT-5's
+   worker read rho_f=1.0 as "near-coincident"; the orchestrator adopted
+   it; RZ-72 and RZ-73 were then built to test GEOMETRY hypotheses
+   (exact coincidence, tiny gap) instead of testing the INSTRUMENT.
+   RZ-73's own NOTABLE line (the instrument certifies positive bounds
+   where the drive excluded nothing) pointed straight at the predicate
+   and was booked as a diagnosis target, still framed in counts.
+3. **The name was trusted over the code.** The predicate is called
+   "Bernstein" and its doc comment says "evaluate the Euclidean residual
+   through the Bernstein basis". It is a natural interval extension of
+   the Bernstein-form polynomial — a much weaker object than the
+   Bernstein-HULL the theory and spec require. No adjudication read
+   `interval_jet`.
+4. **Soundness-only testing.** The negative suites prove the checkers
+   REJECT bad witnesses (soundness). Nothing tested POWER — that an easy
+   case is actually excluded. A sound-but-useless predicate passes
+   every gate in the loop. The unit fixtures are likely unit-scale,
+   where the naive extension is nearly adequate; its weakness grows
+   with absolute coordinates (~676 here).
+5. **A fallback label posed as a cause.** "boundary" made the residue
+   look like a boundary phenomenon and fed the theory-level framing
+   (Amendment 5's "degenerate-touch hard class").
+6. **Same error class in this audit, caught in time.** The main session
+   first read cell #0's label as "the drive never visited it" (a label
+   read as a diagnosis); reading `drive`/`census_pair` and the counter
+   arithmetic refuted it before it reached a dispatched packet.
+
+What worked: the pre-registered outcome tables and the measure-first
+rule made every one of these a cheap correction; the RZ-73 instrument
+itself is sound and is the fix's source.
 
 **SESSION OVERVIEW (2026-10-25, owner-requested — the roadmap and the
 error audit in one place; details below in the dated entries).**
