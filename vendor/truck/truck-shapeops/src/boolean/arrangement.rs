@@ -2783,6 +2783,13 @@ pub mod exclusion {
         (0..4).any(|axis| cell[axis][0] <= domain[axis][0] || cell[axis][1] >= domain[axis][1])
     }
 
+    /// Whether two boxes share a positive-measure interior overlap. A shared
+    /// face is not an overlap: a partition residue and a drive residue that
+    /// only touch along a cut do not tile one another.
+    fn overlaps_positive(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
+        (0..4).all(|axis| left[axis][0] < right[axis][1] && right[axis][0] < left[axis][1])
+    }
+
     /// Bisects the widest axis (ties toward the lowest index), mirroring the
     /// landed truck-evidence Krawczyk operator. `None` when no axis can be
     /// bisected in f64.
@@ -3078,7 +3085,27 @@ pub mod exclusion {
                 .find(|candidate| covers(candidate.cell(), *residue))
                 .map(|candidate| candidate.cause())
                 .unwrap_or_else(|| {
-                    if touches_boundary(domain, *residue) {
+                    // A partition residue can be tiled by several drive
+                    // residues whose cut boundaries coalesced (cell #0 of the
+                    // recorded pair). It takes their majority cause; the
+                    // domain-boundary fallback would otherwise mislabel an
+                    // interior budget residue as `Boundary`.
+                    let mut tiling = [0usize; 4];
+                    for candidate in drive.residues() {
+                        if overlaps_positive(candidate.cell(), *residue) {
+                            tiling[candidate.cause().index()] += 1;
+                        }
+                    }
+                    let majority = ResidueCause::ALL
+                        .iter()
+                        .copied()
+                        .filter(|cause| tiling[cause.index()] > 0)
+                        .max_by_key(|cause| {
+                            (tiling[cause.index()], std::cmp::Reverse(cause.index()))
+                        });
+                    if let Some(majority) = majority {
+                        majority
+                    } else if touches_boundary(domain, *residue) {
                         ResidueCause::Boundary
                     } else {
                         oracle.residue_cause(*residue)
@@ -3677,6 +3704,40 @@ mod tests {
                 .map(|cause| cause.label())
                 .collect::<Vec<_>>(),
             vec!["near-tangency", "boundary", "budget", "undecomposed"]
+        );
+    }
+
+    #[test]
+    fn a_coalesced_partition_residue_takes_the_majority_drive_cause() {
+        use truck_base::evidence::Budget;
+
+        let chain = chain(Vec::new(), Vec::new());
+        let oracle = StripOracle {
+            excluded: [0.0, 0.0],
+        };
+        // One subdivision splits the domain into two undecided halves; the
+        // partition subtracts no witness, so one residue cell is tiled by both
+        // drive cells and neither covers it alone. The fallback must take the
+        // tiling majority (`Budget`), not the domain-boundary label.
+        let mut budget = Budget::new(1, 0, 64);
+        let census = exclusion::census_pair([[0.0, 1.0]; 4], &chain, &oracle, &mut budget)
+            .expect("the coalesced residue is an honest typed outcome");
+        assert_eq!(census.outcome().typed_u_leaves(), 1);
+        assert_eq!(census.drive().residues().len(), 2);
+        assert!(census
+            .drive()
+            .residues()
+            .iter()
+            .all(|residue| residue.cause() == exclusion::ResidueCause::Budget));
+        assert_eq!(
+            census.residue_count(exclusion::ResidueCause::Budget),
+            1,
+            "the coalesced residue takes its tiling residues' majority cause"
+        );
+        assert_eq!(
+            census.residue_count(exclusion::ResidueCause::Boundary),
+            0,
+            "an interior budget residue is never labelled Boundary"
         );
     }
 
