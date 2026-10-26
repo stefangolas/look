@@ -434,6 +434,23 @@ RZ-75 (slot 4, pid 20276) dispatched at base bbbf292b** - their
 RESULTs are the next adjudications; RZ-75 carries Amendment 1 (rho_f
 metric, Stage 0 D5, the hull port that M1-A now mandates).
 
+**RZ-74 LANDED + RZ-75 WEDGE INCIDENT (2026-10-26 early).** RZ-74
+adjudicated ACCEPTED (commit 5fc39123, merge fcc33ffb, bookkeeping
+f0729c5b): same-polarity leaf interning at R0; engine_cover_core
+proceeds past COINCIDENT into the shared trace-crossed class
+(coincident=0, trace-crossed=5174); check_normalized real;
+mixed-polarity A-A deliberately kept distinct (load-bearing).
+**INCIDENT: RZ-75's worker wedged in a model turn (step_start, no
+finish) for 10.7h; the orchestrator killed the tree and redispatched
+via dispatch_ready (slot 10, pid 15776, base f0729c5b). TRAP PAID: the
+stale-slot auto-reset DISCARDED the wt's uncommitted partial diff (2
+files of hull-port code) WITHOUT archiving it — dispatch_ready's reset
+path is not run_packet --reset; the window to save a wedged worker's
+diff is BEFORE killing its tree (git -C <wt> diff > scratch first).
+Loss: ~1 worker-hour of mechanical code; all design knowledge lives in
+the amended packet.** RZ-75 carries Amendment 1 + the M1/M2 verdicts
+(M1-A: the hull is the fix; M2-X: the curve hugs the u=1 edge).
+
 **HANDOFF 2026-10-24 (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
 HEAD: 3cfa037d on integration/kernel-bg (through the TT-5 landing).
