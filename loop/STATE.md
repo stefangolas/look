@@ -1,6 +1,6 @@
 # Autobuild loop - STATE
 
-## CLAIM REGISTER (load-bearing claims only; notation and rules: ORCHESTRATOR.md "Program epistemics: K1 applied to the loop"). Updated 2026-10-25 evening, HEAD 16bb12b5.
+## CLAIM REGISTER (load-bearing claims only; notation and rules: ORCHESTRATOR.md "Program epistemics: K1 applied to the loop"). Updated 2026-10-25 late, HEAD c807a6b4 (M1/M2 probe 23c25712 folded in).
 
 Objects: p₀ = the recorded smallest real mono pair (leaf 0 face 1256 / leaf
 1 face 7; cubic x linear rational, knots [0,1]; coordinate_scale ~676).
@@ -46,6 +46,22 @@ C-11 ⊢ the build spec requires Bernstein-HULL exclusion and lists "range hull"
 C-12 ⊢ TT-6 landed (machinery accepted); real face filed at row 5 (whole-domain hole,
        ρ_f = 0.99999999856); restricted first theorem NOT claimed
        Proven  M[loop/results/TT-6.json; merge 3f346405, bookkeeping 16bb12b5]
+C-13 ⊢ M1 on cell₀, uniform grids, probe = the_measure_wall_probe_natural_vs_hull_inside_cell_zero:
+       8^4:  natural extension (reproduced P_ij quality) excludes 0/4096;
+             certified sub-net hull (C-9) excludes 4094/4096
+       16^4: natural 5.2% by count; hull 65533/65536
+       Proven  M[stderr of `cargo test -p truck123d --test coincidence_diagnostic
+               the_measure_wall_probe -- --nocapture`; 23c25712]  (readings as recorded
+               in STATE c807a6b4; raw stderr NOT saved to loop/results — rerun to archive)
+       ⇒ promotes H-1: a hull in place of P_ij excludes ≥ 99.95% of cell₀'s cells at drive
+         resolution. Scope: the probe's natural extension reproduces P_ij's formula; C-2
+         is the direct measurement that the real P_ij excludes 0.
+C-14 ⊢ every hull-straddling cell of C-13 lies in cell₀'s last u-column
+       (straddle cells with u_hi < 0.9999999: 0 at 8^4 and 16^4); straddle measure
+       4.9e-4 → 4.6e-5 of μ(cell₀) per halving (ratio ≈ 10.6; a 1-D zero set predicts ≥ 8)
+       Proven  M[same command; 23c25712]
+       ⇒ Z ∩ cell₀ ⊆ {u ≥ 1 − 1/16}. This is an UPPER bound on where the curve can be;
+         it does NOT prove Z meets that column, and it bounds u only (v, s, t unconstrained).
 ```
 
 **Refuted (Disproven)** — reopening conditions stated
@@ -66,15 +82,12 @@ D-4  ✗ "TT-5's frontier is near-coincidence" (TT-5 worker; adopted 2026-10-24)
 **Open (Inconclusive) — each with its falsifier**
 
 ```
-H-1  ? P_ij's weakness suffices to explain cell₀ (a hull excludes most of cell₀
-       at the drive's depth ~7)
-       Inconclusive(no per-cell comparison on cell₀'s descendants)
-       falsifier M1: interval_jet vs C-9 hull on cell₀ sub-cells at depth 7 and 8;
-       excludable fraction by measure and count; width ratio
-H-2  ? the intersection curve Z of p₀ lies in the slab (Z ∩ int(cell₀) = ∅)
-       Inconclusive(root positions unrecorded; chain ends not located)
-       falsifier M2: 6 Graph box extents; chain-end positions; certified roots;
-       coarse hull-straddles-0 scan over cell₀
+H-1  → C-13 (Proven 23c25712).
+H-2  narrowed by C-14: Z ∩ cell₀ ⊆ {u ≥ 15/16} Proven. Residual open part:
+       ? Z ∩ int(cell₀) = ∅ (the curve sits in the slab, not just near u=1)
+       Inconclusive; falsifier: the straddle u_min/v/s/t extents at 32^4+ or certified
+       roots. NOT load-bearing for RZ-75: exclusion terminates to a thin band either way;
+       it matters only for where TT-6's IntersectionCover expects the curve.
 H-3  ? with a hull in the drive, ρ_f(p₀; B) decreases materially from 8192 to 65536
        Inconclusive(not run); falsifier M3
 H-4  ? the 124-pair sweep's ρ_f = 1.0 (46,170 TypedU leaves) has the same cause as p₀
@@ -88,13 +101,14 @@ H-5  ? RationalPatch::enclose (C-10) is certified under GO-5 (rounding inside sp
 **Decisions**
 
 ```
-B-1  ▷ run M1 + M2 IN-SESSION before RZ-75 dispatches  ⇐ C-6 ∧ C-9 ∧ C-10
-       rationale: H-1/H-2 select RZ-75's branch; a cycle on the wrong branch costs more
+B-1  ✓ executed in-session (23c25712) → C-13, C-14. Route A+X of the decision tree.
 B-2  ▷ RZ-75 per Amendment 1: port a certified hull into P_ij; ρ_f claim; fix the
        fallback label  ⇐ C-1 ∧ C-5 ∧ C-6 ∧ C-11 ∧ H-1
-       bet on H-1; re-route: if M1 shows the hull also fails (M1-B), add graded
-       refinement; if H-2 falls (curve crosses cell₀), book the domain-driven
-       GraphCell producer (design)
+       H-1 now C-13: no longer a bet on the predicate. Remaining premise risk is H-3
+       (convergence vs budget) and H-5 (which hull). Graded-refinement and GraphCell
+       re-routes retired by C-13/C-14. Dispatched at base bbbf292b (slot 4), so the
+       worker's packet predates C-13/C-14: its Stage 0 re-derives them; adjudication
+       should check its Stage 0 numbers against C-13 (a positive control, free)
        hull choice: C-10's `enclose` is the cheapest wiring IF H-5 holds; else the
        C-9 interval form
 B-3  ▷ census V8 waits until after RZ-75  ⇐ C-1 (count readouts uninformative on p₀)
