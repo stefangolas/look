@@ -451,6 +451,120 @@ impl RationalPatch {
         Ok([low, high])
     }
 
+    /// The restricted homogeneous interval control net over `[u0, u1] x
+    /// [v0, v1]`, built with outward-rounded de Casteljau splits. The split
+    /// parameters are enclosed by outward-rounded interval arithmetic so a
+    /// rounded parameter map still covers the requested box, including its
+    /// upper face. This is the interval form of the RZ-73 sub-net hull, not
+    /// the natural Bernstein-basis extension.
+    fn restricted_homogeneous_interval(&self, u: [f64; 2], v: [f64; 2]) -> Option<Vec<[Iv; 4]>> {
+        if !u[0].is_finite()
+            || !u[1].is_finite()
+            || !v[0].is_finite()
+            || !v[1].is_finite()
+            || u[0] > u[1]
+            || v[0] > v[1]
+        {
+            return None;
+        }
+        let mut net: Vec<[Iv; 4]> = self
+            .points
+            .iter()
+            .copied()
+            .zip(self.weights.iter().copied())
+            .map(|(point, weight)| {
+                let homogeneous = |coordinate: f64| {
+                    let product = coordinate * weight;
+                    [product.next_down(), product.next_up()]
+                };
+                [
+                    homogeneous(point[0]),
+                    homogeneous(point[1]),
+                    homogeneous(point[2]),
+                    [weight, weight],
+                ]
+            })
+            .collect();
+        if u[0] > 0.0 {
+            let t = [u[0].next_down(), u[0].next_up()];
+            let (_, right) = split_u_interval(&net, self.degree_u, self.degree_v, t);
+            net = right;
+        }
+        if u[1] < 1.0 {
+            let t = mapped_split(u[0], u[1]);
+            let (left, _) = split_u_interval(&net, self.degree_u, self.degree_v, t);
+            net = left;
+        }
+        if v[0] > 0.0 {
+            let t = [v[0].next_down(), v[0].next_up()];
+            let (_, right) = split_v_interval(&net, self.degree_u, self.degree_v, t);
+            net = right;
+        }
+        if v[1] < 1.0 {
+            let t = mapped_split(v[0], v[1]);
+            let (left, _) = split_v_interval(&net, self.degree_u, self.degree_v, t);
+            net = left;
+        }
+        Some(net)
+    }
+
+    /// The four homogeneous interval coefficient nets `[Nx, Ny, Nz, W]` of the
+    /// patch restricted to the parameter box.
+    fn interval_restricted_values(&self, u: [f64; 2], v: [f64; 2]) -> Option<Vec<Vec<Vec<Iv>>>> {
+        let net = self.restricted_homogeneous_interval(u, v)?;
+        let rows = self.degree_u + 1;
+        let cols = self.degree_v + 1;
+        let mut values: Vec<Vec<Vec<Iv>>> =
+            (0..4).map(|_| vec![vec![[0.0, 0.0]; cols]; rows]).collect();
+        for j in 0..cols {
+            for i in 0..rows {
+                if let Some(point) = net.get(i + (self.degree_u + 1) * j) {
+                    for component in 0..4 {
+                        if let Some(row) = values
+                            .get_mut(component)
+                            .and_then(|matrix| matrix.get_mut(i))
+                        {
+                            if let Some(slot) = row.get_mut(j) {
+                                *slot = point[component];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(values)
+    }
+
+    /// A certified world enclosure of the patch over the parameter box, from
+    /// the outward-rounded restricted sub-net. Each control numerator interval
+    /// is divided by its (positive) weight interval; the hull of those values
+    /// contains the rational image.
+    fn interval_euclidean_hull(&self, u: [f64; 2], v: [f64; 2]) -> Option<[[f64; 2]; 3]> {
+        let values = self.interval_restricted_values(u, v)?;
+        let rows = self.degree_u + 1;
+        let cols = self.degree_v + 1;
+        let mut low = [f64::INFINITY; 3];
+        let mut high = [f64::NEG_INFINITY; 3];
+        for i in 0..rows {
+            for j in 0..cols {
+                let weight = *values.get(3)?.get(i)?.get(j)?;
+                if !(weight[0] > 0.0) || !iv_finite(weight) {
+                    return None;
+                }
+                for axis in 0..3 {
+                    let coefficient = *values.get(axis)?.get(i)?.get(j)?;
+                    let value = iv_div(coefficient, weight)?;
+                    if !iv_finite(value) {
+                        return None;
+                    }
+                    low[axis] = low[axis].min(value[0]);
+                    high[axis] = high[axis].max(value[1]);
+                }
+            }
+        }
+        Some([[low[0], high[0]], [low[1], high[1]], [low[2], high[2]]])
+    }
+
     /// Restricts the patch to a parameter box, returning the Euclidean control
     /// net of the sub-patch. The rational surface over the box lies in this
     /// net's convex hull (the denominator is certified positive).
@@ -701,6 +815,132 @@ fn blend(a: ([f64; 3], f64), b: ([f64; 3], f64), t: f64) -> ([f64; 3], f64) {
         ],
         complement * a.1 + t * b.1,
     )
+}
+
+/// The outward-rounded relative parameter of `high` inside the sub-interval
+/// `[low, 1]`. The quotient is computed as an interval so a one-ulp widening
+/// of a rounded `high - low` / `1 - low` cannot leave the exact mapping (and
+/// therefore the cell's upper face) outside the restricted sub-net.
+fn mapped_split(low: f64, high: f64) -> Iv {
+    let numerator = [(high - low).next_down(), (high - low).next_up()];
+    let denominator = [(1.0 - low).next_down(), (1.0 - low).next_up()];
+    iv_div(numerator, denominator).unwrap_or([0.0, 1.0])
+}
+
+/// The de Casteljau blend of two homogeneous interval control points.
+fn blend_interval(a: [Iv; 4], b: [Iv; 4], t: Iv) -> [Iv; 4] {
+    let complement = iv_sub([1.0, 1.0], t);
+    let mut blended = [[0.0, 0.0]; 4];
+    for (slot, (&left, &right)) in blended.iter_mut().zip(a.iter().zip(b.iter())) {
+        *slot = iv_add(iv_mul(complement, left), iv_mul(t, right));
+    }
+    blended
+}
+
+/// Splits a homogeneous interval control net at the interval parameter `t` in
+/// the `u` direction, with every de Casteljau blend outward-rounded.
+fn split_u_interval(
+    net: &[[Iv; 4]],
+    degree_u: usize,
+    degree_v: usize,
+    t: Iv,
+) -> (Vec<[Iv; 4]>, Vec<[Iv; 4]>) {
+    let mut left = vec![[[0.0, 0.0]; 4]; net.len()];
+    let mut right = vec![[[0.0, 0.0]; 4]; net.len()];
+    for j in 0..=degree_v {
+        let mut column: Vec<[Iv; 4]> = (0..=degree_u)
+            .filter_map(|i| net.get(i + (degree_u + 1) * j).copied())
+            .collect();
+        let mut left_column = vec![[[0.0, 0.0]; 4]; degree_u + 1];
+        let mut right_column = vec![[[0.0, 0.0]; 4]; degree_u + 1];
+        if let Some(first) = column.first().copied() {
+            left_column[0] = first;
+        }
+        if let Some(last) = column.last().copied() {
+            right_column[degree_u] = last;
+        }
+        for level in 1..=degree_u {
+            let count = degree_u + 1 - level;
+            for i in 0..count {
+                let a = column.get(i).copied().unwrap_or([[0.0, 0.0]; 4]);
+                let b = column.get(i + 1).copied().unwrap_or([[0.0, 0.0]; 4]);
+                let blended = blend_interval(a, b, t);
+                if let Some(slot) = column.get_mut(i) {
+                    *slot = blended;
+                }
+            }
+            if let Some(slot) = left_column.get_mut(level) {
+                *slot = column.first().copied().unwrap_or([[0.0, 0.0]; 4]);
+            }
+            if let Some(slot) = right_column.get_mut(degree_u - level) {
+                let last = count.saturating_sub(1);
+                *slot = column.get(last).copied().unwrap_or([[0.0, 0.0]; 4]);
+            }
+        }
+        for i in 0..=degree_u {
+            let index = i + (degree_u + 1) * j;
+            if let Some(slot) = left.get_mut(index) {
+                *slot = left_column.get(i).copied().unwrap_or([[0.0, 0.0]; 4]);
+            }
+            if let Some(slot) = right.get_mut(index) {
+                *slot = right_column.get(i).copied().unwrap_or([[0.0, 0.0]; 4]);
+            }
+        }
+    }
+    (left, right)
+}
+
+/// Splits a homogeneous interval control net at the interval parameter `t` in
+/// the `v` direction, with every de Casteljau blend outward-rounded.
+fn split_v_interval(
+    net: &[[Iv; 4]],
+    degree_u: usize,
+    degree_v: usize,
+    t: Iv,
+) -> (Vec<[Iv; 4]>, Vec<[Iv; 4]>) {
+    let mut left = vec![[[0.0, 0.0]; 4]; net.len()];
+    let mut right = vec![[[0.0, 0.0]; 4]; net.len()];
+    for i in 0..=degree_u {
+        let mut column: Vec<[Iv; 4]> = (0..=degree_v)
+            .filter_map(|j| net.get(i + (degree_u + 1) * j).copied())
+            .collect();
+        let mut left_column = vec![[[0.0, 0.0]; 4]; degree_v + 1];
+        let mut right_column = vec![[[0.0, 0.0]; 4]; degree_v + 1];
+        if let Some(first) = column.first().copied() {
+            left_column[0] = first;
+        }
+        if let Some(last) = column.last().copied() {
+            right_column[degree_v] = last;
+        }
+        for level in 1..=degree_v {
+            let count = degree_v + 1 - level;
+            for k in 0..count {
+                let a = column.get(k).copied().unwrap_or([[0.0, 0.0]; 4]);
+                let b = column.get(k + 1).copied().unwrap_or([[0.0, 0.0]; 4]);
+                let blended = blend_interval(a, b, t);
+                if let Some(slot) = column.get_mut(k) {
+                    *slot = blended;
+                }
+            }
+            if let Some(slot) = left_column.get_mut(level) {
+                *slot = column.first().copied().unwrap_or([[0.0, 0.0]; 4]);
+            }
+            if let Some(slot) = right_column.get_mut(degree_v - level) {
+                let last = count.saturating_sub(1);
+                *slot = column.get(last).copied().unwrap_or([[0.0, 0.0]; 4]);
+            }
+        }
+        for j in 0..=degree_v {
+            let index = i + (degree_u + 1) * j;
+            if let Some(slot) = left.get_mut(index) {
+                *slot = left_column.get(j).copied().unwrap_or([[0.0, 0.0]; 4]);
+            }
+            if let Some(slot) = right.get_mut(index) {
+                *slot = right_column.get(j).copied().unwrap_or([[0.0, 0.0]; 4]);
+            }
+        }
+    }
+    (left, right)
 }
 
 /// A certified one-signed denominator classification.
@@ -1547,12 +1787,13 @@ impl Carrier for BSplineCarrier {
 
 /// The Stage-A1 exclusion oracle over one certified spline pair.
 ///
-/// The Bernstein predicate evaluates the two homogeneous numerator boxes and
-/// the product of the certified positive denominator bounds. A residual
-/// component strictly off zero with a positive denominator excludes the whole
-/// cell. The Krawczyk predicate wraps the four-parameter system: it picks a
-/// three-column preconditioner at the cell midpoint and rejects the cell when
-/// the wrapped image is disjoint from the cell on any axis.
+/// The Bernstein predicate restricts both homogeneous nets to the cell with
+/// outward-rounded interval de Casteljau splits and evaluates the RZ-73
+/// residual `F = (N_l W_r - N_r W_l) / (W_l W_r)`; a residual component
+/// strictly off zero with a positive denominator excludes the whole cell. The
+/// Krawczyk predicate wraps the four-parameter system: it picks a three-column
+/// preconditioner at the cell midpoint and rejects the cell when the wrapped
+/// image is disjoint from the cell on any axis.
 #[derive(Clone, Debug)]
 pub(crate) struct PairExclusionSystem {
     left: RationalPatch,
@@ -1585,20 +1826,24 @@ impl PairExclusionSystem {
         })
     }
 
-    /// The componentwise Bernstein exclusion: the numerator of
-    /// `P_left - P_right = (N_l D_r - N_r D_l) / (D_l D_r)` over the cell.
+    /// The componentwise Bernstein exclusion: the outward-rounded difference
+    /// of the two patches' restricted sub-net hulls. `F = S_l - S_r` is
+    /// separable, so a per-axis disjoint hull proves the residual is one-signed
+    /// without forming the product of nets that live in different parameter
+    /// spaces.
     fn bernstein_exclusion(&self, cell: [[f64; 2]; 4]) -> Option<ComponentWitness> {
-        // Evaluate the Euclidean residual through the Bernstein basis over the
-        // cell. The residual is already divided by the certified positive
-        // denominator, so the denominator witness is the exact constant one;
-        // the interval value is the component range hull.
-        let (_, residual) =
-            interval_jacobian(&self.left, &self.right, cell[0], cell[1], cell[2], cell[3])?;
+        let left = self
+            .left
+            .interval_euclidean_hull([cell[0][0], cell[0][1]], [cell[1][0], cell[1][1]])?;
+        let right = self
+            .right
+            .interval_euclidean_hull([cell[2][0], cell[2][1]], [cell[3][0], cell[3][1]])?;
         let mut best: Option<(f64, (f64, f64))> = None;
-        for component in residual {
-            if !iv_finite(component) {
-                continue;
-            }
+        for axis in 0..3 {
+            let component = iv_sub(
+                [left[axis][0], left[axis][1]],
+                [right[axis][0], right[axis][1]],
+            );
             let margin = if component[0] > 0.0 {
                 component[0]
             } else if component[1] < 0.0 {
@@ -1940,6 +2185,123 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_interval_restriction_contains_values_on_the_cell_edges() {
+        let patch = RationalPatch::new(
+            vec![
+                [-500.0, 50.0, 650.0],
+                [-450.0, 60.0, 640.0],
+                [-520.0, 40.0, 660.0],
+                [-510.0, 55.0, 655.0],
+                [-498.0, 49.0, 653.0],
+                [-451.0, 61.0, 641.0],
+                [-519.0, 41.0, 659.0],
+                [-509.0, 54.0, 656.0],
+            ],
+            vec![1.0, 1.1, 0.9, 1.05, 1.0, 1.08, 0.92, 1.02],
+            3,
+            1,
+        )
+        .expect("the patch admits");
+        let cells = [
+            ([0.749999925, 0.9999999], [0.375, 0.5]),
+            ([0.0, 0.9999999], [0.0, 1.0]),
+            ([0.25, 0.75], [0.2, 0.8]),
+        ];
+        for (u, v) in cells {
+            let values = patch
+                .interval_restricted_values(u, v)
+                .expect("the interval restriction evaluates");
+            let mut low = [f64::INFINITY; 3];
+            let mut high = [f64::NEG_INFINITY; 3];
+            for (i, row) in values[0].iter().enumerate() {
+                for (j, _) in row.iter().enumerate() {
+                    let weight = values[3][i][j];
+                    assert!(weight[0] > 0.0);
+                    for axis in 0..3 {
+                        let value =
+                            iv_div(values[axis][i][j], weight).expect("the weight is positive");
+                        low[axis] = low[axis].min(value[0]);
+                        high[axis] = high[axis].max(value[1]);
+                    }
+                }
+            }
+            for uu in [u[0], 0.5 * (u[0] + u[1]), u[1]] {
+                for vv in [v[0], 0.5 * (v[0] + v[1]), v[1]] {
+                    let point = patch.eval(uu, vv).expect("the patch evaluates");
+                    for axis in 0..3 {
+                        assert!(
+                            low[axis] <= point[axis] && point[axis] <= high[axis],
+                            "axis {axis} value {point:?} escapes the hull [{low:?}, {high:?}] \
+                             at (u, v)=({uu}, {vv}) for cell {u:?} x {v:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_restricted_net_hull_excludes_where_the_natural_extension_cannot() {
+        // A cubic in `u` whose control ordinates are [-1000, 3000, 3000, -1000]
+        // and a constant right patch at x = 0. Over u in [0.25, 0.75] the left
+        // curve is strictly positive, but the natural Bernstein-basis extension
+        // still straddles zero because it keeps the original coefficients and
+        // takes each basis range independently.
+        let left = RationalPatch::new(
+            vec![
+                [-1000.0, 0.0, 0.0],
+                [3000.0, 0.0, 0.0],
+                [3000.0, 0.0, 0.0],
+                [-1000.0, 0.0, 0.0],
+                [-1000.0, 1.0, 0.0],
+                [3000.0, 1.0, 0.0],
+                [3000.0, 1.0, 0.0],
+                [-1000.0, 1.0, 0.0],
+            ],
+            vec![1.0; 8],
+            3,
+            1,
+        )
+        .expect("the left patch admits");
+        let right = RationalPatch::new(
+            vec![
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            vec![1.0; 8],
+            3,
+            1,
+        )
+        .expect("the right patch admits");
+        let system = PairExclusionSystem { left, right };
+        let cell = [[0.25, 0.75], [0.0, 1.0], [0.25, 0.75], [0.0, 1.0]];
+        let (_, natural) = interval_jacobian(
+            &system.left,
+            &system.right,
+            cell[0],
+            cell[1],
+            cell[2],
+            cell[3],
+        )
+        .expect("the natural extension evaluates");
+        assert!(
+            natural.iter().all(|component| iv_contains_zero(*component)),
+            "the natural-basis extension cannot exclude this cell: {natural:?}"
+        );
+        let witness = system
+            .bernstein(cell)
+            .expect("the restricted-net hull excludes the cell");
+        assert!(witness.lower_bound() > 0.0);
+        assert!(witness.sign() != 0);
     }
 
     #[test]
