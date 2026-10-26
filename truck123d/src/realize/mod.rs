@@ -20,7 +20,7 @@
 
 pub mod leaf;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
@@ -249,8 +249,21 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
 }
 
 /// Collects the leaves (R1) and the operator's Boolean function from a
-/// normalized subtree.
+/// normalized subtree, interning exact duplicate leaves by their content digest
+/// (RZ-74). A [`leaf::LeafSolid`] survives once per same-polarity digest; every
+/// `BoolFn` variable that named a duplicate is remapped to the survivor's index,
+/// so evaluation equivalence (I1) and the recorded leaf order (I2) are preserved
+/// by construction. Mixed-polarity occurrences keep their distinct leaves (see
+/// [`intern_leaves`]).
 fn collect(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), Refusal> {
+    let (leaves, f) = collect_uninterned(csg, node)?;
+    Ok(intern_leaves(leaves, f))
+}
+
+/// Collects the leaves in recorded order without interning. Recursive calls use
+/// this builder so a parent's `BoolFn` keeps indexing the full recorded leaf
+/// list until [`intern_leaves`] remaps it once at the top.
+fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), Refusal> {
     match csg {
         Csg::Leaf { recipe, place, .. } => {
             let leaf = stage_run(
@@ -265,19 +278,108 @@ fn collect(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), R
         Csg::Op { f, args, .. } => {
             let mut leaves = Vec::new();
             for arg in args {
-                let (sub, _) = collect(arg, node)?;
+                let (sub, _) = collect_uninterned(arg, node)?;
                 leaves.extend(sub);
             }
             Ok((leaves, f.clone()))
         }
         Csg::Compound { members, .. } => {
             for member in members {
-                let _ = collect(member, node)?;
+                let _ = collect_uninterned(member, node)?;
             }
             stage(Stage::R0, node, || {
                 Err::<(Vec<leaf::LeafSolid>, BoolFn), Cause>(not_built("R0-normalize"))
             })
         }
+    }
+}
+
+/// Keeps the first `LeafSolid` of every digest and remaps the Boolean function's
+/// variables onto the survivors. The first-occurrence order is the recorded
+/// order, so nothing is reordered or factored (the RZ-61 OCC order-sensitivity
+/// is respected by construction).
+///
+/// A digest whose occurrences reach the expression with BOTH polarities is kept
+/// distinct: there the whole-leaf COINCIDENT class is load-bearing (the RZ-61
+/// case), and sharing the leaves would turn a classifier question into a
+/// Boolean contradiction. Same-polarity occurrences - the RZ-74 engine-cover
+/// case - are interned as designed.
+fn intern_leaves(leaves: Vec<leaf::LeafSolid>, f: BoolFn) -> (Vec<leaf::LeafSolid>, BoolFn) {
+    let polarities = variable_polarities(f.expr(), leaves.len());
+    let mut digest_polarity: HashMap<u64, bool> = HashMap::new();
+    let mut mixed: HashSet<u64> = HashSet::new();
+    for (index, leaf) in leaves.iter().enumerate() {
+        let Some(polarity) = polarities.get(index).copied().flatten() else {
+            continue;
+        };
+        match digest_polarity.insert(leaf.witness(), polarity) {
+            Some(previous) if previous != polarity => {
+                mixed.insert(leaf.witness());
+            }
+            Some(_) | None => {}
+        }
+    }
+
+    let mut unique: Vec<leaf::LeafSolid> = Vec::with_capacity(leaves.len());
+    let mut seen: HashMap<u64, usize> = HashMap::new();
+    let mut remap: Vec<usize> = Vec::with_capacity(leaves.len());
+    for leaf in leaves {
+        let witness = leaf.witness();
+        if mixed.contains(&witness) {
+            let index = unique.len();
+            unique.push(leaf);
+            remap.push(index);
+            continue;
+        }
+        match seen.get(&witness).copied() {
+            Some(index) => remap.push(index),
+            None => {
+                let index = unique.len();
+                seen.insert(witness, index);
+                unique.push(leaf);
+                remap.push(index);
+            }
+        }
+    }
+    (unique, BoolFn::new(remap_expr(f.expr(), &remap)))
+}
+
+/// The polarity each Boolean variable is read with (`Some(true)` = negated,
+/// `Some(false)` = positive, `None` = unread).
+fn variable_polarities(expr: &Expr, arity: usize) -> Vec<Option<bool>> {
+    fn visit(expr: &Expr, negated: bool, polarity: &mut [Option<bool>]) {
+        match expr {
+            Expr::Var(i) => {
+                if let Some(slot) = polarity.get_mut(*i as usize) {
+                    *slot = Some(negated);
+                }
+            }
+            Expr::Not(inner) => visit(inner, !negated, polarity),
+            Expr::And(args) | Expr::Or(args) => {
+                for arg in args {
+                    visit(arg, negated, polarity);
+                }
+            }
+        }
+    }
+
+    let mut polarity = vec![None; arity];
+    visit(expr, false, &mut polarity);
+    polarity
+}
+
+/// Rewrites every variable in an expression through `remap` (the interning
+/// substitution). An index outside the recorded leaf list is kept verbatim; the
+/// normalized IR never produces one.
+fn remap_expr(expr: &Expr, remap: &[usize]) -> Expr {
+    match expr {
+        Expr::Var(i) => {
+            let index = remap.get(*i as usize).copied().unwrap_or(*i as usize);
+            Expr::Var(index as u32)
+        }
+        Expr::Not(inner) => Expr::Not(Box::new(remap_expr(inner, remap))),
+        Expr::And(args) => Expr::And(args.iter().map(|arg| remap_expr(arg, remap)).collect()),
+        Expr::Or(args) => Expr::Or(args.iter().map(|arg| remap_expr(arg, remap)).collect()),
     }
 }
 
@@ -288,10 +390,95 @@ fn stage<O>(s: Stage, node: &NodeId, f: impl FnOnce() -> Result<O, Cause>) -> Re
 }
 
 /// The R0 postcondition (T4/T1): `eval(normalize(t), p) == eval_tree(t, p)` and
-/// no `Op` has an `Op` child. Exercised independently from RZ-20.
+/// no `Op` has an `Op` child. The probes are derived from the recorded tree's
+/// leaf origins; an unsupported membership class is equal only when both sides
+/// refuse with the same `NotBuilt`, never treated as fabricated agreement.
 // @check check_normalized
-pub fn check_normalized(_out: &Csg, _input: &TreeNode) -> ClaimVerdict<(), Violation, Reason> {
+pub fn check_normalized(out: &Csg, input: &TreeNode) -> ClaimVerdict<(), Violation, Reason> {
+    if has_nested_op(out) {
+        return ClaimVerdict::Disproven(Violation {
+            kind: RefusalKind::ClaimRefuted,
+            detail: "R0 left an Op over an Op child; the normalized form must be flat".to_string(),
+        });
+    }
+    for point in sample_points(input) {
+        let normalized = csg::eval(out, point);
+        let recorded = csg::eval_tree(input, point);
+        if normalized != recorded {
+            return ClaimVerdict::Disproven(Violation {
+                kind: RefusalKind::ClaimRefuted,
+                detail: format!(
+                    "R0 round trip disagrees at {point:?}: normalize={normalized:?}, \
+                     tree={recorded:?}"
+                ),
+            });
+        }
+    }
     ClaimVerdict::Proven(())
+}
+
+/// Whether any `Op` node has an `Op` child. `Compound` structure is preserved by
+/// N4, so its members are visited without treating the compound itself as an
+/// operator child.
+fn has_nested_op(csg: &Csg) -> bool {
+    match csg {
+        Csg::Op { args, .. } => args.iter().any(|arg| match arg {
+            Csg::Op { .. } => true,
+            Csg::Leaf { .. } | Csg::Compound { .. } => has_nested_op(arg),
+        }),
+        Csg::Compound { members, .. } => members.iter().any(has_nested_op),
+        Csg::Leaf { .. } => false,
+    }
+}
+
+/// Deterministic probes for the R0 round trip: each recorded leaf origin plus a
+/// small fixed stencil around it. Stencils are origin-local so translated rows
+/// are sampled where their leaves actually sit.
+fn sample_points(tree: &TreeNode) -> Vec<[f64; 3]> {
+    const STENCIL: [[f64; 3]; 7] = [
+        [0.0, 0.0, 0.0],
+        [0.25, 0.0, 0.0],
+        [-0.25, 0.0, 0.0],
+        [0.0, 0.25, 0.0],
+        [0.0, -0.25, 0.0],
+        [0.0, 0.0, 0.25],
+        [0.0, 0.0, -0.25],
+    ];
+    let mut origins = Vec::new();
+    collect_sample_origins(tree, &mut origins);
+    if origins.is_empty() {
+        return vec![[0.0, 0.0, 0.0]];
+    }
+    let mut samples = Vec::with_capacity(origins.len() * STENCIL.len());
+    for origin in origins {
+        for offset in STENCIL {
+            samples.push([
+                origin[0] + offset[0],
+                origin[1] + offset[1],
+                origin[2] + offset[2],
+            ]);
+        }
+    }
+    samples
+}
+
+/// Collects every recorded part origin, descending through booleans, fillets
+/// and groups.
+fn collect_sample_origins(tree: &TreeNode, out: &mut Vec<[f64; 3]>) {
+    match tree {
+        TreeNode::Part { part } => out.push([part.x, part.y, part.z]),
+        TreeNode::Boolean { boolean, .. } => {
+            collect_sample_origins(&boolean.a, out);
+            collect_sample_origins(&boolean.b, out);
+        }
+        TreeNode::Fillet { fillet } => collect_sample_origins(&fillet.base, out),
+        TreeNode::Group { group, .. } => {
+            for child in group {
+                collect_sample_origins(child, out);
+            }
+        }
+        TreeNode::SkipMarker { .. } => {}
+    }
 }
 
 /// The content [`NodeId`] of a normalized subtree (its producer filled it in).
@@ -328,9 +515,11 @@ fn memo_put(node: NodeId, outcome: Result<Realized, Refusal>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bd_bridge::{PartSpec, SolidSpec, TreeNode};
+    use crate::bd_bridge::{BooleanNode, PartSpec, SolidSpec, TreeNode};
+    use crate::facade::ModeValue;
+    use truck_shapeops::boolean::boolfn::Signature;
 
-    fn analytic_box() -> TreeNode {
+    fn analytic_box_at(x: f64) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
                 solid: SolidSpec::Box {
@@ -338,7 +527,7 @@ mod tests {
                     width: 2.0,
                     height: 2.0,
                 },
-                x: 0.0,
+                x,
                 y: 0.0,
                 z: 0.0,
                 rz: 0.0,
@@ -347,6 +536,21 @@ mod tests {
                 label: None,
                 color: None,
             },
+        }
+    }
+
+    fn analytic_box() -> TreeNode {
+        analytic_box_at(0.0)
+    }
+
+    fn boolean(mode: ModeValue, a: TreeNode, b: TreeNode) -> TreeNode {
+        TreeNode::Boolean {
+            boolean: BooleanNode {
+                mode,
+                a: Box::new(a),
+                b: Box::new(b),
+            },
+            placement: None,
         }
     }
 
@@ -374,5 +578,188 @@ mod tests {
         );
         assert!((facts - 8.0).abs() < 1e-9, "the box volume is 8: {facts}");
         assert_eq!(first.assembled().is_some(), true);
+    }
+
+    #[test]
+    fn collect_interns_identical_leaves_and_preserves_the_boolean() {
+        let tree = boolean(ModeValue::Add, analytic_box(), analytic_box());
+        let csg = csg::normalize_tree(&tree).expect("the duplicate box row normalizes");
+        let node = node_of_tree();
+        let (raw_leaves, raw_f) =
+            collect_uninterned(&csg, &node).expect("both recorded leaves build");
+        assert_eq!(raw_leaves.len(), 2, "the recorded row has two occurrences");
+        let (leaves, f) = collect(&csg, &node).expect("interning builds the row");
+        assert_eq!(leaves.len(), 1, "one LeafSolid survives per digest");
+        assert_eq!(leaves[0].witness(), raw_leaves[0].witness());
+        assert_eq!(leaves[0].boundary(), raw_leaves[0].boundary());
+        assert_eq!(f.arity(), 1, "both variables share the survivor's index");
+        for inside in [false, true] {
+            let before = raw_f.eval(&Signature::from_bits(&[inside, inside]));
+            let after = f.eval(&Signature::from_bits(&[inside]));
+            assert_eq!(before, after, "interning preserves evaluation at {inside}");
+        }
+
+        // The classifier sees the difference: the recorded pair is the
+        // COINCIDENT class, while the interned row has no coincident cell.
+        let raw_contacts = truck_shapeops::boolean::contact::nary_contact(&raw_leaves)
+            .expect("the duplicate box pair reaches R2");
+        let raw_coincident = raw_contacts
+            .cover()
+            .excluded()
+            .iter()
+            .filter(|cell| {
+                cell.witness()
+                    .detail()
+                    .contains("coincides with another input leaf")
+            })
+            .count();
+        assert!(
+            raw_coincident > 0,
+            "the uninterned pair must be the COINCIDENT class"
+        );
+        let contacts = truck_shapeops::boolean::contact::nary_contact(&leaves)
+            .expect("the interned row reaches R2");
+        assert_eq!(
+            contacts
+                .cover()
+                .excluded()
+                .iter()
+                .filter(|cell| {
+                    cell.witness()
+                        .detail()
+                        .contains("coincides with another input leaf")
+                })
+                .count(),
+            0,
+            "the interned row has no COINCIDENT pair"
+        );
+    }
+
+    #[test]
+    fn mixed_polarity_duplicates_keep_their_distinct_leaves() {
+        // A - A reads the same digest once positively and once negatively. The
+        // whole-leaf COINCIDENT pair is load-bearing there, so interning must
+        // not collapse it into a Boolean contradiction.
+        let tree = boolean(ModeValue::Subtract, analytic_box(), analytic_box());
+        let csg = csg::normalize_tree(&tree).expect("the self-difference normalizes");
+        let (leaves, f) = collect(&csg, &node_of_tree()).expect("the row collects");
+        assert_eq!(
+            leaves.len(),
+            2,
+            "mixed-polarity occurrences stay distinct leaves"
+        );
+        assert_eq!(f.arity(), 2, "the expression keeps both variables");
+    }
+
+    /// RZ-74 supersedes the RZ-59 pin. RZ-61's owner decision is explicit: the
+    /// duplicate is LOAD-BEARING - removing either occurrence moves the
+    /// constructed solid, and factoring the shared subtraction out of the union
+    /// changes the OCC reference result (order-sensitive). Interning therefore
+    /// shares only the identical `LeafSolid` and keeps BOTH Boolean variable
+    /// occurrences; the pair is now one leaf, so the COINCIDENT class cannot
+    /// fire on it.
+    #[test]
+    fn the_engine_cover_core_fixture_interns_the_exact_duplicate_leaf_pair() {
+        fn occurrences(csg: &Csg) -> usize {
+            match csg {
+                Csg::Leaf { .. } => 1,
+                Csg::Op { args, .. } => args.iter().map(occurrences).sum(),
+                Csg::Compound { members, .. } => members.iter().map(occurrences).sum(),
+            }
+        }
+
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("corpus")
+            .join("ttc")
+            .join("trees")
+            .join("f1")
+            .join("fixtures")
+            .join("engine_cover_core.json");
+        let text = std::fs::read_to_string(&path).expect("engine core fixture");
+        let tree: TreeNode = serde_json::from_str(&text).expect("recorded tree");
+        let csg = csg::normalize_tree(&tree).expect("normalizes");
+        assert_eq!(
+            occurrences(&csg),
+            21,
+            "the recorded row has 21 leaf occurrences"
+        );
+
+        let node = node_of_tree();
+        let (built, f) = collect(&csg, &node).expect("the interned engine-cover row collects");
+        assert_eq!(
+            built.len(),
+            20,
+            "the two sill occurrences share one interned leaf"
+        );
+        assert_eq!(
+            f.arity(),
+            20,
+            "the Boolean function reads the interned leaves"
+        );
+        let mut witnesses: Vec<u64> = built.iter().map(|leaf| leaf.witness()).collect();
+        witnesses.sort_unstable();
+        witnesses.dedup();
+        assert_eq!(witnesses.len(), built.len(), "one LeafSolid per digest");
+
+        // RZ-70 stage 2: the trim composition changed the authored boundary
+        // from the chord prism (8 faces / 8 vertices, digest
+        // 0x4819_9b1d_1ef1_af17) to the recorded trimmed prism (143 faces /
+        // 98 vertices). This is a designed representation change: the same
+        // authored net plus trim curve is now the realized leaf.
+        assert_eq!(built[2].witness(), 0xfe6f_9fb4_ea38_03d0);
+        assert_eq!(built[2].boundary().faces().len(), 143);
+        assert_eq!(built[2].boundary().vertices().len(), 98);
+
+        // R2 no longer sees the identical pair: the interned input carries one
+        // LeafSolid per digest, so there is no equal pair left to classify as
+        // COINCIDENT. The full R2-R6 walk then reaches the row's next frontier
+        // (the shared trace-crossed class); this pin is the CLASSIFIER
+        // observation, kept fast by not walking every face pair here.
+    }
+
+    #[test]
+    fn the_normalization_checker_proves_the_round_trip_and_rejects_a_wrong_normalize() {
+        let tree = boolean(ModeValue::Add, analytic_box_at(-1.0), analytic_box_at(1.0));
+        let csg = csg::normalize_tree(&tree).expect("the two-box row normalizes");
+        assert!(matches!(
+            check_normalized(&csg, &tree),
+            ClaimVerdict::Proven(())
+        ));
+
+        // A deliberately wrong normalize: the union's operator is changed to an
+        // intersection, so the certified sample at the left box's origin differs.
+        let mut wrong = csg.clone();
+        match &mut wrong {
+            Csg::Op { f, .. } => {
+                *f = BoolFn::new(Expr::And(vec![Expr::Var(0), Expr::Var(1)]));
+            }
+            Csg::Leaf { .. } | Csg::Compound { .. } => panic!("the row must normalize to one Op"),
+        }
+        assert!(
+            matches!(
+                check_normalized(&wrong, &tree),
+                ClaimVerdict::Disproven(Violation { .. })
+            ),
+            "a wrong normalize must fail the R0 checker"
+        );
+
+        // The structural half: an Op directly over an Op child is not flat.
+        let id = match &csg {
+            Csg::Op { id, .. } => *id,
+            Csg::Leaf { .. } | Csg::Compound { .. } => panic!("the row is one Op"),
+        };
+        let nested = Csg::Op {
+            id,
+            f: BoolFn::new(Expr::Var(0)),
+            args: vec![csg],
+        };
+        assert!(
+            matches!(
+                check_normalized(&nested, &tree),
+                ClaimVerdict::Disproven(Violation { .. })
+            ),
+            "an Op over an Op child must fail the R0 checker"
+        );
     }
 }

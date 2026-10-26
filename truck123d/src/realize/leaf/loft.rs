@@ -15,13 +15,13 @@
 //!
 //! The grid adjacency is authored ONCE and referenced by both incident bands:
 //! the transverse section edges of station `k` are the SAME edge objects the
-//! band below and the band above walk (D7 identity -- the anti-`τ_col`), and
+//! band below and the band above walk (D7 identity -- the anti-`Ï„_col`), and
 //! each longitudinal edge connects one shared parameter `i` of adjacent
 //! stations. No distance-based interning appears in this file: edge identity is
 //! the unordered vertex-index pair inside [`super::AuthoredK`].
 //!
 //! `T0(c)` patch regularity is certified with elementary arithmetic only (the
-//! four corner Jacobians `|section tangent × longitudinal tangent|` of every
+//! four corner Jacobians `|section tangent Ã— longitudinal tangent|` of every
 //! authored band patch must be bounded away from zero). No new truck-certified
 //! mathematics is introduced; if a fixture's patches could not be certified
 //! this way the builder refuses `LeafPatchIrregular` (Inconclusive) instead of
@@ -38,10 +38,10 @@ use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_shapeops::boolean::nary::RationalNet;
 
 use super::{
-    earclip_checked, orient_outward,
-    prism::{profile_ring, reconcile_sections, ProfileRing, ReconciledRing},
-    reconcile::{apply_reconciliation_shifts, loft_refuse, reconcile_refuse, LoftRefusal, Ring},
-    refuse, AuthoredK, EdgeGeom, LeafBuilt, P3,
+    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
+    prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
+    reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
+    refuse,
 };
 
 /// One authored 1-D carrier span in homogeneous form: the Euclidean control
@@ -1235,7 +1235,7 @@ mod tests {
     use std::path::PathBuf;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
     use truck_shapeops::boolean::contact::nary_contact;
-    use truck_shapeops::boolean::trace_census::{census, EndpointClass};
+    use truck_shapeops::boolean::trace_census::{EndpointClass, census};
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -2036,8 +2036,8 @@ mod tests {
         leaf: &truck_shapeops::boolean::nary::LeafSolid,
         chord_faces: &[usize],
     ) -> (f64, f64) {
-        use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
         use truck_shapeops::boolean::nary::CarrierClass;
+        use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
         let faces = leaf.boundary().faces();
         let vertices = leaf.boundary().vertices();
         let mut max_deviation = 0.0f64;
@@ -2461,9 +2461,98 @@ mod tests {
         }
     }
 
+    /// RZ-74 I4: the interning key is the authored `K` digest. Before interning
+    /// ships, every field the digest mint site folds must separate a geometry
+    /// change; these variants differ in exactly one mint input each. A collision
+    /// would silently merge different leaves, so it is a stop condition.
     #[test]
-    fn the_engine_cover_core_fixture_names_one_exact_duplicate_leaf_pair() {
-        use crate::csg::{normalize_tree, Csg};
+    fn the_interning_digest_covers_every_authored_field() {
+        use super::super::{CorrespondenceRecord, SplitParameter};
+        use std::collections::BTreeSet;
+
+        let base = build(&square_loft()).expect("the digest fixture builds").k;
+        assert!(
+            base.nets.iter().any(|net| net.is_some()),
+            "the fixture carries an authored net"
+        );
+
+        let mut variants: Vec<AuthoredK> = Vec::new();
+
+        let mut vertex = base.clone();
+        vertex.vertices[0][0] += 1.0;
+        variants.push(vertex);
+
+        let mut edge_geometry = base.clone();
+        edge_geometry.edges[0].geom = EdgeGeom::Circle;
+        variants.push(edge_geometry);
+
+        let mut edge_incidence = base.clone();
+        edge_incidence.edges[0].v1 = if edge_incidence.edges[0].v1 == 0 {
+            1
+        } else {
+            0
+        };
+        variants.push(edge_incidence);
+
+        let mut face_loop = base.clone();
+        face_loop.faces[0].loop_[0].forward = !face_loop.faces[0].loop_[0].forward;
+        variants.push(face_loop);
+
+        let mut face_id = base.clone();
+        face_id.faces[0].id ^= 1;
+        variants.push(face_id);
+
+        let mut nets = base.clone();
+        nets.nets[0] = None;
+        variants.push(nets);
+
+        let mut station_reversal = base.clone();
+        if let Some(first) = station_reversal.station_reversals.first_mut() {
+            *first = true;
+        } else {
+            station_reversal.station_reversals.push(true);
+        }
+        variants.push(station_reversal);
+
+        let mut run_reversal = base.clone();
+        if let Some(first) = run_reversal.run_reversals.first_mut() {
+            *first = true;
+        } else {
+            run_reversal.run_reversals.push(true);
+        }
+        variants.push(run_reversal);
+
+        let mut correspondence = base.clone();
+        correspondence.reconciliation_fired = true;
+        correspondence.correspondence.push(CorrespondenceRecord {
+            station: 1,
+            shift: 1,
+            insertions: vec![SplitParameter { run: 0, t: 0.5 }],
+        });
+        variants.push(correspondence);
+
+        let mut digests = BTreeSet::new();
+        digests.insert(base.digest());
+        for (index, variant) in variants.iter().enumerate() {
+            assert_ne!(
+                variant.digest(),
+                base.digest(),
+                "the digest is blind to authored field variant {index}"
+            );
+            assert!(
+                digests.insert(variant.digest()),
+                "authored field variant {index} collides under the interning digest"
+            );
+        }
+    }
+
+    /// RZ-74 I4 (RZ-70 row): the recorded sill trim composition and the
+    /// chord-prism form of the same profile are different leaves. Interning must
+    /// not merge them, so their digests must differ.
+    #[test]
+    fn the_interning_digest_separates_the_rz70_trim_composition() {
+        use crate::bd_bridge::TreeNode;
+
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("corpus")
@@ -2471,79 +2560,56 @@ mod tests {
             .join("trees")
             .join("f1")
             .join("fixtures")
-            .join("engine_cover_core.json");
-        let text = std::fs::read_to_string(&path).expect("engine core fixture");
-        let tree: TreeNode = serde_json::from_str(&text).expect("recorded tree");
-        let csg = normalize_tree(&tree).expect("normalizes");
+            .join("engine_cover_sill_trimmed.json");
+        let text = std::fs::read_to_string(&path).expect("the trimmed sill fixture");
+        let TreeNode::Part { part } =
+            serde_json::from_str::<TreeNode>(&text).expect("a recorded sill part")
+        else {
+            panic!("the sill fixture is not a single part");
+        };
+        let SolidSpec::TrimPrism {
+            profile,
+            amount,
+            both,
+            trim_curve,
+            trim_net,
+            tolerance,
+        } = part.solid
+        else {
+            panic!("the sill fixture is not a trim prism");
+        };
 
-        fn leaves(csg: &Csg, out: &mut Vec<(Recipe, Placement)>) {
-            match csg {
-                Csg::Leaf { recipe, place, .. } => out.push((recipe.clone(), *place)),
-                Csg::Op { args, .. } => {
-                    for arg in args {
-                        leaves(arg, out);
-                    }
-                }
-                Csg::Compound { members, .. } => {
-                    for member in members {
-                        leaves(member, out);
-                    }
-                }
-            }
-        }
-        let mut recipes = Vec::new();
-        leaves(&csg, &mut recipes);
-        assert_eq!(recipes.len(), 21);
-        let built: Vec<_> = recipes
-            .iter()
-            .map(|(recipe, place)| super::super::build_leaf(recipe, place).expect("leaf builds"))
-            .collect();
-
-        let mut equal_pairs = Vec::new();
-        for i in 0..built.len() {
-            for j in (i + 1)..built.len() {
-                if built[i] == built[j] {
-                    equal_pairs.push((i, j));
-                }
-            }
-        }
-        assert_eq!(equal_pairs, vec![(2, 20)]);
-
-        let left = &built[2];
-        let right = &built[20];
-        // RZ-70 stage 2: the trim composition changed the authored boundary
-        // from the chord prism (8 faces / 8 vertices, digest
-        // 0x4819_9b1d_1ef1_af17) to the recorded trimmed prism (143 faces /
-        // 98 vertices). This is a designed representation change: the same
-        // authored net plus trim curve is now the realized leaf.
-        assert_eq!(left.witness(), 0xfe6f_9fb4_ea38_03d0);
-        assert_eq!(right.witness(), left.witness());
-        assert_eq!(left.boundary().faces().len(), 143);
-        assert_eq!(left.boundary().vertices().len(), 98);
-        assert_eq!(left.boundary(), right.boundary());
-        assert!(
-            left.boundary()
-                .vertices()
-                .iter()
-                .zip(right.boundary().vertices())
-                .all(|(a, b)| a
-                    .iter()
-                    .zip(b.iter())
-                    .all(|(x, y)| x.to_bits() == y.to_bits())),
-            "the duplicate pair's vertices are bit-equal"
+        let trimmed_spec = SolidSpec::TrimPrism {
+            profile: profile.clone(),
+            amount,
+            both,
+            trim_curve,
+            trim_net,
+            tolerance,
+        };
+        let chord_spec = SolidSpec::TrimPrism {
+            profile,
+            amount,
+            both,
+            trim_curve: Vec::new(),
+            trim_net: Vec::new(),
+            tolerance,
+        };
+        let trimmed = super::super::build_local(&Recipe::Solid(trimmed_spec.clone()))
+            .expect("the trimmed sill builds");
+        let chord =
+            super::super::build_local(&Recipe::Solid(chord_spec)).expect("the chord prism builds");
+        assert_ne!(
+            trimmed.k.digest(),
+            chord.k.digest(),
+            "the RZ-70 trim composition must be digest-covered"
         );
-
-        let contacts = nary_contact(&[left.clone(), right.clone()])
-            .expect("the duplicate trim-prism pair reaches R2");
-        // Both trimmed leaves exclude every face: 2 x 143 (was 2 x 8 for the
-        // chord prism before RZ-70).
-        assert_eq!(contacts.cover().excluded().len(), 286);
-        assert!(
-            contacts.cover().excluded().iter().all(|cell| cell
-                .witness()
-                .detail()
-                .contains("coincides with another input leaf")),
-            "every cell of the duplicate pair is excluded as coincident"
+        let again = super::super::build_local(&Recipe::Solid(trimmed_spec))
+            .expect("the trimmed sill rebuilds");
+        assert_eq!(
+            again.k.digest(),
+            trimmed.k.digest(),
+            "the trim composition digest is deterministic"
         );
     }
 
@@ -2554,12 +2620,12 @@ mod tests {
     #[test]
     fn the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes() {
         use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
-        use truck_shapeops::boolean::cert_check::{check_face_arrangement, ArrangementStage};
+        use truck_shapeops::boolean::cert_check::{ArrangementStage, check_face_arrangement};
         use truck_shapeops::boolean::nary::{
             CertifiedTraceChain, ExhaustivenessTier, FaceIncidencePair, FaceRef,
         };
         use truck_shapeops::face_arrangement::{
-            build_from_census, census_real_pair, REAL_PAIR_SUBDIVISIONS,
+            REAL_PAIR_SUBDIVISIONS, build_from_census, census_real_pair,
         };
 
         let skin = corpus_part("mono_skin.json").solid;
@@ -2709,14 +2775,18 @@ mod tests {
         );
         assert_eq!(cover.regular().len(), 0);
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
-        assert!(cover
-            .excluded()
-            .iter()
-            .any(|cell| cell.witness().detail().contains("excised hole")));
-        assert!(cover
-            .excluded()
-            .iter()
-            .any(|cell| cell.witness().detail().contains("excised arc")));
+        assert!(
+            cover
+                .excluded()
+                .iter()
+                .any(|cell| cell.witness().detail().contains("excised hole"))
+        );
+        assert!(
+            cover
+                .excluded()
+                .iter()
+                .any(|cell| cell.witness().detail().contains("excised arc"))
+        );
         eprintln!(
             "TT-6 L4 seam: excluded={} regular={} incidence={} tier={:?}",
             cover.excluded().len(),
