@@ -703,10 +703,19 @@ write `<entry date>/C-n`.
   verbatim as fact.
 
 Session discipline: the top of STATE carries a **claim register** in this
-notation; the dated prose entries below it are history. `claims_check.py`
-(structure only: certificate forms well-formed, M artifacts exist, R
-staleness by diff, decision premises resolve, verdict = meet) is booked
-after a few sessions of real usage so it codifies practice, not a guess.
+notation; the dated prose entries below it are history. `python loop/claims_check.py`
+checks it (built 2026-10-25 after its first real failure: the M1/M2 probe
+readings were filed `Proven M[stderr ...]` with no artifact, by the session
+that had just written this section). Structure only: certificate forms,
+M artifacts exist on disk, R files resolve unambiguously and are flagged
+stale by diff since their SHA, inferences name a lemma and cite no H
+premise, decisions on H premises say "bet", ids resolve. A local untracked
+pre-commit hook runs it on the staged STATE. **It cannot check meaning**:
+a claim with a real artifact and a wrong reading (TT-5's "0 exclusions =
+near-coincidence") passes. Rules 1-9 and the adjudicator still own that.
+A probe whose result backs a claim, in-session or packet, writes
+`loop/results/<ID>.json` itself (as RZ-72/RZ-73 do); console output is
+never an M artifact.
 
 ## Recurring failure modes, each one hit more than once
 

@@ -19,28 +19,28 @@ C-2  ⊢ TT-5 @ B=8192 on p₀: cells_evaluated 16457 = 2·8192 + 73;
        cells_subdivided 8192; bernstein_exclusions 0; krawczyk_exclusions 3388
        Proven  M[loop/results/TT-5.json budget_8192.counters]
 C-3  ⊢ the drive evaluated cell₀ (cell₀ ⊆ an initial piece; FIFO pops every piece)
-       Proven  I[C-1, C-2, R[arrangement.rs:2851-2926], R[arrangement.rs:2327-2390];
+       Proven  I[C-1, C-2, R[vendor/truck/truck-shapeops/src/boolean/arrangement.rs:2851-2926], R[vendor/truck/truck-shapeops/src/boolean/arrangement.rs:2327-2390];
                lemma: drive and partition subtract the same Graph boxes; FIFO is exhaustive until budget]
 C-4  ⊢ no Graph box and no Exclude witness overlaps int(cell₀)
-       Proven  I[C-1, R[arrangement.rs:2236-2242, 2366-2389]; lemma: priority carving
+       Proven  I[C-1, R[vendor/truck/truck-shapeops/src/boolean/arrangement.rs:2236-2242, 2366-2389]; lemma: priority carving
                (Exclude 2 > Graph 1 > TypedU 0) carves any overlapped TypedU piece]
 C-5  ⊢ cell₀'s cause label "boundary" is census_pair's fallback, not a drive verdict
-       Proven  I[C-3, R[arrangement.rs:3074-3086, 2907-2919];
+       Proven  I[C-3, R[vendor/truck/truck-shapeops/src/boolean/arrangement.rs:3074-3086, 2907-2919];
                lemma: drive emits Boundary only when split_cell returns None (width < 1e-12)]
 C-6  ⊢ P_ij = natural interval extension Σ wᵢPᵢ[Bᵢ(u)][Bⱼ(v)] (independent basis ranges),
        width ∝ absolute coordinates; sound, not a hull
-       Proven  R[carrier_bspline.rs:1590-1615, 923-943, 513-553]
+       Proven  R[vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs:1590-1615, 923-943, 513-553]
 C-7  ⊢ the Krawczyk exclusion is sound for any preconditioner A; at the point
        Jacobian, I − A·J has eigenvalue 1 on ker J (J is 3x4)
-       Proven  I[R[carrier_bspline.rs:1620-1718]; lemma: componentwise mean value;
+       Proven  I[R[vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs:1620-1718]; lemma: componentwise mean value;
                rank(A·J) <= 3]
 C-8  ⊢ cell₀: all four 3x3 DF minors exclude 0; gap_sq_lo = −3e-323 (≤ 0)
        Proven  M[RZ-73-RESIDUE.json residues[0]]
 C-9  ⊢ an interval-certified sub-net hull exists (RZ-73 instrument)
-       Proven  R[truck123d/tests/coincidence_diagnostic.rs:760, 1409, 1469, 1486]
+       Proven  R[truck123d/tests/coincidence_diagnostic.rs:760, 1409, 1469, 1486 @ 23c25712]
 C-10 ⊢ a float restricted-net hull RationalPatch::enclose exists in the SAME file
        as P_ij and is NOT called by it
-       Proven  R[carrier_bspline.rs:415-509, 1590-1615]
+       Proven  R[vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs:415-509, 1590-1615]
 C-11 ⊢ the build spec requires Bernstein-HULL exclusion and lists "range hull" landed
        Proven  R[docs/TRACE_TOPOLOGY_BUILD_SPEC.md:79, 160 @16bb12b5]
 C-12 ⊢ TT-6 landed (machinery accepted); real face filed at row 5 (whole-domain hole,
