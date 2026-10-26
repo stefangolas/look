@@ -46,21 +46,22 @@ C-11 ⊢ the build spec requires Bernstein-HULL exclusion and lists "range hull"
 C-12 ⊢ TT-6 landed (machinery accepted); real face filed at row 5 (whole-domain hole,
        ρ_f = 0.99999999856); restricted first theorem NOT claimed
        Proven  M[loop/results/TT-6.json; merge 3f346405, bookkeeping 16bb12b5]
-C-13 ⊢ M1 on cell₀, uniform grids, probe = the_measure_wall_probe_natural_vs_hull_inside_cell_zero:
+H-6  ? M1 on cell₀, uniform grids, probe = the_measure_wall_probe_natural_vs_hull_inside_cell_zero:
        8^4:  natural extension (reproduced P_ij quality) excludes 0/4096;
              certified sub-net hull (C-9) excludes 4094/4096
        16^4: natural 5.2% by count; hull 65533/65536
-       Proven  M[stderr of `cargo test -p truck123d --test coincidence_diagnostic
-               the_measure_wall_probe -- --nocapture`; 23c25712]  (readings as recorded
-               in STATE c807a6b4; raw stderr NOT saved to loop/results — rerun to archive)
-       ⇒ promotes H-1: a hull in place of P_ij excludes ≥ 99.95% of cell₀'s cells at drive
+       Inconclusive(REPORTED, not Proven: readings transcribed from console into STATE
+               c807a6b4; no artifact exists, so M[artifact; command; sha] cannot be formed)
+       falsifier: add a loop/results JSON write to the probe at 23c25712 and rerun
+               `cargo test -p truck123d --test coincidence_diagnostic the_measure_wall_probe`
+       if confirmed ⇒ promotes H-1: a hull in place of P_ij excludes ≥ 99.95% of cell₀'s cells at drive
          resolution. Scope: the probe's natural extension reproduces P_ij's formula; C-2
          is the direct measurement that the real P_ij excludes 0.
-C-14 ⊢ every hull-straddling cell of C-13 lies in cell₀'s last u-column
+H-7  ? every hull-straddling cell of H-6 lies in cell₀'s last u-column
        (straddle cells with u_hi < 0.9999999: 0 at 8^4 and 16^4); straddle measure
        4.9e-4 → 4.6e-5 of μ(cell₀) per halving (ratio ≈ 10.6; a 1-D zero set predicts ≥ 8)
-       Proven  M[same command; 23c25712]
-       ⇒ Z ∩ cell₀ ⊆ {u ≥ 1 − 1/16}. This is an UPPER bound on where the curve can be;
+       Inconclusive(REPORTED; same missing artifact as H-6); falsifier: same rerun
+       if confirmed ⇒ Z ∩ cell₀ ⊆ {u ≥ 1 − 1/16}. This is an UPPER bound on where the curve can be;
          it does NOT prove Z meets that column, and it bounds u only (v, s, t unconstrained).
 ```
 
@@ -82,8 +83,8 @@ D-4  ✗ "TT-5's frontier is near-coincidence" (TT-5 worker; adopted 2026-10-24)
 **Open (Inconclusive) — each with its falsifier**
 
 ```
-H-1  → C-13 (Proven 23c25712).
-H-2  narrowed by C-14: Z ∩ cell₀ ⊆ {u ≥ 15/16} Proven. Residual open part:
+H-1  strongly indicated by H-6 (reported); becomes Proven when H-6's artifact exists.
+H-2  narrowed by H-7 (reported): Z ∩ cell₀ ⊆ {u ≥ 15/16}. Residual open part:
        ? Z ∩ int(cell₀) = ∅ (the curve sits in the slab, not just near u=1)
        Inconclusive; falsifier: the straddle u_min/v/s/t extents at 32^4+ or certified
        roots. NOT load-bearing for RZ-75: exclusion terminates to a thin band either way;
@@ -101,14 +102,16 @@ H-5  ? RationalPatch::enclose (C-10) is certified under GO-5 (rounding inside sp
 **Decisions**
 
 ```
-B-1  ✓ executed in-session (23c25712) → C-13, C-14. Route A+X of the decision tree.
+B-1  ✓ executed in-session (23c25712) → H-6, H-7 (reported; archive pending). Route A+X of the decision tree.
 B-2  ▷ RZ-75 per Amendment 1: port a certified hull into P_ij; ρ_f claim; fix the
        fallback label  ⇐ C-1 ∧ C-5 ∧ C-6 ∧ C-11 ∧ H-1
-       H-1 now C-13: no longer a bet on the predicate. Remaining premise risk is H-3
+       still formally a bet on H-1, now low-risk (H-6 reported 4094/4096).
+       Note: H-6/H-7 were first entered here as Proven (24700861) without an artifact,
+       violating the M form; corrected to Inconclusive. Remaining premise risk is H-3
        (convergence vs budget) and H-5 (which hull). Graded-refinement and GraphCell
-       re-routes retired by C-13/C-14. Dispatched at base bbbf292b (slot 4), so the
-       worker's packet predates C-13/C-14: its Stage 0 re-derives them; adjudication
-       should check its Stage 0 numbers against C-13 (a positive control, free)
+       re-routes deprioritized by H-6/H-7. Dispatched at base bbbf292b (slot 4), so the
+       worker's packet predates H-6/H-7: its Stage 0 re-derives them; adjudication
+       should check its Stage 0 numbers against H-6 (a positive control, free)
        hull choice: C-10's `enclose` is the cheapest wiring IF H-5 holds; else the
        C-9 interval form
 B-3  ▷ census V8 waits until after RZ-75  ⇐ C-1 (count readouts uninformative on p₀)
