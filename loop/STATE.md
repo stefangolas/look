@@ -2,6 +2,17 @@
 
 ## CLAIM REGISTER (load-bearing claims only; notation and rules: ORCHESTRATOR.md "Program epistemics: K1 applied to the loop"). Updated 2026-10-25 late, HEAD c807a6b4 (M1/M2 probe 23c25712 folded in).
 
+**STALENESS NOTICE (2026-10-26, rule 8): C-3, C-4, C-5, C-6, C-7 and
+C-10 cite arrangement.rs / carrier_bspline.rs at 16bb12b5; RZ-75
+changed both files (merge 7bce4dbc). Those claims drop to
+Inconclusive(stale) until re-read. Substance guidance: C-6 (the
+natural-interval-extension predicate) is also SUPERSEDED in substance
+- the drive now uses the sub-net hull (C-13); C-10 (the existing
+RationalPatch::enclose) needs a fresh read before anyone cites it;
+C-3/C-4/C-5 described the pre-fix drive walk and matter only as
+history. C-2/C-8 carry M_ARTIFACT format warnings (cosmetic lint
+debt; the artifacts are the committed RESULTs).**
+
 Objects: p₀ = the recorded smallest real mono pair (leaf 0 face 1256 / leaf
 1 face 7; cubic x linear rational, knots [0,1]; coordinate_scale ~676).
 cell₀ = `[0, 0.9999999] x [0,1]^3`. slab = {u >= 0.9999999}. B = drive
