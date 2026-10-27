@@ -496,9 +496,14 @@ anchor confirm run in flight (WMI pid 17684). Register entries:
   RZ-75 adjudication is CLOSED. Re-route if H-8 falls: re-open the
   predicate.
 
-**NEXT: (1) the confirm run green -> commit the amendment; (2) census
-V8 (rho_f, never leaf share); (3) TT-6.1 re-run multi-face on Complete
-covers; (4) R3-split wiring - R4-R9 light up; (5) mono end-to-end.**
+**NEXT: (1) census V8 - LAUNCHED 2026-10-26 (WMI pid 2008): the
+124-pair staged sweep at budget 256 under the fixed predicate
+(H-9's falsifier; budget 16 read rho_f 0.751); note the checked
+8192 partition in the B-2 anchor run ALREADY printed
+rho_f = 1.9131e-12 from the checked partition, matching the drive
+exactly - H-8 is half-discharged, its 65536 leg booked as the
+overnight-class run; (2) TT-6.1 re-run multi-face on Complete covers;
+(3) R3-split wiring - R4-R9 light up; (4) mono end-to-end.**
 
 **HANDOFF 2026-10-24 (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
