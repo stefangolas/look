@@ -936,6 +936,27 @@ pub struct BlendFacts {
     pub max_profile_width: f64,
 }
 
+/// The inter-member evidence state of a `Compound`/group row (RZ-76). The
+/// minimal SolidSet representation makes no separation claim across members:
+/// the state is deliberately the typed, NAMED gap `unresolved` so no consumer
+/// can mistake the absence of a refusal for a separation proof. The separation
+/// certificate is TT-8's, not this row's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterMemberEvidence {
+    /// No inter-member separation/noninterference certificate exists.
+    Unresolved,
+}
+
+impl InterMemberEvidence {
+    /// The serialized state name the facts row carries.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            InterMemberEvidence::Unresolved => "unresolved",
+        }
+    }
+}
+
 /// The measured facts of a submitted construction tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Facts {
@@ -980,6 +1001,10 @@ pub struct Facts {
     /// child, in script order. `None` for a part top node (and for a boolean
     /// top node); a nested group appears as ONE row carrying its aggregate.
     pub rows: Option<Vec<RowFacts>>,
+    /// RZ-76: the explicit inter-member evidence state of a group with more
+    /// than one member. `Some(Unresolved)` states the named gap (separation is
+    /// TT-8's); `None` for a part, boolean, fillet or single-member row.
+    pub inter_member_evidence: Option<InterMemberEvidence>,
     /// CT-220: the fold-integration stats of this evaluation.
     pub fold: FoldDispatchStats,
     /// CT-100: the global residual scheduler's stats of this evaluation.
@@ -1012,6 +1037,11 @@ pub struct RowFacts {
     /// or fillet child (a nested group appears as ONE row at each level).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<RowFacts>>,
+    /// RZ-76: the child group's explicit inter-member evidence state when it
+    /// has more than one member; omitted for a part, boolean, fillet or
+    /// single-member child.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inter_member_evidence: Option<InterMemberEvidence>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1771,6 +1801,7 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
     collect_boolean_events(root, &mut boolean_events)?;
     let blend = top_blend(root)?;
     let (label, color, rows) = top_metadata(root)?;
+    let inter_member_evidence = inter_member_evidence(root);
     // CT-220: the fold stats of this evaluation are captured into the record so
     // a later content-identical evaluation returns them bit-for-bit.
     let fold = fold_stats();
@@ -1791,10 +1822,26 @@ fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
         label,
         color,
         rows,
+        inter_member_evidence,
         fold,
         scheduler,
         hierarchy,
     })
+}
+
+/// RZ-76: the explicit inter-member state of a group row with more than one
+/// member. A group with zero or one member has no inter-member relation, and
+/// every non-group node has none either; both answer `None`. The state is
+/// never inferred from geometry: it is the named, deliberate gap.
+fn inter_member_evidence(root: &TreeNode) -> Option<InterMemberEvidence> {
+    match root {
+        TreeNode::Group { group, .. } if group.len() > 1 => Some(InterMemberEvidence::Unresolved),
+        TreeNode::Group { .. }
+        | TreeNode::Part { .. }
+        | TreeNode::Boolean { .. }
+        | TreeNode::Fillet { .. }
+        | TreeNode::SkipMarker { .. } => None,
+    }
 }
 
 /// The certified blend fact of a single fillet top node (AUTHOR-EXT-FILLET-HALO):
@@ -1940,6 +1987,7 @@ fn child_row_facts(node: &TreeNode) -> Result<RowFacts, Refusal> {
         volume,
         bbox: [min, max],
         rows,
+        inter_member_evidence: inter_member_evidence(node),
     })
 }
 
@@ -6538,6 +6586,11 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
             if let Some(rows) = &facts.rows {
                 value["rows"] = serde_json::json!(rows);
             }
+            // RZ-76: the named inter-member gap is emitted explicitly on a
+            // multi-member group row; it is never left implicit.
+            if let Some(evidence) = facts.inter_member_evidence {
+                value["inter_member_evidence"] = serde_json::json!(evidence);
+            }
             if !facts.boolean_events.is_empty()
                 && let Some(map) = value.as_object_mut()
             {
@@ -6972,6 +7025,68 @@ mod tests {
         // y, cylinder 1130..1900 and sphere 1782..2018 in z).
         assert_eq!(facts.bbox[0], [155.0, -172.0, 1130.0]);
         assert_eq!(facts.bbox[1], [642.0, 172.0, 2018.0]);
+        assert_eq!(
+            facts.inter_member_evidence,
+            Some(InterMemberEvidence::Unresolved),
+            "a multi-member group names the inter-member gap (I3)"
+        );
+    }
+
+    /// I3: the named inter-member gap is explicit in the facts row. A
+    /// multi-member group carries `unresolved`; a single-member group has no
+    /// inter-member relation and omits the field. The emitted JSON state is
+    /// the literal `"unresolved"`, never an implicit absence.
+    #[test]
+    fn group_facts_name_the_unresolved_inter_member_gap() {
+        let box_row = |x: f64| {
+            part(
+                SolidSpec::Box {
+                    length: 1.0,
+                    width: 1.0,
+                    height: 1.0,
+                },
+                x,
+                0.0,
+                0.0,
+            )
+        };
+        let two = TreeNode::Group {
+            group: vec![box_row(0.0), box_row(2.0)],
+            label: None,
+            color: None,
+        };
+        let facts = tree_facts(&two).expect("two analytic boxes measure");
+        assert_eq!(
+            facts.inter_member_evidence,
+            Some(InterMemberEvidence::Unresolved)
+        );
+        assert_eq!(
+            facts
+                .rows
+                .as_ref()
+                .expect("a group carries row facts")
+                .len(),
+            2
+        );
+        assert_eq!(
+            serde_json::json!(facts.inter_member_evidence.expect("the gap is named")),
+            serde_json::json!("unresolved")
+        );
+
+        let one = TreeNode::Group {
+            group: vec![box_row(0.0)],
+            label: None,
+            color: None,
+        };
+        let single = tree_facts(&one).expect("the single-member group measures");
+        assert_eq!(
+            single.inter_member_evidence, None,
+            "a single-member group has no inter-member relation"
+        );
+        assert_eq!(
+            single.rows.as_ref().expect("the group carries a row")[0].inter_member_evidence,
+            None
+        );
     }
 
     #[test]
