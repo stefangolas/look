@@ -489,9 +489,12 @@ anchor confirm run in flight (WMI pid 17684). Register entries:
   Falsifier: census V8 at B=65536 reading rho_f and the band measure.
 - H-9 ? the sweep's rho_f 0.751 at budget 16 collapses under real
   budgets. Falsifier: the V8 sweep at the V8 budget.
-- B-2 (executed) anchor amendments for cause: 3388 -> 6673, 82 -> 968,
-  the excised-arc pin -> the certified-arc assertion; reasons recorded
-  in the test comments. Re-route if H-8 falls: re-open the predicate.
+- B-2 (executed, CONFIRMED GREEN 2026-10-26, c87cd3d3): anchor
+  amendments for cause verified at merged HEAD - the amended anchor
+  test passes 1/1 in 1980s (exclude 6673, TypedU 968, rho_f
+  1.9131e-12, all five stages accept, certified_face_count=2). The
+  RZ-75 adjudication is CLOSED. Re-route if H-8 falls: re-open the
+  predicate.
 
 **NEXT: (1) the confirm run green -> commit the amendment; (2) census
 V8 (rho_f, never leaf share); (3) TT-6.1 re-run multi-face on Complete
