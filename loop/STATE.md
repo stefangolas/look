@@ -487,8 +487,13 @@ anchor confirm run in flight (WMI pid 17684). Register entries:
 - H-8 ? the thin band shrinks with budget (drive rho_f 1.9e-12 at
   8192; checked-census wall 1626s fired the pre-registered STOP).
   Falsifier: census V8 at B=65536 reading rho_f and the band measure.
-- H-9 ? the sweep's rho_f 0.751 at budget 16 collapses under real
-  budgets. Falsifier: the V8 sweep at the V8 budget.
+- H-9 Proven M[census V8 (2026-10-26, two bit-identical passes, 121s):
+  the 124-pair sweep at budget 256 under the fixed predicate reads
+  exclude_accepts 54,700 / 0 rejects, typed_u_share 0.1514, rho_f
+  0.0919 (was 1.0 pre-fix, 0.751 at budget 16). Same cause as p0,
+  same collapse. Residual: 30 dense-graph pairs skipped typed (the
+  pre-registered skip); the budget ladder continues at V8's 65536
+  leg and in TT-6.1.
 - B-2 (executed, CONFIRMED GREEN 2026-10-26, c87cd3d3): anchor
   amendments for cause verified at merged HEAD - the amended anchor
   test passes 1/1 in 1980s (exclude 6673, TypedU 968, rho_f
