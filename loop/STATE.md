@@ -501,6 +501,26 @@ anchor confirm run in flight (WMI pid 17684). Register entries:
   RZ-75 adjudication is CLOSED. Re-route if H-8 falls: re-open the
   predicate.
 
+**PZ-74 (the reuse survey) ADJUDICATED ACCEPTED + TT-6B DISPATCHED
+(2026-10-26).** PZ-74 (77 findings/96 anchors, merge e670597e): the
+construction list was STALE - realize_nary already chains R2-R6 (spot-
+checked nary.rs:2872), the R3 seam is connected, and THE ONE REAL
+BLOCKER is TT-6.1 completeness (no clipped geometry -> zero regular
+leaves -> R3 incomplete_cover). 42 landed-or-adapter findings, 6
+missing, 13 dark-revive (tranche-attributed), 16 E4 traps, O3 lines
+held. **TT-6B authored on the PZ-74 map, linted clean, DISPATCHED
+(slot 10, pid 2484, base 7da72a73): the per-pair budget ladder
+(256->8192 adaptive), the multi-pair merge into one global
+IntersectionCover (checker-visible meet), the RegularLeaf producer
+(certified DCEL face -> trim loop, provenance-checked positive
+control), and the E2E feed - observable: nary_split produces
+Fragments on the real pair or itemizes the honest excised residual.**
+H-9 Proven (V8: the sweep at budget 256 reads rho_f 0.0919,
+54700/54700 witnesses, 0 rejects). H-8 half-discharged (the checked
+8192 partition matched the drive exactly); the 65536 leg remains
+booked. NEXT: adjudicate TT-6B; then R4-R6 bring-up is adaptation on
+landed bodies; the 4-7 packet estimate compressed to ~2-4.
+
 **NEXT: (1) census V8 - LAUNCHED 2026-10-26 (WMI pid 2008): the
 124-pair staged sweep at budget 256 under the fixed predicate
 (H-9's falsifier; budget 16 read rho_f 0.751); note the checked
