@@ -2,16 +2,6 @@
 
 ## CLAIM REGISTER (load-bearing claims only; notation and rules: ORCHESTRATOR.md "Program epistemics: K1 applied to the loop"). Updated 2026-10-25 late, HEAD c807a6b4 (M1/M2 probe 23c25712 folded in).
 
-**STALENESS NOTICE (2026-10-26, rule 8): C-3, C-4, C-5, C-6, C-7 and
-C-10 cite arrangement.rs / carrier_bspline.rs at 16bb12b5; RZ-75
-changed both files (merge 7bce4dbc). Those claims drop to
-Inconclusive(stale) until re-read. Substance guidance: C-6 (the
-natural-interval-extension predicate) is also SUPERSEDED in substance
-- the drive now uses the sub-net hull (C-13); C-10 (the existing
-RationalPatch::enclose) needs a fresh read before anyone cites it;
-C-3/C-4/C-5 described the pre-fix drive walk and matter only as
-history. C-2/C-8 carry M_ARTIFACT format warnings (cosmetic lint
-debt; the artifacts are the committed RESULTs).**
 
 Objects: p₀ = the recorded smallest real mono pair (leaf 0 face 1256 / leaf
 1 face 7; cubic x linear rational, knots [0,1]; coordinate_scale ~676).
@@ -57,6 +47,28 @@ C-11 ⊢ the build spec requires Bernstein-HULL exclusion and lists "range hull"
 C-12 ⊢ TT-6 landed (machinery accepted); real face filed at row 5 (whole-domain hole,
        ρ_f = 0.99999999856); restricted first theorem NOT claimed
        Proven  M[loop/results/TT-6.json; merge 3f346405, bookkeeping 16bb12b5]
+C-13  ⊢ rho_f(p0; B=8192, P=sub-net-hull) = 1.9131e-12 (1592 drive residue
+       cells, measure 1.91e-12); was 0.99999999856 under P=interval_jet;
+       bernstein_exclusions 0 -> 6670
+       Proven  M[loop/results/RZ-75.json; the recorded-pair census re-run; 5a993f57]
+C-14  ⊢ the 124-pair staged sweep under the fixed predicate: exclude_accepts
+       1522 -> 26483, typed_u 46170 -> 8504, rho_f 1.0 -> 0.751 at budget 16
+       Proven  M[loop/results/RZ-75.json sweep; two bit-identical passes; 5a993f57]
+C-15  ⊢ D5a: all six Graph boxes have u in [0.9999999, 1]; the certified
+       root sits at u = 0.9999999 - cell #0's interior is curve-free
+       Proven  M[loop/results/RZ-75.json Stage 0; the chain; 5a993f57]
+C-16  ⊢ a Compound tree realizes as N independent certified members; each
+       member Realized is bit-identical to its standalone realization;
+       track_rod_left is past R0 - its real frontier is R2-contact
+       Proven  M[loop/results/RZ-76.json; the lib suite 195/0 at merged HEAD; a7492642]
+C-17  ⊢ the five-stage A3.3 checker accepts the real face's arrangement
+       with holes; certified_face_count = 2; the Graph arc carries an A3.2
+       immersion certificate (excised_arcs = 0) post-RZ-75
+       Proven  M[truck123d/src/realize/leaf/loft.rs; c87cd3d3]
+C-18  ⊢ the pre-fix real-face accept was row 5 (whole-domain hole,
+       certified_face_count = 0) - predicted by the soundness audit before
+       the worker RESULT landed
+       Proven  M[loop/results/TT-6.json; 35386f08]
 ```
 
 **Refuted (Disproven)** — reopening conditions stated
@@ -72,6 +84,10 @@ D-3  ✗ "the drive never visited cell₀" (this session's first reading)
        Disproven  by C-3
 D-4  ✗ "TT-5's frontier is near-coincidence" (TT-5 worker; adopted 2026-10-24)
        Disproven  by D-2 + C-1 (the measure is cell₀; K1.3: 0 exclusions licenses no geometric claim)
+D-5  ✗ the RZ-73 certified_residual PRODUCT form is sound on 4D cells with
+       independent (u,v)/(s,t) boxes
+       Disproven  M[loop/results/RZ-75.json; witness cell with a certified
+       root: claimed F_x <= -0.045 where F_x ~ 0; 5a993f57]
 ```
 
 **Open (Inconclusive) — each with its falsifier**
@@ -108,6 +124,13 @@ H-5  ? RationalPatch::enclose (C-10) is certified under GO-5 (rounding inside sp
        split_v is bounded by its final 1-ulp widening)
        Inconclusive(not audited); falsifier: R audit of split_u/split_v rounding, or
        M: compare against the C-9 interval hull on a cell set
+H-8  ? the thin band shrinks with budget (drive 1.9e-12 at 8192)
+       Inconclusive(the 65536 checked leg unrun); falsifier: census V8 at
+       B=65536 reading rho_f and the band measure
+H-9  ? track_rod's members ride the trace line (their pair set reads like
+       mono's once measured)
+       Inconclusive(the members' pair census unrun); falsifier: the
+       track_rod member pair census at the V8 budget
 ```
 
 **Decisions**
@@ -127,30 +150,24 @@ B-2  ▷ RZ-75 per Amendment 1: port a certified hull into P_ij; ρ_f claim; fix
        C-9 interval form
 B-3  ▷ census V8 waits until after RZ-75  ⇐ C-1 (count readouts uninformative on p₀)
 B-4  ▷ RZ-74 (R0-CSE) independent of this line; dispatchable  ⇐ R[loop/packets/RZ-74.md write_allow]
+B-5  ▷ the TT-6 anchor amendments executed (exclude 3388->6673, TypedU
+       82->968, the excised-arc pin -> the certified-arc assertion)
+       ⇐ H-8; bet: the band stays thin; re-route: re-open the predicate
+       if it grows
+       ✓ executed  M[the amended anchor test 1/1 in 1980s; c87cd3d3]
 ```
 
-**ROADMAP SOUNDNESS AUDIT + RZ-75 AMENDMENT 1 (2026-10-25 evening, main
-session, owner-requested). Read before adjudicating TT-6 or dispatching
-RZ-75.** No source edits; read-only audit of the code, RZ-72/73 and TT-5
-results, and TT-6's live journal.
 
-1. **rho_f = 1.0 is ONE cell.** Measured from RZ-73-RESIDUE.json by 4D
-   measure, not count: residue #0 = `[0, 0.9999999] x [0,1]^3`, measure
-   0.9999999; the other 81 cells total ~1e-7 and all lie in the slab
-   u in [0.9999999, 1]. Every count-based read so far (82 TypedU, "81/82
-   regular-but-unexcluded", 2.36% leaf share) describes ~1e-7 of the
-   domain. RZ-73's classification is correct for those 81 cells and
-   irrelevant to the wall.
-2. **Cell #0's "boundary" label is an instrument artifact.** The drive
-   DID visit it (TT-5 @8192: cells_evaluated 16457 = 2x8192 + 73 initial
-   pieces; cells_subdivided 8192 — budget fully spent; cell #0 is one of
-   the 73, sorted first, fair FIFO). `partition_pair` carves TypedU only
-   by Exclude/Graph leaves, never by drive residues, so ~4.9k terminal
-   drive cells inside cell #0 coalesce into one uncarved partition cell;
-   `census_pair` (arrangement.rs ~3074-3086) finds no single drive
-   residue covering it and falls back to `Boundary`. (I first read the
-   label as "the drive never visited cell #0" — REFUTED by this audit
-   before it reached a packet; recorded per the fifth-correction
+Staleness notice (2026-10-26, rule 8): C-3, C-4, C-5, C-6, C-7 and
+  C-10 cite arrangement.rs / carrier_bspline.rs at 16bb12b5; RZ-75
+  changed both files (merge 7bce4dbc). Those claims drop to
+  Inconclusive(stale) until re-read. Substance guidance: C-6 (the
+  natural-interval-extension predicate) is also SUPERSEDED in substance
+  - the drive now uses the sub-net hull (C-13); C-10 (the existing
+  RationalPatch::enclose) needs a fresh read before anyone cites it;
+  C-3/C-4/C-5 described the pre-fix drive walk and matter only as
+  history. C-2/C-8 carry M_ARTIFACT format warnings (cosmetic lint
+  debt; the artifacts are the committed RESULTs).
    discipline.)
 3. **The actual blocker is the predicate.** bernstein_exclusions = 0 of
    16457 evaluations; all 3388 exclusions are Krawczyk and all lie in the
@@ -221,22 +238,6 @@ results, and TT-6's live journal.
    `right.right()` with itself (no-op tie-break). Disk at 4.0 GB free at
    audit time — below the janitor floor; free space before RZ-75's build.
 
-**Distance, honestly:** the pair-level wall is one predicate + possibly
-one producer, not open mathematics. One real pair at rho_f ~ 0: ~1-2
-packet cycles under D5a, ~3-4 under D5b. The sweep's cost on the real
-domain is UNMEASURED (TT-5's 154-pair sweep tripped its 5x STOP while
-effectively excluding only slivers; 124-pair sweep: 46,170 TypedU
-partition leaves, rho_f = 1.0). Then multi-face, R4-R9 (never exercised
-on real data), mono end to end; hypercar (1494 crossed faces),
-engine_cover (RZ-74), track_rod (TT-8, owner-gated) after.
-
-**NEXT (in order) — SUPERSEDED by the decision tree below: do the
-in-session M1/M2 probe BEFORE RZ-75 dispatches.** (1) let TT-6 finish;
-adjudicate at the whole-domain-hole row; (2) free disk; (3) M1 + M2
-in-session; (4) RZ-75 dispatches on the branch the probe selects; (5)
-census V8 only after RZ-75, reading rho_f, never leaf share.
-
-### THE MEASURE-WALL DECISION TREE (for packet authoring; 2026-10-25)
 
 Scope: the recorded smallest real pair (mono, leaf 0 face 1256 / leaf 1
 face 7; cubic x linear rational patches, knots [0,1]; coordinate_scale
