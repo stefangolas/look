@@ -130,3 +130,24 @@ and report; do not silently narrow the ladder.
 - RESULT.json at the worktree root quoting the ladder per-pair
   summary, the merged verdict, and R3's verdict; no file outside
   write_allow touched.
+
+## Adjudication addendum (2026-10-27, orchestrator — the K1 claims discipline applied to grading; the worker's contract is unchanged)
+
+- **Expected counter ranges (binding):** exclude_accepts ==
+  exclude_cells_generated and exclude_rejects == 0 over every census
+  run (0 rejects is the soundness invariant, not a surprise);
+  bernstein_exclusions > 0 on rank-definite residue cells at ladder
+  budgets; a counter outside its range over >1k evaluations is
+  *instrument suspect* — a pre-registered STOP, never a geometric
+  reading (rule K1.3).
+- **Positive control (binding):** the RegularLeaf producer's
+  provenance check must DECIDE — it accepts the checker-accepted
+  DCEL faces and REFUSES a fabricated loop (watch it fail first).
+  Sound-but-useless fails the packet.
+- **RESULT form:** observations vs hypotheses separated; observations
+  enter the register as C-claims (M/R certificates), hypotheses as
+  H-claims with falsifiers; worker prose is never copied as fact
+  (rule K1.5).
+- **Claim metric:** per-pair rho_f and the merged cover's tier,
+  instrument-relative ("at B=<budget> under P=sub-net-hull"), never
+  bare leaf share (rule K1.4).
