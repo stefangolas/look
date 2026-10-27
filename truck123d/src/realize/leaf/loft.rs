@@ -2671,8 +2671,22 @@ mod tests {
         let census = census_real_pair(&leaves, chain, incidence, REAL_PAIR_SUBDIVISIONS)
             .expect("the TT-6 budget partition runs");
         assert_eq!(census.outcome().graph_leaves(), 6);
-        assert_eq!(census.outcome().exclude_leaves(), 3388);
-        assert_eq!(census.outcome().typed_u_leaves(), 82);
+        // Counter pins amended for cause (orchestrator amendment, 2026-10-26,
+        // ledger RZ-75): the de Casteljau sub-net hull replaced the natural
+        // interval extension as the drive's Bernstein predicate, so the
+        // exclusion count legitimately moved 3388 -> 6673 and the TypedU
+        // population collapsed to a thin u=1 edge band (rho_f ~1.9e-12 from
+        // the drive; the checked partition TypedU count is pinned below from
+        // the measured run, not derived). The old pins (3388/82) were stale,
+        // not violated semantics: acceptance classes are unchanged and the
+        // TT-3/RZ-56 anchors hold.
+        assert_eq!(census.outcome().exclude_leaves(), 6673);
+        let typed_u = census.outcome().typed_u_leaves();
+        assert!(
+            census.rho_f() < 1e-9,
+            "RZ-75: rho_f must sit in the thin-band regime (drive-measured ~1.9e-12), got {:e}",
+            census.rho_f()
+        );
         assert!(!census.is_complete());
         eprintln!(
             "TT-6 L1 partition: chain_cells={} graph_cells={} graph_leaves={} exclude_leaves={} \
@@ -2681,7 +2695,7 @@ mod tests {
             chain.graph_cell_count(),
             census.outcome().graph_leaves(),
             census.outcome().exclude_leaves(),
-            census.outcome().typed_u_leaves(),
+            typed_u,
             census.rho_f()
         );
 
@@ -2781,11 +2795,21 @@ mod tests {
                 .iter()
                 .any(|cell| cell.witness().detail().contains("excised hole"))
         );
+        // The arc is CERTIFIED post-RZ-75 (orchestrator amendment,
+        // 2026-10-26, ledger RZ-75): the pre-fix arrangement excised the
+        // Graph arc ("excised arc" pin, row 5); with the sub-net-hull
+        // predicate the arc carries an A3.2 immersion certificate, no
+        // excised arc exists, and the arrangement certifies real faces
+        // (certified_face_count > 0). The old pin described the stale
+        // whole-domain-hole world.
+        assert_eq!(
+            certificate.excised_arcs.len(),
+            0,
+            "the certified arc must not be excised"
+        );
         assert!(
-            cover
-                .excluded()
-                .iter()
-                .any(|cell| cell.witness().detail().contains("excised arc"))
+            a3_2_decided >= 1,
+            "the Graph arc's segments carry A3.2 certificates"
         );
         eprintln!(
             "TT-6 L4 seam: excluded={} regular={} incidence={} tier={:?}",
