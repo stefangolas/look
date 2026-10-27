@@ -1,819 +1,2810 @@
 {
   "schema": "work-survey.v1",
-  "packet": "GO-3",
+  "packet": "PZ-74",
   "class": "survey",
-  "title": "Contraction-form survey across the 11 Krawczyk sites (TQ15 applied)",
-  "base": "55be62d9",
-  "branch": "packet/GO-3",
-  "generated": "2026-10-24T00:00:00Z",
-  "candidate_source": "docs/KERNEL_PARSIMONY_BUILD_SPEC.md section 4.2 table (24 functions, 15 files; 11 table rows)",
-  "question": "Contraction-form survey across all 11 Krawczyk sites (matrix, not Hadamard) before any site's output feeds a new certificate.",
-  "method": "Read the operator body at every anchored file:line. Classify the contraction term as the matrix product (I - Y*J)[r][c] = delta(r,c) - sum_k y[r][k]*j[k][c], the elementwise/Hadamard form delta(r,c) - y[r][c]*j[r][c], another form, or none. Then trace each site's callers into the current production path (truck123d door/boolean surface, the atlas tracer/census, and the truck-shapeops boolean carrier) versus tests/oracle-only code. No source file was edited.",
-  "summary": {
-    "operator_sites_surveyed": 11,
-    "rows_with_matrix_product": 8,
-    "rows_with_hadamard_product": 0,
-    "rows_with_no_contraction": 3,
-    "dispositions": {
-      "compliant": 5,
-      "client": 3,
-      "oracle-only": 3,
-      "needs-matrix-form": 0
-    },
-    "production_feeding_sites": [1, 3, 6, 7, 8, 10],
-    "production_feeding_sites_compliant": true,
-    "needs_fix_packets": [],
-    "low_confidence_rows": []
-  },
-  "rows": [
+  "title": "The reuse survey: mapping the construction tail onto the existing substrate",
+  "base": "127beeb9",
+  "branch": "packet/PZ-74",
+  "generated": "2026-10-27T00:00:00Z",
+  "candidate_source": "docs/KERNEL_PARSIMONY_BUILD_SPEC.md sections 4.1-4.9 and 6 (T3/T5); docs/CENSUS_RUNTIME_RECOVERY_SPEC.md section 8; loop/assembly/realize.yaml; the landed truck-shapeops n-ary path; the truck-certified dark modules (tangency/, construct/, kernel/, ssi*).",
+  "question": "For each of the six construction-tail stages (TT-6.1 multi-face certificates, R3-WIRE, R4, R5, R6, R7-R9), what already exists before anyone writes it: landed and consumable, dark but serving, genuinely missing, or an E4/E2 trap?",
+  "method": "Read the bodies at every anchored file:line, not names or doc comments. Trace each candidate from its definition to its callers (or to the absence of callers) in truck123d's realize path and the truck-shapeops n-ary path, then cross-reference the parsimony section 4 rows and section 4.9 plan cross-reference for the dark truck-certified modules. No source file was edited; write_allow is empty. Rows are grouped by stage; a row may name several anchors when one finding spans a producer and its consumer.",
+  "stages": [
     {
-      "site": 1,
-      "id": "evidence-generic-krawczyk",
-      "table_row": "reference generic",
-      "symbols": [
+      "id": "TT-6.1",
+      "question": "Multi-face certificates: per-pair partition + cover + A3.3 planar arrangement + five-stage checker + budget ladder, on real Complete covers.",
+      "rows": [
         {
-          "file": "vendor/truck/truck-evidence/src/num/krawczyk.rs",
-          "line": 86,
-          "symbol": "krawczyk<const N: usize>",
-          "role": "operator"
+          "id": "TT6-01",
+          "stage": "TT-6.1",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+          "line": 88,
+          "symbol": "census_real_pair",
+          "signature": "pub fn census_real_pair(leaves: &[LeafSolid], chain: &CertifiedTraceChain, pair: FaceIncidencePair, subdivisions: u32) -> Result<PairCensus, FaceArrangementRefusal>",
+          "what_it_does": "Runs the landed Stage-A1 exclusion drive and A2 partition over one certified face pair at the requested subdivision budget and returns the exact 4D PairCensus.",
+          "serves": "TT-6.1",
+          "adaptation": "thin adapter",
+          "confidence": "high",
+          "notes": "This is the already-landed single-pair front half of TT-6.1. Multi-face needs a driver that iterates the cover's face_incidence pairs and calls this per pair; the body itself is pair-local and needs no change."
         },
         {
-          "file": "vendor/truck/truck-evidence/src/num/krawczyk.rs",
-          "line": 166,
-          "symbol": "k_image",
-          "role": "contraction computation"
-        }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "K(Q) = m - Y*F(m) + (I - Y*J(Q))*(Q - m); k_image builds d[r][c] = delta(r,c) - sum_k y[r][k]*j[k][c] (row-major matrix product), then d[r][c]*(q[c]-m[c]) summed over c. No elementwise/Hadamard term.",
-      "arithmetic": "inari (directed rounding)",
-      "search": "bisection stack under Budget",
-      "feeds_production_certificate": true,
-      "production_consumers": [
-        "vendor/truck/truck-shapeops/src/boolean/assemble.rs:39 imports truck_evidence::contact and drives the production boolean contact assembly",
-        "vendor/truck/truck-evidence/src/contact/mod.rs:1743 gff::cover_branch and :1785 singular::singular_events (both instantiate num::krawczyk)",
-        "vendor/truck/truck-evidence/src/contact/gff.rs:48, contact/implicit2d.rs:66, contact/singular.rs:60, fid/rep.rs:69, fid/one_sheet.rs:46 (instantiate the generic operator)"
-      ],
-      "oracle_only": false,
-      "disposition": "compliant",
-      "confidence": "high",
-      "evidence": [
-        {
-          "file": "vendor/truck/truck-evidence/src/num/krawczyk.rs",
-          "line": 158,
-          "symbol": "k_image document",
-          "anchor": "The Krawczyk image",
-          "claim": "The documented operator is the matrix form."
+          "id": "TT6-02",
+          "stage": "TT-6.1",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+          "line": 532,
+          "symbol": "build_from_census",
+          "signature": "pub fn build_from_census(census: &PairCensus, chain: &CertifiedTraceChain, incidence: FaceIncidencePair) -> Result<FaceArrangementCertificate, FaceArrangementRefusal>",
+          "what_it_does": "Projects the certifiable Graph cells to arc drafts, projects TypedU leaves to holes with their landed residue causes, and assembles the certified planar arrangement certificate for one pair.",
+          "serves": "TT-6.1",
+          "adaptation": "thin adapter",
+          "confidence": "high",
+          "notes": "Single-pair signature; the per-pair driver is the missing piece. The function already produces the exact object the five-stage checker consumes."
         },
         {
-          "file": "vendor/truck/truck-evidence/src/num/krawczyk.rs",
-          "line": 184,
-          "symbol": "(I - Y*J)[r][c]",
-          "anchor": "(I - Y*J)[r][c] = delta(r,c) - sum_k y[r][k] * j[k][c]",
-          "claim": "The implementation sums over k (matrix product), not over the matching index only (Hadamard)."
+          "id": "TT6-03",
+          "stage": "TT-6.1",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+          "line": 677,
+          "symbol": "assemble",
+          "signature": "pub fn assemble(input: ArrangementInput) -> Result<FaceArrangementCertificate, FaceArrangementRefusal>",
+          "what_it_does": "Builds the planar DCEL, crossing certificates, A3.2 injectivity/fold certificates, excised arcs and holes from projected cover rows, independently of how the rows were produced.",
+          "serves": "TT-6.1",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "This is the reusable producer core; it is not tied to the mono test pair."
         },
         {
-          "file": "vendor/truck/truck-evidence/src/num/krawczyk.rs",
-          "line": 162,
-          "symbol": "BG-NUM-003-CONTRACT note",
-          "anchor": "BG-NUM-003-CONTRACT: the original spec wrote",
-          "claim": "The historical Hadamard defect is explicitly recorded as fixed in this reference implementation."
+          "id": "TT6-04",
+          "stage": "TT-6.1",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/cert_check.rs",
+          "line": 1687,
+          "symbol": "check_face_arrangement",
+          "signature": "pub fn check_face_arrangement(certificate: &FaceArrangementCertificate) -> ArrangementVerdict",
+          "what_it_does": "Runs the independent five-stage A3.3 checker (partition-bijection, disjointness, DCEL, sign-flip, unresolved) and returns one accept/refuse verdict with itemized refusals.",
+          "serves": "TT-6.1",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The packet's 'five-stage checker per pair' already exists and is independent of the producer."
         },
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/assemble.rs",
-          "line": 39,
-          "symbol": "contact import",
-          "anchor": "use truck_evidence::contact::{contact, face_stratum, BoundedStratum, ContactLocus};",
-          "claim": "The production boolean assembly is a consumer of the contact path that instantiates this operator."
-        }
-      ],
-      "notes": "This is the reference generic operator, not an oracle-only copy. Its consumers are the contact/gff/implicit2d/singular families reached from the production boolean assembly. Matrix form, sound."
-    },
-    {
-      "site": 2,
-      "id": "ssi4-one-shot-client",
-      "table_row": "client of the evidence krawczyk",
-      "symbols": [
-        {
-          "file": "vendor/truck/truck-certified/src/construct/bie/ssi4.rs",
-          "line": 1886,
-          "symbol": "one_shot_krawczyk",
-          "role": "client"
-        }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "No local contraction algebra: one_shot_krawczyk wraps the caller's KrawczykSystem in FixedPreconditioner when a Y is supplied, then calls truck_evidence::num::krawczyk (row 1) with a zero-subdivision local budget. The contraction is therefore the row-1 matrix product (I - Y*J), inherited.",
-      "arithmetic": "inari (inherited from the evidence operator)",
-      "search": "one-shot only (zero-subdivision local Budget; the caller's retry ladder owns bisection)",
-      "feeds_production_certificate": false,
-      "production_consumers": [],
-      "oracle_only": false,
-      "disposition": "client",
-      "confidence": "medium",
-      "evidence": [
-        {
-          "file": "vendor/truck/truck-certified/src/construct/bie/ssi4.rs",
-          "line": 1895,
-          "symbol": "krawczyk call",
-          "anchor": "krawczyk(&pinned, cell, &mut budget)",
-          "claim": "The client delegates to the row-1 matrix-form operator."
+          "id": "TT6-05",
+          "stage": "TT-6.1",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/arrangement.rs",
+          "line": 3062,
+          "symbol": "census_pair",
+          "signature": "pub fn census_pair<O: ExclusionOracle + ?Sized>(domain: [[f64; 2]; 4], chain: &CertifiedTraceChain, oracle: &O, budget: &mut Budget) -> Result<PairCensus, CensusRefusal>",
+          "what_it_does": "Runs the exclusion drive, feeds admitted witnesses to the A2 partition, classifies the TypedU residue by cause, and emits the pair census.",
+          "serves": "TT-6.1",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The 4D partition authority used by census_real_pair; no multi-pair orchestration is present here."
         },
         {
-          "file": "vendor/truck/truck-certified/src/construct/bie/ssi4.rs",
-          "line": 2678,
-          "symbol": "register_restricted_pair_solver",
-          "anchor": "pub fn register_restricted_pair_solver(",
-          "claim": "The only registration entry for this client."
+          "id": "TT6-06",
+          "stage": "TT-6.1",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/arrangement.rs",
+          "line": 2327,
+          "symbol": "partition_pair",
+          "signature": "pub fn partition_pair(domain: [[f64; 2]; 4], chain: &CertifiedTraceChain, exclusions: &[NonzeroWitness]) -> Result<PartitionOutcome, PartitionRefusal>",
+          "what_it_does": "Re-checks every producer exclusion claim before it enters the cover and partitions one face pair's 4D domain into Graph and TypedU leaves.",
+          "serves": "TT-6.1",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "Reusable per-pair partition; it is the A2 half of the A3.3 input."
         },
         {
-          "file": "truck123d/src/binding.rs",
-          "line": 280,
-          "symbol": "register_certified_entries",
-          "anchor": "truck_certified::construct::bie::ssi4::register_restricted_pair_solver()",
-          "claim": "Registration is called from binding::boolean_dispatch."
+          "id": "TT6-07",
+          "stage": "TT-6.1",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/arrangement.rs",
+          "line": 2061,
+          "symbol": "project_chain",
+          "signature": "pub fn project_chain(chain: &CertifiedTraceChain, axes: [usize; 2]) -> Result<ChartProjection, MarchRefusal>",
+          "what_it_does": "Marches each maximal certified chain run into a projected polyline with a certified tube half-width, skipping charts without an enclosure.",
+          "serves": "TT-6.1",
+          "adaptation": "thin adapter",
+          "confidence": "high",
+          "notes": "A landed projection facility that TT-6.1 could use for the 2D arrangement; face_arrangement currently reconstructs its own arc drafts from Graph preimages instead."
         },
         {
-          "file": "truck123d/src/lib.rs",
-          "line": 144,
-          "symbol": "#[pymodule] truck123d",
-          "anchor": "pub fn truck123d(m: &Bound<'_, PyModule>)",
-          "claim": "The pymodule registers bd_facts/bd_stl/bd_glb and the other door entries, not binding_boolean_dispatch, so register_certified_entries never runs from the door path."
+          "id": "TT6-08",
+          "stage": "TT-6.1",
+          "class": "adapter",
+          "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+          "line": 433,
+          "symbol": "emit_intersection_cover",
+          "signature": "pub fn emit_intersection_cover(&self) -> IntersectionCover",
+          "what_it_does": "Emits excluded leaves for every excised hole and arc, carries the pair, and emits zero regular leaves; the tier is Complete only when nothing is excised and no certified face exists.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "This is the semantic gap behind R3's real-row refusal: the certified arrangement has regular faces (certified_face_count = 2 in the TT-6 anchor) but the seam value fabricates none of them, so the cover stays Incomplete by construction (lines 467-472). TT-6.1 must emit the DCEL faces as RegularLeaf clipped geometry, not just the holes."
         },
         {
-          "file": "loop/solver_coverage/fragments/D.json",
-          "line": 4865,
-          "symbol": "unreachable registration record",
-          "anchor": "register_certified_entries (binding.rs:276) is called only from binding::boolean_dispatch, which RG-1 shows is unreachable.",
-          "claim": "The prior coverage audit independently records this client as not production-reachable."
-        }
-      ],
-      "notes": "Structurally a client and therefore inherits the row-1 matrix form. Not production-feeding today (the registration path is unreachable from the pymodule). Confidence medium because production reachability could change if the binding export is registered."
-    },
-    {
-      "site": 3,
-      "id": "kernel-engine-c1",
-      "table_row": "E3 stronger certificate",
-      "symbols": [
-        {
-          "file": "vendor/truck/truck-certified/src/kernel/engine.rs",
-          "line": 249,
-          "symbol": "krawczyk_c1",
-          "role": "operator (n=2)"
+          "id": "TT6-09",
+          "stage": "TT-6.1",
+          "class": "as-is",
+          "file": "truck123d/src/realize/leaf/loft.rs",
+          "line": 2621,
+          "symbol": "the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes",
+          "signature": "#[test] fn the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes()",
+          "what_it_does": "Runs the full single-pair chain R2 -> 8192-budget census -> planar arrangement -> five-stage checker -> R3 seam values on the recorded mono pair and pins the counters twice (L5 determinism).",
+          "serves": "TT-6.1",
+          "adaptation": "thin adapter",
+          "confidence": "high",
+          "notes": "A concrete, green single-pair driver lives only as a #[test]. TT-6.1 is largely lifting this body onto production data and generalizing the pair selection to the cover's face_incidence set."
         },
         {
-          "file": "vendor/truck/truck-certified/src/kernel/engine.rs",
-          "line": 1868,
-          "symbol": "krawczyk_c1_n3",
-          "role": "operator (n=3)"
+          "id": "TT6-10",
+          "stage": "TT-6.1",
+          "class": "missing",
+          "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+          "line": 63,
+          "symbol": "nary_contact",
+          "signature": "pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause>",
+          "what_it_does": "Classifies every authored face once and excludes any face crossed by a certified or unresolved trace because the seam carries no clipped sub-region geometry; the cover is therefore Incomplete exactly on the faces TT-6.1 must certify.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "No multi-pair/global cover assembly exists anywhere in the landed path: the body loops leaves/faces (lines 137-167) but has no per-face-incidence TT-6.1 drive and no merge of per-pair arrangements into one cover. This is the largest genuinely missing piece."
         },
         {
-          "file": "vendor/truck/truck-certified/src/kernel/engine.rs",
-          "line": 2198,
-          "symbol": "krawczyk_c1_n4",
-          "role": "operator (n=4)"
-        }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "K(B) = z - A*r0 + (I - A*J(B))*(B - z). cj = matmul2/3/4(A, J(B)) is the row-major matrix product sum_k A[r][k]*J[k][c]; id_minus is the identity minus that product. The contraction rate is the weighted matrix norm rho = max_i (M*r)_i / r_i with M = mag(I - A*J(B)), r = rad(B) (rho2/rho3/rho4). No Hadamard product.",
-      "arithmetic": "CertifiedInterval (truck-certified formal::exact; RN then +/- 1 ulp)",
-      "search": "one-shot (no subdivision inside the C1 entry)",
-      "feeds_production_certificate": true,
-      "production_consumers": [
-        "truck123d/src/binding.rs:1377 trim_extrude calls truck_certified::kernel::trimclip::trim_clip, whose R9 crossings use krawczyk_c1 (kernel/trimclip.rs:362)",
-        "truck123d/src/bd_bridge/spline_math.rs:144 and truck123d/src/bd_bridge/mesh.rs:749 call binding::trim_extrude_solid for the production SolidSpec::TrimPrism arm",
-        "vendor/truck/truck-certified/src/kernel/tier2.rs:449 uses krawczyk_c1_n4; kernel/claims.rs:1142 consumes tier2 (kernel-internal R3 start set)"
-      ],
-      "oracle_only": false,
-      "disposition": "compliant",
-      "confidence": "high",
-      "evidence": [
-        {
-          "file": "vendor/truck/truck-certified/src/kernel/engine.rs",
-          "line": 170,
-          "symbol": "matmul2",
-          "anchor": "for k in 0..2",
-          "claim": "The contraction matrix is built with the matrix product (sum over k)."
+          "id": "TT6-11",
+          "stage": "TT-6.1",
+          "class": "missing",
+          "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+          "line": 33,
+          "symbol": "REAL_PAIR_SUBDIVISIONS",
+          "signature": "pub const REAL_PAIR_SUBDIVISIONS: u32 = 8_192;",
+          "what_it_does": "Pins the only TT-6 budget in production-shaped code; the driver passes this single value to census_real_pair.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "The packet's budget ladder does not exist: the landed path uses one fixed 8192 budget (loft.rs:2671). STATE's NEXT item names the V8 65536 leg and TT-6.1's ladder, but no code iterates budgets or escalates on a typed residue."
         },
         {
-          "file": "vendor/truck/truck-certified/src/kernel/engine.rs",
-          "line": 212,
-          "symbol": "rho2",
-          "anchor": "let mr = mag",
-          "claim": "The contraction rate is the weighted matrix norm max_i (M*r)_i/r_i, computed from the matrix M."
+          "id": "TT6-12",
+          "stage": "TT-6.1",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/construct/bie/closure.rs",
+          "line": 396,
+          "symbol": "polar_exclusion",
+          "signature": "pub fn polar_exclusion(form: &FForm, region: &WitnessCell, free: usize, budget: &mut Budget) -> Outcome<ExclusionVerdict>",
+          "what_it_does": "Certifies whether a 4D region contains an interior closed interaction loop by running the polar-augmented square system through the landed Krawczyk operator; NoRoot proves exclusion, Unique locates a loop fold.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a DEAD quarantine, gated by the PZ-32 plan review; construct/ is a section 4.8 candidate module)",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-certified/src/construct/bie/closure.rs",
+              "line": 396,
+              "symbol": "polar_exclusion"
+            },
+            {
+              "file": "vendor/truck/truck-certified/src/construct/bie/closure.rs",
+              "line": 674,
+              "symbol": "should_escalate"
+            },
+            {
+              "file": "docs/KERNEL_PARSIMONY_BUILD_SPEC.md",
+              "line": 209,
+              "symbol": "construct/ 8.0k candidate-unreachable row"
+            }
+          ],
+          "notes": "This is the dark completeness layer for interior-loop detection and retry termination. It speaks the BIE FForm/InteractionOutcome vocabulary, not LeafSolid/Contacts, so revival is an E3-equivalent port, not an E0 move. Relevant to TT-6.1's 'nothing survives outside the certified region' burden."
         },
         {
-          "file": "vendor/truck/truck-certified/src/kernel/engine.rs",
-          "line": 319,
-          "symbol": "id_minus construction",
-          "anchor": "let cj = matmul2(&a, &jb);",
-          "claim": "The Krawczyk term is the matrix product A*J, not an elementwise product."
+          "id": "TT6-13",
+          "stage": "TT-6.1",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/tangency/cascade.rs",
+          "line": 703,
+          "symbol": "classify_box",
+          "signature": "pub fn classify_box(system: &SquareSystem3, graph: &CertifiedGraph, minors: &ChartMinorGrids, tsys: &TSystem, b: &Box4, budget: &mut Budget) -> Result<ContactVerdict<QPoly>, TangencyRefusal>",
+          "what_it_does": "Runs the five-way contact classifier (empty/transversal/A1 isolated/A1 node/unresolved) over one certified chart box using the deflated Krawczyk system and exact-zero witnesses.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a; tangency/ is a section 4.8 candidate module)",
+          "notes": "Directly relevant to per-pair singular/tangential classification, but its SquareSystem3/Rank2Chart input is not the CSG LeafSolid/FaceIncidencePair seam. Reviving it is a carrier-level adapter plus proof that its verdicts match R2's Cover tier."
         },
         {
-          "file": "truck123d/src/binding.rs",
-          "line": 1377,
-          "symbol": "trim_clip call",
-          "anchor": "let clipped = trim_clip(&graph, &[trim_loop])",
-          "claim": "The n=2 engine operator is on a production path through the trim-extrude construction."
+          "id": "TT6-14",
+          "stage": "TT-6.1",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/tangency/graph.rs",
+          "line": 123,
+          "symbol": "certify_graph",
+          "signature": "pub fn certify_graph(system: &SquareSystem3, chart: &Rank2Chart, b: Box4) -> Result<CertifiedGraph, TangencyRefusal>",
+          "what_it_does": "Certifies the parametric (H-graph) content of a chart over a box: for every parameter value a unique graph point, with a certified graph enclosure.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a; tangency/ is a section 4.8 candidate module)",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-certified/src/tangency/graph.rs",
+              "line": 123,
+              "symbol": "certify_graph"
+            },
+            {
+              "file": "vendor/truck/truck-certified/src/tangency/chart.rs",
+              "line": 567,
+              "symbol": "find_chart"
+            }
+          ],
+          "notes": "chart.rs's fixed-order 18-chart search plus graph.rs's parametric inclusion are the dormant 'chart + existence/uniqueness' half of S0-S5. Neither consumes the CSG seam types; a revival needs a LeafSolid/QPoly adapter and a checker comparison against the landed trace chain."
         },
         {
-          "file": "truck123d/src/bd_bridge/spline_math.rs",
-          "line": 144,
-          "symbol": "trim_extrude_solid call",
-          "anchor": "crate::python::binding::trim_extrude_solid(",
-          "claim": "The production SolidSpec::TrimPrism arm reaches trim_clip."
-        }
-      ],
-      "notes": "The section 4.2 table marks the engine E3 family DEAD in production; that note is stale at this base. krawczyk_c1 (n=2) is reached from the production trim-extrude path, while n=3/n=4 are reached by the kernel tier2/claims start set and tests. The form is matrix in all three."
-    },
-    {
-      "site": 4,
-      "id": "ssi-krawczyk3-certificate",
-      "table_row": "E4-pending (TQ2)",
-      "symbols": [
-        {
-          "file": "vendor/truck/truck-certified/src/ssi.rs",
-          "line": 1225,
-          "symbol": "krawczyk3_certificate",
-          "role": "operator (3x3 slice)"
+          "id": "TT6-15",
+          "stage": "TT-6.1",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/tangency/tsystem.rs",
+          "line": 82,
+          "symbol": "TSystem::from_deflated",
+          "signature": "pub fn from_deflated(system: &SquareSystem3, chart: &Rank2Chart) -> Result<TSystem, TangencyRefusal>",
+          "what_it_does": "Builds the deflated four-row Krawczyk system T = (G1, G2, M1, M2) over the unit chart, instantiating the landed KrawczykSystem<4>.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a; tangency/ is a section 4.8 candidate module)",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-certified/src/tangency/tsystem.rs",
+              "line": 82,
+              "symbol": "TSystem::from_deflated"
+            },
+            {
+              "file": "vendor/truck/truck-certified/src/tangency/exclude.rs",
+              "line": 224,
+              "symbol": "exclude_five"
+            }
+          ],
+          "notes": "The deflated system and its five-equation exclusion driver are the CTE route to the same singular-contact decision CSG T2/T3 make from the arrangement. Not needed for the landed transversal R2 path; it is the dormant route for the unresolved cells."
         },
         {
-          "file": "vendor/truck/truck-certified/src/ssi.rs",
-          "line": 1133,
-          "symbol": "matmul3",
-          "role": "contraction computation"
-        }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "K = x0 - C*H(x0) + (I - C*J)*(X - x0). cj = matmul3(&c, &j) is the row-major matrix product sum_k C[r][k]*J[k][c]; id_minus_cj is I minus that product. No Hadamard form.",
-      "arithmetic": "CertifiedInterval (RN then +/- 1 ulp, directed at the adjugate/determinant)",
-      "search": "one-shot",
-      "feeds_production_certificate": false,
-      "production_consumers": [],
-      "oracle_only": true,
-      "disposition": "oracle-only",
-      "confidence": "medium",
-      "evidence": [
-        {
-          "file": "vendor/truck/truck-certified/src/ssi.rs",
-          "line": 1296,
-          "symbol": "I - C*J",
-          "anchor": "let cj = matmul3(&c, &j);",
-          "claim": "The contraction term is the matrix product C*J."
+          "id": "TT6-16",
+          "stage": "TT-6.1",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/tangency/a2.rs",
+          "line": 1578,
+          "symbol": "certify_a2",
+          "signature": "pub fn certify_a2(system: &SquareSystem3, minors: &ChartMinorGrids, witness: &ExactVanishingWitness<QPoly>, data: &A2ExactData, b: &Box4, budget: &mut Budget) -> Result<ContactVerdict<QPoly>, TangencyRefusal>",
+          "what_it_does": "Certifies an A2 (Morse-Bott branch) attempt with its exact contact-factor identity and returns either a certified non-empty branch or a typed unresolved verdict.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "low",
+          "parsimony_tranche": "PLANNED, not T3: tangency/a2 is owned by RDEF-M4-NUMERIC-TIER (BLOCKED) per section 4.9, so it may not be quarantined or revived through this packet's tranche.",
+          "notes": "This is the only tangency module with an open packet. Its branch/seeding machinery could eventually serve tangential J(e) sets, but relevance to CSG's multi-face cover is unproven; flagged low confidence and an owner/plan decision, not a reuse recommendation."
         },
         {
-          "file": "vendor/truck/truck-certified/src/ssi.rs",
-          "line": 1138,
-          "symbol": "matmul3",
-          "anchor": "for k in 0..3",
-          "claim": "matmul3 sums over k, i.e. the matrix product."
-        },
-        {
-          "file": "vendor/truck/truck-certified/src/ssi_admit.rs",
-          "line": 173,
-          "symbol": "krawczyk3_certificate call",
-          "anchor": "match krawczyk3_certificate(&system, axis, box_)",
-          "claim": "The only certified-path consumer in ssi_admit."
-        },
-        {
-          "file": "vendor/truck/truck-certified/src/ssi_admit.rs",
-          "line": 629,
-          "symbol": "register_ssi_admit_solver",
-          "anchor": "pub fn register_ssi_admit_solver()",
-          "claim": "Registration entry, reached only from the unreachable binding path (see row 2)."
-        },
-        {
-          "file": "truck123d/src/binding.rs",
+          "id": "TT6-17",
+          "stage": "TT-6.1",
+          "class": "E4-trap",
+          "file": "vendor/truck/truck-certified/src/pair_dispatch.rs",
           "line": 281,
-          "symbol": "register_ssi_admit_solver call",
-          "anchor": "truck_certified::ssi_admit::register_ssi_admit_solver();",
-          "claim": "Called only inside register_certified_entries."
+          "symbol": "dispatch_pair",
+          "signature": "pub fn dispatch_pair(a: &CertifiedPairParticipant, b: &CertifiedPairParticipant) -> CertifiedPairResult",
+          "what_it_does": "Dispatches admitted analytic surface-pair classes (plane/cylinder/sphere) to closed-form certified contact constructions and refuses unsupported classes.",
+          "serves": "TT-6.1",
+          "adaptation": "substantial",
+          "confidence": "low",
+          "notes": "Section 4.9 marks this REUSE-CANDIDATE for R2 carrier dispatch, but its participant enum and exact closed-form result contract are not the CSG Carrier trait or the trace set, and it covers only five analytic class pairs. A careless packet could mistake it for R2's contact producer; it is a fast-path candidate at most, not the multi-face cover."
         }
-      ],
-      "notes": "The other callers are ssi_trace.rs:594 (used by tests/certified_phase2_floor.rs) and its own module. No production consumer today. Confidence medium because the registration path is dead but the code is a landed certified path."
+      ]
     },
     {
-      "site": 5,
-      "id": "bezier-isect-try-krawczyk",
-      "table_row": "E3 vs evidence (arithmetic)",
-      "symbols": [
+      "id": "R3-WIRE",
+      "question": "Does nary_split consume the emitted IntersectionCover -> Fragments, and if not, where exactly is the seam gap?",
+      "rows": [
         {
-          "file": "vendor/truck/truck-certified/src/formal/bezier_isect.rs",
-          "line": 422,
-          "symbol": "try_krawczyk",
-          "role": "operator (2x2)"
+          "id": "R3-01",
+          "stage": "R3-WIRE",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+          "line": 43,
+          "symbol": "nary_split",
+          "signature": "pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments, Cause>",
+          "what_it_does": "Reads contacts.cover(), refuses an incomplete/excluded cover with a typed ClassificationParity cause, and materializes one certified Fragment per regular leaf.",
+          "serves": "R3-WIRE",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The landed body already consumes the cover; this is not a stub. Its only real-row failure is the honest incomplete-cover refusal at lines 49-51."
         },
         {
-          "file": "vendor/truck/truck-certified/src/formal/bezier_isect.rs",
-          "line": 523,
-          "symbol": "matmul",
-          "role": "contraction computation"
+          "id": "R3-02",
+          "stage": "R3-WIRE",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 2339,
+          "symbol": "Contacts",
+          "signature": "pub struct Contacts { pairs: Vec<FacePairContact>, cover: IntersectionCover }",
+          "what_it_does": "Carries both the certified face-pair outcomes and the adjudicated IntersectionCover as one seam value.",
+          "serves": "R3-WIRE",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The cover is a field of Contacts, not a separate return; R3's argument is therefore already the right type."
+        },
+        {
+          "id": "R3-03",
+          "stage": "R3-WIRE",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 2258,
+          "symbol": "IntersectionCover",
+          "signature": "pub struct IntersectionCover { regular: Vec<RegularLeaf>, excluded: Vec<ExcludedLeaf>, singular: Vec<SingularLeaf>, face_incidence: Vec<FaceIncidencePair>, tier: ExhaustivenessTier }",
+          "what_it_does": "Carries the domain partition (regular/excluded/singular leaves, face-incidence pairs, completeness tier) and exposes typed accessors.",
+          "serves": "R3-WIRE",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The regular accessor returns the actual RegularLeaf cells R3 materializes; there is no parallel/legacy cover type."
+        },
+        {
+          "id": "R3-04",
+          "stage": "R3-WIRE",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 1966,
+          "symbol": "RegularLeaf",
+          "signature": "pub struct RegularLeaf { leaf: usize, face: u32, param: u8, vertices: Vec<[f64;3]>, loops: Vec<Vec<usize>>, ids: Vec<u64>, chart: RegularChart, side: CellSide, segments: Vec<CellSegment> }",
+          "what_it_does": "Carries the certified sub-region of one authored face with exactly the clipped vertices, loops, identities and boundary segment list R3 copies into a Fragment.",
+          "serves": "R3-WIRE",
+          "adaptation": "none",
+          "confidence": "high",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+              "line": 2045,
+              "symbol": "RegularLeaf::leaf"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+              "line": 2060,
+              "symbol": "RegularLeaf::vertices"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+              "line": 2065,
+              "symbol": "RegularLeaf::loops"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+              "line": 2071,
+              "symbol": "RegularLeaf::ids"
+            }
+          ],
+          "notes": "The accessors are public and match FragmentGeometry::from_parts field-for-field."
+        },
+        {
+          "id": "R3-05",
+          "stage": "R3-WIRE",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 1798,
+          "symbol": "FragmentGeometry::from_parts",
+          "signature": "pub(crate) fn from_parts(provenance: FaceRef, param: u8, vertices: Vec<[f64;3]>, loops: Vec<Vec<usize>>, ids: Vec<u64>) -> Option<Self>",
+          "what_it_does": "Audits and attaches the clipped sub-vertex geometry to a fragment (finite coordinates, valid parameter axis, at least one 3-vertex loop, distinct aligned ids).",
+          "serves": "R3-WIRE",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "crate-private by design (producer-only); R3 is in the same crate, so no visibility adapter is needed."
+        },
+        {
+          "id": "R3-06",
+          "stage": "R3-WIRE",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 70,
+          "symbol": "Fragment::certified",
+          "signature": "pub(crate) fn certified(incident: Signature, geometry: FragmentGeometry) -> Self",
+          "what_it_does": "Attaches the incidence signature and R3 geometry to a fragment; the only producer path that can make a geometry-carrying Fragment.",
+          "serves": "R3-WIRE",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "crate-private producer pin; R3 uses it directly."
+        },
+        {
+          "id": "R3-07",
+          "stage": "R3-WIRE",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 111,
+          "symbol": "Fragments::with_cover",
+          "signature": "pub(crate) fn with_cover(fragments: Vec<Fragment>, cover: IntersectionCover) -> Self",
+          "what_it_does": "Carries the consumed IntersectionCover with the produced fragments so R4's round-trip and the R2->R3 witness trail survive.",
+          "serves": "R3-WIRE",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "Completes the R2->R3 seam; no missing carrier type."
+        },
+        {
+          "id": "R3-08",
+          "stage": "R3-WIRE",
+          "class": "adapter",
+          "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+          "line": 63,
+          "symbol": "nary_contact",
+          "signature": "pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause>",
+          "what_it_does": "Builds the cover but excludes any face crossed by a trace because no clipped sub-region geometry is carried; the resulting tier is Incomplete on exactly the interesting faces.",
+          "serves": "R3-WIRE",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+              "line": 63,
+              "symbol": "nary_contact"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+              "line": 148,
+              "symbol": "trace_state per face"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+              "line": 168,
+              "symbol": "tier = Complete iff excluded.is_empty()"
+            }
+          ],
+          "notes": "The type seam is connected; this producer is the content gap. R3's refusal is upstream R2 incompleteness surfaced under ClassificationParity, exactly as the landed nsplit doc says."
+        },
+        {
+          "id": "R3-09",
+          "stage": "R3-WIRE",
+          "class": "missing",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+          "line": 64,
+          "symbol": "FragmentGeometry::from_parts call in nary_split",
+          "signature": "let Some(geometry) = FragmentGeometry::from_parts(provenance, cell.param(), cell.vertices().to_vec(), cell.loops().to_vec(), cell.ids().to_vec()) else { ... }",
+          "what_it_does": "Copies pre-clipped RegularLeaf geometry; it performs no face/trace clipping itself.",
+          "serves": "R3-WIRE",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "This is the important reading of R3: nary_split is a materializer, not a splitter. The actual clipping (sub-loop extraction from a face and its traces) exists only in the TT-6 DCEL producer (face_arrangement::assemble) and is not converted to RegularLeaf. A packet expecting R3 to clip would be surprised."
+        },
+        {
+          "id": "R3-10",
+          "stage": "R3-WIRE",
+          "class": "E4-trap",
+          "file": "vendor/truck/truck-shapeops/src/boolean/split.rs",
+          "line": 228,
+          "symbol": "split_fragments",
+          "signature": "pub fn split_fragments(shell_a: &Shell<Point3, Curve, Surface>, shell_b: &Shell<Point3, Curve, Surface>, events: &[ContactEvent], tol: f64) -> Outcome<FragmentMesh>",
+          "what_it_does": "Splits two truck_topology shells along certified contact events into a binary FragmentMesh with fragment wires and adjacency parity.",
+          "serves": "R3-WIRE",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "A binary, topology-handle splitter with a different fragment/cover contract (FragmentMesh/Outcome vs Fragments/Cause). It is not R3 and cannot be substituted; it is the most likely near-miss because its name and output are 'fragments'."
+        },
+        {
+          "id": "R3-11",
+          "stage": "R3-WIRE",
+          "class": "E4-trap",
+          "file": "vendor/truck/truck-geometry/src/arrange.rs",
+          "line": 2734,
+          "symbol": "arrange_chart",
+          "signature": "pub fn arrange_chart(analytic: &[Curve], chart: &[ChartCurve], domain: Option<BoundingBox<Point2>>) -> Outcome<ChartArrangement>",
+          "what_it_does": "Arranges analytic line/circle profile curves and certified PL chart curves as exact segments over a developed chart.",
+          "serves": "R3-WIRE",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "One of the five section 4.4 arrangements. It is not the landed face_arrangement: it has no certified tubes and no crossing-box uniqueness (the TQ8 audit comment at lines 2710-2725 says so), so it cannot preserve the TT-6 certification model. E4 today; PZ-78 is the TQ8 gate."
+        },
+        {
+          "id": "R3-12",
+          "stage": "R3-WIRE",
+          "class": "E4-trap",
+          "file": "vendor/truck/truck-certified/src/formal/planar_slice.rs",
+          "line": 1067,
+          "symbol": "jordan_arrangement_of",
+          "signature": "pub(super) fn jordan_arrangement_of(occurrences: &[CertifiedPlanarCurveOccurrence]) -> SliceResult<SimpleJordanArrangement>",
+          "what_it_does": "Certifies one developed loop as a simple closed Jordan curve and builds its exact segment-cycle arrangement for STEP face recovery.",
+          "serves": "R3-WIRE",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "Another of the five section 4.4 arrangements. Its input is exact developed occurrences with a winding/material model, not projected certified traces; it cannot carry the TT-6 holes or five-stage verdict. E4 (TQ7)."
         }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "K = x0 - C*H(x0) + (I - C*J)*(X - x0); matmul builds C*J explicitly with rows [c00*j00 + c01*j10, c00*j01 + c01*j11; c10*j00 + c11*j10, c10*j01 + c11*j11], then id_minus_cj is I minus the matrix product.",
-      "arithmetic": "CertifiedInterval (RN then +/- 1 ulp)",
-      "search": "one-shot",
-      "feeds_production_certificate": false,
-      "production_consumers": [],
-      "oracle_only": true,
-      "disposition": "oracle-only",
-      "confidence": "high",
-      "evidence": [
-        {
-          "file": "vendor/truck/truck-certified/src/formal/bezier_isect.rs",
-          "line": 458,
-          "symbol": "C*J",
-          "anchor": "let cj = matmul(&c, &j);",
-          "claim": "The contraction term is the matrix product C*J."
-        },
-        {
-          "file": "vendor/truck/truck-certified/src/formal/bezier_isect.rs",
-          "line": 530,
-          "symbol": "matmul first row",
-          "anchor": "c00.mul(&j[0][0]).add(&c01.mul(&j[1][0])),",
-          "claim": "The second column of the product includes j[1][0], so the inner index is summed (matrix product)."
-        },
-        {
-          "file": "vendor/truck/truck-certified/src/formal/bezier_isect.rs",
-          "line": 598,
-          "symbol": "try_krawczyk call",
-          "anchor": "if let Some(cert) = try_krawczyk(sys, b)",
-          "claim": "Only internal callers in this module."
-        },
-        {
-          "file": "vendor/truck/truck-certified/src/formal/bezier_isect.rs",
-          "line": 856,
-          "symbol": "try_krawczyk call",
-          "anchor": "let Some(cert) = try_krawczyk(sys, &current) else {",
-          "claim": "Second internal caller; no non-vendor production consumer."
-        }
-      ],
-      "notes": "The formal 2-D Bezier intersection path is not reached from truck123d or the boolean carrier. Oracle-only; matrix form, sound."
+      ]
     },
     {
-      "site": 6,
-      "id": "atlas-krawczyk4",
-      "table_row": "E1 body-identical pair (characteristic / tangency)",
-      "symbols": [
+      "id": "R4",
+      "question": "What does nary_classify need beyond Fragments to produce Signatures, and do the T3 postconditions hold on real fragments?",
+      "rows": [
         {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 9242,
-          "symbol": "krawczyk4",
-          "role": "operator (4x4)"
+          "id": "R4-01",
+          "stage": "R4",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "line": 59,
+          "symbol": "nary_classify",
+          "signature": "pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Signatures, Cause>",
+          "what_it_does": "Seeds every fragment by single-leaf membership, composes sigma+ = sigma- xor I(F), and checks same-owner adjacency parity before returning Signatures.",
+          "serves": "R4",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "Landed body with tests; not a stub. It consumes Fragments plus LeafSolid, not Contacts."
         },
         {
-          "file": "truck123d/src/atlas/tangency.rs",
-          "line": 658,
-          "symbol": "krawczyk4",
-          "role": "operator (4x4, identical body)"
+          "id": "R4-02",
+          "stage": "R4",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/boolfn.rs",
+          "line": 21,
+          "symbol": "Signature",
+          "signature": "pub struct Signature(Vec<u64>); pub fn from_bits(bits: &[bool]) -> Self; pub fn bit(&self, i: usize) -> bool; pub fn width(&self) -> usize",
+          "what_it_does": "An n-bit membership signature with bit access and width, replacing the n=2 SideState.",
+          "serves": "R4",
+          "adaptation": "none",
+          "confidence": "high",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/boolfn.rs",
+              "line": 21,
+              "symbol": "Signature"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/boolfn.rs",
+              "line": 90,
+              "symbol": "BoolFn"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/boolfn.rs",
+              "line": 106,
+              "symbol": "BoolFn::eval"
+            }
+          ],
+          "notes": "The signature/function seam R4 targets is fully landed."
+        },
+        {
+          "id": "R4-03",
+          "stage": "R4",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 153,
+          "symbol": "FragmentSignature",
+          "signature": "pub struct FragmentSignature { minus: Signature, plus: Signature }",
+          "what_it_does": "Carries the two side signatures sigma- and sigma+ of one fragment; Signatures is the index-aligned vector R5 consumes.",
+          "serves": "R4",
+          "adaptation": "none",
+          "confidence": "high",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+              "line": 153,
+              "symbol": "FragmentSignature"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+              "line": 180,
+              "symbol": "Signatures"
+            }
+          ],
+          "notes": "No new output type is needed."
+        },
+        {
+          "id": "R4-04",
+          "stage": "R4",
+          "class": "adapter",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "line": 123,
+          "symbol": "incident_signature",
+          "signature": "fn incident_signature(leaves: usize, owner: usize) -> Signature",
+          "what_it_does": "Builds I(F) as exactly one set bit, the owning leaf; the fragment's incident signature must equal it (line 88).",
+          "serves": "R4",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+              "line": 123,
+              "symbol": "incident_signature"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+              "line": 88,
+              "symbol": "incident equality check"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+              "line": 226,
+              "symbol": "incidence_bits"
+            }
+          ],
+          "notes": "This is the main T3 gap beyond Fragments: the landed R3/R4 pair models I(F) as {owner}, whereas T3 needs the contact certificate's J(e) (possibly more than one bit) on each 1-cell. For transversal non-coincident fragments the single bit is correct; for TT-6.1 multi-face/coincident cells it is under-modeled. A multi-bit incident carrier is needed, not a new fragment type."
+        },
+        {
+          "id": "R4-05",
+          "stage": "R4",
+          "class": "adapter",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "line": 204,
+          "symbol": "leaf_membership",
+          "signature": "fn leaf_membership(point: Point, leaf: &LeafSolid) -> Option<bool>",
+          "what_it_does": "Rejects a point within a relative band of the authored boundary, then takes a float Moller-Trumbore odd/even ray parity over a fan triangulation.",
+          "serves": "R4",
+          "adaptation": "substantial",
+          "confidence": "low",
+          "notes": "The doc calls this 'certified', but the body is a float ray test with a 1e-9 relative band, not an interval certificate. For a single-leaf query that may be adequate by policy, but TT-6.1's T3 postcondition says every seed is certified; if certification means outward-rounded interval membership this needs an adapter. Flagged low because the acceptance standard is not stated in the packet."
+        },
+        {
+          "id": "R4-06",
+          "stage": "R4",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "line": 341,
+          "symbol": "check_signatures",
+          "signature": "pub fn check_signatures(fragments: &Fragments, signatures: &Signatures) -> Result<(), SignatureError>",
+          "what_it_does": "Independently recomputes cycle parity, seed certification and the sigma+ = sigma- xor I(F) relation over the fragment adjacency.",
+          "serves": "R4",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The independent T3 checker exists; it uses its own error enum, not Cause."
+        },
+        {
+          "id": "R4-07",
+          "stage": "R4",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 1846,
+          "symbol": "FragmentGeometry::edges",
+          "signature": "pub fn edges(&self) -> Vec<(u64, u64)>",
+          "what_it_does": "Returns the directed half-edges of every fragment loop, the exact 1-cell identity source R4's adjacency graph uses.",
+          "serves": "R4",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "R4's adjacency_pairs (nclassify.rs:293) consumes this; no coordinate tolerance enters."
+        },
+        {
+          "id": "R4-08",
+          "stage": "R4",
+          "class": "E4-trap",
+          "file": "vendor/truck/truck-shapeops/src/boolean/classify.rs",
+          "line": 92,
+          "symbol": "classify_fragments",
+          "signature": "pub fn classify_fragments(shell_a: &Shell<Point3, Curve, Surface>, shell_b: &Shell<Point3, Curve, Surface>, mesh: &FragmentMesh, tol: f64) -> Outcome<FragmentClassification>",
+          "what_it_does": "Seeds one component of a binary FragmentMesh and propagates membership bits along adjacency, refusing contradictory parity.",
+          "serves": "R4",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "The binary production classifier has the same mathematical idea (one seed per component, parity propagation) but a different fragment model, tolerance argument and output (one bit per fragment). It is not n-ary Signatures and must not be mistaken for R4."
+        },
+        {
+          "id": "R4-09",
+          "stage": "R4",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/construct/face_consumption.rs",
+          "line": 323,
+          "symbol": "classify_cells",
+          "signature": "pub fn classify_cells(fc: &FaceConsumption) -> Result<Vec<TrimCell>, ConstructRefusal>",
+          "what_it_does": "Marks each parameter rectangle of a support chart on the retained or removed side of the trimming pcurves.",
+          "serves": "R4",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a; construct/ is a section 4.8 candidate module)",
+          "notes": "A dark cell-classification implementation for planar chord arrangements (blend support faces), not for n-ary fragments. Useful as a same-idea witness, not a drop-in; its retained-cell vocabulary does not carry sigma-/sigma+ signatures."
         }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "K(X) = m - Y*H(m) + (I - Y*DH(X))*(X - m). For each row, inner = delta(col,row) - sum_k Y[row][k]*J[k][col]; linear = sum_col inner*(X[col]-m[col]). The sum over k is the matrix product; no Hadamard term.",
-      "arithmetic": "atlas RN+ulp (private outward-rounded interval helpers)",
-      "search": "one-shot",
-      "feeds_production_certificate": true,
-      "production_consumers": [
-        "truck123d/src/oracle/membership.rs:17369 trace_patch_pair (default spline x spline SSI backend, re-exported at truck123d/src/lib.rs:130) -> seed_pair/project_pair_tubes",
-        "truck123d/src/oracle/membership.rs:17383 seed_pair -> bd_bridge::atlas_tangent_tube::characteristic -> characteristic.rs:8681 certify_direction_root -> krawczyk4 at :8704",
-        "truck123d/src/bd_bridge.rs:158 includes atlas/tangent_tube.rs by path; tangent_tube.rs:52 includes atlas/characteristic.rs, so the production tracer and the section 4.2 site are the same file",
-        "truck123d/src/bd_bridge.rs:168 includes atlas/tangency.rs; oracle/membership.rs:18745 certify_tangency consumes it",
-        "truck123d/src/oracle/membership.rs:10610 reads arc_atlas_census (the certified-arc census)"
-      ],
-      "oracle_only": false,
-      "disposition": "compliant",
-      "confidence": "high",
-      "evidence": [
-        {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 9262,
-          "symbol": "inner sum over k",
-          "anchor": "for k in 0..4",
-          "claim": "The contraction factor is the matrix product (sum over k)."
-        },
-        {
-          "file": "truck123d/src/atlas/tangency.rs",
-          "line": 679,
-          "symbol": "inner sum over k",
-          "anchor": "inner = iv_sub(inner, iv_mul(degenerate(inverse[row][k]), jacobian[k][col]));",
-          "claim": "The tangency copy is the same matrix-product body."
-        },
-        {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 8681,
-          "symbol": "certify_direction_root",
-          "anchor": "pub fn certify_direction_root<P: CharacteristicPair>",
-          "claim": "Production reaches krawczyk4 through this root certificate (its doc says the trace-exit route reaches it)."
-        },
-        {
-          "file": "truck123d/src/bd_bridge.rs",
-          "line": 158,
-          "symbol": "atlas_tangent_tube module",
-          "anchor": "pub(crate) mod atlas_tangent_tube;",
-          "claim": "The production bridge includes the atlas tangent-tube module, whose characteristic submodule is the same characteristic.rs file."
-        },
-        {
-          "file": "truck123d/src/oracle/membership.rs",
-          "line": 17369,
-          "symbol": "trace_patch_pair",
-          "anchor": "pub fn trace_patch_pair(a: &Patch, b: &Patch)",
-          "claim": "The default spline x spline tracer is a production consumer of the characteristic seed path."
-        }
-      ],
-      "notes": "Matrix form in both copies (the section 4.2 E1 body-identical claim is confirmed for the contraction term). The site feeds the production spline tracer and the certified-arc census."
+      ]
     },
     {
-      "site": 7,
-      "id": "atlas-krawczyk-acceptance",
-      "table_row": "E1 acceptance predicate (characteristic N-generic / tangency N=4)",
-      "symbols": [
+      "id": "R5",
+      "question": "What selection rule already exists, and which near-miss selection rules carry a different contract?",
+      "rows": [
         {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 9276,
-          "symbol": "krawczyk_certifies<const N: usize>",
-          "role": "acceptance predicate"
+          "id": "R5-01",
+          "stage": "R5",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 277,
+          "symbol": "nary_select",
+          "signature": "pub fn nary_select(f: &BoolFn, fragments: &Fragments, signatures: &Signatures) -> Selected",
+          "what_it_does": "Keeps a fragment iff f(sigma-) != f(sigma+) and orients it toward the empty side (flip = f(sigma+)); drops equal-side fragments.",
+          "serves": "R5",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "This is the one T2 rule and it is already landed, total and panic-free (missing signature defaults to Discard). The CSG spec's 'select.rs' is not missing."
         },
         {
-          "file": "truck123d/src/atlas/tangency.rs",
-          "line": 692,
-          "symbol": "krawczyk_certifies",
-          "role": "acceptance predicate (N=4)"
-        }
-      ],
-      "contraction_form": "none",
-      "contraction_detail": "This row computes no contraction. It is the acceptance predicate over an image produced by row 6 (or row 8): image[axis][0] <= image[axis][1] && image[axis][0] > domain[axis][0] && image[axis][1] < domain[axis][1]. The image it tests is the matrix-form K image.",
-      "arithmetic": "atlas RN+ulp (comparisons only)",
-      "search": "none",
-      "feeds_production_certificate": true,
-      "production_consumers": [
-        "truck123d/src/atlas/characteristic.rs:6871, 7624, 7785, 7842, 7975, 8620, 8705, 8786, 11766, 11883 call krawczyk_certifies on the K images",
-        "truck123d/src/atlas/tangency.rs:436 calls it on the tangent certificate image"
-      ],
-      "oracle_only": false,
-      "disposition": "compliant",
-      "confidence": "high",
-      "evidence": [
-        {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 9279,
-          "symbol": "acceptance body",
-          "anchor": "image[axis][0] > domain[axis][0]",
-          "claim": "Strict interior containment, the sound acceptance rule."
+          "id": "R5-02",
+          "stage": "R5",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/mod.rs",
+          "line": 276,
+          "symbol": "FragmentDecision",
+          "signature": "pub enum FragmentDecision { Keep { flip: bool }, Discard }",
+          "what_it_does": "The result codomain of the selection rule, carrying the orientation flip bit.",
+          "serves": "R5",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "Shared with the legacy binary path; no new enum is needed."
         },
         {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 9276,
-          "symbol": "N-generic predicate",
-          "anchor": "fn krawczyk_certifies<const N: usize>",
-          "claim": "The N-generic predicate covers the 3x3 and 4x4 image users."
+          "id": "R5-03",
+          "stage": "R5",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 220,
+          "symbol": "Selected",
+          "signature": "pub struct Selected { decisions: Vec<FragmentDecision> }",
+          "what_it_does": "Carries one decision per fragment, index-aligned, with kept() iterating (index, flip).",
+          "serves": "R5",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "R6 consumes it directly; nary_assemble checks the length itself."
         },
         {
-          "file": "truck123d/src/atlas/tangency.rs",
-          "line": 692,
-          "symbol": "N=4 monomorphization",
-          "anchor": "fn krawczyk_certifies(image: &[Interval; 4], domain: &[Interval; 4])",
-          "claim": "The tangency copy is the N=4 form."
-        }
-      ],
-      "notes": "Labelled compliant because it is the acceptance half of the matrix-form certificate and computes no contraction of its own. It applies the strict comparison against the original box, which is the TQ15 checklist's acceptance condition."
-    },
-    {
-      "site": 8,
-      "id": "atlas-krawczyk3-image",
-      "table_row": "E1-candidate instances (characteristic krawczyk3 / chart4 image3 / chart_inclusion image)",
-      "symbols": [
-        {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 9208,
-          "symbol": "krawczyk3",
-          "role": "operator (3x3)"
+          "id": "R5-04",
+          "stage": "R5",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "line": 70,
+          "symbol": "check_selected",
+          "signature": "pub fn check_selected(f: &BoolFn, fragments: &Fragments, signatures: &Signatures, selected: &Selected) -> Result<(), SelectionError>",
+          "what_it_does": "Independently verifies the T2 postcondition: kept fragments straddle and point to f=0, dropped ones do not straddle.",
+          "serves": "R5",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The checker uses SelectionError (checks.rs:40), not Cause; it is not a stage refusal."
         },
         {
-          "file": "truck123d/src/atlas/chart4.rs",
-          "line": 593,
-          "symbol": "krawczyk_image3",
-          "role": "operator (3x3 graph image)"
+          "id": "R5-05",
+          "stage": "R5",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+          "line": 666,
+          "symbol": "extract",
+          "signature": "fn extract(sigma_minus: bool, sigma_plus: bool) -> AtomDecision",
+          "what_it_does": "Implements the two-bit boundary extraction (00/11 drop, 10 keep canonical, 01 keep flipped) and the coordinatewise Boolean combine for a two-operand carrier arrangement.",
+          "serves": "R5",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "parsimony_tranche": "T3 (PZ-30a; the section 4.1 row is E1-on-subset with the production rule and DEAD/no consumer)",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+              "line": 666,
+              "symbol": "extract"
+            },
+            {
+              "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+              "line": 676,
+              "symbol": "combine_minus_plus"
+            }
+          ],
+          "notes": "Section 4.1 calls this E1-on-subset: identical truth table on union/intersection/difference, no xor arm. It is a legitimate independent witness for the n=2 case, but not a replacement for the n-ary rule. Reviving it would be an E0/port decision under T3, not a free merge."
         },
         {
-          "file": "truck123d/src/atlas/chart_inclusion.rs",
-          "line": 266,
-          "symbol": "krawczyk_image",
-          "role": "operator (2x2 graph image)"
-        }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "All three build inner = delta(col,row) - sum_k Y[row][k]*J[k][col] and then multiply by (domain[col]-midpoint[col]); the inner sum over k is the matrix product. The doc comments state the matrix-product form and the row-major convention explicitly.",
-      "arithmetic": "atlas RN+ulp",
-      "search": "one-shot",
-      "feeds_production_certificate": true,
-      "production_consumers": [
-        "characteristic.rs:9208 krawczyk3 is called from solve_face_interval (:7974), contract_free_box3 (:7600), and the certified-arc path (:11882); these are reached by the production seed/tracer path",
-        "chart4.rs:593 krawczyk_image3 is called by attempt_chart4 (:489) and coverage4 is currently test-only",
-        "chart_inclusion.rs:266 krawczyk_image is called by certify_chart (:231), whose consumers are atlas cover/continuation/tests, not the production door path today"
-      ],
-      "oracle_only": false,
-      "disposition": "compliant",
-      "confidence": "high",
-      "evidence": [
-        {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 9228,
-          "symbol": "inner sum over k",
-          "anchor": "for k in 0..3",
-          "claim": "Matrix product in characteristic krawczyk3."
+          "id": "R5-06",
+          "stage": "R5",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+          "line": 689,
+          "symbol": "atom_decision",
+          "signature": "pub fn atom_decision(sa: SideState, sb: SideState, op: CarrierOp) -> AtomDecision",
+          "what_it_does": "Applies the selection rule to one atom of a two-operand carrier arrangement and emits a canonical kept/flipped/dropped record.",
+          "serves": "R5",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a; tangency/arrange is a section 4.8 candidate)",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+              "line": 689,
+              "symbol": "atom_decision"
+            },
+            {
+              "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+              "line": 724,
+              "symbol": "emit_kept"
+            }
+          ],
+          "notes": "This is the producer/emission half of the dark T2 arrangement. Its atom record is a richer geometric record than Selected; adopting it would be a design choice, not a thin adapter."
         },
         {
-          "file": "truck123d/src/atlas/chart4.rs",
-          "line": 614,
-          "symbol": "inner sum over k",
-          "anchor": "for k in 0..3",
-          "claim": "Matrix product in chart4 krawczyk_image3."
-        },
-        {
-          "file": "truck123d/src/atlas/chart_inclusion.rs",
+          "id": "R5-07",
+          "stage": "R5",
+          "class": "E4-trap",
+          "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
           "line": 287,
-          "symbol": "inner sum over k",
-          "anchor": "for k in 0..2",
-          "claim": "Matrix product in chart_inclusion krawczyk_image."
+          "symbol": "arrange_carrier",
+          "signature": "pub fn arrange_carrier<P>(witness: &CoincidenceWitness<P>, tangential: &[A2BranchCurve]) -> Result<CarrierArrangement, TangencyRefusal>",
+          "what_it_does": "Arranges two operand trim domains and tangential contact curves on a common carrier into atoms with constant operand side signatures.",
+          "serves": "R5",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "parsimony_tranche": "T3 (PZ-30a; DEAD, TQ6 says subsumed by CSG T2 if it holds)",
+          "notes": "One of the five section 4.4 arrangements and the most tempting R5 confusion: it is exactly two operands, coincidence-witness input, trim domains and A2 curves, not Fragments/BoolFn. It must not be substituted for nary_select."
         },
         {
-          "file": "truck123d/src/atlas/characteristic.rs",
-          "line": 7974,
-          "symbol": "krawczyk3 call",
-          "anchor": "if let Some(image) = krawczyk3(&center, &minor, &free_box) {",
-          "claim": "solve_face_interval uses krawczyk3."
+          "id": "R5-08",
+          "stage": "R5",
+          "class": "E4-trap",
+          "file": "vendor/truck/truck-shapeops/src/boolean/classify.rs",
+          "line": 1562,
+          "symbol": "material_state_keep",
+          "signature": "pub fn material_state_keep(state: MaterialState) -> Option<bool>",
+          "what_it_does": "Keeps iff the two u8 material counts differ and returns Some(plus == 0), an orientation witness for the binary rule.",
+          "serves": "R5",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "Section 4.1 classifies this E2 on {0,1}^2 and warns that outside that domain (e.g. counts (1,2)) it keeps what the Boolean rule discards (TQ5). It is tests-only today; a careless packet could use it as the general rule."
+        },
+        {
+          "id": "R5-09",
+          "stage": "R5",
+          "class": "E4-trap",
+          "file": "truck123d/src/bd_bridge.rs",
+          "line": 2946,
+          "symbol": "nary_material_state_keep",
+          "signature": "pub fn nary_material_state_keep(minus: u8, plus: u8) -> Option<bool>",
+          "what_it_does": "A body-identical duplicate of material_state_keep with unpacked arguments, used only by the bc070 chain test.",
+          "serves": "R5",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "Section 4.1 E1 duplicate; PZ-22 deletes it and repoints the test. Do not wire it."
+        },
+        {
+          "id": "R5-10",
+          "stage": "R5",
+          "class": "E4-trap",
+          "file": "truck123d/src/bd_bridge.rs",
+          "line": 2958,
+          "symbol": "union_kept_fragments",
+          "signature": "pub fn union_kept_fragments(inside: &[Vec<bool>]) -> Vec<bool>",
+          "what_it_does": "Consumes the envelope-containment matrix and keeps tool i iff no other tool's envelope contains it, a conservative grouped-selection approximation rather than the T2 signature rule.",
+          "serves": "R5",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "Section 4.1 E4: the joined keep is an envelope approximation, not the selection rule; the CSG spec deletes it. Its caller (bd_bridge.rs:3338) builds the inside matrix from tool envelope containment."
+        },
+        {
+          "id": "R5-11",
+          "stage": "R5",
+          "class": "E4-trap",
+          "file": "truck123d/src/oracle/membership.rs",
+          "line": 20243,
+          "symbol": "compound_indicator",
+          "signature": "fn compound_indicator(point: [f64; 3], operand: &FoldOperand<'_>, options: &BooleanVolumeOptions) -> Result<bool, BooleanVolumeRefusal>",
+          "what_it_does": "For a point on one operand boundary, tests whether flipping that operand's membership changes the fold function, holding all others fixed.",
+          "serves": "R5",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "owner_decision": "O3 (oracle/production independence; do not merge this oracle with the production selection rule)",
+          "notes": "Section 4.1 classifies this E4: mathematically the |I(F)| = 1 case of CSG T2, but an oracle fold sensitivity with its own volume-refusal contract. Useful as an independent test oracle only under an owner decision."
+        },
+        {
+          "id": "R5-12",
+          "stage": "R5",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/construct/face_consumption.rs",
+          "line": 345,
+          "symbol": "consume_face",
+          "signature": "pub fn consume_face(fc: &FaceConsumption) -> Result<FaceOutcome, ConstructRefusal>",
+          "what_it_does": "Builds the planar trim arrangement of chord pcurves, keeps the surviving support cells, and reports a vanished face when none survive.",
+          "serves": "R5",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a; construct/ is a section 4.8 candidate module)",
+          "notes": "A dark keep/remove implementation with a retained-cell output, but its input is blend support pcurves and its contract is FaceOutcome, not Selected. A different proof obligation (blend consumption vs Boolean regularization)."
         }
-      ],
-      "notes": "All three instances are matrix form. Only krawczyk3 is on the production seed/tracer path today; the chart4/chart_inclusion instances are exact-form copies used by the atlas coverage/cover machinery and tests. No Hadamard form."
+      ]
     },
     {
-      "site": 9,
-      "id": "atlas-clients",
-      "table_row": "clients (build systems, call an operator)",
-      "symbols": [
+      "id": "R6",
+      "question": "Does the substrate already close and orient an assembled boundary, and is there an assembly/shell-closure precedent in the atlas oracle or construct/?",
+      "rows": [
         {
-          "file": "truck123d/src/atlas/events.rs",
-          "line": 432,
-          "symbol": "krawczyk_square",
-          "role": "client / inline 2x2"
+          "id": "R6-01",
+          "stage": "R6",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
+          "line": 38,
+          "symbol": "nary_assemble",
+          "signature": "pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Realized, Cause>",
+          "what_it_does": "Welds kept fragments by their recorded (leaf, identity) 1-cells, builds the boundary, runs the chi/homology gate, and returns Realized with provenance.",
+          "serves": "R6",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "Landed body with a closed-tetra test and an open-shell refusal test. It is not a stub."
         },
         {
-          "file": "truck123d/src/atlas/pair_system.rs",
-          "line": 912,
-          "symbol": "krawczyk_slice",
-          "role": "client / inline 2x2"
+          "id": "R6-02",
+          "stage": "R6",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/gates/homology.rs",
+          "line": 119,
+          "symbol": "chi_homology_gate",
+          "signature": "pub fn chi_homology_gate<P, C, S>(complex: &Shell<P, C, S>) -> Outcome<GateReport>",
+          "what_it_does": "Runs manifold diagnostics for closed/orientation faults, then computes chi and Z2 Betti numbers and refuses unless b0=b2=1 and chi is even.",
+          "serves": "R6",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The exact R6 postcondition gate is already landed and used by nary_assemble. It is the Euler/homology check the packet asks about."
         },
         {
-          "file": "truck123d/src/atlas/coverage4.rs",
-          "line": 480,
-          "symbol": "krawczyk_near_miss4",
-          "role": "client (ratio telemetry)"
+          "id": "R6-03",
+          "stage": "R6",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 392,
+          "symbol": "LeafBoundary::from_parts",
+          "signature": "pub fn from_parts(vertices: Vec<[f64;3]>, faces: Vec<(Vec<usize>, Vec<CarrierClass>)>) -> Option<Self>",
+          "what_it_does": "Audits and mints a closed boundary: finite coordinates, at least one face, loop arity, and every undirected 1-cell used exactly twice in opposite directions.",
+          "serves": "R6",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "This is the closure/manifold/orientation combinator R6 calls before the homology gate."
         },
         {
-          "file": "truck123d/src/atlas/coverage4.rs",
-          "line": 1286,
-          "symbol": "endpoint_krawczyk4",
-          "role": "client (endpoint re-certification)"
+          "id": "R6-04",
+          "stage": "R6",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "line": 493,
+          "symbol": "check_realized",
+          "signature": "pub fn check_realized(realized: &Realized) -> Result<(), RealizedError>",
+          "what_it_does": "Independently re-runs boundary gluing, provenance alignment and the homology gate on the assembled Realized.",
+          "serves": "R6",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The independent S10 checker exists; its error type is RealizedError (checks.rs:465-485), not Cause."
         },
         {
-          "file": "truck123d/src/atlas/trace_march.rs",
-          "line": 696,
-          "symbol": "endpoint_krawczyk",
-          "role": "client (endpoint re-certification)"
+          "id": "R6-05",
+          "stage": "R6",
+          "class": "as-is",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 2815,
+          "symbol": "Realized",
+          "signature": "pub struct Realized { witness: u64, assembled: Option<LeafBoundary>, provenance: Vec<FaceProvenance> }",
+          "what_it_does": "Carries the identity digest, the assembled boundary and the face provenance rows, with producer-only constructors.",
+          "serves": "R6",
+          "adaptation": "none",
+          "confidence": "high",
+          "anchors": [
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+              "line": 2826,
+              "symbol": "Realized::from_assembly"
+            },
+            {
+              "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+              "line": 2858,
+              "symbol": "Realized::assembled"
+            }
+          ],
+          "notes": "The assembled boundary is carried by value, so R7/R8 do not depend on an intern table for a constructed row."
         },
         {
-          "file": "truck123d/src/atlas/chart4.rs",
-          "line": 385,
-          "symbol": "krawczyk_ratio4",
-          "role": "client (ratio telemetry)"
+          "id": "R6-06",
+          "stage": "R6",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+          "line": 167,
+          "symbol": "certify_shell",
+          "signature": "pub fn certify_shell(strata: Vec<OffsetStratum>, glue: &GluePlan, budget: &mut Budget) -> Result<ShellCert, ConstructRefusal>",
+          "what_it_does": "Certifies closed-star embedding, broad-phase/prune and retained pairs, then evaluates the solid corollary (closed, connected, orientation-consistent).",
+          "serves": "R6",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "parsimony_tranche": "T3 (PZ-30a; construct/ is a section 4.8 candidate module; section 4.9 lists construct/shell in the PZ-32 review row)",
+          "notes": "The closest existing shell-closure/orientation precedent, but v1 refuses non-Face strata (lines 175-179) and speaks OffsetStratum/GluePlan, not LeafBoundary. It is a proof-shape precedent for R6, not a drop-in; reviving it is substantial."
+        },
+        {
+          "id": "R6-07",
+          "stage": "R6",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+          "line": 387,
+          "symbol": "evaluate_solid_outcome",
+          "signature": "fn evaluate_solid_outcome(strata: &[OffsetStratum], glue: &GluePlan) -> SolidOutcome",
+          "what_it_does": "Runs the three S1-prime checks in order: closed complex, connected under the glue plan, and provenance-first orientation consistency; returns Solid or SurfaceOnly with the failing reason.",
+          "serves": "R6",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "parsimony_tranche": "T3 (PZ-30a; construct/ section 4.8 candidate)",
+          "notes": "The exact closed/connected/oriented decision R6 needs, over a different complex. The three private checks (closed_complex:408, connected_complex:418, orientation_consistent:438) are the reusable proof pattern."
+        },
+        {
+          "id": "R6-08",
+          "stage": "R6",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/construct/stars.rs",
+          "line": 373,
+          "symbol": "certify_star",
+          "signature": "pub fn certify_star(star: &Star) -> Result<GraphDiskCert, ConstructRefusal>",
+          "what_it_does": "Certifies a closed star of glued strata by a graph-disk projection with a positive determinant bound and a simple projected boundary.",
+          "serves": "R6",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a; construct/ section 4.8 candidate)",
+          "notes": "Local embedding evidence around a seam; R6 currently relies on the incidence audit plus global homology instead. Useful if R6 needs seam-level orientation/embedding witnesses, not needed for the landed postcondition."
+        },
+        {
+          "id": "R6-09",
+          "stage": "R6",
+          "class": "E4-trap",
+          "file": "vendor/truck/truck-certified/src/kernel/assemble.rs",
+          "line": 556,
+          "symbol": "assemble",
+          "signature": "pub fn assemble(arcs: Vec<AnyArc>, breaks: Vec<Break>, nodes: Vec<Node>) -> Construction<CertifiedGraph>",
+          "what_it_does": "Validates that every arc end resolves to a node/break and assembles a CertifiedGraph; it does not weld faces into a shell.",
+          "serves": "R6",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "notes": "Section 4.9 names kernel/assemble for R3/R6 graph assembly, and section 4.8 says it is actually reachable. But its output is an SSI arc graph (CertifiedGraph), not a LeafBoundary; substituting it for nary_assemble would lose the face/shell contract. E4/adapter, not a free reuse."
+        },
+        {
+          "id": "R6-10",
+          "stage": "R6",
+          "class": "E4-trap",
+          "file": "truck123d/src/atlas/arrangement.rs",
+          "line": 293,
+          "symbol": "EulerCheck",
+          "signature": "pub struct EulerCheck { vertices: usize, edges: usize, faces: usize, components: usize, satisfied: bool }",
+          "what_it_does": "Records the planar arrangement self-check V - E + F == 1 + c and whether it holds; build() fills it for one chart's projected traces.",
+          "serves": "R6",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "owner_decision": "O3 (atlas oracle vs production; do not merge)",
+          "anchors": [
+            {
+              "file": "truck123d/src/atlas/arrangement.rs",
+              "line": 293,
+              "symbol": "EulerCheck"
+            },
+            {
+              "file": "truck123d/src/atlas/arrangement.rs",
+              "line": 440,
+              "symbol": "build"
+            }
+          ],
+          "notes": "This is a planar face-arrangement Euler check, not a closed 3D shell closure or orientation certificate. It is on the oracle line, so even as a witness it is an owner decision, not a production reuse."
+        },
+        {
+          "id": "R6-11",
+          "stage": "R6",
+          "class": "missing",
+          "file": "vendor/truck/truck-shapeops/src/gates/homology.rs",
+          "line": 131,
+          "symbol": "b0/b2/chi gate condition",
+          "signature": "if homology.betti.b0 != 1 || homology.betti.b2 != 1 || homology.chi % 2 != 0 { return Err(homology_refusal()); }",
+          "what_it_does": "Accepts any one-component closed orientable surface with even chi; it does not compare chi to the fragment complex's expected chi or check a signed-volume/orientation sign.",
+          "serves": "R6",
+          "adaptation": "substantial",
+          "confidence": "low",
+          "notes": "R6's declared postcondition is closed/manifold/oriented plus the homology gate, so this may be sufficient. But T0's authored-complex consequences (chi(K), signed volume > 0) are not re-checked at assembly. Flagged low because the required strength is a spec/owner question, not a code defect."
         }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "The two inline operators build inner = delta - sum_k Y[row][k]*J[k][col] exactly as the atlas operators do (events.rs:474, pair_system.rs:956). coverage4/trace_march endpoints call certify_chart4/certify_chart (row 8 images); krawczyk_ratio4 derives the image-width/graph-width ratio from the same matrix-form image. None uses a Hadamard product.",
-      "arithmetic": "atlas RN+ulp",
-      "search": "one-shot",
-      "feeds_production_certificate": false,
-      "production_consumers": [],
-      "oracle_only": true,
-      "disposition": "client",
-      "confidence": "medium",
-      "evidence": [
-        {
-          "file": "truck123d/src/atlas/events.rs",
-          "line": 474,
-          "symbol": "inner sum over k",
-          "anchor": "for k in 0..2",
-          "claim": "krawczyk_square is matrix form, not Hadamard."
-        },
-        {
-          "file": "truck123d/src/atlas/pair_system.rs",
-          "line": 956,
-          "symbol": "inner sum over k",
-          "anchor": "for k in 0..2",
-          "claim": "krawczyk_slice is matrix form, not Hadamard."
-        },
-        {
-          "file": "truck123d/src/atlas/coverage4.rs",
-          "line": 481,
-          "symbol": "krawczyk_ratio4 call",
-          "anchor": "match krawczyk_ratio4(system, domain)",
-          "claim": "The endpoint/near-miss clients inherit the chart4 matrix-form image."
-        },
-        {
-          "file": "truck123d/src/atlas/trace_march.rs",
-          "line": 704,
-          "symbol": "certify_chart call",
-          "anchor": "match certify_chart(system, seed, domain)",
-          "claim": "The endpoint client inherits the chart_inclusion matrix-form image."
-        }
-      ],
-      "notes": "Structurally clients of the atlas operators and matrix form. Their only callers today are the atlas test suites (atlas_events, lpadm_2i_pair_system, lpadm_2l_chart4, lpadm_2m_chart_jacobian, lpadm_2h_trace_march); no production consumer was found. Confidence medium because the atlas coverage/march modules are landed machinery whose production wiring could change."
+      ]
     },
     {
-      "site": 10,
-      "id": "singular-krawczyk-start-box",
-      "table_row": "E4 misnamed helper",
-      "symbols": [
+      "id": "R7-R9",
+      "question": "Observe/tessellate/marshal: what is landed, what is only a count/identity record, and what dark volume/tessellation substrate exists?",
+      "rows": [
         {
-          "file": "vendor/truck/truck-evidence/src/contact/singular.rs",
-          "line": 342,
-          "symbol": "krawczyk_box",
-          "role": "start-box builder (not an operator)"
+          "id": "R79-01",
+          "stage": "R7-R9",
+          "class": "as-is",
+          "file": "truck123d/src/observe/facts.rs",
+          "line": 293,
+          "symbol": "facts_of_realized",
+          "signature": "pub(crate) fn facts_of_realized(realized: &Realized) -> Result<Facts, Cause>",
+          "what_it_does": "Measures the realized solid from its assembled boundary (or interned witness): bbox hull, face count, volume bracket and validity.",
+          "serves": "R7-R9",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "Takes &Realized only and never consults the tree, satisfying RZ-25's stop condition."
+        },
+        {
+          "id": "R79-02",
+          "stage": "R7-R9",
+          "class": "adapter",
+          "file": "truck123d/src/observe/facts.rs",
+          "line": 223,
+          "symbol": "Facts",
+          "signature": "pub struct Facts { bbox: [[f64;3];2], volume: f64, volume_bracket: [f64;2], faces: usize, valid: bool, volume_flagged: bool }",
+          "what_it_does": "The landed measurement record: bbox endpoints, scalar volume plus bracket, face count and a boolean validity flag.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "notes": "The CSG spec section 3 declares Facts { bbox: Interval3, volume: Interval, faces: u32, valid: ClaimVerdict<(),Violation,Reason> }. The landed record differs in all four fields (scalar bbox endpoints, scalar volume + separate bracket, usize, bool). Consumable, but a G3/contract adapter is needed if the normative shape is enforced."
+        },
+        {
+          "id": "R79-03",
+          "stage": "R7-R9",
+          "class": "adapter",
+          "file": "truck123d/src/observe/facts.rs",
+          "line": 312,
+          "symbol": "measure_boundary",
+          "signature": "fn measure_boundary(boundary: &LeafBoundary) -> Facts",
+          "what_it_does": "Fan-triangulates each authored face, computes the float divergence flux per face as [flux,flux], and marks all four R6 postconditions true for a constructed row.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "low",
+          "notes": "T6 requires certified interval enclosures of the face integrals, but the assembled path produces a degenerate [flux,flux] interval from f64 arithmetic and hardcodes closed/manifold/oriented/homology = true. The volume is report-only (P4 never gates), so this may be an accepted measurement simplification; low confidence until the owner rules on C4."
+        },
+        {
+          "id": "R79-04",
+          "stage": "R7-R9",
+          "class": "adapter",
+          "file": "truck123d/src/observe/facts.rs",
+          "line": 408,
+          "symbol": "check_facts",
+          "signature": "pub(crate) fn check_facts(out: &Facts, input: &Realized) -> ClaimVerdict<(), Violation, Reason>",
+          "what_it_does": "Recomputes the facts independently, but resolves the certified boundary only through boundary_of(), the intern table.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "An R6-produced Realized carries its boundary by value and is not interned (only the RZ-25 fixtures call intern), so check_facts returns Inconclusive for exactly the real rows. The checker must read Realized::assembled() like the producer does (facts.rs:294)."
+        },
+        {
+          "id": "R79-05",
+          "stage": "R7-R9",
+          "class": "as-is",
+          "file": "truck123d/src/observe/mesh.rs",
+          "line": 62,
+          "symbol": "tessellate_realized",
+          "signature": "pub(crate) fn tessellate_realized(realized: &Realized) -> Result<Mesh, Cause>",
+          "what_it_does": "Fans every certified boundary face into n-2 triangles, refuses a face with fewer than three vertices, and reports watertightness from the R6 conjunction.",
+          "serves": "R7-R9",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The landing exists and consumes Realized::assembled first."
+        },
+        {
+          "id": "R79-06",
+          "stage": "R7-R9",
+          "class": "adapter",
+          "file": "truck123d/src/observe/mesh.rs",
+          "line": 106,
+          "symbol": "check_mesh",
+          "signature": "pub(crate) fn check_mesh(out: &Mesh, input: &Realized) -> ClaimVerdict<(), Violation, Reason>",
+          "what_it_does": "Recomputes the triangle count and watertightness, but resolves the boundary only through the intern table.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "Same seam gap as check_facts: a constructed Realized is not interned, so the independent checker cannot see the boundary. It must use assembled()."
+        },
+        {
+          "id": "R79-07",
+          "stage": "R7-R9",
+          "class": "missing",
+          "file": "truck123d/src/observe/mesh.rs",
+          "line": 32,
+          "symbol": "Mesh",
+          "signature": "pub struct Mesh { triangles: usize, watertight: bool }",
+          "what_it_does": "Carries only a triangle count and a watertight bit; there are no vertex positions, indices, per-face attribution or actual triangles.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "R8's contract says '&Realized -> Mesh', and the realized path has all the boundary data, but no geometric mesh is materialized. If the door or a caller needs triangles, this is genuinely missing, not an adapter."
+        },
+        {
+          "id": "R79-08",
+          "stage": "R7-R9",
+          "class": "as-is",
+          "file": "truck123d/src/python.rs",
+          "line": 221,
+          "symbol": "bd_realize",
+          "signature": "pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String>",
+          "what_it_does": "Parses the construction tree, runs realize_tree with the GIL released, and returns the realized witness plus the V6 report, or a typed Refused exception.",
+          "serves": "R7-R9",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The R9 entry exists and is registered in lib.rs:164."
+        },
+        {
+          "id": "R79-09",
+          "stage": "R7-R9",
+          "class": "as-is",
+          "file": "truck123d/src/python.rs",
+          "line": 275,
+          "symbol": "check_marshal_roundtrip",
+          "signature": "pub fn check_marshal_roundtrip(python_payload: &serde_json::Value) -> bool",
+          "what_it_does": "Checks the E-R5 payload has kernel, an object client and an object extensions namespace so unknown keys have a slot.",
+          "serves": "R7-R9",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "The checker is shape-only; it does not verify that Python wrote only client.*."
+        },
+        {
+          "id": "R79-10",
+          "stage": "R7-R9",
+          "class": "as-is",
+          "file": "truck123d/src/python.rs",
+          "line": 55,
+          "symbol": "marshal_refused / marshal_unresolved",
+          "signature": "pub fn marshal_refused(py, payload_json: &str) -> PyResult<Py<PyAny>>; pub fn marshal_unresolved(py, payload_json: &str) -> PyResult<Py<PyAny>>",
+          "what_it_does": "Lifts a two-namespace payload into the typed Refused/Unresolved Python exceptions and attaches the extensions attribute.",
+          "serves": "R7-R9",
+          "adaptation": "none",
+          "confidence": "high",
+          "anchors": [
+            {
+              "file": "truck123d/src/python.rs",
+              "line": 55,
+              "symbol": "marshal_refused"
+            },
+            {
+              "file": "truck123d/src/python.rs",
+              "line": 67,
+              "symbol": "marshal_unresolved"
+            },
+            {
+              "file": "truck123d/src/python.rs",
+              "line": 255,
+              "symbol": "realize_refusal_to_pyerr"
+            }
+          ],
+          "notes": "The existing marshal vocabulary covers R9; no new exception type is needed."
+        },
+        {
+          "id": "R79-11",
+          "stage": "R7-R9",
+          "class": "missing",
+          "file": "truck123d/src/realize/mod.rs",
+          "line": 242,
+          "symbol": "_facts = stage(Stage::R7, ...) / _mesh = stage(Stage::R8, ...)",
+          "signature": "let _facts = stage(Stage::R7, node, || observe::facts::facts_of_realized(&realized))?; let _mesh = stage(Stage::R8, node, || observe::mesh::tessellate_realized(&realized))?;",
+          "what_it_does": "Runs R7 and R8 for their refusals but discards both outputs; bd_realize returns only the witness and V6 report.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "notes": "The stages execute and can refuse, so the pipeline is wired, but no Facts/Mesh reaches the caller. If the door is supposed to expose measured facts (the map's postcondition and the row script's guards), this is missing output plumbing, not a missing computation."
+        },
+        {
+          "id": "R79-12",
+          "stage": "R7-R9",
+          "class": "dark-revive",
+          "file": "vendor/truck/truck-certified/src/construct/volume_facts.rs",
+          "line": 1028,
+          "symbol": "certify_solid_volume",
+          "signature": "pub fn certify_solid_volume(boundary: &SolidBoundary, options: &VolumeOptions) -> Result<VolumeFact, ConstructRefusal>",
+          "what_it_does": "Certifies a closed oriented solid boundary and assembles the divergence-theorem volume from exact polynomial patch terms and certified reciprocal brackets.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "medium",
+          "parsimony_tranche": "T3 (PZ-30a; construct/ is a section 4.8 candidate module; section 4.9's PZ-32 review row)",
+          "notes": "The dark certified-volume engine R7's T6 describes: two-sided bracket, closure certificate, exact polynomial route. Its input is SolidBoundary/TensorBernsteinPatch, not LeafBoundary, so revival is an adapter plus a proof that the patch extraction covers the realized faces. This is the strongest R7 dark-reuse finding."
+        },
+        {
+          "id": "R79-13",
+          "stage": "R7-R9",
+          "class": "E4-trap",
+          "file": "truck123d/src/observe/bound.rs",
+          "line": 14,
+          "symbol": "Bound",
+          "signature": "pub struct Bound { witness: u64 }",
+          "what_it_does": "An opaque tree-level estimate handle (a witness only), deliberately distinct from Facts with no From<Bound> for Facts.",
+          "serves": "R7-R9",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "G3's stop condition: Bound must never be presented as a measurement. The landed Bound carries no bbox/volume fields at all (the CSG spec's declared Bound shape is not the landed shape), so it cannot be used as Facts even accidentally; a careless R7 packet could still return it as the 'bound' and lose the measurement."
+        },
+        {
+          "id": "R79-14",
+          "stage": "R7-R9",
+          "class": "E4-trap",
+          "file": "truck123d/src/bd_bridge.rs",
+          "line": 1734,
+          "symbol": "tree_facts",
+          "signature": "pub fn tree_facts(root: &TreeNode) -> Result<Facts, Refusal>",
+          "what_it_does": "Walks the recorded tree to produce the existing door's analytic facts, independent of the realized boundary.",
+          "serves": "R7-R9",
+          "adaptation": "none",
+          "confidence": "high",
+          "notes": "A different Facts type and a different source (tree, not Realized). Used by V6 as the independent cross-engine value; it must not become R7's measurement."
+        },
+        {
+          "id": "R79-15",
+          "stage": "R7-R9",
+          "class": "E4-trap",
+          "file": "truck123d/src/oracle/membership.rs",
+          "line": 13065,
+          "symbol": "certify_boolean_volume",
+          "signature": "pub fn certify_boolean_volume(a: &[VolumeRow], b: &[VolumeRow], options: &BooleanVolumeOptions) -> Result<BooleanVolumeCertificate, BooleanVolumeRefusal>",
+          "what_it_does": "Certifies the volume of a boolean result by contact covers and the membership funnel, returning a certified interval/bracket.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "owner_decision": "O3 (oracle/production independence; V6 uses it as an independent check, not as Facts)",
+          "notes": "The oracle volume certificate is the independent cross-engine arm (V6). Merging it into R7 would collapse the oracle/production line; flagged as an owner decision, not a reuse."
+        },
+        {
+          "id": "R79-16",
+          "stage": "R7-R9",
+          "class": "E4-trap",
+          "file": "truck123d/src/bd_bridge/mesh.rs",
+          "line": 423,
+          "symbol": "tessellate_result_solid",
+          "signature": "fn tessellate_result_solid(solid: &crate::bo020_shim::CanonicalSolid, deflection: Option<f64>) -> Result<Vec<Triangle>, Refusal>",
+          "what_it_does": "Tessellates a realized boolean result with truck_meshalgo's robust tessellator for the production emit leg.",
+          "serves": "R7-R9",
+          "adaptation": "substantial",
+          "confidence": "high",
+          "notes": "A general B-rep tessellator with a different input (Solid/Shape) and output (triangle soup/GLB) than R8's &Realized -> Mesh. It is the right tool if R8 needs a geometric mesh, but not the R8 contract; E4 today."
         }
-      ],
-      "contraction_form": "none",
-      "contraction_detail": "krawczyk_box builds and widens the four-axis start box [leaf.x, leaf.y, leaf.z, lam_box] by tau; it computes no K image and no contraction. The contraction is performed by the caller (singular_events) through truck_evidence::num::krawczyk (row 1, matrix form).",
-      "arithmetic": "inari Interval (widening only)",
-      "search": "none at this site; the consumer num::krawczyk uses the bisection stack",
-      "feeds_production_certificate": true,
-      "production_consumers": [
-        "vendor/truck/truck-evidence/src/contact/singular.rs:261 calls krawczyk_box before singular_events runs num::krawczyk",
-        "vendor/truck/truck-evidence/src/contact/mod.rs:1785 calls singular::singular_events from the general contact path",
-        "vendor/truck/truck-shapeops/src/boolean/assemble.rs:39 imports truck_evidence::contact::contact, the production boolean assembly consumer"
-      ],
-      "oracle_only": false,
-      "disposition": "client",
-      "confidence": "medium",
-      "evidence": [
-        {
-          "file": "vendor/truck/truck-evidence/src/contact/singular.rs",
-          "line": 342,
-          "symbol": "krawczyk_box",
-          "anchor": "fn krawczyk_box(leaf: &Box3, lam_box: Interval, tau: f64) -> [Interval; 4]",
-          "claim": "The helper builds the start box; it does not compute an operator."
-        },
-        {
-          "file": "vendor/truck/truck-evidence/src/contact/singular.rs",
-          "line": 261,
-          "symbol": "krawczyk_box call",
-          "anchor": "let start = krawczyk_box(leaf, lam_box, tau);",
-          "claim": "The box is consumed by the singular-event Krawczyk solve."
-        },
-        {
-          "file": "vendor/truck/truck-evidence/src/contact/mod.rs",
-          "line": 1785,
-          "symbol": "singular_events call",
-          "anchor": "singular::singular_events(l, r, &cover.singular_boxes, tau, budget)?",
-          "claim": "The singular path is reached from contact."
-        },
-        {
-          "file": "vendor/truck/truck-shapeops/src/boolean/assemble.rs",
-          "line": 39,
-          "symbol": "contact import",
-          "anchor": "use truck_evidence::contact::{contact, face_stratum, BoundedStratum, ContactLocus};",
-          "claim": "The production boolean assembly calls the contact path."
-        }
-      ],
-      "notes": "A misnamed start-box helper, not a contraction operator. It inherits row 1's matrix form through its consumer, so it is a client, not a fix site. Confidence medium because the exact analytic-pair arm reached from the boolean assembly is an indirect path."
-    },
-    {
-      "site": 11,
-      "id": "krawczyk-tests",
-      "table_row": "tests",
-      "symbols": [
-        {
-          "file": "vendor/truck/truck-certified/src/tangency/tsystem.rs",
-          "line": 229,
-          "symbol": "tsystem_admits_krawczyk4_instantiation",
-          "role": "test"
-        },
-        {
-          "file": "vendor/truck/truck-certified/src/tangency/tsystem.rs",
-          "line": 234,
-          "symbol": "require_krawczyk_system",
-          "role": "test helper"
-        },
-        {
-          "file": "vendor/truck/truck-certified/src/formal/bezier_isect.rs",
-          "line": 1462,
-          "symbol": "krawczyk_certificate_verifies_inclusion_and_retains_evidence",
-          "role": "test"
-        }
-      ],
-      "contraction_form": "none",
-      "contraction_detail": "Test-only sites. The tsystem test instantiates the landed KrawczykSystem<4> trait; the bezier test inspects the certificate image/domain containment. Neither implements a contraction.",
-      "arithmetic": "n/a (tests over CertifiedInterval types)",
-      "search": "none",
-      "feeds_production_certificate": false,
-      "production_consumers": [],
-      "oracle_only": true,
-      "disposition": "oracle-only",
-      "confidence": "high",
-      "evidence": [
-        {
-          "file": "vendor/truck/truck-certified/src/tangency/tsystem.rs",
-          "line": 229,
-          "symbol": "#[test] tsystem_admits...",
-          "anchor": "fn tsystem_admits_krawczyk4_instantiation",
-          "claim": "Unit test of the trait instantiation; no operator implementation."
-        },
-        {
-          "file": "vendor/truck/truck-certified/src/formal/bezier_isect.rs",
-          "line": 1462,
-          "symbol": "#[test] krawczyk_certificate...",
-          "anchor": "fn krawczyk_certificate_verifies_inclusion_and_retains_evidence",
-          "claim": "Unit test that checks the certificate image is strictly inside its domain."
-        }
-      ],
-      "notes": "Test-only, no production consumer. Recorded, not gated."
+      ]
     }
   ],
-  "named_production_consumers": [
-    {
-      "name": "truck-shapeops boolean carrier verify_root / upgrade_cell",
-      "why_named": "The packet explicitly names the boolean carriers' verify_root/upgrade_cell as production consumers.",
-      "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-      "in_section_4_2_table": false,
-      "symbols": [
+  "cross_cutting": {
+    "r3_wire_seam": {
+      "answer": "CONNECTED at the type level, GAPPED at the content level. Producer: truck_shapeops::boolean::contact::nary_contact(leaves) -> Contacts (contact.rs:63); Contacts contains cover: IntersectionCover (nary.rs:2339), and Contacts::cover() returns &IntersectionCover (nary.rs:2363). Consumer: nary_split(leaves: &[LeafSolid], contacts: &Contacts) (nsplit.rs:43) calls contacts.cover(), then reads tier(), excluded() and regular() (nsplit.rs:49-54). Each RegularLeaf exposes leaf/face/param/vertices/loops/ids (nary.rs:2045-2073), which are passed unchanged to FragmentGeometry::from_parts (nary.rs:1798) and then Fragment::certified (select.rs:70) and Fragments::with_cover (select.rs:111). There is no missing type on either side. The gap is that contact::nary_contact excludes every trace-crossed face because it carries no clipped geometry (contact.rs:148-159) and sets Complete only when excluded is empty (contact.rs:168-172); the TT-6 producer can certify regular faces but emit_intersection_cover emits none and forces Incomplete when certified_face_count > 0 (face_arrangement.rs:433, 467-472). Therefore nary_split's own incomplete_cover branch (nsplit.rs:49-51) is what the V7 census observed on mono. R3-WIRE is an R2/TT-6.1 completeness packet, not an R3 type-wiring packet.",
+      "anchors": [
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-          "line": 961,
-          "symbol": "krawczyk_defect"
+          "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+          "line": 63,
+          "symbol": "nary_contact"
         },
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-          "line": 978,
-          "symbol": "contraction_norm"
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 2339,
+          "symbol": "Contacts"
         },
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-          "line": 1074,
-          "symbol": "verify_root"
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 2363,
+          "symbol": "Contacts::cover"
         },
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-          "line": 1284,
-          "symbol": "uniform_root"
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 2258,
+          "symbol": "IntersectionCover"
         },
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-          "line": 1382,
-          "symbol": "upgrade_cell"
+          "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+          "line": 43,
+          "symbol": "nary_split"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+          "line": 49,
+          "symbol": "incomplete_cover branch"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 1966,
+          "symbol": "RegularLeaf"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 1798,
+          "symbol": "FragmentGeometry::from_parts"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 70,
+          "symbol": "Fragment::certified"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 111,
+          "symbol": "Fragments::with_cover"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+          "line": 433,
+          "symbol": "emit_intersection_cover"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+          "line": 467,
+          "symbol": "tier = Complete iff no excluded and no certified face"
         }
-      ],
-      "contraction_form": "matrix",
-      "contraction_detail": "krawczyk_defect builds defect[row][column] = delta(row,column) - sum_k y[row][k]*jacobian[k][column] (the matrix product). contraction_norm then takes the largest row sum of the interval sup norms, i.e. an explicit infinity-norm contraction bound. No Hadamard product.",
-      "arithmetic": "outward-rounded f64 interval pairs (iv_add/iv_sub/iv_mul with next_down/next_up)",
-      "production": true,
-      "disposition": "compliant",
-      "confidence": "high",
-      "evidence": [
+      ]
+    },
+    "r4_beyond_fragments": {
+      "answer": "nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) (nclassify.rs:59) needs LeafSolid as well as Fragments. Concretely it reads Fragment::geometry() (select.rs:84) for provenance/vertices/loops/ids/edges (nary.rs:1819-1861), LeafSolid::boundary() (nary.rs:584) for point membership, and eval_fragment_face (nary.rs:2715) for the carrier's first seed. It does NOT read Contacts or IntersectionCover. It produces the T3 postconditions it can: sigma+ = sigma- xor I(F) (nclassify.rs:96), a typed SeedUncertified when no candidate seed can be placed (342-354), and ClassificationParity when the incident bit disagrees or adjacent fragments classify differently (88-94, 103-118). What is needed beyond Fragments for full T3 on TT-6.1: (a) a multi-bit I(F)/J(e) carrier -- nsplit writes exactly one owner bit (nsplit.rs:226) and nclassify expects exactly one (nclassify.rs:123), so coincident/multi-face 1-cells are under-modeled; (b) per-1-cell flip sets from the contact certificate (T3's J(e)), which the current same-owner adjacency does not carry; (c) a certified seed, because leaf_membership is a float ray parity with a relative boundary band (nclassify.rs:204-278), not an interval certificate. The first two are semantic gaps, not new types; the third is a certification-strength question.",
+      "anchors": [
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-          "line": 966,
-          "symbol": "defect sum over k",
-          "anchor": "for k in 0..3 { sum = iv_add(sum, iv_mul(coefficient, jacobian[k][column])); }",
-          "claim": "The carrier's contraction is the matrix product (sum over k)."
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "line": 59,
+          "symbol": "nary_classify"
         },
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-          "line": 983,
-          "symbol": "row-sum norm",
-          "anchor": "sum += iv_sup(matrix[row][column]);",
-          "claim": "The contraction bound is an explicit infinity norm of the matrix defect."
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 84,
+          "symbol": "Fragment::geometry"
         },
         {
-          "file": "vendor/truck/truck-shapeops/src/boolean/carrier_bspline.rs",
-          "line": 1127,
-          "symbol": "verify_root contraction",
-          "anchor": "let defect = krawczyk_defect(y, jacobian3); let contraction = contraction_norm(defect);",
-          "claim": "The production verify_root accepts only contraction < 1."
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 1798,
+          "symbol": "FragmentGeometry::from_parts"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 1846,
+          "symbol": "FragmentGeometry::edges"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 584,
+          "symbol": "LeafSolid::boundary"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 2715,
+          "symbol": "eval_fragment_face"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "line": 96,
+          "symbol": "sigma+ = sigma- xor I(F)"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "line": 103,
+          "symbol": "adjacency parity loop"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "line": 123,
+          "symbol": "incident_signature (one owner bit)"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+          "line": 226,
+          "symbol": "incidence_bits (one owner bit)"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "line": 204,
+          "symbol": "leaf_membership (float ray parity)"
         }
-      ],
-      "notes": "This operator is not one of the 11 section 4.2 rows (it is the RZ-40b boolean carrier), but the packet names it as a production consumer. It is matrix form and compliant, so the named production consumer does not change the GO-3 outcome."
+      ]
+    },
+    "r6_assembly_precedent": {
+      "answer": "Yes for a proof-shape precedent, no for a drop-in. The atlas oracle (truck123d/src/atlas/arrangement.rs) has an Euler structure check only: EulerCheck (line 293) records V - E + F == 1 + components for a planar arrangement and build() fills it (line 440). That is a 2D arrangement check, not a closed 3D shell, and it is on the oracle side (O3 owner decision). construct/shell.rs is the real shell-closure precedent: certify_shell (167) runs closed-star embedding, prune/funnel, then evaluate_solid_outcome (387), which checks closed_complex (408), connected_complex (418) and orientation_consistent (438) and returns SolidOutcome::Solid or SurfaceOnly. But it is over OffsetStratum::Face flat single-patch strata (175-179), not LeafBoundary, and it is dark/T3. kernel/assemble.rs::assemble (556) is a third, weaker candidate: it validates and assembles an SSI arc graph (CertifiedGraph), not a face shell. The landed R6 does not need any of them: nary_assemble already calls LeafBoundary::from_parts (nary.rs:392) for closed/manifold/oriented incidence and gates::homology::chi_homology_gate (homology.rs:119) for chi/Betti. The dark precedent is useful if R6 is ever rewritten for seam-level embedding evidence, not for the current postcondition.",
+      "anchors": [
+        {
+          "file": "truck123d/src/atlas/arrangement.rs",
+          "line": 293,
+          "symbol": "EulerCheck"
+        },
+        {
+          "file": "truck123d/src/atlas/arrangement.rs",
+          "line": 440,
+          "symbol": "build"
+        },
+        {
+          "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+          "line": 167,
+          "symbol": "certify_shell"
+        },
+        {
+          "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+          "line": 387,
+          "symbol": "evaluate_solid_outcome"
+        },
+        {
+          "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+          "line": 408,
+          "symbol": "closed_complex"
+        },
+        {
+          "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+          "line": 418,
+          "symbol": "connected_complex"
+        },
+        {
+          "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+          "line": 438,
+          "symbol": "orientation_consistent"
+        },
+        {
+          "file": "vendor/truck/truck-certified/src/kernel/assemble.rs",
+          "line": 556,
+          "symbol": "assemble (CertifiedGraph)"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
+          "line": 38,
+          "symbol": "nary_assemble"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+          "line": 392,
+          "symbol": "LeafBoundary::from_parts"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/gates/homology.rs",
+          "line": 119,
+          "symbol": "chi_homology_gate"
+        }
+      ]
+    },
+    "refusal_vocabulary": {
+      "answer": "R5 has no stage failure vocabulary to cover: nary_select is total and returns Selected (select.rs:277), and its independent checker reports SelectionError (checks.rs:40), not Cause/RefusalKind. Under stage_run the only possible R5 refusal is a checker-driven ClaimRefuted. R6 is covered by the existing section 6.3 kind AssemblyNonManifold (realize.rs:175), raised with Backing::Disproven by nassemble::assembly_error (nassemble.rs:222-233) for every closure/incidence/homology failure; R3/R4 already use ClassificationParity (realize.rs:169) and SeedUncertified (172), and R3/R4's honest unbuilt path uses NotBuilt{link} (154). No new variant is required by the current R5/R6 contracts. Two soft spots: (1) R6 maps non-geometric failures (selection length mismatch, a kept fragment without R3 geometry) to AssemblyNonManifold, which is a geometry claim it has not proved; ClaimRefuted (147) is the closer existing kind. (2) check_realized returns its own RealizedError (checks.rs:465-493, including HomologyRejected) and never maps to RefusalKind; a finer requirement such as Euler-characteristic mismatch vs orientation reversal would be a section 17 amendment under E-R3, not an existing variant. The frozen construction rule is intact: Refusal is constructed only by stage_run/from_cause (realize.rs:446).",
+      "anchors": [
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+          "line": 277,
+          "symbol": "nary_select (total)"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "line": 40,
+          "symbol": "SelectionError"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "line": 493,
+          "symbol": "check_realized / RealizedError"
+        },
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
+          "line": 222,
+          "symbol": "assembly_error"
+        },
+        {
+          "file": "vendor/truck/truck-epistemics/src/realize.rs",
+          "line": 147,
+          "symbol": "ClaimRefuted"
+        },
+        {
+          "file": "vendor/truck/truck-epistemics/src/realize.rs",
+          "line": 149,
+          "symbol": "Budget"
+        },
+        {
+          "file": "vendor/truck/truck-epistemics/src/realize.rs",
+          "line": 154,
+          "symbol": "NotBuilt"
+        },
+        {
+          "file": "vendor/truck/truck-epistemics/src/realize.rs",
+          "line": 169,
+          "symbol": "ClassificationParity"
+        },
+        {
+          "file": "vendor/truck/truck-epistemics/src/realize.rs",
+          "line": 172,
+          "symbol": "SeedUncertified"
+        },
+        {
+          "file": "vendor/truck/truck-epistemics/src/realize.rs",
+          "line": 175,
+          "symbol": "AssemblyNonManifold"
+        },
+        {
+          "file": "vendor/truck/truck-epistemics/src/realize.rs",
+          "line": 446,
+          "symbol": "Refusal::from_cause"
+        }
+      ]
+    },
+    "arrangement_e4_question": {
+      "answer": "The landed face_arrangement is a SIXTH arrangement, not one of the five in the parsimony section 4.4 table: truck-shapeops/src/boolean/face_arrangement.rs, the TT-6 A3.3 producer, built on the 4D arrangement::exclusion::census_pair/partition_pair and the cert_check five-stage checker. The five section 4.4 rows are: truck-geometry arrange (line 181) and arrange_chart (2734), formal/planar_slice jordan_arrangement_of (1067), the truck123d atlas arrangement build (440), and tangency arrange_carrier (287). None of the five is the landed face_arrangement. For R3-R9: arrange_chart is the nearest planar substitute but lacks certified tubes/crossing boxes (TQ8/PZ-78), jordan_arrangement_of has a different exact STEP material model (TQ7), atlas arrangement is oracle-only (O3), and tangency arrange_carrier is two-operand coincidence-witness only (TQ6). All five are E4 today; none should be merged into TT-6.1/R3 without the TQ7/TQ8/TQ6 gates.",
+      "anchors": [
+        {
+          "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+          "line": 88,
+          "symbol": "landed face_arrangement"
+        },
+        {
+          "file": "vendor/truck/truck-geometry/src/arrange.rs",
+          "line": 181,
+          "symbol": "arrange"
+        },
+        {
+          "file": "vendor/truck/truck-geometry/src/arrange.rs",
+          "line": 2734,
+          "symbol": "arrange_chart"
+        },
+        {
+          "file": "vendor/truck/truck-certified/src/formal/planar_slice.rs",
+          "line": 1067,
+          "symbol": "jordan_arrangement_of"
+        },
+        {
+          "file": "truck123d/src/atlas/arrangement.rs",
+          "line": 440,
+          "symbol": "atlas arrangement build"
+        },
+        {
+          "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+          "line": 287,
+          "symbol": "arrange_carrier"
+        },
+        {
+          "file": "docs/KERNEL_PARSIMONY_BUILD_SPEC.md",
+          "line": 150,
+          "symbol": "section 4.4 Arrangements (five, not four)"
+        },
+        {
+          "file": "docs/KERNEL_PARSIMONY_BUILD_SPEC.md",
+          "line": 158,
+          "symbol": "tangency arrange_carrier DEAD row"
+        }
+      ]
     }
-  ],
-  "outcome": {
-    "observation": "All production-feeding sites compliant",
-    "meaning": "GO-3 clears on evidence",
-    "next_move": "TT-5 gates open",
-    "hadamard_or_weaker_production_sites": [],
-    "fix_sites": [],
-    "note": "No production-feeding operator uses the Hadamard product or another weaker contraction. The two non-operator rows (acceptance predicate and start-box helper) inherit or apply the matrix-form certificate and are sound."
+  },
+  "summary": {
+    "row_count": 77,
+    "anchors_surveyed": 96,
+    "stages_surveyed": 6,
+    "class_counts": {
+      "as-is": 34,
+      "adapter": 8,
+      "dark-revive": 13,
+      "missing": 6,
+      "E4-trap": 16
+    },
+    "headline": "The construction tail named in STATE is largely already landed: R3-WIRE (nsplit), R4 (nclassify), R5 (nary_select), R6 (nary_assemble) and R7-R9 (facts/mesh/bd_realize) all have real bodies with independent checkers, and realize_nary already chains R2-R6. The one real blocker is R2/TT-6.1 completeness: the cover producer excludes trace-crossed faces and the TT-6 producer emits no regular clipped leaves, so R3's incomplete_cover refusal fires on the real mono pair. The type seam for R3-WIRE is already connected; R3 is a materializer, not a splitter.",
+    "tranche_notes": {
+      "T3": "DEAD quarantine owner for the bundled dark modules (PZ-30a, gated by PZ-32): tangency/, construct/bie/closure, construct/shell, construct/stars, construct/face_consumption, construct/volume_facts.",
+      "T5": "Owns the soundness fixes (PZ-73/PZ-75/PZ-78/PZ-79); not the owner of any dark stage module found here.",
+      "PLANNED": "tangency/a2 is owned by RDEF-M4-NUMERIC-TIER (BLOCKED), not T3; it must not be gated or revived under this survey."
+    },
+    "owner_decisions": [
+      "O3: truck123d/src/atlas/arrangement.rs (EulerCheck/build) and truck123d/src/oracle/membership.rs (certify_boolean_volume, compound_indicator) are oracle-line; do not merge into production R5/R6/R7. Use only as independent witnesses after an owner decision.",
+      "TT-6.1 budget ladder strength and the meaning of a 'certified' R4 seed are acceptance-standard questions for the TT-6.1 author, not code fixes."
+    ]
   },
   "stop_conditions": {
     "hit": false,
     "ambiguous_anchors": [],
-    "notes": "All 11 rows were anchored to source and classified. No site required an ambiguous-anchor record. No source file was modified: write_allow is empty and the only deliverables are SURVEY.json and RESULT.json."
-  }
+    "notes": "All rows anchor a real file:line and were read in the body. No file outside SURVEY.json and RESULT.json was touched. No vendor edit. No dependency added. The dark-revive rows name the owning parsimony tranche; the oracle rows are flagged O3 rather than proposed for merge."
+  },
+  "sites": [
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+      "line": 88,
+      "symbol": "census_real_pair",
+      "expression": "pub fn census_real_pair(",
+      "classification": "model",
+      "reason": "TT6-01 (TT-6.1, as-is): Runs the landed Stage-A1 exclusion drive and A2 partition over one certified face pair at the requested subdivision budget and returns the exact 4D PairCensus.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-01",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+      "line": 532,
+      "symbol": "build_from_census",
+      "expression": "pub fn build_from_census(",
+      "classification": "model",
+      "reason": "TT6-02 (TT-6.1, as-is): Projects the certifiable Graph cells to arc drafts, projects TypedU leaves to holes with their landed residue causes, and assembles the certified planar arrangement certificate for one pair.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-02",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+      "line": 677,
+      "symbol": "assemble",
+      "expression": "pub fn assemble(",
+      "classification": "model",
+      "reason": "TT6-03 (TT-6.1, as-is): Builds the planar DCEL, crossing certificates, A3.2 injectivity/fold certificates, excised arcs and holes from projected cover rows, independently of how the rows were produced.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-03",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/cert_check.rs",
+      "line": 1687,
+      "symbol": "check_face_arrangement",
+      "expression": "pub fn check_face_arrangement(certificate: &FaceArrangementCertificate) -> Arran",
+      "classification": "model",
+      "reason": "TT6-04 (TT-6.1, as-is): Runs the independent five-stage A3.3 checker (partition-bijection, disjointness, DCEL, sign-flip, unresolved) and returns one accept/refuse verdict with itemized refusals.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-04",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/arrangement.rs",
+      "line": 3062,
+      "symbol": "census_pair",
+      "expression": "pub fn census_pair<O: ExclusionOracle + ?Sized>(",
+      "classification": "model",
+      "reason": "TT6-05 (TT-6.1, as-is): Runs the exclusion drive, feeds admitted witnesses to the A2 partition, classifies the TypedU residue by cause, and emits the pair census.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-05",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/arrangement.rs",
+      "line": 2327,
+      "symbol": "partition_pair",
+      "expression": "pub fn partition_pair(",
+      "classification": "model",
+      "reason": "TT6-06 (TT-6.1, as-is): Re-checks every producer exclusion claim before it enters the cover and partitions one face pair's 4D domain into Graph and TypedU leaves.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-06",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/arrangement.rs",
+      "line": 2061,
+      "symbol": "project_chain",
+      "expression": "pub fn project_chain(",
+      "classification": "model",
+      "reason": "TT6-07 (TT-6.1, as-is): Marches each maximal certified chain run into a projected polyline with a certified tube half-width, skipping charts without an enclosure.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-07",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+      "line": 433,
+      "symbol": "emit_intersection_cover",
+      "expression": "pub fn emit_intersection_cover(&self) -> IntersectionCover {",
+      "classification": "model",
+      "reason": "TT6-08 (TT-6.1, adapter): Emits excluded leaves for every excised hole and arc, carries the pair, and emits zero regular leaves; the tier is Complete only when nothing is excised and no certified face exists.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-08",
+      "proposed_class": "adapter",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/realize/leaf/loft.rs",
+      "line": 2621,
+      "symbol": "the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes",
+      "expression": "fn the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes() {",
+      "classification": "model",
+      "reason": "TT6-09 (TT-6.1, as-is): Runs the full single-pair chain R2 -> 8192-budget census -> planar arrangement -> five-stage checker -> R3 seam values on the recorded mono pair and pins the counters twice (L5 determinism).",
+      "stage": "TT-6.1",
+      "row_id": "TT6-09",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+      "line": 63,
+      "symbol": "nary_contact",
+      "expression": "pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {",
+      "classification": "param",
+      "reason": "TT6-10 (TT-6.1, missing): Classifies every authored face once and excludes any face crossed by a certified or unresolved trace because the seam carries no clipped sub-region geometry; the cover is therefore Incomplete exactly on the faces TT-6.1 must certify.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-10",
+      "proposed_class": "missing",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+      "line": 33,
+      "symbol": "REAL_PAIR_SUBDIVISIONS",
+      "expression": "pub const REAL_PAIR_SUBDIVISIONS: u32 = 8_192;",
+      "classification": "param",
+      "reason": "TT6-11 (TT-6.1, missing): Pins the only TT-6 budget in production-shaped code; the driver passes this single value to census_real_pair.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-11",
+      "proposed_class": "missing",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/construct/bie/closure.rs",
+      "line": 396,
+      "symbol": "polar_exclusion",
+      "expression": "pub fn polar_exclusion(",
+      "classification": "param",
+      "reason": "TT6-12 (TT-6.1, dark-revive): Certifies whether a 4D region contains an interior closed interaction loop by running the polar-augmented square system through the landed Krawczyk operator; NoRoot proves exclusion, Unique locates a loop fold.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-12",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/construct/bie/closure.rs",
+      "line": 674,
+      "symbol": "should_escalate",
+      "expression": "pub fn should_escalate(",
+      "classification": "param",
+      "reason": "TT6-12 (TT-6.1, dark-revive): Certifies whether a 4D region contains an interior closed interaction loop by running the polar-augmented square system through the landed Krawczyk operator; NoRoot proves exclusion, Unique locates a loop fold.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-12",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "docs/KERNEL_PARSIMONY_BUILD_SPEC.md",
+      "line": 209,
+      "symbol": "construct/ 8.0k candidate-unreachable row",
+      "expression": "| `construct/` | 8.0k | `blend_varradius` 2.0k, `blend` 1.8k, `loft_validity` 0.",
+      "classification": "param",
+      "reason": "TT6-12 (TT-6.1, dark-revive): Certifies whether a 4D region contains an interior closed interaction loop by running the polar-augmented square system through the landed Krawczyk operator; NoRoot proves exclusion, Unique locates a loop fold.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-12",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/cascade.rs",
+      "line": 703,
+      "symbol": "classify_box",
+      "expression": "pub fn classify_box(",
+      "classification": "param",
+      "reason": "TT6-13 (TT-6.1, dark-revive): Runs the five-way contact classifier (empty/transversal/A1 isolated/A1 node/unresolved) over one certified chart box using the deflated Krawczyk system and exact-zero witnesses.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-13",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/graph.rs",
+      "line": 123,
+      "symbol": "certify_graph",
+      "expression": "pub fn certify_graph(",
+      "classification": "param",
+      "reason": "TT6-14 (TT-6.1, dark-revive): Certifies the parametric (H-graph) content of a chart over a box: for every parameter value a unique graph point, with a certified graph enclosure.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-14",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/chart.rs",
+      "line": 567,
+      "symbol": "find_chart",
+      "expression": "pub fn find_chart(system: &SquareSystem3, b: Box4) -> Result<Rank2Chart, Tangenc",
+      "classification": "param",
+      "reason": "TT6-14 (TT-6.1, dark-revive): Certifies the parametric (H-graph) content of a chart over a box: for every parameter value a unique graph point, with a certified graph enclosure.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-14",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/tsystem.rs",
+      "line": 82,
+      "symbol": "TSystem::from_deflated",
+      "expression": "pub fn from_deflated(",
+      "classification": "param",
+      "reason": "TT6-15 (TT-6.1, dark-revive): Builds the deflated four-row Krawczyk system T = (G1, G2, M1, M2) over the unit chart, instantiating the landed KrawczykSystem<4>.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-15",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/exclude.rs",
+      "line": 224,
+      "symbol": "exclude_five",
+      "expression": "pub fn exclude_five(",
+      "classification": "param",
+      "reason": "TT6-15 (TT-6.1, dark-revive): Builds the deflated four-row Krawczyk system T = (G1, G2, M1, M2) over the unit chart, instantiating the landed KrawczykSystem<4>.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-15",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/a2.rs",
+      "line": 1578,
+      "symbol": "certify_a2",
+      "expression": "pub fn certify_a2(",
+      "classification": "param",
+      "reason": "TT6-16 (TT-6.1, dark-revive): Certifies an A2 (Morse-Bott branch) attempt with its exact contact-factor identity and returns either a certified non-empty branch or a typed unresolved verdict.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-16",
+      "proposed_class": "dark-revive",
+      "confidence": "low"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/pair_dispatch.rs",
+      "line": 281,
+      "symbol": "dispatch_pair",
+      "expression": "pub fn dispatch_pair(",
+      "classification": "excluded",
+      "reason": "TT6-17 (TT-6.1, E4-trap): Dispatches admitted analytic surface-pair classes (plane/cylinder/sphere) to closed-form certified contact constructions and refuses unsupported classes.",
+      "stage": "TT-6.1",
+      "row_id": "TT6-17",
+      "proposed_class": "E4-trap",
+      "confidence": "low"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+      "line": 43,
+      "symbol": "nary_split",
+      "expression": "pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments",
+      "classification": "model",
+      "reason": "R3-01 (R3-WIRE, as-is): Reads contacts.cover(), refuses an incomplete/excluded cover with a typed ClassificationParity cause, and materializes one certified Fragment per regular leaf.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-01",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 2339,
+      "symbol": "Contacts",
+      "expression": "pub struct Contacts {",
+      "classification": "model",
+      "reason": "R3-02 (R3-WIRE, as-is): Carries both the certified face-pair outcomes and the adjudicated IntersectionCover as one seam value.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-02",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 2258,
+      "symbol": "IntersectionCover",
+      "expression": "pub struct IntersectionCover {",
+      "classification": "model",
+      "reason": "R3-03 (R3-WIRE, as-is): Carries the domain partition (regular/excluded/singular leaves, face-incidence pairs, completeness tier) and exposes typed accessors.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-03",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 2045,
+      "symbol": "RegularLeaf::leaf",
+      "expression": "/// The owning leaf index.",
+      "classification": "model",
+      "reason": "R3-04 (R3-WIRE, as-is): Carries the certified sub-region of one authored face with exactly the clipped vertices, loops, identities and boundary segment list R3 copies into a Fragment.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-04",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 2060,
+      "symbol": "RegularLeaf::vertices",
+      "expression": "/// The certified sub-vertices.",
+      "classification": "model",
+      "reason": "R3-04 (R3-WIRE, as-is): Carries the certified sub-region of one authored face with exactly the clipped vertices, loops, identities and boundary segment list R3 copies into a Fragment.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-04",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 2065,
+      "symbol": "RegularLeaf::loops",
+      "expression": "/// The certified sub-vertex loops.",
+      "classification": "model",
+      "reason": "R3-04 (R3-WIRE, as-is): Carries the certified sub-region of one authored face with exactly the clipped vertices, loops, identities and boundary segment list R3 copies into a Fragment.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-04",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 2071,
+      "symbol": "RegularLeaf::ids",
+      "expression": "pub fn ids(&self) -> &[u64] {",
+      "classification": "model",
+      "reason": "R3-04 (R3-WIRE, as-is): Carries the certified sub-region of one authored face with exactly the clipped vertices, loops, identities and boundary segment list R3 copies into a Fragment.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-04",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 1798,
+      "symbol": "FragmentGeometry::from_parts",
+      "expression": "pub(crate) fn from_parts(",
+      "classification": "model",
+      "reason": "R3-05 (R3-WIRE, as-is): Audits and attaches the clipped sub-vertex geometry to a fragment (finite coordinates, valid parameter axis, at least one 3-vertex loop, distinct aligned ids).",
+      "stage": "R3-WIRE",
+      "row_id": "R3-05",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+      "line": 70,
+      "symbol": "Fragment::certified",
+      "expression": "pub(crate) fn certified(incident: Signature, geometry: FragmentGeometry) -> Self",
+      "classification": "model",
+      "reason": "R3-06 (R3-WIRE, as-is): Attaches the incidence signature and R3 geometry to a fragment; the only producer path that can make a geometry-carrying Fragment.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-06",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+      "line": 111,
+      "symbol": "Fragments::with_cover",
+      "expression": "pub(crate) fn with_cover(fragments: Vec<Fragment>, cover: IntersectionCover) -> ",
+      "classification": "model",
+      "reason": "R3-07 (R3-WIRE, as-is): Carries the consumed IntersectionCover with the produced fragments so R4's round-trip and the R2->R3 witness trail survive.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-07",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+      "line": 148,
+      "symbol": "trace_state per face",
+      "expression": "let traversed = trace_state",
+      "classification": "model",
+      "reason": "R3-08 (R3-WIRE, adapter): Builds the cover but excludes any face crossed by a trace because no clipped sub-region geometry is carried; the resulting tier is Incomplete on exactly the interesting faces.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-08",
+      "proposed_class": "adapter",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+      "line": 168,
+      "symbol": "tier = Complete iff excluded.is_empty()",
+      "expression": "let tier = if excluded.is_empty() {",
+      "classification": "model",
+      "reason": "R3-08 (R3-WIRE, adapter): Builds the cover but excludes any face crossed by a trace because no clipped sub-region geometry is carried; the resulting tier is Incomplete on exactly the interesting faces.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-08",
+      "proposed_class": "adapter",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+      "line": 64,
+      "symbol": "FragmentGeometry::from_parts call in nary_split",
+      "expression": "let Some(geometry) = FragmentGeometry::from_parts(",
+      "classification": "param",
+      "reason": "R3-09 (R3-WIRE, missing): Copies pre-clipped RegularLeaf geometry; it performs no face/trace clipping itself.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-09",
+      "proposed_class": "missing",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/split.rs",
+      "line": 228,
+      "symbol": "split_fragments",
+      "expression": "pub fn split_fragments(",
+      "classification": "excluded",
+      "reason": "R3-10 (R3-WIRE, E4-trap): Splits two truck_topology shells along certified contact events into a binary FragmentMesh with fragment wires and adjacency parity.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-10",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-geometry/src/arrange.rs",
+      "line": 2734,
+      "symbol": "arrange_chart",
+      "expression": "pub fn arrange_chart(",
+      "classification": "excluded",
+      "reason": "R3-11 (R3-WIRE, E4-trap): Arranges analytic line/circle profile curves and certified PL chart curves as exact segments over a developed chart.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-11",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/formal/planar_slice.rs",
+      "line": 1067,
+      "symbol": "jordan_arrangement_of",
+      "expression": "pub(super) fn jordan_arrangement_of(",
+      "classification": "excluded",
+      "reason": "R3-12 (R3-WIRE, E4-trap): Certifies one developed loop as a simple closed Jordan curve and builds its exact segment-cycle arrangement for STEP face recovery.",
+      "stage": "R3-WIRE",
+      "row_id": "R3-12",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+      "line": 59,
+      "symbol": "nary_classify",
+      "expression": "pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign",
+      "classification": "model",
+      "reason": "R4-01 (R4, as-is): Seeds every fragment by single-leaf membership, composes sigma+ = sigma- xor I(F), and checks same-owner adjacency parity before returning Signatures.",
+      "stage": "R4",
+      "row_id": "R4-01",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/boolfn.rs",
+      "line": 21,
+      "symbol": "Signature",
+      "expression": "pub struct Signature(Vec<u64>);",
+      "classification": "model",
+      "reason": "R4-02 (R4, as-is): An n-bit membership signature with bit access and width, replacing the n=2 SideState.",
+      "stage": "R4",
+      "row_id": "R4-02",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/boolfn.rs",
+      "line": 90,
+      "symbol": "BoolFn",
+      "expression": "pub struct BoolFn(Expr);",
+      "classification": "model",
+      "reason": "R4-02 (R4, as-is): An n-bit membership signature with bit access and width, replacing the n=2 SideState.",
+      "stage": "R4",
+      "row_id": "R4-02",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/boolfn.rs",
+      "line": 106,
+      "symbol": "BoolFn::eval",
+      "expression": "pub fn eval(&self, bits: &Signature) -> bool {",
+      "classification": "model",
+      "reason": "R4-02 (R4, as-is): An n-bit membership signature with bit access and width, replacing the n=2 SideState.",
+      "stage": "R4",
+      "row_id": "R4-02",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+      "line": 153,
+      "symbol": "FragmentSignature",
+      "expression": "pub struct FragmentSignature {",
+      "classification": "model",
+      "reason": "R4-03 (R4, as-is): Carries the two side signatures sigma- and sigma+ of one fragment; Signatures is the index-aligned vector R5 consumes.",
+      "stage": "R4",
+      "row_id": "R4-03",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+      "line": 180,
+      "symbol": "Signatures",
+      "expression": "pub struct Signatures {",
+      "classification": "model",
+      "reason": "R4-03 (R4, as-is): Carries the two side signatures sigma- and sigma+ of one fragment; Signatures is the index-aligned vector R5 consumes.",
+      "stage": "R4",
+      "row_id": "R4-03",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+      "line": 123,
+      "symbol": "incident_signature",
+      "expression": "fn incident_signature(leaves: usize, owner: usize) -> Signature {",
+      "classification": "model",
+      "reason": "R4-04 (R4, adapter): Builds I(F) as exactly one set bit, the owning leaf; the fragment's incident signature must equal it (line 88).",
+      "stage": "R4",
+      "row_id": "R4-04",
+      "proposed_class": "adapter",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+      "line": 88,
+      "symbol": "incident equality check",
+      "expression": "if !same_signature(fragment.incident(), &incident) {",
+      "classification": "model",
+      "reason": "R4-04 (R4, adapter): Builds I(F) as exactly one set bit, the owning leaf; the fragment's incident signature must equal it (line 88).",
+      "stage": "R4",
+      "row_id": "R4-04",
+      "proposed_class": "adapter",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+      "line": 226,
+      "symbol": "incidence_bits",
+      "expression": "fn incidence_bits(leaves: usize, leaf: usize) -> Vec<bool> {",
+      "classification": "model",
+      "reason": "R4-04 (R4, adapter): Builds I(F) as exactly one set bit, the owning leaf; the fragment's incident signature must equal it (line 88).",
+      "stage": "R4",
+      "row_id": "R4-04",
+      "proposed_class": "adapter",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+      "line": 204,
+      "symbol": "leaf_membership",
+      "expression": "fn leaf_membership(point: Point, leaf: &LeafSolid) -> Option<bool> {",
+      "classification": "model",
+      "reason": "R4-05 (R4, adapter): Rejects a point within a relative band of the authored boundary, then takes a float Moller-Trumbore odd/even ray parity over a fan triangulation.",
+      "stage": "R4",
+      "row_id": "R4-05",
+      "proposed_class": "adapter",
+      "confidence": "low"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+      "line": 341,
+      "symbol": "check_signatures",
+      "expression": "pub fn check_signatures(",
+      "classification": "model",
+      "reason": "R4-06 (R4, as-is): Independently recomputes cycle parity, seed certification and the sigma+ = sigma- xor I(F) relation over the fragment adjacency.",
+      "stage": "R4",
+      "row_id": "R4-06",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 1846,
+      "symbol": "FragmentGeometry::edges",
+      "expression": "pub fn edges(&self) -> Vec<(u64, u64)> {",
+      "classification": "model",
+      "reason": "R4-07 (R4, as-is): Returns the directed half-edges of every fragment loop, the exact 1-cell identity source R4's adjacency graph uses.",
+      "stage": "R4",
+      "row_id": "R4-07",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/classify.rs",
+      "line": 92,
+      "symbol": "classify_fragments",
+      "expression": "pub fn classify_fragments(",
+      "classification": "excluded",
+      "reason": "R4-08 (R4, E4-trap): Seeds one component of a binary FragmentMesh and propagates membership bits along adjacency, refusing contradictory parity.",
+      "stage": "R4",
+      "row_id": "R4-08",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/construct/face_consumption.rs",
+      "line": 323,
+      "symbol": "classify_cells",
+      "expression": "pub fn classify_cells(fc: &FaceConsumption) -> Result<Vec<TrimCell>, ConstructRe",
+      "classification": "param",
+      "reason": "R4-09 (R4, dark-revive): Marks each parameter rectangle of a support chart on the retained or removed side of the trimming pcurves.",
+      "stage": "R4",
+      "row_id": "R4-09",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+      "line": 277,
+      "symbol": "nary_select",
+      "expression": "pub fn nary_select(f: &BoolFn, fragments: &Fragments, signatures: &Signatures) -",
+      "classification": "model",
+      "reason": "R5-01 (R5, as-is): Keeps a fragment iff f(sigma-) != f(sigma+) and orients it toward the empty side (flip = f(sigma+)); drops equal-side fragments.",
+      "stage": "R5",
+      "row_id": "R5-01",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/mod.rs",
+      "line": 276,
+      "symbol": "FragmentDecision",
+      "expression": "pub enum FragmentDecision {",
+      "classification": "model",
+      "reason": "R5-02 (R5, as-is): The result codomain of the selection rule, carrying the orientation flip bit.",
+      "stage": "R5",
+      "row_id": "R5-02",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/select.rs",
+      "line": 220,
+      "symbol": "Selected",
+      "expression": "pub struct Selected {",
+      "classification": "model",
+      "reason": "R5-03 (R5, as-is): Carries one decision per fragment, index-aligned, with kept() iterating (index, flip).",
+      "stage": "R5",
+      "row_id": "R5-03",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+      "line": 70,
+      "symbol": "check_selected",
+      "expression": "pub fn check_selected(",
+      "classification": "model",
+      "reason": "R5-04 (R5, as-is): Independently verifies the T2 postcondition: kept fragments straddle and point to f=0, dropped ones do not straddle.",
+      "stage": "R5",
+      "row_id": "R5-04",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+      "line": 666,
+      "symbol": "extract",
+      "expression": "fn extract(sigma_minus: bool, sigma_plus: bool) -> AtomDecision {",
+      "classification": "param",
+      "reason": "R5-05 (R5, dark-revive): Implements the two-bit boundary extraction (00/11 drop, 10 keep canonical, 01 keep flipped) and the coordinatewise Boolean combine for a two-operand carrier arrangement.",
+      "stage": "R5",
+      "row_id": "R5-05",
+      "proposed_class": "dark-revive",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+      "line": 676,
+      "symbol": "combine_minus_plus",
+      "expression": "fn combine_minus_plus(op: CarrierOp, sa: SideState, sb: SideState) -> (bool, boo",
+      "classification": "param",
+      "reason": "R5-05 (R5, dark-revive): Implements the two-bit boundary extraction (00/11 drop, 10 keep canonical, 01 keep flipped) and the coordinatewise Boolean combine for a two-operand carrier arrangement.",
+      "stage": "R5",
+      "row_id": "R5-05",
+      "proposed_class": "dark-revive",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+      "line": 689,
+      "symbol": "atom_decision",
+      "expression": "pub fn atom_decision(sa: SideState, sb: SideState, op: CarrierOp) -> AtomDecisio",
+      "classification": "param",
+      "reason": "R5-06 (R5, dark-revive): Applies the selection rule to one atom of a two-operand carrier arrangement and emits a canonical kept/flipped/dropped record.",
+      "stage": "R5",
+      "row_id": "R5-06",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+      "line": 724,
+      "symbol": "emit_kept",
+      "expression": "pub fn emit_kept(atoms: &[Atom], op: CarrierOp) -> Vec<AtomEmission> {",
+      "classification": "param",
+      "reason": "R5-06 (R5, dark-revive): Applies the selection rule to one atom of a two-operand carrier arrangement and emits a canonical kept/flipped/dropped record.",
+      "stage": "R5",
+      "row_id": "R5-06",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/tangency/arrange.rs",
+      "line": 287,
+      "symbol": "arrange_carrier",
+      "expression": "pub fn arrange_carrier<P>(",
+      "classification": "excluded",
+      "reason": "R5-07 (R5, E4-trap): Arranges two operand trim domains and tangential contact curves on a common carrier into atoms with constant operand side signatures.",
+      "stage": "R5",
+      "row_id": "R5-07",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/classify.rs",
+      "line": 1562,
+      "symbol": "material_state_keep",
+      "expression": "pub fn material_state_keep(state: MaterialState) -> Option<bool> {",
+      "classification": "excluded",
+      "reason": "R5-08 (R5, E4-trap): Keeps iff the two u8 material counts differ and returns Some(plus == 0), an orientation witness for the binary rule.",
+      "stage": "R5",
+      "row_id": "R5-08",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 2946,
+      "symbol": "nary_material_state_keep",
+      "expression": "pub fn nary_material_state_keep(minus: u8, plus: u8) -> Option<bool> {",
+      "classification": "excluded",
+      "reason": "R5-09 (R5, E4-trap): A body-identical duplicate of material_state_keep with unpacked arguments, used only by the bc070 chain test.",
+      "stage": "R5",
+      "row_id": "R5-09",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 2958,
+      "symbol": "union_kept_fragments",
+      "expression": "pub fn union_kept_fragments(inside: &[Vec<bool>]) -> Vec<bool> {",
+      "classification": "excluded",
+      "reason": "R5-10 (R5, E4-trap): Consumes the envelope-containment matrix and keeps tool i iff no other tool's envelope contains it, a conservative grouped-selection approximation rather than the T2 signature rule.",
+      "stage": "R5",
+      "row_id": "R5-10",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/oracle/membership.rs",
+      "line": 20243,
+      "symbol": "compound_indicator",
+      "expression": "fn compound_indicator(",
+      "classification": "excluded",
+      "reason": "R5-11 (R5, E4-trap): For a point on one operand boundary, tests whether flipping that operand's membership changes the fold function, holding all others fixed.",
+      "stage": "R5",
+      "row_id": "R5-11",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/construct/face_consumption.rs",
+      "line": 345,
+      "symbol": "consume_face",
+      "expression": "pub fn consume_face(fc: &FaceConsumption) -> Result<FaceOutcome, ConstructRefusa",
+      "classification": "param",
+      "reason": "R5-12 (R5, dark-revive): Builds the planar trim arrangement of chord pcurves, keeps the surviving support cells, and reports a vanished face when none survive.",
+      "stage": "R5",
+      "row_id": "R5-12",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
+      "line": 38,
+      "symbol": "nary_assemble",
+      "expression": "pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali",
+      "classification": "model",
+      "reason": "R6-01 (R6, as-is): Welds kept fragments by their recorded (leaf, identity) 1-cells, builds the boundary, runs the chi/homology gate, and returns Realized with provenance.",
+      "stage": "R6",
+      "row_id": "R6-01",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/gates/homology.rs",
+      "line": 119,
+      "symbol": "chi_homology_gate",
+      "expression": "pub fn chi_homology_gate<P, C, S>(complex: &Shell<P, C, S>) -> Outcome<GateRepor",
+      "classification": "model",
+      "reason": "R6-02 (R6, as-is): Runs manifold diagnostics for closed/orientation faults, then computes chi and Z2 Betti numbers and refuses unless b0=b2=1 and chi is even.",
+      "stage": "R6",
+      "row_id": "R6-02",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 392,
+      "symbol": "LeafBoundary::from_parts",
+      "expression": "pub fn from_parts(",
+      "classification": "model",
+      "reason": "R6-03 (R6, as-is): Audits and mints a closed boundary: finite coordinates, at least one face, loop arity, and every undirected 1-cell used exactly twice in opposite directions.",
+      "stage": "R6",
+      "row_id": "R6-03",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+      "line": 493,
+      "symbol": "check_realized",
+      "expression": "pub fn check_realized(realized: &Realized) -> Result<(), RealizedError> {",
+      "classification": "model",
+      "reason": "R6-04 (R6, as-is): Independently re-runs boundary gluing, provenance alignment and the homology gate on the assembled Realized.",
+      "stage": "R6",
+      "row_id": "R6-04",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 2826,
+      "symbol": "Realized::from_assembly",
+      "expression": "pub fn from_assembly(",
+      "classification": "model",
+      "reason": "R6-05 (R6, as-is): Carries the identity digest, the assembled boundary and the face provenance rows, with producer-only constructors.",
+      "stage": "R6",
+      "row_id": "R6-05",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
+      "line": 2858,
+      "symbol": "Realized::assembled",
+      "expression": "pub fn assembled(&self) -> Option<&LeafBoundary> {",
+      "classification": "model",
+      "reason": "R6-05 (R6, as-is): Carries the identity digest, the assembled boundary and the face provenance rows, with producer-only constructors.",
+      "stage": "R6",
+      "row_id": "R6-05",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+      "line": 167,
+      "symbol": "certify_shell",
+      "expression": "pub fn certify_shell(",
+      "classification": "param",
+      "reason": "R6-06 (R6, dark-revive): Certifies closed-star embedding, broad-phase/prune and retained pairs, then evaluates the solid corollary (closed, connected, orientation-consistent).",
+      "stage": "R6",
+      "row_id": "R6-06",
+      "proposed_class": "dark-revive",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/construct/shell.rs",
+      "line": 387,
+      "symbol": "evaluate_solid_outcome",
+      "expression": "fn evaluate_solid_outcome(strata: &[OffsetStratum], glue: &GluePlan) -> SolidOut",
+      "classification": "param",
+      "reason": "R6-07 (R6, dark-revive): Runs the three S1-prime checks in order: closed complex, connected under the glue plan, and provenance-first orientation consistency; returns Solid or SurfaceOnly with the failing reason.",
+      "stage": "R6",
+      "row_id": "R6-07",
+      "proposed_class": "dark-revive",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/construct/stars.rs",
+      "line": 373,
+      "symbol": "certify_star",
+      "expression": "pub fn certify_star(star: &Star) -> Result<GraphDiskCert, ConstructRefusal> {",
+      "classification": "param",
+      "reason": "R6-08 (R6, dark-revive): Certifies a closed star of glued strata by a graph-disk projection with a positive determinant bound and a simple projected boundary.",
+      "stage": "R6",
+      "row_id": "R6-08",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/kernel/assemble.rs",
+      "line": 556,
+      "symbol": "assemble",
+      "expression": "pub fn assemble(",
+      "classification": "excluded",
+      "reason": "R6-09 (R6, E4-trap): Validates that every arc end resolves to a node/break and assembles a CertifiedGraph; it does not weld faces into a shell.",
+      "stage": "R6",
+      "row_id": "R6-09",
+      "proposed_class": "E4-trap",
+      "confidence": "medium"
+    },
+    {
+      "file": "truck123d/src/atlas/arrangement.rs",
+      "line": 293,
+      "symbol": "EulerCheck",
+      "expression": "pub struct EulerCheck {",
+      "classification": "excluded",
+      "reason": "R6-10 (R6, E4-trap): Records the planar arrangement self-check V - E + F == 1 + c and whether it holds; build() fills it for one chart's projected traces.",
+      "stage": "R6",
+      "row_id": "R6-10",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/atlas/arrangement.rs",
+      "line": 440,
+      "symbol": "build",
+      "expression": "pub fn build(projection: &ChartProjection) -> Result<Arrangement, ArrangementRef",
+      "classification": "excluded",
+      "reason": "R6-10 (R6, E4-trap): Records the planar arrangement self-check V - E + F == 1 + c and whether it holds; build() fills it for one chart's projected traces.",
+      "stage": "R6",
+      "row_id": "R6-10",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/gates/homology.rs",
+      "line": 131,
+      "symbol": "b0/b2/chi gate condition",
+      "expression": "if homology.betti.b0 != 1 || homology.betti.b2 != 1 || homology.chi % 2 != 0 {",
+      "classification": "param",
+      "reason": "R6-11 (R6, missing): Accepts any one-component closed orientable surface with even chi; it does not compare chi to the fragment complex's expected chi or check a signed-volume/orientation sign.",
+      "stage": "R6",
+      "row_id": "R6-11",
+      "proposed_class": "missing",
+      "confidence": "low"
+    },
+    {
+      "file": "truck123d/src/observe/facts.rs",
+      "line": 293,
+      "symbol": "facts_of_realized",
+      "expression": "pub(crate) fn facts_of_realized(realized: &Realized) -> Result<Facts, Cause> {",
+      "classification": "model",
+      "reason": "R79-01 (R7-R9, as-is): Measures the realized solid from its assembled boundary (or interned witness): bbox hull, face count, volume bracket and validity.",
+      "stage": "R7-R9",
+      "row_id": "R79-01",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/observe/facts.rs",
+      "line": 223,
+      "symbol": "Facts",
+      "expression": "pub struct Facts {",
+      "classification": "model",
+      "reason": "R79-02 (R7-R9, adapter): The landed measurement record: bbox endpoints, scalar volume plus bracket, face count and a boolean validity flag.",
+      "stage": "R7-R9",
+      "row_id": "R79-02",
+      "proposed_class": "adapter",
+      "confidence": "medium"
+    },
+    {
+      "file": "truck123d/src/observe/facts.rs",
+      "line": 312,
+      "symbol": "measure_boundary",
+      "expression": "fn measure_boundary(boundary: &LeafBoundary) -> Facts {",
+      "classification": "model",
+      "reason": "R79-03 (R7-R9, adapter): Fan-triangulates each authored face, computes the float divergence flux per face as [flux,flux], and marks all four R6 postconditions true for a constructed row.",
+      "stage": "R7-R9",
+      "row_id": "R79-03",
+      "proposed_class": "adapter",
+      "confidence": "low"
+    },
+    {
+      "file": "truck123d/src/observe/facts.rs",
+      "line": 408,
+      "symbol": "check_facts",
+      "expression": "pub(crate) fn check_facts(out: &Facts, input: &Realized) -> ClaimVerdict<(), Vio",
+      "classification": "model",
+      "reason": "R79-04 (R7-R9, adapter): Recomputes the facts independently, but resolves the certified boundary only through boundary_of(), the intern table.",
+      "stage": "R7-R9",
+      "row_id": "R79-04",
+      "proposed_class": "adapter",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/observe/mesh.rs",
+      "line": 62,
+      "symbol": "tessellate_realized",
+      "expression": "pub(crate) fn tessellate_realized(realized: &Realized) -> Result<Mesh, Cause> {",
+      "classification": "model",
+      "reason": "R79-05 (R7-R9, as-is): Fans every certified boundary face into n-2 triangles, refuses a face with fewer than three vertices, and reports watertightness from the R6 conjunction.",
+      "stage": "R7-R9",
+      "row_id": "R79-05",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/observe/mesh.rs",
+      "line": 106,
+      "symbol": "check_mesh",
+      "expression": "pub(crate) fn check_mesh(out: &Mesh, input: &Realized) -> ClaimVerdict<(), Viola",
+      "classification": "model",
+      "reason": "R79-06 (R7-R9, adapter): Recomputes the triangle count and watertightness, but resolves the boundary only through the intern table.",
+      "stage": "R7-R9",
+      "row_id": "R79-06",
+      "proposed_class": "adapter",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/observe/mesh.rs",
+      "line": 32,
+      "symbol": "Mesh",
+      "expression": "pub struct Mesh {",
+      "classification": "param",
+      "reason": "R79-07 (R7-R9, missing): Carries only a triangle count and a watertight bit; there are no vertex positions, indices, per-face attribution or actual triangles.",
+      "stage": "R7-R9",
+      "row_id": "R79-07",
+      "proposed_class": "missing",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/python.rs",
+      "line": 221,
+      "symbol": "bd_realize",
+      "expression": "pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String> {",
+      "classification": "model",
+      "reason": "R79-08 (R7-R9, as-is): Parses the construction tree, runs realize_tree with the GIL released, and returns the realized witness plus the V6 report, or a typed Refused exception.",
+      "stage": "R7-R9",
+      "row_id": "R79-08",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/python.rs",
+      "line": 275,
+      "symbol": "check_marshal_roundtrip",
+      "expression": "pub fn check_marshal_roundtrip(python_payload: &serde_json::Value) -> bool {",
+      "classification": "model",
+      "reason": "R79-09 (R7-R9, as-is): Checks the E-R5 payload has kernel, an object client and an object extensions namespace so unknown keys have a slot.",
+      "stage": "R7-R9",
+      "row_id": "R79-09",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/python.rs",
+      "line": 55,
+      "symbol": "marshal_refused",
+      "expression": "pub fn marshal_refused(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyAny>",
+      "classification": "model",
+      "reason": "R79-10 (R7-R9, as-is): Lifts a two-namespace payload into the typed Refused/Unresolved Python exceptions and attaches the extensions attribute.",
+      "stage": "R7-R9",
+      "row_id": "R79-10",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/python.rs",
+      "line": 67,
+      "symbol": "marshal_unresolved",
+      "expression": "pub fn marshal_unresolved(py: Python<'_>, payload_json: &str) -> PyResult<Py<PyA",
+      "classification": "model",
+      "reason": "R79-10 (R7-R9, as-is): Lifts a two-namespace payload into the typed Refused/Unresolved Python exceptions and attaches the extensions attribute.",
+      "stage": "R7-R9",
+      "row_id": "R79-10",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/python.rs",
+      "line": 255,
+      "symbol": "realize_refusal_to_pyerr",
+      "expression": "fn realize_refusal_to_pyerr(py: Python<'_>, refusal: &truck_epistemics::realize:",
+      "classification": "model",
+      "reason": "R79-10 (R7-R9, as-is): Lifts a two-namespace payload into the typed Refused/Unresolved Python exceptions and attaches the extensions attribute.",
+      "stage": "R7-R9",
+      "row_id": "R79-10",
+      "proposed_class": "as-is",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/realize/mod.rs",
+      "line": 242,
+      "symbol": "_facts = stage(Stage::R7, ...) / _mesh = stage(Stage::R8, ...)",
+      "expression": "let _facts = stage(Stage::R7, node, || {",
+      "classification": "param",
+      "reason": "R79-11 (R7-R9, missing): Runs R7 and R8 for their refusals but discards both outputs; bd_realize returns only the witness and V6 report.",
+      "stage": "R7-R9",
+      "row_id": "R79-11",
+      "proposed_class": "missing",
+      "confidence": "medium"
+    },
+    {
+      "file": "vendor/truck/truck-certified/src/construct/volume_facts.rs",
+      "line": 1028,
+      "symbol": "certify_solid_volume",
+      "expression": "pub fn certify_solid_volume(",
+      "classification": "param",
+      "reason": "R79-12 (R7-R9, dark-revive): Certifies a closed oriented solid boundary and assembles the divergence-theorem volume from exact polynomial patch terms and certified reciprocal brackets.",
+      "stage": "R7-R9",
+      "row_id": "R79-12",
+      "proposed_class": "dark-revive",
+      "confidence": "medium"
+    },
+    {
+      "file": "truck123d/src/observe/bound.rs",
+      "line": 14,
+      "symbol": "Bound",
+      "expression": "pub struct Bound {",
+      "classification": "excluded",
+      "reason": "R79-13 (R7-R9, E4-trap): An opaque tree-level estimate handle (a witness only), deliberately distinct from Facts with no From<Bound> for Facts.",
+      "stage": "R7-R9",
+      "row_id": "R79-13",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/bd_bridge.rs",
+      "line": 1734,
+      "symbol": "tree_facts",
+      "expression": "pub fn tree_facts(root: &TreeNode) -> Result<Facts, Refusal> {",
+      "classification": "excluded",
+      "reason": "R79-14 (R7-R9, E4-trap): Walks the recorded tree to produce the existing door's analytic facts, independent of the realized boundary.",
+      "stage": "R7-R9",
+      "row_id": "R79-14",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/oracle/membership.rs",
+      "line": 13065,
+      "symbol": "certify_boolean_volume",
+      "expression": "pub fn certify_boolean_volume(",
+      "classification": "excluded",
+      "reason": "R79-15 (R7-R9, E4-trap): Certifies the volume of a boolean result by contact covers and the membership funnel, returning a certified interval/bracket.",
+      "stage": "R7-R9",
+      "row_id": "R79-15",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    },
+    {
+      "file": "truck123d/src/bd_bridge/mesh.rs",
+      "line": 423,
+      "symbol": "tessellate_result_solid",
+      "expression": "fn tessellate_result_solid(",
+      "classification": "excluded",
+      "reason": "R79-16 (R7-R9, E4-trap): Tessellates a realized boolean result with truck_meshalgo's robust tessellator for the production emit leg.",
+      "stage": "R7-R9",
+      "row_id": "R79-16",
+      "proposed_class": "E4-trap",
+      "confidence": "high"
+    }
+  ],
+  "sites_note": "V10 compatibility table: one entry per anchored file:line. classification uses the V10 model|param|excluded vocabulary only as a mechanical proposal; proposed_class carries the packet vocabulary (as-is/adapter/dark-revive/missing/E4-trap). expression is the exact normalized source line prefix V10 verifies."
 }
