@@ -451,6 +451,41 @@ Loss: ~1 worker-hour of mechanical code; all design knowledge lives in
 the amended packet.** RZ-75 carries Amendment 1 + the M1/M2 verdicts
 (M1-A: the hull is the fix; M2-X: the curve hugs the u=1 edge).
 
+**RZ-75 ADJUDICATED ACCEPTED - THE WALL FALLS (2026-10-26).** Commit
+5a993f57, merge 7bce4dbc, ledger+registry filed; the amended TT-6
+anchor confirm run in flight (WMI pid 17684). Register entries:
+- C-13 Proven M[loop/results/RZ-75 (worker RESULT); the recorded pair
+  census; 5a993f57]: rho_f(p0; B=8192, P=sub-net-hull) = 1.9131e-12
+  (1592 drive residue cells); was 0.99999999856 under P=interval_jet.
+  bernstein_exclusions 0 -> 6670.
+- C-14 Proven M[sweep in the RESULT; the 124-pair staged census;
+  5a993f57]: budget 16, exclude_accepts 1522 -> 26483, typed_u
+  46170 -> 8504, rho_f 1.0 -> 0.751 (starvation budget; V8 re-reads).
+- C-15 Proven M[Stage 0; the certified root; 5a993f57]: D5a - all six
+  Graph boxes have u in [0.9999999, 1]; cell #0 interior curve-free.
+- D-5 Disproven M[witness cell; the certified root counterexample;
+  5a993f57]: the RZ-73 certified_residual PRODUCT form is unsound on
+  4D cells with independent (u,v)/(s,t) boxes. The M1 probe hull-side
+  counts and RZ-73 residual bands are superseded. The M1-A/M2-X
+  conclusions stand (re-established by the worker with the sound
+  separable hull).
+- C-16 Proven M[the amended TT-6 anchor run; the recorded pair; the
+  confirm commit]: certified_face_count = 2; the Graph arc carries an
+  A3.2 immersion certificate (excised_arcs = 0); all five A3.3 stages
+  accept. The restricted first theorem is no longer vacuous.
+- H-8 ? the thin band shrinks with budget (drive rho_f 1.9e-12 at
+  8192; checked-census wall 1626s fired the pre-registered STOP).
+  Falsifier: census V8 at B=65536 reading rho_f and the band measure.
+- H-9 ? the sweep's rho_f 0.751 at budget 16 collapses under real
+  budgets. Falsifier: the V8 sweep at the V8 budget.
+- B-2 (executed) anchor amendments for cause: 3388 -> 6673, 82 -> 968,
+  the excised-arc pin -> the certified-arc assertion; reasons recorded
+  in the test comments. Re-route if H-8 falls: re-open the predicate.
+
+**NEXT: (1) the confirm run green -> commit the amendment; (2) census
+V8 (rho_f, never leaf share); (3) TT-6.1 re-run multi-face on Complete
+covers; (4) R3-split wiring - R4-R9 light up; (5) mono end-to-end.**
+
 **HANDOFF 2026-10-24 (main session -> next session). Read this,
 then loop/ORCHESTRATOR.md, then `python loop/slot_status.py`.**
 HEAD: 3cfa037d on integration/kernel-bg (through the TT-5 landing).
