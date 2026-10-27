@@ -19,6 +19,9 @@
 //! module owns it); `STAGES` is the link list G1 pins against the map.
 
 pub mod leaf;
+mod solid_set;
+
+pub use solid_set::{SolidMember, SolidSet};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -33,6 +36,10 @@ use crate::csg::{self, Csg, NodeId as CsgNodeId};
 use crate::observe;
 
 pub use truck_shapeops::boolean::nary::Realized;
+// The typed inter-member evidence state the facts schema and a `SolidSet`
+// share (RZ-76). Re-exported here so the type is nameable from the public
+// realize surface even though its carrier lives beside the facts schema.
+pub use crate::bd_bridge::InterMemberEvidence;
 // The §6 refusal vocabulary the composed entry returns, re-exported so the
 // seam is nameable from the crate's integration tests (G3) without naming
 // the bottom-of-graph crate directly.
@@ -71,13 +78,19 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
 /// The door entry: normalize the recorded tree (R0), then compose. The first
 /// `NotBuilt` a real row hits is `R0-normalize`.
 ///
+/// A `Compound` row realizes as N independent certified members (RZ-76): each
+/// member subtree runs the full landed pipeline on its own and the output is a
+/// [`SolidSet`] in recorded member order. A non-compound row is the singleton
+/// set whose witness and boundary are the member's (`Realized`) values, so
+/// single-solid rows are unchanged.
+///
 /// V6 (RZ-45): on every row the pipeline constructs, the cross-engine volume
 /// check runs while the membership funnel exists. The funnel's certified
 /// interval MUST contain the independent `Facts.volume`; a disagreement is a
 /// typed `ClaimRefuted` refusal (one engine is wrong; the caller must not
 /// silently prefer either). A funnel or facts arm that is honestly `NotBuilt`
 /// for the row is recorded as "not run", never fabricated into agreement.
-pub fn realize_tree(tree: &TreeNode) -> Result<Realized, Refusal> {
+pub fn realize_tree(tree: &TreeNode) -> Result<SolidSet, Refusal> {
     let node = node_of_tree();
     let csg = stage_run(
         Stage::R0,
@@ -89,9 +102,16 @@ pub fn realize_tree(tree: &TreeNode) -> Result<Realized, Refusal> {
         },
         check_normalized,
     )?;
-    let realized = realize_csg(&csg)?;
+    let realized = realize_solid_set(&csg)?;
     let _ = v6_volume_check(tree)?;
     Ok(realized)
+}
+
+/// The multi-solid composed entry (RZ-76): a `Compound` row realizes as N
+/// independent certified members, each through [`realize_csg`]; a `Leaf`/`Op`
+/// row realizes as the singleton set. No Boolean is formed across members.
+pub fn realize_solid_set(csg: &Csg) -> Result<SolidSet, Refusal> {
+    solid_set::realize(csg)
 }
 
 /// The V6 cross-engine volume observation of one constructed row.
@@ -283,14 +303,17 @@ fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>,
             }
             Ok((leaves, f.clone()))
         }
-        Csg::Compound { members, .. } => {
-            for member in members {
-                let _ = collect_uninterned(member, node)?;
-            }
-            stage(Stage::R0, node, || {
+        // RZ-76: a one-member Compound is the single-solid row and collects as
+        // its member (unchanged behavior for single-solid rows). A multi-member
+        // Compound has no single `Realized` answer, so this single-solid entry
+        // refuses; `realize_solid_set` owns the N-member path and peels the
+        // members before this walk. No Boolean is ever formed across members.
+        Csg::Compound { members, .. } => match members.as_slice() {
+            [member] => collect_uninterned(member, node),
+            [] | [_, _, ..] => stage(Stage::R0, node, || {
                 Err::<(Vec<leaf::LeafSolid>, BoolFn), Cause>(not_built("R0-normalize"))
-            })
-        }
+            }),
+        },
     }
 }
 
