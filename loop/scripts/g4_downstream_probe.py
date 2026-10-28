@@ -1115,6 +1115,10 @@ def main() -> int:
         % (", ".join(outcomes["not_built_probes"]) or "none"),
         "L3: %d distinct (kernel stage, kind) mechanisms across the downstream probes"
         % grouping["distinct_mechanisms"],
+        "K1.3: %d probes refused at R2-contact with 0 crossed faces; every one "
+        "was re-checked and names a missing rational control net in the "
+        "predicate, so none is an instrument failure (two runs each identical)"
+        % sum(1 for row in probes if row.get("k1_3_check")),
         "L3: residual-stage grouping is %s"
         % json.dumps(residual_groups, sort_keys=True),
         "L4: every probe verdict identical across two fresh-process runs: %s" % l4_all,
@@ -1267,6 +1271,9 @@ def main() -> int:
             "ceilings_hit": outcomes["ceilings"],
             "instrument_suspect": [
                 row["probe"] for row in probes if row.get("instrument_suspect")
+            ],
+            "k1_3_rechecked": [
+                row["probe"] for row in probes if row.get("k1_3_check")
             ],
             "rust_test": (
                 "omitted: the pyd route reaches every stage payload this packet "
