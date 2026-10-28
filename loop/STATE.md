@@ -302,16 +302,14 @@ Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
 3. Author G-2 from G-1's Stage 0 table (which excluded leaves the real tree
    carries beyond p0).
 4. G-3; then re-run G-4's probe set after G-6 (the fuses + the n-ary fuse).
-5. Main-session work pending: the ORCHESTRATOR restructure (draft + cut list
-   to the owner); an optional dispatch-side tripwire check (~50 lines,
-   offered).
+5. Optional: a dispatch-side tripwire check (~50 lines, offered to the
+   owner).
 
 ## OPEN OWNER DECISIONS
 
 - Carried, not blocking the G line: BO-070 (the door's legacy grouped fuse:
   convert or retire), TT-8 full assembly semantics, the standalone OCC timing
   script, the pyo3 binding translation (deferred behind the CG core).
-- The ORCHESTRATOR cut list (coming).
 
 ## PARKED / BOOKED
 
@@ -372,4 +370,5 @@ Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
   build-first directive (bf335817); register-tool bug fixed + lost text
   recovered; G-0 probe (3787bb5f); G-1/G-4/G-6 authored; RZ-78 superseded and
   its orphaned worker stopped (WIP archived); disk 5 -> 34 GB; G-4 landed
-  (7251adc1); STATE rewritten (this file; the old one archived verbatim).
+  (7251adc1); STATE rewritten (b25fe19f, old file archived verbatim);
+  ORCHESTRATOR regrouped into Parts I-III (ba02abb8, superseded text archived).
