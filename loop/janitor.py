@@ -86,12 +86,25 @@ def reclaim(skip_slots, dry=False):
     """Priority order, recorded in ORCHESTRATOR. Returns GB freed (est)."""
     freed = 0.0
     # 1. repo-root target (regenerates; it is the orchestrator's own check cache)
+    # target/research holds the owner's benchmark models (Sponza, NYC); it is
+    # not a build cache and is never reclaimed.
     t = os.path.join(ROOT, "target")
     if os.path.isdir(t):
-        s = dir_size_gb(t)
-        if not dry:
-            shutil.rmtree(t, ignore_errors=True)
-        log(f"reclaim repo-root target {s:.1f} GB")
+        s = 0.0
+        for entry in os.listdir(t):
+            if entry == "research":
+                continue
+            p = os.path.join(t, entry)
+            s += dir_size_gb(p) if os.path.isdir(p) else os.path.getsize(p) / GB
+            if not dry:
+                if os.path.isdir(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+        log(f"reclaim repo-root target {s:.1f} GB (target/research kept)")
         freed += s
     # 2. idle slot targets (slot whose worker-cmd.bat is NOT a live process)
     if os.path.isdir(SLOTS):
