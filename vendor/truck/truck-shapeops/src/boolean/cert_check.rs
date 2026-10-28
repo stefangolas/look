@@ -57,8 +57,8 @@ use std::fmt;
 
 use crate::boolean::arrangement::Point2;
 use crate::face_arrangement::{
-    CrossingVerdict, FaceArrangementCertificate, InjectivityCertificate, PointClassification,
-    POINT_TOL,
+    ClippedRegularLeaf, CrossingVerdict, FaceArrangementCertificate, InjectivityCertificate,
+    MergedFaceArrangement, PairArrangement, PointClassification, POINT_TOL,
 };
 
 use super::nary::{
@@ -1725,6 +1725,330 @@ pub fn check_face_arrangement(certificate: &FaceArrangementCertificate) -> Arran
         stages,
         refusals,
     }
+}
+
+/// The merged multi-pair arrangement verdict: the meet of every pair's
+/// five-stage verdict plus the cross-pair invariants (the merged cover is
+/// exactly the per-pair composition, and lifted regular leaves on a shared face
+/// never overlap across pairs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MergedArrangementVerdict {
+    /// Whether every pair accepted and every cross-pair invariant holds.
+    pub accepted: bool,
+    /// The per-pair five-stage verdicts, in input order.
+    pub pairs: Vec<ArrangementVerdict>,
+    /// Every named cross-pair refusal (empty on acceptance).
+    pub refusals: Vec<String>,
+}
+
+impl MergedArrangementVerdict {
+    /// The per-pair verdict at `index`, when present.
+    pub fn pair(&self, index: usize) -> Option<&ArrangementVerdict> {
+        self.pairs.get(index)
+    }
+
+    /// The deterministic one-line merged verdict (the L2 observable).
+    pub fn summary_line(&self) -> String {
+        let table = self
+            .pairs
+            .iter()
+            .enumerate()
+            .map(|(index, verdict)| {
+                format!(
+                    "{index}:{}",
+                    if verdict.accepted { "accept" } else { "REFUSE" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "TT-6 merged A3.3: accepted={} pairs[{}] refusals[{}]",
+            self.accepted,
+            table,
+            self.refusals.join("; ")
+        )
+    }
+}
+
+/// The merged-cover acceptance path (TT-6.1 B/checker): re-runs the five
+/// stages on every per-pair certificate and checks that the global cover is
+/// exactly their composition. The global verdict is the meet.
+pub fn check_merged_face_arrangement(merged: &MergedFaceArrangement) -> MergedArrangementVerdict {
+    let mut refusals = Vec::new();
+    let mut pairs = Vec::new();
+    let mut expected_incidence = Vec::new();
+    let mut expected_regular = 0usize;
+    let mut expected_excluded = 0usize;
+    if merged.pairs.is_empty() {
+        refusals.push("merged: no pair certificates".to_string());
+    }
+    for (index, pair) in merged.pairs.iter().enumerate() {
+        let verdict = check_face_arrangement(&pair.certificate);
+        if !verdict.accepted {
+            refusals.push(format!(
+                "merged: pair {index} refused: {}",
+                verdict.summary_line()
+            ));
+        }
+        if pair.certificate.incidence != Some(pair.incidence) {
+            refusals.push(format!(
+                "merged: pair {index} certificate names a different incidence row"
+            ));
+        }
+        if pair.regular.len() < pair.certificate.certified_face_count {
+            refusals.push(format!(
+                "merged: pair {index} lifted {} of {} certified faces",
+                pair.regular.len(),
+                pair.certificate.certified_face_count
+            ));
+        }
+        for clipped in &pair.regular {
+            if let Some(failure) = check_clipped_regular(pair, clipped) {
+                refusals.push(format!("merged: pair {index} {failure}"));
+            }
+        }
+        expected_incidence.push(pair.incidence);
+        expected_regular += pair.regular.len();
+        expected_excluded += pair.certificate.holes.len() + pair.certificate.excised_arcs.len();
+        pairs.push(verdict);
+    }
+    if merged.cover.face_incidence() != expected_incidence.as_slice() {
+        refusals
+            .push("merged: the global face-incidence rows are not the per-pair rows".to_string());
+    }
+    if merged.cover.regular().len() != expected_regular {
+        refusals.push(format!(
+            "merged: the global cover carries {} regular leaves, the pairs lifted {expected_regular}",
+            merged.cover.regular().len()
+        ));
+    }
+    if merged.cover.excluded().len() != expected_excluded {
+        refusals.push(format!(
+            "merged: the global cover carries {} excluded leaves, the pairs excised {expected_excluded}",
+            merged.cover.excluded().len()
+        ));
+    }
+    let expected_excluded_leaves = merged
+        .pairs
+        .iter()
+        .flat_map(|pair| {
+            pair.certificate
+                .emit_intersection_cover()
+                .excluded()
+                .to_vec()
+        })
+        .collect::<Vec<_>>();
+    if merged.cover.excluded() != expected_excluded_leaves.as_slice() {
+        refusals.push(
+            "merged: the global excluded leaves do not preserve the per-pair causes".to_string(),
+        );
+    }
+    let mut flat = merged
+        .pairs
+        .iter()
+        .flat_map(|pair| pair.regular.iter().map(|clipped| &clipped.cell));
+    for (index, recorded) in merged.cover.regular().iter().enumerate() {
+        match flat.next() {
+            Some(expected) if expected == recorded => {}
+            _ => refusals.push(format!(
+                "merged: global regular leaf {index} is not the per-pair lifted cell"
+            )),
+        }
+    }
+    for first in 0..expected_incidence.len() {
+        for second in (first + 1)..expected_incidence.len() {
+            if expected_incidence.get(first) == expected_incidence.get(second) {
+                refusals.push(format!(
+                    "merged: face-incidence pair {first} is repeated at {second}"
+                ));
+            }
+        }
+    }
+    for first in 0..merged.pairs.len() {
+        for second in (first + 1)..merged.pairs.len() {
+            let (Some(left), Some(right)) = (merged.pairs.get(first), merged.pairs.get(second))
+            else {
+                continue;
+            };
+            if left.incidence.left() != right.incidence.left() {
+                continue;
+            }
+            for clipped_left in &left.regular {
+                for clipped_right in &right.regular {
+                    if trim_polygons_overlap(clipped_left, clipped_right) {
+                        refusals.push(format!(
+                            "merged: pairs {first} and {second} carry overlapping regular leaves on the same face"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let accepted = refusals.is_empty() && pairs.iter().all(|verdict| verdict.accepted);
+    MergedArrangementVerdict {
+        accepted,
+        pairs,
+        refusals,
+    }
+}
+
+/// Recomputes one lifted regular leaf's trim-loop provenance against the
+/// accepted DCEL. A fabricated loop (an endpoint or edge the DCEL does not
+/// certify) is rejected; this is the stage-C positive control.
+fn check_clipped_regular(pair: &PairArrangement, clipped: &ClippedRegularLeaf) -> Option<String> {
+    let certificate = &pair.certificate;
+    let left = pair.incidence.left();
+    if clipped.cell.leaf() != left.leaf() || clipped.cell.face() != left.face() {
+        return Some("a regular leaf names the wrong owning face".to_string());
+    }
+    let Some(face) = certificate.dcel.faces.get(clipped.dcel_face) else {
+        return Some(format!(
+            "a regular leaf names dangling DCEL face {}",
+            clipped.dcel_face
+        ));
+    };
+    if !face.bounded {
+        return Some("a regular leaf came from the unbounded DCEL face".to_string());
+    }
+    let Some(loop_) = clipped.cell.loops().first() else {
+        return Some("a regular leaf carries no trim loop".to_string());
+    };
+    if clipped.cell.loops().len() != 1 {
+        return Some("a lifted regular leaf must carry exactly one trim loop".to_string());
+    }
+    if loop_.len() != face.cycle.len() || clipped.trim.len() != loop_.len() {
+        return Some("the trim loop length disagrees with the DCEL face cycle".to_string());
+    }
+    if clipped.cell.vertices().len() != loop_.len() {
+        return Some("the clipped vertices are not the trim loop".to_string());
+    }
+    for position in 0..loop_.len() {
+        if loop_.get(position) != Some(&position) {
+            return Some("the trim loop does not index its vertices in order".to_string());
+        }
+        let Some(entry) = clipped.trim.get(position) else {
+            return Some("the trim provenance is shorter than the loop".to_string());
+        };
+        let Some(edge) = certificate.dcel.edges.get(entry.dcel_edge) else {
+            return Some(format!(
+                "trim segment {position} names dangling DCEL edge {}",
+                entry.dcel_edge
+            ));
+        };
+        let matches = (edge.from == entry.from && edge.to == entry.to)
+            || (edge.from == entry.to && edge.to == entry.from);
+        if !matches {
+            return Some(format!(
+                "trim segment {position} does not trace its named DCEL edge"
+            ));
+        }
+        let Some(from_uv) = certificate.dcel.vertices.get(entry.from) else {
+            return Some(format!("trim segment {position} names a dangling tail"));
+        };
+        let Some(to_uv) = certificate.dcel.vertices.get(entry.to) else {
+            return Some(format!("trim segment {position} names a dangling head"));
+        };
+        if !points_close(*from_uv, entry.from_uv) || !points_close(*to_uv, entry.to_uv) {
+            return Some(format!(
+                "trim segment {position} carries a fabricated face parameter"
+            ));
+        }
+        if face.cycle.get(position) != Some(&entry.from) {
+            return Some(format!(
+                "trim segment {position} does not start at the DCEL cycle vertex"
+            ));
+        }
+        let next = face.cycle.get((position + 1) % face.cycle.len());
+        if next != Some(&entry.to) {
+            return Some(format!(
+                "trim segment {position} does not end at the next DCEL cycle vertex"
+            ));
+        }
+    }
+    None
+}
+
+/// The face-parameter polygon of one lifted regular leaf's trim loop.
+fn trim_polygon(clipped: &ClippedRegularLeaf) -> Vec<Point2> {
+    clipped.trim.iter().map(|entry| entry.from_uv).collect()
+}
+
+/// Whether two lifted trim polygons overlap in positive area (boundary contact
+/// is not overlap). Used only across different pairs on the same owning face.
+fn trim_polygons_overlap(left: &ClippedRegularLeaf, right: &ClippedRegularLeaf) -> bool {
+    let left_polygon = trim_polygon(left);
+    let right_polygon = trim_polygon(right);
+    if left_polygon.len() < 3 || right_polygon.len() < 3 {
+        return false;
+    }
+    let lo = |polygon: &[Point2]| {
+        (
+            polygon
+                .iter()
+                .fold(f64::INFINITY, |value, point| value.min(point[0])),
+            polygon
+                .iter()
+                .fold(f64::INFINITY, |value, point| value.min(point[1])),
+        )
+    };
+    let hi = |polygon: &[Point2]| {
+        (
+            polygon
+                .iter()
+                .fold(f64::NEG_INFINITY, |value, point| value.max(point[0])),
+            polygon
+                .iter()
+                .fold(f64::NEG_INFINITY, |value, point| value.max(point[1])),
+        )
+    };
+    let (left_lo, left_hi) = (lo(&left_polygon), hi(&left_polygon));
+    let (right_lo, right_hi) = (lo(&right_polygon), hi(&right_polygon));
+    if left_hi.0 <= right_lo.0
+        || right_hi.0 <= left_lo.0
+        || left_hi.1 <= right_lo.1
+        || right_hi.1 <= left_lo.1
+    {
+        return false;
+    }
+    let centroid = |polygon: &[Point2]| {
+        let count = polygon.len() as f64;
+        let mut center = [0.0, 0.0];
+        for point in polygon {
+            center[0] += point[0];
+            center[1] += point[1];
+        }
+        [center[0] / count, center[1] / count]
+    };
+    left_polygon
+        .iter()
+        .any(|point| point_in_polygon_strict(*point, &right_polygon))
+        || right_polygon
+            .iter()
+            .any(|point| point_in_polygon_strict(*point, &left_polygon))
+        || point_in_polygon_strict(centroid(&left_polygon), &right_polygon)
+        || point_in_polygon_strict(centroid(&right_polygon), &left_polygon)
+}
+
+/// Strict point-in-polygon (boundary points count as outside), for the
+/// cross-pair positive-area overlap test.
+fn point_in_polygon_strict(point: Point2, polygon: &[Point2]) -> bool {
+    let count = polygon.len();
+    let mut inside = false;
+    for index in 0..count {
+        let current = polygon[index];
+        let next = polygon[(index + 1) % count];
+        if point_on_segment(point, current, next) {
+            return false;
+        }
+        if (current[1] > point[1]) != (next[1] > point[1]) {
+            let intersection = current[0]
+                + (point[1] - current[1]) * (next[0] - current[0]) / (next[1] - current[1]);
+            if point[0] < intersection {
+                inside = !inside;
+            }
+        }
+    }
+    inside
 }
 
 fn check_arrangement_partition(certificate: &FaceArrangementCertificate) -> Vec<String> {
@@ -3920,8 +4244,14 @@ mod tests {
 mod tt6_tests {
     use super::*;
     use crate::boolean::arrangement::exclusion::ResidueCause;
-    use crate::boolean::nary::{ExhaustivenessTier, FaceIncidencePair, FaceRef, LeafKind};
-    use crate::face_arrangement::{assemble, ArcDraft, ArrangementInput, FacePreimage, HoleDraft};
+    use crate::boolean::nary::{
+        CellSegment, CellSegmentSource, CellSide, ExhaustivenessTier, FaceIncidencePair, FaceRef,
+        LeafKind, RegularChart, RegularLeaf, UniquenessWitness,
+    };
+    use crate::face_arrangement::{
+        assemble, merge_pair_arrangements, ArcDraft, ArrangementInput, ClippedRegularLeaf,
+        FacePreimage, HoleDraft, PairArrangement, TrimProvenance,
+    };
 
     fn preimage(leaf: usize, kind: LeafKind, cell: [[f64; 2]; 4]) -> FacePreimage {
         FacePreimage {
@@ -4109,6 +4439,180 @@ mod tt6_tests {
                 .stage(ArrangementStage::SignFlip)
                 .is_some_and(|record| !record.accepted),
             "stage 4 must refuse a suppressed transversal flip: {}",
+            verdict.summary_line()
+        );
+    }
+
+    /// The synthetic certificate's certified DCEL faces lifted to test cells:
+    /// UV coordinates are embedded as `[u, v, 0]` (the checker validates the
+    /// trim-loop provenance, not the owning patch, so no real carrier is
+    /// needed here).
+    fn clipped_faces(
+        certificate: &FaceArrangementCertificate,
+        left: FaceRef,
+    ) -> Vec<ClippedRegularLeaf> {
+        let chart = RegularChart::from_parts(
+            0,
+            (1.0, 1.0),
+            UniquenessWitness::certified([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0.0)
+                .expect("the test chart witness is finite"),
+            Vec::new(),
+        )
+        .expect("the test chart is non-singular");
+        let mut out = Vec::new();
+        for (face_index, face) in certificate.dcel.faces.iter().enumerate() {
+            if !face.bounded {
+                continue;
+            }
+            let count = face.cycle.len();
+            if count < 3 {
+                continue;
+            }
+            let mut vertices = Vec::with_capacity(count);
+            for &vertex in &face.cycle {
+                let point = certificate
+                    .dcel
+                    .vertices
+                    .get(vertex)
+                    .copied()
+                    .expect("the face cycle names a DCEL vertex");
+                vertices.push([point[0], point[1], 0.0]);
+            }
+            let ids: Vec<u64> = (0..count as u64).collect();
+            let loops = vec![(0..count).collect::<Vec<usize>>()];
+            let segments = (0..count)
+                .map(|position| {
+                    CellSegment::new(
+                        ids[position],
+                        ids[(position + 1) % count],
+                        CellSegmentSource::FaceBoundary,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let cell = RegularLeaf::certified_with_cell(
+                left.leaf(),
+                left.face(),
+                0,
+                vertices,
+                loops,
+                ids,
+                chart.clone(),
+                CellSide::Minus,
+                segments,
+            )
+            .expect("the synthetic clipped cell is well formed");
+            let trim = (0..count)
+                .map(|position| {
+                    let from = face.cycle[position];
+                    let to = face.cycle[(position + 1) % count];
+                    let edge = certificate
+                        .dcel
+                        .edges
+                        .iter()
+                        .position(|edge| {
+                            (edge.from == from && edge.to == to)
+                                || (edge.from == to && edge.to == from)
+                        })
+                        .expect("the face cycle is an edge sequence");
+                    TrimProvenance {
+                        dcel_edge: edge,
+                        from,
+                        to,
+                        from_uv: certificate.dcel.vertices[from],
+                        to_uv: certificate.dcel.vertices[to],
+                    }
+                })
+                .collect();
+            out.push(ClippedRegularLeaf {
+                cell,
+                dcel_face: face_index,
+                trim,
+            });
+        }
+        out
+    }
+
+    fn synthetic_pair(incidence: FaceIncidencePair) -> PairArrangement {
+        let mut input = crossing_input(Vec::new());
+        input.incidence = Some(incidence);
+        let certificate = assemble(input).expect("the synthetic pair assembles");
+        let regular = clipped_faces(&certificate, incidence.left());
+        PairArrangement {
+            incidence,
+            budget: 8_192,
+            rho_f: 0.0,
+            census_complete: true,
+            certificate,
+            regular,
+        }
+    }
+
+    #[test]
+    fn a_merged_multi_pair_arrangement_accepts_and_carries_lifted_regular_leaves() {
+        let first = synthetic_pair(FaceIncidencePair::new(
+            FaceRef::new(0, 0),
+            FaceRef::new(1, 0),
+        ));
+        let second = synthetic_pair(FaceIncidencePair::new(
+            FaceRef::new(2, 0),
+            FaceRef::new(3, 0),
+        ));
+        let expected = first.regular.len() + second.regular.len();
+        let merged = merge_pair_arrangements(vec![first, second])
+            .expect("the synthetic pairs merge into one global cover");
+        let verdict = check_merged_face_arrangement(&merged);
+        assert!(verdict.accepted, "{}", verdict.summary_line());
+        assert!(verdict.pairs.iter().all(|pair| pair.accepted));
+        assert_eq!(merged.cover().regular().len(), expected);
+        assert!(merged.cover().regular().len() > 0);
+        assert_eq!(merged.cover().face_incidence().len(), 2);
+        assert_eq!(merged.cover().tier(), ExhaustivenessTier::Complete);
+        eprintln!("TT-6.1 merged synthetic: {}", verdict.summary_line());
+    }
+
+    #[test]
+    fn a_fabricated_trim_loop_fails_the_regular_leaf_provenance_check() {
+        let pair = synthetic_pair(FaceIncidencePair::new(
+            FaceRef::new(0, 0),
+            FaceRef::new(1, 0),
+        ));
+        let merged =
+            merge_pair_arrangements(vec![pair]).expect("the synthetic pair merges into one cover");
+        assert!(check_merged_face_arrangement(&merged).accepted);
+        let mut fabricated = merged.clone();
+        fabricated.pairs[0].regular[0].trim[0].from_uv = [0.123_456, 0.654_321];
+        let verdict = check_merged_face_arrangement(&fabricated);
+        assert!(!verdict.accepted);
+        assert!(
+            verdict
+                .refusals
+                .iter()
+                .any(|line| line.contains("fabricated")),
+            "the positive control names the fabricated parameter: {}",
+            verdict.summary_line()
+        );
+    }
+
+    #[test]
+    fn a_cross_pair_regular_leaf_overlap_refuses_the_merged_cover() {
+        let first = synthetic_pair(FaceIncidencePair::new(
+            FaceRef::new(0, 0),
+            FaceRef::new(1, 0),
+        ));
+        let second = synthetic_pair(FaceIncidencePair::new(
+            FaceRef::new(0, 0),
+            FaceRef::new(1, 1),
+        ));
+        let merged = merge_pair_arrangements(vec![first, second])
+            .expect("the overlapping pairs still merge structurally");
+        let verdict = check_merged_face_arrangement(&merged);
+        assert!(!verdict.accepted);
+        assert!(
+            verdict
+                .refusals
+                .iter()
+                .any(|line| line.contains("overlapping regular leaves")),
+            "the cross-pair disjointness invariant names the overlap: {}",
             verdict.summary_line()
         );
     }
