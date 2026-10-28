@@ -321,6 +321,40 @@ never engages on this row; a DIFFERENT mechanism from mono's, upstream
 in R2. track_rod is past R0 onto R2-contact (RZ-76). All four rows are
 on named frontiers.
 
+**SESSION 2026-10-27 (this session, in progress): machinery restored;
+RZ-78 authored + dispatched.** (1) Session-start checks: HEAD
+72d3c657 matches the handoff; no workers live; IN_SESSION_EDITS
+absent; assembly checker run (csg-realize pipeline level 1, islands
+as expected pre-R4-R6). **Disk had fallen to 1.2 GB free** (the
+handoff's ~15 GB was stale): loop/target-shared regrew to 13.3 GB +
+finished-slot targets; reclaimed wholesale (no live workers), 15.8 GB
+free. **cargoq was DOWN despite the handoff saying UP** — re-armed via
+WMI after two failed spawns. NEW TRAP: a spawn wrapper of the form
+`python loop\cargoq\server.py >> server.log` makes cmd hold the log
+open without write-share, so the server's own first `log()` write dies
+with PermissionError; spawn WITHOUT redirecting onto the server's own
+log (stderr may go to a different file); verified ping ok (pid 26984).
+(2) **RZ-78 authored, linted clean (packet_lint 0; gen_packet --check
+0), registered (+1 row verified by fresh re-read; note PACKETS.jsonl
+carries a pre-existing duplicate id LP-SEED-DIAG-3 — 759 lines / 758
+unique ids; left as-is), DISPATCHED slot 10** (pid 7136, attempt 1,
+base 72d3c657). The packet teaches nary_split the A3.3 excised
+accounting (H-10's falsifier): a producer-attached per-pair
+certificate on IntersectionCover, CONSUMER-SIDE verification by the
+landed `check_merged_face_arrangement` (the checker is the acceptance
+authority; an attached certificate is never trusted), then Fragments
+(the 2 regular leaves, unchanged) PLUS explicit-unresolved regions
+(968, emitter causes budget 476 / undecomposed 492, projected boxes
+carried structurally — the emit site currently flattens them into
+witness text). Covers without a certificate refuse byte-identically.
+Claim in measure; positive control = the tampered-certificate refusal
+(watch it fail first); the vacuous-acceptance row (TT-6's row-5
+class) pre-registered. Dispatch trap re-paid: dispatch_ready forked
+slot 10 onto packet/RZ-78@base then the 120s shell timeout killed its
+spawn (slot sat workerless at `=base, no work`); re-dispatched with
+run_packet via WMI per the standing trap note. **RZ-78's RESULT is the
+next adjudication.**
+
 **THIS SESSION (2026-10-26 -> 10-27): the wall, the survey, the
 solid-set, the second row's census, and the claims architecture.**
 1. Landed (all attempt 1): RZ-75 (the predicate fix - the wall falls;
