@@ -95,6 +95,19 @@ C-23  ⊢ TT-6B's real test runs the budget ladder, merge and R3 feed on ONE
        the "multi-pair merged cover" has met one real pair (merged verdict
        pairs[0:accept]), not the ~154 chain-carrying pairs of skin - cavity
        Proven  R[truck123d/src/realize/leaf/loft.rs:2644-2680 @ 2fa50bcf]
+C-24  ⊢ the monocoque's downstream operands (14 grown bodies, hoop, 2 stays)
+       record net-carrying through the landed door, two recordings
+       byte-identical each; under realize 17/17 probes refuse, deterministic 2x:
+       skin + blister / rim_bead / headrest_shoulder x2 at R2-contact
+       classification_parity (trace-crossed 212 / 416 / 154 / 154, the cut's
+       class); the other 13 bodies refuse ALONE at R2 not_built
+       Proven  M[loop/results/G-4.json; g4_downstream_probe.py twice; 7251adc1]
+C-25  ⊢ the 13 not_built refusals are NOT a recording gap: every spline edge in
+       the 13 recorded fixtures carries a net; the refusal is
+       first_uncarried_spline_cell (a Spline-tagged face with face.net() None
+       from the leaf builder); the failing bodies mix line and spline section
+       edges, the building ones are all-spline
+       Proven  R[vendor/truck/truck-shapeops/src/boolean/contact.rs:607-641 @ 7251adc1]
 ```
 
 **Refuted (Disproven)** — reopening conditions stated
@@ -114,6 +127,12 @@ D-5  ✗ the RZ-73 certified_residual PRODUCT form is sound on 4D cells with
        independent (u,v)/(s,t) boxes
        Disproven  M[loop/results/RZ-75.json; witness cell with a certified
        root: claimed F_x <= -0.045 where F_x ~ 0; 5a993f57]
+D-6  ✗ the n-ary fuse is a frontier distinct from the pairwise probes
+       (worker row O4 "differs")
+       Disproven  M[loop/results/G-4.json; outcome row O4 blocking_leaves = wb_lower_fwd x2; 7251adc1]
+       (the probe stops at the first netless leaf, contact.rs:63-70, before any pair is decided)
+       reopen: re-measure after G-6, once no leaf is netless (the n-ary fuse is
+       UNMEASURED until then)
 ```
 
 **Open (Inconclusive) — each with its falsifier**
@@ -172,6 +191,10 @@ H-12  ? the search-budget class (10348) collapses under a larger R2
        search budget (the mono R2 budget does not transfer)
        Inconclusive(untested); falsifier: the R2 budget sweep on the
        sheets row's dominant pairs
+H-13  ? the netless faces come from station reconciliation inserting points
+       that segment_nets leaves SegmentNet::Missing (loft.rs ~179-188)
+       Inconclusive(code-read hypothesis); falsifier: G-6 Stage 0's per-body
+       Missing-net cause table
 ```
 
 **Decisions**
@@ -312,7 +335,7 @@ landing; stall tripwire = 4 landed packets or 3 days with no row moving).**
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity at R3 (incomplete_cover) | ~2026-10-21 (RZ-47: R2 -> R3 refusal) | G-1 running; downstream fuses 0/17 (G-4) |
+| f1/monocoque | skin - cavity at R3 (incomplete_cover) | ~2026-10-21 (RZ-47: R2 -> R3 refusal) | G-1 running. Downstream (G-4 LANDED 7251adc1): 4 grown bodies hit the cut's class (ride G-1/G-2); 13 bodies refuse alone, netless leaf faces -> G-6 (needs G-1); n-ary fuse unmeasured until G-6 |
 | f1/engine_cover | R2-contact (0/10679 pairs certified) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
