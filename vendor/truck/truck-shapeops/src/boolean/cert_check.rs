@@ -63,7 +63,7 @@ use crate::face_arrangement::{
 
 use super::nary::{
     CertifiedTraceChain, ChainCell, Contacts, GraphCell, LeafKind, PairOutcome,
-    ParameterizedRootWitness,
+    ParameterizedRootWitness, RegularLeaf,
 };
 
 /// The guard width of the landed trace-chain adjacency contract, mirrored from
@@ -1739,6 +1739,9 @@ pub struct MergedArrangementVerdict {
     pub pairs: Vec<ArrangementVerdict>,
     /// Every named cross-pair refusal (empty on acceptance).
     pub refusals: Vec<String>,
+    /// The graded (non-certified) band leaves checked structurally (G-1). They
+    /// are reported separately and never counted as certified.
+    pub graded_leaves: usize,
 }
 
 impl MergedArrangementVerdict {
@@ -1762,9 +1765,10 @@ impl MergedArrangementVerdict {
             .collect::<Vec<_>>()
             .join(" ");
         format!(
-            "TT-6 merged A3.3: accepted={} pairs[{}] refusals[{}]",
+            "TT-6 merged A3.3: accepted={} pairs[{}] graded={} refusals[{}]",
             self.accepted,
             table,
+            self.graded_leaves,
             self.refusals.join("; ")
         )
     }
@@ -1779,6 +1783,7 @@ pub fn check_merged_face_arrangement(merged: &MergedFaceArrangement) -> MergedAr
     let mut expected_incidence = Vec::new();
     let mut expected_regular = 0usize;
     let mut expected_excluded = 0usize;
+    let mut graded_leaves = 0usize;
     if merged.pairs.is_empty() {
         refusals.push("merged: no pair certificates".to_string());
     }
@@ -1807,8 +1812,14 @@ pub fn check_merged_face_arrangement(merged: &MergedFaceArrangement) -> MergedAr
                 refusals.push(format!("merged: pair {index} {failure}"));
             }
         }
+        for cell in &pair.graded {
+            if let Some(failure) = check_graded_regular(pair, cell) {
+                refusals.push(format!("merged: pair {index} {failure}"));
+            }
+        }
         expected_incidence.push(pair.incidence);
-        expected_regular += pair.regular.len();
+        expected_regular += pair.regular.len() + pair.graded.len();
+        graded_leaves += pair.graded.len();
         expected_excluded += pair.certificate.holes.len() + pair.certificate.excised_arcs.len();
         pairs.push(verdict);
     }
@@ -1833,7 +1844,7 @@ pub fn check_merged_face_arrangement(merged: &MergedFaceArrangement) -> MergedAr
         .iter()
         .flat_map(|pair| {
             pair.certificate
-                .emit_intersection_cover()
+                .emit_graded_intersection_cover()
                 .excluded()
                 .to_vec()
         })
@@ -1843,10 +1854,12 @@ pub fn check_merged_face_arrangement(merged: &MergedFaceArrangement) -> MergedAr
             "merged: the global excluded leaves do not preserve the per-pair causes".to_string(),
         );
     }
-    let mut flat = merged
-        .pairs
-        .iter()
-        .flat_map(|pair| pair.regular.iter().map(|clipped| &clipped.cell));
+    let mut flat = merged.pairs.iter().flat_map(|pair| {
+        pair.regular
+            .iter()
+            .map(|clipped| &clipped.cell)
+            .chain(pair.graded.iter())
+    });
     for (index, recorded) in merged.cover.regular().iter().enumerate() {
         match flat.next() {
             Some(expected) if expected == recorded => {}
@@ -1889,7 +1902,48 @@ pub fn check_merged_face_arrangement(merged: &MergedFaceArrangement) -> MergedAr
         accepted,
         pairs,
         refusals,
+        graded_leaves,
     }
+}
+
+/// Verifies one graded band leaf structurally (G-1, stage E): the leaf lies in
+/// its owning face, its loops close, and its identities are aligned. The check
+/// never upgrades the grade: a `Certified` cell in the graded list is a
+/// fabrication and is rejected.
+fn check_graded_regular(pair: &PairArrangement, cell: &RegularLeaf) -> Option<String> {
+    let left = pair.incidence.left();
+    if cell.leaf() != left.leaf() || cell.face() != left.face() {
+        return Some("a graded leaf names the wrong owning face".to_string());
+    }
+    if matches!(cell.grade(), truck_epistemics::P2Grade::Certified) {
+        return Some("a graded leaf claims a certified grade".to_string());
+    }
+    if !cell.measure().is_finite() || cell.measure() < 0.0 {
+        return Some("a graded leaf carries a non-finite measure".to_string());
+    }
+    if cell.loops().is_empty() || cell.vertices().is_empty() {
+        return Some("a graded leaf carries no cell geometry".to_string());
+    }
+    if cell.ids().len() != cell.vertices().len() {
+        return Some("a graded leaf's identities do not align with its vertices".to_string());
+    }
+    let mut ids = cell.ids().to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() != cell.ids().len() {
+        return Some("a graded leaf repeats a vertex identity".to_string());
+    }
+    if !cell.boundary_is_incident() {
+        return Some("a graded leaf's loops do not close by identity".to_string());
+    }
+    if cell
+        .loops()
+        .iter()
+        .any(|loop_| loop_.len() < 3 || loop_.iter().any(|index| *index >= cell.vertices().len()))
+    {
+        return Some("a graded leaf's loop is not a closed cell cycle".to_string());
+    }
+    None
 }
 
 /// Recomputes one lifted regular leaf's trim-loop provenance against the
@@ -4544,6 +4598,7 @@ mod tt6_tests {
             census_complete: true,
             certificate,
             regular,
+            graded: Vec::new(),
         }
     }
 

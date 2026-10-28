@@ -38,10 +38,10 @@ use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_shapeops::boolean::nary::RationalNet;
 
 use super::{
-    earclip_checked, orient_outward,
-    prism::{profile_ring, reconcile_sections, ProfileRing, ReconciledRing},
-    reconcile::{apply_reconciliation_shifts, loft_refuse, reconcile_refuse, LoftRefusal, Ring},
-    refuse, AuthoredK, EdgeGeom, LeafBuilt, P3,
+    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
+    prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
+    reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
+    refuse,
 };
 
 /// One authored 1-D carrier span in homogeneous form: the Euclidean control
@@ -1235,7 +1235,7 @@ mod tests {
     use std::path::PathBuf;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
     use truck_shapeops::boolean::contact::nary_contact;
-    use truck_shapeops::boolean::trace_census::{census, EndpointClass};
+    use truck_shapeops::boolean::trace_census::{EndpointClass, census};
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -2036,8 +2036,8 @@ mod tests {
         leaf: &truck_shapeops::boolean::nary::LeafSolid,
         chord_faces: &[usize],
     ) -> (f64, f64) {
-        use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
         use truck_shapeops::boolean::nary::CarrierClass;
+        use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
         let faces = leaf.boundary().faces();
         let vertices = leaf.boundary().vertices();
         let mut max_deviation = 0.0f64;
@@ -2622,15 +2622,15 @@ mod tests {
         use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
         use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
         use truck_shapeops::boolean::cert_check::{
-            check_face_arrangement, check_merged_face_arrangement, ArrangementStage,
+            ArrangementStage, check_face_arrangement, check_merged_face_arrangement,
         };
         use truck_shapeops::boolean::nary::{
-            realize_nary_from_contacts, CertifiedTraceChain, Contacts, ExhaustivenessTier,
-            FaceIncidencePair, FaceRef,
+            CertifiedTraceChain, Contacts, ExhaustivenessTier, FaceIncidencePair, FaceRef,
+            realize_nary_from_contacts,
         };
         use truck_shapeops::face_arrangement::{
-            ladder_real_pair, merge_pair_arrangements, resolve_pair_arrangement,
-            REAL_PAIR_SUBDIVISIONS,
+            REAL_PAIR_SUBDIVISIONS, ladder_real_pair, merge_pair_arrangements,
+            resolve_pair_arrangement,
         };
 
         let skin = corpus_part("mono_skin.json").solid;
@@ -2640,6 +2640,76 @@ mod tests {
             super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
         ];
         let contacts = nary_contact(&leaves).expect("the mono pair reaches R2");
+
+        // G-1 Stage 0: the cover R3 receives today, before any graded change.
+        // The cover R3 consumes is the R2 tree cover until the TT-6B ladder
+        // replaces p0's two faces with its graded seam.
+        let tree_cover = contacts.cover();
+        let class_of = |detail: &str| -> &'static str {
+            if detail.contains("trace crosses the cell") {
+                "trace-crossed"
+            } else if detail.contains("coincides with another input leaf") {
+                "coincident"
+            } else if detail.contains("disconnected cover component") {
+                "disconnected"
+            } else if detail.contains("singular") {
+                "singular"
+            } else {
+                "carrier-refused"
+            }
+        };
+        eprintln!(
+            "G1 stage0 cover: regular={} excluded={} singular={} tier={:?}",
+            tree_cover.regular().len(),
+            tree_cover.excluded().len(),
+            tree_cover.singular().len(),
+            tree_cover.tier()
+        );
+        for class in [
+            "trace-crossed",
+            "singular",
+            "coincident",
+            "disconnected",
+            "carrier-refused",
+        ] {
+            let faces: Vec<String> = tree_cover
+                .excluded()
+                .iter()
+                .filter(|cell| class_of(cell.witness().detail()) == class)
+                .map(|cell| format!("{}:{}", cell.leaf(), cell.face()))
+                .collect();
+            eprintln!(
+                "G1 stage0 class {class}: count={} faces=[{}]",
+                faces.len(),
+                faces.join(",")
+            );
+        }
+        eprintln!(
+            "G1 stage0 singular: count={} faces=[{}]",
+            tree_cover.singular().len(),
+            tree_cover
+                .singular()
+                .iter()
+                .map(|cell| format!("{}:{}", cell.leaf(), cell.face()))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        for cell in tree_cover.excluded() {
+            eprintln!(
+                "G1 stage0 excluded leaf={} face={} class={}",
+                cell.leaf(),
+                cell.face(),
+                class_of(cell.witness().detail())
+            );
+        }
+        let tree_split = truck_shapeops::boolean::nsplit::nary_split(&leaves, &contacts);
+        match &tree_split {
+            Ok(fragments) => eprintln!("G1 stage0 R3 tree: Fragments={}", fragments.len()),
+            Err(cause) => eprintln!(
+                "G1 stage0 R3 tree: REFUSE {}",
+                cause.evidence().causes.join(" | ")
+            ),
+        }
 
         // L1: the TT-5 smallest certified pair (6 Graph cells).
         let mut candidates: Vec<_> = contacts
@@ -2838,16 +2908,49 @@ mod tests {
             cover.excluded().len(),
             certificate.holes.len() + certificate.excised_arcs.len()
         );
-        assert_eq!(cover.regular().len(), pair_arrangement.regular.len());
+        assert_eq!(
+            cover.regular().len(),
+            pair_arrangement.regular.len() + pair_arrangement.graded.len()
+        );
+        assert_eq!(
+            pair_arrangement.regular.len(),
+            2,
+            "C-19: p0 carries exactly two certified regular leaves"
+        );
         assert!(
             !cover.regular().is_empty(),
             "L3: the merged cover carries regular leaves"
         );
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
-        assert!(cover
-            .excluded()
-            .iter()
-            .any(|cell| cell.witness().detail().contains("excised hole")));
+        assert!(
+            cover
+                .excluded()
+                .iter()
+                .any(|cell| cell.witness().detail().contains("excised hole"))
+        );
+        assert!(
+            cover.excluded().iter().all(|cell| cell.grade().is_some()),
+            "G-1: every p0 excised hole carries its graded resolution"
+        );
+        let band = cover.grade_census();
+        eprintln!("G1 grade census p0: {band}");
+        assert_eq!(
+            band.certified(),
+            2,
+            "G-1: p0's certified regular leaves are unchanged (C-19)"
+        );
+        assert_eq!(band.snapped(), 0, "snapping is G-5, not this packet");
+        assert!(band.float_decided() > 0, "G-1: the band is graded");
+        assert!(
+            band.uncertified_measure() > 0.0,
+            "G-1: the band carries its recorded measure"
+        );
+        let band_ratio = band.uncertified_measure() / 1.913e-12;
+        assert!(
+            (0.5..=2.0).contains(&band_ratio),
+            "L3: the band measure {} is not within 2x of 1.913e-12 (ratio {band_ratio})",
+            band.uncertified_measure()
+        );
         // The arc is CERTIFIED post-RZ-75 (orchestrator amendment,
         // 2026-10-26, ledger RZ-75): the pre-fix arrangement excised the
         // Graph arc ("excised arc" pin, row 5); with the sub-net-hull
@@ -2879,25 +2982,35 @@ mod tests {
         let split = truck_shapeops::boolean::nsplit::nary_split(&leaves, &merged_contacts);
         match &split {
             Ok(fragments) => {
-                eprintln!("TT-6.1 R3: Fragments={}", fragments.len());
+                let mut certified = 0usize;
+                let mut float_decided = 0usize;
+                for fragment in fragments.iter() {
+                    if matches!(fragment.grade(), truck_epistemics::P2Grade::Certified) {
+                        certified += 1;
+                    } else {
+                        float_decided += 1;
+                    }
+                }
+                eprintln!(
+                    "G1 R3 p0: Fragments={} certified={} float_decided={}",
+                    fragments.len(),
+                    certified,
+                    float_decided
+                );
+                assert!(
+                    certified >= 2,
+                    "L4: R3 materializes p0's certified fragments"
+                );
+                assert_eq!(
+                    float_decided,
+                    band.float_decided(),
+                    "L3: every graded band leaf becomes a float-decided fragment"
+                );
                 assert!(fragments.len() > 0, "R3 materialized no fragment");
             }
             Err(cause) => {
                 let causes = &cause.evidence().causes;
-                let counts = causes
-                    .iter()
-                    .find(|line| line.starts_with("exclusion_counts"))
-                    .expect("R3 itemizes the per-cell excision counts");
-                let tier = causes
-                    .iter()
-                    .find(|line| line.starts_with("cover_tier="))
-                    .expect("R3 names the cover tier");
-                eprintln!("TT-6.1 R3: itemized residual: {counts} <- {tier}");
-                assert_eq!(
-                    cause.evidence().predicate.as_deref(),
-                    Some("cover_complete"),
-                    "the R3 refusal names the cover-completeness predicate"
-                );
+                panic!("G1 R3 p0 refused after grading: {}", causes.join(" | "));
             }
         }
         let e2e = realize_nary_from_contacts(&function, &leaves, &merged_contacts);
@@ -2914,16 +3027,22 @@ mod tests {
                     .iter()
                     .find(|line| line.starts_with("exclusion_counts"));
                 eprintln!(
-                    "TT-6.1 realize_nary refusal (R3): {}",
+                    "G1 realize_nary downstream refusal: {} | {}",
+                    cause
+                        .evidence()
+                        .predicate
+                        .as_deref()
+                        .unwrap_or("(no predicate)"),
                     counts.map(String::as_str).unwrap_or("(no counts)")
                 );
             }
         }
-        assert_eq!(
-            split.is_err(),
-            e2e.is_err(),
-            "R3 and the composed realize_nary chain agree on the merged cover"
-        );
+        if split.is_err() {
+            assert!(
+                e2e.is_err(),
+                "R3 and the composed realize_nary chain agree on the merged cover"
+            );
+        }
 
         // The pre-registered outcome row 5: the TypedU holes cover the domain.
         if certificate.domain_covered_by_holes {

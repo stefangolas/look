@@ -32,6 +32,8 @@
 //! decide. The independently written postcondition checker lives in
 //! [`super::checks::check_selected`].
 
+use truck_epistemics::P2Grade;
+
 use super::boolfn::{BoolFn, Signature};
 use super::nary::{FragmentGeometry, IntersectionCover};
 use super::FragmentDecision;
@@ -51,15 +53,18 @@ use super::FragmentDecision;
 pub struct Fragment {
     incident: Signature,
     geometry: Option<FragmentGeometry>,
+    grade: P2Grade,
 }
 
 impl Fragment {
     /// Build a signatures-only fragment from its incident-leaf indicator
-    /// `I(F)` (the R5 fixture path; no geometry attached).
+    /// `I(F)` (the R5 fixture path; no geometry attached). A fixture fragment
+    /// is `Certified` by construction (it certifies no graded decision).
     pub fn new(incident: Signature) -> Self {
         Self {
             incident,
             geometry: None,
+            grade: P2Grade::Certified,
         }
     }
 
@@ -71,7 +76,28 @@ impl Fragment {
         Self {
             incident,
             geometry: Some(geometry),
+            grade: P2Grade::Certified,
         }
+    }
+
+    /// The producer-only graded constructor (R3 `nary_split`): a fragment that
+    /// carries the non-certified grade of the leaf it materialized. A
+    /// `Certified` grade is refused; certified fragments go through
+    /// [`Self::certified`].
+    #[doc(hidden)]
+    pub(crate) fn graded(
+        incident: Signature,
+        geometry: FragmentGeometry,
+        grade: P2Grade,
+    ) -> Option<Self> {
+        if matches!(grade, P2Grade::Certified) {
+            return None;
+        }
+        Some(Self {
+            incident,
+            geometry: Some(geometry),
+            grade,
+        })
     }
 
     /// The incident-leaf indicator `I(F)`.
@@ -83,6 +109,12 @@ impl Fragment {
     /// signatures-only fixture.
     pub fn geometry(&self) -> Option<&FragmentGeometry> {
         self.geometry.as_ref()
+    }
+
+    /// The grade R3 carried for this fragment (G-1). `Certified` keeps its
+    /// original meaning; a graded fragment is never reported as certified.
+    pub fn grade(&self) -> &P2Grade {
+        &self.grade
     }
 }
 

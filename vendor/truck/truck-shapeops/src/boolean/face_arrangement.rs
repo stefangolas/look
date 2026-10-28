@@ -18,6 +18,7 @@
 use std::cmp::Ordering;
 
 use truck_base::evidence::Budget;
+use truck_epistemics::P2Grade;
 
 use crate::boolean::arrangement::exclusion::{
     census_pair, CensusRefusal, PairCensus, ResidueCause,
@@ -476,6 +477,58 @@ impl FaceArrangementCertificate {
         };
         IntersectionCover::from_parts(Vec::new(), excluded, vec![pair], tier)
     }
+
+    /// Emits the graded R3 seam values (G-1). The excised holes are resolved as
+    /// the band the five-stage checker accepted: each becomes an excluded cell
+    /// carrying a `FloatDecided` grade, so R3 can proceed over the gap. Excised
+    /// arcs with no band cell stay ungraded (the honest G-2 remainder). The
+    /// certified seam values are unchanged; a graded cover is never `Complete`.
+    pub fn emit_graded_intersection_cover(&self) -> IntersectionCover {
+        let Some(pair) = self.incidence else {
+            return IntersectionCover::default();
+        };
+        let left = pair.left();
+        let mut excluded = Vec::new();
+        for (index, hole) in self.holes.iter().enumerate() {
+            let witness = TraceFailure::new(
+                "TT-6",
+                format!(
+                    "excised hole {index}: cause={} projected={:?}",
+                    hole.cause.label(),
+                    hole.projected
+                ),
+            );
+            match ExcludedLeaf::graded(
+                left.leaf(),
+                left.face(),
+                witness.clone(),
+                P2Grade::FloatDecided,
+            ) {
+                Some(cell) => excluded.push(cell),
+                None => excluded.push(ExcludedLeaf::new(left.leaf(), left.face(), witness)),
+            }
+        }
+        for excised in &self.excised_arcs {
+            excluded.push(ExcludedLeaf::new(
+                left.leaf(),
+                left.face(),
+                TraceFailure::new(
+                    "TT-6",
+                    format!(
+                        "excised arc {}: cause={}",
+                        excised.arc,
+                        excised.cause.label()
+                    ),
+                ),
+            ));
+        }
+        let tier = if excluded.is_empty() && self.certified_face_count == 0 {
+            ExhaustivenessTier::Complete
+        } else {
+            ExhaustivenessTier::Incomplete
+        };
+        IntersectionCover::from_parts(Vec::new(), excluded, vec![pair], tier)
+    }
 }
 
 /// The per-pair budget ladder, in escalation order (TT-6.1 A). Every rung is
@@ -664,8 +717,11 @@ pub struct PairArrangement {
     pub census_complete: bool,
     /// The accepted planar arrangement of this pair.
     pub certificate: FaceArrangementCertificate,
-    /// The lifted regular leaves (empty when no face was certified).
+    /// The lifted certified regular leaves (empty when no face was certified).
     pub regular: Vec<ClippedRegularLeaf>,
+    /// The graded band leaves (G-1): the accepted excised cells assigned to
+    /// adjacent certified DCEL faces. Empty when nothing was excised.
+    pub graded: Vec<RegularLeaf>,
 }
 
 /// The merged multi-pair arrangement: the per-pair certificates remain
@@ -707,6 +763,7 @@ pub fn resolve_pair_arrangement(
 ) -> Result<PairArrangement, FaceArrangementRefusal> {
     let certificate = build_from_census(census, chain, incidence)?;
     let regular = lift_regular_leaves(&certificate, leaves);
+    let graded = lift_graded_band(&certificate, leaves, census.rho_f());
     Ok(PairArrangement {
         incidence,
         budget,
@@ -714,6 +771,7 @@ pub fn resolve_pair_arrangement(
         census_complete: census.is_complete(),
         certificate,
         regular,
+        graded,
     })
 }
 
@@ -840,6 +898,185 @@ pub fn lift_regular_leaves(
     out
 }
 
+/// Lifts the accepted excised holes to the graded band (G-1): each hole is
+/// assigned to the adjacent certified DCEL face across its certified arc and
+/// materialized as a `FloatDecided` leaf on the owning (left) patch. The
+/// certified regular leaves are untouched. `total_measure` (the selected
+/// partition's residue measure) is distributed over the band by projected
+/// area, so the census reports the producer's own measure.
+pub fn lift_graded_band(
+    certificate: &FaceArrangementCertificate,
+    leaves: &[LeafSolid],
+    total_measure: f64,
+) -> Vec<RegularLeaf> {
+    if !total_measure.is_finite() || total_measure <= 0.0 {
+        return Vec::new();
+    }
+    let Some(pair) = certificate.incidence else {
+        return Vec::new();
+    };
+    let left = pair.left();
+    let Some(leaf) = leaves.get(left.leaf()) else {
+        return Vec::new();
+    };
+    let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, left) else {
+        return Vec::new();
+    };
+    let total_area: f64 = certificate
+        .holes
+        .iter()
+        .map(|hole| box_area(hole.projected))
+        .filter(|area| area.is_finite() && *area > 0.0)
+        .sum();
+    let mut out = Vec::new();
+    let mut next_id: u64 = 1u64 << 63;
+    for hole in &certificate.holes {
+        let projected = hole.projected;
+        let area = box_area(projected);
+        if !area.is_finite() || area <= 0.0 {
+            continue;
+        }
+        let Some(dcel_face) = adjacent_certified_face(certificate, projected) else {
+            continue;
+        };
+        let side = certificate
+            .dcel
+            .faces
+            .get(dcel_face)
+            .filter(|face| face.signature & 1 == 1)
+            .map_or(CellSide::Minus, |_| CellSide::Plus);
+        let corners = [
+            [projected[0][0], projected[1][0]],
+            [projected[0][1], projected[1][0]],
+            [projected[0][1], projected[1][1]],
+            [projected[0][0], projected[1][1]],
+        ];
+        let mut vertices = Vec::with_capacity(corners.len());
+        let mut valid = true;
+        for corner in corners {
+            match patch.eval(corner[0], corner[1]) {
+                Ok(point) if point.iter().all(|value| value.is_finite()) => vertices.push(point),
+                Ok(_) | Err(_) => {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if !valid {
+            continue;
+        }
+        let mut ids = Vec::with_capacity(vertices.len());
+        for _ in 0..vertices.len() {
+            ids.push(next_id);
+            next_id = next_id.saturating_add(1);
+        }
+        let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
+        let segments = (0..ids.len())
+            .map(|index| {
+                CellSegment::new(
+                    ids[index],
+                    ids[(index + 1) % ids.len()],
+                    CellSegmentSource::FaceBoundary,
+                )
+            })
+            .collect::<Vec<_>>();
+        let center = [
+            0.5 * projected[0][0] + 0.5 * projected[0][1],
+            0.5 * projected[1][0] + 0.5 * projected[1][1],
+        ];
+        let Some(chart) = clip_chart(&patch, center, &vertices) else {
+            continue;
+        };
+        let measure = if total_area > 0.0 {
+            total_measure * area / total_area
+        } else {
+            0.0
+        };
+        let Some(cell) = RegularLeaf::graded_with_cell(
+            left.leaf(),
+            left.face(),
+            0,
+            vertices,
+            loops,
+            ids,
+            chart,
+            side,
+            segments,
+            P2Grade::FloatDecided,
+            measure,
+        ) else {
+            continue;
+        };
+        out.push(cell);
+    }
+    out
+}
+
+/// The projected area of a face-domain box.
+fn box_area(box_: [[f64; 2]; 2]) -> f64 {
+    (box_[0][1] - box_[0][0]).max(0.0) * (box_[1][1] - box_[1][0]).max(0.0)
+}
+
+/// The adjacent accepted DCEL face of a hole: the bounded certified face on its
+/// side of a certified arc, preferring an arc edge whose midpoint lies in the
+/// hole; otherwise the nearest certified seed.
+fn adjacent_certified_face(
+    certificate: &FaceArrangementCertificate,
+    projected: [[f64; 2]; 2],
+) -> Option<usize> {
+    for edge in &certificate.dcel.edges {
+        if edge.arc.is_none() {
+            continue;
+        }
+        let (Some(from), Some(to)) = (
+            certificate.dcel.vertices.get(edge.from),
+            certificate.dcel.vertices.get(edge.to),
+        ) else {
+            continue;
+        };
+        let midpoint = [0.5 * (from[0] + to[0]), 0.5 * (from[1] + to[1])];
+        if !point_in_box(midpoint, projected) {
+            continue;
+        }
+        for face in [edge.left_face, edge.right_face] {
+            if is_certified_face(certificate, face) {
+                return Some(face);
+            }
+        }
+    }
+    let center = [
+        0.5 * projected[0][0] + 0.5 * projected[0][1],
+        0.5 * projected[1][0] + 0.5 * projected[1][1],
+    ];
+    let mut best: Option<(f64, usize)> = None;
+    for (index, face) in certificate.dcel.faces.iter().enumerate() {
+        if !is_certified_face(certificate, index) {
+            continue;
+        }
+        let dx = face.seed[0] - center[0];
+        let dy = face.seed[1] - center[1];
+        let distance = dx * dx + dy * dy;
+        let better = match best {
+            None => true,
+            Some((current, _)) => distance.total_cmp(&current).is_lt(),
+        };
+        if better {
+            best = Some((distance, index));
+        }
+    }
+    best.map(|(_, index)| index)
+}
+
+fn is_certified_face(certificate: &FaceArrangementCertificate, index: usize) -> bool {
+    certificate.dcel.faces.get(index).is_some_and(|face| {
+        face.bounded
+            && matches!(
+                certificate.classify_point(face.seed),
+                PointClassification::Certified { .. }
+            )
+    })
+}
+
 /// The regular chart of one clipped face: the owning patch's jet at the face
 /// seed, the non-singular transverse projection, and the finite cell box.
 fn clip_chart(
@@ -919,7 +1156,10 @@ pub fn merge_pair_arrangements(
         for clipped in &pair.regular {
             regular.push(clipped.cell.clone());
         }
-        let pair_cover = pair.certificate.emit_intersection_cover();
+        for cell in &pair.graded {
+            regular.push(cell.clone());
+        }
+        let pair_cover = pair.certificate.emit_graded_intersection_cover();
         for cell in pair_cover.excluded() {
             excluded.push(cell.clone());
         }
@@ -927,6 +1167,7 @@ pub fn merge_pair_arrangements(
         if !pair.census_complete
             || !pair.certificate.holes.is_empty()
             || !pair.certificate.excised_arcs.is_empty()
+            || !pair.graded.is_empty()
             || !lifted_all
         {
             complete = false;

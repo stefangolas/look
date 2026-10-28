@@ -25,6 +25,7 @@
 use std::collections::BTreeMap;
 
 use truck_epistemics::realize::{AuthoredFaceId, Backing, Cause, Evidence, NodeId, RefusalKind};
+use truck_epistemics::P2Grade;
 
 use super::boolfn::Signature;
 use super::nary::{
@@ -43,10 +44,23 @@ use super::select::Fragment;
 pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments, Cause> {
     let cover = contacts.cover();
 
-    // The partition is only sound over a closed cover (P4.1): an incomplete
-    // tier or an excluded leaf means R2 did not certify the arrangement, so
-    // R3 refuses rather than approximate (D2).
-    if cover.tier() != ExhaustivenessTier::Complete || !cover.excluded().is_empty() {
+    // Certification is coverage, not a gate (graded realization, G-1): R3
+    // proceeds when every excluded leaf carries a graded resolution. An
+    // excluded leaf with no grade, or a singular leaf, is the honest remainder
+    // G-2 must build, so the itemized refusal names exactly that remainder. A
+    // cover that is neither `Complete` nor carries any graded cell has no
+    // resolution at all and keeps the landed refusal.
+    let ungraded = cover.excluded().iter().any(|cell| cell.grade().is_none());
+    let has_singular = !cover.singular().is_empty();
+    let graded_present = cover
+        .regular()
+        .iter()
+        .any(|cell| !matches!(cell.grade(), P2Grade::Certified))
+        || cover.excluded().iter().any(|cell| cell.grade().is_some());
+    let certified_cover = cover.tier() == ExhaustivenessTier::Complete
+        && cover.excluded().is_empty()
+        && cover.singular().is_empty();
+    if !certified_cover && (ungraded || has_singular || !graded_present) {
         return Err(incomplete_cover(cover, leaves));
     }
 
@@ -71,7 +85,14 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             return Err(not_built("R3-split"));
         };
         let incident = Signature::from_bits(&incidence_bits(leaves.len(), cell.leaf()));
-        fragments.push(Fragment::certified(incident, geometry));
+        let fragment = match cell.grade() {
+            P2Grade::Certified => Fragment::certified(incident, geometry),
+            P2Grade::Snapped { .. } => Fragment::graded(incident, geometry, cell.grade().clone())
+                .ok_or_else(|| not_built("R3-split"))?,
+            P2Grade::FloatDecided => Fragment::graded(incident, geometry, P2Grade::FloatDecided)
+                .ok_or_else(|| not_built("R3-split"))?,
+        };
+        fragments.push(fragment);
     }
 
     Ok(Fragments::with_cover(fragments, cover.clone()))
@@ -155,6 +176,11 @@ fn leaf_node(witness: u64) -> NodeId {
 fn witness_rows(cover: &IntersectionCover) -> BTreeMap<usize, Vec<(u32, ExclusionClass)>> {
     let mut per_leaf: BTreeMap<usize, Vec<(u32, ExclusionClass)>> = BTreeMap::new();
     for cell in cover.excluded() {
+        // A graded exclusion was resolved by the band producer; the refusal
+        // names only the ungraded remainder (G-1).
+        if cell.grade().is_some() {
+            continue;
+        }
         per_leaf
             .entry(cell.leaf())
             .or_default()
