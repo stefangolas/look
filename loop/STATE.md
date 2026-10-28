@@ -293,6 +293,104 @@ face 7; cubic x linear rational patches, knots [0,1]; coordinate_scale
   stopped at the slab.
 - M3: rho_f shrinks with budget (cost question only) vs stalls (re-plan).
 
+**HANDOFF 2026-10-27 (main session -> next session). Read the register
+above first, then this, then loop/ORCHESTRATOR.md, then
+`python loop/slot_status.py`.**
+HEAD: 2fa50bcf on integration/kernel-bg. Machinery: cargoq UP (port
+8231); NO workers live (all adjudicated); disk ~15 GB free; operator
+runner OFF. The claims register is authoritative (44 claims, 0 errors,
+8 warnings - the C-3..C-7/C-10 staleness warns stand until re-read;
+C-2/C-8 are M-format debt).
+
+**THE STATE OF THE PROGRAM IN ONE PARAGRAPH.** The trace-frontier wall
+is DOWN (RZ-75: rho_f 1.913e-12 on the real mono pair under the
+de Casteljau sub-net hull; C-19). The realize pipeline is more wired
+than believed (PZ-74: realize_nary chains R2-R6). The two-leaf mono
+tree now carries a merged global IntersectionCover with 2 regular
+leaves lifted from certified DCEL faces (TT-6B, C-19) - and R3 refuses
+with the honest itemized residual: 968 carrier-refused excised cells
+at measure ~1.9e-12 (C-20). The program's two live frontiers:
+(1) R3 count-vs-measure (H-10): does nary_split consume excised cells
+under the A3.3 excised accounting (explicit-unresolved regions in the
+output), or must the count collapse under budget (H-11's 65536 leg)?
+The theory says excised accounting is sound - the R3 implementation
+just does not do it yet. (2) engine_cover's R2 transverse-contact
+certification (RZ-77, C-21/C-22): 0/10679 pairs certified - 10348 "no
+transverse contact within the search budget" - the exclusion predicate
+never engages on this row; a DIFFERENT mechanism from mono's, upstream
+in R2. track_rod is past R0 onto R2-contact (RZ-76). All four rows are
+on named frontiers.
+
+**THIS SESSION (2026-10-26 -> 10-27): the wall, the survey, the
+solid-set, the second row's census, and the claims architecture.**
+1. Landed (all attempt 1): RZ-75 (the predicate fix - the wall falls;
+   D-5: the RZ-73 product form Disproven), PZ-74 (the reuse survey -
+   the roadmap correction; R3-WIRE evaporated), TT-6 (the A3.3
+   machinery; honestly row 5 pre-fix), RZ-76 (the minimal SolidSet;
+   track_rod past R0), TT-6B (the ladder + merge + RegularLeaf lift +
+   merged checker; the honest residual), RZ-77 (engine_cover's census;
+   the R2 frontier).
+2. Measurements: census V8 (H-9 Proven: the sweep at budget 256 reads
+   rho_f 0.0919, 54700/54700 witnesses, 0 rejects); H-8
+   half-discharged (the checked 8192 partition matched the drive
+   exactly); the 65536 leg remains booked. The M1/M2 probes (M1-A: the
+   hull is the fix; M2-X: the curve hugs the u=1 edge).
+3. The claims architecture (owner-directed): loop/register_claims.py
+   (mechanical splice into the register, refuses structural ERRORs) +
+   loop/adjudications/*.claims.md; 44 claims registered. The K1
+   addenda (counter ranges, positive controls, observations-vs-
+   hypotheses) are on every packet since RZ-75's. STILL BOOKED, NOT
+   BUILT: the packet-side lint that enforces the ranges at authoring
+   time.
+4. Model corrections this session (all caught by pre-registered
+   checks): D-4 (near-coincidence) refuted; the wiring model
+   corrected by PZ-74; the measure-vs-count refinement (H-10) open.
+   The build spec and theory were never wrong; the misses were packet
+   authoring (metric units, ambiguous wording, an unsound instrument)
+   and adjudication (accepting an instrument-zero read).
+
+**NEXT (in order): (1) the R3 excised-semantics decision (H-10's
+falsifier): author the packet that teaches nary_split the A3.3 excised
+accounting - explicit-unresolved regions in the output - OR take
+H-11's budget route; the theory permits the former and it is the
+shorter path to Fragments; (2) the engine_cover R2 frontier (H-12's
+falsifier: an R2 search-budget sweep on the sheets row's dominant
+pairs; the class lives near CENSUS_RUNTIME_RECOVERY_SPEC territory);
+(3) R4-R6 bring-up once R3 flows (adaptation on landed bodies);
+(4) hypercar fixture dump (harness); (5) mono-E2E + census confirm;
+(6) the 65536 legs (H-8/H-11); (7) owner-gated: BO-070, TT-8 full
+assembly semantics, OCC timing script, pyo3.**
+
+**TRAPS PAID THIS SESSION (do not relearn):**
+- Worker model-call wedges (5 today): events stale + step_start tail =
+  hung model turn; check the PROCESS TREE (cmd -> opencode -> rustc),
+  never trust slot_status's DEAD?/STALLED flag (wrong 3x); two wedges
+  self-recovered (61 min, ~45 min), two died. SAVE THE WT DIFF BEFORE
+  KILLING - dispatch_ready's auto-reset does NOT archive uncommitted
+  work (RZ-75 lost ~1 worker-hour this way).
+- dispatch_ready env/self-id traps: its own process matches the
+  slots.N search (count your own query); a shell timeout kills the
+  spawn it started (re-dispatch after).
+- cmd set TRAILING SPACE through WMI: "set X=Y && ..." yields "Y " -
+  env comparisons fail silently (the V8 sweep ran default mode once).
+  Use a batch FILE for env-sensitive runs; quoted set "X=Y" breaks
+  PATH differently (0xc0000135).
+- The claims register parse: a "**" bold block inside the register
+  TERMINATES it (only **Facts/**Refuted/**Open/**Decisions are
+  exempt) - never hand-splice; use loop/register_claims.py, which
+  refuses on structural ERRORs and restores STATE.
+- M-certificate grammar: M[artifact; command; sha] - every token must
+  resolve ("the same census" fails as "the not found"); single-token
+  M[artifact] is legal (warns only).
+- all-targets RAM ceiling: the parallel test-binary compile can hit
+  0xc0000409 - scoped checks (plain check + the lib suite) with the
+  ceiling documented are the accepted substitute.
+- 0xc0000135 on truck123d test runs: prepend
+  "C:\Program Files\PyManager\runtime" to PATH.
+- Registry/ledger writes: fresh-read verification immediately before
+  commit (the BOM trap: read utf-8-sig, write utf-8).
+
+
 **D. ROUTES (what to author for each result):**
 
 | Result | Packets | Rough size |
