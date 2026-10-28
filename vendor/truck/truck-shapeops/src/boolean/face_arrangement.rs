@@ -25,8 +25,9 @@ use crate::boolean::arrangement::exclusion::{
 use crate::boolean::arrangement::Point2;
 use crate::boolean::nary::carrier_bspline::PairExclusionSystem;
 use crate::boolean::nary::{
-    CertifiedTraceChain, ChainCell, ExcludedLeaf, ExhaustivenessTier, FaceIncidencePair,
-    IntersectionCover, LeafKind, LeafSolid, TraceFailure,
+    CellSegment, CellSegmentSource, CellSide, CertifiedTraceChain, ChainCell, ExcludedLeaf,
+    ExhaustivenessTier, FaceIncidencePair, IntersectionCover, LeafKind, LeafSolid, RegularChart,
+    RegularLeaf, TraceFailure, UniquenessWitness,
 };
 
 /// The TT-5 budget at which the recorded smallest pair's partition is read.
@@ -66,6 +67,9 @@ pub enum FaceArrangementRefusal {
         /// The chart index the partition Graph cell names.
         chart: usize,
     },
+    /// A per-pair certificate disagrees with the incidence row the merge was
+    /// given (the merged cover would name a different pair).
+    MergedInconsistent,
 }
 
 impl FaceArrangementRefusal {
@@ -78,6 +82,7 @@ impl FaceArrangementRefusal {
             FaceArrangementRefusal::DegenerateArc { .. } => "degenerate_arc",
             FaceArrangementRefusal::VanishingChart { .. } => "vanishing_chart",
             FaceArrangementRefusal::MissingGraphPreimage { .. } => "missing_graph_preimage",
+            FaceArrangementRefusal::MergedInconsistent => "merged_inconsistent",
         }
     }
 }
@@ -471,6 +476,469 @@ impl FaceArrangementCertificate {
         };
         IntersectionCover::from_parts(Vec::new(), excluded, vec![pair], tier)
     }
+}
+
+/// The per-pair budget ladder, in escalation order (TT-6.1 A). Every rung is
+/// an ordinary landed `census_real_pair` run; the ladder itself adds no budget
+/// pin and no global spend.
+pub const LADDER_BUDGETS: [u32; 4] = [256, 1_024, 4_096, 8_192];
+
+/// The residue measure share at or below which a ladder rung's residue is
+/// *excised-acceptable*: the unresolved sub-domain is a thin band that the
+/// arrangement carries as holes with their cause labels. It is never promoted
+/// to regular geometry; the threshold only says the ladder no longer needs to
+/// escalate.
+pub const EXCISED_ACCEPTABLE_RHO_F: f64 = 1.0e-11;
+
+/// One rung of a per-pair budget ladder: the checked census at one budget and
+/// its verdict.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LadderRung {
+    budget: u32,
+    census: PairCensus,
+    complete: bool,
+    excised_acceptable: bool,
+}
+
+impl LadderRung {
+    /// The subdivision budget this rung ran at.
+    pub const fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    /// The checked census of this rung.
+    pub const fn census(&self) -> &PairCensus {
+        &self.census
+    }
+
+    /// Whether the pair's cover is a completeness identity at this budget.
+    pub const fn complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Whether the remaining residue is a thin, cause-labelled excised band.
+    pub const fn excised_acceptable(&self) -> bool {
+        self.excised_acceptable
+    }
+
+    /// The stable rung verdict label.
+    pub const fn verdict(&self) -> &'static str {
+        if self.complete {
+            "complete"
+        } else if self.excised_acceptable {
+            "excised-acceptable"
+        } else {
+            "residual"
+        }
+    }
+}
+
+/// The per-pair budget ladder: the rungs actually run and the selected rung
+/// (the first complete-or-excised-acceptable one, else the last honest row).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PairLadder {
+    rungs: Vec<LadderRung>,
+    selected: usize,
+}
+
+impl PairLadder {
+    /// Every rung in escalation order.
+    pub fn rungs(&self) -> &[LadderRung] {
+        &self.rungs
+    }
+
+    /// The selected rung.
+    pub fn selected(&self) -> Option<&LadderRung> {
+        self.rungs.get(self.selected)
+    }
+
+    /// The selected census, when the ladder ran at least one rung.
+    pub fn selected_census(&self) -> Option<&PairCensus> {
+        self.selected().map(LadderRung::census)
+    }
+
+    /// The deterministic per-pair ladder summary (the L1 observable).
+    pub fn summary_line(&self) -> String {
+        let rungs = self
+            .rungs
+            .iter()
+            .map(|rung| {
+                format!(
+                    "{}:{}:rho_f={:.3e}:{}{}{}{}",
+                    rung.budget,
+                    rung.verdict(),
+                    rung.census.rho_f(),
+                    rung.census.residue_count(ResidueCause::NearTangency),
+                    rung.census.residue_count(ResidueCause::Boundary),
+                    rung.census.residue_count(ResidueCause::Budget),
+                    rung.census.residue_count(ResidueCause::Undecomposed),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!(
+            "TT-6 ladder: rungs={} selected={} [{}]",
+            self.rungs.len(),
+            self.selected()
+                .map(LadderRung::budget)
+                .map(|budget| budget.to_string())
+                .unwrap_or_else(|| "none".to_string()),
+            rungs
+        )
+    }
+}
+
+/// Resolves one certified pair's budget ladder (TT-6.1 A): escalate through
+/// [`LADDER_BUDGETS`] until the cover is complete or the residue is a thin
+/// cause-labelled excised band, and otherwise keep the last honest rung.
+pub fn ladder_real_pair(
+    leaves: &[LeafSolid],
+    chain: &CertifiedTraceChain,
+    pair: FaceIncidencePair,
+) -> Result<PairLadder, FaceArrangementRefusal> {
+    let mut rungs = Vec::new();
+    let mut selected = None;
+    for budget in LADDER_BUDGETS {
+        let census = census_real_pair(leaves, chain, pair, budget)?;
+        let complete = census.is_complete();
+        let excised_acceptable = census.rho_f() <= EXCISED_ACCEPTABLE_RHO_F
+            && census.residue_count(ResidueCause::NearTangency) == 0
+            && census.residue_count(ResidueCause::Undecomposed) == 0;
+        let stop = complete || excised_acceptable;
+        rungs.push(LadderRung {
+            budget,
+            census,
+            complete,
+            excised_acceptable,
+        });
+        if stop {
+            selected = Some(rungs.len() - 1);
+            break;
+        }
+    }
+    let selected = selected.unwrap_or_else(|| rungs.len().saturating_sub(1));
+    Ok(PairLadder { rungs, selected })
+}
+
+/// One certified trim segment of a lifted regular leaf, with its exact DCEL
+/// provenance. The `(from_uv, to_uv)` pair is the face-parameter trace; the
+/// `dcel_edge` names the half-edge run the trim loop was lifted from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrimProvenance {
+    /// The DCEL edge the segment traces.
+    pub dcel_edge: usize,
+    /// The DCEL tail vertex.
+    pub from: usize,
+    /// The DCEL head vertex.
+    pub to: usize,
+    /// The tail's face parameter.
+    pub from_uv: Point2,
+    /// The head's face parameter.
+    pub to_uv: Point2,
+}
+
+/// One lifted regular leaf: the R3 cell plus the DCEL trim-loop provenance it
+/// was lifted from. The producer only lifts faces the accepted arrangement
+/// certifies; it never invents a loop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClippedRegularLeaf {
+    /// The R3 regular cell (clipped geometry on the owning patch).
+    pub cell: RegularLeaf,
+    /// The accepted DCEL face the trim loop came from.
+    pub dcel_face: usize,
+    /// The closed trim-loop provenance, in loop order.
+    pub trim: Vec<TrimProvenance>,
+}
+
+/// One resolved pair of the recorded tree: its ladder rung, the accepted planar
+/// arrangement, and the regular leaves lifted from that arrangement.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PairArrangement {
+    /// The face-incidence pair.
+    pub incidence: FaceIncidencePair,
+    /// The ladder budget the selected census ran at.
+    pub budget: u32,
+    /// The selected rung's residue measure share.
+    pub rho_f: f64,
+    /// Whether the selected rung was a completeness identity.
+    pub census_complete: bool,
+    /// The accepted planar arrangement of this pair.
+    pub certificate: FaceArrangementCertificate,
+    /// The lifted regular leaves (empty when no face was certified).
+    pub regular: Vec<ClippedRegularLeaf>,
+}
+
+/// The merged multi-pair arrangement: the per-pair certificates remain
+/// inspectable, and the global cover carries every pair's excluded leaves,
+/// face-incidence row, and lifted regular leaves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MergedFaceArrangement {
+    /// The resolved per-pair arrangements, in input order.
+    pub pairs: Vec<PairArrangement>,
+    /// The merged global `IntersectionCover` (the R3 seam value).
+    pub cover: IntersectionCover,
+}
+
+impl MergedFaceArrangement {
+    /// The per-pair arrangements, in input order.
+    pub fn pairs(&self) -> &[PairArrangement] {
+        &self.pairs
+    }
+
+    /// The merged global cover.
+    pub const fn cover(&self) -> &IntersectionCover {
+        &self.cover
+    }
+
+    /// The number of lifted regular leaves in the merged cover.
+    pub fn regular(&self) -> &[RegularLeaf] {
+        self.cover.regular()
+    }
+}
+
+/// Resolves one ladder-selected census into an accepted pair arrangement and
+/// lifts its certified DCEL faces to clipped regular leaves.
+pub fn resolve_pair_arrangement(
+    census: &PairCensus,
+    chain: &CertifiedTraceChain,
+    incidence: FaceIncidencePair,
+    leaves: &[LeafSolid],
+    budget: u32,
+) -> Result<PairArrangement, FaceArrangementRefusal> {
+    let certificate = build_from_census(census, chain, incidence)?;
+    let regular = lift_regular_leaves(&certificate, leaves);
+    Ok(PairArrangement {
+        incidence,
+        budget,
+        rho_f: census.rho_f(),
+        census_complete: census.is_complete(),
+        certificate,
+        regular,
+    })
+}
+
+/// Lifts every certified bounded DCEL face of a pair's arrangement to a
+/// `RegularLeaf` on the owning (left) face's patch. The trim loop is exactly the
+/// DCEL half-edge cycle, and its provenance names the DCEL edge of every
+/// segment. A face the arrangement does not certify is never lifted.
+pub fn lift_regular_leaves(
+    certificate: &FaceArrangementCertificate,
+    leaves: &[LeafSolid],
+) -> Vec<ClippedRegularLeaf> {
+    let Some(pair) = certificate.incidence else {
+        return Vec::new();
+    };
+    let left = pair.left();
+    let Some(leaf) = leaves.get(left.leaf()) else {
+        return Vec::new();
+    };
+    let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, left) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (face_index, face) in certificate.dcel.faces.iter().enumerate() {
+        if !face.bounded {
+            continue;
+        }
+        if !matches!(
+            certificate.classify_point(face.seed),
+            PointClassification::Certified { .. }
+        ) {
+            continue;
+        }
+        if face.cycle.len() < 3 {
+            continue;
+        }
+        let mut vertices = Vec::with_capacity(face.cycle.len());
+        let mut trim = Vec::with_capacity(face.cycle.len());
+        let mut valid = true;
+        for (position, &vertex) in face.cycle.iter().enumerate() {
+            let Some(uv) = certificate.dcel.vertices.get(vertex).copied() else {
+                valid = false;
+                break;
+            };
+            let Ok(point) = patch.eval(uv[0], uv[1]) else {
+                valid = false;
+                break;
+            };
+            vertices.push(point);
+            let next = face.cycle.get((position + 1) % face.cycle.len()).copied();
+            let Some(to) = next else {
+                valid = false;
+                break;
+            };
+            let Some(to_uv) = certificate.dcel.vertices.get(to).copied() else {
+                valid = false;
+                break;
+            };
+            let Some(edge) = dcel_edge_between(&certificate.dcel, vertex, to) else {
+                valid = false;
+                break;
+            };
+            trim.push(TrimProvenance {
+                dcel_edge: edge,
+                from: vertex,
+                to,
+                from_uv: uv,
+                to_uv,
+            });
+        }
+        if !valid || trim.len() != face.cycle.len() {
+            continue;
+        }
+        let ids: Vec<u64> = (0..vertices.len())
+            .map(|index| ((face_index as u64) << 32) | index as u64)
+            .collect();
+        let segments = trim
+            .iter()
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                let from = ids.get(position)?;
+                let to = ids.get((position + 1) % trim.len())?;
+                let source = certificate
+                    .dcel
+                    .edges
+                    .get(entry.dcel_edge)
+                    .is_some_and(|edge| edge.arc.is_some());
+                Some(CellSegment::new(
+                    *from,
+                    *to,
+                    if source {
+                        CellSegmentSource::Trace
+                    } else {
+                        CellSegmentSource::FaceBoundary
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+        if segments.len() != trim.len() {
+            continue;
+        }
+        let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
+        let Some(chart) = clip_chart(&patch, face.seed, &vertices) else {
+            continue;
+        };
+        let Some(cell) = RegularLeaf::certified_with_cell(
+            left.leaf(),
+            left.face(),
+            0,
+            vertices,
+            loops,
+            ids,
+            chart,
+            CellSide::Minus,
+            segments,
+        ) else {
+            continue;
+        };
+        out.push(ClippedRegularLeaf {
+            cell,
+            dcel_face: face_index,
+            trim,
+        });
+    }
+    out
+}
+
+/// The regular chart of one clipped face: the owning patch's jet at the face
+/// seed, the non-singular transverse projection, and the finite cell box.
+fn clip_chart(
+    patch: &crate::boolean::nary::carrier_bspline::RationalPatch,
+    seed: Point2,
+    vertices: &[[f64; 3]],
+) -> Option<RegularChart> {
+    let (_, du, dv) = patch.jet(seed[0], seed[1]).ok()?;
+    let mut best: Option<(u8, f64)> = None;
+    for axis in 0..3usize {
+        let first = (axis + 1) % 3;
+        let second = (axis + 2) % 3;
+        let determinant = du[first] * dv[second] - du[second] * dv[first];
+        if !determinant.is_finite() || determinant == 0.0 {
+            continue;
+        }
+        let better = best.is_none_or(|(_, value)| determinant.abs() > value.abs());
+        if better {
+            best = Some((axis as u8, determinant));
+        }
+    }
+    let (projection, determinant) = best?;
+    let mut center = [0.0_f64; 3];
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for vertex in vertices {
+        for axis in 0..3 {
+            center[axis] += vertex[axis];
+            lo[axis] = lo[axis].min(vertex[axis]);
+            hi[axis] = hi[axis].max(vertex[axis]);
+        }
+    }
+    let count = vertices.len() as f64;
+    if count <= 0.0 {
+        return None;
+    }
+    for axis in 0..3 {
+        center[axis] /= count;
+    }
+    let radius = [
+        ((hi[0] - lo[0]) * 0.5).max(1.0e-6),
+        ((hi[1] - lo[1]) * 0.5).max(1.0e-6),
+        ((hi[2] - lo[2]) * 0.5).max(1.0e-6),
+    ];
+    let witness = UniquenessWitness::certified(center, radius, 0.0)?;
+    RegularChart::from_parts(projection, (determinant, determinant), witness, Vec::new())
+}
+
+/// The index of the DCEL edge between two canonical vertices (either
+/// orientation).
+fn dcel_edge_between(dcel: &PlanarDcel, from: usize, to: usize) -> Option<usize> {
+    dcel.edges.iter().position(|edge| {
+        (edge.from == from && edge.to == to) || (edge.from == to && edge.to == from)
+    })
+}
+
+/// Merges the resolved per-pair arrangements into ONE global cover (TT-6.1 B).
+/// Excluded leaves from every pair's holes and excised arcs are carried with
+/// their causes, face-incidence rows stay per pair, and the regular leaves are
+/// the lifted stage-C cells. The tier is `Complete` only when every pair is a
+/// completeness identity AND that pair's certified faces all lifted.
+pub fn merge_pair_arrangements(
+    pairs: Vec<PairArrangement>,
+) -> Result<MergedFaceArrangement, FaceArrangementRefusal> {
+    if pairs.is_empty() {
+        return Err(FaceArrangementRefusal::EmptyDomain);
+    }
+    let mut regular = Vec::new();
+    let mut excluded = Vec::new();
+    let mut incidence = Vec::new();
+    let mut complete = true;
+    for pair in &pairs {
+        if pair.certificate.incidence != Some(pair.incidence) {
+            return Err(FaceArrangementRefusal::MergedInconsistent);
+        }
+        incidence.push(pair.incidence);
+        for clipped in &pair.regular {
+            regular.push(clipped.cell.clone());
+        }
+        let pair_cover = pair.certificate.emit_intersection_cover();
+        for cell in pair_cover.excluded() {
+            excluded.push(cell.clone());
+        }
+        let lifted_all = pair.regular.len() >= pair.certificate.certified_face_count;
+        if !pair.census_complete
+            || !pair.certificate.holes.is_empty()
+            || !pair.certificate.excised_arcs.is_empty()
+            || !lifted_all
+        {
+            complete = false;
+        }
+    }
+    let tier = if complete {
+        ExhaustivenessTier::Complete
+    } else {
+        ExhaustivenessTier::Incomplete
+    };
+    let cover = IntersectionCover::from_parts(regular, excluded, incidence, tier);
+    Ok(MergedFaceArrangement { pairs, cover })
 }
 
 /// The point classification of the accepted arrangement.

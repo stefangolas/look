@@ -2871,7 +2871,20 @@ impl Realized {
 /// the composing entry turns into the one typed `Refusal` (E-R4).
 pub fn realize_nary(f: &BoolFn, leaves: &[LeafSolid]) -> Result<Realized, Cause> {
     let contacts = nary_contact(leaves)?;
-    let fragments = nary_split(leaves, &contacts)?;
+    realize_nary_from_contacts(f, leaves, &contacts)
+}
+
+/// The composed R2-R6 entry over an already-adjudicated [`Contacts`] seam
+/// (TT-6.1 D): the merged multi-pair cover flows through the landed split,
+/// classify, select and assemble stages. `realize_nary` is exactly this chain
+/// over the landed R2 contacts; the explicit seam lets a caller feed a
+/// checker-accepted merged cover without changing R2.
+pub fn realize_nary_from_contacts(
+    f: &BoolFn,
+    leaves: &[LeafSolid],
+    contacts: &Contacts,
+) -> Result<Realized, Cause> {
+    let fragments = nary_split(leaves, contacts)?;
     let signatures = nary_classify(&fragments, leaves)?;
     let selected = nary_select(f, &fragments, &signatures);
     nary_assemble(&fragments, &selected)

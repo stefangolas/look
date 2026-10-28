@@ -38,10 +38,10 @@ use truck_geometry::nurbs::{BSplineCurve, KnotVec};
 use truck_shapeops::boolean::nary::RationalNet;
 
 use super::{
-    AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
-    prism::{ProfileRing, ReconciledRing, profile_ring, reconcile_sections},
-    reconcile::{LoftRefusal, Ring, apply_reconciliation_shifts, loft_refuse, reconcile_refuse},
-    refuse,
+    earclip_checked, orient_outward,
+    prism::{profile_ring, reconcile_sections, ProfileRing, ReconciledRing},
+    reconcile::{apply_reconciliation_shifts, loft_refuse, reconcile_refuse, LoftRefusal, Ring},
+    refuse, AuthoredK, EdgeGeom, LeafBuilt, P3,
 };
 
 /// One authored 1-D carrier span in homogeneous form: the Euclidean control
@@ -1235,7 +1235,7 @@ mod tests {
     use std::path::PathBuf;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
     use truck_shapeops::boolean::contact::nary_contact;
-    use truck_shapeops::boolean::trace_census::{EndpointClass, census};
+    use truck_shapeops::boolean::trace_census::{census, EndpointClass};
 
     fn placement() -> Placement {
         let value = serde_json::json!({
@@ -2036,8 +2036,8 @@ mod tests {
         leaf: &truck_shapeops::boolean::nary::LeafSolid,
         chord_faces: &[usize],
     ) -> (f64, f64) {
-        use truck_shapeops::boolean::nary::CarrierClass;
         use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
+        use truck_shapeops::boolean::nary::CarrierClass;
         let faces = leaf.boundary().faces();
         let vertices = leaf.boundary().vertices();
         let mut max_deviation = 0.0f64;
@@ -2620,12 +2620,17 @@ mod tests {
     #[test]
     fn the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes() {
         use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
-        use truck_shapeops::boolean::cert_check::{ArrangementStage, check_face_arrangement};
+        use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
+        use truck_shapeops::boolean::cert_check::{
+            check_face_arrangement, check_merged_face_arrangement, ArrangementStage,
+        };
         use truck_shapeops::boolean::nary::{
-            CertifiedTraceChain, ExhaustivenessTier, FaceIncidencePair, FaceRef,
+            realize_nary_from_contacts, CertifiedTraceChain, Contacts, ExhaustivenessTier,
+            FaceIncidencePair, FaceRef,
         };
         use truck_shapeops::face_arrangement::{
-            REAL_PAIR_SUBDIVISIONS, build_from_census, census_real_pair,
+            ladder_real_pair, merge_pair_arrangements, resolve_pair_arrangement,
+            REAL_PAIR_SUBDIVISIONS,
         };
 
         let skin = corpus_part("mono_skin.json").solid;
@@ -2667,9 +2672,25 @@ mod tests {
         assert_eq!(chain.graph_cell_count(), 6);
         let incidence = FaceIncidencePair::new(pair.left(), pair.right());
 
-        // L2/L3: the 8192-budget cover and the five-stage verdict.
-        let census = census_real_pair(&leaves, chain, incidence, REAL_PAIR_SUBDIVISIONS)
-            .expect("the TT-6 budget partition runs");
+        // L1: the per-pair budget ladder (256 -> 1024 -> 4096 -> 8192). It
+        // escalates only this pair until the residue is a thin cause-labelled
+        // excised band; no global budget pin is introduced.
+        let ladder =
+            ladder_real_pair(&leaves, chain, incidence).expect("the per-pair budget ladder runs");
+        assert!(
+            ladder.rungs().len() <= 4,
+            "the ladder never exceeds its pre-registered rungs"
+        );
+        eprintln!("TT-6.1 L1 {}", ladder.summary_line());
+        let selected = ladder
+            .selected()
+            .expect("the ladder selects an honest rung");
+        assert_eq!(
+            selected.budget(),
+            REAL_PAIR_SUBDIVISIONS,
+            "the recorded pair selects the TT-6 8192 rung"
+        );
+        let census = selected.census();
         assert_eq!(census.outcome().graph_leaves(), 6);
         // Counter pins amended for cause (orchestrator amendment, 2026-10-26,
         // ledger RZ-75): the de Casteljau sub-net hull replaced the natural
@@ -2699,8 +2720,30 @@ mod tests {
             census.rho_f()
         );
 
-        let certificate =
-            build_from_census(&census, chain, incidence).expect("the planar arrangement assembles");
+        // L2/L3: the accepted arrangement and its lifted regular leaves.
+        let pair_arrangement =
+            resolve_pair_arrangement(census, chain, incidence, &leaves, selected.budget())
+                .expect("the planar arrangement assembles");
+        let certificate = &pair_arrangement.certificate;
+        assert_eq!(
+            pair_arrangement.regular.len(),
+            certificate.certified_face_count,
+            "every certified DCEL face lifts to a regular leaf"
+        );
+        assert!(
+            !pair_arrangement.regular.is_empty(),
+            "the certified sub-domain is non-empty"
+        );
+        for clipped in &pair_arrangement.regular {
+            assert!(
+                !clipped.trim.is_empty(),
+                "every lifted regular leaf carries its DCEL trim provenance"
+            );
+            assert!(
+                clipped.cell.boundary_is_incident(),
+                "the lifted trim loop closes by identity"
+            );
+        }
         let a3_1_decided = certificate.crossings.len();
         let a3_1_unresolved = certificate
             .crossings
@@ -2732,7 +2775,7 @@ mod tests {
              a3_1_unresolved={a3_1_unresolved} a3_2_segments_decided={a3_2_decided} \
              a3_2_unresolved={a3_2_unresolved} a3_2_folds={a3_2_folds}"
         );
-        let verdict = check_face_arrangement(&certificate);
+        let verdict = check_face_arrangement(certificate);
         eprintln!("TT-6 L3 verdict: {}", verdict.summary_line());
         for stage in ArrangementStage::ALL {
             let record = verdict
@@ -2777,24 +2820,34 @@ mod tests {
             certificate.hole_face_count
         );
 
-        // L4: the R3-split seam values construct from the accepted arrangement.
-        let cover = certificate
-            .cover
-            .as_ref()
-            .expect("the IntersectionCover seam value constructs");
+        // L2: the merged global cover and its checker (the meet of the per-pair
+        // five-stage verdicts plus the cross-pair invariants).
+        let merged = merge_pair_arrangements(vec![pair_arrangement.clone()])
+            .expect("the resolved pair merges into the global cover");
+        let merged_verdict = check_merged_face_arrangement(&merged);
+        eprintln!(
+            "TT-6.1 L2 merged verdict: {}",
+            merged_verdict.summary_line()
+        );
+        assert!(merged_verdict.accepted, "{}", merged_verdict.summary_line());
+        assert!(merged_verdict.pairs.iter().all(|record| record.accepted));
+        let cover = merged.cover();
         assert_eq!(cover.face_incidence().len(), 1);
+        assert_eq!(cover.face_incidence(), &[incidence]);
         assert_eq!(
             cover.excluded().len(),
             certificate.holes.len() + certificate.excised_arcs.len()
         );
-        assert_eq!(cover.regular().len(), 0);
-        assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
+        assert_eq!(cover.regular().len(), pair_arrangement.regular.len());
         assert!(
-            cover
-                .excluded()
-                .iter()
-                .any(|cell| cell.witness().detail().contains("excised hole"))
+            !cover.regular().is_empty(),
+            "L3: the merged cover carries regular leaves"
         );
+        assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
+        assert!(cover
+            .excluded()
+            .iter()
+            .any(|cell| cell.witness().detail().contains("excised hole")));
         // The arc is CERTIFIED post-RZ-75 (orchestrator amendment,
         // 2026-10-26, ledger RZ-75): the pre-fix arrangement excised the
         // Graph arc ("excised arc" pin, row 5); with the sub-net-hull
@@ -2812,11 +2865,64 @@ mod tests {
             "the Graph arc's segments carry A3.2 certificates"
         );
         eprintln!(
-            "TT-6 L4 seam: excluded={} regular={} incidence={} tier={:?}",
+            "TT-6.1 L4 merged seam: excluded={} regular={} incidence={} tier={:?}",
             cover.excluded().len(),
             cover.regular().len(),
             cover.face_incidence().len(),
             cover.tier()
+        );
+
+        // D: the merged cover flows through the landed realize_nary chain. R3
+        // consumes the seam directly; the composed entry is the same chain.
+        let merged_contacts = Contacts::from_parts(contacts.pairs().to_vec(), cover.clone());
+        let function = BoolFn::new(Expr::Or(vec![Expr::Var(0), Expr::Var(1)]));
+        let split = truck_shapeops::boolean::nsplit::nary_split(&leaves, &merged_contacts);
+        match &split {
+            Ok(fragments) => {
+                eprintln!("TT-6.1 R3: Fragments={}", fragments.len());
+                assert!(fragments.len() > 0, "R3 materialized no fragment");
+            }
+            Err(cause) => {
+                let causes = &cause.evidence().causes;
+                let counts = causes
+                    .iter()
+                    .find(|line| line.starts_with("exclusion_counts"))
+                    .expect("R3 itemizes the per-cell excision counts");
+                let tier = causes
+                    .iter()
+                    .find(|line| line.starts_with("cover_tier="))
+                    .expect("R3 names the cover tier");
+                eprintln!("TT-6.1 R3: itemized residual: {counts} <- {tier}");
+                assert_eq!(
+                    cause.evidence().predicate.as_deref(),
+                    Some("cover_complete"),
+                    "the R3 refusal names the cover-completeness predicate"
+                );
+            }
+        }
+        let e2e = realize_nary_from_contacts(&function, &leaves, &merged_contacts);
+        match &e2e {
+            Ok(realized) => {
+                eprintln!(
+                    "TT-6.1 realize_nary: constructed witness={:#x}",
+                    realized.witness()
+                );
+            }
+            Err(cause) => {
+                let causes = &cause.evidence().causes;
+                let counts = causes
+                    .iter()
+                    .find(|line| line.starts_with("exclusion_counts"));
+                eprintln!(
+                    "TT-6.1 realize_nary refusal (R3): {}",
+                    counts.map(String::as_str).unwrap_or("(no counts)")
+                );
+            }
+        }
+        assert_eq!(
+            split.is_err(),
+            e2e.is_err(),
+            "R3 and the composed realize_nary chain agree on the merged cover"
         );
 
         // The pre-registered outcome row 5: the TypedU holes cover the domain.
@@ -2828,24 +2934,48 @@ mod tests {
             );
         }
 
-        // L5: two builds and two verdicts are bit-identical.
-        let again = build_from_census(&census, chain, incidence)
-            .expect("the second planar arrangement assembles");
-        let verdict_again = check_face_arrangement(&again);
-        assert!(verdict_again.accepted);
+        // L5: the whole ladder + merge + split is bit-identical.
+        let ladder_again =
+            ladder_real_pair(&leaves, chain, incidence).expect("the second ladder runs");
+        assert_eq!(ladder, ladder_again, "L5: the ladder is bit-identical");
+        let selected_again = ladder_again
+            .selected()
+            .expect("the second ladder selects an honest rung");
+        let pair_again = resolve_pair_arrangement(
+            selected_again.census(),
+            chain,
+            incidence,
+            &leaves,
+            selected_again.budget(),
+        )
+        .expect("the second planar arrangement assembles");
         assert_eq!(
-            certificate, again,
-            "L5: the whole arrangement certificate (including the seam) is bit-identical"
+            pair_arrangement, pair_again,
+            "L5: the ladder-selected arrangement and its regular leaves are bit-identical"
         );
-        assert_eq!(
-            certificate.record(),
-            again.record(),
-            "L5: the arrangement record is bit-identical"
-        );
-        assert_eq!(certificate.fingerprint(), again.fingerprint());
+        let verdict_again = check_face_arrangement(&pair_again.certificate);
         assert_eq!(verdict, verdict_again, "L5: the verdict is bit-identical");
+        let merged_again =
+            merge_pair_arrangements(vec![pair_again]).expect("the second merge runs");
+        assert_eq!(
+            merged, merged_again,
+            "L5: the merged cover is bit-identical"
+        );
+        let split_again = truck_shapeops::boolean::nsplit::nary_split(
+            &leaves,
+            &Contacts::from_parts(contacts.pairs().to_vec(), merged_again.cover().clone()),
+        );
+        match (&split, &split_again) {
+            (Ok(first), Ok(second)) => assert_eq!(first, second),
+            (Err(first), Err(second)) => assert_eq!(
+                format!("{first:?}"),
+                format!("{second:?}"),
+                "L5: the itemized R3 refusal is bit-identical"
+            ),
+            _ => panic!("L5: the R3 verdict flipped between identical runs"),
+        }
         eprintln!(
-            "TT-6 L5: record_bytes={} fingerprint={:#018x} identical=true",
+            "TT-6.1 L5: ladder+merge+split identical=true; record_bytes={} fingerprint={:#018x}",
             certificate.record().len(),
             certificate.fingerprint()
         );
