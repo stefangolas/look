@@ -306,6 +306,25 @@ face 7; cubic x linear rational patches, knots [0,1]; coordinate_scale
   stopped at the slab.
 - M3: rho_f shrinks with budget (cost question only) vs stalls (re-plan).
 
+**G LINE, 2026-10-28 ~10:xx (main session).**
+- Owner stopped slot 10 (RZ-78 worker tree killed, owner-approved); disk
+  janitor `ensure --need 25`: 5.4 -> 34.3 GB free.
+- **G-1 RUNNING** (slot 10). Dispatch trap paid: dispatch_ready counts a
+  slot whose events.jsonl changed < 3 min ago as RUNNING
+  (dispatch_ready.py ~770-783) - killing a worker touches it, so the first
+  re-dispatch reported a false write-set clash; wait 3 min.
+- **G-4 measured (RESULT on slot 4; worker still finishing, NOT yet
+  adjudicated):** 17 downstream probes, 0 CONSTRUCTED, 2 mechanisms,
+  deterministic 2x. (a) skin + blister / rim_bead / headrest_shoulder x2:
+  R2-contact classification_parity, trace-crossed 212/416/154/154 - the
+  cut's class, rides G-1/G-2. (b) 13 bodies (wishbone bosses x8, rack x2,
+  hoop, stays x2) refuse ALONE at R2 not_built "the recipe records spline
+  samples, not a rational control net" - BUT the recordings carry nets on
+  every spline edge (checked); the leaf builder leaves faces netless on
+  mixed line/spline sections -> G-6. Grown bodies on this tree: 14, not 16.
+- **G-6 authored + registered READY (needs G-1, G-4):** exact span splits
+  for reconciliation-inserted points (diagnose-first; D9-safe).
+
 **G LINE UNDER WAY (2026-10-28 ~00:1x, main session). Read with the
 graded-realization entry below.**
 - **G-0 DONE (in-session probe, truck123d/tests/g0_tolerance_boolean_probe.rs,
