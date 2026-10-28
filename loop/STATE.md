@@ -306,6 +306,22 @@ face 7; cubic x linear rational patches, knots [0,1]; coordinate_scale
   stopped at the slab.
 - M3: rho_f shrinks with budget (cost question only) vs stalls (re-plan).
 
+**ROW SCOREBOARD (ORCHESTRATOR "Directive: build first, certify as
+coverage", rule 1 - keep this block at the top and update it at every
+landing; stall tripwire = 4 landed packets or 3 days with no row moving).**
+
+| row | first unpassed stage | stage last moved | note |
+|---|---|---|---|
+| f1/monocoque | skin - cavity at R3 (incomplete_cover) | ~2026-10-21 (RZ-47: R2 -> R3 refusal) | G-1 running; downstream fuses 0/17 (G-4) |
+| f1/engine_cover | R2-contact (0/10679 pairs certified) | ~2026-10-22 | parked until mono's cut renders |
+| f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
+| hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
+
+Tripwire status 2026-10-28: TRIPPED in substance (mono has not moved a stage
+since ~10-21); answered by the owner's graded-realization decision
+(CSG spec §16) - the G line is the response. Next check: when G-3 lands or
+2026-10-31, whichever first.
+
 **G LINE, 2026-10-28 ~10:xx (main session).**
 - Owner stopped slot 10 (RZ-78 worker tree killed, owner-approved); disk
   janitor `ensure --need 25`: 5.4 -> 34.3 GB free.

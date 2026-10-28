@@ -6,6 +6,63 @@ this, then run `python loop/slot_status.py`.
 
 You may not be the agent that wrote these. Nothing here depends on that.
 
+## Directive: build first, certify as coverage (2026-10-28, owner-directed — wins over every older section of this file)
+
+**Why.** The program got stuck grinding on certification at least three
+times: the volume bracket (10-05..10-09), the trace frontier (10-14..10-27),
+and the measure wall inside it. Each time: certification gated construction;
+the scoreboard drifted down to a sub-ledger that moved while the row did
+not; "no tolerance" hardened from a rule about CLAIMS into a ban on a TOOL;
+and each session inherited the frame instead of questioning it. Every
+packet in those stretches was ACCEPTED. These rules exist so the next
+stretch is caught in days, not weeks.
+
+1. **The row is the scoreboard.** Every STATE headline, census and
+   adjudication leads with each production row's first unpassed stage and
+   the date that stage last moved. Per-pair, per-cell or ledger numbers
+   (rho_f, bracket width, leaf counts, certified share) are diagnostics.
+   They are never reported as progress unless a row stage moved with them.
+2. **Accepted is not progress.** Every adjudication states, on its own
+   line, `row delta: <row> <stage before> -> <stage after>` (or
+   `row delta: none`). A packet whose contract passed with `row delta:
+   none` is filed as substrate or measurement, never as advance.
+3. **The stall tripwire.** When no production row has moved a stage in
+   **4 landed packets or 3 calendar days** (whichever comes first), the
+   next action is NOT a packet. It is a half-page STALL REVIEW in STATE
+   for the owner, answering: (a) which row and stage is stuck, and since
+   when; (b) what a production kernel (OCCT) does at this exact spot;
+   (c) whether the graded path (Snapped / FloatDecided, CSG spec §16)
+   would move the row, and what it would cost; (d) which decision here is
+   the owner's. No dispatch on the stuck line until the owner answers.
+4. **Tolerance is a tool, graded — not a sin.** On the construction path,
+   the default decision ladder is `Certified` → `Snapped { eta <= tau_in }`
+   → `FloatDecided` (CSG spec §16; FS §0.1 backward error; TAN-SNAP-001).
+   A decision that cannot be certified within its packet's budget takes
+   the next grade and construction proceeds. Using a tolerance with a
+   recorded grade is NOT loosening a gate. **Loosening a gate means one
+   thing: reporting something as more certain than its grade.** That
+   remains forbidden everywhere.
+5. **Certification work is coverage work, off the critical path.** A
+   packet whose purpose is to certify (exclusion predicates, Krawczyk,
+   completeness, hulls, budget ladders) must name the grade counts it moves
+   (`FloatDecided -> Certified` on row X). It may sit on a row's critical
+   path ONLY if the float/snapped path for that decision has been tried
+   and failed to construct, and the RESULT shows that. While any
+   production row does not yet construct, at most **1 in 3** dispatched
+   packets may be coverage-only.
+6. **Before authoring at a wall, ask what OCCT does.** One paragraph in
+   the packet's context: what a production kernel does at this geometry
+   (tolerance merge, fuzzy value, edge snapping, sewing). If it uses a
+   tolerance, the packet's default is the matching graded decision;
+   choosing a certification-first approach instead needs a stated reason.
+7. **Frames are re-checked at every session start.** Before the first
+   dispatch, the session writes three lines in STATE: rows that moved
+   since the last session; any line over its packet budget or past the
+   stall tripwire; any open decision that is really the owner's (scope,
+   doctrine, tolerance policy, what counts as done). Doctrine is the
+   owner's: a session never treats a spec doctrine as settled when it is
+   the cause of a stall — it raises it (rule 3d).
+
 ## Session interaction discipline (2026-09-20, owner-directed)
 
 The owner talks to you while you work. Getting this wrong costs whole

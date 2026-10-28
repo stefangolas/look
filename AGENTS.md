@@ -23,6 +23,19 @@ behind the CG core. The active kernel program is
 other docs are current; a doc whose header carries a **Historical** banner
 is not. Current program status lives in `loop/STATE.md` — never in this file.
 
+### Build first, certify as coverage (owner directive, 2026-10-28)
+
+Construction is never gated on certification. Every kernel decision carries
+a grade — `Certified`, `Snapped { eta <= tau_in }`, or `FloatDecided` — and
+construction proceeds on the best grade available
+(`docs/CSG_REALIZATION_BUILD_SPEC.md` §16). Using a tolerance with a
+recorded grade is allowed and expected; reporting anything as more certain
+than its grade is forbidden. Progress is measured by production rows
+constructing and rendering, not by certification metrics. If no row has
+advanced a stage in 4 landed packets or 3 days, stop and write a stall
+review for the owner before dispatching more work
+(`loop/ORCHESTRATOR.md`, "Directive: build first, certify as coverage").
+
 ### In-session kernel edits (owner-authorized exception, 2026-10-09)
 
 Design-heavy, cross-crate or exploratory kernel work may be done directly in an
