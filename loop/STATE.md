@@ -306,6 +306,34 @@ face 7; cubic x linear rational patches, knots [0,1]; coordinate_scale
   stopped at the slab.
 - M3: rho_f shrinks with budget (cost question only) vs stalls (re-plan).
 
+**G LINE UNDER WAY (2026-10-28 ~00:1x, main session). Read with the
+graded-realization entry below.**
+- **G-0 DONE (in-session probe, truck123d/tests/g0_tolerance_boolean_probe.rs,
+  #[ignore]):** truck's tolerance Boolean cannot be fed the mono operands -
+  the stitcher (`stitch_solid_spec`) refuses BOTH mono_skin and mono_cavity
+  at `Solid::try_new` (StitchRefusal::Solid); the closed-section fixture
+  truck123d/tests/fixtures/mono_skin_closed.json refuses identically. No
+  Boolean ran. Consequence: there is no off-the-shelf float fallback; G-2
+  builds its FloatDecided regions from the realize path's own traced chains
+  and arrangement (the spec §16.3 default). Not pursued: a LeafBoundary ->
+  truck Solid adapter (new code, then a bet on upstream's polyline SSI on
+  ~1300-face spline lofts).
+- **G-4 RUNNING** (slot 4, dispatched ~23:58 via dispatch_ready): the
+  downstream-Boolean survey.
+- **G-1 BLOCKED, owner action needed:** RZ-78 (the excised-semantics
+  packet, authored + dispatched at 23:09 by the previous session as its
+  last act - commits 72d3c657, abd15bf2) is STILL ON SLOT 10 (pid 7136):
+  events stale since ~23:26 with a step_start tail (the hung-model-turn
+  signature), 304 uncommitted lines on G-1's exact write set. WIP archived:
+  loop/archive/RZ-78-slot10-wip-20261027T2353.diff. This session's kill was
+  permission-denied; dispatch_ready counts slot 10 as NOT running (STALLED),
+  so G-1 was set BLOCKED in the registry to stop a write-set collision.
+  Unblock: stop slot 10 (taskkill /PID 7136 /T /F), set G-1 READY, dispatch;
+  point G-1's worker at the archived diff (its band consumer is close to
+  G-1 stage C/D).
+- Machinery: cargoq was DOWN at session pickup (fallback.log shows a
+  DIRECT run at 23:35); restarted ~23:57 (port 8231 ok).
+
 **GRADED REALIZATION ADOPTED (owner decision 2026-10-27, late; CSG spec
 §16; register B-6, C-23). READ THIS BEFORE THE HANDOFF BELOW - it changes
 its NEXT list.**
