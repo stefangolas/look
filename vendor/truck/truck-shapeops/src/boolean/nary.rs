@@ -45,8 +45,10 @@
 //! (see RZ-29's RESULT for the recorded cross-crate privacy finding).
 
 use std::collections::HashMap;
+use std::fmt;
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::P2Grade;
 
 use super::boolfn::BoolFn;
 use super::contact::nary_contact as contact_nary_contact;
@@ -1973,6 +1975,8 @@ pub struct RegularLeaf {
     chart: RegularChart,
     side: CellSide,
     segments: Vec<CellSegment>,
+    grade: P2Grade,
+    measure: f64,
 }
 
 impl RegularLeaf {
@@ -2022,6 +2026,63 @@ impl RegularLeaf {
         side: CellSide,
         segments: Vec<CellSegment>,
     ) -> Option<Self> {
+        Self::with_grade(
+            leaf,
+            face,
+            param,
+            vertices,
+            loops,
+            ids,
+            chart,
+            side,
+            segments,
+            P2Grade::Certified,
+            0.0,
+        )
+    }
+
+    /// The producer-only graded cell constructor (G-1): a structurally audited
+    /// cell carrying a non-certified [`P2Grade`] and its recorded measure. The
+    /// certified constructors above stay the only way to mint a `Certified`
+    /// leaf; this one refuses a `Certified` grade (it never upgrades a cell)
+    /// and a non-finite or negative measure.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn graded_with_cell(
+        leaf: usize,
+        face: u32,
+        param: u8,
+        vertices: Vec<[f64; 3]>,
+        loops: Vec<Vec<usize>>,
+        ids: Vec<u64>,
+        chart: RegularChart,
+        side: CellSide,
+        segments: Vec<CellSegment>,
+        grade: P2Grade,
+        measure: f64,
+    ) -> Option<Self> {
+        if matches!(grade, P2Grade::Certified) || !measure.is_finite() || measure < 0.0 {
+            return None;
+        }
+        Self::with_grade(
+            leaf, face, param, vertices, loops, ids, chart, side, segments, grade, measure,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_grade(
+        leaf: usize,
+        face: u32,
+        param: u8,
+        vertices: Vec<[f64; 3]>,
+        loops: Vec<Vec<usize>>,
+        ids: Vec<u64>,
+        chart: RegularChart,
+        side: CellSide,
+        segments: Vec<CellSegment>,
+        grade: P2Grade,
+        measure: f64,
+    ) -> Option<Self> {
         if param < 3
             && well_formed_cell(&vertices, &loops, &ids)
             && cell_boundary_incident(&loops, &ids, &segments)
@@ -2036,6 +2097,8 @@ impl RegularLeaf {
                 chart,
                 side,
                 segments,
+                grade,
+                measure,
             })
         } else {
             None
@@ -2094,6 +2157,18 @@ impl RegularLeaf {
         cell_boundary_incident(&self.loops, &self.ids, &self.segments)
     }
 
+    /// The decision grade this cell carries (G-1): `Certified` for every leaf
+    /// the R2/R3 producers minted before graded realization, `FloatDecided` for
+    /// the excised band the A3.3 producer assigned to an adjacent accepted face.
+    pub fn grade(&self) -> &P2Grade {
+        &self.grade
+    }
+
+    /// The recorded measure of a graded cell (zero for a certified cell).
+    pub fn measure(&self) -> f64 {
+        self.measure
+    }
+
     #[cfg(test)]
     pub(crate) fn set_segments_for_tests(&mut self, segments: Vec<CellSegment>) {
         self.segments = segments;
@@ -2148,23 +2223,45 @@ fn cell_boundary_incident(loops: &[Vec<usize>], ids: &[u64], segments: &[CellSeg
 }
 
 /// One excluded leaf of the intersection cover: a domain cell R2 could not
-/// certify as regular, carrying the typed witness of why.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// certify as regular, carrying the typed witness of why. A cell the A3.3
+/// producer resolved as an excised band carries a `FloatDecided` grade (the
+/// graded resolution R3 consumes); an unresolved cell carries none.
+#[derive(Clone, Debug, PartialEq)]
 pub struct ExcludedLeaf {
     leaf: usize,
     face: u32,
     witness: TraceFailure,
+    grade: Option<P2Grade>,
 }
 
 impl ExcludedLeaf {
-    /// The producer-only constructor (R2).
+    /// The producer-only constructor (R2): an unresolved exclusion with no
+    /// grade.
     #[doc(hidden)]
     pub const fn new(leaf: usize, face: u32, witness: TraceFailure) -> Self {
         Self {
             leaf,
             face,
             witness,
+            grade: None,
         }
+    }
+
+    /// The producer-only graded constructor (G-1 band producer): an excluded
+    /// cell that was resolved by assignment to an adjacent accepted DCEL face,
+    /// graded `FloatDecided`. A `Certified` grade is refused here: an exclusion
+    /// is never upgraded to a certificate.
+    #[doc(hidden)]
+    pub fn graded(leaf: usize, face: u32, witness: TraceFailure, grade: P2Grade) -> Option<Self> {
+        if matches!(grade, P2Grade::Certified) {
+            return None;
+        }
+        Some(Self {
+            leaf,
+            face,
+            witness,
+            grade: Some(grade),
+        })
     }
 
     /// The excluded leaf index.
@@ -2180,6 +2277,12 @@ impl ExcludedLeaf {
     /// The witness of exclusion.
     pub fn witness(&self) -> &TraceFailure {
         &self.witness
+    }
+
+    /// The graded resolution of this exclusion, when the band producer
+    /// resolved it. `None` means R3 must refuse (the cell has no grade).
+    pub fn grade(&self) -> Option<&P2Grade> {
+        self.grade.as_ref()
     }
 }
 
@@ -2326,6 +2429,76 @@ impl IntersectionCover {
             && self.excluded.is_empty()
             && self.singular.is_empty()
             && self.face_incidence.is_empty()
+    }
+
+    /// The grade census over the cover's regular leaves (G-1): how many are
+    /// `Certified`, how many `Snapped`, how many `FloatDecided`, and the total
+    /// recorded measure of the uncertified cells. A float-decided cell is never
+    /// folded into the certified count.
+    pub fn grade_census(&self) -> GradeCensus {
+        let mut census = GradeCensus::default();
+        for cell in &self.regular {
+            match cell.grade() {
+                P2Grade::Certified => census.certified += 1,
+                P2Grade::Snapped { .. } => census.snapped += 1,
+                P2Grade::FloatDecided => {
+                    census.float_decided += 1;
+                    census.uncertified_measure += cell.measure();
+                }
+            }
+        }
+        census
+    }
+}
+
+/// The grade census of an [`IntersectionCover`] (G-1): counts per [`P2Grade`]
+/// plus the recorded measure of the uncertified (non-`Certified`) regular
+/// leaves. Its `Display` is the deterministic L2 observable.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GradeCensus {
+    certified: usize,
+    snapped: usize,
+    float_decided: usize,
+    uncertified_measure: f64,
+}
+
+impl GradeCensus {
+    /// The number of `Certified` regular leaves.
+    pub const fn certified(&self) -> usize {
+        self.certified
+    }
+
+    /// The number of `Snapped` regular leaves.
+    pub const fn snapped(&self) -> usize {
+        self.snapped
+    }
+
+    /// The number of `FloatDecided` regular leaves.
+    pub const fn float_decided(&self) -> usize {
+        self.float_decided
+    }
+
+    /// The total recorded measure of the uncertified regular leaves.
+    pub const fn uncertified_measure(&self) -> f64 {
+        self.uncertified_measure
+    }
+
+    /// The deterministic one-line census.
+    pub fn summary_line(&self) -> String {
+        format!(
+            "certified={} snapped={} float_decided={} uncertified_measure={:.17e}",
+            self.certified, self.snapped, self.float_decided, self.uncertified_measure
+        )
+    }
+}
+
+impl fmt::Display for GradeCensus {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "certified={} snapped={} float_decided={} uncertified_measure={:.17e}",
+            self.certified, self.snapped, self.float_decided, self.uncertified_measure
+        )
     }
 }
 
@@ -3452,6 +3625,56 @@ mod seam_tests {
         assert_eq!(excluded.face(), 5);
         assert_eq!(excluded.witness().stage(), "R2-contact");
         assert!(!cover.is_empty());
+    }
+
+    /// G-1 negative control 2: a float-decided leaf is never counted as
+    /// certified, and R3's fragment carries the graded (not certified) grade.
+    #[test]
+    fn grade_census_keeps_float_decided_out_of_the_certified_count() {
+        let boundary = tetra_boundary();
+        let certified = tetra_cover(&boundary).regular()[0].clone();
+        let graded_source = tetra_cover(&boundary).regular()[1].clone();
+        let graded = RegularLeaf::graded_with_cell(
+            graded_source.leaf(),
+            graded_source.face(),
+            graded_source.param(),
+            graded_source.vertices().to_vec(),
+            graded_source.loops().to_vec(),
+            graded_source.ids().to_vec(),
+            graded_source.chart().clone(),
+            graded_source.side(),
+            graded_source.segments().to_vec(),
+            truck_epistemics::P2Grade::FloatDecided,
+            1.5,
+        )
+        .expect("the graded band leaf is structurally audited");
+        let cover = IntersectionCover::from_parts(
+            vec![certified, graded],
+            Vec::new(),
+            Vec::new(),
+            ExhaustivenessTier::Incomplete,
+        );
+        let census = cover.grade_census();
+        assert_eq!(census.certified(), 1);
+        assert_eq!(census.float_decided(), 1);
+        assert_eq!(census.snapped(), 0);
+        let line = census.summary_line();
+        assert!(line.contains("certified=1"), "{line}");
+        assert!(line.contains("snapped=0"), "{line}");
+        assert!(line.contains("float_decided=1"), "{line}");
+
+        let leaves = vec![LeafSolid::from_boundary(7, boundary)];
+        let contacts = Contacts::from_parts(Vec::new(), cover);
+        let fragments = nary_split(&leaves, &contacts).expect("the graded cover splits");
+        assert_eq!(fragments.len(), 2);
+        assert!(matches!(
+            fragments.get(0).map(Fragment::grade),
+            Some(truck_epistemics::P2Grade::Certified)
+        ));
+        assert!(!matches!(
+            fragments.get(1).map(Fragment::grade),
+            Some(truck_epistemics::P2Grade::Certified)
+        ));
     }
 
     /// R2 emits an honest incomplete cover over the analytic tetrahedron and the
