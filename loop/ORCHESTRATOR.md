@@ -1,12 +1,33 @@
 # Standing instructions for the orchestrator
 
-You are running the BG- kernel autobuild loop. `loop/STATE.md` tells you where
+You are running the kernel autobuild loop (packets, workers, verify). `loop/STATE.md` tells you where
 the work stands; this file tells you how to run it. Read STATE.md first, then
 this, then run `python loop/slot_status.py`.
 
 You may not be the agent that wrote these. Nothing here depends on that.
 
-## Directive: build first, certify as coverage (2026-10-28, owner-directed — wins over every older section of this file)
+**How this file is organized (2026-10-28).** Part I is binding direction and
+wins over everything else here; read it every session. Part II is how to run
+the loop. Part III is reference material, consulted when a task needs it.
+Inside a part, a later-dated rule wins over an earlier one. Superseded text
+is not kept here: it is in `loop/archive/ORCHESTRATOR_superseded_2026-10-28.md`
+(verbatim) and in git history. Section titles and the assembly map's
+numbered subsections (§1-§9) are stable: other documents cite them.
+
+- **Part I - Binding direction:** build first, certify as coverage; the
+  current program; program epistemics (K1); packets are experiments; rules
+  that are not negotiable; the one rule that catches most of it.
+- **Part II - Running the loop:** session interaction discipline; the
+  one-sentence version; the loop, concretely; on a verdict; writing a
+  packet; the survey class; where the kernel-code line is; in-session mode;
+  what a session should leave behind; the cargo queue; session-50
+  machinery; disk; amendment dispatches.
+- **Part III - Reference:** recurring failure modes; the assembly map
+  (§1-§9); wave mode; native hot-path attribution.
+
+# Part I - Binding direction
+
+## Directive: build first, certify as coverage (2026-10-28, owner-directed)
 
 **Why.** The program got stuck grinding on certification at least three
 times: the volume bracket (10-05..10-09), the trace frontier (10-14..10-27),
@@ -63,30 +84,6 @@ stretch is caught in days, not weeks.
    owner's: a session never treats a spec doctrine as settled when it is
    the cause of a stall — it raises it (rule 3d).
 
-## Session interaction discipline (2026-09-20, owner-directed)
-
-The owner talks to you while you work. Getting this wrong costs whole
-runs.
-
-- **Never run a long-blocking call in the main session.** No
-  `Start-Sleep` polls, no foreground waits on workers or verifies - a
-  blocked call also blocks the owner's messages from being answered, and
-  they experience the session as hung. Every observation is an instant
-  snapshot: read the journal, the verdict file, or the queue stats and
-  end the turn.
-- **Escape kills trees.** When the owner cancels a call, everything
-  spawned inside it dies - including `Start-Process` children. Anything
-  that must survive interrupts (verify, watchdog-class runners) is
-  created via WMI: `Invoke-CimMethod -ClassName Win32_Process
-  -MethodName Create -Arguments @{CommandLine='...'}` - WMI processes
-  are outside the call's job object.
-- **Judge liveness on the whole process tree, and prefer the journal.**
-  A parent's frozen CPU is normal while grandchildren compute. verify.py
-  (since 2026-09-20) journals every gate and native step to
-  `loop/slots/<N>/verify_journal.jsonl` (fsync'd, append-only, timeout
-  per step, atomic VERDICT) - read it before concluding anything about
-  a run's health.
-
 ## The current program
 
 The program in flight is the **CSG realization build** per
@@ -130,6 +127,583 @@ N coding agents do NOT mean N concurrent Rust builds — the agents'
 expensive spike phases serialize globally while their inspect/reason/
 edit phases run fully parallel.
 
+## Program epistemics: K1 applied to the loop (2026-10-25, owner-directed)
+
+The kernel's evidence algebra (docs/CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md
+§2, K1) governs the program's claims about itself, not only the kernel's
+claims about geometry. **Every load-bearing claim is provable or
+disprovable and names the measurement that justifies it.** A claim is
+load-bearing if it chooses an outcome row, marks a question DEAD, holds or
+releases a packet, or names a cause. Narrative (what happened, what was
+tried) stays prose and is exempt.
+
+### Claim forms
+
+Each load-bearing claim is a `ClaimVerdict<T, E, R>`:
+
+- **Proven(T)** — T is a re-checkable certificate, exactly one of:
+  - `M[artifact; command; sha]` — measured: the artifact exists, the
+    command reproduces it at that SHA;
+  - `R[file:lines @ sha]` — read: the cited code says it at that SHA.
+- **Disproven(E)** — E is a counterexample artifact (same forms).
+- **Inconclusive(R)** — a hypothesis. R states what is missing, and the
+  claim names its **falsifier**: the measurement that would decide it.
+
+An **inference** is `premises ⊢ conclusion` by a **named lemma**. Its
+verdict is the MEET of its premises: Proven only if every premise is
+Proven and the lemma is stated and holds; otherwise Inconclusive. A
+**decision** cites the claims it rests on; if any is Inconclusive the
+decision is an explicit BET, with its falsifier and re-route named.
+
+### Notation (STATE, packets, RESULT adjudications)
+
+```
+C-n  ⊢ <proposition, with its measure, object and instrument named>
+       Proven  M[...] | R[...] | I[C-a, C-b; lemma: <name>]
+D-n  ✗ <proposition>
+       Disproven  M[...]
+H-n  ? <proposition>
+       Inconclusive(<what is missing>); falsifier: <measurement>
+B-n  ▷ <decision>  ⇐ C-a ∧ H-b
+       bet on H-b; re-route: <what changes if H-b falls>
+```
+
+IDs are local to the STATE entry that defines them; cross-entry citations
+write `<entry date>/C-n`.
+
+### The rules (each is a K1 rule, restated for the loop; each was broken)
+
+1. **Instrument failure is not evidence about the object (K1.3).** "The
+   predicate failed to certify X" licenses only shrink, reframe,
+   escalate, or refuse — never "X is hard / coincident / absent". The
+   inference from a counter to a geometric cause needs a lemma such as
+   "the predicate is complete on cells with positive margin", and that
+   lemma must itself be Proven. *Broken by:* TT-5 (0 exclusions read as
+   near-coincidence; ~4 packet cycles lost).
+2. **A certificate names its residual; never compare across residuals
+   (K1.4).** Every number names its measure, object and instrument;
+   claims about F need certificates on F. *Broken by:* TT-5 (leaf share
+   read as rho_f); RZ-72 (a certificate on G = S_l(u,v) − S_r(u,v)
+   claimed separation of the 4-variable F).
+3. **Compression never changes verdict class (K1.5).** A summary may
+   shorten a claim; it may not upgrade Inconclusive to Proven or drop
+   the instrument from the type. Worker prose enters STATE as `H-n`
+   until certified. *Broken by:* "the worker suspects near-coincidence"
+   becoming "the near-coincident pair" within two sessions.
+4. **Instrument-relative claims carry the instrument (K1.7).** "TypedU at
+   B=8192 under P=interval_jet", never bare "TypedU".
+5. **Inconclusive is not Disproven (K1.2).** A DEAD question needs a
+   Disproven certificate and a stated reopening condition.
+6. **A load-bearing claim with no falsifier is inadmissible.** Rewrite it
+   operationally ("RZ-75 brings rho_f below ε at B") or mark it narrative.
+   *Example:* "the endgame is fully mechanical" was untestable as written.
+7. **Premises are written down.** Most expensive errors were a sound
+   measurement plus an unstated, false bridging premise. An inference or
+   decision lists every premise it uses, including "the instrument is
+   adequate".
+8. **R certificates go stale.** When the cited lines change after the
+   certificate's SHA, the claim drops to Inconclusive(stale) until
+   re-read. Before acting on any R claim from a previous session, run
+   `git diff <sha>..HEAD -- <file>`.
+9. **Names, doc comments and labels are not certificates.** A function
+   named `bernstein` is evidence of intent, not of a Bernstein hull. Read
+   the body (R) or test the property (M). Fallback labels must say so
+   (`Unattributed`), never borrow a structural word (`Boundary`).
+
+### Companion instrument rules (agreed 2026-10-25; lint/gate support booked, not yet built)
+
+- **Expected ranges for counters.** A packet declares the expected range
+  of each decisive counter. A counter outside its range (in particular 0
+  over >1k evaluations) makes the verdict *instrument suspect* — a
+  pre-registered STOP row, never a geometric reading.
+- **Positive control beside every negative suite.** If a packet proves
+  its checker rejects bad input, it also proves the named predicate
+  DECIDES an easy real-scale case (and, for enclosures, is
+  translation-invariant). Sound-but-useless must fail a gate.
+- **RESULT separates `observations` from `hypotheses`.** Adjudication
+  copies observations into STATE as C-claims (with certificates) and
+  hypotheses as H-claims (with falsifiers), never the worker's prose
+  verbatim as fact.
+
+Session discipline: the top of STATE carries a **claim register** in this
+notation; the dated prose entries below it are history. `python loop/claims_check.py`
+checks it (built 2026-10-25 after its first real failure: the M1/M2 probe
+readings were filed `Proven M[stderr ...]` with no artifact, by the session
+that had just written this section). Structure only: certificate forms,
+M artifacts exist on disk, R files resolve unambiguously and are flagged
+stale by diff since their SHA, inferences name a lemma and cite no H
+premise, decisions on H premises say "bet", ids resolve. A local untracked
+pre-commit hook runs it on the staged STATE. **It cannot check meaning**:
+a claim with a real artifact and a wrong reading (TT-5's "0 exclusions =
+near-coincidence") passes. Rules 1-9 and the adjudicator still own that.
+A probe whose result backs a claim, in-session or packet, writes
+`loop/results/<ID>.json` itself (as RZ-72/RZ-73 do); console output is
+never an M artifact.
+
+## Packets are experiments (2026-10-09, owner-directed)
+
+**Why this exists.** From 2026-10-05 to 2026-10-09 about ten packets
+(WIRE-1, BRIDGE-1, SEPARATED-RECORDS-1, SOUNDNESS-1, TRIM-1, CLOSURE-1,
+TIMERS-1, WIRE-2, INSTALL-AUDIT-1 recovery, …) all landed ACCEPTED with green
+fixtures. Over the same window monocoque's bracket stayed bit-identical at
+`1.26456470207929611e6` with 12,218 frozen cells, against a target of
+`4.01e4`. Each round ended with "the next packet is the last piece", and each
+null result was diagnosed afterwards by reading code. The loop was measuring
+whether code met its contract. It was not measuring whether the hypothesis
+about the geometry was true. A packet must produce knowledge even when its
+code changes nothing.
+
+### 1. The scoreboard is the outcome check; ledgers decompose it
+
+The scoreboard is the **outcome check**: the rendered row against its
+reference, plus the gap list. A *quantitative ledger* is a tool for
+one gap-list item. It is a quantity that decomposes additively and is shown to
+move with the outcome. Example of a ledger and of a trap: the volume funnel's
+`final_bracket` against `target_width`, summed over frozen cells. It was a
+faithful ledger for a goal the owner never had.
+
+- Every census, report and STATE headline **leads with the gap**: "bracket
+  1.26e6 / target 4.01e4 (31.5x), Δ since last census: 0". Write it before any
+  counter.
+- The ledger attributes width to cause classes, and the classes must sum to
+  the total. Width you cannot attribute is a line item of its own, and it has
+  to shrink too.
+- **Activity counters are diagnostics, never progress.** Examples: seeds
+  certified, cofactor collapses, fold attempts, tasks classified. A counter
+  moving is progress only if the ledger moves with it.
+- Count **width, not tasks**. "114 tasks cond1_blocked" says nothing about
+  reachability until it is stated as "X of 1.26e6 width sits on those tasks".
+
+### 2. Headroom before mechanism
+
+Before authoring a fix, measure: **if this mechanism worked perfectly on
+everything it is eligible for, what does the gap become?** That is the width
+owned by eligible cells, measured on real data.
+
+- If the headroom number is still above target, the packet is **not "the
+  fix"**. Book it as partial, with its predicted share, or widen the
+  mechanism's scope first.
+- A row passes only when nearly all of the width is removed. On monocoque that
+  is about 97%. A mechanism gated by narrow eligibility will show zero row
+  effect until it covers nearly everything, so say so up front.
+
+### 3. Every row-targeted packet carries five sections
+
+Add these to the packet, in this order, before Done-when:
+
+1. **Claim, in gap units.** For example: "removes ≥ X width on tasks T;
+   bracket ≤ Y".
+2. **Causal chain.** The links L1…Ln that must all hold for the claim to come
+   true. Example (curve-flux): L1 frozen width sits on trim-straddle cells →
+   L2 those tasks have certified contact components → L3 the components pass
+   eligibility → L4 a leaf is installed on the production path → L5 the
+   cells' width leaves the bracket.
+3. **One observable per link**, emitted by the production path on real
+   geometry, in width units wherever possible. Name the exact counter or diag
+   field, and grep the source to confirm that field measures that link (see
+   rule 6).
+4. **A pre-registered outcome table.** For each link that can break, give
+   what the break means about the *geometry or the theory*, and the next move.
+   Example: "L3 breaks with components open and edge_terminal = 0 → either the
+   edge classification is wrong or traces stop short of patch edges; next:
+   check the certified boxes of terminal slabs." Write it before the run.
+5. **Real-data run.** The packet runs its observables on real geometry
+   *before* it is adjudicated. Use a dumped real-task fixture (rule 7) or an
+   orchestrator row run, done inside the packet's adjudication, not batched
+   into a later census.
+
+**Done-when for a row-targeted packet includes:** "the outcome table has a
+row filled from real data, quoting the observables." Green fixtures remain
+required for soundness, but they are **evidence of wiring, never of effect**.
+A packet whose code works but whose L-chain broke is still a success *if the
+table tells you which link broke and what that says about the geometry*. It is
+filed `LANDED-FALSIFIED` (or `MEASURED`) and gets no "progress" headline.
+
+Survey and instrumentation packets follow the same shape. Their claim is "this
+observable exists and reads N on real data". An instrument that prints a
+degenerate value (all cells in one bucket, zero samples, a counter that cannot
+be incremented on this path) has **failed**, whatever its tests say.
+
+### 4. The stopping rule
+
+- **An outcome outside the pre-registered table** means the model of the
+  problem is wrong. Stop building on that line. The next packet is
+  observation: dump, render, cross-tabulate. It is never another amendment.
+- **Two consecutive packets on one line of attack with Δgap = 0 and no
+  in-table explanation** suspends the line. Write a half-page re-diagnosis in
+  STATE (what the line assumed, which link failed, what is now believed)
+  before any further dispatch on it.
+- Every line of attack has a **packet budget**, written in STATE when the line
+  opens (e.g. "curve-flux: 4 packets to first Δgap > 0"). If the budget runs
+  out, re-plan; do not extend it silently.
+
+### 5. Language discipline
+
+Never write "decisive", "final fix", "the last piece", "ONE packet from
+constructed", "zero new theory" or "the X era is over" unless a headroom
+number supports it, and quote the number next to the phrase. A plan step is a
+*hypothesis* until its link observable has read on real data; label it that
+way. The next orchestrator reads STATE as authoritative. Inflated prose
+becomes the next session's false premise. That is how "monocoque is ONE bridge
+packet from constructed" (2026-10-06) survived three null rounds.
+
+### 6. Observable integrity (each of these failed in session 71)
+
+- **Check that the counter measures your link.** Decisive-1's expected read
+  was `fold_leaves > 0`. That counter is the T3 topology fold in
+  `atlas/characteristic.rs`, not curve-flux installs
+  (`CurveFluxCensus.installed`). A success could not have shown.
+- **Check that the census tree contains the packets under test.** Run
+  `git merge-base --is-ancestor <packet-sha> HEAD` for every packet the census
+  is meant to evaluate, before launching it. Decisive-1 ran without
+  INSTALL-AUDIT-1 (filed DONE, never merged).
+- **Check that the expected diag lines appear.** If the census expects
+  `curve_flux_diag`, a run with zero such lines is a harness failure, not a
+  result.
+- **Test the production path, not the helper.** A fix that is reachable only
+  through a helper or test door is not landed. The packet names the production
+  call site, and the observable must come from it. Session 71: S1's
+  certified-box test landed in `curve_flux::curve_flux_component_facts`, which
+  has no production caller. The producer in `bd_bridge.rs` still used the
+  1e-12 point test, and the real dump read edge_terminal = 0 across 3,770
+  open components.
+
+### 7. Real geometry belongs inside the worker loop
+
+"Workers cannot stage the release pyd" is a harness defect, not a law. For
+any row the program targets, the orchestrator keeps **real-task fixtures**:
+serialized patch pairs / tasks dumped from the row (start with the widest
+mirror pairs, e.g. monocoque tasks 1261/1548, 29.7k width each). A plain
+`cargo test` can load them in seconds, so workers measure their L-chain on
+real geometry without a pyd, Python, or a release build. The full-row census
+then *confirms* a known effect instead of being the first contact with
+reality. Until a row has fixtures, its row-targeted packets include an
+orchestrator row run in their adjudication (rule 3.5).
+
+### 8. Look at the geometry
+
+`look` is a renderer. When a ledger's width cannot be explained by the
+current model, render it before theorizing: frozen cells coloured by width on
+the row's patches, components coloured by classification. Ask "Is the width
+along intersection curves, along patch seams, or spread over areas?" A
+picture answers that in one look, and it decides which mechanism class can
+work at all.
+
+## Rules that are not negotiable
+
+- **A row does not flip DONE without its merge SHA**, and that SHA must be
+  an ancestor of integration HEAD (`git merge-base --is-ancestor`). A
+  `merge: PENDING` ledger entry is a blocking TODO. LP-FLUX-INSTALL-AUDIT-1
+  was filed DONE and orphaned for 11 hours, and the decisive census ran
+  without it.
+- **Never loosen a gate to get green.** Not a widened threshold in a test or
+  gate, not an `#[ignore]`, not a deleted assertion, not an `#[allow]` without
+  justification. (2026-10-28 clarification: a GRADED tolerance decision on the
+  construction path - `Snapped` / `FloatDecided`, CSG spec §16 - is not a
+  loosened gate; reporting anything as more certain than its grade is.)
+  If a gate is wrong, fix the gate and say so in the commit; if it is right,
+  fix the code.
+- **A worker's `RESULT.json` is a claim, never a verdict.** It reports what the
+  worker believes it did. Under the one-verify amendment the acceptance
+  authority is the END-OF-PROGRAM battery at the integrated HEAD; before
+  that, a landing rests on the worker's scoped checks PLUS the orchestrator's
+  own merged-HEAD scoped checks (`cargo check -p <crate>` + the packet's
+  test file) — run by the orchestrator, in the open, at every merge.
+- **Never commit to `main`,** and do not push without being asked.
+- **Anchors are `rg` patterns, never line numbers** (H-8), and a count mismatch
+  is a stop condition. Re-run every anchor when you write a packet; the spec
+  goes stale invisibly and has done so already.
+- **Every git command is `git -C <path>`, never a bare `git` after a `cd`.**
+  With four worktrees live a shell's cwd drifts, and a `commit --amend` in the
+  wrong worktree silently rewrites another branch's history. Session 5 came one
+  lucky coincidence away from doing exactly that.
+- **Bring a packet branch up to date by rebasing, never by merging integration
+  into it.** Every gate measures `base...HEAD`, so a merge drags the
+  orchestration commits into the packet's own diff and V1 rejects the packet for
+  files the orchestrator changed, not the worker.
+- **A worker's `RESULT.json` rides into the integration branch on merge.** Delete
+  it from the repo root after merging and keep the filed copy in
+  `loop/results/<ID>.json`; otherwise the next packet's V1 sees a stray file its
+  worker never wrote.
+- **Never run a bare `cargo test`** — it builds 56 examples. Always
+  `-p <crate> --lib --tests`.
+- **Scheduling is on write-set disjointness, not waves.** Two packets can be
+  logically independent and still collide on a file; that collision surfaces at
+  merge, after both workers have been paid for. **`dispatch_ready.py` is the
+  dispatch authority** (session 50): it reads dependency status, write-set
+  disjointness, LIVE SLOT TRUTH via `slot_status.py` (slot ground truth beats
+  registry bookkeeping — rows lag reality), and runs `gen_packet --check` +
+  `packet_lint` preflight before any dispatch. `schedule.py` is demoted to a
+  query/debug primitive over the registry — use it to inspect what is
+  dispatchable, never as the dispatch path itself.
+- **If you change a gate, watch it fail before you trust it.** Deliberately
+  break the thing it is supposed to catch and confirm it says so. A gate that
+  has only ever been observed passing is indistinguishable from a gate that
+  cannot fail, and the loop has already shipped two of those (V7 and V8 are
+  stubs that always pass — check whether they still are before you rely on one).
+- **Record a harness change in STATE.md's traps with the evidence that forced
+  it.** "V5 uses `--no-fail-fast`" is a fact anyone can read off the source.
+  "Without it cargo stopped at the first failing binary and never reached the
+  packet's own `tests/fillet.rs`, so the first verify never tested the thing
+  under test" is why, and that is what stops the next session from undoing it.
+
+## The one rule that catches most of it
+
+> **Any claim a packet, a survey, or STATE.md makes about the tree must be
+> re-derived by running a command before you act on it.**
+
+Not "when it looks doubtful" — always, because these claims read as
+authoritative and are wrong often enough to matter. In session 9 three separate
+inputs were confidently wrong and only a command caught them:
+
+- **STATE's own handoff.** It recorded the NURBS generic-bound split as ten
+  migrating and ten deferred, naming nine specific lines. Resolving all twenty
+  `model` rows to their enclosing `impl` gave **twelve deferred and eight
+  migrating** — wrong in both directions. Two of the lines it listed as blocked
+  (`bspcurve.rs:1102`, `:1112`) sit in an impl that *does* carry
+  `MetricSpace<Metric = f64>`, and it missed four others entirely.
+- **A reviewed survey's proposed rewrite.** It offered `ctx.near_points(...)`
+  for `truck-geotrait/src/algo/curve.rs:66`, whose generic bound supplies no
+  `MetricSpace`. It would not have compiled. Its near-identical sibling in
+  `algo/surface.rs` takes that exact rewrite correctly.
+- **A packet's own budget**, twice — MESHALGO's 11-against-10, and this
+  session's two counters disagreeing with each other again.
+
+The failure mode is not writing bad packets. It is **accepting a plausible
+wrong answer**, and plausibility is exactly what a survey, a worker's
+`RESULT.json`, and the previous session's summary are all optimised for.
+
+# Part II - Running the loop
+
+## Session interaction discipline (2026-09-20, owner-directed)
+
+The owner talks to you while you work. Getting this wrong costs whole
+runs.
+
+- **Never run a long-blocking call in the main session.** No
+  `Start-Sleep` polls, no foreground waits on workers or verifies - a
+  blocked call also blocks the owner's messages from being answered, and
+  they experience the session as hung. Every observation is an instant
+  snapshot: read the journal, the verdict file, or the queue stats and
+  end the turn.
+- **Escape kills trees.** When the owner cancels a call, everything
+  spawned inside it dies - including `Start-Process` children. Anything
+  that must survive interrupts (verify, watchdog-class runners) is
+  created via WMI: `Invoke-CimMethod -ClassName Win32_Process
+  -MethodName Create -Arguments @{CommandLine='...'}` - WMI processes
+  are outside the call's job object.
+- **Judge liveness on the whole process tree, and prefer the journal.**
+  A parent's frozen CPU is normal while grandchildren compute. verify.py
+  (since 2026-09-20) journals every gate and native step to
+  `loop/slots/<N>/verify_journal.jsonl` (fsync'd, append-only, timeout
+  per step, atomic VERDICT) - read it before concluding anything about
+  a run's health.
+
+## The one-sentence version
+
+Dispatch a packet to a worker, poll until it finishes, verify it mechanically,
+adjudicate the verdict, merge or redispatch, record it, pick the next one.
+For a row-targeted packet, the verdict includes its outcome-table row from
+real data (see "Packets are experiments" above).
+
+## The loop, concretely
+
+```
+python loop/slot_status.py                         # what is running; judge by the process tree too
+python loop/dispatch_ready.py --dry-run            # READY + deps landed + write-set disjoint + linted
+python loop/dispatch_ready.py                      # dispatch for real (new_slot + run_packet inside)
+python loop/verify.py --slot N --packet loop/packets/<ID>.md --base <ref>   # code packets
+python loop/land_packet.py --slot N --packet loop/packets/<ID>.md          # after an ACCEPTED verdict
+```
+
+Survey and no-code packets are landed by hand (STATE "MACHINERY": merge
+--no-ff, RESULT to loop/results, LEDGER row with its `row delta:`, registry
+DONE, claims via register_claims.py). The manual tools (`schedule.py`,
+`new_slot.py`, `run_packet.py`) still work and are what dispatch_ready
+calls.
+
+**Poll, never wait.** A worker runs for tens of minutes. Anything that blocks on
+one is itself a long-lived process, and when such a process was killed it took
+its worker down mid-run. `run_packet.py` returns immediately by design.
+
+**Always pass `--base` explicitly** when the branch has moved since the slot was
+forked. The default is the merge-base with `integration/kernel-bg`, which silently
+becomes HEAD once you merge something else, and every gate then measures an empty
+diff.
+
+`verify.py` exits **0 ACCEPTED**, **1 REJECTED**, **2 BLOCKED**. Only BLOCKED is
+about the harness; REJECTED is about the code.
+
+## On a verdict
+
+**ACCEPTED** — merge the packet branch into `integration/kernel-bg` with
+`--no-ff`, move the worker's `RESULT.json` to `loop/results/<ID>.json`, append a
+row to `loop/LEDGER.jsonl`, set the packet's `status` to `DONE` in
+`loop/PACKETS.jsonl`, and re-run `schedule.py` for the next frontier.
+
+**REJECTED** — read the failing gate's detail in `loop/slots/<N>/VERDICT.json`
+and the log in `out.txt`. Then, before anything else:
+
+> **Ask whether the gate is wrong before you conclude the worker is.**
+
+In session 2 every single early rejection was a defect in the verifier, not in
+the worker's code — a stringified variable, a swallowed `--`, a whole-crate lint
+gate failing on a baseline the packet never touched. A gate that fails on the
+untouched baseline is not a gate. If the gate is right, either redispatch with a
+sharpened packet (say explicitly what went wrong) or fix it yourself if it is a
+one-line mechanical miss. Record the attempt in the ledger either way.
+
+**Three counterweights, because that rule is easy to over-apply.** Session 3
+applied it correctly twice and still weakened the verifier both times.
+
+*Sometimes the gate is right and the harness is dirty.* V0 kept blocking on
+untracked `.obj` files — but those were dropped by the verifier's own `cargo
+test`. The gate was reporting a true fact about a mess the loop made. Fixing the
+gate to ignore all untracked files blinded it to exactly what it existed to
+catch. Ask where the noise comes from before you teach a gate to ignore it.
+
+*A gate you narrow must keep the property it was there for.* V5 was rescoped to
+fail only on tests the packet added, which fixed the baseline-noise problem and
+silently removed regression detection — handing it to V8, which is a stub that
+always passes. If narrowing a gate moves a property somewhere else, confirm that
+somewhere else exists. Scoping is only legitimate when it separates noise from
+signal; here it discarded the signal, because a failing test is not located in
+the diff the way a lint finding is.
+
+*Prefer amending proven work to redispatching.* When attempt 1 passes V1–V4 and
+fails on one test that turned out to be unachievable, the cheap path is to amend
+that commit and re-verify — minutes. Session 3 reset the slot and paid for a
+fresh ~90-minute worker run that redid work already proven correct. A rejection
+is rarely a reason to discard everything the worker got right; the branch is
+still there.
+
+**BLOCKED** — the run did not finish; nothing is implied about the code. Reset
+the slot (`run_packet.py --reset` archives the abandoned diff first) and
+redispatch the same packet unchanged. Before you reset, look at what is in the
+worktree: an interrupted run often holds most of a correct answer, and the
+archive is a patch you can apply rather than a worker-hour you pay again.
+
+**`QUESTION.md` instead of `RESULT.json`** — the worker hit a genuine ambiguity.
+This is a *specification* defect and it is the loop's most valuable output. Fix
+the governing build spec (today `docs/CSG_REALIZATION_BUILD_SPEC.md`; the rule
+was first written against `docs/GENERATION_KERNEL_BUILD_SPEC.md`) and the
+packet, then redispatch. Do not
+answer the question only in the packet and leave the spec wrong.
+
+## Writing a packet
+
+The schema and the gate list are in STATE.md's Quick Reference.
+`loop/packets/BG-S0-003.md` is the worked example that went through the whole
+loop; copy its shape.
+
+What makes a packet work is that **the worker churns rather than designs**. Every
+judgement you can make in advance, make — and say you have made it, so the worker
+does not relitigate. BG-S0-003's packet pre-decided the scoping (add a defaulted
+sibling method rather than change a signature with 34 impls and 63 call sites),
+which is the only reason a flash-class model landed it in one attempt.
+
+Leave exactly one judgement to the worker if you must, name it explicitly, and
+require the reasoning in `RESULT.json` notes so a reviewer sees it.
+
+**Every packet names its callers (2026-10-10).** Add a "Callers" section.
+It names the assembly-map link the packet completes, the production caller
+(file:line) that will invoke the new code, and whether that caller is in
+this packet's write set. If it is not, the packet is an island: say so,
+and name the link packet that connects it. Write this section from a
+traced call chain (`entry` to the output), never from STATE's prose. BC-076
+cited spec sections 2A.4/2A.8/D1/D4/D5 and no caller file:line, and wired
+the wrong path.
+
+**A write set has to cover the ripple, not just the edit.** BG-NUM-001-FILLET
+changed one function's signature and was rejected by V1 for touching its only
+caller — which lived in another crate. The worker was right and the packet was
+wrong: a signature is a cross-crate fact. Before writing `write_allow`, grep for
+callers of anything whose signature the packet changes, and list `crates`
+accordingly, or V1 will reject the ripple the design itself requires.
+
+**Tell the worker the gates' escape hatches, or it will fail on them.** A packet
+that states a house rule without stating how to satisfy it deliberately is a
+packet that gets rejected for the orchestrator's omission. The one that has
+already cost a round trip: H-3 forbids bare absolute literals, and float
+comparison epsilons in tests trip it — `kernel-gates.sh` accepts a `// H-3`
+opt-out, but only **on the same line**, not on the line above, and its own
+message ("mark the line") does not say so. Write that into any packet whose
+tests will compare floats. Likewise say where results go: a worker told only
+"write RESULT.json" may infer `loop/results/` from the repo and land outside its
+own allowlist, which is a V1 rejection for following a convention correctly.
+
+## The survey class — delegating judgement without delegating decisions
+
+The orchestrator was the bottleneck long before the workers were. Two jobs were
+being done here and only one of them is orchestrator-grade:
+
+- **judgement** — what class is this site, what should the refusal be, is this
+  gate wrong;
+- **assembly** — running greps to verify anchors, counting functions for a
+  budget, boilerplate packet prose, ceiling bookkeeping, merge and ledger
+  mechanics.
+
+Assembly is most of the wall-clock and none of it needs a person. `class:
+survey` moves the largest single piece of it — reading every call site in a
+crate and proposing a classification — onto a worker, and `gen_packet.py`
+(anchor/budget pre-flight, refuses the dispatch) and `packet_lint.py`
+(crates-vs-write-set, test-path ownership, dependency KIND, forecast numbers,
+RESULT placement — the packet-fault classes the anchor check cannot see) take
+the rest. Run the lint on every packet before dispatch; both checks are cheap
+and each prevented round trip is 15-90 minutes.
+
+**A survey worker gets no write access to `vendor/truck/**` at all.** Its whole
+deliverable is `SURVEY.json`: one row per site with file, line, symbol, the
+expression, a proposed `model`/`param`/`excluded` classification, a one-sentence
+reason, and a confidence. `verify.py` runs V0, V1 and **V10 survey shape**, and
+skips every cargo gate, because a survey commits no Rust and running the others
+would manufacture a PASS that means nothing — the V7/V8 mistake.
+
+**V10 checks anchors, never judgements.** Every (file, line, expression) must
+resolve against the tree; an invented line number fails the packet. That split
+is the point: a classification cannot be graded mechanically, but the half that
+has actually gone wrong twice — GEOM-SPECIFIEDS shipped three of seven anchor
+counts wrong, SHAPEOPS listed a line inside a block comment — is exactly the
+half a gate can check. A survey whose sites are all real is cheap to review; one
+whose sites are invented is *worse* than no survey, because it reads as
+authoritative.
+
+**So the review is not optional.** A survey you skim and paste into a packet has
+converted a worker's guess into the orchestrator's decision without anyone
+deciding anything. Read every `confidence: low` row, spot-check a sample of the
+high-confidence ones against the source yourself, and treat a `SPEC_GAP` from a
+survey as the most valuable thing it can return.
+
+This does not contradict "pre-make every judgement so the worker churns rather
+than designs". That rule exists because a worker *designing unsupervised inside
+a write set* went badly. A worker *proposing under review with no write access*
+is a different risk profile, and until now the packet schema could not express
+the difference.
+
+Class matters: **mechanical** packets go to the worker model; **design** packets
+(new types, new invariants, anything the rest of the graph types against) you
+write yourself. BG-EVD-r3 is design class.
+
+## "You do not write kernel code" — where the line actually is
+
+**Off-limits to you: `vendor/truck/**`.** That is the kernel. It changes only
+through a packet, a worker, and `verify.py`. If you find yourself editing a
+`.rs` file under `vendor/truck/`, stop — the exception is amending a worker's
+own commit to remove something the packet wrongly asked for, which is an
+orchestrator amendment and must be recorded as one.
+
+**Yours: the harness and the repo's own tests.** `loop/*.py`,
+`scripts/kernel-gates.sh`, and `tests/*.rs` in the root `look` crate are
+orchestrator work, and writing them is not a violation — a gate you cannot
+implement is a gate you do not have. Session 6 wrote
+`tests/geometry_fingerprint.rs` because V9 had nothing real to measure, and
+that was correct. Say plainly in the commit that you wrote it.
+
+The distinction is not "who types" but **what the gates are allowed to be
+graded against.** Kernel code is the thing under test; harness code is the
+test. Blurring them means grading the work against something its own author
+tuned.
+
 ## In-session mode (2026-10-09, owner-authorized)
 
 When `loop/IN_SESSION_EDITS` exists, its scope is edited directly in session,
@@ -144,7 +718,237 @@ The experiment discipline below applies to in-session work too: state the
 claim, the causal chain, and the outcome table before a change, and check it
 on the real fixture after.
 
-## The assembly map: the global view is mechanical too (2026-10-10, owner-directed — wins over older packet and STATE guidance)
+## What a session should leave behind
+
+Rewrite `loop/STATE.md`; it is the next session's only cold-start read, and a
+stale STATE is the failure that matters most (2026-10-27: a stale NEXT list
+dispatched a packet the owner had already moved past). STATE is a SHORT live
+file (rewritten 2026-10-28, ~375 lines) with a fixed shape: the claim register
+(parsed by the claims tools; add entries only with register_claims.py), then
+the ROW SCOREBOARD, standing direction, the current line, NEXT, open owner
+decisions, parked work, machinery, traps, and a one-entry-per-session log.
+**Replace sections, do not append dated prose.** When an entry stops being
+live, move it to `loop/archive/` instead of leaving it in place with a
+"superseded" note.
+
+**Rewrite it last, and then check it against reality.** Session 6 wrote STATE at
+what looked like the end, kept working for two more hours, and left four numbers
+wrong — contracts, packet count, and the ratchet ceiling had all moved *in the
+session that wrote them*. Before you finish, re-run `slot_status.py`,
+`schedule.py` and whatever census the work uses, and diff the answers against
+what the file claims. A number in STATE that no command reproduces is the
+default outcome, not an unlucky one.
+
+**Leave nothing mid-probe.** If you deliberately broke something to watch a gate
+fail, reset the main worktree and delete the probe branch as part of the probe.
+Session 6 left `integration/kernel-bg` sitting on a commit with the kernel's
+tolerance wrong by five orders of magnitude, and nothing noticed, because
+nothing was watching.
+
+Commit messages carry the reasoning; STATE.md carries the conclusions. Both are
+load-bearing, because the next orchestrator may not be you.
+
+## The cargo queue (MANDATORY machinery, session 50)
+
+`loop/cargoq/` is a machine-wide cargo queue: a localhost server owns ALL
+cargo invocations, one heavy job at a time (FIFO, per-job timeout kill at
+`CARGOQ_TIMEOUT`, default 40 min), so N agents' spike phases never
+overlap — the ENOMEM / `Thread failed to start` / `0xc0000409` class is
+structurally dead instead of merely avoided. Agents block on the HTTP
+call exactly as they would block on cargo; the full output and exit code
+come back. The server is started with the watchdog and must be running
+before any dispatch.
+
+**Dispatch procedure (every run_packet / new_slot / verify invocation):**
+
+```
+$env:PATH = "C:\Users\stefa\look\loop\cargoq;" + $env:PATH
+```
+
+The shim dir carries BOTH spellings: `cargo.bat` (cmd/PowerShell) and
+extensionless `cargo` (bash — bash does not execute .bat files; without
+the second shim every bash-shelled worker silently bypasses the queue).
+
+**Bypass discipline — the rules:**
+
+1. A packet's house rules state it verbatim: "All cargo invocations go
+   through the queue (the `cargo` on PATH IS the queue shim). Do not
+   invoke cargo by absolute path; do not unset the shim." Workers follow
+   packet text; the machinery must therefore be in the environment the
+   packet assumes — a bypassing worker is an ORCHESTRATOR fault (env not
+   set) or a PACKET fault (rule not stated), never a worker fault.
+2. Direct execution is never silent: when the server is unreachable the
+   client falls back to running cargo directly AND appends to
+   `loop/cargoq/fallback.log`. Reading that log is part of adjudication —
+   fallback lines mean the server died mid-wave and the machine is back
+   in the spike-overlap regime until restarted.
+3. `curl 127.0.0.1:8231/ping` (queued/running counts) and `/stats` are
+   the observability surface; the server log (`server.log`) is the
+   authoritative job history.
+4. The per-job timeout returns exit 3 with a `[cargoq] killed` note in
+   stderr — a hung test wedges one job, never the machine.
+5. Trust but verify: the serialization behavior was validated by watching
+   two concurrent jobs (A's DONE precedes B's START in the log) — the
+    "watch it fail before you trust it" rule applied to infrastructure;
+    it caught two real server bugs (a condvar never notified, and a pump
+    that did not enforce one-at-a-time). Re-run that two-job test after
+    ANY server change.
+
+## Session-50 machinery (all of it, explicated)
+
+Six harness pieces landed this session; all are mandatory and none may be
+silently dropped:
+
+1. **cargoq** (`loop/cargoq/`) — the RAM queue; see its section above.
+2. **janitor.py** (`python loop/janitor.py status | ensure --need N`) —
+   the disk allocation service. Priority-ordered reclaim: repo-root
+   `target/` -> idle slot targets -> TEMP leaks -> worktree prune.
+   **Live-slot detection is process-scan authoritative**
+   (`worker-cmd.bat` command lines) — the janitor wiped two live targets
+   under running workers before that fix, the 2026-08-19 incident class.
+   `new_slot` calls `ensure --need` BEFORE its floor refusal: the janitor
+   is the first response, a manual reclaim is the fallback, and the floor
+   refusal is the last resort. Never widen a skip list to get past it.
+3. **dispatch_ready.py** (`python loop/dispatch_ready.py [--dry-run]
+   [--max-workers=N]`) — the mechanical rolling dispatcher: READY rows
+   with deps LANDED and write sets disjoint from RUNNING rows go to free
+   slots, with `gen_packet --check` + `packet_lint` pre-flight and the
+   cargoq PATH + JOBS cap inherited. **Ground truth is slot_status, not
+   row bookkeeping** (it caught: case-sensitive status compares, in-flight
+   rows never flipped, dead dispatches = FINISHED without a matching
+   RESULT.json, stale RESULTs compared by packet id). What stays MANUAL:
+   adjudicating RESULTs, merging, amending — the dispatcher fills the
+   machine, it does not think.
+4. **`LOOK_SHARED_TARGET`** (run_packet.py) — when set, workers share ONE
+   `CARGO_TARGET_DIR` (race-free because cargoq serializes invocations);
+   per-slot targets stay the default otherwise. Booking section 6's policy
+   is now wired, not aspirational. **new_slot's warm build also queues**
+   (a warm build is exactly the spike class that crashed the machine when
+   it overlapped running workers). **new_slot's warm build also queues**
+   (a warm build is exactly the spike class that crashed the machine when
+   it overlapped running workers).
+5. **validate_survey.py** (`python loop/scripts/validate_survey.py
+   SURVEY.json`) — the V10 class run MANUALLY under the one-verify
+   amendment: survey rows feed later packets before the program-end
+   verify exists to catch invented line numbers, so every survey is
+   validated at filing time (checks file/line/expression resolve against
+   the tree).
+6. **The one-verify amendment** (build spec section 5, owner directive):
+   ONE full verification for the entire build spec, at the END. No
+   per-wave verification batteries; between merges, `cargo check -p` plus
+   session-37 scoped lib tests where write sets interact semantically.
+   The shim packet's own normal-loop verify was the wave-base landing and
+   remains the only mid-program verify. Registry rows stay RUNNING
+   (LANDED in the note) until the final battery flips them DONE.
+   Survey packets are the exception: validated at filing (item 5), not at
+   program end, because their consumers read them immediately.
+
+**Recurring worker behavior, codified:** the skipped-commit-step class
+(three occurrences) — work complete, RESULT written, commit skipped.
+Protocol: scoped-verify the worktree yourself, then commit AS DELIVERED
+with the orchestrator-amendment subject line recording the occurrence
+count. Never redispatch for it; never write the RESULT yourself.
+
+## Before a session that will run many verifies: check disk
+
+`Get-PSDrive C`. Every V5/V9 baseline builds an *entire extra workspace* in a
+throwaway worktree, once per distinct (base commit, test set), and its cleanup
+is best-effort. A slot's `target/` also grows without bound when a probe edits
+`truck-base`, because that invalidates every downstream crate. Session 6 went
+from 40 GB free to 0.1 GB in one session this way.
+
+`new_slot.py` and `compute_baseline` both refuse below an 8 GB floor now, so
+you will get a clear error rather than a wedged machine — but the recovery is
+yours: delete `loop/slots/*/target` (a slot re-warms in 1-3 min), delete any
+`%TEMP%/look-verify-baseline-*`, then `git worktree prune`. None of that loses
+work.
+
+## Amendment dispatches and the worker inner loop (session 20)
+
+Four speed levers, all measured against the FID-008 chain (three amendment
+round trips, each paying a fresh-context re-entry for code the prior worker
+had already read, built and instrumented):
+
+- **`run_packet.py --resume` / `--session-id`** continues the prior worker's
+  opencode session (`opencode run -s`) for an AMENDMENT dispatch instead of
+  starting cold. The session id is recovered from the slot's `events.jsonl`
+  (every event line carries `sessionID`). New packets stay fresh-context by
+  design; only amendments resume. If the session is gone, dispatch fresh.
+- **`gen_context.py`** writes `CONTEXT.md` beside `PACKET.md` at dispatch:
+  a deterministic bundle of the allow-listed files' signatures, doc
+  first-lines, caller sites and test names, plus an amendment diffstat when
+  `--context-diff <range>` is given. It is regenerated from the tree every
+  dispatch (cannot go stale), is never committed, and `verify.py` ignores it
+  by name like `PACKET.md`. The worker is told to use it to skip the initial
+  search but read anything it edits.
+- **Worker checks are fast; the verifier is authoritative.** Packets scope
+  their done-when to the affected crate (`cargo check -p`, `cargo test -p
+  <crate> --lib <module>`) instead of workspace-wide runs; V2/V5/V8/V9
+  re-establish build, tests, downstream and geometry authoritatively. A
+  worker running `cargo check --workspace --all-targets` on every iteration
+  is impersonating the verifier at its own expense. Exception: packets whose
+  write set changes a signature other crates consume keep the workspace
+  check -- a ripple is cheaper to catch at worker time than a verify round
+  trip.
+- **`CARGO_INCREMENTAL=1`** for workers (reverses the old `= 0`). A packet
+  performs 5-15 edit-rebuild cycles; incremental is the difference between a
+  one-second and a minute-scale inner loop. The verifier's builds are its
+  own, and slot targets are reclaimed on re-fork.
+
+`selftest_dispatch.py` covers the spawn path including the new flags'
+plumbing; run it after touching any of this.
+# Part III - Reference
+
+## Recurring failure modes, each one hit more than once
+
+**A green line can be dropping rows, not just stating something false.**
+`packet_contexts` resolved a table's file heading with a bare-basename
+`endswith`, so `curve.rs` also matched `polyline_curve.rs`; two candidates made
+the heading ambiguous and **every row beneath it was silently skipped**, while
+the tool printed "all checked claims hold". Two packets read low by one and two
+contexts. Worse than a wrong count: rows that are skipped are never checked
+against the tree at all, which is the only thing that function is for. When a
+check's two halves are computed from different sources, assume they will
+eventually disagree — and when a count surprises you, confirm the checker saw
+every row before believing the number.
+
+**GATE-4 counts `unscaled_legacy(` anywhere in the file, comments included.**
+A `FIXME` that explains *why* a site cannot be migrated will mention the
+constructor by name, inflate the ratchet by one, and make a deferral read as a
+migration. Write the name without its parentheses in prose.
+
+**`cd` persists across a compound command, and `-F` paths resolve against it.**
+A `cd` into a slot worktree followed by `git commit -F scratch/msg.txt` looked
+for the message inside the worktree and died. Use `git -C <path>` and absolute
+paths for `-F`; the rule below about `cd` is not only about the wrong branch.
+
+**Never background a verify through a shell wrapper.** `nohup python
+loop/verify.py ... &` inside a backgrounded compound either never runs or is
+orphaned, the wrapper reports exit 0, and the stale `VERDICT.json` from the
+*previous* packet is still sitting in the slot ready to be misread as this
+one's. Check `VERDICT.json`'s `base` and `commit` fields match the run you
+think you are reading.
+
+**A dead worker can leave its shim alive.** Two workers died mid-run with
+`cmd.exe` still present under their recorded pid, so a pid check said "running".
+What distinguishes them is `events.jsonl` mtime plus whether any `cargo`/`rustc`
+process exists at all. `slot_status.py --kill-stalled` is still mis-calibrated
+in the other direction (see STATE) — confirm both ways before reaping.
+
+**An interrupted verify leaks its baseline worktree, and that is what actually
+fills the disk.** `compute_baseline`'s cleanup does not run when the process is
+killed. Two leaked baselines plus one live one took the machine from 9.4 GB to
+3.1 GB and forced this session to abandon a run. Before starting a verify,
+check `%TEMP%/look-verify-baseline-*` is empty — `verify.py` now warns, but the
+deletion is yours.
+
+**`loop/slots/*/target` is only half the disk the loop owns.** Workers create a
+*second* `target/` **inside** the worktree (`loop/slots/N/wt/target`) despite
+`CARGO_TARGET_DIR` pointing elsewhere, and it is the larger of the two — 1.9 GB
+in one slot against 0.9 GB outside. The recovery recipe everywhere in these
+docs names only the outer one and reclaims less than half of what is there.
+
+## The assembly map: the global view is mechanical too (2026-10-10, owner-directed)
 
 **Why this exists.** The loop runs local work mechanically: packets have
 contracts, lint, verify gates and a ledger, and that part succeeds. The
@@ -366,621 +1170,6 @@ and all five gates. Build order:
 
 Until a gate exists, the orchestrator applies it by hand at adjudication
 and says so in the ledger note.
-
-## Packets are experiments (2026-10-09, owner-directed — wins over older packet guidance)
-
-**Why this exists.** From 2026-10-05 to 2026-10-09 about ten packets
-(WIRE-1, BRIDGE-1, SEPARATED-RECORDS-1, SOUNDNESS-1, TRIM-1, CLOSURE-1,
-TIMERS-1, WIRE-2, INSTALL-AUDIT-1 recovery, …) all landed ACCEPTED with green
-fixtures. Over the same window monocoque's bracket stayed bit-identical at
-`1.26456470207929611e6` with 12,218 frozen cells, against a target of
-`4.01e4`. Each round ended with "the next packet is the last piece", and each
-null result was diagnosed afterwards by reading code. The loop was measuring
-whether code met its contract. It was not measuring whether the hypothesis
-about the geometry was true. A packet must produce knowledge even when its
-code changes nothing.
-
-### 1. The scoreboard is the outcome check; ledgers decompose it
-
-The scoreboard is the **outcome check**: the rendered row against its
-reference, plus the gap list. A *quantitative ledger* is a tool for
-one gap-list item. It is a quantity that decomposes additively and is shown to
-move with the outcome. Example of a ledger and of a trap: the volume funnel's
-`final_bracket` against `target_width`, summed over frozen cells. It was a
-faithful ledger for a goal the owner never had.
-
-- Every census, report and STATE headline **leads with the gap**: "bracket
-  1.26e6 / target 4.01e4 (31.5x), Δ since last census: 0". Write it before any
-  counter.
-- The ledger attributes width to cause classes, and the classes must sum to
-  the total. Width you cannot attribute is a line item of its own, and it has
-  to shrink too.
-- **Activity counters are diagnostics, never progress.** Examples: seeds
-  certified, cofactor collapses, fold attempts, tasks classified. A counter
-  moving is progress only if the ledger moves with it.
-- Count **width, not tasks**. "114 tasks cond1_blocked" says nothing about
-  reachability until it is stated as "X of 1.26e6 width sits on those tasks".
-
-### 2. Headroom before mechanism
-
-Before authoring a fix, measure: **if this mechanism worked perfectly on
-everything it is eligible for, what does the gap become?** That is the width
-owned by eligible cells, measured on real data.
-
-- If the headroom number is still above target, the packet is **not "the
-  fix"**. Book it as partial, with its predicted share, or widen the
-  mechanism's scope first.
-- A row passes only when nearly all of the width is removed. On monocoque that
-  is about 97%. A mechanism gated by narrow eligibility will show zero row
-  effect until it covers nearly everything, so say so up front.
-
-### 3. Every row-targeted packet carries five sections
-
-Add these to the packet, in this order, before Done-when:
-
-1. **Claim, in gap units.** For example: "removes ≥ X width on tasks T;
-   bracket ≤ Y".
-2. **Causal chain.** The links L1…Ln that must all hold for the claim to come
-   true. Example (curve-flux): L1 frozen width sits on trim-straddle cells →
-   L2 those tasks have certified contact components → L3 the components pass
-   eligibility → L4 a leaf is installed on the production path → L5 the
-   cells' width leaves the bracket.
-3. **One observable per link**, emitted by the production path on real
-   geometry, in width units wherever possible. Name the exact counter or diag
-   field, and grep the source to confirm that field measures that link (see
-   rule 6).
-4. **A pre-registered outcome table.** For each link that can break, give
-   what the break means about the *geometry or the theory*, and the next move.
-   Example: "L3 breaks with components open and edge_terminal = 0 → either the
-   edge classification is wrong or traces stop short of patch edges; next:
-   check the certified boxes of terminal slabs." Write it before the run.
-5. **Real-data run.** The packet runs its observables on real geometry
-   *before* it is adjudicated. Use a dumped real-task fixture (rule 7) or an
-   orchestrator row run, done inside the packet's adjudication, not batched
-   into a later census.
-
-**Done-when for a row-targeted packet includes:** "the outcome table has a
-row filled from real data, quoting the observables." Green fixtures remain
-required for soundness, but they are **evidence of wiring, never of effect**.
-A packet whose code works but whose L-chain broke is still a success *if the
-table tells you which link broke and what that says about the geometry*. It is
-filed `LANDED-FALSIFIED` (or `MEASURED`) and gets no "progress" headline.
-
-Survey and instrumentation packets follow the same shape. Their claim is "this
-observable exists and reads N on real data". An instrument that prints a
-degenerate value (all cells in one bucket, zero samples, a counter that cannot
-be incremented on this path) has **failed**, whatever its tests say.
-
-### 4. The stopping rule
-
-- **An outcome outside the pre-registered table** means the model of the
-  problem is wrong. Stop building on that line. The next packet is
-  observation: dump, render, cross-tabulate. It is never another amendment.
-- **Two consecutive packets on one line of attack with Δgap = 0 and no
-  in-table explanation** suspends the line. Write a half-page re-diagnosis in
-  STATE (what the line assumed, which link failed, what is now believed)
-  before any further dispatch on it.
-- Every line of attack has a **packet budget**, written in STATE when the line
-  opens (e.g. "curve-flux: 4 packets to first Δgap > 0"). If the budget runs
-  out, re-plan; do not extend it silently.
-
-### 5. Language discipline
-
-Never write "decisive", "final fix", "the last piece", "ONE packet from
-constructed", "zero new theory" or "the X era is over" unless a headroom
-number supports it, and quote the number next to the phrase. A plan step is a
-*hypothesis* until its link observable has read on real data; label it that
-way. The next orchestrator reads STATE as authoritative. Inflated prose
-becomes the next session's false premise. That is how "monocoque is ONE bridge
-packet from constructed" (2026-10-06) survived three null rounds.
-
-### 6. Observable integrity (each of these failed in session 71)
-
-- **Check that the counter measures your link.** Decisive-1's expected read
-  was `fold_leaves > 0`. That counter is the T3 topology fold in
-  `atlas/characteristic.rs`, not curve-flux installs
-  (`CurveFluxCensus.installed`). A success could not have shown.
-- **Check that the census tree contains the packets under test.** Run
-  `git merge-base --is-ancestor <packet-sha> HEAD` for every packet the census
-  is meant to evaluate, before launching it. Decisive-1 ran without
-  INSTALL-AUDIT-1 (filed DONE, never merged).
-- **Check that the expected diag lines appear.** If the census expects
-  `curve_flux_diag`, a run with zero such lines is a harness failure, not a
-  result.
-- **Test the production path, not the helper.** A fix that is reachable only
-  through a helper or test door is not landed. The packet names the production
-  call site, and the observable must come from it. Session 71: S1's
-  certified-box test landed in `curve_flux::curve_flux_component_facts`, which
-  has no production caller. The producer in `bd_bridge.rs` still used the
-  1e-12 point test, and the real dump read edge_terminal = 0 across 3,770
-  open components.
-
-### 7. Real geometry belongs inside the worker loop
-
-"Workers cannot stage the release pyd" is a harness defect, not a law. For
-any row the program targets, the orchestrator keeps **real-task fixtures**:
-serialized patch pairs / tasks dumped from the row (start with the widest
-mirror pairs, e.g. monocoque tasks 1261/1548, 29.7k width each). A plain
-`cargo test` can load them in seconds, so workers measure their L-chain on
-real geometry without a pyd, Python, or a release build. The full-row census
-then *confirms* a known effect instead of being the first contact with
-reality. Until a row has fixtures, its row-targeted packets include an
-orchestrator row run in their adjudication (rule 3.5).
-
-### 8. Look at the geometry
-
-`look` is a renderer. When a ledger's width cannot be explained by the
-current model, render it before theorizing: frozen cells coloured by width on
-the row's patches, components coloured by classification. Ask "Is the width
-along intersection curves, along patch seams, or spread over areas?" A
-picture answers that in one look, and it decides which mechanism class can
-work at all.
-
-## The one-sentence version
-
-Dispatch a packet to a worker, poll until it finishes, verify it mechanically,
-adjudicate the verdict, merge or redispatch, record it, pick the next one.
-For a row-targeted packet, the verdict includes its outcome-table row from
-real data (see "Packets are experiments" above).
-
-## The loop, concretely
-
-```
-python loop/schedule.py --running <ids>          # what is dispatchable right now
-python loop/new_slot.py  --slot N --branch packet/BG-XXX
-python loop/run_packet.py --slot N --packet loop/packets/BG-XXX.md
-python loop/slot_status.py                        # poll; do not wait on a worker
-python loop/verify.py    --slot N --packet loop/packets/BG-XXX.md --base <ref>
-```
-
-**Poll, never wait.** A worker runs for tens of minutes. Anything that blocks on
-one is itself a long-lived process, and when such a process was killed it took
-its worker down mid-run. `run_packet.py` returns immediately by design.
-
-**Always pass `--base` explicitly** when the branch has moved since the slot was
-forked. The default is the merge-base with `integration/kernel-bg`, which silently
-becomes HEAD once you merge something else, and every gate then measures an empty
-diff.
-
-`verify.py` exits **0 ACCEPTED**, **1 REJECTED**, **2 BLOCKED**. Only BLOCKED is
-about the harness; REJECTED is about the code.
-
-## On a verdict
-
-**SUPERSEDED for kernel-v2 swarm packets by the one-verify amendment
-(item 6 below): per-packet `verify.py` runs are SUSPENDED for BG-KV2-*
-packets. The full verifier runs ONCE, at the final integrated HEAD.
-Session 51 ran per-packet verifies anyway — 401 three times, 405 six
-attempts — and the verify attempts, not the code, were the largest time
-sink of the session; several died environmentally (janitor wipe, slot
-collision, RAM thrash). Do not re-apply this section's verify flow to a
-wave packet. It remains in force for one-off harness/survey work outside
-a build-spec wave.**
-
-**ACCEPTED** — merge the packet branch into `integration/kernel-bg` with
-`--no-ff`, move the worker's `RESULT.json` to `loop/results/<ID>.json`, append a
-row to `loop/LEDGER.jsonl`, set the packet's `status` to `DONE` in
-`loop/PACKETS.jsonl`, and re-run `schedule.py` for the next frontier.
-
-**REJECTED** — read the failing gate's detail in `loop/slots/<N>/VERDICT.json`
-and the log in `out.txt`. Then, before anything else:
-
-> **Ask whether the gate is wrong before you conclude the worker is.**
-
-In session 2 every single early rejection was a defect in the verifier, not in
-the worker's code — a stringified variable, a swallowed `--`, a whole-crate lint
-gate failing on a baseline the packet never touched. A gate that fails on the
-untouched baseline is not a gate. If the gate is right, either redispatch with a
-sharpened packet (say explicitly what went wrong) or fix it yourself if it is a
-one-line mechanical miss. Record the attempt in the ledger either way.
-
-**Three counterweights, because that rule is easy to over-apply.** Session 3
-applied it correctly twice and still weakened the verifier both times.
-
-*Sometimes the gate is right and the harness is dirty.* V0 kept blocking on
-untracked `.obj` files — but those were dropped by the verifier's own `cargo
-test`. The gate was reporting a true fact about a mess the loop made. Fixing the
-gate to ignore all untracked files blinded it to exactly what it existed to
-catch. Ask where the noise comes from before you teach a gate to ignore it.
-
-*A gate you narrow must keep the property it was there for.* V5 was rescoped to
-fail only on tests the packet added, which fixed the baseline-noise problem and
-silently removed regression detection — handing it to V8, which is a stub that
-always passes. If narrowing a gate moves a property somewhere else, confirm that
-somewhere else exists. Scoping is only legitimate when it separates noise from
-signal; here it discarded the signal, because a failing test is not located in
-the diff the way a lint finding is.
-
-*Prefer amending proven work to redispatching.* When attempt 1 passes V1–V4 and
-fails on one test that turned out to be unachievable, the cheap path is to amend
-that commit and re-verify — minutes. Session 3 reset the slot and paid for a
-fresh ~90-minute worker run that redid work already proven correct. A rejection
-is rarely a reason to discard everything the worker got right; the branch is
-still there.
-
-**BLOCKED** — the run did not finish; nothing is implied about the code. Reset
-the slot (`run_packet.py --reset` archives the abandoned diff first) and
-redispatch the same packet unchanged. Before you reset, look at what is in the
-worktree: an interrupted run often holds most of a correct answer, and the
-archive is a patch you can apply rather than a worker-hour you pay again.
-
-**`QUESTION.md` instead of `RESULT.json`** — the worker hit a genuine ambiguity.
-This is a *specification* defect and it is the loop's most valuable output. Fix
-the governing build spec (today `docs/CSG_REALIZATION_BUILD_SPEC.md`; the rule
-was first written against `docs/GENERATION_KERNEL_BUILD_SPEC.md`) and the
-packet, then redispatch. Do not
-answer the question only in the packet and leave the spec wrong.
-
-## "You do not write kernel code" — where the line actually is
-
-**Off-limits to you: `vendor/truck/**`.** That is the kernel. It changes only
-through a packet, a worker, and `verify.py`. If you find yourself editing a
-`.rs` file under `vendor/truck/`, stop — the exception is amending a worker's
-own commit to remove something the packet wrongly asked for, which is an
-orchestrator amendment and must be recorded as one.
-
-**Yours: the harness and the repo's own tests.** `loop/*.py`,
-`scripts/kernel-gates.sh`, and `tests/*.rs` in the root `look` crate are
-orchestrator work, and writing them is not a violation — a gate you cannot
-implement is a gate you do not have. Session 6 wrote
-`tests/geometry_fingerprint.rs` because V9 had nothing real to measure, and
-that was correct. Say plainly in the commit that you wrote it.
-
-The distinction is not "who types" but **what the gates are allowed to be
-graded against.** Kernel code is the thing under test; harness code is the
-test. Blurring them means grading the work against something its own author
-tuned.
-
-## Before a session that will run many verifies: check disk
-
-`Get-PSDrive C`. Every V5/V9 baseline builds an *entire extra workspace* in a
-throwaway worktree, once per distinct (base commit, test set), and its cleanup
-is best-effort. A slot's `target/` also grows without bound when a probe edits
-`truck-base`, because that invalidates every downstream crate. Session 6 went
-from 40 GB free to 0.1 GB in one session this way.
-
-`new_slot.py` and `compute_baseline` both refuse below an 8 GB floor now, so
-you will get a clear error rather than a wedged machine — but the recovery is
-yours: delete `loop/slots/*/target` (a slot re-warms in 1-3 min), delete any
-`%TEMP%/look-verify-baseline-*`, then `git worktree prune`. None of that loses
-work.
-
-## The one rule that catches most of it
-
-> **Any claim a packet, a survey, or STATE.md makes about the tree must be
-> re-derived by running a command before you act on it.**
-
-Not "when it looks doubtful" — always, because these claims read as
-authoritative and are wrong often enough to matter. In session 9 three separate
-inputs were confidently wrong and only a command caught them:
-
-- **STATE's own handoff.** It recorded the NURBS generic-bound split as ten
-  migrating and ten deferred, naming nine specific lines. Resolving all twenty
-  `model` rows to their enclosing `impl` gave **twelve deferred and eight
-  migrating** — wrong in both directions. Two of the lines it listed as blocked
-  (`bspcurve.rs:1102`, `:1112`) sit in an impl that *does* carry
-  `MetricSpace<Metric = f64>`, and it missed four others entirely.
-- **A reviewed survey's proposed rewrite.** It offered `ctx.near_points(...)`
-  for `truck-geotrait/src/algo/curve.rs:66`, whose generic bound supplies no
-  `MetricSpace`. It would not have compiled. Its near-identical sibling in
-  `algo/surface.rs` takes that exact rewrite correctly.
-- **A packet's own budget**, twice — MESHALGO's 11-against-10, and this
-  session's two counters disagreeing with each other again.
-
-The failure mode is not writing bad packets. It is **accepting a plausible
-wrong answer**, and plausibility is exactly what a survey, a worker's
-`RESULT.json`, and the previous session's summary are all optimised for.
-
-## Program epistemics: K1 applied to the loop (2026-10-25, owner-directed — binding for STATE, packets, adjudications)
-
-The kernel's evidence algebra (docs/CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md
-§2, K1) governs the program's claims about itself, not only the kernel's
-claims about geometry. **Every load-bearing claim is provable or
-disprovable and names the measurement that justifies it.** A claim is
-load-bearing if it chooses an outcome row, marks a question DEAD, holds or
-releases a packet, or names a cause. Narrative (what happened, what was
-tried) stays prose and is exempt.
-
-### Claim forms
-
-Each load-bearing claim is a `ClaimVerdict<T, E, R>`:
-
-- **Proven(T)** — T is a re-checkable certificate, exactly one of:
-  - `M[artifact; command; sha]` — measured: the artifact exists, the
-    command reproduces it at that SHA;
-  - `R[file:lines @ sha]` — read: the cited code says it at that SHA.
-- **Disproven(E)** — E is a counterexample artifact (same forms).
-- **Inconclusive(R)** — a hypothesis. R states what is missing, and the
-  claim names its **falsifier**: the measurement that would decide it.
-
-An **inference** is `premises ⊢ conclusion` by a **named lemma**. Its
-verdict is the MEET of its premises: Proven only if every premise is
-Proven and the lemma is stated and holds; otherwise Inconclusive. A
-**decision** cites the claims it rests on; if any is Inconclusive the
-decision is an explicit BET, with its falsifier and re-route named.
-
-### Notation (STATE, packets, RESULT adjudications)
-
-```
-C-n  ⊢ <proposition, with its measure, object and instrument named>
-       Proven  M[...] | R[...] | I[C-a, C-b; lemma: <name>]
-D-n  ✗ <proposition>
-       Disproven  M[...]
-H-n  ? <proposition>
-       Inconclusive(<what is missing>); falsifier: <measurement>
-B-n  ▷ <decision>  ⇐ C-a ∧ H-b
-       bet on H-b; re-route: <what changes if H-b falls>
-```
-
-IDs are local to the STATE entry that defines them; cross-entry citations
-write `<entry date>/C-n`.
-
-### The rules (each is a K1 rule, restated for the loop; each was broken)
-
-1. **Instrument failure is not evidence about the object (K1.3).** "The
-   predicate failed to certify X" licenses only shrink, reframe,
-   escalate, or refuse — never "X is hard / coincident / absent". The
-   inference from a counter to a geometric cause needs a lemma such as
-   "the predicate is complete on cells with positive margin", and that
-   lemma must itself be Proven. *Broken by:* TT-5 (0 exclusions read as
-   near-coincidence; ~4 packet cycles lost).
-2. **A certificate names its residual; never compare across residuals
-   (K1.4).** Every number names its measure, object and instrument;
-   claims about F need certificates on F. *Broken by:* TT-5 (leaf share
-   read as rho_f); RZ-72 (a certificate on G = S_l(u,v) − S_r(u,v)
-   claimed separation of the 4-variable F).
-3. **Compression never changes verdict class (K1.5).** A summary may
-   shorten a claim; it may not upgrade Inconclusive to Proven or drop
-   the instrument from the type. Worker prose enters STATE as `H-n`
-   until certified. *Broken by:* "the worker suspects near-coincidence"
-   becoming "the near-coincident pair" within two sessions.
-4. **Instrument-relative claims carry the instrument (K1.7).** "TypedU at
-   B=8192 under P=interval_jet", never bare "TypedU".
-5. **Inconclusive is not Disproven (K1.2).** A DEAD question needs a
-   Disproven certificate and a stated reopening condition.
-6. **A load-bearing claim with no falsifier is inadmissible.** Rewrite it
-   operationally ("RZ-75 brings rho_f below ε at B") or mark it narrative.
-   *Example:* "the endgame is fully mechanical" was untestable as written.
-7. **Premises are written down.** Most expensive errors were a sound
-   measurement plus an unstated, false bridging premise. An inference or
-   decision lists every premise it uses, including "the instrument is
-   adequate".
-8. **R certificates go stale.** When the cited lines change after the
-   certificate's SHA, the claim drops to Inconclusive(stale) until
-   re-read. Before acting on any R claim from a previous session, run
-   `git diff <sha>..HEAD -- <file>`.
-9. **Names, doc comments and labels are not certificates.** A function
-   named `bernstein` is evidence of intent, not of a Bernstein hull. Read
-   the body (R) or test the property (M). Fallback labels must say so
-   (`Unattributed`), never borrow a structural word (`Boundary`).
-
-### Companion instrument rules (agreed 2026-10-25; lint/gate support booked, not yet built)
-
-- **Expected ranges for counters.** A packet declares the expected range
-  of each decisive counter. A counter outside its range (in particular 0
-  over >1k evaluations) makes the verdict *instrument suspect* — a
-  pre-registered STOP row, never a geometric reading.
-- **Positive control beside every negative suite.** If a packet proves
-  its checker rejects bad input, it also proves the named predicate
-  DECIDES an easy real-scale case (and, for enclosures, is
-  translation-invariant). Sound-but-useless must fail a gate.
-- **RESULT separates `observations` from `hypotheses`.** Adjudication
-  copies observations into STATE as C-claims (with certificates) and
-  hypotheses as H-claims (with falsifiers), never the worker's prose
-  verbatim as fact.
-
-Session discipline: the top of STATE carries a **claim register** in this
-notation; the dated prose entries below it are history. `python loop/claims_check.py`
-checks it (built 2026-10-25 after its first real failure: the M1/M2 probe
-readings were filed `Proven M[stderr ...]` with no artifact, by the session
-that had just written this section). Structure only: certificate forms,
-M artifacts exist on disk, R files resolve unambiguously and are flagged
-stale by diff since their SHA, inferences name a lemma and cite no H
-premise, decisions on H premises say "bet", ids resolve. A local untracked
-pre-commit hook runs it on the staged STATE. **It cannot check meaning**:
-a claim with a real artifact and a wrong reading (TT-5's "0 exclusions =
-near-coincidence") passes. Rules 1-9 and the adjudicator still own that.
-A probe whose result backs a claim, in-session or packet, writes
-`loop/results/<ID>.json` itself (as RZ-72/RZ-73 do); console output is
-never an M artifact.
-
-## Recurring failure modes, each one hit more than once
-
-**A green line can be dropping rows, not just stating something false.**
-`packet_contexts` resolved a table's file heading with a bare-basename
-`endswith`, so `curve.rs` also matched `polyline_curve.rs`; two candidates made
-the heading ambiguous and **every row beneath it was silently skipped**, while
-the tool printed "all checked claims hold". Two packets read low by one and two
-contexts. Worse than a wrong count: rows that are skipped are never checked
-against the tree at all, which is the only thing that function is for. When a
-check's two halves are computed from different sources, assume they will
-eventually disagree — and when a count surprises you, confirm the checker saw
-every row before believing the number.
-
-**GATE-4 counts `unscaled_legacy(` anywhere in the file, comments included.**
-A `FIXME` that explains *why* a site cannot be migrated will mention the
-constructor by name, inflate the ratchet by one, and make a deferral read as a
-migration. Write the name without its parentheses in prose.
-
-**`cd` persists across a compound command, and `-F` paths resolve against it.**
-A `cd` into a slot worktree followed by `git commit -F scratch/msg.txt` looked
-for the message inside the worktree and died. Use `git -C <path>` and absolute
-paths for `-F`; the rule below about `cd` is not only about the wrong branch.
-
-**Never background a verify through a shell wrapper.** `nohup python
-loop/verify.py ... &` inside a backgrounded compound either never runs or is
-orphaned, the wrapper reports exit 0, and the stale `VERDICT.json` from the
-*previous* packet is still sitting in the slot ready to be misread as this
-one's. Check `VERDICT.json`'s `base` and `commit` fields match the run you
-think you are reading.
-
-**A dead worker can leave its shim alive.** Two workers died mid-run with
-`cmd.exe` still present under their recorded pid, so a pid check said "running".
-What distinguishes them is `events.jsonl` mtime plus whether any `cargo`/`rustc`
-process exists at all. `slot_status.py --kill-stalled` is still mis-calibrated
-in the other direction (see STATE) — confirm both ways before reaping.
-
-**An interrupted verify leaks its baseline worktree, and that is what actually
-fills the disk.** `compute_baseline`'s cleanup does not run when the process is
-killed. Two leaked baselines plus one live one took the machine from 9.4 GB to
-3.1 GB and forced this session to abandon a run. Before starting a verify,
-check `%TEMP%/look-verify-baseline-*` is empty — `verify.py` now warns, but the
-deletion is yours.
-
-**`loop/slots/*/target` is only half the disk the loop owns.** Workers create a
-*second* `target/` **inside** the worktree (`loop/slots/N/wt/target`) despite
-`CARGO_TARGET_DIR` pointing elsewhere, and it is the larger of the two — 1.9 GB
-in one slot against 0.9 GB outside. The recovery recipe everywhere in these
-docs names only the outer one and reclaims less than half of what is there.
-
-## Rules that are not negotiable
-
-- **A row does not flip DONE without its merge SHA**, and that SHA must be
-  an ancestor of integration HEAD (`git merge-base --is-ancestor`). A
-  `merge: PENDING` ledger entry is a blocking TODO. LP-FLUX-INSTALL-AUDIT-1
-  was filed DONE and orphaned for 11 hours, and the decisive census ran
-  without it.
-- **Never loosen a gate to get green.** Not a widened tolerance, not an
-  `#[ignore]`, not a deleted assertion, not an `#[allow]` without justification.
-  If a gate is wrong, fix the gate and say so in the commit; if it is right,
-  fix the code.
-- **A worker's `RESULT.json` is a claim, never a verdict.** It reports what the
-  worker believes it did. Under the one-verify amendment the acceptance
-  authority is the END-OF-PROGRAM battery at the integrated HEAD; before
-  that, a landing rests on the worker's scoped checks PLUS the orchestrator's
-  own merged-HEAD scoped checks (`cargo check -p <crate>` + the packet's
-  test file) — run by the orchestrator, in the open, at every merge.
-- **Never commit to `main`,** and do not push without being asked.
-- **Anchors are `rg` patterns, never line numbers** (H-8), and a count mismatch
-  is a stop condition. Re-run every anchor when you write a packet; the spec
-  goes stale invisibly and has done so already.
-- **Every git command is `git -C <path>`, never a bare `git` after a `cd`.**
-  With four worktrees live a shell's cwd drifts, and a `commit --amend` in the
-  wrong worktree silently rewrites another branch's history. Session 5 came one
-  lucky coincidence away from doing exactly that.
-- **Bring a packet branch up to date by rebasing, never by merging integration
-  into it.** Every gate measures `base...HEAD`, so a merge drags the
-  orchestration commits into the packet's own diff and V1 rejects the packet for
-  files the orchestrator changed, not the worker.
-- **A worker's `RESULT.json` rides into the integration branch on merge.** Delete
-  it from the repo root after merging and keep the filed copy in
-  `loop/results/<ID>.json`; otherwise the next packet's V1 sees a stray file its
-  worker never wrote.
-- **Never run a bare `cargo test`** — it builds 56 examples. Always
-  `-p <crate> --lib --tests`.
-- **Scheduling is on write-set disjointness, not waves.** Two packets can be
-  logically independent and still collide on a file; that collision surfaces at
-  merge, after both workers have been paid for. **`dispatch_ready.py` is the
-  dispatch authority** (session 50): it reads dependency status, write-set
-  disjointness, LIVE SLOT TRUTH via `slot_status.py` (slot ground truth beats
-  registry bookkeeping — rows lag reality), and runs `gen_packet --check` +
-  `packet_lint` preflight before any dispatch. `schedule.py` is demoted to a
-  query/debug primitive over the registry — use it to inspect what is
-  dispatchable, never as the dispatch path itself.
-- **If you change a gate, watch it fail before you trust it.** Deliberately
-  break the thing it is supposed to catch and confirm it says so. A gate that
-  has only ever been observed passing is indistinguishable from a gate that
-  cannot fail, and the loop has already shipped two of those (V7 and V8 are
-  stubs that always pass — check whether they still are before you rely on one).
-- **Record a harness change in STATE.md's traps with the evidence that forced
-  it.** "V5 uses `--no-fail-fast`" is a fact anyone can read off the source.
-  "Without it cargo stopped at the first failing binary and never reached the
-  packet's own `tests/fillet.rs`, so the first verify never tested the thing
-  under test" is why, and that is what stops the next session from undoing it.
-
-## Writing a packet
-
-The schema and the gate list are in STATE.md's Quick Reference.
-`loop/packets/BG-S0-003.md` is the worked example that went through the whole
-loop; copy its shape.
-
-What makes a packet work is that **the worker churns rather than designs**. Every
-judgement you can make in advance, make — and say you have made it, so the worker
-does not relitigate. BG-S0-003's packet pre-decided the scoping (add a defaulted
-sibling method rather than change a signature with 34 impls and 63 call sites),
-which is the only reason a flash-class model landed it in one attempt.
-
-Leave exactly one judgement to the worker if you must, name it explicitly, and
-require the reasoning in `RESULT.json` notes so a reviewer sees it.
-
-**Every packet names its callers (2026-10-10).** Add a "Callers" section.
-It names the assembly-map link the packet completes, the production caller
-(file:line) that will invoke the new code, and whether that caller is in
-this packet's write set. If it is not, the packet is an island: say so,
-and name the link packet that connects it. Write this section from a
-traced call chain (`entry` to the output), never from STATE's prose. BC-076
-cited spec sections 2A.4/2A.8/D1/D4/D5 and no caller file:line, and wired
-the wrong path.
-
-**A write set has to cover the ripple, not just the edit.** BG-NUM-001-FILLET
-changed one function's signature and was rejected by V1 for touching its only
-caller — which lived in another crate. The worker was right and the packet was
-wrong: a signature is a cross-crate fact. Before writing `write_allow`, grep for
-callers of anything whose signature the packet changes, and list `crates`
-accordingly, or V1 will reject the ripple the design itself requires.
-
-**Tell the worker the gates' escape hatches, or it will fail on them.** A packet
-that states a house rule without stating how to satisfy it deliberately is a
-packet that gets rejected for the orchestrator's omission. The one that has
-already cost a round trip: H-3 forbids bare absolute literals, and float
-comparison epsilons in tests trip it — `kernel-gates.sh` accepts a `// H-3`
-opt-out, but only **on the same line**, not on the line above, and its own
-message ("mark the line") does not say so. Write that into any packet whose
-tests will compare floats. Likewise say where results go: a worker told only
-"write RESULT.json" may infer `loop/results/` from the repo and land outside its
-own allowlist, which is a V1 rejection for following a convention correctly.
-
-## The survey class — delegating judgement without delegating decisions
-
-The orchestrator was the bottleneck long before the workers were. Two jobs were
-being done here and only one of them is orchestrator-grade:
-
-- **judgement** — what class is this site, what should the refusal be, is this
-  gate wrong;
-- **assembly** — running greps to verify anchors, counting functions for a
-  budget, boilerplate packet prose, ceiling bookkeeping, merge and ledger
-  mechanics.
-
-Assembly is most of the wall-clock and none of it needs a person. `class:
-survey` moves the largest single piece of it — reading every call site in a
-crate and proposing a classification — onto a worker, and `gen_packet.py`
-(anchor/budget pre-flight, refuses the dispatch) and `packet_lint.py`
-(crates-vs-write-set, test-path ownership, dependency KIND, forecast numbers,
-RESULT placement — the packet-fault classes the anchor check cannot see) take
-the rest. Run the lint on every packet before dispatch; both checks are cheap
-and each prevented round trip is 15-90 minutes.
-
-**A survey worker gets no write access to `vendor/truck/**` at all.** Its whole
-deliverable is `SURVEY.json`: one row per site with file, line, symbol, the
-expression, a proposed `model`/`param`/`excluded` classification, a one-sentence
-reason, and a confidence. `verify.py` runs V0, V1 and **V10 survey shape**, and
-skips every cargo gate, because a survey commits no Rust and running the others
-would manufacture a PASS that means nothing — the V7/V8 mistake.
-
-**V10 checks anchors, never judgements.** Every (file, line, expression) must
-resolve against the tree; an invented line number fails the packet. That split
-is the point: a classification cannot be graded mechanically, but the half that
-has actually gone wrong twice — GEOM-SPECIFIEDS shipped three of seven anchor
-counts wrong, SHAPEOPS listed a line inside a block comment — is exactly the
-half a gate can check. A survey whose sites are all real is cheap to review; one
-whose sites are invented is *worse* than no survey, because it reads as
-authoritative.
-
-**So the review is not optional.** A survey you skim and paste into a packet has
-converted a worker's guess into the orchestrator's decision without anyone
-deciding anything. Read every `confidence: low` row, spot-check a sample of the
-high-confidence ones against the source yourself, and treat a `SPEC_GAP` from a
-survey as the most valuable thing it can return.
-
-This does not contradict "pre-make every judgement so the worker churns rather
-than designs". That rule exists because a worker *designing unsupervised inside
-a write set* went badly. A worker *proposing under review with no write access*
-is a different risk profile, and until now the packet schema could not express
-the difference.
-
-Class matters: **mechanical** packets go to the worker model; **design** packets
-(new types, new invariants, anything the rest of the graph types against) you
-write yourself. BG-EVD-r3 is design class.
 
 ## Wave mode — parallel implementation, one authoritative verification
 
@@ -1216,139 +1405,6 @@ the world — that happens once, at the end.
     0xc0000409 anywhere is the sign the inequality is violated — shrink,
     do not retry blindly.
 
-## What a session should leave behind
-
-Rewrite `loop/STATE.md` — it is the next session's only cold-start read, and it
-being stale is the failure mode that matters most. **Its very top is the claim
-register (see "Program epistemics: K1 applied to the loop"): every
-load-bearing claim as C/D/H/B with its certificate or falsifier. Update the
-register, do not append contradicting prose below it.** **Its first content after
-the handoff paragraph is the OUTCOME block**. That
-block holds the outcome-check result at HEAD, what changed in the picture,
-the outcome gap list, and the open lines of attack with their packet budgets
-spent and remaining and each line's current broken link. Landings and counters
-come after it. It said "no packet has been
-dispatched" while two were in flight. Record what is running, what landed, what
-is next, and every trap you paid for with the reason it cost something.
-
-**Rewrite it last, and then check it against reality.** Session 6 wrote STATE at
-what looked like the end, kept working for two more hours, and left four numbers
-wrong — contracts, packet count, and the ratchet ceiling had all moved *in the
-session that wrote them*. Before you finish, re-run `slot_status.py`,
-`schedule.py` and whatever census the work uses, and diff the answers against
-what the file claims. A number in STATE that no command reproduces is the
-default outcome, not an unlucky one.
-
-**Leave nothing mid-probe.** If you deliberately broke something to watch a gate
-fail, reset the main worktree and delete the probe branch as part of the probe.
-Session 6 left `integration/kernel-bg` sitting on a commit with the kernel's
-tolerance wrong by five orders of magnitude, and nothing noticed, because
-nothing was watching.
-
-Commit messages carry the reasoning; STATE.md carries the conclusions. Both are
-load-bearing, because the next orchestrator may not be you.
-
-## The cargo queue (MANDATORY machinery, session 50)
-
-`loop/cargoq/` is a machine-wide cargo queue: a localhost server owns ALL
-cargo invocations, one heavy job at a time (FIFO, per-job timeout kill at
-`CARGOQ_TIMEOUT`, default 40 min), so N agents' spike phases never
-overlap — the ENOMEM / `Thread failed to start` / `0xc0000409` class is
-structurally dead instead of merely avoided. Agents block on the HTTP
-call exactly as they would block on cargo; the full output and exit code
-come back. The server is started with the watchdog and must be running
-before any dispatch.
-
-**Dispatch procedure (every run_packet / new_slot / verify invocation):**
-
-```
-$env:PATH = "C:\Users\stefa\look\loop\cargoq;" + $env:PATH
-```
-
-The shim dir carries BOTH spellings: `cargo.bat` (cmd/PowerShell) and
-extensionless `cargo` (bash — bash does not execute .bat files; without
-the second shim every bash-shelled worker silently bypasses the queue).
-
-**Bypass discipline — the rules:**
-
-1. A packet's house rules state it verbatim: "All cargo invocations go
-   through the queue (the `cargo` on PATH IS the queue shim). Do not
-   invoke cargo by absolute path; do not unset the shim." Workers follow
-   packet text; the machinery must therefore be in the environment the
-   packet assumes — a bypassing worker is an ORCHESTRATOR fault (env not
-   set) or a PACKET fault (rule not stated), never a worker fault.
-2. Direct execution is never silent: when the server is unreachable the
-   client falls back to running cargo directly AND appends to
-   `loop/cargoq/fallback.log`. Reading that log is part of adjudication —
-   fallback lines mean the server died mid-wave and the machine is back
-   in the spike-overlap regime until restarted.
-3. `curl 127.0.0.1:8231/ping` (queued/running counts) and `/stats` are
-   the observability surface; the server log (`server.log`) is the
-   authoritative job history.
-4. The per-job timeout returns exit 3 with a `[cargoq] killed` note in
-   stderr — a hung test wedges one job, never the machine.
-5. Trust but verify: the serialization behavior was validated by watching
-   two concurrent jobs (A's DONE precedes B's START in the log) — the
-    "watch it fail before you trust it" rule applied to infrastructure;
-    it caught two real server bugs (a condvar never notified, and a pump
-    that did not enforce one-at-a-time). Re-run that two-job test after
-    ANY server change.
-
-## Session-50 machinery (all of it, explicated)
-
-Six harness pieces landed this session; all are mandatory and none may be
-silently dropped:
-
-1. **cargoq** (`loop/cargoq/`) — the RAM queue; see its section above.
-2. **janitor.py** (`python loop/janitor.py status | ensure --need N`) —
-   the disk allocation service. Priority-ordered reclaim: repo-root
-   `target/` -> idle slot targets -> TEMP leaks -> worktree prune.
-   **Live-slot detection is process-scan authoritative**
-   (`worker-cmd.bat` command lines) — the janitor wiped two live targets
-   under running workers before that fix, the 2026-08-19 incident class.
-   `new_slot` calls `ensure --need` BEFORE its floor refusal: the janitor
-   is the first response, a manual reclaim is the fallback, and the floor
-   refusal is the last resort. Never widen a skip list to get past it.
-3. **dispatch_ready.py** (`python loop/dispatch_ready.py [--dry-run]
-   [--max-workers=N]`) — the mechanical rolling dispatcher: READY rows
-   with deps LANDED and write sets disjoint from RUNNING rows go to free
-   slots, with `gen_packet --check` + `packet_lint` pre-flight and the
-   cargoq PATH + JOBS cap inherited. **Ground truth is slot_status, not
-   row bookkeeping** (it caught: case-sensitive status compares, in-flight
-   rows never flipped, dead dispatches = FINISHED without a matching
-   RESULT.json, stale RESULTs compared by packet id). What stays MANUAL:
-   adjudicating RESULTs, merging, amending — the dispatcher fills the
-   machine, it does not think.
-4. **`LOOK_SHARED_TARGET`** (run_packet.py) — when set, workers share ONE
-   `CARGO_TARGET_DIR` (race-free because cargoq serializes invocations);
-   per-slot targets stay the default otherwise. Booking section 6's policy
-   is now wired, not aspirational. **new_slot's warm build also queues**
-   (a warm build is exactly the spike class that crashed the machine when
-   it overlapped running workers). **new_slot's warm build also queues**
-   (a warm build is exactly the spike class that crashed the machine when
-   it overlapped running workers).
-5. **validate_survey.py** (`python loop/scripts/validate_survey.py
-   SURVEY.json`) — the V10 class run MANUALLY under the one-verify
-   amendment: survey rows feed later packets before the program-end
-   verify exists to catch invented line numbers, so every survey is
-   validated at filing time (checks file/line/expression resolve against
-   the tree).
-6. **The one-verify amendment** (build spec section 5, owner directive):
-   ONE full verification for the entire build spec, at the END. No
-   per-wave verification batteries; between merges, `cargo check -p` plus
-   session-37 scoped lib tests where write sets interact semantically.
-   The shim packet's own normal-loop verify was the wave-base landing and
-   remains the only mid-program verify. Registry rows stay RUNNING
-   (LANDED in the note) until the final battery flips them DONE.
-   Survey packets are the exception: validated at filing (item 5), not at
-   program end, because their consumers read them immediately.
-
-**Recurring worker behavior, codified:** the skipped-commit-step class
-(three occurrences) — work complete, RESULT written, commit skipped.
-Protocol: scoped-verify the worktree yourself, then commit AS DELIVERED
-with the orchestrator-amendment subject line recording the occurrence
-count. Never redispatch for it; never write the RESULT yourself.
-
 ## Native hot-path attribution (the RIP sampler, 2026-09-23) and the cost-model law
 
 Wall-time claims inside the kernel need TWO instruments used TOGETHER: dynamic
@@ -1384,37 +1440,3 @@ counts. A 60-second instrumented probe on the pathological fixture is part
 of landing any hot-path wave. A packet whose cost model cannot be falsified
 by its own counters does not dispatch.
 
-## Amendment dispatches and the worker inner loop (session 20)
-
-Four speed levers, all measured against the FID-008 chain (three amendment
-round trips, each paying a fresh-context re-entry for code the prior worker
-had already read, built and instrumented):
-
-- **`run_packet.py --resume` / `--session-id`** continues the prior worker's
-  opencode session (`opencode run -s`) for an AMENDMENT dispatch instead of
-  starting cold. The session id is recovered from the slot's `events.jsonl`
-  (every event line carries `sessionID`). New packets stay fresh-context by
-  design; only amendments resume. If the session is gone, dispatch fresh.
-- **`gen_context.py`** writes `CONTEXT.md` beside `PACKET.md` at dispatch:
-  a deterministic bundle of the allow-listed files' signatures, doc
-  first-lines, caller sites and test names, plus an amendment diffstat when
-  `--context-diff <range>` is given. It is regenerated from the tree every
-  dispatch (cannot go stale), is never committed, and `verify.py` ignores it
-  by name like `PACKET.md`. The worker is told to use it to skip the initial
-  search but read anything it edits.
-- **Worker checks are fast; the verifier is authoritative.** Packets scope
-  their done-when to the affected crate (`cargo check -p`, `cargo test -p
-  <crate> --lib <module>`) instead of workspace-wide runs; V2/V5/V8/V9
-  re-establish build, tests, downstream and geometry authoritatively. A
-  worker running `cargo check --workspace --all-targets` on every iteration
-  is impersonating the verifier at its own expense. Exception: packets whose
-  write set changes a signature other crates consume keep the workspace
-  check -- a ripple is cheaper to catch at worker time than a verify round
-  trip.
-- **`CARGO_INCREMENTAL=1`** for workers (reverses the old `= 0`). A packet
-  performs 5-15 edit-rebuild cycles; incremental is the difference between a
-  one-second and a minute-scale inner loop. The verifier's builds are its
-  own, and slot targets are reclaimed on re-fork.
-
-`selftest_dispatch.py` covers the spawn path including the new flags'
-plumbing; run it after touching any of this.
