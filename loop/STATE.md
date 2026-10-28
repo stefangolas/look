@@ -287,7 +287,7 @@ Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
 |---|---|---|
 | G-0 | probe: truck's tolerance Boolean on the mono leaves | DONE in-session (3787bb5f): the stitcher refuses both operands; no off-the-shelf float fallback, G-2 builds from the realize path's own chains |
 | G-1 | grade plumbing; R3 accepts a graded cover; p0's band FloatDecided | RUNNING slot 10 (pid 21968, dispatched 2026-10-28 ~10:2x); may reuse the archived RZ-78 WIP (loop/archive/RZ-78-slot10-wip-20261027T2353.diff) |
-| G-2 | float arrangement on every unfinished crossed face of skin - cavity; the sizing run | to author when G-1 lands (read G-1's Stage 0 first) |
+| G-2 | production R2 emits a graded cover for all 176 crossed faces (float curves via `transversal::intersection_curves`, certified pieces override); R3 Fragments for the whole cut | READY, needs G-1; disjoint from G-6 |
 | G-3 | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
 | G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
 | G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | after G-3 |
