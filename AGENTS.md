@@ -18,7 +18,9 @@ Kernel code changes through the packet / worker / `verify.py` loop (see
 translation over the stabilized facade is booked and deferred
 behind the CG core. The active kernel program is
 `docs/CSG_REALIZATION_BUILD_SPEC.md` (governing theory:
-`docs/CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md`); it is followed by
+`docs/CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md`). Its active line is §16,
+*graded realization* (2026-10-27): the G packets that take the monocoque to a
+render. It is followed by
 `docs/KERNEL_PARSIMONY_BUILD_SPEC.md`. `docs/MARKDOWN_AUDIT.md` says which
 other docs are current; a doc whose header carries a **Historical** banner
 is not. Current program status lives in `loop/STATE.md` — never in this file.

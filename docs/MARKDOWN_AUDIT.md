@@ -161,7 +161,13 @@ immediately, and another ~6k (F) now that its packets are DONE or SUSPENDED.
 
 ### A. Current program — keep
 
-- `CSG_REALIZATION_BUILD_SPEC`
+- `CSG_REALIZATION_BUILD_SPEC` — **the active line is its §16 (graded
+  realization, 2026-10-27) and the G packets in §16.3**; §16 wins over the
+  rest of the spec where they conflict.
+- `TRACE_TOPOLOGY_BUILD_SPEC` and `TRACE_TOPOLOGY_THEORY` — current as the
+  *coverage* program under CSG §16 (they raise decisions from FloatDecided
+  to Certified; they no longer gate construction). Added 2026-10-28; the
+  build spec was untracked until 536814ed.
 - `CSG_REALIZATION_OWNER_DECISIONS`
 - `KERNEL_PARSIMONY_BUILD_SPEC`
 - `PARSIMONY_THEORY_QUESTIONS`
