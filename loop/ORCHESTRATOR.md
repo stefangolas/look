@@ -45,6 +45,16 @@ doc. A doc with a **Historical** banner is a record: cite it for
 provenance, never as the spec a packet implements. The pyo3 binding
 translation is booked but DEFERRED behind the CG core.
 
+**Graded realization (owner decision 2026-10-27, CSG spec §16 — wins over
+any older guidance here):** certification is reported as coverage, never a
+gate on construction. Realize constructs with every decision graded
+`Certified` / `Snapped` / `FloatDecided`; a refusal means construction
+itself failed. Lead every STATE headline and census with the row's first
+unpassed stage, then its grade counts. Never report a `FloatDecided`
+decision as certified. The active line is the G packets (G-0..G-5, spec
+§16.3): mono's cut renders within 4 packets, other rows parked until it
+does.
+
 Where a later section of this file names a specific spec (the generation
 build spec, the phase-2 booking), read it as "the current program's governing
 build spec". Those names are the instance the rule was written against, not

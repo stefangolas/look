@@ -1,5 +1,9 @@
 # Trace topology build spec — certified subdivision boundaries from certified intersection curves
 
+*Amended 2026-10-27 by `docs/CSG_REALIZATION_BUILD_SPEC.md` §16 (Graded
+realization, owner decision): this spec no longer gates construction; it
+raises certified coverage. Doctrine 1 below is amended accordingly.*
+
 *Drafted 2026-10-22 at HEAD `a9a54d70`. Status: **PROPOSED**. Governing
 theory: `docs/TRACE_TOPOLOGY_THEORY.md` (adjudicated 2026-10-21, five
 amendments binding). Companion inventory:
@@ -39,9 +43,16 @@ every soundness escape routed to typed refusals.
 
 ## 3. Doctrine (inherited, restated for this spec)
 
-1. **Every stage produces a certificate or a typed refusal.** No
-   approximate acceptance, no tolerance snapping, no polyline dressed as a
-   curve.
+1. **Every stage produces a certificate, a grade, or a typed refusal.**
+   *(Amended 2026-10-27, CSG spec §16.)* No approximate acceptance
+   *labelled as certified*, no polyline dressed as a certified curve.
+   Where a certificate does not finish, the decision is graded
+   `Snapped { eta }` (TAN-SNAP-001, `eta <= tau_in`, joint clusters only)
+   or `FloatDecided`, and construction proceeds. This spec's work moves
+   decisions up the grades; it no longer gates the realize path.
+   *(Original text: "Every stage produces a certificate or a typed
+   refusal. No approximate acceptance, no tolerance snapping, no polyline
+   dressed as a curve.")*
 2. **Complete is a conclusion, not a flag.** The landed
    `excluded.is_empty()` tier is superseded by certificate-backed
    completeness (Stage A1) — the current flag remains the operating

@@ -90,6 +90,11 @@ C-21  ⊢ engine_cover sheets: 0 of 10679 candidate pairs certified
 C-22  ⊢ the row's blocker is UPSTREAM of the exclusion predicate: R2
        transverse-contact certification on spline pairs, not the cover
        Proven  M[loop/results/RZ-77-EC-CENSUS.json; the empty TT-5 population; fa58d4c4]
+C-23  ⊢ TT-6B's real test runs the budget ladder, merge and R3 feed on ONE
+       pair: candidates sorted by chain length, candidates[0] = (0,1256)/(1,7);
+       the "multi-pair merged cover" has met one real pair (merged verdict
+       pairs[0:accept]), not the ~154 chain-carrying pairs of skin - cavity
+       Proven  R[truck123d/src/realize/leaf/loft.rs:2644-2680 @ 2fa50bcf]
 ```
 
 **Refuted (Disproven)** — reopening conditions stated
@@ -191,6 +196,14 @@ B-5  ▷ the TT-6 anchor amendments executed (exclude 3388->6673, TypedU
        ⇐ H-8; bet: the band stays thin; re-route: re-open the predicate
        if it grows
        ✓ executed  M[the amended anchor test 1/1 in 1980s; c87cd3d3]
+B-6  ✓ graded realization adopted (owner, 2026-10-27): realize constructs
+       with every P2 decision graded Certified / Snapped / FloatDecided;
+       refusal = construction failed; certification reported as coverage,
+       never a gate; nothing FloatDecided reported as certified. Withdrawn
+       (superseded, NOT resolved): H-10 (absorbed into G-1), H-11 (65536 leg),
+       H-12 (R2 search-budget sweep). Line budget: mono cut renders within
+       4 packets (G-1..G-3 + 1 amendment)
+       R[docs/CSG_REALIZATION_BUILD_SPEC.md §16]
 ```
 
 
@@ -292,6 +305,53 @@ face 7; cubic x linear rational patches, knots [0,1]; coordinate_scale
   GraphCell producer AND an answer to why `certify_intersection`
   stopped at the slab.
 - M3: rho_f shrinks with budget (cost question only) vs stalls (re-plan).
+
+**GRADED REALIZATION ADOPTED (owner decision 2026-10-27, late; CSG spec
+§16; register B-6, C-23). READ THIS BEFORE THE HANDOFF BELOW - it changes
+its NEXT list.**
+
+SCOREBOARD (rows first, per §16.2.6):
+- f1/monocoque: first unpassed stage = skin - cavity at R3
+  (incomplete_cover; covers exist for 1 of ~154 chain-carrying pairs -
+  C-23: TT-6B's real test ran candidates[0] only). The 16-body fuse and
+  the hoop: never run under realize (unmeasured). Grade counts: not yet
+  emitted (G-1).
+- engine_cover, track_rod, hypercar: PARKED until mono's cut renders
+  (frontiers as recorded: R2-contact 0/10679; R2-contact; fixture
+  undumped).
+
+WHY: certification was the gate on construction; each certified layer
+exposed the next, and from 10-14 to 10-27 (~80 packets, all ACCEPTED) no
+row realized. The backward-error tier (FS §0.1, TAN-SNAP-001) and the
+FloatDecided grade (truck_epistemics::P2Grade) already existed; the TT
+line's doctrine 1 had forbidden them on the realize path. That doctrine
+is amended (TT spec §3.1).
+
+WITHDRAWN (superseded, not resolved): H-10 (excised semantics -> G-1),
+H-11 (the 65536 leg), H-12 (the R2 search-budget sweep). The handoff's
+NEXT items (1), (2), (6) below are void. CORRECTION to the 2026-10-25
+DEAD list: "the tolerance-semantics decision" is NOT dead as a policy -
+RZ-73 showed only that snapping would not fix that residue (0 tiny
+cells). TAN-SNAP-001 is now the Snapped grade (G-5).
+
+REGISTER TOOL BUG (found + fixed this session): register_claims.py
+overwrote as many STATE lines after the register as it inserted (the
+slice used the post-splice length). e5e6af4e and 2fa50bcf lost ~80 lines
+of narrative (the staleness-notice header, the roadmap soundness audit,
+the measure-wall decision tree's K-table and outcomes); recovered
+verbatim in loop/STATE_RECOVERED_2026-10-27.md. The stray fragments
+below (e.g. "discipline.)") are their tails. Register entries were never
+affected.
+
+NEXT (the G line, CSG spec §16.3; budget: mono's cut renders within 4
+packets, else stop and re-plan here):
+1. G-0 probe (main session): truck's tolerance Boolean on the real mono
+   leaves - decides whether G-2 has an off-the-shelf float fallback.
+2. G-1 (grade plumbing; R3 accepts graded non-Complete covers) and G-4
+   (downstream-Boolean probes) - dispatch in parallel.
+3. G-2 (float arrangement on every unfinished crossed face; the sizing
+   run) -> G-3 (R4-R6 -> the skin - cavity solid, P1, render, grades).
+4. G-5 (TAN-SNAP on the n-ary path) after G-3.
 
 **HANDOFF 2026-10-27 (main session -> next session). Read the register
 above first, then this, then loop/ORCHESTRATOR.md, then
@@ -529,7 +589,8 @@ error audit in one place; details below in the dated entries).**
   never), RZ-61's sibling TT-7 coincidence semantics (RZ-60 shared-
   region divergence — NOT covered by CSE).
 - **DEAD questions (do not reopen without new evidence):** the
-  tolerance-semantics decision (RZ-73: 0 tiny cells); exact
+  tolerance-semantics decision (RZ-73: 0 tiny cells) [REOPENED as
+  policy 2026-10-27, CSG spec §16 graded realization]; exact
   coincidence on the frontier pair (RZ-72: no identity).
 
 *The error audit of the near-coincidence episode (owner-requested;

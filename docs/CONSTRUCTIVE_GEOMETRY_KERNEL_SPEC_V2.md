@@ -27,6 +27,12 @@ Variable-radius and setback blend networks; general near-coincident (ε-overlap)
 
 **D1 — Fail closed.** Every construction returns an accepted object or a typed refusal carrying evidence. No operation returns a partial or approximate object as if it were accepted. Uncertainty is represented, never converted into success.
 
+*Note 2026-10-27: on the CSG realize path, D1 is applied to claims, not to
+construction — decisions carry a grade (`Certified` / `Snapped` /
+`FloatDecided`) and nothing uncertified is reported as certified; D4 is
+relaxed there to "intervals dispose when they finish". D9 (the leaf fast
+path) is unaffected. See `docs/CSG_REALIZATION_BUILD_SPEC.md` §16.*
+
 **D2 — Identity is never coordinates.** No comparison of the form dist < eps establishes the identity of any entity, at any tolerance, anywhere in this kernel. This is an audit obligation, not a style preference.
 
 **D3 — Preserve authored knowledge; recover only what was not authored.**

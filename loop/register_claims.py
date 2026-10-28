@@ -163,9 +163,12 @@ def main():
     start, reg_lines = parse_register(text)
     entries = parse_block(src)
     ids = next_ids(reg_lines)
+    # splice() grows reg_lines in place; take the span length first, or the
+    # slice below overwrites as many lines after the register as it inserted.
+    reg_len = len(reg_lines)
     new_reg, mapping = splice(reg_lines, entries, ids)
     lines = text.splitlines()
-    lines[start:start + len(reg_lines)] = new_reg
+    lines[start:start + reg_len] = new_reg
     candidate = "\n".join(lines) + "\n"
     # structural self-check: reuse claims_check's own parse + main against a
     # temp copy of STATE so an invalid candidate never touches the real file.

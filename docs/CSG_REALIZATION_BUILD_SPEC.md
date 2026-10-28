@@ -1,5 +1,8 @@
 ﻿# CSG realization build spec — one path from recorded tree to certified solid
 
+*Amended 2026-10-27: **§16 Graded realization** (owner decision) —
+certification is reported as coverage, not a gate on construction.*
+
 *Drafted 2026-10-14 at HEAD `1ffd247c` (integration/kernel-bg). Status:
 **PROPOSED — needs the owner decisions in §12 before any packet dispatches.**
 Machine-readable map: `loop/assembly/realize.yaml` (all links `planned`).
@@ -511,6 +514,8 @@ the R2 reading path). mechanical.
 
 Exit (mono milestone): `cut(skin, cavity)` realizes and passes V1, **or**
 refuses at R2 with a named leaf pair, a §17 kind and a fixture.
+*(Superseded 2026-10-27 by §16.3: the cut realizes with graded decisions,
+passes P1, renders, and reports its grade counts.)*
 
 ### Wave 5 — consolidation (parallel: 10+)
 
@@ -667,3 +672,93 @@ hold is a STATE note (do not author while this program is active). M6's
 membership whole-move is retargeted as RZ-01. EVID-1…4 and R1-FIX-CERTIFIED-ROUTE
 stay READY but behind this program's queue; review against §6 before any
 dispatch.
+
+---
+
+## 16. Amendment 2026-10-27 — Graded realization (owner decision)
+
+*Owner-approved 2026-10-27. Binding; wins over any earlier section of this
+spec, `docs/TRACE_TOPOLOGY_BUILD_SPEC.md` §3, and STATE guidance where they
+conflict. Governing theory unchanged: the backward-error semantics of
+`docs/FORMAL_SYSTEM_BREP_GENERATION.md` §0.1 and TAN-SNAP-001 (§9.2.3)
+already define the snapped tier; the float-decided tier is the grade
+`docs/BOOLEAN_CONSTRUCTION_BUILD_SPEC.md` §2A.4 defined (historical doc,
+cited for provenance) and `truck_epistemics::P2Grade` already encodes.*
+
+### 16.1 Why
+
+Certification was the gate on construction: a Boolean returned a certified
+solid or refused. On real spline rows each certified layer exposed the next
+uncertified one (volume bracket → trace-crossed faces → the exclusion
+predicate → the edge band → general arrangements), and the row scoreboard
+did not move while the per-pair ledger did. From 2026-10-14 to 2026-10-27
+(~80 packets, all ACCEPTED) no row realized; the mono cut's covers reached 1
+of ~154 chain-carrying pairs (TT-6B ran `candidates[0]` only,
+`truck123d/src/realize/leaf/loft.rs:2645-2664`).
+
+### 16.2 The rule
+
+1. **Realize constructs whenever it can.** Every P2 decision (contact
+   existence and class, arc flip parity, fragment membership, coincident
+   material state, and — new — sub-cell completeness of a crossed face)
+   carries a grade, tried in this order:
+   - **`Certified`** — decided with a certified margin (the TT line's
+     certificates, unchanged);
+   - **`Snapped { eta }`** — TAN-SNAP-001: within `eta <= tau_in` of an
+     exact degeneracy (tangency, coincidence, coaxiality, boundary
+     incidence), decided symbolically there, `eta` charged to `tau_in`;
+     joint clusters only, never partial snaps;
+   - **`FloatDecided`** — decided in floating point from the same traced
+     chains and arrangement the certified path uses; uncertified and
+     recorded as such.
+2. **A refusal means construction failed,** not that certification did not
+   finish: the float construction itself produced no valid object (P1
+   fails: open shell, non-manifold assembly, classification contradiction
+   the float path cannot resolve). `Inconclusive` certification is no longer
+   a refusal on the realize path; it is a grade.
+3. **D1 restated for the realize path:** fail closed on *claims*. No object,
+   fact, census line or STATE entry calls anything certified unless every
+   decision under it is `Certified` (or `Snapped`, which is certified
+   backward error). A `FloatDecided` decision is never reported, counted or
+   rounded as certified. Uncertainty stays represented (as grades); it is
+   never converted into a certified claim. This is D1's wording ("as if it
+   were accepted" ⇒ "as if it were certified").
+4. **D4 is relaxed on the realize path only:** float proposes; intervals
+   dispose *when they finish*; when they do not, the float decision stands
+   with its grade.
+5. **D9 is unaffected:** it governs the constructive leaf fast path
+   (`CONSTRUCTIVE_GEOMETRY_KERNEL_SPEC_V2.md` §0.3), not Booleans. Snapping
+   under TAN-SNAP-001 is a bounded backward perturbation, not healing.
+6. **Coverage is the certification metric.** Every realize report, census
+   record and STATE headline gives, per row: the first stage not passed,
+   then the grade counts (crossed faces, and P2 decisions) as
+   `certified / snapped / float-decided`, and the uncertified measure where
+   one is computable. Certified coverage is expected to rise over time; it
+   no longer gates a row.
+
+### 16.3 What changes in the program
+
+- **The mono milestone** (§10 Wave 4 exit) becomes: `cut(skin, cavity)`
+  realizes, passes P1 (closed, valid solid), renders against the row
+  reference, and reports its grade counts. Then the 16-body fuse and the
+  hoop, same bar. The other rows (engine_cover, track_rod, hypercar) are
+  parked until mono's cut renders.
+- **Withdrawn** (superseded by grading): the R3 excised-semantics packet
+  (H-10's falsifier — absorbed into G-1), H-11's 65536 leg, H-12's R2
+  search-budget sweep.
+- **Packets (G line):**
+
+  | ID | Work | Depends |
+  |---|---|---|
+  | G-0 | probe: truck's tolerance Boolean (`truck_shapeops::and(skin, cavity.not(), tol)`) on the real mono leaves at several `tol`; closed?, volume vs reference, render. Test-only. | — |
+  | G-1 | grade plumbing: `P2Grade` on IntersectionCover leaves and excised cells; R3 accepts a non-Complete cover whose gaps are graded (replaces the `incomplete_cover` refusal); realize report + census record carry grade counts | this amendment |
+  | G-2 | float arrangement on every crossed face whose ladder does not finish: DCEL from the traced chains in float, lifted to `FloatDecided` regular leaves; run on all chain-carrying pairs of skin − cavity (doubles as the sizing run) | G-1, G-0 |
+  | G-3 | R4–R6 on the real fragments → the skin − cavity solid; P1, render vs reference, grade counts | G-2 |
+  | G-4 | probe: the downstream Booleans (`skin + blister`, `skin + boss`, `hoop + stays`) through realize on real operands; first failing stage each. Measurement only. | — |
+  | G-5 | port `joint_snap_cluster` (`truck-shapeops/src/boolean/classify.rs:1513`) to the n-ary path; edge-incidence near-degeneracies move FloatDecided → Snapped | G-3 |
+
+- **Packet budget:** mono's cut renders within 4 packets (G-1..G-3 plus one
+  amendment). If it does not, stop and re-plan in STATE.
+- **The TT line continues** as the coverage program: its certificates move
+  decisions from `FloatDecided` to `Certified`. Its soundness rules are
+  unchanged for what it certifies.
