@@ -119,6 +119,20 @@ C-25  ⊢ the 13 not_built refusals are NOT a recording gap: every spline edge i
        from the leaf builder); the failing bodies mix line and spline section
        edges, the building ones are all-spline
        Proven  R[vendor/truck/truck-shapeops/src/boolean/contact.rs:607-641 @ 7251adc1]
+C-26  ⊢ on the real cut (mono_skin - mono_cavity) production R2's cover is
+       regular=3832 excluded=176 singular=0 tier=Incomplete; all 176
+       exclusions are trace-crossed (56 on leaf 0, 120 on leaf 1); p0 is one
+       of them
+       Proven  M[loop/results/G-1.json stage0; the real loft.rs test; 3a40e803]
+C-27  ⊢ p0's merged cover grades certified=2 snapped=0 float_decided=968,
+       uncertified measure 1.9131e-12 (1.00x the TT-6B selected partition);
+       R3 materializes 970 fragments for p0's faces (2 certified, 968
+       float-decided); determinism 2x
+       Proven  M[loop/results/G-1.json grade_census_p0; the real loft.rs test; 3a40e803]
+C-28  ⊢ no graded constructor can mint a Certified leaf, exclusion or
+       fragment: RegularLeaf::graded_with_cell, ExcludedLeaf::graded and
+       Fragment::graded all refuse a Certified grade
+       Proven  R[vendor/truck/truck-shapeops/src/boolean/select.rs @ 94c1c042]
 ```
 
 **Refuted (Disproven)** — reopening conditions stated
@@ -206,6 +220,11 @@ H-13  ? the netless faces come from station reconciliation inserting points
        that segment_nets leaves SegmentNet::Missing (loft.rs ~179-188)
        Inconclusive(code-read hypothesis); falsifier: G-6 Stage 0's per-body
        Missing-net cause table
+H-14  ? R4-R6's refusal on p0-only fragments ("the kept fragments do not form
+       a closed, consistently oriented boundary") says nothing about the
+       full cut: a two-face subset cannot close
+       Inconclusive(subset input); falsifier: G-2/G-3 - R4-R6 on the WHOLE
+       cut's fragments
 ```
 
 **Decisions**
@@ -258,7 +277,7 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity at R3 (incomplete_cover) | ~2026-10-21 (RZ-47) | G-1 running. Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
+| f1/monocoque | skin - cavity at R3 (incomplete_cover: 174 ungraded crossed faces; p0 graded) | ~2026-10-21 (RZ-47) | G-1 landed (row delta none); G-2 next. Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
@@ -281,12 +300,12 @@ when G-3 lands or 2026-10-31, whichever is first.
 ## CURRENT LINE: the G packets (CSG spec §16.3)
 
 Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
-0 landed (G-1 running).
+1 (G-1).
 
 | id | what | status |
 |---|---|---|
 | G-0 | probe: truck's tolerance Boolean on the mono leaves | DONE in-session (3787bb5f): the stitcher refuses both operands; no off-the-shelf float fallback, G-2 builds from the realize path's own chains |
-| G-1 | grade plumbing; R3 accepts a graded cover; p0's band FloatDecided | RUNNING slot 10 (pid 21968, dispatched 2026-10-28 ~10:2x); may reuse the archived RZ-78 WIP (loop/archive/RZ-78-slot10-wip-20261027T2353.diff) |
+| G-1 | grade plumbing; R3 accepts a graded cover; p0's band FloatDecided | DONE (merge 94c1c042; C-26..C-28): Stage 0 = 176 trace-crossed exclusions on the cut; p0 certified=2 float_decided=968; row delta none |
 | G-2 | production R2 emits a graded cover for all 176 crossed faces (float curves via `transversal::intersection_curves`, certified pieces override); R3 Fragments for the whole cut | READY, needs G-1; disjoint from G-6 |
 | G-3 | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
 | G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
@@ -295,11 +314,10 @@ Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
 
 ## NEXT (in order)
 
-1. Adjudicate G-1 when it finishes (row-delta line required; check the
-   packet's binding counter ranges: certified == 2 on p0, float_decided == 0
-   on existing suites, snapped == 0).
-2. G-6 dispatches once G-1 lands (dispatch_ready picks it up).
-3. Author G-2 from G-1's Stage 0 table (which excluded leaves the real tree
+1. Dispatch G-2 and G-6 in parallel (disjoint write sets) once G-1's
+   merged-HEAD checks are green.
+2. Adjudicate each (row-delta line required).
+3. (done: G-2 authored) from G-1's Stage 0 table (which excluded leaves the real tree
    carries beyond p0) ON the reuse map, CSG spec §16.4: float curves from the
    upstream `transversal::intersection_curves` (needs an exact RationalPatch ->
    NURBS conversion + a pub(crate) line), certified chain pieces override,
