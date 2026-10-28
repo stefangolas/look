@@ -762,3 +762,29 @@ of ~154 chain-carrying pairs (TT-6B ran `candidates[0]` only,
 - **The TT line continues** as the coverage program: its certificates move
   decisions from `FloatDecided` to `Certified`. Its soundness rules are
   unchanged for what it certifies.
+
+### 16.4 Reuse map for the G line (audited 2026-10-28; binding input for G-2..G-6 authors)
+
+PZ-74 (`loop/results/PZ-74-SURVEY.json`, 77 findings) audited the
+*certified* construction tail. This map adds the *float* side the graded path
+needs. Build on these; a G packet that writes a parallel version of a listed
+capability is out of scope unless its packet says why the listed one fails.
+
+| Need | Reuse (location) | State | Note |
+|---|---|---|---|
+| Certified curve pieces on a crossed pair | `CertifiedTraceChain` from `certify_intersection` (`truck-shapeops/src/boolean/carrier_bspline.rs:1655`) | landed | **Not a tracer:** a fixed 4x5x27 Newton seed grid, keeping only isolated *verified* roots + upgraded Graph cells. "no transverse contact could be certified within the search budget" (engine_cover's 10,348, C-21) is this grid finding no verifiable seed. |
+| Float curve on a crossed pair (the G-2 primary) | `transversal::intersection_curve::intersection_curves` (`truck-shapeops/src/transversal/intersection_curve/mod.rs:165`) | landed upstream code, unused by realize | mesh-mesh interference -> polylines -> per-point refinement onto BOTH surfaces (`IntersectionCurveWithParameters`, carries parameters on each side). Same crate: no manifest edge, but the module is private (`transversal/mod.rs:4` `mod intersection_curve;`) - G-2's write set needs the one-line `pub(crate)` change. Needs an exact `RationalPatch` -> truck NURBS surface conversion (missing, small, exact from the recorded net - D9-safe). Output is `FloatDecided`; certified chain pieces override where they exist. |
+| Unverified Newton candidates | `newton_seed` / `verify_root` (`carrier_bspline.rs:1473`, same file) | landed | a candidate that converges but fails `verify_root` is a `FloatDecided` point today discarded - usable as seeds/anchors for the float curve. |
+| Float predictor-corrector march | `kernel::tracer::float_trace` (`truck-certified/src/kernel/tracer.rs:228`) | DARK (only its own test calls it) | keeps every step, `certified: None` where C2 failed - a per-step grade. truck-shapeops has NO dependency edge to truck-certified; using it from R2 needs a recorded manifest-edge amendment (owner). Fallback only if `intersection_curves` fails on real pairs. |
+| Arrangement of curves in a face's (u,v) domain | TT-6 `face_arrangement.rs` DCEL + five-stage checker; TT-6B DCEL-face -> trim loop -> `RegularLeaf` lift | landed | the G-2 lift target; float edges carry the `FloatDecided` grade into the leaf. Planar engines also in `truck-geometry/src/arrange.rs`. |
+| R3 materialize -> R4 classify -> R5 select -> R6 assemble | `nsplit`, `nclassify`, `nary_select`, `nary_assemble`; `realize_nary` chains R2-R6 | landed (PZ-74: as-is, independent checkers) | G-3 is adaptation on these bodies, never a rewrite. |
+| Snapping (G-5) | `joint_snap_cluster` + `P2Grade` in `truck-shapeops/src/boolean/classify.rs:1513, 2050-2079` | landed on the legacy two-shell path | port, do not re-derive. |
+| Exact loft face nets (G-6) | `segment_nets` / `spline_spans` / `band_net` (`truck123d/src/realize/leaf/loft.rs`) | landed | the fix is an exact span split inside these. |
+
+**Do not revive** (PZ-74 E4 traps and owner rulings): `truck123d/src/atlas/*`
+and `truck123d/src/oracle/*` are oracle-line (owner ruling O3) - witnesses
+only, never production; the legacy two-shell `boolean/split.rs` +
+`assemble.rs` spline arm (`unsupported()` on spline traces, §2.2 E7) is not
+the n-ary path; consult PZ-74's 16 E4-trap rows before reviving any dark
+module. The tolerance stitcher (`stitch_solid_spec`) cannot build the real
+mono lofts (G-0).

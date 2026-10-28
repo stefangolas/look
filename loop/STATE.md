@@ -300,7 +300,10 @@ Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
    on existing suites, snapped == 0).
 2. G-6 dispatches once G-1 lands (dispatch_ready picks it up).
 3. Author G-2 from G-1's Stage 0 table (which excluded leaves the real tree
-   carries beyond p0).
+   carries beyond p0) ON the reuse map, CSG spec §16.4: float curves from the
+   upstream `transversal::intersection_curves` (needs an exact RationalPatch ->
+   NURBS conversion + a pub(crate) line), certified chain pieces override,
+   lift through TT-6/TT-6B's DCEL -> RegularLeaf path.
 4. G-3; then re-run G-4's probe set after G-6 (the fuses + the n-ary fuse).
 5. Optional: a dispatch-side tripwire check (~50 lines, offered to the
    owner).
