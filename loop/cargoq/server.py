@@ -247,12 +247,19 @@ def worker(job, cond):
             # TerminateJobObject is authoritative (it reaches reparented
             # grandchildren taskkill /T can no longer see); taskkill is the
             # fallback for the job-assign-failed case.
+            # 2026-10-28/29: the job kill alone missed a hung truck123d test
+            # binary (cargo -> cargo -> test exe, all still parented) and the
+            # unbounded communicate() below held the queue head for 11 hours,
+            # twice. Run taskkill /T as well, and never wait unbounded: after
+            # the grace period the pipes are abandoned and the job reported.
             if job_handle:
                 job_kill(job_handle)
-            else:
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                               capture_output=True)
-            out, err = proc.communicate()
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True)
+            try:
+                out, err = proc.communicate(timeout=120)
+            except subprocess.TimeoutExpired:
+                out, err = b"", b"[cargoq] pipes still held after the kill; abandoned\n"
             log(f"TIMEOUT after {timeout}s: cargo {' '.join(args)}")
             job["result"] = {"exit": 3,
                              "stdout": out.decode(errors="replace"),
