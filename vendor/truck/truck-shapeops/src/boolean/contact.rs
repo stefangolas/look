@@ -257,10 +257,12 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
             .copied()
             .unwrap_or(0);
         let unresolved_no_curve = state == 2
-            && float
-                .faces
-                .iter()
-                .any(|face| face.leaf == key.0 && face.face == key.1 && face.leaves.is_empty());
+            && float.faces.iter().any(|face| {
+                face.leaf == key.0
+                    && face.face == key.1
+                    && face.leaves.is_empty()
+                    && !face.curve_evidence
+            });
         if unresolved_no_curve {
             match certify_cell_float(leaves, key.0, key.1 as usize) {
                 CellVerdict::Regular(cell) => {
@@ -1597,7 +1599,7 @@ mod tests {
                     contacts.cover().regular().iter().any(|cell| {
                         cell.leaf() == leaf
                             && cell.face() == face
-                            && cell.grade() != &truck_epistemics::P2Grade::Certified
+                            && cell.grade() != &P2Grade::Certified
                     }),
                     "the float-covered face carries a graded leaf"
                 );

@@ -186,6 +186,18 @@ pub struct FloatCoverReport {
     pub tau_in: f64,
     /// The itemized residual count per cause label.
     pub residual_kinds: BTreeMap<&'static str, usize>,
+    /// Dangling ends before chaining, by class `[a, b, c, d]`.
+    pub dangling_before: [usize; 4],
+    /// Dangling ends after chaining, by class `[a, b, c, d]`.
+    pub dangling_after: [usize; 4],
+    /// Crossed faces excluded because a dangling end remained.
+    pub faces_excluded_dangling: usize,
+    /// Crossed faces split into more than one bounded DCEL face.
+    pub faces_split: usize,
+    /// The largest remaining (c) own-trim-far distance.
+    pub max_owntrimfar_distance: f64,
+    /// The largest remaining (d) interior distance.
+    pub max_interior_distance: f64,
 }
 
 impl FloatCoverReport {
@@ -202,6 +214,9 @@ impl FloatCoverReport {
              pairs_tried={} pairs_with_curves={} pairs_no_curve={} certified_override_pairs={} \
              curves={} ends_joined={} max_joined={:.6e} residual_ends={} residual_kinds=[{}] \
              arrangements={} arrangement_failures={} dcel_faces={} covered_faces={} failed_faces={} \
+             faces_split={} faces_excluded_dangling={} dangling_before=[a={},b={},c={},d={}] \
+             dangling_after=[a={},b={},c={},d={}] \
+             max_owntrimfar={:.6e} max_interior={:.6e} \
              leaves={} certified_leaves={} float_decided_leaves={}",
             self.tau_in,
             self.faces,
@@ -221,6 +236,18 @@ impl FloatCoverReport {
             self.dcel_faces,
             self.faces_covered,
             self.faces_failed,
+            self.faces_split,
+            self.faces_excluded_dangling,
+            self.dangling_before[0],
+            self.dangling_before[1],
+            self.dangling_before[2],
+            self.dangling_before[3],
+            self.dangling_after[0],
+            self.dangling_after[1],
+            self.dangling_after[2],
+            self.dangling_after[3],
+            self.max_owntrimfar_distance,
+            self.max_interior_distance,
             self.leaves,
             self.certified_leaves,
             self.float_leaves,
@@ -421,6 +448,7 @@ fn mesh_face(
 /// A polyline in one face's `(u, v)` parameter square.
 type UvPolyline = Vec<[f64; 2]>;
 
+#[cfg(test)]
 /// The clipped and joined form of one float curve on one face.
 #[derive(Debug)]
 struct JoinedCurve {
@@ -441,6 +469,7 @@ fn surface_point(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<Point3
 }
 
 /// The model-space distance between two parameter points on one face.
+#[cfg(test)]
 fn model_distance(surface: &NurbsSurface<Vector4>, left: [f64; 2], right: [f64; 2]) -> Option<f64> {
     let left = surface_point(surface, left)?;
     let right = surface_point(surface, right)?;
@@ -455,6 +484,7 @@ fn model_distance(surface: &NurbsSurface<Vector4>, left: [f64; 2], right: [f64; 
 /// Returns `None` with the residual when the curve cannot be used. The uv
 /// distance is a secondary diagnostic; every recorded eta is the 3D distance
 /// between the curve end and the boundary point it joins to.
+#[cfg(test)]
 fn clip_and_join(
     raw: &[[f64; 2]],
     tau_in: f64,
@@ -580,6 +610,7 @@ fn clip_and_join(
 }
 
 /// The parameter-space distance from a point to the boundary of `[0,1]^2`.
+#[cfg(test)]
 fn boundary_distance(point: [f64; 2]) -> f64 {
     let mut distance = f64::INFINITY;
     for axis in 0..2usize {
@@ -591,6 +622,7 @@ fn boundary_distance(point: [f64; 2]) -> f64 {
 }
 
 /// The nearest point on the boundary of `[0,1]^2`.
+#[cfg(test)]
 fn nearest_boundary_point(point: [f64; 2]) -> [f64; 2] {
     let candidates = [
         [0.0, point[1]],
@@ -699,9 +731,8 @@ fn certified_arcs(
     out
 }
 
-/// Appends the certified Graph-cell override arcs of one pair when the float
-/// SSI supplied no curve. The runs are recorded as certified so a leaf bounded
-/// only by them keeps the certified constructor.
+/// Appends the certified Graph-cell override arcs of one pair to the raw
+/// per-face arc list. Joins are decided later, across all pairs on the face.
 #[allow(clippy::too_many_arguments)]
 fn append_certified_fallback(
     chain: &CertifiedTraceChain,
@@ -709,11 +740,7 @@ fn append_certified_fallback(
     wanted: [bool; 2],
     crossed_set: &BTreeSet<(usize, u32)>,
     next_run: &mut usize,
-    arcs: &mut BTreeMap<(usize, u32), Vec<ArcDraft>>,
-    certified_runs: &mut BTreeMap<(usize, u32), Vec<usize>>,
-    joined_runs: &mut BTreeMap<(usize, u32), Vec<usize>>,
-    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
-    residuals: &mut BTreeMap<(usize, u32), Vec<FloatResidual>>,
+    raw_arcs: &mut BTreeMap<(usize, u32), Vec<RawArc>>,
     pair: (FaceRef, FaceRef),
     record: &mut FloatPairRecord,
     report: &mut FloatCoverReport,
@@ -727,44 +754,15 @@ fn append_certified_fallback(
         if side_arcs.is_empty() {
             continue;
         }
-        let Some(surface) = surfaces.get(&key) else {
-            residuals.entry(key).or_default().push(FloatResidual::new(
-                FloatResidualKind::Patch,
-                Some(pair),
-                None,
-                "the certified override has no exact patch to measure its joins",
-            ));
-            continue;
-        };
-        let mut kept = Vec::with_capacity(side_arcs.len());
-        for mut arc in side_arcs {
-            let raw = arc.vertices.clone();
-            match clip_and_join(&raw, tau_in, pair, surface) {
-                Ok(Some(joined)) => {
-                    arc.vertices = joined.polyline;
-                    if joined.joined {
-                        joined_runs.entry(key).or_default().push(arc.run);
-                    }
-                    kept.push(arc);
-                }
-                Ok(None) => {}
-                Err(residual) => {
-                    record.residual_ends += 1;
-                    report.residual_ends += 1;
-                    residuals.entry(key).or_default().push(residual);
-                    // The certified piece is not fabricated into a join; it is
-                    // kept as an unjoined interior segment and itemized.
-                    kept.push(arc);
-                }
-            }
+        record.arcs_kept += side_arcs.len();
+        for arc in side_arcs {
+            raw_arcs.entry(key).or_default().push(RawArc {
+                run: arc.run,
+                pair,
+                points: arc.vertices,
+                certified: true,
+            });
         }
-        if kept.is_empty() {
-            continue;
-        }
-        record.arcs_kept += kept.len();
-        let runs: Vec<usize> = kept.iter().map(|arc| arc.run).collect();
-        arcs.entry(key).or_default().append(&mut kept);
-        certified_runs.entry(key).or_default().extend(runs);
     }
     if record.arcs_kept > 0 {
         record.certified_override = true;
@@ -796,6 +794,544 @@ fn failure_witness(leaf: usize, face: u32, residuals: &[FloatResidual]) -> Trace
              (residuals={} [{histogram}]): {details}",
             residuals.len()
         ),
+    )
+}
+
+/// One pre-arrangement raw arc on one face. It is kept as a polyline until all
+/// pair arcs on the face have been collected, so ends can be chained across
+/// pair boundaries (amendment 2).
+#[derive(Clone, Debug)]
+struct RawArc {
+    run: usize,
+    pair: (FaceRef, FaceRef),
+    points: UvPolyline,
+    certified: bool,
+}
+
+/// The authored trim loop of one face in its own `(u, v)` coordinates.
+#[derive(Clone, Debug)]
+struct FaceTrim {
+    polygon: Vec<[f64; 2]>,
+    segments: Vec<([f64; 2], [f64; 2])>,
+}
+
+/// Builds the authored trim loop of one face. A face with a recorded net uses
+/// the net's `loop_uv`; a netless quad uses the unit square in loop order.
+fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<FaceTrim> {
+    let authored = leaf.boundary().faces().get(face.face() as usize)?;
+    let polygon: Vec<[f64; 2]> = if let Some(net) = authored.net() {
+        net.loop_uv().to_vec()
+    } else if authored.loop_().len() == 4 {
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+    } else {
+        return None;
+    };
+    if polygon.len() < 3 {
+        return None;
+    }
+    let mut segments = Vec::with_capacity(polygon.len());
+    for index in 0..polygon.len() {
+        segments.push((polygon[index], polygon[(index + 1) % polygon.len()]));
+    }
+    Some(FaceTrim { polygon, segments })
+}
+
+/// Whether a uv point is inside the authored trim polygon.
+fn in_trim_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let count = polygon.len();
+    for index in 0..count {
+        let current = polygon[index];
+        let next = polygon[(index + 1) % count];
+        if (current[1] > point[1]) != (next[1] > point[1]) {
+            let intersection = current[0]
+                + (point[1] - current[1]) * (next[0] - current[0]) / (next[1] - current[1]);
+            if point[0] < intersection {
+                inside = !inside;
+            }
+        }
+    }
+    inside
+}
+
+/// The nearest point of one trim loop in MODEL space, sampled along each uv
+/// edge and evaluated on the exact face surface.
+fn trim_nearest(
+    surface: &NurbsSurface<Vector4>,
+    trim: &FaceTrim,
+    uv: [f64; 2],
+) -> Option<(f64, [f64; 2])> {
+    let point = surface_point(surface, uv)?;
+    let mut best: Option<(f64, [f64; 2])> = None;
+    const SAMPLES: usize = 16;
+    for (from, to) in &trim.segments {
+        for sample in 0..=SAMPLES {
+            let t = sample as f64 / SAMPLES as f64;
+            let candidate = [
+                from[0] + t * (to[0] - from[0]),
+                from[1] + t * (to[1] - from[1]),
+            ];
+            let Some(candidate_point) = surface_point(surface, candidate) else {
+                continue;
+            };
+            let distance = ((point.x - candidate_point.x).powi(2)
+                + (point.y - candidate_point.y).powi(2)
+                + (point.z - candidate_point.z).powi(2))
+            .sqrt();
+            let better = best.is_none_or(|(current, _)| distance < current);
+            if better {
+                best = Some((distance, candidate));
+            }
+        }
+    }
+    best
+}
+
+/// The amendment-2 dangling-end classes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum DanglingClass {
+    /// (a) on the partner face's trim boundary.
+    PartnerTrim,
+    /// (b) within tau_in of another arc end on the same face.
+    OtherArcEnd,
+    /// (c) near this face's own trim boundary but farther than tau_in, or on
+    /// the uv square outside the trim loop.
+    OwnTrimFar,
+    /// (d) genuinely interior.
+    Interior,
+}
+
+impl DanglingClass {
+    const fn label(self) -> &'static str {
+        match self {
+            DanglingClass::PartnerTrim => "partner_trim",
+            DanglingClass::OtherArcEnd => "other_arc_end",
+            DanglingClass::OwnTrimFar => "own_trim_far",
+            DanglingClass::Interior => "interior",
+        }
+    }
+}
+
+/// Counts by dangling class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DanglingCounts {
+    partner_trim: usize,
+    other_arc_end: usize,
+    own_trim_far: usize,
+    interior: usize,
+}
+
+impl DanglingCounts {
+    fn add(&mut self, class: DanglingClass) {
+        match class {
+            DanglingClass::PartnerTrim => self.partner_trim += 1,
+            DanglingClass::OtherArcEnd => self.other_arc_end += 1,
+            DanglingClass::OwnTrimFar => self.own_trim_far += 1,
+            DanglingClass::Interior => self.interior += 1,
+        }
+    }
+
+    fn total(self) -> usize {
+        self.partner_trim + self.other_arc_end + self.own_trim_far + self.interior
+    }
+
+    fn line(self) -> String {
+        format!(
+            "partner_trim={},other_arc_end={},own_trim_far={},interior={}",
+            self.partner_trim, self.other_arc_end, self.own_trim_far, self.interior
+        )
+    }
+}
+
+/// One endpoint of one raw arc.
+#[derive(Clone, Copy, Debug)]
+struct RawEnd {
+    arc: usize,
+    end: usize,
+    uv: [f64; 2],
+}
+
+/// The classification of one endpoint against the face's own trim, the
+/// partner's trim, and the other arc ends on the same face.
+struct EndpointClass {
+    own_distance: Option<f64>,
+    own_target: Option<[f64; 2]>,
+    partner_distance: Option<f64>,
+    other_distance: Option<f64>,
+    class: Option<DanglingClass>,
+}
+
+/// Classifies every endpoint of every raw arc on one face.
+fn classify_endpoints(
+    raw: &[RawArc],
+    key: (usize, u32),
+    leaf: &LeafSolid,
+    leaves: &[LeafSolid],
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    tau_in: f64,
+) -> Vec<EndpointClass> {
+    let empty = EndpointClass {
+        own_distance: None,
+        own_target: None,
+        partner_distance: None,
+        other_distance: None,
+        class: Some(DanglingClass::Interior),
+    };
+    let Some(surface) = surfaces.get(&key) else {
+        return raw
+            .iter()
+            .flat_map(|_| [empty_copy(&empty), empty_copy(&empty)])
+            .collect();
+    };
+    let trim = face_trim(leaf, FaceRef::new(key.0, key.1));
+    let ends: Vec<RawEnd> = raw
+        .iter()
+        .enumerate()
+        .flat_map(|(arc, raw_arc)| {
+            let mut ends = Vec::new();
+            if let Some(first) = raw_arc.points.first() {
+                ends.push(RawEnd {
+                    arc,
+                    end: 0,
+                    uv: *first,
+                });
+            }
+            if raw_arc.points.len() > 1 {
+                if let Some(last) = raw_arc.points.last() {
+                    ends.push(RawEnd {
+                        arc,
+                        end: 1,
+                        uv: *last,
+                    });
+                }
+            }
+            ends
+        })
+        .collect();
+    let mut out = Vec::with_capacity(ends.len());
+    for end in &ends {
+        let own = trim
+            .as_ref()
+            .and_then(|trim| trim_nearest(surface, trim, end.uv));
+        let (own_distance, own_target) = own
+            .map(|(distance, target)| (Some(distance), Some(target)))
+            .unwrap_or((None, None));
+        let partner = raw.get(end.arc).and_then(|arc| {
+            let partner = if (arc.pair.0.leaf(), arc.pair.0.face()) == key {
+                arc.pair.1
+            } else {
+                arc.pair.0
+            };
+            let partner_key = (partner.leaf(), partner.face());
+            if partner_key == key {
+                return None;
+            }
+            let partner_surface = surfaces.get(&partner_key)?;
+            let partner_leaf = leaves.get(partner.leaf())?;
+            let partner_trim = face_trim(partner_leaf, partner)?;
+            let own_point = surface_point(surface, end.uv)?;
+            let partner_uv = partner_surface.search_nearest_parameter(own_point, None, 20)?;
+            let (distance, _) =
+                trim_nearest(partner_surface, &partner_trim, [partner_uv.0, partner_uv.1])?;
+            Some(distance)
+        });
+        let partner_distance = partner;
+        let mut other_distance: Option<f64> = None;
+        if let Some(end_point) = surface_point(surface, end.uv) {
+            for other in &ends {
+                if other.arc == end.arc {
+                    continue;
+                }
+                let Some(other_point) = surface_point(surface, other.uv) else {
+                    continue;
+                };
+                let distance = ((end_point.x - other_point.x).powi(2)
+                    + (end_point.y - other_point.y).powi(2)
+                    + (end_point.z - other_point.z).powi(2))
+                .sqrt();
+                other_distance =
+                    Some(other_distance.map_or(distance, |current| current.min(distance)));
+            }
+        }
+        let class = if own_distance.is_some_and(|distance| distance <= tau_in) {
+            None
+        } else if partner_distance.is_some_and(|distance| distance <= tau_in) {
+            Some(DanglingClass::PartnerTrim)
+        } else if other_distance.is_some_and(|distance| distance <= tau_in) {
+            Some(DanglingClass::OtherArcEnd)
+        } else if trim
+            .as_ref()
+            .is_some_and(|trim| !in_trim_polygon(end.uv, &trim.polygon))
+            || own_distance.is_some_and(|distance| distance <= 10.0 * tau_in)
+        {
+            Some(DanglingClass::OwnTrimFar)
+        } else {
+            Some(DanglingClass::Interior)
+        };
+        out.push(EndpointClass {
+            own_distance,
+            own_target,
+            partner_distance,
+            other_distance,
+            class,
+        });
+    }
+    out
+}
+
+fn empty_copy(empty: &EndpointClass) -> EndpointClass {
+    EndpointClass {
+        own_distance: empty.own_distance,
+        own_target: empty.own_target,
+        partner_distance: empty.partner_distance,
+        other_distance: empty.other_distance,
+        class: empty.class,
+    }
+}
+
+/// The result of chaining all raw arcs of one face.
+struct ChainOutcome {
+    arcs: Vec<ArcDraft>,
+    certified_runs: Vec<usize>,
+    joined_runs: Vec<usize>,
+    residuals: Vec<FloatResidual>,
+    before: DanglingCounts,
+    after: DanglingCounts,
+    ends_joined: usize,
+    max_joined: f64,
+    max_owntrimfar: f64,
+    max_interior: f64,
+}
+
+/// Chains all pair arcs of one face (amendment 2): ends within tau_in of the
+/// face's own trim are joined to that trim; remaining ends are joined to other
+/// arc ends on the same face within tau_in model space, across pair boundaries.
+/// Any end still unjoined is itemized as a residual; the face then stays
+/// excluded.
+fn chain_face_arcs(
+    raw: &[RawArc],
+    key: (usize, u32),
+    leaf: &LeafSolid,
+    leaves: &[LeafSolid],
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    tau_in: f64,
+) -> ChainOutcome {
+    let classes = classify_endpoints(raw, key, leaf, leaves, surfaces, tau_in);
+    let mut before = DanglingCounts::default();
+    for class in classes.iter().filter_map(|class| class.class) {
+        before.add(class);
+    }
+    let mut points: Vec<UvPolyline> = raw.iter().map(|arc| arc.points.clone()).collect();
+    let mut joined = vec![[false, false]; raw.len()];
+    let mut ends_joined = 0usize;
+    let mut max_joined = 0.0_f64;
+    let mut residuals = Vec::new();
+    let mut slots: Vec<RawEnd> = Vec::new();
+    for (arc, raw_arc) in raw.iter().enumerate() {
+        if let Some(first) = raw_arc.points.first() {
+            slots.push(RawEnd {
+                arc,
+                end: 0,
+                uv: *first,
+            });
+        }
+        if raw_arc.points.len() > 1 {
+            if let Some(last) = raw_arc.points.last() {
+                slots.push(RawEnd {
+                    arc,
+                    end: 1,
+                    uv: *last,
+                });
+            }
+        }
+    }
+    // 1. Own-trim joins.
+    for index in 0..slots.len() {
+        let slot = slots[index];
+        let class = &classes[index];
+        if class.class.is_none() {
+            if let Some(target) = class.own_target {
+                if let Some(point) = points.get_mut(slot.arc).and_then(|arc| {
+                    if slot.end == 0 {
+                        arc.first_mut()
+                    } else {
+                        arc.last_mut()
+                    }
+                }) {
+                    *point = target;
+                }
+                slots[index].uv = target;
+                joined[slot.arc][slot.end] = true;
+                ends_joined += 1;
+                if let Some(distance) = class.own_distance {
+                    max_joined = max_joined.max(distance);
+                }
+            }
+        }
+    }
+    // 2. End-to-end joins across all pair arcs on this face. An unjoined end
+    // may snap to an already joined vertex too (curves can meet at a common
+    // vertex), so the pass is greedy over unjoined ends.
+    let mut order: Vec<usize> = (0..slots.len())
+        .filter(|index| !joined[slots[*index].arc][slots[*index].end])
+        .collect();
+    order.sort_by_key(|index| (slots[*index].arc, slots[*index].end));
+    for index in order {
+        if joined[slots[index].arc][slots[index].end] {
+            continue;
+        }
+        let Some(surface) = surfaces.get(&key) else {
+            break;
+        };
+        let mut best: Option<(f64, usize)> = None;
+        for other in 0..slots.len() {
+            if other == index || slots[other].arc == slots[index].arc {
+                continue;
+            }
+            let Some(distance) =
+                shortest_end_distance(Some(surface), slots[index].uv, slots[other].uv)
+            else {
+                continue;
+            };
+            if distance > tau_in {
+                continue;
+            }
+            let better = best.is_none_or(|(current, _)| distance < current);
+            if better {
+                best = Some((distance, other));
+            }
+        }
+        let Some((distance, other)) = best else {
+            continue;
+        };
+        let target = slots[other].uv;
+        if let Some(point) = points.get_mut(slots[index].arc).and_then(|arc| {
+            if slots[index].end == 0 {
+                arc.first_mut()
+            } else {
+                arc.last_mut()
+            }
+        }) {
+            *point = target;
+        }
+        slots[index].uv = target;
+        joined[slots[index].arc][slots[index].end] = true;
+        if !joined[slots[other].arc][slots[other].end] {
+            if let Some(point) = points.get_mut(slots[other].arc).and_then(|arc| {
+                if slots[other].end == 0 {
+                    arc.first_mut()
+                } else {
+                    arc.last_mut()
+                }
+            }) {
+                *point = target;
+            }
+            slots[other].uv = target;
+            joined[slots[other].arc][slots[other].end] = true;
+            ends_joined += 2;
+        } else {
+            ends_joined += 1;
+        }
+        max_joined = max_joined.max(distance);
+    }
+    // 3. Remaining ends are residuals, classified again after chaining.
+    let chained: Vec<RawArc> = points
+        .iter()
+        .enumerate()
+        .map(|(index, points)| RawArc {
+            run: raw[index].run,
+            pair: raw[index].pair,
+            points: points.clone(),
+            certified: raw[index].certified,
+        })
+        .collect();
+    let after_classes = classify_endpoints(&chained, key, leaf, leaves, surfaces, tau_in);
+    let mut after = DanglingCounts::default();
+    let mut max_owntrimfar = 0.0_f64;
+    let mut max_interior = 0.0_f64;
+    for (slot, class) in slots.iter().zip(after_classes.iter()) {
+        if joined[slot.arc][slot.end] {
+            continue;
+        }
+        let dangling = class.class.unwrap_or(DanglingClass::Interior);
+        after.add(dangling);
+        let distance = class
+            .own_distance
+            .or(class.partner_distance)
+            .or(class.other_distance);
+        match dangling {
+            DanglingClass::OwnTrimFar => {
+                max_owntrimfar = max_owntrimfar.max(distance.unwrap_or(0.0));
+            }
+            DanglingClass::Interior => {
+                max_interior = max_interior.max(distance.unwrap_or(0.0));
+            }
+            DanglingClass::PartnerTrim | DanglingClass::OtherArcEnd => {}
+        }
+        residuals.push(FloatResidual::new(
+            FloatResidualKind::FarEnd,
+            Some(raw[slot.arc].pair),
+            distance,
+            format!(
+                "dangling end class={} own_distance={:?} partner_distance={:?} other_distance={:?}",
+                dangling.label(),
+                class.own_distance,
+                class.partner_distance,
+                class.other_distance
+            ),
+        ));
+    }
+    let mut arcs = Vec::new();
+    let mut certified_runs = Vec::new();
+    let mut joined_runs = Vec::new();
+    for (index, raw_arc) in raw.iter().enumerate() {
+        let mut polyline = points[index].clone();
+        polyline.dedup_by(|left, right| {
+            (left[0] - right[0]).abs() <= POINT_TOL && (left[1] - right[1]).abs() <= POINT_TOL
+        });
+        if polyline.len() < 2 {
+            continue;
+        }
+        let any_join = joined[index][0] || joined[index][1];
+        if raw_arc.certified && !any_join {
+            certified_runs.push(raw_arc.run);
+        }
+        if any_join {
+            joined_runs.push(raw_arc.run);
+        }
+        arcs.push(ArcDraft {
+            run: raw_arc.run,
+            preimages: Vec::new(),
+            vertices: polyline,
+            tube_radius: POINT_TOL,
+        });
+    }
+    ChainOutcome {
+        arcs,
+        certified_runs,
+        joined_runs,
+        residuals,
+        before,
+        after,
+        ends_joined,
+        max_joined,
+        max_owntrimfar,
+        max_interior,
+    }
+}
+
+/// The model-space distance between two endpoint uv points on one surface.
+fn shortest_end_distance(
+    surface: Option<&NurbsSurface<Vector4>>,
+    left: [f64; 2],
+    right: [f64; 2],
+) -> Option<f64> {
+    let surface = surface?;
+    let left = surface_point(surface, left)?;
+    let right = surface_point(surface, right)?;
+    Some(
+        ((left.x - right.x).powi(2) + (left.y - right.y).powi(2) + (left.z - right.z).powi(2))
+            .sqrt(),
     )
 }
 
@@ -863,9 +1399,7 @@ pub fn float_cover(
         }
     }
 
-    let mut arcs: BTreeMap<(usize, u32), Vec<ArcDraft>> = BTreeMap::new();
-    let mut certified_runs: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
-    let mut joined_runs: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+    let mut raw_arcs: BTreeMap<(usize, u32), Vec<RawArc>> = BTreeMap::new();
     let mut curve_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
     let mut meshes: BTreeMap<(usize, u32), PolygonMesh> = BTreeMap::new();
     let mut next_run = 0usize;
@@ -924,11 +1458,7 @@ pub fn float_cover(
                     [true, true],
                     &crossed_set,
                     &mut next_run,
-                    &mut arcs,
-                    &mut certified_runs,
-                    &mut joined_runs,
-                    &surfaces,
-                    &mut residuals,
+                    &mut raw_arcs,
                     (left, right),
                     &mut record,
                     &mut report,
@@ -985,11 +1515,7 @@ pub fn float_cover(
                     [true, true],
                     &crossed_set,
                     &mut next_run,
-                    &mut arcs,
-                    &mut certified_runs,
-                    &mut joined_runs,
-                    &surfaces,
-                    &mut residuals,
+                    &mut raw_arcs,
                     (left, right),
                     &mut record,
                     &mut report,
@@ -1028,11 +1554,7 @@ pub fn float_cover(
                     [true, true],
                     &crossed_set,
                     &mut next_run,
-                    &mut arcs,
-                    &mut certified_runs,
-                    &mut joined_runs,
-                    &surfaces,
-                    &mut residuals,
+                    &mut raw_arcs,
                     (left, right),
                     &mut record,
                     &mut report,
@@ -1071,11 +1593,7 @@ pub fn float_cover(
                     [true, true],
                     &crossed_set,
                     &mut next_run,
-                    &mut arcs,
-                    &mut certified_runs,
-                    &mut joined_runs,
-                    &surfaces,
-                    &mut residuals,
+                    &mut raw_arcs,
                     (left, right),
                     &mut record,
                     &mut report,
@@ -1086,7 +1604,6 @@ pub fn float_cover(
             continue;
         }
         report.pairs_with_curves += 1;
-        let mut float_added = [false, false];
         for (raw, curve) in curves {
             let hint = raw.len().saturating_sub(1);
             let (left_raw, right_raw) = project_curve(&curve, left_surface, right_surface, hint);
@@ -1105,59 +1622,30 @@ pub fn float_cover(
                 }
                 continue;
             }
-            for (slot, (key, raw)) in [(left_key, &left_raw), (right_key, &right_raw)]
-                .into_iter()
-                .enumerate()
-            {
-                let Some(surface) = surfaces.get(&key) else {
+            for (key, raw) in [(left_key, &left_raw), (right_key, &right_raw)] {
+                if !surfaces.contains_key(&key) {
                     continue;
-                };
-                match clip_and_join(raw, tau_in, (left, right), surface) {
-                    Ok(Some(joined)) => {
-                        let run = next_run;
-                        next_run = next_run.saturating_add(1);
-                        let joined_flag = joined.joined;
-                        let joined_distance = joined.joined_distance;
-                        arcs.entry(key).or_default().push(ArcDraft {
-                            run,
-                            preimages: Vec::new(),
-                            vertices: joined.polyline,
-                            tube_radius: POINT_TOL,
-                        });
-                        if joined_flag {
-                            joined_runs.entry(key).or_default().push(run);
-                        }
-                        record.arcs_kept += 1;
-                        float_added[slot] = true;
-                        record.ends_joined += 2;
-                        record.max_joined_distance =
-                            record.max_joined_distance.max(joined_distance);
-                        report.ends_joined += 2;
-                        report.max_joined_distance =
-                            report.max_joined_distance.max(joined_distance);
-                    }
-                    Ok(None) => {}
-                    Err(residual) => {
-                        record.residual_ends += 1;
-                        report.residual_ends += 1;
-                        residuals.entry(key).or_default().push(residual);
-                    }
                 }
+                let run = next_run;
+                next_run = next_run.saturating_add(1);
+                raw_arcs.entry(key).or_default().push(RawArc {
+                    run,
+                    pair: (left, right),
+                    points: raw.clone(),
+                    certified: false,
+                });
+                record.arcs_kept += 1;
             }
         }
-        if has_graph && (!float_added[0] || !float_added[1]) {
+        if has_graph {
             if let Some(chain) = chain {
                 append_certified_fallback(
                     chain,
                     [left_key, right_key],
-                    [!float_added[0], !float_added[1]],
+                    [true, true],
                     &crossed_set,
                     &mut next_run,
-                    &mut arcs,
-                    &mut certified_runs,
-                    &mut joined_runs,
-                    &surfaces,
-                    &mut residuals,
+                    &mut raw_arcs,
                     (left, right),
                     &mut record,
                     &mut report,
@@ -1172,10 +1660,8 @@ pub fn float_cover(
     for &(leaf, face) in &crossed {
         let key = (leaf, face);
         let mut face_residuals = residuals.remove(&key).unwrap_or_default();
-        let face_arcs = arcs.remove(&key).unwrap_or_default();
-        let certified = certified_runs.remove(&key).unwrap_or_default();
-        let joined = joined_runs.remove(&key).unwrap_or_default();
-        if face_arcs.is_empty() {
+        let raw = raw_arcs.remove(&key).unwrap_or_default();
+        if raw.is_empty() {
             if face_residuals.is_empty() {
                 face_residuals.push(FloatResidual::new(
                     FloatResidualKind::NoArcs,
@@ -1196,34 +1682,96 @@ pub fn float_cover(
             });
             continue;
         }
-        match assemble_float([[0.0, 0.0], [1.0, 1.0]], face_arcs) {
+        let Some(leaf_solid) = leaves.get(leaf) else {
+            report.faces_failed += 1;
+            let failure = failure_witness(leaf, face, &face_residuals);
+            faces.push(FloatFaceOutcome {
+                leaf,
+                face,
+                leaves: Vec::new(),
+                failure: Some(failure),
+                residuals: face_residuals,
+                curve_evidence: curve_faces.contains(&key),
+            });
+            continue;
+        };
+        let chained = chain_face_arcs(&raw, key, leaf_solid, leaves, &surfaces, tau_in);
+        let before = chained.before;
+        let after = chained.after;
+        report.dangling_before[0] += before.partner_trim;
+        report.dangling_before[1] += before.other_arc_end;
+        report.dangling_before[2] += before.own_trim_far;
+        report.dangling_before[3] += before.interior;
+        report.dangling_after[0] += after.partner_trim;
+        report.dangling_after[1] += after.other_arc_end;
+        report.dangling_after[2] += after.own_trim_far;
+        report.dangling_after[3] += after.interior;
+        report.ends_joined += chained.ends_joined;
+        report.max_joined_distance = report.max_joined_distance.max(chained.max_joined);
+        report.max_owntrimfar_distance = report.max_owntrimfar_distance.max(chained.max_owntrimfar);
+        report.max_interior_distance = report.max_interior_distance.max(chained.max_interior);
+        report.residual_ends += after.total();
+        face_residuals.extend(chained.residuals.iter().cloned());
+        if after.total() > 0 {
+            report.faces_failed += 1;
+            report.faces_excluded_dangling += 1;
+            let failure = TraceFailure::new(
+                CARRIER_LINK,
+                format!(
+                    "cover leaf {leaf} face {face}: float arrangement incomplete: {} dangling ends                      (after chaining: [{}]; before chaining: [{}])",
+                    after.total(),
+                    after.line(),
+                    before.line()
+                ),
+            );
+            faces.push(FloatFaceOutcome {
+                leaf,
+                face,
+                leaves: Vec::new(),
+                failure: Some(failure),
+                residuals: face_residuals,
+                curve_evidence: curve_faces.contains(&key),
+            });
+            continue;
+        }
+        if chained.arcs.is_empty() {
+            report.faces_failed += 1;
+            face_residuals.push(FloatResidual::new(
+                FloatResidualKind::NoArcs,
+                None,
+                None,
+                "the chained arrangement carried no usable arc",
+            ));
+            let failure = failure_witness(leaf, face, &face_residuals);
+            faces.push(FloatFaceOutcome {
+                leaf,
+                face,
+                leaves: Vec::new(),
+                failure: Some(failure),
+                residuals: face_residuals,
+                curve_evidence: curve_faces.contains(&key),
+            });
+            continue;
+        }
+        match assemble_float([[0.0, 0.0], [1.0, 1.0]], chained.arcs) {
             Ok(certificate) => {
                 report.arrangements_built += 1;
-                report.dcel_faces += certificate
+                let bounded = certificate
                     .dcel
                     .faces
                     .iter()
                     .filter(|dcel_face| dcel_face.bounded)
                     .count();
-                let Some(leaf_solid) = leaves.get(leaf) else {
-                    report.faces_failed += 1;
-                    let failure = failure_witness(leaf, face, &face_residuals);
-                    faces.push(FloatFaceOutcome {
-                        leaf,
-                        face,
-                        leaves: Vec::new(),
-                        failure: Some(failure),
-                        residuals: face_residuals,
-                        curve_evidence: curve_faces.contains(&key),
-                    });
-                    continue;
-                };
+                report.dcel_faces += bounded;
+                if bounded > 1 {
+                    report.faces_split += 1;
+                }
                 let cells = lift_float_leaves(
                     &certificate,
                     leaf_solid,
                     FaceRef::new(leaf, face),
-                    &certified,
-                    &joined,
+                    &chained.certified_runs,
+                    &chained.joined_runs,
                 );
                 if cells.is_empty() {
                     report.faces_failed += 1;
@@ -1584,6 +2132,74 @@ mod tests {
     }
 
     #[test]
+    fn two_arcs_chain_across_the_same_face() {
+        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+        let key = (0usize, 0u32);
+        let surface = quad_surface(&leaf, FaceRef::new(0, 0)).expect("the face converts");
+        let mut surfaces = BTreeMap::new();
+        surfaces.insert(key, surface);
+        let raw = vec![
+            RawArc {
+                run: 0,
+                pair: (FaceRef::new(0, 0), FaceRef::new(1, 0)),
+                points: vec![[0.5, 0.0], [0.5, 0.5]],
+                certified: false,
+            },
+            RawArc {
+                run: 1,
+                pair: (FaceRef::new(0, 0), FaceRef::new(1, 1)),
+                points: vec![[0.5, 0.5], [0.5, 1.0]],
+                certified: false,
+            },
+        ];
+        let chained = chain_face_arcs(
+            &raw,
+            key,
+            &leaf,
+            std::slice::from_ref(&leaf),
+            &surfaces,
+            Policy::default_construction().tau_in,
+        );
+        assert_eq!(chained.after.total(), 0, "the two ends chain");
+        assert!(chained.before.other_arc_end >= 2);
+        assert!(chained.ends_joined >= 2);
+        let certificate = assemble_float([[0.0, 0.0], [1.0, 1.0]], chained.arcs)
+            .expect("the chained arrangement assembles");
+        let bounded = certificate
+            .dcel
+            .faces
+            .iter()
+            .filter(|face| face.bounded)
+            .count();
+        assert_eq!(bounded, 2, "the chained chord splits the face");
+    }
+
+    #[test]
+    fn a_dangling_end_keeps_the_face_out_of_the_arrangement() {
+        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+        let key = (0usize, 0u32);
+        let surface = quad_surface(&leaf, FaceRef::new(0, 0)).expect("the face converts");
+        let mut surfaces = BTreeMap::new();
+        surfaces.insert(key, surface);
+        let raw = vec![RawArc {
+            run: 0,
+            pair: (FaceRef::new(0, 0), FaceRef::new(1, 0)),
+            points: vec![[0.5, 0.3], [0.5, 0.7]],
+            certified: false,
+        }];
+        let chained = chain_face_arcs(
+            &raw,
+            key,
+            &leaf,
+            std::slice::from_ref(&leaf),
+            &surfaces,
+            Policy::default_construction().tau_in,
+        );
+        assert!(chained.after.total() > 0, "the interior ends stay dangling");
+        assert!(!chained.residuals.is_empty());
+    }
+
+    #[test]
     fn no_intersection_yields_no_curve() {
         let left = quad_surface(
             &LeafSolid::from_boundary(0, cube_boundary()),
@@ -1650,6 +2266,7 @@ mod tests {
         )
         .expect("the curve clips")
         .expect("the curve survives");
+        assert!(joined.joined);
         assert!(joined.joined_distance > 0.0);
         assert_eq!(joined.polyline.last().copied(), Some([0.5, 1.0]));
     }
