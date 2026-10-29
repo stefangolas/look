@@ -362,6 +362,19 @@ Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
 
 ## TRAPS (do not relearn; deduplicated)
 
+- **ONE CODE PACKET AT A TIME (2026-10-29).** Every slot builds into the one
+  shared `loop/target-shared`, and cargo gives a workspace path crate the
+  same metadata hash in every worktree: two slots editing the same crate
+  overwrite each other's rlib, and a test in one slot can run the OTHER
+  slot's code (G-2's 21:13 truck-shapeops rlib had none of G-2's code; G-6
+  was building beside it). Dispatch a second code packet only with a
+  disjoint crate set, or after per-slot target dirs (~5 GB each).
+- The full `cargo test -p truck123d --lib` takes ~72 min (non-ignored
+  real-mono tests). Never put it in a worker's done-when; run it at merge.
+- cargoq timeout path used to block forever on `communicate()` after the
+  kill missed a grandchild test exe (11 h stall, 2026-10-28). Fixed
+  8f12ef65 (taskkill /T + 120 s grace); live from the 2026-10-29 restart.
+
 - Worker wedges: events stale + step_start tail = hung model turn. Judge by
   the PROCESS TREE (cmd -> opencode -> rustc), never slot_status's
   DEAD?/STALLED flag alone. SAVE THE WORKTREE DIFF BEFORE KILLING (auto-reset
