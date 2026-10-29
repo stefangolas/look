@@ -84,6 +84,12 @@ pub mod cert_check;
 pub mod checks;
 /// RZ-12: R2 contact stage (stub).
 pub mod contact;
+/// G-2: the float-cover producer. For each crossed face pair it converts the
+/// authored rational patches to truck NURBS, extracts the upstream Boolean SSI
+/// float curves, joins their ends to the face domain, arranges the face, and
+/// lifts graded regular leaves (the production R2 replacement for a crossed
+/// face's exclusion).
+pub mod float_cover;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;
 /// RZ-12: R6 assemble stage (stub).

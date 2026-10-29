@@ -3057,7 +3057,23 @@ pub fn realize_nary_from_contacts(
     leaves: &[LeafSolid],
     contacts: &Contacts,
 ) -> Result<Realized, Cause> {
-    let fragments = nary_split(leaves, contacts)?;
+    let upgraded = super::contact::upgrade_contacts(leaves, contacts);
+    let fragments = nary_split(leaves, &upgraded)?;
+    let mut certified = 0usize;
+    let mut float_decided = 0usize;
+    for fragment in fragments.fragments() {
+        if matches!(fragment.grade(), P2Grade::Certified) {
+            certified += 1;
+        } else {
+            float_decided += 1;
+        }
+    }
+    eprintln!(
+        "G-2 R3: fragments={} certified={} float_decided={}",
+        fragments.len(),
+        certified,
+        float_decided
+    );
     let signatures = nary_classify(&fragments, leaves)?;
     let selected = nary_select(f, &fragments, &signatures);
     nary_assemble(&fragments, &selected)
