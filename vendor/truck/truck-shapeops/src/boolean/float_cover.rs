@@ -184,17 +184,25 @@ pub struct FloatCoverReport {
     pub certified_leaves: usize,
     /// The `tau_in` value used for joining.
     pub tau_in: f64,
+    /// The itemized residual count per cause label.
+    pub residual_kinds: BTreeMap<&'static str, usize>,
 }
 
 impl FloatCoverReport {
     /// The deterministic L1-L5 summary line.
     pub fn summary_line(&self) -> String {
+        let residuals = self
+            .residual_kinds
+            .iter()
+            .map(|(label, count)| format!("{label}={count}"))
+            .collect::<Vec<_>>()
+            .join(",");
         format!(
             "G-2 float cover: tau_in={:.6e} faces={} converted={} conversion_failures={} \
              pairs_tried={} pairs_with_curves={} pairs_no_curve={} certified_override_pairs={} \
-             curves={} ends_joined={} max_joined={:.6e} residual_ends={} arrangements={} \
-             arrangement_failures={} dcel_faces={} covered_faces={} failed_faces={} leaves={} \
-             certified_leaves={} float_decided_leaves={}",
+             curves={} ends_joined={} max_joined={:.6e} residual_ends={} residual_kinds=[{}] \
+             arrangements={} arrangement_failures={} dcel_faces={} covered_faces={} failed_faces={} \
+             leaves={} certified_leaves={} float_decided_leaves={}",
             self.tau_in,
             self.faces,
             self.converted_faces,
@@ -207,6 +215,7 @@ impl FloatCoverReport {
             self.ends_joined,
             self.max_joined_distance,
             self.residual_ends,
+            residuals,
             self.arrangements_built,
             self.arrangement_failures,
             self.dcel_faces,
@@ -232,6 +241,10 @@ pub struct FloatFaceOutcome {
     pub failure: Option<TraceFailure>,
     /// The itemized residuals of this face.
     pub residuals: Vec<FloatResidual>,
+    /// Whether the SSI found at least one float curve for an incident pair.
+    /// A face with curve evidence is never restored as a whole-face cell when
+    /// its curves could not be joined.
+    pub curve_evidence: bool,
 }
 
 /// The whole float-cover result: per-face outcomes and the L1-L5 report.
@@ -412,16 +425,41 @@ type UvPolyline = Vec<[f64; 2]>;
 #[derive(Debug)]
 struct JoinedCurve {
     polyline: UvPolyline,
+    /// The largest model-space distance of any tolerance join on the curve.
     joined_distance: f64,
+    /// Whether any point was moved to the face boundary (a tolerance join).
+    joined: bool,
 }
 
-/// Clips one refined curve to `[0, 1]^2`, joins ends within `tau_in` of the
-/// face boundary, and itemizes an end that is farther away. Returns `None`
-/// with the residual when the curve cannot be used.
+/// Evaluates one exact face surface at a finite parameter point.
+fn surface_point(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<Point3> {
+    if !uv[0].is_finite() || !uv[1].is_finite() {
+        return None;
+    }
+    let point = surface.subs(uv[0], uv[1]);
+    (point.x.is_finite() && point.y.is_finite() && point.z.is_finite()).then_some(point)
+}
+
+/// The model-space distance between two parameter points on one face.
+fn model_distance(surface: &NurbsSurface<Vector4>, left: [f64; 2], right: [f64; 2]) -> Option<f64> {
+    let left = surface_point(surface, left)?;
+    let right = surface_point(surface, right)?;
+    Some(
+        ((left.x - right.x).powi(2) + (left.y - right.y).powi(2) + (left.z - right.z).powi(2))
+            .sqrt(),
+    )
+}
+
+/// Clips one refined curve to `[0, 1]^2`, joins ends within `tau_in` (model
+/// space) of the face boundary, and itemizes an end that is farther away.
+/// Returns `None` with the residual when the curve cannot be used. The uv
+/// distance is a secondary diagnostic; every recorded eta is the 3D distance
+/// between the curve end and the boundary point it joins to.
 fn clip_and_join(
     raw: &[[f64; 2]],
     tau_in: f64,
     pair: (FaceRef, FaceRef),
+    surface: &NurbsSurface<Vector4>,
 ) -> Result<Option<JoinedCurve>, FloatResidual> {
     if raw.len() < 2 {
         return Err(FloatResidual::new(
@@ -433,6 +471,7 @@ fn clip_and_join(
     }
     let mut points: UvPolyline = Vec::with_capacity(raw.len());
     let mut joined_distance = 0.0_f64;
+    let mut joined = false;
     let mut max_outside = 0.0_f64;
     for &uv in raw {
         if !uv[0].is_finite() || !uv[1].is_finite() {
@@ -443,17 +482,28 @@ fn clip_and_join(
                 "the curve carries a non-finite parameter point",
             ));
         }
-        let outside = (0.0 - uv[0])
-            .max(uv[0] - 1.0)
-            .max(0.0)
-            .max((0.0 - uv[1]).max(uv[1] - 1.0))
-            .max(0.0);
+        let clamped = [uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)];
+        let outside = if clamped == uv {
+            0.0
+        } else {
+            model_distance(surface, uv, clamped).ok_or_else(|| {
+                FloatResidual::new(
+                    FloatResidualKind::Projection,
+                    Some(pair),
+                    None,
+                    "the exact surface cannot evaluate a curve point outside the domain",
+                )
+            })?
+        };
         if outside > tau_in {
             max_outside = max_outside.max(outside);
             continue;
         }
+        if outside > 0.0 {
+            joined = true;
+        }
         joined_distance = joined_distance.max(outside);
-        points.push([uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)]);
+        points.push(clamped);
     }
     if max_outside > tau_in {
         return Err(FloatResidual::new(
@@ -461,7 +511,7 @@ fn clip_and_join(
             Some(pair),
             Some(max_outside),
             format!(
-                "the curve leaves the face domain by {max_outside:.6e} (> tau_in {tau_in:.6e})"
+                "the curve leaves the face domain by {max_outside:.6e} model units (> tau_in {tau_in:.6e})"
             ),
         ));
     }
@@ -483,21 +533,32 @@ fn clip_and_join(
             let Some(point) = points.get_mut(end) else {
                 continue;
             };
-            let distance = boundary_distance(*point);
+            let target = nearest_boundary_point(*point);
+            let uv_distance = boundary_distance(*point);
+            if uv_distance <= POINT_TOL {
+                continue;
+            }
+            let distance = model_distance(surface, *point, target).ok_or_else(|| {
+                FloatResidual::new(
+                    FloatResidualKind::Projection,
+                    Some(pair),
+                    None,
+                    "the exact surface cannot evaluate a curve end or its boundary target",
+                )
+            })?;
             if distance > tau_in {
                 return Err(FloatResidual::new(
                     FloatResidualKind::FarEnd,
                     Some(pair),
                     Some(distance),
                     format!(
-                        "a curve end is {distance:.6e} from the face boundary (> tau_in {tau_in:.6e})"
+                        "a curve end is {distance:.6e} model units from the face boundary (> tau_in {tau_in:.6e}); uv distance {uv_distance:.6e}"
                     ),
                 ));
             }
+            joined = true;
             joined_distance = joined_distance.max(distance);
-            if distance > POINT_TOL {
-                *point = nearest_boundary_point(*point);
-            }
+            *point = target;
         }
         points.dedup_by(|left, right| {
             (left[0] - right[0]).abs() <= POINT_TOL && (left[1] - right[1]).abs() <= POINT_TOL
@@ -514,6 +575,7 @@ fn clip_and_join(
     Ok(Some(JoinedCurve {
         polyline: points,
         joined_distance,
+        joined,
     }))
 }
 
@@ -583,7 +645,7 @@ fn certified_arcs(
     chain: &CertifiedTraceChain,
     right: bool,
     next_run: &mut usize,
-    tau_in: f64,
+    _tau_in: f64,
 ) -> Vec<ArcDraft> {
     let mut out = Vec::new();
     for links in chain.maximal_chains() {
@@ -630,7 +692,7 @@ fn certified_arcs(
             run: *next_run,
             preimages: Vec::new(),
             vertices,
-            tube_radius: tau_in,
+            tube_radius: POINT_TOL,
         });
         *next_run = next_run.saturating_add(1);
     }
@@ -649,6 +711,10 @@ fn append_certified_fallback(
     next_run: &mut usize,
     arcs: &mut BTreeMap<(usize, u32), Vec<ArcDraft>>,
     certified_runs: &mut BTreeMap<(usize, u32), Vec<usize>>,
+    joined_runs: &mut BTreeMap<(usize, u32), Vec<usize>>,
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    residuals: &mut BTreeMap<(usize, u32), Vec<FloatResidual>>,
+    pair: (FaceRef, FaceRef),
     record: &mut FloatPairRecord,
     report: &mut FloatCoverReport,
     tau_in: f64,
@@ -657,13 +723,47 @@ fn append_certified_fallback(
         if !crossed_set.contains(&key) || !wanted[slot] {
             continue;
         }
-        let mut side_arcs = certified_arcs(chain, is_right, next_run, tau_in);
+        let side_arcs = certified_arcs(chain, is_right, next_run, tau_in);
         if side_arcs.is_empty() {
             continue;
         }
-        record.arcs_kept += side_arcs.len();
-        let runs: Vec<usize> = side_arcs.iter().map(|arc| arc.run).collect();
-        arcs.entry(key).or_default().append(&mut side_arcs);
+        let Some(surface) = surfaces.get(&key) else {
+            residuals.entry(key).or_default().push(FloatResidual::new(
+                FloatResidualKind::Patch,
+                Some(pair),
+                None,
+                "the certified override has no exact patch to measure its joins",
+            ));
+            continue;
+        };
+        let mut kept = Vec::with_capacity(side_arcs.len());
+        for mut arc in side_arcs {
+            let raw = arc.vertices.clone();
+            match clip_and_join(&raw, tau_in, pair, surface) {
+                Ok(Some(joined)) => {
+                    arc.vertices = joined.polyline;
+                    if joined.joined {
+                        joined_runs.entry(key).or_default().push(arc.run);
+                    }
+                    kept.push(arc);
+                }
+                Ok(None) => {}
+                Err(residual) => {
+                    record.residual_ends += 1;
+                    report.residual_ends += 1;
+                    residuals.entry(key).or_default().push(residual);
+                    // The certified piece is not fabricated into a join; it is
+                    // kept as an unjoined interior segment and itemized.
+                    kept.push(arc);
+                }
+            }
+        }
+        if kept.is_empty() {
+            continue;
+        }
+        record.arcs_kept += kept.len();
+        let runs: Vec<usize> = kept.iter().map(|arc| arc.run).collect();
+        arcs.entry(key).or_default().append(&mut kept);
         certified_runs.entry(key).or_default().extend(runs);
     }
     if record.arcs_kept > 0 {
@@ -765,6 +865,8 @@ pub fn float_cover(
 
     let mut arcs: BTreeMap<(usize, u32), Vec<ArcDraft>> = BTreeMap::new();
     let mut certified_runs: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+    let mut joined_runs: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+    let mut curve_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
     let mut meshes: BTreeMap<(usize, u32), PolygonMesh> = BTreeMap::new();
     let mut next_run = 0usize;
     let mut pair_records = Vec::new();
@@ -824,6 +926,10 @@ pub fn float_cover(
                     &mut next_run,
                     &mut arcs,
                     &mut certified_runs,
+                    &mut joined_runs,
+                    &surfaces,
+                    &mut residuals,
+                    (left, right),
                     &mut record,
                     &mut report,
                     tau_in,
@@ -881,6 +987,10 @@ pub fn float_cover(
                     &mut next_run,
                     &mut arcs,
                     &mut certified_runs,
+                    &mut joined_runs,
+                    &surfaces,
+                    &mut residuals,
+                    (left, right),
                     &mut record,
                     &mut report,
                     tau_in,
@@ -920,6 +1030,10 @@ pub fn float_cover(
                     &mut next_run,
                     &mut arcs,
                     &mut certified_runs,
+                    &mut joined_runs,
+                    &surfaces,
+                    &mut residuals,
+                    (left, right),
                     &mut record,
                     &mut report,
                     tau_in,
@@ -930,6 +1044,13 @@ pub fn float_cover(
         };
         record.curves = curves.len();
         report.curves_found += curves.len();
+        if !curves.is_empty() {
+            for key in [left_key, right_key] {
+                if crossed_set.contains(&key) {
+                    curve_faces.insert(key);
+                }
+            }
+        }
         if curves.is_empty() {
             report.pairs_no_curve += 1;
             record.failure = Some("intersection_curves returned an empty curve list".to_string());
@@ -952,6 +1073,10 @@ pub fn float_cover(
                     &mut next_run,
                     &mut arcs,
                     &mut certified_runs,
+                    &mut joined_runs,
+                    &surfaces,
+                    &mut residuals,
+                    (left, right),
                     &mut record,
                     &mut report,
                     tau_in,
@@ -984,24 +1109,32 @@ pub fn float_cover(
                 .into_iter()
                 .enumerate()
             {
-                match clip_and_join(raw, tau_in, (left, right)) {
+                let Some(surface) = surfaces.get(&key) else {
+                    continue;
+                };
+                match clip_and_join(raw, tau_in, (left, right), surface) {
                     Ok(Some(joined)) => {
                         let run = next_run;
                         next_run = next_run.saturating_add(1);
+                        let joined_flag = joined.joined;
+                        let joined_distance = joined.joined_distance;
                         arcs.entry(key).or_default().push(ArcDraft {
                             run,
                             preimages: Vec::new(),
                             vertices: joined.polyline,
                             tube_radius: POINT_TOL,
                         });
+                        if joined_flag {
+                            joined_runs.entry(key).or_default().push(run);
+                        }
                         record.arcs_kept += 1;
                         float_added[slot] = true;
                         record.ends_joined += 2;
                         record.max_joined_distance =
-                            record.max_joined_distance.max(joined.joined_distance);
+                            record.max_joined_distance.max(joined_distance);
                         report.ends_joined += 2;
                         report.max_joined_distance =
-                            report.max_joined_distance.max(joined.joined_distance);
+                            report.max_joined_distance.max(joined_distance);
                     }
                     Ok(None) => {}
                     Err(residual) => {
@@ -1022,6 +1155,10 @@ pub fn float_cover(
                     &mut next_run,
                     &mut arcs,
                     &mut certified_runs,
+                    &mut joined_runs,
+                    &surfaces,
+                    &mut residuals,
+                    (left, right),
                     &mut record,
                     &mut report,
                     tau_in,
@@ -1037,6 +1174,7 @@ pub fn float_cover(
         let mut face_residuals = residuals.remove(&key).unwrap_or_default();
         let face_arcs = arcs.remove(&key).unwrap_or_default();
         let certified = certified_runs.remove(&key).unwrap_or_default();
+        let joined = joined_runs.remove(&key).unwrap_or_default();
         if face_arcs.is_empty() {
             if face_residuals.is_empty() {
                 face_residuals.push(FloatResidual::new(
@@ -1054,6 +1192,7 @@ pub fn float_cover(
                 leaves: Vec::new(),
                 failure: Some(failure),
                 residuals: face_residuals,
+                curve_evidence: curve_faces.contains(&key),
             });
             continue;
         }
@@ -1075,6 +1214,7 @@ pub fn float_cover(
                         leaves: Vec::new(),
                         failure: Some(failure),
                         residuals: face_residuals,
+                        curve_evidence: curve_faces.contains(&key),
                     });
                     continue;
                 };
@@ -1083,6 +1223,7 @@ pub fn float_cover(
                     leaf_solid,
                     FaceRef::new(leaf, face),
                     &certified,
+                    &joined,
                 );
                 if cells.is_empty() {
                     report.faces_failed += 1;
@@ -1099,6 +1240,7 @@ pub fn float_cover(
                         leaves: Vec::new(),
                         failure: Some(failure),
                         residuals: face_residuals,
+                        curve_evidence: curve_faces.contains(&key),
                     });
                 } else {
                     report.faces_covered += 1;
@@ -1116,6 +1258,7 @@ pub fn float_cover(
                         leaves: cells,
                         failure: None,
                         residuals: face_residuals,
+                        curve_evidence: curve_faces.contains(&key),
                     });
                 }
             }
@@ -1135,22 +1278,35 @@ pub fn float_cover(
                     leaves: Vec::new(),
                     failure: Some(failure),
                     residuals: face_residuals,
+                    curve_evidence: curve_faces.contains(&key),
                 });
             }
         }
     }
 
+    for face in &faces {
+        for residual in &face.residuals {
+            *report
+                .residual_kinds
+                .entry(residual.kind.label())
+                .or_insert(0) += 1;
+        }
+    }
     if std::env::var("LOOK_G2_FACES").as_deref() == Ok("1") {
         for face in &faces {
-            if face.leaves.is_empty() {
+            if !face.residuals.is_empty() {
                 let kinds: Vec<&str> = face
                     .residuals
                     .iter()
                     .map(|residual| residual.kind.label())
                     .collect();
                 eprintln!(
-                    "G-2 failed face {}:{} residuals={:?}",
-                    face.leaf, face.face, kinds
+                    "G-2 face {}:{} leaves={} curve_evidence={} residuals={:?}",
+                    face.leaf,
+                    face.face,
+                    face.leaves.len(),
+                    face.curve_evidence,
+                    kinds
                 );
             }
         }
@@ -1342,7 +1498,7 @@ mod tests {
         }];
         let certificate =
             assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs).expect("the float DCEL assembles");
-        let cells = lift_float_leaves(&certificate, &leaf, FaceRef::new(0, 0), &[]);
+        let cells = lift_float_leaves(&certificate, &leaf, FaceRef::new(0, 0), &[], &[]);
         assert!(!cells.is_empty(), "the float arrangement lifts faces");
         let bounded = certificate
             .dcel
@@ -1359,6 +1515,71 @@ mod tests {
                 .iter()
                 .all(|cell| !matches!(cell.grade(), P2Grade::Certified)),
             "no float-derived leaf is ever certified"
+        );
+    }
+
+    fn unit_surface() -> NurbsSurface<Vector4> {
+        let homogeneous = |point: Point3| Vector4::new(point.x, point.y, point.z, 1.0);
+        let control = vec![
+            vec![
+                homogeneous(Point3::new(0.0, 0.0, 0.0)),
+                homogeneous(Point3::new(0.0, 1.0, 0.0)),
+            ],
+            vec![
+                homogeneous(Point3::new(1.0, 0.0, 0.0)),
+                homogeneous(Point3::new(1.0, 1.0, 0.0)),
+            ],
+        ];
+        NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            control,
+        ))
+    }
+
+    #[test]
+    fn a_tolerance_joined_vertex_is_float_decided() {
+        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+        let arcs = vec![ArcDraft {
+            run: 0,
+            preimages: Vec::new(),
+            vertices: vec![[0.5, 0.0], [0.5, 1.0]],
+            tube_radius: POINT_TOL,
+        }];
+        let certificate =
+            assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs).expect("the float DCEL assembles");
+        // The certified override names the run certified, but the run carries a
+        // tolerance join: every leaf touching it must be FloatDecided.
+        let cells = lift_float_leaves(&certificate, &leaf, FaceRef::new(0, 0), &[0], &[0]);
+        assert!(!cells.is_empty(), "the arrangement lifts the certified run");
+        assert!(
+            cells
+                .iter()
+                .all(|cell| !matches!(cell.grade(), P2Grade::Certified)),
+            "a tolerance-joined certified run makes the leaf FloatDecided"
+        );
+    }
+
+    #[test]
+    fn a_bridge_to_a_joined_vertex_is_float_decided() {
+        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+        let arcs = vec![ArcDraft {
+            run: 0,
+            preimages: Vec::new(),
+            vertices: vec![[0.5, 0.05], [0.5, 0.95]],
+            tube_radius: 0.1,
+        }];
+        let certificate =
+            assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs).expect("the float DCEL assembles");
+        // The DCEL bridges both interior ends to the boundary. Those bridge
+        // edges are not original face-boundary edges, so a leaf bounded by one
+        // is never certified even though the run itself is certified.
+        let cells = lift_float_leaves(&certificate, &leaf, FaceRef::new(0, 0), &[0], &[]);
+        assert!(!cells.is_empty(), "the arrangement lifts the bridged run");
+        assert!(
+            cells
+                .iter()
+                .all(|cell| !matches!(cell.grade(), P2Grade::Certified)),
+            "a bridged tolerance vertex makes the leaf FloatDecided"
         );
     }
 
@@ -1412,6 +1633,7 @@ mod tests {
             &[[0.5, 0.5], [0.5, 0.8]],
             Policy::default_construction().tau_in,
             (FaceRef::new(0, 0), FaceRef::new(1, 0)),
+            &unit_surface(),
         )
         .expect_err("an interior end is not joined");
         assert_eq!(residual.kind, FloatResidualKind::FarEnd);
@@ -1424,6 +1646,7 @@ mod tests {
             &[[0.5, 0.0], [0.5, 0.98]],
             Policy::default_construction().tau_in,
             (FaceRef::new(0, 0), FaceRef::new(1, 0)),
+            &unit_surface(),
         )
         .expect("the curve clips")
         .expect("the curve survives");

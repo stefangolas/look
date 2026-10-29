@@ -928,6 +928,7 @@ pub fn lift_float_leaves(
     leaf: &LeafSolid,
     face: FaceRef,
     certified_runs: &[usize],
+    joined_runs: &[usize],
 ) -> Vec<RegularLeaf> {
     let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, face) else {
         return Vec::new();
@@ -979,17 +980,47 @@ pub fn lift_float_leaves(
         }
         let mut float_edge = false;
         for entry in &trim {
-            if let Some(arc) = certificate
-                .dcel
-                .edges
-                .get(entry.dcel_edge)
-                .and_then(|edge| edge.arc)
-            {
-                let run = certificate.arcs.get(arc).map(|arc| arc.run);
-                if run.is_none_or(|run| !certified_runs.contains(&run)) {
-                    float_edge = true;
+            let edge = certificate.dcel.edges.get(entry.dcel_edge);
+            let certified_edge = match edge.and_then(|edge| edge.arc) {
+                Some(arc) => {
+                    let run = certificate.arcs.get(arc).map(|arc| arc.run);
+                    run.is_some_and(|run| {
+                        certified_runs.contains(&run) && !joined_runs.contains(&run)
+                    })
                 }
+                // An arc-less edge is an original face-boundary edge only when
+                // both endpoints are on the domain boundary. A bridge to a
+                // tolerance-joined vertex is not a face-boundary edge.
+                None => {
+                    on_boundary(entry.from_uv, [[0.0, 0.0], [1.0, 1.0]], POINT_TOL)
+                        && on_boundary(entry.to_uv, [[0.0, 0.0], [1.0, 1.0]], POINT_TOL)
+                }
+            };
+            if !certified_edge {
+                float_edge = true;
             }
+        }
+        // A face whose cycle does not account for every arc of the arrangement
+        // is not a complete face of that arrangement: an arc may be a floating
+        // (unjoined) certified piece, and a whole-domain cycle must not hide it
+        // under a certified grade.
+        let represented: Vec<usize> = trim
+            .iter()
+            .filter_map(|entry| {
+                certificate
+                    .dcel
+                    .edges
+                    .get(entry.dcel_edge)
+                    .and_then(|edge| edge.arc)
+            })
+            .collect();
+        if certificate
+            .arcs
+            .iter()
+            .enumerate()
+            .any(|(index, _)| !represented.contains(&index))
+        {
+            float_edge = true;
         }
         let ids: Vec<u64> = (0..vertices.len())
             .map(|index| ((face_index as u64) << 32) | index as u64)

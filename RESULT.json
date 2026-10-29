@@ -1,0 +1,3570 @@
+{
+  "packet": "G-2",
+  "attempt": "2 (amendment 1 applied)",
+  "status": "done",
+  "outcome_row": "Row 1: 0 trace-crossed exclusions; every crossed face contributes FloatDecided regular leaves; R3 materializes Fragments for the whole tree. R4-R6 verdict reported verbatim for G-3. Dangling model-space curve ends remain itemized (not silent).",
+  "amendment_1": {
+    "grade_honesty": "Restored unresolved no-curve faces are minted with RegularLeaf::graded_with_cell(P2Grade::FloatDecided, face_loop_measure); unit test an_unresolved_no_curve_face_is_restored_float_decided_never_certified asserts grade census certified==0 for them.",
+    "tau_in_model_space": "clip_and_join now measures every outside-domain clip and every boundary join as the 3D distance between the exact-surface points; uv distance is only a secondary diagnostic in the residual text. Policy::default_construction().tau_in = 1.0e-1 model units.",
+    "certified_leaf_basis": "lift_float_leaves marks a leaf Certified only when every trim edge is a certified run with no join OR an original face-boundary edge (arc-less, both endpoints on the domain boundary), AND no certified run on the leaf is joined, AND the arrangement has no arc unrepresented on that face. Unit tests a_tolerance_joined_vertex_is_float_decided and a_bridge_to_a_joined_vertex_is_float_decided.",
+    "fmt": "rustfmt --check clean on all changed files."
+  },
+  "L1_conversion": {
+    "faces_converted": 176,
+    "conversion_failures": 0,
+    "check": "exact NURBS vs face_local_patch on a 5-point grid, <= 1e-12 relative"
+  },
+  "L2_float_curves": {
+    "pairs_tried": 192,
+    "pairs_with_curves": 156,
+    "pairs_no_curve": 36,
+    "pairs_with_certified_override": 154,
+    "curves_found": 156,
+    "pairs_with_certified_root_but_float_curve_also_found": 2,
+    "no_curve_reason": "36 pairs are Unresolved with no Graph cells and the mesh SSI returned no curve; their faces are the unresolved no-curve class (restored whole-face FloatDecided)."
+  },
+  "L3_ends": {
+    "ends_joined": 4,
+    "max_joined_distance_model_units": 0.07351284,
+    "residual_ends": 811,
+    "residual_kinds_face_itemized": {
+      "far_end": 774,
+      "no_curve": 72,
+      "outside_domain": 37
+    },
+    "note": "With tau_in=0.1 in model units, 811 curve ends are farther than tau_in from the boundary and are itemized residuals; they are not stretched or joined in uv. 154 certified override faces therefore carry a whole-face FloatDecided leaf with itemized dangling certified/float pieces; 2 faces have genuinely joined float curves; 20 unresolved no-curve faces are restored whole-face FloatDecided."
+  },
+  "L4_arrangements": {
+    "faces": 176,
+    "arrangements_built": 156,
+    "arrangement_failures": 0,
+    "dcel_bounded_faces": 156,
+    "note": "Most certified override arcs are unjoined in model space, so each of those 156 faces has one bounded whole-domain DCEL face (graded FloatDecided, not Certified) rather than a multi-arc partition."
+  },
+  "L5_cover": {
+    "regular": 4008,
+    "excluded": 0,
+    "singular": 0,
+    "tier": "Complete",
+    "trace_crossed_exclusions": 0,
+    "grade_census": {
+      "certified": 3832,
+      "snapped": 0,
+      "float_decided": 176,
+      "uncertified_measure": 51412.39
+    }
+  },
+  "L6_R3_R6": {
+    "fragments": 4008,
+    "fragments_certified": 3832,
+    "fragments_float_decided": 176,
+    "r4_r6_verdict_verbatim": "REFUSED stage=R2 refusal=Refusal { stage: R2, node: NodeId([171, 9, 10, 96, 7, 22, 105, 167, 173, 217, 83, 92, 128, 189, 223, 201, 223, 68, 149, 4, 183, 165, 250, 214, 220, 126, 170, 135, 188, 153, 139, 30]), leaves: [], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R4-classify\"), ibox: None, predicate: Some(\"fragments 3758 and 3996: adjacent fragments classify different sides\"), causes: [\"ClassificationParity (Inconclusive)\"] }, partial: None }",
+    "r4_r6_stage_label": "R2 (the composed realize_nary envelope stage); residual names R4-classify"
+  },
+  "L7_determinism": {
+    "identical": true,
+    "basis": "two fresh child processes per test invocation; the test command was run twice (49.01s and 47.95s); G-2 summary lines, cover census, R3 fragment count and R4-R6 refusal bit-identical"
+  },
+  "wall": {
+    "test_invocation_seconds": [
+      49.01,
+      47.95
+    ],
+    "fresh_production_run_seconds_approx": 24.5,
+    "cost_model": "under 15 min; well within budget"
+  },
+  "face_categories": {
+    "crossed_faces": 176,
+    "faces_with_itemized_residuals": 174,
+    "restored_unresolved_no_curve_whole_face_float_decided": 20,
+    "certified_override_whole_face_float_decided": 154,
+    "faces_with_actual_joined_float_curve_leaves": 2
+  },
+  "per_pair_table": [
+    {
+      "left": [
+        0,
+        1255
+      ],
+      "right": [
+        1,
+        139
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1255
+      ],
+      "right": [
+        1,
+        140
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        7
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        8
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        9
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        10
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 6,
+      "ends_joined": 2,
+      "max_joined_distance_model": 0.07351284,
+      "residual_ends": 6,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        11
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        52
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        53
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        54
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        55
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        96
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        97
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 6,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        139
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1256
+      ],
+      "right": [
+        1,
+        140
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        0
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        1
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        2
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        3
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        4
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        5
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        6
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        7
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1257
+      ],
+      "right": [
+        1,
+        41
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        0
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        34
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        35
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        36
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        37
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        38
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        39
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        40
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1258
+      ],
+      "right": [
+        1,
+        41
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 1,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 2,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        30
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 2,
+      "max_joined_distance_model": 0.02328567,
+      "residual_ends": 2,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        31
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        32
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        33
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        34
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        70
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        71
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        72
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        73
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        112
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 6,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        113
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        153
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1259
+      ],
+      "right": [
+        1,
+        154
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1260
+      ],
+      "right": [
+        1,
+        153
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1260
+      ],
+      "right": [
+        1,
+        154
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1323
+      ],
+      "right": [
+        1,
+        139
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1323
+      ],
+      "right": [
+        1,
+        140
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1323
+      ],
+      "right": [
+        1,
+        182
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1323
+      ],
+      "right": [
+        1,
+        183
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1323
+      ],
+      "right": [
+        1,
+        225
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1324
+      ],
+      "right": [
+        1,
+        139
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1324
+      ],
+      "right": [
+        1,
+        140
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1327
+      ],
+      "right": [
+        1,
+        153
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1327
+      ],
+      "right": [
+        1,
+        154
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1328
+      ],
+      "right": [
+        1,
+        153
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1328
+      ],
+      "right": [
+        1,
+        154
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1328
+      ],
+      "right": [
+        1,
+        194
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1328
+      ],
+      "right": [
+        1,
+        195
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1328
+      ],
+      "right": [
+        1,
+        236
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1390
+      ],
+      "right": [
+        1,
+        267
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1391
+      ],
+      "right": [
+        1,
+        225
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1391
+      ],
+      "right": [
+        1,
+        267
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1396
+      ],
+      "right": [
+        1,
+        236
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1396
+      ],
+      "right": [
+        1,
+        278
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1397
+      ],
+      "right": [
+        1,
+        278
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1458
+      ],
+      "right": [
+        1,
+        267
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1458
+      ],
+      "right": [
+        1,
+        309
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 6,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1459
+      ],
+      "right": [
+        1,
+        267
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1464
+      ],
+      "right": [
+        1,
+        278
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1465
+      ],
+      "right": [
+        1,
+        278
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1465
+      ],
+      "right": [
+        1,
+        320
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 6,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1526
+      ],
+      "right": [
+        1,
+        309
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1526
+      ],
+      "right": [
+        1,
+        351
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1533
+      ],
+      "right": [
+        1,
+        320
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1533
+      ],
+      "right": [
+        1,
+        362
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1593
+      ],
+      "right": [
+        1,
+        352
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1593
+      ],
+      "right": [
+        1,
+        393
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1593
+      ],
+      "right": [
+        1,
+        394
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1593
+      ],
+      "right": [
+        1,
+        435
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1593
+      ],
+      "right": [
+        1,
+        436
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1594
+      ],
+      "right": [
+        1,
+        351
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1594
+      ],
+      "right": [
+        1,
+        352
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1594
+      ],
+      "right": [
+        1,
+        393
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1594
+      ],
+      "right": [
+        1,
+        394
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1601
+      ],
+      "right": [
+        1,
+        361
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1601
+      ],
+      "right": [
+        1,
+        362
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1601
+      ],
+      "right": [
+        1,
+        403
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1601
+      ],
+      "right": [
+        1,
+        404
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1602
+      ],
+      "right": [
+        1,
+        361
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1602
+      ],
+      "right": [
+        1,
+        403
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1602
+      ],
+      "right": [
+        1,
+        404
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1602
+      ],
+      "right": [
+        1,
+        445
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1602
+      ],
+      "right": [
+        1,
+        446
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        1661
+      ],
+      "right": [
+        1,
+        436
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1661
+      ],
+      "right": [
+        1,
+        478
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1670
+      ],
+      "right": [
+        1,
+        445
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1670
+      ],
+      "right": [
+        1,
+        487
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1729
+      ],
+      "right": [
+        1,
+        478
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1729
+      ],
+      "right": [
+        1,
+        520
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1738
+      ],
+      "right": [
+        1,
+        487
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1738
+      ],
+      "right": [
+        1,
+        529
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1797
+      ],
+      "right": [
+        1,
+        520
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1797
+      ],
+      "right": [
+        1,
+        562
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1806
+      ],
+      "right": [
+        1,
+        529
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1806
+      ],
+      "right": [
+        1,
+        571
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1865
+      ],
+      "right": [
+        1,
+        562
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1865
+      ],
+      "right": [
+        1,
+        604
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1874
+      ],
+      "right": [
+        1,
+        571
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1874
+      ],
+      "right": [
+        1,
+        613
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1933
+      ],
+      "right": [
+        1,
+        604
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1933
+      ],
+      "right": [
+        1,
+        646
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1942
+      ],
+      "right": [
+        1,
+        613
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        1942
+      ],
+      "right": [
+        1,
+        655
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2001
+      ],
+      "right": [
+        1,
+        646
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 6,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 7,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2001
+      ],
+      "right": [
+        1,
+        688
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2010
+      ],
+      "right": [
+        1,
+        655
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 6,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 7,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2010
+      ],
+      "right": [
+        1,
+        697
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2069
+      ],
+      "right": [
+        1,
+        688
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 5,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2069
+      ],
+      "right": [
+        1,
+        730
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2070
+      ],
+      "right": [
+        1,
+        730
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2077
+      ],
+      "right": [
+        1,
+        739
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2078
+      ],
+      "right": [
+        1,
+        697
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 5,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2078
+      ],
+      "right": [
+        1,
+        739
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2137
+      ],
+      "right": [
+        1,
+        730
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2137
+      ],
+      "right": [
+        1,
+        772
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2138
+      ],
+      "right": [
+        1,
+        730
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2138
+      ],
+      "right": [
+        1,
+        771
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2138
+      ],
+      "right": [
+        1,
+        772
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2138
+      ],
+      "right": [
+        1,
+        813
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2139
+      ],
+      "right": [
+        1,
+        813
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2144
+      ],
+      "right": [
+        1,
+        824
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2145
+      ],
+      "right": [
+        1,
+        739
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2145
+      ],
+      "right": [
+        1,
+        781
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2145
+      ],
+      "right": [
+        1,
+        782
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2145
+      ],
+      "right": [
+        1,
+        824
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2146
+      ],
+      "right": [
+        1,
+        739
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2146
+      ],
+      "right": [
+        1,
+        781
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2206
+      ],
+      "right": [
+        1,
+        813
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 5,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2207
+      ],
+      "right": [
+        1,
+        813
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2207
+      ],
+      "right": [
+        1,
+        855
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2208
+      ],
+      "right": [
+        1,
+        855
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2208
+      ],
+      "right": [
+        1,
+        896
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2208
+      ],
+      "right": [
+        1,
+        897
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2211
+      ],
+      "right": [
+        1,
+        866
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2211
+      ],
+      "right": [
+        1,
+        908
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2211
+      ],
+      "right": [
+        1,
+        909
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2212
+      ],
+      "right": [
+        1,
+        824
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2212
+      ],
+      "right": [
+        1,
+        866
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2213
+      ],
+      "right": [
+        1,
+        824
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 5,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        895
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        896
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 6,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        897
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        932
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        933
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        934
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        935
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        936
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        937
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2276
+      ],
+      "right": [
+        1,
+        938
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        924
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 8,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 9,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        925
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        926
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        927
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        928
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        929
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        930
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        931
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        932
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2277
+      ],
+      "right": [
+        1,
+        965
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        924
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        957
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        958
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        959
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        960
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        961
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        962
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        963
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 4,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        964
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2278
+      ],
+      "right": [
+        1,
+        965
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 1,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 2,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        908
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        909
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 4,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 6,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        910
+      ],
+      "certified": false,
+      "certified_override": false,
+      "curves": 0,
+      "arcs_kept": 0,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 0,
+      "failure": "intersection_curves returned an empty curve list"
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        951
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        952
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        953
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        954
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        955
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        956
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 10,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 10,
+      "failure": ""
+    },
+    {
+      "left": [
+        0,
+        2279
+      ],
+      "right": [
+        1,
+        957
+      ],
+      "certified": true,
+      "certified_override": true,
+      "curves": 1,
+      "arcs_kept": 2,
+      "ends_joined": 0,
+      "max_joined_distance_model": 0.0,
+      "residual_ends": 3,
+      "failure": ""
+    }
+  ],
+  "observations": [
+    "L1: 176/176 crossed faces converted exactly (0 conversion failures).",
+    "L2: 192 non-refused pairs tried; 156 returned at least one float curve; 36 returned none (all Unresolved, no Graph cells). 154 pairs carried a certified Graph override.",
+    "L3: with tau_in measured in model space, only 4 ends join (max join eta 7.351284e-2 model units); 811 ends are itemized residuals (face itemization far_end=774, no_curve=72, outside_domain=37).",
+    "L4: 156 float arrangements built with 0 DCEL refusals; each has one bounded DCEL face because the certified override arcs stay unjoined/floating in model space.",
+    "L5: production cover regular=4008, excluded=0, singular=0, tier=Complete; census certified=3832, snapped=0, float_decided=176, uncertified_measure=5.141239e4. All 3832 whole-face leaves remain Certified.",
+    "L6: R3 materializes 4008 fragments (3832 certified, 176 float-decided). R4 refuses with ClassificationParity on fragments 3758 and 3996; the verdict is quoted verbatim.",
+    "L7: two fresh-process runs per command and two command invocations agree bit-for-bit.",
+    "The 20 restored unresolved no-curve faces are FloatDecided (grade-census unit test), not Certified.",
+    "The 154 certified-override faces are FloatDecided whole-face leaves, not Certified, because their joined/floating arrangement does not account for every arc on the face boundary."
+  ],
+  "hypotheses": [
+    "The large residual count is the direct consequence of applying tau_in=0.1 as a model-space budget: the upstream mesh SSI leaves most curve endpoints inside the face (uv-neat but many model units from the boundary), so snapping them in uv would overstate precision.",
+    "The whole-face FloatDecided leaves for the 154 override faces are the conservative result of refusing to certify a face whose certified arc is unjoined; a future in-scope join (boundary intersection in model space) would recover the true multi-arc partition.",
+    "R4-R6 ClassificationParity on fragments 3758/3996 is the G-3 input; it is downstream of this packet and not diagnosed here."
+  ],
+  "controls": {
+    "positive": "trace-crossed exclusions 176 -> 0; cover tier Complete; R3 fragments=4008 for the whole tree.",
+    "negative_1_no_intersection": "boolean::float_cover::tests::no_intersection_yields_no_curve: disjoint/parallel unit patches return no float curve; no fabricated curve.",
+    "negative_2_far_end_residual": "boolean::float_cover::tests::an_end_farther_than_tau_in_is_a_residual: interior end farther than tau_in is a FarEnd residual, never joined.",
+    "negative_3_float_never_certified": "boolean::float_cover::tests::a_float_leaf_is_never_certified, a_tolerance_joined_vertex_is_float_decided, a_bridge_to_a_joined_vertex_is_float_decided, and boolean::contact::tests::an_unresolved_no_curve_face_is_restored_float_decided_never_certified are green."
+  },
+  "verification": {
+    "fmt": "rustfmt --check clean on contact.rs, float_cover.rs, face_arrangement.rs, nary.rs, boolean/mod.rs, transversal/mod.rs and the g2 test.",
+    "shapeops_boolean": "cargo test --profile quick -p truck-shapeops --lib boolean -> 189 passed, 0 failed (26 filtered).",
+    "g2_test": "cargo test --profile quick -p truck123d --test g2_mono_cut_graded_cover -- --nocapture run twice -> PASS (49.01s, 47.95s); each invocation also runs 2 fresh processes for L7.",
+    "check": "cargo check -p truck-shapeops -p truck123d --locked --profile quick -> OK; cargo check -p truck-shapeops -p truck123d --all-targets --locked --profile quick -j 1 with CARGO_INCREMENTAL=0 -> Finished OK in 31m44s (incremental writes had hit the full shared disk, so incremental was disabled for this check only).",
+    "all_targets_environmental": "The first all-targets attempts failed on unrelated build-infrastructure limits (parallel rustc OOM; serial incremental writes hit disk full with 3.9G free). The same all-targets check passed with CARGO_INCREMENTAL=0; no source diagnostic was involved."
+  }
+}

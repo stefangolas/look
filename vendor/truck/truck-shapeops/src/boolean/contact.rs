@@ -39,6 +39,7 @@
 //! uncertified leaf - so R3 can split the certified cells for real.
 
 use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, RefusalKind};
+use truck_epistemics::P2Grade;
 
 use super::arrangement::exclusion::{census_pair, Tt5CensusReport};
 use super::nary::carrier_bspline::PairExclusionSystem;
@@ -261,7 +262,7 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
                 .iter()
                 .any(|face| face.leaf == key.0 && face.face == key.1 && face.leaves.is_empty());
         if unresolved_no_curve {
-            match certify_cell(leaves, key.0, key.1 as usize) {
+            match certify_cell_float(leaves, key.0, key.1 as usize) {
                 CellVerdict::Regular(cell) => {
                     regular.push(cell);
                     continue;
@@ -397,6 +398,72 @@ enum CellVerdict {
 /// authored loop (identity-incident segments), and its interior regularity is
 /// certified through the face's carrier `eval`/`enclose`/`jet` over the cell.
 fn certify_cell(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> CellVerdict {
+    certify_cell_typed(leaves, leaf_index, face_index, None)
+}
+
+/// Certify one whole face whose only trace evidence is the float SSI: the
+/// geometry check is the same as [`certify_cell`], but the cell is minted
+/// `FloatDecided` with the authored face-loop measure. A face restored this way
+/// is never reported as certified.
+fn certify_cell_float(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> CellVerdict {
+    let measure = face_loop_measure(leaves, leaf_index, face_index);
+    certify_cell_typed(leaves, leaf_index, face_index, Some(measure))
+}
+
+/// The authored face-loop measure in model space: a fan triangulation of the
+/// loop vertices. It is a recorded, finite measure for a `FloatDecided` whole
+/// face, never a certified area claim.
+fn face_loop_measure(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> f64 {
+    let Some(leaf) = leaves.get(leaf_index) else {
+        return 0.0;
+    };
+    let Some(face) = leaf.boundary().faces().get(face_index) else {
+        return 0.0;
+    };
+    let loop_ = face.loop_();
+    if loop_.len() < 3 {
+        return 0.0;
+    }
+    let points: Vec<[f64; 3]> = loop_
+        .iter()
+        .filter_map(|index| leaf.boundary().vertices().get(*index).copied())
+        .collect();
+    if points.len() != loop_.len() {
+        return 0.0;
+    }
+    let origin = points[0];
+    let mut area = 0.0;
+    for index in 1..points.len() - 1 {
+        let a = [
+            points[index][0] - origin[0],
+            points[index][1] - origin[1],
+            points[index][2] - origin[2],
+        ];
+        let b = [
+            points[index + 1][0] - origin[0],
+            points[index + 1][1] - origin[1],
+            points[index + 1][2] - origin[2],
+        ];
+        let cross = [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ];
+        area += 0.5 * (cross[0].powi(2) + cross[1].powi(2) + cross[2].powi(2)).sqrt();
+    }
+    if area.is_finite() && area >= 0.0 {
+        area
+    } else {
+        0.0
+    }
+}
+
+fn certify_cell_typed(
+    leaves: &[LeafSolid],
+    leaf_index: usize,
+    face_index: usize,
+    float_measure: Option<f64>,
+) -> CellVerdict {
     let Some(leaf) = leaves.get(leaf_index) else {
         return CellVerdict::Excluded(cell_excluded(
             leaf_index,
@@ -534,17 +601,33 @@ fn certify_cell(leaves: &[LeafSolid], leaf_index: usize, face_index: usize) -> C
             segments.push(CellSegment::new(from, to, CellSegmentSource::FaceBoundary));
         }
     }
-    match RegularLeaf::certified_with_cell(
-        leaf_index,
-        face_index as u32,
-        0,
-        vertices,
-        loops,
-        ids,
-        chart,
-        CellSide::Minus,
-        segments,
-    ) {
+    let cell = match float_measure {
+        Some(measure) => RegularLeaf::graded_with_cell(
+            leaf_index,
+            face_index as u32,
+            0,
+            vertices,
+            loops,
+            ids,
+            chart,
+            CellSide::Minus,
+            segments,
+            P2Grade::FloatDecided,
+            measure,
+        ),
+        None => RegularLeaf::certified_with_cell(
+            leaf_index,
+            face_index as u32,
+            0,
+            vertices,
+            loops,
+            ids,
+            chart,
+            CellSide::Minus,
+            segments,
+        ),
+    };
+    match cell {
         Some(cell) => CellVerdict::Regular(cell),
         None => CellVerdict::Excluded(cell_excluded(
             leaf_index,
@@ -1416,6 +1499,55 @@ mod tests {
         );
         let rendered = cause.evidence().causes.join("\n");
         assert!(rendered.contains("disconnected"), "{rendered}");
+    }
+
+    #[test]
+    fn an_unresolved_no_curve_face_is_restored_float_decided_never_certified() {
+        let leaves = vec![
+            LeafSolid::from_boundary(0, box_boundary([0.0, 0.0, 0.0], false)),
+            LeafSolid::from_boundary(1, box_boundary([1.0, 0.0, 0.0], false)),
+        ];
+        let left = FaceRef::new(0, 3);
+        let right = FaceRef::new(1, 5);
+        let pair = FacePairContact::new(
+            left,
+            right,
+            PairOutcome::Unresolved(TraceFailure::new(
+                CARRIER_LINK,
+                "synthetic unresolved pair with no crossing curve",
+            )),
+        );
+        let incidence = vec![FaceIncidencePair::new(left, right)];
+        let excluded = vec![
+            ExcludedLeaf::new(0, 3, cell_trace_deferred(0, 3, 2)),
+            ExcludedLeaf::new(1, 5, cell_trace_deferred(1, 5, 2)),
+        ];
+        let cover = IntersectionCover::from_parts(
+            Vec::new(),
+            excluded,
+            incidence,
+            ExhaustivenessTier::Incomplete,
+        );
+        let contacts = Contacts::from_parts(vec![pair], cover);
+        let upgraded = upgrade_contacts(&leaves, &contacts);
+        let census = upgraded.cover().grade_census();
+        assert_eq!(
+            census.certified(),
+            0,
+            "a restored no-curve face is never reported as certified"
+        );
+        assert!(
+            census.float_decided() >= 2,
+            "both restored faces carry a FloatDecided grade: {census:?}"
+        );
+        assert!(
+            upgraded
+                .cover()
+                .regular()
+                .iter()
+                .all(|cell| !matches!(cell.grade(), P2Grade::Certified)),
+            "no restored face is certified"
+        );
     }
 
     #[test]
