@@ -22,6 +22,8 @@ Status: `measured` = the map has the field; `booked` = a GM packet owes it.
 | P7 | parameterization orientation inconsistent between neighbouring faces | G-2C (lead hypothesis for the loop-backs) | `edge.orientation_agrees` (shared edge traversed opposite ways by its two faces; parameter normal vs outward normal sign per face) | booked (GM-1) |
 | P8 | degenerate / near-singular patches (collapsed edge, zero-area corner) | (latent) | `face.min_jacobian`, `face.collapsed_edges` | booked (GM-1) |
 
+| P9 | feature size and near-miss gaps comparable to `tau_in` (smallest edge / face / wall; smallest gap between non-touching surfaces, each / `tau_in`) | (latent; decides whether graded float merges are safe) | `scale.min_edge`, `scale.min_face_area`, `scale.min_wall`, `scale.near_miss_gaps` histogram in units of `tau_in` | booked (GM-2) |
+
 ## Tree and operands
 
 | # | pattern | bit us in | measurement | status |
@@ -38,6 +40,8 @@ Status: `measured` = the map has the field; `booked` = a GM packet owes it.
 | C3 | coincident or overlapping faces between operands | RZ-60, RZ-72 | `pair.coincidence_candidates` (sampled two-sided distance below tau_in over area) | booked (GM-1) |
 | C4 | edge-edge corner coincidences (degree-3 seeds) | G-2D (4 itemized) | `seed.degree` histogram with identities | measured (G-2D L2) |
 | C5 | broadphase misses | RZ-63 | `seed.broadphase_misses` | measured (G-2D L2) |
+
+| C6 | an independent reference for the whole result (expected volume, Euler characteristic) | (none: the pipeline has no outside check of its answer) | `reference.volume`, `reference.euler` from a pipeline-independent method (mesh Boolean / voxel volume) | booked (GM-2) |
 
 ## Stage hand-offs
 

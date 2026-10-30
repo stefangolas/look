@@ -837,7 +837,44 @@ periodic nets, trimmed compositions) were met serially over eight packets.
 5. **The survey is re-run at each stage boundary** the row crosses, adding
    that stage's output population (e.g. R3 fragments before R4 work).
 
-### 17.3 Status
+### 17.3 What to measure: derived, not guessed
+
+The survey's field list is derived from three sources, in this order. A
+field that none of them asks for is optional; a requirement of any of them
+with no field is a gap in the survey.
+
+1. **The hypotheses of every theorem the stage relies on.** Each
+   hypothesis is a measurable property of the input (V2 Cor. 6.3 needs
+   transversality -> the angle between normals along every curve; Thm 9.1
+   needs a normal-cone separation -> the loop-free test per pair; the
+   ray-parity membership of R4 needs seeds away from boundaries -> seed
+   distances).
+2. **The invariants the representation assumes** (§3): what the data
+   structures take for granted (trims lie on their surfaces, a shared edge
+   is one curve, loops are oriented outward, nets are well-formed).
+3. **The acceptance predicate of the next stage** (§5): run on the current
+   real output (R3 cover completeness, R4 parity, R6 closure and manifold).
+
+Applied to this program, the core list, in priority order (each item
+names the failure it predicts):
+
+| # | property | why it decides things | stalled us in |
+|---|---|---|---|
+| 1 | **representation consistency**: trim vs surface corner gap; each shared edge evaluated from both faces (side gap); parameter normal vs outward orientation; net well-formedness (periodic closure, degree/knots) | every later stage reads the faces through these; an inconsistency corrupts every instrument built on top | G-2..G-2C (transposed trims), RZ-48 |
+| 2 | **scale ratios against the tolerance**: smallest edge, smallest face, thinnest wall, and smallest gap between NON-touching surfaces, each divided by `tau_in` | graded float decisions are only safe when features and near-misses are well separated from `tau_in`; a near-miss gap below a few `tau_in` is where snapping merges things that are apart | not yet measured (latent) |
+| 3 | **transversality margin**: angle between surface normals along every intersection curve; near-coincident area | separates the generic regime (trace) from the tangent/coincident regime (TAN-SNAP, G-5) | G-2 (shallow-angle SSI breaks), RZ-60/72 |
+| 4 | **degenerate incidences**: curve endpoints at vertices, edge-on-face, edge-edge crossings (seed degree != 2), curves hugging a trim edge | the non-generic cases every arrangement and classifier must special-case | RZ-75, G-2D's 4 degree-3 seeds |
+| 5 | **representation classes**: face kind histogram (plane quad, triangle, n-gon, net, netless spline, periodic, trimmed composite) per row | names every carrier the stages must serve | RZ-67..70, G-4/C-25 |
+| 6 | **operand validity**: closed, manifold, Euler characteristic, signed volume, duplicate leaves in the tree | the Boolean's precondition; duplicates are a coincident-whole-leaf case | RZ-59/61/74 |
+| 7 | **enclosure soundness**: bounding box vs control-net hull | broadphase completeness | RZ-63/66 |
+| 8 | **an independent reference for the outcome**: the result's expected volume and Euler characteristic from a pipeline-independent method (e.g. a mesh-level Boolean or voxel volume of the same tree) | the only check that the WHOLE pipeline's answer is right, not just each stage's invariant | not yet measured |
+| 9 | **per stage boundary**: the output population's signatures (crossed-face arcs and endpoint edges; fragment bounding cells authored-edge vs arc; piece area and aspect ratio) | the next stage's population | RZ-56 (read through charts), G-2D -> R4 |
+
+Other build specs derive their own list the same way (a tessellation spec:
+trim-loop edge signatures, periodic seams, poles; the parsimony spec:
+behaviour baselines rather than geometry).
+
+### 17.4 Status
 
 GM-1 (the f1/monocoque cut, including the R4 hand-off) dispatched
 2026-10-30. GM-2 (all production rows, first coverage matrix) booked.
