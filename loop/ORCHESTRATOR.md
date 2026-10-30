@@ -168,6 +168,12 @@ in, never that a new case exists.
    empty cells are out of scope by name; a populated cell no stage handles
    is a named gap. A new line of attack opens with its population's
    signature histogram.
+9. **Every build spec opens with a geometry survey.** A new or amended
+   build spec carries a "survey the geometry first" section (model:
+   `docs/CSG_REALIZATION_BUILD_SPEC.md` §17) naming the constitutive
+   measurements of its input — taken directly from the geometry's
+   definition, not through the stages being built — and the first packet
+   of its line is that survey (GM-n), before any construction packet.
 
 ## The current program
 

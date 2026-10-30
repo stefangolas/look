@@ -3,6 +3,10 @@
 *Amended 2026-10-27: **§16 Graded realization** (owner decision) —
 certification is reported as coverage, not a gate on construction.*
 
+*Amended 2026-10-30: **§17 Survey the geometry first** (owner decision) — every
+row and every new stage starts from a constitutive measurement of its input
+geometry, independent of the pipeline, before any construction packet.*
+
 *Drafted 2026-10-14 at HEAD `1ffd247c` (integration/kernel-bg). Status:
 **PROPOSED — needs the owner decisions in §12 before any packet dispatches.**
 Machine-readable map: `loop/assembly/realize.yaml` (all links `planned`).
@@ -18,6 +22,10 @@ no session memory. §1 defines every codebase term used afterwards.*
 
 ## 0. How to use this document
 
+- **First, read §17 and the row's geometry map** (`loop/geomap/<row>.json`).
+  No packet is authored against a row or stage whose geometry has not been
+  surveyed; the theorem a packet quotes is checked against what the survey
+  says the input actually is.
 - **Packet authors** copy a packet block from §10 into `loop/packets/<ID>.md`,
   add the five ORCHESTRATOR sections for row-targeted packets, and quote the
   theorem (§4) and checker (§5) the packet implements. A packet that cannot
@@ -788,3 +796,49 @@ only, never production; the legacy two-shell `boolean/split.rs` +
 the n-ary path; consult PZ-74's 16 E4-trap rows before reviving any dark
 module. The tolerance stitcher (`stitch_solid_spec`) cannot build the real
 mono lofts (G-0).
+
+## 17. Amendment 2026-10-30 — Survey the geometry first (owner decision)
+
+### 17.1 Why
+
+Review of the packets 2026-10-16..10-30
+(`loop/REVIEW_2026-10-30_SIGNATURE_CENSUS.md`, `loop/GEOMETRY_PATTERNS.md`):
+the theorems in §4 and in the V2 theory held throughout. The program lost
+time because it learned what the input geometry was one packet at a time,
+and because its instruments read the geometry through the pipeline's own
+representation (refusal labels, certificate charts), so they inherited the
+pipeline's assumptions and its bugs. Examples: RZ-56 read the certificate's
+8–579 chart segments per crossed face as curve complexity, while the cut is
+about two edge-to-edge arcs per face, loop-free and transversal (G-2D);
+trims transposed against their surfaces (edge-side gap ~1e2) sat under
+three packets; face representations (triangles, n-gons, netless and
+periodic nets, trimmed compositions) were met serially over eight packets.
+
+### 17.2 The rule
+
+1. **Constitutive survey before construction.** For each production row,
+   before any construction packet on it, a measurement-only packet (GM-n)
+   surveys the input geometry directly from its definition — the recorded
+   surfaces, trims, edges and tree — using code that does not go through the
+   stage being built. Output: `loop/geomap/<row>.json`, with every field in
+   `loop/GEOMETRY_PATTERNS.md`.
+2. **Signatures over populations.** The survey classifies every face,
+   shared edge, operand pair and (once R3 runs) fragment by a symbolic
+   signature (face: representation | trim | net | orientation; crossed face:
+   arcs and their endpoint edges | loops; pair: contact type; fragment:
+   bounding cells authored-edge / arc), histogrammed over the whole
+   population across all production rows. Never one exemplar pair.
+3. **Coverage matrix.** STATE keeps signature cell x stage -> status. Each
+   stage's design in this spec names the cells it handles; a populated cell
+   no stage handles is a named gap, not a surprise.
+4. **Theorem hypotheses are checked against the survey.** Each theorem in
+   §4 / V2 used by a packet lists its hypotheses; each is bound to a survey
+   field (ORCHESTRATOR, "measure the possibility space first", rule 2).
+5. **The survey is re-run at each stage boundary** the row crosses, adding
+   that stage's output population (e.g. R3 fragments before R4 work).
+
+### 17.3 Status
+
+GM-1 (the f1/monocoque cut, including the R4 hand-off) dispatched
+2026-10-30. GM-2 (all production rows, first coverage matrix) booked.
+
