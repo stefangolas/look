@@ -388,6 +388,10 @@ the tripwire trips: stall review for the owner before any further dispatch.
   slot's code (G-2's 21:13 truck-shapeops rlib had none of G-2's code; G-6
   was building beside it). Dispatch a second code packet only with a
   disjoint crate set, or after per-slot target dirs (~5 GB each).
+- `dispatch_ready.py --help` is NOT help: unknown flags are ignored and it
+  dispatches for real (2026-10-30: launched G-6 beside G-2B). Use
+  `--dry-run` only. Hold a packet you do not want started by setting it
+  BLOCKED in PACKETS.jsonl.
 - The full `cargo test -p truck123d --lib` takes ~72 min (non-ignored
   real-mono tests). Never put it in a worker's done-when; run it at merge.
 - cargoq timeout path used to block forever on `communicate()` after the
