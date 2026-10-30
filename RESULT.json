@@ -3,7 +3,7 @@
   "base": "integration/kernel-bg at 75771681 (after c643ec50)",
   "profile": "quick",
   "tau_in": 0.1,
-  "commit": "pending",
+  "commit": "66f49209 (code+RESULT); this RESULT update follows",
   "outcome_table_row": "row 1 (R3 -> R4) with one itemized caveat: excluded=0 and R3 emits Fragments (4152), so the row moves R3 -> R4 and the next packet is G-3; 154/158 boundary seeds have degree 2 and the four degree-3 seeds are itemized as non-generic coincident edge-edge corner points, not tangencies. The refusal is the R4 classification-parity refusal, quoted verbatim in L6.",
   "L0_baseline": {
     "source": "fresh g2 run on the unmodified base before any edit",
