@@ -316,7 +316,7 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity at R3 (91 crossed faces excluded; 179 dangling ends, cross-pair continuation; 67 split, 18 restored FloatDecided) | ~2026-10-21 (RZ-47) | G-1, G-2, G-2B landed (row delta none each). **TRIPWIRE TRIPPED 2026-10-30: loop/STALL_REVIEW_2026-10-30.md awaits the owner.** Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
+| f1/monocoque | skin - cavity at R3 (91 crossed faces excluded; 179 dangling ends, cross-pair continuation; 67 split, 18 restored FloatDecided) | ~2026-10-21 (RZ-47) | G-1, G-2, G-2B landed (row delta none each). Tripwire tripped 2026-10-30; owner chose option A (loop/STALL_REVIEW_2026-10-30.md); re-armed at 2 packets. Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
@@ -349,7 +349,7 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-1 | grade plumbing; R3 accepts a graded cover; p0's band FloatDecided | DONE (merge 94c1c042; C-26..C-28): Stage 0 = 176 trace-crossed exclusions on the cut; p0 certified=2 float_decided=968; row delta none |
 | G-2 | production float cover: exact patch->NURBS, upstream SSI curves, model-space joins, cross-pair chaining, float face arrangement | DONE partial (merge 93de0208; C-29, C-30, H-15; 3 attempts): 2 faces split, 18 restored, 156 excluded on 827 interior dangling ends = SSI fragmentation; row delta none |
 | G-2B | march the exact intersection from each dangling end (OCCT walking); the mesh SSI only seeds | DONE partial (merge 39c55e3c; C-31, C-32, H-16): 1021 ends marched, 0 Singular; dangling -> 179; split 67; excluded 91; row delta none |
-| G-2C | march across the partner's trim edge onto the neighbour pair (H-16) + arc dedup / leaf-size report | proposed in the stall review; NOT authored until the owner answers |
+| G-2C | march across the partner's trim edge onto the neighbour pair (H-16) + arc dedup / leaf-size report | READY -> dispatched 2026-10-30 (owner chose option A); re-armed tripwire |
 | G-3 | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
 | G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
 | G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | after G-3 |
@@ -357,9 +357,8 @@ the tripwire trips: stall review for the owner before any further dispatch.
 
 ## NEXT (in order)
 
-1. **STOP: stall review `loop/STALL_REVIEW_2026-10-30.md` awaits the owner**
-   (recommendation A: G-2C then G-3, tripwire re-armed at 2 packets). No G
-   dispatch until answered.
+1. G-2C running (owner chose option A of the stall review). Adjudicate; if
+   the cut passes R3 -> G-3. If not -> stop for the owner (re-armed tripwire).
 2. G-6 (BLOCKED, WIP in loop/slots/10/abandoned-20261030-090511.patch): not
    on the critical path; can run after the owner answers, alone.
 

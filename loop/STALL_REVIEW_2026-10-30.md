@@ -82,3 +82,9 @@ gap, stop again.
 ## Owner decision needed
 
 Continue with A (G-2C, then G-3), or choose B/C.
+
+## Owner answer (2026-10-30)
+
+"Yeah whatever you think is best" -> option A. G-2C authored and dispatched;
+tripwire re-armed at 2 packets (G-2C must pass R3; G-3 must reach a render or
+a named R4-R6 gap).
