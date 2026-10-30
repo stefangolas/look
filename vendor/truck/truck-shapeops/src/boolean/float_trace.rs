@@ -1728,6 +1728,77 @@ mod tests {
         ))
     }
 
+    fn cylinder_leaf(sides: usize, radius: f64, z0: f64, z1: f64) -> LeafSolid {
+        let mut vertices = Vec::with_capacity(2 * sides);
+        for z in [z0, z1] {
+            for index in 0..sides {
+                let theta = index as f64 * std::f64::consts::TAU / sides as f64;
+                vertices.push([radius * theta.cos(), radius * theta.sin(), z]);
+            }
+        }
+        let mut faces: Vec<(Vec<usize>, Vec<CarrierClass>)> = Vec::new();
+        // Bottom cap (reversed) and top cap.
+        let bottom: Vec<usize> = (0..sides).rev().collect();
+        let top: Vec<usize> = (sides..2 * sides).collect();
+        faces.push((bottom, vec![CarrierClass::Line; sides]));
+        faces.push((top, vec![CarrierClass::Line; sides]));
+        for index in 0..sides {
+            let next = (index + 1) % sides;
+            faces.push((
+                vec![index, next, sides + next, sides + index],
+                vec![CarrierClass::Line; 4],
+            ));
+        }
+        LeafSolid::from_boundary(
+            0,
+            LeafBoundary::from_parts(vertices, faces)
+                .expect("the synthetic polygonal cylinder is closed and oriented"),
+        )
+    }
+
+    #[test]
+    fn a_cylinder_passes_a_shared_edge_at_one_seed_of_degree_two() {
+        let cylinder = cylinder_leaf(32, 1.0, -1.0, 1.0);
+        // The box corner edge y = 0.5, z = 0 crosses the cylinder at x ~ 0.866;
+        // it is shared by the two adjacent planar faces y = 0.5 and z = 0.
+        let box_leaf = box_leaf([0.0, 0.5, 0.0], [10.0, 10.0, 1.0]);
+        let leaves = [cylinder, box_leaf];
+        let pairs = vec![synthetic_pair(FaceRef::new(0, 0), FaceRef::new(1, 0))];
+        let outcome = trace_operands(&leaves, &pairs, &all_crossed(&leaves));
+        let shared: Vec<&EdgeFaceSeed> = outcome
+            .seeds
+            .iter()
+            .filter(|seed| {
+                seed.id.edge_leaf == 1
+                    && (seed.model[1] - 0.5).abs() <= 1.0e-9
+                    && seed.model[2].abs() <= 1.0e-9
+                    && (0.5..1.0).contains(&seed.model[0])
+            })
+            .collect();
+        assert_eq!(
+            shared.len(),
+            1,
+            "the curve passes the shared box edge at exactly one edge–face point"
+        );
+        let key = format!(
+            "({},{},{},{},{},{})",
+            shared[0].id.edge_leaf,
+            shared[0].id.edge_lo,
+            shared[0].id.edge_hi,
+            shared[0].id.other_leaf,
+            shared[0].id.other_face,
+            shared[0].id.root
+        );
+        assert!(
+            !outcome
+                .report
+                .degree_items
+                .iter()
+                .any(|item| item.contains(&key)),
+            "the shared-edge seed has degree 2: {key}"
+        );
+    }
+
     #[test]
     fn a_closed_loop_inside_the_trim_is_found_by_interior_seeds() {
         let bowl = bowl_surface();

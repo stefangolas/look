@@ -3,7 +3,7 @@
   "base": "integration/kernel-bg at 75771681 (after c643ec50)",
   "profile": "quick",
   "tau_in": 0.1,
-  "commit": "66f49209 (code+RESULT); this RESULT update follows",
+  "commit": "66f49209 plus the G-2D cylinder-control follow-up commit (see packet/G-2D log)",
   "outcome_table_row": "row 1 (R3 -> R4) with one itemized caveat: excluded=0 and R3 emits Fragments (4152), so the row moves R3 -> R4 and the next packet is G-3; 154/158 boundary seeds have degree 2 and the four degree-3 seeds are itemized as non-generic coincident edge-edge corner points, not tangencies. The refusal is the R4 classification-parity refusal, quoted verbatim in L6.",
   "L0_baseline": {
     "source": "fresh g2 run on the unmodified base before any edit",
@@ -40,7 +40,7 @@
   },
   "L1_controls": {
     "plane_through_box": "PASS boolean::float_trace::tests::a_plane_through_a_box_has_two_edge_face_points_per_crossed_face: 4 seeds at the four cube-edge midpoints within 1e-9, every seed degree 2, 4 pair arcs forming the one closed square, 0 unmatched exits.",
-    "shared_edge_degree_two": "PASS in the same control: every one of the four seeds lies on an edge shared by two authored faces and has degree 2; the arcs are met by seed identity, not by a proximity join.",
+    "shared_edge_degree_two": "PASS boolean::float_trace::tests::a_cylinder_passes_a_shared_edge_at_one_seed_of_degree_two: a 32-sided polygonal cylinder through the two adjacent planar faces y=0.5 and z=0 of a box crosses their shared edge at exactly one edge–face point, and that seed has degree 2. The box/plane control also has every seed on a shared edge with degree 2; the arcs are met by seed identity, not by a proximity join.",
     "interior_loop": "PASS boolean::float_trace::tests::a_closed_loop_inside_the_trim_is_found_by_interior_seeds: loop_free fails on the dome/plane pair, interior_seeds finds an interior start, and the march closes on itself (ClosedLoop) with every point on both surfaces within 1e-9.",
     "negative_no_certified_leaf": "PASS: the production run reports float cover certified_leaves=0; existing boolean::float_cover::tests::a_float_leaf_is_never_certified also passes. The 3832 certified leaves are the untouched whole-face base cells, not this path.",
     "negative_open_sheet": "Not mintable as a LeafSolid: LeafBoundary::from_parts rejects an open sheet by its incidence audit, so the degree-1 open-sheet fixture cannot be constructed through the production type. The typed degree report is live; in the real cut the only non-2 seeds are four degree-3 edge-edge corner coincidences, itemized in L2."
@@ -153,7 +153,7 @@
   ],
   "verification": {
     "cargo_check": "cargo check --locked -j 1 -p truck-shapeops -p truck123d --all-targets: PASS (after retrying with one job; the first parallel attempt died on the host paging file, not on a diagnostic)",
-    "shapeops_boolean_tests": "cargo test --locked -j 1 -p truck-shapeops --lib boolean: 197 passed, 0 failed",
+    "shapeops_boolean_tests": "cargo test --locked -j 1 -p truck-shapeops --lib boolean: 198 passed, 0 failed",
     "g2_test": "cargo test --profile quick -p truck123d --test g2_mono_cut_graded_cover: passed twice",
     "rustfmt": "rustfmt --edition 2021 --check on the three changed Rust files: clean",
     "write_scope": "no file outside write_allow was changed; two files accidentally touched by an earlier formatting command were reverted before commit"
