@@ -364,10 +364,8 @@ the tripwire trips: stall review for the owner before any further dispatch.
    inside its own sub-loop (R4-a, 288 fragments - wrong-solid risk); (c) one
    shared topological edge per intersection arc across the two sides (S3,
    for R6); named input hypotheses: 6 near-trim arcs, the 123-126 gap
-   outliers, 110 orientation-inconsistent edges. Was: GM-1 running. Then G-3, authored with a Formal model
-   whose hypotheses are bound to the map: R4 parity on the 4152 fragments
-   (first refusal 3836/3922), R5/R6 -> solid, render. Predicted R6
-   obligation (S3): one shared model curve per intersection arc.
+   outliers, 110 orientation-inconsistent edges. Formal model bound to the
+   map; then R5/R6 -> solid, render.
 2. NEW STANDING RULES (2026-10-30, owner): ORCHESTRATOR "Directive: measure
    the possibility space first"; register `loop/GEOMETRY_PATTERNS.md`;
    lint FORMAL_MODEL (FAIL on new design/mechanical packets, WARN on
