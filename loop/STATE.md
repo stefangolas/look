@@ -133,6 +133,20 @@ C-28  ⊢ no graded constructor can mint a Certified leaf, exclusion or
        fragment: RegularLeaf::graded_with_cell, ExcludedLeaf::graded and
        Fragment::graded all refuse a Certified grade
        Proven  R[vendor/truck/truck-shapeops/src/boolean/select.rs @ 94c1c042]
+C-29  ⊢ on the real cut production R2 + the float cover gives
+       regular=3854 excluded=156 singular=0 tier=Incomplete, grades
+       certified=3832 snapped=0 float_decided=22 (2 crossed faces split into
+       4 FloatDecided leaves; 18 unresolved no-curve faces restored whole-face
+       FloatDecided); the 156 exclusions carry the typed witness "float
+       arrangement incomplete: n dangling ends"; R3 refuses itemized;
+       determinism 2x
+       Proven  M[loop/results/G-2.json L5_cover; cargo test -p truck123d --test g2_mono_cut_graded_cover; 0c7563bb]
+C-30  ⊢ of the float arcs' dangling ends on the 176 crossed faces,
+       before/after cross-pair chaining within tau_in=0.1 model units:
+       partner-boundary 8/0, adjacent-arc 875/0, own-trim-far 194/194,
+       interior 827/827 (interior ends up to 28.4 units from any boundary
+       or arc)
+       Proven  M[loop/results/G-2.json; cargo test -p truck123d --test g2_mono_cut_graded_cover; 0c7563bb]
 ```
 
 **Refuted (Disproven)** — reopening conditions stated
@@ -225,6 +239,13 @@ H-14  ? R4-R6's refusal on p0-only fragments ("the kept fragments do not form
        full cut: a two-face subset cannot close
        Inconclusive(subset input); falsifier: G-2/G-3 - R4-R6 on the WHOLE
        cut's fragments
+H-15  ? the 827 interior ends are breaks in the upstream mesh-interference
+       SSI polylines (mesh pairs failing to cross near shallow-angle
+       contact), not ends of the true intersection; marching the exact
+       intersection from each end (Newton on both surfaces) reaches a face
+       boundary or another arc
+       Inconclusive(no march run); falsifier: G-2B - interior ends after
+       marching, and where the marches stop
 ```
 
 **Decisions**
@@ -277,7 +298,7 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity at R3 (incomplete_cover: 174 ungraded crossed faces; p0 graded) | ~2026-10-21 (RZ-47) | G-1 landed (row delta none); G-2 next. Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
+| f1/monocoque | skin - cavity at R3 (156 crossed faces excluded: 'float arrangement incomplete', 827 interior dangling SSI ends; 2 split, 18 restored FloatDecided) | ~2026-10-21 (RZ-47) | G-1, G-2 landed (row delta none each); G-2B next. Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
@@ -300,31 +321,29 @@ when G-3 lands or 2026-10-31, whichever is first.
 ## CURRENT LINE: the G packets (CSG spec §16.3)
 
 Budget: mono's cut renders within 4 packets (G-1..G-3 + one amendment). Spent:
-1 (G-1).
+2 packets + 2 amendments (G-1; G-2 x3). Landed without a row move: G-4,
+G-1, G-2 = 3 of the tripwire's 4. If G-2B does not take the cut past R3,
+the tripwire trips: stall review for the owner before any further dispatch.
 
 | id | what | status |
 |---|---|---|
 | G-0 | probe: truck's tolerance Boolean on the mono leaves | DONE in-session (3787bb5f): the stitcher refuses both operands; no off-the-shelf float fallback, G-2 builds from the realize path's own chains |
 | G-1 | grade plumbing; R3 accepts a graded cover; p0's band FloatDecided | DONE (merge 94c1c042; C-26..C-28): Stage 0 = 176 trace-crossed exclusions on the cut; p0 certified=2 float_decided=968; row delta none |
-| G-2 | production R2 emits a graded cover for all 176 crossed faces (float curves via `transversal::intersection_curves`, certified pieces override); R3 Fragments for the whole cut | READY, needs G-1; disjoint from G-6 |
+| G-2 | production float cover: exact patch->NURBS, upstream SSI curves, model-space joins, cross-pair chaining, float face arrangement | DONE partial (merge 93de0208; C-29, C-30, H-15; 3 attempts): 2 faces split, 18 restored, 156 excluded on 827 interior dangling ends = SSI fragmentation; row delta none |
+| G-2B | march the exact intersection from each dangling end (OCCT walking); the mesh SSI only seeds | to author |
 | G-3 | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
 | G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
 | G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | after G-3 |
-| G-6 | mixed line/spline loft leaves carry exact face nets (13 bodies) | READY, needs G-1 (shares loft.rs); diagnose-first (H-13) |
+| G-6 | mixed line/spline loft leaves carry exact face nets (13 bodies) | attempt 1 WIP in slot 10 (+67 loft.rs, uncommitted; worker stopped 2026-10-29); verify alone after G-2B dispatch is settled (one code packet at a time) |
 
 ## NEXT (in order)
 
-1. Dispatch G-2 and G-6 in parallel (disjoint write sets) once G-1's
-   merged-HEAD checks are green.
-2. Adjudicate each (row-delta line required).
-3. (done: G-2 authored) from G-1's Stage 0 table (which excluded leaves the real tree
-   carries beyond p0) ON the reuse map, CSG spec §16.4: float curves from the
-   upstream `transversal::intersection_curves` (needs an exact RationalPatch ->
-   NURBS conversion + a pub(crate) line), certified chain pieces override,
-   lift through TT-6/TT-6B's DCEL -> RegularLeaf path.
-4. G-3; then re-run G-4's probe set after G-6 (the fuses + the n-ary fuse).
-5. Optional: a dispatch-side tripwire check (~50 lines, offered to the
-   owner).
+1. Author + dispatch G-2B (march from dangling ends; write set float_cover.rs
+   + its test). One code packet at a time (TRAPS).
+2. G-6: commit slot 10's WIP, verify alone (it shares truck123d), land.
+3. If G-2B takes the cut past R3: G-3 (R4-R6 -> solid, P1, render). If not:
+   STALL REVIEW for the owner (tripwire 4/4) before any further dispatch.
+4. Re-run G-4's probe set after G-6 (the fuses + the n-ary fuse).
 
 ## OPEN OWNER DECISIONS
 
