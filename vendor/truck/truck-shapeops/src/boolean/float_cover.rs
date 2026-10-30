@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use truck_base::cgmath64::{Point3, Vector4};
+use truck_base::cgmath64::{InnerSpace, Point3, Vector4};
 use truck_epistemics::{P2Grade, Policy};
 use truck_geometry::prelude::{
     BSplineSurface, BoundedCurve, BoundedSurface, KnotVec, NurbsSurface, ParametricCurve,
@@ -30,6 +30,7 @@ use crate::transversal::intersection_curve::{
     intersection_curves, IntersectionCurveWithParameters,
 };
 
+use super::float_march::{march_intersection, MarchOutcome, MarchStop};
 use super::nary::{
     CertifiedTraceChain, ChainCell, FacePairContact, FaceRef, IntersectionCover, LeafSolid,
     PairOutcome, RegularLeaf, TraceFailure, CARRIER_LINK,
@@ -68,6 +69,8 @@ pub enum FloatResidualKind {
     NoFaces,
     /// No float curve reached the face (for example a certified-only pair).
     NoArcs,
+    /// The exact marcher stopped without resolving a dangling end.
+    March,
 }
 
 impl FloatResidualKind {
@@ -84,6 +87,7 @@ impl FloatResidualKind {
             FloatResidualKind::Arrangement => "arrangement",
             FloatResidualKind::NoFaces => "no_faces",
             FloatResidualKind::NoArcs => "no_arcs",
+            FloatResidualKind::March => "march",
         }
     }
 }
@@ -190,6 +194,25 @@ pub struct FloatCoverReport {
     pub dangling_before: [usize; 4],
     /// Dangling ends after chaining, by class `[a, b, c, d]`.
     pub dangling_after: [usize; 4],
+    /// Dangling ends entering the exact march, by class `[a, b, c, d]`
+    /// (the G-2 chaining baseline).
+    pub dangling_before_march: [usize; 4],
+    /// Dangling ends after marching and re-chaining, by class `[a, b, c, d]`.
+    pub dangling_after_march: [usize; 4],
+    /// Dangling ends the exact marcher was started from (class c or d).
+    pub march_ends: usize,
+    /// The march outcome count per [`MarchStop`] label.
+    pub march_outcomes: BTreeMap<&'static str, usize>,
+    /// The largest Newton residual over all marched points, model units.
+    pub march_max_eta: f64,
+    /// The longest marched model-space arc.
+    pub march_max_length: f64,
+    /// The total accepted march steps.
+    pub march_total_steps: usize,
+    /// The largest accepted march step count.
+    pub march_max_steps: usize,
+    /// Arcs extended by the exact marcher.
+    pub march_arcs: usize,
     /// Crossed faces excluded because a dangling end remained.
     pub faces_excluded_dangling: usize,
     /// Crossed faces split into more than one bounded DCEL face.
@@ -209,6 +232,12 @@ impl FloatCoverReport {
             .map(|(label, count)| format!("{label}={count}"))
             .collect::<Vec<_>>()
             .join(",");
+        let marches = self
+            .march_outcomes
+            .iter()
+            .map(|(label, count)| format!("{label}={count}"))
+            .collect::<Vec<_>>()
+            .join(",");
         format!(
             "G-2 float cover: tau_in={:.6e} faces={} converted={} conversion_failures={} \
              pairs_tried={} pairs_with_curves={} pairs_no_curve={} certified_override_pairs={} \
@@ -216,6 +245,10 @@ impl FloatCoverReport {
              arrangements={} arrangement_failures={} dcel_faces={} covered_faces={} failed_faces={} \
              faces_split={} faces_excluded_dangling={} dangling_before=[a={},b={},c={},d={}] \
              dangling_after=[a={},b={},c={},d={}] \
+             dangling_before_march=[a={},b={},c={},d={}] \
+             dangling_after_march=[a={},b={},c={},d={}] \
+             march_ends={} march_outcomes=[{}] march_max_eta={:.6e} \
+             march_max_length={:.6e} march_steps_total={} march_steps_max={} march_arcs={} \
              max_owntrimfar={:.6e} max_interior={:.6e} \
              leaves={} certified_leaves={} float_decided_leaves={}",
             self.tau_in,
@@ -246,6 +279,21 @@ impl FloatCoverReport {
             self.dangling_after[1],
             self.dangling_after[2],
             self.dangling_after[3],
+            self.dangling_before_march[0],
+            self.dangling_before_march[1],
+            self.dangling_before_march[2],
+            self.dangling_before_march[3],
+            self.dangling_after_march[0],
+            self.dangling_after_march[1],
+            self.dangling_after_march[2],
+            self.dangling_after_march[3],
+            self.march_ends,
+            marches,
+            self.march_max_eta,
+            self.march_max_length,
+            self.march_total_steps,
+            self.march_max_steps,
+            self.march_arcs,
             self.max_owntrimfar_distance,
             self.max_interior_distance,
             self.leaves,
@@ -1089,6 +1137,16 @@ fn empty_copy(empty: &EndpointClass) -> EndpointClass {
     }
 }
 
+/// One unjoined arc end after chaining, with its post-chain class. The exact
+/// marcher starts only from the own-trim-far (c) and interior (d) classes.
+#[derive(Clone, Copy, Debug)]
+struct ChainDanglingEnd {
+    arc: usize,
+    end: usize,
+    uv: [f64; 2],
+    class: DanglingClass,
+}
+
 /// The result of chaining all raw arcs of one face.
 struct ChainOutcome {
     arcs: Vec<ArcDraft>,
@@ -1101,6 +1159,10 @@ struct ChainOutcome {
     max_joined: f64,
     max_owntrimfar: f64,
     max_interior: f64,
+    /// The chained point lists, one per raw arc (including join moves).
+    points: Vec<UvPolyline>,
+    /// Every end still unjoined after chaining.
+    dangling: Vec<ChainDanglingEnd>,
 }
 
 /// Chains all pair arcs of one face (amendment 2): ends within tau_in of the
@@ -1249,17 +1311,24 @@ fn chain_face_arcs(
     let mut after = DanglingCounts::default();
     let mut max_owntrimfar = 0.0_f64;
     let mut max_interior = 0.0_f64;
+    let mut dangling_ends = Vec::new();
     for (slot, class) in slots.iter().zip(after_classes.iter()) {
         if joined[slot.arc][slot.end] {
             continue;
         }
-        let dangling = class.class.unwrap_or(DanglingClass::Interior);
-        after.add(dangling);
+        let dangling_class = class.class.unwrap_or(DanglingClass::Interior);
+        after.add(dangling_class);
+        dangling_ends.push(ChainDanglingEnd {
+            arc: slot.arc,
+            end: slot.end,
+            uv: slot.uv,
+            class: dangling_class,
+        });
         let distance = class
             .own_distance
             .or(class.partner_distance)
             .or(class.other_distance);
-        match dangling {
+        match dangling_class {
             DanglingClass::OwnTrimFar => {
                 max_owntrimfar = max_owntrimfar.max(distance.unwrap_or(0.0));
             }
@@ -1274,7 +1343,7 @@ fn chain_face_arcs(
             distance,
             format!(
                 "dangling end class={} own_distance={:?} partner_distance={:?} other_distance={:?}",
-                dangling.label(),
+                dangling_class.label(),
                 class.own_distance,
                 class.partner_distance,
                 class.other_distance
@@ -1317,6 +1386,8 @@ fn chain_face_arcs(
         max_joined,
         max_owntrimfar,
         max_interior,
+        points,
+        dangling: dangling_ends,
     }
 }
 
@@ -1333,6 +1404,270 @@ fn shortest_end_distance(
         ((left.x - right.x).powi(2) + (left.y - right.y).powi(2) + (left.z - right.z).powi(2))
             .sqrt(),
     )
+}
+
+/// The model-space distance between two points.
+fn point_distance(left: Point3, right: Point3) -> f64 {
+    ((left.x - right.x).powi(2) + (left.y - right.y).powi(2) + (left.z - right.z).powi(2)).sqrt()
+}
+
+/// Whether a uv point is inside an authored domain (`[0, 1]^2` when the face
+/// carries no trim loop).
+fn domain_contains(trim: Option<&FaceTrim>, uv: [f64; 2]) -> bool {
+    match trim {
+        Some(trim) => in_trim_polygon(uv, &trim.polygon),
+        None => (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
+    }
+}
+
+/// A uniform spatial hash of the arc points on one face, so a marched point can
+/// be tested against "another arc's point" in constant time. The cell size is
+/// `tau_in`, so the 3×3×3 neighbourhood is sufficient.
+struct MarchPointIndex {
+    cell: f64,
+    grid: BTreeMap<(i64, i64, i64), Vec<(usize, Point3)>>,
+}
+
+impl MarchPointIndex {
+    fn new(cell: f64) -> Self {
+        Self {
+            cell: cell.max(1.0e-9),
+            grid: BTreeMap::new(),
+        }
+    }
+
+    fn key(&self, point: Point3) -> (i64, i64, i64) {
+        (
+            (point.x / self.cell).floor() as i64,
+            (point.y / self.cell).floor() as i64,
+            (point.z / self.cell).floor() as i64,
+        )
+    }
+
+    fn insert(&mut self, arc: usize, point: Point3) {
+        self.grid
+            .entry(self.key(point))
+            .or_default()
+            .push((arc, point));
+    }
+
+    fn near(&self, point: Point3, tau_in: f64, own_arc: usize) -> bool {
+        let key = self.key(point);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let neighbour = (key.0 + dx, key.1 + dy, key.2 + dz);
+                    let Some(bucket) = self.grid.get(&neighbour) else {
+                        continue;
+                    };
+                    for &(arc, other) in bucket {
+                        if arc == own_arc {
+                            continue;
+                        }
+                        if point_distance(point, other) <= tau_in {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+/// The model-space direction continuing an arc away from one of its ends.
+fn end_direction(
+    surface: &NurbsSurface<Vector4>,
+    points: &UvPolyline,
+    end: usize,
+) -> Option<truck_base::cgmath64::Vector3> {
+    if points.len() < 2 {
+        return None;
+    }
+    let (from, to) = if end == 0 {
+        (points.first().copied()?, points.get(1).copied()?)
+    } else {
+        (
+            points.last().copied()?,
+            points.get(points.len() - 2).copied()?,
+        )
+    };
+    let from = surface_point(surface, from)?;
+    let to = surface_point(surface, to)?;
+    let direction = from - to;
+    (direction.magnitude().is_finite() && direction.magnitude() > 0.0).then_some(direction)
+}
+
+/// The result of one face's chain → march → re-chain pass.
+struct MarchChain {
+    chained: ChainOutcome,
+    before: DanglingCounts,
+    initial_after: DanglingCounts,
+    after_march: DanglingCounts,
+    outcomes: Vec<MarchOutcome>,
+    residuals: Vec<FloatResidual>,
+    marched_arcs: usize,
+}
+
+/// Appends one marched polyline to the correct end of an arc.
+fn append_marched(
+    points: &mut [UvPolyline],
+    arc: usize,
+    end: usize,
+    marched: &[super::float_march::MarchPoint],
+) {
+    let Some(arc_points) = points.get_mut(arc) else {
+        return;
+    };
+    if end == 0 {
+        let mut prefix: Vec<[f64; 2]> = marched.iter().rev().map(|point| point.uv0).collect();
+        prefix.append(arc_points);
+        *arc_points = prefix;
+    } else {
+        arc_points.extend(marched.iter().map(|point| point.uv0));
+    }
+}
+
+/// Chains a face's arcs, marches outward from every remaining class-c/d end,
+/// then re-runs the existing chain over the extended arcs. A march that stops
+/// `Singular`, `StepFloor`, `MaxSteps` or `OffIntersection` appends nothing and
+/// leaves a typed march residual.
+#[allow(clippy::too_many_arguments)]
+fn march_face_arcs(
+    raw: &[RawArc],
+    key: (usize, u32),
+    leaf: &LeafSolid,
+    leaves: &[LeafSolid],
+    surfaces: &BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
+    tau_in: f64,
+) -> MarchChain {
+    let initial = chain_face_arcs(raw, key, leaf, leaves, surfaces, tau_in);
+    let before = initial.before;
+    let initial_after = initial.after;
+    let mut points = initial.points.clone();
+    let mut outcomes = Vec::new();
+    let mut residuals = Vec::new();
+    let mut marched = BTreeSet::new();
+    let primary_trim = face_trim(leaf, FaceRef::new(key.0, key.1));
+    for candidate in initial.dangling.iter().filter(|end| {
+        matches!(
+            end.class,
+            DanglingClass::OwnTrimFar | DanglingClass::Interior
+        )
+    }) {
+        let Some(raw_arc) = raw.get(candidate.arc) else {
+            continue;
+        };
+        let pair = raw_arc.pair;
+        let partner = if (pair.0.leaf(), pair.0.face()) == key {
+            pair.1
+        } else {
+            pair.0
+        };
+        let partner_key = (partner.leaf(), partner.face());
+        let (Some(surface0), Some(partner_surface)) =
+            (surfaces.get(&key), surfaces.get(&partner_key))
+        else {
+            continue;
+        };
+        let Some(partner_leaf) = leaves.get(partner.leaf()) else {
+            continue;
+        };
+        let Some(primary_point) = surface_point(surface0, candidate.uv) else {
+            continue;
+        };
+        let Some(partner_uv) = partner_surface.search_nearest_parameter(primary_point, None, 20)
+        else {
+            continue;
+        };
+        let Some(direction) = end_direction(surface0, &points[candidate.arc], candidate.end) else {
+            continue;
+        };
+        // Met-arc is the landed chaining relation: another arc's *end* within
+        // tau_in. The index is rebuilt per candidate so an end that an earlier
+        // march made interior is no longer offered as a join target.
+        let mut index = MarchPointIndex::new(tau_in);
+        for (arc, polyline) in points.iter().enumerate() {
+            if arc == candidate.arc {
+                continue;
+            }
+            for uv in [polyline.first().copied(), polyline.last().copied()]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(point) = surface_point(surface0, uv) {
+                    index.insert(arc, point);
+                }
+            }
+        }
+        let partner_trim = face_trim(partner_leaf, partner);
+        let inside_primary = |uv: [f64; 2]| domain_contains(primary_trim.as_ref(), uv);
+        let inside_partner = |uv: [f64; 2]| domain_contains(partner_trim.as_ref(), uv);
+        let outcome = march_intersection(
+            surface0,
+            partner_surface,
+            (candidate.uv, [partner_uv.0, partner_uv.1]),
+            direction,
+            inside_primary,
+            inside_partner,
+            |point| index.near(point, tau_in, candidate.arc),
+            tau_in,
+        );
+        let resolved = matches!(
+            outcome.stop,
+            MarchStop::LeftDomain
+                | MarchStop::PartnerDomain
+                | MarchStop::MetArc
+                | MarchStop::ClosedLoop
+        );
+        if resolved && outcome.points.len() > 1 {
+            append_marched(&mut points, candidate.arc, candidate.end, &outcome.points);
+            marched.insert(candidate.arc);
+        } else {
+            residuals.push(FloatResidual::new(
+                FloatResidualKind::March,
+                Some(pair),
+                Some(outcome.eta),
+                format!(
+                    "exact march from arc {} end {} stopped {}: steps={} eta={:.6e} length={:.6e}",
+                    candidate.arc,
+                    candidate.end,
+                    outcome.stop.label(),
+                    outcome.steps,
+                    outcome.eta,
+                    outcome.length
+                ),
+            ));
+        }
+        outcomes.push(outcome);
+    }
+    let (chained, after_march) = if marched.is_empty() {
+        let after = initial.after;
+        (initial, after)
+    } else {
+        let updated: Vec<RawArc> = raw
+            .iter()
+            .enumerate()
+            .map(|(arc, raw_arc)| RawArc {
+                run: raw_arc.run,
+                pair: raw_arc.pair,
+                points: points.get(arc).cloned().unwrap_or_default(),
+                certified: raw_arc.certified && !marched.contains(&arc),
+            })
+            .collect();
+        let re_chained = chain_face_arcs(&updated, key, leaf, leaves, surfaces, tau_in);
+        let after = re_chained.after;
+        (re_chained, after)
+    };
+    MarchChain {
+        chained,
+        before,
+        initial_after,
+        after_march,
+        outcomes,
+        residuals,
+        marched_arcs: marched.len(),
+    }
 }
 
 /// Runs the G-2 float cover over every crossed face.
@@ -1695,9 +2030,11 @@ pub fn float_cover(
             });
             continue;
         };
-        let chained = chain_face_arcs(&raw, key, leaf_solid, leaves, &surfaces, tau_in);
-        let before = chained.before;
-        let after = chained.after;
+        let march = march_face_arcs(&raw, key, leaf_solid, leaves, &surfaces, tau_in);
+        let chained = march.chained;
+        let before = march.before;
+        let after = march.initial_after;
+        let after_march = march.after_march;
         report.dangling_before[0] += before.partner_trim;
         report.dangling_before[1] += before.other_arc_end;
         report.dangling_before[2] += before.own_trim_far;
@@ -1706,20 +2043,42 @@ pub fn float_cover(
         report.dangling_after[1] += after.other_arc_end;
         report.dangling_after[2] += after.own_trim_far;
         report.dangling_after[3] += after.interior;
+        report.dangling_before_march[0] += after.partner_trim;
+        report.dangling_before_march[1] += after.other_arc_end;
+        report.dangling_before_march[2] += after.own_trim_far;
+        report.dangling_before_march[3] += after.interior;
+        report.dangling_after_march[0] += after_march.partner_trim;
+        report.dangling_after_march[1] += after_march.other_arc_end;
+        report.dangling_after_march[2] += after_march.own_trim_far;
+        report.dangling_after_march[3] += after_march.interior;
+        for outcome in &march.outcomes {
+            report.march_ends += 1;
+            *report
+                .march_outcomes
+                .entry(outcome.stop.label())
+                .or_insert(0) += 1;
+            report.march_max_eta = report.march_max_eta.max(outcome.eta);
+            report.march_max_length = report.march_max_length.max(outcome.length);
+            report.march_total_steps += outcome.steps;
+            report.march_max_steps = report.march_max_steps.max(outcome.steps);
+        }
+        report.march_arcs += march.marched_arcs;
         report.ends_joined += chained.ends_joined;
         report.max_joined_distance = report.max_joined_distance.max(chained.max_joined);
         report.max_owntrimfar_distance = report.max_owntrimfar_distance.max(chained.max_owntrimfar);
         report.max_interior_distance = report.max_interior_distance.max(chained.max_interior);
-        report.residual_ends += after.total();
+        report.residual_ends += after_march.total();
+        face_residuals.extend(march.residuals.iter().cloned());
         face_residuals.extend(chained.residuals.iter().cloned());
-        if after.total() > 0 {
+        if after_march.total() > 0 {
             report.faces_failed += 1;
             report.faces_excluded_dangling += 1;
             let failure = TraceFailure::new(
                 CARRIER_LINK,
                 format!(
-                    "cover leaf {leaf} face {face}: float arrangement incomplete: {} dangling ends                      (after chaining: [{}]; before chaining: [{}])",
-                    after.total(),
+                    "cover leaf {leaf} face {face}: float arrangement incomplete: {} dangling ends                      (after marching: [{}]; after chaining: [{}]; before chaining: [{}])",
+                    after_march.total(),
+                    after_march.line(),
                     after.line(),
                     before.line()
                 ),
