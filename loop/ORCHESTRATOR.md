@@ -84,6 +84,79 @@ stretch is caught in days, not weeks.
    owner's: a session never treats a spec doctrine as settled when it is
    the cause of a stall — it raises it (rule 3d).
 
+## Directive: measure the possibility space first (2026-10-30, owner-directed)
+
+**Why.** Review of 2026-10-16..10-30 (~40 packets, all ACCEPTED, one row
+move): the theory was rarely wrong. What stalled the line, packet after
+packet, was one of four things, each discoverable by measurement before
+any packet was written:
+
+- **an input-geometry fact found one packet at a time**: netless mixed
+  faces (G-4), a duplicated tool leaf (RZ-59/61), triangle caps (RZ-67..69),
+  trimmed compositions (RZ-70), periodic-as-clamped nets (RZ-48), a curve
+  hugging a face edge (RZ-75), trim loops transposed against their surface
+  (G-2D: an edge-side gap of ~1e2 model units sat under G-2, G-2B and G-2C);
+- **a theorem hypothesis silently false in code**: face_bbox not an
+  enclosure (RZ-63); trims assumed to match their surface (G-2D); model-space
+  proximity joins forbidden by V2 §6.2 (G-2C);
+- **an instrument measuring the wrong thing**: RZ-72, RZ-73, the gameable
+  leaf share (TT-5), a non-reproducing baseline (G-2B 8232);
+- **a stage hand-off found late**: measure- vs count-completeness (TT-6B).
+
+The register of every such pattern, with its measurement, is
+`loop/GEOMETRY_PATTERNS.md`. These rules make the possibility space explicit
+before construction, so that a result tells us WHICH enumerated case we are
+in, never that a new case exists.
+
+1. **Row geometry map before construction.** Every production row has a
+   geometry map, `loop/geomap/<row>.json`, produced by a GM packet
+   (measurement only, no behaviour change) on the row's real fixtures. It
+   carries every field in `GEOMETRY_PATTERNS.md` for that row: per face
+   (representation, trim-vs-surface agreement, orientation, degeneracy),
+   per shared edge (side gap, orientation agreement), per leaf (closed,
+   Euler characteristic), per tree (duplicate leaves), per operand pair
+   (normal angle along each curve, curve-to-trim distance, coincidence
+   candidates), and per stage hand-off (the consumer's acceptance predicate
+   run on the producer's real output). A row-targeted packet may not be
+   authored against a row whose map is older than the last merged change
+   to the stages it touches, or that lacks a field its hypotheses need.
+2. **Every packet carries a Formal model section** (lint: `FORMAL_MODEL`),
+   before the outcome table:
+   - **Objects and invariants** the stage produces (e.g. every seed has
+     degree 2; face buckets sum to N).
+   - **The theorem(s) relied on, with every hypothesis named** H1..Hn,
+     each bound to a geometry-map field and its current value
+     (`H2 transversal on every pair: geomap pair.normal_angle min = 7.3 deg`)
+     or, if unmeasured, to a measurement the packet adds FIRST (its L0).
+     An unmeasured hypothesis is a measurement item, never an assumption.
+   - **The exhaustive outcome table**: one row per hypothesis that can fail
+     (what its failure reads as, and the next move), plus two mandatory
+     rows: **"all hypotheses hold, conclusion fails" = implementation bug**
+     (next move: bisect the code against the invariant, never re-theorize),
+     and **"a value outside every enumerated class" = the map is
+     incomplete** (next move: STOP, add the pattern to
+     `GEOMETRY_PATTERNS.md` and the field to the map, then re-author).
+3. **Construct from the theory, not from the residue.** At most ONE
+   residue-driven repair packet on a line (a packet whose design is
+   "handle what the previous one left"). The next packet re-derives the
+   stage from its theorem and replaces the repair chain. (G-2 -> G-2B ->
+   G-2C patched residue; G-2D rebuilt from V2 §9 and moved the row.)
+4. **Instruments are defined and controlled.** Every new counter or map
+   field states its formula and passes a known-answer control on synthetic
+   geometry (positive and negative) before its number enters a claim. A
+   metric that can be inflated without covering anything says so.
+5. **Baselines are re-measured, never quoted.** Every row-targeted packet's
+   L0 is a fresh run of its baseline on its own base. A baseline that does
+   not reproduce is a finding filed before any change is judged.
+6. **Hand-offs are measured before producers are built.** Before building
+   or repairing a stage's producer, run the consumer's acceptance predicate
+   (R3's cover check, R4's parity, R6's closure/manifold check) on the
+   current real output and record the verdict in the map. The packet
+   names the consumer predicate it must satisfy.
+7. **New surprise -> new pattern -> new field.** Adjudication of any
+   result outside the table adds a row to `GEOMETRY_PATTERNS.md` in the
+   same commit as the ledger row, and books the map field.
+
 ## The current program
 
 The program in flight is the **CSG realization build** per

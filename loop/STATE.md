@@ -351,6 +351,7 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-2B | march the exact intersection from each dangling end (OCCT walking); the mesh SSI only seeds | DONE partial (merge 39c55e3c; C-31, C-32, H-16): 1021 ends marched, 0 Singular; dangling -> 179; split 67; excluded 91; row delta none |
 | G-2C | march across the partner's trim edge onto the neighbour pair (H-16) + arc dedup / leaf-size report | HELD, not merged (branch packet/G-2C @5f11be38): excluded 91->90; 158/191 continuations loop back to their own exit (lassos -> 1085 sliver leaves); split 67->50 unexplained; RE-ARMED TRIPWIRE TRIPPED |
 | G-2D | trace from the complete start set (V2 §6, §9.1-9.3): edge-face points, loop-free test, seed-to-seed arcs glued by identity; replaces mesh seeds + proximity joins + repair passes | DONE (merge 8814542f): excluded 0, R3 Fragments 4152, R4 refuses ClassificationParity; ROW MOVED R3 -> R4; root cause: transposed loop_uv on netted faces |
+| GM-1 | the cut's geometry map (`loop/geomap/f1_monocoque.json`): every GEOMETRY_PATTERNS field + R4 hand-off attribution (R4-a seed reuse, R4-b adjacency across arcs, R4-c faceted membership, R4-d boundary seeds) | READY -> dispatched 2026-10-30; G-3 is authored from its answer |
 | G-3 | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
 | G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
 | G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | after G-3 |
@@ -358,12 +359,17 @@ the tripwire trips: stall review for the owner before any further dispatch.
 
 ## NEXT (in order)
 
-1. G-3: R4 classification parity on the cut's 4152 fragments (first refusal:
-   fragments 3836/3922 adjacent, different sides), then R5/R6 -> solid, render.
-   Predicted R6 obligation: shared model curve per intersection arc (float
-   pieces on the two faces must share edges exactly).
-2. G-6 (BLOCKED, WIP in loop/slots/10/abandoned-20261030-090511.patch): not
-   on the critical path; can run after the owner answers, alone.
+1. GM-1 running (measurement only). Then G-3, authored with a Formal model
+   whose hypotheses are bound to the map: R4 parity on the 4152 fragments
+   (first refusal 3836/3922), R5/R6 -> solid, render. Predicted R6
+   obligation (S3): one shared model curve per intersection arc.
+2. NEW STANDING RULES (2026-10-30, owner): ORCHESTRATOR "Directive: measure
+   the possibility space first"; register `loop/GEOMETRY_PATTERNS.md`;
+   lint FORMAL_MODEL (FAIL on new design/mechanical packets, WARN on
+   registered ones - G-6 now warns and must gain a Formal model before it
+   is unblocked).
+3. G-6 (BLOCKED, WIP in loop/slots/10/abandoned-20261030-090511.patch): not
+   on the critical path; gains a Formal model, then runs alone.
 
 ## OPEN OWNER DECISIONS
 

@@ -1,0 +1,56 @@
+# Geometry patterns register
+
+Every input-geometry fact that stalled a packet, with the measurement that
+would have shown it before the packet was written. Each row is a standing
+field of the row geometry map (`loop/geomap/<row>.json`, produced by GM
+packets). A new surprise adds a row here AND a field to the map before the
+next packet on that line is authored (ORCHESTRATOR, "Directive: measure the
+possibility space first").
+
+Status: `measured` = the map has the field; `booked` = a GM packet owes it.
+
+## Representation (per face / per leaf)
+
+| # | pattern | bit us in | measurement (map field) | status |
+|---|---|---|---|---|
+| P1 | trim loop_uv order transposed against the surface's own corner parameterization | G-2, G-2B, G-2C (3 packets of dangling-end repair) | `face.trim_surface_corner_gap` and `edge.side_gap` (one shared edge evaluated from both faces), max and histogram | booked (GM-1) |
+| P2 | face bounding box from loop corners, not the control net (spline bulge outside the box) | RZ-63 (broadphase completeness silently false) | `face.bbox_vs_net_hull` excess | booked (GM-1) |
+| P3 | mixed line/spline faces built without a net (netless spline face) | G-4, C-25 (13 downstream bodies) | `face.kind` histogram incl. `spline_netless` | booked (GM-1) |
+| P4 | non-quad faces (earclip triangles, n-gons) with no net | RZ-67..RZ-69 | `face.kind` = triangle / ngon, with/without net | booked (GM-1) |
+| P5 | trimmed composition faces (prism trimmed by a recorded composition) | RZ-70 | `face.trim_vertex_count`, `face.trim_is_simple` | booked (GM-1) |
+| P6 | periodic splines recorded as clamped open chains | RZ-48 | `face.net_periodic_closure_gap` (first/last control row distance) | booked (GM-1) |
+| P7 | parameterization orientation inconsistent between neighbouring faces | G-2C (lead hypothesis for the loop-backs) | `edge.orientation_agrees` (shared edge traversed opposite ways by its two faces; parameter normal vs outward normal sign per face) | booked (GM-1) |
+| P8 | degenerate / near-singular patches (collapsed edge, zero-area corner) | (latent) | `face.min_jacobian`, `face.collapsed_edges` | booked (GM-1) |
+
+## Tree and operands
+
+| # | pattern | bit us in | measurement | status |
+|---|---|---|---|---|
+| T1 | the same tool leaf applied twice (duplicate subexpression), whole-leaf coincidence | RZ-59, RZ-61, RZ-74 | `tree.duplicate_leaf_digests` | booked (GM-1) |
+| T2 | operand not closed / not manifold (open sheet, non-2 edge use) | (guarded by the LeafBoundary incidence audit) | `leaf.closed`, `leaf.euler_characteristic`, `leaf.edge_use_histogram` | booked (GM-1) |
+
+## Pairs (the contact between operands)
+
+| # | pattern | bit us in | measurement | status |
+|---|---|---|---|---|
+| C1 | intersection curve hugging a face edge (curve in the u >= 1-1e-7 slab) | RZ-75 | `pair.curve_to_trim_distance` min / histogram along each traced arc | booked (GM-1) |
+| C2 | shallow-angle / near-tangent contact | G-2 (mesh SSI broke there) | `pair.normal_angle_along_curve` min / histogram per arc; count below 1, 5, 15 degrees | booked (GM-1) |
+| C3 | coincident or overlapping faces between operands | RZ-60, RZ-72 | `pair.coincidence_candidates` (sampled two-sided distance below tau_in over area) | booked (GM-1) |
+| C4 | edge-edge corner coincidences (degree-3 seeds) | G-2D (4 itemized) | `seed.degree` histogram with identities | measured (G-2D L2) |
+| C5 | broadphase misses | RZ-63 | `seed.broadphase_misses` | measured (G-2D L2) |
+
+## Stage hand-offs
+
+| # | pattern | bit us in | measurement | status |
+|---|---|---|---|---|
+| S1 | producer delivers measure-completeness, consumer demands count-completeness | TT-6B (H-10) | each stage's accepted-input predicate run on the producer's real output (`handoff.<stage>.accepts`) | booked (GM-1 for R4) |
+| S2 | adjacent fragments classify on different sides | G-2D -> R4 | `fragment.adjacency`, `fragment.side` per classifier probe, disagreeing pairs itemized with geometry | booked (GM-1) |
+| S3 | float pieces of one intersection arc computed separately on its two faces (R6 needs exact shared edges) | predicted for G-3 | `arc.two_sided_model_gap` (the arc as evaluated through face A's piece vs face B's piece) | booked (GM-1) |
+
+## Instruments (measurement soundness)
+
+| # | pattern | bit us in | rule |
+|---|---|---|---|
+| I1 | instrument measured a different function from the one claimed | RZ-72 (same-parameter gap map), RZ-73 (unsound residual product form) | every instrument states its formula and passes a known-answer control before its numbers enter a claim |
+| I2 | a metric that can be inflated without covering anything (leaf share) | TT-5 | prefer measure/identity metrics; state how the metric could be gamed |
+| I3 | a baseline that does not reproduce | G-2B 8232 vs G-2C 833 | every packet re-measures its baseline on its own base first (L0) |

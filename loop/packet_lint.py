@@ -418,6 +418,41 @@ def lint_packet(packet_path, known_ids):
                 break
             idx = content.find(pat, idx + 1)
 
+    # FORMAL_MODEL (2026-10-30, ORCHESTRATOR "Directive: measure the
+    # possibility space first" rule 2): a design packet must name its
+    # theorem hypotheses, bind each to a geometry-map field or an L0
+    # measurement, and carry the two mandatory outcome rows (implementation
+    # bug; value outside every enumerated class). Packets already run or
+    # registered before the directive are warned, not failed.
+    if packet_class in ('design', 'mechanical', 'wide-mechanical'):
+        me = Path(packet_path).stem
+        problems = []
+        fm = re.search(r'(?ms)^##\s+Formal model\b(.*?)(?=^##\s|\Z)', text)
+        if not fm:
+            problems.append("no '## Formal model' section")
+        else:
+            body = fm.group(1)
+            hyps = re.findall(r'(?m)^\s*[-*]?\s*\**H\d+\b', body)
+            if not hyps:
+                problems.append('the Formal model names no hypotheses H1..Hn')
+            unbound = [ln.strip()[:60] for ln in body.splitlines()
+                       if re.match(r'\s*[-*]?\s*\**H\d+\b', ln)
+                       and not re.search(r'geomap|L0|measured|map:', ln)]
+            if unbound:
+                problems.append(f"hypotheses not bound to a geomap field or L0 "
+                                f"measurement: {unbound[:3]}")
+        if not re.search(r'(?i)implementation bug', text):
+            problems.append("no outcome row 'all hypotheses hold, conclusion "
+                            "fails = implementation bug'")
+        if not re.search(r'(?i)outside every enumerated class|map is incomplete',
+                         text):
+            problems.append("no outcome row for 'a value outside every "
+                            "enumerated class = the map is incomplete'")
+        if problems:
+            sev = 'FAIL' if known_ids is None or me not in known_ids else 'WARN'
+            for p in problems:
+                findings.add(sev, 'FORMAL_MODEL', p)
+
     # PROSE_API_SNIPPET - TRIED AND RETIRED (session 47): a regex scan for
     # API-shaped text (subs(/::new(/pub fn) in packet prose fired 386 times
     # across the historical corpus (every packet quotes constructors in
