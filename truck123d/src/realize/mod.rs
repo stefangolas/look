@@ -241,6 +241,25 @@ pub fn first_not_built_link() -> Option<String> {
     }
 }
 
+/// GM-1: the read-only geometry-map census of one row.
+///
+/// Normalizes the recorded tree (R0), collects the production leaves (R1) both
+/// before and after internment (T1), and hands them to the shapeops geometry
+/// map. The production pipeline is never run differently: this is the same
+/// `normalize_tree`/`collect_uninterned`/`intern_leaves` chain the composed
+/// entry uses, read out as a deterministic JSON document. It never refuses a
+/// geometry fact; only an R0/R1 producer failure stops it.
+#[doc(hidden)]
+pub fn geometry_map(tree: &TreeNode) -> Result<String, String> {
+    let node = node_of_tree();
+    let csg = csg::normalize_tree(tree)
+        .map_err(|not_built| format!("R0 refused: {}", not_built.link()))?;
+    let (raw_leaves, f) =
+        collect_uninterned(&csg, &node).map_err(|refusal| format!("{refusal:?}"))?;
+    let (leaves, _f) = intern_leaves(raw_leaves.clone(), f);
+    truck_shapeops::boolean::geomap::geometry_map(&leaves, &raw_leaves)
+}
+
 /// The ONE composed entry (map: `realize_csg`). Chains R1..R8 over a
 /// normalized [`Csg`] and memoizes the outcome by content [`NodeId`].
 pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {

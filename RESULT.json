@@ -1,0 +1,222 @@
+{
+  "packet": "GM-1",
+  "status": "COMPLETE",
+  "base": "70fb47a34d17ffcbb6c756e563875ef61ceb3b0b (packet/GM-1, before this work)",
+  "profile": "quick",
+  "map": "loop/geomap/f1_monocoque.json",
+  "map_written_by": "truck123d/tests/gm1_mono_geometry_map.rs",
+  "map_determinism": {
+    "runs": 2,
+    "identical": true,
+    "note": "the gm1 test compares the full map body byte-for-byte on two fresh in-process runs (H3); the header wall is the first-run wall"
+  },
+  "outcome_table_row": {
+    "observation": "R4-b dominates (disagreements across intersection arcs)",
+    "map_evidence": "the only distinct disagreeing fragment pair is (3836, 3922). It is joined by two undirected 1-cells, [203,204] and [271,272]; both shared 1-cells are R2 CellSegmentSource::Trace (intersection arcs). The census records 2 disagreement rows (one per shared 1-cell), 1 distinct fragment pair; attribution R4-a=0 R4-b=2 R4-c=0 R4-d=0 R4-e=0.",
+    "meaning": "T3 adjacency must exclude arc 1-cells",
+    "next_move": "G-3 item 1: tag arc 1-cells at R3, adjacency over original edges only",
+    "secondary_observation": "R4-a is universal on split faces but does not produce this refusal: all 144 split faces have 2 pieces, 1 distinct seed, and 1 piece whose seed lies outside its own sub-loop. The refusing fragments are on different authored faces (same_face=false), so G-3 must still seed each fragment inside its own sub-loop as a separate item."
+  },
+  "R4_counts": {
+    "refusing_pairs": {
+      "R4-a": 0,
+      "R4-b": 2,
+      "R4-c": 0,
+      "R4-d": 0,
+      "R4-e": 0,
+      "note": "counts are per disagreeing adjacency record; 2 records = 1 distinct fragment pair"
+    },
+    "R4_a_split_faces": {
+      "split_faces": 144,
+      "with_reused_seed": 144,
+      "with_outside_seed": 144,
+      "distinct_seeds_per_split_face": 1,
+      "pieces_per_split_face": 2
+    },
+    "R4_c_seed_parity": {
+      "near_seeds_within_tau_in": 0,
+      "near_seeds_within_boundary_band": 0,
+      "exact_casts_examined": 0,
+      "parity_differs": 0,
+      "measure_radius": 1.0,
+      "seeds_measured_in_radius": 16,
+      "nearest_seed_to_other_leaf_surface": 0.1705446092913147,
+      "note": "no chosen seed is within tau_in=0.1 of the other leaf; R4-c cannot explain this refusal on this row"
+    },
+    "R4_d_boundary_band": {
+      "seeds_within_boundary_band_of_other_leaf_fan": 0,
+      "seeds_within_tau_in_of_other_leaf_surface": 0
+    },
+    "R4_e": {
+      "unattributed_pairs": 0
+    }
+  },
+  "largest_defects": {
+    "faces": {
+      "trim_surface_corner_gap": {
+        "max": 123.45098288824444,
+        "median": 4.582862941503293e-13,
+        "worst": {"leaf": 1, "face": 869, "corner": 1}
+      },
+      "bbox_vs_net_hull": {
+        "max": 14.71110635318982,
+        "median": 1.1368683772161605e-13,
+        "worst": {"leaf": 1, "face": 394}
+      },
+      "orientation": {
+        "samples": 19616,
+        "agree": 318,
+        "disagree": 19298,
+        "note": "global parameterization/outward convention; the neighbour-inconsistent count is under edges"
+      },
+      "trim_is_simple_false": 0,
+      "kind_histogram": {"net": 4008},
+      "trim_vertex_count_histogram": {"3": 212, "4": 3796},
+      "net_periodic_closure_gap": {
+        "min": 1.8285131195333408,
+        "median": 26.09700491107227,
+        "max": 503.88737555097146
+      },
+      "min_jacobian": {
+        "min": 0.34436211806508155,
+        "median": 1227.1074610346443,
+        "max": 6453.394546933715
+      },
+      "collapsed_edges": 0
+    },
+    "edges": {
+      "side_gap_corrected": {
+        "max": 126.07944051137342,
+        "median": 0.0,
+        "worst": {"leaf": 0, "edge": [2815, 2855], "faces": [2880, 2881]}
+      },
+      "raw_side_gap": {
+        "max": 140.73862912844936,
+        "median": 71.19330767152319,
+        "worst": {"leaf": 0, "edge": [2812, 2855], "faces": [2877, 2878]}
+      },
+      "orientation_agrees": {"true": 7800, "false": 110}
+    },
+    "leaves": {
+      "count": 2,
+      "closed": true,
+      "euler_characteristic": [2, 2],
+      "leaf0": {"faces": 2920, "edges": 5774, "vertices": 2856},
+      "leaf1": {"faces": 1088, "edges": 2136, "vertices": 1050}
+    },
+    "tree": {
+      "raw_leaf_count": 2,
+      "interned_leaf_count": 2,
+      "duplicate_leaf_digests": 0
+    },
+    "pairs": {
+      "arcs": 160,
+      "normal_angle_along_curve_min_degrees": 80.00786318757575,
+      "normal_angle_below_1_5_15_degrees": [0, 0, 0],
+      "curve_to_trim_distance_min": 0.06676758659666429,
+      "curve_to_trim_below_tau_in": 6,
+      "curve_to_trim_worst": {"arc": 98, "left": [0, 2069], "right": [1, 688]},
+      "coincidence_candidates_positive_area": 0
+    },
+    "seeds": {
+      "seeds": 158,
+      "degree_histogram": {"2": 154, "3": 4},
+      "broadphase_misses": 0,
+      "edge_side_gap_max": 6.844854043943255e-13,
+      "trace_arcs": 160,
+      "unmatched_exit": 0,
+      "trace_max_eta": 9.051675500297238e-11
+    },
+    "fragments": {
+      "count": 4152,
+      "grade": {"certified": 3832, "snapped": 0, "float_decided": 320},
+      "area": {
+        "min": 0.024687252936686544,
+        "median": 1248.048109886929,
+        "max": 9880.744385400372
+      },
+      "pieces_per_face": {"1": 3864, "2": 144},
+      "adjacency": {
+        "pairs": 7090,
+        "original_edge": 7054,
+        "intersection_arc": 36,
+        "unknown": 0
+      }
+    },
+    "handoff_R4": {
+      "fragments": 4152,
+      "certified_seeds": 4152,
+      "fragment_sides_itemized": 4152,
+      "disagreement_records": 2,
+      "distinct_disagreeing_pairs": 1,
+      "disagreements_by_class": {
+        "intersection_arc": 2,
+        "original_edge": 0,
+        "unknown": 0
+      }
+    },
+    "handoff_R6_S3": {
+      "arcs": 160,
+      "samples": 5758,
+      "two_sided_model_gap": {
+        "min": 0.0,
+        "median": 3.228085657724633e-13,
+        "max": 9.39543176816162e-11
+      },
+      "arc_1cell_shared_by_two_fragments_left": 0,
+      "arc_1cell_shared_by_two_fragments_right": 0,
+      "shared_vertex_ids_across_leaves": 0,
+      "note": "the matched R3 arc 1-cell is used by one fragment on 156 left / 155 right arcs (0 matches on 4 / 5), so the two sides do not share vertex ids on this row"
+    }
+  },
+  "observations": [
+    "The production R4 refusal is reproduced by the non-refusing census as exactly one distinct fragment pair, (3836,3922), with two shared intersection-arc 1-cells.",
+    "The adjacency rule joins 36 intersection-arc 1-cell pairs in total; 2 of them disagree (the refusing pair). It joins 7054 original-edge pairs, none of which disagree.",
+    "R4-a is present universally on split faces: all 144 split faces reuse one seed between their 2 pieces and one piece's seed is outside its own sub-loop. It is not the cause of the two refusing records because those fragments are on different authored faces.",
+    "No chosen seed is within tau_in of the other leaf's exact surface (nearest measured 0.1705 at the 1.0 measurement radius); no seed is within the boundary band of the other leaf fan.",
+    "The corrected shared-edge side gap has median 0.0 (most shared edges coincide exactly) but a max of 126.08 on the fan around vertex 2855; the raw (authored loop_uv) side gap has median 71.19, showing the P1 trim transposition.",
+    "The trim corner gap is tiny for almost every face (median 4.58e-13) with a 123.45 worst case at leaf 1 face 869, again the P1 transposition.",
+    "All 4008 faces carry a rational net (no netless face on this cut); 212 are triangles and 3796 are quads; every trim loop is simple.",
+    "Both leaves are closed, Euler characteristic 2, with all 1-cells used exactly twice; there are no duplicate leaf digests before interning.",
+    "The contact is not near-tangent: the minimum normal angle along the 160 arcs is 80.008 degrees. There are no positive-area coincident operand faces.",
+    "Six of 156 measurable arcs have their minimum curve-to-trim distance below tau_in, the global minimum being 0.06677 (arc 98).",
+    "The two-sided model gap along the arc is small: max 9.40e-11, median 3.23e-13.",
+    "For the S3 prediction, the matched R3 1-cell on each side of an arc is used by a single fragment, never by two, and no vertex ids are shared across the two leaves."
+  ],
+  "hypotheses": [
+    "The corrected side-gap maxima around vertex 2855 may be a pole/parameterization degeneracy rather than a true geometric edge mismatch; it needs a dedicated pole control before being assigned to G-3.",
+    "The global face-orientation inversion (19298 of 19616 samples disagree with the outward loop normal) is consistent with an inward surface-parameter convention and is not by itself evidence of P7; the 110 neighbour-inconsistent shared edges are the P7 evidence.",
+    "R4-c remains untested on this row because no seed is near the other leaf; it is a latent risk for rows whose seeds approach the other surface, not a disproved hypothesis.",
+    "Whether R6 would refuse on the separate arc 1-cells is a prediction, not an observation: R6 is not reached because R4 refuses first.",
+    "The raw side-gap and trim-corner-gap defects are input facts the next stages will meet; G-3 should carry them as named hypotheses rather than re-deriving them."
+  ],
+  "controls": {
+    "H1_known_answers": "PASS: geomap unit controls for a unit box (Euler 2, side gap 0, orientation agrees, regular jacobian), a faceted cylinder (Euler 2, cap n-gons, side quads coincide), a plane-cut box (90-degree contact normals), a deliberately transposed trim loop (large trim corner and raw side gap; corrected side gap still ~0), and a flipped face (orientation disagreement).",
+    "H2_production_unchanged": "PASS: the g2 real-cut test's 23 G-2 lines are byte-identical before and after; the production test itself passes.",
+    "H3_map_deterministic": "PASS: the gm1 test asserts the full map body is byte-identical on two fresh in-process runs.",
+    "production_tests": "PASS: cargo test --profile quick -p truck-shapeops --lib boolean => 203 passed, 0 failed.",
+    "scoped_check": "PASS: cargo check --profile quick -p truck-shapeops -p truck123d --all-targets -j 1 (the parallel attempt hit the environment's process quota on unrelated large test targets; single-job passed).",
+    "format": "PASS: rustfmt --check on the changed files only (edition 2021 for shapeops, 2024 for truck123d)."
+  },
+  "cost": {
+    "wall_one_map_run_seconds": 16.2193363,
+    "gm1_test_two_runs_seconds": 32.72,
+    "note": "under the 3-minute pre-registered per-run budget and under the 5x stop threshold"
+  },
+  "commands": [
+    "cargo test --profile quick -p truck-shapeops --lib boolean",
+    "cargo test --profile quick -p truck123d --test g2_mono_cut_graded_cover -- --nocapture (before and after; G-2 lines compared)",
+    "cargo test --profile quick -p truck123d --test gm1_mono_geometry_map -- --nocapture (twice, plus the in-test 2x body comparison)",
+    "cargo check --profile quick -p truck-shapeops -p truck123d --all-targets -j 1"
+  ],
+  "files_changed": [
+    "vendor/truck/truck-shapeops/src/boolean/geomap.rs (new, measurement module)",
+    "vendor/truck/truck-shapeops/src/boolean/mod.rs (one line: pub mod geomap;)",
+    "vendor/truck/truck-shapeops/src/boolean/nclassify.rs (additive non-refusing classify_census)",
+    "truck123d/src/realize/mod.rs (additive read-only geometry_map accessor)",
+    "truck123d/tests/gm1_mono_geometry_map.rs (new)",
+    "loop/geomap/f1_monocoque.json (new map)",
+    "RESULT.json (this file)"
+  ],
+  "files_outside_write_allow_touched": []
+}

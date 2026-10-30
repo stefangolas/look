@@ -438,6 +438,221 @@ fn ray_hits_triangle(origin: Point, direction: Point, a: Point, b: Point, c: Poi
     t > RAY_DETERMINANT_FLOOR
 }
 
+// ---------------------------------------------------------------------------
+// GM-1: the non-refusing classifier census (measurement only).
+//
+// The production `nary_classify` above stops at the first parity disagreement.
+// This census runs the identical seed rule and the identical adjacency rule
+// without refusing, so every fragment's side signature and every disagreeing
+// adjacent pair can be itemized. It reads the same private helpers; it never
+// changes a production value.
+// ---------------------------------------------------------------------------
+
+/// The non-refusing seed census of one fragment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FragmentSeedCensus {
+    /// The fragment index in R3 order.
+    pub fragment: usize,
+    /// The owning leaf.
+    pub owner: usize,
+    /// The owning authored face.
+    pub face: u32,
+    /// Every candidate seed, in the production order (face centre first, then
+    /// the recorded sub-loop centroids).
+    pub candidates: Vec<Point>,
+    /// The index of the first candidate the production rule would certify.
+    pub chosen: Option<usize>,
+    /// The chosen seed point.
+    pub seed: Option<Point>,
+    /// Whether a certified seed was found at all.
+    pub certified: bool,
+    /// The `σ⁻` side signature, when a seed certified.
+    pub minus: Option<Signature>,
+    /// The `σ⁺` side signature, when a seed certified.
+    pub plus: Option<Signature>,
+    /// The incident-leaf indicator `I(F)`.
+    pub incident: Signature,
+    /// Whether the fragment's recorded incident indicator agrees with its
+    /// provenance.
+    pub incident_agrees: bool,
+}
+
+/// The non-refusing adjacency census of one undirected 1-cell pair.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdjacencyCensus {
+    /// The first fragment of the pair.
+    pub left: usize,
+    /// The second fragment of the pair.
+    pub right: usize,
+    /// The shared undirected 1-cell identity `(lo, hi)` with `lo < hi`.
+    pub shared: (u64, u64),
+    /// Whether `σ⁻` disagrees.
+    pub minus_disagrees: bool,
+    /// Whether `σ⁺` disagrees.
+    pub plus_disagrees: bool,
+    /// Whether either side disagrees.
+    pub disagrees: bool,
+}
+
+/// The whole non-refusing R4 census.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassifierCensus {
+    /// One row per fragment, index-aligned with `Fragments`.
+    pub fragments: Vec<FragmentSeedCensus>,
+    /// Every adjacent pair found by the production adjacency rule.
+    pub pairs: Vec<AdjacencyCensus>,
+}
+
+/// Runs the production seed and adjacency rules without refusing, recording
+/// every candidate, the chosen seed, both side signatures and every pair.
+///
+/// The formulas are exactly those of [`nary_classify`]: the first candidate is
+/// `eval_fragment_face(leaf, provenance, [0.5, 0.5])` when it is finite, then
+/// the centroid of every recorded sub-loop; a candidate is accepted when
+/// [`leaf_membership`] certifies it against every other leaf. Adjacency is the
+/// production [`adjacency_pairs`] rule. Nothing here decides; the census only
+/// reports.
+pub fn classify_census(fragments: &Fragments, leaves: &[LeafSolid]) -> ClassifierCensus {
+    let mut rows: Vec<FragmentSeedCensus> = Vec::with_capacity(fragments.len());
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let mut row = FragmentSeedCensus {
+            fragment: index,
+            owner: 0,
+            face: 0,
+            candidates: Vec::new(),
+            chosen: None,
+            seed: None,
+            certified: false,
+            minus: None,
+            plus: None,
+            incident: Signature::default(),
+            incident_agrees: true,
+        };
+        let Some(geometry) = fragment.geometry() else {
+            rows.push(row);
+            continue;
+        };
+        let owner = geometry.provenance().leaf();
+        row.owner = owner;
+        row.face = geometry.provenance().face();
+        let Some(leaf) = leaves.get(owner) else {
+            rows.push(row);
+            continue;
+        };
+        let mut candidates = Vec::new();
+        if let Ok(point) = eval_fragment_face(leaf, geometry.provenance(), [0.5, 0.5]) {
+            if point.iter().all(|coordinate| coordinate.is_finite()) {
+                candidates.push(point);
+            }
+        }
+        candidates.extend(candidate_seeds(geometry));
+        row.candidates = candidates.clone();
+        let incident = incident_signature(leaves.len(), owner);
+        row.incident_agrees = same_signature(fragment.incident(), &incident);
+        row.incident = incident.clone();
+        let (minus, chosen) = seed_signature_census(owner, &candidates, leaves);
+        if let Some(minus) = minus {
+            row.chosen = chosen;
+            row.seed = chosen.and_then(|slot| candidates.get(slot).copied());
+            row.certified = true;
+            row.plus = Some(xor_signature(&minus, &incident));
+            row.minus = Some(minus);
+        }
+        rows.push(row);
+    }
+
+    let mut pairs = Vec::new();
+    for (left, right, shared) in adjacency_pairs_with_key(fragments) {
+        let (Some(a), Some(b)) = (rows.get(left), rows.get(right)) else {
+            continue;
+        };
+        let minus_disagrees = match (a.minus.as_ref(), b.minus.as_ref()) {
+            (Some(left), Some(right)) => !same_signature(left, right),
+            _ => false,
+        };
+        let plus_disagrees = match (a.plus.as_ref(), b.plus.as_ref()) {
+            (Some(left), Some(right)) => !same_signature(left, right),
+            _ => false,
+        };
+        pairs.push(AdjacencyCensus {
+            left,
+            right,
+            shared,
+            minus_disagrees,
+            plus_disagrees,
+            disagrees: minus_disagrees || plus_disagrees,
+        });
+    }
+    ClassifierCensus {
+        fragments: rows,
+        pairs,
+    }
+}
+
+/// The census form of [`seed_signature`]: the first certifying candidate and
+/// its side signature, or `None` when no candidate certifies.
+fn seed_signature_census(
+    owner: usize,
+    candidates: &[Point],
+    leaves: &[LeafSolid],
+) -> (Option<Signature>, Option<usize>) {
+    for (slot, &seed) in candidates.iter().enumerate() {
+        let mut bits: Vec<bool> = Vec::with_capacity(leaves.len());
+        let mut certified = true;
+        for (index, leaf) in leaves.iter().enumerate() {
+            if index == owner {
+                bits.push(true);
+                continue;
+            }
+            match leaf_membership(seed, leaf) {
+                Some(inside) => bits.push(inside),
+                None => {
+                    certified = false;
+                    break;
+                }
+            }
+        }
+        if certified {
+            return (Some(Signature::from_bits(&bits)), Some(slot));
+        }
+    }
+    (None, None)
+}
+
+/// The production adjacency rule, additionally returning the shared identity.
+fn adjacency_pairs_with_key(fragments: &Fragments) -> Vec<(usize, usize, (u64, u64))> {
+    let mut uses: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let owner = geometry.provenance().leaf();
+        for (from, to) in geometry.edges() {
+            if from == to {
+                continue;
+            }
+            let key = if from < to {
+                (owner, from, to)
+            } else {
+                (owner, to, from)
+            };
+            uses.entry(key).or_default().push(index);
+        }
+    }
+    let mut pairs = Vec::new();
+    for (key, members) in uses {
+        if members.len() != 2 {
+            continue;
+        }
+        if let (Some(&left), Some(&right)) = (members.first(), members.get(1)) {
+            if left != right {
+                pairs.push((left, right, (key.1, key.2)));
+            }
+        }
+    }
+    pairs
+}
+
 #[cfg(test)]
 mod tests {
     use super::{leaf_membership, point_near_triangle, same_signature};
