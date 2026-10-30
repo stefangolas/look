@@ -22,6 +22,7 @@ Status: `measured` = the map has the field; `booked` = a GM packet owes it.
 | P7 | parameterization orientation inconsistent between neighbouring faces | G-2C (lead hypothesis for the loop-backs) | `edge.orientation_agrees` (shared edge traversed opposite ways by its two faces; parameter normal vs outward normal sign per face) | measured (GM-1; faces/edges summary only, full tables GM-2) |
 | P8 | degenerate / near-singular patches (collapsed edge, zero-area corner) | (latent) | `face.min_jacobian`, `face.collapsed_edges` | measured (GM-1; faces/edges summary only, full tables GM-2) |
 
+| P10 | membership / tessellation proxy deviation: a curved face vs the triangle fan of its loop vertices (spline faces bulge up to 14.7 beyond their corner hull) | R4 "certified" seeds are certified against the proxy (spec §18.1) | `face.proxy_deviation` (max surface-to-fan distance per face) | booked (GM-2) |
 | P9 | feature size and near-miss gaps comparable to `tau_in` (smallest edge / face / wall; smallest gap between non-touching surfaces, each / `tau_in`) | (latent; decides whether graded float merges are safe) | `scale.min_edge`, `scale.min_face_area`, `scale.min_wall`, `scale.near_miss_gaps` histogram in units of `tau_in` | booked (GM-2) |
 
 ## Tree and operands

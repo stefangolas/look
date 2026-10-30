@@ -352,9 +352,12 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-2C | march across the partner's trim edge onto the neighbour pair (H-16) + arc dedup / leaf-size report | HELD, not merged (branch packet/G-2C @5f11be38): excluded 91->90; 158/191 continuations loop back to their own exit (lassos -> 1085 sliver leaves); split 67->50 unexplained; RE-ARMED TRIPWIRE TRIPPED |
 | G-2D | trace from the complete start set (V2 §6, §9.1-9.3): edge-face points, loop-free test, seed-to-seed arcs glued by identity; replaces mesh seeds + proximity joins + repair passes | DONE (merge 8814542f): excluded 0, R3 Fragments 4152, R4 refuses ClassificationParity; ROW MOVED R3 -> R4; root cause: transposed loop_uv on netted faces |
 | GM-1 | the cut's geometry map (`loop/geomap/f1_monocoque.json`): every GEOMETRY_PATTERNS field + R4 hand-off attribution (R4-a seed reuse, R4-b adjacency across arcs, R4-c faceted membership, R4-d boundary seeds) | DONE (merge 8ebe9a39; tables loop/geomap/f1__monocoque/): R4 refusal = R4-b (adjacency across arc 1-cells); R4-a latent on all 144 split faces (288 fragments seeded outside themselves); S3 confirmed (arc 1-cells not shared across sides) |
+| G-7 | curved result faces: provenance carrier + fragment trim per result face; R7/R8 evaluate carriers (spec §18.2) | booked, after G-3 |
+| G-8 | leaf builder (loft.rs) trim order on netted faces + check_leaf T0(b) side gap / corner gap (spec §18.3) | booked |
+| REF-1 | OCC reference for the cut alone (lib.mono_tub._tub_solid; door fails 'Null TopoDS_Shape' 2026-10-30) | booked |
 | G-3 (dispatched 2026-10-30; budget: render in G-3 + 1 amendment) | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
 | G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
-| G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | after G-3 |
+| G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | not needed for the cut (min contact angle 80 deg, no coincidence); gated on GM-2 for the downstream bodies (spec §18.4) |
 | G-6 | mixed line/spline loft leaves carry exact face nets (13 bodies) | attempt 1 WIP in slot 10 (+67 loft.rs, uncommitted; worker stopped 2026-10-29); verify alone after G-2B dispatch is settled (one code packet at a time) |
 
 ## NEXT (in order)
@@ -371,6 +374,10 @@ the tripwire trips: stall review for the owner before any further dispatch.
    lint FORMAL_MODEL (FAIL on new design/mechanical packets, WARN on
    registered ones - G-6 now warns and must gain a Formal model before it
    is unblocked).
+2b. ADJUDICATION NOTE for G-3 (spec §18.1): R4 seeds are certified only
+   against the loop-vertex fan proxy; report them FloatDecided until P10
+   (proxy deviation) is measured, whatever the worker's RESULT says. G-3's
+   render is the FACETED skeleton milestone; the row render is G-7's.
 3. GM-2 (booked, author after GM-1 lands): the corpus-wide signature census
    (ORCHESTRATOR directive rule 8) over every production row - mono cut,
    the 17 downstream bodies, engine_cover, track_rod_left, hypercar/body -

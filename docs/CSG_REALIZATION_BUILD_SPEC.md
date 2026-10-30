@@ -3,6 +3,11 @@
 *Amended 2026-10-27: **§16 Graded realization** (owner decision) —
 certification is reported as coverage, not a gate on construction.*
 
+*Amended 2026-10-30: **§18 Plan check against the geometry map** — five
+corrections from GM-1's measurements (R4 grading, curved result, T0(b) in
+R1, the G-line refresh, the cut reference). §18 supersedes the §16.3/§16.4
+rows it names.*
+
 *Amended 2026-10-30: **§17 Survey the geometry first** (owner decision) — every
 row and every new stage starts from a constitutive measurement of its input
 geometry, independent of the pipeline, before any construction packet.*
@@ -882,4 +887,80 @@ behaviour baselines rather than geometry).
 
 GM-1 (the f1/monocoque cut, including the R4 hand-off) dispatched
 2026-10-30. GM-2 (all production rows, first coverage matrix) booked.
+
+## 18. Amendment 2026-10-30 — Plan check against the geometry map
+
+GM-1 (`loop/geomap/f1__monocoque/`) measured the cut's input and the R4
+hand-off. The theorems hold on this row: both leaves closed (Euler 2), no
+duplicates, contact transversal (min angle 80.0 deg), no coincident faces —
+the generic case T2/T3 are written for. The R4 refusal was the code
+departing from T3 (adjacency ignored J(e) flips), not the spec. Five places
+where the plan does not match the data:
+
+### 18.1 R4 membership is certified against a proxy (D1)
+
+`nclassify.rs` decides membership by ray parity against triangle fans of
+each authored face loop's VERTICES. That is certified for the polyhedron of
+loop vertices, not for the leaf: the spline faces bulge up to 14.7 model
+units outside their corner hull (geomap `bbox_vs_net_hull`). A seed may be
+inside the leaf and outside the proxy. **Rule:** a membership decision is
+`Certified` only if the seed's distance to every face of the queried leaf
+exceeds that face's proxy deviation (the max distance between the face's
+surface and its fan, measured per face: pattern P10); otherwise it is
+`FloatDecided` (exact float ray–surface parity) or re-seeded. R1's checker
+already requires membership against the patches; R4 now meets the same
+bar. Until P10 is measured, no R4 seed is reported certified.
+
+### 18.2 The result keeps its curved faces (R6/R8; new packet G-7)
+
+R6 mints every result face with `CarrierClass::Line`
+(`nary::assembled_carriers`): the realized solid is the polyhedron through
+the loop vertices; the face surfaces and the traced arcs are dropped, and
+R8 fans the polygons (wrong on non-convex arc-bounded pieces). Under the
+row reference's 1e-4 relative volume tolerance, a topologically correct
+faceted cut will likely fail on volume. **Rule:** a result face carries its
+provenance carrier (the source leaf face's surface) and its trim (the
+fragment sub-loop, arcs included, in that surface's parameters); R7 and R8
+evaluate the carrier, never the polygon. Packet **G-7** after G-3. The
+faceted render from G-3 is a skeleton milestone (§17 skeleton-first), not
+the row's render.
+
+### 18.3 T0(b) is violated in the input; R1's checker must see it
+
+T0 requires each shared edge to be constructed once and referenced by both
+faces. GM-1: trims transposed against their surfaces on netted faces (raw
+side gap median 71.2), and after G-2D's corner matching, outliers of
+123-126 remain (leaf 1 face 869; leaf 0 around vertex 2855). G-2D corrected
+the order locally in `float_trace.rs`; every other consumer of `loop_uv`
+still sees the transposed order. **Rule:** the fix belongs in the leaf
+builder (R1, `truck123d/src/realize/leaf/loft.rs`), and `check_leaf` gains
+the shared-edge side gap (each shared edge evaluated from both faces,
+<= tau_in) and the trim-vs-surface corner gap. Packet **G-8**.
+
+### 18.4 The G line, refreshed (supersedes §16.3's table and §16.4's float-curve row)
+
+| ID | status / change |
+|---|---|
+| G-2 (+G-2B, G-2C) | superseded by **G-2D**: edge–face seeds + seed-to-seed trace (V2 §9), `float_trace.rs`; the mesh SSI (`intersection_curves`) is no longer on the production path |
+| GM-1 | DONE: the cut's geometry map |
+| G-3 | R4 (T3-exact: flips across arc 1-cells), per-fragment seeds, cross-operand arc weld, R5/R6, faceted render |
+| G-7 | NEW: curved result faces (18.2) |
+| G-8 | NEW: leaf-builder trim order + `check_leaf` T0(b) (18.3) |
+| G-5 | TAN-SNAP: **not needed for the cut** (min contact angle 80 deg, no coincidence). Gated on GM-2: the downstream bodies are grown from the skin and may sit flush against it (coincident / tangent contact) |
+| GM-2 | the corpus-wide signature census (§17), incl. P9 scale/near-miss, P10 proxy deviation, C6 references, the downstream contact classes |
+| G-6 | the 13 netless downstream bodies; gains a Formal model first |
+
+**Budget, honestly:** §16.3's "mono's cut renders within 4 packets" was
+exceeded (G-1, G-2 x3, G-2B, G-2C held, G-2D, GM-1, G-3 = 9 dispatches).
+The row moved R3 -> R4 at G-2D. New budget: the faceted render in G-3 + 1
+amendment; the curved render (G-7) + 1.
+
+### 18.5 A reference for the cut itself
+
+`corpus/ttc/reference/monocoque.json` is the whole row (2 solids, volume
+6.348e8, including the downstream bodies), so "render vs the row reference"
+cannot judge the cut alone. A cut reference is required: OCC volume, bbox
+and STL of `skin - cavity` (`lib.mono_tub._tub_solid`). The door run of
+that entry fails today ("Null TopoDS_Shape object", 2026-10-30), so
+recording it is its own item (REF-1); GM-2 owns C6 references generally.
 
