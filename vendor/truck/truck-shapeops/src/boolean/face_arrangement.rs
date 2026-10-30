@@ -27,8 +27,8 @@ use crate::boolean::arrangement::Point2;
 use crate::boolean::nary::carrier_bspline::PairExclusionSystem;
 use crate::boolean::nary::{
     CellSegment, CellSegmentSource, CellSide, CertifiedTraceChain, ChainCell, ExcludedLeaf,
-    ExhaustivenessTier, FaceIncidencePair, IntersectionCover, LeafKind, LeafSolid, RegularChart,
-    RegularLeaf, TraceFailure, UniquenessWitness,
+    ExhaustivenessTier, FaceIncidencePair, FaceRef, IntersectionCover, LeafKind, LeafSolid,
+    RegularChart, RegularLeaf, TraceFailure, UniquenessWitness,
 };
 
 /// The TT-5 budget at which the recorded smallest pair's partition is read.
@@ -894,6 +894,205 @@ pub fn lift_regular_leaves(
             dcel_face: face_index,
             trim,
         });
+    }
+    out
+}
+
+/// Assembles a float-mode face arrangement (G-2): the face domain plus the
+/// float trace arcs, with no preimage rows and no completeness certificate.
+/// The excised accounting is empty; the DCEL is the whole output. This is the
+/// same planar engine as [`assemble`], so the float path never carries a
+/// parallel arrangement implementation.
+pub fn assemble_float(
+    domain: [Point2; 2],
+    arcs: Vec<ArcDraft>,
+) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
+    assemble(ArrangementInput {
+        domain,
+        preimages: Vec::new(),
+        arcs,
+        holes: Vec::new(),
+        incidence: None,
+    })
+}
+
+/// Lifts every bounded DCEL face of a float-mode arrangement to a graded
+/// `RegularLeaf` on `face`'s patch (G-2). A face whose trim loop carries a
+/// non-certified float edge is `FloatDecided`; a face whose edges are all
+/// certified (the certified-chain override or the authored domain boundary)
+/// keeps the certified constructor. The measure of a float-decided cell is
+/// the face-domain area of its trim loop. The lift never fabricates a face:
+/// a cycle that does not close or does not lift is skipped.
+pub fn lift_float_leaves(
+    certificate: &FaceArrangementCertificate,
+    leaf: &LeafSolid,
+    face: FaceRef,
+    certified_runs: &[usize],
+    joined_runs: &[usize],
+) -> Vec<RegularLeaf> {
+    let Ok(patch) = crate::boolean::nary::face_local_patch(leaf, face) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (face_index, dcel_face) in certificate.dcel.faces.iter().enumerate() {
+        if !dcel_face.bounded || dcel_face.cycle.len() < 3 {
+            continue;
+        }
+        let mut vertices = Vec::with_capacity(dcel_face.cycle.len());
+        let mut trim = Vec::with_capacity(dcel_face.cycle.len());
+        let mut valid = true;
+        for (position, &vertex) in dcel_face.cycle.iter().enumerate() {
+            let Some(uv) = certificate.dcel.vertices.get(vertex).copied() else {
+                valid = false;
+                break;
+            };
+            let Ok(point) = patch.eval(uv[0], uv[1]) else {
+                valid = false;
+                break;
+            };
+            vertices.push(point);
+            let Some(to) = dcel_face
+                .cycle
+                .get((position + 1) % dcel_face.cycle.len())
+                .copied()
+            else {
+                valid = false;
+                break;
+            };
+            let Some(to_uv) = certificate.dcel.vertices.get(to).copied() else {
+                valid = false;
+                break;
+            };
+            let Some(edge) = dcel_edge_between(&certificate.dcel, vertex, to) else {
+                valid = false;
+                break;
+            };
+            trim.push(TrimProvenance {
+                dcel_edge: edge,
+                from: vertex,
+                to,
+                from_uv: uv,
+                to_uv,
+            });
+        }
+        if !valid || trim.len() != dcel_face.cycle.len() {
+            continue;
+        }
+        let mut float_edge = false;
+        for entry in &trim {
+            let edge = certificate.dcel.edges.get(entry.dcel_edge);
+            let certified_edge = match edge.and_then(|edge| edge.arc) {
+                Some(arc) => {
+                    let run = certificate.arcs.get(arc).map(|arc| arc.run);
+                    run.is_some_and(|run| {
+                        certified_runs.contains(&run) && !joined_runs.contains(&run)
+                    })
+                }
+                // An arc-less edge is an original face-boundary edge only when
+                // both endpoints are on the domain boundary. A bridge to a
+                // tolerance-joined vertex is not a face-boundary edge.
+                None => {
+                    on_boundary(entry.from_uv, [[0.0, 0.0], [1.0, 1.0]], POINT_TOL)
+                        && on_boundary(entry.to_uv, [[0.0, 0.0], [1.0, 1.0]], POINT_TOL)
+                }
+            };
+            if !certified_edge {
+                float_edge = true;
+            }
+        }
+        // A face whose cycle does not account for every arc of the arrangement
+        // is not a complete face of that arrangement: an arc may be a floating
+        // (unjoined) certified piece, and a whole-domain cycle must not hide it
+        // under a certified grade.
+        let represented: Vec<usize> = trim
+            .iter()
+            .filter_map(|entry| {
+                certificate
+                    .dcel
+                    .edges
+                    .get(entry.dcel_edge)
+                    .and_then(|edge| edge.arc)
+            })
+            .collect();
+        if certificate
+            .arcs
+            .iter()
+            .enumerate()
+            .any(|(index, _)| !represented.contains(&index))
+        {
+            float_edge = true;
+        }
+        let ids: Vec<u64> = (0..vertices.len())
+            .map(|index| ((face_index as u64) << 32) | index as u64)
+            .collect();
+        let segments = trim
+            .iter()
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                let from = ids.get(position)?;
+                let to = ids.get((position + 1) % trim.len())?;
+                let source = certificate
+                    .dcel
+                    .edges
+                    .get(entry.dcel_edge)
+                    .is_some_and(|edge| edge.arc.is_some());
+                Some(CellSegment::new(
+                    *from,
+                    *to,
+                    if source {
+                        CellSegmentSource::Trace
+                    } else {
+                        CellSegmentSource::FaceBoundary
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+        if segments.len() != trim.len() {
+            continue;
+        }
+        let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
+        let Some(chart) = clip_chart(&patch, dcel_face.seed, &vertices) else {
+            continue;
+        };
+        let cell = if float_edge {
+            let polygon: Vec<Point2> = dcel_face
+                .cycle
+                .iter()
+                .filter_map(|&index| certificate.dcel.vertices.get(index).copied())
+                .collect();
+            let measure = polygon_area(&polygon).abs();
+            if !measure.is_finite() {
+                continue;
+            }
+            RegularLeaf::graded_with_cell(
+                face.leaf(),
+                face.face(),
+                0,
+                vertices,
+                loops,
+                ids,
+                chart,
+                CellSide::Minus,
+                segments,
+                P2Grade::FloatDecided,
+                measure,
+            )
+        } else {
+            RegularLeaf::certified_with_cell(
+                face.leaf(),
+                face.face(),
+                0,
+                vertices,
+                loops,
+                ids,
+                chart,
+                CellSide::Minus,
+                segments,
+            )
+        };
+        if let Some(cell) = cell {
+            out.push(cell);
+        }
     }
     out
 }
