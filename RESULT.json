@@ -1,0 +1,161 @@
+{
+  "packet": "G-2D",
+  "base": "integration/kernel-bg at 75771681 (after c643ec50)",
+  "profile": "quick",
+  "tau_in": 0.1,
+  "commit": "pending",
+  "outcome_table_row": "row 1 (R3 -> R4) with one itemized caveat: excluded=0 and R3 emits Fragments (4152), so the row moves R3 -> R4 and the next packet is G-3; 154/158 boundary seeds have degree 2 and the four degree-3 seeds are itemized as non-generic coincident edge-edge corner points, not tangencies. The refusal is the R4 classification-parity refusal, quoted verbatim in L6.",
+  "L0_baseline": {
+    "source": "fresh g2 run on the unmodified base before any edit",
+    "faces": 176,
+    "converted": 176,
+    "pairs_tried": 192,
+    "pairs_with_curves": 156,
+    "curves": 156,
+    "ends_joined": 1733,
+    "residual_ends": 179,
+    "residual_kinds": {"far_end": 179, "no_curve": 72},
+    "arrangements": 67,
+    "dcel_faces": 8232,
+    "covered_faces": 67,
+    "failed_faces": 109,
+    "faces_split": 67,
+    "faces_excluded_dangling": 91,
+    "faces_restored_no_curve": 18,
+    "buckets_sum": 176,
+    "dangling_after_march": {"own_trim_far": 116, "interior": 63, "total": 179},
+    "march_ends": 1021,
+    "march_outcomes": {"left_domain": 427, "met_arc": 379, "partner_domain": 215},
+    "march_max_eta": 8.792709e-11,
+    "march_total_steps": 16225,
+    "march_max_steps": 114,
+    "march_arcs": 568,
+    "leaves": 8232,
+    "cover_regular": 12082,
+    "cover_excluded": 91,
+    "cover_tier": "Incomplete",
+    "grade": {"certified": 3832, "snapped": 0, "float_decided": 8250},
+    "R3": "refused (excluded 91)",
+    "leaf_size": "not printed by the base; G-2C recorded 1085 of 1164 leaves below tau_in^2 on this tree"
+  },
+  "L1_controls": {
+    "plane_through_box": "PASS boolean::float_trace::tests::a_plane_through_a_box_has_two_edge_face_points_per_crossed_face: 4 seeds at the four cube-edge midpoints within 1e-9, every seed degree 2, 4 pair arcs forming the one closed square, 0 unmatched exits.",
+    "shared_edge_degree_two": "PASS in the same control: every one of the four seeds lies on an edge shared by two authored faces and has degree 2; the arcs are met by seed identity, not by a proximity join.",
+    "interior_loop": "PASS boolean::float_trace::tests::a_closed_loop_inside_the_trim_is_found_by_interior_seeds: loop_free fails on the dome/plane pair, interior_seeds finds an interior start, and the march closes on itself (ClosedLoop) with every point on both surfaces within 1e-9.",
+    "negative_no_certified_leaf": "PASS: the production run reports float cover certified_leaves=0; existing boolean::float_cover::tests::a_float_leaf_is_never_certified also passes. The 3832 certified leaves are the untouched whole-face base cells, not this path.",
+    "negative_open_sheet": "Not mintable as a LeafSolid: LeafBoundary::from_parts rejects an open sheet by its incidence audit, so the degree-1 open-sheet fixture cannot be constructed through the production type. The typed degree report is live; in the real cut the only non-2 seeds are four degree-3 edge-edge corner coincidences, itemized in L2."
+  },
+  "L2_seeds": {
+    "seeds": 158,
+    "degree_histogram": {"2": 154, "3": 4},
+    "broadphase_misses": 0,
+    "edge_side_gap_max": 6.844854e-13,
+    "seeds_on_non_crossed_faces": 0,
+    "edge_samples_per_root": 33,
+    "degree_items": [
+      {"degree": 3, "seed": [0, 1258, 1326, 1, 0, 0], "gap": 1.607775e-13, "tau": 3.816049e-1},
+      {"degree": 3, "seed": [0, 2278, 2346, 1, 924, 0], "gap": 2.542115e-13, "tau": 3.108878e-1},
+      {"degree": 3, "seed": [1, 0, 42, 0, 1258, 0], "gap": 2.542115e-13, "tau": 3.633278e-1},
+      {"degree": 3, "seed": [1, 924, 966, 0, 2278, 0], "gap": 1.136868e-13, "tau": 8.091449e-1}
+    ]
+  },
+  "L3_loops": {
+    "pairs_tested": 192,
+    "loop_free_pass": 192,
+    "loop_free_fail": 0,
+    "loop_free_grid": 5,
+    "interior_seeds_found": 0,
+    "closed_curves": 0,
+    "open_curves": 160,
+    "trace_arcs": 160,
+    "unmatched_exit": 0,
+    "trace_max_eta": 9.051676e-11,
+    "trace_singular": 0
+  },
+  "L4_traces": {
+    "arcs": 160,
+    "unmatched_exit": 0,
+    "max_residual_eta": 9.051676e-11,
+    "singular_stops": 0,
+    "near_tangent_items": []
+  },
+  "L5_cover": {
+    "split": 158,
+    "restored_no_curve": 18,
+    "excluded_typed": 0,
+    "buckets_sum": 176,
+    "arrangements_built": 158,
+    "arrangement_failures": 0,
+    "float_cover_leaves": 302,
+    "float_decided_leaves": 302,
+    "certified_leaves_from_float_path": 0,
+    "cover_regular_after_merge": 4152,
+    "cover_excluded": 0,
+    "cover_tier": "Complete",
+    "grade": {"certified": 3832, "snapped": 0, "float_decided": 320},
+    "certified_unchanged": true,
+    "leaf_area": {"min": 2.091373e-4, "median": 5.439278e-1, "max": 1.0},
+    "leaves_below_tau_in_squared": 15,
+    "faces_multi_leaf": 144
+  },
+  "L6_R3_R4": {
+    "R3": "Fragments",
+    "R3_counters": {"fragments": 4152, "certified": 3832, "float_decided": 320},
+    "realize_tree": "REFUSED",
+    "realize_tree_stage_field": "R2",
+    "evidence_residual": "R4-classify",
+    "property": "P2",
+    "kind": "ClassificationParity",
+    "backing": "Inconclusive",
+    "verdict_verbatim": "fragments 3836 and 3922: adjacent fragments classify different sides",
+    "R4": "refused by the classification-parity check",
+    "R5": "not reached",
+    "R6": "not reached"
+  },
+  "L7_determinism": {
+    "runs": 2,
+    "fresh_processes": 2,
+    "identical": true,
+    "note": "both runs produced the same trace, cover, R3 and R4 lines; the g2 test's own 2x assertion passed"
+  },
+  "L8_wall": {
+    "full_g2_test_runs_seconds": [28, 16],
+    "fresh_child_run_seconds": 15.8,
+    "cost_model_under_3_minutes": true,
+    "cost_model_5x_stop": false,
+    "note": "the second run is faster only because the test binary and fixtures are cached; each run still uses two fresh child processes"
+  },
+  "observations": [
+    "The real cut now has excluded=0: 158 crossed faces split, 18 are restored as no-curve whole cells, and the buckets sum to 176 exactly.",
+    "R3 emits 4152 fragments (3832 certified + 320 float decided); the pipeline advances from R3 to an R4 classification-parity refusal.",
+    "Boundary seeds are complete for this cut: 0 unmatched exits, 0 broadphase misses, 0 seeds on non-crossed faces, and edge-side gap max 6.8e-13.",
+    "The 3832 whole-face Certified leaves are unchanged and snapped=0. Every leaf minted by the trace is FloatDecided.",
+    "Leaf count falls from 8232 (base) to 302, and leaves below tau_in^2 fall from G-2C's 1085 of 1164 to 15 of 302; no proximity joins or continuation lassos are used.",
+    "The recorded loop_uv ordering on netted faces was transposed relative to the exact surface's own corner parameterization. Matching each loop vertex to its nearest candidate corner parameter (in float_trace) reduces the edge-side gap from about 1.0e2 to 6.8e-13 model units without changing the trim domain.",
+    "The four degree-3 seeds occur in two paired edge-edge corner clusters; they are itemized by seed identity and were not repaired or deduplicated in model space."
+  ],
+  "hypotheses": [
+    "The 18 restored faces are the same no-curve faces that the certified path could not trace (the previous run also had 18 restored faces); this is inferred from the unchanged bucket count, not from a per-face comparison.",
+    "The four degree-3 seeds are non-generic corner incidences where two distinct seed identities occupy one model point; V2 forbids identifying them, so both are kept and the DCEL still covered every face.",
+    "The R4 classification-parity disagreement is now the only obstruction between this cut and R5/R6; it is the input G-3 was scoped to address."
+  ],
+  "unexplained": [
+    "The four degree-3 seeds are itemized but not fully explained; they are not tangencies (trace_singular=0) and did not prevent R3.",
+    "15 of 302 float leaves still have domain area below tau_in^2; the minimum is 2.09e-4. They did not stop R3 but are G-3's first leaf-size item.",
+    "The realize_tree Refusal struct prints stage=R2 while its evidence residual is R4-classify; the R3 fragments line and the verbatim R4 verdict show R3 succeeded. This stage-label observation is recorded, not repaired.",
+    "Legacy pair counters in the float_cover summary (pairs_tried, pairs_with_curves, march_*) are now zero/stale because the production path no longer uses the mesh-SSI/chaining machinery; the live values are the new seeds/loop_free/trace fields."
+  ],
+  "files_changed": [
+    "vendor/truck/truck-shapeops/src/boolean/float_trace.rs (new)",
+    "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+    "vendor/truck/truck-shapeops/src/boolean/mod.rs (one line: pub mod float_trace;)",
+    "RESULT.json"
+  ],
+  "verification": {
+    "cargo_check": "cargo check --locked -j 1 -p truck-shapeops -p truck123d --all-targets: PASS (after retrying with one job; the first parallel attempt died on the host paging file, not on a diagnostic)",
+    "shapeops_boolean_tests": "cargo test --locked -j 1 -p truck-shapeops --lib boolean: 197 passed, 0 failed",
+    "g2_test": "cargo test --profile quick -p truck123d --test g2_mono_cut_graded_cover: passed twice",
+    "rustfmt": "rustfmt --edition 2021 --check on the three changed Rust files: clean",
+    "write_scope": "no file outside write_allow was changed; two files accidentally touched by an earlier formatting command were reverted before commit"
+  }
+}

@@ -24,11 +24,9 @@ use truck_geometry::prelude::{
     BSplineSurface, BoundedCurve, BoundedSurface, KnotVec, NurbsSurface, ParametricCurve,
     ParametricSurface, SearchNearestParameter,
 };
-use truck_meshalgo::prelude::{Collision, PolygonMesh, StructuredMesh};
+use truck_meshalgo::prelude::{PolygonMesh, StructuredMesh};
 
-use crate::transversal::intersection_curve::{
-    intersection_curves, IntersectionCurveWithParameters,
-};
+use crate::transversal::intersection_curve::IntersectionCurveWithParameters;
 
 use super::float_march::{march_intersection, MarchOutcome, MarchStop};
 use super::nary::{
@@ -71,6 +69,14 @@ pub enum FloatResidualKind {
     NoArcs,
     /// The exact marcher stopped without resolving a dangling end.
     March,
+    /// A traced arc left through a trim edge with no matching edge–face point.
+    UnmatchedExit,
+    /// A traced arc reached a near-tangent contact.
+    Singular,
+    /// The two sides of a shared edge disagree by more than `tau_in`.
+    EdgeSideGap,
+    /// The trace start was not on the intersection.
+    OffIntersection,
 }
 
 impl FloatResidualKind {
@@ -88,6 +94,10 @@ impl FloatResidualKind {
             FloatResidualKind::NoFaces => "no_faces",
             FloatResidualKind::NoArcs => "no_arcs",
             FloatResidualKind::March => "march",
+            FloatResidualKind::UnmatchedExit => "unmatched_exit",
+            FloatResidualKind::Singular => "singular",
+            FloatResidualKind::EdgeSideGap => "edge_side_gap",
+            FloatResidualKind::OffIntersection => "off_intersection",
         }
     }
 }
@@ -221,6 +231,54 @@ pub struct FloatCoverReport {
     pub max_owntrimfar_distance: f64,
     /// The largest remaining (d) interior distance.
     pub max_interior_distance: f64,
+    /// Edge–face points found.
+    pub seeds: usize,
+    /// Per-seed degree histogram (`degree -> count`).
+    pub degree_hist: BTreeMap<usize, usize>,
+    /// Seeds whose pair is missing from the broadphase.
+    pub broadphase_misses: usize,
+    /// The largest edge-side disagreement.
+    pub edge_side_gap_max: f64,
+    /// Seeds landing on a non-crossed face.
+    pub seeds_on_non_crossed: usize,
+    /// Pairs tested by the sampled loop-free test.
+    pub pairs_tested: usize,
+    /// Pairs that passed the loop-free test.
+    pub loop_free_pass: usize,
+    /// Pairs that failed it.
+    pub loop_free_fail: usize,
+    /// Interior seeds found.
+    pub interior_seeds: usize,
+    /// Closed traced arcs.
+    pub closed_curves: usize,
+    /// Open traced arcs.
+    pub open_curves: usize,
+    /// Arcs whose exit did not match a seed.
+    pub unmatched_exit: usize,
+    /// The largest traced residual.
+    pub trace_max_eta: f64,
+    /// Near-tangent traced stops.
+    pub trace_singular: usize,
+    /// Traced arcs.
+    pub trace_arcs: usize,
+    /// Crossed faces restored as whole cells (no curve reached them).
+    pub faces_restored: usize,
+    /// Crossed faces excluded with a typed cause.
+    pub faces_excluded: usize,
+    /// Covered faces that produced more than one bounded DCEL face.
+    pub faces_multi_leaf: usize,
+    /// Certified arcs whose endpoints were checked against the seeds.
+    pub certified_arcs_checked: usize,
+    /// Certified arcs whose endpoints agree with a seed within `tau_in`.
+    pub certified_agreements: usize,
+    /// The smallest traced leaf measure.
+    pub leaf_min_area: f64,
+    /// The median traced leaf measure.
+    pub leaf_median_area: f64,
+    /// The largest traced leaf measure.
+    pub leaf_max_area: f64,
+    /// Traced leaves below `tau_in^2`.
+    pub leaves_below_tau_in_squared: usize,
 }
 
 impl FloatCoverReport {
@@ -250,7 +308,11 @@ impl FloatCoverReport {
              march_ends={} march_outcomes=[{}] march_max_eta={:.6e} \
              march_max_length={:.6e} march_steps_total={} march_steps_max={} march_arcs={} \
              max_owntrimfar={:.6e} max_interior={:.6e} \
-             leaves={} certified_leaves={} float_decided_leaves={}",
+             seeds={} degree_hist=[{}] broadphase_misses={} edge_side_gap_max={:.6e} \
+             seeds_on_non_crossed={} pairs_tested={} loop_free_pass={} loop_free_fail={} \
+             interior_seeds={} closed_curves={} open_curves={} unmatched_exit={} \
+             trace_max_eta={:.6e} trace_singular={} trace_arcs={} \
+             faces_restored={} faces_excluded={} faces_multi_leaf={}              certified_arcs_checked={} certified_agreements={}              leaf_area=[min={:.6e},median={:.6e},max={:.6e}] leaves_below_tau_in2={}              leaves={} certified_leaves={} float_decided_leaves={}",
             self.tau_in,
             self.faces,
             self.converted_faces,
@@ -296,6 +358,34 @@ impl FloatCoverReport {
             self.march_arcs,
             self.max_owntrimfar_distance,
             self.max_interior_distance,
+            self.seeds,
+            self.degree_hist
+                .iter()
+                .map(|(degree, count)| format!("{degree}={count}"))
+                .collect::<Vec<_>>()
+                .join(","),
+            self.broadphase_misses,
+            self.edge_side_gap_max,
+            self.seeds_on_non_crossed,
+            self.pairs_tested,
+            self.loop_free_pass,
+            self.loop_free_fail,
+            self.interior_seeds,
+            self.closed_curves,
+            self.open_curves,
+            self.unmatched_exit,
+            self.trace_max_eta,
+            self.trace_singular,
+            self.trace_arcs,
+            self.faces_restored,
+            self.faces_excluded,
+            self.faces_multi_leaf,
+            self.certified_arcs_checked,
+            self.certified_agreements,
+            self.leaf_min_area,
+            self.leaf_median_area,
+            self.leaf_max_area,
+            self.leaves_below_tau_in_squared,
             self.leaves,
             self.certified_leaves,
             self.float_leaves,
@@ -344,15 +434,15 @@ impl FloatCoverOutcome {
 }
 
 /// An exact truck NURBS surface for one authored face.
-struct FaceSurface {
-    surface: NurbsSurface<Vector4>,
+pub(super) struct FaceSurface {
+    pub(super) surface: NurbsSurface<Vector4>,
 }
 
 /// Builds the exact NURBS surface of one authored face: the recorded rational
 /// net (degree, knots, control points, weights) when present, otherwise the
 /// exact bilinear corner net of a straight-edge quad (the same corner rule the
 /// carrier's face-local patch uses).
-fn face_surface(leaf: &LeafSolid, face: FaceRef) -> Result<FaceSurface, String> {
+pub(super) fn face_surface(leaf: &LeafSolid, face: FaceRef) -> Result<FaceSurface, String> {
     let authored = leaf
         .boundary()
         .faces()
@@ -858,14 +948,14 @@ struct RawArc {
 
 /// The authored trim loop of one face in its own `(u, v)` coordinates.
 #[derive(Clone, Debug)]
-struct FaceTrim {
-    polygon: Vec<[f64; 2]>,
-    segments: Vec<([f64; 2], [f64; 2])>,
+pub(super) struct FaceTrim {
+    pub(super) polygon: Vec<[f64; 2]>,
+    pub(super) segments: Vec<([f64; 2], [f64; 2])>,
 }
 
 /// Builds the authored trim loop of one face. A face with a recorded net uses
 /// the net's `loop_uv`; a netless quad uses the unit square in loop order.
-fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<FaceTrim> {
+pub(super) fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<FaceTrim> {
     let authored = leaf.boundary().faces().get(face.face() as usize)?;
     let polygon: Vec<[f64; 2]> = if let Some(net) = authored.net() {
         net.loop_uv().to_vec()
@@ -885,7 +975,7 @@ fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<FaceTrim> {
 }
 
 /// Whether a uv point is inside the authored trim polygon.
-fn in_trim_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+pub(super) fn in_trim_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
     let mut inside = false;
     let count = polygon.len();
     for index in 0..count {
@@ -1697,6 +1787,8 @@ pub fn float_cover(
     let crossed_set: BTreeSet<(usize, u32)> = crossed.iter().copied().collect();
     report.faces = crossed.len();
 
+    // The exact conversion census. The trace builds its own face cache; this
+    // loop keeps the L1/L5 counters and the typed conversion residuals.
     let mut surfaces: BTreeMap<(usize, u32), NurbsSurface<Vector4>> = BTreeMap::new();
     let mut residuals: BTreeMap<(usize, u32), Vec<FloatResidual>> = BTreeMap::new();
     for &(leaf, face) in &crossed {
@@ -1734,12 +1826,99 @@ pub fn float_cover(
         }
     }
 
+    // The complete-start-set trace: edge–face seeds first, then arcs between
+    // them glued by identity. No mesh SSI, no proximity joins.
+    let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
+    report.seeds = trace.report.seeds;
+    report.degree_hist = trace.report.degree_hist.clone();
+    report.broadphase_misses = trace.report.broadphase_misses;
+    report.edge_side_gap_max = trace.report.edge_side_gap_max;
+    report.seeds_on_non_crossed = trace.report.seeds_on_non_crossed;
+    report.pairs_tested = trace.report.pairs_tested;
+    report.loop_free_pass = trace.report.loop_free_pass;
+    report.loop_free_fail = trace.report.loop_free_fail;
+    report.interior_seeds = trace.report.interior_seeds;
+    report.closed_curves = trace.report.closed_curves;
+    report.open_curves = trace.report.open_curves;
+    report.unmatched_exit = trace.report.unmatched_exit;
+    report.trace_max_eta = trace.report.max_eta;
+    report.trace_singular = trace.report.singular;
+    report.trace_arcs = trace.report.arcs;
+    let degrees = trace
+        .report
+        .degree_hist
+        .iter()
+        .map(|(degree, count)| format!("{degree}={count}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    eprintln!(
+        "G-2 trace: seeds={} degree_hist=[{}] broadphase_misses={} edge_side_gap_max={:.6e} \
+         seeds_on_non_crossed={} pairs_tested={} loop_free_pass={} loop_free_fail={} \
+         interior_seeds={} closed_curves={} open_curves={} unmatched_exit={} \
+         trace_max_eta={:.6e} trace_singular={} trace_arcs={} edge_samples={} loop_free_grid={}",
+        trace.report.seeds,
+        degrees,
+        trace.report.broadphase_misses,
+        trace.report.edge_side_gap_max,
+        trace.report.seeds_on_non_crossed,
+        trace.report.pairs_tested,
+        trace.report.loop_free_pass,
+        trace.report.loop_free_fail,
+        trace.report.interior_seeds,
+        trace.report.closed_curves,
+        trace.report.open_curves,
+        trace.report.unmatched_exit,
+        trace.report.max_eta,
+        trace.report.singular,
+        trace.report.arcs,
+        trace.report.edge_samples,
+        trace.report.loop_free_grid,
+    );
+    for item in &trace.report.degree_items {
+        eprintln!("G-2 trace degree: {item}");
+    }
+    if std::env::var("LOOK_G2_TRACE").as_deref() == Ok("1") {
+        for item in &trace.report.unmatched_items {
+            eprintln!("G-2 trace unmatched: {item}");
+        }
+        for item in &trace.report.singular_items {
+            eprintln!("G-2 trace singular: {item}");
+        }
+    }
+
+    let mut face_polylines: BTreeMap<(usize, u32), Vec<Vec<[f64; 2]>>> = trace.per_face.clone();
+    let mut curve_faces: BTreeSet<(usize, u32)> = face_polylines.keys().copied().collect();
+    let mut bad_faces = trace.bad_faces.clone();
+    for (key, list) in &trace.per_face_residuals {
+        for residual in list {
+            let kind = match residual.kind {
+                super::float_trace::TraceResidualKind::UnmatchedExit => {
+                    FloatResidualKind::UnmatchedExit
+                }
+                super::float_trace::TraceResidualKind::Singular => FloatResidualKind::Singular,
+                super::float_trace::TraceResidualKind::OffIntersection => {
+                    FloatResidualKind::OffIntersection
+                }
+                super::float_trace::TraceResidualKind::Degenerate => FloatResidualKind::Degenerate,
+                super::float_trace::TraceResidualKind::EdgeSideGap => {
+                    FloatResidualKind::EdgeSideGap
+                }
+            };
+            residuals.entry(*key).or_default().push(FloatResidual::new(
+                kind,
+                None,
+                residual.distance,
+                residual.detail.clone(),
+            ));
+        }
+    }
+
+    // Keep certified arcs where the certified path carries them. They are used
+    // for a face the trace did not reach, and every endpoint is checked
+    // against the edge–face seeds (a disagreement is a finding, not a repair).
     let mut raw_arcs: BTreeMap<(usize, u32), Vec<RawArc>> = BTreeMap::new();
-    let mut curve_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
-    let mut meshes: BTreeMap<(usize, u32), PolygonMesh> = BTreeMap::new();
     let mut next_run = 0usize;
     let mut pair_records = Vec::new();
-
     for pair in pairs {
         let left = pair.left();
         let right = pair.right();
@@ -1750,13 +1929,10 @@ pub fn float_cover(
         if !left_crossed && !right_crossed {
             continue;
         }
-        // A refused pair contributes no trace; the trace-state marker is zero
-        // for it, so this is defensive only.
         let certified = matches!(pair.outcome(), PairOutcome::Certified(_));
         if !certified && !matches!(pair.outcome(), PairOutcome::Unresolved(_)) {
             continue;
         }
-        report.pairs_tried += 1;
         let mut record = FloatPairRecord {
             pair: (left, right),
             certified,
@@ -1770,214 +1946,18 @@ pub fn float_cover(
         };
         let chain = pair.outcome().chain();
         let has_graph = chain.is_some_and(|chain| chain.graph_cell_count() > 0);
-        let pair_refs = Some((left, right));
-        let (Some(left_surface), Some(right_surface)) =
-            (surfaces.get(&left_key), surfaces.get(&right_key))
-        else {
-            let detail = "one side carries no exact converted patch";
-            record.failure = Some(detail.to_string());
-            for key in [left_key, right_key] {
-                if crossed_set.contains(&key) {
-                    residuals.entry(key).or_default().push(FloatResidual::new(
-                        FloatResidualKind::Patch,
-                        pair_refs,
-                        None,
-                        detail,
-                    ));
-                }
-            }
-            if let (true, Some(chain)) = (has_graph, chain) {
-                append_certified_fallback(
-                    chain,
-                    [left_key, right_key],
-                    [true, true],
-                    &crossed_set,
-                    &mut next_run,
-                    &mut raw_arcs,
-                    (left, right),
-                    &mut record,
-                    &mut report,
-                    tau_in,
-                );
-            }
-            pair_records.push(record);
-            continue;
-        };
-        if !meshes.contains_key(&left_key) {
-            match mesh_face(left_surface, &leaves[left.leaf()], left) {
-                Ok(mesh) => {
-                    meshes.insert(left_key, mesh);
-                }
-                Err(detail) => {
-                    record.failure = Some(detail.clone());
-                    residuals
-                        .entry(left_key)
-                        .or_default()
-                        .push(FloatResidual::new(
-                            FloatResidualKind::Mesh,
-                            pair_refs,
-                            None,
-                            detail,
-                        ));
-                }
-            }
-        }
-        if !meshes.contains_key(&right_key) {
-            match mesh_face(right_surface, &leaves[right.leaf()], right) {
-                Ok(mesh) => {
-                    meshes.insert(right_key, mesh);
-                }
-                Err(detail) => {
-                    record.failure = Some(detail.clone());
-                    residuals
-                        .entry(right_key)
-                        .or_default()
-                        .push(FloatResidual::new(
-                            FloatResidualKind::Mesh,
-                            pair_refs,
-                            None,
-                            detail,
-                        ));
-                }
-            }
-        }
-        let (Some(left_mesh), Some(right_mesh)) = (meshes.get(&left_key), meshes.get(&right_key))
-        else {
-            if let (true, Some(chain)) = (has_graph, chain) {
-                append_certified_fallback(
-                    chain,
-                    [left_key, right_key],
-                    [true, true],
-                    &crossed_set,
-                    &mut next_run,
-                    &mut raw_arcs,
-                    (left, right),
-                    &mut record,
-                    &mut report,
-                    tau_in,
-                );
-            }
-            pair_records.push(record);
-            continue;
-        };
-        let interference = left_mesh.extract_interference(right_mesh);
-        let Some(curves) = intersection_curves(
-            left_surface.clone(),
-            left_mesh,
-            right_surface.clone(),
-            right_mesh,
-        ) else {
-            record.failure = Some("intersection_curves returned None".to_string());
-            report.pairs_no_curve += 1;
-            for key in [left_key, right_key] {
-                if crossed_set.contains(&key) {
-                    residuals.entry(key).or_default().push(FloatResidual::new(
-                        FloatResidualKind::NoCurve,
-                        pair_refs,
-                        None,
-                        format!(
-                            "the SSI returned no curve ({} mesh interference segments)",
-                            interference.len()
-                        ),
-                    ));
-                }
-            }
-            if let (true, Some(chain)) = (has_graph, chain) {
-                append_certified_fallback(
-                    chain,
-                    [left_key, right_key],
-                    [true, true],
-                    &crossed_set,
-                    &mut next_run,
-                    &mut raw_arcs,
-                    (left, right),
-                    &mut record,
-                    &mut report,
-                    tau_in,
-                );
-            }
-            pair_records.push(record);
-            continue;
-        };
-        record.curves = curves.len();
-        report.curves_found += curves.len();
-        if !curves.is_empty() {
-            for key in [left_key, right_key] {
-                if crossed_set.contains(&key) {
-                    curve_faces.insert(key);
-                }
-            }
-        }
-        if curves.is_empty() {
-            report.pairs_no_curve += 1;
-            record.failure = Some("intersection_curves returned an empty curve list".to_string());
-            for key in [left_key, right_key] {
-                if crossed_set.contains(&key) {
-                    residuals.entry(key).or_default().push(FloatResidual::new(
-                        FloatResidualKind::NoCurve,
-                        pair_refs,
-                        None,
-                        "the SSI returned an empty curve list",
-                    ));
-                }
-            }
-            if let (true, Some(chain)) = (has_graph, chain) {
-                append_certified_fallback(
-                    chain,
-                    [left_key, right_key],
-                    [true, true],
-                    &crossed_set,
-                    &mut next_run,
-                    &mut raw_arcs,
-                    (left, right),
-                    &mut record,
-                    &mut report,
-                    tau_in,
-                );
-            }
-            pair_records.push(record);
-            continue;
-        }
-        report.pairs_with_curves += 1;
-        for (raw, curve) in curves {
-            let hint = raw.len().saturating_sub(1);
-            let (left_raw, right_raw) = project_curve(&curve, left_surface, right_surface, hint);
-            if left_raw.is_empty() || right_raw.is_empty() {
-                record.failure =
-                    Some("a refined curve point did not project to both faces".to_string());
-                for key in [left_key, right_key] {
-                    if crossed_set.contains(&key) {
-                        residuals.entry(key).or_default().push(FloatResidual::new(
-                            FloatResidualKind::Projection,
-                            pair_refs,
-                            None,
-                            "a refined curve point did not project to both faces",
-                        ));
-                    }
-                }
-                continue;
-            }
-            for (key, raw) in [(left_key, &left_raw), (right_key, &right_raw)] {
-                if !surfaces.contains_key(&key) {
-                    continue;
-                }
-                let run = next_run;
-                next_run = next_run.saturating_add(1);
-                raw_arcs.entry(key).or_default().push(RawArc {
-                    run,
-                    pair: (left, right),
-                    points: raw.clone(),
-                    certified: false,
-                });
-                record.arcs_kept += 1;
-            }
-        }
-        if has_graph {
+        let needs_left = left_crossed
+            && !face_polylines.contains_key(&left_key)
+            && !bad_faces.contains(&left_key);
+        let needs_right = right_crossed
+            && !face_polylines.contains_key(&right_key)
+            && !bad_faces.contains(&right_key);
+        if has_graph && (needs_left || needs_right) {
             if let Some(chain) = chain {
                 append_certified_fallback(
                     chain,
                     [left_key, right_key],
-                    [true, true],
+                    [needs_left, needs_right],
                     &crossed_set,
                     &mut next_run,
                     &mut raw_arcs,
@@ -1988,24 +1968,72 @@ pub fn float_cover(
                 );
             }
         }
+
         pair_records.push(record);
+    }
+    for (key, raw) in raw_arcs {
+        for arc in raw {
+            if arc.points.len() < 2 {
+                continue;
+            }
+            report.certified_arcs_checked += 1;
+            let agrees = surfaces.get(&key).is_some_and(|surface| {
+                let ends = [arc.points.first().copied(), arc.points.last().copied()];
+                ends.into_iter().flatten().all(|uv| {
+                    surface_point(surface, uv).is_some_and(|point| {
+                        trace
+                            .seeds
+                            .iter()
+                            .filter(|seed| seed.uv_on(key).is_some())
+                            .any(|seed| {
+                                let other =
+                                    Point3::new(seed.model[0], seed.model[1], seed.model[2]);
+                                ((point.x - other.x).powi(2)
+                                    + (point.y - other.y).powi(2)
+                                    + (point.z - other.z).powi(2))
+                                .sqrt()
+                                    <= tau_in
+                            })
+                    })
+                })
+            });
+            if agrees {
+                report.certified_agreements += 1;
+            }
+            curve_faces.insert(key);
+            face_polylines.entry(key).or_default().push(arc.points);
+        }
     }
 
     let mut faces = Vec::with_capacity(crossed.len());
     for &(leaf, face) in &crossed {
         let key = (leaf, face);
         let mut face_residuals = residuals.remove(&key).unwrap_or_default();
-        let raw = raw_arcs.remove(&key).unwrap_or_default();
-        if raw.is_empty() {
-            if face_residuals.is_empty() {
-                face_residuals.push(FloatResidual::new(
-                    FloatResidualKind::NoArcs,
-                    None,
-                    None,
-                    "no float curve reached the face",
-                ));
-            }
+        let polylines = face_polylines.remove(&key).unwrap_or_default();
+        let evidence = curve_faces.contains(&key);
+        if polylines.is_empty() {
             report.faces_failed += 1;
+            if evidence || bad_faces.contains(&key) {
+                report.faces_excluded += 1;
+                if face_residuals.is_empty() {
+                    face_residuals.push(FloatResidual::new(
+                        FloatResidualKind::NoArcs,
+                        None,
+                        None,
+                        "the trace produced no usable arc",
+                    ));
+                }
+            } else {
+                report.faces_restored += 1;
+                if face_residuals.is_empty() {
+                    face_residuals.push(FloatResidual::new(
+                        FloatResidualKind::NoArcs,
+                        None,
+                        None,
+                        "no float curve reached the face",
+                    ));
+                }
+            }
             let failure = failure_witness(leaf, face, &face_residuals);
             faces.push(FloatFaceOutcome {
                 leaf,
@@ -2013,12 +2041,13 @@ pub fn float_cover(
                 leaves: Vec::new(),
                 failure: Some(failure),
                 residuals: face_residuals,
-                curve_evidence: curve_faces.contains(&key),
+                curve_evidence: evidence,
             });
             continue;
         }
         let Some(leaf_solid) = leaves.get(leaf) else {
             report.faces_failed += 1;
+            report.faces_excluded += 1;
             let failure = failure_witness(leaf, face, &face_residuals);
             faces.push(FloatFaceOutcome {
                 leaf,
@@ -2026,80 +2055,56 @@ pub fn float_cover(
                 leaves: Vec::new(),
                 failure: Some(failure),
                 residuals: face_residuals,
-                curve_evidence: curve_faces.contains(&key),
+                curve_evidence: evidence,
             });
             continue;
         };
-        let march = march_face_arcs(&raw, key, leaf_solid, leaves, &surfaces, tau_in);
-        let chained = march.chained;
-        let before = march.before;
-        let after = march.initial_after;
-        let after_march = march.after_march;
-        report.dangling_before[0] += before.partner_trim;
-        report.dangling_before[1] += before.other_arc_end;
-        report.dangling_before[2] += before.own_trim_far;
-        report.dangling_before[3] += before.interior;
-        report.dangling_after[0] += after.partner_trim;
-        report.dangling_after[1] += after.other_arc_end;
-        report.dangling_after[2] += after.own_trim_far;
-        report.dangling_after[3] += after.interior;
-        report.dangling_before_march[0] += after.partner_trim;
-        report.dangling_before_march[1] += after.other_arc_end;
-        report.dangling_before_march[2] += after.own_trim_far;
-        report.dangling_before_march[3] += after.interior;
-        report.dangling_after_march[0] += after_march.partner_trim;
-        report.dangling_after_march[1] += after_march.other_arc_end;
-        report.dangling_after_march[2] += after_march.own_trim_far;
-        report.dangling_after_march[3] += after_march.interior;
-        for outcome in &march.outcomes {
-            report.march_ends += 1;
-            *report
-                .march_outcomes
-                .entry(outcome.stop.label())
-                .or_insert(0) += 1;
-            report.march_max_eta = report.march_max_eta.max(outcome.eta);
-            report.march_max_length = report.march_max_length.max(outcome.length);
-            report.march_total_steps += outcome.steps;
-            report.march_max_steps = report.march_max_steps.max(outcome.steps);
-        }
-        report.march_arcs += march.marched_arcs;
-        report.ends_joined += chained.ends_joined;
-        report.max_joined_distance = report.max_joined_distance.max(chained.max_joined);
-        report.max_owntrimfar_distance = report.max_owntrimfar_distance.max(chained.max_owntrimfar);
-        report.max_interior_distance = report.max_interior_distance.max(chained.max_interior);
-        report.residual_ends += after_march.total();
-        face_residuals.extend(march.residuals.iter().cloned());
-        face_residuals.extend(chained.residuals.iter().cloned());
-        if after_march.total() > 0 {
+        if bad_faces.contains(&key) {
             report.faces_failed += 1;
-            report.faces_excluded_dangling += 1;
-            let failure = TraceFailure::new(
-                CARRIER_LINK,
-                format!(
-                    "cover leaf {leaf} face {face}: float arrangement incomplete: {} dangling ends                      (after marching: [{}]; after chaining: [{}]; before chaining: [{}])",
-                    after_march.total(),
-                    after_march.line(),
-                    after.line(),
-                    before.line()
-                ),
-            );
+            report.faces_excluded += 1;
+            if face_residuals.is_empty() {
+                face_residuals.push(FloatResidual::new(
+                    FloatResidualKind::UnmatchedExit,
+                    None,
+                    None,
+                    "a traced arc on this face left without a matching seed",
+                ));
+            }
+            let failure = failure_witness(leaf, face, &face_residuals);
             faces.push(FloatFaceOutcome {
                 leaf,
                 face,
                 leaves: Vec::new(),
                 failure: Some(failure),
                 residuals: face_residuals,
-                curve_evidence: curve_faces.contains(&key),
+                curve_evidence: evidence,
             });
             continue;
         }
-        if chained.arcs.is_empty() {
+        let mut arcs = Vec::new();
+        for mut points in polylines {
+            points.dedup_by(|left, right| {
+                (left[0] - right[0]).abs() <= POINT_TOL && (left[1] - right[1]).abs() <= POINT_TOL
+            });
+            if points.len() < 2 {
+                continue;
+            }
+            arcs.push(ArcDraft {
+                run: next_run,
+                preimages: Vec::new(),
+                vertices: points,
+                tube_radius: POINT_TOL,
+            });
+            next_run = next_run.saturating_add(1);
+        }
+        if arcs.is_empty() {
             report.faces_failed += 1;
+            report.faces_excluded += 1;
             face_residuals.push(FloatResidual::new(
                 FloatResidualKind::NoArcs,
                 None,
                 None,
-                "the chained arrangement carried no usable arc",
+                "the traced arrangement carried no usable arc",
             ));
             let failure = failure_witness(leaf, face, &face_residuals);
             faces.push(FloatFaceOutcome {
@@ -2108,11 +2113,11 @@ pub fn float_cover(
                 leaves: Vec::new(),
                 failure: Some(failure),
                 residuals: face_residuals,
-                curve_evidence: curve_faces.contains(&key),
+                curve_evidence: evidence,
             });
             continue;
         }
-        match assemble_float([[0.0, 0.0], [1.0, 1.0]], chained.arcs) {
+        match assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs) {
             Ok(certificate) => {
                 report.arrangements_built += 1;
                 let bounded = certificate
@@ -2123,22 +2128,18 @@ pub fn float_cover(
                     .count();
                 report.dcel_faces += bounded;
                 if bounded > 1 {
-                    report.faces_split += 1;
+                    report.faces_multi_leaf += 1;
                 }
-                let cells = lift_float_leaves(
-                    &certificate,
-                    leaf_solid,
-                    FaceRef::new(leaf, face),
-                    &chained.certified_runs,
-                    &chained.joined_runs,
-                );
+                let cells =
+                    lift_float_leaves(&certificate, leaf_solid, FaceRef::new(leaf, face), &[], &[]);
                 if cells.is_empty() {
                     report.faces_failed += 1;
+                    report.faces_excluded += 1;
                     face_residuals.push(FloatResidual::new(
                         FloatResidualKind::NoFaces,
                         None,
                         None,
-                        "the float arrangement produced no liftable bounded face",
+                        "the traced arrangement produced no liftable bounded face",
                     ));
                     let failure = failure_witness(leaf, face, &face_residuals);
                     faces.push(FloatFaceOutcome {
@@ -2147,10 +2148,11 @@ pub fn float_cover(
                         leaves: Vec::new(),
                         failure: Some(failure),
                         residuals: face_residuals,
-                        curve_evidence: curve_faces.contains(&key),
+                        curve_evidence: evidence,
                     });
                 } else {
                     report.faces_covered += 1;
+                    report.faces_split += 1;
                     for cell in &cells {
                         report.leaves += 1;
                         if matches!(cell.grade(), P2Grade::Certified) {
@@ -2165,7 +2167,7 @@ pub fn float_cover(
                         leaves: cells,
                         failure: None,
                         residuals: face_residuals,
-                        curve_evidence: curve_faces.contains(&key),
+                        curve_evidence: evidence,
                     });
                 }
             }
@@ -2178,6 +2180,7 @@ pub fn float_cover(
                     format!("the float DCEL refused: {}", refusal_code(&refusal)),
                 ));
                 report.faces_failed += 1;
+                report.faces_excluded += 1;
                 let failure = failure_witness(leaf, face, &face_residuals);
                 faces.push(FloatFaceOutcome {
                     leaf,
@@ -2185,12 +2188,31 @@ pub fn float_cover(
                     leaves: Vec::new(),
                     failure: Some(failure),
                     residuals: face_residuals,
-                    curve_evidence: curve_faces.contains(&key),
+                    curve_evidence: evidence,
                 });
             }
         }
     }
 
+    let mut areas: Vec<f64> = faces
+        .iter()
+        .flat_map(|face| face.leaves.iter())
+        .map(|cell| cell.measure())
+        .filter(|area| area.is_finite())
+        .collect();
+    areas.sort_by(|left, right| left.total_cmp(right));
+    if let Some(first) = areas.first() {
+        report.leaf_min_area = *first;
+        report.leaf_max_area = *areas.last().unwrap_or(first);
+        let middle = areas.len() / 2;
+        report.leaf_median_area = if areas.len() % 2 == 0 && middle > 0 {
+            0.5 * (areas[middle - 1] + areas[middle])
+        } else {
+            areas[middle]
+        };
+        report.leaves_below_tau_in_squared =
+            areas.iter().filter(|area| **area < tau_in * tau_in).count();
+    }
     for face in &faces {
         for residual in &face.residuals {
             *report
@@ -2318,6 +2340,7 @@ mod tests {
     use super::*;
     use crate::boolean::nary::carrier_bspline::RationalPatch;
     use crate::boolean::nary::{CarrierClass, LeafBoundary};
+    use crate::transversal::intersection_curve::intersection_curves;
     use truck_geometry::prelude::Point3;
 
     fn rational_net() -> super::super::nary::RationalNet {
