@@ -349,7 +349,7 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-1 | grade plumbing; R3 accepts a graded cover; p0's band FloatDecided | DONE (merge 94c1c042; C-26..C-28): Stage 0 = 176 trace-crossed exclusions on the cut; p0 certified=2 float_decided=968; row delta none |
 | G-2 | production float cover: exact patch->NURBS, upstream SSI curves, model-space joins, cross-pair chaining, float face arrangement | DONE partial (merge 93de0208; C-29, C-30, H-15; 3 attempts): 2 faces split, 18 restored, 156 excluded on 827 interior dangling ends = SSI fragmentation; row delta none |
 | G-2B | march the exact intersection from each dangling end (OCCT walking); the mesh SSI only seeds | DONE partial (merge 39c55e3c; C-31, C-32, H-16): 1021 ends marched, 0 Singular; dangling -> 179; split 67; excluded 91; row delta none |
-| G-2C | march across the partner's trim edge onto the neighbour pair (H-16) + arc dedup / leaf-size report | READY -> dispatched 2026-10-30 (owner chose option A); re-armed tripwire |
+| G-2C | march across the partner's trim edge onto the neighbour pair (H-16) + arc dedup / leaf-size report | HELD, not merged (branch packet/G-2C @5f11be38): excluded 91->90; 158/191 continuations loop back to their own exit (lassos -> 1085 sliver leaves); split 67->50 unexplained; RE-ARMED TRIPWIRE TRIPPED |
 | G-3 | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
 | G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
 | G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | after G-3 |
@@ -357,8 +357,10 @@ the tripwire trips: stall review for the owner before any further dispatch.
 
 ## NEXT (in order)
 
-1. G-2C running (owner chose option A of the stall review). Adjudicate; if
-   the cut passes R3 -> G-3. If not -> stop for the owner (re-armed tripwire).
+1. STOPPED for the owner: G-2C came back partial (excluded 91->90), the
+   re-armed tripwire tripped. Results in loop/results/G-2C.json. Candidate
+   next step if continued: G-2D = debug the closed-loop continuations
+   (direction/neighbour choice) and the 18 faces lost from the split count.
 2. G-6 (BLOCKED, WIP in loop/slots/10/abandoned-20261030-090511.patch): not
    on the critical path; can run after the owner answers, alone.
 
