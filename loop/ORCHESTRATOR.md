@@ -156,6 +156,18 @@ in, never that a new case exists.
 7. **New surprise -> new pattern -> new field.** Adjudication of any
    result outside the table adds a row to `GEOMETRY_PATTERNS.md` in the
    same commit as the ledger row, and books the map field.
+8. **Signature census over populations, keyed by input features**
+   (`loop/REVIEW_2026-10-30_SIGNATURE_CENSUS.md`; the tessellation method).
+   A census classifies items by symbolic signatures computed directly from
+   the geometry (face rep / trim / net / orientation; crossed-face arcs and
+   their endpoint edges; pair contact type; fragment bounding cells; tree
+   shape), never by the pipeline's refusal labels or certificate
+   granularity, and runs over the whole population across all production
+   rows, never an exemplar pair. STATE keeps a **coverage matrix**
+   (signature cell x stage -> status). A packet names the cells it handles;
+   empty cells are out of scope by name; a populated cell no stage handles
+   is a named gap. A new line of attack opens with its population's
+   signature histogram.
 
 ## The current program
 

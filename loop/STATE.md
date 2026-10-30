@@ -368,7 +368,12 @@ the tripwire trips: stall review for the owner before any further dispatch.
    lint FORMAL_MODEL (FAIL on new design/mechanical packets, WARN on
    registered ones - G-6 now warns and must gain a Formal model before it
    is unblocked).
-3. G-6 (BLOCKED, WIP in loop/slots/10/abandoned-20261030-090511.patch): not
+3. GM-2 (booked, author after GM-1 lands): the corpus-wide signature census
+   (ORCHESTRATOR directive rule 8) over every production row - mono cut,
+   the 17 downstream bodies, engine_cover, track_rod_left, hypercar/body -
+   and the first COVERAGE MATRIX (signature cell x stage -> status) in this
+   file. Review: loop/REVIEW_2026-10-30_SIGNATURE_CENSUS.md.
+4. G-6 (BLOCKED, WIP in loop/slots/10/abandoned-20261030-090511.patch): not
    on the critical path; gains a Formal model, then runs alone.
 
 ## OPEN OWNER DECISIONS
