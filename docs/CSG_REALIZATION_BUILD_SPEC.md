@@ -834,7 +834,11 @@ periodic nets, trimmed compositions) were met serially over eight packets.
 4. **Theorem hypotheses are checked against the survey.** Each theorem in
    §4 / V2 used by a packet lists its hypotheses; each is bound to a survey
    field (ORCHESTRATOR, "measure the possibility space first", rule 2).
-5. **The survey is re-run at each stage boundary** the row crosses, adding
+5. **Stored as tidy tables** (`loop/geomap/SCHEMA.md`, geomap-1): one CSV
+   per entity kind under `loop/geomap/<row>/`, read with
+   `loop/geomap/geomap.py` (report / SQL query / diff between maps) - never
+   by grepping logs.
+6. **The survey is re-run at each stage boundary** the row crosses, adding
    that stage's output population (e.g. R3 fragments before R4 work).
 
 ### 17.3 What to measure: derived, not guessed

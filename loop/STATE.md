@@ -359,7 +359,9 @@ the tripwire trips: stall review for the owner before any further dispatch.
 
 ## NEXT (in order)
 
-1. GM-1 running (measurement only). Then G-3, authored with a Formal model
+1. GM-1 running (measurement only; it writes one JSON - at adjudication,
+   convert it to geomap-1 tables under loop/geomap/f1__monocoque/ and
+   generate REPORT.md; GM-2 writes the tables natively). Then G-3, authored with a Formal model
    whose hypotheses are bound to the map: R4 parity on the 4152 fragments
    (first refusal 3836/3922), R5/R6 -> solid, render. Predicted R6
    obligation (S3): one shared model curve per intersection arc.

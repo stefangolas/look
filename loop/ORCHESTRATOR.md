@@ -174,6 +174,17 @@ in, never that a new case exists.
    measurements of its input — taken directly from the geometry's
    definition, not through the stages being built — and the first packet
    of its line is that survey (GM-n), before any construction packet.
+10. **Census data is stored as tidy tables and read with tools, never by
+    grepping.** Every survey and census writes one CSV per entity kind (one
+    row per entity, identity columns first, a `signature` column, `_ok`
+    invariant columns, units in column names) plus `meta.json`, under the
+    schema `loop/geomap/SCHEMA.md` (geomap-1). Reading is
+    `python loop/geomap/geomap.py report|query|diff`: the generated
+    `REPORT.md` (signature histograms, min/median/max per column, every
+    failing row) is what adjudications quote, and any question is one SQL
+    line. `key=value` stderr lines and free-form JSON blobs are not an
+    accepted census format; a packet whose census needs grepping to read
+    fails its done-when.
 
 ## The current program
 
