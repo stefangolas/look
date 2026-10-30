@@ -98,7 +98,20 @@ fn the_real_mono_cut_realizes_through_the_graded_cover() {
         lines.extend(g2_lines(&output.stderr));
         eprintln!("G-2 L7 fresh-process run {run}: lines={}", lines.len());
         for line in &lines {
-            eprintln!("{line}");
+            if line.contains("march_outcomes=") {
+                eprintln!("G-2 L2 {line}");
+            }
+            if line.contains("dangling_before_march=") {
+                eprintln!("G-2 L3 {line}");
+            }
+            if line.starts_with("G-2 cover:") {
+                eprintln!("G-2 L4 {line}");
+            } else if line.starts_with("G-2 R3:") {
+                eprintln!("G-2 L5 {line}");
+            } else if !line.contains("march_outcomes=") && !line.contains("dangling_before_march=")
+            {
+                eprintln!("{line}");
+            }
         }
         outputs.push(lines);
     }

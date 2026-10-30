@@ -90,6 +90,10 @@ pub mod contact;
 /// lifts graded regular leaves (the production R2 replacement for a crossed
 /// face's exclusion).
 pub mod float_cover;
+/// G-2B: the exact intersection marcher. From a dangling float-arc end it
+/// walks the exact intersection along `n0 × n1`, correcting each predictor
+/// step by Newton onto both surfaces. The mesh SSI only seeds the arc.
+pub mod float_march;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;
 /// RZ-12: R6 assemble stage (stub).

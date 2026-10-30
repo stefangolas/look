@@ -1,0 +1,659 @@
+#![deny(clippy::unwrap_used)]
+
+//! G-2B: the exact intersection marcher.
+//!
+//! G-2's float cover seeds each arc from the upstream mesh SSI. Where the two
+//! triangle meshes fail to cross cleanly the SSI polyline simply stops, so the
+//! face arrangement is left with dangling ends. This module walks the exact
+//! intersection away from such an end:
+//!
+//! * the tangent is `t = n0 × n1` (normalized, oriented to continue the arc);
+//! * a predictor step of `h` model units is corrected by Newton on the 4×4
+//!   system `S0(u, v) - S1(s, t) = 0` plus the plane constraint
+//!   `(midpoint - P_pred)·t = 0` (the same formulation as truck-geometry's
+//!   private `decorators::intersection_curve::double_projection`, via the
+//!   public [`truck_base::newton::solve`]);
+//! * `h` halves on a Newton failure or a turn above [`TURN_MAX`], grows on an
+//!   easy step, and is bounded by [`H_MIN`] and [`H_MAX`].
+//!
+//! Every marched point carries its Newton residual (model units); a marched
+//! arc is `FloatDecided` with `eta = max residual`. The mesh only seeds.
+
+use truck_base::cgmath64::{EuclideanSpace, InnerSpace, Matrix4, Point3, Vector3, Vector4};
+use truck_base::newton::{self, CalcOutput};
+use truck_geometry::prelude::{ParametricSurface, ParametricSurface3D};
+
+/// The initial predictor step, in model units.
+pub const H_INIT: f64 = 0.05;
+/// The predictor-step floor: below this a failed Newton stops `StepFloor`.
+pub const H_MIN: f64 = 1.0e-6;
+/// The predictor-step cap.
+pub const H_MAX: f64 = 0.5;
+/// The largest turn angle (radians) accepted on one step before halving.
+pub const TURN_MAX: f64 = 0.5;
+/// The `|n0 × n1|` bound below which the contact is tangential (`Singular`).
+pub const SINGULAR_SIN: f64 = 1.0e-6;
+/// The Newton trials of one corrector call.
+pub const NEWTON_TRIALS: usize = 20;
+/// The largest number of accepted steps of one march.
+pub const MAX_STEPS: usize = 2000;
+/// The bisection count used to clip a step at a domain boundary.
+const BOUNDARY_BISECTIONS: usize = 48;
+
+/// Why one march stopped. Every end of a march is typed; a residual is never
+/// silently dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MarchStop {
+    /// The march crossed the primary face's own trim boundary; the last point
+    /// is clipped to the boundary by bisection on the step.
+    LeftDomain,
+    /// The march left the partner face's domain; the arc continues on the
+    /// neighbouring pair (G-2's cross-pair chaining handles that).
+    PartnerDomain,
+    /// The march came within `tau_in` of another arc's point on this face.
+    MetArc,
+    /// The march returned to its own start point: a closed loop.
+    ClosedLoop,
+    /// `|n0 × n1|` fell below [`SINGULAR_SIN`]: tangential contact (G-5).
+    Singular,
+    /// Newton failed after the step had halved down to [`H_MIN`].
+    StepFloor,
+    /// The march reached [`MAX_STEPS`] without a stop condition.
+    MaxSteps,
+    /// The given start was farther than `tau_in` from the intersection; it is
+    /// refused, never snapped.
+    OffIntersection,
+}
+
+impl MarchStop {
+    /// The stable machine slug.
+    pub const fn label(self) -> &'static str {
+        match self {
+            MarchStop::LeftDomain => "left_domain",
+            MarchStop::PartnerDomain => "partner_domain",
+            MarchStop::MetArc => "met_arc",
+            MarchStop::ClosedLoop => "closed_loop",
+            MarchStop::Singular => "singular",
+            MarchStop::StepFloor => "step_floor",
+            MarchStop::MaxSteps => "max_steps",
+            MarchStop::OffIntersection => "off_intersection",
+        }
+    }
+}
+
+/// One accepted marched point, with its parameter values on both surfaces and
+/// its Newton residual in model units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarchPoint {
+    /// The parameter on the primary (first) surface.
+    pub uv0: [f64; 2],
+    /// The parameter on the partner (second) surface.
+    pub uv1: [f64; 2],
+    /// The Newton residual at the point (model units).
+    pub residual: f64,
+}
+
+/// The outcome of one march. `eta` is the largest residual of any point and
+/// `length` is the consumed model-space arc length.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarchOutcome {
+    /// The accepted points, beginning with the corrected start.
+    pub points: Vec<MarchPoint>,
+    /// Why the march stopped.
+    pub stop: MarchStop,
+    /// The largest Newton residual over the marched points.
+    pub eta: f64,
+    /// The marched model-space length.
+    pub length: f64,
+    /// The number of accepted steps.
+    pub steps: usize,
+}
+
+impl MarchOutcome {
+    fn refused(stop: MarchStop, eta: f64) -> Self {
+        Self {
+            points: Vec::new(),
+            stop,
+            eta,
+            length: 0.0,
+            steps: 0,
+        }
+    }
+}
+
+/// The model-space distance between two points.
+fn distance(left: Point3, right: Point3) -> f64 {
+    let d = left - right;
+    (d.x * d.x + d.y * d.y + d.z * d.z).sqrt()
+}
+
+/// Wraps a parameter point through a periodic surface range.
+fn wrap_periodic<S: ParametricSurface>(surface: &S, uv: [f64; 2]) -> [f64; 2] {
+    let mut out = uv;
+    if let Some(period) = surface.u_period() {
+        if period.is_finite() && period > 0.0 {
+            out[0] = out[0].rem_euclid(period);
+        }
+    }
+    if let Some(period) = surface.v_period() {
+        if period.is_finite() && period > 0.0 {
+            out[1] = out[1].rem_euclid(period);
+        }
+    }
+    out
+}
+
+/// The (unnormalized) surface normal `S_u × S_v`.
+fn surface_normal<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Vector3 {
+    surface.uder(uv[0], uv[1]).cross(surface.vder(uv[0], uv[1]))
+}
+
+/// One Newton correction of a predicted point onto the intersection. Returns
+/// the solved parameters and the larger of the surface gap and the plane
+/// constraint residual (both model units).
+fn corrector<S0, S1>(
+    left: &S0,
+    right: &S1,
+    hint: Vector4,
+    plane_point: Point3,
+    plane_normal: Vector3,
+) -> Option<(Vector4, f64)>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let function = move |Vector4 { x, y, z, w }| {
+        let ders0 = left.ders(1, x, y);
+        let (pt0, uder0, vder0) = (ders0[0][0], ders0[1][0], ders0[0][1]);
+        let ders1 = right.ders(1, z, w);
+        let (pt1, uder1, vder1) = (ders1[0][0], ders1[1][0], ders1[0][1]);
+        CalcOutput {
+            value: (pt0 - pt1).extend(plane_normal.dot((pt0 + pt1) / 2.0 - plane_point.to_vec())),
+            derivation: Matrix4::from_cols(
+                uder0.extend(plane_normal.dot(uder0) / 2.0),
+                vder0.extend(plane_normal.dot(vder0) / 2.0),
+                (-uder1).extend(plane_normal.dot(uder1) / 2.0),
+                (-vder1).extend(plane_normal.dot(vder1) / 2.0),
+            ),
+        }
+    };
+    let solved = newton::solve(function, hint, NEWTON_TRIALS).ok()?;
+    let Vector4 { x, y, z, w } = solved;
+    let pt0 = left.subs(x, y);
+    let pt1 = right.subs(z, w);
+    let gap = distance(pt0, pt1);
+    let midpoint = pt0 + (pt1 - pt0) * 0.5;
+    let plane = plane_normal.dot(midpoint - plane_point).abs();
+    Some((solved, gap.max(plane)))
+}
+
+/// Bisects one step against a domain predicate and returns the last point that
+/// is still inside. The caller uses it to clip a boundary crossing.
+#[allow(clippy::too_many_arguments)]
+fn clip_step<S0, S1>(
+    left: &S0,
+    right: &S1,
+    previous_uv: ([f64; 2], [f64; 2]),
+    previous_point: Point3,
+    crossed_point: Point3,
+    direction: Vector3,
+    inside: &dyn Fn([f64; 2]) -> bool,
+    clip_left: bool,
+    tau_in: f64,
+) -> Option<([f64; 2], [f64; 2], f64)>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let chord = crossed_point - previous_point;
+    let mut lo = 0.0_f64;
+    let mut hi = 1.0_f64;
+    let mut best: Option<(Vector4, f64)> = None;
+    for _ in 0..BOUNDARY_BISECTIONS {
+        let middle = 0.5 * (lo + hi);
+        let predicted = previous_point + chord * middle;
+        let hint = Vector4::new(
+            previous_uv.0[0],
+            previous_uv.0[1],
+            previous_uv.1[0],
+            previous_uv.1[1],
+        );
+        let Some((solution, residual)) = corrector(left, right, hint, predicted, direction) else {
+            hi = middle;
+            continue;
+        };
+        if !residual.is_finite() || residual > tau_in {
+            hi = middle;
+            continue;
+        }
+        let uv0 = wrap_periodic(left, [solution.x, solution.y]);
+        let uv1 = wrap_periodic(right, [solution.z, solution.w]);
+        let side = if clip_left { uv0 } else { uv1 };
+        if inside(side) {
+            lo = middle;
+            best = Some((solution, residual));
+        } else {
+            hi = middle;
+        }
+    }
+    best.map(|(solution, residual)| {
+        (
+            wrap_periodic(left, [solution.x, solution.y]),
+            wrap_periodic(right, [solution.z, solution.w]),
+            residual,
+        )
+    })
+}
+
+/// Walks the exact intersection of two surfaces from `start`, continuing the
+/// arc in `direction` (a model-space vector pointing away from the arc's
+/// interior).
+///
+/// `inside_left`/`inside_right` name each face's authored domain; `met_arc` is
+/// consulted with the model point of every accepted step and returns true when
+/// the point is within `tau_in` of another arc's point on the primary face.
+/// The start is refused `OffIntersection` when its raw two-surface gap exceeds
+/// `tau_in`; it is never snapped onto the intersection.
+pub fn march_intersection<S0, S1>(
+    left: &S0,
+    right: &S1,
+    start: ([f64; 2], [f64; 2]),
+    direction: Vector3,
+    inside_left: impl Fn([f64; 2]) -> bool,
+    inside_right: impl Fn([f64; 2]) -> bool,
+    met_arc: impl Fn(Point3) -> bool,
+    tau_in: f64,
+) -> MarchOutcome
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let start_uv0 = wrap_periodic(left, start.0);
+    let start_uv1 = wrap_periodic(right, start.1);
+    let start_point0 = left.subs(start_uv0[0], start_uv0[1]);
+    let start_point1 = right.subs(start_uv1[0], start_uv1[1]);
+    let finite = [
+        start_point0.x,
+        start_point0.y,
+        start_point0.z,
+        start_point1.x,
+        start_point1.y,
+        start_point1.z,
+    ]
+    .iter()
+    .all(|coordinate| coordinate.is_finite());
+    if !finite {
+        return MarchOutcome::refused(MarchStop::OffIntersection, f64::INFINITY);
+    }
+    let raw = distance(start_point0, start_point1);
+    if raw > tau_in {
+        return MarchOutcome::refused(MarchStop::OffIntersection, raw);
+    }
+    let normal0 = surface_normal(left, start_uv0);
+    let normal1 = surface_normal(right, start_uv1);
+    let cross = normal0.cross(normal1);
+    if !cross.magnitude().is_finite() || cross.magnitude() < SINGULAR_SIN {
+        return MarchOutcome::refused(MarchStop::Singular, raw);
+    }
+    let mut tangent = cross.normalize();
+    if tangent.dot(direction) < 0.0 {
+        tangent = -tangent;
+    }
+    let start_plane = start_point0 + (start_point1 - start_point0) * 0.5;
+    let hint = Vector4::new(start_uv0[0], start_uv0[1], start_uv1[0], start_uv1[1]);
+    let Some((solution, start_residual)) = corrector(left, right, hint, start_plane, tangent)
+    else {
+        return MarchOutcome::refused(MarchStop::StepFloor, raw);
+    };
+    if !start_residual.is_finite() || start_residual > tau_in {
+        return MarchOutcome::refused(MarchStop::OffIntersection, start_residual);
+    }
+    let mut uv0 = wrap_periodic(left, [solution.x, solution.y]);
+    let mut uv1 = wrap_periodic(right, [solution.z, solution.w]);
+    let mut point = left.subs(uv0[0], uv0[1]);
+    let start_model = point;
+    let mut points = vec![MarchPoint {
+        uv0,
+        uv1,
+        residual: start_residual,
+    }];
+    let mut eta = start_residual;
+    let mut steps = 0usize;
+    let mut length = 0.0_f64;
+    let mut step = H_INIT;
+    let mut stop;
+
+    loop {
+        if steps >= MAX_STEPS {
+            stop = MarchStop::MaxSteps;
+            break;
+        }
+        if step < H_MIN {
+            stop = MarchStop::StepFloor;
+            break;
+        }
+        let predicted = point + tangent * step;
+        let hint = Vector4::new(uv0[0], uv0[1], uv1[0], uv1[1]);
+        let Some((solution, residual)) = corrector(left, right, hint, predicted, tangent) else {
+            step *= 0.5;
+            continue;
+        };
+        if !residual.is_finite() || residual > tau_in {
+            step *= 0.5;
+            continue;
+        }
+        let next_uv0 = wrap_periodic(left, [solution.x, solution.y]);
+        let next_uv1 = wrap_periodic(right, [solution.z, solution.w]);
+        let next_point = left.subs(next_uv0[0], next_uv0[1]);
+        let next_normal = surface_normal(left, next_uv0).cross(surface_normal(right, next_uv1));
+        if !next_normal.magnitude().is_finite() || next_normal.magnitude() < SINGULAR_SIN {
+            steps += 1;
+            length += distance(point, next_point);
+            eta = eta.max(residual);
+            points.push(MarchPoint {
+                uv0: next_uv0,
+                uv1: next_uv1,
+                residual,
+            });
+            stop = MarchStop::Singular;
+            break;
+        }
+        let mut next_tangent = next_normal.normalize();
+        if next_tangent.dot(tangent) < 0.0 {
+            next_tangent = -next_tangent;
+        }
+        let turn = next_tangent.dot(tangent).clamp(-1.0, 1.0).acos();
+        if turn > TURN_MAX && step > H_MIN {
+            step *= 0.5;
+            continue;
+        }
+        steps += 1;
+        length += distance(point, next_point);
+        eta = eta.max(residual);
+        points.push(MarchPoint {
+            uv0: next_uv0,
+            uv1: next_uv1,
+            residual,
+        });
+        if !inside_left(next_uv0) {
+            if let Some((clipped0, clipped1, clipped_residual)) = clip_step(
+                left,
+                right,
+                (uv0, uv1),
+                point,
+                next_point,
+                tangent,
+                &inside_left,
+                true,
+                tau_in,
+            ) {
+                if let Some(last) = points.last_mut() {
+                    last.uv0 = clipped0;
+                    last.uv1 = clipped1;
+                    last.residual = clipped_residual;
+                    eta = eta.max(clipped_residual);
+                }
+            }
+            stop = MarchStop::LeftDomain;
+            break;
+        }
+        if !inside_right(next_uv1) {
+            if let Some((clipped0, clipped1, clipped_residual)) = clip_step(
+                left,
+                right,
+                (uv0, uv1),
+                point,
+                next_point,
+                tangent,
+                &inside_right,
+                false,
+                tau_in,
+            ) {
+                if let Some(last) = points.last_mut() {
+                    last.uv0 = clipped0;
+                    last.uv1 = clipped1;
+                    last.residual = clipped_residual;
+                    eta = eta.max(clipped_residual);
+                }
+            }
+            stop = MarchStop::PartnerDomain;
+            break;
+        }
+        if met_arc(next_point) {
+            stop = MarchStop::MetArc;
+            break;
+        }
+        if steps > 1 && distance(next_point, start_model) <= tau_in {
+            stop = MarchStop::ClosedLoop;
+            break;
+        }
+        uv0 = next_uv0;
+        uv1 = next_uv1;
+        point = next_point;
+        tangent = next_tangent;
+        step = (step * 1.5).min(H_MAX);
+    }
+
+    MarchOutcome {
+        points,
+        stop,
+        eta,
+        length,
+        steps,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
+    use truck_geometry::prelude::{
+        BSplineSurface, Cylinder, KnotVec, NurbsSurface, Plane, SearchNearestParameter, Sphere,
+    };
+
+    fn unit_domain(uv: [f64; 2]) -> bool {
+        (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])
+    }
+
+    fn homogeneous(point: Point3, weight: f64) -> Vector4 {
+        Vector4::new(point.x * weight, point.y * weight, point.z * weight, weight)
+    }
+
+    /// A rational full-circle cylinder around the `y` axis: cross-section
+    /// centred at `(center_x, ·)` in the `x`–`z` plane, height linearly mapped
+    /// from `y0` to `y1`.
+    fn cylinder_along_y(center_x: f64, radius: f64, y0: f64, y1: f64) -> NurbsSurface<Vector4> {
+        let weights = [
+            1.0,
+            FRAC_1_SQRT_2,
+            1.0,
+            FRAC_1_SQRT_2,
+            1.0,
+            FRAC_1_SQRT_2,
+            1.0,
+            FRAC_1_SQRT_2,
+            1.0,
+        ];
+        let mut rows = Vec::with_capacity(2);
+        for y in [y0, y1] {
+            let row: Vec<(Point3, f64)> = weights
+                .iter()
+                .enumerate()
+                .map(|(index, weight)| {
+                    let theta = index as f64 * PI / 4.0;
+                    (
+                        Point3::new(center_x + radius * theta.cos(), y, radius * theta.sin()),
+                        *weight,
+                    )
+                })
+                .collect();
+            rows.push(row);
+        }
+        let control: Vec<Vec<Vector4>> = (0..9)
+            .map(|index| {
+                let (p0, w0) = rows[0][index];
+                let (p1, w1) = rows[1][index];
+                vec![homogeneous(p0, w0), homogeneous(p1, w1)]
+            })
+            .collect();
+        let knots_u = KnotVec::from(vec![
+            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+        ]);
+        let knots_v = KnotVec::from(vec![0.0, 0.0, 1.0, 1.0]);
+        NurbsSurface::new(BSplineSurface::new((knots_u, knots_v), control))
+    }
+
+    fn assert_on_both<S0, S1>(left: &S0, right: &S1, outcome: &MarchOutcome)
+    where
+        S0: ParametricSurface3D,
+        S1: ParametricSurface3D,
+    {
+        assert!(!outcome.points.is_empty(), "the march produced points");
+        for point in &outcome.points {
+            let p0 = left.subs(point.uv0[0], point.uv0[1]);
+            let p1 = right.subs(point.uv1[0], point.uv1[1]);
+            assert!(distance(p0, p1) <= 1.0e-9, "point is on both surfaces");
+            assert!(point.residual <= 1.0e-9, "residual is below 1e-9");
+        }
+    }
+
+    #[test]
+    fn plane_cylinder_reaches_both_domain_boundaries() {
+        let plane = Plane::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+        );
+        let cylinder = Cylinder::new(Point3::new(0.0, 0.0, 0.0), 0.5)
+            .expect("the cylinder admits")
+            .value;
+        let start = ([0.5, 0.5], [FRAC_PI_2, 0.5]);
+        let cylinder_domain = |uv: [f64; 2]| (0.0..2.0 * PI).contains(&uv[0]);
+        let up = march_intersection(
+            &plane,
+            &cylinder,
+            start,
+            Vector3::new(0.0, 0.0, 1.0),
+            unit_domain,
+            cylinder_domain,
+            |_| false,
+            0.1,
+        );
+        assert_eq!(up.stop, MarchStop::LeftDomain);
+        assert_on_both(&plane, &cylinder, &up);
+        assert!(
+            up.points.last().unwrap().uv0[1] > 1.0 - 1.0e-9,
+            "the upward march reaches the plane boundary"
+        );
+        let down = march_intersection(
+            &plane,
+            &cylinder,
+            start,
+            Vector3::new(0.0, 0.0, -1.0),
+            unit_domain,
+            cylinder_domain,
+            |_| false,
+            0.1,
+        );
+        assert_eq!(down.stop, MarchStop::LeftDomain);
+        assert_on_both(&plane, &cylinder, &down);
+        assert!(
+            down.points.last().unwrap().uv0[1] < 1.0e-9,
+            "the downward march reaches the other plane boundary"
+        );
+        // Positive control: the truncated mesh arc only seeded the middle; the
+        // two marches recover the full curve from v = 0 to v = 1.
+        assert!(up.length > 0.4 && down.length > 0.4);
+    }
+
+    #[test]
+    fn truncated_cylinder_cylinder_arc_is_recovered_to_the_boundary() {
+        let radius = 0.5_f64;
+        let offset = 0.2_f64;
+        let first = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
+            .expect("the first cylinder admits")
+            .value;
+        let second = cylinder_along_y(offset, radius, -0.3, 0.3);
+        let x = 0.45_f64;
+        let y = (radius * radius - x * x).sqrt();
+        let z = (radius * radius - (x - offset) * (x - offset)).sqrt();
+        let uv_first = [y.atan2(x), z];
+        let model = first.subs(uv_first[0], uv_first[1]);
+        let uv_second = {
+            let (u, v) = second
+                .search_nearest_parameter(model, None, 50)
+                .expect("the start projects onto the second cylinder");
+            [u, v]
+        };
+        let near_x = x - 1.0e-3;
+        let near_y = (radius * radius - near_x * near_x).sqrt();
+        let near_z = (radius * radius - (near_x - offset) * (near_x - offset)).sqrt();
+        let near_model = first.subs(near_y.atan2(near_x), near_z);
+        let direction = near_model - model;
+        let first_domain = |uv: [f64; 2]| (0.0..2.0 * PI).contains(&uv[0]);
+        let outcome = march_intersection(
+            &second,
+            &first,
+            (uv_second, uv_first),
+            direction,
+            unit_domain,
+            first_domain,
+            |_| false,
+            0.1,
+        );
+        assert_eq!(outcome.stop, MarchStop::LeftDomain);
+        assert_on_both(&second, &first, &outcome);
+        assert!(
+            outcome.points.last().unwrap().uv0[1] > 1.0 - 1.0e-9,
+            "the march reaches the second cylinder's height boundary"
+        );
+    }
+
+    #[test]
+    fn a_start_off_the_intersection_is_refused_not_snapped() {
+        let plane = Plane::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+            Point3::new(0.0, 0.0, 1.0),
+        );
+        let cylinder = Cylinder::new(Point3::new(0.0, 0.0, 0.0), 0.5)
+            .expect("the cylinder admits")
+            .value;
+        let outcome = march_intersection(
+            &plane,
+            &cylinder,
+            ([0.5, 0.5], [0.0, 0.0]),
+            Vector3::new(0.0, 0.0, 1.0),
+            unit_domain,
+            |_| true,
+            |_| false,
+            0.1,
+        );
+        assert_eq!(outcome.stop, MarchStop::OffIntersection);
+        assert!(outcome.points.is_empty(), "no point is fabricated");
+        assert!(outcome.eta > 0.1);
+    }
+
+    #[test]
+    fn a_tangent_sphere_on_a_plane_stops_singular() {
+        let plane = Plane::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        );
+        let sphere = Sphere::new(Point3::new(0.5, 0.5, 0.5), 0.5);
+        let outcome = march_intersection(
+            &plane,
+            &sphere,
+            ([0.5, 0.5], [PI, 0.0]),
+            Vector3::new(1.0, 0.0, 0.0),
+            unit_domain,
+            unit_domain,
+            |_| false,
+            0.1,
+        );
+        assert_eq!(outcome.stop, MarchStop::Singular);
+        assert!(outcome.points.is_empty(), "no arc is fabricated");
+    }
+}
