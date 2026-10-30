@@ -94,6 +94,7 @@ pub mod float_cover;
 /// walks the exact intersection along `n0 × n1`, correcting each predictor
 /// step by Newton onto both surfaces. The mesh SSI only seeds the arc.
 pub mod float_march;
+pub mod float_trace;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;
 /// RZ-12: R6 assemble stage (stub).

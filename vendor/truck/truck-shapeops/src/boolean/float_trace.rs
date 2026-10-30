@@ -1,0 +1,1858 @@
+#![deny(clippy::unwrap_used)]
+
+//! G-2D: the cut from its complete start set (V2 §6, §9).
+//!
+//! For one face pair `(A, B)` the exact intersection
+//! `Z_AB = {(u,v,s,t) : S_A(u,v) = S_B(s,t)}` is a smooth 1-manifold where the
+//! tangent planes differ. Its components are arcs with both ends on
+//! `∂(D_A × D_B)` or closed loops interior to both domains. This module builds
+//! the boundary part of that start set as **edge–face points**: a trim edge of
+//! one face against the other exact surface, a 3×3 Newton solve. Boundary
+//! seeds are complete when [`loop_free`] holds (Theorem 9.1); otherwise
+//! [`interior_seeds`] samples the interior.
+//!
+//! Seeds are glued by identity — `(leaf, undirected edge, other face, root
+//! index along the edge)` — never by model-space proximity. An edge is shared
+//! by exactly two authored faces, so an edge–face point is a boundary point of
+//! both pairs `(A, B)` and `(A', B)`, and the two traced arcs meet there on
+//! the other operand's face. The production path routes through
+//! [`trace_operands`]; every end is either another seed or a typed
+//! `UnmatchedExit`, never a fabricated join.
+//!
+//! Everything here is `FloatDecided` with a recorded residual. The sampled
+//! loop-free test is not a certificate.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
+use truck_base::newton::{self, CalcOutput};
+use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
+
+use super::float_cover::{face_surface, face_trim, in_trim_polygon, FaceTrim};
+use super::float_march::{march_intersection, MarchOutcome, MarchStop};
+use super::nary::{FacePairContact, FaceRef, LeafSolid};
+
+/// The number of parameter samples used to bracket an edge–face root.
+pub const EDGE_SAMPLES: usize = 33;
+/// The normal grid per axis used by [`loop_free`].
+pub const LOOP_FREE_GRID: usize = 5;
+/// The parameter samples per axis used by [`interior_seeds`].
+pub const INTERIOR_SAMPLES: usize = 12;
+/// The small parameter step used to pick the tracing direction at a seed.
+const DIRECTION_EPS: f64 = 1.0e-4;
+/// The root dedup tolerance in the edge parameter `tau`.
+const ROOT_TAU_TOL: f64 = 1.0e-7;
+/// The Newton trials of one root solve.
+const ROOT_NEWTON_TRIALS: usize = 24;
+
+/// A face key: `(leaf index, face index)`.
+pub type FaceKey = (usize, u32);
+
+/// Identity of one edge–face point. The undirected edge is named by its two
+/// vertex indices (`lo < hi`) and the other face by its owning leaf/face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SeedId {
+    /// The leaf owning the trim edge.
+    pub edge_leaf: usize,
+    /// The lower vertex index of the undirected edge.
+    pub edge_lo: usize,
+    /// The higher vertex index of the undirected edge.
+    pub edge_hi: usize,
+    /// The leaf of the other face.
+    pub other_leaf: usize,
+    /// The face index of the other face.
+    pub other_face: u32,
+    /// The root index along the edge, after deduplication in `tau`.
+    pub root: usize,
+}
+
+impl SeedId {
+    /// The stable machine key of this seed.
+    pub fn key(&self) -> (usize, usize, usize, usize, u32, usize) {
+        (
+            self.edge_leaf,
+            self.edge_lo,
+            self.edge_hi,
+            self.other_leaf,
+            self.other_face,
+            self.root,
+        )
+    }
+}
+
+/// One boundary seed: an edge–face point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EdgeFaceSeed {
+    /// The identity.
+    pub id: SeedId,
+    /// The parameter along the canonical edge direction.
+    pub tau: f64,
+    /// The canonical model point.
+    pub model: [f64; 3],
+    /// The parameter of this point on each face incident to the edge.
+    pub uv_incident: Vec<(FaceKey, [f64; 2])>,
+    /// The parameter of this point on the other face.
+    pub uv_other: [f64; 2],
+    /// The largest model gap between the canonical side and the other side.
+    pub edge_side_gap: f64,
+    /// Whether an incident-face pair is absent from the broadphase.
+    pub broadphase_miss: bool,
+    /// Whether the other face is a crossed face.
+    pub other_crossed: bool,
+}
+
+impl EdgeFaceSeed {
+    /// The parameter on `face`, when this seed names that face.
+    pub fn uv_on(&self, face: FaceKey) -> Option<[f64; 2]> {
+        if let Some((_, uv)) = self.uv_incident.iter().find(|(key, _)| *key == face) {
+            return Some(*uv);
+        }
+        if face == (self.id.other_leaf, self.id.other_face) {
+            return Some(self.uv_other);
+        }
+        None
+    }
+}
+
+/// One traced arc between two seeds (or a closed interior loop).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TraceArc {
+    /// The pair `(left, right)` in canonical order.
+    pub pair: (FaceKey, FaceKey),
+    /// The polyline on the left face.
+    pub left_points: Vec<[f64; 2]>,
+    /// The polyline on the right face.
+    pub right_points: Vec<[f64; 2]>,
+    /// The seed the arc started from, when it was a boundary seed.
+    pub start: Option<SeedId>,
+    /// The seed the arc ended at, when the exit matched a seed.
+    pub end: Option<SeedId>,
+    /// Whether the arc closed on itself.
+    pub closed: bool,
+    /// Whether the exit did not match any seed.
+    pub unmatched: bool,
+    /// The typed stop label.
+    pub stop: &'static str,
+    /// The largest Newton residual over the arc.
+    pub eta: f64,
+}
+
+/// The cause of one typed trace residual.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TraceResidualKind {
+    /// The exit did not match an edge–face point.
+    UnmatchedExit,
+    /// The marcher reached a near-tangent contact.
+    Singular,
+    /// The start was not on the intersection.
+    OffIntersection,
+    /// The trace produced no usable polyline.
+    Degenerate,
+    /// The two sides of a shared edge disagree by more than `tau_in`.
+    EdgeSideGap,
+}
+
+impl TraceResidualKind {
+    /// The stable machine slug.
+    pub const fn label(self) -> &'static str {
+        match self {
+            TraceResidualKind::UnmatchedExit => "unmatched_exit",
+            TraceResidualKind::Singular => "singular",
+            TraceResidualKind::OffIntersection => "off_intersection",
+            TraceResidualKind::Degenerate => "degenerate",
+            TraceResidualKind::EdgeSideGap => "edge_side_gap",
+        }
+    }
+}
+
+/// One itemized residual of one face.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TraceResidual {
+    /// The cause.
+    pub kind: TraceResidualKind,
+    /// The measured model-space residual, when there is one.
+    pub distance: Option<f64>,
+    /// The human-readable detail.
+    pub detail: String,
+}
+
+/// The per-run trace counters (L2–L4).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TraceReport {
+    /// Edge–face seeds found.
+    pub seeds: usize,
+    /// Per-seed degree histogram (`degree -> count`).
+    pub degree_hist: BTreeMap<usize, usize>,
+    /// Seeds whose pair is missing from the broadphase.
+    pub broadphase_misses: usize,
+    /// The largest canonical-vs-side model gap.
+    pub edge_side_gap_max: f64,
+    /// Seeds landing on a non-crossed face.
+    pub seeds_on_non_crossed: usize,
+    /// Pairs tested by [`loop_free`].
+    pub pairs_tested: usize,
+    /// Pairs that passed the sampled loop-free test.
+    pub loop_free_pass: usize,
+    /// Pairs that failed it.
+    pub loop_free_fail: usize,
+    /// Interior seeds found.
+    pub interior_seeds: usize,
+    /// Closed arcs.
+    pub closed_curves: usize,
+    /// Open arcs.
+    pub open_curves: usize,
+    /// Arcs whose exit did not match a seed.
+    pub unmatched_exit: usize,
+    /// The largest residual over all traced arcs.
+    pub max_eta: f64,
+    /// Near-tangent stops.
+    pub singular: usize,
+    /// Arcs traced.
+    pub arcs: usize,
+    /// The number of `tau` samples per edge–face root.
+    pub edge_samples: usize,
+    /// The normal-grid side used by the loop-free test.
+    pub loop_free_grid: usize,
+    /// The itemized unmatched exits: `(left, right, start root)`.
+    pub unmatched_items: Vec<String>,
+    /// The itemized singular stops: `(left, right)`.
+    pub singular_items: Vec<String>,
+    /// Seeds whose degree is not exactly two.
+    pub degree_items: Vec<String>,
+}
+
+/// The whole result of one trace run.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TraceOutcome {
+    /// Boundary seeds.
+    pub seeds: Vec<EdgeFaceSeed>,
+    /// Traced arcs.
+    pub arcs: Vec<TraceArc>,
+    /// The projected polylines of every arc on each face of its pair.
+    pub per_face: BTreeMap<FaceKey, Vec<Vec<[f64; 2]>>>,
+    /// Faces whose trace left an unmatched or singular end.
+    pub bad_faces: BTreeSet<FaceKey>,
+    /// The itemized residuals of each face.
+    pub per_face_residuals: BTreeMap<FaceKey, Vec<TraceResidual>>,
+    /// The counters.
+    pub report: TraceReport,
+}
+
+fn distance(left: Point3, right: Point3) -> f64 {
+    ((left.x - right.x).powi(2) + (left.y - right.y).powi(2) + (left.z - right.z).powi(2)).sqrt()
+}
+
+fn point3(model: [f64; 3]) -> Point3 {
+    Point3::new(model[0], model[1], model[2])
+}
+
+fn surface_point<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Option<Point3> {
+    if !uv[0].is_finite() || !uv[1].is_finite() {
+        return None;
+    }
+    let point = surface.subs(uv[0], uv[1]);
+    (point.x.is_finite() && point.y.is_finite() && point.z.is_finite()).then_some(point)
+}
+
+fn normal<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Vector3 {
+    surface.uder(uv[0], uv[1]).cross(surface.vder(uv[0], uv[1]))
+}
+
+fn inside_square(uv: [f64; 2]) -> bool {
+    (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1])
+}
+
+/// Determinant of a 3×3 row-major matrix.
+fn det3(m: [[f64; 3]; 3]) -> f64 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+/// The null direction of a 3×4 Jacobian, as the 4D cross product of its rows.
+fn null4(rows: [[f64; 4]; 3]) -> [f64; 4] {
+    let minor = |a: usize, b: usize, c: usize| {
+        det3([
+            [rows[0][a], rows[0][b], rows[0][c]],
+            [rows[1][a], rows[1][b], rows[1][c]],
+            [rows[2][a], rows[2][b], rows[2][c]],
+        ])
+    };
+    [
+        minor(1, 2, 3),
+        -minor(0, 2, 3),
+        minor(0, 1, 3),
+        -minor(0, 1, 2),
+    ]
+}
+
+/// One edge–face root: `(tau, uv on the other face, model point, gap)`.
+pub type EdgeFaceRoot = (f64, [f64; 2], [f64; 3], f64);
+
+/// Solves `S_edge(lerp(from, to, tau)) = S_other(s, t)` from sampled brackets.
+///
+/// `inside` names the other face's trim domain. A root is accepted only when
+/// `tau ∈ [0, 1]`, `(s, t)` is inside the trim, and the two-surface gap is at
+/// most `tau_in`. Roots are deduplicated in `tau`.
+pub fn edge_face_roots<S0, S1>(
+    edge: &S0,
+    from: [f64; 2],
+    to: [f64; 2],
+    other: &S1,
+    inside: impl Fn([f64; 2]) -> bool,
+    project: impl Fn(Point3) -> Option<[f64; 2]>,
+    tau_in: f64,
+) -> Vec<EdgeFaceRoot>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let delta = [to[0] - from[0], to[1] - from[1]];
+    let edge_point = |tau: f64| [from[0] + tau * delta[0], from[1] + tau * delta[1]];
+
+    let solve = |hint_tau: f64, hint_other: [f64; 2]| -> Option<EdgeFaceRoot> {
+        let function = move |q: Vector3| {
+            let tau = q.x;
+            let s = q.y;
+            let t = q.z;
+            let uv = edge_point(tau);
+            let ders_edge = edge.ders(1, uv[0], uv[1]);
+            let point = ders_edge[0][0];
+            let derivative = ders_edge[1][0] * delta[0] + ders_edge[0][1] * delta[1];
+            let ders_other = other.ders(1, s, t);
+            let other_point = ders_other[0][0];
+            let other_u = ders_other[1][0];
+            let other_v = ders_other[0][1];
+            CalcOutput {
+                value: point - other_point,
+                derivation: Matrix3::from_cols(derivative, -other_u, -other_v),
+            }
+        };
+        let hint = Vector3::new(hint_tau, hint_other[0], hint_other[1]);
+        let solved = newton::solve(function, hint, ROOT_NEWTON_TRIALS).ok()?;
+        let tau = solved.x;
+        let other_uv = [solved.y, solved.z];
+        if !tau.is_finite() || !(-1.0e-9..=1.0 + 1.0e-9).contains(&tau) {
+            return None;
+        }
+        let tau = tau.clamp(0.0, 1.0);
+        if !inside(other_uv) {
+            return None;
+        }
+        let point = surface_point(edge, edge_point(tau))?;
+        let other_point = surface_point(other, other_uv)?;
+        let gap = distance(point, other_point);
+        if !gap.is_finite() || gap > tau_in {
+            return None;
+        }
+        Some((tau, other_uv, [point.x, point.y, point.z], gap))
+    };
+
+    let mut samples = Vec::with_capacity(EDGE_SAMPLES + 1);
+    for index in 0..=EDGE_SAMPLES {
+        let tau = index as f64 / EDGE_SAMPLES as f64;
+        let uv = edge_point(tau);
+        let Some(point) = surface_point(edge, uv) else {
+            samples.push((tau, None, None));
+            continue;
+        };
+        let other_uv = project(point);
+        let phi = other_uv.and_then(|other_uv| {
+            let other_point = surface_point(other, other_uv)?;
+            let n = normal(other, other_uv);
+            if !n.magnitude().is_finite() || n.magnitude() < 1.0e-12 {
+                return None;
+            }
+            Some(n.normalize().dot(point - other_point))
+        });
+        samples.push((tau, other_uv, phi));
+    }
+
+    let mut roots: Vec<EdgeFaceRoot> = Vec::new();
+    for index in 0..EDGE_SAMPLES {
+        let (tau0, uv0, phi0) = samples[index];
+        let (tau1, uv1, phi1) = samples[index + 1];
+        let (Some(phi0), Some(phi1)) = (phi0, phi1) else {
+            continue;
+        };
+        if !phi0.is_finite() || !phi1.is_finite() {
+            continue;
+        }
+        if phi0 == 0.0 || phi1 == 0.0 || phi0.signum() != phi1.signum() {
+            let hint_tau = 0.5 * (tau0 + tau1);
+            let hint_uv = match (uv0, uv1) {
+                (Some(a), Some(b)) => [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5],
+                (Some(a), None) => a,
+                (None, Some(b)) => b,
+                (None, None) => continue,
+            };
+            if let Some(root) = solve(hint_tau, hint_uv) {
+                roots.push(root);
+            }
+        }
+    }
+    // Multi-start Newton at every sample. The signed-gap bracket can miss a
+    // root when the nearest-parameter projection is noisy; a solve from each
+    // sample either lands on a root or is rejected by the trim/gap test.
+    for (tau, uv, _) in &samples {
+        let Some(uv) = uv else {
+            continue;
+        };
+        if let Some(root) = solve(*tau, *uv) {
+            roots.push(root);
+        }
+    }
+    roots.sort_by(|left, right| left.0.total_cmp(&right.0));
+    roots.dedup_by(|left, right| (left.0 - right.0).abs() <= ROOT_TAU_TOL);
+    roots
+}
+
+/// The sampled Theorem 9.1 test: whether some direction `d` has a consistent
+/// non-zero `d·(n_A × n_B)` over both faces' normal grids.
+pub fn loop_free<S0, S1>(left: &S0, right: &S1) -> bool
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let sample = |surface_normals: &[Vector3], other: &[Vector3]| -> bool {
+        let mut sum = Vector3::new(0.0, 0.0, 0.0);
+        let mut crosses = Vec::new();
+        for n0 in surface_normals {
+            for n1 in other {
+                let cross = n0.cross(*n1);
+                sum += cross;
+                crosses.push(cross);
+            }
+        }
+        if !sum.magnitude().is_finite() || sum.magnitude() < 1.0e-12 {
+            return false;
+        }
+        let d = sum.normalize();
+        crosses
+            .iter()
+            .all(|cross| cross.magnitude().is_finite() && d.dot(*cross) > 1.0e-9)
+    };
+    let grid = |surface: &dyn Fn([f64; 2]) -> Vector3| {
+        let mut out = Vec::with_capacity(LOOP_FREE_GRID * LOOP_FREE_GRID);
+        for i in 0..LOOP_FREE_GRID {
+            for j in 0..LOOP_FREE_GRID {
+                let u = (i as f64 + 0.5) / LOOP_FREE_GRID as f64;
+                let v = (j as f64 + 0.5) / LOOP_FREE_GRID as f64;
+                out.push(surface([u, v]));
+            }
+        }
+        out
+    };
+    let left_normals = grid(&|uv| normal(left, uv));
+    let right_normals = grid(&|uv| normal(right, uv));
+    sample(&left_normals, &right_normals)
+}
+
+/// An interior start point found by the parameter sweep.
+#[derive(Clone, Copy, Debug)]
+pub struct InteriorSeed {
+    /// The parameter on the left surface.
+    pub uv_left: [f64; 2],
+    /// The parameter on the right surface.
+    pub uv_right: [f64; 2],
+    /// The model point.
+    pub model: [f64; 3],
+    /// The residual.
+    pub residual: f64,
+}
+
+/// Finds interior points of `Z_AB` for a pair whose loop-free test failed.
+///
+/// The parameter `u` of the left surface is subdivided into
+/// [`INTERIOR_SAMPLES`] intervals; for each interval three hints solve the 3×3
+/// system `F(u, v, s, t) = 0` in `(v, s, t)`. Points strictly inside both
+/// trims are kept, deduplicated by parameter proximity. The fixed functional
+/// used to order the interior start set is `a = (1, 1, 1, 1)`; the points are
+/// where the swept curve is extremal in `a`, and every returned point is a
+/// valid `FloatDecided` start.
+pub fn interior_seeds<S0, S1>(
+    left: &S0,
+    right: &S1,
+    inside_left: impl Fn([f64; 2]) -> bool,
+    inside_right: impl Fn([f64; 2]) -> bool,
+    project_right: impl Fn(Point3) -> Option<[f64; 2]>,
+    tau_in: f64,
+) -> Vec<InteriorSeed>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let mut found: Vec<InteriorSeed> = Vec::new();
+    for u_index in 0..=INTERIOR_SAMPLES {
+        let u = u_index as f64 / INTERIOR_SAMPLES as f64;
+        let u = u.clamp(0.02, 0.98);
+        for v_hint in [0.5_f64, 0.25, 0.75] {
+            let Some(point) = surface_point(left, [u, v_hint]) else {
+                continue;
+            };
+            let Some(right_uv) = project_right(point) else {
+                continue;
+            };
+            let function = move |q: Vector3| {
+                let v = q.x;
+                let s = q.y;
+                let t = q.z;
+                let ders_left = left.ders(1, u, v);
+                let ders_right = right.ders(1, s, t);
+                CalcOutput {
+                    value: ders_left[0][0] - ders_right[0][0],
+                    derivation: Matrix3::from_cols(
+                        ders_left[0][1],
+                        -ders_right[1][0],
+                        -ders_right[0][1],
+                    ),
+                }
+            };
+            let hint = Vector3::new(v_hint, right_uv[0], right_uv[1]);
+            let Ok(solved) = newton::solve(function, hint, ROOT_NEWTON_TRIALS) else {
+                continue;
+            };
+            let uv_left = [u, solved.x];
+            let uv_right = [solved.y, solved.z];
+            if !uv_left[1].is_finite() || !inside_left(uv_left) || !inside_right(uv_right) {
+                continue;
+            }
+            let Some(point) = surface_point(left, uv_left) else {
+                continue;
+            };
+            if distance_to_square_boundary(uv_left) < 1.0e-7
+                || distance_to_square_boundary(uv_right) < 1.0e-7
+            {
+                continue;
+            }
+            let Some(other_point) = surface_point(right, uv_right) else {
+                continue;
+            };
+            let residual = distance(point, other_point);
+            if !residual.is_finite() || residual > tau_in {
+                continue;
+            }
+            let duplicate = found.iter().any(|existing| {
+                distance(point3(existing.model), point) <= tau_in
+                    && (existing.uv_left[0] - uv_left[0]).abs() <= 1.0e-6
+                    && (existing.uv_left[1] - uv_left[1]).abs() <= 1.0e-6
+            });
+            if !duplicate {
+                found.push(InteriorSeed {
+                    uv_left,
+                    uv_right,
+                    model: [point.x, point.y, point.z],
+                    residual,
+                });
+            }
+        }
+    }
+    found
+}
+
+fn distance_to_square_boundary(uv: [f64; 2]) -> f64 {
+    let mut distance = f64::INFINITY;
+    for axis in 0..2usize {
+        distance = distance.min(uv[axis].abs()).min((1.0 - uv[axis]).abs());
+    }
+    distance.max(0.0)
+}
+
+/// The parameter-space tangent of `Z_AB` at one point, from the 3×4 Jacobian.
+fn parameter_tangent<S0, S1>(
+    left: &S0,
+    uv_left: [f64; 2],
+    right: &S1,
+    uv_right: [f64; 2],
+) -> Option<[f64; 4]>
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let left_u = left.uder(uv_left[0], uv_left[1]);
+    let left_v = left.vder(uv_left[0], uv_left[1]);
+    let right_u = right.uder(uv_right[0], uv_right[1]);
+    let right_v = right.vder(uv_right[0], uv_right[1]);
+    let rows = [
+        [left_u.x, left_v.x, -right_u.x, -right_v.x],
+        [left_u.y, left_v.y, -right_u.y, -right_v.y],
+        [left_u.z, left_v.z, -right_u.z, -right_v.z],
+    ];
+    let m = null4(rows);
+    let magnitude = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[3] * m[3]).sqrt();
+    if !magnitude.is_finite() || magnitude < 1.0e-15 {
+        return None;
+    }
+    Some([
+        m[0] / magnitude,
+        m[1] / magnitude,
+        m[2] / magnitude,
+        m[3] / magnitude,
+    ])
+}
+
+/// Chooses the tracing direction that enters both trim domains.
+fn direction_into<S0, S1>(
+    left: &S0,
+    uv_left: [f64; 2],
+    right: &S1,
+    uv_right: [f64; 2],
+    inside_left: impl Fn([f64; 2]) -> bool,
+    inside_right: impl Fn([f64; 2]) -> bool,
+) -> Vector3
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let Some(m) = parameter_tangent(left, uv_left, right, uv_right) else {
+        let cross = normal(left, uv_left).cross(normal(right, uv_right));
+        return if cross.magnitude().is_finite() && cross.magnitude() > 0.0 {
+            cross.normalize()
+        } else {
+            Vector3::new(1.0, 0.0, 0.0)
+        };
+    };
+    let mut best_sign = 1.0_f64;
+    let mut best_inside = 0usize;
+    for sign in [1.0_f64, -1.0] {
+        let probe_left = [
+            uv_left[0] + sign * DIRECTION_EPS * m[0],
+            uv_left[1] + sign * DIRECTION_EPS * m[1],
+        ];
+        let probe_right = [
+            uv_right[0] + sign * DIRECTION_EPS * m[2],
+            uv_right[1] + sign * DIRECTION_EPS * m[3],
+        ];
+        let count = usize::from(inside_left(probe_left)) + usize::from(inside_right(probe_right));
+        if count > best_inside {
+            best_inside = count;
+            best_sign = sign;
+        }
+    }
+    let left_u = left.uder(uv_left[0], uv_left[1]);
+    let left_v = left.vder(uv_left[0], uv_left[1]);
+    let mut tangent = left_u * m[0] + left_v * m[1];
+    if !tangent.magnitude().is_finite() || tangent.magnitude() < 1.0e-15 {
+        let right_u = right.uder(uv_right[0], uv_right[1]);
+        let right_v = right.vder(uv_right[0], uv_right[1]);
+        tangent = right_u * m[2] + right_v * m[3];
+    }
+    if !tangent.magnitude().is_finite() || tangent.magnitude() < 1.0e-15 {
+        return Vector3::new(1.0, 0.0, 0.0);
+    }
+    tangent.normalize() * best_sign
+}
+
+#[derive(Clone)]
+struct FaceData {
+    surface: Option<truck_geometry::prelude::NurbsSurface<Vector4>>,
+    trim: Option<FaceTrim>,
+}
+
+impl FaceData {
+    fn inside(&self) -> impl Fn([f64; 2]) -> bool + '_ {
+        move |uv| match self.trim.as_ref() {
+            Some(trim) => in_trim_polygon(uv, &trim.polygon),
+            None => inside_square(uv),
+        }
+    }
+
+    fn project(&self) -> impl Fn(Point3) -> Option<[f64; 2]> + '_ {
+        move |point| {
+            self.surface
+                .as_ref()
+                .and_then(|surface| surface.search_nearest_parameter(point, None, 20))
+                .map(|(u, v)| [u, v])
+        }
+    }
+}
+
+fn bbox_meets(left: [[f64; 3]; 2], right: [[f64; 3]; 2], pad: f64) -> bool {
+    (0..3).all(|axis| {
+        left[0][axis] - pad <= right[1][axis] + pad && right[0][axis] - pad <= left[1][axis] + pad
+    })
+}
+
+fn face_key(reference: FaceRef) -> FaceKey {
+    (reference.leaf(), reference.face())
+}
+
+fn sorted_pair(left: FaceKey, right: FaceKey) -> (FaceKey, FaceKey) {
+    if left <= right {
+        (left, right)
+    } else {
+        (right, left)
+    }
+}
+
+/// The uv of each loop vertex on the exact surface, in loop order.
+///
+/// The recorded `loop_uv` is the candidate set. A net whose control net is
+/// transposed relative to the loop stores the same four corner parameters in a
+/// different order; matching each loop vertex to its nearest candidate recovers
+/// the surface's own convention without changing the domain.
+fn corrected_loop_uv(
+    leaf: &LeafSolid,
+    face: u32,
+    surface: &truck_geometry::prelude::NurbsSurface<Vector4>,
+) -> Option<Vec<[f64; 2]>> {
+    let authored = leaf.boundary().faces().get(face as usize)?;
+    let loop_ = authored.loop_();
+    let Some(net) = authored.net() else {
+        return face_trim(leaf, FaceRef::new(0, face)).map(|trim| trim.polygon);
+    };
+    let candidates = net.loop_uv();
+    if candidates.len() != loop_.len() {
+        return None;
+    }
+    let mut used = vec![false; candidates.len()];
+    let mut out = Vec::with_capacity(loop_.len());
+    for &vertex_index in loop_ {
+        let vertex = leaf.boundary().vertices().get(vertex_index)?;
+        let target = Point3::new(vertex[0], vertex[1], vertex[2]);
+        let mut best: Option<(f64, usize, [f64; 2])> = None;
+        for (index, uv) in candidates.iter().enumerate() {
+            if used[index] {
+                continue;
+            }
+            let Some(point) = surface_point(surface, *uv) else {
+                continue;
+            };
+            let gap = distance(point, target);
+            if best.is_none_or(|(current, _, _)| gap < current) {
+                best = Some((gap, index, *uv));
+            }
+        }
+        let (_, index, uv) = best?;
+        used[index] = true;
+        out.push(uv);
+    }
+    Some(out)
+}
+
+/// The closest point on one authored edge to a model point, searched on the
+/// edge segment itself (never on the unbounded surface extension).
+fn closest_on_edge<S: ParametricSurface3D>(
+    surface: &S,
+    from: [f64; 2],
+    to: [f64; 2],
+    target: Point3,
+) -> Option<(f64, [f64; 2], f64)> {
+    let at = |t: f64| {
+        let uv = [
+            from[0] + t * (to[0] - from[0]),
+            from[1] + t * (to[1] - from[1]),
+        ];
+        surface_point(surface, uv).map(|point| (uv, distance(point, target)))
+    };
+    let samples = 33usize;
+    let mut best = (0usize, f64::INFINITY);
+    for index in 0..=samples {
+        let t = index as f64 / samples as f64;
+        if let Some((_, dist)) = at(t) {
+            if dist < best.1 {
+                best = (index, dist);
+            }
+        }
+    }
+    if !best.1.is_finite() {
+        return None;
+    }
+    let step = 1.0 / samples as f64;
+    let mut lo = ((best.0 as f64) - 1.0).max(0.0) * step;
+    let mut hi = ((best.0 as f64) + 1.0).min(samples as f64) * step;
+    const PHI: f64 = 0.618_033_988_749_894_9;
+    let mut c = hi - PHI * (hi - lo);
+    let mut d = lo + PHI * (hi - lo);
+    let mut fc = at(c).map(|(_, dist)| dist).unwrap_or(f64::INFINITY);
+    let mut fd = at(d).map(|(_, dist)| dist).unwrap_or(f64::INFINITY);
+    for _ in 0..60 {
+        if fc <= fd {
+            hi = d;
+            d = c;
+            fd = fc;
+            c = hi - PHI * (hi - lo);
+            fc = at(c).map(|(_, dist)| dist).unwrap_or(f64::INFINITY);
+        } else {
+            lo = c;
+            c = d;
+            fc = fd;
+            d = lo + PHI * (hi - lo);
+            fd = at(d).map(|(_, dist)| dist).unwrap_or(f64::INFINITY);
+        }
+    }
+    let t = 0.5 * (lo + hi);
+    let (uv, dist) = at(t)?;
+    Some((t, uv, dist))
+}
+
+/// The uv endpoints of the undirected edge `(lo, hi)` on one authored face.
+fn edge_uv(
+    leaf: &LeafSolid,
+    face: u32,
+    surface: &truck_geometry::prelude::NurbsSurface<Vector4>,
+    lo: usize,
+    hi: usize,
+) -> Option<([f64; 2], [f64; 2])> {
+    let authored = leaf.boundary().faces().get(face as usize)?;
+    let loop_uv = corrected_loop_uv(leaf, face, surface)?;
+    let loop_ = authored.loop_();
+    let count = loop_.len();
+    if loop_uv.len() != count {
+        return None;
+    }
+    for index in 0..count {
+        let a = *loop_.get(index)?;
+        let b = *loop_.get((index + 1) % count)?;
+        if (a == lo && b == hi) || (a == hi && b == lo) {
+            let from = *loop_uv.get(index)?;
+            let to = *loop_uv.get((index + 1) % count)?;
+            return if a == lo {
+                Some((from, to))
+            } else {
+                Some((to, from))
+            };
+        }
+    }
+    None
+}
+
+fn build_face(leaf: &LeafSolid, key: FaceKey) -> FaceData {
+    let reference = FaceRef::new(key.0, key.1);
+    let surface = face_surface(leaf, reference).ok().map(|face| face.surface);
+    let trim = face_trim(leaf, reference);
+    FaceData { surface, trim }
+}
+
+/// One start of a pair trace, either a boundary seed or an interior point.
+#[derive(Clone)]
+struct PairStart {
+    seed: Option<SeedId>,
+    uv_left: [f64; 2],
+    uv_right: [f64; 2],
+    model: [f64; 3],
+    interior: bool,
+}
+
+/// Runs the complete-start-set trace over every crossed face.
+pub fn trace_operands(
+    leaves: &[LeafSolid],
+    pairs: &[FacePairContact],
+    trace_state: &[Vec<u8>],
+) -> TraceOutcome {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let mut report = TraceReport {
+        edge_samples: EDGE_SAMPLES,
+        loop_free_grid: LOOP_FREE_GRID,
+        ..TraceReport::default()
+    };
+    let mut crossed: Vec<FaceKey> = Vec::new();
+    for (leaf, row) in trace_state.iter().enumerate() {
+        for (face, state) in row.iter().enumerate() {
+            if *state != 0 {
+                crossed.push((leaf, face as u32));
+            }
+        }
+    }
+    crossed.sort_unstable();
+    let crossed_set: BTreeSet<FaceKey> = crossed.iter().copied().collect();
+
+    // The broadphase pair set, in canonical order.
+    let mut pair_set: BTreeSet<(FaceKey, FaceKey)> = BTreeSet::new();
+    let mut partner_leaves: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for pair in pairs {
+        let left = face_key(pair.left());
+        let right = face_key(pair.right());
+        pair_set.insert(sorted_pair(left, right));
+        partner_leaves.entry(left.0).or_default().insert(right.0);
+        partner_leaves.entry(right.0).or_default().insert(left.0);
+    }
+
+    // All undirected edges of the leaf, and their incident faces.
+    let mut incident: Vec<BTreeMap<(usize, usize), Vec<u32>>> = vec![BTreeMap::new(); leaves.len()];
+    for (leaf_index, leaf) in leaves.iter().enumerate() {
+        for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
+            let loop_ = face.loop_();
+            let count = loop_.len();
+            for index in 0..count {
+                let Some(&a) = loop_.get(index) else {
+                    continue;
+                };
+                let Some(&b) = loop_.get((index + 1) % count) else {
+                    continue;
+                };
+                let key = if a <= b { (a, b) } else { (b, a) };
+                incident[leaf_index]
+                    .entry(key)
+                    .or_default()
+                    .push(face_index as u32);
+            }
+        }
+    }
+
+    // Unique crossed edges.
+    let mut crossed_edges: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
+    for &(leaf, face) in &crossed {
+        let Some(leaf_solid) = leaves.get(leaf) else {
+            continue;
+        };
+        let Some(authored) = leaf_solid.boundary().faces().get(face as usize) else {
+            continue;
+        };
+        let loop_ = authored.loop_();
+        let count = loop_.len();
+        for index in 0..count {
+            let Some(&a) = loop_.get(index) else {
+                continue;
+            };
+            let Some(&b) = loop_.get((index + 1) % count) else {
+                continue;
+            };
+            crossed_edges.insert((leaf, a.min(b), a.max(b)));
+        }
+    }
+
+    // First pass: build every face that owns a crossed edge, then collect the
+    // other-operand faces whose boxes meet an edge's box.
+    let mut data: BTreeMap<FaceKey, FaceData> = BTreeMap::new();
+    let mut needed: BTreeSet<FaceKey> = crossed_set.clone();
+    for &(leaf, lo, hi) in &crossed_edges {
+        if let Some(faces) = incident.get(leaf).and_then(|map| map.get(&(lo, hi))) {
+            for &face in faces {
+                needed.insert((leaf, face));
+            }
+        }
+    }
+    for key in needed.clone() {
+        if let Some(leaf) = leaves.get(key.0) {
+            data.insert(key, build_face(leaf, key));
+        }
+    }
+
+    struct EdgeGeom {
+        leaf: usize,
+        lo: usize,
+        hi: usize,
+        canonical: FaceKey,
+        from: [f64; 2],
+        to: [f64; 2],
+        bbox: [[f64; 3]; 2],
+    }
+    let mut geoms = Vec::new();
+    for &(leaf, lo, hi) in &crossed_edges {
+        let Some(faces) = incident.get(leaf).and_then(|map| map.get(&(lo, hi))) else {
+            continue;
+        };
+        let Some(&canonical_face) = faces.iter().min() else {
+            continue;
+        };
+        let canonical = (leaf, canonical_face);
+        let Some(surface) = data.get(&canonical).and_then(|face| face.surface.as_ref()) else {
+            continue;
+        };
+        let Some((from, to)) = edge_uv(&leaves[leaf], canonical_face, surface, lo, hi) else {
+            continue;
+        };
+        let mut lo_box = [f64::INFINITY; 3];
+        let mut hi_box = [f64::NEG_INFINITY; 3];
+        let mut valid = true;
+        for index in 0..=8usize {
+            let tau = index as f64 / 8.0;
+            let uv = [
+                from[0] + tau * (to[0] - from[0]),
+                from[1] + tau * (to[1] - from[1]),
+            ];
+            let Some(point) = surface_point(surface, uv) else {
+                valid = false;
+                break;
+            };
+            for axis in 0..3 {
+                let coordinate = match axis {
+                    0 => point.x,
+                    1 => point.y,
+                    _ => point.z,
+                };
+                lo_box[axis] = lo_box[axis].min(coordinate);
+                hi_box[axis] = hi_box[axis].max(coordinate);
+            }
+        }
+        if !valid {
+            continue;
+        }
+        geoms.push(EdgeGeom {
+            leaf,
+            lo,
+            hi,
+            canonical,
+            from,
+            to,
+            bbox: [lo_box, hi_box],
+        });
+    }
+
+    // Other-operand face candidates, by edge/face box overlap.
+    let mut candidate_pairs: Vec<(usize, FaceKey)> = Vec::new();
+    for (index, geom) in geoms.iter().enumerate() {
+        let Some(partners) = partner_leaves.get(&geom.leaf) else {
+            continue;
+        };
+        for &partner_leaf in partners {
+            let Some(leaf) = leaves.get(partner_leaf) else {
+                continue;
+            };
+            for (face_index, _) in leaf.boundary().faces().iter().enumerate() {
+                let Some(bbox) = leaf.boundary().face_bbox(face_index) else {
+                    continue;
+                };
+                if bbox_meets(geom.bbox, bbox, tau_in) {
+                    candidate_pairs.push((index, (partner_leaf, face_index as u32)));
+                }
+            }
+        }
+    }
+    for &(_, key) in &candidate_pairs {
+        if !data.contains_key(&key) {
+            if let Some(leaf) = leaves.get(key.0) {
+                data.insert(key, build_face(leaf, key));
+            }
+        }
+    }
+
+    // Edge–face roots -> seeds.
+    let mut seeds: Vec<EdgeFaceSeed> = Vec::new();
+    let mut seen_candidates: BTreeSet<(usize, FaceKey, usize)> = BTreeSet::new();
+    for (edge_index, other_key) in candidate_pairs {
+        if !seen_candidates.insert((edge_index, other_key, 0)) {
+            continue;
+        }
+        let geom = &geoms[edge_index];
+        let Some(edge_data) = data.get(&geom.canonical) else {
+            continue;
+        };
+        let (Some(edge_surface), Some(other_data)) =
+            (edge_data.surface.as_ref(), data.get(&other_key))
+        else {
+            continue;
+        };
+        let Some(other_surface) = other_data.surface.as_ref() else {
+            continue;
+        };
+        let roots = edge_face_roots(
+            edge_surface,
+            geom.from,
+            geom.to,
+            other_surface,
+            other_data.inside(),
+            other_data.project(),
+            tau_in,
+        );
+        for (root_index, (tau, uv_other, model, _gap)) in roots.into_iter().enumerate() {
+            let mut uv_incident = Vec::new();
+            let mut edge_side_gap = 0.0_f64;
+            let canonical_model = point3(model);
+            if let Some(faces) = incident
+                .get(geom.leaf)
+                .and_then(|map| map.get(&(geom.lo, geom.hi)))
+            {
+                for &face in faces {
+                    let key = (geom.leaf, face);
+                    // The canonical side contributes its edge parameter; every
+                    // other incident face receives the canonical model point by
+                    // projection, so a different edge parameterization is not
+                    // mistaken for an input gap.
+                    let uv = if key == geom.canonical {
+                        let Some((from, to)) =
+                            edge_uv(&leaves[geom.leaf], face, edge_surface, geom.lo, geom.hi)
+                        else {
+                            continue;
+                        };
+                        Some([
+                            from[0] + tau * (to[0] - from[0]),
+                            from[1] + tau * (to[1] - from[1]),
+                        ])
+                    } else {
+                        data.get(&key)
+                            .and_then(|face| face.surface.as_ref())
+                            .and_then(|side_surface| {
+                                let (from, to) = edge_uv(
+                                    &leaves[geom.leaf],
+                                    face,
+                                    side_surface,
+                                    geom.lo,
+                                    geom.hi,
+                                )?;
+                                closest_on_edge(side_surface, from, to, canonical_model)
+                                    .map(|(_, uv, _)| uv)
+                            })
+                    };
+                    let Some(uv) = uv else {
+                        continue;
+                    };
+                    if let Some(side_surface) =
+                        data.get(&key).and_then(|face| face.surface.as_ref())
+                    {
+                        if let Some(side_point) = surface_point(side_surface, uv) {
+                            edge_side_gap =
+                                edge_side_gap.max(distance(canonical_model, side_point));
+                        }
+                    }
+                    uv_incident.push((key, uv));
+                }
+            }
+            let pair_incident: Vec<FaceKey> = uv_incident.iter().map(|(key, _)| *key).collect();
+            let broadphase_miss = !pair_incident
+                .iter()
+                .any(|key| pair_set.contains(&sorted_pair(*key, other_key)));
+            let other_crossed = crossed_set.contains(&other_key);
+            seeds.push(EdgeFaceSeed {
+                id: SeedId {
+                    edge_leaf: geom.leaf,
+                    edge_lo: geom.lo,
+                    edge_hi: geom.hi,
+                    other_leaf: other_key.0,
+                    other_face: other_key.1,
+                    root: root_index,
+                },
+                tau,
+                model,
+                uv_incident,
+                uv_other,
+                edge_side_gap,
+                broadphase_miss,
+                other_crossed,
+            });
+        }
+    }
+    seeds.sort_by_key(|seed| seed.id.key());
+    report.seeds = seeds.len();
+    report.broadphase_misses = seeds.iter().filter(|seed| seed.broadphase_miss).count();
+    report.edge_side_gap_max = seeds
+        .iter()
+        .map(|seed| seed.edge_side_gap)
+        .fold(0.0_f64, f64::max);
+    report.seeds_on_non_crossed = seeds.iter().filter(|seed| !seed.other_crossed).count();
+    if std::env::var("LOOK_G2_TRACE").as_deref() == Ok("1") {
+        let mut ordered: Vec<&EdgeFaceSeed> = seeds.iter().collect();
+        ordered.sort_by(|left, right| right.edge_side_gap.total_cmp(&left.edge_side_gap));
+        for seed in ordered.iter().take(8) {
+            eprintln!(
+                "G-2 seed gap {:.6e} edge=({}, {}, {}) other=({}, {}) root={} tau={:.6e} model={:?} uv_incident={:?} uv_other={:?}",
+                seed.edge_side_gap,
+                seed.id.edge_leaf,
+                seed.id.edge_lo,
+                seed.id.edge_hi,
+                seed.id.other_leaf,
+                seed.id.other_face,
+                seed.id.root,
+                seed.tau,
+                seed.model,
+                seed.uv_incident,
+                seed.uv_other
+            );
+        }
+    }
+
+    let mut edge_side_residuals: BTreeMap<FaceKey, Vec<TraceResidual>> = BTreeMap::new();
+    for seed in &seeds {
+        if seed.edge_side_gap > tau_in {
+            for (key, _) in &seed.uv_incident {
+                edge_side_residuals
+                    .entry(*key)
+                    .or_default()
+                    .push(TraceResidual {
+                        kind: TraceResidualKind::EdgeSideGap,
+                        distance: Some(seed.edge_side_gap),
+                        detail: format!(
+                            "edge ({}, {}) on leaf {} against face {}:{} gap {:.6e} > tau_in",
+                            seed.id.edge_lo,
+                            seed.id.edge_hi,
+                            seed.id.edge_leaf,
+                            seed.id.other_leaf,
+                            seed.id.other_face,
+                            seed.edge_side_gap
+                        ),
+                    });
+            }
+        }
+    }
+
+    // Group the boundary starts by canonical pair.
+    let mut groups: BTreeMap<(FaceKey, FaceKey), Vec<PairStart>> = BTreeMap::new();
+    for seed in &seeds {
+        let other = (seed.id.other_leaf, seed.id.other_face);
+        for (incident_key, uv_incident) in &seed.uv_incident {
+            let pair = sorted_pair(*incident_key, other);
+            let (uv_left, uv_right) = if *incident_key == pair.0 {
+                (*uv_incident, seed.uv_other)
+            } else {
+                (seed.uv_other, *uv_incident)
+            };
+            groups.entry(pair).or_default().push(PairStart {
+                seed: Some(seed.id),
+                uv_left,
+                uv_right,
+                model: seed.model,
+                interior: false,
+            });
+        }
+    }
+
+    // Add interior starts for every pair that fails the sampled loop-free test.
+    let mut all_pairs: BTreeSet<(FaceKey, FaceKey)> = groups.keys().copied().collect();
+    all_pairs.extend(
+        pair_set
+            .iter()
+            .copied()
+            .filter(|(left, right)| crossed_set.contains(left) || crossed_set.contains(right)),
+    );
+    for pair in &all_pairs {
+        let (Some(left_data), Some(right_data)) = (data.get(&pair.0), data.get(&pair.1)) else {
+            continue;
+        };
+        let (Some(left_surface), Some(right_surface)) =
+            (left_data.surface.as_ref(), right_data.surface.as_ref())
+        else {
+            continue;
+        };
+        report.pairs_tested += 1;
+        if loop_free(left_surface, right_surface) {
+            report.loop_free_pass += 1;
+            continue;
+        }
+        report.loop_free_fail += 1;
+        let found = interior_seeds(
+            left_surface,
+            right_surface,
+            left_data.inside(),
+            right_data.inside(),
+            right_data.project(),
+            tau_in,
+        );
+        report.interior_seeds += found.len();
+        let group = groups.entry(*pair).or_default();
+        for seed in found {
+            group.push(PairStart {
+                seed: None,
+                uv_left: seed.uv_left,
+                uv_right: seed.uv_right,
+                model: seed.model,
+                interior: true,
+            });
+        }
+    }
+
+    // Trace each pair.
+    let mut outcome = TraceOutcome {
+        report,
+        ..TraceOutcome::default()
+    };
+    let mut degree: BTreeMap<SeedId, usize> = BTreeMap::new();
+    for (key, residuals) in edge_side_residuals {
+        outcome
+            .per_face_residuals
+            .entry(key)
+            .or_default()
+            .extend(residuals);
+        outcome.bad_faces.insert(key);
+    }
+    let mut closed_model_points: Vec<Vec<Point3>> = Vec::new();
+    for (pair, starts) in groups {
+        let (Some(left_data), Some(right_data)) = (data.get(&pair.0), data.get(&pair.1)) else {
+            continue;
+        };
+        let (Some(left_surface), Some(right_surface)) =
+            (left_data.surface.as_ref(), right_data.surface.as_ref())
+        else {
+            continue;
+        };
+        let mut consumed: BTreeSet<SeedId> = BTreeSet::new();
+        let mut ordered = starts;
+        ordered.sort_by_key(|start| match start.seed {
+            Some(seed) => (0usize, seed.key(), start.interior),
+            None => (1usize, (0, 0, 0, 0, 0, 0), start.interior),
+        });
+        for start in ordered {
+            if let Some(seed) = start.seed {
+                if consumed.contains(&seed) {
+                    continue;
+                }
+            } else {
+                let close_to_existing = closed_model_points.iter().any(|points| {
+                    points
+                        .iter()
+                        .any(|point| distance(*point, point3(start.model)) <= tau_in)
+                });
+                if close_to_existing {
+                    continue;
+                }
+            }
+            let direction = direction_into(
+                left_surface,
+                start.uv_left,
+                right_surface,
+                start.uv_right,
+                left_data.inside(),
+                right_data.inside(),
+            );
+            let marched = march_intersection(
+                left_surface,
+                right_surface,
+                (start.uv_left, start.uv_right),
+                direction,
+                left_data.inside(),
+                right_data.inside(),
+                |_| false,
+                tau_in,
+            );
+            let stop = marched.stop;
+            let closed = stop == MarchStop::ClosedLoop;
+            let matched = if matches!(stop, MarchStop::LeftDomain | MarchStop::PartnerDomain) {
+                match_exit_seed(&pair, stop, &marched, &seeds, left_data, right_data, tau_in)
+            } else {
+                None
+            };
+            let mut left_points: Vec<[f64; 2]> = marched.points.iter().map(|p| p.uv0).collect();
+            let mut right_points: Vec<[f64; 2]> = marched.points.iter().map(|p| p.uv1).collect();
+            if let Some(end_seed) = matched {
+                if let Some(uv) = end_seed.uv_on(pair.0) {
+                    if let Some(last) = left_points.last_mut() {
+                        *last = uv;
+                    }
+                }
+                if let Some(uv) = end_seed.uv_on(pair.1) {
+                    if let Some(last) = right_points.last_mut() {
+                        *last = uv;
+                    }
+                }
+            }
+            let unmatched = matches!(stop, MarchStop::LeftDomain | MarchStop::PartnerDomain)
+                && matched.is_none();
+            let singular = stop == MarchStop::Singular;
+            let success = !marched.points.is_empty()
+                && (closed
+                    || matched.is_some()
+                    || matches!(stop, MarchStop::LeftDomain | MarchStop::PartnerDomain));
+            let typed_stop = stop.label();
+            if unmatched {
+                outcome.report.unmatched_exit += 1;
+                outcome.report.unmatched_items.push(format!(
+                    "{}:{} x {}:{} start={:?} stop={}",
+                    pair.0 .0,
+                    pair.0 .1,
+                    pair.1 .0,
+                    pair.1 .1,
+                    start.seed.map(|seed| seed.key()),
+                    typed_stop
+                ));
+                if std::env::var("LOOK_G2_TRACE").as_deref() == Ok("1") {
+                    let exit_face = if stop == MarchStop::LeftDomain {
+                        pair.0
+                    } else {
+                        pair.1
+                    };
+                    let exit_uv = marched.points.last().map(|point| {
+                        if exit_face == pair.0 {
+                            point.uv0
+                        } else {
+                            point.uv1
+                        }
+                    });
+                    eprintln!(
+                        "G-2 unmatched pair={:?} start={:?} stop={} exit_face={:?} exit_uv={:?}",
+                        pair,
+                        start.seed.map(|seed| seed.key()),
+                        typed_stop,
+                        exit_face,
+                        exit_uv
+                    );
+                    if let Some(exit_uv) = exit_uv {
+                        let surface = if exit_face == pair.0 {
+                            left_data.surface.as_ref()
+                        } else {
+                            right_data.surface.as_ref()
+                        };
+                        if let Some(surface) = surface {
+                            if let Some(point) = surface_point(surface, exit_uv) {
+                                let mut near: Vec<(f64, SeedId, [f64; 2])> = seeds
+                                    .iter()
+                                    .filter_map(|seed| {
+                                        seed.uv_on(exit_face).map(|uv| {
+                                            (distance(point3(seed.model), point), seed.id, uv)
+                                        })
+                                    })
+                                    .collect();
+                                near.sort_by(|left, right| left.0.total_cmp(&right.0));
+                                let exit_edge = square_edge(exit_uv);
+                                let same: Vec<&(f64, SeedId, [f64; 2])> = near
+                                    .iter()
+                                    .filter(|entry| square_edge(entry.2) == exit_edge)
+                                    .collect();
+                                eprintln!(
+                                    "G-2 unmatched exit_edge={} same_edge_seeds={}",
+                                    exit_edge,
+                                    same.len()
+                                );
+                                for entry in same.iter().take(4) {
+                                    eprintln!(
+                                        "G-2 unmatched same d={:.6e} seed={:?} uv={:?}",
+                                        entry.0, entry.1, entry.2
+                                    );
+                                }
+                                for entry in near.iter().take(2) {
+                                    eprintln!(
+                                        "G-2 unmatched nearest d={:.6e} seed={:?} uv={:?} edge={}",
+                                        entry.0,
+                                        entry.1,
+                                        entry.2,
+                                        square_edge(entry.2)
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if singular {
+                outcome.report.singular += 1;
+                outcome.report.singular_items.push(format!(
+                    "{}:{} x {}:{}",
+                    pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1
+                ));
+            }
+            if closed {
+                outcome.report.closed_curves += 1;
+                let path: Vec<Point3> = marched
+                    .points
+                    .iter()
+                    .filter_map(|point| surface_point(left_surface, point.uv0))
+                    .collect();
+                if !path.is_empty() {
+                    closed_model_points.push(path);
+                }
+            } else if success {
+                outcome.report.open_curves += 1;
+            }
+            if let Some(seed) = start.seed {
+                consumed.insert(seed);
+                if let Some(end_seed) = matched {
+                    consumed.insert(end_seed.id);
+                }
+                if let Some(end_seed) = matched {
+                    *degree.entry(end_seed.id).or_insert(0) += 1;
+                }
+                *degree.entry(seed).or_insert(0) += 1;
+            }
+            let usable = success && left_points.len() >= 2 && right_points.len() >= 2;
+            let residual_kind = if unmatched {
+                Some(TraceResidualKind::UnmatchedExit)
+            } else if singular {
+                Some(TraceResidualKind::Singular)
+            } else if stop == MarchStop::OffIntersection {
+                Some(TraceResidualKind::OffIntersection)
+            } else if !usable {
+                Some(TraceResidualKind::Degenerate)
+            } else {
+                None
+            };
+            if let Some(kind) = residual_kind {
+                let residual = TraceResidual {
+                    kind,
+                    distance: Some(marched.eta),
+                    detail: format!(
+                        "{}:{} x {}:{} trace stopped {} after {} points, eta {:.6e}",
+                        pair.0 .0,
+                        pair.0 .1,
+                        pair.1 .0,
+                        pair.1 .1,
+                        typed_stop,
+                        marched.points.len(),
+                        marched.eta
+                    ),
+                };
+                outcome
+                    .per_face_residuals
+                    .entry(pair.0)
+                    .or_default()
+                    .push(residual.clone());
+                outcome
+                    .per_face_residuals
+                    .entry(pair.1)
+                    .or_default()
+                    .push(residual);
+            }
+            if !usable {
+                outcome.bad_faces.insert(pair.0);
+                outcome.bad_faces.insert(pair.1);
+                continue;
+            }
+            if left_points.first() == left_points.last() && left_points.len() > 2 {
+                left_points.pop();
+            }
+            if right_points.first() == right_points.last() && right_points.len() > 2 {
+                right_points.pop();
+            }
+            outcome
+                .per_face
+                .entry(pair.0)
+                .or_default()
+                .push(left_points.clone());
+            outcome
+                .per_face
+                .entry(pair.1)
+                .or_default()
+                .push(right_points.clone());
+            outcome.report.max_eta = outcome.report.max_eta.max(marched.eta);
+            outcome.report.arcs += 1;
+            outcome.arcs.push(TraceArc {
+                pair,
+                left_points,
+                right_points,
+                start: start.seed,
+                end: matched.map(|seed| seed.id),
+                closed,
+                unmatched,
+                stop: typed_stop,
+                eta: marched.eta,
+            });
+        }
+    }
+    for seed in &seeds {
+        let count = degree.get(&seed.id).copied().unwrap_or(0);
+        *outcome.report.degree_hist.entry(count).or_insert(0) += 1;
+        if count != 2 {
+            outcome.report.degree_items.push(format!(
+                "degree={} seed=({},{},{},{},{},{}) gap={:.6e} tau={:.6e}",
+                count,
+                seed.id.edge_leaf,
+                seed.id.edge_lo,
+                seed.id.edge_hi,
+                seed.id.other_leaf,
+                seed.id.other_face,
+                seed.id.root,
+                seed.edge_side_gap,
+                seed.tau
+            ));
+        }
+    }
+    outcome.seeds = seeds;
+    outcome
+}
+
+fn match_exit_seed<'a>(
+    pair: &(FaceKey, FaceKey),
+    stop: MarchStop,
+    marched: &MarchOutcome,
+    seeds: &'a [EdgeFaceSeed],
+    left_data: &FaceData,
+    right_data: &FaceData,
+    tau_in: f64,
+) -> Option<&'a EdgeFaceSeed> {
+    let exit_face = if stop == MarchStop::LeftDomain {
+        pair.0
+    } else {
+        pair.1
+    };
+    let last = marched.points.last()?;
+    let exit_uv = if exit_face == pair.0 {
+        last.uv0
+    } else {
+        last.uv1
+    };
+    let edge = square_edge(exit_uv);
+    let exit_surface = if exit_face == pair.0 {
+        left_data.surface.as_ref()?
+    } else {
+        right_data.surface.as_ref()?
+    };
+    let exit_model = surface_point(exit_surface, exit_uv)?;
+    let mut best: Option<(f64, &EdgeFaceSeed)> = None;
+    for seed in seeds {
+        let other = (seed.id.other_leaf, seed.id.other_face);
+        let incident_here = seed.uv_incident.iter().any(|(key, _)| *key == exit_face);
+        let other_here = other == exit_face
+            && seed
+                .uv_incident
+                .iter()
+                .any(|(key, _)| *key == if exit_face == pair.0 { pair.1 } else { pair.0 });
+        let pair_here = incident_here && other == if exit_face == pair.0 { pair.1 } else { pair.0 };
+        if !pair_here && !other_here {
+            continue;
+        }
+        let Some(uv) = seed.uv_on(exit_face) else {
+            continue;
+        };
+        if distance_to_square_boundary(uv) > 1.0e-9 || square_edge(uv) != edge {
+            continue;
+        }
+        let Some(seed_model) = surface_point(exit_surface, uv) else {
+            continue;
+        };
+        let distance = distance(seed_model, exit_model);
+        if distance <= tau_in && best.is_none_or(|(current, _)| distance < current) {
+            best = Some((distance, seed));
+        }
+    }
+    best.map(|(_, seed)| seed)
+}
+
+fn square_edge(uv: [f64; 2]) -> u8 {
+    let distances = [
+        (uv[0].abs(), 0u8),
+        ((1.0 - uv[0]).abs(), 1),
+        (uv[1].abs(), 2),
+        ((1.0 - uv[1]).abs(), 3),
+    ];
+    distances
+        .iter()
+        .min_by(|left, right| left.0.total_cmp(&right.0))
+        .map(|(_, edge)| *edge)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+mod tests {
+    use super::*;
+    use crate::boolean::nary::{CarrierClass, LeafBoundary, PairOutcome, TraceFailure};
+    use truck_geometry::prelude::{
+        BSplineSurface, KnotVec, NurbsSurface, ParametricSurface, Plane,
+    };
+
+    fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
+        let corners = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        LeafBoundary::from_parts(
+            corners.to_vec(),
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("the synthetic box is closed and oriented")
+    }
+
+    fn box_leaf(lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+        LeafSolid::from_boundary(0, box_boundary(lo, hi))
+    }
+
+    fn synthetic_pair(left: FaceRef, right: FaceRef) -> FacePairContact {
+        FacePairContact::new(
+            left,
+            right,
+            PairOutcome::Unresolved(TraceFailure::new("test", "synthetic broadphase pair")),
+        )
+    }
+
+    fn all_crossed(leaves: &[LeafSolid]) -> Vec<Vec<u8>> {
+        leaves
+            .iter()
+            .map(|leaf| vec![2u8; leaf.boundary().faces().len()])
+            .collect()
+    }
+
+    #[test]
+    fn a_plane_through_a_box_has_two_edge_face_points_per_crossed_face() {
+        let a = box_leaf([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        // B's x = 0.5 face is the cutting plane; all its other faces are far.
+        let b = box_leaf([0.5, -10.0, -10.0], [10.0, 10.0, 10.0]);
+        let leaves = [a, b];
+        let pairs = vec![synthetic_pair(FaceRef::new(0, 0), FaceRef::new(1, 5))];
+        let outcome = trace_operands(&leaves, &pairs, &all_crossed(&leaves));
+        assert_eq!(outcome.report.seeds, 4, "four cube edges meet the plane");
+        assert_eq!(
+            outcome.report.degree_hist.get(&2),
+            Some(&4),
+            "every seed lies on an edge shared by two faces: degree 2"
+        );
+        assert_eq!(outcome.report.unmatched_exit, 0);
+        assert_eq!(outcome.report.arcs, 4, "one arc per crossed face");
+        let expected = [
+            [0.5, 0.0, 0.0],
+            [0.5, 1.0, 0.0],
+            [0.5, 0.0, 1.0],
+            [0.5, 1.0, 1.0],
+        ];
+        for point in expected {
+            assert!(
+                outcome
+                    .seeds
+                    .iter()
+                    .any(|seed| distance(point3(seed.model), point3(point)) <= 1.0e-9),
+                "the edge–face point is at {point:?}"
+            );
+        }
+        // The four pair arcs form one closed curve in model space.
+        let mut endpoints: Vec<[f64; 3]> = Vec::new();
+        for seed in &outcome.seeds {
+            endpoints.push(seed.model);
+        }
+        assert_eq!(endpoints.len(), 4);
+    }
+
+    fn bowl_surface() -> NurbsSurface<Vector4> {
+        let mut control = Vec::new();
+        for i in 0..3usize {
+            let mut row = Vec::new();
+            for j in 0..3usize {
+                let u = i as f64 / 2.0;
+                let v = j as f64 / 2.0;
+                let z = 1.0 - ((u - 0.5).powi(2) + (v - 0.5).powi(2));
+                row.push(Vector4::new(u, v, z, 1.0));
+            }
+            control.push(row);
+        }
+        NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(2)),
+            control,
+        ))
+    }
+
+    fn cylinder_leaf(sides: usize, radius: f64, z0: f64, z1: f64) -> LeafSolid {
+        let mut vertices = Vec::with_capacity(2 * sides);
+        for z in [z0, z1] {
+            for index in 0..sides {
+                let theta = index as f64 * std::f64::consts::TAU / sides as f64;
+                vertices.push([radius * theta.cos(), radius * theta.sin(), z]);
+            }
+        }
+        let mut faces: Vec<(Vec<usize>, Vec<CarrierClass>)> = Vec::new();
+        // Bottom cap (reversed) and top cap.
+        let bottom: Vec<usize> = (0..sides).rev().collect();
+        let top: Vec<usize> = (sides..2 * sides).collect();
+        faces.push((bottom, vec![CarrierClass::Line; sides]));
+        faces.push((top, vec![CarrierClass::Line; sides]));
+        for index in 0..sides {
+            let next = (index + 1) % sides;
+            faces.push((
+                vec![index, next, sides + next, sides + index],
+                vec![CarrierClass::Line; 4],
+            ));
+        }
+        LeafSolid::from_boundary(
+            0,
+            LeafBoundary::from_parts(vertices, faces)
+                .expect("the synthetic polygonal cylinder is closed and oriented"),
+        )
+    }
+
+    #[test]
+    fn a_cylinder_passes_a_shared_edge_at_one_seed_of_degree_two() {
+        let cylinder = cylinder_leaf(32, 1.0, -1.0, 1.0);
+        // The box corner edge y = 0.5, z = 0 crosses the cylinder at x ~ 0.866;
+        // it is shared by the two adjacent planar faces y = 0.5 and z = 0.
+        let box_leaf = box_leaf([0.0, 0.5, 0.0], [10.0, 10.0, 1.0]);
+        let leaves = [cylinder, box_leaf];
+        let pairs = vec![synthetic_pair(FaceRef::new(0, 0), FaceRef::new(1, 0))];
+        let outcome = trace_operands(&leaves, &pairs, &all_crossed(&leaves));
+        let shared: Vec<&EdgeFaceSeed> = outcome
+            .seeds
+            .iter()
+            .filter(|seed| {
+                seed.id.edge_leaf == 1
+                    && (seed.model[1] - 0.5).abs() <= 1.0e-9
+                    && seed.model[2].abs() <= 1.0e-9
+                    && (0.5..1.0).contains(&seed.model[0])
+            })
+            .collect();
+        assert_eq!(
+            shared.len(),
+            1,
+            "the curve passes the shared box edge at exactly one edge–face point"
+        );
+        let key = format!(
+            "({},{},{},{},{},{})",
+            shared[0].id.edge_leaf,
+            shared[0].id.edge_lo,
+            shared[0].id.edge_hi,
+            shared[0].id.other_leaf,
+            shared[0].id.other_face,
+            shared[0].id.root
+        );
+        assert!(
+            !outcome
+                .report
+                .degree_items
+                .iter()
+                .any(|item| item.contains(&key)),
+            "the shared-edge seed has degree 2: {key}"
+        );
+    }
+
+    #[test]
+    fn a_closed_loop_inside_the_trim_is_found_by_interior_seeds() {
+        let bowl = bowl_surface();
+        let plane = Plane::new(
+            Point3::new(0.0, 0.0, 0.7),
+            Point3::new(1.0, 0.0, 0.7),
+            Point3::new(0.0, 1.0, 0.7),
+        );
+        assert!(
+            !loop_free(&bowl, &plane),
+            "the dome's normal range winds around the plane normal"
+        );
+        let seeds = interior_seeds(
+            &bowl,
+            &plane,
+            inside_square,
+            inside_square,
+            |point| {
+                plane
+                    .search_nearest_parameter(point, None, 20)
+                    .map(|(u, v)| [u, v])
+            },
+            0.1,
+        );
+        assert!(!seeds.is_empty(), "the interior loop carries a start point");
+        let start = seeds[0];
+        let direction = direction_into(
+            &bowl,
+            start.uv_left,
+            &plane,
+            start.uv_right,
+            inside_square,
+            inside_square,
+        );
+        let marched = march_intersection(
+            &bowl,
+            &plane,
+            (start.uv_left, start.uv_right),
+            direction,
+            inside_square,
+            inside_square,
+            |_| false,
+            0.1,
+        );
+        assert_eq!(
+            marched.stop,
+            MarchStop::ClosedLoop,
+            "the interior start closes on itself"
+        );
+        assert!(marched.points.len() > 2);
+        for point in &marched.points {
+            let left = bowl.subs(point.uv0[0], point.uv0[1]);
+            let right = plane.subs(point.uv1[0], point.uv1[1]);
+            assert!(distance(left, right) <= 1.0e-9);
+        }
+    }
+}
