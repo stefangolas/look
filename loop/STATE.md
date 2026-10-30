@@ -147,6 +147,18 @@ C-30  ⊢ of the float arcs' dangling ends on the 176 crossed faces,
        interior 827/827 (interior ends up to 28.4 units from any boundary
        or arc)
        Proven  M[loop/results/G-2.json; cargo test -p truck123d --test g2_mono_cut_graded_cover; 0c7563bb]
+C-31  ⊢ on the real cut, marching the exact intersection (Newton on both
+       NURBS surfaces + a plane constraint, adaptive step) from all 1021
+       dangling arc ends stops LeftDomain 427, MetArc 379, PartnerDomain 215,
+       and Singular/StepFloor/MaxSteps/OffIntersection 0; max Newton
+       residual 8.79e-11 model units
+       Proven  M[loop/results/G-2B.json L2_march_outcomes_real_cut; cargo test -p truck123d --test g2_mono_cut_graded_cover; c5666440]
+C-32  ⊢ after marching and re-chaining, dangling ends fall 1021 -> 179
+       (interior 827 -> 63, own-trim-far 194 -> 116); crossed faces split
+       2 -> 67; the cover is regular=12082 excluded=91 tier=Incomplete,
+       grades certified=3832 snapped=0 float_decided=8250; R3 refuses on the
+       91; determinism 2x
+       Proven  M[loop/results/G-2B.json L4_cover_census_and_grades; cargo test -p truck123d --test g2_mono_cut_graded_cover; c5666440]
 ```
 
 **Refuted (Disproven)** — reopening conditions stated
@@ -246,6 +258,12 @@ H-15  ? the 827 interior ends are breaks in the upstream mesh-interference
        boundary or another arc
        Inconclusive(no march run); falsifier: G-2B - interior ends after
        marching, and where the marches stop
+H-16  ? the remaining 179 dangling ends are cross-pair continuations: the
+       true curve leaves partner face B and continues against B's neighbour
+       B' on the same face A, where no arc exists; marching across B's edge
+       onto B' closes them
+       Inconclusive(no cross-pair march run); falsifier: a march that
+       continues across the partner's trim edge onto the adjacent face
 ```
 
 **Decisions**
@@ -298,7 +316,7 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity at R3 (156 crossed faces excluded: 'float arrangement incomplete', 827 interior dangling SSI ends; 2 split, 18 restored FloatDecided) | ~2026-10-21 (RZ-47) | G-1, G-2 landed (row delta none each); G-2B next. Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
+| f1/monocoque | skin - cavity at R3 (91 crossed faces excluded; 179 dangling ends, cross-pair continuation; 67 split, 18 restored FloatDecided) | ~2026-10-21 (RZ-47) | G-1, G-2, G-2B landed (row delta none each). **TRIPWIRE TRIPPED 2026-10-30: loop/STALL_REVIEW_2026-10-30.md awaits the owner.** Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
@@ -330,7 +348,8 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-0 | probe: truck's tolerance Boolean on the mono leaves | DONE in-session (3787bb5f): the stitcher refuses both operands; no off-the-shelf float fallback, G-2 builds from the realize path's own chains |
 | G-1 | grade plumbing; R3 accepts a graded cover; p0's band FloatDecided | DONE (merge 94c1c042; C-26..C-28): Stage 0 = 176 trace-crossed exclusions on the cut; p0 certified=2 float_decided=968; row delta none |
 | G-2 | production float cover: exact patch->NURBS, upstream SSI curves, model-space joins, cross-pair chaining, float face arrangement | DONE partial (merge 93de0208; C-29, C-30, H-15; 3 attempts): 2 faces split, 18 restored, 156 excluded on 827 interior dangling ends = SSI fragmentation; row delta none |
-| G-2B | march the exact intersection from each dangling end (OCCT walking); the mesh SSI only seeds | to author |
+| G-2B | march the exact intersection from each dangling end (OCCT walking); the mesh SSI only seeds | DONE partial (merge 39c55e3c; C-31, C-32, H-16): 1021 ends marched, 0 Singular; dangling -> 179; split 67; excluded 91; row delta none |
+| G-2C | march across the partner's trim edge onto the neighbour pair (H-16) + arc dedup / leaf-size report | proposed in the stall review; NOT authored until the owner answers |
 | G-3 | R4-R6 on real fragments -> the cut solid, P1, render, grade counts | to author after G-2 |
 | G-4 | survey of the downstream mono Booleans | DONE (merge 7251adc1; C-24, C-25, D-6, H-13) |
 | G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | after G-3 |
@@ -338,12 +357,11 @@ the tripwire trips: stall review for the owner before any further dispatch.
 
 ## NEXT (in order)
 
-1. Author + dispatch G-2B (march from dangling ends; write set float_cover.rs
-   + its test). One code packet at a time (TRAPS).
-2. G-6: commit slot 10's WIP, verify alone (it shares truck123d), land.
-3. If G-2B takes the cut past R3: G-3 (R4-R6 -> solid, P1, render). If not:
-   STALL REVIEW for the owner (tripwire 4/4) before any further dispatch.
-4. Re-run G-4's probe set after G-6 (the fuses + the n-ary fuse).
+1. **STOP: stall review `loop/STALL_REVIEW_2026-10-30.md` awaits the owner**
+   (recommendation A: G-2C then G-3, tripwire re-armed at 2 packets). No G
+   dispatch until answered.
+2. G-6 (BLOCKED, WIP in loop/slots/10/abandoned-20261030-090511.patch): not
+   on the critical path; can run after the owner answers, alone.
 
 ## OPEN OWNER DECISIONS
 
