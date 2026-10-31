@@ -148,3 +148,23 @@ Wall > 5x -> STOP, report the per-row split.
 - RESULT.json AT THE WORKTREE ROOT: per-row layer reached, the outcome-table
   rows that apply, the largest defects per row, observations separated from
   hypotheses. Committed. No file outside write_allow touched.
+
+## Addendum 2026-10-31: consume GM-3's row-agnostic census
+
+GM-3 (`loop/packets/GM-3.md`) adds `slit_census(...)` and
+`r4_conflict_site(...)` to `geomap.rs`. For every row that reaches R3, call
+both and add their S1..S9 and C1..C5 placements to the row's map and the
+coverage matrix, one column each. A row that does not reach R3 reports
+`unmeasured (stops at <stage>)`, never 0. GM-2 now needs GM-3.
+
+## Addendum 2026-10-31 (2): bin against the possibility atlas
+
+`loop/POSSIBILITY_ATLAS.md` defines the bins for every field, including
+`AMBIG(...)` and `OUT`. Every map field GM-2 emits uses exactly those bins.
+GM-2 must also bin, on every row, the atlas §9 "unmeasured" cells it can
+reach at the row's stage: the full D4 chart relation (all 8 elements, not
+only transpose); L2 `T1`, `V_on_F`, `E_in_F` and `along_E_V`; L3 seam
+crossings and slivers; the σ signs; and the symmetry-orbit check (§8). Each
+field's known-answer control must exercise every one of its bins. A value
+in `OUT` is reported with its raw data, and the field is listed as an
+atlas defect.

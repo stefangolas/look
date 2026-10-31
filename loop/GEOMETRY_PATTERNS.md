@@ -7,6 +7,10 @@ packets). A new surprise adds a row here AND a field to the map before the
 next packet on that line is authored (ORCHESTRATOR, "Directive: measure the
 possibility space first").
 
+The full enumeration (every cell that CAN occur, per layer, with predefined
+bins including AMBIG and OUT) is `loop/POSSIBILITY_ATLAS.md`; each row here
+is one atlas cell (atlas §9).
+
 Status: `measured` = the map has the field; `booked` = a GM packet owes it.
 
 ## Representation (per face / per leaf)

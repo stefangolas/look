@@ -316,14 +316,16 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity at **R3** (since G-3B the R3 checker refuses r3_incidence: 16 unpaired 1-cells after G-3C; same defect that made R4's island) | 2026-10-30 (G-2D, merge 8814542f) | Tripwire reset by the row move. Next: G-3 (R4-R6, render). Downstream (G-4): 4 grown bodies hit the cut's class (should ride G-2D's trace); 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
+| f1/monocoque | skin - cavity at **R4** (R3 contract holds since G-3C2: foreign_ids=0 unpaired=0; R4 refuses T3 cycle conflict on fragments 3993/3992; 158 slits remain on leaf 1 faces 140/153, a mirrored straight chain) | 2026-10-31 (G-3C2, merge 32f25f54: R3 -> R4) | First reached R4 on 10-30 (G-2D) but that R3 pass was unchecked; G-3B's checker sent it back to R3. Stall review 2026-10-31 (loop/STALL_REVIEW_2026-10-31.md): owner chose measure-first -> GM-3. Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies netless (C-25) -> G-6; n-ary fuse unmeasured (D-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
 
-Tripwire 2026-10-28: tripped in substance (mono flat since ~10-21); answered
-by the owner's graded-realization decision (CSG spec §16, B-6). Next check:
-when G-3 lands or 2026-10-31, whichever is first.
+Tripwire 2026-10-28: tripped in substance; answered by B-6. Tripwire
+2026-10-31: 5 landed packets (GM-1, G-3A, G-3B, G-3C, G-3C2) without a NEW
+stage past 10-30's R4 -> stall review loop/STALL_REVIEW_2026-10-31.md;
+owner answered (measure first: GM-3; possibility atlas). Next check: when
+R4 passes on the cut, or 2026-11-03, whichever is first.
 
 ## STANDING DIRECTION
 
@@ -355,7 +357,9 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-3A | R4 by T3 propagation (one far certified seed per component, flips across trace cells, cycle check); orchestrator-designed from the measured 3847/3853 cause (thin strips beside arcs, seeds 1.3-1.8 from the fan, bulge up to 14.7) | DONE (merge ab421f74): R4 by propagation works; refusal moved to an island (3836/3922) = R3 incidence defect |
 | G-3B | R3 identity + incidence contract (checker at the end of nary_split; canonical ids) | DONE 2026-10-31, merge 924e848f: foreign ids 1366->0, unpaired 584->53; mono now refuses at R3 r3_incidence |
 | G-3C | boundary-seed conformity (exact chart-side placement; one id per edge-edge corner) | DONE 2026-10-31, merge 8f4657c3: unpaired 53->16, corners=2; exposed 259 silent slit drops (build_dcel two-values-per-crossing) |
-| G-3C2 | single-point arrangement in build_dcel (one stored point per crossing, cluster vertices) | dispatched 2026-10-31 |
+| G-3C2 | single-point arrangement in build_dcel (one stored point per crossing, cluster vertices) | DONE 2026-10-31, merge 32f25f54: R3 0/0 (ROW R3 -> R4); slits 259->158; 0 regressions (quick nextest + base comparison; LEDGER) |
+| GM-3 | the R4 conflict site: geometry + every enumerated cause (atlas S1-S9, C1-C5), diagnostic continuation march, at-risk area bound; row-agnostic slit_census / r4_conflict_site for GM-2 | READY 2026-10-31 (owner: measure first) |
+| TH-1 | test architecture + hygiene (TH-2 merged): test_internals door replaces 173 #[path] re-inclusions; ladder determinism leg cheaper; diagnostics/census/timing to loop/milestone_tests.md | BLOCKED until GM-3 settles (one code packet at a time) |
 | G-3D | faceted STL render once R6 constructs (or R6 fix from its verdict) | after G-3C |
 | G-7 | curved result faces: provenance carrier + fragment trim per result face; R7/R8 evaluate carriers (spec §18.2) | booked, after G-3 |
 | G-8 | leaf builder (loft.rs) trim order on netted faces + check_leaf T0(b) side gap / corner gap (spec §18.3) | booked |
@@ -379,29 +383,30 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
 
 ## NEXT (in order)
 
-1. G-3, authored from GM-1 (loop/geomap/f1__monocoque/REPORT.md): (a) R4
-   adjacency over authored-edge 1-cells only (R4-b); (b) seed each fragment
-   inside its own sub-loop (R4-a, 288 fragments - wrong-solid risk); (c) one
-   shared topological edge per intersection arc across the two sides (S3,
-   for R6); named input hypotheses: 6 near-trim arcs, the 123-126 gap
-   outliers, 110 orientation-inconsistent edges. Formal model bound to the
-   map; then R5/R6 -> solid, render.
-2. NEW STANDING RULES (2026-10-30, owner): ORCHESTRATOR "Directive: measure
-   the possibility space first"; register `loop/GEOMETRY_PATTERNS.md`;
-   lint FORMAL_MODEL (FAIL on new design/mechanical packets, WARN on
-   registered ones - G-6 now warns and must gain a Formal model before it
-   is unblocked).
-2b. ADJUDICATION NOTE for G-3 (spec §18.1): R4 seeds are certified only
-   against the loop-vertex fan proxy; report them FloatDecided until P10
-   (proxy deviation) is measured, whatever the worker's RESULT says. G-3's
-   render is the FACETED skeleton milestone; the row render is G-7's.
-3. GM-2 (booked, author after GM-1 lands): the corpus-wide signature census
-   (ORCHESTRATOR directive rule 8) over every production row - mono cut,
-   the 17 downstream bodies, engine_cover, track_rod_left, hypercar/body -
-   and the first COVERAGE MATRIX (signature cell x stage -> status) in this
-   file. Review: loop/REVIEW_2026-10-30_SIGNATURE_CENSUS.md.
-4. G-6 (BLOCKED, WIP in loop/slots/10/abandoned-20261030-090511.patch): not
-   on the critical path; gains a Formal model, then runs alone.
+1. GM-3 (dispatch now; READY). Adjudicate against its outcome table; the
+   fix it selects is the next design packet (atlas §10d decides any AMBIG
+   cell; no budget ladders).
+2. TH-1 after GM-3. Then the orchestrator's verify.py change: V5 under
+   `--profile quick` via nextest, a per-test cap, baseline reuse (the merged
+   tree's results are the next packet's baseline). Until then verify's V5
+   cannot finish on truck123d packets: land on a quick nextest run of the
+   affected crates + a base comparison of every failing binary (G-3C2's
+   LEDGER row is the template).
+3. Triage `loop/triage/2026-10-31_base_failures.tsv` (116 tests failing or
+   timing out at 7dcbc5bf, unseen because the full suite was never run).
+   Includes the G-3B regression on the certified path (the ladder test:
+   `G1 R3 p0 refused after grading: foreign_ids count=3884`) - a small
+   packet: the TT-6 merge path must emit canonical cell ids. Also the flaky
+   proptest `law_inclusion_exclusion_on_volume_intervals` (mismatched
+   tolerance between its two asserts).
+4. GM-2 after GM-3 (needs GM-3; bins against loop/POSSIBILITY_ATLAS.md).
+5. G-3D (R5/R6 + faceted render vs REF-1) once R4 passes; G-7 after.
+6. G-6 (BLOCKED): gains a Formal model, then runs alone.
+
+STANDING (2026-10-31, owner): `loop/POSSIBILITY_ATLAS.md` is the binning
+scheme for every measurement (predefined bins incl. AMBIG and OUT; the
+generator closure; §10b correctness integration; §10c OCCT rules; §10d
+AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## OPEN OWNER DECISIONS
 
@@ -438,6 +443,25 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
   `packet` field.
 
 ## TRAPS (do not relearn; deduplicated)
+
+- **Memory commit, not RAM, kills cold builds (2026-10-31).** Commit limit is
+  16 GB RAM + a fixed 8 GB pagefile; desktop apps hold ~13 GB (a game took
+  7.85 GB). A cold build at one rustc per core exhausts commit: rustc dies
+  0xc0000409 and reports FAKE "invalid metadata for crate core / only
+  metadata stub" errors (the toolchain is fine). Set CARGO_BUILD_JOBS=2 in
+  every verify/test launcher; check free commit before a heavy build.
+- **The janitor deletes whole build trees (2026-10-31).** `janitor ensure`
+  reclaimed 23-25 GB by deleting slot and base target dirs, including a
+  45-min quick build. Expect a cold rebuild after it runs. A full quick
+  truck123d test build needs ~25 GB; a separate base tree for comparisons
+  needs its own ~15 GB (sharing a target dir across trees is unsafe - same
+  metadata hash, see ONE CODE PACKET AT A TIME).
+- **verify V5 cannot finish on a truck123d packet (2026-10-31).** Debug
+  profile, 273 test binaries (173 re-include the crate via #[path]), the
+  ladder test run 3x: >3 h, over the 3 h native timeout. Use the G-3C2
+  landing procedure until TH-1 + the verify.py quick switch land.
+- verify.py killed mid-run leaves %TEMP%/look-verify-baseline-* (the
+  classifier refuses an rm -rf sweep of %TEMP%; the janitor removes it).
 
 - **ONE CODE PACKET AT A TIME (2026-10-29).** Every slot builds into the one
   shared `loop/target-shared`, and cargo gives a workspace path crate the
@@ -480,6 +504,15 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
   lofts (G-0); do not route production through it.
 
 ## SESSION LOG (most recent first; one short entry per session)
+
+- **2026-10-31 (main):** G-3C2 landed (32f25f54; ROW R3 -> R4) after verify
+  could not finish (memory, disk, >3 h debug suite): quick nextest +
+  base comparison, 0 regressions; 116 pre-existing base failures found
+  (loop/triage/). Stall review written and answered (measure first).
+  POSSIBILITY_ATLAS.md (owner principle: predefined bins, generator
+  closure, OCCT rules, AMBIG termination policy). GM-3 authored (S1-S9,
+  C1-C5, at-risk bound; row-agnostic census for GM-2); TH-1 (TH-2 merged)
+  authored from measured test costs.
 
 - **2026-10-27/28 (main):** graded realization adopted (57c1bd01, B-6); the
   build-first directive (bf335817); register-tool bug fixed + lost text
