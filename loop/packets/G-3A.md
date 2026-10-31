@@ -73,23 +73,20 @@ signature. Implement exactly this in `nclassify.rs`:
    trace 1-cells (booked)")`. (n>2 without Trace edges proceeds normally.)
 3. **Components.** Connected components of each leaf's graph (BFS over both edge
    kinds), in ascending fragment order (deterministic).
-4. **Seed per (component, other leaf j).** For each fragment in the component,
-   in ascending order, compute its seed point with the existing
-   `seed_candidates` (first candidate). Pick the FIRST fragment whose seed is
-   **outside `leaf_bbox(j)`**, the union of `leaves[j].boundary().face_bbox(k)`
-   over all faces `k` (a certified enclosure, RZ-66), by a strict comparison on
-   at least one axis. Its bit for `j` is `false`, grade **Certified**.
-   - **Fallback**, only if no fragment's seed is outside `leaf_bbox(j)`: choose
-     the fragment whose seed maximizes `fan_distance(seed, j)` (the existing
-     triangle-distance routine used by `point_on_boundary`, as a distance). It
-     is accepted only if that distance exceeds `2 * proxy_bound(j)`, where
-     `proxy_bound(j)` = max over faces of leaf `j` of the distance from
-     `eval_fragment_face(leaves[j], FaceRef::new(j, k), [u, v])` to that face's
-     own fan, sampled on the 5x5 grid u, v in {0.1, 0.3, 0.5, 0.7, 0.9}. Its
-     bit is the fan `ray_parity`, grade **FloatDecided**. Otherwise refuse
-     `seed_uncertified` with the best distance and `2 * proxy_bound(j)` in the
-     detail.
-   - The own bit (`j == i`) is `true` (unchanged).
+4. **Seed per (component, other leaf j) — certified, no point evaluation.**
+   Let `B_j` = the union (componentwise min/max) of
+   `leaves[j].boundary().face_bbox(k)` over all faces `k` of leaf `j` (a
+   certified enclosure of every face image, RZ-66). For each fragment of the
+   component in ascending order, take its OWN face's enclosure
+   `E = leaves[i].boundary().face_bbox(provenance.face())`. Pick the FIRST
+   fragment with `E` and `B_j` disjoint (strictly separated on at least one
+   axis: `E.max[a] < B_j.min[a]` or `E.min[a] > B_j.max[a]`). Every point of
+   that fragment is then outside `L_j`: its bit for `j` is `false`, grade
+   **Certified**. If no fragment of the component qualifies, refuse
+   `seed_uncertified(.., "no fragment of leaf <i> component <c> has a face
+   enclosure disjoint from leaf <j>'s enclosure")`. **There is no fan or ray
+   fallback** (the fan proxy is unsound near curved faces, spec §18.1). The own
+   bit (`j == i`) is `true` (unchanged).
 5. **Propagate.** BFS from the seed fragment. Across an authored edge copy
    `σ⁻`. Across a Trace edge copy `σ⁻` with the partner bit flipped. `σ⁺ =
    σ⁻ △ I(F)` (unchanged `xor_signature` with `incident_signature`).
@@ -139,6 +136,35 @@ in nary.rs) must keep passing.
 
 ## Formal model
 
+- **Lemma (T3 propagation on the graded cover).** Assume
+  (A1) each fragment F of leaf i is a connected open 2-cell of ∂L_i with
+  F ∩ ∂L_j = ∅ for every j ≠ i (the cover is complete);
+  (A2) every Trace 1-cell e of leaf i lies in ∂L_i ∩ ∂L_j for its partner j,
+  and ∂L_i, ∂L_j are transversal along e's interior;
+  (A3) the interior of every authored 1-cell (sub-edges included) is
+  disjoint from ∂L_j, j ≠ i;
+  (A4) L_j ⊂ B_j (B_j the union of certified face enclosures).
+  Then for each j ≠ i the membership χ_j is constant on every fragment, equal
+  across every authored 1-cell, flips across every Trace 1-cell with partner
+  j, and is 0 on any fragment whose face enclosure is disjoint from B_j. So the
+  propagated labels equal the true χ on every fragment reachable from a seed,
+  and a cycle conflict implies some Ak is false in the data.
+  *Proof.* L_j is a regular closed set bounded by a closed 2-manifold, so χ_j
+  is locally constant on ℝ³ ∖ ∂L_j. (A1) puts each fragment in one component
+  of ∂L_i ∖ ∂L_j: constant. (A3) puts a neighbourhood in ∂L_i of an authored
+  1-cell's interior off ∂L_j: equal across it. (A2): at an interior point p
+  of e, a small ball is split by the smooth surface ∂L_j into a part of
+  int L_j and a part of the exterior; ∂L_i crosses ∂L_j transversally at p,
+  so the two sides of e in ∂L_i lie in opposite parts: flip. (A4): a point
+  outside B_j is outside L_j. Labels propagate along paths in the fragment
+  graph, so they agree with χ on the seed's component; any cycle of true
+  labels has an even number of j-flips, hence a conflict falsifies an Ak. ∎
+- **Grades.** A4 is Certified (RZ-66 enclosures), so seed bits are
+  Certified. A1 rests on G-2D's completeness (float roots, a sampled
+  loop-free test) and A2 on the sampled contact angle (min 80.0 deg, geomap
+  arcs): both FloatDecided. **Every propagated bit is therefore
+  FloatDecided**, whatever the seed's grade; report it so. A conflict-free
+  run is evidence for A1–A3, not a certificate of them.
 - **Invariants:** I1 adjacent fragments of one leaf across an authored 1-cell
   have equal `σ⁻`; I2 across a Trace 1-cell they differ in exactly the partner
   bit; I3 `σ⁺ = σ⁻ △ I(F)`; I4 every propagated bit agrees with every certified
@@ -149,11 +175,13 @@ in nary.rs) must keep passing.
   - H2 (geomap adjacency) authored-edge adjacency is consistent (7054 pairs, 0
     disagreements at GM-1) and arc 1-cells are tagged Trace by the cherry-picked
     code: expect `trace_edges > 0`, `conflicts = 0`.
-  - H3 (geomap leaves/bbox; measured as L0 by you) a skin fragment's seed lies
-    outside the cavity's net-hull bbox (the skin is larger than the cavity), so
-    the skin's seed is Certified. The cavity's seed is Certified only if some
-    cavity seed lies outside the skin's bbox (the cavity opens through the
-    skin); otherwise it uses the FloatDecided fallback. Report which.
+  - H3 (geomap; measured by the orchestrator 2026-10-31 from the fixtures'
+    point sets, which include the control nets) the skin spans x [-1980, 700],
+    z [104, 699.03]; the cavity spans x [-1484, -500], z [299.31, 777.21]. So
+    skin faces beyond the cavity in x, and cavity faces above z = 699.03 (the
+    cavity opens through the skin's top), are expected to have enclosures
+    disjoint from the other leaf's: both seeds Certified. If not, the refusal
+    in step 4 fires and is reported (outcome table).
   - H4 (geomap seeds) the cut is transversal and two-leaf (n = 2): the n>2 rule
     does not fire on this row.
 
@@ -197,7 +225,7 @@ another module, that is a SPEC_GAP: report it, do not widen visibility.
 | L1 a T3 cycle conflict across an authored cell | the cell tags or the fragment loops are wrong (an R3 defect) | report the cell; G-3B item |
 | L1 a cycle conflict across a trace cell | an arc is mis-tagged or a fragment straddles an arc | report; G-3B item |
 | cross-check mismatch | propagation contradicts a certified seed: topology error | STOP; report the fragment |
-| no seed qualifies for the cavity (fallback refused) | the cavity is everywhere near the skin's fan | report best distance vs bound; P10 measurement first |
+| step 4 refuses for a component (no disjoint face enclosure) | H3 false for that component | report the component's tightest axis gap; orchestrator designs the seed (no fan fallback) |
 | all hypotheses hold, conclusion fails | implementation bug | report the failing invariant |
 | a value outside every enumerated class | the map is incomplete | STOP; report |
 

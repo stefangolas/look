@@ -964,3 +964,20 @@ and STL of `skin - cavity` (`lib.mono_tub._tub_solid`). The door run of
 that entry fails today ("Null TopoDS_Shape object", 2026-10-30), so
 recording it is its own item (REF-1); GM-2 owns C6 references generally.
 
+### 18.6 R4 on the graded cover: propagation, not per-fragment membership
+
+Every fragment beside an intersection arc lies, by construction, close to the
+other leaf's surface, so a per-fragment membership test there is unreliable
+under any proxy (measured: R4's 3847/3853 refusal, two thin strips whose seeds
+are 1.3–1.8 from the cavity's fan against a fan deviation of up to 14.7).
+R4 therefore classifies by T3 propagation: one seed per connected component of
+each leaf's fragment graph, taken on a fragment whose face enclosure is
+disjoint from the other leaf's enclosure (bit 0, Certified by RZ-66), then
+copied across authored 1-cells and flipped across trace 1-cells, with a cycle
+check. The soundness lemma (assumptions A1 complete cover, A2 transversal
+trace cells, A3 authored cells off the other boundary, A4 certified
+enclosures) and its proof are in `loop/packets/G-3A.md`, Formal model. Grade:
+seed bits Certified; propagated bits FloatDecided, because A1 and A2 rest on
+float evidence (G-2D's completeness; the sampled 80-degree contact angle). A
+cycle conflict falsifies one of A1–A3 and is reported, never repaired.
+
