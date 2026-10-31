@@ -3,6 +3,10 @@
 *Amended 2026-10-27: **§16 Graded realization** (owner decision) —
 certification is reported as coverage, not a gate on construction.*
 
+*Amended 2026-10-31: **§19 Path to the monocoque render** — the remaining
+packets merged, each with its theorem, its measurement gates and its odds;
+the many-solid propagation lemma; the curved result-face contract.*
+
 *Amended 2026-10-30: **§18 Plan check against the geometry map** — five
 corrections from GM-1's measurements (R4 grading, curved result, T0(b) in
 R1, the G-line refresh, the cut reference). §18 supersedes the §16.3/§16.4
@@ -980,4 +984,94 @@ enclosures) and its proof are in `loop/packets/G-3A.md`, Formal model. Grade:
 seed bits Certified; propagated bits FloatDecided, because A1 and A2 rest on
 float evidence (G-2D's completeness; the sampled 80-degree contact angle). A
 cycle conflict falsifies one of A1–A3 and is reported, never repaired.
+
+## 19. Amendment 2026-10-31 — Path to the monocoque render
+
+### 19.1 What the row is (measured)
+
+`corpus/ttc/reference/monocoque.json` (OCC, 2 solids, volume 6.348e8) is
+`lib.mono_tub.build_tub_bodies()`: **member 1, survival_cell** =
+`(skin − cavity) ∪ 14 grown bodies` (blister, rim_bead, headrest_shoulder x2,
+4 wishbone bosses x2, rack x2) in one multi-argument fuse; **member 2,
+roll_structure** = `hoop ∪ stay ∪ mirror(stay)`. The source requires every
+grown body to break the skin (`_fuse_proud`: a buried body is a build error),
+which is evidence for transversal, not flush, skin contacts (GM-2 measures it).
+
+**REF-1 (done 2026-10-31, `loop/references/f1_monocoque_cut.json`):** the cut
+alone is 1 solid, volume 608993432.7 (skin 741069958.8, cavity 160527853.0,
+skin ∩ cavity 132076526.1), bbox and an OCC STL
+(`loop/references/f1_monocoque_cut_occ.stl`).
+
+### 19.2 The packets (merged), gates and odds
+
+| # | packet | gives | gated on (measurement / result) | design | first-try odds |
+|---|---|---|---|---|---|
+| 1 | **G-3A** (running) | R4 on the cut by T3 propagation (§18.6) | — | fixed, proved | ~75% |
+| 2 | **G-3B** | R6 assembles the cut (the cross-operand weld, already in WIP); faceted STL | G-3A's R6 verdict; L0: every arc vertex shared across operands, every seed vertex on both faces of its edge | from R6's verdict | ~45% |
+| 3 | **GM-2** | layered geometry maps for every recorded row, full tables, P9/P10, contact classes | — (one code packet at a time) | fixed | ~80% |
+| 4 | **R1 leaf fixes** (G-8 + G-6) | trim order fixed at the leaf builder; mixed line/spline faces get exact nets; `check_leaf` gains T0(b) | GM-2 input layer (how widespread P1 and netless faces are); the 3832 certified faces unchanged (the certified path never reads `loop_uv` order: measured, 5 readers) | §18.3 + G-6 WIP | ~60% |
+| 5 | **G-7** | the curved result: each result face = source surface + trim, built as a truck `Shell` and tessellated by the existing `robust_triangulation` (used in production at `truck123d/src/bd_bridge/mesh.rs`); volume and render vs REF-1 | G-3B closed; REF-1 | §19.4 contract | ~45% |
+| 6 | **Many-solid R4 + the survival_cell fuse** | the n-ary fuse of 16 leaves through R2–R6; then the roll_structure member; render vs the row reference | GM-2 contact classes (skin x 14 bodies, bodies x bodies, hoop group); G-5 only if GM-2 finds tangent/coincident contacts | §19.3 lemma | ~25% |
+
+Milestones: the faceted cut (after 2); the curved cut vs REF-1 (after 5); the
+row vs `monocoque.json` (after 6).
+
+### 19.3 Lemma (T3 propagation for n leaves)
+
+Generalizes the G-3A lemma (`loop/packets/G-3A.md`). Assume for leaves
+L_1..L_n:
+(A1) every fragment F of leaf i is a connected open 2-cell of ∂L_i disjoint
+from ∂L_j for all j ≠ i;
+(A2') every trace 1-cell e of leaf i lies in ∂L_i ∩ ∂L_j for exactly one
+j = J(e), **recorded on the cell at R2/R3** (the partner of the face pair that
+traced it), with ∂L_i, ∂L_j transversal along e's interior; points where three
+or more boundaries meet are 0-cells, never interior points of a 1-cell;
+(A3) the interior of every authored 1-cell is disjoint from every ∂L_j,
+j ≠ i;
+(A4') a seed for (component C, bit j) is a fragment F of C whose face
+enclosure E, swept to infinity along some coordinate axis direction, meets
+no face enclosure of L_j.
+Then for every j ≠ i: χ_j is constant on each fragment; across an authored
+1-cell it is unchanged; across a trace 1-cell e it flips iff j = J(e); and on
+a seed for bit j it is 0. Propagating each bit j separately from its seed
+gives the true χ_j on the whole component, and any cycle conflict falsifies
+one of A1, A2', A3 in the data.
+*Proof.* Per bit j exactly as in G-3A, with one addition: for k ≠ J(e), the
+interior of e lies off ∂L_k (A2': not a triple point; A1 for the incident
+fragments), so χ_k is locally constant across e. For A4': a point inside a
+bounded solid L_j has every ray leaving it hit ∂L_j ⊂ ∪ face enclosures; the
+swept box contains such a ray from every point of E, and meets no
+enclosure, so no point of E is in L_j. ∎
+Grades: A4' is Certified (RZ-66 enclosures); A1/A2' rest on float evidence,
+so propagated bits are FloatDecided. **Implementation obligation:** R2/R3
+record J(e) on every trace 1-cell; G-3A's n > 2 refusal is replaced by
+reading it. A4' strictly contains G-3A's bbox rule (sweep along ±axis to
+infinity vs the whole bbox), which matters for small bodies near the
+cavity.
+
+### 19.4 Contract: the curved result face (G-7)
+
+A result face R carries: (i) its source `(leaf, face)` and that face's exact
+NURBS surface (G-2's `face_surface`, already checked against the face-local
+patch to 1e-12); (ii) its trim, a closed loop of result edges in that
+surface's parameters; (iii) each result edge is ONE object shared by the two
+result faces that use it, carrying one model-space polyline: for an authored
+edge, the authored edge sampled on its source face; for an intersection arc,
+the traced polyline (G-2D, residual <= 9.05e-11 on both surfaces) evaluated
+once. R6 assembles these as a `truck_topology::Shell` (the homology gate
+already builds shared-edge shells); R8 tessellates it with
+`RobustMeshableShape::robust_triangulation`; R7's volume is the divergence
+integral over the tessellation with a stated chordal error bound, compared
+to REF-1 within the reference tolerance plus that bound. Grades: a face
+whose trim contains an arc is FloatDecided; a whole authored face keeps its
+grade.
+
+### 19.5 Theory still open (named, not hidden)
+
+- **Coincident / tangent contacts in the fuse** (T2 covers coincident 2-cells
+  with |I(F)| >= 2; no implementation on this path). Needed only if GM-2
+  finds them; then G-5 (TAN-SNAP) is designed from the measured pairs.
+- **Two-member SolidSet assembly** (RZ-76 exists; inter-member evidence is
+  `unresolved`, TT-8): the row's two members are realized independently;
+  whether they touch is measured by GM-2 (hoop group vs survival_cell).
 
