@@ -316,7 +316,7 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity at **R4** (R3 emits 4152 Fragments, cover Complete; R4 refuses ClassificationParity on fragments 3836/3922) | 2026-10-30 (G-2D, merge 8814542f) | Tripwire reset by the row move. Next: G-3 (R4-R6, render). Downstream (G-4): 4 grown bodies hit the cut's class (should ride G-2D's trace); 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
+| f1/monocoque | skin - cavity at **R3** (since G-3B the R3 checker refuses r3_incidence: 16 unpaired 1-cells after G-3C; same defect that made R4's island) | 2026-10-30 (G-2D, merge 8814542f) | Tripwire reset by the row move. Next: G-3 (R4-R6, render). Downstream (G-4): 4 grown bodies hit the cut's class (should ride G-2D's trace); 13 bodies refuse alone (netless leaf faces, C-25) -> G-6; the n-ary fuse is unmeasured until G-6 (D-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
@@ -354,7 +354,8 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | GM-1 | the cut's geometry map (`loop/geomap/f1_monocoque.json`): every GEOMETRY_PATTERNS field + R4 hand-off attribution (R4-a seed reuse, R4-b adjacency across arcs, R4-c faceted membership, R4-d boundary seeds) | DONE (merge 8ebe9a39; tables loop/geomap/f1__monocoque/): R4 refusal = R4-b (adjacency across arc 1-cells); R4-a latent on all 144 split faces (288 fragments seeded outside themselves); S3 confirmed (arc 1-cells not shared across sides) |
 | G-3A | R4 by T3 propagation (one far certified seed per component, flips across trace cells, cycle check); orchestrator-designed from the measured 3847/3853 cause (thin strips beside arcs, seeds 1.3-1.8 from the fan, bulge up to 14.7) | DONE (merge ab421f74): R4 by propagation works; refusal moved to an island (3836/3922) = R3 incidence defect |
 | G-3B | R3 identity + incidence contract (checker at the end of nary_split; canonical ids) | DONE 2026-10-31, merge 924e848f: foreign ids 1366->0, unpaired 584->53; mono now refuses at R3 r3_incidence |
-| G-3C | boundary-seed conformity (exact chart-side placement of edge seeds; one id per edge-edge corner); itemized 53 = 41 C-place + 12 C-corner cells | dispatched 2026-10-31 |
+| G-3C | boundary-seed conformity (exact chart-side placement; one id per edge-edge corner) | DONE 2026-10-31, merge 8f4657c3: unpaired 53->16, corners=2; exposed 259 silent slit drops (build_dcel two-values-per-crossing) |
+| G-3C2 | single-point arrangement in build_dcel (one stored point per crossing, cluster vertices) | dispatched 2026-10-31 |
 | G-3D | faceted STL render once R6 constructs (or R6 fix from its verdict) | after G-3C |
 | G-7 | curved result faces: provenance carrier + fragment trim per result face; R7/R8 evaluate carriers (spec §18.2) | booked, after G-3 |
 | G-8 | leaf builder (loft.rs) trim order on netted faces + check_leaf T0(b) side gap / corner gap (spec §18.3) | booked |
