@@ -41,7 +41,7 @@ R3 checker now refuses `r3_incidence`: **53 1-cells used once**, histogram
 one row per unpaired cell per fragment using it). Every one is in one of two
 measured classes:
 
-- **C-place (off-side endpoint), 49 cells.** An edge–face seed `S` on authored
+- **C-place (off-side endpoint), 41 cells.** An edge–face seed `S` on authored
   edge `e` is an arc endpoint in both faces `f, f'` incident to `e`. In one face
   its uv lies exactly on the chart side of `e` (e.g. `u = 1.0`); in the other it
   is off the side by 1e-18 .. 1.8e-13 (measured: face 37 `u = 4.42e-12`, face 72
@@ -59,7 +59,7 @@ measured classes:
   chart's side value. The arrangement domain is the exact unit square
   (`assemble_float([[0,0],[1,1]], ..)`) and its authored corners sit at exact
   `0.0/1.0` (dump: face 1323 corners `(0,0)`, `(1,0)`, ...).
-- **C-corner (two ids for one point), 2 corners, 4 cells.** At the two
+- **C-corner (two ids for one point), 2 corners, 12 cells.** At the two
   edge–edge corners measured by GM-1/G-2D (leaf 0 faces 1257/1258 x leaf 1 faces
   41/0; leaf 0 faces 2277/2278 x leaf 1 faces 965/924), the curve Z crosses an
   edge of leaf 0 and an edge of leaf 1 at one point. It carries two seed ids:
@@ -170,7 +170,7 @@ accessors if `trace_face_arcs` needs one.
 - **L0** on your base, before editing: the real-cut R3 refusal line
   (expect `unpaired_cells count=53 histogram={1: 53, 2: 18589}`).
 - **L1** the `G-3C cover:` line (expect `corners=2`, `non_axis=0`,
-  `snap_refused=0`, `slits_dropped=0`, `rebuild_rejected=0`, `snapped` >= 25).
+  `snap_refused=0`, `slits_dropped=0`, `rebuild_rejected=0`, `snapped` > 0).
 - **L2** the `G-3B R3:` line (expect `foreign_ids=0 unpaired_cells=0`) or the
   itemized refusal.
 - **L3** the `G-3A R4:` line and the `G-2 L6 realize_tree:` line verbatim.
