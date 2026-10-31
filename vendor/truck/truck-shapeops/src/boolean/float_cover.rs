@@ -1790,6 +1790,228 @@ fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<usize> {
     best.map(|(index, _)| index)
 }
 
+/// The G-3C conformity counters of one float-cover run.
+#[derive(Clone, Copy, Debug, Default)]
+struct SeedConformity {
+    corners: usize,
+    corner_eta_max: f64,
+    snapped: usize,
+    duv_max: f64,
+    non_axis: usize,
+    snap_refused: usize,
+    slits_dropped: usize,
+    rebuild_rejected: usize,
+}
+
+/// The largest chart-side travel a side snap may correct. The measured
+/// off-side endpoints are below 1.8e-13; this bound only refuses a gross jump,
+/// it never decides identity.
+const SIDE_SNAP_TOL: f64 = 1.0e-9; // H-3: chart-side placement slack, far below any edge length
+
+fn find_seed_root(parent: &mut [usize], mut index: usize) -> usize {
+    while parent.get(index).copied().unwrap_or(index) != index {
+        let grand = parent.get(parent[index]).copied().unwrap_or(index);
+        if let Some(slot) = parent.get_mut(index) {
+            *slot = grand;
+        }
+        index = grand;
+    }
+    index
+}
+
+/// Unifies edge–edge corners (S2) and assigns one shared identity per point of
+/// `Z` on the 1-skeleton.
+///
+/// Two seeds are an edge–edge corner only when their leaves differ and their
+/// other faces are mutually incident to the partner seed's edge. Identity is a
+/// product-space incidence test plus the recorded `tau_in` snap, never a
+/// model-space proximity merge. The representative is the smaller `SeedId::key`.
+fn seed_identities(
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    tau_in: f64,
+    stats: &mut SeedConformity,
+) -> (
+    BTreeMap<super::float_trace::SeedId, u64>,
+    BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    BTreeMap<super::float_trace::SeedId, usize>,
+    BTreeMap<usize, Vec<usize>>,
+) {
+    let mut parent: Vec<usize> = (0..seeds.len()).collect();
+    let mut incident: BTreeMap<(usize, u32), Vec<usize>> = BTreeMap::new();
+    for (index, seed) in seeds.iter().enumerate() {
+        for (key, _) in &seed.uv_incident {
+            incident.entry(*key).or_default().push(index);
+        }
+    }
+    for (a_index, a) in seeds.iter().enumerate() {
+        let other_a = (a.id.other_leaf, a.id.other_face);
+        let Some(candidates) = incident.get(&other_a) else {
+            continue;
+        };
+        for &b_index in candidates {
+            if b_index <= a_index {
+                continue;
+            }
+            let b = &seeds[b_index];
+            if a.id.edge_leaf == b.id.edge_leaf {
+                continue;
+            }
+            let other_b = (b.id.other_leaf, b.id.other_face);
+            if !a.uv_incident.iter().any(|(key, _)| *key == other_b) {
+                continue;
+            }
+            let dx = a.model[0] - b.model[0];
+            let dy = a.model[1] - b.model[1];
+            let dz = a.model[2] - b.model[2];
+            let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+            if distance > tau_in {
+                continue;
+            }
+            let root_a = find_seed_root(&mut parent, a_index);
+            let root_b = find_seed_root(&mut parent, b_index);
+            if root_a == root_b {
+                continue;
+            }
+            let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
+                (root_a, root_b)
+            } else {
+                (root_b, root_a)
+            };
+            parent[drop] = keep;
+            stats.corners += 1;
+            stats.corner_eta_max = stats.corner_eta_max.max(distance);
+        }
+    }
+    let mut ids: BTreeMap<super::float_trace::SeedId, u64> = BTreeMap::new();
+    let mut models: BTreeMap<super::float_trace::SeedId, [f64; 3]> = BTreeMap::new();
+    let mut rep_of: BTreeMap<super::float_trace::SeedId, usize> = BTreeMap::new();
+    let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (index, seed) in seeds.iter().enumerate() {
+        let root = find_seed_root(&mut parent, index);
+        ids.insert(seed.id, shared_seed_identity(root as u64));
+        models.insert(seed.id, seeds[root].model);
+        rep_of.insert(seed.id, root);
+        members.entry(root).or_default().push(index);
+    }
+    (ids, models, rep_of, members)
+}
+
+/// The arrangement-chart corners of one authored edge in one face, in the same
+/// order `canonical_vertices` places them.
+fn chart_edge_corners(
+    leaves: &[LeafSolid],
+    key: (usize, u32),
+    edge_lo: usize,
+    edge_hi: usize,
+    cache: &mut BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>>,
+) -> Option<([f64; 2], [f64; 2])> {
+    let parameters = match cache.get(&key) {
+        Some(value) => value.clone(),
+        None => {
+            let value = leaves
+                .get(key.0)
+                .and_then(|leaf| authored_loop_uv(leaf, FaceRef::new(key.0, key.1)));
+            cache.insert(key, value.clone());
+            value
+        }
+    }?;
+    let leaf = leaves.get(key.0)?;
+    let face = leaf.boundary().faces().get(key.1 as usize)?;
+    let loop_ = face.loop_();
+    let count = loop_.len();
+    if parameters.len() != count {
+        return None;
+    }
+    for index in 0..count {
+        let a = *loop_.get(index)?;
+        let b = *loop_.get((index + 1) % count)?;
+        if (a == edge_lo && b == edge_hi) || (a == edge_hi && b == edge_lo) {
+            return Some((parameters[index], parameters[(index + 1) % count]));
+        }
+    }
+    None
+}
+
+/// Places one arc endpoint exactly on the authored chart side (S1).
+///
+/// A coordinate that is a shared bound of both edge corners is set bit-exactly
+/// to `0.0` or `1.0`. A non-axis side is counted, never snapped. A snap that
+/// would move the point by more than [`SIDE_SNAP_TOL`] is refused and counted.
+fn snap_endpoint_to_side(
+    uv: &mut [f64; 2],
+    c_lo: [f64; 2],
+    c_hi: [f64; 2],
+    stats: &mut SeedConformity,
+) {
+    let mut bound: [Option<f64>; 2] = [None, None];
+    for axis in 0..2 {
+        let lo = c_lo.get(axis).copied().unwrap_or(f64::NAN);
+        let hi = c_hi.get(axis).copied().unwrap_or(f64::NAN);
+        bound[axis] = if (lo - 0.0).abs() <= POINT_TOL && (hi - 0.0).abs() <= POINT_TOL {
+            Some(0.0)
+        } else if (lo - 1.0).abs() <= POINT_TOL && (hi - 1.0).abs() <= POINT_TOL {
+            Some(1.0)
+        } else {
+            None
+        };
+    }
+    if bound.iter().all(Option::is_none) {
+        stats.non_axis += 1;
+        return;
+    }
+    let mut candidate = *uv;
+    let mut duv = 0.0_f64;
+    for (axis, value) in bound.iter().enumerate() {
+        if let Some(bound) = value {
+            let delta = (uv[axis] - bound).abs();
+            duv = duv.max(delta);
+            candidate[axis] = *bound;
+        }
+    }
+    if duv > SIDE_SNAP_TOL {
+        stats.snap_refused += 1;
+        return;
+    }
+    *uv = candidate;
+    stats.snapped += 1;
+    stats.duv_max = stats.duv_max.max(duv);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn snap_arc_endpoint(
+    leaves: &[LeafSolid],
+    key: (usize, u32),
+    seed_id: super::float_trace::SeedId,
+    uv: &mut [f64; 2],
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    rep_of: &BTreeMap<super::float_trace::SeedId, usize>,
+    members: &BTreeMap<usize, Vec<usize>>,
+    cache: &mut BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>>,
+    stats: &mut SeedConformity,
+) {
+    let Some(&representative) = rep_of.get(&seed_id) else {
+        return;
+    };
+    let Some(group) = members.get(&representative) else {
+        return;
+    };
+    for &index in group {
+        let Some(seed) = seeds.get(index) else {
+            continue;
+        };
+        if !seed.uv_incident.iter().any(|(face, _)| *face == key) {
+            continue;
+        }
+        let Some((c_lo, c_hi)) =
+            chart_edge_corners(leaves, key, seed.id.edge_lo, seed.id.edge_hi, cache)
+        else {
+            continue;
+        };
+        snap_endpoint_to_side(uv, c_lo, c_hi, stats);
+        return;
+    }
+}
+
 /// Builds the per-face arc lists from the trace, carrying the cross-operand
 /// canonical identity and coordinate of every arc vertex.
 ///
@@ -1800,22 +2022,17 @@ fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<usize> {
 /// the pair's lower (canonical) face; seed endpoints use the seed's recorded
 /// canonical model point, which is exactly the coordinate the two incident
 /// authored faces of the edge share.
+#[allow(clippy::too_many_arguments)]
 fn trace_face_arcs(
     leaves: &[LeafSolid],
     surfaces: &mut BTreeMap<(usize, u32), NurbsSurface<Vector4>>,
     trace: &super::float_trace::TraceOutcome,
+    tau_in: f64,
+    conformity: &mut SeedConformity,
 ) -> BTreeMap<(usize, u32), Vec<FaceArc>> {
-    let seed_models: BTreeMap<super::float_trace::SeedId, [f64; 3]> = trace
-        .seeds
-        .iter()
-        .map(|seed| (seed.id, seed.model))
-        .collect();
-    let seed_ids: BTreeMap<super::float_trace::SeedId, u64> = trace
-        .seeds
-        .iter()
-        .enumerate()
-        .map(|(ordinal, seed)| (seed.id, shared_seed_identity(ordinal as u64)))
-        .collect();
+    let (seed_ids, seed_models, rep_of, members) =
+        seed_identities(&trace.seeds, tau_in, conformity);
+    let mut corner_cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
     for (ordinal, arc) in trace.arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
@@ -1829,14 +2046,72 @@ fn trace_face_arcs(
                 }
             }
         }
-        let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(arc.left_points.len());
+        let mut left_points = arc.left_points.clone();
+        let mut right_points = arc.right_points.clone();
+        if let Some(start) = arc.start {
+            if let Some(first) = left_points.first_mut() {
+                snap_arc_endpoint(
+                    leaves,
+                    arc.pair.0,
+                    start,
+                    first,
+                    &trace.seeds,
+                    &rep_of,
+                    &members,
+                    &mut corner_cache,
+                    conformity,
+                );
+            }
+            if let Some(first) = right_points.first_mut() {
+                snap_arc_endpoint(
+                    leaves,
+                    arc.pair.1,
+                    start,
+                    first,
+                    &trace.seeds,
+                    &rep_of,
+                    &members,
+                    &mut corner_cache,
+                    conformity,
+                );
+            }
+        }
+        if let Some(end) = arc.end {
+            if let Some(last) = left_points.last_mut() {
+                snap_arc_endpoint(
+                    leaves,
+                    arc.pair.0,
+                    end,
+                    last,
+                    &trace.seeds,
+                    &rep_of,
+                    &members,
+                    &mut corner_cache,
+                    conformity,
+                );
+            }
+            if let Some(last) = right_points.last_mut() {
+                snap_arc_endpoint(
+                    leaves,
+                    arc.pair.1,
+                    end,
+                    last,
+                    &trace.seeds,
+                    &rep_of,
+                    &members,
+                    &mut corner_cache,
+                    conformity,
+                );
+            }
+        }
+        let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(left_points.len());
         if let Some(surface) = surfaces.get(&left_key) {
-            for uv in &arc.left_points {
+            for uv in &left_points {
                 let point = surface.subs(uv[0], uv[1]);
                 canonical.push([point.x, point.y, point.z]);
             }
         }
-        if canonical.len() != arc.left_points.len()
+        if canonical.len() != left_points.len()
             || !canonical
                 .iter()
                 .all(|point| point.iter().all(|value| value.is_finite()))
@@ -1853,7 +2128,7 @@ fn trace_face_arcs(
                 *last = *model;
             }
         }
-        let length = arc.left_points.len();
+        let length = left_points.len();
         let ids: Vec<u64> = (0..length)
             .map(|index| {
                 if index == 0 {
@@ -1874,12 +2149,12 @@ fn trace_face_arcs(
             })
             .collect();
         out.entry(arc.pair.0).or_default().push(FaceArc {
-            points: arc.left_points.clone(),
+            points: left_points,
             ids: ids.clone(),
             canonical: canonical.clone(),
         });
         out.entry(arc.pair.1).or_default().push(FaceArc {
-            points: arc.right_points.clone(),
+            points: right_points,
             ids,
             canonical,
         });
@@ -2073,6 +2348,7 @@ fn remap_float_cell(
     reverse: bool,
     leaf: usize,
     face: u32,
+    conformity: &mut SeedConformity,
 ) -> RegularLeaf {
     let loops = cell.loops().to_vec();
     let mut ids = Vec::with_capacity(cell.vertices().len());
@@ -2175,6 +2451,7 @@ fn remap_float_cell(
             };
             edges.remove(high);
             edges.remove(low);
+            conformity.slits_dropped += 1;
         }
     }
     let mut position_of: BTreeMap<u64, usize> = BTreeMap::new();
@@ -2228,7 +2505,13 @@ fn remap_float_cell(
             cell.measure(),
         ),
     };
-    rebuilt.unwrap_or_else(|| cell.clone())
+    match rebuilt {
+        Some(cell) => cell,
+        None => {
+            conformity.rebuild_rejected += 1;
+            cell.clone()
+        }
+    }
 }
 
 /// Runs the G-2 float cover over every crossed face.
@@ -2357,8 +2640,9 @@ pub fn float_cover(
         }
     }
 
+    let mut conformity = SeedConformity::default();
     let mut face_arcs: BTreeMap<(usize, u32), Vec<FaceArc>> =
-        trace_face_arcs(leaves, &mut surfaces, &trace);
+        trace_face_arcs(leaves, &mut surfaces, &trace, tau_in, &mut conformity);
     let mut curve_faces: BTreeSet<(usize, u32)> = face_arcs.keys().copied().collect();
     let bad_faces = trace.bad_faces.clone();
     for (key, list) in &trace.per_face_residuals {
@@ -2733,6 +3017,7 @@ pub fn float_cover(
                             reverse_orientation,
                             leaf,
                             face,
+                            &mut conformity,
                         )
                         .with_seed(seed)
                     })
@@ -2846,6 +3131,18 @@ pub fn float_cover(
         }
     }
     eprintln!("{}", report.summary_line());
+    eprintln!(
+        "G-3C cover: corners={} corner_eta_max={:.6e} snapped={} duv_max={:.6e} non_axis={} \
+         snap_refused={} slits_dropped={} rebuild_rejected={}",
+        conformity.corners,
+        conformity.corner_eta_max,
+        conformity.snapped,
+        conformity.duv_max,
+        conformity.non_axis,
+        conformity.snap_refused,
+        conformity.slits_dropped,
+        conformity.rebuild_rejected,
+    );
     if std::env::var("LOOK_G2_PAIRS").as_deref() == Ok("1") {
         for record in &pair_records {
             eprintln!(
@@ -2947,6 +3244,8 @@ mod tests {
     use crate::boolean::nary::{CarrierClass, LeafBoundary};
     use crate::transversal::intersection_curve::intersection_curves;
     use truck_geometry::prelude::Point3;
+
+    use super::super::float_trace::{EdgeFaceSeed, SeedId};
 
     fn rational_net() -> super::super::nary::RationalNet {
         super::super::nary::RationalNet::from_parts(
@@ -3256,5 +3555,91 @@ mod tests {
         assert!(joined.joined);
         assert!(joined.joined_distance > 0.0);
         assert_eq!(joined.polyline.last().copied(), Some([0.5, 1.0]));
+    }
+
+    fn corner_seed(
+        edge_leaf: usize,
+        other_leaf: usize,
+        other_face: u32,
+        incident: (usize, u32),
+        model: [f64; 3],
+    ) -> EdgeFaceSeed {
+        EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf,
+                edge_lo: 0,
+                edge_hi: 1,
+                other_leaf,
+                other_face,
+                root: 0,
+            },
+            tau: 0.5, // H-3: midpoint along the authored edge
+            model,
+            uv_incident: vec![(incident, [0.0, 0.0])], // H-3: exact chart corner of the incident face
+            uv_other: [0.0, 0.0],                      // H-3: projection onto the other face
+            edge_side_gap: 0.0,                        // H-3: synthetic seeds have no side gap
+            broadphase_miss: false,
+            other_crossed: true,
+        }
+    }
+
+    #[test]
+    fn edge_seed_endpoint_lands_exactly_on_its_chart_side() {
+        let mut stats = SeedConformity::default();
+        let mut uv = [0.3, 4.0e-12]; // H-3: measured off-side endpoint on the bottom chart side
+        let c_lo = [0.0, 0.0]; // H-3: authored chart corner
+        let c_hi = [1.0, 0.0]; // H-3: authored chart corner
+        snap_endpoint_to_side(&mut uv, c_lo, c_hi, &mut stats);
+        assert_eq!(uv, [0.3, 0.0]); // H-3: bit-exact side, retained along-edge coordinate
+        assert_eq!(stats.snapped, 1);
+        assert_eq!(stats.non_axis, 0);
+        assert_eq!(stats.snap_refused, 0);
+        assert!(stats.duv_max > 0.0); // H-3: the off-side distance was recorded
+    }
+
+    #[test]
+    fn edge_seed_on_a_non_axis_side_is_counted_not_snapped() {
+        let mut stats = SeedConformity::default();
+        let mut uv = [0.3, 0.6]; // H-3: interior point of a diagonal chart side
+        let c_lo = [0.0, 0.0]; // H-3: authored chart corner
+        let c_hi = [1.0, 1.0]; // H-3: authored chart corner
+        snap_endpoint_to_side(&mut uv, c_lo, c_hi, &mut stats);
+        assert_eq!(uv, [0.3, 0.6]); // H-3: a non-axis side leaves the point unchanged
+        assert_eq!(stats.non_axis, 1);
+        assert_eq!(stats.snapped, 0);
+        assert_eq!(stats.snap_refused, 0);
+    }
+
+    #[test]
+    fn edge_edge_corner_seeds_share_one_identity() {
+        let a = corner_seed(0, 1, 5, (0, 7), [0.0, 0.0, 0.0]); // H-3: corner model
+        let b = corner_seed(1, 0, 7, (1, 5), [1.0e-12, 0.0, 0.0]); // H-3: 1e-12 from the corner
+        let mut stats = SeedConformity::default();
+        let (ids, models, rep_of, _members) = seed_identities(
+            &[a.clone(), b.clone()],
+            Policy::default_construction().tau_in,
+            &mut stats,
+        );
+        assert_eq!(ids.get(&a.id), ids.get(&b.id));
+        assert_eq!(models.get(&a.id), Some(&a.model));
+        assert_eq!(models.get(&b.id), Some(&a.model));
+        assert_eq!(rep_of.get(&a.id), rep_of.get(&b.id));
+        assert_eq!(stats.corners, 1);
+        assert!((stats.corner_eta_max - 1.0e-12).abs() <= 1.0e-15); // H-3: recorded corner eta
+    }
+
+    #[test]
+    fn corner_rule_rejects_seeds_whose_faces_are_not_incident() {
+        let a = corner_seed(0, 1, 5, (0, 7), [0.0, 0.0, 0.0]); // H-3: corner model
+        let b = corner_seed(1, 0, 7, (1, 6), [1.0e-12, 0.0, 0.0]); // H-3: face 6 is not incident
+        let mut stats = SeedConformity::default();
+        let (ids, _models, _rep_of, _members) = seed_identities(
+            &[a.clone(), b.clone()],
+            Policy::default_construction().tau_in,
+            &mut stats,
+        );
+        assert_ne!(ids.get(&a.id), ids.get(&b.id));
+        assert_eq!(stats.corners, 0);
+        assert_eq!(stats.corner_eta_max, 0.0); // H-3: no corner was recorded
     }
 }
