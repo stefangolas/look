@@ -1,0 +1,68 @@
+{
+ "schema": "ttc_reference.v1",
+ "row_id": "f1/monocoque#cut",
+ "engine": "occ",
+ "door_version": "1",
+ "how": "python corpus/ttc/door.py <copy of corpus/ttc/trees/f1/src + loop/references/ref_cut.py> ref_cut <entry> [] <stl>; entries tub_cut / skin_only / cavity_only (lib.mono_tub._tub_solid and build_tub_operands, styled - the door refuses a bare unstyled shape with 'Null TopoDS_Shape object')",
+ "facts": {
+  "cut": {
+   "solid_count": 1,
+   "volume": 608993432.6973633,
+   "bbox": [
+    [
+     -1980.0000001000021,
+     -396.6732184432586,
+     103.94590367790191
+    ],
+    [
+     700.0000001000003,
+     396.70301450020247,
+     699.0032094123413
+    ]
+   ]
+  },
+  "skin": {
+   "solid_count": 1,
+   "volume": 741069958.8440404,
+   "bbox": [
+    [
+     -1980.0000001000021,
+     -396.6732184432586,
+     103.94590367790191
+    ],
+    [
+     700.0000001000003,
+     396.70301450020247,
+     699.0032094123413
+    ]
+   ]
+  },
+  "cavity": {
+   "solid_count": 1,
+   "volume": 160527853.0050039,
+   "bbox": [
+    [
+     -1484.0000001000014,
+     -250.6341073175394,
+     299.6720200901996
+    ],
+    [
+     -497.6531915065814,
+     250.63410731754178,
+     764.53074891878
+    ]
+   ]
+  }
+ },
+ "derived": {
+  "skin_and_cavity_overlap_volume": 132076526.14667714,
+  "cavity_outside_skin_volume": 28451326.858326763
+ },
+ "stl": "loop/references/f1_monocoque_cut_occ.stl",
+ "tolerances": {
+  "solid_count": "exact",
+  "volume_rel": 0.0001,
+  "bbox_abs": 0.001
+ },
+ "row_reference_note": "corpus/ttc/reference/monocoque.json (2 solids, 6.348e8) = build_tub_bodies: survival_cell (cut fused with 14 grown bodies) + roll_structure (hoop + 2 stays)"
+}
