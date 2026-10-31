@@ -40,6 +40,14 @@ pub const REAL_PAIR_DEPTH: u32 = 64;
 /// The canonical point-merge tolerance of the arrangement's vertex set.
 pub const POINT_TOL: f64 = 1.0e-12;
 
+/// The process-wide count of split values that bridge two vertex clusters (H3).
+static DCEL_CHAINED_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The process-wide chained-value total recorded by [`build_dcel`]'s clustering.
+pub(super) fn dcel_chained_total() -> usize {
+    DCEL_CHAINED_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Why the TT-6 producer could not assemble its input.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FaceArrangementRefusal {
@@ -2003,7 +2011,10 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
         }
     }
 
-    let mut splits: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; segments.len()];
+    let mut splits: Vec<Vec<(f64, Point2)>> = segments
+        .iter()
+        .map(|segment| vec![(0.0, segment.a), (1.0, segment.b)])
+        .collect();
     for first in 0..segments.len() {
         for second in (first + 1)..segments.len() {
             let left = segments[first];
@@ -2019,15 +2030,29 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
             match intersect_segments(left.a, left.b, right.a, right.b) {
                 Hit::None => {}
                 Hit::Overlap => {}
-                Hit::Point(point) => {
+                Hit::Point(mut point) => {
+                    let mut endpoint: Option<(Point2, f64)> = None;
+                    for candidate in [left.a, left.b, right.a, right.b] {
+                        if close_points(candidate, point) {
+                            let dx = candidate[0] - point[0];
+                            let dy = candidate[1] - point[1];
+                            let distance = dx * dx + dy * dy;
+                            if endpoint.map_or(true, |(_, best)| distance < best) {
+                                endpoint = Some((candidate, distance));
+                            }
+                        }
+                    }
+                    if let Some((candidate, _)) = endpoint {
+                        point = candidate;
+                    }
                     if let Some(parameter) = segment_parameter(left.a, left.b, point) {
                         if let Some(list) = splits.get_mut(first) {
-                            list.push(parameter);
+                            list.push((parameter, point));
                         }
                     }
                     if let Some(parameter) = segment_parameter(right.a, right.b, point) {
                         if let Some(list) = splits.get_mut(second) {
-                            list.push(parameter);
+                            list.push((parameter, point));
                         }
                     }
                 }
@@ -2036,25 +2061,29 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
     }
 
     let mut points: Vec<Point2> = Vec::new();
-    for (index, segment) in segments.iter().enumerate() {
+    for (index, _segment) in segments.iter().enumerate() {
         let Some(list) = splits.get_mut(index) else {
             continue;
         };
-        list.sort_by(|left, right| left.total_cmp(right));
-        list.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
-        for &parameter in list.iter() {
-            let point = if parameter <= 0.0 {
-                segment.a
-            } else if parameter >= 1.0 {
-                segment.b
-            } else {
-                [
-                    segment.a[0] + parameter * (segment.b[0] - segment.a[0]),
-                    segment.a[1] + parameter * (segment.b[1] - segment.a[1]),
-                ]
-            };
-            points.push(point);
+        list.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let mut merged: Vec<(f64, Point2)> = Vec::with_capacity(list.len());
+        for &(parameter, point) in list.iter() {
+            if let Some((last_parameter, last_point)) = merged.last().copied() {
+                if close_points(last_point, point) {
+                    let last_is_endpoint = last_parameter == 0.0 || last_parameter == 1.0;
+                    let current_is_endpoint = parameter == 0.0 || parameter == 1.0;
+                    if !last_is_endpoint && current_is_endpoint {
+                        if let Some(slot) = merged.last_mut() {
+                            *slot = (parameter, point);
+                        }
+                    }
+                    continue;
+                }
+            }
+            merged.push((parameter, point));
         }
+        *list = merged;
+        points.extend(list.iter().map(|&(_, point)| point));
     }
     let vertices = canonical_points(&points);
     let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
@@ -2063,17 +2092,7 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
             continue;
         };
         let mut indices: Vec<usize> = Vec::new();
-        for &parameter in list.iter() {
-            let point = if parameter <= 0.0 {
-                segment.a
-            } else if parameter >= 1.0 {
-                segment.b
-            } else {
-                [
-                    segment.a[0] + parameter * (segment.b[0] - segment.a[0]),
-                    segment.a[1] + parameter * (segment.b[1] - segment.a[1]),
-                ]
-            };
+        for &(_, point) in list.iter() {
             let Some(vertex) = vertex_index(&vertices, point) else {
                 continue;
             };
@@ -2241,14 +2260,30 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|left, right| compare_points(*left, *right));
     let mut out: Vec<Point2> = Vec::new();
+    let mut chained = 0usize;
     for point in sorted {
-        if let Some(last) = out.last() {
-            if close_points(*last, point) {
-                continue;
+        let mut nearest: Option<(usize, f64)> = None;
+        let mut within = 0usize;
+        for (index, vertex) in out.iter().enumerate() {
+            if close_points(*vertex, point) {
+                within += 1;
+                let dx = vertex[0] - point[0];
+                let dy = vertex[1] - point[1];
+                let distance = dx * dx + dy * dy;
+                match nearest {
+                    Some((_, best)) if best <= distance => {}
+                    _ => nearest = Some((index, distance)),
+                }
             }
         }
-        out.push(point);
+        if within >= 2 {
+            chained += 1;
+        }
+        if nearest.is_none() {
+            out.push(point);
+        }
     }
+    DCEL_CHAINED_TOTAL.fetch_add(chained, std::sync::atomic::Ordering::Relaxed);
     out
 }
 
@@ -2550,4 +2585,102 @@ fn union_area_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> f64 {
         }
     }
     area
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_arc(index: usize, vertices: Vec<Point2>) -> ArcCertificate {
+        ArcCertificate {
+            index,
+            run: index,
+            preimages: Vec::new(),
+            vertices,
+            segments: Vec::new(),
+            footprint: [[0.0, 1.0], [0.0, 1.0]], // H-3: unit fixture footprint
+            tube_radius: POINT_TOL,              // H-3: fixture tube radius is the merge tolerance
+            flip: false,
+            fold: None,
+        }
+    }
+
+    fn degree(dcel: &PlanarDcel) -> Vec<usize> {
+        let mut degree = vec![0usize; dcel.vertices.len()];
+        for edge in &dcel.edges {
+            degree[edge.from] += 1;
+            degree[edge.to] += 1;
+        }
+        degree
+    }
+
+    #[test]
+    fn dcel_arc_endpoint_exactly_on_a_side_is_one_vertex() {
+        let domain = [[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square domain
+        let endpoint = [0.0, 0.258805850538956]; // H-3: measured off-side u of the base
+        let arc = make_arc(
+            0,
+            vec![
+                endpoint,
+                [0.5, 0.7],                              // H-3: interior loop vertex
+                [0.712372990161671, 0.6527573612961988], // H-3: makes the closing crossing 1-ulp short
+                endpoint,
+            ],
+        );
+        let dcel = build_dcel(&[arc], domain);
+        let near = dcel
+            .vertices
+            .iter()
+            .filter(|vertex| close_points(**vertex, endpoint))
+            .count();
+        assert_eq!(
+            near, 1,
+            "exactly one vertex within POINT_TOL of the endpoint: {:?}",
+            dcel.vertices
+        );
+        let degrees = degree(&dcel);
+        assert!(
+            degrees.iter().all(|&degree| degree != 1),
+            "the endpoint on a side is not a free end: {degrees:?}"
+        );
+    }
+
+    #[test]
+    fn dcel_crossing_point_is_the_same_value_on_both_segments() {
+        let domain = [[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square domain
+        let horizontal = make_arc(0, vec![[0.2, 0.5], [0.8, 0.5]]); // H-3: crossing fixture
+        let vertical = make_arc(1, vec![[0.5, 0.2], [0.5, 0.8]]); // H-3: crossing fixture
+        let dcel = build_dcel(&[horizontal, vertical], domain);
+        let crossing = [0.5, 0.5]; // H-3: the shared crossing value
+        let near: Vec<usize> = dcel
+            .vertices
+            .iter()
+            .enumerate()
+            .filter(|(_, vertex)| close_points(**vertex, crossing))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            near.len(),
+            1,
+            "the crossing is one vertex: {:?}",
+            dcel.vertices
+        );
+        let degrees = degree(&dcel);
+        assert_eq!(
+            degrees[near[0]], 4,
+            "the crossing has degree 4: {degrees:?}"
+        );
+    }
+
+    #[test]
+    fn dcel_points_within_point_tol_are_one_vertex_even_when_not_adjacent_in_sort_order() {
+        let values = [[0.0, 0.5], [0.0, 0.7], [3.0e-17, 0.5]]; // H-3: near-duplicate fixture
+        let vertices = canonical_points(&values);
+        assert_eq!(vertices.len(), 2, "the near-duplicate merges: {vertices:?}");
+        let near = vertices
+            .iter()
+            .filter(|vertex| close_points(**vertex, [0.0, 0.5])) // H-3: the shared value
+            .count();
+        assert_eq!(near, 1, "one vertex for the near-duplicate: {vertices:?}");
+    }
 }
