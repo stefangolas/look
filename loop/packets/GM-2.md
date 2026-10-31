@@ -1,0 +1,150 @@
+# WORK PACKET GM-2 — one geometry-map tool for every row: layered, stage-independent, geomap-1 tables, one command
+
+Status: **READY** (authored 2026-10-31; dispatch after G-3 lands — one code
+packet at a time on this host). Base: integration/kernel-bg at or after G-3's
+merge. Read: `loop/geomap/SCHEMA.md` (geomap-1), `loop/GEOMETRY_PATTERNS.md`,
+`docs/CSG_REALIZATION_BUILD_SPEC.md` §17–§18, and GM-1's code
+(`vendor/truck/truck-shapeops/src/boolean/geomap.rs`,
+`truck123d/tests/gm1_mono_geometry_map.rs`).
+
+**Measurement only.** Production behaviour must not change: the g2 and g3
+tests' outputs are byte-identical before and after. That identity is a
+done-when.
+
+```yaml
+id: GM-2
+class: measurement
+crates: [truck-shapeops, truck123d]
+needs: [GM-1, G-3]
+links: [R0-normalize, R1-leaf, R2-contact, R3-split, R4-classify]
+target_level: 3
+write_allow:
+  - vendor/truck/truck-shapeops/src/boolean/geomap.rs
+  - truck123d/src/realize/mod.rs
+  - truck123d/tests/geomap_rows.rs
+  - truck123d/tests/gm1_mono_geometry_map.rs
+  - loop/geomap/rows.json
+  - loop/geomap/**
+```
+
+House rules: all cargo invocations go through the queue (the `cargo` on PATH
+IS the queue shim). Build with `CARGO_BUILD_JOBS=1` (16 GB host; a previous
+session hit `memory allocation failed`). In `truck123d/src/realize/mod.rs`
+only read-only accessors (e.g. leaves of a tree WITHOUT running R2) may be
+added. **Do NOT run the full `cargo test -p truck123d --lib` suite.** rustfmt
+on changed files only. Commit your work.
+
+## Why
+
+GM-1 surveyed one row, and its tool has two defects against §17:
+
+1. **The harness is hard-coded** to `mono_skin - mono_cavity`; measuring
+   another row needs a new packet.
+2. **The map runs through the pipeline**: `geometry_map` calls
+   `nary_contact` and `nary_split` first and returns `Err` if either
+   refuses. A row stuck at R2 (engine_cover, track_rod_left, the 13 netless
+   downstream bodies) gets NO map — not even its face representations. §17
+   requires the input survey to be independent of the stages being built.
+
+Goal: after this packet, measuring any recorded row — or every row — is one
+command, and re-surveying after any packet is one command plus
+`geomap.py diff`.
+
+## Formal model
+
+**Objects.** A row = a recorded tree (fixture JSON). Layers:
+- **L-input** (needs only R0 + leaf construction): faces, edges, leaves,
+  tree. Never calls R2+.
+- **L-contact** (needs R2): pairs, seeds, arcs, normal angles, near-misses.
+- **L-split** (needs R3): fragments, adjacency.
+- **L-handoff** (needs R4 attempted): the R4 census.
+Each layer is written if its stage runs; otherwise the layer's tables are
+absent and `meta.json` records `layer: not_reached, stage: <first refusing
+stage>, cause: <verbatim>`. A leaf that fails to build is itself a row in
+`leaves.csv` with `built_ok = 0` and its cause, and its faces are still
+measured from the recording where possible.
+
+**Hypotheses of this measurement (instrument soundness):**
+- H1 each field's formula is implemented as stated: GM-1's known-answer
+  controls still pass, plus new controls for P9 and P10 below (L0 measured).
+- H2 the hooks do not change production: g2 and g3 outputs byte-identical
+  (L0 measured).
+- H3 the map is deterministic: two runs byte-identical per row (measured).
+- H4 the mono cut's numbers match GM-1 where the fields overlap (L0
+  measured: diff against `loop/geomap/f1__monocoque/` with `geomap.py
+  diff`; any difference is explained or is a finding).
+
+## What you build
+
+- **One entry:** `truck123d/tests/geomap_rows.rs`, driven by
+  `loop/geomap/rows.json` (a list of `{row, tree}` where `tree` is either a
+  fixture path or a Boolean of fixture paths, mode and operands). It writes
+  `loop/geomap/<row>/` for every listed row in geomap-1 format (CSV tables +
+  `meta.json`) and then runs `python loop/geomap/geomap.py report` on each
+  (or writes REPORT.md itself in the same format). `GEOMAP_ROWS=<row,...>`
+  selects rows; default all.
+- **rows.json, initial content:** `f1/monocoque` (the cut), every
+  `mono_downstream/*` body alone, `skin + <body>` for each of the 4 grown
+  bodies G-4 found reaching the cut's class (blister, rim_bead,
+  headrest_shoulder x2), `engine_cover_core`, `engine_cover_sheets`,
+  `engine_cover_sill_trimmed`, `track_rod_left`, `loft_cut_pair`.
+- **Full per-entity tables** (GM-1 kept only summaries + worst 20 for faces
+  and edges): `faces.csv` one row per face, `edges.csv` one row per shared
+  edge, with the SCHEMA.md core columns.
+- **New fields:**
+  - **P9 scale (per row, in units of `tau_in`):** min edge length, min face
+    area, min wall thickness (closest approach between non-adjacent faces of
+    one leaf, sampled), and **near-miss gaps**: for operand face pairs whose
+    boxes overlap but that do not intersect, the sampled minimum distance,
+    histogrammed in units of `tau_in` (`pairs.min_gap_tau`).
+  - **P10 proxy deviation (per face):** max distance between the face's
+    surface and the triangle fan of its loop vertices (the R4 membership
+    proxy), sampled; `faces.proxy_deviation`.
+  - **Contact class per pair** (`pairs.signature`): disjoint / near-miss
+    (gap < 3 tau_in) / transversal / tangent (min angle < 5 deg) /
+    coincident-area. This decides whether G-5 (TAN-SNAP) is needed for the
+    downstream fuses.
+  - **C6 reference:** where `corpus/ttc/reference/<row>.json` exists, copy
+    its volume / bbox / solid count into `meta.json`; and the faceted
+    volume of every leaf (`leaves.signed_volume`).
+
+## Controls (binding)
+
+- GM-1's controls (box, faceted cylinder, plane-cut box, transposed trim,
+  flipped face) pass on the generalized code.
+- **P9:** two parallel boxes 0.05 apart read a near-miss of 0.5 tau_in;
+  10 apart read none.
+- **P10:** a planar quad reads proxy deviation 0; a cylinder quarter-patch
+  reads its known chord sagitta within 1e-9.
+- **Layering:** a row whose R2 refuses still writes faces/edges/leaves/tree
+  and records the R2 cause in `meta.json`.
+
+## Pre-registered outcome table
+
+| Observation | Meaning | Next move |
+|---|---|---|
+| all rows mapped (L-input everywhere; deeper layers where stages run) | the tool works | the coverage matrix in STATE is filled from the maps (orchestrator) |
+| a downstream body's pairs with the skin are tangent / coincident / near-miss | G-5 is needed for the fuses | G-5 authored from those pairs |
+| the P1 trim transposition appears on other rows | G-8 (leaf builder fix) is cross-row | G-8 first |
+| P10 deviation exceeds the seed distances somewhere | R4 certification claims are unsafe there | spec §18.1 grading applies; itemize |
+| a leaf fails to build | an R1 gap | itemize with the recording's face kinds |
+| mono numbers differ from GM-1 | GM-1 or GM-2 is wrong somewhere | explain each difference |
+| all hypotheses hold, conclusion fails | implementation bug | itemize |
+| a value outside every enumerated class | the map is incomplete | STOP; add a row to `GEOMETRY_PATTERNS.md`; report |
+| g2/g3 output changes | measurement leaked into production | STOP; reject |
+
+## Cost model (stated BEFORE the run)
+
+GM-1's mono map: 16 s. Rows are smaller or similar; P9's near-miss sampling
+is the new cost. **Under 10 minutes for all rows** at the quick profile.
+Wall > 5x -> STOP, report the per-row split.
+
+## Done-when
+
+- `loop/geomap/<row>/` written for every row in rows.json, geomap-1, each
+  with REPORT.md; deterministic 2x; one command regenerates all of them.
+- Controls green; g2 and g3 outputs byte-identical; shapeops `--lib boolean`
+  green; scoped `cargo check`; rustfmt clean on changed files.
+- RESULT.json AT THE WORKTREE ROOT: per-row layer reached, the outcome-table
+  rows that apply, the largest defects per row, observations separated from
+  hypotheses. Committed. No file outside write_allow touched.
