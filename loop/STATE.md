@@ -353,8 +353,9 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-2D | trace from the complete start set (V2 §6, §9.1-9.3): edge-face points, loop-free test, seed-to-seed arcs glued by identity; replaces mesh seeds + proximity joins + repair passes | DONE (merge 8814542f): excluded 0, R3 Fragments 4152, R4 refuses ClassificationParity; ROW MOVED R3 -> R4; root cause: transposed loop_uv on netted faces |
 | GM-1 | the cut's geometry map (`loop/geomap/f1_monocoque.json`): every GEOMETRY_PATTERNS field + R4 hand-off attribution (R4-a seed reuse, R4-b adjacency across arcs, R4-c faceted membership, R4-d boundary seeds) | DONE (merge 8ebe9a39; tables loop/geomap/f1__monocoque/): R4 refusal = R4-b (adjacency across arc 1-cells); R4-a latent on all 144 split faces (288 fragments seeded outside themselves); S3 confirmed (arc 1-cells not shared across sides) |
 | G-3A | R4 by T3 propagation (one far certified seed per component, flips across trace cells, cycle check); orchestrator-designed from the measured 3847/3853 cause (thin strips beside arcs, seeds 1.3-1.8 from the fan, bulge up to 14.7) | DONE (merge ab421f74): R4 by propagation works; refusal moved to an island (3836/3922) = R3 incidence defect |
-| G-3B | R3 identity + incidence contract (checker at the end of nary_split; fix the producer emitting foreign ids on 14 faces) | dispatched 2026-10-31 |
-| G-3C | faceted STL render once R6 constructs (or R6 fix from its verdict) | after G-3B |
+| G-3B | R3 identity + incidence contract (checker at the end of nary_split; canonical ids) | DONE 2026-10-31, merge 924e848f: foreign ids 1366->0, unpaired 584->53; mono now refuses at R3 r3_incidence |
+| G-3C | boundary-seed conformity (exact chart-side placement of edge seeds; one id per edge-edge corner); itemized 53 = 49 C-place + 4 C-corner | dispatched 2026-10-31 |
+| G-3D | faceted STL render once R6 constructs (or R6 fix from its verdict) | after G-3C |
 | G-7 | curved result faces: provenance carrier + fragment trim per result face; R7/R8 evaluate carriers (spec §18.2) | booked, after G-3 |
 | G-8 | leaf builder (loft.rs) trim order on netted faces + check_leaf T0(b) side gap / corner gap (spec §18.3) | booked |
 | REF-1 | OCC reference for the cut alone (lib.mono_tub._tub_solid; door fails 'Null TopoDS_Shape' 2026-10-30) | booked |
