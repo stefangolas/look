@@ -103,6 +103,24 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
         fragments.push(fragment);
     }
 
+    let certified = fragments
+        .iter()
+        .filter(|fragment| matches!(fragment.grade(), P2Grade::Certified))
+        .count();
+    eprintln!(
+        "G-3C2 census: fragments={} certified={} float={}",
+        fragments.len(),
+        certified,
+        fragments.len() - certified
+    );
+    static CHAINED_PRINTED: std::sync::Once = std::sync::Once::new();
+    CHAINED_PRINTED.call_once(|| {
+        eprintln!(
+            "G-3C2 dcel: chained={}",
+            crate::face_arrangement::dcel_chained_total()
+        );
+    });
+
     check_r3_identities(leaves, &fragments)?;
 
     Ok(Fragments::with_cover(fragments, cover.clone()))
