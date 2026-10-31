@@ -1790,6 +1790,10 @@ pub struct FragmentGeometry {
     vertices: Vec<[f64; 3]>,
     loops: Vec<Vec<usize>>,
     ids: Vec<u64>,
+    /// The source of each flattened loop 1-cell, aligned with [`Self::edges`].
+    sources: Vec<CellSegmentSource>,
+    /// The R2 producer's interior seed point, when the cell carries one.
+    seed: Option<[f64; 3]>,
 }
 
 impl FragmentGeometry {
@@ -1797,6 +1801,10 @@ impl FragmentGeometry {
     /// the parameterization axis is valid (`0..3`), the vertex coordinates are
     /// finite, every loop has at least three in-range vertices, and the id list
     /// aligns with the vertex list and is pairwise distinct.
+    ///
+    /// This form tags every 1-cell as an authored face boundary; the R3 stage
+    /// uses [`Self::from_parts_with_sources`] to carry the R2 `CellSegmentSource`
+    /// (authored `FaceBoundary` versus intersection-arc `Trace`) verbatim.
     pub(crate) fn from_parts(
         provenance: FaceRef,
         param: u8,
@@ -1804,17 +1812,50 @@ impl FragmentGeometry {
         loops: Vec<Vec<usize>>,
         ids: Vec<u64>,
     ) -> Option<Self> {
-        if param < 3 && well_formed_cell(&vertices, &loops, &ids) {
+        let sources = vec![CellSegmentSource::FaceBoundary; loop_edge_count(&loops)];
+        Self::from_parts_with_sources(provenance, param, vertices, loops, ids, sources)
+    }
+
+    /// The producer-only constructor (R3 `nary_split`). Returns `None` unless
+    /// the parameterization axis is valid (`0..3`), the vertex coordinates are
+    /// finite, every loop has at least three in-range vertices, the id list
+    /// aligns with the vertex list and is pairwise distinct, and `sources`
+    /// aligns with the flattened loop 1-cell list.
+    pub(crate) fn from_parts_with_sources(
+        provenance: FaceRef,
+        param: u8,
+        vertices: Vec<[f64; 3]>,
+        loops: Vec<Vec<usize>>,
+        ids: Vec<u64>,
+        sources: Vec<CellSegmentSource>,
+    ) -> Option<Self> {
+        if param < 3
+            && well_formed_cell(&vertices, &loops, &ids)
+            && sources.len() == loop_edge_count(&loops)
+        {
             Some(Self {
                 provenance,
                 param,
                 vertices,
                 loops,
                 ids,
+                sources,
+                seed: None,
             })
         } else {
             None
         }
+    }
+
+    /// The R2 producer's interior seed point, when the cell carries one.
+    pub const fn seed(&self) -> Option<[f64; 3]> {
+        self.seed
+    }
+
+    /// Attach the R2 producer's interior seed point (R3 `nary_split`).
+    pub(crate) fn with_seed(mut self, seed: Option<[f64; 3]>) -> Self {
+        self.seed = seed;
+        self
     }
 
     /// The owning face's provenance `(leaf, face)`.
@@ -1842,6 +1883,11 @@ impl FragmentGeometry {
         &self.ids
     }
 
+    /// The source of each flattened loop 1-cell, aligned with [`Self::edges`].
+    pub fn edge_sources(&self) -> &[CellSegmentSource] {
+        &self.sources
+    }
+
     /// The 1-cell adjacency: one directed half-edge `(from, to)` per boundary
     /// edge, in loop order. Each undirected 1-cell must be used exactly twice,
     /// once in each direction, across neighbouring fragments of one leaf.
@@ -1861,6 +1907,11 @@ impl FragmentGeometry {
         }
         edges
     }
+}
+
+/// The number of directed loop 1-cells in a loop list.
+fn loop_edge_count(loops: &[Vec<usize>]) -> usize {
+    loops.iter().map(Vec::len).sum()
 }
 
 /// The shared cell well-formedness audit (R3's fragment geometry and R2's
@@ -1977,6 +2028,9 @@ pub struct RegularLeaf {
     segments: Vec<CellSegment>,
     grade: P2Grade,
     measure: f64,
+    /// An interior seed point of this cell, when the producer knows one (the
+    /// float cover carries the DCEL face seed). `None` lets R4 choose its own.
+    seed: Option<[f64; 3]>,
 }
 
 impl RegularLeaf {
@@ -2099,10 +2153,23 @@ impl RegularLeaf {
                 segments,
                 grade,
                 measure,
+                seed: None,
             })
         } else {
             None
         }
+    }
+
+    /// The producer-known interior seed point of this cell, when carried.
+    pub const fn seed(&self) -> Option<[f64; 3]> {
+        self.seed
+    }
+
+    /// Attach the producer-known interior seed point (the float cover's DCEL
+    /// face seed, evaluated on the authored face).
+    pub fn with_seed(mut self, seed: Option<[f64; 3]>) -> Self {
+        self.seed = seed;
+        self
     }
 
     /// The owning leaf index.
@@ -2989,6 +3056,9 @@ pub struct Realized {
     witness: u64,
     assembled: Option<LeafBoundary>,
     provenance: Vec<FaceProvenance>,
+    /// The read-only R3-R6 survey attached on the composed production path
+    /// (G-3). `None` for the identity-only seam and direct stage tests.
+    survey: Option<super::nassemble::RealizeSurvey>,
 }
 
 impl Realized {
@@ -3005,6 +3075,7 @@ impl Realized {
             witness,
             assembled: Some(assembled),
             provenance,
+            survey: None,
         }
     }
 
@@ -3017,7 +3088,20 @@ impl Realized {
             witness,
             assembled: None,
             provenance: Vec::new(),
+            survey: None,
         }
+    }
+
+    /// Attach the R3-R6 survey computed by the composed production entry.
+    #[doc(hidden)]
+    pub fn with_survey(mut self, survey: super::nassemble::RealizeSurvey) -> Self {
+        self.survey = Some(survey);
+        self
+    }
+
+    /// The R3-R6 survey, when the composed production entry attached one.
+    pub fn survey(&self) -> Option<&super::nassemble::RealizeSurvey> {
+        self.survey.as_ref()
     }
 
     /// The opaque witness of the realized solid (read-only; never a
@@ -3076,7 +3160,15 @@ pub fn realize_nary_from_contacts(
     );
     let signatures = nary_classify(&fragments, leaves)?;
     let selected = nary_select(f, &fragments, &signatures);
-    nary_assemble(&fragments, &selected)
+    let realized = nary_assemble(&fragments, &selected)?;
+    let survey = super::nassemble::realize_survey(
+        &fragments,
+        leaves,
+        &signatures,
+        &selected,
+        realized.assembled(),
+    );
+    Ok(realized.with_survey(survey))
 }
 
 #[cfg(test)]

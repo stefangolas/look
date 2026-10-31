@@ -75,15 +75,22 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             return Err(not_built("R3-split"));
         }
         let provenance = super::nary::FaceRef::new(cell.leaf(), cell.face());
-        let Some(geometry) = FragmentGeometry::from_parts(
+        let sources = cell
+            .segments()
+            .iter()
+            .map(|segment| segment.source())
+            .collect::<Vec<_>>();
+        let Some(geometry) = FragmentGeometry::from_parts_with_sources(
             provenance,
             cell.param(),
             cell.vertices().to_vec(),
             cell.loops().to_vec(),
             cell.ids().to_vec(),
+            sources,
         ) else {
             return Err(not_built("R3-split"));
         };
+        let geometry = geometry.with_seed(cell.seed());
         let incident = Signature::from_bits(&incidence_bits(leaves.len(), cell.leaf()));
         let fragment = match cell.grade() {
             P2Grade::Certified => Fragment::certified(incident, geometry),

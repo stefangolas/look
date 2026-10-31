@@ -21,13 +21,56 @@
 //! `Fragments`/`Selected` seam values and never matches on a surface kind, so
 //! a spline trace cannot be refused here for being spline (the E7 defect).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::P2Grade;
 use truck_topology::{Edge, Face, Shell, Vertex, Wire};
 
 use super::nary::FaceProvenance;
-use super::nary::{assembled_carriers, carrier_tag, Fragments, LeafBoundary, Realized, Selected};
+use super::nary::{
+    assembled_carriers, carrier_tag, CellSegmentSource, Fragments, LeafBoundary, LeafSolid,
+    Realized, Selected,
+};
+use super::nclassify::classify_census;
+use super::select::Signatures;
+
+/// The start of the cross-operand shared-identity namespace (G-3 weld).
+///
+/// Shared identities live in `[0x4000_0000_0000_0000, 0x8000_0000_0000_0000)`,
+/// disjoint from authored vertex indices (small) and the graded band's local
+/// namespace (`1 << 63`). Only these identities weld across operands; every
+/// other identity keeps the `(leaf, identity)` key.
+pub const SHARED_ID_BASE: u64 = 0x4000_0000_0000_0000;
+/// The start of the per-arc interior point sub-namespace.
+pub const SHARED_ARC_BASE: u64 = 0x5000_0000_0000_0000;
+/// The start of the per-authored-face fallback sub-namespace (below the shared
+/// namespace; unique per `(leaf, face, dcel vertex)`).
+pub const LOCAL_ID_BASE: u64 = 0x2000_0000_0000_0000;
+
+/// Whether an identity names a cross-operand shared vertex.
+pub fn is_shared_identity(identity: u64) -> bool {
+    (SHARED_ID_BASE..0x8000_0000_0000_0000).contains(&identity)
+}
+
+/// The shared identity of one edge–face seed (its ordinal in the deterministic
+/// seed order).
+pub fn shared_seed_identity(ordinal: u64) -> u64 {
+    SHARED_ID_BASE | (ordinal & 0x0fff_ffff)
+}
+
+/// The shared identity of one interior point `index` of trace arc `arc`.
+pub fn shared_arc_identity(arc: u64, index: u64) -> u64 {
+    SHARED_ARC_BASE | ((arc & 0x00ff_ffff) << 24) | (index & 0x00ff_ffff)
+}
+
+/// The fallback identity of one DCEL vertex of one authored face.
+pub fn local_vertex_identity(leaf: usize, face: u32, vertex: usize) -> u64 {
+    LOCAL_ID_BASE
+        | ((leaf as u64 & 0x00ff_ffff) << 40)
+        | ((face as u64 & 0x00ff_ffff) << 20)
+        | (vertex as u64 & 0x00ff_ffff)
+}
 
 /// The closed, manifold, oriented result assembled from kept fragments.
 ///
@@ -44,7 +87,7 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
         )));
     }
 
-    let mut indices: BTreeMap<(usize, u64), usize> = BTreeMap::new();
+    let mut indices: BTreeMap<(Option<usize>, u64), usize> = BTreeMap::new();
     let mut vertices: Vec<[f64; 3]> = Vec::new();
     let mut faces: Vec<(Vec<usize>, Vec<super::nary::CarrierClass>)> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
@@ -73,7 +116,14 @@ pub fn nary_assemble(fragments: &Fragments, selected: &Selected) -> Result<Reali
                         "kept fragment {index} names an out-of-range sub-vertex"
                     )));
                 };
-                let key = (leaf, identity);
+                // A cross-operand arc vertex welds by its shared identity
+                // alone; every authored (or face-local) vertex keeps the
+                // owning leaf in its key.
+                let key = if is_shared_identity(identity) {
+                    (None, identity)
+                } else {
+                    (Some(leaf), identity)
+                };
                 match indices.get(&key).copied() {
                     Some(global) => {
                         let Some(existing) = vertices.get(global) else {
@@ -231,6 +281,567 @@ fn assembly_error(detail: impl Into<String>) -> Cause {
         },
         partial: None,
     }
+}
+
+// ---------------------------------------------------------------------------
+// G-3 survey: the R3-R6 observables, read without changing any production value.
+// ---------------------------------------------------------------------------
+
+/// One fragment's R3-R5 survey row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurveyFragment {
+    /// The fragment index in R3 order.
+    pub fragment: usize,
+    /// The owning leaf.
+    pub leaf: usize,
+    /// The owning authored face.
+    pub face: u32,
+    /// The symbolic signature `m=<bits>/p=<bits>`.
+    pub signature: String,
+    /// The R3 grade label (`certified`, `snapped`, `float_decided`).
+    pub grade: String,
+    /// The faceted sub-loop area.
+    pub area: f64,
+    /// Whether the chosen seed lies inside the fragment's own sub-loop (I2).
+    pub seed_inside_ok: bool,
+    /// The chosen seed, for diagnostics.
+    pub seed: Option<[f64; 3]>,
+    /// The `σ⁻` side bits.
+    pub side_minus: Vec<bool>,
+    /// The `σ⁺` side bits.
+    pub side_plus: Vec<bool>,
+    /// Whether R5 kept the fragment.
+    pub kept: bool,
+    /// Whether R5 oriented the kept fragment reversed.
+    pub flipped: bool,
+}
+
+/// One R4 adjacency row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurveyAdjacency {
+    /// The first fragment.
+    pub left: usize,
+    /// The second fragment.
+    pub right: usize,
+    /// `edge` for an authored boundary 1-cell, `arc` for an intersection arc.
+    pub source: &'static str,
+    /// Whether both sides agree across the shared 1-cell.
+    pub same_side_ok: bool,
+    /// For an arc, whether exactly the other operand's bit flips.
+    pub arc_flip_ok: Option<bool>,
+}
+
+/// One cross-operand arc-weld row (one shared trace 1-cell).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurveyArcWeld {
+    /// A stable row index.
+    pub arc: usize,
+    /// How many vertex identities the shared 1-cell has (always two).
+    pub ids: usize,
+    /// How many leaves use the shared 1-cell.
+    pub leaves: usize,
+    /// Whether every use carries bit-identical coordinates.
+    pub welded_ok: bool,
+}
+
+/// The assembled result's homology/volume survey.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct SurveyResult {
+    /// Faces in the assembled boundary.
+    pub faces: usize,
+    /// Distinct undirected 1-cells.
+    pub edges: usize,
+    /// Vertices in the assembled boundary.
+    pub vertices: usize,
+    /// The Euler characteristic `V - E + F`.
+    pub euler: i64,
+    /// Whether every 1-cell is used exactly twice, once per direction.
+    pub closed_ok: bool,
+    /// Whether the closed boundary is manifold (same incidence as `closed_ok`).
+    pub manifold_ok: bool,
+    /// The faceted signed volume of the result.
+    pub volume: f64,
+    /// Connected components of the boundary surface.
+    pub components: usize,
+}
+
+/// The whole R3-R6 survey attached to a composed `Realized`.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct RealizeSurvey {
+    /// One row per fragment.
+    pub fragments: Vec<SurveyFragment>,
+    /// One row per shared 1-cell pair.
+    pub adjacency: Vec<SurveyAdjacency>,
+    /// One row per shared cross-operand trace 1-cell.
+    pub arcs: Vec<SurveyArcWeld>,
+    /// The assembled result's survey.
+    pub result: SurveyResult,
+    /// The faceted volume of the first leaf (the skin on the recorded row).
+    pub skin_volume: f64,
+    /// The faceted volume of the second leaf (the cavity on the recorded row).
+    pub cavity_volume: f64,
+    /// Certified fragment count.
+    pub certified: usize,
+    /// Snapped fragment count.
+    pub snapped: usize,
+    /// Float-decided fragment count.
+    pub float_decided: usize,
+    /// Kept fragment count.
+    pub kept: usize,
+    /// Dropped fragment count.
+    pub dropped: usize,
+    /// Kept-and-flipped fragment count.
+    pub flipped: usize,
+}
+
+/// Builds the R3-R6 survey for one assembled row. Read-only: it consumes the
+/// same production values R4/R5/R6 consumed and changes none of them.
+pub fn realize_survey(
+    fragments: &Fragments,
+    leaves: &[LeafSolid],
+    _signatures: &Signatures,
+    selected: &Selected,
+    assembled: Option<&LeafBoundary>,
+) -> RealizeSurvey {
+    let census = classify_census(fragments, leaves);
+    let kept_map: BTreeMap<usize, bool> = selected.kept().collect();
+    let mut survey = RealizeSurvey::default();
+    let bits = leaves.len();
+
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let row = census.fragments.get(index);
+        let Some(geometry) = fragment.geometry() else {
+            survey.fragments.push(SurveyFragment {
+                fragment: index,
+                leaf: 0,
+                face: 0,
+                signature: "no_geometry".to_string(),
+                grade: grade_label(fragment.grade()).to_string(),
+                area: 0.0,
+                seed_inside_ok: false,
+                seed: None,
+                side_minus: Vec::new(),
+                side_plus: Vec::new(),
+                kept: kept_map.contains_key(&index),
+                flipped: kept_map.get(&index).copied().unwrap_or(false),
+            });
+            continue;
+        };
+        let signature = match row.and_then(|row| row.minus.as_ref().zip(row.plus.as_ref())) {
+            Some((minus, plus)) => format!(
+                "m={}/p={}",
+                bit_string(minus, bits),
+                bit_string(plus, bits)
+            ),
+            None => "uncertified".to_string(),
+        };
+        let side_minus = row
+            .and_then(|row| row.minus.as_ref())
+            .map(|value| (0..bits).map(|bit| value.bit(bit)).collect())
+            .unwrap_or_default();
+        let side_plus = row
+            .and_then(|row| row.plus.as_ref())
+            .map(|value| (0..bits).map(|bit| value.bit(bit)).collect())
+            .unwrap_or_default();
+        match fragment.grade() {
+            P2Grade::Certified => survey.certified += 1,
+            P2Grade::Snapped { .. } => survey.snapped += 1,
+            P2Grade::FloatDecided => survey.float_decided += 1,
+        }
+        let seeded = kept_map.get(&index).is_some();
+        if seeded {
+            survey.kept += 1;
+            if kept_map.get(&index).copied().unwrap_or(false) {
+                survey.flipped += 1;
+            }
+        } else {
+            survey.dropped += 1;
+        }
+        survey.fragments.push(SurveyFragment {
+            fragment: index,
+            leaf: geometry.provenance().leaf(),
+            face: geometry.provenance().face(),
+            signature,
+            grade: grade_label(fragment.grade()).to_string(),
+            area: fragment_area(geometry.vertices(), geometry.loops()),
+            seed_inside_ok: row.is_some_and(|row| row.inside_own_loop),
+            seed: row.and_then(|row| row.seed),
+            side_minus,
+            side_plus,
+            kept: kept_map.contains_key(&index),
+            flipped: kept_map.get(&index).copied().unwrap_or(false),
+        });
+    }
+
+    for pair in &census.pairs {
+        let source = match pair.source {
+            CellSegmentSource::Trace => "arc",
+            CellSegmentSource::FaceBoundary => "edge",
+        };
+        survey.adjacency.push(SurveyAdjacency {
+            left: pair.left,
+            right: pair.right,
+            source,
+            same_side_ok: !pair.minus_disagrees && !pair.plus_disagrees,
+            arc_flip_ok: pair.arc_flip_ok,
+        });
+    }
+
+    // Cross-operand weld census over the shared trace 1-cells.
+    let mut id_coords: BTreeMap<u64, BTreeSet<[u64; 3]>> = BTreeMap::new();
+    let mut cell_uses: BTreeMap<(u64, u64), BTreeSet<usize>> = BTreeMap::new();
+    for fragment in fragments.fragments() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let leaf = geometry.provenance().leaf();
+        let ids = geometry.ids();
+        let vertices = geometry.vertices();
+        for ((from, to), source) in geometry
+            .edges()
+            .into_iter()
+            .zip(geometry.edge_sources().iter().copied())
+        {
+            if source != CellSegmentSource::Trace {
+                continue;
+            }
+            let key = if from <= to { (from, to) } else { (to, from) };
+            cell_uses.entry(key).or_default().insert(leaf);
+            for identity in [from, to] {
+                if is_shared_identity(identity) {
+                    if let Some(index) = ids.iter().position(|value| *value == identity) {
+                        if let Some(vertex) = vertices.get(index) {
+                            id_coords
+                                .entry(identity)
+                                .or_default()
+                                .insert([vertex[0].to_bits(), vertex[1].to_bits(), vertex[2].to_bits()]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut arc_index = 0usize;
+    for (key, leaves_using) in cell_uses {
+        if !is_shared_identity(key.0) || !is_shared_identity(key.1) {
+            continue;
+        }
+        let welded_ok = id_coords.get(&key.0).is_some_and(|set| set.len() == 1)
+            && id_coords.get(&key.1).is_some_and(|set| set.len() == 1);
+        survey.arcs.push(SurveyArcWeld {
+            arc: arc_index,
+            ids: 2,
+            leaves: leaves_using.len(),
+            welded_ok: welded_ok && leaves_using.len() > 1,
+        });
+        arc_index += 1;
+    }
+
+    if let Some(boundary) = assembled {
+        survey.result = result_survey(boundary);
+    }
+    survey.skin_volume = leaves.first().map(leaf_volume).unwrap_or(0.0);
+    survey.cavity_volume = leaves.get(1).map(leaf_volume).unwrap_or(0.0);
+    survey
+}
+
+fn grade_label(grade: &P2Grade) -> &'static str {
+    match grade {
+        P2Grade::Certified => "certified",
+        P2Grade::Snapped { .. } => "snapped",
+        P2Grade::FloatDecided => "float_decided",
+    }
+}
+
+fn bit_string(signature: &super::boolfn::Signature, width: usize) -> String {
+    (0..width)
+        .map(|bit| if signature.bit(bit) { '1' } else { '0' })
+        .collect()
+}
+
+/// The faceted area of a fragment's loops (holes subtract).
+fn fragment_area(vertices: &[[f64; 3]], loops: &[Vec<usize>]) -> f64 {
+    let mut total = 0.0;
+    for (index, loop_) in loops.iter().enumerate() {
+        let points: Vec<[f64; 3]> = loop_
+            .iter()
+            .filter_map(|slot| vertices.get(*slot).copied())
+            .collect();
+        let area = newell_magnitude(&points) * 0.5;
+        if index == 0 {
+            total += area;
+        } else {
+            total -= area;
+        }
+    }
+    total.max(0.0)
+}
+
+/// The faceted signed volume inside one closed authored leaf.
+fn leaf_volume(leaf: &LeafSolid) -> f64 {
+    let boundary = leaf.boundary();
+    let mut volume = 0.0;
+    for face in boundary.faces() {
+        let points: Vec<[f64; 3]> = face
+            .loop_()
+            .iter()
+            .filter_map(|index| boundary.vertices().get(*index).copied())
+            .collect();
+        volume += loop_volume(&points);
+    }
+    volume
+}
+
+fn loop_volume(points: &[[f64; 3]]) -> f64 {
+    let triangles = triangulate_loop(points);
+    let mut volume = 0.0;
+    for triangle in triangles {
+        let (Some(&a), Some(&b), Some(&c)) = (
+            points.get(triangle[0]),
+            points.get(triangle[1]),
+            points.get(triangle[2]),
+        ) else {
+            continue;
+        };
+        volume += dot(a, cross(b, c)) / 6.0;
+    }
+    volume
+}
+
+fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
+    let vertices = boundary.vertices().len();
+    let faces = boundary.faces().len();
+    let mut edge_uses: BTreeMap<(usize, usize), (usize, usize, usize, BTreeSet<usize>)> =
+        BTreeMap::new();
+    let mut face_edges: Vec<Vec<(usize, usize)>> = Vec::with_capacity(faces);
+    let mut volume = 0.0;
+    for (face_index, face) in boundary.faces().iter().enumerate() {
+        let loop_ = face.loop_();
+        let count = loop_.len();
+        let mut keys = Vec::with_capacity(count);
+        let mut points = Vec::with_capacity(count);
+        for step in 0..count {
+            let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
+                continue;
+            };
+            let key = if from <= to { (from, to) } else { (to, from) };
+            let entry = edge_uses.entry(key).or_insert((0, 0, 0, BTreeSet::new()));
+            entry.0 += 1;
+            if from < to {
+                entry.1 += 1;
+            } else if from > to {
+                entry.2 += 1;
+            }
+            entry.3.insert(face_index);
+            keys.push(key);
+            if let Some(point) = boundary.vertices().get(from) {
+                points.push(*point);
+            }
+        }
+        volume += loop_volume(&points);
+        face_edges.push(keys);
+    }
+    let edges = edge_uses.len();
+    let closed_ok = edge_uses
+        .values()
+        .all(|(uses, forward, backward, _)| *uses == 2 && *forward == 1 && *backward == 1);
+
+    // Components: union the two faces incident to each 1-cell.
+    let mut parent: Vec<usize> = (0..faces).collect();
+    fn find(parent: &mut [usize], mut index: usize) -> usize {
+        while parent.get(index).copied().unwrap_or(index) != index {
+            index = parent.get(index).copied().unwrap_or(index);
+        }
+        index
+    }
+    for (_, (_, _, _, incident)) in &edge_uses {
+        let mut iter = incident.iter().copied();
+        let Some(first) = iter.next() else {
+            continue;
+        };
+        for next in iter {
+            let a = find(&mut parent, first);
+            let b = find(&mut parent, next);
+            if a != b {
+                if let Some(slot) = parent.get_mut(b) {
+                    *slot = a;
+                }
+            }
+        }
+    }
+    let components = (0..faces)
+        .map(|index| find(&mut parent, index))
+        .collect::<BTreeSet<_>>()
+        .len();
+    let euler = vertices as i64 - edges as i64 + faces as i64;
+    SurveyResult {
+        faces,
+        edges,
+        vertices,
+        euler,
+        closed_ok,
+        manifold_ok: closed_ok,
+        volume,
+        components,
+    }
+}
+
+/// Ear-clips a closed 3D loop in its best-fit plane.
+///
+/// The loop is projected onto the plane whose axis has the largest Newell
+/// normal component; reflex vertices are clipped until only one triangle
+/// remains. The returned triangles keep the input loop's winding, so the signed
+/// volume built from them is the loop's authored orientation. A loop that
+/// cannot be triangulated returns the triangles clipped so far (callers report
+/// the shortfall rather than substituting a fan).
+pub fn triangulate_loop(points: &[[f64; 3]]) -> Vec<[usize; 3]> {
+    let count = points.len();
+    if count < 3 {
+        return Vec::new();
+    }
+    let normal = newell(points);
+    let components = [normal[0].abs(), normal[1].abs(), normal[2].abs()];
+    let drop_axis = (0..3)
+        .max_by(|left, right| components[*left].total_cmp(&components[*right]))
+        .unwrap_or(2);
+    let project = |point: [f64; 3]| -> [f64; 2] {
+        match drop_axis {
+            0 => [point[1], point[2]],
+            1 => [point[0], point[2]],
+            _ => [point[0], point[1]],
+        }
+    };
+    let mut indices: Vec<usize> = (0..count).collect();
+    let reversed = signed_area(points, &indices, project) < 0.0;
+    if reversed {
+        indices.reverse();
+    }
+    let mut triangles = Vec::new();
+    let mut guard = 0usize;
+    while indices.len() > 3 && guard < count * count + count {
+        guard += 1;
+        let length = indices.len();
+        let mut clipped = false;
+        for position in 0..length {
+            let i0 = indices[(position + length - 1) % length];
+            let i1 = indices[position];
+            let i2 = indices[(position + 1) % length];
+            let (Some(&p0), Some(&p1), Some(&p2)) =
+                (points.get(i0), points.get(i1), points.get(i2))
+            else {
+                continue;
+            };
+            let a = project(p0);
+            let b = project(p1);
+            let c = project(p2);
+            if cross2(a, b, c) < 0.0 {
+                continue;
+            }
+            let mut contains = false;
+            for &other in &indices {
+                if other == i0 || other == i1 || other == i2 {
+                    continue;
+                }
+                let Some(point) = points.get(other).map(|value| project(*value)) else {
+                    continue;
+                };
+                if point_in_triangle(point, a, b, c) {
+                    contains = true;
+                    break;
+                }
+            }
+            if contains {
+                continue;
+            }
+            triangles.push(if reversed {
+                [i0, i2, i1]
+            } else {
+                [i0, i1, i2]
+            });
+            indices.remove(position);
+            clipped = true;
+            break;
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if indices.len() == 3 {
+        let (Some(&i0), Some(&i1), Some(&i2)) =
+            (indices.first(), indices.get(1), indices.get(2))
+        else {
+            return triangles;
+        };
+        triangles.push(if reversed {
+            [i0, i2, i1]
+        } else {
+            [i0, i1, i2]
+        });
+    }
+    triangles
+}
+
+fn signed_area(
+    points: &[[f64; 3]],
+    indices: &[usize],
+    project: impl Fn([f64; 3]) -> [f64; 2],
+) -> f64 {
+    let mut area = 0.0;
+    for position in 0..indices.len() {
+        let current = indices[position];
+        let next = indices[(position + 1) % indices.len()];
+        let (Some(&a), Some(&b)) = (points.get(current), points.get(next)) else {
+            continue;
+        };
+        let a = project(a);
+        let b = project(b);
+        area += a[0] * b[1] - b[0] * a[1];
+    }
+    0.5 * area
+}
+
+fn cross2(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn point_in_triangle(point: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
+    let d1 = cross2(a, b, point);
+    let d2 = cross2(b, c, point);
+    let d3 = cross2(c, a, point);
+    let has_negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let has_positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(has_negative && has_positive)
+}
+
+fn newell(points: &[[f64; 3]]) -> [f64; 3] {
+    let mut normal = [0.0f64; 3];
+    let count = points.len();
+    for index in 0..count {
+        let (Some(a), Some(b)) = (points.get(index), points.get((index + 1) % count)) else {
+            continue;
+        };
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    normal
+}
+
+fn newell_magnitude(points: &[[f64; 3]]) -> f64 {
+    let normal = newell(points);
+    (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt()
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 #[cfg(test)]
