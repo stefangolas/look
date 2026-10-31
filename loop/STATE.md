@@ -360,6 +360,18 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-5 | TAN-SNAP (joint_snap_cluster) on the n-ary path | not needed for the cut (min contact angle 80 deg, no coincidence); gated on GM-2 for the downstream bodies (spec §18.4) |
 | G-6 | mixed line/spline loft leaves carry exact face nets (13 bodies) | attempt 1 WIP in slot 10 (+67 loft.rs, uncommitted; worker stopped 2026-10-29); verify alone after G-2B dispatch is settled (one code packet at a time) |
 
+## WORKER CONTEXT (2026-10-31)
+
+One packet attempt = one opencode session (deepseek-flash). `slot_status.py`
+now prints `ctx=` (the session's prompt size from its last step) and flags
+`CTX-HIGH` at 400k. At CTX-HIGH, or on any hang/crash: commit the WIP with a
+state-of-play commit message, keep it on `wip/<id>`, add a resume note to the
+packet, and dispatch a FRESH session with `--context-diff <base>..wip/<id>`
+(a fresh dispatch re-aligns the slot branch to integration, so the worker's
+first action is `git cherry-pick <base>..wip/<id>`). Resuming a large session
+(`--resume-interrupted`) is the exception, not the default. G-3 so far:
+session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
+
 ## NEXT (in order)
 
 1. G-3, authored from GM-1 (loop/geomap/f1__monocoque/REPORT.md): (a) R4

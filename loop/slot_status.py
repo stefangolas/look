@@ -172,6 +172,33 @@ def slot_disk_gb(slot):
     return tuple(out)
 
 
+# A worker session's context is the last step_finish token total in its event
+# stream (opencode reports cumulative prompt size per step). 2026-10-30: G-3's
+# first session reached 314k and then hung on a model call for 81 minutes;
+# nothing in the loop could see the number. CTX_HIGH is the handoff mark:
+# commit WIP with a state-of-play message and continue in a fresh session.
+CTX_HIGH = 400_000
+
+
+def context_tokens(events_log):
+    if not events_log.is_file():
+        return None
+    with events_log.open('rb') as handle:
+        handle.seek(0, 2)
+        size = handle.tell()
+        handle.seek(max(0, size - 400_000))
+        tail = handle.read().decode('utf-8', errors='replace')
+    for line in reversed(tail.splitlines()):
+        if '"step_finish"' not in line:
+            continue
+        try:
+            tokens = json.loads(line)['part']['tokens']
+        except (ValueError, KeyError, TypeError):
+            continue
+        return tokens.get('total')
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--stall-minutes', type=int, default=12)
@@ -254,11 +281,13 @@ def main():
         else:
             state = 'IDLE'
 
+        ctx = context_tokens(events_log)
+        ctx_col = '-' if ctx is None else f"{ctx // 1000}k" + (' CTX-HIGH' if ctx >= CTX_HIGH else '')
         pid_col = worker_pid if alive else '-'
         age_col = age_min if age_min is not None else '-'
         git_col = f"{branch}@{head}" + (' (=base, no work)' if no_work else '')
-        print("slot {:<3} {:<13} packet={:<28} pid={:<7} events={:>8} bytes, {} min old  changed={}  {}  git={}  attempt={}  exec={}  outcome={}".format(
-            slot.name, state, Path(packet).name, pid_col, size, age_col, dirty, result, git_col, attempt_id, execution_status, outcome))
+        print("slot {:<3} {:<13} packet={:<28} pid={:<7} events={:>8} bytes, {} min old  ctx={}  changed={}  {}  git={}  attempt={}  exec={}  outcome={}".format(
+            slot.name, state, Path(packet).name, pid_col, size, age_col, ctx_col, dirty, result, git_col, attempt_id, execution_status, outcome))
 
         if args.disk:
             outer, inner = slot_disk_gb(slot)
