@@ -32,6 +32,7 @@ use super::nary::{
     not_built, Contacts, ExhaustivenessTier, FragmentGeometry, Fragments, IntersectionCover,
     LeafSolid, TraceFailure,
 };
+use super::nassemble::{is_shared_identity, LOCAL_ID_BASE, SHARED_ID_BASE};
 use super::select::Fragment;
 
 /// The arrangement fragments partitioning every certified regular leaf of the
@@ -102,7 +103,139 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
         fragments.push(fragment);
     }
 
+    check_r3_identities(leaves, &fragments)?;
+
     Ok(Fragments::with_cover(fragments, cover.clone()))
+}
+
+/// The R3 identity/incidence contract (G-3B).
+///
+/// **I-ID.** Every vertex id of every regular fragment is in exactly one
+/// namespace: AUTHORED (`id < authored vertex count` and the coordinate is
+/// bit-equal to that authored vertex), SHARED (`is_shared_identity`), or LOCAL
+/// (`local_vertex_identity`'s `LOCAL_ID_BASE` prefix). Identity is decided by
+/// exact bits, never a tolerance.
+///
+/// **I-INC** (spec §5). Within each leaf, every undirected 1-cell of the
+/// fragments is used by exactly two fragments, once in each direction.
+fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(), Cause> {
+    let mut foreign: Vec<(usize, u32, u64)> = Vec::new();
+    for fragment in fragments {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let leaf_index = geometry.provenance().leaf();
+        let face = geometry.provenance().face();
+        let Some(leaf) = leaves.get(leaf_index) else {
+            foreign.extend(geometry.ids().iter().map(|&id| (leaf_index, face, id)));
+            continue;
+        };
+        let authored = leaf.boundary().vertices();
+        for (id, coordinate) in geometry.ids().iter().zip(geometry.vertices().iter()) {
+            let admitted = if let Some(expected) = usize::try_from(*id)
+                .ok()
+                .and_then(|index| authored.get(index))
+            {
+                expected
+                    .iter()
+                    .zip(coordinate.iter())
+                    .all(|(authored, actual)| authored.to_bits() == actual.to_bits())
+            } else {
+                is_shared_identity(*id) || (LOCAL_ID_BASE..SHARED_ID_BASE).contains(id)
+            };
+            if !admitted {
+                foreign.push((leaf_index, face, *id));
+            }
+        }
+    }
+    if !foreign.is_empty() {
+        let itemized = foreign
+            .iter()
+            .take(10)
+            .map(|(leaf, face, id)| format!("(leaf={leaf},face={face},id={id})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        return Err(r3_contract_cause(
+            "r3_identity",
+            vec![format!(
+                "foreign_ids count={} first=[{itemized}]",
+                foreign.len()
+            )],
+        ));
+    }
+
+    // I-INC: the uses of each undirected 1-cell of each leaf.
+    let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, bool)>> = BTreeMap::new();
+    for (index, fragment) in fragments.iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let leaf = geometry.provenance().leaf();
+        for (from, to) in geometry.edges() {
+            if from == to {
+                continue;
+            }
+            let key = if from < to {
+                (leaf, from, to)
+            } else {
+                (leaf, to, from)
+            };
+            uses.entry(key).or_default().push((index, from < to));
+        }
+    }
+    let mut histogram: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut unpaired: Vec<(usize, u64, u64, usize)> = Vec::new();
+    for (&(leaf, a, b), members) in &uses {
+        *histogram.entry(members.len()).or_default() += 1;
+        let two_fragments = members.len() == 2
+            && members
+                .first()
+                .zip(members.last())
+                .is_some_and(|(first, last)| first.0 != last.0);
+        let both_directions = members.iter().filter(|(_, forward)| *forward).count() == 1;
+        if !two_fragments || !both_directions {
+            unpaired.push((leaf, a, b, members.len()));
+        }
+    }
+    if !unpaired.is_empty() {
+        let itemized = unpaired
+            .iter()
+            .take(10)
+            .map(|(leaf, a, b, uses)| format!("(leaf={leaf},a={a},b={b},uses={uses})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        return Err(r3_contract_cause(
+            "r3_incidence",
+            vec![format!(
+                "unpaired_cells count={} histogram={histogram:?} first=[{itemized}]",
+                unpaired.len()
+            )],
+        ));
+    }
+
+    eprintln!(
+        "G-3B R3: fragments={} foreign_ids=0 unpaired_cells=0",
+        fragments.len()
+    );
+    Ok(())
+}
+
+/// The typed refusal of a broken R3 identity/incidence contract. It keeps the
+/// landed R3 refusal carrier (`ClassificationParity`, `Inconclusive`,
+/// `R3-split`) and adds the itemized contract detail.
+fn r3_contract_cause(predicate: &str, causes: Vec<String>) -> Cause {
+    Cause::Local {
+        backing: Backing::Inconclusive,
+        kind: RefusalKind::ClassificationParity,
+        leaves: Vec::new(),
+        evidence: Evidence {
+            residual: Some("R3-split".to_string()),
+            predicate: Some(predicate.to_string()),
+            causes,
+            ..Evidence::default()
+        },
+        partial: None,
+    }
 }
 
 /// The landed exclusion-cause vocabulary of a cover-completeness refusal. The
@@ -258,4 +391,214 @@ fn incomplete_cover(cover: &IntersectionCover, leaves: &[LeafSolid]) -> Cause {
 /// of the leaf whose boundary it lies on.
 fn incidence_bits(leaves: usize, leaf: usize) -> Vec<bool> {
     (0..leaves).map(|index| index == leaf).collect()
+}
+
+#[cfg(test)]
+// H-1 bans unwrap/expect/panic on paths reachable from untrusted geometry.
+// These tests assert on hand-built box fixtures; the unwraps cannot fire.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+mod tests {
+    use super::*;
+    use crate::boolean::contact::nary_contact;
+    use crate::boolean::nary::{
+        CarrierClass, CellSegment, CellSegmentSource, CellSide, ExhaustivenessTier, LeafBoundary,
+        LeafSolid, RegularChart, RegularLeaf,
+    };
+    use truck_epistemics::realize::CauseInfo;
+
+    fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
+        let corners = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        LeafBoundary::from_parts(
+            corners.to_vec(),
+            quads
+                .iter()
+                .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .expect("the synthetic box is closed and oriented")
+    }
+
+    fn box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+        LeafSolid::from_boundary(leaf as u64, box_boundary(lo, hi))
+    }
+
+    fn cover_with(regular: Vec<RegularLeaf>) -> Contacts {
+        Contacts::from_parts(
+            Vec::new(),
+            IntersectionCover::from_parts(
+                regular,
+                Vec::new(),
+                Vec::new(),
+                ExhaustivenessTier::Complete,
+            ),
+        )
+    }
+
+    /// The six regular-chart certificates of the unit box, indexed by face.
+    fn box_charts() -> Vec<RegularChart> {
+        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
+        let base = nary_contact(&leaves).expect("the analytic box certifies at R2");
+        (0..6)
+            .map(|face| {
+                base.cover()
+                    .regular()
+                    .iter()
+                    .find(|cell| cell.face() == face)
+                    .map(|cell| cell.chart().clone())
+                    .expect("every authored box face certifies")
+            })
+            .collect()
+    }
+
+    /// The six whole-face cells of one closed box, with authored ids and
+    /// coordinates. Every authored 1-cell is used once in each direction by the
+    /// box's own faces.
+    fn authored_box_cells(
+        leaf_index: usize,
+        lo: [f64; 3],
+        hi: [f64; 3],
+        charts: &[RegularChart],
+    ) -> Vec<RegularLeaf> {
+        let leaf = box_leaf(leaf_index, lo, hi);
+        let boundary = leaf.boundary();
+        boundary
+            .faces()
+            .iter()
+            .enumerate()
+            .map(|(face, authored)| {
+                let loop_ = authored.loop_();
+                let ids = loop_
+                    .iter()
+                    .map(|&vertex| vertex as u64)
+                    .collect::<Vec<_>>();
+                let vertices = loop_
+                    .iter()
+                    .map(|&vertex| boundary.vertices()[vertex])
+                    .collect::<Vec<_>>();
+                let loops = vec![(0..ids.len()).collect::<Vec<usize>>()];
+                let segments = (0..ids.len())
+                    .map(|step| {
+                        CellSegment::new(
+                            ids[step],
+                            ids[(step + 1) % ids.len()],
+                            CellSegmentSource::FaceBoundary,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                RegularLeaf::certified_with_cell(
+                    leaf_index,
+                    face as u32,
+                    0,
+                    vertices,
+                    loops,
+                    ids,
+                    charts[face].clone(),
+                    CellSide::Minus,
+                    segments,
+                )
+                .expect("the authored face is a structurally audited cell")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn r3_refuses_a_foreign_identity_naming_the_face() {
+        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
+        let base = nary_contact(&leaves).expect("the analytic box certifies at R2");
+        let cell = base
+            .cover()
+            .regular()
+            .iter()
+            .find(|cell| cell.face() == 0 && cell.ids().contains(&0))
+            .expect("face 0 names authored vertex 0")
+            .clone();
+        let position = cell
+            .ids()
+            .iter()
+            .position(|id| *id == 0)
+            .expect("the cell names vertex 0");
+        let mut vertices = cell.vertices().to_vec();
+        vertices[position] = [7.0, 8.0, 9.0];
+        let tampered = RegularLeaf::certified_with_cell(
+            cell.leaf(),
+            cell.face(),
+            cell.param(),
+            vertices,
+            cell.loops().to_vec(),
+            cell.ids().to_vec(),
+            cell.chart().clone(),
+            cell.side(),
+            cell.segments().to_vec(),
+        )
+        .expect("the tampered cell is still structurally audited");
+        let contacts = cover_with(vec![tampered]);
+        let cause = nary_split(&leaves, &contacts).expect_err("a foreign id refuses at R3");
+        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
+        let rendered = cause.evidence().causes.join("\n");
+        assert!(rendered.contains("foreign_ids count="), "{rendered}");
+        assert!(rendered.contains("(leaf=0,face=0,id=0)"), "{rendered}");
+    }
+
+    #[test]
+    fn r3_refuses_an_unpaired_cell_naming_the_cell() {
+        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
+        let base = nary_contact(&leaves).expect("the analytic box certifies at R2");
+        let cell = base
+            .cover()
+            .regular()
+            .iter()
+            .find(|cell| cell.face() == 0)
+            .expect("face 0 certifies")
+            .clone();
+        let contacts = cover_with(vec![cell]);
+        let cause = nary_split(&leaves, &contacts).expect_err("an unpaired cell refuses at R3");
+        assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
+        let rendered = cause.evidence().causes.join("\n");
+        assert!(rendered.contains("unpaired_cells count="), "{rendered}");
+        assert!(rendered.contains("(leaf=0,a=0,b=1,uses=1)"), "{rendered}");
+    }
+
+    #[test]
+    fn r3_accepts_a_plane_cut_box_with_every_cell_used_twice() {
+        // G-2D's plane-cut-box fixture: the unit box is cut by the x = 0.5 face
+        // of a second box. Each closed leaf's authored faces pair exactly.
+        let charts = box_charts();
+        let mut regular = authored_box_cells(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], &charts);
+        regular.extend(authored_box_cells(
+            1,
+            [0.5, -10.0, -10.0],
+            [10.0, 10.0, 10.0],
+            &charts,
+        ));
+        let leaves = vec![
+            box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            box_leaf(1, [0.5, -10.0, -10.0], [10.0, 10.0, 10.0]),
+        ];
+        let contacts = cover_with(regular);
+        let fragments = nary_split(&leaves, &contacts).expect("a paired plane-cut box splits");
+        assert_eq!(fragments.len(), 12);
+        assert!(check_r3_identities(&leaves, fragments.fragments()).is_ok());
+    }
 }

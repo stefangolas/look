@@ -34,9 +34,7 @@ use super::nary::{
     FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularLeaf, TraceFailure,
     CARRIER_LINK,
 };
-use super::nassemble::{
-    local_vertex_identity, shared_arc_identity, shared_seed_identity,
-};
+use super::nassemble::{local_vertex_identity, shared_arc_identity, shared_seed_identity};
 use crate::face_arrangement::{
     assemble_float, lift_float_leaves, ArcDraft, FaceArrangementRefusal, POINT_TOL,
 };
@@ -2026,44 +2024,73 @@ fn cell_vertex_key(
     Some(key)
 }
 
+/// The canonical identity/coordinate of one cell vertex under the float path's
+/// identity namespaces (I-ID): a coordinate bit-equal to an authored vertex
+/// keeps that authored id; a coordinate bit-equal to a trace canonical point
+/// carries the cross-operand shared id and coordinate; anything else gets the
+/// per-face local id. Identity is decided by exact bits, never a tolerance.
+fn canonical_cell_identity(
+    coordinate: [f64; 3],
+    position: usize,
+    authored: &BTreeMap<[u64; 3], u64>,
+    bits_to_vertex: &BTreeMap<[u64; 3], usize>,
+    canonical: &BTreeMap<usize, (u64, [f64; 3])>,
+    leaf: usize,
+    face: u32,
+) -> (u64, [f64; 3]) {
+    let bits = bits3(coordinate);
+    if let Some(&identity) = authored.get(&bits) {
+        return (identity, coordinate);
+    }
+    match bits_to_vertex.get(&bits).copied() {
+        Some(vertex) => match canonical.get(&vertex) {
+            Some((identity, canonical_coordinate)) => (*identity, *canonical_coordinate),
+            None => (local_vertex_identity(leaf, face, vertex), coordinate),
+        },
+        None => (
+            local_vertex_identity(leaf, face, 0x0f_ffff & position),
+            coordinate,
+        ),
+    }
+}
+
 /// Rewrites one lifted float cell so every vertex carries a unique identity:
 /// authored corners keep their global authored id, arc vertices carry the
 /// cross-operand shared id/coordinate, and everything else gets a face-local
 /// id. This removes the per-DCEL-face synthetic ids that collide across faces.
+///
+/// Canonical identities make a dangling slit visible: a DCEL face that retraces
+/// the same arc out and back (`X -> seed -> X`) yields the same id at both
+/// passes, which the cell audit forbids. Such an immediate backtrack encloses
+/// no area, so the canonical cell drops the two retraced edges and rebuilds the
+/// loop from the surviving directed edges.
 fn remap_float_cell(
     cell: &RegularLeaf,
+    authored: &BTreeMap<[u64; 3], u64>,
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
     canonical: &BTreeMap<usize, (u64, [f64; 3])>,
     on_boundary: &[bool],
-    dcel_uv: &[[f64; 2]],
+    reverse: bool,
     leaf: usize,
     face: u32,
 ) -> RegularLeaf {
     let loops = cell.loops().to_vec();
-    let mut ids = cell.ids().to_vec();
-    let mut vertices = cell.vertices().to_vec();
-    let mut dcel_vertices: Vec<Option<usize>> = vec![None; cell.vertices().len()];
+    let mut ids = Vec::with_capacity(cell.vertices().len());
+    let mut vertices = Vec::with_capacity(cell.vertices().len());
+    let mut dcel_vertices: Vec<Option<usize>> = Vec::with_capacity(cell.vertices().len());
     for (position, coordinate) in cell.vertices().iter().enumerate() {
-        let vertex = bits_to_vertex.get(&bits3(*coordinate)).copied();
-        if let Some(slot) = dcel_vertices.get_mut(position) {
-            *slot = vertex;
-        }
-        let identity = vertex.and_then(|vertex| canonical.get(&vertex).map(|entry| (vertex, *entry)));
-        match identity {
-            Some((_, (identity, canonical_coordinate))) => {
-                if let (Some(id), Some(point)) = (ids.get_mut(position), vertices.get_mut(position)) {
-                    *id = identity;
-                    *point = canonical_coordinate;
-                }
-            }
-            None => {
-                if let (Some(id), Some(vertex)) = (ids.get_mut(position), vertex) {
-                    *id = local_vertex_identity(leaf, face, vertex);
-                } else if let Some(id) = ids.get_mut(position) {
-                    *id = local_vertex_identity(leaf, face, 0x0f_ffff & position);
-                }
-            }
-        }
+        let (identity, point) = canonical_cell_identity(
+            *coordinate,
+            position,
+            authored,
+            bits_to_vertex,
+            canonical,
+            leaf,
+            face,
+        );
+        ids.push(identity);
+        vertices.push(point);
+        dcel_vertices.push(bits_to_vertex.get(&bits3(*coordinate)).copied());
     }
     let sources: Vec<CellSegmentSource> = cell
         .segments()
@@ -2071,14 +2098,12 @@ fn remap_float_cell(
         .map(|segment| segment.source())
         .collect();
     let mut cursor = 0usize;
-    let mut segments = Vec::new();
+    let mut loop_edges: Vec<Vec<(usize, usize, CellSegmentSource)>> = Vec::new();
     for loop_ in &loops {
         let count = loop_.len();
+        let mut edges = Vec::with_capacity(count);
         for step in 0..count {
             let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count)) else {
-                continue;
-            };
-            let (Some(&from_id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
                 continue;
             };
             let mut source = sources
@@ -2105,24 +2130,78 @@ fn remap_float_cell(
             if source == CellSegmentSource::FaceBoundary && !endpoints_on_boundary {
                 source = CellSegmentSource::Trace;
             }
-            if (face == 1391 || face == 1459)
-                && (from_id == 4611686018427387913 || to_id == 4611686018427387913)
-            {
-                eprintln!(
-                    "G-2 debug seg face={} from={} to={} source={:?} from_v={:?} to_v={:?} on_b={:?} {:?}",
-                    face,
-                    from_id,
-                    to_id,
-                    source,
-                    dcel_vertices.get(from).copied().flatten().and_then(|v| dcel_uv.get(v).copied()),
-                    dcel_vertices.get(to).copied().flatten().and_then(|v| dcel_uv.get(v).copied()),
-                    dcel_vertices.get(from).copied().flatten().and_then(|v| on_boundary.get(v).copied()),
-                    dcel_vertices.get(to).copied().flatten().and_then(|v| on_boundary.get(v).copied())
-                );
+            edges.push((from, to, source));
+        }
+        loop_edges.push(edges);
+    }
+    if reverse {
+        for edges in &mut loop_edges {
+            edges.reverse();
+            for edge in edges.iter_mut() {
+                std::mem::swap(&mut edge.0, &mut edge.1);
             }
-            segments.push(CellSegment::new(from_id, to_id, source));
         }
     }
+    // Remove every immediate backtrack `X -> Y -> X` (a dangling slit). The
+    // canonical ids expose it as a repeated vertex; the two directed edges
+    // enclose no area and are not part of the cell.
+    for edges in &mut loop_edges {
+        loop {
+            let n = edges.len();
+            if n < 2 {
+                break;
+            }
+            let mut hit = None;
+            for index in 0..n {
+                let (Some(&(from, to, _)), Some(&(next_from, next_to, _))) =
+                    (edges.get(index), edges.get((index + 1) % n))
+                else {
+                    continue;
+                };
+                let backtrack = ids.get(from) == ids.get(next_to)
+                    && ids.get(to) == ids.get(next_from)
+                    && ids.get(from) != ids.get(to);
+                if backtrack {
+                    hit = Some(index);
+                    break;
+                }
+            }
+            let Some(index) = hit else { break };
+            let next = (index + 1) % n;
+            let (high, low) = if index > next {
+                (index, next)
+            } else {
+                (next, index)
+            };
+            edges.remove(high);
+            edges.remove(low);
+        }
+    }
+    let mut position_of: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut rebuilt_ids: Vec<u64> = Vec::new();
+    let mut rebuilt_vertices: Vec<[f64; 3]> = Vec::new();
+    let mut rebuilt_loops: Vec<Vec<usize>> = Vec::new();
+    let mut segments = Vec::new();
+    for edges in &loop_edges {
+        let mut loop_ = Vec::with_capacity(edges.len());
+        for &(from, to, source) in edges {
+            let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
+                continue;
+            };
+            let position = *position_of.entry(id).or_insert_with(|| {
+                let index = rebuilt_ids.len();
+                rebuilt_ids.push(id);
+                rebuilt_vertices.push(vertices[from]);
+                index
+            });
+            loop_.push(position);
+            segments.push(CellSegment::new(id, to_id, source));
+        }
+        rebuilt_loops.push(loop_);
+    }
+    let ids = rebuilt_ids;
+    let vertices = rebuilt_vertices;
+    let loops = rebuilt_loops;
     let rebuilt = match cell.grade() {
         P2Grade::Certified => RegularLeaf::certified_with_cell(
             leaf,
@@ -2339,12 +2418,10 @@ pub fn float_cover(
         };
         let chain = pair.outcome().chain();
         let has_graph = chain.is_some_and(|chain| chain.graph_cell_count() > 0);
-        let needs_left = left_crossed
-            && !face_arcs.contains_key(&left_key)
-            && !bad_faces.contains(&left_key);
-        let needs_right = right_crossed
-            && !face_arcs.contains_key(&right_key)
-            && !bad_faces.contains(&right_key);
+        let needs_left =
+            left_crossed && !face_arcs.contains_key(&left_key) && !bad_faces.contains(&left_key);
+        let needs_right =
+            right_crossed && !face_arcs.contains_key(&right_key) && !bad_faces.contains(&right_key);
         if has_graph && (needs_left || needs_right) {
             if let Some(chain) = chain {
                 append_certified_fallback(
@@ -2535,12 +2612,8 @@ pub fn float_cover(
                     report.faces_multi_leaf += 1;
                 }
                 let reference = FaceRef::new(leaf, face);
-                let canonical = canonical_vertices(
-                    leaf_solid,
-                    reference,
-                    &certificate,
-                    &arc_records,
-                );
+                let canonical =
+                    canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
                 let patch = face_local_patch(leaf_solid, reference).ok();
                 let bits_to_vertex = patch
                     .as_ref()
@@ -2583,17 +2656,81 @@ pub fn float_cover(
                         map
                     })
                     .unwrap_or_default();
-                let cells = lift_float_leaves(&certificate, leaf_solid, reference, &[], &[])
+                let authored: BTreeMap<[u64; 3], u64> =
+                    leaf_solid.boundary().vertices().iter().enumerate().fold(
+                        BTreeMap::new(),
+                        |mut map, (index, point)| {
+                            map.entry(bits3(*point)).or_insert(index as u64);
+                            map
+                        },
+                    );
+                let authored_directed: BTreeSet<(u64, u64)> = leaf_solid
+                    .boundary()
+                    .faces()
+                    .get(face as usize)
+                    .map(|face| {
+                        let loop_ = face.loop_();
+                        let count = loop_.len();
+                        (0..count)
+                            .filter_map(|step| {
+                                let from = *loop_.get(step)?;
+                                let to = *loop_.get((step + 1) % count)?;
+                                Some((from as u64, to as u64))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let raw_cells = lift_float_leaves(&certificate, leaf_solid, reference, &[], &[]);
+                // The DCEL's bounded faces are CCW in the face's (u, v). The
+                // authored loop is oriented in model space, so on a
+                // normal-flipped face the two disagree; lift every cell of the
+                // face in the authored direction so an authored 1-cell is used
+                // once in each direction across its two faces.
+                let reverse_orientation = raw_cells.iter().any(|cell| {
+                    let ids: Vec<u64> = cell
+                        .vertices()
+                        .iter()
+                        .enumerate()
+                        .map(|(position, coordinate)| {
+                            canonical_cell_identity(
+                                *coordinate,
+                                position,
+                                &authored,
+                                &bits_to_vertex,
+                                &canonical,
+                                leaf,
+                                face,
+                            )
+                            .0
+                        })
+                        .collect();
+                    cell.loops().iter().any(|loop_| {
+                        let count = loop_.len();
+                        (0..count).any(|step| {
+                            let (Some(&from), Some(&to)) =
+                                (loop_.get(step), loop_.get((step + 1) % count))
+                            else {
+                                return false;
+                            };
+                            let (Some(&ia), Some(&ib)) = (ids.get(from), ids.get(to)) else {
+                                return false;
+                            };
+                            authored_directed.contains(&(ib, ia))
+                        })
+                    })
+                });
+                let cells = raw_cells
                     .iter()
                     .map(|cell| {
                         let seed = cell_vertex_key(cell, &bits_to_vertex)
                             .and_then(|key| face_seeds.get(&key).copied());
                         remap_float_cell(
                             cell,
+                            &authored,
                             &bits_to_vertex,
                             &canonical,
                             &on_boundary,
-                            &certificate.dcel.vertices,
+                            reverse_orientation,
                             leaf,
                             face,
                         )
