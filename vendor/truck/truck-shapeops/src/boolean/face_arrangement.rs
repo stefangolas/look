@@ -2617,7 +2617,7 @@ mod tests {
     #[test]
     fn dcel_arc_endpoint_exactly_on_a_side_is_one_vertex() {
         let domain = [[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square domain
-        let endpoint = [0.0, 0.2588058505389560]; // H-3: measured off-side u of the base
+        let endpoint = [0.0, 0.258805850538956]; // H-3: measured off-side u of the base
         let arc = make_arc(
             0,
             vec![
