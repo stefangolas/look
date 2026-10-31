@@ -1,0 +1,119 @@
+diff --git a/truck123d/src/realize/mod.rs b/truck123d/src/realize/mod.rs
+index 04fb5b57..48b83818 100644
+--- a/truck123d/src/realize/mod.rs
++++ b/truck123d/src/realize/mod.rs
+@@ -260,6 +260,17 @@ pub fn geometry_map(tree: &TreeNode) -> Result<String, String> {
+     truck_shapeops::boolean::geomap::geometry_map(&leaves, &raw_leaves)
+ }
+ 
++/// ORCHESTRATOR PROBE (uncommitted).
++pub fn probe_unpaired_cells(tree: &TreeNode) -> Result<String, String> {
++    let node = node_of_tree();
++    let csg = csg::normalize_tree(tree)
++        .map_err(|not_built| format!("R0 refused: {}", not_built.link()))?;
++    let (raw_leaves, f) =
++        collect_uninterned(&csg, &node).map_err(|refusal| format!("{refusal:?}"))?;
++    let (leaves, _f) = intern_leaves(raw_leaves, f);
++    truck_shapeops::boolean::geomap::probe_unpaired_cells(&leaves)
++}
++
+ /// The ONE composed entry (map: `realize_csg`). Chains R1..R8 over a
+ /// normalized [`Csg`] and memoizes the outcome by content [`NodeId`].
+ pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {
+diff --git a/vendor/truck/truck-shapeops/src/boolean/geomap.rs b/vendor/truck/truck-shapeops/src/boolean/geomap.rs
+index b61a90d9..95d76090 100644
+--- a/vendor/truck/truck-shapeops/src/boolean/geomap.rs
++++ b/vendor/truck/truck-shapeops/src/boolean/geomap.rs
+@@ -3087,3 +3087,92 @@ mod tests {
+         );
+     }
+ }
++
++/// ORCHESTRATOR PROBE (uncommitted, 2026-10-31): every 1-cell not used by
++/// exactly two fragments of its owning leaf, with ids, sources, coordinates.
++pub fn probe_unpaired_cells(leaves: &[LeafSolid]) -> Result<String, String> {
++    use std::collections::BTreeMap;
++    use std::fmt::Write as _;
++    let contacts = nary_contact(leaves).map_err(|cause| format!("R2 refused: {cause:?}"))?;
++    let upgraded = upgrade_contacts(leaves, &contacts);
++    let fragments =
++        nary_split(leaves, &upgraded).map_err(|cause| format!("R3 refused: {cause:?}"))?;
++    let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, String, [f64; 3], [f64; 3])>> =
++        BTreeMap::new();
++    for (index, fragment) in fragments.fragments().iter().enumerate() {
++        let Some(geometry) = fragment.geometry() else { continue };
++        let owner = geometry.provenance().leaf();
++        let coordinate = |id: u64| {
++            geometry
++                .ids()
++                .iter()
++                .position(|candidate| *candidate == id)
++                .and_then(|position| geometry.vertices().get(position).copied())
++                .unwrap_or([f64::NAN; 3])
++        };
++        for ((from, to), source) in geometry.edges().into_iter().zip(geometry.edge_sources().iter()) {
++            if from == to {
++                continue;
++            }
++            let key = if from < to { (owner, from, to) } else { (owner, to, from) };
++            uses.entry(key).or_default().push((
++                index,
++                format!("{source:?}@face{}", geometry.provenance().face()),
++                coordinate(key.1),
++                coordinate(key.2),
++            ));
++        }
++    }
++    let mut out = String::new();
++    // Identity audit: an id below the leaf's authored vertex count must carry
++    // that authored vertex's exact coordinate.
++    let mut bad_fragments: BTreeMap<(usize, u32, bool), usize> = BTreeMap::new();
++    let mut bad_ids = 0usize;
++    let mut checked = 0usize;
++    for fragment in fragments.fragments() {
++        let Some(geometry) = fragment.geometry() else { continue };
++        let owner = geometry.provenance().leaf();
++        let Some(leaf) = leaves.get(owner) else { continue };
++        let authored = leaf.boundary().vertices();
++        let certified = matches!(fragment.grade(), truck_epistemics::P2Grade::Certified);
++        let mut bad = 0usize;
++        for (id, coordinate) in geometry.ids().iter().zip(geometry.vertices().iter()) {
++            if let Some(expected) = usize::try_from(*id).ok().and_then(|i| authored.get(i)) {
++                checked += 1;
++                if expected.iter().zip(coordinate.iter()).any(|(a, b)| a.to_bits() != b.to_bits()) {
++                    bad += 1;
++                }
++            }
++        }
++        if bad > 0 {
++            bad_ids += bad;
++            *bad_fragments.entry((owner, geometry.provenance().face(), certified)).or_default() += 1;
++        }
++    }
++    let float_bad = bad_fragments.keys().filter(|k| !k.2).count();
++    let cert_bad = bad_fragments.keys().filter(|k| k.2).count();
++    let _ = writeln!(out, "PROBE id-audit checked_ids={checked} foreign_ids={bad_ids} faces_with_foreign_ids={} (float={float_bad} certified={cert_bad})", bad_fragments.len());
++    let _ = writeln!(out, "PROBE id-audit faces {:?}", bad_fragments.keys().take(30).collect::<Vec<_>>());
++    let mut histogram: BTreeMap<usize, usize> = BTreeMap::new();
++    for members in uses.values() {
++        *histogram.entry(members.len()).or_default() += 1;
++    }
++    let _ = writeln!(out, "PROBE uses histogram {histogram:?}");
++    let mut shown = 0usize;
++    for (key, members) in &uses {
++        if members.len() == 2 {
++            continue;
++        }
++        let touches = members.iter().any(|m| m.0 == 3836 || m.0 == 3922);
++        if touches || shown < 40 {
++            shown += 1;
++            let _ = writeln!(out, "PROBE cell leaf={} ids=({}, {}) uses={} members={:?}", key.0, key.1, key.2, members.len(), members);
++        }
++    }
++    for wanted in [3836usize, 3922] {
++        if let Some(geometry) = fragments.fragments().get(wanted).and_then(|f| f.geometry()) {
++            let _ = writeln!(out, "PROBE fragment {wanted} face={} edges={:?} sources={:?}", geometry.provenance().face(), geometry.edges(), geometry.edge_sources());
++        }
++    }
++    Ok(out)
++}
