@@ -186,6 +186,29 @@ in, never that a new case exists.
     accepted census format; a packet whose census needs grepping to read
     fails its done-when.
 
+## Directive: planned checkpoints, not failure handoffs (2026-10-31, owner-directed)
+
+Handing a packet to a new worker session only after the old one hangs or
+crashes loses the session's reasoning and costs hours (G-3: 81-minute hang,
+then a host OOM). Instead:
+
+1. **Packets are stage-sized.** One design item or one pipeline stage per
+   packet, sized to finish well inside one session. A packet that bundles
+   several stages (G-3: R4 fix + seeds + weld + R5/R6 + render) is split at
+   authoring time into items that each end at a pre-registered observable.
+2. **The worker checkpoints at every item boundary:** commit the item, and
+   write `PROGRESS.md` at the worktree root (done / observed / next / open
+   questions, with the exact command and its last verdict line). The
+   checkpoint is the handoff document; it is written while the session is
+   healthy, not reconstructed after it dies.
+3. **Fresh session at a checkpoint, by plan.** The orchestrator starts a new
+   session from the last checkpoint when an item completes and the session
+   is above CTX_HIGH (400k, `slot_status.py ctx=`), or when the next item
+   needs a different context. Resuming a dead session is the exception.
+4. **Test output stays small.** Real-geometry tests print a few summary
+   lines and write detail to geomap-1 tables; a worker greps the table or
+   the log file, never pipes a full Debug struct into its context.
+
 ## The current program
 
 The program in flight is the **CSG realization build** per
