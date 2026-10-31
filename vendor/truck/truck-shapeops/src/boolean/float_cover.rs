@@ -1921,14 +1921,52 @@ fn dedup_face_arc(arc: FaceArc) -> FaceArc {
 }
 
 /// The authored loop parameters of one face, in loop order.
-fn authored_loop_uv(face: &super::nary::LeafFace) -> Option<Vec<[f64; 2]>> {
-    if let Some(net) = face.net() {
-        Some(net.loop_uv().to_vec())
-    } else if face.loop_().len() == 4 {
-        Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])
+///
+/// The recorded `loop_uv` candidate set can be transposed relative to the
+/// authored loop (the same corner parameters in a different order). Each loop
+/// vertex is matched to the nearest unused candidate on the exact surface, the
+/// same correction the trace uses, so a corner id is attached to the DCEL
+/// vertex that actually carries that authored vertex.
+fn authored_loop_uv(leaf: &LeafSolid, reference: FaceRef) -> Option<Vec<[f64; 2]>> {
+    let face = leaf.boundary().faces().get(reference.face() as usize)?;
+    let loop_ = face.loop_();
+    let candidates: Vec<[f64; 2]> = if let Some(net) = face.net() {
+        net.loop_uv().to_vec()
+    } else if loop_.len() == 4 {
+        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
     } else {
-        None
+        return None;
+    };
+    if candidates.len() != loop_.len() {
+        return None;
     }
+    let surface = face_surface(leaf, reference).ok()?.surface;
+    let mut used = vec![false; candidates.len()];
+    let mut out = Vec::with_capacity(loop_.len());
+    for &vertex in loop_ {
+        let authored = leaf.boundary().vertices().get(vertex)?;
+        let target = Point3::new(authored[0], authored[1], authored[2]);
+        let mut best: Option<(f64, usize, [f64; 2])> = None;
+        for (index, uv) in candidates.iter().enumerate() {
+            if used.get(index).copied().unwrap_or(true) {
+                continue;
+            }
+            let point = surface.subs(uv[0], uv[1]);
+            let gap = ((point.x - target.x).powi(2)
+                + (point.y - target.y).powi(2)
+                + (point.z - target.z).powi(2))
+            .sqrt();
+            if best.is_none_or(|(current, _, _)| gap < current) {
+                best = Some((gap, index, *uv));
+            }
+        }
+        let (_, index, uv) = best?;
+        if let Some(slot) = used.get_mut(index) {
+            *slot = true;
+        }
+        out.push(uv);
+    }
+    Some(out)
 }
 
 /// The canonical identity/coordinate of every DCEL vertex of one face.
@@ -1959,7 +1997,7 @@ fn canonical_vertices(
     // Authored vertices win over an arc endpoint at the same corner: both
     // faces of an authored edge carry the same global identity and coordinate.
     if let Some(face) = leaf.boundary().faces().get(reference.face() as usize) {
-        if let Some(parameters) = authored_loop_uv(face) {
+        if let Some(parameters) = authored_loop_uv(leaf, reference) {
             for (&vertex, uv) in face.loop_().iter().zip(parameters.iter()) {
                 let Some(coordinate) = leaf.boundary().vertices().get(vertex) else {
                     continue;
@@ -1996,14 +2034,20 @@ fn remap_float_cell(
     cell: &RegularLeaf,
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
     canonical: &BTreeMap<usize, (u64, [f64; 3])>,
+    on_boundary: &[bool],
+    dcel_uv: &[[f64; 2]],
     leaf: usize,
     face: u32,
 ) -> RegularLeaf {
     let loops = cell.loops().to_vec();
     let mut ids = cell.ids().to_vec();
     let mut vertices = cell.vertices().to_vec();
+    let mut dcel_vertices: Vec<Option<usize>> = vec![None; cell.vertices().len()];
     for (position, coordinate) in cell.vertices().iter().enumerate() {
         let vertex = bits_to_vertex.get(&bits3(*coordinate)).copied();
+        if let Some(slot) = dcel_vertices.get_mut(position) {
+            *slot = vertex;
+        }
         let identity = vertex.and_then(|vertex| canonical.get(&vertex).map(|entry| (vertex, *entry)));
         match identity {
             Some((_, (identity, canonical_coordinate))) => {
@@ -2037,11 +2081,45 @@ fn remap_float_cell(
             let (Some(&from_id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
                 continue;
             };
-            let source = sources
+            let mut source = sources
                 .get(cursor)
                 .copied()
                 .unwrap_or(CellSegmentSource::FaceBoundary);
             cursor += 1;
+            // A bridge segment (arc None) joins an off-boundary arc endpoint to
+            // the nearest domain-boundary point. It is not an authored edge and
+            // must not be a same-side adjacency edge: relabel it as a trace
+            // segment so R4 excludes it.
+            let endpoints_on_boundary = dcel_vertices
+                .get(from)
+                .copied()
+                .flatten()
+                .and_then(|vertex| on_boundary.get(vertex).copied())
+                .unwrap_or(false)
+                && dcel_vertices
+                    .get(to)
+                    .copied()
+                    .flatten()
+                    .and_then(|vertex| on_boundary.get(vertex).copied())
+                    .unwrap_or(false);
+            if source == CellSegmentSource::FaceBoundary && !endpoints_on_boundary {
+                source = CellSegmentSource::Trace;
+            }
+            if (face == 1391 || face == 1459)
+                && (from_id == 4611686018427387913 || to_id == 4611686018427387913)
+            {
+                eprintln!(
+                    "G-2 debug seg face={} from={} to={} source={:?} from_v={:?} to_v={:?} on_b={:?} {:?}",
+                    face,
+                    from_id,
+                    to_id,
+                    source,
+                    dcel_vertices.get(from).copied().flatten().and_then(|v| dcel_uv.get(v).copied()),
+                    dcel_vertices.get(to).copied().flatten().and_then(|v| dcel_uv.get(v).copied()),
+                    dcel_vertices.get(from).copied().flatten().and_then(|v| on_boundary.get(v).copied()),
+                    dcel_vertices.get(to).copied().flatten().and_then(|v| on_boundary.get(v).copied())
+                );
+            }
             segments.push(CellSegment::new(from_id, to_id, source));
         }
     }
@@ -2200,15 +2278,6 @@ pub fn float_cover(
         }
     }
 
-    for seed in &trace.seeds {
-        if (seed.id.edge_lo, seed.id.edge_hi) == (1327, 1328) {
-            eprintln!(
-                "G-2 debug seed on edge 1327-1328: leaf={} other=({}, {}) model={:?} tau={} uv_incident={:?} uv_other={:?}",
-                seed.id.edge_leaf, seed.id.other_leaf, seed.id.other_face, seed.model, seed.tau,
-                seed.uv_incident, seed.uv_other
-            );
-        }
-    }
     let mut face_arcs: BTreeMap<(usize, u32), Vec<FaceArc>> =
         trace_face_arcs(leaves, &mut surfaces, &trace);
     let mut curve_faces: BTreeSet<(usize, u32)> = face_arcs.keys().copied().collect();
@@ -2485,6 +2554,17 @@ pub fn float_cover(
                         map
                     })
                     .unwrap_or_default();
+                let on_boundary: Vec<bool> = certificate
+                    .dcel
+                    .vertices
+                    .iter()
+                    .map(|uv| {
+                        uv[0].abs() <= POINT_TOL
+                            || (1.0 - uv[0]).abs() <= POINT_TOL
+                            || uv[1].abs() <= POINT_TOL
+                            || (1.0 - uv[1]).abs() <= POINT_TOL
+                    })
+                    .collect();
                 let face_seeds: BTreeMap<Vec<usize>, [f64; 3]> = patch
                     .as_ref()
                     .map(|patch| {
@@ -2508,8 +2588,16 @@ pub fn float_cover(
                     .map(|cell| {
                         let seed = cell_vertex_key(cell, &bits_to_vertex)
                             .and_then(|key| face_seeds.get(&key).copied());
-                        remap_float_cell(cell, &bits_to_vertex, &canonical, leaf, face)
-                            .with_seed(seed)
+                        remap_float_cell(
+                            cell,
+                            &bits_to_vertex,
+                            &canonical,
+                            &on_boundary,
+                            &certificate.dcel.vertices,
+                            leaf,
+                            face,
+                        )
+                        .with_seed(seed)
                     })
                     .collect::<Vec<_>>();
                 if cells.is_empty() {

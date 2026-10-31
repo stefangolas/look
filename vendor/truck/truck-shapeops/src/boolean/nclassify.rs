@@ -137,19 +137,6 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                             uvs
                         );
                     }
-                    if let Some(geometry) = fragments
-                        .get(index)
-                        .and_then(|fragment| fragment.geometry())
-                    {
-                        eprintln!(
-                            "G-2 debug geom {} loops={:?} ids={:?} sources={:?} vertices={:?}",
-                            index,
-                            geometry.loops(),
-                            geometry.ids(),
-                            geometry.edge_sources(),
-                            geometry.vertices()
-                        );
-                    }
                 }
             }
             return Err(parity(
@@ -476,12 +463,6 @@ fn interior_seed(leaf: &LeafSolid, geometry: &FragmentGeometry) -> Option<Point>
     let raw = if let Some((_, point)) = best {
         point
     } else {
-        eprintln!(
-            "G-2 debug seed face {} points={:?} triangles={}",
-            geometry.provenance().face(),
-            points,
-            super::nassemble::triangulate_loop(&points).len()
-        );
         // A degenerate ear-clipping projection (a collinear or nearly planar
         // sliver): fall back to the loop centroid when it is inside.
         let mut sum = [0.0f64; 3];
