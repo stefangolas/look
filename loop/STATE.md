@@ -472,6 +472,14 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## TRAPS (do not relearn; deduplicated)
 
+- **A second cargoq server can deadlock on itself** (2026-11-01): a server
+  started from Git bash (`CARGOQ_PORT=8232 CARGOQ_MIN_FREE_GB=1.0`, pid
+  30700) resolved `cargo` to `loop/cargoq/cargo.bat` (its PATH filter
+  compares abspath, which misses the bash spelling), so each job re-enters
+  the client on the same port and waits for itself, renewing slot 10's
+  cargoq-wait lease forever. The dispatcher then refuses that slot. Run one
+  server only (port 8231), and start it from PowerShell or cmd, not bash.
+
 - **Incremental caches fill the disk (2026-11-01).** The quick profile is
   incremental; a full-suite worker build left 17.9 GB in
   `loop/target-shared/quick/incremental` (one dir per test binary) and
