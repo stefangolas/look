@@ -28,14 +28,11 @@
 //! (d) `stitching_is_deterministic_across_repeated_runs` — stitching is
 //!     deterministic across repeated runs.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/margin.rs"]
-pub mod atlas_margin;
+pub use truck123d::test_internals::margin as atlas_margin;
 
-#[path = "../src/atlas/arrangement.rs"]
-pub mod atlas_arrangement;
+pub use truck123d::test_internals::arrangement as atlas_arrangement;
 
 mod atlas {
     pub use crate::atlas_arrangement as arrangement;
@@ -45,24 +42,7 @@ mod atlas {
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the symbols the arrangement, contract, and margin leaves pull in.
     /// The names mirror the frozen spec §26 slugs.
-    pub mod refusal {
-        #[allow(clippy::enum_variant_names)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-            UnsupportedPatchRepresentation,
-            SeparationCertificateUnavailable,
-            TraceTopologyBudgetExceeded,
-            TraceChartUncertified,
-            TraceAdjacencyUncertified,
-            TraceRegularityInsufficient,
-            ArrangementUncertified,
-            ResolvedFluxUncertified,
-            RefinementBudgetExceeded,
-            DepthLimitExceeded,
-        }
-    }
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::arrangement::{

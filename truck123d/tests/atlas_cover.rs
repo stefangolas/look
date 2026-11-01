@@ -22,28 +22,19 @@
 //!     are never silently dropped;
 //! (c) determinism — identical cover on repeated runs (box ids, order, count).
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion;
 
-#[path = "../src/atlas/chart_exclusion.rs"]
-pub mod chart_exclusion;
+pub use truck123d::test_internals::chart_exclusion;
 
-#[path = "../src/atlas/cover.rs"]
-pub mod cover;
+pub use truck123d::test_internals::cover;
 
 mod atlas {
+    pub use crate::{chart_exclusion, chart_inclusion, contract, cover};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `contract.rs` symbols this suite pulls in.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-        }
-    }
-    pub use crate::{chart_exclusion, chart_inclusion, contract, cover};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::chart_inclusion::{ContactBox, ContactJacobian, ContactSystem, Interval};

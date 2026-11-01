@@ -36,8 +36,7 @@
     clippy::type_complexity
 )]
 
-#[path = "../src/atlas/tangency.rs"]
-pub mod atlas_tangency;
+pub use truck123d::test_internals::tangency as atlas_tangency;
 
 use atlas_tangency::{
     Box4, Interval, Point4, TANGENCY_CONDITIONING_CONSTANT, TangencyConfig, TangencyOutcome,

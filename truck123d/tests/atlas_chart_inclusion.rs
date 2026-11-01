@@ -17,22 +17,15 @@
 //! (d) a plane-plane line intersection certifies with the marching coordinate
 //! equal to the line direction's dominant axis.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion;
 
 mod atlas {
+    pub use crate::{chart_inclusion, contract};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `contract.rs` symbols this suite pulls in.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-        }
-    }
-    pub use crate::{chart_inclusion, contract};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::chart_inclusion::{

@@ -32,14 +32,11 @@
 //!     separates, a depth ceiling returns the honest refusal;
 //! (e) determinism across repeated runs.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod atlas_chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion as atlas_chart_inclusion;
 
-#[path = "../src/atlas/characteristic.rs"]
-pub mod atlas_characteristic;
+pub use truck123d::test_internals::characteristic as atlas_characteristic;
 
 mod atlas {
     pub use crate::atlas_characteristic as characteristic;
@@ -49,24 +46,7 @@ mod atlas {
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the symbols the contract leaf pulls in. The names mirror the frozen
     /// spec section 26 slugs.
-    pub mod refusal {
-        #[allow(clippy::enum_variant_names)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-            UnsupportedPatchRepresentation,
-            SeparationCertificateUnavailable,
-            TraceTopologyBudgetExceeded,
-            TraceChartUncertified,
-            TraceAdjacencyUncertified,
-            TraceRegularityInsufficient,
-            ArrangementUncertified,
-            ResolvedFluxUncertified,
-            RefinementBudgetExceeded,
-            DepthLimitExceeded,
-        }
-    }
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::characteristic::{

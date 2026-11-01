@@ -28,14 +28,11 @@
 //! real `refusal.rs` re-exports a `bd_bridge` type this suite does not compile,
 //! so the frozen vocabulary is stood in minimally.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/homogeneous.rs"]
-pub mod atlas_homogeneous;
+pub use truck123d::test_internals::homogeneous as atlas_homogeneous;
 
-#[path = "../src/atlas/tangent.rs"]
-pub mod atlas_tangent;
+pub use truck123d::test_internals::tangent as atlas_tangent;
 
 mod atlas {
     pub use crate::atlas_contract as contract;
@@ -44,24 +41,7 @@ mod atlas {
 
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the symbols the contract leaf pulls in.
-    pub mod refusal {
-        #[allow(clippy::enum_variant_names)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-            UnsupportedPatchRepresentation,
-            SeparationCertificateUnavailable,
-            TraceTopologyBudgetExceeded,
-            TraceChartUncertified,
-            TraceAdjacencyUncertified,
-            TraceRegularityInsufficient,
-            ArrangementUncertified,
-            ResolvedFluxUncertified,
-            RefinementBudgetExceeded,
-            DepthLimitExceeded,
-        }
-    }
+    pub use truck123d::test_internals::refusal;
 }
 
 use truck_certified::construct::patches::{PatchParent, TensorBernsteinPatch};

@@ -2196,7 +2196,7 @@ pub(crate) fn station_params(loops: &[Vec<SpanPoly3>]) -> Result<Vec<f64>, Refus
 /// (line + arc) section is answered by the prism arm but refuses typed in the
 /// loft arm rather than being approximated by its chord polygon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LoopKind {
+pub enum LoopKind {
     /// An all-straight-edge closed loop.
     Polygon,
     /// A single exact circle edge.
@@ -2395,38 +2395,38 @@ fn bezier_subsegment(control: &[[f64; 3]; 4], t0: f64, t1: f64) -> [[f64; 3]; 4]
 
 /// A closed planar profile extracted from a recorded profile edge list: an
 /// all-line loop, an exact circle/ellipse section, or a line+arc loop.
-pub(crate) struct ProfileLoop {
+pub struct ProfileLoop {
     /// The boundary vertices in order (no duplicated closing point). For a
     /// curved section this is the deterministic tessellation used by the mesh
     /// arm; the analytic arms use `circle`/`ellipse` or the exact edge data.
-    pub(crate) verts: Vec<[f64; 3]>,
+    pub verts: Vec<[f64; 3]>,
     /// `area_vec / |area_vec|`.
-    pub(crate) normal: [f64; 3],
+    pub normal: [f64; 3],
     /// The loop's exact signed area (`|area_vec|`; `pi r^2` for a circle
     /// section, `pi a b` for an ellipse section, the Green's-theorem sum for a
     /// line+arc loop).
-    pub(crate) area: f64,
+    pub area: f64,
     /// The loop scale (max absolute coordinate), used for tolerances.
-    pub(crate) scale: f64,
+    pub scale: f64,
     /// The exact circle carrier when this section is a single recorded circle.
-    pub(crate) circle: Option<CircleGeom>,
+    pub circle: Option<CircleGeom>,
     /// The exact local AABB of the loop (analytic for conics and arcs).
-    pub(crate) bbox: [[f64; 3]; 2],
+    pub bbox: [[f64; 3]; 2],
     /// The recorded loop kind (gates the exact loft arms).
-    pub(crate) kind: LoopKind,
+    pub kind: LoopKind,
     /// The exact per-edge curve segments of a curved (`line+arc`) section or
     /// the single whole-ellipse segment of an ellipse section. `None` for a
     /// polygon or circle section (whose exact carriers are already stored) and
     /// for a spline loop (whose exact carrier is the polynomial-span arm).
-    pub(crate) segments: Option<Vec<LoftSegment>>,
+    pub segments: Option<Vec<LoftSegment>>,
 }
 
 /// The exact geometry of one recorded circle section: its centre, radius and
 /// a deterministic right-handed in-plane basis `(u, v)` with `u x v == normal`.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct CircleGeom {
+pub struct CircleGeom {
     /// The circle centre.
-    pub(crate) center: [f64; 3],
+    pub center: [f64; 3],
     /// The circle radius.
     radius: f64,
     /// The first in-plane basis vector.
@@ -3984,7 +3984,7 @@ pub(crate) fn emit_loft_refuse_diag(reason: &str, detail: &str, loops: &[Profile
 /// line is exact, so every station then carries the SAME refined segment count
 /// and consecutive stations correspond 1:1. An already-matched stack (equal
 /// segment counts) is returned unchanged, which is the identity refinement.
-pub(crate) fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, Refusal> {
+pub fn refine_curved_loops(loops: &[ProfileLoop]) -> Result<Vec<Vec<LoftSegment>>, Refusal> {
     let mut counts = Vec::with_capacity(loops.len());
     let mut fraction_sets: Vec<Vec<f64>> = Vec::with_capacity(loops.len());
     for loop3 in loops {

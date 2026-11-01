@@ -83,6 +83,42 @@ pub mod tangent_tube;
 #[cfg(not(test))]
 pub use tangent_tube::characteristic;
 
+// TH-1: the test-internals door also registers the leaves the 173 `#[path]`
+// harnesses included directly. Feature-gated, so the default build's module
+// tree is unchanged.
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod bvh;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod continuation;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod cosupport;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod events;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod flux;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod flux_poly;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod flux_rational;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod graph;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod hull_gate;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod laws;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod retire;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod tangency;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod tangent_cone;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod trace_approx;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod trace_deriv;
+#[cfg(all(feature = "test-internals", not(test)))]
+pub mod trace_tube;
+
 pub use contract::{
     CandidatePair, CoSupportAnswer, CoSupportOracle, ConstructionIdentity, ConstructionSubtree,
     FallbackCell, FallbackCellResidual, Orientation, PlacedConstruction, PrecisionTag,

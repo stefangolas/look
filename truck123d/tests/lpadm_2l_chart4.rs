@@ -17,38 +17,27 @@
 //! The atlas Wave-4 leaves are compiled with `#[path]` and re-exported under an
 //! `atlas` module exactly as the LP-ADM-2B/2C/2H/2I/2J/2K suites do.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/margin.rs"]
-pub mod atlas_margin;
+pub use truck123d::test_internals::margin as atlas_margin;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod atlas_chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion as atlas_chart_inclusion;
 
-#[path = "../src/atlas/chart_exclusion.rs"]
-pub mod atlas_chart_exclusion;
+pub use truck123d::test_internals::chart_exclusion as atlas_chart_exclusion;
 
-#[path = "../src/atlas/chart4.rs"]
-pub mod atlas_chart4;
+pub use truck123d::test_internals::chart4 as atlas_chart4;
 
-#[path = "../src/atlas/cover.rs"]
-pub mod atlas_cover;
+pub use truck123d::test_internals::cover as atlas_cover;
 
-#[path = "../src/atlas/coverage.rs"]
-pub mod atlas_coverage;
+pub use truck123d::test_internals::coverage as atlas_coverage;
 
-#[path = "../src/atlas/coverage4.rs"]
-pub mod atlas_coverage4;
+pub use truck123d::test_internals::coverage4 as atlas_coverage4;
 
-#[path = "../src/atlas/arrangement.rs"]
-pub mod atlas_arrangement;
+pub use truck123d::test_internals::arrangement as atlas_arrangement;
 
-#[path = "../src/atlas/trace_march.rs"]
-pub mod atlas_trace_march;
+pub use truck123d::test_internals::trace_march as atlas_trace_march;
 
-#[path = "../src/atlas/pair_system.rs"]
-pub mod atlas_pair_system;
+pub use truck123d::test_internals::pair_system as atlas_pair_system;
 
 mod atlas {
     pub use crate::atlas_arrangement as arrangement;
@@ -65,24 +54,7 @@ mod atlas {
 
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the symbols the arrangement, contract, and margin leaves pull in.
-    pub mod refusal {
-        #[allow(clippy::enum_variant_names)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-            UnsupportedPatchRepresentation,
-            SeparationCertificateUnavailable,
-            TraceTopologyBudgetExceeded,
-            TraceChartUncertified,
-            TraceAdjacencyUncertified,
-            TraceRegularityInsufficient,
-            ArrangementUncertified,
-            ResolvedFluxUncertified,
-            RefinementBudgetExceeded,
-            DepthLimitExceeded,
-        }
-    }
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::chart_inclusion::Interval;

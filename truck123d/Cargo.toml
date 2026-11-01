@@ -33,6 +33,9 @@ crate-type = ["cdylib", "rlib"]
 default = []
 # maturin build --features wheel-abi3 -> PEP 384 limited-API (abi3) wheel.
 wheel-abi3 = ["pyo3/abi3"]
+# TH-1: the integration-test door to the crate's private module tree. Default
+# builds expose nothing extra; only the tests opt in.
+test-internals = []
 
 [dependencies]
 # RZ-20 (N5): the content-addressed `NodeId` is the BLAKE3 digest of a
@@ -93,6 +96,9 @@ truck-modeling = { path = "../vendor/truck/truck-modeling" }
 truck-meshalgo = { path = "../vendor/truck/truck-meshalgo" }
 
 [dev-dependencies]
+# TH-1: the integration suite links the one library build with the test door
+# open, instead of each file re-including crate source through `#[path]`.
+truck123d = { path = ".", features = ["test-internals"] }
 # auto-initialize only for the test build (embedded interpreter in tests).
 pyo3 = { version = "0.29.2", default-features = false, features = ["macros", "auto-initialize"] }
 # RZ-20 V2: the laws harness (`tests/realize_laws.rs`) is a proptest suite on

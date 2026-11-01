@@ -31,40 +31,19 @@
 //!     reduces to the exact polynomial contour semantics and matches the
 //!     analytic reference and the landed `flux_poly` operator.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/homogeneous.rs"]
-pub mod homogeneous;
+pub use truck123d::test_internals::homogeneous;
 
-#[path = "../src/atlas/flux_poly.rs"]
-pub mod flux_poly;
+pub use truck123d::test_internals::flux_poly;
 
-#[path = "../src/atlas/flux.rs"]
-pub mod flux;
+pub use truck123d::test_internals::flux;
 
 mod atlas {
+    pub use crate::{contract, flux, flux_poly, homogeneous};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the symbols the contract and flux_poly leaves pull in.
-    pub mod refusal {
-        #[allow(clippy::enum_variant_names)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-            UnsupportedPatchRepresentation,
-            SeparationCertificateUnavailable,
-            TraceTopologyBudgetExceeded,
-            TraceChartUncertified,
-            TraceAdjacencyUncertified,
-            TraceRegularityInsufficient,
-            ArrangementUncertified,
-            ResolvedFluxUncertified,
-            RefinementBudgetExceeded,
-            DepthLimitExceeded,
-        }
-    }
-    pub use crate::{contract, flux, flux_poly, homogeneous};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::flux::{FaceRegion, FluxPath, PolyArc, Stage1, Stage1Config, Stage2Config};

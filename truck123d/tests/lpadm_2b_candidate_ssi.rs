@@ -29,12 +29,9 @@
 //!     answered by the same pure per-pair verdict, the histogram is total, and
 //!     the ordering is deterministic across runs.
 
-#[path = "../src/atlas/arrangement.rs"]
-pub mod atlas_arrangement;
-#[path = "../src/atlas/margin.rs"]
-pub mod atlas_margin;
-#[path = "../src/atlas/mod.rs"]
-pub mod atlas_spine;
+pub use truck123d::test_internals::arrangement as atlas_arrangement;
+pub use truck123d::test_internals::atlas as atlas_spine;
+pub use truck123d::test_internals::margin as atlas_margin;
 
 mod atlas {
     pub use crate::atlas_arrangement as arrangement;
@@ -42,20 +39,13 @@ mod atlas {
     pub use crate::atlas_spine::{contract, refusal};
 }
 
-#[path = "../src/bd_bridge.rs"]
-mod bd_bridge;
-#[path = "../src/exceptions.rs"]
-mod exceptions;
-#[path = "../src/facade.rs"]
-mod facade;
-#[path = "../src/gil.rs"]
-mod gil;
-#[path = "../src/glb_emit.rs"]
-mod glb_emit;
-#[path = "../src/marshal.rs"]
-mod marshal;
-#[path = "../src/python.rs"]
-mod python;
+use truck123d::test_internals::bd_bridge;
+use truck123d::test_internals::exceptions;
+use truck123d::test_internals::facade;
+use truck123d::test_internals::gil;
+use truck123d::test_internals::glb_emit;
+use truck123d::test_internals::marshal;
+use truck123d::test_internals::python;
 
 pub use exceptions::{Refused, TruckError, Unresolved};
 pub use marshal::ExceptionClass;

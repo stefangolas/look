@@ -16,8 +16,7 @@
 //! exactly on the certified subtrees, and an `Unresolved` node descends and
 //! never retires.
 
-#[path = "../src/atlas/retire.rs"]
-mod retire;
+use truck123d::test_internals::retire;
 
 use std::collections::BTreeMap;
 

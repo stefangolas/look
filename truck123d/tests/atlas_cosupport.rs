@@ -19,22 +19,15 @@
 //! expectations are independent closed forms, never re-derived through the
 //! oracle.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/cosupport.rs"]
-pub mod cosupport;
+pub use truck123d::test_internals::cosupport;
 
 mod atlas {
+    pub use crate::{contract, cosupport};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `CoSupportAnswer::refusal` mapping this suite exercises.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-        }
-    }
-    pub use crate::{contract, cosupport};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::contract::{CandidatePair, CoSupportAnswer, CoSupportOracle, Orientation};

@@ -557,6 +557,7 @@ fn run_heavy_row(module: &str, entry: &str) -> (Vec<serde_json::Value>, Option<s
 }
 
 #[test]
+#[ignore = "milestone: cost record for the heavy rows, not a per-packet gate"]
 fn heavy_rows_decomposition_recorded() {
     // Both category-6 rows are driven through the real corpus door. The
     // dispatch profile records the dominant phase as the per-patch interval

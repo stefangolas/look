@@ -22,26 +22,17 @@
 //! Geometry expectations are independent closed forms, never re-derived through
 //! the device.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/cosupport.rs"]
-pub mod cosupport;
+pub use truck123d::test_internals::cosupport;
 
-#[path = "../src/atlas/margin.rs"]
-pub mod margin;
+pub use truck123d::test_internals::margin;
 
 mod atlas {
+    pub use crate::{contract, cosupport, margin};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the refusal mappings this suite exercises.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-        }
-    }
-    pub use crate::{contract, cosupport, margin};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::contract::{CandidatePair, CoSupportAnswer, CoSupportOracle, TraceSpanResidual};

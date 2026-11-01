@@ -29,33 +29,22 @@
     clippy::too_many_arguments
 )]
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion;
 
-#[path = "../src/atlas/margin.rs"]
-pub mod margin;
+pub use truck123d::test_internals::margin;
 
-#[path = "../src/atlas/characteristic.rs"]
-pub mod characteristic;
+pub use truck123d::test_internals::characteristic;
 
-#[path = "../src/atlas/tangent_cone.rs"]
-pub mod tangent_cone;
+pub use truck123d::test_internals::tangent_cone;
 
 mod atlas {
     pub use crate::{characteristic, chart_inclusion, contract, margin, tangent_cone};
 
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `contract`/`margin` refusal mappings.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-        }
-    }
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::characteristic::{

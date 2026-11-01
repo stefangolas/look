@@ -42,35 +42,22 @@
     unused_imports
 )]
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion;
 
-#[path = "../src/atlas/margin.rs"]
-pub mod margin;
+pub use truck123d::test_internals::margin;
 
-#[path = "../src/atlas/characteristic.rs"]
-pub mod characteristic;
+pub use truck123d::test_internals::characteristic;
 
-#[path = "../src/atlas/arrangement.rs"]
-pub mod arrangement;
+pub use truck123d::test_internals::arrangement;
 
 mod atlas {
     pub use crate::{arrangement, characteristic, chart_inclusion, contract, margin};
 
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `arrangement` module's `AtlasRefusal` mapping.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-            TraceAdjacencyUncertified,
-            ArrangementUncertified,
-        }
-    }
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::arrangement::{Arrangement, ChartProjection, ProjectedTrace, certify_arc_arrangement};

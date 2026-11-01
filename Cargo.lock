@@ -2454,6 +2454,7 @@ dependencies = [
  "truck-modeling",
  "truck-shapeops",
  "truck-topology",
+ "truck123d",
 ]
 
 [[package]]
