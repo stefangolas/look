@@ -49,13 +49,7 @@ mod atlas {
 
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `contract`/`margin` refusal mappings.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-        }
-    }
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::characteristic::{

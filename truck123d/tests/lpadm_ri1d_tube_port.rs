@@ -53,26 +53,6 @@ pub mod atlas_margin;
 pub mod atlas_arrangement;
 
 mod atlas {
-    /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
-    /// for the symbols the contract and flux_poly leaves pull in.
-    pub mod refusal {
-        #[allow(clippy::enum_variant_names)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-            UnsupportedPatchRepresentation,
-            SeparationCertificateUnavailable,
-            TraceTopologyBudgetExceeded,
-            TraceChartUncertified,
-            TraceAdjacencyUncertified,
-            TraceRegularityInsufficient,
-            ArrangementUncertified,
-            ResolvedFluxUncertified,
-            RefinementBudgetExceeded,
-            DepthLimitExceeded,
-        }
-    }
     pub use crate::atlas_arrangement as arrangement;
     pub use crate::atlas_chart_inclusion as chart_inclusion;
     pub use crate::atlas_contract as contract;
@@ -81,6 +61,9 @@ mod atlas {
     pub use crate::atlas_homogeneous as homogeneous;
     pub use crate::atlas_margin as margin;
     pub use crate::atlas_tangent_tube as tangent_tube;
+    /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
+    /// for the symbols the contract and flux_poly leaves pull in.
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::arrangement::{

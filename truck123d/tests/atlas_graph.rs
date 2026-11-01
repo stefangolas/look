@@ -12,8 +12,7 @@
 //! intersection early-empty, difference discard), the smallest-member
 //! numbering and canonical ordering, and the DAG refusal.
 
-#[path = "../src/atlas/graph.rs"]
-mod graph;
+use truck123d::test_internals::graph;
 
 use graph::{
     BoolOp, BooleanExpr, Decomposition, FoldOp, GraphRefusal, HullBox, InteractionGraph,

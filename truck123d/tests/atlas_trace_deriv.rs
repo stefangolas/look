@@ -23,22 +23,15 @@
 //!     ground-truth fixture);
 //! (d) determinism: bit-for-bit identical enclosures on repeated runs.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/trace_deriv.rs"]
-pub mod trace_deriv;
+pub use truck123d::test_internals::trace_deriv;
 
 mod atlas {
+    pub use crate::{contract, trace_deriv};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `contract.rs` symbols this suite pulls in.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-        }
-    }
-    pub use crate::{contract, trace_deriv};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::trace_deriv::{

@@ -20,25 +20,17 @@
 //! pins the honest negative of pre-made judgement 1 (a shared face Krawczyk
 //! refuses is not adjacent).
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion;
 
-#[path = "../src/atlas/continuation.rs"]
-pub mod continuation;
+pub use truck123d::test_internals::continuation;
 
 mod atlas {
+    pub use crate::{chart_inclusion, continuation, contract};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `contract.rs` symbols this suite pulls in.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-        }
-    }
-    pub use crate::{chart_inclusion, continuation, contract};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::chart_inclusion::{ContactBox, ContactJacobian, ContactSystem, Interval};

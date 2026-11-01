@@ -32,8 +32,7 @@
 //! * the diagonal `v = u` — a second regular curve, so the fit is not a
 //!   single-fixture artifact.
 
-#[path = "../src/atlas/laws.rs"]
-mod laws;
+use truck123d::test_internals::laws;
 
 use laws::{LawRegime, RunEvidence, measure};
 

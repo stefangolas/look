@@ -24,8 +24,7 @@
 //! Geometry expectations are independent closed forms (an exact box-gap
 //! predicate), never re-derived through the tree under test.
 
-#[path = "../src/atlas/bvh.rs"]
-mod bvh;
+use truck123d::test_internals::bvh;
 
 use bvh::{
     Bvh, HullBox, LeafHull, Node, candidate_pairs, candidate_pairs_self, lb_gap, prune, separated,

@@ -62,15 +62,7 @@ mod atlas {
 
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `arrangement` module's `AtlasRefusal` mapping.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            TransversalityUncertified,
-            TraceAdjacencyUncertified,
-            ArrangementUncertified,
-        }
-    }
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::arrangement::{Arrangement, ChartProjection, ProjectedTrace, certify_arc_arrangement};

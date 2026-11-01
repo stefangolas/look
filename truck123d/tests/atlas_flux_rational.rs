@@ -25,28 +25,18 @@
 //!     a whole-rational computation;
 //! (d) the build is deterministic bit-for-bit.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/flux_poly.rs"]
-pub mod flux_poly;
+pub use truck123d::test_internals::flux_poly;
 
-#[path = "../src/atlas/flux_rational.rs"]
-pub mod flux_rational;
+pub use truck123d::test_internals::flux_rational;
 
 mod atlas {
+    pub use crate::{contract, flux_poly, flux_rational};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the symbols this suite pulls in. The names mirror the frozen spec
     /// §26 slugs, so the shared `Uncertified` postfix is intentional.
-    pub mod refusal {
-        #[allow(clippy::enum_variant_names)]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-            ResolvedFluxUncertified,
-        }
-    }
-    pub use crate::{contract, flux_poly, flux_rational};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::flux_poly::{PolyIntegrand, PolyTerm, Rat, TubeSpan};

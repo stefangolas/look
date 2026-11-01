@@ -86,37 +86,37 @@ pub use tangent_tube::characteristic;
 // TH-1: the test-internals door also registers the leaves the 173 `#[path]`
 // harnesses included directly. Feature-gated, so the default build's module
 // tree is unchanged.
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod bvh;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod continuation;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod cosupport;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod events;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod flux;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod flux_poly;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod flux_rational;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod graph;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod hull_gate;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod laws;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod retire;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod tangency;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod tangent_cone;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod trace_approx;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod trace_deriv;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub mod trace_tube;
 
 pub use contract::{

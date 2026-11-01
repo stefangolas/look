@@ -81,10 +81,10 @@ mod observe;
 pub mod realize;
 // TH-1: `probe_tub` is only a harness entry; the feature compiles it at the
 // crate root so `test_internals` can re-export it.
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 #[path = "probe_tub.rs"]
 pub mod probe_tub;
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 pub(crate) use atlas::{flux_poly, flux_rational};
 // RZ-01: the membership funnel now lives in `oracle/` (declared by `#[path]`
 // inside `bd_bridge` so the `#[path] mod bd_bridge;` test harnesses resolve it).
@@ -103,7 +103,7 @@ mod tables;
 
 // TH-1: the one integration-test door. Only the `test-internals` feature opens
 // it, so a default build exposes exactly the same public API as before.
-#[cfg(feature = "test-internals")]
+#[cfg(all(feature = "test-internals", not(test)))]
 #[doc(hidden)]
 pub mod test_internals {
     pub use crate::atlas;

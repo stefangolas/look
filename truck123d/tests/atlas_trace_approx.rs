@@ -26,25 +26,17 @@
 //! It additionally pins the judgement-3 refusal: a radius exceeding the chart
 //! box's half-width is the typed `TubeRadiusExcessive`.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/trace_deriv.rs"]
-pub mod trace_deriv;
+pub use truck123d::test_internals::trace_deriv;
 
-#[path = "../src/atlas/trace_approx.rs"]
-pub mod trace_approx;
+pub use truck123d::test_internals::trace_approx;
 
 mod atlas {
+    pub use crate::{contract, trace_approx, trace_deriv};
     /// Minimal stand-in for the frozen CT-000 refusal vocabulary, sufficient
     /// for the `contract.rs` symbols this suite pulls in.
-    pub mod refusal {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum AtlasRefusal {
-            CoincidentSupportUncertified,
-        }
-    }
-    pub use crate::{contract, trace_approx, trace_deriv};
+    pub use truck123d::test_internals::refusal;
 }
 
 use atlas::trace_approx::{
