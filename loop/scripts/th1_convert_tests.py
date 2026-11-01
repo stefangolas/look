@@ -39,6 +39,21 @@ SKIP = {
         "lp_tubeshell_read1.rs",
     )
 }
+SKIP["lp_e4net_deg1.rs"] = (
+    "uses bd_bridge::capture_end_of_run_summaries, a #[cfg(test)]-only seam"
+)
+SKIP["lp_e4net_read1.rs"] = (
+    "uses bd_bridge::capture_end_of_run_summaries, a #[cfg(test)]-only seam"
+)
+SKIP["lp_mirror_hyg1.rs"] = (
+    "uses bd_bridge::capture_end_of_run_summaries, a #[cfg(test)]-only seam"
+)
+SKIP["lp_flux_arm1.rs"] = (
+    "uses membership::arm_decide_probe, a #[cfg(test)]-only flux-arm hook"
+)
+SKIP["lp_flux_arm2.rs"] = (
+    "uses membership::arm_*_probe, #[cfg(test)]-only flux-arm hooks"
+)
 SKIP["lp_cert_fixture1.rs"] = (
     "uses characteristic::cert_fixture_artifacts and tangent_tube::point_cofactor_minors, "
     "both #[cfg(test)]-only fixture seams"

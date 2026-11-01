@@ -33,20 +33,15 @@
     dead_code
 )]
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod atlas_chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion as atlas_chart_inclusion;
 
-#[path = "../src/atlas/homogeneous.rs"]
-pub mod atlas_homogeneous;
+pub use truck123d::test_internals::homogeneous as atlas_homogeneous;
 
-#[path = "../src/atlas/tangent.rs"]
-pub mod atlas_tangent;
+pub use truck123d::test_internals::tangent as atlas_tangent;
 
-#[path = "../src/atlas/tangent_tube.rs"]
-pub mod atlas_tangent_tube;
+pub use truck123d::test_internals::tangent_tube as atlas_tangent_tube;
 
 mod atlas {
     pub use crate::atlas_chart_inclusion as chart_inclusion;
