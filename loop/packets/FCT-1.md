@@ -18,7 +18,7 @@ budget: {turns: 60, ctx_tokens: 250000}
 
 House rules: queue, `CARGO_BUILD_JOBS=2`, quick profile, `// H-3` on float
 literal lines in tests (and no bare length literals in comments either:
-GATE-2 reads them), rustfmt changed files, RESULT.json not committed, commit
+GATE-2 reads them), rustfmt changed files, RESULT.json at the worktree root (not committed), commit
 your work. **Never update a pinned expectation to pass**: list every test
 whose expectation encodes the base-operand rule (below) for the
 orchestrator, with old and new values and why.
@@ -110,7 +110,7 @@ For a boolean node with operands a, b (folds apply it left to right):
 |---|---|---|
 | `truck123d/src/bd_bridge.rs` | `fn count_union_uncached\(` | 1 |
 | same | `fn tree_facts_uncached\(` | 1 |
-| same | `measured geometry is its base operand` | 1 |
+| same | `measured geometry is its base operand` | 2 |
 
 If a count differs, STOP: `ANCHOR_MISMATCH`.
 
