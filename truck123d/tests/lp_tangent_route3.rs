@@ -39,30 +39,18 @@
     unused_imports
 )]
 
-#[path = "../src/bd_bridge.rs"]
-mod bd_bridge;
-#[path = "../src/atlas/characteristic.rs"]
-pub mod characteristic;
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod chart_inclusion;
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
-#[path = "../src/exceptions.rs"]
-mod exceptions;
-#[path = "../src/facade.rs"]
-mod facade;
-#[path = "../src/gil.rs"]
-mod gil;
-#[path = "../src/glb_emit.rs"]
-mod glb_emit;
-#[path = "../src/marshal.rs"]
-mod marshal;
-#[path = "../src/python.rs"]
-mod python;
-#[path = "../src/atlas/refusal.rs"]
-pub mod refusal;
-#[path = "../src/atlas/scheduler.rs"]
-pub mod scheduler;
+use truck123d::test_internals::bd_bridge;
+pub use truck123d::test_internals::characteristic;
+pub use truck123d::test_internals::chart_inclusion;
+pub use truck123d::test_internals::contract;
+use truck123d::test_internals::exceptions;
+use truck123d::test_internals::facade;
+use truck123d::test_internals::gil;
+use truck123d::test_internals::glb_emit;
+use truck123d::test_internals::marshal;
+use truck123d::test_internals::python;
+pub use truck123d::test_internals::refusal;
+pub use truck123d::test_internals::scheduler;
 
 mod atlas {
     pub use crate::{characteristic, chart_inclusion, contract, refusal, scheduler};

@@ -39,14 +39,11 @@
     clippy::too_many_arguments
 )]
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod atlas_chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion as atlas_chart_inclusion;
 
-#[path = "../src/atlas/characteristic.rs"]
-pub mod atlas_characteristic;
+pub use truck123d::test_internals::characteristic as atlas_characteristic;
 
 mod atlas {
     pub use crate::atlas_characteristic as characteristic;

@@ -831,7 +831,7 @@ pub(crate) fn reset_budget_spent() {
 /// refused, so the mapped κ payload reports the actual spend. `refinement` is
 /// the count of certified refinement steps spent; `depth` is the deepest
 /// subdivision reached. Additive diagnostics only.
-pub(crate) fn record_budget_spent(refinement: usize, depth: u32) {
+pub fn record_budget_spent(refinement: usize, depth: u32) {
     BUDGET_SPENT.with(|cell| {
         cell.set(Budget::new(
             u32::try_from(refinement).unwrap_or(u32::MAX),
