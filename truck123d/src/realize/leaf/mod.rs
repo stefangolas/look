@@ -1578,16 +1578,12 @@ pub fn check_leaf(
         }
     }
 
-    // T0(b)(b): the shared netted edge side gap is RECORDED through the
-    // read-only census, never refused in this packet (L2 decides).
-    let census = g8_shared_edge_side_gap_census(out);
-    static G8_SIDE_GAP_PRINTED: std::sync::Once = std::sync::Once::new();
-    G8_SIDE_GAP_PRINTED.call_once(|| {
-        eprintln!(
-            "G-8 side_gap: edges={} max_gap={:.6e} over_tau={} histogram={:?}",
-            census.edges, census.max_gap, census.over_tau, census.histogram
-        );
-    });
+    // T0(b)(b), the shared netted edge side gap, is a record-only measurement
+    // and is NOT run here: it evaluates every shared edge on both faces'
+    // surfaces, and running it on every R1 check made the real-mono leaf
+    // tests exceed the 40-min cargo queue limit (G-8 amendment, orchestrator).
+    // It is read through `g8_shared_edge_side_gap_census` by the measurement
+    // test and by geometry-map packets.
 
     ClaimVerdict::Proven(())
 }
