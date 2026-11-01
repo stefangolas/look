@@ -51,6 +51,30 @@ SKIP["lp_trace_exit3.rs"] = (
 SKIP["lp_trace_exit4.rs"] = (
     "uses tangent_tube::continue_trace_leaf_from_proposal, a #[cfg(test)]-only hook"
 )
+SKIP["lp_arm_knob1.rs"] = (
+    "relied on its own module-tree copy (cfg(test) behaviour); own copy restores the pre-change verdict"
+)
+SKIP["bo080_ec.rs"] = (
+    "relied on its own module-tree copy (cfg(test) behaviour); own copy restores the pre-change verdict"
+)
+SKIP["lp_topo3_ledger.rs"] = (
+    "relied on its own module-tree copy (cfg(test) behaviour); own copy restores the pre-change verdict"
+)
+SKIP["lp_seed_leaf_accounting.rs"] = (
+    "relied on its own module-tree copy (cfg(test) behaviour); own copy restores the pre-change verdict"
+)
+SKIP["lp_seed_domain_wiring.rs"] = (
+    "relied on its own module-tree copy (cfg(test) behaviour); own copy restores the pre-change verdict"
+)
+SKIP["lp_w3_face_memo.rs"] = (
+    "relied on its own module-tree copy (cfg(test) behaviour); own copy restores the pre-change verdict"
+)
+SKIP["lpadm_2p_seed_diagnosis.rs"] = (
+    "relied on its own module-tree copy (cfg(test) behaviour); own copy restores the pre-change verdict"
+)
+SKIP["lp_wave2_e5_transplant.rs"] = (
+    "relied on its own module-tree copy (cfg(test) behaviour); own copy restores the pre-change verdict"
+)
 SKIP["lp_e4net_deg1.rs"] = (
     "uses bd_bridge::capture_end_of_run_summaries, a #[cfg(test)]-only seam"
 )

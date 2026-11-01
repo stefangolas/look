@@ -30,11 +30,14 @@
     clippy::type_complexity
 )]
 
-pub use truck123d::test_internals::contract;
+#[path = "../src/atlas/contract.rs"]
+pub mod contract;
 
-pub use truck123d::test_internals::chart_inclusion;
+#[path = "../src/atlas/chart_inclusion.rs"]
+pub mod chart_inclusion;
 
-pub use truck123d::test_internals::characteristic;
+#[path = "../src/atlas/characteristic.rs"]
+pub mod characteristic;
 
 mod atlas {
     pub use crate::{characteristic, chart_inclusion, contract};
