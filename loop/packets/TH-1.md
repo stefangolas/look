@@ -31,8 +31,8 @@ budget: {turns: 120, ctx_tokens: 300000}
 
 House rules: every cargo invocation goes through the queue. Build with
 `CARGO_BUILD_JOBS=2`. Time with nextest under the quick profile
-(`cargo nextest run --cargo-profile quick -p truck123d ...`). Never run
-the whole truck123d suite more than 3 times in total. **Production
+(`cargo nextest run --cargo-profile quick -p truck123d ...`). Run the whole truck123d suite
+at most twice in total, and only AFTER stage C (the binaries are small then). **Production
 behaviour must not change:** outside `#[cfg(test)]` code you may only add
 visibility **gated by the new feature** (stage B), and the feature's
 module declarations. rustfmt changed files only. RESULT.json at the
@@ -132,8 +132,15 @@ worktree root. Commit after each stage.
 
 ## Observables
 
-- **L0:** the ladder phase timings; `cargo nextest list` counts
-  (binaries, test runs, distinct names) before.
+- **L0:** the ladder phase timings, and `cargo nextest list` counts
+  (binaries, test runs, distinct names) before. **Do NOT build or run the
+  full pre-change suite.** Disk cannot hold it (about 20 GB of fat
+  binaries), and the orchestrator already measured it:
+  `loop/triage/2026-10-31_nextest_quick_g3c2.txt.gz` (per-test durations,
+  10,634 of 10,907 runs) and `loop/triage/2026-10-31_g3c2_tree_failures.tsv`
+  (the 113 failing (binary, test) pairs). Those are the pre-change
+  pass/fail set. `nextest list` only compiles and lists; if even that hits
+  disk below 6 GB free, skip it and say so.
 - **L1 (after A):** the phase timings; the ladder test's pass/fail and
   panic message **identical** to before. It currently FAILS with
   `G1 R3 p0 refused after grading: foreign_ids count=3884`; it must still
