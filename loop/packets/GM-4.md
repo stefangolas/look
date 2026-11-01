@@ -90,6 +90,23 @@ deterministic: byte-identical over 2 fresh processes. Schema
     containment in `loop/references/f1_monocoque_cut_occ.stl` (with its
     tolerance), or null when the sample lies within 1e-3 of the STL.
 - `r4`: the conflict site (`r4_conflict_site`) verbatim.
+- **Atlas §10e coverage (added 2026-11-01).** The dump must hold every L0–L4
+  representation listed in `loop/POSSIBILITY_ATLAS.md` §10e.2 (R-REP), so
+  that later questions are scripts and not packets. In addition to the
+  above:
+  - `vertices[]`:
+    `{leaf, v, stored, on_faces:[{face, uv, model_from_surface}], on_edges:[{edge, curve_end, chord_end}]}`;
+  - per face: `proxy_deviation` (max surface–fan distance, P10), `bbox`,
+    `net_hull_excess` (P2), `degeneracy` (min |S_u × S_v| over a 9×9 grid);
+  - per arc: the max residual on each surface; the max distance between
+    each uv image's lift and the polyline;
+  - per DCEL vertex: the distance between its lift and its source entity's
+    position;
+  - per fragment: `area_uv_times_jacobian` vs `area_model`;
+  - `symmetry`: the detected mirror (GM-3 L3's plane) and, for every face,
+    its image face and residual.
+  A field the code cannot produce is `null` with a reason string; never
+  omit it.
 
 ## Part B — the measurements (Python, `loop/geomap/gm4/*.py`)
 
@@ -145,6 +162,13 @@ whether B or C fragments touch any over-tau shared edge (R1d cap edges).
 identity on both operands' DCELs; bins: shared / near (< tau_in) /
 missing. W2 asks whether every seed's identity appears on BOTH faces of
 its edge; bins: both / one / neither. Report counts and lists.
+
+**M0 `m0_atlas_table.py` (run first).** Bin EVERY R-REP pair and R-INC
+check in the dump with atlas §10e.3's rules. For each (entity, relation,
+quantity), write the histogram, the grade mix and the members of the AMBIG
+and OUT bins to `gm4.json` → `atlas_table`. This is the full pre-tabulation
+for mono at this commit. Report also the broken orbits (R-SYM: a cell whose
+mirror image lands in a different bin).
 
 **M2-lite** (in M5's script, cheap): for every face pair whose enclosures
 overlap but which has no arc, list it as a candidate closed intersection

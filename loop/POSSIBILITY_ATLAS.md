@@ -242,6 +242,98 @@ orbits.
    images explicitly.
    Its cause is the cell the failure falls in.
 
+## 10e. The measurement table: every quantity, pre-tabulated (2026-11-01)
+
+The owner asked for a pre-tabulation of every measurement that is
+comprehensive across quantities, dimensions and relations. It is generated,
+not listed. A measurement is a tuple **(entity, relation, quantity) at a
+layer**. The table is complete when every entity type is crossed with every
+relation that applies to it. A GM packet then takes a slice of this table;
+it does not invent fields.
+
+### 1. Entities: the cells of every layer
+
+| layer | entities |
+|---|---|
+| L0/L1 | V, E, F, shell, leaf, of each operand |
+| L2 | contact cells (§4): seeds (F×E points), arcs (F×F curves), V/E/F incidences on the other operand |
+| L3 | per-face arrangement: DCEL vertices, DCEL edges, fragments |
+| L4 | fragment labels χ_j, propagation paths, seeds |
+| L5/L6 | result V/E/F/shells, tessellation |
+
+### 2. Relations: six kinds, each crossed with every entity it applies to
+
+**R-REP: representation agreement (the one we never enumerated).** Every
+entity is held by the code in k representations. Measure all k(k−1)/2 pairs.
+P1 was the pair (trim, surface); the slit end is (chord, curve). The
+representations the code holds today:
+
+| entity | representations | pairs |
+|---|---|---|
+| V | stored point; S_f(uv_f) for each incident face f; the endpoint of each incident edge's curve and chord | all pairs: **vertex gap** |
+| E | authored curve (if any); the chord between its vertices; its side evaluated on face f; the same on face g; its uv segment in each face's trim | curve–chord (**sagitta**), side_f–side_g (**T0(b)**), curve–side_f, trim–surface side (**D4 / chart**) |
+| F | surface; net; fan / polygon proxy (P10); trim loop; bbox | surface–fan (**proxy deviation**), net–surface, trim–surface corners (**T0(a)**), bbox–net (P2) |
+| seed | position from face f's surface; from face g's; from the edge's chord; from its curve; the identity assigned on f's side and on g's side | position pairs (**I-SEED gap**), identity_f = identity_g (**I-SEED**) |
+| arc | polyline; its residual on surface A; on surface B; its uv images on both faces | residuals; the uv image's lift vs the polyline |
+| DCEL vertex | uv; its lift to the model; canonical identity | lift vs the source entity's position |
+| fragment | uv polygon; model polygon; area by each | area_uv · J vs area_model (chordal) |
+| result face | carrier + trim; tessellation | chordal error |
+
+**R-INC: incidence.** Each boundary relation (V ∈ ∂E, E ∈ ∂F, F ∈ ∂B;
+arc end ∈ seed; DCEL edge ∈ fragment boundary) holds in every
+representation. Quantity: the residual of the incidence in each
+representation. Discrete checks: degree, use count (every E used twice),
+Euler per face complex and per shell.
+
+**R-CON: contact (§4).** Every cross-operand cell pair σ×τ, by dimension:
+F×F, F×E, F×V, E×E, E×V, V×V. Quantities: the gap, the angle between
+normals or tangents, the contact order. This table is §4.
+
+**R-IMG: lineage across layers.** Every cell at layer k has generators at
+layers < k (rule 5). Quantities:
+- the generator is recorded (yes/no);
+- the cell's position vs its generator's position (an R-REP pair across
+  layers);
+- identity is preserved (the same canonical id along the chain).
+
+**R-SYM: symmetry orbit (§8).** For each detected symmetry g: the cell's
+image under g exists, has the same bins, and has residual |g(x) − x'|.
+
+**R-RUN: implementation (learned FV-1).**
+- determinism: the same input in two processes gives byte-identical output;
+- isolation: a sub-computation's value equals its value computed alone;
+- key completeness: a memo entry's key encodes every input its value
+  depends on.
+
+### 3. Quantities and their bins (one binning rule for everything)
+
+| quantity type | bins |
+|---|---|
+| distance (model) | log2 bins in units of tau_in: [0, 2^-20), …, [0.25,0.5), [0.5,1) = AMBIG, [1,2), …, [64,256), ≥ 256 = OUT |
+| distance (uv) | the same rule in units of POINT_TOL and of the chart's tau_in pullback (both reported) |
+| angle | [0,1°) = AMBIG(tangent), [1°,10°), [10°,45°), [45°,90°] |
+| identity equality | equal / unequal / AMBIG (positions within POINT_TOL, ids differ) |
+| count / degree / use | the expected value / each other value seen / OUT |
+| sign σ | +1 / −1 / AMBIG (a normal or tangent too small to decide) |
+| D4 element | 8 elements / AMBIG / OUT |
+| grade | C / S{eta} / F |
+
+### 4. Size, and how it is produced
+
+The table is (entity types ≈ 15) × (applicable relations ≈ 3 to 5) ×
+(representation pairs ≈ 1 to 6): about 150 measured fields, each a
+histogram over a row's cells. It is produced by ONE exporter per pipeline
+version (GM-4's dump; `schema gm4/1` is its first slice) plus binning
+scripts. A new question that falls inside the table is a script, not a
+packet. A question outside it is a missing entity, representation or
+relation: add it here first (rule 1).
+
+**What it would have caught.** P1: R-REP F (trim–surface), at L0. The slit
+end: R-REP E (curve–chord) and seed (identity_f vs identity_g). The 356 cap
+gaps: R-REP E (side_f–side_g). The fold bug: R-RUN isolation. All four are
+(entity, relation) cells of this table. None of them needed a theory we did
+not have; they needed the cross product to be written down.
+
 ## 10b. The atlas and the correctness infrastructure
 
 - **Lemma coverage is a matrix.** For each cell × stage, the entry is
