@@ -296,31 +296,6 @@ fn the_real_mono_leaves_have_measurable_corner_and_side_gaps() {
             "G-8 side_gap: {name} edges={} max_gap={:.6e} over_tau={} histogram={:?}",
             census.edges, census.max_gap, census.over_tau, census.histogram
         );
-        let mut band_band = 0usize;
-        let mut band_cap = 0usize;
-        let mut cap_cap = 0usize;
-        let mut band_band_max = 0.0f64; // H-3
-        for sample in &census.samples {
-            let left = leaf.boundary().faces()[sample.face].loop_().len();
-            let right = leaf.boundary().faces()[sample.other_face].loop_().len();
-            let is_band_band = left == 4 && right == 4;
-            if is_band_band {
-                band_band_max = band_band_max.max(sample.gap);
-            }
-            let over_tau_here = sample.gap > 0.1; // H-3
-            if over_tau_here {
-                if is_band_band {
-                    band_band += 1;
-                } else if left == 3 && right == 3 {
-                    cap_cap += 1;
-                } else {
-                    band_cap += 1;
-                }
-            }
-        }
-        eprintln!(
-            "G-8 side_gap_class: {name} over_tau band_band={band_band} band_cap={band_cap} cap_cap={cap_cap} band_band_max={band_band_max:.6e}"
-        );
         for sample in census
             .samples
             .iter()
