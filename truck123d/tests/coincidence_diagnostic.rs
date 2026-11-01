@@ -50,30 +50,18 @@
 //! the crate's module tree directly with `#[path]` (the LP-ADM-1A / 2G
 //! precedent); no source or vendor file is modified.
 
-#[path = "../src/atlas/mod.rs"]
-mod atlas;
-#[path = "../src/bd_bridge.rs"]
-mod bd_bridge;
-#[path = "../src/bo020_shim.rs"]
-mod bo020_shim;
-#[path = "../src/csg/mod.rs"]
-mod csg;
-#[path = "../src/exceptions.rs"]
-mod exceptions;
-#[path = "../src/facade.rs"]
-mod facade;
-#[path = "../src/gil.rs"]
-mod gil;
-#[path = "../src/glb_emit.rs"]
-mod glb_emit;
-#[path = "../src/realize/leaf/mod.rs"]
-mod leaf;
-#[path = "../src/marshal.rs"]
-mod marshal;
-#[path = "../src/python.rs"]
-mod python;
-#[path = "../src/stitch.rs"]
-mod stitch;
+use truck123d::test_internals::atlas;
+use truck123d::test_internals::bd_bridge;
+use truck123d::test_internals::bo020_shim;
+use truck123d::test_internals::csg;
+use truck123d::test_internals::exceptions;
+use truck123d::test_internals::facade;
+use truck123d::test_internals::gil;
+use truck123d::test_internals::glb_emit;
+use truck123d::test_internals::leaf;
+use truck123d::test_internals::marshal;
+use truck123d::test_internals::python;
+use truck123d::test_internals::stitch;
 
 // RZ-73: the landed Stage-A1 oracle (`PairExclusionSystem`) is `pub(crate)`
 // inside `truck-shapeops`. Compiling just that one vendor module inside this

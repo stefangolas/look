@@ -26,22 +26,14 @@
     unused_parens
 )]
 
-#[path = "../src/atlas/mod.rs"]
-mod atlas;
-#[path = "../src/bd_bridge.rs"]
-mod bd_bridge;
-#[path = "../src/exceptions.rs"]
-mod exceptions;
-#[path = "../src/facade.rs"]
-mod facade;
-#[path = "../src/gil.rs"]
-mod gil;
-#[path = "../src/glb_emit.rs"]
-mod glb_emit;
-#[path = "../src/marshal.rs"]
-mod marshal;
-#[path = "../src/python.rs"]
-mod python;
+use truck123d::test_internals::atlas;
+use truck123d::test_internals::bd_bridge;
+use truck123d::test_internals::exceptions;
+use truck123d::test_internals::facade;
+use truck123d::test_internals::gil;
+use truck123d::test_internals::glb_emit;
+use truck123d::test_internals::marshal;
+use truck123d::test_internals::python;
 
 // The real lib.rs's root re-exports that bd_bridge's `crate::` paths expect.
 pub use exceptions::{Refused, TruckError, Unresolved};

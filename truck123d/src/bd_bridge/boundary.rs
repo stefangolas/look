@@ -872,7 +872,7 @@ pub(crate) fn spline_loft_mesh(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Tria
 
 /// The extracted patch shape: the landed tensor-Bernstein patch row the
 /// certified solver consumes (the theory statement's `P_i`).
-pub(crate) type Patch = crate::python::binding::VolumeRow;
+pub type Patch = crate::python::binding::VolumeRow;
 
 /// BO-030: the local patch 2-cycle of one carrier: the extracted row nets plus
 /// the structural provenance (`BoundaryRowProvenance`) the extractor already
@@ -880,7 +880,7 @@ pub(crate) type Patch = crate::python::binding::VolumeRow;
 /// family and empty for the analytic arms (box, cylinder, lathe) whose rows
 /// carry no shared-edge vocabulary (the stitcher interns those geometrically).
 #[derive(Debug, Clone)]
-pub(crate) struct LocalPatches {
+pub struct LocalPatches {
     /// The extracted row nets.
     pub rows: Vec<Patch>,
     /// The structural provenance, parallel to `rows` when present.
@@ -893,9 +893,7 @@ pub(crate) struct LocalPatches {
 /// loft/member/prism carriers whose sections are planar loops (the exact planar
 /// quad cap, the exact planar fan, or the exact rational rounded-section ruled
 /// loft); everything else refuses typed.
-pub(crate) fn extract_local_patches(
-    solid: &SolidSpec,
-) -> Result<LocalPatches, SweptAdmissionRefusal> {
+pub fn extract_local_patches(solid: &SolidSpec) -> Result<LocalPatches, SweptAdmissionRefusal> {
     match solid {
         SolidSpec::Box {
             length,

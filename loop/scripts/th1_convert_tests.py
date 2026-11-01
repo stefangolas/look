@@ -29,8 +29,20 @@ MOD_RE = re.compile(r"^\s*(pub\s+)?mod\s+(\w+)\s*;\s*$")
 # Files that cannot convert without a test-logic change. They keep their
 # `#[path]` include (H3 false: they consume cfg(test)-only seams).
 SKIP = {
-    "bo061_probe_policy.rs": "uses bd_bridge::with_trace_capture, a #[cfg(test)]-only seam",
+    name: "uses bd_bridge::with_trace_capture, a #[cfg(test)]-only seam"
+    for name in (
+        "bo061_probe_policy.rs",
+        "lp_budget_read1.rs",
+        "lp_depth_lift1.rs",
+        "lp_flux_install_audit1.rs",
+        "lp_sched_timers1.rs",
+        "lp_tubeshell_read1.rs",
+    )
 }
+SKIP["lp_cert_fixture1.rs"] = (
+    "uses characteristic::cert_fixture_artifacts and tangent_tube::point_cofactor_minors, "
+    "both #[cfg(test)]-only fixture seams"
+)
 
 
 def normalize_refusal(text: str) -> tuple[str, bool]:
