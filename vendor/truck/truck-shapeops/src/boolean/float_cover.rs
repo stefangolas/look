@@ -3630,6 +3630,19 @@ pub fn slit_chains(
     chains
 }
 
+/// One DCEL edge incident to a [`SlitDcelVertex`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlitDcelEdge {
+    /// The tail vertex index.
+    pub from: usize,
+    /// The head vertex index.
+    pub to: usize,
+    /// The owning arc, when the edge is a projected trace piece.
+    pub arc: Option<usize>,
+    /// The segment index inside the arc (`usize::MAX` for a boundary bridge).
+    pub segment: usize,
+}
+
 /// One DCEL vertex of one crossed face, as the GM-3B whole-cut census sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlitDcelVertex {
@@ -3637,6 +3650,8 @@ pub struct SlitDcelVertex {
     pub leaf: usize,
     /// The owning authored face.
     pub face: u32,
+    /// The DCEL vertex index.
+    pub index: usize,
     /// The canonical cross-operand identity.
     pub id: u64,
     /// The face parameter.
@@ -3649,6 +3664,8 @@ pub struct SlitDcelVertex {
     pub arc_incident: bool,
     /// Whether the vertex is an endpoint of a traced arc polyline.
     pub arc_end: bool,
+    /// The incident DCEL edges, in assembly order.
+    pub incident: Vec<SlitDcelEdge>,
 }
 
 /// Read-only: every DCEL vertex of every crossed face, with its arrangement
@@ -3732,24 +3749,37 @@ pub fn slit_dcel_vertices(
                 bits_to_vertex.entry(bits3(point)).or_insert(index);
             }
         }
-        let authored: BTreeMap<[u64; 3], u64> = leaf_solid
-            .boundary()
-            .vertices()
-            .iter()
-            .enumerate()
-            .fold(BTreeMap::new(), |mut map, (index, point)| {
-                map.entry(bits3(*point)).or_insert(index as u64);
-                map
-            });
+        let authored: BTreeMap<[u64; 3], u64> =
+            leaf_solid.boundary().vertices().iter().enumerate().fold(
+                BTreeMap::new(),
+                |mut map, (index, point)| {
+                    map.entry(bits3(*point)).or_insert(index as u64);
+                    map
+                },
+            );
 
         let mut degree = vec![0usize; certificate.dcel.vertices.len()];
         let mut arc_incident = vec![false; certificate.dcel.vertices.len()];
+        let mut incident: Vec<Vec<SlitDcelEdge>> =
+            vec![Vec::new(); certificate.dcel.vertices.len()];
         for edge in &certificate.dcel.edges {
+            let record = SlitDcelEdge {
+                from: edge.from,
+                to: edge.to,
+                arc: edge.arc,
+                segment: edge.segment,
+            };
             if let Some(slot) = degree.get_mut(edge.from) {
                 *slot += 1;
             }
             if let Some(slot) = degree.get_mut(edge.to) {
                 *slot += 1;
+            }
+            if let Some(slot) = incident.get_mut(edge.from) {
+                slot.push(record.clone());
+            }
+            if let Some(slot) = incident.get_mut(edge.to) {
+                slot.push(record);
             }
             if edge.arc.is_some() {
                 if let Some(slot) = arc_incident.get_mut(edge.from) {
@@ -3776,7 +3806,7 @@ pub fn slit_dcel_vertices(
             let Ok(point) = patch.eval(uv[0], uv[1]) else {
                 continue;
             };
-            let model = [point.x, point.y, point.z];
+            let model = point;
             if !model.iter().all(|value| value.is_finite()) {
                 continue;
             }
@@ -3792,23 +3822,32 @@ pub fn slit_dcel_vertices(
             out.push(SlitDcelVertex {
                 leaf,
                 face,
+                index,
                 id,
                 uv: *uv,
                 model: canonical_model,
                 degree: degree.get(index).copied().unwrap_or(0),
                 arc_incident: arc_incident.get(index).copied().unwrap_or(false),
                 arc_end: arc_ends.contains(&index),
+                incident: incident.get(index).cloned().unwrap_or_default(),
             });
         }
     }
     out.sort_by(|left, right| {
-        (left.leaf, left.face, left.id, left.uv[0].to_bits(), left.uv[1].to_bits()).cmp(&(
-            right.leaf,
-            right.face,
-            right.id,
-            right.uv[0].to_bits(),
-            right.uv[1].to_bits(),
-        ))
+        (
+            left.leaf,
+            left.face,
+            left.id,
+            left.uv[0].to_bits(),
+            left.uv[1].to_bits(),
+        )
+            .cmp(&(
+                right.leaf,
+                right.face,
+                right.id,
+                right.uv[0].to_bits(),
+                right.uv[1].to_bits(),
+            ))
     });
     out
 }

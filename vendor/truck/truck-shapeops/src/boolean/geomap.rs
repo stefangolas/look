@@ -23,8 +23,8 @@ use truck_geometry::prelude::{
 
 use super::contact::{nary_contact, upgrade_contacts};
 use super::float_cover::{
-    face_surface, face_trim, in_trim_polygon, slit_chains, slit_dcel_vertices, SlitChainObservation,
-    SlitDcelVertex,
+    face_surface, face_trim, in_trim_polygon, slit_chains, slit_dcel_vertices,
+    SlitChainObservation, SlitDcelVertex,
 };
 use super::float_march::{march_intersection, MarchStop};
 use super::float_trace::{trace_operands, TraceArc, TraceOutcome};
@@ -3722,6 +3722,7 @@ struct FaceChart {
     loop_uv: Vec<[f64; 2]>,
     loop_vertices: Vec<usize>,
     loop_points: Vec<Point>,
+    surface_corners: Vec<[f64; 2]>,
     surface: NurbsSurface<Vector4>,
     chart_relation: String,
     chart_residual: f64,
@@ -3751,6 +3752,7 @@ fn face_chart(leaves: &[LeafSolid], key: (usize, u32)) -> Option<FaceChart> {
         loop_uv,
         loop_vertices,
         loop_points,
+        surface_corners: targets,
         surface,
         chart_relation,
         chart_residual,
@@ -3787,8 +3789,64 @@ fn nearest_side_model(chart: &FaceChart, model: Point) -> Option<(usize, f64)> {
     best
 }
 
+/// The four sides of the surface parameter square, in the order
+/// `(0,0)-(1,0)`, `(1,0)-(1,1)`, `(1,1)-(0,1)`, `(0,1)-(0,0)`.
+const SURFACE_SIDES: [([f64; 2], [f64; 2]); 4] = [
+    ([0.0, 0.0], [1.0, 0.0]),
+    ([1.0, 0.0], [1.0, 1.0]),
+    ([1.0, 1.0], [0.0, 1.0]),
+    ([0.0, 1.0], [0.0, 0.0]),
+];
+
+fn nearest_surface_side(uv: [f64; 2]) -> (usize, f64) {
+    let mut best = (0usize, f64::INFINITY);
+    for (index, (a, b)) in SURFACE_SIDES.iter().enumerate() {
+        let gap = point_segment_distance_2d(*a, *b, uv);
+        if gap < best.1 {
+            best = (index, gap);
+        }
+    }
+    best
+}
+
+fn same_uv(a: [f64; 2], b: [f64; 2]) -> bool {
+    const UV_EPS: f64 = 1.0e-12;
+    (a[0] - b[0]).abs() <= UV_EPS && (a[1] - b[1]).abs() <= UV_EPS
+}
+
+/// The surface side that carries this authored loop side, under the face's
+/// recorded D4 corner relation. `None` when the corner targets do not form a
+/// side of the surface square.
+fn surface_side_for_loop_side(chart: &FaceChart, loop_side: usize) -> Option<usize> {
+    let count = chart.surface_corners.len();
+    let from = *chart.surface_corners.get(loop_side)?;
+    let to = *chart.surface_corners.get((loop_side + 1) % count)?;
+    for (index, (a, b)) in SURFACE_SIDES.iter().enumerate() {
+        if (same_uv(from, *a) && same_uv(to, *b)) || (same_uv(from, *b) && same_uv(to, *a)) {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// The authored loop side that trims a surface side, under the recorded D4
+/// corner relation.
+fn loop_side_for_surface_side(chart: &FaceChart, surface_side: usize) -> Option<usize> {
+    let (a, b) = *SURFACE_SIDES.get(surface_side)?;
+    let count = chart.loop_uv.len();
+    for loop_side in 0..count {
+        let from = *chart.surface_corners.get(loop_side)?;
+        let to = *chart.surface_corners.get((loop_side + 1) % count)?;
+        if (same_uv(from, a) && same_uv(to, b)) || (same_uv(from, b) && same_uv(to, a)) {
+            return Some(loop_side);
+        }
+    }
+    None
+}
+
 struct SideImage {
-    side: usize,
+    surface_side: usize,
+    loop_side: usize,
     uv_lo: [f64; 2],
     uv_hi: [f64; 2],
     edge_lo: usize,
@@ -3796,24 +3854,38 @@ struct SideImage {
     parametric_gap: f64,
     geometric_gap: f64,
     bin: &'static str,
+    raw_uv_lo: [f64; 2],
+    raw_uv_hi: [f64; 2],
+    raw_parametric_gap: f64,
+    raw_geometric_gap: f64,
+    raw_bin: &'static str,
 }
 
-fn side_image(chart: &FaceChart, side: usize, tau_in: f64) -> Option<SideImage> {
+fn side_image(chart: &FaceChart, loop_side: usize, tau_in: f64) -> Option<SideImage> {
     let count = chart.loop_uv.len();
-    if side >= count {
+    if loop_side >= count {
         return None;
     }
-    let uv_lo = *chart.loop_uv.get(side)?;
-    let uv_hi = *chart.loop_uv.get((side + 1) % count)?;
-    let edge_lo = *chart.loop_vertices.get(side)?;
-    let edge_hi = *chart.loop_vertices.get((side + 1) % count)?;
-    let a = *chart.loop_points.get(side)?;
-    let b = *chart.loop_points.get((side + 1) % count)?;
+    let surface_side = surface_side_for_loop_side(chart, loop_side)?;
+    let uv_lo = *chart.surface_corners.get(loop_side)?;
+    let uv_hi = *chart.surface_corners.get((loop_side + 1) % count)?;
+    let edge_lo = *chart.loop_vertices.get(loop_side)?;
+    let edge_hi = *chart.loop_vertices.get((loop_side + 1) % count)?;
+    let a = *chart.loop_points.get(loop_side)?;
+    let b = *chart.loop_points.get((loop_side + 1) % count)?;
     let side_points = side_samples(&chart.surface, uv_lo, uv_hi)?;
     let edge_points = edge_samples(a, b, false, [0.0, 0.0, 0.0]);
     let (parametric_gap, geometric_gap) = gaps_from_samples(&side_points, &edge_points)?;
+
+    let raw_uv_lo = *chart.loop_uv.get(loop_side)?;
+    let raw_uv_hi = *chart.loop_uv.get((loop_side + 1) % count)?;
+    let raw_side_points = side_samples(&chart.surface, raw_uv_lo, raw_uv_hi)?;
+    let (raw_parametric_gap, raw_geometric_gap) =
+        gaps_from_samples(&raw_side_points, &edge_points)?;
+
     Some(SideImage {
-        side,
+        surface_side,
+        loop_side,
         uv_lo,
         uv_hi,
         edge_lo,
@@ -3821,12 +3893,18 @@ fn side_image(chart: &FaceChart, side: usize, tau_in: f64) -> Option<SideImage> 
         parametric_gap,
         geometric_gap,
         bin: classify_e(parametric_gap, geometric_gap, tau_in),
+        raw_uv_lo,
+        raw_uv_hi,
+        raw_parametric_gap,
+        raw_geometric_gap,
+        raw_bin: classify_e(raw_parametric_gap, raw_geometric_gap, tau_in),
     })
 }
 
 fn side_image_json(image: &SideImage, tau_in: f64) -> Json {
     json!({
-        "side": image.side,
+        "surface_side": image.surface_side,
+        "loop_side": image.loop_side,
         "uv_lo": image.uv_lo,
         "uv_hi": image.uv_hi,
         "edge_lo": image.edge_lo,
@@ -3836,13 +3914,22 @@ fn side_image_json(image: &SideImage, tau_in: f64) -> Json {
         "parametric_gap_tau": image.parametric_gap / tau_in,
         "geometric_gap_tau": image.geometric_gap / tau_in,
         "bin": image.bin,
+        "raw_uv_lo": image.raw_uv_lo,
+        "raw_uv_hi": image.raw_uv_hi,
+        "raw_parametric_gap": image.raw_parametric_gap,
+        "raw_geometric_gap": image.raw_geometric_gap,
+        "raw_bin": image.raw_bin,
     })
 }
 
 fn l1_face_json(chart: &FaceChart, tau_in: f64) -> Json {
-    let sides: Vec<Json> = (0..chart.loop_uv.len())
-        .filter_map(|side| side_image(chart, side, tau_in))
-        .map(|image| side_image_json(&image, tau_in))
+    let mut images: Vec<SideImage> = (0..chart.loop_uv.len())
+        .filter_map(|loop_side| side_image(chart, loop_side, tau_in))
+        .collect();
+    images.sort_by_key(|image| image.surface_side);
+    let sides: Vec<Json> = images
+        .iter()
+        .map(|image| side_image_json(image, tau_in))
         .collect();
     json!({
         "leaf": chart.leaf,
@@ -3915,13 +4002,8 @@ fn edge_images_json(
     })
 }
 
-fn l1_section_gm3b(
-    leaves: &[LeafSolid],
-    rows: &[SlitChainCensus],
-    tau_in: f64,
-) -> Json {
-    let mut faces: Vec<(usize, u32)> =
-        rows.iter().map(|row| (row.leaf, row.face)).collect();
+fn l1_section_gm3b(leaves: &[LeafSolid], rows: &[SlitChainCensus], tau_in: f64) -> Json {
+    let mut faces: Vec<(usize, u32)> = rows.iter().map(|row| (row.leaf, row.face)).collect();
     faces.sort_unstable();
     faces.dedup();
     let face_items: Vec<Json> = faces
@@ -3985,7 +4067,11 @@ fn dcel_vertex_for<'a>(
             nearest = Some((vertex, gap));
         }
     }
-    exact.or_else(|| nearest.filter(|(_, gap)| *gap <= POINT_TOL).map(|(vertex, _)| vertex))
+    exact.or_else(|| {
+        nearest
+            .filter(|(_, gap)| *gap <= POINT_TOL)
+            .map(|(vertex, _)| vertex)
+    })
 }
 
 fn classify_v(
@@ -4003,7 +4089,7 @@ fn classify_v(
             }
         }
         Some(value) if value >= 3 => {
-            if on_uv {
+            if on_uv || nearest_model.is_some_and(|gap| gap <= tau_in) {
                 "on_trim"
             } else {
                 "V-OUT"
@@ -4017,8 +4103,11 @@ struct EndImage {
     e: &'static str,
     e3: String,
     v: &'static str,
+    v_boundary_inclusive: &'static str,
     degree: Option<usize>,
-    side: Option<usize>,
+    arc_degree: Option<usize>,
+    surface_side: Option<usize>,
+    loop_side: Option<usize>,
     side_distance_uv: Option<f64>,
     side_distance_model: Option<f64>,
     nearest_uv: Option<(usize, f64)>,
@@ -4026,6 +4115,18 @@ struct EndImage {
     id_in_trim: bool,
     parametric_gap: Option<f64>,
     geometric_gap: Option<f64>,
+    raw_parametric_gap: Option<f64>,
+    raw_geometric_gap: Option<f64>,
+    raw_bin: Option<&'static str>,
+    matched_id: Option<u64>,
+    matched_index: Option<usize>,
+    matched_uv: Option<[f64; 2]>,
+    matched_model: Option<Point>,
+    arc_incident: Option<bool>,
+    arc_end: Option<bool>,
+    incident_arcs: Option<usize>,
+    incident_boundaries: Option<usize>,
+    incident_edges: Vec<Json>,
 }
 
 fn end_image(
@@ -4042,8 +4143,12 @@ fn end_image(
     let nearest_model = chart
         .as_ref()
         .and_then(|chart| nearest_side_model(chart, model));
-    let image = match (&chart, nearest_uv) {
-        (Some(chart), Some((side, _))) => side_image(chart, side, tau_in),
+    let (surface_side, _) = nearest_surface_side(uv);
+    let loop_side = chart
+        .as_ref()
+        .and_then(|chart| loop_side_for_surface_side(chart, surface_side));
+    let image = match (&chart, loop_side) {
+        (Some(chart), Some(loop_side)) => side_image(chart, loop_side, tau_in),
         _ => None,
     };
     let e = image.as_ref().map_or("E-OUT", |image| image.bin);
@@ -4061,12 +4166,45 @@ fn end_image(
         .get(key.0)
         .and_then(|leaf| leaf.boundary().faces().get(key.1 as usize))
         .is_some_and(|face| face.loop_().iter().any(|vertex| *vertex as u64 == id));
+    let incident_arcs = vertex.map(|vertex| {
+        vertex
+            .incident
+            .iter()
+            .filter(|edge| edge.arc.is_some())
+            .count()
+    });
+    let incident_boundaries = vertex.map(|vertex| {
+        vertex
+            .incident
+            .iter()
+            .filter(|edge| edge.arc.is_none())
+            .count()
+    });
+    let incident_edges = vertex
+        .map(|vertex| {
+            vertex
+                .incident
+                .iter()
+                .map(|edge| {
+                    json!({
+                        "from": edge.from,
+                        "to": edge.to,
+                        "arc": edge.arc,
+                        "segment": edge.segment,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     EndImage {
         e,
         e3,
-        v: classify_v(degree, side_distance_model, on_uv, tau_in),
+        v: classify_v(incident_arcs, side_distance_model, on_uv, tau_in),
+        v_boundary_inclusive: classify_v(degree, side_distance_model, on_uv, tau_in),
         degree,
-        side: nearest_uv.map(|(side, _)| side),
+        arc_degree: incident_arcs,
+        surface_side: Some(surface_side),
+        loop_side,
         side_distance_uv,
         side_distance_model,
         nearest_uv,
@@ -4074,6 +4212,18 @@ fn end_image(
         id_in_trim,
         parametric_gap: image.as_ref().map(|image| image.parametric_gap),
         geometric_gap: image.as_ref().map(|image| image.geometric_gap),
+        raw_parametric_gap: image.as_ref().map(|image| image.raw_parametric_gap),
+        raw_geometric_gap: image.as_ref().map(|image| image.raw_geometric_gap),
+        raw_bin: image.as_ref().map(|image| image.raw_bin),
+        matched_id: vertex.map(|vertex| vertex.id),
+        matched_index: vertex.map(|vertex| vertex.index),
+        matched_uv: vertex.map(|vertex| vertex.uv),
+        matched_model: vertex.map(|vertex| vertex.model),
+        arc_incident: vertex.map(|vertex| vertex.arc_incident),
+        arc_end: vertex.map(|vertex| vertex.arc_end),
+        incident_arcs,
+        incident_boundaries,
+        incident_edges,
     }
 }
 
@@ -4083,8 +4233,16 @@ fn end_image_json(image: &EndImage, tau_in: f64) -> Json {
         "E3": image.e3.clone(),
         "V": image.v,
         "triple": format!("{}|{}|{}", image.e, image.e3, image.v),
+        "V_boundary_inclusive": image.v_boundary_inclusive,
+        "triple_boundary_inclusive": format!(
+            "{}|{}|{}",
+            image.e, image.e3, image.v_boundary_inclusive
+        ),
         "degree": image.degree,
-        "side": image.side,
+        "dcel_degree": image.degree,
+        "arc_degree": image.arc_degree,
+        "surface_side": image.surface_side,
+        "loop_side": image.loop_side,
         "side_distance_uv": image.side_distance_uv,
         "side_distance_model": image.side_distance_model,
         "nearest_uv_side": image.nearest_uv.map(|(side, _)| side),
@@ -4096,6 +4254,18 @@ fn end_image_json(image: &EndImage, tau_in: f64) -> Json {
         "geometric_gap": image.geometric_gap,
         "parametric_gap_tau": image.parametric_gap.map(|gap| gap / tau_in),
         "geometric_gap_tau": image.geometric_gap.map(|gap| gap / tau_in),
+        "raw_parametric_gap": image.raw_parametric_gap,
+        "raw_geometric_gap": image.raw_geometric_gap,
+        "raw_bin": image.raw_bin,
+        "matched_id": image.matched_id,
+        "matched_index": image.matched_index,
+        "matched_uv": image.matched_uv,
+        "matched_model": image.matched_model,
+        "arc_incident": image.arc_incident,
+        "arc_end": image.arc_end,
+        "incident_arc_edges": image.incident_arcs,
+        "incident_boundary_edges": image.incident_boundaries,
+        "incident_edges": image.incident_edges.clone(),
     })
 }
 
@@ -4108,9 +4278,7 @@ fn l2_section_gm3b(
     let mut triples: Vec<Json> = Vec::new();
     for row in rows {
         for (slot, end) in row.ends.iter().enumerate() {
-            let on_uv = end
-                .side_distance_uv
-                .is_some_and(|gap| gap <= POINT_TOL);
+            let on_uv = end.side_distance_uv.is_some_and(|gap| gap <= POINT_TOL);
             if !on_uv {
                 continue;
             }
@@ -4144,9 +4312,10 @@ fn l2_section_gm3b(
             }));
         }
     }
+    let count = triples.len();
     json!({
         "triples": triples,
-        "count": triples.len(),
+        "count": count,
     })
 }
 
@@ -4165,22 +4334,25 @@ fn tau_bin(units: f64) -> String {
     ">=256.00".to_string()
 }
 
-fn l3_section_gm3b(
-    leaves: &[LeafSolid],
-    dcel: &[SlitDcelVertex],
-    tau_in: f64,
-) -> Json {
+fn l3_section_gm3b(leaves: &[LeafSolid], dcel: &[SlitDcelVertex], tau_in: f64) -> Json {
     let mut triples: Vec<Json> = Vec::new();
     let mut histogram: BTreeMap<String, usize> = BTreeMap::new();
+    let mut histogram_boundary_inclusive: BTreeMap<String, usize> = BTreeMap::new();
     let mut parametric_histogram: BTreeMap<String, usize> = BTreeMap::new();
     let mut geometric_histogram: BTreeMap<String, usize> = BTreeMap::new();
+    let mut arc_degree_histogram: BTreeMap<String, usize> = BTreeMap::new();
     let mut bad_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
+    let mut e2_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
+    let mut e3_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
+    let mut free_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
     let mut chosen: BTreeMap<(usize, u32, u64), &SlitDcelVertex> = BTreeMap::new();
     for vertex in dcel {
         if !vertex.arc_end {
             continue;
         }
-        chosen.entry((vertex.leaf, vertex.face, vertex.id)).or_insert(vertex);
+        chosen
+            .entry((vertex.leaf, vertex.face, vertex.id))
+            .or_insert(vertex);
     }
     for vertex in chosen.values() {
         let Some(chart) = face_chart(leaves, (vertex.leaf, vertex.face)) else {
@@ -4202,12 +4374,37 @@ fn l3_section_gm3b(
             tau_in,
         );
         let _ = side;
-        *histogram.entry(format!("{}|{}|{}", image.e, image.e3, image.v)).or_insert(0) += 1;
+        *histogram
+            .entry(format!("{}|{}|{}", image.e, image.e3, image.v))
+            .or_insert(0) += 1;
+        *histogram_boundary_inclusive
+            .entry(format!(
+                "{}|{}|{}",
+                image.e, image.e3, image.v_boundary_inclusive
+            ))
+            .or_insert(0) += 1;
         if let Some(gap) = image.parametric_gap {
-            *parametric_histogram.entry(tau_bin(gap / tau_in)).or_insert(0) += 1;
+            *parametric_histogram
+                .entry(tau_bin(gap / tau_in))
+                .or_insert(0) += 1;
         }
         if let Some(gap) = image.geometric_gap {
-            *geometric_histogram.entry(tau_bin(gap / tau_in)).or_insert(0) += 1;
+            *geometric_histogram
+                .entry(tau_bin(gap / tau_in))
+                .or_insert(0) += 1;
+        }
+        let arc_degree = image.arc_degree;
+        *arc_degree_histogram
+            .entry(arc_degree.map_or("none".to_string(), |value| value.to_string()))
+            .or_insert(0) += 1;
+        if image.e == "E2" {
+            e2_faces.insert((vertex.leaf, vertex.face));
+        }
+        if image.e3 != "id" {
+            e3_faces.insert((vertex.leaf, vertex.face));
+        }
+        if image.v == "free" {
+            free_faces.insert((vertex.leaf, vertex.face));
         }
         if image.e == "E2" || image.e3 != "id" || image.v == "free" {
             bad_faces.insert((vertex.leaf, vertex.face));
@@ -4221,15 +4418,23 @@ fn l3_section_gm3b(
             "image": end_image_json(&image, tau_in),
         }));
     }
+    let face_list = |faces: &BTreeSet<(usize, u32)>| {
+        faces
+            .iter()
+            .map(|(leaf, face)| json!({"leaf": *leaf, "face": *face}))
+            .collect::<Vec<Json>>()
+    };
     json!({
         "count": triples.len(),
         "histogram": histogram,
+        "histogram_boundary_inclusive": histogram_boundary_inclusive,
+        "arc_degree_histogram": arc_degree_histogram,
         "parametric_gap_tau_histogram": parametric_histogram,
         "geometric_gap_tau_histogram": geometric_histogram,
-        "faces_with_E2_E3_or_free": bad_faces.iter().map(|(leaf, face)| json!({
-            "leaf": *leaf,
-            "face": *face,
-        })).collect::<Vec<Json>>(),
+        "faces_with_E2": face_list(&e2_faces),
+        "faces_with_E3": face_list(&e3_faces),
+        "faces_with_free": face_list(&free_faces),
+        "faces_with_E2_E3_or_free": face_list(&bad_faces),
         "triples": triples,
     })
 }
@@ -4278,7 +4483,7 @@ fn l4_controls(tau_in: f64) -> (Json, bool) {
         }));
     };
 
-    let (parametric, geometric) = measure(false, [0.0, 0.0]).unwrap_or((f64::NAN, f64::NAN));
+    let (parametric, geometric) = measure(false, [0.0, 0.0, 0.0]).unwrap_or((f64::NAN, f64::NAN));
     let actual = classify_e(parametric, geometric, tau_in);
     push(
         "E0",
@@ -4293,7 +4498,7 @@ fn l4_controls(tau_in: f64) -> (Json, bool) {
         Json::Null,
     );
 
-    let (parametric, geometric) = measure(true, [0.0, 0.0]).unwrap_or((f64::NAN, f64::NAN));
+    let (parametric, geometric) = measure(true, [0.0, 0.0, 0.0]).unwrap_or((f64::NAN, f64::NAN));
     let actual = classify_e(parametric, geometric, tau_in);
     push(
         "E1",
@@ -4323,12 +4528,7 @@ fn l4_controls(tau_in: f64) -> (Json, bool) {
         Json::Null,
     );
 
-    let transposed_loop = [
-        [0.0, 0.0],
-        [0.0, 1.0],
-        [1.0, 1.0],
-        [1.0, 0.0],
-    ];
+    let transposed_loop = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
     let chart = classify_chart_pairs(&transposed_loop, &canonical_loop);
     let (relation, residual, ambiguous) = chart
         .as_ref()
@@ -4372,7 +4572,10 @@ pub fn gm3b_measure(leaves: &[LeafSolid], _raw_leaves: &[LeafSolid]) -> Result<S
     map.insert("packet".to_string(), json!("GM-3B"));
     map.insert("tau_in".to_string(), json!(tau_in));
     map.insert("L1".to_string(), l1_section_gm3b(leaves, &rows, tau_in));
-    map.insert("L2".to_string(), l2_section_gm3b(leaves, &rows, &dcel, tau_in));
+    map.insert(
+        "L2".to_string(),
+        l2_section_gm3b(leaves, &rows, &dcel, tau_in),
+    );
     map.insert("L3".to_string(), l3_section_gm3b(leaves, &dcel, tau_in));
     map.insert("L4".to_string(), l4);
     map.insert("controls_pass".to_string(), json!(controls_pass));
