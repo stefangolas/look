@@ -29,14 +29,11 @@
 //! (d) `cut_regions_are_deterministic_across_repeated_runs` — the
 //!     decomposition is deterministic across repeated runs.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/margin.rs"]
-pub mod atlas_margin;
+pub use truck123d::test_internals::margin as atlas_margin;
 
-#[path = "../src/atlas/arrangement.rs"]
-pub mod atlas_arrangement;
+pub use truck123d::test_internals::arrangement as atlas_arrangement;
 
 mod atlas {
     pub use crate::atlas_arrangement as arrangement;

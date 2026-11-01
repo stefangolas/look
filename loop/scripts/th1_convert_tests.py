@@ -39,6 +39,18 @@ SKIP = {
         "lp_tubeshell_read1.rs",
     )
 }
+SKIP["lp_w4_radius_select.rs"] = (
+    "uses characteristic::interior_critical_seeds_unselected, a #[cfg(test)]-only hook"
+)
+SKIP["lp_trace_exit2.rs"] = (
+    "uses tangent_tube::continue_trace_leaf_legacy, a #[cfg(test)]-only hook"
+)
+SKIP["lp_trace_exit3.rs"] = (
+    "uses tangent_tube::continue_trace_leaf_legacy, a #[cfg(test)]-only hook"
+)
+SKIP["lp_trace_exit4.rs"] = (
+    "uses tangent_tube::continue_trace_leaf_from_proposal, a #[cfg(test)]-only hook"
+)
 SKIP["lp_e4net_deg1.rs"] = (
     "uses bd_bridge::capture_end_of_run_summaries, a #[cfg(test)]-only seam"
 )

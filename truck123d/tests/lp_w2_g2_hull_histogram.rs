@@ -32,8 +32,7 @@
     clippy::too_many_arguments
 )]
 
-#[path = "../src/atlas/hull_gate.rs"]
-pub mod atlas_hull_gate;
+pub use truck123d::test_internals::hull_gate as atlas_hull_gate;
 
 use atlas_hull_gate::{
     HULL_SEP_MAX_DEPTH, HullControlNet, HullControlPair, HullSeparationCensus,

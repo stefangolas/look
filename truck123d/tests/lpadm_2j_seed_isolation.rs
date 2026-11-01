@@ -26,32 +26,23 @@
 //! (e) `seed_isolation_is_deterministic_across_repeated_runs` — identical input
 //!     gives identical isolation traces, seeds, census, and fingerprints.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/margin.rs"]
-pub mod atlas_margin;
+pub use truck123d::test_internals::margin as atlas_margin;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod atlas_chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion as atlas_chart_inclusion;
 
-#[path = "../src/atlas/chart_exclusion.rs"]
-pub mod atlas_chart_exclusion;
+pub use truck123d::test_internals::chart_exclusion as atlas_chart_exclusion;
 
-#[path = "../src/atlas/cover.rs"]
-pub mod atlas_cover;
+pub use truck123d::test_internals::cover as atlas_cover;
 
-#[path = "../src/atlas/coverage.rs"]
-pub mod atlas_coverage;
+pub use truck123d::test_internals::coverage as atlas_coverage;
 
-#[path = "../src/atlas/arrangement.rs"]
-pub mod atlas_arrangement;
+pub use truck123d::test_internals::arrangement as atlas_arrangement;
 
-#[path = "../src/atlas/trace_march.rs"]
-pub mod atlas_trace_march;
+pub use truck123d::test_internals::trace_march as atlas_trace_march;
 
-#[path = "../src/atlas/pair_system.rs"]
-pub mod atlas_pair_system;
+pub use truck123d::test_internals::pair_system as atlas_pair_system;
 
 mod atlas {
     pub use crate::atlas_arrangement as arrangement;
