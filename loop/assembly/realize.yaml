@@ -20,7 +20,7 @@ fixture: loop/fixtures/realize/   # planned (RZ-00 leaf fixtures, RZ-12 LOOK_FIX
 
 links:
   - id: R0-normalize
-    caller: truck123d::realize::realize_csg
+    caller: truck123d::realize::realize_tree
     callee: truck123d::csg::normalize::normalize_tree
     seam: "TreeNode -> Csg { Leaf | Op(BoolFn) | Compound }"
     post: "eval(normalize(t), p) == eval_tree(t, p) on sampled p; no Op has an Op child"
@@ -29,7 +29,7 @@ links:
     packet: RZ-20
 
   - id: R1-leaf
-    caller: truck123d::realize::realize_csg
+    caller: truck123d::realize::collect_uninterned
     callee: truck123d::realize::leaf::build_leaf
     seam: "(Recipe, Placement) -> LeafSolid { identity digest, certified LeafBoundary }"
     post: "closed, oriented, Euler char = authored, signed volume > 0, membership agrees with the recipe patches"
@@ -49,7 +49,7 @@ links:
     packet: RZ-30, RZ-40
 
   - id: R3-split
-    caller: truck_shapeops::boolean::nary::realize_nary
+    caller: truck_shapeops::boolean::nary::realize_nary_from_contacts
     callee: truck_shapeops::boolean::nsplit::nary_split
     seam: "([LeafSolid { boundary }], Contacts { face pairs + traces }, IntersectionCover { domain partition: excluded leaves w/ witnesses, regular leaves, face-incidence pairs }) -> Fragments { certified sub-loops, (leaf,face) provenance, 1-cell adjacency }"
     post: "fragments partition each face; every 1-cell used twice with opposite orientation"
@@ -59,7 +59,7 @@ links:
     packet: RZ-30
 
   - id: R4-classify
-    caller: truck_shapeops::boolean::nary::realize_nary
+    caller: truck_shapeops::boolean::nary::realize_nary_from_contacts
     callee: truck_shapeops::boolean::nclassify::nary_classify
     seam: "(Fragments { certified sub-loops, (leaf,face) provenance, 1-cell adjacency }, [LeafSolid { boundary }], IntersectionCover) -> Signatures"
     post: "cycle parity zero; seeds certified; sigma- xor sigma+ = 1_I(F)"
@@ -69,7 +69,7 @@ links:
     packet: RZ-31
 
   - id: R5-select
-    caller: truck_shapeops::boolean::nary::realize_nary
+    caller: truck_shapeops::boolean::nary::realize_nary_from_contacts
     callee: truck_shapeops::boolean::select::nary_select
     seam: "(BoolFn, Fragments, Signatures) -> Selected"
     post: "f(sigma-) != f(sigma+) on every kept fragment, equality on every dropped one"
@@ -79,7 +79,7 @@ links:
     packet: RZ-23
 
   - id: R6-assemble
-    caller: truck_shapeops::boolean::nary::realize_nary
+    caller: truck_shapeops::boolean::nary::realize_nary_from_contacts
     callee: truck_shapeops::boolean::nassemble::nary_assemble
     seam: "(Fragments, Selected) -> Realized { assembled LeafBoundary + face provenance }"
     post: "closed, manifold, oriented; homology gate passes"
@@ -89,7 +89,7 @@ links:
     packet: RZ-31
 
   - id: R7-observe
-    caller: truck123d::realize::realize_csg
+    caller: truck123d::realize::realize_csg_uncached
     callee: truck123d::observe::facts::facts_of_realized
     seam: "&Realized -> Facts { bbox, volume, faces, valid }"
     post: "the row script's own guards (obox, is_valid_shape, _n_faces) answer from Facts"
@@ -99,7 +99,7 @@ links:
     packet: RZ-25
 
   - id: R8-tessellate
-    caller: truck123d::realize::realize_csg
+    caller: truck123d::realize::realize_csg_uncached
     callee: truck123d::observe::mesh::tessellate_realized
     seam: "&Realized -> Mesh"
     post: "every face meshed; watertight edge sharing"
@@ -109,7 +109,7 @@ links:
 
   - id: R9-marshal
     caller: truck123d::python::bd_realize
-    callee: truck123d::realize::realize_csg
+    callee: truck123d::realize::realize_tree
     seam: "Result<Realized|Facts|Mesh, Refusal> -> Python {kernel, client, extensions}"
     post: "unknown payload keys survive the round-trip; Python never writes kernel.*"
     check: check_marshal_roundtrip
