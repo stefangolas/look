@@ -381,6 +381,13 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
 
 ## NEXT (in order)
 
+-1. **Queue after FV-1 (owner 2026-11-01):** GM-4 (dump + atlas table),
+   then **REP-1** (representation registry generated from `@rep`
+   annotations, with a lint in both directions; the assembly map checked
+   in verify in both directions: a stage call missing from the map, or a
+   map symbol missing from the code, rejects), then FCT-1. The map's
+   callers were re-pointed (51b1d3fe; islands 9 -> 0).
+
 0. **2026-11-01 (owner: fix the correctness bug first).** FV-1 READY,
    dispatching to slot 10 when the stale G-8 `cargo check` lease clears
    (held on RAM). Repro + bisection in `loop/packets/FV-1.md`: two
@@ -451,6 +458,14 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   script, the pyo3 binding translation (deferred behind the CG core).
 
 ## PARKED / BOOKED
+
+- **Booked 2026-11-01 (owner: registry + map only for now).** MET-1
+  (metamorphic laws: inclusion-exclusion, operand-order and mirror
+  invariance, two-process determinism), ATL-1 (an atlas-cell generator and
+  a computed coverage matrix), a hypothesis ledger per theorem, certificate
+  re-checking, a generated row scoreboard. Rationale and design:
+  conversation of 2026-11-01. Revisit when the registry/map is live, or
+  when a failure lands outside what they catch.
 
 - engine_cover: R2-contact on spline sheets (C-21/C-22); under §16 likely the
   float path + Snapped coincidence (G-5). track_rod: R2-contact (C-16).
