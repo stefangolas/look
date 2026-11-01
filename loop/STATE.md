@@ -395,7 +395,7 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
    loops in orient_outward and AuthoredK::reverse() without permuting the
    net's loop_uv -> an exact u<->v transpose (corner residual 0). G-8
    authored + linted (loop/packets/G-8.md), BLOCKED until TH-1 lands.
-2. TH-1 (dispatching) -> G-8 (owner order 2026-11-01). verify.py now
+2. TH-1 DONE (merge 6d582380; test compile 41m -> 10m, runs 10,907 -> 2,677, 0 regressions). G-8 next (READY). verify.py now
    runs every test gate and its baseline under `--profile quick` (done
    2026-11-01; profile is in the baseline cache key). Still to do: a
    per-test cap (nextest) and baseline reuse (the merged tree's results as
@@ -455,6 +455,18 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   `packet` field.
 
 ## TRAPS (do not relearn; deduplicated)
+
+- **Incremental caches fill the disk (2026-11-01).** The quick profile is
+  incremental; a full-suite worker build left 17.9 GB in
+  `loop/target-shared/quick/incremental` (one dir per test binary) and
+  4.1 GB in `debug/incremental`. Both are pure cache: delete
+  `loop/target-shared/*/incremental` whenever no worker is live. verify.py
+  already sets CARGO_INCREMENTAL=0. The C: drive is 475 GB at ~99%.
+- **A low-disk worker run produces fake test failures (2026-11-01, TH-1).**
+  At ~3 GB free, nextest hit exec failures (0xc0000142 / 0xc000012d /
+  0xc0000409) and "error writing to output"; 2 tests failed that pass in a
+  clean run. Re-run any surprising failure in a clean environment before
+  attributing it.
 
 - **A packet commit that adds RESULT.json at the repo root gets merged
   with it (2026-11-01, GM-3B).** The next dispatch then sees "1 uncommitted
