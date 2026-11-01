@@ -152,3 +152,19 @@ from the 2 known base failures; `cargo check -p truck-shapeops -p truck123d
 --all-targets` passes; rustfmt clean; RESULT.json with L0–L4, the
 (E, E3, V) triples, H-21..H-23 held/failed, and the outcome row.
 Committed.
+
+## RESUME NOTE (attempt 2, 2026-11-01, orchestrator)
+
+Session 1 wrote ~1,040 lines (geomap.rs +840, float_cover.rs +183,
+realize/mod.rs, the gm3b test). It then hung in a model call for 39 min,
+right after `cargo test --profile quick -p truck123d --test
+g2_mono_cut_graded_cover -- --nocapture` **exited 101 after 28 s** (likely a
+compile error, not a test result). Its work is committed verbatim on
+`wip/GM-3B` (32e9e033).
+
+Your first actions:
+1. `git cherry-pick 981583ff..wip/GM-3B`.
+2. Re-run that g2 command and read the first error. Fix it within
+   write_allow.
+3. Continue from L0 (the identity check), then L4's controls, then L1-L3.
+Do not rewrite the WIP from scratch.
