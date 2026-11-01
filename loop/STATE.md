@@ -391,6 +391,10 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
    now): loop_uv by corner matching at the leaf builder, shared-edge
    incidence against the surface side curve (not the chord), check_leaf
    corner + geometric side gap. Expected: slits 158 -> 0, R4 moves.
+   ROOT CAUSE LOCATED (orchestrator, code read): leaf/mod.rs reverses face
+   loops in orient_outward and AuthoredK::reverse() without permuting the
+   net's loop_uv -> an exact u<->v transpose (corner residual 0). G-8
+   authored + linted (loop/packets/G-8.md), BLOCKED until TH-1 lands.
 2. TH-1 (dispatching) -> G-8 (owner order 2026-11-01). verify.py now
    runs every test gate and its baseline under `--profile quick` (done
    2026-11-01; profile is in the baseline cache key). Still to do: a
@@ -451,6 +455,12 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   `packet` field.
 
 ## TRAPS (do not relearn; deduplicated)
+
+- **A packet commit that adds RESULT.json at the repo root gets merged
+  with it (2026-11-01, GM-3B).** The next dispatch then sees "1 uncommitted
+  change" (the slot setup deletes it) and refuses. At landing, `git rm
+  RESULT.json` if the merge brought it in; packets now say "do not commit
+  RESULT.json".
 
 - **Memory commit, not RAM, kills cold builds (2026-10-31).** Commit limit is
   16 GB RAM + a fixed 8 GB pagefile; desktop apps hold ~13 GB (a game took
