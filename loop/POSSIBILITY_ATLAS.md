@@ -233,6 +233,13 @@ orbits.
    touches.
 3. Every bin count is reported with its grade mix (C / S / F).
 4. A row's first unpassed stage is the first layer whose invariant fails.
+5. **Images across layers (learned GM-3, 2026-11-01).** A failure seen at
+   layer k must be binned against layer k's cells AND the images of every
+   lower layer's cells (rule §2.3). GM-3's slit table listed L2/L3 causes
+   only; the real cause was an L0 `edge.agreement` disagreement (0.335
+   model units) whose L3 image is a free arc end. It landed in S7 although
+   the atlas had the cell. Every outcome table enumerates the lower-layer
+   images explicitly.
    Its cause is the cell the failure falls in.
 
 ## 10b. The atlas and the correctness infrastructure

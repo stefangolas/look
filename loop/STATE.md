@@ -358,7 +358,7 @@ the tripwire trips: stall review for the owner before any further dispatch.
 | G-3B | R3 identity + incidence contract (checker at the end of nary_split; canonical ids) | DONE 2026-10-31, merge 924e848f: foreign ids 1366->0, unpaired 584->53; mono now refuses at R3 r3_incidence |
 | G-3C | boundary-seed conformity (exact chart-side placement; one id per edge-edge corner) | DONE 2026-10-31, merge 8f4657c3: unpaired 53->16, corners=2; exposed 259 silent slit drops (build_dcel two-values-per-crossing) |
 | G-3C2 | single-point arrangement in build_dcel (one stored point per crossing, cluster vertices) | DONE 2026-10-31, merge 32f25f54: R3 0/0 (ROW R3 -> R4); slits 259->158; 0 regressions (quick nextest + base comparison; LEDGER) |
-| GM-3 | the R4 conflict site: geometry + every enumerated cause (atlas S1-S9, C1-C5), diagnostic continuation march, at-risk area bound; row-agnostic slit_census / r4_conflict_site for GM-2 | READY 2026-10-31 (owner: measure first) |
+| GM-3 | the R4 conflict site: geometry + every enumerated cause (atlas S1-S9, C1-C5) | DONE 2026-11-01, merge 42a798aa: **S7 (outside its table) + C1**. The 158 slits are two complete mirrored transversal arcs; each arc's end 1 is on the uv side but 0.335 from the authored edge (leaf 1 edge 182-183) in model space = an L0 edge/surface disagreement whose L3 image is a free end. Conflict on face 139 via face 140. Point-in-solid fallback: at-risk 22.5% of cut area -> not low-risk. H-21 (to confirm): the end-1 vertex is free because of the 0.335 gap -> G-8-class leaf fix |
 | TH-1 | test architecture + hygiene (TH-2 merged): test_internals door replaces 173 #[path] re-inclusions; ladder determinism leg cheaper; diagnostics/census/timing to loop/milestone_tests.md | BLOCKED until GM-3 settles (one code packet at a time) |
 | G-3D | faceted STL render once R6 constructs (or R6 fix from its verdict) | after G-3C |
 | G-7 | curved result faces: provenance carrier + fragment trim per result face; R7/R8 evaluate carriers (spec §18.2) | booked, after G-3 |
@@ -383,9 +383,12 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
 
 ## NEXT (in order)
 
-1. GM-3 (dispatch now; READY). Adjudicate against its outcome table; the
-   fix it selects is the next design packet (atlas §10d decides any AMBIG
-   cell; no budget ladders).
+1. OWNER: GM-3 stopped on S7 (its table missed L0-cause images). Proposed
+   next: confirm H-21 cheaply (side gap of leaf 1 edge 182-183 and its
+   mirror, the DCEL degree of each arc's end-1 vertex, the D4 chart
+   relation of faces 140/153), then the G-8-class fix (trim/edge vs surface
+   agreement at the leaf builder; spec §18.3). The point-in-solid fallback
+   is off the table (GM-3 L5: 22.5% of the cut at risk).
 2. TH-1 after GM-3. Then the orchestrator's verify.py change: V5 under
    `--profile quick` via nextest, a per-test cap, baseline reuse (the merged
    tree's results are the next packet's baseline). Until then verify's V5
