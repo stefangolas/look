@@ -277,6 +277,23 @@ pub fn gm3_measure(tree: &TreeNode) -> Result<String, String> {
     truck_shapeops::boolean::geomap::gm3_measure(&leaves, &raw_leaves)
 }
 
+/// GM-3B: the read-only edge/surface image measurement of one row.
+///
+/// This is the same R0/R1 collection chain [`gm3_measure`] uses; the
+/// measurement itself lives in the shapeops geometry-map module. The
+/// production pipeline is never run differently and no production output is
+/// consumed differently.
+#[doc(hidden)]
+pub fn gm3b_measure(tree: &TreeNode) -> Result<String, String> {
+    let node = node_of_tree();
+    let csg = csg::normalize_tree(tree)
+        .map_err(|not_built| format!("R0 refused: {}", not_built.link()))?;
+    let (raw_leaves, f) =
+        collect_uninterned(&csg, &node).map_err(|refusal| format!("{refusal:?}"))?;
+    let (leaves, _f) = intern_leaves(raw_leaves.clone(), f);
+    truck_shapeops::boolean::geomap::gm3b_measure(&leaves, &raw_leaves)
+}
+
 /// The ONE composed entry (map: `realize_csg`). Chains R1..R8 over a
 /// normalized [`Csg`] and memoizes the outcome by content [`NodeId`].
 pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {

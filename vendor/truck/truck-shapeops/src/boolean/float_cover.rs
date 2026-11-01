@@ -3630,6 +3630,228 @@ pub fn slit_chains(
     chains
 }
 
+/// One DCEL edge incident to a [`SlitDcelVertex`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlitDcelEdge {
+    /// The tail vertex index.
+    pub from: usize,
+    /// The head vertex index.
+    pub to: usize,
+    /// The owning arc, when the edge is a projected trace piece.
+    pub arc: Option<usize>,
+    /// The segment index inside the arc (`usize::MAX` for a boundary bridge).
+    pub segment: usize,
+}
+
+/// One DCEL vertex of one crossed face, as the GM-3B whole-cut census sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlitDcelVertex {
+    /// The owning leaf.
+    pub leaf: usize,
+    /// The owning authored face.
+    pub face: u32,
+    /// The DCEL vertex index.
+    pub index: usize,
+    /// The canonical cross-operand identity.
+    pub id: u64,
+    /// The face parameter.
+    pub uv: [f64; 2],
+    /// The canonical model point.
+    pub model: [f64; 3],
+    /// The number of DCEL edge endpoints incident to the vertex.
+    pub degree: usize,
+    /// Whether an arrangement edge incident to the vertex carries a trace arc.
+    pub arc_incident: bool,
+    /// Whether the vertex is an endpoint of a traced arc polyline.
+    pub arc_end: bool,
+    /// The incident DCEL edges, in assembly order.
+    pub incident: Vec<SlitDcelEdge>,
+}
+
+/// Read-only: every DCEL vertex of every crossed face, with its arrangement
+/// degree. This runs the same trace/arrangement/identity chain as
+/// [`slit_chains`] and drops nothing; it adds no production value.
+pub fn slit_dcel_vertices(
+    leaves: &[LeafSolid],
+    pairs: &[FacePairContact],
+    trace_state: &[Vec<u8>],
+) -> Vec<SlitDcelVertex> {
+    let tau_in = Policy::default_construction().tau_in;
+    let mut crossed: Vec<(usize, u32)> = Vec::new();
+    for (leaf, row) in trace_state.iter().enumerate() {
+        for (face, state) in row.iter().enumerate() {
+            if *state != 0 {
+                crossed.push((leaf, face as u32));
+            }
+        }
+    }
+    crossed.sort_unstable();
+
+    let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
+    let mut surfaces: BTreeMap<(usize, u32), NurbsSurface<Vector4>> = BTreeMap::new();
+    for &(leaf, face) in &crossed {
+        if let Some(leaf_solid) = leaves.get(leaf) {
+            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {
+                surfaces.insert((leaf, face), face_surface.surface);
+            }
+        }
+    }
+    let mut conformity = SeedConformity::default();
+    let face_arcs = trace_face_arcs(leaves, &mut surfaces, &trace, tau_in, &mut conformity);
+
+    let mut out: Vec<SlitDcelVertex> = Vec::new();
+    for &(leaf, face) in &crossed {
+        let key = (leaf, face);
+        let Some(polylines) = face_arcs.get(&key) else {
+            continue;
+        };
+        let Some(leaf_solid) = leaves.get(leaf) else {
+            continue;
+        };
+        let reference = FaceRef::new(leaf, face);
+        let mut arcs = Vec::new();
+        let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+        let mut run = 0usize;
+        for polyline in polylines {
+            let face_arc = dedup_face_arc(polyline.clone());
+            if face_arc.points.len() < 2 {
+                continue;
+            }
+            let record = if face_arc.ids.len() == face_arc.points.len()
+                && face_arc.canonical.len() == face_arc.points.len()
+            {
+                Some((face_arc.ids, face_arc.canonical))
+            } else {
+                None
+            };
+            arcs.push(ArcDraft {
+                run,
+                preimages: Vec::new(),
+                vertices: face_arc.points,
+                tube_radius: POINT_TOL,
+            });
+            arc_records.push(record);
+            run = run.saturating_add(1);
+        }
+        if arcs.is_empty() {
+            continue;
+        }
+        let Ok(certificate) = assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs) else {
+            continue;
+        };
+        let canonical = canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
+        let Ok(patch) = face_local_patch(leaf_solid, reference) else {
+            continue;
+        };
+        let mut bits_to_vertex: BTreeMap<[u64; 3], usize> = BTreeMap::new();
+        for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
+            if let Ok(point) = patch.eval(uv[0], uv[1]) {
+                bits_to_vertex.entry(bits3(point)).or_insert(index);
+            }
+        }
+        let authored: BTreeMap<[u64; 3], u64> =
+            leaf_solid.boundary().vertices().iter().enumerate().fold(
+                BTreeMap::new(),
+                |mut map, (index, point)| {
+                    map.entry(bits3(*point)).or_insert(index as u64);
+                    map
+                },
+            );
+
+        let mut degree = vec![0usize; certificate.dcel.vertices.len()];
+        let mut arc_incident = vec![false; certificate.dcel.vertices.len()];
+        let mut incident: Vec<Vec<SlitDcelEdge>> =
+            vec![Vec::new(); certificate.dcel.vertices.len()];
+        for edge in &certificate.dcel.edges {
+            let record = SlitDcelEdge {
+                from: edge.from,
+                to: edge.to,
+                arc: edge.arc,
+                segment: edge.segment,
+            };
+            if let Some(slot) = degree.get_mut(edge.from) {
+                *slot += 1;
+            }
+            if let Some(slot) = degree.get_mut(edge.to) {
+                *slot += 1;
+            }
+            if let Some(slot) = incident.get_mut(edge.from) {
+                slot.push(record.clone());
+            }
+            if let Some(slot) = incident.get_mut(edge.to) {
+                slot.push(record);
+            }
+            if edge.arc.is_some() {
+                if let Some(slot) = arc_incident.get_mut(edge.from) {
+                    *slot = true;
+                }
+                if let Some(slot) = arc_incident.get_mut(edge.to) {
+                    *slot = true;
+                }
+            }
+        }
+        let mut arc_ends: BTreeSet<usize> = BTreeSet::new();
+        for arc in &certificate.arcs {
+            for uv in [arc.vertices.first(), arc.vertices.last()]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {
+                    arc_ends.insert(vertex);
+                }
+            }
+        }
+
+        for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
+            let Ok(point) = patch.eval(uv[0], uv[1]) else {
+                continue;
+            };
+            let model = point;
+            if !model.iter().all(|value| value.is_finite()) {
+                continue;
+            }
+            let (id, canonical_model) = canonical_cell_identity(
+                model,
+                index,
+                &authored,
+                &bits_to_vertex,
+                &canonical,
+                leaf,
+                face,
+            );
+            out.push(SlitDcelVertex {
+                leaf,
+                face,
+                index,
+                id,
+                uv: *uv,
+                model: canonical_model,
+                degree: degree.get(index).copied().unwrap_or(0),
+                arc_incident: arc_incident.get(index).copied().unwrap_or(false),
+                arc_end: arc_ends.contains(&index),
+                incident: incident.get(index).cloned().unwrap_or_default(),
+            });
+        }
+    }
+    out.sort_by(|left, right| {
+        (
+            left.leaf,
+            left.face,
+            left.id,
+            left.uv[0].to_bits(),
+            left.uv[1].to_bits(),
+        )
+            .cmp(&(
+                right.leaf,
+                right.face,
+                right.id,
+                right.uv[0].to_bits(),
+                right.uv[1].to_bits(),
+            ))
+    });
+    out
+}
+
 #[cfg(test)]
 // H-1 bans unwrap/expect/panic on paths reachable from untrusted geometry.
 // These tests assert on hand-built dyadic fixtures; the unwraps cannot fire.

@@ -1,0 +1,2924 @@
+{
+  "L0": {
+    "after_commit": "5603a5d6",
+    "byte_identical_before_after": true,
+    "command": "cargo test --profile quick -p truck123d --test g2_mono_cut_graded_cover -- --nocapture (base 981583ff and after)",
+    "g2_line_count": 23,
+    "g2_lines": [
+      "G-2 L7 fresh-process run 1: lines=9",
+      "G-2 trace: seeds=158 degree_hist=[2=154,3=4] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 pairs_tested=192 loop_free_pass=192 loop_free_fail=0 interior_seeds=0 closed_curves=0 open_curves=160 unmatched_exit=0 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=160 edge_samples=33 loop_free_grid=5",
+      "G-2 trace degree: degree=3 seed=(0,1258,1326,1,0,0) gap=1.607775e-13 tau=3.816049e-1",
+      "G-2 trace degree: degree=3 seed=(0,2278,2346,1,924,0) gap=2.542115e-13 tau=3.108878e-1",
+      "G-2 trace degree: degree=3 seed=(1,0,42,0,1258,0) gap=2.542115e-13 tau=3.633278e-1",
+      "G-2 trace degree: degree=3 seed=(1,924,966,0,2278,0) gap=1.136868e-13 tau=8.091449e-1",
+      "G-2 L2 G-2 float cover: tau_in=1.000000e-1 faces=176 converted=176 conversion_failures=0 pairs_tried=0 pairs_with_curves=0 pairs_no_curve=0 certified_override_pairs=0 curves=0 ends_joined=0 max_joined=0.000000e0 residual_ends=0 residual_kinds=[no_arcs=18] arrangements=158 arrangement_failures=0 dcel_faces=314 covered_faces=158 failed_faces=18 faces_split=158 faces_excluded_dangling=0 dangling_before=[a=0,b=0,c=0,d=0] dangling_after=[a=0,b=0,c=0,d=0] dangling_before_march=[a=0,b=0,c=0,d=0] dangling_after_march=[a=0,b=0,c=0,d=0] march_ends=0 march_outcomes=[] march_max_eta=0.000000e0 march_max_length=0.000000e0 march_steps_total=0 march_steps_max=0 march_arcs=0 max_owntrimfar=0.000000e0 max_interior=0.000000e0 seeds=158 degree_hist=[2=154,3=4] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 pairs_tested=192 loop_free_pass=192 loop_free_fail=0 interior_seeds=0 closed_curves=0 open_curves=160 unmatched_exit=0 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=160 faces_restored=18 faces_excluded=0 faces_multi_leaf=156              certified_arcs_checked=0 certified_agreements=0              leaf_area=[min=2.091373e-4,median=5.018038e-1,max=1.000000e0] leaves_below_tau_in2=16              leaves=314 certified_leaves=0 float_decided_leaves=314",
+      "G-2 L3 G-2 float cover: tau_in=1.000000e-1 faces=176 converted=176 conversion_failures=0 pairs_tried=0 pairs_with_curves=0 pairs_no_curve=0 certified_override_pairs=0 curves=0 ends_joined=0 max_joined=0.000000e0 residual_ends=0 residual_kinds=[no_arcs=18] arrangements=158 arrangement_failures=0 dcel_faces=314 covered_faces=158 failed_faces=18 faces_split=158 faces_excluded_dangling=0 dangling_before=[a=0,b=0,c=0,d=0] dangling_after=[a=0,b=0,c=0,d=0] dangling_before_march=[a=0,b=0,c=0,d=0] dangling_after_march=[a=0,b=0,c=0,d=0] march_ends=0 march_outcomes=[] march_max_eta=0.000000e0 march_max_length=0.000000e0 march_steps_total=0 march_steps_max=0 march_arcs=0 max_owntrimfar=0.000000e0 max_interior=0.000000e0 seeds=158 degree_hist=[2=154,3=4] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 pairs_tested=192 loop_free_pass=192 loop_free_fail=0 interior_seeds=0 closed_curves=0 open_curves=160 unmatched_exit=0 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=160 faces_restored=18 faces_excluded=0 faces_multi_leaf=156              certified_arcs_checked=0 certified_agreements=0              leaf_area=[min=2.091373e-4,median=5.018038e-1,max=1.000000e0] leaves_below_tau_in2=16              leaves=314 certified_leaves=0 float_decided_leaves=314",
+      "G-2 L4 G-2 cover: regular=4164 excluded=0 singular=0 tier=Complete          grade(certified=3832 snapped=0 float_decided=332 uncertified_measure=5.061290e4)",
+      "G-2 L5 G-2 R3: fragments=4164 certified=3832 float_decided=332",
+      "G-2 L6 realize_tree: REFUSED stage=R2 refusal=Refusal { stage: R2, node: NodeId([171, 9, 10, 96, 7, 22, 105, 167, 173, 217, 83, 92, 128, 189, 223, 201, 223, 68, 149, 4, 183, 165, 250, 214, 220, 126, 170, 135, 188, 153, 139, 30]), leaves: [], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R4-classify\"), ibox: None, predicate: Some(\"fragments 3993 and 3992: T3 cycle conflict across trace 1-cell (4611686018427387983, 5764607523185229825)\"), causes: [\"ClassificationParity (Inconclusive)\"] }, partial: None }",
+      "G-2 L7 fresh-process run 2: lines=9",
+      "G-2 trace: seeds=158 degree_hist=[2=154,3=4] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 pairs_tested=192 loop_free_pass=192 loop_free_fail=0 interior_seeds=0 closed_curves=0 open_curves=160 unmatched_exit=0 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=160 edge_samples=33 loop_free_grid=5",
+      "G-2 trace degree: degree=3 seed=(0,1258,1326,1,0,0) gap=1.607775e-13 tau=3.816049e-1",
+      "G-2 trace degree: degree=3 seed=(0,2278,2346,1,924,0) gap=2.542115e-13 tau=3.108878e-1",
+      "G-2 trace degree: degree=3 seed=(1,0,42,0,1258,0) gap=2.542115e-13 tau=3.633278e-1",
+      "G-2 trace degree: degree=3 seed=(1,924,966,0,2278,0) gap=1.136868e-13 tau=8.091449e-1",
+      "G-2 L2 G-2 float cover: tau_in=1.000000e-1 faces=176 converted=176 conversion_failures=0 pairs_tried=0 pairs_with_curves=0 pairs_no_curve=0 certified_override_pairs=0 curves=0 ends_joined=0 max_joined=0.000000e0 residual_ends=0 residual_kinds=[no_arcs=18] arrangements=158 arrangement_failures=0 dcel_faces=314 covered_faces=158 failed_faces=18 faces_split=158 faces_excluded_dangling=0 dangling_before=[a=0,b=0,c=0,d=0] dangling_after=[a=0,b=0,c=0,d=0] dangling_before_march=[a=0,b=0,c=0,d=0] dangling_after_march=[a=0,b=0,c=0,d=0] march_ends=0 march_outcomes=[] march_max_eta=0.000000e0 march_max_length=0.000000e0 march_steps_total=0 march_steps_max=0 march_arcs=0 max_owntrimfar=0.000000e0 max_interior=0.000000e0 seeds=158 degree_hist=[2=154,3=4] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 pairs_tested=192 loop_free_pass=192 loop_free_fail=0 interior_seeds=0 closed_curves=0 open_curves=160 unmatched_exit=0 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=160 faces_restored=18 faces_excluded=0 faces_multi_leaf=156              certified_arcs_checked=0 certified_agreements=0              leaf_area=[min=2.091373e-4,median=5.018038e-1,max=1.000000e0] leaves_below_tau_in2=16              leaves=314 certified_leaves=0 float_decided_leaves=314",
+      "G-2 L3 G-2 float cover: tau_in=1.000000e-1 faces=176 converted=176 conversion_failures=0 pairs_tried=0 pairs_with_curves=0 pairs_no_curve=0 certified_override_pairs=0 curves=0 ends_joined=0 max_joined=0.000000e0 residual_ends=0 residual_kinds=[no_arcs=18] arrangements=158 arrangement_failures=0 dcel_faces=314 covered_faces=158 failed_faces=18 faces_split=158 faces_excluded_dangling=0 dangling_before=[a=0,b=0,c=0,d=0] dangling_after=[a=0,b=0,c=0,d=0] dangling_before_march=[a=0,b=0,c=0,d=0] dangling_after_march=[a=0,b=0,c=0,d=0] march_ends=0 march_outcomes=[] march_max_eta=0.000000e0 march_max_length=0.000000e0 march_steps_total=0 march_steps_max=0 march_arcs=0 max_owntrimfar=0.000000e0 max_interior=0.000000e0 seeds=158 degree_hist=[2=154,3=4] broadphase_misses=0 edge_side_gap_max=6.844854e-13 seeds_on_non_crossed=0 pairs_tested=192 loop_free_pass=192 loop_free_fail=0 interior_seeds=0 closed_curves=0 open_curves=160 unmatched_exit=0 trace_max_eta=9.051676e-11 trace_singular=0 trace_arcs=160 faces_restored=18 faces_excluded=0 faces_multi_leaf=156              certified_arcs_checked=0 certified_agreements=0              leaf_area=[min=2.091373e-4,median=5.018038e-1,max=1.000000e0] leaves_below_tau_in2=16              leaves=314 certified_leaves=0 float_decided_leaves=314",
+      "G-2 L4 G-2 cover: regular=4164 excluded=0 singular=0 tier=Complete          grade(certified=3832 snapped=0 float_decided=332 uncertified_measure=5.061290e4)",
+      "G-2 L5 G-2 R3: fragments=4164 certified=3832 float_decided=332",
+      "G-2 L6 realize_tree: REFUSED stage=R2 refusal=Refusal { stage: R2, node: NodeId([171, 9, 10, 96, 7, 22, 105, 167, 173, 217, 83, 92, 128, 189, 223, 201, 223, 68, 149, 4, 183, 165, 250, 214, 220, 126, 170, 135, 188, 153, 139, 30]), leaves: [], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R4-classify\"), ibox: None, predicate: Some(\"fragments 3993 and 3992: T3 cycle conflict across trace 1-cell (4611686018427387983, 5764607523185229825)\"), causes: [\"ClassificationParity (Inconclusive)\"] }, partial: None }",
+      "G-2 L7 determinism: identical=true (2 fresh processes)"
+    ],
+    "note": "The 23 G-2 lines are sequence-identical between the base run and the after run (the console-wrapped comparison covered the same 23 lines in the same order); the four G-3C/G-3C2/G-3B/G-2-L6 production lines are byte-identical to loop/results/GM-3.json L0 and to the after run. Production code is untouched: this packet adds only uncalled read-only census/accessor functions.",
+    "production_lines_after": [
+      "G-3C cover: corners=2 corner_eta_max=3.262189e-13 snapped=332 duv_max=4.423970e-12 non_axis=0 snap_refused=0 slits_dropped=158 rebuild_rejected=0",
+      "G-3C2 census: fragments=4164 certified=3832 float=332",
+      "G-3B R3: fragments=4164 foreign_ids=0 unpaired_cells=0",
+      "G-2 L6 realize_tree: REFUSED stage=R2 refusal=Refusal { stage: R2, node: NodeId([171, 9, 10, 96, 7, 22, 105, 167, 173, 217, 83, 92, 128, 189, 223, 201, 223, 68, 149, 4, 183, 165, 250, 214, 220, 126, 170, 135, 188, 153, 139, 30]), leaves: [], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R4-classify\"), ibox: None, predicate: Some(\"fragments 3993 and 3992: T3 cycle conflict across trace 1-cell (4611686018427387983, 5764607523185229825)\"), causes: [\"ClassificationParity (Inconclusive)\"] }, partial: None }"
+    ],
+    "production_lines_before": [
+      "G-3C cover: corners=2 corner_eta_max=3.262189e-13 snapped=332 duv_max=4.423970e-12 non_axis=0 snap_refused=0 slits_dropped=158 rebuild_rejected=0",
+      "G-3C2 census: fragments=4164 certified=3832 float=332",
+      "G-3B R3: fragments=4164 foreign_ids=0 unpaired_cells=0",
+      "G-2 L6 realize_tree: REFUSED stage=R2 refusal=Refusal { stage: R2, node: NodeId([171, 9, 10, 96, 7, 22, 105, 167, 173, 217, 83, 92, 128, 189, 223, 201, 223, 68, 149, 4, 183, 165, 250, 214, 220, 126, 170, 135, 188, 153, 139, 30]), leaves: [], backing: Inconclusive, kind: ClassificationParity, property: P2, evidence: Evidence { residual: Some(\"R4-classify\"), ibox: None, predicate: Some(\"fragments 3993 and 3992: T3 cycle conflict across trace 1-cell (4611686018427387983, 5764607523185229825)\"), causes: [\"ClassificationParity (Inconclusive)\"] }, partial: None }"
+    ],
+    "production_lines_byte_identical": true
+  },
+  "L1": {
+    "faces": [
+      {
+        "chart_ambiguous": false,
+        "chart_relation": "transpose",
+        "chart_residual": 0.0,
+        "chart_scores": [
+          {
+            "element": "transpose",
+            "residual": 0.0
+          },
+          {
+            "element": "rot90",
+            "residual": 1.0
+          },
+          {
+            "element": "rot270",
+            "residual": 1.0
+          },
+          {
+            "element": "reflect_u",
+            "residual": 1.0
+          },
+          {
+            "element": "reflect_v",
+            "residual": 1.0
+          },
+          {
+            "element": "id",
+            "residual": 1.4142135623730951
+          },
+          {
+            "element": "rot180",
+            "residual": 1.4142135623730951
+          },
+          {
+            "element": "anti_transpose",
+            "residual": 1.4142135623730951
+          }
+        ],
+        "face": 140,
+        "leaf": 1,
+        "sides": [
+          {
+            "bin": "E2",
+            "edge_hi": 140,
+            "edge_lo": 141,
+            "geometric_gap": 0.267126535444973,
+            "geometric_gap_tau": 2.67126535444973,
+            "loop_side": 3,
+            "parametric_gap": 0.3657549337290238,
+            "parametric_gap_tau": 3.657549337290238,
+            "raw_bin": "E2",
+            "raw_geometric_gap": 42.77125205007544,
+            "raw_parametric_gap": 68.18463372469665,
+            "raw_uv_hi": [
+              0.0,
+              0.0
+            ],
+            "raw_uv_lo": [
+              0.0,
+              1.0
+            ],
+            "surface_side": 0,
+            "uv_hi": [
+              0.0,
+              0.0
+            ],
+            "uv_lo": [
+              1.0,
+              0.0
+            ]
+          },
+          {
+            "bin": "E0",
+            "edge_hi": 141,
+            "edge_lo": 183,
+            "geometric_gap": 1.6140428288623166e-13,
+            "geometric_gap_tau": 1.6140428288623166e-12,
+            "loop_side": 2,
+            "parametric_gap": 1.6633378991627446e-13,
+            "parametric_gap_tau": 1.6633378991627446e-12,
+            "raw_bin": "E2",
+            "raw_geometric_gap": 42.027309062708014,
+            "raw_parametric_gap": 68.18463372469665,
+            "raw_uv_hi": [
+              0.0,
+              1.0
+            ],
+            "raw_uv_lo": [
+              1.0,
+              1.0
+            ],
+            "surface_side": 1,
+            "uv_hi": [
+              1.0,
+              0.0
+            ],
+            "uv_lo": [
+              1.0,
+              1.0
+            ]
+          },
+          {
+            "bin": "E2",
+            "edge_hi": 183,
+            "edge_lo": 182,
+            "geometric_gap": 0.3351793692516054,
+            "geometric_gap_tau": 3.351793692516054,
+            "loop_side": 1,
+            "parametric_gap": 0.4589637116516728,
+            "parametric_gap_tau": 4.589637116516728,
+            "raw_bin": "E2",
+            "raw_geometric_gap": 42.027309062708014,
+            "raw_parametric_gap": 68.18463372469655,
+            "raw_uv_hi": [
+              1.0,
+              1.0
+            ],
+            "raw_uv_lo": [
+              1.0,
+              0.0
+            ],
+            "surface_side": 2,
+            "uv_hi": [
+              1.0,
+              1.0
+            ],
+            "uv_lo": [
+              0.0,
+              1.0
+            ]
+          },
+          {
+            "bin": "E0",
+            "edge_hi": 182,
+            "edge_lo": 140,
+            "geometric_gap": 1.1368683772161603e-13,
+            "geometric_gap_tau": 1.1368683772161603e-12,
+            "loop_side": 0,
+            "parametric_gap": 1.1457157353758233e-13,
+            "parametric_gap_tau": 1.1457157353758233e-12,
+            "raw_bin": "E2",
+            "raw_geometric_gap": 42.77125205007545,
+            "raw_parametric_gap": 68.18463372469655,
+            "raw_uv_hi": [
+              1.0,
+              0.0
+            ],
+            "raw_uv_lo": [
+              0.0,
+              0.0
+            ],
+            "surface_side": 3,
+            "uv_hi": [
+              0.0,
+              1.0
+            ],
+            "uv_lo": [
+              0.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      {
+        "chart_ambiguous": false,
+        "chart_relation": "transpose",
+        "chart_residual": 0.0,
+        "chart_scores": [
+          {
+            "element": "transpose",
+            "residual": 0.0
+          },
+          {
+            "element": "rot90",
+            "residual": 1.0
+          },
+          {
+            "element": "rot270",
+            "residual": 1.0
+          },
+          {
+            "element": "reflect_u",
+            "residual": 1.0
+          },
+          {
+            "element": "reflect_v",
+            "residual": 1.0
+          },
+          {
+            "element": "id",
+            "residual": 1.4142135623730951
+          },
+          {
+            "element": "rot180",
+            "residual": 1.4142135623730951
+          },
+          {
+            "element": "anti_transpose",
+            "residual": 1.4142135623730951
+          }
+        ],
+        "face": 153,
+        "leaf": 1,
+        "sides": [
+          {
+            "bin": "E2",
+            "edge_hi": 153,
+            "edge_lo": 154,
+            "geometric_gap": 0.2671265354445893,
+            "geometric_gap_tau": 2.671265354445893,
+            "loop_side": 3,
+            "parametric_gap": 0.3657549337218307,
+            "parametric_gap_tau": 3.657549337218307,
+            "raw_bin": "E2",
+            "raw_geometric_gap": 34.709746661942184,
+            "raw_parametric_gap": 38.66470118475492,
+            "raw_uv_hi": [
+              0.0,
+              0.0
+            ],
+            "raw_uv_lo": [
+              0.0,
+              1.0
+            ],
+            "surface_side": 0,
+            "uv_hi": [
+              0.0,
+              0.0
+            ],
+            "uv_lo": [
+              1.0,
+              0.0
+            ]
+          },
+          {
+            "bin": "E0",
+            "edge_hi": 154,
+            "edge_lo": 196,
+            "geometric_gap": 1.1457157353758233e-13,
+            "geometric_gap_tau": 1.1457157353758233e-12,
+            "loop_side": 2,
+            "parametric_gap": 1.1457157353758233e-13,
+            "parametric_gap_tau": 1.1457157353758233e-12,
+            "raw_bin": "E2",
+            "raw_geometric_gap": 34.709746661942184,
+            "raw_parametric_gap": 38.66470118475492,
+            "raw_uv_hi": [
+              0.0,
+              1.0
+            ],
+            "raw_uv_lo": [
+              1.0,
+              1.0
+            ],
+            "surface_side": 1,
+            "uv_hi": [
+              1.0,
+              0.0
+            ],
+            "uv_lo": [
+              1.0,
+              1.0
+            ]
+          },
+          {
+            "bin": "E2",
+            "edge_hi": 196,
+            "edge_lo": 195,
+            "geometric_gap": 0.33517936925110803,
+            "geometric_gap_tau": 3.3517936925110803,
+            "loop_side": 1,
+            "parametric_gap": 0.45896371164261746,
+            "parametric_gap_tau": 4.589637116426174,
+            "raw_bin": "E2",
+            "raw_geometric_gap": 34.70974666194219,
+            "raw_parametric_gap": 38.664701184754875,
+            "raw_uv_hi": [
+              1.0,
+              1.0
+            ],
+            "raw_uv_lo": [
+              1.0,
+              0.0
+            ],
+            "surface_side": 2,
+            "uv_hi": [
+              1.0,
+              1.0
+            ],
+            "uv_lo": [
+              0.0,
+              1.0
+            ]
+          },
+          {
+            "bin": "E0",
+            "edge_hi": 195,
+            "edge_lo": 153,
+            "geometric_gap": 1.6077746776921858e-13,
+            "geometric_gap_tau": 1.6077746776921857e-12,
+            "loop_side": 0,
+            "parametric_gap": 1.6077746776921858e-13,
+            "parametric_gap_tau": 1.6077746776921857e-12,
+            "raw_bin": "E2",
+            "raw_geometric_gap": 34.56499433328936,
+            "raw_parametric_gap": 38.664701184754875,
+            "raw_uv_hi": [
+              1.0,
+              0.0
+            ],
+            "raw_uv_lo": [
+              0.0,
+              0.0
+            ],
+            "surface_side": 3,
+            "uv_hi": [
+              0.0,
+              1.0
+            ],
+            "uv_lo": [
+              0.0,
+              0.0
+            ]
+          }
+        ]
+      }
+    ],
+    "mirror_edge": {
+      "edge_hi": 196,
+      "edge_lo": 195,
+      "images": {
+        "edge_hi": 196,
+        "edge_lo": 195,
+        "faces": [
+          {
+            "chart_ambiguous": false,
+            "chart_relation": "transpose",
+            "chart_residual": 0.0,
+            "face": 153,
+            "image": {
+              "bin": "E2",
+              "edge_hi": 196,
+              "edge_lo": 195,
+              "geometric_gap": 0.33517936925110803,
+              "geometric_gap_tau": 3.3517936925110803,
+              "loop_side": 1,
+              "parametric_gap": 0.45896371164261746,
+              "parametric_gap_tau": 4.589637116426174,
+              "raw_bin": "E2",
+              "raw_geometric_gap": 34.70974666194219,
+              "raw_parametric_gap": 38.664701184754875,
+              "raw_uv_hi": [
+                1.0,
+                1.0
+              ],
+              "raw_uv_lo": [
+                1.0,
+                0.0
+              ],
+              "surface_side": 2,
+              "uv_hi": [
+                1.0,
+                1.0
+              ],
+              "uv_lo": [
+                0.0,
+                1.0
+              ]
+            },
+            "side": 1
+          },
+          {
+            "chart_ambiguous": false,
+            "chart_relation": "transpose",
+            "chart_residual": 0.0,
+            "face": 195,
+            "image": {
+              "bin": "E2",
+              "edge_hi": 195,
+              "edge_lo": 196,
+              "geometric_gap": 0.33517936925110803,
+              "geometric_gap_tau": 3.3517936925110803,
+              "loop_side": 3,
+              "parametric_gap": 0.45896371164261746,
+              "parametric_gap_tau": 4.589637116426174,
+              "raw_bin": "E2",
+              "raw_geometric_gap": 37.52263823699548,
+              "raw_parametric_gap": 42.42913559816084,
+              "raw_uv_hi": [
+                0.0,
+                0.0
+              ],
+              "raw_uv_lo": [
+                0.0,
+                1.0
+              ],
+              "surface_side": 0,
+              "uv_hi": [
+                0.0,
+                0.0
+              ],
+              "uv_lo": [
+                1.0,
+                0.0
+              ]
+            },
+            "side": 3
+          }
+        ],
+        "leaf": 1
+      },
+      "leaf": 1
+    },
+    "primary_edge": {
+      "edge_hi": 183,
+      "edge_lo": 182,
+      "images": {
+        "edge_hi": 183,
+        "edge_lo": 182,
+        "faces": [
+          {
+            "chart_ambiguous": false,
+            "chart_relation": "transpose",
+            "chart_residual": 0.0,
+            "face": 140,
+            "image": {
+              "bin": "E2",
+              "edge_hi": 183,
+              "edge_lo": 182,
+              "geometric_gap": 0.3351793692516054,
+              "geometric_gap_tau": 3.351793692516054,
+              "loop_side": 1,
+              "parametric_gap": 0.4589637116516728,
+              "parametric_gap_tau": 4.589637116516728,
+              "raw_bin": "E2",
+              "raw_geometric_gap": 42.027309062708014,
+              "raw_parametric_gap": 68.18463372469655,
+              "raw_uv_hi": [
+                1.0,
+                1.0
+              ],
+              "raw_uv_lo": [
+                1.0,
+                0.0
+              ],
+              "surface_side": 2,
+              "uv_hi": [
+                1.0,
+                1.0
+              ],
+              "uv_lo": [
+                0.0,
+                1.0
+              ]
+            },
+            "side": 1
+          },
+          {
+            "chart_ambiguous": false,
+            "chart_relation": "transpose",
+            "chart_residual": 0.0,
+            "face": 182,
+            "image": {
+              "bin": "E2",
+              "edge_hi": 182,
+              "edge_lo": 183,
+              "geometric_gap": 0.3351793692516054,
+              "geometric_gap_tau": 3.351793692516054,
+              "loop_side": 3,
+              "parametric_gap": 0.4589637116516728,
+              "parametric_gap_tau": 4.589637116516728,
+              "raw_bin": "E2",
+              "raw_geometric_gap": 50.18918423486864,
+              "raw_parametric_gap": 84.18394613410533,
+              "raw_uv_hi": [
+                0.0,
+                0.0
+              ],
+              "raw_uv_lo": [
+                0.0,
+                1.0
+              ],
+              "surface_side": 0,
+              "uv_hi": [
+                0.0,
+                0.0
+              ],
+              "uv_lo": [
+                1.0,
+                0.0
+              ]
+            },
+            "side": 3
+          }
+        ],
+        "leaf": 1
+      },
+      "leaf": 1
+    }
+  },
+  "L2": {
+    "count": 4,
+    "triples": [
+      {
+        "arc_id": 4611686018427387984,
+        "end": 0,
+        "face": 140,
+        "gm3_side_distance_model": 2.842170943040401e-14,
+        "gm3_side_distance_uv": 0.0,
+        "image": {
+          "E": "E0",
+          "E3": "transpose",
+          "V": "near_trim",
+          "V_boundary_inclusive": "on_trim",
+          "arc_degree": 1,
+          "arc_end": true,
+          "arc_incident": true,
+          "dcel_degree": 3,
+          "degree": 3,
+          "geometric_gap": 1.1368683772161603e-13,
+          "geometric_gap_tau": 1.1368683772161603e-12,
+          "id_in_trim_loop": false,
+          "incident_arc_edges": 1,
+          "incident_boundary_edges": 2,
+          "incident_edges": [
+            {
+              "arc": null,
+              "from": 1,
+              "segment": 3,
+              "to": 2
+            },
+            {
+              "arc": null,
+              "from": 0,
+              "segment": 3,
+              "to": 1
+            },
+            {
+              "arc": 0,
+              "from": 1,
+              "segment": 10,
+              "to": 3
+            }
+          ],
+          "loop_side": 0,
+          "matched_id": 4611686018427387984,
+          "matched_index": 1,
+          "matched_model": [
+            -539.3789427324787,
+            88.56463887088125,
+            657.2177991242062
+          ],
+          "matched_uv": [
+            0.0,
+            0.06772263425766964
+          ],
+          "nearest_model_distance": 1.4210854715202004e-14,
+          "nearest_model_side": 0,
+          "nearest_uv_distance": 0.0,
+          "nearest_uv_side": 3,
+          "parametric_gap": 1.1457157353758233e-13,
+          "parametric_gap_tau": 1.1457157353758233e-12,
+          "raw_bin": "E2",
+          "raw_geometric_gap": 42.77125205007545,
+          "raw_parametric_gap": 68.18463372469655,
+          "side_distance_model": 1.4210854715202004e-14,
+          "side_distance_uv": 0.0,
+          "surface_side": 3,
+          "triple": "E0|transpose|near_trim",
+          "triple_boundary_inclusive": "E0|transpose|on_trim"
+        },
+        "leaf": 1,
+        "model": [
+          -539.3789427324787,
+          88.56463887088125,
+          657.2177991242062
+        ],
+        "seed": {
+          "edge_hi": 182,
+          "edge_leaf": 1,
+          "edge_lo": 140,
+          "other_face": 1256,
+          "other_leaf": 0,
+          "root": 0
+        },
+        "uv": [
+          0.0,
+          0.06772263425766964
+        ]
+      },
+      {
+        "arc_id": 4611686018427387987,
+        "end": 1,
+        "face": 140,
+        "gm3_side_distance_model": 0.3353680649063193,
+        "gm3_side_distance_uv": 0.0,
+        "image": {
+          "E": "E2",
+          "E3": "transpose",
+          "V": "free",
+          "V_boundary_inclusive": "on_trim",
+          "arc_degree": 1,
+          "arc_end": true,
+          "arc_incident": true,
+          "dcel_degree": 3,
+          "degree": 3,
+          "geometric_gap": 0.3351793692516054,
+          "geometric_gap_tau": 3.351793692516054,
+          "id_in_trim_loop": false,
+          "incident_arc_edges": 1,
+          "incident_boundary_edges": 2,
+          "incident_edges": [
+            {
+              "arc": null,
+              "from": 82,
+              "segment": 2,
+              "to": 84
+            },
+            {
+              "arc": null,
+              "from": 2,
+              "segment": 2,
+              "to": 82
+            },
+            {
+              "arc": 1,
+              "from": 81,
+              "segment": 29,
+              "to": 82
+            }
+          ],
+          "loop_side": 1,
+          "matched_id": 4611686018427387987,
+          "matched_index": 82,
+          "matched_model": [
+            -565.9155013380562,
+            107.41819080905063,
+            659.6972020108847
+          ],
+          "matched_uv": [
+            0.6059221113969678,
+            1.0
+          ],
+          "nearest_model_distance": 0.3353680649063051,
+          "nearest_model_side": 1,
+          "nearest_uv_distance": 0.0,
+          "nearest_uv_side": 2,
+          "parametric_gap": 0.4589637116516728,
+          "parametric_gap_tau": 4.589637116516728,
+          "raw_bin": "E2",
+          "raw_geometric_gap": 42.027309062708014,
+          "raw_parametric_gap": 68.18463372469655,
+          "side_distance_model": 0.3353680649063051,
+          "side_distance_uv": 0.0,
+          "surface_side": 2,
+          "triple": "E2|transpose|free",
+          "triple_boundary_inclusive": "E2|transpose|on_trim"
+        },
+        "leaf": 1,
+        "model": [
+          -565.9155013380562,
+          107.41819080905063,
+          659.6972020108847
+        ],
+        "seed": {
+          "edge_hi": 183,
+          "edge_leaf": 1,
+          "edge_lo": 182,
+          "other_face": 1323,
+          "other_leaf": 0,
+          "root": 0
+        },
+        "uv": [
+          0.6059221113969678,
+          1.0
+        ]
+      },
+      {
+        "arc_id": 4611686018427387986,
+        "end": 0,
+        "face": 153,
+        "gm3_side_distance_model": 1.4210854715202004e-14,
+        "gm3_side_distance_uv": 0.0,
+        "image": {
+          "E": "E0",
+          "E3": "transpose",
+          "V": "near_trim",
+          "V_boundary_inclusive": "on_trim",
+          "arc_degree": 1,
+          "arc_end": true,
+          "arc_incident": true,
+          "dcel_degree": 3,
+          "degree": 3,
+          "geometric_gap": 1.1457157353758233e-13,
+          "geometric_gap_tau": 1.1457157353758233e-12,
+          "id_in_trim_loop": false,
+          "incident_arc_edges": 1,
+          "incident_boundary_edges": 2,
+          "incident_edges": [
+            {
+              "arc": null,
+              "from": 82,
+              "segment": 1,
+              "to": 83
+            },
+            {
+              "arc": null,
+              "from": 83,
+              "segment": 1,
+              "to": 84
+            },
+            {
+              "arc": 0,
+              "from": 81,
+              "segment": 10,
+              "to": 83
+            }
+          ],
+          "loop_side": 2,
+          "matched_id": 4611686018427387986,
+          "matched_index": 83,
+          "matched_model": [
+            -539.3789427324787,
+            -88.56463887088125,
+            657.2177991242061
+          ],
+          "matched_uv": [
+            1.0,
+            0.06772263425767204
+          ],
+          "nearest_model_distance": 2.842170943040401e-14,
+          "nearest_model_side": 2,
+          "nearest_uv_distance": 0.0,
+          "nearest_uv_side": 1,
+          "parametric_gap": 1.1457157353758233e-13,
+          "parametric_gap_tau": 1.1457157353758233e-12,
+          "raw_bin": "E2",
+          "raw_geometric_gap": 34.709746661942184,
+          "raw_parametric_gap": 38.66470118475492,
+          "side_distance_model": 2.842170943040401e-14,
+          "side_distance_uv": 0.0,
+          "surface_side": 1,
+          "triple": "E0|transpose|near_trim",
+          "triple_boundary_inclusive": "E0|transpose|on_trim"
+        },
+        "leaf": 1,
+        "model": [
+          -539.3789427324787,
+          -88.56463887088125,
+          657.2177991242061
+        ],
+        "seed": {
+          "edge_hi": 196,
+          "edge_leaf": 1,
+          "edge_lo": 154,
+          "other_face": 1259,
+          "other_leaf": 0,
+          "root": 0
+        },
+        "uv": [
+          1.0,
+          0.06772263425767204
+        ]
+      },
+      {
+        "arc_id": 4611686018427387989,
+        "end": 1,
+        "face": 153,
+        "gm3_side_distance_model": 0.33536806490580773,
+        "gm3_side_distance_uv": 0.0,
+        "image": {
+          "E": "E2",
+          "E3": "transpose",
+          "V": "free",
+          "V_boundary_inclusive": "on_trim",
+          "arc_degree": 1,
+          "arc_end": true,
+          "arc_incident": true,
+          "dcel_degree": 3,
+          "degree": 3,
+          "geometric_gap": 0.33517936925110803,
+          "geometric_gap_tau": 3.3517936925110803,
+          "id_in_trim_loop": false,
+          "incident_arc_edges": 1,
+          "incident_boundary_edges": 2,
+          "incident_edges": [
+            {
+              "arc": null,
+              "from": 2,
+              "segment": 2,
+              "to": 84
+            },
+            {
+              "arc": null,
+              "from": 1,
+              "segment": 2,
+              "to": 2
+            },
+            {
+              "arc": 2,
+              "from": 2,
+              "segment": 29,
+              "to": 3
+            }
+          ],
+          "loop_side": 1,
+          "matched_id": 4611686018427387989,
+          "matched_index": 2,
+          "matched_model": [
+            -565.9155013380562,
+            -107.41819080905012,
+            659.6972020109068
+          ],
+          "matched_uv": [
+            0.39407788860219256,
+            1.0
+          ],
+          "nearest_model_distance": 0.3353680649057935,
+          "nearest_model_side": 1,
+          "nearest_uv_distance": 0.0,
+          "nearest_uv_side": 2,
+          "parametric_gap": 0.45896371164261746,
+          "parametric_gap_tau": 4.589637116426174,
+          "raw_bin": "E2",
+          "raw_geometric_gap": 34.70974666194219,
+          "raw_parametric_gap": 38.664701184754875,
+          "side_distance_model": 0.3353680649057935,
+          "side_distance_uv": 0.0,
+          "surface_side": 2,
+          "triple": "E2|transpose|free",
+          "triple_boundary_inclusive": "E2|transpose|on_trim"
+        },
+        "leaf": 1,
+        "model": [
+          -565.9155013380562,
+          -107.41819080905012,
+          659.6972020109068
+        ],
+        "seed": {
+          "edge_hi": 196,
+          "edge_leaf": 1,
+          "edge_lo": 195,
+          "other_face": 1328,
+          "other_leaf": 0,
+          "root": 0
+        },
+        "uv": [
+          0.39407788860219256,
+          1.0
+        ]
+      }
+    ]
+  },
+  "L3": {
+    "arc_degree_histogram": {
+      "1": 316
+    },
+    "count": 316,
+    "faces_with_E2": [
+      {
+        "face": 1458,
+        "leaf": 0
+      },
+      {
+        "face": 1465,
+        "leaf": 0
+      },
+      {
+        "face": 1526,
+        "leaf": 0
+      },
+      {
+        "face": 1533,
+        "leaf": 0
+      },
+      {
+        "face": 1593,
+        "leaf": 0
+      },
+      {
+        "face": 1594,
+        "leaf": 0
+      },
+      {
+        "face": 1601,
+        "leaf": 0
+      },
+      {
+        "face": 1602,
+        "leaf": 0
+      },
+      {
+        "face": 1661,
+        "leaf": 0
+      },
+      {
+        "face": 1670,
+        "leaf": 0
+      },
+      {
+        "face": 1729,
+        "leaf": 0
+      },
+      {
+        "face": 1738,
+        "leaf": 0
+      },
+      {
+        "face": 1797,
+        "leaf": 0
+      },
+      {
+        "face": 1806,
+        "leaf": 0
+      },
+      {
+        "face": 1865,
+        "leaf": 0
+      },
+      {
+        "face": 1874,
+        "leaf": 0
+      },
+      {
+        "face": 1933,
+        "leaf": 0
+      },
+      {
+        "face": 1942,
+        "leaf": 0
+      },
+      {
+        "face": 2001,
+        "leaf": 0
+      },
+      {
+        "face": 2010,
+        "leaf": 0
+      },
+      {
+        "face": 2069,
+        "leaf": 0
+      },
+      {
+        "face": 2070,
+        "leaf": 0
+      },
+      {
+        "face": 2077,
+        "leaf": 0
+      },
+      {
+        "face": 2078,
+        "leaf": 0
+      },
+      {
+        "face": 2138,
+        "leaf": 0
+      },
+      {
+        "face": 2145,
+        "leaf": 0
+      },
+      {
+        "face": 2206,
+        "leaf": 0
+      },
+      {
+        "face": 2213,
+        "leaf": 0
+      },
+      {
+        "face": 11,
+        "leaf": 1
+      },
+      {
+        "face": 30,
+        "leaf": 1
+      },
+      {
+        "face": 53,
+        "leaf": 1
+      },
+      {
+        "face": 54,
+        "leaf": 1
+      },
+      {
+        "face": 71,
+        "leaf": 1
+      },
+      {
+        "face": 72,
+        "leaf": 1
+      },
+      {
+        "face": 96,
+        "leaf": 1
+      },
+      {
+        "face": 97,
+        "leaf": 1
+      },
+      {
+        "face": 112,
+        "leaf": 1
+      },
+      {
+        "face": 113,
+        "leaf": 1
+      },
+      {
+        "face": 139,
+        "leaf": 1
+      },
+      {
+        "face": 140,
+        "leaf": 1
+      },
+      {
+        "face": 153,
+        "leaf": 1
+      },
+      {
+        "face": 154,
+        "leaf": 1
+      },
+      {
+        "face": 182,
+        "leaf": 1
+      },
+      {
+        "face": 183,
+        "leaf": 1
+      },
+      {
+        "face": 194,
+        "leaf": 1
+      },
+      {
+        "face": 195,
+        "leaf": 1
+      },
+      {
+        "face": 225,
+        "leaf": 1
+      },
+      {
+        "face": 236,
+        "leaf": 1
+      },
+      {
+        "face": 267,
+        "leaf": 1
+      },
+      {
+        "face": 278,
+        "leaf": 1
+      },
+      {
+        "face": 309,
+        "leaf": 1
+      },
+      {
+        "face": 320,
+        "leaf": 1
+      },
+      {
+        "face": 351,
+        "leaf": 1
+      },
+      {
+        "face": 362,
+        "leaf": 1
+      },
+      {
+        "face": 393,
+        "leaf": 1
+      },
+      {
+        "face": 394,
+        "leaf": 1
+      },
+      {
+        "face": 403,
+        "leaf": 1
+      },
+      {
+        "face": 404,
+        "leaf": 1
+      },
+      {
+        "face": 436,
+        "leaf": 1
+      },
+      {
+        "face": 445,
+        "leaf": 1
+      },
+      {
+        "face": 478,
+        "leaf": 1
+      },
+      {
+        "face": 487,
+        "leaf": 1
+      },
+      {
+        "face": 520,
+        "leaf": 1
+      },
+      {
+        "face": 529,
+        "leaf": 1
+      },
+      {
+        "face": 562,
+        "leaf": 1
+      },
+      {
+        "face": 571,
+        "leaf": 1
+      },
+      {
+        "face": 604,
+        "leaf": 1
+      },
+      {
+        "face": 613,
+        "leaf": 1
+      },
+      {
+        "face": 646,
+        "leaf": 1
+      },
+      {
+        "face": 655,
+        "leaf": 1
+      },
+      {
+        "face": 688,
+        "leaf": 1
+      },
+      {
+        "face": 697,
+        "leaf": 1
+      },
+      {
+        "face": 730,
+        "leaf": 1
+      },
+      {
+        "face": 739,
+        "leaf": 1
+      },
+      {
+        "face": 771,
+        "leaf": 1
+      },
+      {
+        "face": 772,
+        "leaf": 1
+      },
+      {
+        "face": 781,
+        "leaf": 1
+      },
+      {
+        "face": 782,
+        "leaf": 1
+      },
+      {
+        "face": 813,
+        "leaf": 1
+      },
+      {
+        "face": 824,
+        "leaf": 1
+      },
+      {
+        "face": 855,
+        "leaf": 1
+      },
+      {
+        "face": 866,
+        "leaf": 1
+      },
+      {
+        "face": 896,
+        "leaf": 1
+      },
+      {
+        "face": 897,
+        "leaf": 1
+      },
+      {
+        "face": 908,
+        "leaf": 1
+      },
+      {
+        "face": 909,
+        "leaf": 1
+      },
+      {
+        "face": 938,
+        "leaf": 1
+      },
+      {
+        "face": 951,
+        "leaf": 1
+      }
+    ],
+    "faces_with_E2_E3_or_free": [
+      {
+        "face": 1256,
+        "leaf": 0
+      },
+      {
+        "face": 1257,
+        "leaf": 0
+      },
+      {
+        "face": 1258,
+        "leaf": 0
+      },
+      {
+        "face": 1259,
+        "leaf": 0
+      },
+      {
+        "face": 1323,
+        "leaf": 0
+      },
+      {
+        "face": 1324,
+        "leaf": 0
+      },
+      {
+        "face": 1327,
+        "leaf": 0
+      },
+      {
+        "face": 1328,
+        "leaf": 0
+      },
+      {
+        "face": 1391,
+        "leaf": 0
+      },
+      {
+        "face": 1396,
+        "leaf": 0
+      },
+      {
+        "face": 1458,
+        "leaf": 0
+      },
+      {
+        "face": 1459,
+        "leaf": 0
+      },
+      {
+        "face": 1464,
+        "leaf": 0
+      },
+      {
+        "face": 1465,
+        "leaf": 0
+      },
+      {
+        "face": 1526,
+        "leaf": 0
+      },
+      {
+        "face": 1533,
+        "leaf": 0
+      },
+      {
+        "face": 1593,
+        "leaf": 0
+      },
+      {
+        "face": 1594,
+        "leaf": 0
+      },
+      {
+        "face": 1601,
+        "leaf": 0
+      },
+      {
+        "face": 1602,
+        "leaf": 0
+      },
+      {
+        "face": 1661,
+        "leaf": 0
+      },
+      {
+        "face": 1670,
+        "leaf": 0
+      },
+      {
+        "face": 1729,
+        "leaf": 0
+      },
+      {
+        "face": 1738,
+        "leaf": 0
+      },
+      {
+        "face": 1797,
+        "leaf": 0
+      },
+      {
+        "face": 1806,
+        "leaf": 0
+      },
+      {
+        "face": 1865,
+        "leaf": 0
+      },
+      {
+        "face": 1874,
+        "leaf": 0
+      },
+      {
+        "face": 1933,
+        "leaf": 0
+      },
+      {
+        "face": 1942,
+        "leaf": 0
+      },
+      {
+        "face": 2001,
+        "leaf": 0
+      },
+      {
+        "face": 2010,
+        "leaf": 0
+      },
+      {
+        "face": 2069,
+        "leaf": 0
+      },
+      {
+        "face": 2070,
+        "leaf": 0
+      },
+      {
+        "face": 2077,
+        "leaf": 0
+      },
+      {
+        "face": 2078,
+        "leaf": 0
+      },
+      {
+        "face": 2138,
+        "leaf": 0
+      },
+      {
+        "face": 2145,
+        "leaf": 0
+      },
+      {
+        "face": 2206,
+        "leaf": 0
+      },
+      {
+        "face": 2207,
+        "leaf": 0
+      },
+      {
+        "face": 2208,
+        "leaf": 0
+      },
+      {
+        "face": 2211,
+        "leaf": 0
+      },
+      {
+        "face": 2212,
+        "leaf": 0
+      },
+      {
+        "face": 2213,
+        "leaf": 0
+      },
+      {
+        "face": 2276,
+        "leaf": 0
+      },
+      {
+        "face": 2277,
+        "leaf": 0
+      },
+      {
+        "face": 2278,
+        "leaf": 0
+      },
+      {
+        "face": 2279,
+        "leaf": 0
+      },
+      {
+        "face": 0,
+        "leaf": 1
+      },
+      {
+        "face": 1,
+        "leaf": 1
+      },
+      {
+        "face": 2,
+        "leaf": 1
+      },
+      {
+        "face": 3,
+        "leaf": 1
+      },
+      {
+        "face": 4,
+        "leaf": 1
+      },
+      {
+        "face": 5,
+        "leaf": 1
+      },
+      {
+        "face": 6,
+        "leaf": 1
+      },
+      {
+        "face": 7,
+        "leaf": 1
+      },
+      {
+        "face": 8,
+        "leaf": 1
+      },
+      {
+        "face": 9,
+        "leaf": 1
+      },
+      {
+        "face": 10,
+        "leaf": 1
+      },
+      {
+        "face": 11,
+        "leaf": 1
+      },
+      {
+        "face": 30,
+        "leaf": 1
+      },
+      {
+        "face": 31,
+        "leaf": 1
+      },
+      {
+        "face": 32,
+        "leaf": 1
+      },
+      {
+        "face": 33,
+        "leaf": 1
+      },
+      {
+        "face": 34,
+        "leaf": 1
+      },
+      {
+        "face": 35,
+        "leaf": 1
+      },
+      {
+        "face": 36,
+        "leaf": 1
+      },
+      {
+        "face": 37,
+        "leaf": 1
+      },
+      {
+        "face": 38,
+        "leaf": 1
+      },
+      {
+        "face": 39,
+        "leaf": 1
+      },
+      {
+        "face": 40,
+        "leaf": 1
+      },
+      {
+        "face": 41,
+        "leaf": 1
+      },
+      {
+        "face": 53,
+        "leaf": 1
+      },
+      {
+        "face": 54,
+        "leaf": 1
+      },
+      {
+        "face": 71,
+        "leaf": 1
+      },
+      {
+        "face": 72,
+        "leaf": 1
+      },
+      {
+        "face": 96,
+        "leaf": 1
+      },
+      {
+        "face": 97,
+        "leaf": 1
+      },
+      {
+        "face": 112,
+        "leaf": 1
+      },
+      {
+        "face": 113,
+        "leaf": 1
+      },
+      {
+        "face": 139,
+        "leaf": 1
+      },
+      {
+        "face": 140,
+        "leaf": 1
+      },
+      {
+        "face": 153,
+        "leaf": 1
+      },
+      {
+        "face": 154,
+        "leaf": 1
+      },
+      {
+        "face": 182,
+        "leaf": 1
+      },
+      {
+        "face": 183,
+        "leaf": 1
+      },
+      {
+        "face": 194,
+        "leaf": 1
+      },
+      {
+        "face": 195,
+        "leaf": 1
+      },
+      {
+        "face": 225,
+        "leaf": 1
+      },
+      {
+        "face": 236,
+        "leaf": 1
+      },
+      {
+        "face": 267,
+        "leaf": 1
+      },
+      {
+        "face": 278,
+        "leaf": 1
+      },
+      {
+        "face": 309,
+        "leaf": 1
+      },
+      {
+        "face": 320,
+        "leaf": 1
+      },
+      {
+        "face": 351,
+        "leaf": 1
+      },
+      {
+        "face": 362,
+        "leaf": 1
+      },
+      {
+        "face": 393,
+        "leaf": 1
+      },
+      {
+        "face": 394,
+        "leaf": 1
+      },
+      {
+        "face": 403,
+        "leaf": 1
+      },
+      {
+        "face": 404,
+        "leaf": 1
+      },
+      {
+        "face": 436,
+        "leaf": 1
+      },
+      {
+        "face": 445,
+        "leaf": 1
+      },
+      {
+        "face": 478,
+        "leaf": 1
+      },
+      {
+        "face": 487,
+        "leaf": 1
+      },
+      {
+        "face": 520,
+        "leaf": 1
+      },
+      {
+        "face": 529,
+        "leaf": 1
+      },
+      {
+        "face": 562,
+        "leaf": 1
+      },
+      {
+        "face": 571,
+        "leaf": 1
+      },
+      {
+        "face": 604,
+        "leaf": 1
+      },
+      {
+        "face": 613,
+        "leaf": 1
+      },
+      {
+        "face": 646,
+        "leaf": 1
+      },
+      {
+        "face": 655,
+        "leaf": 1
+      },
+      {
+        "face": 688,
+        "leaf": 1
+      },
+      {
+        "face": 697,
+        "leaf": 1
+      },
+      {
+        "face": 730,
+        "leaf": 1
+      },
+      {
+        "face": 739,
+        "leaf": 1
+      },
+      {
+        "face": 771,
+        "leaf": 1
+      },
+      {
+        "face": 772,
+        "leaf": 1
+      },
+      {
+        "face": 781,
+        "leaf": 1
+      },
+      {
+        "face": 782,
+        "leaf": 1
+      },
+      {
+        "face": 813,
+        "leaf": 1
+      },
+      {
+        "face": 824,
+        "leaf": 1
+      },
+      {
+        "face": 855,
+        "leaf": 1
+      },
+      {
+        "face": 866,
+        "leaf": 1
+      },
+      {
+        "face": 896,
+        "leaf": 1
+      },
+      {
+        "face": 897,
+        "leaf": 1
+      },
+      {
+        "face": 908,
+        "leaf": 1
+      },
+      {
+        "face": 909,
+        "leaf": 1
+      },
+      {
+        "face": 924,
+        "leaf": 1
+      },
+      {
+        "face": 925,
+        "leaf": 1
+      },
+      {
+        "face": 926,
+        "leaf": 1
+      },
+      {
+        "face": 927,
+        "leaf": 1
+      },
+      {
+        "face": 928,
+        "leaf": 1
+      },
+      {
+        "face": 929,
+        "leaf": 1
+      },
+      {
+        "face": 930,
+        "leaf": 1
+      },
+      {
+        "face": 931,
+        "leaf": 1
+      },
+      {
+        "face": 932,
+        "leaf": 1
+      },
+      {
+        "face": 933,
+        "leaf": 1
+      },
+      {
+        "face": 934,
+        "leaf": 1
+      },
+      {
+        "face": 935,
+        "leaf": 1
+      },
+      {
+        "face": 936,
+        "leaf": 1
+      },
+      {
+        "face": 937,
+        "leaf": 1
+      },
+      {
+        "face": 938,
+        "leaf": 1
+      },
+      {
+        "face": 951,
+        "leaf": 1
+      },
+      {
+        "face": 952,
+        "leaf": 1
+      },
+      {
+        "face": 953,
+        "leaf": 1
+      },
+      {
+        "face": 954,
+        "leaf": 1
+      },
+      {
+        "face": 955,
+        "leaf": 1
+      },
+      {
+        "face": 956,
+        "leaf": 1
+      },
+      {
+        "face": 957,
+        "leaf": 1
+      },
+      {
+        "face": 958,
+        "leaf": 1
+      },
+      {
+        "face": 959,
+        "leaf": 1
+      },
+      {
+        "face": 960,
+        "leaf": 1
+      },
+      {
+        "face": 961,
+        "leaf": 1
+      },
+      {
+        "face": 962,
+        "leaf": 1
+      },
+      {
+        "face": 963,
+        "leaf": 1
+      },
+      {
+        "face": 964,
+        "leaf": 1
+      },
+      {
+        "face": 965,
+        "leaf": 1
+      }
+    ],
+    "faces_with_E3": [
+      {
+        "face": 1256,
+        "leaf": 0
+      },
+      {
+        "face": 1257,
+        "leaf": 0
+      },
+      {
+        "face": 1258,
+        "leaf": 0
+      },
+      {
+        "face": 1259,
+        "leaf": 0
+      },
+      {
+        "face": 1323,
+        "leaf": 0
+      },
+      {
+        "face": 1324,
+        "leaf": 0
+      },
+      {
+        "face": 1327,
+        "leaf": 0
+      },
+      {
+        "face": 1328,
+        "leaf": 0
+      },
+      {
+        "face": 1391,
+        "leaf": 0
+      },
+      {
+        "face": 1396,
+        "leaf": 0
+      },
+      {
+        "face": 1458,
+        "leaf": 0
+      },
+      {
+        "face": 1459,
+        "leaf": 0
+      },
+      {
+        "face": 1464,
+        "leaf": 0
+      },
+      {
+        "face": 1465,
+        "leaf": 0
+      },
+      {
+        "face": 1526,
+        "leaf": 0
+      },
+      {
+        "face": 1533,
+        "leaf": 0
+      },
+      {
+        "face": 1593,
+        "leaf": 0
+      },
+      {
+        "face": 1594,
+        "leaf": 0
+      },
+      {
+        "face": 1601,
+        "leaf": 0
+      },
+      {
+        "face": 1602,
+        "leaf": 0
+      },
+      {
+        "face": 1661,
+        "leaf": 0
+      },
+      {
+        "face": 1670,
+        "leaf": 0
+      },
+      {
+        "face": 1729,
+        "leaf": 0
+      },
+      {
+        "face": 1738,
+        "leaf": 0
+      },
+      {
+        "face": 1797,
+        "leaf": 0
+      },
+      {
+        "face": 1806,
+        "leaf": 0
+      },
+      {
+        "face": 1865,
+        "leaf": 0
+      },
+      {
+        "face": 1874,
+        "leaf": 0
+      },
+      {
+        "face": 1933,
+        "leaf": 0
+      },
+      {
+        "face": 1942,
+        "leaf": 0
+      },
+      {
+        "face": 2001,
+        "leaf": 0
+      },
+      {
+        "face": 2010,
+        "leaf": 0
+      },
+      {
+        "face": 2069,
+        "leaf": 0
+      },
+      {
+        "face": 2070,
+        "leaf": 0
+      },
+      {
+        "face": 2077,
+        "leaf": 0
+      },
+      {
+        "face": 2078,
+        "leaf": 0
+      },
+      {
+        "face": 2138,
+        "leaf": 0
+      },
+      {
+        "face": 2145,
+        "leaf": 0
+      },
+      {
+        "face": 2206,
+        "leaf": 0
+      },
+      {
+        "face": 2207,
+        "leaf": 0
+      },
+      {
+        "face": 2208,
+        "leaf": 0
+      },
+      {
+        "face": 2211,
+        "leaf": 0
+      },
+      {
+        "face": 2212,
+        "leaf": 0
+      },
+      {
+        "face": 2213,
+        "leaf": 0
+      },
+      {
+        "face": 2276,
+        "leaf": 0
+      },
+      {
+        "face": 2277,
+        "leaf": 0
+      },
+      {
+        "face": 2278,
+        "leaf": 0
+      },
+      {
+        "face": 2279,
+        "leaf": 0
+      },
+      {
+        "face": 0,
+        "leaf": 1
+      },
+      {
+        "face": 1,
+        "leaf": 1
+      },
+      {
+        "face": 2,
+        "leaf": 1
+      },
+      {
+        "face": 3,
+        "leaf": 1
+      },
+      {
+        "face": 4,
+        "leaf": 1
+      },
+      {
+        "face": 5,
+        "leaf": 1
+      },
+      {
+        "face": 6,
+        "leaf": 1
+      },
+      {
+        "face": 7,
+        "leaf": 1
+      },
+      {
+        "face": 8,
+        "leaf": 1
+      },
+      {
+        "face": 9,
+        "leaf": 1
+      },
+      {
+        "face": 10,
+        "leaf": 1
+      },
+      {
+        "face": 11,
+        "leaf": 1
+      },
+      {
+        "face": 30,
+        "leaf": 1
+      },
+      {
+        "face": 31,
+        "leaf": 1
+      },
+      {
+        "face": 32,
+        "leaf": 1
+      },
+      {
+        "face": 33,
+        "leaf": 1
+      },
+      {
+        "face": 34,
+        "leaf": 1
+      },
+      {
+        "face": 35,
+        "leaf": 1
+      },
+      {
+        "face": 36,
+        "leaf": 1
+      },
+      {
+        "face": 37,
+        "leaf": 1
+      },
+      {
+        "face": 38,
+        "leaf": 1
+      },
+      {
+        "face": 39,
+        "leaf": 1
+      },
+      {
+        "face": 40,
+        "leaf": 1
+      },
+      {
+        "face": 41,
+        "leaf": 1
+      },
+      {
+        "face": 53,
+        "leaf": 1
+      },
+      {
+        "face": 54,
+        "leaf": 1
+      },
+      {
+        "face": 71,
+        "leaf": 1
+      },
+      {
+        "face": 72,
+        "leaf": 1
+      },
+      {
+        "face": 96,
+        "leaf": 1
+      },
+      {
+        "face": 97,
+        "leaf": 1
+      },
+      {
+        "face": 112,
+        "leaf": 1
+      },
+      {
+        "face": 113,
+        "leaf": 1
+      },
+      {
+        "face": 139,
+        "leaf": 1
+      },
+      {
+        "face": 140,
+        "leaf": 1
+      },
+      {
+        "face": 153,
+        "leaf": 1
+      },
+      {
+        "face": 154,
+        "leaf": 1
+      },
+      {
+        "face": 182,
+        "leaf": 1
+      },
+      {
+        "face": 183,
+        "leaf": 1
+      },
+      {
+        "face": 194,
+        "leaf": 1
+      },
+      {
+        "face": 195,
+        "leaf": 1
+      },
+      {
+        "face": 225,
+        "leaf": 1
+      },
+      {
+        "face": 236,
+        "leaf": 1
+      },
+      {
+        "face": 267,
+        "leaf": 1
+      },
+      {
+        "face": 278,
+        "leaf": 1
+      },
+      {
+        "face": 309,
+        "leaf": 1
+      },
+      {
+        "face": 320,
+        "leaf": 1
+      },
+      {
+        "face": 351,
+        "leaf": 1
+      },
+      {
+        "face": 362,
+        "leaf": 1
+      },
+      {
+        "face": 393,
+        "leaf": 1
+      },
+      {
+        "face": 394,
+        "leaf": 1
+      },
+      {
+        "face": 403,
+        "leaf": 1
+      },
+      {
+        "face": 404,
+        "leaf": 1
+      },
+      {
+        "face": 436,
+        "leaf": 1
+      },
+      {
+        "face": 445,
+        "leaf": 1
+      },
+      {
+        "face": 478,
+        "leaf": 1
+      },
+      {
+        "face": 487,
+        "leaf": 1
+      },
+      {
+        "face": 520,
+        "leaf": 1
+      },
+      {
+        "face": 529,
+        "leaf": 1
+      },
+      {
+        "face": 562,
+        "leaf": 1
+      },
+      {
+        "face": 571,
+        "leaf": 1
+      },
+      {
+        "face": 604,
+        "leaf": 1
+      },
+      {
+        "face": 613,
+        "leaf": 1
+      },
+      {
+        "face": 646,
+        "leaf": 1
+      },
+      {
+        "face": 655,
+        "leaf": 1
+      },
+      {
+        "face": 688,
+        "leaf": 1
+      },
+      {
+        "face": 697,
+        "leaf": 1
+      },
+      {
+        "face": 730,
+        "leaf": 1
+      },
+      {
+        "face": 739,
+        "leaf": 1
+      },
+      {
+        "face": 771,
+        "leaf": 1
+      },
+      {
+        "face": 772,
+        "leaf": 1
+      },
+      {
+        "face": 781,
+        "leaf": 1
+      },
+      {
+        "face": 782,
+        "leaf": 1
+      },
+      {
+        "face": 813,
+        "leaf": 1
+      },
+      {
+        "face": 824,
+        "leaf": 1
+      },
+      {
+        "face": 855,
+        "leaf": 1
+      },
+      {
+        "face": 866,
+        "leaf": 1
+      },
+      {
+        "face": 896,
+        "leaf": 1
+      },
+      {
+        "face": 897,
+        "leaf": 1
+      },
+      {
+        "face": 908,
+        "leaf": 1
+      },
+      {
+        "face": 909,
+        "leaf": 1
+      },
+      {
+        "face": 924,
+        "leaf": 1
+      },
+      {
+        "face": 925,
+        "leaf": 1
+      },
+      {
+        "face": 926,
+        "leaf": 1
+      },
+      {
+        "face": 927,
+        "leaf": 1
+      },
+      {
+        "face": 928,
+        "leaf": 1
+      },
+      {
+        "face": 929,
+        "leaf": 1
+      },
+      {
+        "face": 930,
+        "leaf": 1
+      },
+      {
+        "face": 931,
+        "leaf": 1
+      },
+      {
+        "face": 932,
+        "leaf": 1
+      },
+      {
+        "face": 933,
+        "leaf": 1
+      },
+      {
+        "face": 934,
+        "leaf": 1
+      },
+      {
+        "face": 935,
+        "leaf": 1
+      },
+      {
+        "face": 936,
+        "leaf": 1
+      },
+      {
+        "face": 937,
+        "leaf": 1
+      },
+      {
+        "face": 938,
+        "leaf": 1
+      },
+      {
+        "face": 951,
+        "leaf": 1
+      },
+      {
+        "face": 952,
+        "leaf": 1
+      },
+      {
+        "face": 953,
+        "leaf": 1
+      },
+      {
+        "face": 954,
+        "leaf": 1
+      },
+      {
+        "face": 955,
+        "leaf": 1
+      },
+      {
+        "face": 956,
+        "leaf": 1
+      },
+      {
+        "face": 957,
+        "leaf": 1
+      },
+      {
+        "face": 958,
+        "leaf": 1
+      },
+      {
+        "face": 959,
+        "leaf": 1
+      },
+      {
+        "face": 960,
+        "leaf": 1
+      },
+      {
+        "face": 961,
+        "leaf": 1
+      },
+      {
+        "face": 962,
+        "leaf": 1
+      },
+      {
+        "face": 963,
+        "leaf": 1
+      },
+      {
+        "face": 964,
+        "leaf": 1
+      },
+      {
+        "face": 965,
+        "leaf": 1
+      }
+    ],
+    "faces_with_free": [
+      {
+        "face": 1458,
+        "leaf": 0
+      },
+      {
+        "face": 1465,
+        "leaf": 0
+      },
+      {
+        "face": 1526,
+        "leaf": 0
+      },
+      {
+        "face": 1533,
+        "leaf": 0
+      },
+      {
+        "face": 1593,
+        "leaf": 0
+      },
+      {
+        "face": 1602,
+        "leaf": 0
+      },
+      {
+        "face": 1661,
+        "leaf": 0
+      },
+      {
+        "face": 1670,
+        "leaf": 0
+      },
+      {
+        "face": 1729,
+        "leaf": 0
+      },
+      {
+        "face": 1738,
+        "leaf": 0
+      },
+      {
+        "face": 1797,
+        "leaf": 0
+      },
+      {
+        "face": 1806,
+        "leaf": 0
+      },
+      {
+        "face": 1865,
+        "leaf": 0
+      },
+      {
+        "face": 1874,
+        "leaf": 0
+      },
+      {
+        "face": 1933,
+        "leaf": 0
+      },
+      {
+        "face": 1942,
+        "leaf": 0
+      },
+      {
+        "face": 2001,
+        "leaf": 0
+      },
+      {
+        "face": 2010,
+        "leaf": 0
+      },
+      {
+        "face": 2069,
+        "leaf": 0
+      },
+      {
+        "face": 2078,
+        "leaf": 0
+      },
+      {
+        "face": 140,
+        "leaf": 1
+      },
+      {
+        "face": 153,
+        "leaf": 1
+      },
+      {
+        "face": 182,
+        "leaf": 1
+      },
+      {
+        "face": 183,
+        "leaf": 1
+      },
+      {
+        "face": 194,
+        "leaf": 1
+      },
+      {
+        "face": 195,
+        "leaf": 1
+      },
+      {
+        "face": 225,
+        "leaf": 1
+      },
+      {
+        "face": 236,
+        "leaf": 1
+      },
+      {
+        "face": 267,
+        "leaf": 1
+      },
+      {
+        "face": 278,
+        "leaf": 1
+      },
+      {
+        "face": 309,
+        "leaf": 1
+      },
+      {
+        "face": 320,
+        "leaf": 1
+      },
+      {
+        "face": 351,
+        "leaf": 1
+      },
+      {
+        "face": 362,
+        "leaf": 1
+      },
+      {
+        "face": 393,
+        "leaf": 1
+      },
+      {
+        "face": 394,
+        "leaf": 1
+      },
+      {
+        "face": 403,
+        "leaf": 1
+      },
+      {
+        "face": 404,
+        "leaf": 1
+      },
+      {
+        "face": 436,
+        "leaf": 1
+      },
+      {
+        "face": 445,
+        "leaf": 1
+      },
+      {
+        "face": 478,
+        "leaf": 1
+      },
+      {
+        "face": 487,
+        "leaf": 1
+      },
+      {
+        "face": 520,
+        "leaf": 1
+      },
+      {
+        "face": 529,
+        "leaf": 1
+      },
+      {
+        "face": 562,
+        "leaf": 1
+      },
+      {
+        "face": 571,
+        "leaf": 1
+      },
+      {
+        "face": 604,
+        "leaf": 1
+      },
+      {
+        "face": 613,
+        "leaf": 1
+      },
+      {
+        "face": 646,
+        "leaf": 1
+      },
+      {
+        "face": 655,
+        "leaf": 1
+      },
+      {
+        "face": 688,
+        "leaf": 1
+      },
+      {
+        "face": 697,
+        "leaf": 1
+      },
+      {
+        "face": 730,
+        "leaf": 1
+      },
+      {
+        "face": 739,
+        "leaf": 1
+      },
+      {
+        "face": 771,
+        "leaf": 1
+      },
+      {
+        "face": 772,
+        "leaf": 1
+      },
+      {
+        "face": 781,
+        "leaf": 1
+      },
+      {
+        "face": 782,
+        "leaf": 1
+      },
+      {
+        "face": 813,
+        "leaf": 1
+      },
+      {
+        "face": 824,
+        "leaf": 1
+      },
+      {
+        "face": 855,
+        "leaf": 1
+      },
+      {
+        "face": 866,
+        "leaf": 1
+      },
+      {
+        "face": 897,
+        "leaf": 1
+      },
+      {
+        "face": 908,
+        "leaf": 1
+      }
+    ],
+    "full_triples": "loop/geomap/f1__monocoque/gm3b.json L3.triples (316 entries)",
+    "geometric_gap_tau_histogram": {
+      "0.00..0.25": 172,
+      "0.25..0.50": 4,
+      "0.50..1.00": 8,
+      "1.00..2.00": 24,
+      "16.00..64.00": 16,
+      "2.00..4.00": 12,
+      "4.00..8.00": 28,
+      "64.00..256.00": 36,
+      "8.00..16.00": 16
+    },
+    "histogram": {
+      "E0|transpose|near_trim": 184,
+      "E2|transpose|free": 104,
+      "E2|transpose|near_trim": 28
+    },
+    "histogram_boundary_inclusive": {
+      "E0|transpose|on_trim": 184,
+      "E2|transpose|on_trim": 132
+    },
+    "parametric_gap_tau_histogram": {
+      "0.00..0.25": 172,
+      "0.25..0.50": 4,
+      "0.50..1.00": 8,
+      "1.00..2.00": 20,
+      "16.00..64.00": 28,
+      "2.00..4.00": 12,
+      "4.00..8.00": 32,
+      "64.00..256.00": 36,
+      "8.00..16.00": 4
+    }
+  },
+  "L4": {
+    "all_pass": true,
+    "controls": [
+      {
+        "actual": "E0",
+        "control": "E0",
+        "expected": "E0",
+        "extra": null,
+        "measure": {
+          "geometric_gap": 0.0,
+          "geometric_gap_tau": 0.0,
+          "parametric_gap": 0.0,
+          "parametric_gap_tau": 0.0
+        },
+        "pass": true
+      },
+      {
+        "actual": "E1",
+        "control": "E1",
+        "expected": "E1",
+        "extra": null,
+        "measure": {
+          "geometric_gap": 0.0,
+          "geometric_gap_tau": 0.0,
+          "parametric_gap": 0.25,
+          "parametric_gap_tau": 2.5
+        },
+        "pass": true
+      },
+      {
+        "actual": "E2",
+        "control": "E2",
+        "expected": "E2",
+        "extra": null,
+        "measure": {
+          "geometric_gap": 0.5,
+          "geometric_gap_tau": 5.0,
+          "parametric_gap": 0.5,
+          "parametric_gap_tau": 5.0
+        },
+        "pass": true
+      },
+      {
+        "actual": "transpose",
+        "control": "E3",
+        "expected": "transpose",
+        "extra": {
+          "ambiguous": false,
+          "relation": "transpose"
+        },
+        "measure": {
+          "chart_residual": 0.0
+        },
+        "pass": true
+      }
+    ],
+    "note": "known-answer controls; any misbin stops the GM-3B claim"
+  },
+  "V_definition": "V is reported two ways. The primary 'V' is the arc-edge degree in the float-cover trace DCEL (incident edges with arc.is_some()), the reading under which the packet's free (degree 1) / near_trim (degree 1) classes and the H-23 'more free ends' branch are meaningful. 'V_boundary_inclusive' uses the full arrangement DCEL degree including the implicit unit-square domain-boundary edges. Every matched vertex also reports dcel_degree, arc_degree, its incident edges (arc vs boundary), and the nearest trim segment in uv and model space.",
+  "anchors": {
+    "float_cover conformity.slits_dropped += 1": 1,
+    "geomap pub fn gm3_measure(": 1,
+    "geomap pub fn slit_census(|pub fn r4_conflict_site(": 2,
+    "realize pub fn gm3_measure(": 1,
+    "result": "all anchors matched (counts 1/2/1/1)"
+  },
+  "artifacts": {
+    "gm3b_json": "loop/geomap/f1__monocoque/gm3b.json",
+    "gm3b_json_bytes": 742169,
+    "gm3b_json_sha256": "BDAAD6CD6367F5F44DC1E9F468677EFA14ADB323279AD8CBDA29EFCBA5977CDC",
+    "test": "truck123d/tests/gm3b_edge_surface_images.rs"
+  },
+  "base_commit": "7bf4c037 (GM-3 bookkeeping); packet branch cut from 981583ff; WIP cherry-picked from wip/GM-3B 32e9e033",
+  "class": "measurement",
+  "commit": "5603a5d6",
+  "controls_pass": true,
+  "grade": "All values are FloatDecided diagnostics. Nothing is promoted to Certified or Snapped.",
+  "hypotheses": {
+    "H-21": {
+      "note": "Both slit arcs' end 1 are free under the arc-edge reading: arc_degree=1, nearest authored trim segment in model space 0.335368 (> tau_in=0.1), E=E2, E3=transpose. Under the boundary-inclusive DCEL degree the matched vertices have degree 3 (two boundary edges plus one arc edge) and classify on_trim, so the literal 'free vertex (degree 1) in the arrangement' is false: the seed is joined to the trim boundary.",
+      "status": "held_arc_edge_reading / failed_boundary_inclusive_reading"
+    },
+    "H-22": {
+      "note": "E3=transpose on faces 140 and 153 (corner residual 0.0) and on all 158 crossed faces. The 0.335 is the paired geometric gap between the surface side and the straight authored edge (E2); the raw side gap caused by the transposition is 42.027 on face 140 and 34.710 on face 153. So the transposition is present, but the 0.335 is the surface-vs-straight-edge sagitta, not the transposition's raw image.",
+      "status": "held_with_correction"
+    },
+    "H-23": {
+      "note": "Under the arc-edge reading there are 104 V=free ends on 64 faces, not the two slit arcs' end-1s; the class is wider than the two arcs. Under the boundary-inclusive reading there are 0 free ends (all 316 ends are on_trim). Neither equals the slit arcs' ends.",
+      "status": "failed"
+    }
+  },
+  "hypothesis": "H-21: the slit arcs' end 1 is a free end whose 0.335 model-space gap is an L0 edge/surface image; H-22: the 0.335 is a trim transposition (E3=transpose); H-23: no other face carries a free end.",
+  "next": "Owner adjudication of the V definition. Under the arc-edge reading: G-8 with scope = the 64 faces in L3.faces_with_free, plus a decision on the 0.335 surface-vs-straight-edge sagitta (snap the seed to the authored edge, Snapped{eta=gap}, or repair the leaf). Under the boundary-inclusive reading: STOP; the slit cause is the out-and-back chain, and the DCEL neighbourhood is reported in L2.",
+  "outcome_row": "H-21 holds under the arc-edge reading (both end-1s free, E2, E3=transpose) and H-22 holds with correction (transposition on 158/158 crossed faces, but the 0.335 is a genuine paired surface-vs-straight-edge gap, not the raw 42 transposition gap). H-23 fails: 104 free ends on 64 faces under the arc-edge reading (0 under the boundary-inclusive reading). Per the packet table the class is wider than the two slit arcs; report the 64-face free list. G-8's scope is that list, but the trim-order fix addresses the raw transposition (42), not the 0.335 sagitta, so the predicted slits 158 -> 0 is at risk. If the owner adopts the literal boundary-inclusive DCEL degree, H-21 fails and the packet's H-21-false STOP applies: the slit is the GM-3 S7 out-and-back chain, not a free vertex.",
+  "packet": "GM-3B",
+  "verification": {
+    "all_targets_check_dev_locked": "cargo check --locked -p truck-shapeops -p truck123d --all-targets: pass",
+    "all_targets_check_quick": "cargo check --profile quick -p truck-shapeops -p truck123d --all-targets: pass",
+    "anchors": "all matched",
+    "gm3b_determinism": "byte-identical on two fresh child processes; sha256=BDAAD6CD6367F5F44DC1E9F468677EFA14ADB323279AD8CBDA29EFCBA5977CDC; bytes=742169",
+    "gm3b_test": "cargo test --profile quick -p truck123d --test gm3b_edge_surface_images -- --nocapture: pass (1 passed; 0 failed)",
+    "rustfmt": "rustfmt --edition 2021 --config skip_children=true --check on geomap.rs, float_cover.rs, realize/mod.rs, gm3b_edge_surface_images.rs: clean",
+    "shapeops_boolean_tests": "cargo test --profile quick -p truck-shapeops --lib boolean: 216 passed, 2 failed (the two known base failures: r3_to_r6_sources_never_dispatch_on_a_surface_kind and grade_census_keeps_float_decided_out_of_the_certified_count)"
+  }
+}
