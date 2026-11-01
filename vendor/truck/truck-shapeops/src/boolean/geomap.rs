@@ -16,18 +16,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use truck_base::cgmath64::{InnerSpace, Point3, Vector3, Vector4};
-use truck_geometry::prelude::{NurbsSurface, ParametricSurface, SearchNearestParameter};
+use truck_geometry::prelude::{
+    NurbsSurface, ParametricSurface, ParametricSurface3D, SearchNearestParameter,
+};
 
 use super::contact::{nary_contact, upgrade_contacts};
-use super::float_cover::{face_surface, face_trim};
+use super::float_cover::{
+    face_surface, face_trim, in_trim_polygon, slit_chains, SlitChainObservation,
+};
+use super::float_march::{march_intersection, MarchStop};
 use super::float_trace::{trace_operands, TraceArc, TraceOutcome};
 use super::nary::{
     CarrierClass, CellSegmentSource, FaceRef, LeafBoundary, LeafFace, LeafSolid, PairOutcome,
     RationalNet, RegularLeaf,
 };
-use super::nclassify::{classify_census, ClassifierCensus, FragmentSeedCensus};
+use super::nclassify::{
+    classify_census, nary_conflict_census, ClassifierCensus, ConflictSite, FragmentSeedCensus,
+};
 use super::nsplit::nary_split;
 use super::select::Fragments;
+use crate::face_arrangement::POINT_TOL;
 
 /// The dimensionless boundary band nclassify uses for "the seed is on the
 /// boundary" (H-3: dimensionless times the leaf's own extent).
@@ -2865,6 +2873,1492 @@ fn push_worst(items: &mut Vec<Value>, limit: usize, key: f64, item: Value) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// GM-3: slit and R4 conflict measurement (read-only).
+// ---------------------------------------------------------------------------
+
+/// One end of a measured slit chain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlitEndCensus {
+    /// The end model point.
+    pub model: Point,
+    /// The end parameter on the owning face.
+    pub uv: [f64; 2],
+    /// Distance to the nearest authored face side in `(u, v)`.
+    pub side_distance_uv: Option<f64>,
+    /// Distance to the nearest authored face side in model space.
+    pub side_distance_model: Option<f64>,
+    /// Distance to the nearest other fragment vertex on the same face.
+    pub other_arc_distance: Option<f64>,
+    /// Distance to the partner face's nearest authored trim edge.
+    pub partner_trim_distance: Option<f64>,
+    /// The partner leaf at this end (from the end seed when it names one).
+    pub partner_leaf: usize,
+    /// The partner face at this end.
+    pub partner_face: u32,
+    /// The canonical arc identity at this end.
+    pub arc_id: u64,
+    /// The seed identity at this end, when it is a boundary seed.
+    pub seed: Option<(usize, usize, usize, usize, u32, usize)>,
+    /// Whether the end is a boundary seed.
+    pub is_seed: bool,
+    /// `|n0 x n1|` at this end (the production float-march convention).
+    pub cross: Option<f64>,
+}
+
+/// One measured maximal out-and-back slit chain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlitChainCensus {
+    /// The owning leaf.
+    pub leaf: usize,
+    /// The owning face.
+    pub face: u32,
+    /// The partner leaf.
+    pub partner_leaf: usize,
+    /// The partner face.
+    pub partner_face: u32,
+    /// The number of retraced segments.
+    pub segments: usize,
+    /// Every canonical identity along the chain.
+    pub vertex_ids: Vec<u64>,
+    /// The two far ends.
+    pub ends: Vec<SlitEndCensus>,
+    /// Whether a second arc record carries the same id sequence.
+    pub duplicate_arc: bool,
+    /// The number of non-empty arc identity records on the face.
+    pub arc_records: usize,
+    /// The number of record pairs that share both endpoint identities.
+    pub records_with_shared_ends: usize,
+    /// The surface kind of the owning face.
+    pub surface_kind: &'static str,
+    /// The recorded net degrees `(u, v)`, when the face carries a net.
+    pub degrees: Option<(usize, usize)>,
+    /// The `u` period, when the surface is periodic in `u`.
+    pub periodic_u: Option<f64>,
+    /// The `v` period, when the surface is periodic in `v`.
+    pub periodic_v: Option<f64>,
+    /// Whether the surface is closed in `u`.
+    pub closed_u: bool,
+    /// Whether the surface is closed in `v`.
+    pub closed_v: bool,
+    /// The seam parameter in `u`, when periodic.
+    pub seam_u: Option<f64>,
+    /// The seam parameter in `v`, when periodic.
+    pub seam_v: Option<f64>,
+    /// The minimum `|n0 x n1|` along the chain.
+    pub min_cross: Option<f64>,
+    /// The maximum `|n0 x n1|` along the chain.
+    pub max_cross: Option<f64>,
+    /// The chain length.
+    pub length: f64,
+    /// The endpoint chord length.
+    pub chord: f64,
+    /// The maximum deviation from the endpoint chord.
+    pub straightness: f64,
+    /// The maximum model distance from a chain point to the own trim edges.
+    pub trim_max_own: Option<f64>,
+    /// The maximum model distance from a chain point to the partner trim edges.
+    pub trim_max_partner: Option<f64>,
+    /// The fraction of chain points within `tau_in` of an own or partner trim edge.
+    pub trim_fraction_within_tau: Option<f64>,
+    /// The maximum angle (degrees) between the own ruling direction and the chain.
+    pub ruling_angle_own_deg: Option<f64>,
+    /// The maximum angle (degrees) between the partner ruling direction and the chain.
+    pub ruling_angle_partner_deg: Option<f64>,
+    /// The placed possibility row.
+    pub row: &'static str,
+}
+
+fn point_segment_distance_2d(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let ap = [p[0] - a[0], p[1] - a[1]];
+    let length2 = ab[0] * ab[0] + ab[1] * ab[1];
+    if length2 <= 0.0 {
+        return (ap[0] * ap[0] + ap[1] * ap[1]).sqrt();
+    }
+    let t = ((ap[0] * ab[0] + ap[1] * ab[1]) / length2).clamp(0.0, 1.0);
+    let dx = ap[0] - ab[0] * t;
+    let dy = ap[1] - ab[1] * t;
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn polyline_distance_2d(polygon: &[[f64; 2]], point: [f64; 2]) -> Option<f64> {
+    if polygon.len() < 2 {
+        return None;
+    }
+    let mut best = f64::INFINITY;
+    for index in 0..polygon.len() {
+        let a = *polygon.get(index)?;
+        let b = *polygon.get((index + 1) % polygon.len())?;
+        best = best.min(point_segment_distance_2d(a, b, point));
+    }
+    best.is_finite().then_some(best)
+}
+
+fn trim_model_segments(leaves: &[LeafSolid], key: (usize, u32)) -> Option<Vec<(Point, Point)>> {
+    let leaf = leaves.get(key.0)?;
+    let face = leaf.boundary().faces().get(key.1 as usize)?;
+    let polygon = face_uv(leaf.boundary(), face)?;
+    let surface = surface_of(leaves, key)?;
+    let mut points = Vec::with_capacity(polygon.len());
+    for uv in &polygon {
+        points.push(eval_surface(&surface, *uv)?);
+    }
+    if points.len() < 2 {
+        return None;
+    }
+    let mut segments = Vec::with_capacity(points.len());
+    for index in 0..points.len() {
+        segments.push((points[index], points[(index + 1) % points.len()]));
+    }
+    Some(segments)
+}
+
+fn trim_model_distance(segments: &[(Point, Point)], point: Point) -> Option<f64> {
+    let mut best = f64::INFINITY;
+    for &(a, b) in segments {
+        best = best.min(point_segment_distance(point, a, b));
+    }
+    best.is_finite().then_some(best)
+}
+
+fn surface_ruling_axis(leaves: &[LeafSolid], key: (usize, u32)) -> Option<u8> {
+    let leaf = leaves.get(key.0)?;
+    let face = leaf.boundary().faces().get(key.1 as usize)?;
+    if let Some(net) = face.net() {
+        let (degree_u, degree_v) = net.degrees();
+        match (degree_u == 1, degree_v == 1) {
+            (true, false) => Some(0),
+            (false, true) => Some(1),
+            (true, true) => Some(2),
+            (false, false) => None,
+        }
+    } else if face.loop_().len() == 4 {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+fn ruling_angle_deg(
+    surface: &NurbsSurface<Vector4>,
+    axis: u8,
+    uv: [f64; 2],
+    tangent: Point,
+) -> Option<f64> {
+    let derivative = match axis {
+        0 => surface.uder(uv[0], uv[1]),
+        1 => surface.vder(uv[0], uv[1]),
+        _ => surface.uder(uv[0], uv[1]),
+    };
+    let derivative = [derivative.x, derivative.y, derivative.z];
+    let a = normalize(derivative)?;
+    let b = normalize(tangent)?;
+    let cosine = dot(a, b).abs().clamp(0.0, 1.0);
+    Some(cosine.acos().to_degrees())
+}
+
+fn normalize(vector: Point) -> Option<Point> {
+    let length = dot(vector, vector).sqrt();
+    (length.is_finite() && length > 0.0)
+        .then(|| [vector[0] / length, vector[1] / length, vector[2] / length])
+}
+
+fn chain_tangent(vertices: &[super::float_cover::SlitVertex], index: usize) -> Option<Point> {
+    let current = vertices.get(index)?;
+    let other = if index == 0 {
+        vertices.get(1)?
+    } else {
+        vertices.get(index.checked_sub(1)?)?
+    };
+    normalize(sub(current.model, other.model))
+}
+
+fn cross_at(
+    leaves: &[LeafSolid],
+    own: (usize, u32),
+    partner: (usize, u32),
+    own_uv: [f64; 2],
+    model: Point,
+) -> Option<f64> {
+    let own_surface = surface_of(leaves, own)?;
+    let partner_surface = surface_of(leaves, partner)?;
+    let target = Point3::new(model[0], model[1], model[2]);
+    let (u, v) = partner_surface.search_nearest_parameter(target, None, 20)?;
+    let n0 = surface_normal(&own_surface, own_uv)?;
+    let n1 = surface_normal(&partner_surface, [u, v])?;
+    Some(n0.cross(n1).magnitude())
+}
+
+fn model_distance_to_segments(segments: &[(Point, Point)], point: Point) -> Option<f64> {
+    trim_model_distance(segments, point)
+}
+
+/// Places every slit chain in its possibility row from measured geometry.
+pub fn slit_census(
+    leaves: &[LeafSolid],
+    fragments: &Fragments,
+    chains: &[SlitChainObservation],
+) -> Vec<SlitChainCensus> {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let mut out = Vec::with_capacity(chains.len());
+    for chain in chains {
+        let key = (chain.leaf, chain.face);
+        let partner = (chain.partner_leaf, chain.partner_face);
+        let leaf = leaves.get(chain.leaf);
+        let surface = surface_of(leaves, key);
+        let partner_surface = surface_of(leaves, partner);
+        let own_trim_2d = leaves.get(chain.leaf).and_then(|leaf| {
+            leaf.boundary()
+                .faces()
+                .get(chain.face as usize)
+                .and_then(|face| face_uv(leaf.boundary(), face))
+        });
+        let own_trim_model = trim_model_segments(leaves, key);
+        let partner_trim_model = trim_model_segments(leaves, partner);
+        let surface_kind = leaf
+            .and_then(|leaf| leaf.boundary().faces().get(chain.face as usize))
+            .map_or("unknown", face_kind);
+        let degrees = leaf
+            .and_then(|leaf| leaf.boundary().faces().get(chain.face as usize))
+            .and_then(|face| face.net())
+            .map(|net| net.degrees());
+        let periodic_u = surface.as_ref().and_then(|surface| surface.u_period());
+        let periodic_v = surface.as_ref().and_then(|surface| surface.v_period());
+        let ruling_own = surface_ruling_axis(leaves, key);
+        let ruling_partner = surface_ruling_axis(leaves, partner);
+
+        let ids: BTreeSet<u64> = chain.vertices.iter().map(|vertex| vertex.id).collect();
+        let other_points: Vec<Point> = fragments
+            .fragments()
+            .iter()
+            .filter_map(|fragment| fragment.geometry())
+            .filter(|geometry| {
+                geometry.provenance().leaf() == chain.leaf
+                    && geometry.provenance().face() == chain.face
+            })
+            .flat_map(|geometry| {
+                geometry
+                    .ids()
+                    .iter()
+                    .copied()
+                    .zip(geometry.vertices().iter().copied())
+            })
+            .filter(|(id, _)| !ids.contains(id))
+            .map(|(_, point)| point)
+            .collect();
+
+        let mut cross_values: Vec<f64> = Vec::new();
+        let mut ends: Vec<SlitEndCensus> = Vec::new();
+        let mut trim_hits = 0usize;
+        let mut trim_total = 0usize;
+        let mut max_own = 0.0f64;
+        let mut max_partner = 0.0f64;
+        let mut max_angle_own = 0.0f64;
+        let mut max_angle_partner = 0.0f64;
+        let mut angle_own_count = 0usize;
+        let mut angle_partner_count = 0usize;
+        let length = chain
+            .vertices
+            .windows(2)
+            .map(|pair| match (pair.first(), pair.last()) {
+                (Some(a), Some(b)) => distance(a.model, b.model),
+                _ => 0.0,
+            })
+            .sum();
+        let chord = match (chain.vertices.first(), chain.vertices.last()) {
+            (Some(a), Some(b)) => distance(a.model, b.model),
+            _ => 0.0,
+        };
+        let straightness = match (chain.vertices.first(), chain.vertices.last()) {
+            (Some(a), Some(b)) if chord > 0.0 => {
+                let direction = normalize(sub(b.model, a.model)).unwrap_or([0.0, 0.0, 0.0]);
+                chain
+                    .vertices
+                    .iter()
+                    .map(|vertex| {
+                        let offset = sub(vertex.model, a.model);
+                        let along = dot(offset, direction);
+                        let projected = add(a.model, scale(direction, along));
+                        distance(vertex.model, projected)
+                    })
+                    .fold(0.0f64, f64::max)
+            }
+            _ => 0.0,
+        };
+        let mut own_trim_distances = Vec::new();
+        for (index, vertex) in chain.vertices.iter().enumerate() {
+            if surface.is_some() {
+                if let Some(cross) = cross_at(leaves, key, partner, vertex.uv, vertex.model) {
+                    cross_values.push(cross);
+                }
+            }
+            let own_trim = own_trim_model
+                .as_deref()
+                .and_then(|segments| model_distance_to_segments(segments, vertex.model));
+            let partner_trim = partner_trim_model
+                .as_deref()
+                .and_then(|segments| model_distance_to_segments(segments, vertex.model));
+            if let Some(value) = own_trim {
+                max_own = max_own.max(value);
+                own_trim_distances.push(value);
+            }
+            if let Some(value) = partner_trim {
+                max_partner = max_partner.max(value);
+                own_trim_distances.push(value);
+            }
+            if let (Some(own_trim), Some(partner_trim)) = (own_trim, partner_trim) {
+                trim_total += 1;
+                if own_trim.min(partner_trim) <= tau_in {
+                    trim_hits += 1;
+                }
+            }
+            if let Some(tangent) = chain_tangent(&chain.vertices, index) {
+                if let (Some(surface), Some(axis)) = (surface.as_ref(), ruling_own) {
+                    if let Some(angle) = ruling_angle_deg(surface, axis, vertex.uv, tangent) {
+                        max_angle_own = max_angle_own.max(angle);
+                        angle_own_count += 1;
+                    }
+                }
+                if let (Some(surface), Some(axis)) = (partner_surface.as_ref(), ruling_partner) {
+                    if let Some((u, v)) = surface.search_nearest_parameter(
+                        Point3::new(vertex.model[0], vertex.model[1], vertex.model[2]),
+                        None,
+                        20,
+                    ) {
+                        if let Some(angle) = ruling_angle_deg(surface, axis, [u, v], tangent) {
+                            max_angle_partner = max_angle_partner.max(angle);
+                            angle_partner_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        for (slot, vertex) in [chain.vertices.first(), chain.vertices.last()]
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let side_uv = own_trim_2d
+                .as_deref()
+                .and_then(|polygon| polyline_distance_2d(polygon, vertex.uv));
+            let side_model = own_trim_model
+                .as_deref()
+                .and_then(|segments| model_distance_to_segments(segments, vertex.model));
+            let other = other_points
+                .iter()
+                .map(|point| distance(*point, vertex.model))
+                .fold(None::<f64>, |best, value| {
+                    Some(best.map_or(value, |current| current.min(value)))
+                });
+            let seed = chain.endpoint_seeds.get(slot).copied().flatten();
+            let end_partner = seed.map(|seed| (seed.3, seed.4)).unwrap_or(partner);
+            let end_trim = trim_model_segments(leaves, end_partner);
+            let partner_trim = end_trim
+                .as_deref()
+                .and_then(|segments| model_distance_to_segments(segments, vertex.model));
+            let cross = cross_at(leaves, key, end_partner, vertex.uv, vertex.model);
+            ends.push(SlitEndCensus {
+                model: vertex.model,
+                uv: vertex.uv,
+                side_distance_uv: side_uv,
+                side_distance_model: side_model,
+                other_arc_distance: other,
+                partner_trim_distance: partner_trim,
+                partner_leaf: end_partner.0,
+                partner_face: end_partner.1,
+                arc_id: vertex.id,
+                seed,
+                is_seed: seed.is_some(),
+                cross,
+            });
+        }
+        let min_cross = cross_values
+            .iter()
+            .copied()
+            .fold(None::<f64>, |best, value| {
+                Some(best.map_or(value, |current| current.min(value)))
+            });
+        let max_cross = cross_values
+            .iter()
+            .copied()
+            .fold(None::<f64>, |best, value| {
+                Some(best.map_or(value, |current| current.max(value)))
+            });
+        let trim_fraction = (trim_total > 0).then(|| trim_hits as f64 / trim_total as f64);
+        let trim_max_own = own_trim_model.as_ref().map(|_| max_own);
+        let trim_max_partner = partner_trim_model.as_ref().map(|_| max_partner);
+        let ruling_angle_own_deg = (angle_own_count > 0).then_some(max_angle_own);
+        let ruling_angle_partner_deg = (angle_partner_count > 0).then_some(max_angle_partner);
+        let mut census = SlitChainCensus {
+            leaf: chain.leaf,
+            face: chain.face,
+            partner_leaf: chain.partner_leaf,
+            partner_face: chain.partner_face,
+            segments: chain.segments,
+            vertex_ids: chain.vertices.iter().map(|vertex| vertex.id).collect(),
+            ends,
+            duplicate_arc: chain.duplicate_arc,
+            arc_records: chain.arc_records,
+            records_with_shared_ends: chain.records_with_shared_ends,
+            surface_kind,
+            degrees,
+            periodic_u,
+            periodic_v,
+            closed_u: periodic_u.is_some(),
+            closed_v: periodic_v.is_some(),
+            seam_u: periodic_u,
+            seam_v: periodic_v,
+            min_cross,
+            max_cross,
+            length,
+            chord,
+            straightness,
+            trim_max_own,
+            trim_max_partner,
+            trim_fraction_within_tau: trim_fraction,
+            ruling_angle_own_deg,
+            ruling_angle_partner_deg,
+            row: "S7",
+        };
+        census.row = classify_slit(&census, tau_in);
+        let _ = own_trim_distances;
+        out.push(census);
+    }
+    out
+}
+
+/// Places one measured slit chain in `S1..S9`. The rules are ordered: a
+/// duplicate arc, a seam end, a non-conforming end, a trim-hugging chain, a
+/// partner-edge end, a singular end, a shared ruling, then a dangling end.
+fn classify_slit(chain: &SlitChainCensus, _tau_in: f64) -> &'static str {
+    if chain.duplicate_arc {
+        return "S4";
+    }
+    let seam_end = |end: &SlitEndCensus| {
+        let u_seam = chain.periodic_u.is_some_and(|period| {
+            end.uv[0].abs() <= 1.0e-6 || (end.uv[0] - period).abs() <= 1.0e-6
+        });
+        let v_seam = chain.periodic_v.is_some_and(|period| {
+            end.uv[1].abs() <= 1.0e-6 || (end.uv[1] - period).abs() <= 1.0e-6
+        });
+        u_seam || v_seam
+    };
+    if chain.ends.iter().any(seam_end) {
+        return "S3";
+    }
+    let non_conforming = |end: &SlitEndCensus| {
+        end.side_distance_uv
+            .is_some_and(|value| value > POINT_TOL && value <= 1.0e-6)
+    };
+    if chain.ends.iter().any(non_conforming) {
+        return "S2";
+    }
+    if chain
+        .trim_fraction_within_tau
+        .is_some_and(|fraction| fraction >= 0.8)
+    {
+        return "S8";
+    }
+    let partner_end = |end: &SlitEndCensus| {
+        end.partner_trim_distance
+            .is_some_and(|value| value <= 1.0e-6)
+    };
+    if chain.ends.iter().any(partner_end) {
+        return "S6";
+    }
+    let singular = |end: &SlitEndCensus| {
+        end.cross
+            .is_some_and(|value| value <= super::float_march::SINGULAR_SIN)
+    };
+    if chain.ends.iter().any(singular) {
+        return "S5";
+    }
+    let ruled = chain
+        .ruling_angle_own_deg
+        .zip(chain.ruling_angle_partner_deg)
+        .is_some_and(|(own, partner)| own <= 5.0 && partner <= 5.0);
+    let straight = chain.chord > 0.0 && chain.straightness <= 1.0e-9 * (1.0 + chain.chord);
+    if ruled && straight {
+        return "S9";
+    }
+    let dangling = chain.ends.iter().all(|end| {
+        !end.is_seed
+            && end.side_distance_uv.map_or(true, |value| value > POINT_TOL)
+            && end
+                .other_arc_distance
+                .map_or(true, |value| value > POINT_TOL)
+    });
+    if dangling {
+        return "S1";
+    }
+    "S7"
+}
+
+/// The first R4 conflict site and its possibility row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct R4ConflictSite {
+    /// The itemized conflict and its two propagation paths.
+    pub site: ConflictSite,
+    /// The placed possibility row `C1..C5`.
+    pub row: &'static str,
+}
+
+/// Places the first R4 conflict in `C1..C5`, or returns `None` when R4 passes.
+/// C1 is a trace conflict whose propagation cycle reaches a face with dropped
+/// slits; C2 is an authored cell whose midpoint touches the other leaf; C3 is
+/// an identity-namespace disagreement; C4 is a fragment that is not one
+/// connected open 2-cell; C5 is none of these.
+pub fn r4_conflict_site(
+    leaves: &[LeafSolid],
+    fragments: &Fragments,
+    slits: &[SlitChainCensus],
+) -> Option<R4ConflictSite> {
+    let census = nary_conflict_census(fragments, leaves);
+    let site = census.conflict?;
+    let row = classify_conflict(leaves, fragments, &site, slits);
+    Some(R4ConflictSite { site, row })
+}
+
+fn cell_midpoint(fragments: &Fragments, cell: (u64, u64)) -> Option<Point> {
+    for fragment in fragments.fragments() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        for (from, to) in geometry.edges() {
+            let pair = if from < to { (from, to) } else { (to, from) };
+            if pair != cell {
+                continue;
+            }
+            let mut a = None;
+            let mut b = None;
+            for (id, vertex) in geometry.ids().iter().zip(geometry.vertices()) {
+                if *id == from {
+                    a = Some(*vertex);
+                }
+                if *id == to {
+                    b = Some(*vertex);
+                }
+            }
+            if let (Some(a), Some(b)) = (a, b) {
+                return Some(scale(add(a, b), 0.5));
+            }
+        }
+    }
+    None
+}
+
+fn classify_conflict(
+    leaves: &[LeafSolid],
+    fragments: &Fragments,
+    site: &ConflictSite,
+    slits: &[SlitChainCensus],
+) -> &'static str {
+    let slit_faces: BTreeSet<(usize, u32)> =
+        slits.iter().map(|slit| (slit.leaf, slit.face)).collect();
+    let cycle_faces = site
+        .path_left
+        .iter()
+        .chain(site.path_right.iter())
+        .map(|step| (step.leaf, step.face))
+        .chain([
+            (site.left_leaf, site.left_face),
+            (site.right_leaf, site.right_face),
+        ]);
+    if site.kind == "trace" && cycle_faces.clone().any(|face| slit_faces.contains(&face)) {
+        return "C1";
+    }
+    let connected_open = |index: usize| {
+        fragments
+            .get(index)
+            .and_then(|fragment| fragment.geometry())
+            .is_some_and(|geometry| geometry.loops().len() == 1 && geometry.loops()[0].len() >= 3)
+    };
+    if !connected_open(site.left) || !connected_open(site.right) {
+        return "C4";
+    }
+    let authored_count = |leaf: usize| {
+        leaves
+            .get(leaf)
+            .map_or(0, |leaf| leaf.boundary().vertices().len())
+    };
+    let trace_with_authored_ids = site.kind == "trace"
+        && site.cell.0 < authored_count(site.left_leaf) as u64
+        && site.cell.1 < authored_count(site.left_leaf) as u64;
+    let authored_with_shared_ids = site.kind == "authored"
+        && (site.cell.0 >= authored_count(site.left_leaf) as u64
+            || site.cell.1 >= authored_count(site.left_leaf) as u64);
+    if trace_with_authored_ids || authored_with_shared_ids {
+        return "C3";
+    }
+    if site.kind == "authored" {
+        if let Some(midpoint) = cell_midpoint(fragments, site.cell) {
+            let other = if site.left_leaf == 0 { 1 } else { 0 };
+            let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+            if leaves
+                .get(other)
+                .is_some_and(|leaf| fan_distance_within(midpoint, leaf, tau_in).is_some())
+            {
+                return "C2";
+            }
+        }
+    }
+    "C5"
+}
+
+/// GM-3: the complete read-only measurement document for one realization row.
+pub fn gm3_measure(leaves: &[LeafSolid], _raw_leaves: &[LeafSolid]) -> Result<String, String> {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let contacts = nary_contact(leaves).map_err(|cause| format!("R2 refused: {cause:?}"))?;
+    let upgraded = upgrade_contacts(leaves, &contacts);
+    let fragments =
+        nary_split(leaves, &upgraded).map_err(|cause| format!("R3 refused: {cause:?}"))?;
+    let state = trace_state(leaves, contacts.pairs());
+    let trace = trace_operands(leaves, contacts.pairs(), &state);
+    let chains = slit_chains(leaves, contacts.pairs(), &state);
+    let slit_rows = slit_census(leaves, &fragments, &chains);
+    let conflict_census = nary_conflict_census(&fragments, leaves);
+    let conflict = conflict_census.conflict.clone();
+    let row = conflict
+        .as_ref()
+        .map(|site| classify_conflict(leaves, &fragments, site, &slit_rows));
+
+    let mut map: BTreeMap<String, Json> = BTreeMap::new();
+    map.insert("packet".to_string(), json!("GM-3"));
+    map.insert("tau_in".to_string(), json!(tau_in));
+    map.insert(
+        "L1".to_string(),
+        l1_section(leaves, &fragments, conflict.as_ref(), row),
+    );
+    map.insert("L2".to_string(), l2_section(&slit_rows));
+    map.insert("L3".to_string(), l3_section(leaves, &slit_rows));
+    map.insert(
+        "L4".to_string(),
+        l4_section(leaves, contacts.pairs(), &trace, &slit_rows),
+    );
+    map.insert(
+        "L5".to_string(),
+        l5_section(leaves, &fragments, &conflict_census),
+    );
+    Ok(Json::Object(map).render_document())
+}
+
+fn fragment_uv_area(
+    leaves: &[LeafSolid],
+    geometry: &super::nary::FragmentGeometry,
+) -> (Option<f64>, Option<f64>) {
+    let key = (geometry.provenance().leaf(), geometry.provenance().face());
+    let Some(surface) = surface_of(leaves, key) else {
+        return (None, None);
+    };
+    let mut uv_vertices: Vec<[f64; 2]> = Vec::with_capacity(geometry.vertices().len());
+    for vertex in geometry.vertices() {
+        let target = Point3::new(vertex[0], vertex[1], vertex[2]);
+        match surface.search_nearest_parameter(target, None, 20) {
+            Some((u, v)) => uv_vertices.push([u, v]),
+            None => return (None, None),
+        }
+    }
+    let Some(outer) = geometry.loops().first() else {
+        return (None, None);
+    };
+    let mut uv_area = 0.0;
+    for index in 1..outer.len().saturating_sub(1) {
+        let (Some(&a), Some(&b), Some(&c)) = (
+            outer.first().and_then(|&i| uv_vertices.get(i)),
+            outer.get(index).and_then(|&i| uv_vertices.get(i)),
+            outer.get(index + 1).and_then(|&i| uv_vertices.get(i)),
+        ) else {
+            continue;
+        };
+        uv_area += 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs();
+    }
+    let mut chordal = 0.0f64;
+    for index in 1..outer.len().saturating_sub(1) {
+        let (Some(ia), Some(ib), Some(ic)) = (
+            outer.first().copied(),
+            outer.get(index).copied(),
+            outer.get(index + 1).copied(),
+        ) else {
+            continue;
+        };
+        let (Some(&a), Some(&b), Some(&c), Some(&ua), Some(&ub), Some(&uc)) = (
+            geometry.vertices().get(ia),
+            geometry.vertices().get(ib),
+            geometry.vertices().get(ic),
+            uv_vertices.get(ia),
+            uv_vertices.get(ib),
+            uv_vertices.get(ic),
+        ) else {
+            continue;
+        };
+        let centroid = [
+            (a[0] + b[0] + c[0]) / 3.0,
+            (a[1] + b[1] + c[1]) / 3.0,
+            (a[2] + b[2] + c[2]) / 3.0,
+        ];
+        let uv_centroid = [(ua[0] + ub[0] + uc[0]) / 3.0, (ua[1] + ub[1] + uc[1]) / 3.0];
+        if let Some(point) = eval_surface(&surface, uv_centroid) {
+            chordal = chordal.max(distance(centroid, point));
+        }
+    }
+    (
+        uv_area.is_finite().then_some(uv_area),
+        chordal.is_finite().then_some(chordal),
+    )
+}
+
+fn fragment_row(leaves: &[LeafSolid], fragments: &Fragments, index: usize) -> Value {
+    let Some(geometry) = fragments
+        .get(index)
+        .and_then(|fragment| fragment.geometry())
+    else {
+        return json!({"fragment": index});
+    };
+    let model_area = fragment_area(geometry.vertices(), geometry.loops());
+    let (uv_area, chordal) = fragment_uv_area(leaves, geometry);
+    json!({
+        "fragment": index,
+        "leaf": geometry.provenance().leaf(),
+        "face": geometry.provenance().face(),
+        "area_model": model_area,
+        "area_uv": uv_area,
+        "triangulation": "outer-loop fan; area_model is the exact Newell fan area, area_uv is the planar fan in the face parameterization",
+        "chordal_bound": chordal,
+        "vertices": geometry.vertices().len(),
+        "loops": geometry.loops().len(),
+        "ids": geometry.ids().to_vec(),
+    })
+}
+
+fn path_steps(steps: &[super::nclassify::ConflictStep]) -> Value {
+    json!(steps
+        .iter()
+        .map(|step| json!({
+            "fragment": step.fragment,
+            "leaf": step.leaf,
+            "face": step.face,
+            "crossed_cell": [step.crossed_cell.0, step.crossed_cell.1],
+            "cell_kind": step.kind,
+        }))
+        .collect::<Vec<Value>>())
+}
+
+fn l1_section(
+    leaves: &[LeafSolid],
+    fragments: &Fragments,
+    conflict: Option<&ConflictSite>,
+    row: Option<&'static str>,
+) -> Value {
+    let Some(site) = conflict else {
+        return json!({
+            "conflict": Value::Null,
+            "row": "none",
+            "meaning": "R4 passes; no conflict site",
+        });
+    };
+    json!({
+        "conflict": {
+            "left": fragment_row(leaves, fragments, site.left),
+            "right": fragment_row(leaves, fragments, site.right),
+            "cell": [site.cell.0, site.cell.1],
+            "cell_kind": site.kind,
+            "path_left": {
+                "root": site.left_root,
+                "steps": path_steps(&site.path_left),
+            },
+            "path_right": {
+                "root": site.right_root,
+                "steps": path_steps(&site.path_right),
+            },
+            "left_labels": site.left_labels.clone(),
+            "right_labels": site.right_labels.clone(),
+            "incoming_labels": site.incoming_labels.clone(),
+        },
+        "row": row.unwrap_or("C5"),
+    })
+}
+
+fn l2_section(rows: &[SlitChainCensus]) -> Value {
+    let mut by_face: BTreeMap<(usize, u32), usize> = BTreeMap::new();
+    let mut by_row: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for row in rows {
+        *by_face.entry((row.leaf, row.face)).or_insert(0) += 1;
+        *by_row.entry(row.row).or_insert(0) += 1;
+    }
+    let chains: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "leaf": row.leaf,
+                "face": row.face,
+                "partner_leaf": row.partner_leaf,
+                "partner_face": row.partner_face,
+                "segments": row.segments,
+                "row": row.row,
+                "duplicate_arc": row.duplicate_arc,
+                "arc_records": row.arc_records,
+                "records_with_shared_ends": row.records_with_shared_ends,
+                "surface": {
+                    "kind": row.surface_kind,
+                    "degrees": row.degrees.map(|(u, v)| vec![u, v]),
+                    "periodic_u": row.periodic_u,
+                    "periodic_v": row.periodic_v,
+                    "closed_u": row.closed_u,
+                    "closed_v": row.closed_v,
+                    "seam_u": row.seam_u,
+                    "seam_v": row.seam_v,
+                },
+                "length": row.length,
+                "chord": row.chord,
+                "vertex_ids": row.vertex_ids.clone(),
+                "straightness": row.straightness,
+                "min_cross": row.min_cross,
+                "max_cross": row.max_cross,
+                "trim": {
+                    "max_own": row.trim_max_own,
+                    "max_partner": row.trim_max_partner,
+                    "fraction_within_tau": row.trim_fraction_within_tau,
+                },
+                "ruling_angle_deg": {
+                    "own": row.ruling_angle_own_deg,
+                    "partner": row.ruling_angle_partner_deg,
+                },
+                "ends": row.ends.iter().map(|end| json!({
+                    "model": end.model,
+                    "uv": end.uv,
+                    "side_distance_uv": end.side_distance_uv,
+                    "side_distance_model": end.side_distance_model,
+                    "other_arc_distance": end.other_arc_distance,
+                    "partner_trim_distance": end.partner_trim_distance,
+                    "partner_leaf": end.partner_leaf,
+                    "partner_face": end.partner_face,
+                    "arc_id": end.arc_id,
+                    "seed": end.seed.map(|seed| json!({
+                        "edge_leaf": seed.0,
+                        "edge_lo": seed.1,
+                        "edge_hi": seed.2,
+                        "other_leaf": seed.3,
+                        "other_face": seed.4,
+                        "root": seed.5,
+                    })),
+                    "is_seed": end.is_seed,
+                    "cross": end.cross,
+                })).collect::<Vec<Value>>(),
+            })
+        })
+        .collect();
+    json!({
+        "chains": rows.len(),
+        "by_face": by_face.iter().map(|((leaf, face), count)| json!({
+            "leaf": *leaf,
+            "face": *face,
+            "chains": *count,
+        })).collect::<Vec<Value>>(),
+        "by_row": by_row,
+        "rows": chains,
+    })
+}
+
+fn sampled_face_points(leaves: &[LeafSolid], key: (usize, u32)) -> Vec<Point> {
+    let Some(surface) = surface_of(leaves, key) else {
+        return Vec::new();
+    };
+    let mut points = Vec::new();
+    for i in 0..5 {
+        for j in 0..5 {
+            let uv = [i as f64 / 4.0, j as f64 / 4.0];
+            if let Some(point) = eval_surface(&surface, uv) {
+                points.push(point);
+            }
+        }
+    }
+    points
+}
+
+fn best_reflection(leaves: &[LeafSolid], left: (usize, u32), right: (usize, u32)) -> Value {
+    let source = sampled_face_points(leaves, left);
+    let target = sampled_face_points(leaves, right);
+    if source.is_empty() || target.is_empty() {
+        return json!({"measured": false});
+    }
+    let centroid = |points: &[Point]| {
+        let mut sum = [0.0; 3];
+        for point in points {
+            for axis in 0..3 {
+                sum[axis] += point[axis];
+            }
+        }
+        let scale = points.len() as f64;
+        [sum[0] / scale, sum[1] / scale, sum[2] / scale]
+    };
+    let source_centroid = centroid(&source);
+    let target_centroid = centroid(&target);
+    let Some(normal) = normalize(sub(target_centroid, source_centroid)) else {
+        return json!({"measured": false});
+    };
+    let plane_point = scale(add(source_centroid, target_centroid), 0.5);
+    let reflect = |point: Point| {
+        let offset = sub(point, plane_point);
+        sub(point, scale(normal, 2.0 * dot(offset, normal)))
+    };
+    let mut residual_max = 0.0f64;
+    let mut residuals = Vec::new();
+    if let Some(surface) = surface_of(leaves, right) {
+        for point in &source {
+            let reflected = reflect(*point);
+            let target_point = Point3::new(reflected[0], reflected[1], reflected[2]);
+            if let Some((u, v)) = surface.search_nearest_parameter(target_point, None, 20) {
+                if let Some(on_surface) = eval_surface(&surface, [u, v]) {
+                    let residual = distance(reflected, on_surface);
+                    residual_max = residual_max.max(residual);
+                    residuals.push(residual);
+                }
+            }
+        }
+    }
+    json!({
+        "measured": true,
+        "plane_point": plane_point,
+        "plane_normal": normal,
+        "face_residual_max": residual_max,
+        "face_residual_count": residuals.len(),
+    })
+}
+
+fn json_point(value: &Json) -> Option<Point> {
+    let values = value.as_array()?;
+    if values.len() != 3 {
+        return None;
+    }
+    Some([
+        values.first().and_then(Json::as_f64)?,
+        values.get(1).and_then(Json::as_f64)?,
+        values.get(2).and_then(Json::as_f64)?,
+    ])
+}
+
+fn l3_section(leaves: &[LeafSolid], rows: &[SlitChainCensus]) -> Value {
+    let mut faces: Vec<(usize, u32)> = rows.iter().map(|row| (row.leaf, row.face)).collect();
+    faces.sort_unstable();
+    faces.dedup();
+    if faces.len() < 2 {
+        return json!({"measured": false, "reason": "fewer than two slit faces"});
+    }
+    let left = faces[0];
+    let right = faces[1];
+    let face_mirror = best_reflection(leaves, left, right);
+    let left_row = rows.iter().find(|row| (row.leaf, row.face) == left);
+    let right_row = rows.iter().find(|row| (row.leaf, row.face) == right);
+    let plane = face_mirror.get("plane_point").and_then(json_point);
+    let normal = face_mirror.get("plane_normal").and_then(json_point);
+    let chain_residual = match (left_row, right_row, plane, normal) {
+        (Some(left_row), Some(right_row), Some(plane), Some(normal)) => {
+            let mut max = 0.0f64;
+            for end in &left_row.ends {
+                let offset = sub(end.model, plane);
+                let reflected = sub(end.model, scale(normal, 2.0 * dot(offset, normal)));
+                let minimum = right_row
+                    .ends
+                    .iter()
+                    .map(|other| distance(reflected, other.model))
+                    .fold(f64::INFINITY, f64::min);
+                if minimum.is_finite() {
+                    max = max.max(minimum);
+                }
+            }
+            Some(max)
+        }
+        _ => None,
+    };
+    let same_row = match (left_row, right_row) {
+        (Some(left), Some(right)) => left.row == right.row,
+        _ => false,
+    };
+    json!({
+        "faces": Value::Array(vec![
+            json!({"leaf": left.0, "face": left.1}),
+            json!({"leaf": right.0, "face": right.1}),
+        ]),
+        "face_mirror": face_mirror,
+        "chain_mirror_residual_max": chain_residual,
+        "same_row": same_row,
+        "left_row": left_row.map(|row| row.row),
+        "right_row": right_row.map(|row| row.row),
+    })
+}
+
+fn face_inside(leaves: &[LeafSolid], key: (usize, u32)) -> impl Fn([f64; 2]) -> bool {
+    let trim = leaves
+        .get(key.0)
+        .and_then(|leaf| face_trim(leaf, FaceRef::new(key.0, key.1)));
+    move |uv| {
+        trim.as_ref()
+            .is_some_and(|trim| in_trim_polygon(uv, &trim.polygon))
+    }
+}
+
+fn adjacent_partner_face(leaves: &[LeafSolid], key: (usize, u32), uv: [f64; 2]) -> Option<u32> {
+    let leaf = leaves.get(key.0)?;
+    let face = leaf.boundary().faces().get(key.1 as usize)?;
+    let polygon = face_uv(leaf.boundary(), face)?;
+    let mut best: Option<(f64, usize)> = None;
+    for index in 0..polygon.len() {
+        let a = *polygon.get(index)?;
+        let b = *polygon.get((index + 1) % polygon.len())?;
+        let distance = point_segment_distance_2d(a, b, uv);
+        if best.is_none_or(|(current, _)| distance < current) {
+            best = Some((distance, index));
+        }
+    }
+    let (_, index) = best?;
+    let loop_ = face.loop_();
+    let a = *loop_.get(index)?;
+    let b = *loop_.get((index + 1) % loop_.len())?;
+    for (candidate, other) in leaf.boundary().faces().iter().enumerate() {
+        if candidate == key.1 as usize {
+            continue;
+        }
+        let other_loop = other.loop_();
+        for step in 0..other_loop.len() {
+            let (Some(&from), Some(&to)) = (
+                other_loop.get(step),
+                other_loop.get((step + 1) % other_loop.len()),
+            ) else {
+                continue;
+            };
+            if (from == a && to == b) || (from == b && to == a) {
+                return Some(candidate as u32);
+            }
+        }
+    }
+    None
+}
+
+fn march_stop_label(stop: MarchStop) -> &'static str {
+    stop.label()
+}
+
+fn l4_section(
+    leaves: &[LeafSolid],
+    _pairs: &[super::nary::FacePairContact],
+    trace: &TraceOutcome,
+    rows: &[SlitChainCensus],
+) -> Value {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let mut items = Vec::new();
+    for row in rows {
+        let own = (row.leaf, row.face);
+        for (slot, end) in row.ends.iter().enumerate() {
+            let Some(own_surface) = surface_of(leaves, own) else {
+                continue;
+            };
+            let end_partner = (end.partner_leaf, end.partner_face);
+            let mut partner = end_partner;
+            let mut own_uv = end.uv;
+            let mut direction = {
+                let opposite = if slot == 0 {
+                    row.ends.get(1)
+                } else {
+                    row.ends.get(0)
+                };
+                opposite
+                    .and_then(|other| normalize(sub(end.model, other.model)))
+                    .unwrap_or([1.0, 0.0, 0.0])
+            };
+            let mut model = end.model;
+            let mut stops: Vec<&'static str> = Vec::new();
+            let mut total_length = 0.0f64;
+            let mut max_eta = 0.0f64;
+            let mut points = 0usize;
+            let mut finished = false;
+            for _hop in 0..8 {
+                let Some(partner_surface) = surface_of(leaves, partner) else {
+                    break;
+                };
+                let Some((pu, pv)) = partner_surface.search_nearest_parameter(
+                    Point3::new(model[0], model[1], model[2]),
+                    None,
+                    20,
+                ) else {
+                    break;
+                };
+                let partner_uv = [pu, pv];
+                let own_inside = face_inside(leaves, own);
+                let partner_inside = face_inside(leaves, partner);
+                let outcome = march_intersection(
+                    &own_surface,
+                    &partner_surface,
+                    (own_uv, partner_uv),
+                    Vector3::new(direction[0], direction[1], direction[2]),
+                    own_inside,
+                    partner_inside,
+                    |_| false,
+                    tau_in,
+                );
+                stops.push(march_stop_label(outcome.stop));
+                total_length += outcome.length;
+                max_eta = max_eta.max(outcome.eta);
+                points += outcome.points.len();
+                let Some(last) = outcome.points.last() else {
+                    finished = true;
+                    break;
+                };
+                own_uv = last.uv0;
+                let last_partner_uv = last.uv1;
+                if let Some(point) = eval_surface(&own_surface, own_uv) {
+                    model = point;
+                }
+                if outcome.stop != MarchStop::PartnerDomain {
+                    finished = true;
+                    break;
+                }
+                let Some(next_face) = adjacent_partner_face(leaves, partner, last_partner_uv)
+                else {
+                    finished = true;
+                    break;
+                };
+                partner = (partner.0, next_face);
+                if let Some(next_surface) = surface_of(leaves, partner) {
+                    if let Some((u, v)) = next_surface.search_nearest_parameter(
+                        Point3::new(model[0], model[1], model[2]),
+                        None,
+                        20,
+                    ) {
+                        let _ = (u, v);
+                    }
+                }
+            }
+            let seed_hit = trace
+                .seeds
+                .iter()
+                .any(|seed| distance(seed.model, model) <= tau_in);
+            let terminated = if seed_hit {
+                "seed"
+            } else if stops.last() == Some(&"singular") {
+                "singular"
+            } else if stops.last() == Some(&"met_arc") {
+                "existing_arc"
+            } else if finished {
+                "face_side_or_stop"
+            } else {
+                "hop_limit"
+            };
+            items.push(json!({
+                "leaf": row.leaf,
+                "face": row.face,
+                "end": slot,
+                "start": {"model": end.model, "uv": end.uv},
+                "partner": {"leaf": end_partner.0, "face": end_partner.1},
+                "stops": stops,
+                "length": total_length,
+                "max_newton_residual": max_eta,
+                "points": points,
+                "end_model": model,
+                "termination": terminated,
+                "grade": "FloatDecided",
+            }));
+        }
+    }
+    json!({
+        "marches": items,
+        "note": "diagnostic only; never feeds the cover or any production structure",
+    })
+}
+
+fn ray_membership_axis(point: Point, leaf: &LeafSolid, axis: usize) -> Option<bool> {
+    let boundary = leaf.boundary();
+    let band = BOUNDARY_BAND * leaf_extent(std::slice::from_ref(leaf));
+    if fan_distance_within(point, leaf, band).is_some() {
+        return None;
+    }
+    let mut direction = [0.0; 3];
+    *direction.get_mut(axis)? = 1.0;
+    let mut hits = 0usize;
+    for face in boundary.faces() {
+        let loop_ = face.loop_();
+        let Some(&first) = loop_.first() else {
+            continue;
+        };
+        let Some(&first) = boundary.vertices().get(first) else {
+            continue;
+        };
+        for index in 1..loop_.len().saturating_sub(1) {
+            let (Some(&second), Some(&third)) = (
+                loop_.get(index).and_then(|&i| boundary.vertices().get(i)),
+                loop_
+                    .get(index + 1)
+                    .and_then(|&i| boundary.vertices().get(i)),
+            ) else {
+                continue;
+            };
+            if ray_hits_triangle(point, direction, first, second, third) {
+                hits += 1;
+            }
+        }
+    }
+    Some(hits % 2 == 1)
+}
+
+fn point_in_solid(label: Point, leaf: &LeafSolid) -> (Option<bool>, [Option<bool>; 3]) {
+    let rays = [
+        ray_membership_axis(label, leaf, 0),
+        ray_membership_axis(label, leaf, 1),
+        ray_membership_axis(label, leaf, 2),
+    ];
+    let values: Vec<bool> = rays.iter().filter_map(|ray| *ray).collect();
+    let agree = values
+        .first()
+        .copied()
+        .filter(|first| values.iter().all(|value| value == first));
+    (agree, rays)
+}
+
+fn fragment_sample_point(geometry: &super::nary::FragmentGeometry) -> Option<Point> {
+    if let Some(seed) = geometry.seed() {
+        if point_in_fragment(seed, geometry.vertices(), geometry.loops()) {
+            return Some(seed);
+        }
+    }
+    let outer = geometry.loops().first()?;
+    let mut sum = [0.0; 3];
+    let mut count = 0usize;
+    for index in outer {
+        let point = geometry.vertices().get(*index)?;
+        for axis in 0..3 {
+            sum[axis] += point[axis];
+        }
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    let scale_ = count as f64;
+    let centroid = [sum[0] / scale_, sum[1] / scale_, sum[2] / scale_];
+    point_in_fragment(centroid, geometry.vertices(), geometry.loops()).then_some(centroid)
+}
+
+fn fragment_inradius(geometry: &super::nary::FragmentGeometry, point: Point) -> Option<f64> {
+    let outer = geometry.loops().first()?;
+    let mut best = f64::INFINITY;
+    for index in 0..outer.len() {
+        let a = *geometry.vertices().get(*outer.get(index)?)?;
+        let b = *geometry
+            .vertices()
+            .get(*outer.get((index + 1) % outer.len())?)?;
+        best = best.min(point_segment_distance(point, a, b));
+    }
+    best.is_finite().then_some(best)
+}
+
+fn parse_stl(data: &[u8]) -> Vec<[Point; 3]> {
+    if data.len() < 84 {
+        return Vec::new();
+    }
+    let count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
+    let mut triangles = Vec::with_capacity(count);
+    for index in 0..count {
+        let base = 84 + index * 50;
+        if base + 50 > data.len() {
+            break;
+        }
+        let mut corners = [[0.0f64; 3]; 3];
+        let mut valid = true;
+        for corner in 0..3 {
+            for axis in 0..3 {
+                let offset = base + 12 + corner * 12 + axis * 4;
+                let Some(bytes) = data.get(offset..offset + 4) else {
+                    valid = false;
+                    break;
+                };
+                let value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64;
+                if !value.is_finite() {
+                    valid = false;
+                    break;
+                }
+                corners[corner][axis] = value;
+            }
+        }
+        if valid {
+            triangles.push(corners);
+        }
+    }
+    triangles
+}
+
+fn reference_stl_path() -> Option<std::path::PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let candidates = [
+        cwd.join("loop/references/f1_monocoque_cut_occ.stl"),
+        cwd.join("../loop/references/f1_monocoque_cut_occ.stl"),
+        cwd.join("../../loop/references/f1_monocoque_cut_occ.stl"),
+    ];
+    candidates.into_iter().find(|path| path.exists())
+}
+
+fn l5_section(
+    leaves: &[LeafSolid],
+    fragments: &Fragments,
+    census: &super::nclassify::ConflictCensus,
+) -> Value {
+    let Some(site) = census.conflict.as_ref() else {
+        return json!({"measured": false, "reason": "R4 passes"});
+    };
+    let start = site.right;
+    let owner = fragments
+        .get(start)
+        .and_then(|fragment| fragment.geometry())
+        .map_or(site.right_leaf, |geometry| geometry.provenance().leaf());
+    let mut uses: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        if geometry.provenance().leaf() != owner {
+            continue;
+        }
+        for (from, to) in geometry.edges() {
+            if from == to {
+                continue;
+            }
+            let key = if from < to {
+                (owner, from, to)
+            } else {
+                (owner, to, from)
+            };
+            uses.entry(key).or_default().push(index);
+        }
+    }
+    let mut adjacency: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for members in uses.values() {
+        for &left in members {
+            for &right in members {
+                if left != right {
+                    adjacency.entry(left).or_default().insert(right);
+                }
+            }
+        }
+    }
+    let mut component = Vec::new();
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![start];
+    visited.insert(start);
+    while let Some(index) = stack.pop() {
+        component.push(index);
+        if let Some(neighbors) = adjacency.get(&index) {
+            for &neighbor in neighbors {
+                if visited.insert(neighbor) {
+                    stack.push(neighbor);
+                }
+            }
+        }
+    }
+    component.sort_unstable();
+
+    let partner_leaf = leaves
+        .iter()
+        .enumerate()
+        .find(|(index, _)| *index != owner)
+        .map(|(index, _)| index);
+    let stl = reference_stl_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .map(|data| parse_stl(&data))
+        .unwrap_or_default();
+    let stl_tolerance = 1.0e-3; // REF-1 bbox_abs tolerance
+
+    let mut items = Vec::new();
+    let mut at_risk_area = 0.0f64;
+    let mut component_area = 0.0f64;
+    for &index in &component {
+        let Some(geometry) = fragments
+            .get(index)
+            .and_then(|fragment| fragment.geometry())
+        else {
+            continue;
+        };
+        let area = fragment_area(geometry.vertices(), geometry.loops());
+        component_area += area;
+        let label_before = census.labels.get(index).cloned().unwrap_or_default();
+        let label_after = census
+            .alternate_labels
+            .get(index)
+            .cloned()
+            .unwrap_or_default();
+        let mut point_label = None;
+        let mut rays = [None; 3];
+        let mut boundary_distance = None;
+        let mut sample = None;
+        let mut inradius = None;
+        if let Some(other) = partner_leaf.and_then(|other| leaves.get(other)) {
+            if let Some(point) = fragment_sample_point(geometry) {
+                sample = Some(point);
+                inradius = fragment_inradius(geometry, point);
+                let (agree, ray_values) = point_in_solid(point, other);
+                point_label = agree;
+                rays = ray_values;
+                boundary_distance = fan_distance_within(point, other, 1.0e6);
+            }
+        }
+        let stl_distance = sample.and_then(|point| {
+            stl.iter()
+                .map(|[a, b, c]| point_triangle_distance(point, *a, *b, *c))
+                .fold(None::<f64>, |best, value| {
+                    Some(best.map_or(value, |current| current.min(value)))
+                })
+        });
+        let stl_on_boundary = stl_distance.is_some_and(|value| value <= stl_tolerance);
+        let partner_bit = partner_leaf;
+        let disagreement = label_before != label_after
+            || partner_bit.is_some_and(|bit| {
+                label_before.get(bit).copied().flatten() != point_label
+                    || label_after.get(bit).copied().flatten() != point_label
+            });
+        if disagreement {
+            at_risk_area += area;
+        }
+        items.push(json!({
+            "fragment": index,
+            "leaf": geometry.provenance().leaf(),
+            "face": geometry.provenance().face(),
+            "area_model": area,
+            "label_before": label_before,
+            "label_after": label_after,
+            "point_label": point_label,
+            "rays": rays,
+            "sample": sample,
+            "inradius": inradius,
+            "sample_distance_to_partner_boundary": boundary_distance,
+            "stl_distance": stl_distance,
+            "stl_on_boundary": stl_on_boundary,
+            "disagrees": disagreement,
+        }));
+    }
+    let total_area: f64 = fragments
+        .fragments()
+        .iter()
+        .filter_map(|fragment| fragment.geometry())
+        .map(|geometry| fragment_area(geometry.vertices(), geometry.loops()))
+        .sum();
+    let component_count = component.len();
+    json!({
+        "start": start,
+        "owner": owner,
+        "component_fragments": component,
+        "component_count": component_count,
+        "component_area_model": component_area,
+        "at_risk_area_model": at_risk_area,
+        "cut_surface_area_model": total_area,
+        "at_risk_ratio": if total_area > 0.0 { at_risk_area / total_area } else { 0.0 },
+        "reference_stl": {
+            "read": !stl.is_empty(),
+            "triangles": stl.len(),
+            "tolerance": stl_tolerance,
+        },
+        "note": "labels and point-in-solid are FloatDecided diagnostics; nothing is certified",
+        "fragments": items,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2962,6 +4456,167 @@ mod tests {
         let boundary = LeafBoundary::from_parts(vertices, faces)
             .expect("the faceted cylinder is closed and oriented");
         LeafSolid::from_boundary(3, boundary)
+    }
+
+    fn chain(
+        leaf: usize,
+        face: u32,
+        partner_face: u32,
+        points: &[([f64; 2], [f64; 3])],
+        duplicate: bool,
+    ) -> SlitChainObservation {
+        SlitChainObservation {
+            leaf,
+            face,
+            partner_leaf: leaf,
+            partner_face,
+            segments: points.len().saturating_sub(1),
+            vertices: points
+                .iter()
+                .enumerate()
+                .map(
+                    |(index, (uv, model))| super::super::float_cover::SlitVertex {
+                        id: 100 + index as u64,
+                        uv: *uv,
+                        model: *model,
+                    },
+                )
+                .collect(),
+            duplicate_arc: duplicate,
+            arc_records: 1,
+            records_with_shared_ends: 0,
+            endpoint_seeds: vec![None, None],
+        }
+    }
+
+    fn translated_cube(offset: f64) -> LeafSolid {
+        let vertices: Vec<[f64; 3]> = cube_vertices()
+            .into_iter()
+            .map(|vertex| [vertex[0] + offset, vertex[1] + offset, vertex[2] + offset])
+            .collect();
+        let faces: Vec<(Vec<usize>, Vec<CarrierClass>)> = cube_loops()
+            .into_iter()
+            .map(|loop_| (loop_, vec![CarrierClass::Line; 4]))
+            .collect();
+        let boundary = LeafBoundary::from_parts(vertices, faces)
+            .expect("the outward translated cube is closed and oriented");
+        LeafSolid::from_boundary(2, boundary)
+    }
+
+    fn synthetic_fragment(
+        owner: usize,
+        leaves: usize,
+        face: u32,
+        coords: &[[f64; 3]],
+        loops: Vec<Vec<usize>>,
+        ids: &[u64],
+        sources: &[CellSegmentSource],
+    ) -> super::super::select::Fragment {
+        let geometry = super::super::nary::FragmentGeometry::from_parts_with_sources(
+            FaceRef::new(owner, face),
+            0,
+            coords.to_vec(),
+            loops,
+            ids.to_vec(),
+            sources.to_vec(),
+        )
+        .expect("an audited cell geometry");
+        let mut bits = vec![false; leaves];
+        if let Some(bit) = bits.get_mut(owner) {
+            *bit = true;
+        }
+        super::super::select::Fragment::certified(
+            super::super::boolfn::Signature::from_bits(&bits),
+            geometry,
+        )
+    }
+
+    #[test]
+    fn r4_conflict_site_reads_a_synthetic_cycle_conflict() {
+        let leaves = [plain_cube(), translated_cube(10.0)];
+        let coords = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.2, 0.2, 0.0],
+        ];
+        let ids = [0, 1, 2, 100];
+        let first = synthetic_fragment(
+            0,
+            2,
+            0,
+            &coords,
+            vec![vec![0, 1, 3]],
+            &ids,
+            &[CellSegmentSource::FaceBoundary; 3],
+        );
+        let second = synthetic_fragment(
+            0,
+            2,
+            0,
+            &coords,
+            vec![vec![1, 2, 3]],
+            &ids,
+            &[
+                CellSegmentSource::FaceBoundary,
+                CellSegmentSource::Trace,
+                CellSegmentSource::FaceBoundary,
+            ],
+        );
+        let third = synthetic_fragment(
+            0,
+            2,
+            0,
+            &coords,
+            vec![vec![2, 0, 3]],
+            &ids,
+            &[
+                CellSegmentSource::FaceBoundary,
+                CellSegmentSource::FaceBoundary,
+                CellSegmentSource::Trace,
+            ],
+        );
+        let fragments = Fragments::new(vec![first, second, third]);
+        let conflict =
+            r4_conflict_site(&leaves, &fragments, &[]).expect("the synthetic cycle conflicts");
+        assert_eq!(conflict.site.kind, "trace");
+        assert_eq!(conflict.site.cell, (2, 100));
+        assert!(matches!(conflict.row, "C1" | "C2" | "C3" | "C4" | "C5"));
+    }
+
+    #[test]
+    fn slit_census_places_a_dangling_out_and_back_chain_in_s1() {
+        let leaves = [plain_cube()];
+        let fragments = Fragments::new(Vec::new());
+        let points = [
+            ([0.3, 0.3], [0.3, 0.3, 0.0]),
+            ([0.5, 0.4], [0.5, 0.4, 0.0]),
+            ([0.6, 0.3], [0.6, 0.3, 0.0]),
+        ];
+        let chains = [chain(0, 0, 2, &points, false)];
+        let census = slit_census(&leaves, &fragments, &chains);
+        assert_eq!(census.len(), 1);
+        assert_eq!(census[0].row, "S1");
+    }
+
+    #[test]
+    fn slit_census_places_a_duplicate_arc_in_s4() {
+        let leaves = [plain_cube()];
+        let fragments = Fragments::new(Vec::new());
+        let points = [([0.3, 0.3], [0.3, 0.3, 0.0]), ([0.6, 0.3], [0.6, 0.3, 0.0])];
+        let chains = [chain(0, 0, 2, &points, true)];
+        let census = slit_census(&leaves, &fragments, &chains);
+        assert_eq!(census[0].row, "S4");
+    }
+
+    #[test]
+    fn slit_census_places_a_trim_edge_arc_in_s8() {
+        let leaves = [plain_cube()];
+        let fragments = Fragments::new(Vec::new());
+        let points = [([0.2, 0.0], [0.2, 0.0, 0.0]), ([0.8, 0.0], [0.8, 0.0, 0.0])];
+        let chains = [chain(0, 0, 2, &points, false)];
+        let census = slit_census(&leaves, &fragments, &chains);
+        assert_eq!(census[0].row, "S8");
     }
 
     fn path<'a>(root: &'a Value, keys: &[&str]) -> &'a Value {

@@ -3229,6 +3229,407 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
     )
 }
 
+// ---------------------------------------------------------------------------
+// GM-3: the read-only slit-chain census (measurement only).
+//
+// `remap_float_cell` drops every immediate out-and-back `X -> Y -> X` on a
+// lifted float cell. This census reruns the same trace/arrangement/canonical
+// identity chain without dropping anything, records every retraced segment,
+// and groups the segments into maximal connected chains per face. It touches
+// no production value.
+// ---------------------------------------------------------------------------
+
+/// One vertex of a retraced slit chain.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlitVertex {
+    /// The canonical cross-operand identity.
+    pub id: u64,
+    /// The face parameter.
+    pub uv: [f64; 2],
+    /// The canonical model point.
+    pub model: [f64; 3],
+}
+
+/// One maximal out-and-back chain found on a face before the slit drop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlitChainObservation {
+    /// The owning leaf.
+    pub leaf: usize,
+    /// The owning authored face.
+    pub face: u32,
+    /// The partner leaf the retraced arcs were traced against.
+    pub partner_leaf: usize,
+    /// The partner face.
+    pub partner_face: u32,
+    /// The number of retraced segments in the chain.
+    pub segments: usize,
+    /// The ordered chain vertices (both ends are the far ends).
+    pub vertices: Vec<SlitVertex>,
+    /// Whether a second arc record on this face carries the same id sequence
+    /// (equal or reversed).
+    pub duplicate_arc: bool,
+    /// The number of non-empty arc identity records on this face.
+    pub arc_records: usize,
+    /// The number of record pairs that share both endpoint identities.
+    pub records_with_shared_ends: usize,
+    /// The seed identity of each endpoint, when the endpoint is a boundary seed.
+    pub endpoint_seeds: Vec<Option<(usize, usize, usize, usize, u32, usize)>>,
+}
+
+/// The stable labels of the slit possibility rows.
+pub const SLIT_ROWS: [&str; 9] = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9"];
+
+fn same_id_sequence(left: &[u64], right: &[u64]) -> bool {
+    if left.len() != right.len() || left.len() < 2 {
+        return false;
+    }
+    left == right || left.iter().rev().copied().eq(right.iter().copied())
+}
+
+/// Runs the float trace and face arrangement without the slit drop and returns
+/// every maximal out-and-back chain, grouped by face.
+pub fn slit_chains(
+    leaves: &[LeafSolid],
+    pairs: &[FacePairContact],
+    trace_state: &[Vec<u8>],
+) -> Vec<SlitChainObservation> {
+    let tau_in = Policy::default_construction().tau_in;
+    let mut crossed: Vec<(usize, u32)> = Vec::new();
+    for (leaf, row) in trace_state.iter().enumerate() {
+        for (face, state) in row.iter().enumerate() {
+            if *state != 0 {
+                crossed.push((leaf, face as u32));
+            }
+        }
+    }
+    crossed.sort_unstable();
+
+    let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
+    let mut surfaces: BTreeMap<(usize, u32), NurbsSurface<Vector4>> = BTreeMap::new();
+    for &(leaf, face) in &crossed {
+        if let Some(leaf_solid) = leaves.get(leaf) {
+            if let Ok(face_surface) = face_surface(leaf_solid, FaceRef::new(leaf, face)) {
+                surfaces.insert((leaf, face), face_surface.surface);
+            }
+        }
+    }
+    let mut conformity = SeedConformity::default();
+    let face_arcs = trace_face_arcs(leaves, &mut surfaces, &trace, tau_in, &mut conformity);
+
+    let (seed_ids, _models, _rep_of, _members) =
+        seed_identities(&trace.seeds, tau_in, &mut conformity);
+    let mut seed_key_of_id: BTreeMap<u64, (usize, usize, usize, usize, u32, usize)> =
+        BTreeMap::new();
+    for (seed, identity) in &seed_ids {
+        seed_key_of_id
+            .entry(*identity)
+            .or_insert_with(|| seed.key());
+    }
+
+    let mut partner_of_id: BTreeMap<u64, BTreeSet<(usize, u32)>> = BTreeMap::new();
+    let mut duplicate_faces: BTreeSet<(usize, u32)> = BTreeSet::new();
+    let mut record_stats: BTreeMap<(usize, u32), (usize, usize)> = BTreeMap::new();
+    for (key, arcs) in &face_arcs {
+        let mut records = 0usize;
+        let mut shared_ends = 0usize;
+        for (index, left) in arcs.iter().enumerate() {
+            if !left.ids.is_empty() {
+                records += 1;
+            }
+            for right in arcs.iter().skip(index + 1) {
+                if same_id_sequence(&left.ids, &right.ids) {
+                    duplicate_faces.insert(*key);
+                }
+                let shared = !left.ids.is_empty()
+                    && !right.ids.is_empty()
+                    && left.ids.first() == right.ids.first()
+                    && left.ids.last() == right.ids.last();
+                let reversed = !left.ids.is_empty()
+                    && !right.ids.is_empty()
+                    && left.ids.first() == right.ids.last()
+                    && left.ids.last() == right.ids.first();
+                if shared || reversed {
+                    shared_ends += 1;
+                }
+            }
+            for id in &left.ids {
+                partner_of_id.entry(*id).or_default().insert(*key);
+            }
+        }
+        record_stats.insert(*key, (records, shared_ends));
+    }
+
+    let mut chains: Vec<SlitChainObservation> = Vec::new();
+    for &(leaf, face) in &crossed {
+        let key = (leaf, face);
+        let Some(polylines) = face_arcs.get(&key) else {
+            continue;
+        };
+        let Some(leaf_solid) = leaves.get(leaf) else {
+            continue;
+        };
+        let reference = FaceRef::new(leaf, face);
+        let mut arcs = Vec::new();
+        let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+        let mut run = 0usize;
+        for polyline in polylines {
+            let face_arc = dedup_face_arc(polyline.clone());
+            if face_arc.points.len() < 2 {
+                continue;
+            }
+            let record = if face_arc.ids.len() == face_arc.points.len()
+                && face_arc.canonical.len() == face_arc.points.len()
+            {
+                Some((face_arc.ids, face_arc.canonical))
+            } else {
+                None
+            };
+            arcs.push(ArcDraft {
+                run,
+                preimages: Vec::new(),
+                vertices: face_arc.points,
+                tube_radius: POINT_TOL,
+            });
+            arc_records.push(record);
+            run = run.saturating_add(1);
+        }
+        if arcs.is_empty() {
+            continue;
+        }
+        let Ok(certificate) = assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs) else {
+            continue;
+        };
+        let canonical = canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
+        let patch = face_local_patch(leaf_solid, reference).ok();
+        let bits_to_vertex = patch
+            .as_ref()
+            .map(|patch| {
+                let mut map: BTreeMap<[u64; 3], usize> = BTreeMap::new();
+                for (index, uv) in certificate.dcel.vertices.iter().enumerate() {
+                    if let Ok(point) = patch.eval(uv[0], uv[1]) {
+                        map.entry(bits3(point)).or_insert(index);
+                    }
+                }
+                map
+            })
+            .unwrap_or_default();
+        let authored: BTreeMap<[u64; 3], u64> =
+            leaf_solid.boundary().vertices().iter().enumerate().fold(
+                BTreeMap::new(),
+                |mut map, (index, point)| {
+                    map.entry(bits3(*point)).or_insert(index as u64);
+                    map
+                },
+            );
+
+        let mut vertex_of_id: BTreeMap<u64, SlitVertex> = BTreeMap::new();
+        let mut segments: BTreeSet<(u64, u64)> = BTreeSet::new();
+        for dcel_face in &certificate.dcel.faces {
+            if !dcel_face.bounded || dcel_face.cycle.len() < 3 {
+                continue;
+            }
+            let count = dcel_face.cycle.len();
+            let mut ids = Vec::with_capacity(count);
+            let mut local = Vec::with_capacity(count);
+            let mut valid = true;
+            for (position, &vertex_index) in dcel_face.cycle.iter().enumerate() {
+                let Some(uv) = certificate.dcel.vertices.get(vertex_index).copied() else {
+                    valid = false;
+                    break;
+                };
+                let Some(model) = patch
+                    .as_ref()
+                    .and_then(|patch| patch.eval(uv[0], uv[1]).ok())
+                else {
+                    valid = false;
+                    break;
+                };
+                let (identity, canonical_model) = canonical_cell_identity(
+                    model,
+                    position,
+                    &authored,
+                    &bits_to_vertex,
+                    &canonical,
+                    leaf,
+                    face,
+                );
+                ids.push(identity);
+                local.push(SlitVertex {
+                    id: identity,
+                    uv,
+                    model: canonical_model,
+                });
+                vertex_of_id.entry(identity).or_insert(SlitVertex {
+                    id: identity,
+                    uv,
+                    model: canonical_model,
+                });
+            }
+            if !valid {
+                continue;
+            }
+            let mut edges: Vec<(usize, usize)> =
+                (0..count).map(|step| (step, (step + 1) % count)).collect();
+            loop {
+                let n = edges.len();
+                if n < 2 {
+                    break;
+                }
+                let mut hit = None;
+                for index in 0..n {
+                    let (Some(&(from, to)), Some(&(next_from, next_to))) =
+                        (edges.get(index), edges.get((index + 1) % n))
+                    else {
+                        continue;
+                    };
+                    let backtrack = ids.get(from) == ids.get(next_to)
+                        && ids.get(to) == ids.get(next_from)
+                        && ids.get(from) != ids.get(to);
+                    if backtrack {
+                        hit = Some(index);
+                        break;
+                    }
+                }
+                let Some(index) = hit else { break };
+                let next = (index + 1) % n;
+                let (Some(&(from, to)), Some(&(_, _))) = (edges.get(index), edges.get(next)) else {
+                    break;
+                };
+                if let (Some(a), Some(b)) = (ids.get(from), ids.get(to)) {
+                    let key = if a < b { (*a, *b) } else { (*b, *a) };
+                    segments.insert(key);
+                }
+                let (high, low) = if index > next {
+                    (index, next)
+                } else {
+                    (next, index)
+                };
+                edges.remove(high);
+                edges.remove(low);
+            }
+        }
+
+        if segments.is_empty() {
+            continue;
+        }
+        let mut adjacency: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+        for &(a, b) in &segments {
+            adjacency.entry(a).or_default().insert(b);
+            adjacency.entry(b).or_default().insert(a);
+        }
+        let mut visited: BTreeSet<u64> = BTreeSet::new();
+        let ids: Vec<u64> = adjacency.keys().copied().collect();
+        for start in ids {
+            if visited.contains(&start) {
+                continue;
+            }
+            let mut component: Vec<u64> = Vec::new();
+            let mut stack = vec![start];
+            visited.insert(start);
+            while let Some(node) = stack.pop() {
+                component.push(node);
+                if let Some(neighbors) = adjacency.get(&node) {
+                    for &neighbor in neighbors {
+                        if visited.insert(neighbor) {
+                            stack.push(neighbor);
+                        }
+                    }
+                }
+            }
+            component.sort_unstable();
+            let endpoints: Vec<u64> = component
+                .iter()
+                .copied()
+                .filter(|node| adjacency.get(node).map_or(0, BTreeSet::len) == 1)
+                .collect();
+            let mut ordered: Vec<u64> = Vec::new();
+            let mut previous: Option<u64> = None;
+            let mut current = endpoints.first().copied().unwrap_or(component[0]);
+            loop {
+                if ordered.contains(&current) {
+                    break;
+                }
+                ordered.push(current);
+                let next = adjacency.get(&current).and_then(|neighbors| {
+                    let mut candidates = neighbors
+                        .iter()
+                        .copied()
+                        .filter(|node| Some(*node) != previous);
+                    let first = candidates.next();
+                    candidates.fold(first, |best, node| match best {
+                        Some(current_best) if current_best <= node => Some(current_best),
+                        _ => Some(node),
+                    })
+                });
+                previous = Some(current);
+                match next {
+                    Some(node) => current = node,
+                    None => break,
+                }
+                if ordered.len() > component.len() {
+                    break;
+                }
+            }
+            if ordered.len() != component.len() {
+                ordered = component.clone();
+            }
+            let vertices: Vec<SlitVertex> = ordered
+                .iter()
+                .filter_map(|id| vertex_of_id.get(id).cloned())
+                .collect();
+            if vertices.len() < 2 {
+                continue;
+            }
+            let mut partners: BTreeMap<(usize, u32), usize> = BTreeMap::new();
+            for vertex in &vertices {
+                if let Some(keys) = partner_of_id.get(&vertex.id) {
+                    for key in keys {
+                        *partners.entry(*key).or_insert(0) += 1;
+                    }
+                }
+            }
+            partners.remove(&key);
+            let partner = partners
+                .into_iter()
+                .max_by(|left, right| left.1.cmp(&right.1).then_with(|| right.0.cmp(&left.0)))
+                .map(|(key, _)| key)
+                .unwrap_or(key);
+            let endpoint_seeds = [vertices.first(), vertices.last()]
+                .into_iter()
+                .flatten()
+                .map(|vertex| seed_key_of_id.get(&vertex.id).copied())
+                .collect();
+            let component_ids: BTreeSet<u64> = component.iter().copied().collect();
+            let component_segments = segments
+                .iter()
+                .filter(|(a, b)| component_ids.contains(a) && component_ids.contains(b))
+                .count();
+            let (arc_records, records_with_shared_ends) =
+                record_stats.get(&key).copied().unwrap_or((0, 0));
+            chains.push(SlitChainObservation {
+                leaf,
+                face,
+                partner_leaf: partner.0,
+                partner_face: partner.1,
+                segments: component_segments,
+                vertices,
+                duplicate_arc: duplicate_faces.contains(&key),
+                arc_records,
+                records_with_shared_ends,
+                endpoint_seeds,
+            });
+        }
+    }
+    chains.sort_by(|left, right| {
+        (left.leaf, left.face, left.vertices.first().map(|v| v.id)).cmp(&(
+            right.leaf,
+            right.face,
+            right.vertices.first().map(|v| v.id),
+        ))
+    });
+    chains
+}
+
 #[cfg(test)]
 // H-1 bans unwrap/expect/panic on paths reachable from untrusted geometry.
 // These tests assert on hand-built dyadic fixtures; the unwraps cannot fire.

@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
-    Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
+    stage_run, Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation,
 };
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
@@ -258,6 +258,23 @@ pub fn geometry_map(tree: &TreeNode) -> Result<String, String> {
         collect_uninterned(&csg, &node).map_err(|refusal| format!("{refusal:?}"))?;
     let (leaves, _f) = intern_leaves(raw_leaves.clone(), f);
     truck_shapeops::boolean::geomap::geometry_map(&leaves, &raw_leaves)
+}
+
+/// GM-3: the read-only slit and R4 conflict measurement of one row.
+///
+/// This is the same R0/R1 collection chain [`geometry_map`] uses; the
+/// measurement itself lives in the shapeops geometry-map module. The
+/// production pipeline is never run differently and no production output is
+/// consumed differently.
+#[doc(hidden)]
+pub fn gm3_measure(tree: &TreeNode) -> Result<String, String> {
+    let node = node_of_tree();
+    let csg = csg::normalize_tree(tree)
+        .map_err(|not_built| format!("R0 refused: {}", not_built.link()))?;
+    let (raw_leaves, f) =
+        collect_uninterned(&csg, &node).map_err(|refusal| format!("{refusal:?}"))?;
+    let (leaves, _f) = intern_leaves(raw_leaves.clone(), f);
+    truck_shapeops::boolean::geomap::gm3_measure(&leaves, &raw_leaves)
 }
 
 /// The ONE composed entry (map: `realize_csg`). Chains R1..R8 over a
