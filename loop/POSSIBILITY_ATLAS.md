@@ -271,7 +271,7 @@ representations the code holds today:
 | entity | representations | pairs |
 |---|---|---|
 | V | stored point; S_f(uv_f) for each incident face f; the endpoint of each incident edge's curve and chord | all pairs: **vertex gap** |
-| E | authored curve (if any); the chord between its vertices; its side evaluated on face f; the same on face g; its uv segment in each face's trim | curve–chord (**sagitta**), side_f–side_g (**T0(b)**), curve–side_f, trim–surface side (**D4 / chart**) |
+| E | **no edge object exists** (`LeafBoundary` = vertices + faces; type audit 2026-11-01). An edge is held implicitly, once per incident face: the chord between its vertices; its side on face f's net; the same on face g's net; face f's per-side `CarrierClass` label; face g's label; its uv segment in each trim | curve–chord (**sagitta**), side_f–side_g (**T0(b)**), label_f = label_g (**discrete**: the band says spline, the cap says Line; this is the H4 cap class), trim–surface side (**D4 / chart**) |
 | F | surface; net; fan / polygon proxy (P10); trim loop; bbox | surface–fan (**proxy deviation**), net–surface, trim–surface corners (**T0(a)**), bbox–net (P2) |
 | seed | position from face f's surface; from face g's; from the edge's chord; from its curve; the identity assigned on f's side and on g's side | position pairs (**I-SEED gap**), identity_f = identity_g (**I-SEED**) |
 | arc | polyline; its residual on surface A; on surface B; its uv images on both faces | residuals; the uv image's lift vs the polyline |
@@ -333,6 +333,98 @@ end: R-REP E (curve–chord) and seed (identity_f vs identity_g). The 356 cap
 gaps: R-REP E (side_f–side_g). The fold bug: R-RUN isolation. All four are
 (entity, relation) cells of this table. None of them needed a theory we did
 not have; they needed the cross product to be written down.
+
+## 10f. Is the table a correct enumeration? (what is proved, what is not)
+
+**Definitions.** The pipeline is R1..R8. Stage Rk has a **pass theorem**
+Θ_k: (H_k,1 ∧ … ∧ H_k,m) ⇒ Rk passes and its output satisfies invariant I_k,
+correctly, at the stated grade. A table cell is **nominal** when its
+quantity lies in the bin the hypotheses require (e.g. side gap <= tau_in,
+identity equal, D4 = id).
+
+**Theorem (relative completeness).** Assume:
+- (C1) every stage has a pass theorem Θ_k;
+- (C2) every hypothesis H_k,i is a conjunction of "cell (e, r, q) is
+  nominal" for cells in the table;
+- (C3) the code computes each stage's function as Θ_k states it
+  (conformance);
+- (C4) the input is inside the bounds of §1, or it lands in an OUT bin.
+
+Then if every table cell on a row is nominal, every stage passes and the
+result is correct at its grade. Equivalently, any refusal or wrong output
+implies at least one of: a non-nominal cell; a C3 conformance failure; an
+OUT bin.
+
+*Proof.* By induction on k. R1's input is the authored tree. Assume Rk's
+input satisfies I_{k−1}. By C2 and nominality every H_k,i holds, so by
+Θ_k, Rk passes with I_k. The output then feeds R(k+1). ∎
+
+The theorem is trivial. Its value is that the table's completeness reduces
+to four checkable conditions, so the gaps can be named instead of
+discovered.
+
+**Status of each condition (2026-11-01):**
+
+| condition | status |
+|---|---|
+| C4 bounds | **holds by construction**: OUT is a bin in every field |
+| §4's contact list (L2) | **a real theorem, not a list.** Local configurations of two piecewise-algebraic surfaces of bounded degree are classified by the cell-dimension pair, the dimension excess and the contact order (stratification / transversality; contact order bounded by Bezout). Under §1's bounds the 13 cells plus OUT exhaust L2. |
+| C2 for R1 (Euler, closure, T0(a), T0(b)), R4 (Lemma T3: A1, A2', A3, A4') | **holds**: every hypothesis is a table cell |
+| C1 for R2 | **holds**: the trace is complete if R2a–R2d (`loop/STAGE_CONTRACTS.md`); R2c (no interior closed loops) is a table cell but unmeasured |
+| C1 for R3 | **stated, not proved**: STAGE_CONTRACTS R3a–R3d are plausible sufficient conditions for "fragments are disks and I-INC holds"; no proof is written |
+| C1 for R5/R6 | **sketched (W1–W3), not proved**; non-manifold results (§7 two cones, edge use 4) have no theorem |
+| C1 for R7/R8 | **contracts only** (§19.4); the chordal bound is not derived |
+| R-REP completeness (C2's representation side) | **mechanically checkable**: a type audit maps every struct field that holds a position, a parameter or an identity to an (entity, representation). Done by hand for `LeafBoundary`, `LeafFace` and `FragmentGeometry` (found the per-side carrier label). To do: float_cover's `RawArc`/`FaceArc`/DCEL and the arrangement certificates; then a lint that fails when a new geometric field appears unmapped. |
+| C3 conformance | **outside geometry.** R-RUN covers determinism, isolation and key completeness only. A stage can have nominal hypotheses and still misbehave (the slit may be exactly this). GM-4's M1 is the test: if no dumped field separates the slit ends, either a representation is missing (R-REP gap) or the code departs from the theorem (C3). |
+
+**Conclusion.**
+- The table is a **proved-complete enumeration for L2 contacts, R1 and
+  R4**.
+- It is a **conditionally complete** enumeration for R2 and R3 (pending
+  R2c and an R3 proof).
+- It is **not yet** complete for R5–R8, because their theorems do not
+  exist.
+
+"Nothing is a surprise" holds exactly where C1–C3 hold.
+
+## 10g. How much of the space the monocoque occupies, and what is built for it
+
+Symbolic cells only (the AMBIG/OUT bins and distance bins are handled by
+§10d). Counts follow §3–§7 plus the carrier-label pair, about 101 cells.
+
+- **Occupancy** comes from GM-1, GM-3, GM-3B and G-8.
+- **Coverage on the graded path** comes from a code reading (FloatDecided;
+  GM-4 M0 makes occupancy exact). Its values:
+  - **built**: a mechanism decides the cell;
+  - **refused**: the code stops with a typed refusal;
+  - **none**: no mechanism found.
+
+| layer | cells | occupied on mono | measured empty on mono | unmeasured on mono | built | refused (typed) | none |
+|---|---|---|---|---|---|---|---|
+| L0/L1 representation (§3) | 45 | ~20 | ~18 | ~7 | ~25 (check_leaf, enclosures, nets) | ~6 (netless, non-closed, duplicates) | ~14 (other D4 elements, periodic seams on the graded path, poles) |
+| L2 contact (§4) | 13 | 2–3 (`X`, `seed_E`; `EE_cross` likely: 4 degree-3 seeds) | 4 (`T0`, `T1`, `K2`, `miss`) | 6 (`E_tan_F`, `E_in_F`, `V_on_F`, `EE_overlap`, `V_on_E`, `VV`) | 2–3 | 2 (tangency → `Singular`; coincidence ends as `NoCurve`/`Degenerate`, typed but misnamed) | **8** |
+| L3 arrangement (§5) | 19 | ~11 | ~4 | ~4 | ~12 | ~2 (`Arrangement`, `NoFaces`) | ~5 (seams, along-edge arcs, slit repair) |
+| L4 classify (§6) | 9 | 7 | 0 | 2 | 7 (Lemma T3) | 1 (cycle conflict) | 1 (several-region fragment) |
+| L5/L6 assemble, output (§7) | 15 | 0 (never reached) | 0 | 15 | ~5 (G-3B WIP: manifold closed shell) | ~2 | **~8** (non-manifold vertex/edge, vanished faces, shell nesting, curved result G-7, chordal bound) |
+| **total** | **~101** | **~40 (40%)** | ~26 | ~34 | **~51 (50%)** | ~13 | **~36 (36%)** |
+
+**Reading it:**
+- The monocoque exercises about 40% of the symbolic space. Another third is
+  unmeasured on it, almost all of that in L5/L6 (never reached) and in the
+  L2 excess contacts.
+- **About a third of the space has nothing built for it.** The gap is
+  concentrated, not spread:
+  - L2's excess contacts (`E_in_F`, `V_on_F`, `VV`, `EE_overlap`,
+    `V_on_E`, `E_tan_F`, plus true tangency and coincidence handling).
+    These are the COMMON cases in CAD (§4: mirrored halves, flush faces,
+    bosses on a skin), and the 14 grown bodies of the full monocoque row
+    will hit them (§19.5);
+  - L5/L6 non-manifold and curved-result cells.
+- The cut being worked on (`skin − cavity`) is the generic corner of the
+  space: transversal, no coincidence. The rest of the monocoque row, and
+  every other row, live largely in the unbuilt third. **GM-2 against this
+  table, on every row, is the measurement that turns "~36% unbuilt" into
+  "these cells, on these rows, block these renders".**
 
 ## 10b. The atlas and the correctness infrastructure
 
