@@ -31,17 +31,13 @@
 //!     reduces to the exact polynomial contour semantics and matches the
 //!     analytic reference and the landed `flux_poly` operator.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/homogeneous.rs"]
-pub mod homogeneous;
+pub use truck123d::test_internals::homogeneous;
 
-#[path = "../src/atlas/flux_poly.rs"]
-pub mod flux_poly;
+pub use truck123d::test_internals::flux_poly;
 
-#[path = "../src/atlas/flux.rs"]
-pub mod flux;
+pub use truck123d::test_internals::flux;
 
 mod atlas {
     pub use crate::{contract, flux, flux_poly, homogeneous};

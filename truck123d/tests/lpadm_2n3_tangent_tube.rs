@@ -23,20 +23,15 @@
 //!     §20.4 counters appear.
 //! (e) `tangent_tube_is_deterministic_across_repeated_runs`.
 
-#[path = "../src/atlas/contract.rs"]
-pub mod atlas_contract;
+pub use truck123d::test_internals::contract as atlas_contract;
 
-#[path = "../src/atlas/chart_inclusion.rs"]
-pub mod atlas_chart_inclusion;
+pub use truck123d::test_internals::chart_inclusion as atlas_chart_inclusion;
 
-#[path = "../src/atlas/tangent_tube.rs"]
-pub mod atlas_tangent_tube;
+pub use truck123d::test_internals::tangent_tube as atlas_tangent_tube;
 
-#[path = "../src/atlas/margin.rs"]
-pub mod atlas_margin;
+pub use truck123d::test_internals::margin as atlas_margin;
 
-#[path = "../src/atlas/arrangement.rs"]
-pub mod atlas_arrangement;
+pub use truck123d::test_internals::arrangement as atlas_arrangement;
 
 mod atlas {
     pub use crate::atlas_arrangement as arrangement;

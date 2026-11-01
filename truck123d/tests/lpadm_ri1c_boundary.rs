@@ -30,17 +30,13 @@
 //! (f) `at6_e_tan_contracts_with_precision` — `E_tan` strictly decreases across
 //!     precision steps (the Lemma 4.2 contraction, measured).
 
-#[path = "../src/atlas/contract.rs"]
-pub mod contract;
+pub use truck123d::test_internals::contract;
 
-#[path = "../src/atlas/homogeneous.rs"]
-pub mod homogeneous;
+pub use truck123d::test_internals::homogeneous;
 
-#[path = "../src/atlas/flux_poly.rs"]
-pub mod flux_poly;
+pub use truck123d::test_internals::flux_poly;
 
-#[path = "../src/atlas/flux.rs"]
-pub mod flux;
+pub use truck123d::test_internals::flux;
 
 mod atlas {
     pub use crate::{contract, flux, flux_poly, homogeneous};
