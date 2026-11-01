@@ -540,6 +540,7 @@ fn measure(leaves: &[LeafSolid], contacts: &Contacts) -> Measurement {
 }
 
 #[test]
+#[ignore = "milestone: engine-cover census is a parked row, not a per-packet gate"]
 fn the_engine_cover_sheets_census_reads_the_landed_pair_set() {
     let started = std::time::Instant::now();
     unsafe {

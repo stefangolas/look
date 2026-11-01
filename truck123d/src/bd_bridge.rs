@@ -8851,6 +8851,7 @@ print(json.dumps([z_row, loft_row]))
     }
 
     #[test]
+    #[ignore = "milestone: wall-clock assert; performance numbers come from release builds"]
     fn nstation_42_station_timing_kernel_class() {
         // The monocoque tub's scale: a 42-station synthetic canonical loft
         // measures in kernel-class time (no OCC, no approximation).

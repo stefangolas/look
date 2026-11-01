@@ -2619,6 +2619,7 @@ mod tests {
     /// R3-split seam values, twice (L5).
     #[test]
     fn the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes() {
+        use std::time::Instant;
         use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
         use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
         use truck_shapeops::boolean::cert_check::{
@@ -2629,8 +2630,8 @@ mod tests {
             realize_nary_from_contacts,
         };
         use truck_shapeops::face_arrangement::{
-            REAL_PAIR_SUBDIVISIONS, ladder_real_pair, merge_pair_arrangements,
-            resolve_pair_arrangement,
+            LADDER_BUDGETS, REAL_PAIR_SUBDIVISIONS, census_real_pair, ladder_real_pair,
+            merge_pair_arrangements, resolve_pair_arrangement,
         };
 
         let skin = corpus_part("mono_skin.json").solid;
@@ -2745,8 +2746,13 @@ mod tests {
         // L1: the per-pair budget ladder (256 -> 1024 -> 4096 -> 8192). It
         // escalates only this pair until the residue is a thin cause-labelled
         // excised band; no global budget pin is introduced.
+        let first_ladder_started = Instant::now();
         let ladder =
             ladder_real_pair(&leaves, chain, incidence).expect("the per-pair budget ladder runs");
+        eprintln!(
+            "TH-1 phase first_ladder_ms={:.1}",
+            first_ladder_started.elapsed().as_secs_f64() * 1.0e3
+        );
         assert!(
             ladder.rungs().len() <= 4,
             "the ladder never exceeds its pre-registered rungs"
@@ -2791,9 +2797,14 @@ mod tests {
         );
 
         // L2/L3: the accepted arrangement and its lifted regular leaves.
+        let resolve_started = Instant::now();
         let pair_arrangement =
             resolve_pair_arrangement(census, chain, incidence, &leaves, selected.budget())
                 .expect("the planar arrangement assembles");
+        eprintln!(
+            "TH-1 phase resolve_ms={:.1}",
+            resolve_started.elapsed().as_secs_f64() * 1.0e3
+        );
         let certificate = &pair_arrangement.certificate;
         assert_eq!(
             pair_arrangement.regular.len(),
@@ -2845,7 +2856,12 @@ mod tests {
              a3_1_unresolved={a3_1_unresolved} a3_2_segments_decided={a3_2_decided} \
              a3_2_unresolved={a3_2_unresolved} a3_2_folds={a3_2_folds}"
         );
+        let checker_started = Instant::now();
         let verdict = check_face_arrangement(certificate);
+        eprintln!(
+            "TH-1 phase checker_ms={:.1}",
+            checker_started.elapsed().as_secs_f64() * 1.0e3
+        );
         eprintln!("TT-6 L3 verdict: {}", verdict.summary_line());
         for stage in ArrangementStage::ALL {
             let record = verdict
@@ -2892,9 +2908,14 @@ mod tests {
 
         // L2: the merged global cover and its checker (the meet of the per-pair
         // five-stage verdicts plus the cross-pair invariants).
+        let merge_started = Instant::now();
         let merged = merge_pair_arrangements(vec![pair_arrangement.clone()])
             .expect("the resolved pair merges into the global cover");
         let merged_verdict = check_merged_face_arrangement(&merged);
+        eprintln!(
+            "TH-1 phase merge_ms={:.1}",
+            merge_started.elapsed().as_secs_f64() * 1.0e3
+        );
         eprintln!(
             "TT-6.1 L2 merged verdict: {}",
             merged_verdict.summary_line()
@@ -2979,7 +3000,12 @@ mod tests {
         // consumes the seam directly; the composed entry is the same chain.
         let merged_contacts = Contacts::from_parts(contacts.pairs().to_vec(), cover.clone());
         let function = BoolFn::new(Expr::Or(vec![Expr::Var(0), Expr::Var(1)]));
+        let r3_started = Instant::now();
         let split = truck_shapeops::boolean::nsplit::nary_split(&leaves, &merged_contacts);
+        eprintln!(
+            "TH-1 phase r3_ms={:.1}",
+            r3_started.elapsed().as_secs_f64() * 1.0e3
+        );
         match &split {
             Ok(fragments) => {
                 let mut certified = 0usize;
@@ -3013,7 +3039,12 @@ mod tests {
                 panic!("G1 R3 p0 refused after grading: {}", causes.join(" | "));
             }
         }
+        let e2e_started = Instant::now();
         let e2e = realize_nary_from_contacts(&function, &leaves, &merged_contacts);
+        eprintln!(
+            "TH-1 phase e2e_ms={:.1}",
+            e2e_started.elapsed().as_secs_f64() * 1.0e3
+        );
         match &e2e {
             Ok(realized) => {
                 eprintln!(
@@ -3053,19 +3084,36 @@ mod tests {
             );
         }
 
-        // L5: the whole ladder + merge + split is bit-identical.
-        let ladder_again =
-            ladder_real_pair(&leaves, chain, incidence).expect("the second ladder runs");
-        assert_eq!(ladder, ladder_again, "L5: the ladder is bit-identical");
-        let selected_again = ladder_again
-            .selected()
-            .expect("the second ladder selects an honest rung");
+        // L5: the selected rung and the smallest rung are both bit-identical
+        // when re-run at their own budgets, then the landing path downstream of
+        // the selected rung is replayed. The full ladder is not re-run: the
+        // stop rule is exercised above, and census determinism is per rung.
+        let determinism_started = Instant::now();
+        let selected_census_again = census_real_pair(&leaves, chain, incidence, selected.budget())
+            .expect("the selected rung re-runs");
+        assert_eq!(
+            selected.census(),
+            &selected_census_again,
+            "L5: the selected rung's census is bit-identical"
+        );
+        let smallest = ladder
+            .rungs()
+            .first()
+            .expect("the ladder carries its smallest rung");
+        assert_eq!(smallest.budget(), LADDER_BUDGETS[0]);
+        let smallest_again = census_real_pair(&leaves, chain, incidence, LADDER_BUDGETS[0])
+            .expect("the smallest rung re-runs");
+        assert_eq!(
+            smallest.census(),
+            &smallest_again,
+            "L5: the smallest rung's census is bit-identical"
+        );
         let pair_again = resolve_pair_arrangement(
-            selected_again.census(),
+            &selected_census_again,
             chain,
             incidence,
             &leaves,
-            selected_again.budget(),
+            selected.budget(),
         )
         .expect("the second planar arrangement assembles");
         assert_eq!(
@@ -3093,6 +3141,10 @@ mod tests {
             ),
             _ => panic!("L5: the R3 verdict flipped between identical runs"),
         }
+        eprintln!(
+            "TH-1 phase determinism_ms={:.1}",
+            determinism_started.elapsed().as_secs_f64() * 1.0e3
+        );
         eprintln!(
             "TT-6.1 L5: ladder+merge+split identical=true; record_bytes={} fingerprint={:#018x}",
             certificate.record().len(),

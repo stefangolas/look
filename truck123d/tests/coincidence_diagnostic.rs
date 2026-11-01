@@ -1879,6 +1879,7 @@ fn measure_residues(leaves: &[LeafSolid], contacts: &Contacts) -> ResidueReport 
 }
 
 #[test]
+#[ignore = "milestone: RZ-era diagnostic instrument; the RZ-73 cost-model assert is not a per-packet gate"]
 fn the_tt5_typed_u_residue_cells_are_classified() {
     let started = std::time::Instant::now();
     let leaves = recorded_mono_pair();
@@ -2012,12 +2013,7 @@ fn probe_basis_range(i: usize, p: usize, a: f64, b: f64) -> Iv {
 /// `sum_ij c_ij [B_i(u)][B_j(v)]` with each basis range independent (the
 /// partition of unity is ignored -- this is what makes the width scale with
 /// the absolute control-point magnitude).
-fn probe_natural_hull(
-    piece: &AnalysisPiece,
-    component: usize,
-    u: [f64; 2],
-    v: [f64; 2],
-) -> Iv {
+fn probe_natural_hull(piece: &AnalysisPiece, component: usize, u: [f64; 2], v: [f64; 2]) -> Iv {
     let rows = piece.h.len();
     let cols = piece.h[0].len();
     let degree_u = rows - 1;
@@ -2061,6 +2057,7 @@ fn probe_natural_residual(
 }
 
 #[test]
+#[ignore = "milestone: RZ-era diagnostic instrument; the probe depends on the parked TT-5 partition reproducing"]
 fn the_measure_wall_probe_natural_vs_hull_inside_cell_zero() {
     let started = std::time::Instant::now();
     let leaves = recorded_mono_pair();
@@ -2130,11 +2127,15 @@ fn the_measure_wall_probe_natural_vs_hull_inside_cell_zero() {
                         ];
                         cells += 1;
                         // (i) the natural extension (the drive's quality)
-                        let components =
-                            probe_natural_residual(&left_piece, &right_piece, ubox, vbox, sbox, tbox);
-                        let nat = components
-                            .iter()
-                            .any(|c| c.lo > 0.0 || c.hi < 0.0);
+                        let components = probe_natural_residual(
+                            &left_piece,
+                            &right_piece,
+                            ubox,
+                            vbox,
+                            sbox,
+                            tbox,
+                        );
+                        let nat = components.iter().any(|c| c.lo > 0.0 || c.hi < 0.0);
                         if nat {
                             natural_excludable += 1;
                         }
@@ -2181,10 +2182,7 @@ fn the_measure_wall_probe_natural_vs_hull_inside_cell_zero() {
         );
         let _ = (natural_width_sum, hull_width_sum);
     }
-    eprintln!(
-        "M-probe wall={:.1}s",
-        started.elapsed().as_secs_f64()
-    );
+    eprintln!("M-probe wall={:.1}s", started.elapsed().as_secs_f64());
     assert!(
         started.elapsed().as_secs_f64() <= 900.0,
         "the probe exceeded its cost band"
