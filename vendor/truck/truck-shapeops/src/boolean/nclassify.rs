@@ -1119,6 +1119,350 @@ fn adjacency_pairs_with_key(
     pairs
 }
 
+// ---------------------------------------------------------------------------
+// GM-3: the non-refusing conflict site census (measurement only).
+//
+// Production `nary_classify` stops at the first parity disagreement. This
+// census runs the same seed and propagation rules, records every fragment's
+// parent edge, and reports the two propagation paths that meet at the first
+// conflict together with the labels on both sides. It also reruns propagation
+// with the offending 1-cell excluded (the alternate branch) so the at-risk
+// area can be bounded. Nothing here decides and nothing here is promoted.
+// ---------------------------------------------------------------------------
+
+/// One propagation step of a conflict path: the fragment reached and the
+/// undirected 1-cell crossed to reach it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConflictStep {
+    /// The reached fragment index (R3 order).
+    pub fragment: usize,
+    /// The owning leaf of that fragment.
+    pub leaf: usize,
+    /// The owning authored face of that fragment.
+    pub face: u32,
+    /// The crossed undirected 1-cell identity `(lo, hi)` with `lo < hi`.
+    pub crossed_cell: (u64, u64),
+    /// The 1-cell kind (`trace` or `authored`).
+    pub kind: &'static str,
+}
+
+/// The first T3 cycle conflict, itemized without refusing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConflictSite {
+    /// The fragment whose label was being propagated.
+    pub left: usize,
+    /// The adjacent fragment whose existing label disagrees.
+    pub right: usize,
+    /// The leaf owning `left`.
+    pub left_leaf: usize,
+    /// The face owning `left`.
+    pub left_face: u32,
+    /// The leaf owning `right`.
+    pub right_leaf: usize,
+    /// The face owning `right`.
+    pub right_face: u32,
+    /// The conflicting undirected 1-cell identity.
+    pub cell: (u64, u64),
+    /// The 1-cell kind.
+    pub kind: &'static str,
+    /// The seed fragment at the start of the left path.
+    pub left_root: usize,
+    /// The seed fragment at the start of the right path.
+    pub right_root: usize,
+    /// The propagation steps from the left seed to `left`.
+    pub path_left: Vec<ConflictStep>,
+    /// The propagation steps from the right seed to `right`.
+    pub path_right: Vec<ConflictStep>,
+    /// The labels on `left` before crossing the conflict cell.
+    pub left_labels: Vec<Option<bool>>,
+    /// The labels already present on `right`.
+    pub right_labels: Vec<Option<bool>>,
+    /// The labels the left propagation would assign to `right`.
+    pub incoming_labels: Vec<Option<bool>>,
+}
+
+/// The whole non-refusing R4 conflict census.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConflictCensus {
+    /// The first conflict, or `None` when the propagation is consistent.
+    pub conflict: Option<ConflictSite>,
+    /// The number of fragments.
+    pub fragments: usize,
+    /// The number of certified seeds.
+    pub seeds: usize,
+    /// The number of leaf components.
+    pub components: usize,
+    /// The labels reached before the conflict (partial when a conflict exists).
+    pub labels: Vec<Vec<Option<bool>>>,
+    /// The labels reached with the conflicting 1-cell excluded.
+    pub alternate_labels: Vec<Vec<Option<bool>>>,
+    /// The number of leaves.
+    pub leaves: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ParentEdge {
+    parent: usize,
+    cell: (u64, u64),
+    kind: EdgeKind,
+}
+
+struct PendingConflict {
+    left: usize,
+    right: usize,
+    cell: (u64, u64),
+    kind: EdgeKind,
+    incoming: Vec<Option<bool>>,
+}
+
+fn conflict_face(fragments: &Fragments, index: usize) -> u32 {
+    fragments
+        .get(index)
+        .and_then(|fragment| fragment.geometry())
+        .map_or(0, |geometry| geometry.provenance().face())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn propagate_with_parents(
+    fragments: &Fragments,
+    leaves: &[LeafSolid],
+    owners: &[usize],
+    adjacency: &[Vec<GraphEdge>],
+    components: &[Vec<usize>],
+    enclosures: &[Option<[[f64; 3]; 2]>],
+    exclude: Option<(usize, u64, u64)>,
+) -> (
+    Vec<Vec<Option<bool>>>,
+    Vec<Option<ParentEdge>>,
+    Vec<(usize, usize)>,
+    Option<PendingConflict>,
+) {
+    let leaf_count = leaves.len();
+    let mut labels: Vec<Vec<Option<bool>>> = Vec::with_capacity(fragments.len());
+    for &owner in owners {
+        let mut bits = vec![None; leaf_count];
+        if let Some(bit) = bits.get_mut(owner) {
+            *bit = Some(true);
+        }
+        labels.push(bits);
+    }
+    let mut parents: Vec<Option<ParentEdge>> = vec![None; fragments.len()];
+    let mut seeds: Vec<(usize, usize)> = Vec::new();
+    for (component_index, component) in components.iter().enumerate() {
+        let Some(&first) = component.first() else {
+            continue;
+        };
+        let owner = *owners.get(first).unwrap_or(&0);
+        for other in 0..leaf_count {
+            if other == owner {
+                continue;
+            }
+            let Some(enclosure) = enclosures.get(other).copied().flatten() else {
+                continue;
+            };
+            let mut chosen = None;
+            for &fragment in component {
+                let Some(geometry) = fragments
+                    .get(fragment)
+                    .and_then(|fragment| fragment.geometry())
+                else {
+                    continue;
+                };
+                let face = geometry.provenance().face() as usize;
+                let Some(own) = leaves
+                    .get(owner)
+                    .and_then(|leaf| leaf.boundary().face_bbox(face))
+                else {
+                    continue;
+                };
+                if disjoint_enclosures(own, enclosure) {
+                    chosen = Some(fragment);
+                    break;
+                }
+            }
+            let Some(fragment) = chosen else {
+                let _ = component_index;
+                continue;
+            };
+            if let Some(bit) = labels[fragment].get_mut(other) {
+                if *bit == Some(true) {
+                    continue;
+                }
+                *bit = Some(false);
+            }
+            seeds.push((fragment, other));
+        }
+    }
+
+    let mut queue: VecDeque<usize> = seeds.iter().map(|&(fragment, _)| fragment).collect();
+    while let Some(fragment) = queue.pop_front() {
+        let source = labels[fragment].clone();
+        let owner = *owners.get(fragment).unwrap_or(&0);
+        for &(neighbor, kind, cell) in adjacency.get(fragment).into_iter().flatten() {
+            if exclude == Some((owner, cell.0, cell.1)) {
+                continue;
+            }
+            let flip = if kind == EdgeKind::Trace && leaf_count == 2 {
+                Some(1 - owner)
+            } else {
+                None
+            };
+            let incoming: Vec<Option<bool>> = source
+                .iter()
+                .enumerate()
+                .map(|(bit, value)| {
+                    value.map(|inside| if flip == Some(bit) { !inside } else { inside })
+                })
+                .collect();
+            let mut changed = false;
+            for (bit, value) in incoming.iter().enumerate() {
+                let Some(value) = value else {
+                    continue;
+                };
+                match labels[neighbor][bit] {
+                    Some(existing) if existing != *value => {
+                        return (
+                            labels,
+                            parents,
+                            seeds,
+                            Some(PendingConflict {
+                                left: fragment,
+                                right: neighbor,
+                                cell,
+                                kind,
+                                incoming,
+                            }),
+                        );
+                    }
+                    None => {
+                        labels[neighbor][bit] = Some(*value);
+                        changed = true;
+                    }
+                    Some(_) => {}
+                }
+            }
+            if changed {
+                if parents[neighbor].is_none() {
+                    parents[neighbor] = Some(ParentEdge {
+                        parent: fragment,
+                        cell,
+                        kind,
+                    });
+                }
+                queue.push_back(neighbor);
+            }
+        }
+    }
+    (labels, parents, seeds, None)
+}
+
+fn conflict_path(
+    fragments: &Fragments,
+    owners: &[usize],
+    parents: &[Option<ParentEdge>],
+    start: usize,
+) -> (usize, Vec<ConflictStep>) {
+    let mut steps = Vec::new();
+    let mut node = start;
+    let mut guard = 0usize;
+    while let Some(edge) = parents.get(node).copied().flatten() {
+        steps.push(ConflictStep {
+            fragment: node,
+            leaf: *owners.get(node).unwrap_or(&0),
+            face: conflict_face(fragments, node),
+            crossed_cell: edge.cell,
+            kind: edge.kind.label(),
+        });
+        node = edge.parent;
+        guard += 1;
+        if guard > fragments.len() + 1 {
+            break;
+        }
+    }
+    steps.reverse();
+    let root = node;
+    (root, steps)
+}
+
+/// Runs the production R4 seed and propagation rule without refusing, records
+/// every fragment's parent edge, and reports the first T3 cycle conflict and
+/// the two paths that meet there.
+pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> ConflictCensus {
+    let leaf_count = leaves.len();
+    let mut owners: Vec<usize> = Vec::with_capacity(fragments.len());
+    for fragment in fragments.fragments() {
+        owners.push(
+            fragment
+                .geometry()
+                .map_or(0, |geometry| geometry.provenance().leaf()),
+        );
+    }
+    let (adjacency, _authored, _trace, _unpaired) = fragment_graph(fragments);
+    let enclosures: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_enclosure).collect();
+    let components = fragment_components(&owners, &adjacency, leaf_count);
+    let (labels, parents, seeds, pending) = propagate_with_parents(
+        fragments,
+        leaves,
+        &owners,
+        &adjacency,
+        &components,
+        &enclosures,
+        None,
+    );
+
+    let Some(pending) = pending else {
+        return ConflictCensus {
+            conflict: None,
+            fragments: fragments.len(),
+            seeds: seeds.len(),
+            components: components.len(),
+            alternate_labels: labels.clone(),
+            labels,
+            leaves: leaf_count,
+        };
+    };
+
+    let (left_root, path_left) = conflict_path(fragments, &owners, &parents, pending.left);
+    let (right_root, path_right) = conflict_path(fragments, &owners, &parents, pending.right);
+    let left_leaf = *owners.get(pending.left).unwrap_or(&0);
+    let right_leaf = *owners.get(pending.right).unwrap_or(&0);
+    let site = ConflictSite {
+        left: pending.left,
+        right: pending.right,
+        left_leaf,
+        left_face: conflict_face(fragments, pending.left),
+        right_leaf,
+        right_face: conflict_face(fragments, pending.right),
+        cell: pending.cell,
+        kind: pending.kind.label(),
+        left_root,
+        right_root,
+        path_left,
+        path_right,
+        left_labels: labels.get(pending.left).cloned().unwrap_or_default(),
+        right_labels: labels.get(pending.right).cloned().unwrap_or_default(),
+        incoming_labels: pending.incoming,
+    };
+    let (alternate_labels, _parents, _seeds, _none) = propagate_with_parents(
+        fragments,
+        leaves,
+        &owners,
+        &adjacency,
+        &components,
+        &enclosures,
+        Some((left_leaf, pending.cell.0, pending.cell.1)),
+    );
+    ConflictCensus {
+        conflict: Some(site),
+        fragments: fragments.len(),
+        seeds: seeds.len(),
+        components: components.len(),
+        labels,
+        alternate_labels,
+        leaves: leaf_count,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{leaf_membership, nary_classify, point_near_triangle, same_signature};
