@@ -42,28 +42,101 @@
 
 mod assembly_emit;
 pub mod atlas;
+// TH-1: the integration suite reaches these private modules through the
+// `test-internals` feature; a default build keeps them private.
+#[cfg(not(feature = "test-internals"))]
 mod bd_bridge;
+#[cfg(feature = "test-internals")]
+pub mod bd_bridge;
+#[cfg(not(feature = "test-internals"))]
 mod bo020_shim;
+#[cfg(feature = "test-internals")]
+pub mod bo020_shim;
 // RZ-11: the CSG intermediate representation and the R0/T4 entry stubs (the
 // CSG realization program's seam types; `loop/assembly/realize.yaml`).
 pub mod csg;
 // RZ-12: the CSG realization composed entry (`realize::realize_tree` /
 // `realize::realize_csg`) and the R7/R8 observation seam (`observe`).
+#[cfg(not(feature = "test-internals"))]
 mod exceptions;
+#[cfg(feature = "test-internals")]
+pub mod exceptions;
+#[cfg(not(feature = "test-internals"))]
 mod facade;
+#[cfg(feature = "test-internals")]
+pub mod facade;
+#[cfg(not(feature = "test-internals"))]
 mod gil;
+#[cfg(feature = "test-internals")]
+pub mod gil;
+#[cfg(not(feature = "test-internals"))]
 mod glb_emit;
+#[cfg(feature = "test-internals")]
+pub mod glb_emit;
+#[cfg(not(feature = "test-internals"))]
 mod marshal;
+#[cfg(feature = "test-internals")]
+pub mod marshal;
 mod observe;
 pub mod realize;
+// TH-1: `probe_tub` is only a harness entry; the feature compiles it at the
+// crate root so `test_internals` can re-export it.
+#[cfg(feature = "test-internals")]
+#[path = "probe_tub.rs"]
+pub mod probe_tub;
+#[cfg(feature = "test-internals")]
+pub(crate) use atlas::{flux_poly, flux_rational};
 // RZ-01: the membership funnel now lives in `oracle/` (declared by `#[path]`
 // inside `bd_bridge` so the `#[path] mod bd_bridge;` test harnesses resolve it).
 // Re-exported here so the oracle is nameable at the crate root.
 pub use bd_bridge::oracle;
+#[cfg(not(feature = "test-internals"))]
 mod python;
+#[cfg(feature = "test-internals")]
+pub mod python;
 mod spline_ssi;
+#[cfg(not(feature = "test-internals"))]
 mod stitch;
+#[cfg(feature = "test-internals")]
+pub mod stitch;
 mod tables;
+
+// TH-1: the one integration-test door. Only the `test-internals` feature opens
+// it, so a default build exposes exactly the same public API as before.
+#[cfg(feature = "test-internals")]
+#[doc(hidden)]
+pub mod test_internals {
+    pub use crate::atlas;
+    pub use crate::atlas::{
+        arrangement, bvh, characteristic, chart_exclusion, chart_inclusion, chart4, continuation,
+        contract, cosupport, cover, coverage, coverage4, curve_flux, events, flux, flux_poly,
+        flux_rational, graph, homogeneous, hull_gate, laws, margin, pair_system, refusal, retire,
+        scheduler, tangency, tangent, tangent_cone, tangent_tube, trace_approx, trace_deriv,
+        trace_march, trace_tube,
+    };
+    pub use crate::bd_bridge;
+    pub use crate::bo020_shim;
+    pub use crate::csg;
+    pub use crate::exceptions;
+    pub use crate::facade;
+    pub use crate::gil;
+    pub use crate::glb_emit;
+    pub use crate::marshal;
+    pub use crate::probe_tub;
+    pub use crate::python;
+    pub use crate::stitch;
+
+    pub mod leaf {
+        pub use crate::realize::leaf::{LeafSolid, seam_analytic_box_leaf};
+
+        pub fn build_leaf(
+            recipe: &crate::csg::Recipe,
+            place: &crate::csg::Placement,
+        ) -> Result<LeafSolid, truck_epistemics::realize::Cause> {
+            crate::realize::leaf::build_leaf(recipe, place)
+        }
+    }
+}
 
 #[cfg(test)]
 mod test_bridge;
