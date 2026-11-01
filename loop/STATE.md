@@ -381,6 +381,20 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
 
 ## NEXT (in order)
 
+0. **2026-11-01 (owner: fix the correctness bug first).** FV-1 READY,
+   dispatching to slot 10 when the stale G-8 `cargo check` lease clears
+   (held on RAM). Repro + bisection in `loop/packets/FV-1.md`: two
+   non-singleton union components -> the second sub-fold returns 9 with a
+   certified-width bracket in ~50% of processes (total 17 vs 16); survives
+   RAYON_NUM_THREADS=1 (hash/address order x cross-sub-fold state, I-ISO).
+   The test oracle (16) is right. Also: grouped fuse grades a coarse
+   [max,sum] fallback as Certified. Owner question (record only): bd_facts
+   bbox/solid_count of a union are the BASE operand's (documented design).
+   Theory: `loop/STAGE_CONTRACTS.md` (stage pass theorems vs measured
+   geometry; I-SEED is one invariant under four stages; missing
+   measurements M1-M7; M1 = sharpened GM-3C over all 132 E2 ends). Mono
+   line still waits on the owner's answers to STALL_REVIEW_2026-11-01 (d)1-2.
+
 1. GM-3B DONE (merge 2e9d8996): the trim transposition (P1) is on ALL 158
    crossed faces; 132/316 arc ends disagree with their authored edge by
    > tau_in (52 by > 16 tau_in = transposition images; the slit ends' 0.335
@@ -536,6 +550,12 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   lofts (G-0); do not route production through it.
 
 ## SESSION LOG (most recent first; one short entry per session)
+
+- **2026-11-01 (main, later):** reproduced the fold bug outside the test
+  harness and bisected it (two non-singleton components, process-random,
+  not threads); FV-1 authored; STAGE_CONTRACTS.md written. Janitor
+  reclaimed 12.4 GB (slot 10 wt/target). A permission check denied killing
+  the orphaned cargoq client (pid 14344), so the dispatch waits for it.
 
 - **2026-10-31 (main):** G-3C2 landed (32f25f54; ROW R3 -> R4) after verify
   could not finish (memory, disk, >3 h debug suite): quick nextest +
