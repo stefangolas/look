@@ -28,8 +28,8 @@ use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
 use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
 
-use super::float_cover::{face_surface, face_trim, in_trim_polygon, FaceTrim};
-use super::float_march::{march_intersection, MarchOutcome, MarchStop};
+use super::float_cover::{FaceTrim, face_surface, face_trim, in_trim_polygon};
+use super::float_march::{MarchOutcome, MarchStop, march_intersection};
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
 
 /// The number of parameter samples used to bracket an edge–face root.
@@ -691,6 +691,9 @@ fn sorted_pair(left: FaceKey, right: FaceKey) -> (FaceKey, FaceKey) {
 /// transposed relative to the loop stores the same four corner parameters in a
 /// different order; matching each loop vertex to its nearest candidate recovers
 /// the surface's own convention without changing the domain.
+static G8_CORRECTED_LOOP_UV_DIFFERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 fn corrected_loop_uv(
     leaf: &LeafSolid,
     face: u32,
@@ -726,6 +729,11 @@ fn corrected_loop_uv(
         let (_, index, uv) = best?;
         used[index] = true;
         out.push(uv);
+    }
+    // G-8 census: how often the surface-corrected order differs from the
+    // authored `loop_uv`. Read-only; production keeps the correction.
+    if out.as_slice() != candidates {
+        G8_CORRECTED_LOOP_UV_DIFFERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     Some(out)
 }
@@ -1337,10 +1345,10 @@ pub fn trace_operands(
                 outcome.report.unmatched_exit += 1;
                 outcome.report.unmatched_items.push(format!(
                     "{}:{} x {}:{} start={:?} stop={}",
-                    pair.0 .0,
-                    pair.0 .1,
-                    pair.1 .0,
-                    pair.1 .1,
+                    pair.0.0,
+                    pair.0.1,
+                    pair.1.0,
+                    pair.1.1,
                     start.seed.map(|seed| seed.key()),
                     typed_stop
                 ));
@@ -1416,7 +1424,7 @@ pub fn trace_operands(
                 outcome.report.singular += 1;
                 outcome.report.singular_items.push(format!(
                     "{}:{} x {}:{}",
-                    pair.0 .0, pair.0 .1, pair.1 .0, pair.1 .1
+                    pair.0.0, pair.0.1, pair.1.0, pair.1.1
                 ));
             }
             if closed {
@@ -1460,10 +1468,10 @@ pub fn trace_operands(
                     distance: Some(marched.eta),
                     detail: format!(
                         "{}:{} x {}:{} trace stopped {} after {} points, eta {:.6e}",
-                        pair.0 .0,
-                        pair.0 .1,
-                        pair.1 .0,
-                        pair.1 .1,
+                        pair.0.0,
+                        pair.0.1,
+                        pair.1.0,
+                        pair.1.1,
                         typed_stop,
                         marched.points.len(),
                         marched.eta
@@ -1535,6 +1543,14 @@ pub fn trace_operands(
         }
     }
     outcome.seeds = seeds;
+    // G-8: print the read-only corrected-order census once per process.
+    static G8_PRINTED: std::sync::Once = std::sync::Once::new();
+    G8_PRINTED.call_once(|| {
+        eprintln!(
+            "G-8 corrected_loop_uv differs={}",
+            G8_CORRECTED_LOOP_UV_DIFFERS.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    });
     outcome
 }
 
