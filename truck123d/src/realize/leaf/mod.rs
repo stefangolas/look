@@ -40,6 +40,7 @@ mod prism;
 mod reconcile;
 
 pub use truck_shapeops::boolean::nary::LeafSolid;
+use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
 use truck_shapeops::boolean::nary::{CarrierClass, LeafBoundary, RationalNet};
 
 /// A point in the part-local frame.
@@ -272,14 +273,50 @@ impl AuthoredK {
         out
     }
 
+    /// Reverses one face loop and keeps its net's `loop_uv` on the same
+    /// vertices (I-LC, G-8). The half-edge list is reversed and every
+    /// `forward` flips, so the vertex loop becomes `(v_0, v_{n-1}, ..., v_1)`;
+    /// the authored `loop_uv` is permuted with that same index map
+    /// `[p_0, p_{n-1}, ..., p_1]`. Knots, control points and weights are
+    /// unchanged: only the parameter of each loop vertex moves.
+    fn reverse_face(&mut self, fi: usize) {
+        let Some(f) = self.faces.get_mut(fi) else {
+            return;
+        };
+        f.loop_.reverse();
+        for h in f.loop_.iter_mut() {
+            h.forward = !h.forward;
+        }
+        let Some(slot) = self.nets.get_mut(fi) else {
+            return;
+        };
+        let Some(net) = slot.as_ref() else {
+            return;
+        };
+        let (degree_u, degree_v) = net.degrees();
+        let mut loop_uv = Vec::with_capacity(net.loop_uv().len());
+        if let Some((&first, rest)) = net.loop_uv().split_first() {
+            loop_uv.push(first);
+            loop_uv.extend(rest.iter().rev().copied());
+        }
+        let rebuilt = RationalNet::from_parts(
+            degree_u,
+            degree_v,
+            net.knots_u().to_vec(),
+            net.knots_v().to_vec(),
+            net.points().to_vec(),
+            net.weights().to_vec(),
+            loop_uv,
+        )
+        .expect("the reversed loop_uv of an admitted net is admitted");
+        *slot = Some(rebuilt);
+    }
+
     /// Reverses every face loop (used for a negative-determinant placement and
     /// to orient a hole carrier inward).
     fn reverse(&mut self) {
-        for f in self.faces.iter_mut() {
-            f.loop_.reverse();
-            for h in f.loop_.iter_mut() {
-                h.forward = !h.forward;
-            }
+        for fi in 0..self.faces.len() {
+            self.reverse_face(fi);
         }
     }
 
@@ -950,12 +987,7 @@ pub(crate) fn orient_outward(k: &mut AuthoredK) {
     }
     for (fi, &flip) in flipped.iter().enumerate() {
         if flip {
-            if let Some(f) = k.faces.get_mut(fi) {
-                f.loop_.reverse();
-                for h in f.loop_.iter_mut() {
-                    h.forward = !h.forward;
-                }
-            }
+            k.reverse_face(fi);
         }
     }
     if k.signed_volume() < 0.0 {
@@ -1208,6 +1240,245 @@ pub fn seam_analytic_box_leaf() -> Option<LeafSolid> {
     build_leaf(&recipe, &place).ok()
 }
 
+/// One measured shared netted edge of the G-8 side-gap census.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SideGapSample {
+    /// The undirected authored edge, as sorted vertex indices.
+    pub edge: (usize, usize),
+    /// One incident netted face.
+    pub face: usize,
+    /// The other incident netted face.
+    pub other_face: usize,
+    /// The max model distance of the 9 sampled surface points.
+    pub gap: f64,
+}
+
+/// The read-only G-8 shared-edge side-gap census of one produced leaf.
+///
+/// The census is measurement only: a gap above `tau_in` is recorded here and
+/// never refuses the leaf (L2 decides).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SideGapCensus {
+    /// The number of shared edges measured.
+    pub edges: usize,
+    /// The largest measured side gap.
+    pub max_gap: f64,
+    /// The number of shared edges whose gap exceeds `tau_in`.
+    pub over_tau: usize,
+    /// The histogram over [`SIDE_GAP_BINS`].
+    pub histogram: [usize; 6],
+    /// Every measured edge, sorted by `(face, other_face, edge)`.
+    pub samples: Vec<SideGapSample>,
+}
+
+/// The upper bounds of the side-gap histogram's bins; the last bin is open.
+pub const SIDE_GAP_BINS: [&str; 6] = ["<1e-12", "<1e-9", "<1e-6", "<1e-3", "<1e-1", ">=1e-1"];
+
+const SIDE_GAP_SAMPLES: usize = 9;
+
+fn side_gap_bin(gap: f64) -> usize {
+    if gap < 1.0e-12 {
+        0
+    } else if gap < 1.0e-9 {
+        1
+    } else if gap < 1.0e-6 {
+        2
+    } else if gap < 1.0e-3 {
+        3
+    } else if gap < 1.0e-1 {
+        4
+    } else {
+        5
+    }
+}
+
+fn net_patch(net: &RationalNet) -> Option<RationalPatch> {
+    let (degree_u, degree_v) = net.degrees();
+    RationalPatch::new(
+        net.points().to_vec(),
+        net.weights().to_vec(),
+        degree_u,
+        degree_v,
+    )
+    .ok()
+}
+
+fn model_distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    let dz = a[2] - b[2];
+    (dx * dx + dy * dy + dz * dz).sqrt()
+}
+
+/// The corner gap `max_k |S(loop_uv[k]) - V[k]|` of every netted face, in face
+/// order (G-8 T0(b)(a), spec §18.3). A face whose net cannot be evaluated is
+/// omitted: only single-span Bezier nets are authored by the R1 builders.
+pub fn g8_corner_gap_census(out: &LeafSolid) -> Vec<(usize, f64)> {
+    let boundary = out.boundary();
+    let mut out_gaps = Vec::new();
+    for (fi, face) in boundary.faces().iter().enumerate() {
+        let Some(net) = face.net() else {
+            continue;
+        };
+        let Some(patch) = net_patch(net) else {
+            continue;
+        };
+        let loop_ = face.loop_();
+        let uv = net.loop_uv();
+        if uv.len() != loop_.len() {
+            out_gaps.push((fi, f64::INFINITY));
+            continue;
+        }
+        let mut worst = 0.0f64;
+        for (index, &vertex_index) in loop_.iter().enumerate() {
+            let Some(vertex) = boundary.vertices().get(vertex_index) else {
+                worst = f64::INFINITY;
+                break;
+            };
+            let [u, v] = uv[index];
+            let Ok(point) = patch.eval(u, v) else {
+                worst = f64::INFINITY;
+                break;
+            };
+            worst = worst.max(model_distance(point, *vertex));
+        }
+        out_gaps.push((fi, worst));
+    }
+    out_gaps
+}
+
+/// The read-only G-8 shared-edge side-gap census (G-8 T0(b)(b)).
+///
+/// For every edge used by two netted faces, the edge is evaluated on both
+/// faces' exact surfaces along each face's own `loop_uv` segment at
+/// [`SIDE_GAP_SAMPLES`] points, and the maximum model distance is recorded. The
+/// straight chord between the two vertices is never used: that polygon proxy
+/// carries the spline sagitta GM-3B measured at up to 0.335.
+pub fn g8_shared_edge_side_gap_census(out: &LeafSolid) -> SideGapCensus {
+    let boundary = out.boundary();
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let mut uses: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    for (fi, face) in boundary.faces().iter().enumerate() {
+        if face.net().is_none() {
+            continue;
+        }
+        let loop_ = face.loop_();
+        let count = loop_.len();
+        for index in 0..count {
+            let a = loop_[index];
+            let b = loop_[(index + 1) % count];
+            let key = if a <= b { (a, b) } else { (b, a) };
+            uses.entry(key).or_default().push((fi, index));
+        }
+    }
+    let mut samples = Vec::new();
+    for (edge, incident) in uses {
+        if incident.len() != 2 {
+            continue;
+        }
+        let (face_a, pos_a) = incident[0];
+        let (face_b, pos_b) = incident[1];
+        if face_a == face_b {
+            continue;
+        }
+        let (Some(left), Some(right)) =
+            (boundary.faces().get(face_a), boundary.faces().get(face_b))
+        else {
+            continue;
+        };
+        let (Some(net_left), Some(net_right)) = (left.net(), right.net()) else {
+            continue;
+        };
+        let (Some(patch_left), Some(patch_right)) = (net_patch(net_left), net_patch(net_right))
+        else {
+            continue;
+        };
+        let count_left = left.loop_().len();
+        let count_right = right.loop_().len();
+        if net_left.loop_uv().len() != count_left
+            || net_right.loop_uv().len() != count_right
+            || count_left == 0
+            || count_right == 0
+        {
+            continue;
+        }
+        // Parameterize the shared edge from the canonical low vertex to the
+        // high vertex on BOTH faces, so the 9 samples compare the same point.
+        let left_uv = net_left.loop_uv();
+        let right_uv = net_right.loop_uv();
+        let left_next = (pos_a + 1) % count_left;
+        let right_next = (pos_b + 1) % count_right;
+        let (from_left, to_left) = if left.loop_()[pos_a] == edge.0 {
+            (left_uv[pos_a], left_uv[left_next])
+        } else {
+            (left_uv[left_next], left_uv[pos_a])
+        };
+        let (from_right, to_right) = if right.loop_()[pos_b] == edge.0 {
+            (right_uv[pos_b], right_uv[right_next])
+        } else {
+            (right_uv[right_next], right_uv[pos_b])
+        };
+        let mut gap = 0.0f64;
+        for step in 0..SIDE_GAP_SAMPLES {
+            let t = step as f64 / (SIDE_GAP_SAMPLES - 1) as f64;
+            let uv_left = [
+                from_left[0] + t * (to_left[0] - from_left[0]),
+                from_left[1] + t * (to_left[1] - from_left[1]),
+            ];
+            let uv_right = [
+                from_right[0] + t * (to_right[0] - from_right[0]),
+                from_right[1] + t * (to_right[1] - from_right[1]),
+            ];
+            let (Ok(a), Ok(b)) = (
+                patch_left.eval(uv_left[0], uv_left[1]),
+                patch_right.eval(uv_right[0], uv_right[1]),
+            ) else {
+                gap = f64::INFINITY;
+                break;
+            };
+            gap = gap.max(model_distance(a, b));
+        }
+        samples.push(SideGapSample {
+            edge,
+            face: face_a,
+            other_face: face_b,
+            gap,
+        });
+    }
+    samples.sort_by(|a, b| (a.face, a.other_face, a.edge).cmp(&(b.face, b.other_face, b.edge)));
+    let mut histogram = [0usize; 6];
+    let mut max_gap = 0.0f64;
+    let mut over_tau = 0usize;
+    for sample in &samples {
+        histogram[side_gap_bin(sample.gap)] += 1;
+        max_gap = max_gap.max(sample.gap);
+        if sample.gap > tau_in {
+            over_tau += 1;
+        }
+    }
+    SideGapCensus {
+        edges: samples.len(),
+        max_gap,
+        over_tau,
+        histogram,
+        samples,
+    }
+}
+
+/// G-8 probe: reverse one netted face twice and return the `K` digest before
+/// and after. `#[doc(hidden)]`: an integration-test probe of the reversal
+/// primitive's involution law, never a production door.
+#[doc(hidden)]
+#[cfg(feature = "test-internals")]
+pub fn g8_reverse_twice_digest(recipe: &Recipe, place: &Placement) -> Option<(u64, u64)> {
+    let mut built = build_authored(recipe, place).ok()?;
+    let fi = built.k.nets.iter().position(|net| net.is_some())?;
+    let before = built.k.digest();
+    built.k.reverse_face(fi);
+    built.k.reverse_face(fi);
+    Some((before, built.k.digest()))
+}
+
 /// The R1 postcondition: closed, oriented, Euler characteristic = authored,
 /// signed volume > 0, membership agrees with the recipe's own patches at the
 /// authored probe points, and the witness pins the built `K`.
@@ -1291,6 +1562,32 @@ pub fn check_leaf(
             );
         }
     }
+
+    // T0(b)(a): loop/chart consistency of the produced netted faces (G-8). The
+    // authored net must name the same vertex each loop position names (I-LC).
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    if let Some(&(face, gap)) = g8_corner_gap_census(out)
+        .iter()
+        .max_by(|left, right| left.1.total_cmp(&right.1))
+    {
+        if gap > tau_in {
+            return disprove(
+                RefusalKind::ClaimRefuted,
+                &format!("loop/chart mismatch on face {face}: corner gap {gap}"),
+            );
+        }
+    }
+
+    // T0(b)(b): the shared netted edge side gap is RECORDED through the
+    // read-only census, never refused in this packet (L2 decides).
+    let census = g8_shared_edge_side_gap_census(out);
+    static G8_SIDE_GAP_PRINTED: std::sync::Once = std::sync::Once::new();
+    G8_SIDE_GAP_PRINTED.call_once(|| {
+        eprintln!(
+            "G-8 side_gap: edges={} max_gap={:.6e} over_tau={} histogram={:?}",
+            census.edges, census.max_gap, census.over_tau, census.histogram
+        );
+    });
 
     ClaimVerdict::Proven(())
 }
