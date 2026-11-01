@@ -383,13 +383,15 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
 
 ## NEXT (in order)
 
-1. OWNER: GM-3 stopped on S7 (its table missed L0-cause images). Proposed
-   next: confirm H-21 cheaply (side gap of leaf 1 edge 182-183 and its
-   mirror, the DCEL degree of each arc's end-1 vertex, the D4 chart
-   relation of faces 140/153), then the G-8-class fix (trim/edge vs surface
-   agreement at the leaf builder; spec §18.3). The point-in-solid fallback
-   is off the table (GM-3 L5: 22.5% of the cut at risk).
-2. GM-3B (running) -> TH-1 -> G-8 (owner order 2026-11-01). verify.py now
+1. GM-3B DONE (merge 2e9d8996): the trim transposition (P1) is on ALL 158
+   crossed faces; 132/316 arc ends disagree with their authored edge by
+   > tau_in (52 by > 16 tau_in = transposition images; the slit ends' 0.335
+   = sagitta of a straight authored chord vs the curved spline side); the
+   slit end's seed id is not in the face's trim-loop ids. -> G-8 (authoring
+   now): loop_uv by corner matching at the leaf builder, shared-edge
+   incidence against the surface side curve (not the chord), check_leaf
+   corner + geometric side gap. Expected: slits 158 -> 0, R4 moves.
+2. TH-1 (dispatching) -> G-8 (owner order 2026-11-01). verify.py now
    runs every test gate and its baseline under `--profile quick` (done
    2026-11-01; profile is in the baseline cache key). Still to do: a
    per-test cap (nextest) and baseline reuse (the merged tree's results as
