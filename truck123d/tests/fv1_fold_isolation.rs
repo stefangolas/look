@@ -433,8 +433,8 @@ fn each_sub_fold_matches_its_cluster_alone() {
     // brackets, bit for bit (I-ISO: the certificate is a function of the
     // component's operand rows alone).
     for round in 0..32 {
-        let (a_lo, a_hi) = cluster_bracket(&a0, &[a1.clone()], &options);
-        let (b_lo, b_hi) = cluster_bracket(&b0, &[b1.clone()], &options);
+        let (a_lo, a_hi) = cluster_bracket(&a0, std::slice::from_ref(&a1), &options);
+        let (b_lo, b_hi) = cluster_bracket(&b0, std::slice::from_ref(&b1), &options);
         let sum_lo = f64::from_bits(a_lo) + f64::from_bits(b_lo); // H-3 interval sum
         let sum_hi = f64::from_bits(a_hi) + f64::from_bits(b_hi); // H-3 interval sum
         let full = membership::certify_fold_volume(
