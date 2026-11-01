@@ -145,6 +145,69 @@ DEFAULT_TEST_ARGS = ['--lib', '--tests']
 # cache identity, so a debug-era baseline is never compared with a quick run.
 TEST_PROFILE = ['--profile', 'quick']
 
+# Measurement fast path (owner decision 2026-11-01: "yes" to skipping the
+# full suite for measurement-only packets). A `class: measurement` packet
+# whose diff provably cannot change production behaviour runs only a compile
+# check of all targets plus its own new/changed integration test files,
+# instead of V5/V8/V9 (20-50 min). The proof is syntactic and fails CLOSED:
+# anything it cannot classify falls back to the full suite.
+#   * MEASUREMENT_ONLY_FILES may change freely: production never calls them
+#     (checked 2026-11-01: geomap is reached only from realize::gm3*_measure
+#     and geometry_map, the measurement entry points).
+#   * Any other src .rs file may only GAIN whole new items: every hunk has no
+#     removed line, its added lines are one contiguous block whose first code
+#     line starts an item (fn/struct/enum/impl/mod/const/static/type/use) and
+#     whose braces balance. Lines added inside an existing body fail this.
+#   * tests/*.rs, examples, and non-.rs files are free.
+MEASUREMENT_ONLY_FILES = {
+    'vendor/truck/truck-shapeops/src/boolean/geomap.rs',
+}
+_ITEM_START_RE = re.compile(
+    r'^\s*(pub(\([a-z]+\))?\s+)?(unsafe\s+)?(fn|struct|enum|impl|mod|const|static|type|use|trait)\b')
+
+
+def measurement_fast_path_ok(wt, diff_range):
+    """(ok, reason): whether this diff is provably behaviour-neutral for
+    production code under the rules above."""
+    rc, names = git(wt, 'diff', '--name-only', diff_range)
+    files = [n.strip().replace('\\', '/') for n in names.splitlines() if n.strip()]
+    checked = []
+    for f in files:
+        if not f.endswith('.rs') or f in MEASUREMENT_ONLY_FILES:
+            continue
+        if '/tests/' in f or f.startswith('tests/') or '/examples/' in f or '/benches/' in f:
+            continue
+        rc, diff = git(wt, 'diff', '-U0', diff_range, '--', f)
+        hunks = re.split(r'(?m)^@@.*$', diff)[1:]
+        for h in hunks:
+            lines = [l for l in h.splitlines() if l]
+            if any(l.startswith('-') and not l.startswith('---') for l in lines):
+                return False, f'{f}: a hunk removes or edits a line'
+            added = [l[1:] for l in lines if l.startswith('+') and not l.startswith('+++')]
+            code = [l for l in added
+                    if l.strip() and not l.strip().startswith(('//', '#[', '#!['))]
+            if not code:
+                continue
+            if not _ITEM_START_RE.match(code[0]):
+                return False, f'{f}: an added block does not start a new item: {code[0].strip()[:60]!r}'
+            body = '\n'.join(added)
+            if body.count('{') != body.count('}'):
+                return False, f'{f}: an added block has unbalanced braces'
+        checked.append(f)
+    return True, ('additions-only new items in ' + ', '.join(checked)) if checked else 'no production .rs changes outside measurement-only files'
+
+
+def changed_test_targets(wt, diff_range):
+    """[(crate_dir, test_name)] for integration test files added/changed."""
+    rc, names = git(wt, 'diff', '--name-only', '--diff-filter=AM', diff_range)
+    out = []
+    for n in names.splitlines():
+        n = n.strip().replace('\\', '/')
+        m = re.match(r'^(.*?)/?tests/([^/]+)\.rs$', n)
+        if m:
+            out.append((m.group(1), m.group(2)))
+    return out
+
 # A cargo `Running <target source path> (<test exe>)` banner. Everything
 # printed after one of these, until the next, belongs to that test target.
 _RUNNING_RE = re.compile(r'^\s+Running\s+(.+?)\s+\((.+?)\)\s*$')
@@ -1598,8 +1661,37 @@ def main():
     # tell those apart from cargo's text output alone, so this is a false
     # positive this gate can produce, not a case it silently misses.
     # -----------------------------------------------------------------------
+    fast_ok, fast_reason = (False, 'not a measurement packet')
+    if pkt.get('class') == 'measurement':
+        fast_ok, fast_reason = measurement_fast_path_ok(v.wt, diff_range)
+        print(f"measurement fast path: {'YES' if fast_ok else 'NO'} ({fast_reason})")
+
     if not gate_wanted('V5'):
         skip_not_requested('V5 tests')
+    elif not v.failed_early and fast_ok:
+        v.write_out_section('V5 tests (measurement fast path): check --all-targets + changed test files')
+        len_before = v.out_file.stat().st_size
+        rc_check = v.invoke_native(['cargo', 'check', *TEST_PROFILE, *p_args, '--all-targets'], v.wt)
+        targets = changed_test_targets(v.wt, diff_range)
+        rc_tests = 0
+        for crate_dir, name in targets:
+            crate = Path(crate_dir).name if crate_dir else None
+            pkg = ['-p', crate] if crate else []
+            rc_tests |= v.invoke_native(['cargo', 'test', *TEST_PROFILE, *pkg, '--test', name,
+                                         '--no-fail-fast', '--', '--nocapture'], v.wt) or 0
+        chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
+        if rc_check or has_compile_error(chunk):
+            v.add_gate('V5 tests', 'FAIL', 'measurement fast path: compile failed; see out.txt',
+                       code='TEST_BUILD_FAIL')
+            v.failed_early = True
+        elif rc_tests:
+            v.add_gate('V5 tests', 'FAIL', 'measurement fast path: a changed test file failed: '
+                       + ', '.join(n for _, n in targets) + '; see out.txt', code='ADDED_TEST_FAILED')
+            v.failed_early = True
+        else:
+            v.add_gate('V5 tests', 'PASS', f"measurement fast path ({fast_reason}); "
+                       f"all targets compile; ran {len(targets)} changed test file(s): "
+                       + (', '.join(n for _, n in targets) or 'none'))
     elif not v.failed_early:
         baseline = load_or_compute_baseline(base, crate_names, v.out_file)
 
@@ -1843,6 +1935,9 @@ def main():
         skip_not_requested('V8 no-regression')
     elif v.failed_early:
         v.add_gate('V8 no-regression', 'SKIP', 'earlier gate failed')
+    elif fast_ok:
+        v.add_gate('V8 no-regression', 'PASS',
+                   f"measurement fast path: production behaviour unchanged by construction ({fast_reason})")
     else:
         downstream = sorted(reverse_dep_closure(v.wt, crate_names))
         if not downstream:
@@ -1997,6 +2092,9 @@ def main():
                   '--test', 'torus_deck', '--test', 'spline_carrier']
     if not gate_wanted('V9'):
         skip_not_requested('V9 geometry')
+    elif not v.failed_early and fast_ok:
+        v.add_gate('V9 geometry', 'PASS',
+                   f"measurement fast path: production behaviour unchanged by construction ({fast_reason})")
     elif not v.failed_early:
         geom_base = load_or_compute_baseline(base, ['look'], v.out_file, GEOM_TESTS)
         v.write_out_section('V9 geometry: cargo test -p look on real STEP fixtures')

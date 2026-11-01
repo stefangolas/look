@@ -438,6 +438,14 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## OPEN OWNER DECISIONS
 
+- DECIDED 2026-11-01 (owner: "yes"): `class: measurement` packets skip the
+  full suite (V5/V8/V9) when `verify.py`'s `measurement_fast_path_ok`
+  proves the diff behaviour-neutral: free edits only in
+  MEASUREMENT_ONLY_FILES (geomap.rs); elsewhere, additions of whole new
+  items only. They still get `cargo check --all-targets` plus their changed
+  test files. Anything unclassifiable falls back to the full suite.
+  Checked on history: GM-3B YES, G-8 NO, TH-1 NO.
+
 - Carried, not blocking the G line: BO-070 (the door's legacy grouped fuse:
   convert or retire), TT-8 full assembly semantics, the standalone OCC timing
   script, the pyo3 binding translation (deferred behind the CG core).
