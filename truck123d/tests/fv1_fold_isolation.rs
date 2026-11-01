@@ -253,7 +253,7 @@ fn rev_case() -> serde_json::Value {
     )
 }
 
-/// The volume histogram of `runs` fresh processes, bucketed to 1e-6.
+/// The volume histogram of `runs` fresh processes, bucketed to six decimals.
 fn volume_histogram(tree_json: &str, runs: usize) -> BTreeMap<String, usize> {
     let mut histogram = BTreeMap::new();
     for _ in 0..runs {
