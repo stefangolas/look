@@ -6036,6 +6036,16 @@ pub mod membership {
     ) -> Result<(f64, f64), super::oracle::membership::BooleanVolumeRefusal> {
         super::oracle::membership::escalate_clear_flux(p, cell, primary_route, witness)
     }
+
+    pub fn clear_flux(
+        p: &super::oracle::membership::Patch,
+        cell: &super::oracle::membership::ParamCell,
+        others_rows: &[crate::python::binding::VolumeRow],
+        options: &super::oracle::membership::BooleanVolumeOptions,
+        admit_rational: bool,
+    ) -> Result<(f64, f64), super::oracle::membership::BooleanVolumeRefusal> {
+        super::oracle::membership::clear_flux(p, cell, others_rows, options, admit_rational)
+    }
 }
 
 // ---------------------------------------------------------------------------
