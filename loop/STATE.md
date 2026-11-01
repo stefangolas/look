@@ -321,11 +321,9 @@ further dispatch on the line.
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
 
-Tripwire 2026-10-28: tripped in substance; answered by B-6. Tripwire
-2026-10-31: 5 landed packets (GM-1, G-3A, G-3B, G-3C, G-3C2) without a NEW
-stage past 10-30's R4 -> stall review loop/STALL_REVIEW_2026-10-31.md;
-owner answered (measure first: GM-3; possibility atlas). Next check: when
-R4 passes on the cut, or 2026-11-03, whichever is first.
+Tripwire 2026-11-01: TRIPPED (GM-3, GM-3B, TH-1, G-8 landed; mono at R4
+since 10-31). Stall review loop/STALL_REVIEW_2026-11-01.md; no dispatch on
+the mono line until the owner answers.
 
 ## STANDING DIRECTION
 
@@ -395,7 +393,11 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
    loops in orient_outward and AuthoredK::reverse() without permuting the
    net's loop_uv -> an exact u<->v transpose (corner residual 0). G-8
    authored + linted (loop/packets/G-8.md), BLOCKED until TH-1 lands.
-2. TH-1 DONE (merge 6d582380; test compile 41m -> 10m, runs 10,907 -> 2,677, 0 regressions). G-8 next (READY). verify.py now
+2. TH-1 DONE (merge 6d582380). G-8 DONE (merge 91269f90): the loop-reversal
+   transposition is fixed everywhere; slits unchanged (cause = spline-span
+   chord, E2). STALL REVIEW 2026-11-01 open (owner): GM-3C mechanism probe,
+   GM-2 breadth, the non-deterministic volume bug
+   (loop/triage/2026-11-01_nondeterministic_volume.md). verify.py now
    runs every test gate and its baseline under `--profile quick` (done
    2026-11-01; profile is in the baseline cache key). Still to do: a
    per-test cap (nextest) and baseline reuse (the merged tree's results as
