@@ -137,6 +137,14 @@ def has_compile_error(text):
 
 DEFAULT_TEST_ARGS = ['--lib', '--tests']
 
+# Every test run (V5, V8, V9, reruns, and the baseline they are compared
+# against) uses the `quick` profile: dev semantics (debug assertions and
+# overflow checks on) at opt-level 2. Measured 2026-10-31 (G-3C2): the debug
+# suite on truck123d exceeded the 3 h native timeout; the heaviest test ran
+# 586 s under quick vs > 2 h unoptimized. The profile is part of the baseline
+# cache identity, so a debug-era baseline is never compared with a quick run.
+TEST_PROFILE = ['--profile', 'quick']
+
 # A cargo `Running <target source path> (<test exe>)` banner. Everything
 # printed after one of these, until the next, belongs to that test target.
 _RUNNING_RE = re.compile(r'^\s+Running\s+(.+?)\s+\((.+?)\)\s*$')
@@ -330,7 +338,7 @@ def query_base_tests(base_sha, groups, out_file, wide_args):
                 scope = list(wide_args) + list(DEFAULT_TEST_ARGS)
             else:
                 scope = ['-p', crate] + list(target)
-            cmd = ['cargo', 'test', *scope, '--no-fail-fast', '--', '--exact', *sorted(names)]
+            cmd = ['cargo', 'test', *TEST_PROFILE, *scope, '--no-fail-fast', '--', '--exact', *sorted(names)]
             with out_file.open('a', encoding='utf-8', newline='\n') as f:
                 f.write('\n$ ' + ' '.join(cmd) + '\n')
             # Streams kept apart: a test's stray stderr write would otherwise
@@ -355,7 +363,7 @@ def query_base_tests(base_sha, groups, out_file, wide_args):
 
 
 def baseline_cache_path(base_sha, crate_names, test_args=None):
-    key = base_sha[:12] + '__' + '-'.join(sorted(crate_names))
+    key = base_sha[:12] + '__' + '-'.join(sorted(crate_names)) + '__' + TEST_PROFILE[-1]
     # The target selection is part of the cache identity: V5 and V9 both key on
     # the same base and would otherwise share a file while measuring different
     # test sets, so one would silently serve the other's answer.
@@ -469,7 +477,7 @@ def compute_baseline(base_sha, crate_names, out_file, test_args=None):
         env['CARGO_INCREMENTAL'] = '0'
         env['CARGO_TARGET_DIR'] = str(target_path)
         test_res = subprocess.run(
-            ['cargo', 'test', *p_args, *(test_args or DEFAULT_TEST_ARGS), '--no-fail-fast'],
+            ['cargo', 'test', *TEST_PROFILE, *p_args, *(test_args or DEFAULT_TEST_ARGS), '--no-fail-fast'],
             cwd=str(wt_path), capture_output=True, text=True,
             encoding='utf-8', errors='replace', env=env
         )
@@ -1597,7 +1605,7 @@ def main():
 
         v.write_out_section('V5 tests: cargo test -p --lib --tests --no-fail-fast')
         len_before = v.out_file.stat().st_size
-        v.invoke_native(['cargo', 'test', *p_args, '--lib', '--tests', '--no-fail-fast'], v.wt)
+        v.invoke_native(['cargo', 'test', *TEST_PROFILE, *p_args, '--lib', '--tests', '--no-fail-fast'], v.wt)
         chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
         compile_error = has_compile_error(chunk)
@@ -1847,7 +1855,7 @@ def main():
                 d_args += ['-p', c]
             v.write_out_section('V8 no-regression: downstream crates ' + ', '.join(downstream))
             len_before = v.out_file.stat().st_size
-            v.invoke_native(['cargo', 'test', *d_args, '--lib', '--tests', '--no-fail-fast'], v.wt)
+            v.invoke_native(['cargo', 'test', *TEST_PROFILE, *d_args, '--lib', '--tests', '--no-fail-fast'], v.wt)
             chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
             if has_compile_error(chunk):
@@ -1993,7 +2001,7 @@ def main():
         geom_base = load_or_compute_baseline(base, ['look'], v.out_file, GEOM_TESTS)
         v.write_out_section('V9 geometry: cargo test -p look on real STEP fixtures')
         len_before = v.out_file.stat().st_size
-        v.invoke_native(['cargo', 'test', '-p', 'look', *GEOM_TESTS, '--no-fail-fast'], v.wt)
+        v.invoke_native(['cargo', 'test', *TEST_PROFILE, '-p', 'look', *GEOM_TESTS, '--no-fail-fast'], v.wt)
         geom_text = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
         if has_compile_error(geom_text):

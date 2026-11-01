@@ -389,9 +389,12 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
    relation of faces 140/153), then the G-8-class fix (trim/edge vs surface
    agreement at the leaf builder; spec §18.3). The point-in-solid fallback
    is off the table (GM-3 L5: 22.5% of the cut at risk).
-2. TH-1 after GM-3. Then the orchestrator's verify.py change: V5 under
-   `--profile quick` via nextest, a per-test cap, baseline reuse (the merged
-   tree's results are the next packet's baseline). Until then verify's V5
+2. GM-3B (running) -> TH-1 -> G-8 (owner order 2026-11-01). verify.py now
+   runs every test gate and its baseline under `--profile quick` (done
+   2026-11-01; profile is in the baseline cache key). Still to do: a
+   per-test cap (nextest) and baseline reuse (the merged tree's results as
+   the next packet's baseline); and G4/G6/G7/G9 scan the whole realize
+   scope, so they fail on pre-existing files - make them diff-scoped. Until then verify's V5
    cannot finish on truck123d packets: land on a quick nextest run of the
    affected crates + a base comparison of every failing binary (G-3C2's
    LEDGER row is the template).
