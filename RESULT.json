@@ -1,5 +1,6 @@
 {
   "L0": {
+    "after_commit": "5603a5d6",
     "byte_identical_before_after": true,
     "command": "cargo test --profile quick -p truck123d --test g2_mono_cut_graded_cover -- --nocapture (base 981583ff and after)",
     "g2_line_count": 23,
@@ -2890,6 +2891,7 @@
   },
   "base_commit": "7bf4c037 (GM-3 bookkeeping); packet branch cut from 981583ff; WIP cherry-picked from wip/GM-3B 32e9e033",
   "class": "measurement",
+  "commit": "5603a5d6",
   "controls_pass": true,
   "grade": "All values are FloatDecided diagnostics. Nothing is promoted to Certified or Snapped.",
   "hypotheses": {
