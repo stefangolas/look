@@ -381,6 +381,32 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
 
 ## NEXT (in order)
 
+-2. **2026-11-02 — queue now.**
+   - **FV-1 DONE**, merge 77d6c3ab, orchestrator-adjudicated with owner
+     approval:
+     - V5: 2964 tests vs 2961 at base, 0 regressions,
+       two_cluster_union fixed;
+     - V9 PASS;
+     - G4/G6/G7 PASS once diff-scoped (a82d40db);
+     - G9: +13 lines on bd_bridge.rs, landed as debt payable by FCT-1
+       step 0, which splits the facts walk into bd_bridge/facts.rs; the
+       ratchet is never raised.
+   - **RUNNING in parallel** (write sets disjoint): GM-4 in slot 9
+     (`packet/GM-4`), FCT-1 in slot 7 (`packet/FCT-1`).
+   - GM-4 gained an identity-path audit and the M4 R4 contradiction witness
+     (parity union-find; edges binned W-RELABEL / W-FALLBACK / W-REBUILD /
+     W-SLIT / W-CLEAN), from verified external reviews.
+   - REP-1 gained fail-open checks (4b).
+   - **REP-2** written and BLOCKED on REP-1: data-flow rules, recovered-
+     identity census = the EC-1 metric.
+   - Plan of record: `loop/LINT_PLAN.md`.
+   - Then: hardening (only the sites M4 names) → EC-1 → G-3D → G-7.
+   - Slot 10 is held by the stray cargoq client pid 35844 (owner kill only).
+   - The owner wants work launched without asking (memory
+     launch-without-asking); background reaping is off via user settings.
+   - Disk: `loop/clean_stale.sh` (allowlisted) also clears kernel-test
+     scratch dirs older than 2 h; it freed 15 GB.
+
 -1. **Queue after FV-1 (owner 2026-11-01):** GM-4 (dump + atlas table),
    then **REP-1** (representation registry generated from `@rep`
    annotations, with a lint in both directions; the assembly map checked
