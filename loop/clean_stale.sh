@@ -26,23 +26,36 @@ done
 free() { df -h /c | awk 'NR==2{print $4}'; }
 echo "free before: $(free)"
 
-# Refuse while a verify is live: its baseline worktree is in %TEMP%.
-for pidf in loop/slots/*/verify.pid; do
-  [ -f "$pidf" ] || continue
-  pid=$(tr -dc '0-9' < "$pidf")
-  # pid files go stale and Windows reuses pids: only a live python.exe counts.
-  if [ -n "$pid" ] && tasklist //FI "PID eq $pid" //FI "IMAGENAME eq python.exe" 2>/dev/null | grep -q "$pid"; then
-    echo "verify is running (pid $pid from $pidf); refusing" >&2
-    exit 3
-  fi
-done
-
 rm_path() {
   [ -e "$1" ] || return 0
   if [ "$dry" = 1 ]; then echo "would remove $1"; else echo "remove $1"; rm -rf -- "$1"; fi
 }
 
+# Test scratch dirs the kernel tests leave in %TEMP% (2026-11-02: 806 of them,
+# 14.5 GB). Safe even while a verify runs: only entries untouched for 2 h go,
+# so a test that is running now keeps its dir.
 tmp="${TEMP:-}"
+if [ -n "$tmp" ]; then
+  n=0
+  while IFS= read -r d; do
+    if [ "$dry" = 1 ]; then n=$((n+1)); else rm -rf -- "$d" && n=$((n+1)); fi
+  done < <(find "$tmp" -mindepth 1 -maxdepth 1 -mmin +120 \
+             \( -name 'truck123d_*' -o -name 'ttc_harness_*' -o -name 'pb_parity*' \) 2>/dev/null)
+  echo "test scratch dirs older than 2 h: $n $( [ "$dry" = 1 ] && echo 'would be removed' || echo removed)"
+fi
+
+# Everything below needs no verify running: its baseline worktree is in %TEMP%.
+for pidf in loop/slots/*/verify.pid; do
+  [ -f "$pidf" ] || continue
+  pid=$(tr -dc '0-9' < "$pidf")
+  # pid files go stale and Windows reuses pids: only a live python.exe counts.
+  if [ -n "$pid" ] && tasklist //FI "PID eq $pid" //FI "IMAGENAME eq python.exe" 2>/dev/null | grep -q "$pid"; then
+    echo "verify is running (pid $pid from $pidf); skipping baselines and slot targets"
+    echo "free after: $(free)"
+    exit 0
+  fi
+done
+
 if [ -n "$tmp" ]; then
   for d in "$tmp"/look-verify-baseline-*; do rm_path "$d"; done
 fi
