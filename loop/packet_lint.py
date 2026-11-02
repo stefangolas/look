@@ -505,6 +505,15 @@ def lint_packet(packet_path, known_ids):
                          "will stale it. Use a floor anchor (min:) unless the count "
                          "must hold exactly.")
 
+    # WRITE_ALLOW_DIR_SYNTAX (2026-11-02): verify's V1 treats only `dir/**` as a
+    # directory; `dir/` matches nothing and rejected GM-4 for writing the
+    # scripts its own packet asked for.
+    bad_dirs = [w for w in write_allow if w.rstrip().endswith('/')]
+    if bad_dirs:
+        findings.add('FAIL', 'WRITE_ALLOW_DIR_SYNTAX',
+                     "write_allow entries ending in '/' match nothing in verify V1; "
+                     "use 'dir/**': " + ', '.join(bad_dirs))
+
     # CALLERS_SECTION (ORCHESTRATOR.md "Writing a packet", rule of 2026-10-10):
     # a packet that writes source must name its link and production caller
     # (file:line), or say it is an island. Enforced mechanically 2026-11-02:

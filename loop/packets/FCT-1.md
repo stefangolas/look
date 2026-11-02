@@ -14,6 +14,7 @@ write_allow:
   - truck123d/src/bd_bridge.rs
   - truck123d/src/bd_bridge/facts.rs
   - truck123d/tests/fct1_result_facts.rs
+  - truck123d/tests/bc075_marshal.rs
 budget: {turns: 60, ctx_tokens: 250000}
 ```
 

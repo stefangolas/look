@@ -23,7 +23,7 @@ write_allow:
   - vendor/truck/truck-shapeops/src/boolean/nclassify.rs
   - truck123d/src/realize/mod.rs
   - truck123d/tests/gm4_cover_dump.rs
-  - loop/geomap/gm4/
+  - loop/geomap/gm4/**
   - loop/geomap/f1__monocoque/gm4.json
 budget: {turns: 70, ctx_tokens: 280000}
 ```
@@ -34,6 +34,10 @@ House rules:
   `realize/mod.rs` you may ONLY add read-only accessors beside the
   production code.
 - Do NOT run the whole truck123d suite.
+- **`nclassify.rs` is over its G9 size cap** (1882 lines at base > 1500;
+  rule: never grow it, shrink or split). In it you may only change
+  visibility (`fn x` → `pub(crate) fn x`) with zero net added lines. Put any
+  accessor or recording code in `geomap.rs`.
 - `// H-3` on the same line as any float literal in a test.
 - rustfmt changed files only.
 - **The dump file (`gm4_dump.json.gz`, ~43 MB) is NOT committed.** Write it

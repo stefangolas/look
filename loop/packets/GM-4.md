@@ -8,6 +8,41 @@ measurement cycles. Base: integration/kernel-bg after FV-1.
 `G-3C cover:`, `G-3C2 `, `G-3B R3:` and `G-8 ` line of the g2 real-cut test
 must be byte-identical before and after your change.
 
+## AMENDMENT 1 (2026-11-02, orchestrator) — do this, then stop
+
+Your work (a00eea90) passed everything verify reached, but was rejected on
+two packet-side points. The `loop/geomap/gm4/` scope is fixed in this packet
+(it now reads `gm4/**`; no action from you). Do exactly these, nothing else:
+
+1. **G9 file ratchet.** `vendor/truck/truck-shapeops/src/boolean/nclassify.rs`
+   was already over its 1500-line cap at base (1882 lines). Your +236 lines
+   are charged; the rule is to shrink or split, never grow.
+   - Move every item you ADDED to `nclassify.rs` into `geomap.rs`.
+   - In `nclassify.rs`, the only change allowed is visibility: `fn name(` →
+     `pub(crate) fn name(` (or `pub(super)`) on the existing private items
+     your accessor needs, plus any field visibility. No new lines.
+   - `nclassify.rs` must end at **≤ 1882 lines**; check with `wc -l`.
+   - `nary_classify` itself must not change.
+2. **Do not commit the 43 MB dump.**
+   - Write it to `loop/geomap/cache/f1__monocoque/gm4_dump.json.gz`
+     instead. The directory is git-ignored; create it from the test.
+   - Point every script's default input there (`loop/geomap/gm4/common.py`).
+   - Remove `loop/geomap/f1__monocoque/gm4_dump.json.gz` from your commit's
+     history: you have one commit on top of base, so
+     `git rm --cached <path>` and then `git commit --amend --no-edit`, plus a
+     new commit for steps 1–2 if you prefer. The file must not appear in
+     `git log -p --stat e72543d5..HEAD`.
+   - Keep committing `loop/geomap/f1__monocoque/gm4.json`.
+3. **Re-check only:**
+   - `cargo check -p truck-shapeops -p truck123d --all-targets`;
+   - the dump test once: the dump's sha256 must equal your previous dump's,
+     because the move is behaviour-neutral;
+   - every script's `--selftest`;
+   - the g2 lines unchanged.
+
+   Then update RESULT.json (add `amendment_1` with the line counts and the
+   sha256 match) and commit.
+
 ```yaml
 id: GM-4
 class: measurement
@@ -21,7 +56,7 @@ write_allow:
   - vendor/truck/truck-shapeops/src/boolean/nclassify.rs
   - truck123d/src/realize/mod.rs
   - truck123d/tests/gm4_cover_dump.rs
-  - loop/geomap/gm4/
+  - loop/geomap/gm4/**
   - loop/geomap/f1__monocoque/gm4_dump.json.gz
   - loop/geomap/f1__monocoque/gm4.json
 budget: {turns: 80, ctx_tokens: 300000}
