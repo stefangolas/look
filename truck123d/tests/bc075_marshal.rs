@@ -180,12 +180,14 @@ fn facts_arithmetic_consumes_the_grouped_nary_fuse() {
         "three disjoint unit boxes union to 3"
     ); // H-3
 
-    // The full facts arithmetic consumes the same grouped row. A boolean's
-    // measured geometry is its base operand, so the solid count is the base's.
+    // The full facts arithmetic consumes the same grouped row. FCT-1 (owner
+    // 2026-11-02, "match OCC"): a boolean's facts describe its RESULT, so the
+    // union of three disjoint unit boxes is three solids (was 1 under the
+    // retired base-operand rule).
     let facts = bd_bridge::tree_facts(&outcome.node).expect("the grouped row answers facts");
     assert_eq!(
-        facts.solid_count, 1,
-        "a boolean row measures its base operand"
+        facts.solid_count, 3,
+        "three disjoint unit boxes union to three solids"
     );
     // BO-061: volume is OFF the generation path — the facts carry the
     // arithmetic operand-prior BRACKET, not the certified fold value. The
