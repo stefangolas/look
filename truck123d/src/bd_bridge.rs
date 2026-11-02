@@ -3298,6 +3298,11 @@ pub struct NaryFuseOutcome {
     /// BC-076: the grouped fold's certified volume bracket, when measurable.
     /// This is the P4 (reported, never gating) fact the tree-walk reads.
     pub fold_bracket: Option<[f64; 2]>,
+    /// FV-1: whether `fold_bracket` came from the certified fold evaluator.
+    /// `false` means the fold refused and the bracket is the coarse
+    /// `[max, sum]` fallback (or `None`), so the P2 grade must not claim
+    /// `Certified`.
+    pub fold_certified: bool,
     /// The T6 batching plan over the tools.
     pub batch: BatchPlan,
     /// The joint kept-fragment vector (FS s13.1) of the tool list.
@@ -3391,6 +3396,7 @@ pub fn fuse_nary(
     // the BO-060 memo, the realized base's own measured P4 volume supplies the
     // coarse Add-fold bracket instead. A miss keeps the landed `None`.
     let fold_certificate = boolean_fold_volume(&node);
+    let fold_certified = fold_certificate.is_ok();
     let fold_bracket = match &fold_certificate {
         Ok(certificate) => Some([certificate.bracket_lo, certificate.bracket_hi]),
         Err(_) => resolved_base.and_then(|resolved| fuse_realized_fold_bracket(resolved, tools)),
@@ -3405,6 +3411,7 @@ pub fn fuse_nary(
         binary_traversals: batch.binary_traversals,
         fold_volume,
         fold_bracket,
+        fold_certified,
         batch,
         kept_fragments,
     })
@@ -3955,13 +3962,19 @@ pub fn tree_boolean_with_coverage(
             let tools: Vec<TreeNode> = operands[1..].iter().map(|n| (**n).clone()).collect();
             let outcome = fuse_nary(&base, &tools, policy)?;
             record_tree_walk(|stats| stats.grouped_fuse_executions += 1);
+            // FV-1: only a fold that actually certified may carry the
+            // `Certified` grade. A refused fold's reported bracket is the
+            // coarse `[max, sum]` fallback (or absent), which is decided in
+            // floating point, so it is recorded as `FloatDecided` (the
+            // epistemics crate's reported, non-certified grade).
+            let (grade, margin) = if outcome.fold_certified {
+                (truck_epistemics::P2Grade::Certified, Some(0.0))
+            } else {
+                (truck_epistemics::P2Grade::FloatDecided, None)
+            };
             let delivered = truck_epistemics::Outcome::Delivered(truck_epistemics::Delivered {
                 value: outcome.node,
-                ledger: canonical_policy_ledger(
-                    truck_epistemics::P2Grade::Certified,
-                    Some(0.0),
-                    outcome.fold_volume,
-                ),
+                ledger: canonical_policy_ledger(grade, margin, outcome.fold_volume),
             });
             let coverage = coverage_verdict_of(node, &delivered);
             return Ok((delivered, coverage));

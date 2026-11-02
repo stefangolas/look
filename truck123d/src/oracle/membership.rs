@@ -1849,13 +1849,19 @@ thread_local! {
     /// TOPO-INTEGRATION-COST Phase 1: the run-level witness parse cache.
     /// `parse_patch`/`parse_rational_patch` and `build_hierarchies` are pure
     /// functions of the `VolumeRow` slice, so a cached `(Patch, CoarseNode)`
-    /// set is bit-identical to a fresh one by construction. The key is the
-    /// slice identity `(address, length, rational)`; the operand rows are
-    /// stable for a whole boolean run and the cache is cleared once per facts
-    /// run (`reset_cover_work_budget`), so an address match is an exact
-    /// identity, never a collision.
-    static WITNESS_PARSE_CACHE: RefCell<Vec<((usize, usize, bool), Vec<Patch>, Vec<CoarseNode>)>> =
-        const { RefCell::new(Vec::new()) };
+    /// set is bit-identical to a fresh one by construction.
+    ///
+    /// FV-1 I-KEY: the key is the slice's canonical CONTENT hash plus the
+    /// rational-admission flag, never its address. The cache outlives one
+    /// `fold_selected` sub-fold, and the sub-fold's cloned operand rows are
+    /// freed and their allocations recycled before the next sub-fold runs; an
+    /// `(address, length)` key then reads the previous sub-fold's parse for a
+    /// different operand (the measured 17-in-20 two-cluster failure). The
+    /// content hash names every row input, and the flag names which parser
+    /// consumes them, so a hit is the same value by construction.
+    static WITNESS_PARSE_CACHE: RefCell<
+        Vec<((crate::bd_bridge::ContentKey, bool), Vec<Patch>, Vec<CoarseNode>)>,
+    > = const { RefCell::new(Vec::new()) };
 }
 
 /// TOPO-WITNESS-W2: the projected-hull index cache entry cap. The canonical
@@ -1901,10 +1907,16 @@ fn with_witness_cache<R>(
     rational: bool,
     f: impl FnOnce(&[Patch], &[CoarseNode]) -> R,
 ) -> Result<R, WitnessCacheError> {
-    let key = (rows.as_ptr() as usize, rows.len(), rational);
+    // FV-1 I-KEY: the content hash of the slice plus the rational flag, not
+    // its address. Those are the only inputs the parse and the hierarchies
+    // depend on.
+    let key = crate::bd_bridge::content_key(rows).map(|content| (content, rational));
     WITNESS_PARSE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
-        let index = match cache.iter().position(|(cached, _, _)| *cached == key) {
+        let index = match key
+            .as_ref()
+            .and_then(|key| cache.iter().position(|(cached, _, _)| cached == key))
+        {
             Some(index) => {
                 phase0_mut(|census| {
                     census.witness_parse_cache_hits =
@@ -1932,12 +1944,25 @@ fn with_witness_cache<R>(
                     census.witness_parse_cache_misses =
                         census.witness_parse_cache_misses.saturating_add(1);
                 });
-                if cache.len() >= WITNESS_PARSE_CACHE_CAP {
-                    cache.clear();
-                    clear_projected_hull_cache();
+                match key {
+                    Some(key) => {
+                        if cache.len() >= WITNESS_PARSE_CACHE_CAP {
+                            cache.clear();
+                            clear_projected_hull_cache();
+                        }
+                        cache.push((key, parsed, roots));
+                        cache.len() - 1
+                    }
+                    // No content key: compute without storing (never an
+                    // identity-free cache entry). The projected-hull index is
+                    // keyed by the parsed slice's address, so drop it before
+                    // the local slice dies.
+                    None => {
+                        let result = f(parsed.as_slice(), roots.as_slice());
+                        clear_projected_hull_cache();
+                        return Ok(result);
+                    }
                 }
-                cache.push((key, parsed, roots));
-                cache.len() - 1
             }
         };
         let parsed = cache
