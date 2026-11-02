@@ -130,6 +130,16 @@ deterministic: byte-identical over 2 fresh processes. Schema
     feed a DCEL vertex index and a cell position into the SAME
     `(leaf, face, n)` slot, so position p and DCEL vertex p collide (a
     candidate wrong weld at R6).
+  - `relabels[]`: face-boundary segments that `remap_float_cell` relabels as
+    `Trace` (float_cover.rs ~2395). Split them into (i) an endpoint that is
+    truly off the boundary, and (ii) an endpoint whose exact-bits lookup in
+    `bits_to_vertex` missed, so `unwrap_or(false)` made it "off boundary". R4
+    flips the label across Trace edges, so a case (ii) relabel inverts a
+    label: a candidate R4 cycle-conflict mechanism.
+  - `slit_drops[]` and `rebuild_fallbacks[]`: each backtrack removal, with
+    whether its two ids came from a `local_vertex_identity` fallback, and
+    each cell whose rebuild was rejected and silently replaced by the
+    unrepaired original.
   These go in `identity_audit` in the dump, and M1's table gains a column
   per audit count for each slit/non-slit end.
 
@@ -244,6 +254,7 @@ loop. This is a count, not a verdict.
 | M3 bin C non-empty | the leaves disagree with OCC (cap holes?) | report faces; check against R1d edges |
 | `local_id_collisions` non-empty | two distinct points share one identity; R6 can weld them | report each with its fragments; it belongs in the edge-curve design's scope as a defect, not a measurement |
 | `identity_drops` > 0 at exactly the slit ends | the silent drop in `canonical_vertices` is the slit mechanism (refines Q1/Q2) | edge-curve design: identity comes from the edge object, not a uv search |
+| a case (ii) relabel sits on the R4 conflict path (face 139, fragments 3992/3993) | a bits miss turned an authored edge into a label-flipping Trace edge: a candidate R4 conflict mechanism | report it; the edge-curve design must give segment kind from the edge object, not a coordinate lookup |
 | `max_member_to_root` > tau_in for some group | a transitive chain moved a seed past tolerance | report the group; the seed partition needs a diameter bound |
 | M5 W2 fails beyond the slit ends | R6 will fail even after R4 passes | include in the edge-curve design's scope |
 | all hypotheses hold, conclusion fails (the rule is found, but a fix built on it does not remove the slits) | implementation bug in the dump or the hypothesis chain | report the failing link |
