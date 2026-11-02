@@ -119,6 +119,50 @@ residual (`surface_point`, `distance`, `ders`) in the same function.
 **R2-g reasonless allow (ratchet).** `#[allow(..)]` without `reason = ".."` in
 the scanned files.
 
+**Workspace census: tag-free rules over the WHOLE codebase (added
+2026-11-02, owner: "we're going to lint the whole codebase now right?").**
+
+REP-1's tag scope is about 23k of the workspace's about 460k Rust lines. Left
+out are files where documented bugs lived:
+- `truck123d/src/oracle/membership.rs` (FV-1's address key);
+- `truck123d/src/bd_bridge.rs` (FV-1's grade inflation);
+- `truck-meshalgo` (the WAVE-4A roles set, the WAVE-5 silent filter,
+  PROJ-001's defaulted trait method).
+
+R2-a and the exact form of R2-b need `@rep` tags, so they stay tag-scoped.
+Every other rule gets a **tag-free variant** run over every `src/` tree in:
+- the root `look` crate;
+- `truck123d`;
+- every `vendor/truck/*` crate.
+
+Tests, examples and benches are excluded. The tag-free variants:
+- **address keys** (REP-1's rule, workspace-wide);
+- **semantic defaults:** `unwrap_or*` whose argument is an enum variant or a
+  `bool` literal (no type check without tags: noisier, so a census, not a
+  gate, until the controls pass);
+- **silent loss:** a `let … else { continue | return }` or an insert-only-on-hit
+  whose lookup is keyed by `to_bits`, or whose callee name matches
+  `find_*|nearest*|lookup*|*_index`;
+- **defaulted trait methods** returning an empty collection or `None`;
+- **literal verdicts** (REP-1 4b);
+- **R2-b proxy:** `to_bits` in a map-key position, or a nearest-search loop
+  returning an index or id;
+- **R2-c by type name:** a `BTreeSet` / `HashSet` whose element type name
+  contains `Role|Edge|Incidence|Id|Key|Segment`; `dedup_by` on fewer fields;
+  masking of a value whose name contains `id|identity|key`;
+- **R2-e** in functions whose return type name contains `Id|Identity|Key`;
+- **R2-g** reasonless `#[allow]`.
+
+Output `loop/registry/workspace_census.json`: per crate, per rule, the count
+and the file:line list, deterministic. Each rule gets a per-crate ratchet in
+`loop/registry/workspace/<crate>.<rule>.count`, so only increases fail; no
+existing site blocks anything. The regression corpus applies to the tag-free
+variants too: `roles_set.rs` must trip R2-c by type name, and an
+address-keyed cache fixture must trip the address rule. Report the census
+totals and the 10 densest files per rule. They decide which module the tag
+scope expands to next. Expected first: `oracle/membership.rs`,
+`bd_bridge.rs` + `bd_bridge/facts.rs`, then `truck-meshalgo`'s tessellation.
+
 **Clippy baseline (step 6).**
 - Measure at L0 whether `clippy::correctness` and `clippy::suspicious` are
   clean on `-p truck-shapeops -p truck123d`.
@@ -203,7 +247,10 @@ the scanned files.
   - `every_fixture_fails_its_rule`;
   - `controls_stay_quiet`;
   - `dataflow_json_is_fresh`;
-  - `ratchets_hold_on_the_tree`.
+  - `ratchets_hold_on_the_tree`;
+  - `workspace_census_is_fresh`.
+- **L0 also:** the workspace census totals per crate and rule, plus the 10
+  densest files per rule.
 - **L2:** the fixture table filled with pass/fail per rule; the R2-b list;
   the H3 cross-check.
 
@@ -217,6 +264,7 @@ the scanned files.
 | H4 fails (unresolved > 20%) | intra-procedural tags are too weak here | report which constructs lose the tag; candidate for a Flowistry-backed diagnostic (not a gate) |
 | R2-a finds a cross-derivation site NOT in the expected list | a new instance of the slit class | report it by file:line; it joins EC-1's scope |
 | all hypotheses hold, conclusion fails (rules pass the corpus but a known-bad edit to a scanned file passes `--check`) | implementation bug (a hole in a rule) | report the edit and the rule |
+| a tag-free rule has >10x the hits of its tag-scoped form on the same files | the name/syntax proxy is too loose | keep it census-only (no gate); report the noisiest pattern |
 | a value outside every enumerated class | the map is incomplete | STOP; report |
 
 ## Anchors (verified 2026-11-02 at e72543d5; count exact, `rg -c`)
