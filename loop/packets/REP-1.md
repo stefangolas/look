@@ -112,6 +112,28 @@ into verify at merge.
      - any key or identity built from an address (`as_ptr() as usize`,
        `as *const _ as usize`, `std::ptr::addr_of!` cast to an integer),
        the FV-1 class.
+4b. **Fail-open checks** (added 2026-11-02; owner-reviewed external
+   proposal, each check tied to a documented past failure). `repscan
+   --check` also flags, in the scanned files:
+   - **semantic defaults:** `unwrap_or` / `unwrap_or_else` / `unwrap_or_default`
+     whose argument is an enum variant or a `bool` literal, on an
+     `Option` of a provenance, identity, segment-kind or grade type
+     (C-5's fallback label; `remap_float_cell`'s `FaceBoundary` / `false`);
+   - **silent loss:** a `let … else { continue }`, bare `return`, or
+     `if let Some(..) = lookup { insert }` with no else, where the lookup
+     produces an identity or a DCEL/vertex index (`canonical_vertices`; the
+     259 G-3C slit drops);
+   - **defaulted trait methods** returning an empty collection or `None`
+     (PROJ-001: `search_parameter_seeds`);
+   - **literal verdicts:** a string or numeric literal assigned to a field
+     or format argument named `*relation*`, `*verdict*`, `*conflicts*` or
+     `*cause*` (the ARR `pair_relation` literal; `conflicts=0`).
+   A flagged site passes with `// @failopen(ok, "<reason>")` on the same
+   line, and those tags are counted in `loop/registry/failopen.count`, the
+   same ratchet as step 7. **Audit mode:** the count written at L0 is the
+   ceiling; only new sites fail. Report the L0 list by file:line. Add a
+   known-answer control for each of the four patterns to
+   `repscan_controls_fail_as_expected`.
 5. **Annotate** every geometric item the scan finds in those files. Expected
    at minimum, from the type audit (`loop/POSSIBILITY_ATLAS.md` §10e):
    - `LeafBoundary.vertices`: V.stored;
