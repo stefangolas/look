@@ -18,6 +18,7 @@ target_level: 3
 write_allow:
   - vendor/truck/truck-shapeops/src/boolean/geomap.rs
   - vendor/truck/truck-shapeops/src/boolean/float_cover.rs
+  - vendor/truck/truck-shapeops/src/boolean/nclassify.rs
   - truck123d/src/realize/mod.rs
   - truck123d/tests/gm4_cover_dump.rs
   - loop/geomap/gm4/
@@ -27,7 +28,7 @@ budget: {turns: 80, ctx_tokens: 300000}
 ```
 
 House rules: every cargo invocation goes through the queue. Build with
-`CARGO_BUILD_JOBS=2`. In `float_cover.rs` and `realize/mod.rs` you may ONLY
+`CARGO_BUILD_JOBS=2`. In `float_cover.rs`, `nclassify.rs` and `realize/mod.rs` you may ONLY
 add read-only accessors next to the production ones. Do NOT run the whole
 truck123d suite. FloatDecided values are never reported as certified.
 `// H-3` goes on the same line as any float literal in a test. rustfmt
@@ -140,6 +141,14 @@ deterministic: byte-identical over 2 fresh processes. Schema
     whether its two ids came from a `local_vertex_identity` fallback, and
     each cell whose rebuild was rejected and silently replaced by the
     unrepaired original.
+  - `r4_graph`: R4's adjacency exactly as `fragment_graph` builds it
+    (`nclassify.rs:285`): `{fragment, neighbor, kind, cell}` per edge, plus
+    each edge's provenance: the `CellSegmentSource` before and after the
+    `remap_float_cell` relabel, whether either endpoint's id came from a
+    `local_vertex_identity` fallback, and whether its cell was a rebuild
+    fallback. Add the seeds and the BFS assignment record (the fragment and
+    edge that first set each bit) through a read-only accessor next to
+    `nary_classify`, which must not change.
   These go in `identity_audit` in the dump, and M1's table gains a column
   per audit count for each slit/non-slit end.
 
@@ -205,6 +214,26 @@ and OUT bins to `gm4.json` → `atlas_table`. This is the full pre-tabulation
 for mono at this commit. Report also the broken orbits (R-SYM: a cell whose
 mirror image lands in a different bin).
 
+**M4 `m4_conflict_witness.py`** (added 2026-11-02 from an external review).
+From `r4_graph`, find the **minimal inconsistent cycle** at the R4 conflict:
+the two assignment paths from the seeds to fragments 3992/3993, closed into a
+cycle C whose parity sum over C is not 0 for the conflicting bit. Use a
+parity union-find (weighted disjoint sets) over the same edges, so the
+witness does not depend on BFS order. For each edge of C, print its kind and
+provenance. Bins for the edge(s) whose kind would make C consistent if it
+were flipped:
+
+| bin | signature |
+|---|---|
+| W-RELABEL | a FaceBoundary→Trace relabel whose endpoint lookup missed by bits (case ii) |
+| W-FALLBACK | an endpoint id from a `local_vertex_identity` fallback |
+| W-REBUILD | the edge lies on a rebuild-fallback cell |
+| W-SLIT | the edge is adjacent to a removed backtrack |
+| W-CLEAN | no audit flag: the edge kinds are as authored and traced |
+| W-OUT | anything else |
+
+`--selftest`: a 4-cycle with one wrong kind must yield exactly that edge.
+
 **M2-lite** (in M5's script, cheap): for every face pair whose enclosures
 overlap but which has no arc, list it as a candidate closed intersection
 loop. This is a count, not a verdict.
@@ -254,6 +283,8 @@ loop. This is a count, not a verdict.
 | M3 bin C non-empty | the leaves disagree with OCC (cap holes?) | report faces; check against R1d edges |
 | `local_id_collisions` non-empty | two distinct points share one identity; R6 can weld them | report each with its fragments; it belongs in the edge-curve design's scope as a defect, not a measurement |
 | `identity_drops` > 0 at exactly the slit ends | the silent drop in `canonical_vertices` is the slit mechanism (refines Q1/Q2) | edge-curve design: identity comes from the edge object, not a uv search |
+| M4 witness in W-RELABEL / W-FALLBACK / W-REBUILD / W-SLIT | the R4 conflict is a reconstruction defect upstream of R4, now named | hardening packet for that mechanism before or inside the edge-curve design |
+| M4 witness W-CLEAN | every edge kind on the cycle is as authored/traced, yet parity fails | the classification theory (T3 hypotheses) is violated by the geometry itself: STOP-level report |
 | a case (ii) relabel sits on the R4 conflict path (face 139, fragments 3992/3993) | a bits miss turned an authored edge into a label-flipping Trace edge: a candidate R4 conflict mechanism | report it; the edge-curve design must give segment kind from the edge object, not a coordinate lookup |
 | `max_member_to_root` > tau_in for some group | a transitive chain moved a seed past tolerance | report the group; the seed partition needs a diameter bound |
 | M5 W2 fails beyond the slit ends | R6 will fail even after R4 passes | include in the edge-curve design's scope |
@@ -269,6 +300,7 @@ loop. This is a count, not a verdict.
 | same | `fn l5_section\(` | 1 |
 | same | `fn point_in_solid\(` | 1 |
 | same | `fn parse_stl\(` | 1 |
+| `vendor/truck/truck-shapeops/src/boolean/nclassify.rs` | `fn fragment_graph\(` | 1 |
 | `truck123d/src/realize/mod.rs` | `pub fn gm3b_measure\(` | 1 |
 
 If a count differs, STOP: `ANCHOR_MISMATCH`.
