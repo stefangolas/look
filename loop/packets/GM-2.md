@@ -39,6 +39,48 @@ code.
   problem (GM-4's M1/M4 bins, identity audit) recur on every row that
   reaches R3, or is it monocoque-specific? Run GM-4's M1, M4 and
   identity-audit scripts unchanged on each row's dump.
+- **Transversality at every seed (added 2026-11-02; GM-4 M1 returned
+  "none").** The 2 slit ends sit on cavity edge 182–183. That edge is a
+  straight vertical wall span (`_cavity_pts`: collinear points
+  `(cw, z0..760)`) at station x = −565.92, the 5th station from the
+  cockpit opening's REAR END (x = −500). There the build's own comments
+  record near-tangent intersections and failed OCC cuts (`_CAV_GRAZE`,
+  `_CAV_CLEAR`, cosine clustering). Chord deviation does not separate the
+  slit ends: 74 non-slit ends deviate more. The candidate missing variable is
+  **grazing incidence**. GM-4's dump cannot compute it (it records arc
+  segment counts only, with no polylines and no normals), so add, per seed:
+  - both surfaces' unit normals;
+  - the SSI tangent `t = n_A × n_B` and `|n_A × n_B|`;
+  - the edge's unit tangent (true curve and chord);
+  - `angle_deg(t, edge)`;
+  - the side of the chord the true curve bulges towards, relative to the
+    partner surface's normal (`bulge_toward_partner: bool`);
+  - whether the SSI curve's closest approach to the true edge lies between
+    the chord and the curve (`in_sliver: bool`).
+
+  Also add every arc's polyline (model points and both uv images), not just
+  its segment count. Bin every seed:
+
+  | bin | signature |
+  |---|---|
+  | T-GRAZE | `angle_deg < 10` (the SSI curve runs along the edge) |
+  | T-SLIVER | transversal, but `in_sliver` and `bulge_toward_partner` |
+  | T-CROSS | transversal and not in the sliver |
+  | T-DEG | `\|n_A × n_B\| < 1e-3` (surfaces nearly tangent at the seed) |
+  | T-OUT | anything else |
+
+  Prediction (H-27): the 2 slit ends are T-GRAZE or T-DEG, and the 130
+  others are T-CROSS. Outcomes:
+  - **if it holds:** EC-1 needs grazing-contact handling at edges (a
+    tangential SSI-edge contact is a vertex event, not a crossing), not
+    only an authoritative edge curve;
+  - **if the slit ends are T-SLIVER:** the authoritative curve alone fixes
+    it;
+  - **if neither:** report.
+
+  Also classify the 34 "overlapping bounds, no arc" pairs (GM-4 M2-lite), all
+  near the same faces: minimum surface distance and whether the surfaces
+  cross. Near-tangent contacts that never cross are the same feature.
 - House rules here override the older text below: `CARGO_BUILD_JOBS=2`; the
   base is GM-4's merge, not G-3.
 
