@@ -568,6 +568,11 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   4.1 GB in `debug/incremental`. Both are pure cache: delete
   `loop/target-shared/*/incremental` whenever no worker is live. verify.py
   already sets CARGO_INCREMENTAL=0. The C: drive is 475 GB at ~99%.
+- **Never delete a slot's target while that slot is being verified
+  (2026-11-02).** verify's V2/V3 build into `loop/slots/N/target`; only the
+  test baselines use `loop/target-shared`. Deleting slot 7's target mid-V2
+  produced a fake BUILD_FAIL ("failed to link or copy ... os error 3").
+  `loop/clean_stale.sh` already refuses during a verify; do not go around it.
 - **A low-disk worker run produces fake test failures (2026-11-01, TH-1).**
   At ~3 GB free, nextest hit exec failures (0xc0000142 / 0xc000012d /
   0xc0000409) and "error writing to output"; 2 tests failed that pass in a
