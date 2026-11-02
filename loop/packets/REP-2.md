@@ -119,27 +119,33 @@ residual (`surface_point`, `distance`, `ders`) in the same function.
 **R2-g reasonless allow (ratchet).** `#[allow(..)]` without `reason = ".."` in
 the scanned files.
 
-**Workspace census: tag-free rules over the WHOLE codebase (added
-2026-11-02, owner: "we're going to lint the whole codebase now right?").**
+**Boolean-pipeline census: tag-free rules over the whole boolean pipeline
+(added 2026-11-02; scope set by the owner: "Boolean is way more important
+than anything else also half the codebase isnt stuff that we wrote").**
 
-REP-1's tag scope is about 23k of the workspace's about 460k Rust lines. Left
-out are files where documented bugs lived:
-- `truck123d/src/oracle/membership.rs` (FV-1's address key);
-- `truck123d/src/bd_bridge.rs` (FV-1's grade inflation);
-- `truck-meshalgo` (the WAVE-4A roles set, the WAVE-5 silent filter,
-  PROJ-001's defaulted trait method).
+REP-1's tag scope is about 23k lines. The boolean pipeline we wrote is about
+156k lines:
+- `vendor/truck/truck-shapeops/src/boolean/**`: all 26 files, about 56k
+  lines; none existed at the upstream import da72cd53;
+- `truck123d/src/{realize,csg,observe,oracle,atlas}/**`,
+  `truck123d/src/bd_bridge.rs` and `truck123d/src/bd_bridge/**`: about
+  98k lines. FV-1's address key lived in `oracle/membership.rs` and its
+  grade inflation in `bd_bridge.rs`;
+- `vendor/truck/truck-epistemics/src/**` (grades and stages, about 2.6k).
+
+**Excluded:**
+- upstream truck crates (geometry, topology, base, modeling, polymesh,
+  geotrait, derivers, assembly, stepio, meshalgo);
+- non-boolean code (the `look` renderer, truck-certified/evidence, the
+  Python bindings);
+- tests, examples and benches.
 
 R2-a and the exact form of R2-b need `@rep` tags, so they stay tag-scoped.
-Every other rule gets a **tag-free variant** run over every `src/` tree in:
-- the root `look` crate;
-- `truck123d`;
-- every `vendor/truck/*` crate.
-
-Tests, examples and benches are excluded. The tag-free variants:
-- **address keys** (REP-1's rule, workspace-wide);
+Every other rule gets a **tag-free variant** run over the boolean pipeline:
+- **address keys** (REP-1's rule);
 - **semantic defaults:** `unwrap_or*` whose argument is an enum variant or a
-  `bool` literal (no type check without tags: noisier, so a census, not a
-  gate, until the controls pass);
+  `bool` literal (noisier without types: a census, not a gate, until the
+  controls pass);
 - **silent loss:** a `let … else { continue | return }` or an insert-only-on-hit
   whose lookup is keyed by `to_bits`, or whose callee name matches
   `find_*|nearest*|lookup*|*_index`;
@@ -153,15 +159,17 @@ Tests, examples and benches are excluded. The tag-free variants:
 - **R2-e** in functions whose return type name contains `Id|Identity|Key`;
 - **R2-g** reasonless `#[allow]`.
 
-Output `loop/registry/workspace_census.json`: per crate, per rule, the count
-and the file:line list, deterministic. Each rule gets a per-crate ratchet in
-`loop/registry/workspace/<crate>.<rule>.count`, so only increases fail; no
+Output `loop/registry/boolean_census.json`: per file, per rule, the count and
+the file:line list, deterministic. Each file gets its own ratchet in
+`loop/registry/boolean/<file-slug>.<rule>.count`, so only increases fail; no
 existing site blocks anything. The regression corpus applies to the tag-free
 variants too: `roles_set.rs` must trip R2-c by type name, and an
 address-keyed cache fixture must trip the address rule. Report the census
-totals and the 10 densest files per rule. They decide which module the tag
-scope expands to next. Expected first: `oracle/membership.rs`,
-`bd_bridge.rs` + `bd_bridge/facts.rs`, then `truck-meshalgo`'s tessellation.
+totals and the 10 densest files per rule: they set the order in which the tag
+scope expands (all within the boolean pipeline). Expected first:
+`oracle/membership.rs`, `bd_bridge.rs` + `bd_bridge/facts.rs`, then the
+`boolean/` files outside REP-1's scope (`contact.rs`, `nsplit.rs`,
+`select.rs`, `nassemble.rs`, `checks.rs`, the arrangement/carrier files).
 
 **Clippy baseline (step 6).**
 - Measure at L0 whether `clippy::correctness` and `clippy::suspicious` are
@@ -248,8 +256,8 @@ scope expands to next. Expected first: `oracle/membership.rs`,
   - `controls_stay_quiet`;
   - `dataflow_json_is_fresh`;
   - `ratchets_hold_on_the_tree`;
-  - `workspace_census_is_fresh`.
-- **L0 also:** the workspace census totals per crate and rule, plus the 10
+  - `boolean_census_is_fresh`.
+- **L0 also:** the boolean census totals per file and rule, plus the 10
   densest files per rule.
 - **L2:** the fixture table filled with pass/fail per rule; the R2-b list;
   the H3 cross-check.
