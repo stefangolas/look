@@ -175,6 +175,81 @@ def skip_hang_args():
     return out
 
 
+def known_hangs_filterset():
+    """nextest -E expression excluding the known hangs by exact test name."""
+    names = known_hang_names()
+    if not names:
+        return []
+    return ['-E', 'not (' + ' | '.join(f'test(={n})' for n in names) + ')']
+
+
+# ---------------------------------------------------------------------------
+# nextest test runs (2026-11-01). V5, V8 and their baselines run under
+# cargo-nextest: test binaries in parallel (cargo test runs them one at a
+# time: ~1 h for truck123d), with a per-test timeout from
+# loop/nextest-verify.toml (a hang is one TIMEOUT line). Test keys are
+# "<binary-id> <test name>", which are identical for base and packet.
+# ---------------------------------------------------------------------------
+NEXTEST_CONFIG = Path(__file__).resolve().parent / 'nextest-verify.toml'
+_NEXTEST_LINE_RE = re.compile(
+    r'^\s*(PASS|FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGILL|SIGBUS|ABORT|LEAK|LEAK-FAIL|SKIP|SETUP FAIL)'
+    r'\s+\[\s*[^\]]*\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(\S.*?)\s*$')
+_NEXTEST_STATUS = {'PASS': 'ok', 'LEAK': 'ok', 'SKIP': 'ignored'}
+
+
+def nextest_threads():
+    return os.environ.get('VERIFY_TEST_THREADS', '6')
+
+
+def nextest_cmd(p_args):
+    return ['cargo', 'nextest', 'run', '--cargo-profile', TEST_PROFILE[-1],
+            '--config-file', str(NEXTEST_CONFIG), '--profile', 'verify',
+            *p_args, '--lib', '--tests', '--no-fail-fast', '-j', nextest_threads(),
+            '--status-level', 'all', '--final-status-level', 'none',
+            '--color', 'never', *known_hangs_filterset()]
+
+
+def parse_nextest_statuses(text):
+    """{'<binary-id> <test>': 'ok' | 'FAILED' | 'ignored'}; a TIMEOUT or a
+    signal is 'FAILED' (the kind is kept in the raw output)."""
+    statuses = {}
+    for line in text.splitlines():
+        m = _NEXTEST_LINE_RE.match(line)
+        if m:
+            statuses[f'{m.group(2)} {m.group(3)}'] = _NEXTEST_STATUS.get(m.group(1), 'FAILED')
+    return statuses
+
+
+# Paths whose content cannot change a test result: loop bookkeeping. The
+# baseline cache is keyed by a hash of the source tree WITHOUT them, so the
+# packet's own HEAD results serve as the baseline for the next packet once
+# merged (the merge adds only bookkeeping). Conservative: anything not
+# listed counts as source, so a miss is possible but a wrong hit is not.
+_NON_SOURCE_PREFIXES = (
+    'loop/STATE.md', 'loop/LEDGER.jsonl', 'loop/PACKETS.jsonl', 'loop/results/',
+    'loop/packets/', 'loop/triage/', 'loop/baselines/', 'loop/cargoq/', 'loop/slots/',
+    'loop/STALL_REVIEW', 'loop/POSSIBILITY_ATLAS.md', 'loop/STAGE_CONTRACTS.md',
+    'loop/verify.py', 'loop/operator', 'loop/claims', 'loop/janitor.py',
+    'loop/dispatch_ready.py', 'loop/run_packet.py',
+)
+
+
+def source_key(commit):
+    """A hash of every tracked file's blob id at `commit`, bookkeeping paths
+    excluded."""
+    import hashlib
+    rc, out = git(REPO_ROOT, 'ls-tree', '-r', commit)
+    if rc != 0:
+        return None
+    h = hashlib.sha1()
+    for line in out.splitlines():
+        meta, _, path = line.partition('\t')
+        if path.startswith(_NON_SOURCE_PREFIXES) or path.endswith('.log'):
+            continue
+        h.update(meta.split()[-1].encode() + b' ' + path.encode() + b'\n')
+    return h.hexdigest()[:16]
+
+
 def known_hangs_tag():
     import hashlib
     names = known_hang_names()
@@ -461,7 +536,13 @@ def query_base_tests(base_sha, groups, out_file, wide_args):
 
 
 def baseline_cache_path(base_sha, crate_names, test_args=None):
-    key = base_sha[:12] + '__' + '-'.join(sorted(crate_names)) + '__' + TEST_PROFILE[-1] + '__' + (known_hangs_tag() if not test_args else 'geom')
+    if not test_args:
+        # Suite baselines (nextest): keyed by the SOURCE tree, so a packet's
+        # own HEAD results are reused as the next packet's baseline.
+        key = ('src' + (source_key(base_sha) or base_sha[:12]) + '__' + '-'.join(sorted(crate_names))
+               + '__' + TEST_PROFILE[-1] + '__nextest__' + known_hangs_tag())
+    else:
+        key = base_sha[:12] + '__' + '-'.join(sorted(crate_names)) + '__' + TEST_PROFILE[-1] + '__geom'
     # The target selection is part of the cache identity: V5 and V9 both key on
     # the same base and would otherwise share a file while measuring different
     # test sets, so one would silently serve the other's answer.
@@ -579,10 +660,13 @@ def compute_baseline(base_sha, crate_names, out_file, test_args=None):
     try:
         env = dict(os.environ)
         env['CARGO_INCREMENTAL'] = '0'
-        env['CARGO_TARGET_DIR'] = str(target_path)
+        # The shared target reuses every third-party artifact (cargo's build
+        # lock serializes it against a concurrent worker); a temp target
+        # recompiled the world on every baseline.
+        env['CARGO_TARGET_DIR'] = os.environ.get('LOOK_SHARED_TARGET') or str(target_path)
         test_res = subprocess.run(
-            ['cargo', 'test', *TEST_PROFILE, *p_args, *(test_args or DEFAULT_TEST_ARGS), '--no-fail-fast',
-             *(['--', *skip_hang_args()] if skip_hang_args() and not test_args else [])],
+            (nextest_cmd(p_args) if not test_args else
+             ['cargo', 'test', *TEST_PROFILE, *p_args, *test_args, '--no-fail-fast']),
             cwd=str(wt_path), capture_output=True, text=True,
             encoding='utf-8', errors='replace', env=env
         )
@@ -591,7 +675,8 @@ def compute_baseline(base_sha, crate_names, out_file, test_args=None):
             f.write(chunk)
 
         compile_ok = not has_compile_error(chunk)
-        tests = parse_test_statuses(test_res.stdout) if compile_ok else {}
+        parse = parse_nextest_statuses if not test_args else parse_test_statuses
+        tests = parse(chunk) if compile_ok else {}
         return {'compile_ok': compile_ok, 'tests': tests}
     finally:
         # Best-effort cleanup. `git worktree remove` first (keeps the repo's
@@ -636,6 +721,23 @@ def load_or_compute_baseline(base_sha, crate_names, out_file, test_args=None):
             f.write(f"\n===== baseline at {base_sha[:12]} did not compile: NOT cached =====\n")
     return obj
 
+
+
+def save_head_as_baseline(commit, crate_names, statuses):
+    """Record a packet's HEAD suite results under HEAD's source key. When the
+    packet merges, the merge commit has the same source key (it adds only
+    bookkeeping), so the next packet's V5/V8 baseline is a cache hit and no
+    base build or run is needed. Only called for a run that compiled."""
+    cache_path = baseline_cache_path(commit, crate_names)
+    if cache_path.is_file():
+        return
+    BASELINES_DIR.mkdir(parents=True, exist_ok=True)
+    obj = {
+        'base': commit, 'crates': sorted(crate_names), 'test_args': DEFAULT_TEST_ARGS,
+        'computed_at': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
+        'compile_ok': True, 'tests': statuses, 'source': 'packet HEAD run (reused as baseline)',
+    }
+    cache_path.write_text(json.dumps(obj, indent=2, sort_keys=True), encoding='utf-8')
 
 class Verifier:
     def __init__(self, slot, packet, base):
@@ -1737,13 +1839,14 @@ def main():
     elif not v.failed_early:
         baseline = load_or_compute_baseline(base, crate_names, v.out_file)
 
-        v.write_out_section('V5 tests: cargo test -p --lib --tests --no-fail-fast')
+        v.write_out_section('V5 tests: cargo nextest run -p --lib --tests (parallel, per-test timeout)')
         len_before = v.out_file.stat().st_size
-        v.invoke_native(['cargo', 'test', *TEST_PROFILE, *p_args, '--lib', '--tests', '--no-fail-fast',
-                        *(['--', *skip_hang_args()] if skip_hang_args() else [])], v.wt)
+        v.invoke_native(nextest_cmd(p_args), v.wt)
         chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
         compile_error = has_compile_error(chunk)
+        if not compile_error:
+            save_head_as_baseline(commit_sha, crate_names, parse_nextest_statuses(chunk))
 
         if compile_error:
             v.add_gate('V5 tests', 'FAIL', 'test target(s) failed to compile; see out.txt', code='TEST_BUILD_FAIL')
@@ -1752,7 +1855,7 @@ def main():
             # The baseline itself didn't compile -- we have no reliable
             # failing-set to diff against. Conservative direction: treat
             # every failure now as unexplained rather than silently passing.
-            now = parse_test_statuses(chunk)
+            now = parse_nextest_statuses(chunk)
             failing_now = sorted(n for n, s in now.items() if s == 'FAILED')
             if failing_now:
                 v.add_gate('V5 tests', 'FAIL',
@@ -1764,7 +1867,7 @@ def main():
                             f"baseline at {base[:7]} would not compile (no comparison possible); "
                             'no test failures in this run')
         else:
-            now = parse_test_statuses(chunk)
+            now = parse_nextest_statuses(chunk)
             base_tests = baseline['tests']
 
             newly_failing = sorted(n for n, s in now.items()
@@ -1995,112 +2098,56 @@ def main():
             d_args = []
             for c in downstream:
                 d_args += ['-p', c]
-            v.write_out_section('V8 no-regression: downstream crates ' + ', '.join(downstream))
+            v.write_out_section('V8 no-regression (nextest): downstream crates ' + ', '.join(downstream))
             len_before = v.out_file.stat().st_size
-            v.invoke_native(['cargo', 'test', *TEST_PROFILE, *d_args, '--lib', '--tests', '--no-fail-fast',
-                            *(['--', *skip_hang_args()] if skip_hang_args() else [])], v.wt)
+            v.invoke_native(nextest_cmd(d_args), v.wt)
             chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
             if has_compile_error(chunk):
-                # A downstream crate that no longer compiles is the loudest
-                # possible regression: the packet changed something its own
-                # V2 could not see because V2 only checks the packet's crates.
                 v.add_gate('V8 no-regression', 'FAIL',
                            'downstream crate(s) failed to compile: ' + ', '.join(downstream)
                            + '; see out.txt', code='DOWNSTREAM_BUILD_FAIL')
                 v.failed_early = True
             else:
-                attributed = attribute_tests(v.last_stdout, v.last_stderr, v.wt, downstream)
-                # Only a test that is FAILED or `ignored` at HEAD can possibly
-                # be a downstream regression. Everything else passed here and
-                # needs no opinion from the base, which is the whole saving:
-                # a green downstream suite costs zero base work.
-                suspects = {n: a for n, a in attributed.items()
-                            if a['status'] in ('FAILED', 'ignored')}
-                total_seen = len(attributed)
-
+                now = parse_nextest_statuses(chunk)
+                save_head_as_baseline(commit_sha, downstream, now)
+                suspects = {n: st for n, st in now.items() if st in ('FAILED', 'ignored')}
                 if not suspects:
                     v.add_gate('V8 no-regression', 'PASS',
                                f"{len(downstream)} downstream crate(s) green at HEAD "
-                               f"({total_seen} test(s)): " + ', '.join(downstream)
+                               f"({len(now)} test(s)): " + ', '.join(downstream)
                                + '; base not built (nothing to explain)')
                 else:
-                    obs = load_v8_observations(base)
-                    groups = {}
-                    for n, a in sorted(suspects.items()):
-                        if observation_key(a['crate'], a['target'], n) in obs:
-                            continue
-                        groups.setdefault((a['crate'], a['target']), []).append(n)
-
-                    unavailable = []
-                    if groups:
-                        try:
-                            fresh, unavailable = query_base_tests(base, groups, v.out_file, d_args)
-                        except RuntimeError as exc:
-                            fresh, unavailable = {}, list(groups)
-                            v.write_out_section('V8 base query refused: ' + str(exc))
-                        if fresh:
-                            obs.update(fresh)
-                            save_v8_observations(base, obs)
-
-                    if unavailable:
-                        # The base commit predates the packet, so a base build
-                        # failure is never the packet's doing -- it is disk,
-                        # toolchain or a corrupt target dir. Rejecting the
-                        # worker for it is the exact mistake that cost the
-                        # 2026-08-19 session its evening. BLOCKED is the
-                        # verdict that says "ask the harness, not the worker".
-                        v.add_gate('V8 no-regression', 'SKIP',
-                                   'base unavailable for '
-                                   + ', '.join(f"{c or '?'} {' '.join(t) if t else ''}".strip()
-                                               for c, t in unavailable[:4])
-                                   + '; nothing cached; see out.txt')
-                        print()
-                        print('VERDICT: BLOCKED')
-                        verdict = {
-                            'packet': args.packet, 'slot': v.slot, 'crates': crate_names,
-                            'base': base, 'branch': branch, 'commit': commit_sha,
-                            'amended_by': amended_by, 'verdict': 'BLOCKED', 'gates': v.gates,
-                            'timestamp': datetime.datetime.now(datetime.timezone.utc)
-                                .isoformat().replace('+00:00', 'Z'),
-                        }
-                        v.write_verdict_atomic(verdict)
-                        sys.exit(2)
-
-                    newly_failing, still_failing, newly_ignored = [], [], []
-                    for n, a in sorted(suspects.items()):
-                        at_base = obs.get(observation_key(a['crate'], a['target'], n))
-                        if a['status'] == 'FAILED':
-                            # 'absent' -- the target built and ran at base and
-                            # has no such test -- is charged, exactly as the
-                            # old whole-suite comparison charged a name the
-                            # baseline had never seen. A packet cannot add a
-                            # downstream test (V1 forbids the write), so an
-                            # absence here is a claim that needs explaining.
-                            (still_failing if at_base == 'FAILED' else newly_failing).append(n)
-                        elif at_base == 'ok':
-                            newly_ignored.append(n)
-
-                    if newly_failing or newly_ignored:
-                        parts = []
-                        if newly_failing:
-                            parts.append('newly failing downstream: ' + ', '.join(newly_failing[:8]))
-                        if newly_ignored:
-                            parts.append('passed at base, #[ignore]d now: ' + ', '.join(newly_ignored[:8]))
-                        v.add_gate('V8 no-regression', 'FAIL', '; '.join(parts) + '; see out.txt',
-                                   code='DOWNSTREAM_REGRESSION')
+                    base_obj = load_or_compute_baseline(base, downstream, v.out_file)
+                    base_tests = base_obj.get('tests', {})
+                    if not base_obj.get('compile_ok'):
+                        v.add_gate('V8 no-regression', 'FAIL',
+                                   f"base {base[:7]} downstream did not compile; cannot explain "
+                                   f"{len(suspects)} failure(s); see out.txt", code='DOWNSTREAM_REGRESSION')
                         v.failed_early = True
                     else:
-                        detail = (f"{len(downstream)} downstream crate(s) unchanged vs base "
-                                  f"{base[:7]} ({total_seen} test(s) at HEAD): "
-                                  + ', '.join(downstream))
-                        if still_failing:
-                            detail += (f"; {len(still_failing)} pre-existing failure(s) confirmed "
-                                       'at base: ' + ', '.join(still_failing[:8]))
-                        queried = sum(len(t) for t in groups.values())
-                        detail += (f"; {queried} base observation(s) measured, "
-                                   f"{len(suspects) - queried} served from cache")
-                        v.add_gate('V8 no-regression', 'PASS', detail)
+                        newly_failing = sorted(n for n, st in suspects.items()
+                                               if st == 'FAILED' and base_tests.get(n) != 'FAILED')
+                        newly_ignored = sorted(n for n, st in suspects.items()
+                                               if st == 'ignored' and base_tests.get(n) == 'ok')
+                        still_failing = sorted(n for n, st in suspects.items()
+                                               if st == 'FAILED' and base_tests.get(n) == 'FAILED')
+                        if newly_failing or newly_ignored:
+                            parts = []
+                            if newly_failing:
+                                parts.append('newly failing downstream: ' + ', '.join(newly_failing[:8]))
+                            if newly_ignored:
+                                parts.append('passed at base, #[ignore]d now: ' + ', '.join(newly_ignored[:8]))
+                            v.add_gate('V8 no-regression', 'FAIL', '; '.join(parts) + '; see out.txt',
+                                       code='DOWNSTREAM_REGRESSION')
+                            v.failed_early = True
+                        else:
+                            detail = (f"{len(downstream)} downstream crate(s) unchanged vs base "
+                                      f"{base[:7]} ({len(now)} test(s) at HEAD): " + ', '.join(downstream))
+                            if still_failing:
+                                detail += (f"; {len(still_failing)} pre-existing failure(s) confirmed "
+                                           'at base: ' + ', '.join(still_failing[:8]))
+                            v.add_gate('V8 no-regression', 'PASS', detail)
 
     # -----------------------------------------------------------------------
     # V9 geometry — the root crate's integration tests, which are the only

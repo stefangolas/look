@@ -1,0 +1,9 @@
+# nextest configuration for loop/verify.py (V5, V8 and their baselines).
+# Passed with --config-file; workers' own nextest runs are unaffected.
+# A test slower than 6 x 150 s = 15 min is terminated and reported TIMEOUT:
+# a hang becomes one result line, never a stuck verify (2026-11-01: one hung
+# test held a cargo-test V5 for 2.5 h).
+[profile.verify]
+slow-timeout = { period = "150s", terminate-after = 6 }
+fail-fast = false
+retries = 0

@@ -459,13 +459,15 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## PARKED / BOOKED
 
-- **Booked 2026-11-01:** replace verify's `cargo test` gates (V5/V8 and the
-  baseline) with nextest plus a per-test timeout, so a NEW hang is one
-  TIMEOUT line rather than a 3 h step timeout. Interim (live): exact-match
-  `--skip` of `loop/triage/known_hangs.txt` (13 names, hang at base) in
-  baseline, V5 and V8, named in the V5 detail and part of the baseline
-  cache key.
-
+- **DONE 2026-11-01:** verify's V5/V8 and their baselines run under nextest
+  (`loop/nextest-verify.toml`: `-j VERIFY_TEST_THREADS` (default 6), with a
+  15 min per-test timeout; the 13 known hangs are excluded by exact name
+  and named in the verdict). Baselines are keyed by a hash of the SOURCE
+  tree (loop bookkeeping excluded), and every packet's HEAD results are
+  saved under its key, so the next packet's baseline is a cache hit. V8
+  builds the base only when something fails downstream. Fixed the same
+  day: truck123d (a root-level crate) read as "new at base", giving it an
+  empty baseline.
 - **Booked 2026-11-01 (owner: registry + map only for now).** MET-1
   (metamorphic laws: inclusion-exclusion, operand-order and mirror
   invariance, two-process determinism), ATL-1 (an atlas-cell generator and
