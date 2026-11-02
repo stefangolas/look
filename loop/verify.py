@@ -553,11 +553,17 @@ def compute_baseline(base_sha, crate_names, out_file, test_args=None):
     # at base; the new crate simply has no baseline to regress against.
     p_args = []
     for c in crate_names:
-        exists_at_base = c == 'look' or subprocess.run(
-            ['git', '-C', str(REPO_ROOT), 'cat-file', '-e',
-             f'{base_sha}:vendor/truck/{c}/Cargo.toml'],
-            capture_output=True,
-        ).returncode == 0
+        # A crate lives either under vendor/truck/ or at the repo root
+        # (truck123d does). Checking only vendor/truck/ made truck123d read as
+        # "new at base", so its baseline was EMPTY and every pre-existing
+        # failure was charged to the packet (found 2026-11-01, FV-1 verify).
+        exists_at_base = c == 'look' or any(
+            subprocess.run(
+                ['git', '-C', str(REPO_ROOT), 'cat-file', '-e', f'{base_sha}:{loc}'],
+                capture_output=True,
+            ).returncode == 0
+            for loc in (f'vendor/truck/{c}/Cargo.toml', f'{c}/Cargo.toml')
+        )
         if exists_at_base:
             p_args += ['-p', c]
         else:
