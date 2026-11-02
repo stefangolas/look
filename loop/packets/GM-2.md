@@ -1,11 +1,46 @@
 # WORK PACKET GM-2 — one geometry-map tool for every row: layered, stage-independent, geomap-1 tables, one command
 
-Status: **READY** (authored 2026-10-31; dispatch after G-3 lands — one code
-packet at a time on this host). Base: integration/kernel-bg at or after G-3's
-merge. Read: `loop/geomap/SCHEMA.md` (geomap-1), `loop/GEOMETRY_PATTERNS.md`,
-`docs/CSG_REALIZATION_BUILD_SPEC.md` §17–§18, and GM-1's code
-(`vendor/truck/truck-shapeops/src/boolean/geomap.rs`,
-`truck123d/tests/gm1_mono_geometry_map.rs`).
+Status: **BLOCKED until GM-4 lands** (re-planned 2026-11-02: both write
+`geomap.rs` / `realize/mod.rs`; GM-2 now builds ON GM-4's exporter instead of
+a second format). Authored 2026-10-31. Base: integration/kernel-bg at or after
+GM-4's merge. Read: `loop/geomap/SCHEMA.md` (geomap-1),
+`loop/GEOMETRY_PATTERNS.md`, `docs/CSG_REALIZATION_BUILD_SPEC.md` §17–§18,
+GM-4's packet and code (`gm4_cover_dump`, `loop/geomap/gm4/*.py`), and GM-1's
+code.
+
+## Reconciliation with GM-4 (2026-11-02, supersedes conflicting text below)
+
+- **One exporter, one format.** Generalize GM-4's `gm4_cover_dump` into a
+  row-generic, LAYERED dump (`schema: gm4/2`, a superset of gm4/1). Each
+  layer is present when the row reached the stage it needs; otherwise it is
+  `null` with the stage that refused and its cause:
+  - `input` (R0+R1 only; never calls R2+);
+  - `contact` (R2);
+  - `split` (R3);
+  - `handoff` (R4).
+
+  The geomap-1 CSV tables are produced FROM the dump by a Python converter
+  (`loop/geomap/gm2_tables.py`). No second Rust exporter.
+- **New in `contact`:** one record per screened face pair:
+  - `{pair, outcome: certified | refused | float_decided, cause, min_gap,
+    normal_angle_deg, near_miss}`;
+  - aggregated by cause class.
+
+  This turns engine_cover's "0 / 10679 certified" into a distribution.
+- **Rows:** every recorded fixture listed in `loop/geomap/rows.json`:
+  - f1/monocoque: the cut plus its downstream bodies (the 4 grown bodies,
+    the 13 netless bodies, the n-ary fuse);
+  - f1/engine_cover;
+  - f1/track_rod_left;
+  - hypercar/body: dump its fixture first if absent; if that needs code
+    outside this write set, report it;
+  - every other row whose fixture exists.
+- **The question this answers for EC-1:** does the edge/seed identity
+  problem (GM-4's M1/M4 bins, identity audit) recur on every row that
+  reaches R3, or is it monocoque-specific? Run GM-4's M1, M4 and
+  identity-audit scripts unchanged on each row's dump.
+- House rules here override the older text below: `CARGO_BUILD_JOBS=2`; the
+  base is GM-4's merge, not G-3.
 
 **Measurement only.** Production behaviour must not change: the g2 and g3
 tests' outputs are byte-identical before and after. That identity is a
@@ -15,7 +50,7 @@ done-when.
 id: GM-2
 class: measurement
 crates: [truck-shapeops, truck123d]
-needs: [GM-1, G-3]
+needs: [GM-1, GM-4]
 links: [R0-normalize, R1-leaf, R2-contact, R3-split, R4-classify]
 target_level: 3
 write_allow:
@@ -25,6 +60,8 @@ write_allow:
   - truck123d/tests/gm1_mono_geometry_map.rs
   - loop/geomap/rows.json
   - loop/geomap/**
+  - vendor/truck/truck-shapeops/src/boolean/float_cover.rs
+  - vendor/truck/truck-shapeops/src/boolean/nclassify.rs
 ```
 
 House rules: all cargo invocations go through the queue (the `cargo` on PATH
@@ -49,6 +86,17 @@ GM-1 surveyed one row, and its tool has two defects against §17:
 Goal: after this packet, measuring any recorded row — or every row — is one
 command, and re-surveying after any packet is one command plus
 `geomap.py diff`.
+
+## Callers (traced 2026-11-02 at fa443252)
+
+- **Link:** none completed. GM-2 is an instrument over R0–R4 for every row
+  and changes no link's level.
+- **Production caller:** none, by design. The row-generic dump sits next to
+  `realize::gm3b_measure` (`truck123d/src/realize/mod.rs:287`) and GM-4's
+  `gm4_cover_dump`, and is called only from `truck123d/tests/geomap_rows.rs`
+  (in this write set). The `input` layer reaches the leaves through
+  `collect` (`truck123d/src/realize/mod.rs:331`) without calling R2. It is an
+  island on purpose: no production path may call it.
 
 ## Formal model
 
