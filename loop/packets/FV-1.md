@@ -140,6 +140,15 @@ pair.
    boolean row's measured geometry is its base operand"). Report it in
    RESULT as an owner question; do not touch it.
 
+## Callers (traced 2026-11-02, recorded after dispatch)
+
+- **Link:** R0/facts boolean folds (volume of a grouped fuse).
+- **Production chain:** `bd_bridge::tree_boolean_with_coverage`
+  (`truck123d/src/bd_bridge.rs:3937`) → the n-ary fold → `fold_selected` →
+  the membership oracle's witness parse, memoized in `WITNESS_PARSE_CACHE`
+  (`truck123d/src/oracle/membership.rs:1857`, cleared at `:1162`). Both files
+  are in this write set, so there is no island.
+
 ## Formal model
 
 - **Theorem 8B (union decomposition), as used.** If the operands split into

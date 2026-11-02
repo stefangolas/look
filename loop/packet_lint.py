@@ -505,6 +505,24 @@ def lint_packet(packet_path, known_ids):
                          "will stale it. Use a floor anchor (min:) unless the count "
                          "must hold exactly.")
 
+    # CALLERS_SECTION (ORCHESTRATOR.md "Writing a packet", rule of 2026-10-10):
+    # a packet that writes source must name its link and production caller
+    # (file:line), or say it is an island. Enforced mechanically 2026-11-02:
+    # four packets in a row omitted it and the lint passed them all.
+    writes_src = any('/src/' in w.replace('\\', '/') for w in write_allow)
+    klass_m = re.search(r"^class:\s*(\S+)", yaml_text, re.M)
+    klass = klass_m.group(1) if klass_m else ''
+    if writes_src and klass != 'survey':
+        callers_m = re.search(r"^## Callers\b(.*?)(?=^## |\Z)", text, re.M | re.S)
+        if not callers_m:
+            findings.add('FAIL', 'CALLERS_SECTION',
+                         "packet writes src/ but has no `## Callers` section (link, "
+                         "production caller file:line, island or not)")
+        elif not re.search(r"[\w/.-]+\.rs:\d+", callers_m.group(1)):
+            findings.add('FAIL', 'CALLERS_SECTION',
+                         "`## Callers` cites no file:line - write it from a traced "
+                         "call chain, not from prose")
+
     return findings
 
 

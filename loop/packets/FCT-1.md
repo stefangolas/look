@@ -59,6 +59,18 @@ For a boolean node with operands a, b (folds apply it left to right):
 - A placement (BO-063) transforms the result's facts as it does now.
 - Group and fillet nodes are unchanged.
 
+## Callers (traced 2026-11-02 at b0e30c98)
+
+- **Link:** `facts` (the row check's bbox and solid_count).
+- **Production chain:** `realize::realize_tree`
+  (`truck123d/src/realize/mod.rs:153`) → `bd_bridge::tree_facts`
+  (`bd_bridge.rs:1764`) → `tree_facts_uncached` (`:1777`) → the counting walk
+  → `count_union_uncached` (`:2081`). The boolean arm is at `:2108`/`:2117`,
+  where today it reads only `boolean.a`. All of this is in `bd_bridge.rs`,
+  which is in this write set, so there is no island. The facts memos
+  (`facts_memo`, `count_memo`) are keyed by content, so the new fields are
+  cached the same way the old ones are.
+
 ## Formal model
 
 - **Lemma (union bbox).** bbox(A ∪ B) = bbox(A) ⊔ bbox(B), componentwise.

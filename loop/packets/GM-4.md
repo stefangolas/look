@@ -174,6 +174,18 @@ mirror image lands in a different bin).
 overlap but which has no arc, list it as a candidate closed intersection
 loop. This is a count, not a verdict.
 
+## Callers (traced 2026-11-02 at b0e30c98)
+
+- **Link:** none completed. GM-4 is an instrument: it observes R2-contact,
+  R3-split, R4-classify and R6-assemble on the real mono cut and changes no
+  link's level.
+- **Production caller:** none, by design. The new
+  `realize::gm4_cover_dump(tree)` sits next to `realize::gm3b_measure`
+  (`truck123d/src/realize/mod.rs:287`), whose only caller is a test
+  (`truck123d/tests/gm3b_edge_surface_images.rs:53`). The only caller of
+  `gm4_cover_dump` is `truck123d/tests/gm4_cover_dump.rs`, which is in this
+  write set. It is an island on purpose: no production path may call it.
+
 ## Formal model
 
 - **Hypotheses, bound to measurements:**

@@ -148,6 +148,20 @@ into verify at merge.
    deterministic. The test asserts that the committed `registry.json`
    equals a fresh emit (staleness = test failure).
 
+## Callers (traced 2026-11-02 at b0e30c98)
+
+- **Link:** completes no new link. It makes R2-contact through R6-assemble
+  individually observable (one `stage(Stage::Rk, …)` each).
+- **Production chain:** `python.rs:225` → `realize::realize_tree`
+  (`truck123d/src/realize/mod.rs:93`) → `realize_csg` (`mod.rs:299`) →
+  `realize_csg_uncached` (`mod.rs:309`), which today wraps
+  `realize_nary_from_contacts` in a single `stage(Stage::R2, …)`. The step-2
+  split happens inside `realize_csg_uncached`, which is in this write set, so
+  there is no island.
+- `repscan` and `map_static.py` are harness tools. Their caller is the
+  `rep1_map_and_registry.rs` test (in this write set), and `verify.py` once the
+  orchestrator wires them in at merge.
+
 ## Formal model
 
 - **Map soundness (static).** If every map link resolves and is called, and
