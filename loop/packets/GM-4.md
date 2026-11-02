@@ -107,6 +107,31 @@ deterministic: byte-identical over 2 fresh processes. Schema
     its image face and residual.
   A field the code cannot produce is `null` with a reason string; never
   omit it.
+- **Identity-path audit (added 2026-11-02 from an external code review,
+  verified against the source).** The float cover passes identity through
+  four different equality notions: incidence; model distance ≤ tau_in
+  (`seed_identities`); uv distance ≤ POINT_TOL (`find_dcel_vertex`); exact
+  bits (`canonical_cell_identity`). Each step can fail silently. Dump, per
+  face, the counts and the member lists:
+  - `seed_groups[]`: `{root, members, max_member_to_root, diameter}` in
+    model units. Union-find is transitive, so a chain of tau_in unions can
+    move a member farther than tau_in when it takes the root's model point
+    (float_cover.rs ~1890).
+  - `identity_drops[]`: arc vertices whose `find_dcel_vertex` found no
+    vertex in `canonical_vertices` (float_cover.rs ~2265), so their shared
+    identity was discarded with no counter.
+  - `identity_conflicts[]`: DCEL vertices that two different identities
+    matched, where `or_insert` kept the first one without comparing them.
+  - `fallback_hits`: cell vertices reaching each branch of
+    `canonical_cell_identity`: authored, canonical, `local(vertex)`
+    (line ~2323), `local(position)` (line ~2326).
+  - `local_id_collisions[]`: the same `local_vertex_identity` value given to
+    two coordinates more than tau_in apart on one face. Lines 2323 and 2326
+    feed a DCEL vertex index and a cell position into the SAME
+    `(leaf, face, n)` slot, so position p and DCEL vertex p collide (a
+    candidate wrong weld at R6).
+  These go in `identity_audit` in the dump, and M1's table gains a column
+  per audit count for each slit/non-slit end.
 
 ## Part B — the measurements (Python, `loop/geomap/gm4/*.py`)
 
@@ -217,6 +242,9 @@ loop. This is a count, not a verdict.
 | M1 "none" | the dumped fields do not explain the slit | report; the dump lacks a variable; name candidates |
 | M3 bin B non-empty outside the conflict | **silent propagation errors exist** | STOP-level report to the orchestrator before any R4 work |
 | M3 bin C non-empty | the leaves disagree with OCC (cap holes?) | report faces; check against R1d edges |
+| `local_id_collisions` non-empty | two distinct points share one identity; R6 can weld them | report each with its fragments; it belongs in the edge-curve design's scope as a defect, not a measurement |
+| `identity_drops` > 0 at exactly the slit ends | the silent drop in `canonical_vertices` is the slit mechanism (refines Q1/Q2) | edge-curve design: identity comes from the edge object, not a uv search |
+| `max_member_to_root` > tau_in for some group | a transitive chain moved a seed past tolerance | report the group; the seed partition needs a diameter bound |
 | M5 W2 fails beyond the slit ends | R6 will fail even after R4 passes | include in the edge-curve design's scope |
 | all hypotheses hold, conclusion fails (the rule is found, but a fix built on it does not remove the slits) | implementation bug in the dump or the hypothesis chain | report the failing link |
 | a value outside every enumerated bin | the map is incomplete | STOP; report |
