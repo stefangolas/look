@@ -1,13 +1,13 @@
 # WORK PACKET FCT-1 — a boolean's facts describe its result, not its base operand (bbox, solid_count), with grades where they are bounds
 
-Status: **BLOCKED until GM-4 lands** (one code packet at a time). Authored
+Status: **BLOCKED until REP-1 lands** (one code packet at a time). Authored
 2026-11-01; owner: "Yeah do it" to the recommendation "match OCC".
 
 ```yaml
 id: FCT-1
 class: design
 crates: [truck123d]
-needs: [GM-4]
+needs: [REP-1]
 links: [facts]
 target_level: 3
 write_allow:
