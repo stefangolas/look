@@ -1025,7 +1025,7 @@ REALIZE_SCOPE_BOOL = [
     'vendor/truck/truck-shapeops/src/boolean/nassemble.rs',
     'vendor/truck/truck-shapeops/src/boolean/checks.rs',
 ]
-G9_SCOPE = REALIZE_SCOPE_FILES + ['truck123d/src/bd_bridge.rs'] + REALIZE_SCOPE_BOOL
+G9_SCOPE = REALIZE_SCOPE_FILES + ['truck123d/src/bd_bridge.rs', 'truck123d/src/bd_bridge/facts.rs'] + REALIZE_SCOPE_BOOL
 G9_NEW_FILE_CAP = 1500
 # G6 declines the wildcard lint in the same realize/csg/observe/nary modules
 # that carry `#![deny(clippy::wildcard_enum_match_arm)]`.

@@ -1,6 +1,6 @@
 # WORK PACKET GM-4 — the cover dump (export once, measure by script) + M1 slit discriminator, M3 label oracle, M5 weld conditions
 
-Status: **BLOCKED until FV-1 lands** (one code packet at a time). Authored
+Status: **READY** (FV-1 merged 77d6c3ab). Authored
 2026-11-01; owner approved M1+M3+M5 ("yeha") and asked for shorter
 measurement cycles. Base: integration/kernel-bg after FV-1.
 

@@ -1,6 +1,6 @@
 # WORK PACKET FCT-1 — a boolean's facts describe its result, not its base operand (bbox, solid_count), with grades where they are bounds
 
-Status: **BLOCKED until FV-1 lands** (shares `bd_bridge.rs` with FV-1; runs in parallel with GM-4, write sets disjoint). Authored
+Status: **READY** (FV-1 merged 77d6c3ab; runs in parallel with GM-4, write sets disjoint). Authored
 2026-11-01; owner: "Yeah do it" to the recommendation "match OCC".
 
 ```yaml
@@ -12,6 +12,7 @@ links: [facts]
 target_level: 3
 write_allow:
   - truck123d/src/bd_bridge.rs
+  - truck123d/src/bd_bridge/facts.rs
   - truck123d/tests/fct1_result_facts.rs
 budget: {turns: 60, ctx_tokens: 250000}
 ```
@@ -22,6 +23,32 @@ GATE-2 reads them), rustfmt changed files, RESULT.json at the worktree root (not
 your work. **Never update a pinned expectation to pass**: list every test
 whose expectation encodes the base-operand rule (below) for the
 orchestrator, with old and new values and why.
+
+## Step 0 — split the facts code out of `bd_bridge.rs` (owner-approved 2026-11-02)
+
+`bd_bridge.rs` is over its G9 ratchet (limit 10307; 10621 after FV-1, whose
+13 lines the owner landed as debt payable here). The ratchet rule is
+"never raise it: shrink or split", so FIRST, before any behaviour change and
+in its own commit:
+
+- Move the facts walk into a new child module
+  `truck123d/src/bd_bridge/facts.rs`, mounted inside `bd_bridge.rs` with
+  `#[path = "bd_bridge/facts.rs"] mod facts;` (the existing pattern, see
+  `telemetry.rs` / `spline_math.rs`, so every `#[path] mod bd_bridge;` test
+  harness still resolves). Move `tree_facts` through `count_union_uncached`
+  and the private helpers only they use (at 77d6c3ab, roughly
+  `bd_bridge.rs:1759-2146`). Re-export what callers name
+  (`pub use facts::tree_facts;` and anything else `cargo check` asks for)
+  so no caller outside `bd_bridge.rs` changes.
+- The move is **byte-for-byte behaviour-neutral**: no edits inside moved
+  bodies except paths (`super::`). Measure: the facts of every row in
+  `corpus/ttc/reference/` before and after step 0 are identical (this is
+  also FCT-1's L0 table).
+- All NEW FCT-1 code goes in `facts.rs`, not `bd_bridge.rs`.
+- **Hard limits** (G9, checked by verify): `bd_bridge.rs` at your final
+  commit ≤ **10307** lines; `facts.rs` ≤ 1500 lines. If either would be
+  exceeded, move more self-contained code into `facts.rs` (still
+  behaviour-neutral) and say what in RESULT.json.
 
 ## Why
 
@@ -128,6 +155,6 @@ If a count differs, STOP: `ANCHOR_MISMATCH`.
 
 ## Done-when
 
-L0–L3 recorded; L1 passes (the first failed on base first); `cargo check -p
+Step 0 is its own commit and behaviour-neutral (L0 table identical before and after it); `bd_bridge.rs` ≤ 10307 and `facts.rs` ≤ 1500 lines; L0–L3 recorded; L1 passes (the first failed on base first); `cargo check -p
 truck123d --all-targets` passes; rustfmt clean; RESULT.json with the L3
 list; work committed.
