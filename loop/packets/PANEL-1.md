@@ -1,13 +1,13 @@
 # WORK PACKET PANEL-1 — the geometry health panel: classes A–J binned per row, plus the risk-site margin ranking
 
-Status: **BLOCKED until GM-2 and CI-1 land** (Python only; reads their
+Status: **BLOCKED until GM-2B and CI-1 land** (Python only; reads their
 outputs). Authored 2026-11-02. Spec: `loop/GEOMETRY_PANEL.md`.
 
 ```yaml
 id: PANEL-1
 class: measurement
 crates: [truck123d]
-needs: [GM-2, CI-1]
+needs: [GM-2B, CI-1]
 links: [R1-leaf, R2-contact, R3-split, R4-classify, R6-assemble]
 target_level: 2
 write_allow:
