@@ -400,7 +400,20 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
    - **REP-2** written and BLOCKED on REP-1: data-flow rules, recovered-
      identity census = the EC-1 metric.
    - Plan of record: `loop/LINT_PLAN.md`.
-   - Then: hardening (only the sites M4 names) → EC-1 → G-3D → G-7.
+   - Then: GM-2 (every-row layered dump on GM-4's exporter, on GM-4's merge)
+     → REP-1 → REP-2 → hardening (only the sites M4 names) → EC-1 → G-3D
+     → G-7.
+   - **Booked after GM-2 (decided 2026-11-02):**
+     - **Verify V11 geometry diff:** for packets touching the boolean
+       scope, re-dump the scoreboard rows at HEAD, compare with the base
+       dump, and attach the report to VERDICT. Cached by source key like
+       the V5 baselines. Informational first; it gates only packets that
+       claim a geometric outcome.
+     - **Generated scoreboard** from the latest dumps.
+     - **Dev-mode flight recorder:** on a refusal, keep the cheap layers
+       (input, contact, split, R4 graph, identity counters); the
+       expensive oracles run only on demand.
+     - **Never in production `look` runs.**
    - Slot 10 is held by the stray cargoq client pid 35844 (owner kill only).
    - The owner wants work launched without asking (memory
      launch-without-asking); background reaping is off via user settings.
