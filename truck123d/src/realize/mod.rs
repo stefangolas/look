@@ -27,7 +27,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
-    stage_run, Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation,
+    Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
 };
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
@@ -292,6 +292,21 @@ pub fn gm3b_measure(tree: &TreeNode) -> Result<String, String> {
         collect_uninterned(&csg, &node).map_err(|refusal| format!("{refusal:?}"))?;
     let (leaves, _f) = intern_leaves(raw_leaves.clone(), f);
     truck_shapeops::boolean::geomap::gm3b_measure(&leaves, &raw_leaves)
+}
+
+/// GM-4: the read-only cover dump of one row.
+///
+/// This is the same R0/R1 collection chain [`gm3b_measure`] uses. It is an
+/// island on purpose: no production path calls it.
+#[doc(hidden)]
+pub fn gm4_cover_dump(tree: &TreeNode) -> Result<String, String> {
+    let node = node_of_tree();
+    let csg = csg::normalize_tree(tree)
+        .map_err(|not_built| format!("R0 refused: {}", not_built.link()))?;
+    let (raw_leaves, f) =
+        collect_uninterned(&csg, &node).map_err(|refusal| format!("{refusal:?}"))?;
+    let (leaves, _f) = intern_leaves(raw_leaves.clone(), f);
+    truck_shapeops::boolean::geomap::gm4_cover_dump(&leaves, &raw_leaves)
 }
 
 /// The ONE composed entry (map: `realize_csg`). Chains R1..R8 over a
