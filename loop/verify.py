@@ -145,6 +145,41 @@ DEFAULT_TEST_ARGS = ['--lib', '--tests']
 # cache identity, so a debug-era baseline is never compared with a quick run.
 TEST_PROFILE = ['--profile', 'quick']
 
+# Known hangs (2026-11-01). libtest has no per-test timeout, and these tests
+# hang (nextest TIMEOUT) on the base itself (loop/triage/known_hangs.txt, from
+# the 2026-10-31 base triage). One of them held the FV-1 V5 run for 2.5 h, so
+# no truck123d packet could finish V5. They give NO verdict at base, so no
+# comparison is possible for them; skipping them in the baseline AND the
+# packet run loses nothing measurable, and every skipped name is reported in
+# the gate detail. A NEW hang in a packet still trips VERIFY_STEP_TIMEOUT_S.
+# Matching is exact (libtest applies --exact to --skip), never substring.
+# Removing a name requires the test to finish at base. Replacing V5 with
+# nextest and a per-test timeout is booked (STATE).
+
+def known_hang_names():
+    path = Path(__file__).resolve().parent / 'triage' / 'known_hangs.txt'
+    if not path.is_file():
+        return []
+    return sorted({l.strip() for l in path.read_text(encoding='utf-8').splitlines()
+                   if l.strip() and not l.startswith('#')})
+
+
+def skip_hang_args():
+    """libtest args after `--`: exact-match skips for every known hang."""
+    names = known_hang_names()
+    if not names:
+        return []
+    out = ['--exact']
+    for n in names:
+        out += ['--skip', n]
+    return out
+
+
+def known_hangs_tag():
+    import hashlib
+    names = known_hang_names()
+    return 'nohang' if not names else 'skip' + hashlib.sha1('\n'.join(names).encode()).hexdigest()[:8]
+
 # Measurement fast path (owner decision 2026-11-01: "yes" to skipping the
 # full suite for measurement-only packets). A `class: measurement` packet
 # whose diff provably cannot change production behaviour runs only a compile
@@ -426,7 +461,7 @@ def query_base_tests(base_sha, groups, out_file, wide_args):
 
 
 def baseline_cache_path(base_sha, crate_names, test_args=None):
-    key = base_sha[:12] + '__' + '-'.join(sorted(crate_names)) + '__' + TEST_PROFILE[-1]
+    key = base_sha[:12] + '__' + '-'.join(sorted(crate_names)) + '__' + TEST_PROFILE[-1] + '__' + (known_hangs_tag() if not test_args else 'geom')
     # The target selection is part of the cache identity: V5 and V9 both key on
     # the same base and would otherwise share a file while measuring different
     # test sets, so one would silently serve the other's answer.
@@ -540,7 +575,8 @@ def compute_baseline(base_sha, crate_names, out_file, test_args=None):
         env['CARGO_INCREMENTAL'] = '0'
         env['CARGO_TARGET_DIR'] = str(target_path)
         test_res = subprocess.run(
-            ['cargo', 'test', *TEST_PROFILE, *p_args, *(test_args or DEFAULT_TEST_ARGS), '--no-fail-fast'],
+            ['cargo', 'test', *TEST_PROFILE, *p_args, *(test_args or DEFAULT_TEST_ARGS), '--no-fail-fast',
+             *(['--', *skip_hang_args()] if skip_hang_args() and not test_args else [])],
             cwd=str(wt_path), capture_output=True, text=True,
             encoding='utf-8', errors='replace', env=env
         )
@@ -1697,7 +1733,8 @@ def main():
 
         v.write_out_section('V5 tests: cargo test -p --lib --tests --no-fail-fast')
         len_before = v.out_file.stat().st_size
-        v.invoke_native(['cargo', 'test', *TEST_PROFILE, *p_args, '--lib', '--tests', '--no-fail-fast'], v.wt)
+        v.invoke_native(['cargo', 'test', *TEST_PROFILE, *p_args, '--lib', '--tests', '--no-fail-fast',
+                        *(['--', *skip_hang_args()] if skip_hang_args() else [])], v.wt)
         chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
         compile_error = has_compile_error(chunk)
@@ -1760,6 +1797,10 @@ def main():
                 v.failed_early = True
             else:
                 detail = f"no regressions vs baseline at {base[:7]}"
+                if known_hang_names():
+                    detail += (f"; {len(known_hang_names())} known hang(s) not run in base or packet "
+                               "(no verdict at base; loop/triage/known_hangs.txt): "
+                               + ", ".join(known_hang_names()))
                 if still_failing:
                     detail += (f"; {len(still_failing)} baseline failure(s) ignored (failed at base too): "
                                + ', '.join(still_failing[:8]))
@@ -1950,7 +1991,8 @@ def main():
                 d_args += ['-p', c]
             v.write_out_section('V8 no-regression: downstream crates ' + ', '.join(downstream))
             len_before = v.out_file.stat().st_size
-            v.invoke_native(['cargo', 'test', *TEST_PROFILE, *d_args, '--lib', '--tests', '--no-fail-fast'], v.wt)
+            v.invoke_native(['cargo', 'test', *TEST_PROFILE, *d_args, '--lib', '--tests', '--no-fail-fast',
+                            *(['--', *skip_hang_args()] if skip_hang_args() else [])], v.wt)
             chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
             if has_compile_error(chunk):

@@ -459,6 +459,13 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## PARKED / BOOKED
 
+- **Booked 2026-11-01:** replace verify's `cargo test` gates (V5/V8 and the
+  baseline) with nextest plus a per-test timeout, so a NEW hang is one
+  TIMEOUT line rather than a 3 h step timeout. Interim (live): exact-match
+  `--skip` of `loop/triage/known_hangs.txt` (13 names, hang at base) in
+  baseline, V5 and V8, named in the V5 detail and part of the baseline
+  cache key.
+
 - **Booked 2026-11-01 (owner: registry + map only for now).** MET-1
   (metamorphic laws: inclusion-exclusion, operand-order and mirror
   invariance, two-process determinism), ATL-1 (an atlas-cell generator and
