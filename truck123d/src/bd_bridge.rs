@@ -960,8 +960,15 @@ impl InterMemberEvidence {
 /// The measured facts of a submitted construction tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Facts {
-    /// The solid count (every part anywhere in the tree).
+    /// The result's solid count (FCT-1): a part is one solid; a group is every
+    /// part in the group; a union is the number of connected components of the
+    /// result; a difference/intersection is the realized result's count when
+    /// available, else the upper end of the `[1, count(a) + count(b)]` bracket.
+    /// `solid_count_grade` names how certain this value is.
     pub solid_count: u64,
+    /// The grade of `solid_count` (FCT-1): `exact`, `lower_bound` (the true
+    /// count is at least the recorded value) or `bracket`.
+    pub solid_count_grade: SolidCountGrade,
     /// The volume of the measured top node: a group's volume is the interval
     /// sum over ALL of its descendant parts (nested groups expand recursively,
     /// so a nested group contributes its own descendants' sum, never zero); a
@@ -977,8 +984,13 @@ pub struct Facts {
     /// contributes the degenerate zero `[0, 0]`). `volume` is this bracket's
     /// midpoint.
     pub volume_bracket: [f64; 2],
-    /// The axis-aligned bounding box of every part in the tree, `[min, max]`.
+    /// The result's axis-aligned bounding box, `[min, max]` (FCT-1): a union is
+    /// the componentwise union of its operands' boxes (exact), a difference is
+    /// the base's box (an outer bound), and an intersection is the componentwise
+    /// box intersection (an outer bound). `bbox_grade` names how certain it is.
     pub bbox: [[f64; 3]; 2],
+    /// The grade of `bbox` (FCT-1): `exact` or `outer_bound`.
+    pub bbox_grade: BboxGrade,
     /// The measured seam mismatch of a single-loft tree, when the top node is
     /// one closed halo loft row: the exact aligned-meeting-edge identity
     /// (`A0 W1 - A1 W0 == 0`) holds when this is `0.0`. `None` when the tree is
@@ -6215,9 +6227,11 @@ pub fn bd_facts(py: Python<'_>, tree_json: &str) -> PyResult<String> {
         Ok(facts) => {
             let mut value = serde_json::json!({
                 "solid_count": facts.solid_count,
+                "solid_count_grade": facts.solid_count_grade.as_str(),
                 "volume": facts.volume,
                 "volume_bracket": facts.volume_bracket,
                 "bbox": facts.bbox,
+                "bbox_grade": facts.bbox_grade.as_str(),
             });
             if let Some(label) = &facts.label {
                 value["label"] = serde_json::json!(label);

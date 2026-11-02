@@ -24,18 +24,123 @@ pub(crate) fn facts_memo() -> &'static Mutex<HashMap<ContentKey, Facts>> {
     MEMO.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// How certain the measured `bbox` is (FCT-1). A boolean result's bbox is
+/// `exact` only where the rule proves the box is the result's own (a union's
+/// componentwise box union); a difference/intersection carries `outer_bound`
+/// because the true result is contained in it. A placement preserves the
+/// grade.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BboxGrade {
+    /// The recorded box is the result's exact axis-aligned bound.
+    Exact,
+    /// The recorded box contains the result's true bound.
+    OuterBound,
+}
+
+/// How certain the measured `solid_count` is (FCT-1). Never report a bound as
+/// exact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolidCountGrade {
+    /// The recorded count is the result's exact connected-component count.
+    Exact,
+    /// The true count is at least the recorded count (an uncertified overlap
+    /// edge may still separate).
+    LowerBound,
+    /// The recorded count is bounded: `[1, count(a) + count(b) + ...]`; the
+    /// true count lies in that bracket.
+    Bracket,
+}
+
+impl BboxGrade {
+    /// The serialized state name the facts row carries.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            BboxGrade::Exact => "exact",
+            BboxGrade::OuterBound => "outer_bound",
+        }
+    }
+
+    /// The weaker (more conservative) of two grades.
+    fn meet(self, other: BboxGrade) -> BboxGrade {
+        match (self, other) {
+            (BboxGrade::Exact, BboxGrade::Exact) => BboxGrade::Exact,
+            _ => BboxGrade::OuterBound,
+        }
+    }
+}
+
+impl SolidCountGrade {
+    /// The serialized state name the facts row carries.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            SolidCountGrade::Exact => "exact",
+            SolidCountGrade::LowerBound => "lower_bound",
+            SolidCountGrade::Bracket => "bracket",
+        }
+    }
+
+    /// The weaker (more conservative) of two grades: a bracket dominates a
+    /// lower bound, which dominates an exact count.
+    fn meet(self, other: SolidCountGrade) -> SolidCountGrade {
+        use SolidCountGrade::{Bracket, Exact, LowerBound};
+        match (self, other) {
+            (Exact, Exact) => Exact,
+            (Bracket, _) | (_, Bracket) => Bracket,
+            (LowerBound, _) | (_, LowerBound) => LowerBound,
+        }
+    }
+}
+
 /// The process-wide memo of one node's composable solid count and world bbox
 /// contribution (judgement 3). Parts, groups and the fillet/boolean base
 /// recursion record no diagnostics here, so the contribution is exactly
 /// composable (`count` is integer addition, `min`/`max` are associative).
 #[derive(Clone, Copy)]
 pub(crate) struct CountUnion {
-    /// The subtree's part count.
+    /// The subtree's measured solid count (see `solid_count_grade`).
     count: u64,
     /// The subtree's world bbox minimum.
     min: [f64; 3],
     /// The subtree's world bbox maximum.
     max: [f64; 3],
+    /// The grade of the measured bbox.
+    bbox_grade: BboxGrade,
+    /// The grade of the measured solid count.
+    solid_count_grade: SolidCountGrade,
+}
+
+impl CountUnion {
+    /// The empty composable contribution (an empty group).
+    fn empty() -> Self {
+        CountUnion {
+            count: 0,
+            min: [f64::INFINITY; 3],
+            max: [f64::NEG_INFINITY; 3],
+            bbox_grade: BboxGrade::Exact,
+            solid_count_grade: SolidCountGrade::Exact,
+        }
+    }
+
+    /// Composes one independent contribution (a group member or a union
+    /// operand): counts add, boxes union, and the grades take the weaker.
+    fn accumulate(&mut self, other: CountUnion) {
+        self.count = self.count.saturating_add(other.count);
+        for axis in 0..3 {
+            self.min[axis] = self.min[axis].min(other.min[axis]);
+            self.max[axis] = self.max[axis].max(other.max[axis]);
+        }
+        self.bbox_grade = self.bbox_grade.meet(other.bbox_grade);
+        self.solid_count_grade = self.solid_count_grade.meet(other.solid_count_grade);
+    }
+
+    /// Applies a rigid placement to the recorded box (BO-063): the placement
+    /// transforms the result's facts exactly as it did before FCT-1.
+    fn place(mut self, placement: &Placement) -> Self {
+        [self.min, self.max] = placement.transform_bbox([self.min, self.max]);
+        self
+    }
 }
 
 pub(crate) fn count_memo() -> &'static Mutex<HashMap<ContentKey, CountUnion>> {
@@ -62,13 +167,10 @@ pub fn tree_facts(root: &TreeNode) -> Result<Facts, Refusal> {
 }
 
 pub(crate) fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
-    let mut count = 0u64;
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
     let bbox_started = std::time::Instant::now();
-    count_and_union(root, &mut count, &mut min, &mut max)?;
+    let measured = count_union_of(root)?;
     add_phase(&PHASE_BBOX_NS, bbox_started);
-    if count == 0 || !min[0].is_finite() {
+    if measured.count == 0 || !measured.min[0].is_finite() {
         return Err(Refusal::Empty);
     }
     // BO-061 D1: the generation path NEVER invokes the certified membership
@@ -99,10 +201,12 @@ pub(crate) fn tree_facts_uncached(root: &TreeNode) -> Result<Facts, Refusal> {
     // same way (a memo hit returns them bit-for-bit).
     let hierarchy = hierarchy_stats();
     Ok(Facts {
-        solid_count: count,
+        solid_count: measured.count,
+        solid_count_grade: measured.solid_count_grade,
         volume,
         volume_bracket: [volume_lo, volume_hi],
-        bbox: [min, max],
+        bbox: [measured.min, measured.max],
+        bbox_grade: measured.bbox_grade,
         seam_mismatch,
         boolean_events,
         blend,
@@ -243,10 +347,7 @@ pub(crate) fn top_metadata(
 /// group child recurses so its row carries its own descendant aggregate and
 /// its own `rows` sub-list; every other child carries no sub-list.
 pub(crate) fn child_row_facts(node: &TreeNode) -> Result<RowFacts, Refusal> {
-    let mut count = 0u64;
-    let mut min = [f64::INFINITY; 3];
-    let mut max = [f64::NEG_INFINITY; 3];
-    count_and_union(node, &mut count, &mut min, &mut max)?;
+    let measured = count_union_of(node)?;
     // BO-061 D1: a row's volume fact is the same arithmetic bracket as the
     // aggregate path; the certified funnel is never invoked on the facts path.
     let [row_lo, row_hi] = facts_volume_bracket(node)?;
@@ -270,9 +371,9 @@ pub(crate) fn child_row_facts(node: &TreeNode) -> Result<RowFacts, Refusal> {
     };
     Ok(RowFacts {
         label,
-        solid_count: count,
+        solid_count: measured.count,
         volume,
-        bbox: [min, max],
+        bbox: [measured.min, measured.max],
         rows,
         inter_member_evidence: inter_member_evidence(node),
     })
@@ -322,26 +423,6 @@ pub(crate) fn top_seam_mismatch(root: &TreeNode) -> Result<Option<f64>, Refusal>
     }
 }
 
-/// Recursively counts every part and unions every part's world bbox. The
-/// per-subtree contribution is memoized (judgement 3): a content-identical
-/// subtree composes from its cached `(count, bbox)` contribution instead of
-/// being re-walked. `count`/`min`/`max` composition is exact, so the aggregate
-/// is bit-identical to the uncached recursion.
-pub(crate) fn count_and_union(
-    node: &TreeNode,
-    count: &mut u64,
-    min: &mut [f64; 3],
-    max: &mut [f64; 3],
-) -> Result<(), Refusal> {
-    let contribution = count_union_of(node)?;
-    *count = count.saturating_add(contribution.count);
-    for axis in 0..3 {
-        min[axis] = min[axis].min(contribution.min[axis]);
-        max[axis] = max[axis].max(contribution.max[axis]);
-    }
-    Ok(())
-}
-
 /// The memoized composable `(count, bbox)` contribution of one subtree.
 pub(crate) fn count_union_of(node: &TreeNode) -> Result<CountUnion, Refusal> {
     let key = content_key(node);
@@ -351,12 +432,7 @@ pub(crate) fn count_union_of(node: &TreeNode) -> Result<CountUnion, Refusal> {
         COUNT_CACHE_HITS.with(|cell| cell.set(cell.get().saturating_add(1)));
         return Ok(cached);
     }
-    let mut contribution = CountUnion {
-        count: 0,
-        min: [f64::INFINITY; 3],
-        max: [f64::NEG_INFINITY; 3],
-    };
-    count_union_uncached(node, &mut contribution)?;
+    let contribution = count_union_uncached(node)?;
     if let Some(key) = key {
         lock_memo(count_memo()).insert(key, contribution);
     }
@@ -365,64 +441,211 @@ pub(crate) fn count_union_of(node: &TreeNode) -> Result<CountUnion, Refusal> {
 
 /// The uncached `(count, bbox)` recursion of one subtree; group children go
 /// back through the memoized entry so a shared subtree is walked once.
-pub(crate) fn count_union_uncached(node: &TreeNode, out: &mut CountUnion) -> Result<(), Refusal> {
+pub(crate) fn count_union_uncached(node: &TreeNode) -> Result<CountUnion, Refusal> {
     match node {
         TreeNode::Part { part } => {
-            out.count = out.count.saturating_add(1);
             let bbox = part_world_bbox(part)?;
-            for axis in 0..3 {
-                out.min[axis] = out.min[axis].min(bbox[0][axis]);
-                out.max[axis] = out.max[axis].max(bbox[1][axis]);
-            }
-            Ok(())
+            Ok(CountUnion {
+                count: 1,
+                min: bbox[0],
+                max: bbox[1],
+                bbox_grade: BboxGrade::Exact,
+                solid_count_grade: SolidCountGrade::Exact,
+            })
         }
-        // A routed boolean row's measured geometry is its base operand; the
-        // dispatch validates the pair (a refused pair propagates its typed
-        // envelope case) and the routed event is collected separately.
+        // FCT-1: a boolean row's measured geometry is the RESULT, not its base
+        // operand. The dispatch still validates the pair (a refused pair
+        // propagates its typed envelope case) and the routed event is collected
+        // separately.
         TreeNode::Boolean { boolean, placement } => {
             dispatch_boolean(boolean)?;
-            // BO-063: a placed boolean measures its base operand and transforms
-            // the measured contribution with the placement (facts transform with
-            // the placement -- the Part precedent). An unplaced row keeps the
-            // landed direct recursion byte-for-byte.
-            match placement {
-                Some(placement) => {
-                    let mut sub = CountUnion {
-                        count: 0,
-                        min: [f64::INFINITY; 3],
-                        max: [f64::NEG_INFINITY; 3],
-                    };
-                    count_union_uncached(&boolean.a, &mut sub)?;
-                    let bbox = placement.transform_bbox([sub.min, sub.max]);
-                    out.count = out.count.saturating_add(sub.count);
-                    for axis in 0..3 {
-                        out.min[axis] = out.min[axis].min(bbox[0][axis]);
-                        out.max[axis] = out.max[axis].max(bbox[1][axis]);
-                    }
-                    Ok(())
-                }
-                None => count_union_uncached(&boolean.a, out),
-            }
+            let measured = match boolean.mode {
+                crate::facade::ModeValue::Add => union_contribution(boolean)?,
+                crate::facade::ModeValue::Subtract => difference_contribution(boolean)?,
+                crate::facade::ModeValue::Intersect => intersection_contribution(boolean)?,
+            };
+            // BO-063: a placed boolean transforms the measured contribution with
+            // the placement (facts transform with the placement -- the Part
+            // precedent). An unplaced row keeps the measured geometry unchanged.
+            Ok(match placement {
+                Some(placement) => measured.place(placement),
+                None => measured,
+            })
         }
         // A fillet row's measured geometry is its base operand; the blend
         // certificate is validated here (so a nested fillet is certified too)
         // and measured separately by `top_blend` for a fillet top node.
         TreeNode::Fillet { fillet } => {
             fillet_blend(fillet)?;
-            count_union_uncached(&fillet.base, out)
+            count_union_of(&fillet.base)
         }
         TreeNode::Group { group, .. } => {
+            let mut total = CountUnion::empty();
             for child in group {
-                let child = count_union_of(child)?;
-                out.count = out.count.saturating_add(child.count);
-                for axis in 0..3 {
-                    out.min[axis] = out.min[axis].min(child.min[axis]);
-                    out.max[axis] = out.max[axis].max(child.max[axis]);
-                }
+                total.accumulate(count_union_of(child)?);
             }
-            Ok(())
+            Ok(total)
         }
         // A skip marker carries no geometry to count or bound.
         TreeNode::SkipMarker { .. } => Err(skip_marker_refusal()),
     }
+}
+
+/// FCT-1 union facts: the componentwise operand-box union (exact) and the
+/// result's connected-component count from the CT-202 interaction graph,
+/// refined by the fold's certified positive-volume overlap.
+///
+/// Hull-disjoint components are certified separate by the graph (an absent
+/// edge is a disjointness proof). An edge whose operands are both unrotated box
+/// carriers is certified to overlap with positive volume exactly when their
+/// world boxes intersect with positive extent; every other edge stays
+/// uncertified, so the reported component count is a `lower_bound`.
+fn union_contribution(boolean: &BooleanNode) -> Result<CountUnion, Refusal> {
+    // Flatten the same-mode fold so the graph sees the recorded operands rather
+    // than one nested union per binary cell.
+    let mut operands: Vec<&TreeNode> = Vec::new();
+    fold_collect_union(&boolean.a, &mut operands);
+    fold_collect_union(&boolean.b, &mut operands);
+    let mut contributions = Vec::with_capacity(operands.len());
+    for operand in &operands {
+        contributions.push(count_union_of(operand)?);
+    }
+    let mut total = CountUnion::empty();
+    for contribution in &contributions {
+        total.accumulate(*contribution);
+    }
+    if contributions.is_empty() {
+        return Ok(total);
+    }
+    let hulls: Vec<atlas_graph::HullBox> = contributions
+        .iter()
+        .map(|c| atlas_graph::HullBox::new(c.min, c.max))
+        .collect();
+    let graph = atlas_graph::InteractionGraph::build(&hulls);
+    let atomic = contributions
+        .iter()
+        .all(|c| c.count == 1 && c.solid_count_grade == SolidCountGrade::Exact);
+    if atomic {
+        let components = graph.components().len() as u64;
+        let certified = graph.edges().iter().all(|&(i, j)| {
+            certified_positive_overlap(
+                operands[i],
+                operands[j],
+                &contributions[i],
+                &contributions[j],
+            )
+        });
+        total.count = components;
+        total.solid_count_grade = if certified {
+            SolidCountGrade::Exact
+        } else {
+            SolidCountGrade::LowerBound
+        };
+        // A union's bbox is exactly the componentwise union of the operand
+        // boxes; if an operand box is only an outer bound, the union is too.
+        // (The accumulate above already set that grade.)
+    } else {
+        // A non-atomic operand carries its own internal count uncertainty.
+        // Report the measured sum as the upper end of a bracket.
+        total.solid_count_grade = SolidCountGrade::Bracket;
+    }
+    Ok(total)
+}
+
+/// Collects the flat same-mode `Add` operands in recorded order (the CT-202
+/// graph's operand list). A nested `Add` fold is expanded; every other node is
+/// one operand.
+fn fold_collect_union<'a>(node: &'a TreeNode, out: &mut Vec<&'a TreeNode>) {
+    match node {
+        // A placed nested union is a transformed result, not a plain operand;
+        // keep it whole so its placement is applied by the recursion.
+        TreeNode::Boolean {
+            boolean,
+            placement: None,
+        } if boolean.mode == crate::facade::ModeValue::Add => {
+            fold_collect_union(&boolean.a, out);
+            fold_collect_union(&boolean.b, out);
+        }
+        _ => out.push(node),
+    }
+}
+
+/// Whether two operands are certified to overlap with positive volume. The
+/// certificate is deliberately narrow and sound: two unrotated, unmirrored
+/// box carriers overlap with positive volume exactly when their exact world
+/// boxes intersect with positive extent on every axis. Every other carrier is
+/// `false` (uncertified), which makes the caller report a lower bound.
+fn certified_positive_overlap(
+    a: &TreeNode,
+    b: &TreeNode,
+    ca: &CountUnion,
+    cb: &CountUnion,
+) -> bool {
+    if plain_box_part(a).is_none() || plain_box_part(b).is_none() {
+        return false;
+    }
+    (0..3).all(|axis| {
+        let lo = ca.min[axis].max(cb.min[axis]);
+        let hi = ca.max[axis].min(cb.max[axis]);
+        hi > lo
+    })
+}
+
+/// One unrotated, unmirrored box part, whose world box is exact.
+fn plain_box_part(node: &TreeNode) -> Option<&PartSpec> {
+    let TreeNode::Part { part } = node else {
+        return None;
+    };
+    if !matches!(part.solid, SolidSpec::Box { .. })
+        || part.rotation.is_some()
+        || part.mirror.is_some()
+        || part.rz != 0.0
+    {
+        return None;
+    }
+    Some(part)
+}
+
+/// FCT-1 difference facts: the base's box is an outer bound (`A - B` is a
+/// subset of `A`), and the count is the bracket `[1, count(a) + count(b)]`
+/// until a realized result supplies the exact count.
+fn difference_contribution(boolean: &BooleanNode) -> Result<CountUnion, Refusal> {
+    let base = count_union_of(&boolean.a)?;
+    let tool = count_union_of(&boolean.b)?;
+    Ok(CountUnion {
+        count: upper_count(base, tool),
+        min: base.min,
+        max: base.max,
+        bbox_grade: BboxGrade::OuterBound,
+        solid_count_grade: SolidCountGrade::Bracket,
+    })
+}
+
+/// FCT-1 intersection facts: the componentwise box intersection is an outer
+/// bound; an empty box intersection refuses typed `Empty`. The count is the
+/// same bracket as a difference.
+fn intersection_contribution(boolean: &BooleanNode) -> Result<CountUnion, Refusal> {
+    let base = count_union_of(&boolean.a)?;
+    let tool = count_union_of(&boolean.b)?;
+    let mut min = [0.0; 3];
+    let mut max = [0.0; 3];
+    for axis in 0..3 {
+        min[axis] = base.min[axis].max(tool.min[axis]);
+        max[axis] = base.max[axis].min(tool.max[axis]);
+        if min[axis] > max[axis] {
+            return Err(Refusal::Empty);
+        }
+    }
+    Ok(CountUnion {
+        count: upper_count(base, tool),
+        min,
+        max,
+        bbox_grade: BboxGrade::OuterBound,
+        solid_count_grade: SolidCountGrade::Bracket,
+    })
+}
+
+/// The upper end of a `[1, count(a) + count(b)]` solid-count bracket.
+fn upper_count(a: CountUnion, b: CountUnion) -> u64 {
+    a.count.saturating_add(b.count).max(1)
 }
