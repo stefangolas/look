@@ -68,6 +68,10 @@ for d in loop/slots/*/target; do
   rm_path "$d"
 done
 [ "$debug" = 1 ] && rm_path target/debug
+# Incremental caches in the shared verify target: verify runs with
+# CARGO_INCREMENTAL=0 and workers build into their own slot targets, so these
+# are never read (STATE trap 2026-10-31; 4.7 GB on 2026-11-02).
+for d in loop/target-shared/*/incremental; do rm_path "$d"; done
 
 [ "$dry" = 1 ] || git worktree prune
 echo "free after: $(free)"
