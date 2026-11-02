@@ -514,25 +514,36 @@ fn union_contribution(boolean: &BooleanNode) -> Result<CountUnion, Refusal> {
     for contribution in &contributions {
         total.accumulate(*contribution);
     }
-    if contributions.is_empty() {
+    // An empty group operand contributes no solid and no finite box; it is not
+    // a graph vertex (its empty box would violate HullBox's corner order).
+    let mut graph_operands = Vec::with_capacity(operands.len());
+    let mut graph_contributions = Vec::with_capacity(contributions.len());
+    for (operand, contribution) in operands.iter().zip(contributions.iter()) {
+        if contribution.count == 0 {
+            continue;
+        }
+        graph_operands.push(*operand);
+        graph_contributions.push(*contribution);
+    }
+    if graph_contributions.is_empty() {
         return Ok(total);
     }
-    let hulls: Vec<atlas_graph::HullBox> = contributions
+    let hulls: Vec<atlas_graph::HullBox> = graph_contributions
         .iter()
         .map(|c| atlas_graph::HullBox::new(c.min, c.max))
         .collect();
     let graph = atlas_graph::InteractionGraph::build(&hulls);
-    let atomic = contributions
+    let atomic = graph_contributions
         .iter()
         .all(|c| c.count == 1 && c.solid_count_grade == SolidCountGrade::Exact);
     if atomic {
         let components = graph.components().len() as u64;
         let certified = graph.edges().iter().all(|&(i, j)| {
             certified_positive_overlap(
-                operands[i],
-                operands[j],
-                &contributions[i],
-                &contributions[j],
+                graph_operands[i],
+                graph_operands[j],
+                &graph_contributions[i],
+                &graph_contributions[j],
             )
         });
         total.count = components;
