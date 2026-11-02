@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 import time
 from pathlib import Path
 
@@ -1056,49 +1057,98 @@ def rel_of(wt, p):
         return str(p)
 
 
-def gate_g4_no_erasure(v):
-    findings, checked = [], 0
-    for p in iter_scope_files(v.wt, REALIZE_SCOPE_FILES + REALIZE_SCOPE_BOOL):
-        text = p.read_text(encoding='utf-8', errors='replace')
+# Diff-scoped charging (2026-11-02). The four scope gates used to fail on any
+# violation anywhere in scope, so every truck123d packet was REJECTED for
+# findings at base that it never touched (G-8, G-3C2 and FV-1 were landed by
+# hand on that ground). Each gate now scans BOTH trees and charges the packet
+# only for what it added: a finding whose (file, line text) occurs more often
+# at HEAD than at base. Nothing is loosened -- every violation the packet
+# introduces still fails -- and the pre-existing ones are listed, not hidden.
+def scope_texts_head(v, entries):
+    for p in iter_scope_files(v.wt, entries):
+        yield rel_of(v.wt, p), p.read_text(encoding='utf-8', errors='replace').splitlines()
+
+
+def scope_texts_base(v, entries):
+    if not getattr(v, 'base', None):
+        return
+    rc, names = git(v.wt, 'ls-tree', '-r', '--name-only', v.base, '--', *entries)
+    if rc != 0:
+        return
+    for rel in names.splitlines():
+        if not rel.endswith('.rs'):
+            continue
+        rc, text = git(v.wt, 'show', f'{v.base}:{rel}')
+        if rc == 0:
+            yield rel, text.splitlines()
+
+
+def charge_new(v, scan, entries):
+    """(charged, preexisting, checked) for scan(rel, lines) -> [(lineno, key)]."""
+    head, checked = [], 0
+    for rel, lines in scope_texts_head(v, entries):
         checked += 1
-        for i, line in enumerate(text.splitlines(), 1):
-            code = line.split('//', 1)[0] if '//' in line else line
-            if _ERASURE_RE.search(code):
-                findings.append(f"{rel_of(v.wt, p)}:{i}")
-    if findings:
-        v.add_gate('G4 no-erasure', 'FAIL',
-                   "erased a Cause/Refusal (map_err(|_| / .ok()?): " + ', '.join(findings[:6]),
-                   code='ERASURE')
+        head += [(rel, n, key) for n, key in scan(rel, lines)]
+    base_counts = Counter((rel, key) for rel, lines in scope_texts_base(v, entries)
+                          for _, key in scan(rel, lines))
+    charged, pre = [], []
+    for rel, n, key in head:
+        if base_counts[(rel, key)] > 0:
+            base_counts[(rel, key)] -= 1
+            pre.append(f'{rel}:{n}')
+        else:
+            charged.append(f'{rel}:{n}')
+    return charged, pre, checked
+
+
+def report_scoped(v, name, code, what, charged, pre, checked):
+    note = ''
+    if pre:
+        note = (f'; {len(pre)} pre-existing at base, not charged ('
+                + ', '.join(pre[:3]) + (', ...' if len(pre) > 3 else '') + ')')
+    if charged:
+        v.add_gate(name, 'FAIL', f'{what}: ' + ', '.join(charged[:6]) + note, code=code)
     else:
-        v.add_gate('G4 no-erasure', 'PASS',
-                   f'no cause/refusal erasure in {checked} realize-scope file(s)')
+        v.add_gate(name, 'PASS', f'no new finding in {checked} realize-scope file(s){note}')
+
+
+def scan_erasure(rel, lines):
+    out = []
+    for i, line in enumerate(lines, 1):
+        code = line.split('//', 1)[0] if '//' in line else line
+        if _ERASURE_RE.search(code):
+            out.append((i, line.strip()))
+    return out
+
+
+def gate_g4_no_erasure(v):
+    charged, pre, checked = charge_new(v, scan_erasure, REALIZE_SCOPE_FILES + REALIZE_SCOPE_BOOL)
+    report_scoped(v, 'G4 no-erasure', 'ERASURE',
+                  'erased a Cause/Refusal (map_err(|_| / .ok()?)', charged, pre, checked)
+
+
+def scan_test_forks(rel, lines):
+    out = []
+    for i, line in enumerate(lines):
+        if line.strip() not in ('#[cfg(test)]', '#[cfg(not(test))]'):
+            continue
+        j = i + 1
+        while j < len(lines) and (lines[j].strip() == ''
+                                  or lines[j].strip().startswith('#[')):
+            j += 1
+        target = lines[j].strip() if j < len(lines) else ''
+        # A `#[cfg(test)] mod tests` helper is a test module, not a
+        # production item forked by configuration; only a cfg on a
+        # fn/struct/impl/const item is a fork.
+        if not target.startswith('mod '):
+            out.append((i + 1, line.strip() + ' ' + target[:80]))
+    return out
 
 
 def gate_g7_no_test_forks(v):
-    findings, checked = [], 0
-    for p in iter_scope_files(v.wt, G7_SCOPE):
-        lines = p.read_text(encoding='utf-8', errors='replace').splitlines()
-        checked += 1
-        for i, line in enumerate(lines):
-            if line.strip() not in ('#[cfg(test)]', '#[cfg(not(test))]'):
-                continue
-            j = i + 1
-            while j < len(lines) and (lines[j].strip() == ''
-                                      or lines[j].strip().startswith('#[')):
-                j += 1
-            target = lines[j].strip() if j < len(lines) else ''
-            # A `#[cfg(test)] mod tests` helper is a test module, not a
-            # production item forked by configuration; only a cfg on a
-            # fn/struct/impl/const item is a fork.
-            if not target.startswith('mod '):
-                findings.append(f"{rel_of(v.wt, p)}:{i + 1} on {target[:50]!r}")
-    if findings:
-        v.add_gate('G7 no-test-forks', 'FAIL',
-                   'cfg(test)/cfg(not(test)) forks a production item: ' + ', '.join(findings[:6]),
-                   code='TEST_FORK')
-    else:
-        v.add_gate('G7 no-test-forks', 'PASS',
-                   f'no production cfg(test)/cfg(not(test)) fork in {checked} realize-scope file(s)')
+    charged, pre, checked = charge_new(v, scan_test_forks, G7_SCOPE)
+    report_scoped(v, 'G7 no-test-forks', 'TEST_FORK',
+                  'cfg(test)/cfg(not(test)) forks a production item', charged, pre, checked)
 
 
 # G6 source-check fallback, for the ONE pattern the clippy lint misses.
@@ -1117,25 +1167,21 @@ _SPECIFIC_ERR_ARM = re.compile(
     r'\bErr\s*\(\s*(?:[A-Z][A-Za-z0-9_]*|(?:[A-Za-z_][A-Za-z0-9_]*::)+[A-Za-z][A-Za-z0-9_]*)')
 
 
+def scan_catch_all(rel, lines):
+    out = []
+    for i, line in enumerate(lines):
+        if not _NESTED_ERR_ARM.search(line):
+            continue
+        window = lines[max(0, i - 40):i]
+        if any(_SPECIFIC_ERR_ARM.search(w) for w in window):
+            out.append((i + 1, line.strip()))
+    return out
+
+
 def gate_g6_no_catch_all(v):
-    findings, checked = [], 0
-    for p in iter_scope_files(v.wt, G6_SCOPE):
-        lines = p.read_text(encoding='utf-8', errors='replace').splitlines()
-        checked += 1
-        for i, line in enumerate(lines):
-            if not _NESTED_ERR_ARM.search(line):
-                continue
-            window = lines[max(0, i - 40):i]
-            if any(_SPECIFIC_ERR_ARM.search(w) for w in window):
-                findings.append(f"{rel_of(v.wt, p)}:{i + 1}")
-    if findings:
-        v.add_gate('G6 no-catch-all', 'FAIL',
-                   'binding catch-all Err arm after specific Err arms: ' + ', '.join(findings[:6]),
-                   code='CATCH_ALL_ARM')
-    else:
-        v.add_gate('G6 no-catch-all', 'PASS',
-                   f'no nested Result binding catch-all in {checked} realize-scope file(s); '
-                   'clippy wildcard_enum_match_arm denied in the same modules')
+    charged, pre, checked = charge_new(v, scan_catch_all, G6_SCOPE)
+    report_scoped(v, 'G6 no-catch-all', 'CATCH_ALL_ARM',
+                  'binding catch-all Err arm after specific Err arms', charged, pre, checked)
 
 
 def gate_g9_file_ratchet(v):
@@ -1149,28 +1195,39 @@ def gate_g9_file_ratchet(v):
         v.add_gate('G9 file-ratchet', 'FAIL', f'file_ratchet.json unreadable: {exc}',
                    code='RATCHET_BAD')
         return
-    problems = []
+    # Diff-scoped like G4/G6/G7: a file already over its ratchet (or the new-file
+    # cap) at base is not charged unless this packet makes it longer still.
+    base_len = {rel: len(lines) for rel, lines in scope_texts_base(v, G9_SCOPE)}
+    problems, pre = [], []
     for rel, limit in sorted(baseline.items()):
         p = v.wt / rel
         if not p.is_file():
             continue
         n = len(p.read_text(encoding='utf-8', errors='replace').splitlines())
         if n > limit:
-            problems.append(f'{rel}: {limit} -> {n} (grew)')
+            at_base = base_len.get(rel)
+            if at_base is not None and n <= at_base:
+                pre.append(f'{rel} ({limit} -> {at_base} at base)')
+            else:
+                problems.append(f'{rel}: {limit} -> {n} (grew; {at_base} at base)')
     for p in iter_scope_files(v.wt, G9_SCOPE):
         rel = rel_of(v.wt, p)
         if rel in baseline:
             continue
         n = len(p.read_text(encoding='utf-8', errors='replace').splitlines())
         if n > G9_NEW_FILE_CAP:
-            problems.append(f'{rel}: new file {n} > {G9_NEW_FILE_CAP}')
+            at_base = base_len.get(rel)
+            if at_base is not None and n <= at_base:
+                pre.append(f'{rel} ({at_base} > {G9_NEW_FILE_CAP} at base)')
+            else:
+                problems.append(f'{rel}: new file {n} > {G9_NEW_FILE_CAP}')
+    note = (f'; {len(pre)} over at base, not charged (' + '; '.join(pre[:3])
+            + (', ...' if len(pre) > 3 else '') + ')') if pre else ''
     if problems:
-        v.add_gate('G9 file-ratchet', 'FAIL',
-                   '; '.join(problems[:6]), code='RATCHET')
+        v.add_gate('G9 file-ratchet', 'FAIL', '; '.join(problems[:6]) + note, code='RATCHET')
     else:
         v.add_gate('G9 file-ratchet', 'PASS',
-                   f'{len(baseline)} baselined file(s) did not grow; '
-                   f'new scoped files <= {G9_NEW_FILE_CAP}')
+                   f'no scoped file grew past its ratchet or its base length{note}')
 
 
 def ensure_test_dll_path():
