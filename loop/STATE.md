@@ -410,6 +410,10 @@ session 1 hung at 314k; session 2 died of host OOM; session 3 at 186k.
        the V5 baselines. Informational first; it gates only packets that
        claim a geometric outcome.
      - **Generated scoreboard** from the latest dumps.
+     - **Geometry health panel** (`loop/GEOMETRY_PANEL.md`): classes A–J
+       plus the risk-site conjunction alarm; the compact panel goes in git,
+       full dumps in an untracked cache (the 43 MB GM-4 dump is not
+       committed at merge).
      - **Dev-mode flight recorder:** on a refusal, keep the cheap layers
        (input, contact, split, R4 graph, identity counters); the
        expensive oracles run only on demand.
