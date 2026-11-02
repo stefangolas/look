@@ -677,6 +677,9 @@ def compute_baseline(base_sha, crate_names, out_file, test_args=None):
         compile_ok = not has_compile_error(chunk)
         parse = parse_nextest_statuses if not test_args else parse_test_statuses
         tests = parse(chunk) if compile_ok else {}
+        if not test_args and nextest_run_failed(chunk, tests):
+            # Not a measurement of the base: never cached, never compared.
+            compile_ok = False
         return {'compile_ok': compile_ok, 'tests': tests}
     finally:
         # Best-effort cleanup. `git worktree remove` first (keeps the repo's
@@ -1170,7 +1173,33 @@ def gate_g9_file_ratchet(v):
                    f'new scoped files <= {G9_NEW_FILE_CAP}')
 
 
+def ensure_test_dll_path():
+    """Test binaries need python3xx.dll (pyo3) and libunwind.dll (gnullvm).
+    Workers get them through the cargoq job env; verify launched from a bare
+    shell did not, and every pyo3 test binary died 0xc0000135 at nextest's
+    --list step: 0 tests on both sides read as "no regressions"
+    (2026-11-01). Prepend both directories so verify's env never depends on
+    the caller's shell."""
+    extra = [sys.base_prefix]
+    try:
+        sysroot = subprocess.run(['rustc', '--print', 'sysroot'], capture_output=True,
+                                 text=True).stdout.strip()
+        if sysroot:
+            extra.append(os.path.join(sysroot, 'bin'))
+    except OSError:
+        pass
+    cur = os.environ.get('PATH', '')
+    os.environ['PATH'] = os.pathsep.join([p for p in extra if p and os.path.isdir(p)] + [cur])
+
+
+def nextest_run_failed(chunk, statuses):
+    """A nextest run that produced no test results, or failed to build its
+    test list, is UNKNOWN, and unknown is failure (map spec P6). Never a pass."""
+    return (not statuses) or ('creating test list failed' in chunk)
+
+
 def main():
+    ensure_test_dll_path()
     ap = argparse.ArgumentParser()
     ap.add_argument('--slot', type=int, required=True)
     ap.add_argument('--packet', required=True)
@@ -1848,12 +1877,13 @@ def main():
         git(v.wt, 'checkout', '--', '.')
         chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
-        compile_error = has_compile_error(chunk)
+        compile_error = has_compile_error(chunk) or nextest_run_failed(chunk, parse_nextest_statuses(chunk))
         if not compile_error:
             save_head_as_baseline(commit_sha, crate_names, parse_nextest_statuses(chunk))
 
         if compile_error:
-            v.add_gate('V5 tests', 'FAIL', 'test target(s) failed to compile; see out.txt', code='TEST_BUILD_FAIL')
+            v.add_gate('V5 tests', 'FAIL', 'test target(s) failed to compile, or the test list could not be built '
+                       '(0 results is unknown, never a pass); see out.txt', code='TEST_BUILD_FAIL')
             v.failed_early = True
         elif not baseline['compile_ok']:
             # The baseline itself didn't compile -- we have no reliable
@@ -2111,9 +2141,9 @@ def main():
             git(v.wt, 'checkout', '--', '.')
             chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
-            if has_compile_error(chunk):
+            if has_compile_error(chunk) or nextest_run_failed(chunk, parse_nextest_statuses(chunk)):
                 v.add_gate('V8 no-regression', 'FAIL',
-                           'downstream crate(s) failed to compile: ' + ', '.join(downstream)
+                           'downstream crate(s) failed to compile or list (0 results is unknown): ' + ', '.join(downstream)
                            + '; see out.txt', code='DOWNSTREAM_BUILD_FAIL')
                 v.failed_early = True
             else:

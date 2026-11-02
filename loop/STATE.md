@@ -504,6 +504,13 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## TRAPS (do not relearn; deduplicated)
 
+- **0 tests is not a pass** (2026-11-01): verify launched from a bare shell
+  lacked the python dir and the gnullvm `bin` on PATH, so the pyo3 test
+  binary died 0xc0000135 at nextest's `--list` step. Base and packet both
+  ran 0 tests, and V5 reported "no regressions". Fixed: verify now sets up
+  its own DLL path (`ensure_test_dll_path`), and an empty or list-failed
+  run is a FAIL and is never cached as a baseline (`nextest_run_failed`).
+
 - **A second cargoq server can deadlock on itself** (2026-11-01): a server
   started from Git bash (`CARGOQ_PORT=8232 CARGOQ_MIN_FREE_GB=1.0`, pid
   30700) resolved `cargo` to `loop/cargoq/cargo.bat` (its PATH filter
