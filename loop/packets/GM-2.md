@@ -81,6 +81,23 @@ code.
   Also classify the 34 "overlapping bounds, no arc" pairs (GM-4 M2-lite), all
   near the same faces: minimum surface distance and whether the surfaces
   cross. Near-tangent contacts that never cross are the same feature.
+- **Geometry-panel fields (added 2026-11-02; spec `loop/GEOMETRY_PANEL.md`).**
+  Export these as raw fields only; PANEL-1 bins and ranks them in Python:
+  - **A, for EVERY shared edge** (not just the seed ends):
+    - δ_F and δ_G, each face's boundary image against the stored edge (33
+      samples);
+    - δ_FG, the existing surface-to-surface gap;
+    - the sagitta of the stored proxy against the true section span, where
+      the leaf records one.
+  - **C:**
+    - per arc and per crossed edge, the turning points: arc parameters where
+      the arc's signed distance to the edge, measured in the surface, has a
+      local extremum, with that distance;
+    - per face pair, whether a closed-loop search ran, and its outcome.
+  - **D, per face:** σ_max/σ_min of [S_u, S_v] on a 9×9 grid; the minimum
+    parameter distance to a seam for periodic surfaces.
+  - **F, per face, where a reference STL exists:** the one-sided Hausdorff
+    distance from the face's sampled points to the reference mesh.
 - House rules here override the older text below: `CARGO_BUILD_JOBS=2`; the
   base is GM-4's merge, not G-3.
 

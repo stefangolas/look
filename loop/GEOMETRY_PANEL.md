@@ -1,6 +1,6 @@
 # Geometry health panel: the measurements collected for every row at every landing
 
-Status: spec, 2026-11-02. It is produced by a Python script
+Status: spec, 2026-11-02. Packets: GM-2 (kernel-side raw fields), CI-1 (class E, Python over the build scripts under OCC), PANEL-1 (panel.py + risk sites; then the orchestrator wires V11). It is produced by a Python script
 (`loop/geomap/panel.py`) over GM-2's layered dump, and run by verify's V11 for
 packets touching the boolean pipeline. The compact panel (histograms + the
 worst-k lists, KB per row) is kept in git; full dumps live in an untracked
