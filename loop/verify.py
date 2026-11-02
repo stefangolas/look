@@ -1842,6 +1842,10 @@ def main():
         v.write_out_section('V5 tests: cargo nextest run -p --lib --tests (parallel, per-test timeout)')
         len_before = v.out_file.stat().st_size
         v.invoke_native(nextest_cmd(p_args), v.wt)
+        # Tests rewrite tracked fixture files (probe_out/, loop/geomap/); V0
+        # proved every packet change is committed, so restoring tracked files
+        # only undoes test artifacts (2026-11-01: they blocked the next V0).
+        git(v.wt, 'checkout', '--', '.')
         chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
         compile_error = has_compile_error(chunk)
@@ -2101,6 +2105,10 @@ def main():
             v.write_out_section('V8 no-regression (nextest): downstream crates ' + ', '.join(downstream))
             len_before = v.out_file.stat().st_size
             v.invoke_native(nextest_cmd(d_args), v.wt)
+            # Tests rewrite tracked fixture files (probe_out/, loop/geomap/); V0
+            # proved every packet change is committed, so restoring tracked files
+            # only undoes test artifacts (2026-11-01: they blocked the next V0).
+            git(v.wt, 'checkout', '--', '.')
             chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
             if has_compile_error(chunk):
