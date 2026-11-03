@@ -5118,6 +5118,455 @@ fn gm4_shared_edges_section(leaves: &[LeafSolid]) -> Vec<Json> {
     out
 }
 
+/// One authored edge side, in model space and in the face's own `(u, v)`.
+///
+/// GM-2A measurement only: the span's recorded spline is the surface image of
+/// the side's `loop_uv` segment, and its control points are read from the
+/// face's authored net when that net covers the side.
+#[derive(Clone, Debug)]
+struct Gm4EdgeSide {
+    side: usize,
+    carrier: CarrierClass,
+    from_uv: [f64; 2],
+    to_uv: [f64; 2],
+    curve: Vec<Point>,
+    controls: Vec<Point>,
+}
+
+fn gm4_net_side_controls(
+    net: &RationalNet,
+    from_uv: [f64; 2],
+    to_uv: [f64; 2],
+    start: Point,
+    end: Point,
+) -> Vec<Point> {
+    let (degree_u, degree_v) = net.degrees();
+    let Some(control_u) = net.knots_u().len().checked_sub(degree_u + 1) else {
+        return Vec::new();
+    };
+    let Some(control_v) = net.knots_v().len().checked_sub(degree_v + 1) else {
+        return Vec::new();
+    };
+    let points = net.points();
+    if points.len() != control_u.saturating_mul(control_v) {
+        return Vec::new();
+    }
+    let vary_u = (to_uv[0] - from_uv[0]).abs() >= (to_uv[1] - from_uv[1]).abs();
+    let mut best: Option<(f64, Vec<Point>)> = None;
+    let consider = |candidate: Vec<Point>, best: &mut Option<(f64, Vec<Point>)>| {
+        let (Some(&first), Some(&last)) = (candidate.first(), candidate.last()) else {
+            return;
+        };
+        let score = distance(first, start) + distance(last, end);
+        if best.as_ref().is_none_or(|(current, _)| score < *current) {
+            *best = Some((score, candidate));
+        }
+    };
+    if vary_u {
+        for j in 0..control_v {
+            let base = control_u.saturating_mul(j);
+            let row: Vec<Point> = (0..control_u)
+                .filter_map(|i| points.get(base + i).copied())
+                .collect();
+            if row.len() != control_u {
+                continue;
+            }
+            consider(row.clone(), &mut best);
+            let mut reversed = row;
+            reversed.reverse();
+            consider(reversed, &mut best);
+        }
+    } else {
+        for i in 0..control_u {
+            let column: Vec<Point> = (0..control_v)
+                .filter_map(|j| {
+                    control_u
+                        .saturating_mul(j)
+                        .checked_add(i)
+                        .and_then(|index| points.get(index).copied())
+                })
+                .collect();
+            if column.len() != control_v {
+                continue;
+            }
+            consider(column.clone(), &mut best);
+            let mut reversed = column;
+            reversed.reverse();
+            consider(reversed, &mut best);
+        }
+    }
+    best.map_or_else(Vec::new, |(_, controls)| controls)
+}
+
+fn gm4_edge_side(
+    leaves: &[LeafSolid],
+    leaf_index: usize,
+    face_index: u32,
+    lo: usize,
+    hi: usize,
+) -> Option<Gm4EdgeSide> {
+    let leaf = leaves.get(leaf_index)?;
+    let face = leaf.boundary().faces().get(face_index as usize)?;
+    let loop_ = face.loop_();
+    let loop_uv = face_uv(leaf.boundary(), face)?;
+    if loop_uv.len() != loop_.len() {
+        return None;
+    }
+    let mut found: Option<(usize, [f64; 2], [f64; 2])> = None;
+    for side in 0..loop_.len() {
+        let a = *loop_.get(side)?;
+        let b = *loop_.get((side + 1) % loop_.len())?;
+        if (a == lo && b == hi) || (a == hi && b == lo) {
+            let p0 = *loop_uv.get(side)?;
+            let p1 = *loop_uv.get((side + 1) % loop_uv.len())?;
+            let (from, to) = if a == lo { (p0, p1) } else { (p1, p0) };
+            found = Some((side, from, to));
+            break;
+        }
+    }
+    let (side, from_uv, to_uv) = found?;
+    let carrier = *face.carriers().get(side)?;
+    let surface = surface_of(leaves, (leaf_index, face_index))?;
+    let mut curve = Vec::with_capacity(GM3B_SAMPLES);
+    for index in 0..GM3B_SAMPLES {
+        let t = index as f64 / (GM3B_SAMPLES - 1) as f64;
+        curve.push(eval_surface(&surface, lerp2(from_uv, to_uv, t))?);
+    }
+    let controls = match (face.net(), curve.first(), curve.last()) {
+        (Some(net), Some(&start), Some(&end)) => {
+            gm4_net_side_controls(net, from_uv, to_uv, start, end)
+        }
+        _ => Vec::new(),
+    };
+    Some(Gm4EdgeSide {
+        side,
+        carrier,
+        from_uv,
+        to_uv,
+        curve,
+        controls,
+    })
+}
+
+fn gm4_edge_tangent(
+    surface: &NurbsSurface<Vector4>,
+    side: &Gm4EdgeSide,
+    tau: f64,
+) -> Option<Point> {
+    let delta = [
+        side.to_uv[0] - side.from_uv[0],
+        side.to_uv[1] - side.from_uv[1],
+    ];
+    let uv = [
+        side.from_uv[0] + tau * delta[0],
+        side.from_uv[1] + tau * delta[1],
+    ];
+    let ders = surface.ders(1, uv[0], uv[1]);
+    let du = *ders[1].first()?;
+    let dv = *ders[0].get(1)?;
+    normalize([
+        du.x * delta[0] + dv.x * delta[1],
+        du.y * delta[0] + dv.y * delta[1],
+        du.z * delta[0] + dv.z * delta[1],
+    ])
+}
+
+fn gm4_nearest_on_polyline(point: Point, polyline: &[Point]) -> Option<(f64, usize, Point)> {
+    let mut best: Option<(f64, usize, Point)> = None;
+    for index in 0..polyline.len().saturating_sub(1) {
+        let a = *polyline.get(index)?;
+        let b = *polyline.get(index + 1)?;
+        let ab = sub(b, a);
+        let length2 = dot(ab, ab);
+        let t = if length2 > 0.0 {
+            (dot(sub(point, a), ab) / length2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let nearest = add(a, scale(ab, t));
+        let gap = distance(point, nearest);
+        if best.as_ref().is_none_or(|(current, _, _)| gap < *current) {
+            best = Some((gap, index, nearest));
+        }
+    }
+    best
+}
+
+fn gm4_inflections(curve: &[Point]) -> Vec<Point> {
+    if curve.len() < 5 {
+        return Vec::new();
+    }
+    let mut curvature = Vec::with_capacity(curve.len());
+    for index in 0..curve.len() {
+        let Some(&a) = index.checked_sub(1).and_then(|i| curve.get(i)) else {
+            curvature.push(0.0);
+            continue;
+        };
+        let Some(&b) = curve.get(index) else {
+            curvature.push(0.0);
+            continue;
+        };
+        let Some(&c) = curve.get(index + 1) else {
+            curvature.push(0.0);
+            continue;
+        };
+        let ab = sub(b, a);
+        let bc = sub(c, b);
+        let ca = sub(a, c);
+        let area = 0.5 * dot(cross(ab, bc), cross(ab, bc)).sqrt();
+        let product = dot(ab, ab).sqrt() * dot(bc, bc).sqrt() * dot(ca, ca).sqrt();
+        curvature.push(if product > 0.0 {
+            2.0 * area / product
+        } else {
+            0.0
+        });
+    }
+    let maximum = curvature.iter().copied().fold(0.0f64, f64::max);
+    let curvature_floor = 1.0e-14; // H-3: dimensionless curvature-zero floor (GM-2A span_position), measurement only
+    if maximum <= curvature_floor {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for index in 1..curvature.len().saturating_sub(1) {
+        let (Some(&previous), Some(&current), Some(&next)) = (
+            curvature.get(index.saturating_sub(1)),
+            curvature.get(index),
+            curvature.get(index + 1),
+        ) else {
+            continue;
+        };
+        if current <= previous && current <= next && current < 0.25 * maximum {
+            if let Some(&point) = curve.get(index) {
+                out.push(point);
+            }
+        }
+    }
+    out
+}
+
+fn gm4_span_position(model: Point, side: &Gm4EdgeSide, tau: f64) -> Json {
+    let control_distance = side
+        .controls
+        .iter()
+        .map(|control| distance(model, *control))
+        .fold(None::<f64>, |best, gap| {
+            Some(best.map_or(gap, |current| current.min(gap)))
+        });
+    let inflection_distance = gm4_inflections(&side.curve)
+        .iter()
+        .map(|point| distance(model, *point))
+        .fold(None::<f64>, |best, gap| {
+            Some(best.map_or(gap, |current| current.min(gap)))
+        });
+    let feature_distance = match (control_distance, inflection_distance) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+    json!({
+        "tau": tau,
+        "nearest_control_point_distance": control_distance,
+        "nearest_inflection_distance": inflection_distance,
+        "nearest_feature_distance": feature_distance,
+        "control_points": side.controls.clone(),
+    })
+}
+
+fn gm4_face_interior_point(leaves: &[LeafSolid], key: (usize, u32), uv: [f64; 2]) -> Option<Point> {
+    let leaf = leaves.get(key.0)?;
+    let face = leaf.boundary().faces().get(key.1 as usize)?;
+    let loop_uv = face_uv(leaf.boundary(), face)?;
+    if loop_uv.is_empty() {
+        return None;
+    }
+    let mut center = [0.0f64; 2];
+    for point in &loop_uv {
+        for (slot, value) in center.iter_mut().zip(point.iter()) {
+            *slot += *value;
+        }
+    }
+    let count = loop_uv.len() as f64;
+    for slot in center.iter_mut() {
+        *slot /= count;
+    }
+    let surface = surface_of(leaves, key)?;
+    eval_surface(&surface, lerp2(uv, center, 0.05))
+}
+
+fn gm4_bulge_toward(curve: &[Point], lo: Point, hi: Point, partner: Option<Point>) -> Option<bool> {
+    let partner = partner?;
+    let &middle = curve.get(curve.len() / 2)?;
+    let (chord_middle, _) = nearest_chord_point(middle, lo, hi);
+    let (partner_on_chord, _) = nearest_chord_point(partner, lo, hi);
+    let bulge = sub(middle, chord_middle);
+    let partner_side = sub(partner, partner_on_chord);
+    if dot(bulge, bulge) <= 0.0 || dot(partner_side, partner_side) <= 0.0 {
+        return None;
+    }
+    Some(dot(bulge, partner_side) > 0.0)
+}
+
+fn gm4_in_sliver(arc: &[Point], curve: &[Point], lo: Point, hi: Point) -> bool {
+    if arc.len() < 6 || curve.len() < 2 {
+        return false;
+    }
+    let mut best: Option<(f64, usize, Point, Point)> = None;
+    for point in arc.iter().skip(2).take(arc.len().saturating_sub(4)) {
+        let Some((gap, index, nearest)) = gm4_nearest_on_polyline(*point, curve) else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(current, _, _, _)| gap < *current)
+        {
+            best = Some((gap, index, nearest, *point));
+        }
+    }
+    let Some((_, index, edge_point, arc_point)) = best else {
+        return false;
+    };
+    let t = index as f64 / curve.len().saturating_sub(1).max(1) as f64;
+    let chord_point = lerp3(lo, hi, t);
+    let width = sub(edge_point, chord_point);
+    let denominator = dot(width, width);
+    if denominator <= 0.0 {
+        return false;
+    }
+    // The closest arc point, expressed as a fraction across the chord-curve
+    // sliver: strictly inside means the SSI curve ran between the two.
+    let fraction = dot(sub(arc_point, chord_point), width) / denominator;
+    fraction > 1.0e-6 && fraction < 1.0 - 1.0e-6 // H-3: dimensionless sliver-fraction margin (GM-2A in_sliver), measurement only
+}
+
+fn gm4_arc_model_on_face(
+    leaves: &[LeafSolid],
+    arc: &TraceArc,
+    key: (usize, u32),
+) -> Option<Vec<Point>> {
+    let (uvs, surface_key) = if key == arc.pair.0 {
+        (&arc.left_points, arc.pair.0)
+    } else if key == arc.pair.1 {
+        (&arc.right_points, arc.pair.1)
+    } else {
+        return None;
+    };
+    let surface = surface_of(leaves, surface_key)?;
+    Some(
+        uvs.iter()
+            .filter_map(|uv| eval_surface(&surface, *uv))
+            .collect(),
+    )
+}
+
+fn gm4_arc_model_for_seed(
+    leaves: &[LeafSolid],
+    trace: &TraceOutcome,
+    seed: &super::float_trace::EdgeFaceSeed,
+    key: (usize, u32),
+    other: (usize, u32),
+) -> Option<Vec<Point>> {
+    for arc in &trace.arcs {
+        let touches =
+            arc.start.is_some_and(|id| id == seed.id) || arc.end.is_some_and(|id| id == seed.id);
+        if !touches {
+            continue;
+        }
+        let matched = (arc.pair.0 == key && arc.pair.1 == other)
+            || (arc.pair.0 == other && arc.pair.1 == key);
+        if !matched {
+            continue;
+        }
+        if let Some(points) = gm4_arc_model_on_face(leaves, arc, key) {
+            return Some(points);
+        }
+    }
+    None
+}
+
+fn gm4_seed_face_measure(
+    leaves: &[LeafSolid],
+    key: (usize, u32),
+    other: (usize, u32),
+    uv: [f64; 2],
+    uv_other: [f64; 2],
+    identity: u64,
+    model: Point,
+    side: Option<&Gm4EdgeSide>,
+    arc_model: Option<&[Point]>,
+    tau: f64,
+    lo_model: Point,
+    hi_model: Point,
+) -> Json {
+    let surface = surface_of(leaves, key);
+    let other_surface = surface_of(leaves, other);
+    let normal = surface
+        .as_ref()
+        .and_then(|surface| surface_normal(surface, uv))
+        .and_then(|normal| normalize([normal.x, normal.y, normal.z]));
+    let normal_other = other_surface
+        .as_ref()
+        .and_then(|surface| surface_normal(surface, uv_other))
+        .and_then(|normal| normalize([normal.x, normal.y, normal.z]));
+    let cross = match (normal, normal_other) {
+        (Some(a), Some(b)) => cross(a, b),
+        _ => [0.0; 3],
+    };
+    let cross_norm = dot(cross, cross).sqrt();
+    let tangent = normalize(cross);
+    let edge_tangent = surface
+        .as_ref()
+        .and_then(|surface| side.and_then(|side| gm4_edge_tangent(surface, side, tau)));
+    let chord_tangent = normalize(sub(hi_model, lo_model));
+    let angle = |candidate: Option<Point>| {
+        candidate.and_then(|edge| {
+            tangent.map(|t| dot(t, edge).abs().clamp(0.0, 1.0).acos().to_degrees())
+        })
+    };
+    let angle_deg = angle(edge_tangent);
+    let angle_deg_chord = angle(chord_tangent);
+    let span_position = side.map(|side| gm4_span_position(model, side, tau));
+    let in_sliver = match (arc_model, side) {
+        (Some(arc), Some(side)) => gm4_in_sliver(arc, &side.curve, lo_model, hi_model),
+        _ => false,
+    };
+    let partner = gm4_face_interior_point(leaves, other, uv_other);
+    let bulge_toward_partner = side
+        .and_then(|side| gm4_bulge_toward(&side.curve, lo_model, hi_model, partner))
+        .unwrap_or(false);
+    let carrier = side
+        .map(|side| carrier_text(side.carrier))
+        .unwrap_or("none");
+    let carrier_label = side.map(|side| {
+        if side.carrier == CarrierClass::Spline {
+            "band"
+        } else {
+            "cap"
+        }
+    });
+    json!({
+        "uv": uv,
+        "model_from_surface": surface.as_ref().and_then(|s| eval_surface(s, uv)),
+        "identity": identity,
+        "normal": normal,
+        "normal_other": normal_other,
+        "ssi_tangent": tangent,
+        "ssi_cross_norm": cross_norm,
+        "edge_tangent_curve": edge_tangent,
+        "edge_tangent_chord": chord_tangent,
+        "angle_deg": angle_deg,
+        "angle_deg_chord": angle_deg_chord,
+        "tau_along_edge": tau,
+        "bulge_toward_partner": bulge_toward_partner,
+        "in_sliver": in_sliver,
+        "carrier": carrier,
+        "carrier_label": carrier_label,
+        "side_index": side.map(|side| side.side),
+        "edge_curve_model": side.map(|side| side.curve.clone()),
+        "span_position": span_position,
+    })
+}
+
 fn gm4_seeds_section(
     leaves: &[LeafSolid],
     trace: &TraceOutcome,
@@ -5162,16 +5611,6 @@ fn gm4_seeds_section(
             .get(1)
             .copied()
             .unwrap_or((seed.id.other_leaf, seed.id.other_face));
-        let on_face = |key: (usize, u32)| {
-            let uv = seed.uv_on(key);
-            let model =
-                uv.and_then(|uv| surface_of(leaves, key).and_then(|s| eval_surface(&s, uv)));
-            json!({
-                "uv": uv,
-                "model_from_surface": model,
-                "identity": identity,
-            })
-        };
         let (Some(&va), Some(&vb)) = (
             leaves
                 .get(seed.id.edge_leaf)
@@ -5182,6 +5621,70 @@ fn gm4_seeds_section(
         ) else {
             continue;
         };
+        let other = (seed.id.other_leaf, seed.id.other_face);
+        let side_f = gm4_edge_side(
+            leaves,
+            seed.id.edge_leaf,
+            f.1,
+            seed.id.edge_lo,
+            seed.id.edge_hi,
+        );
+        let side_g = gm4_edge_side(
+            leaves,
+            seed.id.edge_leaf,
+            g.1,
+            seed.id.edge_lo,
+            seed.id.edge_hi,
+        );
+        let arc_f = if seed.uv_on(f).is_some() {
+            gm4_arc_model_for_seed(leaves, trace, seed, f, other)
+        } else {
+            None
+        };
+        let arc_g = if seed.uv_on(g).is_some() {
+            gm4_arc_model_for_seed(leaves, trace, seed, g, other)
+        } else {
+            None
+        };
+        let face_block = |key: (usize, u32), side: Option<&Gm4EdgeSide>, arc: Option<&[Point]>| {
+            let Some(uv) = seed.uv_on(key) else {
+                return json!({
+                    "uv": Json::Null,
+                    "model_from_surface": Json::Null,
+                    "identity": identity,
+                });
+            };
+            gm4_seed_face_measure(
+                leaves,
+                key,
+                other,
+                uv,
+                seed.uv_other,
+                identity,
+                seed.model,
+                side,
+                arc,
+                seed.tau,
+                va,
+                vb,
+            )
+        };
+        let f_block = face_block(f, side_f.as_ref(), arc_f.as_deref());
+        let g_block = face_block(g, side_g.as_ref(), arc_g.as_deref());
+        let f_field = |name: &str| f_block.get(name).cloned().unwrap_or(Json::Null);
+        let normal_f = f_field("normal");
+        let normal_other = f_field("normal_other");
+        let ssi_tangent = f_field("ssi_tangent");
+        let ssi_cross_norm = f_field("ssi_cross_norm");
+        let edge_tangent_curve = f_field("edge_tangent_curve");
+        let edge_tangent_chord = f_field("edge_tangent_chord");
+        let angle_deg = f_field("angle_deg");
+        let angle_deg_chord = f_field("angle_deg_chord");
+        let bulge_toward_partner = f_field("bulge_toward_partner");
+        let in_sliver = f_field("in_sliver");
+        let carrier_label_f = f_field("carrier_label");
+        let carrier_label_g = g_block.get("carrier_label").cloned().unwrap_or(Json::Null);
+        let span_position = f_field("span_position");
         let (model_on_chord, chord_distance) = nearest_chord_point(seed.model, va, vb);
         let nearest_vertex = distance(seed.model, va).min(distance(seed.model, vb));
         let mut arcs = Vec::new();
@@ -5204,8 +5707,8 @@ fn gm4_seeds_section(
             "leaf": seed.id.edge_leaf,
             "edge": [seed.id.edge_lo, seed.id.edge_hi],
             "faces": [f.1, g.1],
-            "on_face_f": on_face(f),
-            "on_face_g": on_face(g),
+            "on_face_f": f_block,
+            "on_face_g": g_block,
             "model": seed.model,
             "model_on_chord": model_on_chord,
             "chord_distance": chord_distance,
@@ -5213,6 +5716,20 @@ fn gm4_seeds_section(
             "degree": degree,
             "arcs": arcs,
             "partner_leaf_face": [seed.id.other_leaf, seed.id.other_face],
+            "normal_f": normal_f,
+            "normal_other": normal_other,
+            "ssi_tangent": ssi_tangent,
+            "ssi_cross_norm": ssi_cross_norm,
+            "edge_tangent_curve": edge_tangent_curve,
+            "edge_tangent_chord": edge_tangent_chord,
+            "angle_deg": angle_deg,
+            "angle_deg_chord": angle_deg_chord,
+            "tau_along_edge": seed.tau,
+            "bulge_toward_partner": bulge_toward_partner,
+            "in_sliver": in_sliver,
+            "carrier_label_f": carrier_label_f,
+            "carrier_label_g": carrier_label_g,
+            "span_position": span_position,
         }));
     }
     out
@@ -5318,6 +5835,21 @@ fn gm4_arcs_section(
                 lift_to_polyline_right = lift_to_polyline_right.max(gap);
             }
         }
+        let mut polyline_model = Vec::new();
+        for (left_uv, right_uv) in arc.left_points.iter().zip(arc.right_points.iter()) {
+            let left_point = left_surface
+                .as_ref()
+                .and_then(|s| eval_surface(s, *left_uv));
+            let right_point = right_surface
+                .as_ref()
+                .and_then(|s| eval_surface(s, *right_uv));
+            match (left_point, right_point) {
+                (Some(a), Some(b)) => polyline_model.push(scale(add(a, b), 0.5)),
+                (Some(a), None) => polyline_model.push(a),
+                (None, Some(b)) => polyline_model.push(b),
+                (None, None) => {}
+            }
+        }
         out.push(json!({
             "id": arc_index,
             "leaf": left_key.0,
@@ -5327,6 +5859,9 @@ fn gm4_arcs_section(
             "segments": arc.left_points.len().saturating_sub(1),
             "length": length,
             "slit": slit,
+            "polyline_model": polyline_model,
+            "uv_left": arc.left_points.clone(),
+            "uv_right": arc.right_points.clone(),
             "residual_left": residual_any.then_some(residual_max),
             "residual_right": residual_any.then_some(residual_max),
             "uv_lift_to_polyline_left": residual_any.then_some(lift_to_polyline_left),
@@ -5868,7 +6403,7 @@ pub fn gm4_cover_dump(leaves: &[LeafSolid], raw_leaves: &[LeafSolid]) -> Result<
     };
 
     let mut map: BTreeMap<String, Json> = BTreeMap::new();
-    map.insert("schema".to_string(), json!("gm4/1"));
+    map.insert("schema".to_string(), json!("gm4/1.1"));
     map.insert("packet".to_string(), json!("GM-4"));
     map.insert("tau_in".to_string(), json!(tau_in));
     map.insert("leaves".to_string(), json!(leaves_json));
@@ -5909,6 +6444,7 @@ pub fn gm4_cover_dump(leaves: &[LeafSolid], raw_leaves: &[LeafSolid]) -> Result<
             "grade": "FloatDecided diagnostics; no value is certified",
             "r4_graph": "R4 adjacency and BFS assignment record from gm4_r4_graph",
             "atlas": "every representation the dump can produce; unproducible fields are null",
+            "gm2a": "gm4/1.1 adds per-seed normals, SSI/edge tangents, carrier labels, sliver and span fields, and per-arc model/uv polylines",
         }),
     );
     Ok(Json::Object(map).render_document())
