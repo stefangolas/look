@@ -5262,8 +5262,8 @@ fn gm4_edge_tangent(
         side.from_uv[1] + tau * delta[1],
     ];
     let ders = surface.ders(1, uv[0], uv[1]);
-    let du = *ders.get(1)?.first()?;
-    let dv = *ders.first()?.get(1)?;
+    let du = *ders[1].first()?;
+    let dv = *ders[0].get(1)?;
     normalize([
         du.x * delta[0] + dv.x * delta[1],
         du.y * delta[0] + dv.y * delta[1],
