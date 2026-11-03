@@ -5497,7 +5497,7 @@ fn gm4_fragments_section(
         .and_then(|path| std::fs::read(path).ok())
         .map(|data| parse_stl(&data))
         .unwrap_or_default();
-    let stl_tolerance = 1.0e-3;
+    let stl_tolerance = 1.0e-3; // H-3: GM-4 packet M3 threshold (occ_stl null within 1e-3 of the reference STL), measurement only
     let conflict = census.conflict.as_ref();
     let mut out = Vec::new();
     for (index, fragment) in fragments.fragments().iter().enumerate() {
