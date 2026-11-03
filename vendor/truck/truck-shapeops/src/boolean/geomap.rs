@@ -4923,13 +4923,13 @@ fn gm4_faces_section(leaves: &[LeafSolid], crossed: &[(usize, u32)]) -> Vec<Json
         if let Some(centroid) = chart.loop_points.first().copied() {
             let mut center = [0.0f64; 3];
             for point in &chart.loop_points {
-                for axis in 0..3 {
-                    center[axis] += point[axis];
+                for (c, p) in center.iter_mut().zip(point.iter()) {
+                    *c += *p;
                 }
             }
             let scale_ = chart.loop_points.len().max(1) as f64;
-            for axis in 0..3 {
-                center[axis] /= scale_;
+            for c in center.iter_mut() {
+                *c /= scale_;
             }
             let _ = centroid;
             for i in 0..9 {
@@ -4960,15 +4960,20 @@ fn gm4_faces_section(leaves: &[LeafSolid], crossed: &[(usize, u32)]) -> Vec<Json
                 let mut lo = [f64::INFINITY; 3];
                 let mut hi = [f64::NEG_INFINITY; 3];
                 for point in net.points() {
-                    for axis in 0..3 {
-                        lo[axis] = lo[axis].min(point[axis]);
-                        hi[axis] = hi[axis].max(point[axis]);
+                    for ((l, h), p) in lo.iter_mut().zip(hi.iter_mut()).zip(point.iter()) {
+                        *l = l.min(*p);
+                        *h = h.max(*p);
                     }
                 }
                 let mut excess = 0.0f64;
-                for axis in 0..3 {
-                    excess = excess.max(lo[axis] - bbox[0][axis]);
-                    excess = excess.max(bbox[1][axis] - hi[axis]);
+                let [box_lo, box_hi] = bbox;
+                for ((l, h), (bl, bh)) in lo
+                    .iter()
+                    .zip(hi.iter())
+                    .zip(box_lo.iter().zip(box_hi.iter()))
+                {
+                    excess = excess.max(l - bl);
+                    excess = excess.max(bh - h);
                 }
                 Some(excess)
             }
@@ -5094,15 +5099,18 @@ fn gm4_shared_edges_section(leaves: &[LeafSolid]) -> Vec<Json> {
             }
         }
         for (key, faces) in uses {
-            if faces.len() != 2 || faces[0] == faces[1] {
+            let &[face_a, face_b] = faces.as_slice() else {
+                continue;
+            };
+            if face_a == face_b {
                 continue;
             }
-            let gap = edge_side_gap(leaf_solid, faces[0], faces[1], key, true);
+            let gap = edge_side_gap(leaf_solid, face_a, face_b, key, true);
             out.push(json!({
                 "leaf": leaf_index,
                 "v0": key.0,
                 "v1": key.1,
-                "faces": [faces[0], faces[1]],
+                "faces": [face_a, face_b],
                 "side_gap_surface_to_surface": gap,
             }));
         }
@@ -5147,7 +5155,9 @@ fn gm4_seeds_section(
         if faces.is_empty() {
             faces.push((seed.id.edge_leaf, seed.id.other_face));
         }
-        let f = faces[0];
+        let Some(&f) = faces.first() else {
+            continue;
+        };
         let g = faces
             .get(1)
             .copied()
@@ -5560,10 +5570,10 @@ fn gm4_symmetry_section(leaves: &[LeafSolid], rows: &[SlitChainCensus]) -> Json 
     let mut faces: Vec<(usize, u32)> = rows.iter().map(|row| (row.leaf, row.face)).collect();
     faces.sort_unstable();
     faces.dedup();
-    if faces.len() < 2 {
+    let (Some(&face_a), Some(&face_b)) = (faces.first(), faces.get(1)) else {
         return json!({"detected": false, "reason": "fewer than two slit faces"});
-    }
-    let mirror = best_reflection(leaves, faces[0], faces[1]);
+    };
+    let mirror = best_reflection(leaves, face_a, face_b);
     let plane = mirror.get("plane_point").and_then(json_point);
     let normal = mirror.get("plane_normal").and_then(json_point);
     let (Some(plane), Some(normal)) = (plane, normal) else {
@@ -5585,12 +5595,12 @@ fn gm4_symmetry_section(leaves: &[LeafSolid], rows: &[SlitChainCensus]) -> Json 
             }
             let mut centroid = [0.0f64; 3];
             for point in &points {
-                for axis in 0..3 {
-                    centroid[axis] += point[axis];
+                for (c, p) in centroid.iter_mut().zip(point.iter()) {
+                    *c += *p;
                 }
             }
-            for axis in 0..3 {
-                centroid[axis] /= points.len() as f64;
+            for c in centroid.iter_mut() {
+                *c /= points.len() as f64;
             }
             centroids.push((key, centroid));
         }
