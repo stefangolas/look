@@ -91,6 +91,7 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
 /// silently prefer either). A funnel or facts arm that is honestly `NotBuilt`
 /// for the row is recorded as "not run", never fabricated into agreement.
 pub fn realize_tree(tree: &TreeNode) -> Result<SolidSet, Refusal> {
+    truck_epistemics::realize::reset_stage_trace();
     let node = node_of_tree();
     let csg = stage_run(
         Stage::R0,
@@ -323,8 +324,49 @@ pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {
 
 fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
     let (leaves, f) = collect(csg, node)?;
-    let realized = stage(Stage::R2, node, || {
-        truck_shapeops::boolean::nary::realize_nary(&f, &leaves)
+    let contacts = stage(Stage::R2, node, || {
+        truck_shapeops::boolean::nary::nary_contact(&leaves)
+    })?;
+    let fragments = stage(Stage::R3, node, || {
+        let upgraded = truck_shapeops::boolean::nary::upgrade_contacts(&leaves, &contacts);
+        let fragments = truck_shapeops::boolean::nsplit::nary_split(&leaves, &upgraded)?;
+        let mut certified = 0usize;
+        let mut float_decided = 0usize;
+        for fragment in fragments.fragments() {
+            if matches!(fragment.grade(), truck_epistemics::P2Grade::Certified) {
+                certified += 1;
+            } else {
+                float_decided += 1;
+            }
+        }
+        eprintln!(
+            "G-2 R3: fragments={} certified={} float_decided={}",
+            fragments.len(),
+            certified,
+            float_decided
+        );
+        Ok(fragments)
+    })?;
+    let signatures = stage(Stage::R4, node, || {
+        truck_shapeops::boolean::nclassify::nary_classify(&fragments, &leaves)
+    })?;
+    let selected = stage(Stage::R5, node, || {
+        Ok(truck_shapeops::boolean::select::nary_select(
+            &f,
+            &fragments,
+            &signatures,
+        ))
+    })?;
+    let realized = stage(Stage::R6, node, || {
+        let realized = truck_shapeops::boolean::nassemble::nary_assemble(&fragments, &selected)?;
+        let survey = truck_shapeops::boolean::nassemble::realize_survey(
+            &fragments,
+            &leaves,
+            &signatures,
+            &selected,
+            realized.assembled(),
+        );
+        Ok(realized.with_survey(survey))
     })?;
     // R7 and R8 observe the realized result on the composed path.
     let _facts = stage(Stage::R7, node, || {

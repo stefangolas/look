@@ -6,6 +6,7 @@
 [workspace]
 members = [
     ".",
+    "tools/repscan",
     "truck123d",
     "showcases",
     "vendor/truck/truck-assembly",

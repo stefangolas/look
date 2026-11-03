@@ -3,15 +3,10 @@
 
 //! R2-R6: the n-ary Boolean realization core (`loop/assembly/realize.yaml`).
 //!
-//! RZ-12 pre-declares the seam types and the honest `NotBuilt` stage stubs so
-//! Wave 2 lanes (RZ-30, RZ-40) write only their own files. Every stage body is
-//! an `Err(Cause)` naming its map link (ORCHESTRATOR section 9.4): no `todo!()`,
-//! no panic. The stages are chained by [`realize_nary`], the composed entry the
-//! map names as the R2-R6 caller.
-//!
-//! RZ-29 WIDENS THE SEAM: the R2-R6 types no longer carry a lone `u64` witness.
-//! Each type now carries the geometry its contract names, crossing the crate
-//! seam BY VALUE (no borrow of a producer's interior):
+//! RZ-12 pre-declares the seam types and the honest `NotBuilt` stubs; every
+//! stage body names its map link, and [`realize_nary`] is the composed entry.
+//! RZ-29 widens the seam: each R2-R6 type carries its contract geometry by
+//! value, crossing the crate seam without borrowing a producer's interior:
 //!
 //! * [`LeafSolid`] (R1's output) carries the identity digest *and* the
 //!   [`LeafBoundary`] R1 authored - the vertices, face loops and, when the
@@ -2995,7 +2990,7 @@ pub(crate) fn carrier_tag(carrier: CarrierClass) -> u8 {
 /// The trait-dispatched R2 entry: resolve every authored carrier tag, refusing
 /// `NotBuilt { link: "R2-contact" }` when a tag has no usable carrier, then run
 /// the RZ-30 broadphase. The cover and tier the backend emits are unchanged.
-pub(crate) fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
+pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     for leaf in leaves {
         for face in leaf.boundary().faces() {
             for &class in face.carriers() {
@@ -3006,6 +3001,11 @@ pub(crate) fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
         }
     }
     contact_nary_contact(leaves)
+}
+
+/// The G-2 cover upgrade exposed for the per-stage composed entry.
+pub fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Contacts {
+    super::contact::upgrade_contacts(leaves, contacts)
 }
 
 // ---------------------------------------------------------------------------
