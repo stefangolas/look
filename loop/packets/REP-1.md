@@ -1,6 +1,6 @@
 # WORK PACKET REP-1 — mechanical enforcement of the pipeline map and a representation registry
 
-Status: **BLOCKED until GM-4 lands** (one code packet at a time). Authored
+Status: **BLOCKED until GM-4 lands** (shares `nclassify.rs` / `float_cover.rs`). Authored
 2026-11-01; owner: "Ok send it" to the design (conversation 2026-11-01:
 the map checks wiring between stages, the registry checks the data's
 representations; both must be impossible to let go stale).
@@ -99,8 +99,27 @@ into verify at merge.
      `identity`, and, by closure, any struct in the scanned files that has a
      geometric field (directly, or through `Option`, `Vec`, arrays, tuples or
      references).
+   - **Where tags live (amended 2026-11-02; the G9 size ratchet).** Five
+     of these files are already over their G9 line cap (`leaf/mod.rs` 1847,
+     `leaf/loft.rs` 3174, `leaf/prism.rs` 1777, `nary.rs` 4140,
+     `nclassify.rs` 1882, all over 1500), and G9 charges any growth. So:
+     - in a file **over its cap**, tags go ONLY in the sidecar
+       `loop/registry/tags.toml`, one entry per item, keyed by its stable
+       item path (`<file>::<item>[::<field>]`, e.g.
+       `boolean/nary.rs::LeafBoundary::vertices`), never by line number;
+     - in every other file, an inline doc tag is preferred, and the sidecar
+       is allowed.
+
+     `repscan --check` treats both sources as one registry. It fails on:
+     - a geometric item with no tag in either source;
+     - a sidecar entry whose item no longer exists;
+     - an item tagged in both.
+
+     So the sidecar cannot go stale. **Your diff must not add a line to any
+     over-cap file** (`wc -l` each at the end). Step 2's split goes in
+     `realize/mod.rs` (841 lines, under its cap).
    - Every geometric field and every geometric-returning `fn` (including
-     private ones) must carry a doc tag:
+     private ones) must carry a tag (inline doc tag or sidecar entry):
      `@rep(entity=<V|E|F|Seed|Arc|DcelV|DcelE|Fragment|Leaf|Contact|Other>,
      form=<name>, role=<authoritative|derived>[, from=<entity.form>])`, or
      `@rep(none, "<reason>")`.
@@ -129,7 +148,8 @@ into verify at merge.
      or format argument named `*relation*`, `*verdict*`, `*conflicts*` or
      `*cause*` (the ARR `pair_relation` literal; `conflicts=0`).
    A flagged site passes with `// @failopen(ok, "<reason>")` on the same
-   line, and those tags are counted in `loop/registry/failopen.count`, the
+   line (a trailing comment adds no line, so it is allowed in over-cap
+   files; or a sidecar entry in `loop/registry/failopen.toml`), and those tags are counted in `loop/registry/failopen.count`, the
    same ratchet as step 7. **Audit mode:** the count written at L0 is the
    ceiling; only new sites fail. Report the L0 list by file:line. Add a
    known-answer control for each of the four patterns to
