@@ -195,6 +195,19 @@ scope expands (all within the boolean pipeline). Expected first:
 
 ## Steps
 
+0. **Sharpen the form names first (added 2026-11-03 from REP-1's result).**
+   REP-1 tagged all 549 geometric items, but many forms got generic names:
+   `stored` / `value` appear on Arc, Contact, F, Fragment, Leaf, Other and
+   Seed. R2-a can only tell representations apart if their forms differ.
+   - Rename every `stored` / `value` form to the specific representation it
+     is (e.g. `Seed.uv_per_arc` vs `Seed.uv_on_partner_face`,
+     `Arc.end_uv_partner`, `F.fan_proxy`), in `tags.toml` and the inline
+     tags.
+   - A form may stay generic only with an `@rep-ok(generic_form, "<why>")`
+     on the item.
+   - Re-emit `registry.json`; the 46 UNDECIDED contracts are re-keyed to
+     the new names (still UNDECIDED; the orchestrator adjudicates).
+   - Count generic forms before/after, and report it.
 1. Read REP-1's `tools/repscan`, `contracts.toml` and `registry.json`. Extend
    the scanner with an intra-procedural tag environment (local → form).
 2. Implement R2-a to R2-g as above, each a separate `--rule` you can run alone
