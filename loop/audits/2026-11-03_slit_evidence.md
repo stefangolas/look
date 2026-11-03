@@ -256,3 +256,58 @@ causally, whichever of them is the second factor.
 3. Which second factor (B, C or D) would you check first, and is there a
    candidate missing from §5?
 4. Is any "ruled out" verdict in §4 weaker than stated?
+
+## 9. ADDENDUM (2026-11-03, later the same day): the break is a duplicated arrangement vertex, not the chord
+
+Found by following an external reviewer's point that A needs a
+downstream operation that actually consumes the bad geometry.
+
+- **Face 140's arrangement has two vertices for one point.** In cavity face
+  140's DCEL:
+  - there are 85 vertex entries but only 84 distinct ids;
+  - the identity 4611686018427387908 (seed index 4, on SKIN edge 1324–1392,
+    lying in the interior of cavity face 140) appears as two vertices,
+    index 51 and index 52;
+  - each has degree 1 (arc only); the model points are bit-identical;
+  - u = 0.3931633307150721 vs 0.39316333071615456 (|Δu| = 1.08e-12),
+    v differs by 1.5e-13.
+- **Face 153 is identical in mirror:** seed index 6, |Δ| = 1.09e-12.
+- **No other face has a duplicated vertex** (0 of the other 156 DCELs).
+- **Why the vertex splits:** `build_dcel` → `canonical_points` merges two
+  points only if each coordinate differs by at most `POINT_TOL = 1e-12`
+  (`face_arrangement.rs:41`, `close_points` at :2482). Each arc meeting at
+  the seed (arc 44 from skin face 1324, arc 40 from skin face 1323)
+  computed its own uv image of the seed on cavity face 140, and those
+  images differ by 1.08e-12, so the merge fails.
+- **The consequence:**
+  1. the SSI chain across face 140 is split into two dangling halves;
+  2. the chain no longer separates face 140 into two cells (all its edges
+     border cell 3994 and nothing);
+  3. the cell walk traces both halves out and back: these are the 79
+     backtrack removals on face 140;
+  4. R4 then sees an inconsistent adjacency (the M4 W-SLIT edge).
+- **Separation over the population:** of the 48 seeds lying inside a partner
+  face (where two arcs share that face and must share one vertex):
+  - 46 have a uv gap of exactly 0 (bit-identical);
+  - **0** have a gap in (1e-13, 1e-12];
+  - **2** have a gap > 1e-12: exactly the two failing seeds, at 1.082e-12
+    and 1.089e-12.
+
+  A deterministic, mechanistic rule.
+- **Why M1/M6 missed it.** They examined the chain's endpoints on cavity
+  edge 182–183 (seeds 83/85), comparing each seed on the two faces of its
+  own edge. The break is mid-chain, at a skin-edge seed, in a THIRD face
+  (the cavity face it pierces).
+- **Revised assessment:**
+  - **E (new, leading):** the arrangement decides vertex identity by uv
+    distance against a fixed 1e-12, while the two per-arc uv inversions of
+    one model point differ by about 1e-12. One seed becomes two vertices,
+    and the chain breaks.
+  - **A (chord–curve sliver) is now most likely co-located, not causal.**
+    The failing chain happens to end on the bulging edge, but the break is
+    elsewhere.
+  - **C:** `rebuild_fallbacks` = 0. The backtrack removals are downstream
+    of E and cleaning up its symptom, not its cause.
+- **Open:** why these two seeds' per-arc uv images are not bit-identical
+  when the other 46 are (a different inversion route or starting point for
+  one of the arcs?).
