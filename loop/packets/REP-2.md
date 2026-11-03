@@ -74,7 +74,12 @@ Expected hits at minimum (verify each and report its file:line):
 - `cell_vertex_key`;
 - `seed_identities` (the model-distance gate);
 - `nassemble::same_point`;
-- `remap_float_cell`'s `endpoints_on_boundary` lookup.
+- `remap_float_cell`'s `endpoints_on_boundary` lookup;
+- **`face_arrangement::canonical_points` / `close_points` / `vertex_index`**:
+  the per-arc uv images of ONE seed merged by a fixed 1e-12 uv tolerance.
+  This is the **measured monocoque slit mechanism** (audit
+  `loop/audits/2026-11-03_slit_evidence.md` §9: seed 4/6 split into two
+  DCEL vertices at a uv gap of 1.08e-12).
 
 **R2-b recovered-identity census (ratchet; the EC-1 metric).** Count every
 function whose return type is (or contains) an identity- or index-tagged form
@@ -204,6 +209,7 @@ scope expands (all within the boolean pipeline). Expected first:
    | `or_insert_identity.rs` | R2-e | `canonical_vertices` `or_insert` |
    | `mask_identity.rs` | R2-c | `local_vertex_identity(.., 0x0f_ffff & position)` |
    | `clamp_no_recheck.rs` | R2-f (warn) | `edge_face_roots` τ clamp |
+   | `uv_tol_split_vertex.rs` | R2-a + R2-b | `build_dcel` `canonical_points`: two per-arc uv images of one seed identity compared by `POINT_TOL` (the monocoque slit) |
 
    Each must also **stay quiet** on two known-good controls:
    - `checked_weld.rs`: `nary_assemble`'s weld, a coordinate check before
@@ -287,6 +293,14 @@ scope expands (all within the boolean pipeline). Expected first:
 | `vendor/truck/truck-shapeops/src/boolean/nclassify.rs` | `fn fragment_graph\(` | 1 |
 
 If a count differs, STOP: `ANCHOR_MISMATCH`.
+
+## External audit findings (added 2026-11-03)
+
+An external auditor, given about 500 lines of sample code, found many bad
+representations. If the owner supplies that list
+(`loop/audits/external_findings.md`), each finding becomes a fixture: either
+a rule must flag it, or RESULT.json says why no syntactic rule can (then it
+goes to EC-1's type work).
 
 ## Done-when
 

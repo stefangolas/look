@@ -1,6 +1,6 @@
 # WORK PACKET REP-1 — mechanical enforcement of the pipeline map and a representation registry
 
-Status: **BLOCKED until GM-4 lands** (shares `nclassify.rs` / `float_cover.rs`). Authored
+Status: **READY** (GM-4 merged 8ae69acc; owner 2026-11-03: ship REP-1 and REP-2 before more slit work). Authored
 2026-11-01; owner: "Ok send it" to the design (conversation 2026-11-01:
 the map checks wiring between stages, the registry checks the data's
 representations; both must be impossible to let go stale).
