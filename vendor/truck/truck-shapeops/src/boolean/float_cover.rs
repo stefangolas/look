@@ -4674,7 +4674,7 @@ fn gm4_audit_remap(
             segments,
         )
         .is_none(),
-        _ => RegularLeaf::graded_with_cell(
+        P2Grade::Snapped { .. } | P2Grade::FloatDecided => RegularLeaf::graded_with_cell(
             leaf,
             face,
             cell.param(),

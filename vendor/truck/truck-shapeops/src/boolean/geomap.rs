@@ -4752,7 +4752,10 @@ pub fn gm4_r4_graph(fragments: &Fragments, leaves: &[LeafSolid]) -> Gm4R4Graph {
                 let _ = component_index;
                 continue;
             };
-            if let Some(bit) = labels[fragment].get_mut(other) {
+            if let Some(bit) = labels
+                .get_mut(fragment)
+                .and_then(|bits| bits.get_mut(other))
+            {
                 if *bit == Some(true) {
                     continue;
                 }
@@ -4773,7 +4776,9 @@ pub fn gm4_r4_graph(fragments: &Fragments, leaves: &[LeafSolid]) -> Gm4R4Graph {
     }
     let mut queue: VecDeque<usize> = out.seeds.iter().map(|seed| seed.fragment).collect();
     while let Some(fragment) = queue.pop_front() {
-        let source = labels[fragment].clone();
+        let Some(source) = labels.get(fragment).cloned() else {
+            continue;
+        };
         let owner = owners.get(fragment).copied().unwrap_or(0);
         for &(neighbor, kind, cell) in adjacency.get(fragment).into_iter().flatten() {
             let flip = if kind == EdgeKind::Trace && leaf_count == 2 {
@@ -4793,12 +4798,15 @@ pub fn gm4_r4_graph(fragments: &Fragments, leaves: &[LeafSolid]) -> Gm4R4Graph {
                 let Some(value) = value else {
                     continue;
                 };
-                match labels[neighbor][bit] {
+                let Some(slot) = labels.get_mut(neighbor).and_then(|bits| bits.get_mut(bit)) else {
+                    continue;
+                };
+                match *slot {
                     Some(existing) if existing != *value => {
                         continue;
                     }
                     None => {
-                        labels[neighbor][bit] = Some(*value);
+                        *slot = Some(*value);
                         out.assignments.push(Gm4R4Assignment {
                             fragment: neighbor,
                             bit,
