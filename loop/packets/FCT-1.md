@@ -74,7 +74,7 @@ For a boolean node with operands a, b (folds apply it left to right):
 |---|---|---|---|
 | union | componentwise union of the operands' bboxes | **exact** (the bbox of A ∪ B is the union of the bboxes) | the number of connected components of the result, from the CT-202 interaction graph refined by the fold's certified overlap |
 | difference | the base's bbox | **outer bound** (the true bbox ⊆ it) | from the realized result when the walk realized it; else **bound** [1, count(a)+…] with grade |
-| intersection | the componentwise intersection of the bboxes (empty: refuse typed `Empty`) | **outer bound** | as for difference |
+| intersection | the componentwise intersection of the bboxes (disjoint: a valid EMPTY result reported with the base box, never a refusal; amended 2026-11-02) | **outer bound** | as for difference |
 
 - The facts record gains `bbox_grade` ∈ {`exact`, `outer_bound`} and
   `solid_count_grade` ∈ {`exact`, `lower_bound`, `bracket`}, the same
