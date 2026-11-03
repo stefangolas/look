@@ -292,9 +292,19 @@ def measurement_fast_path_ok(wt, diff_range):
         hunks = re.split(r'(?m)^@@.*$', diff)[1:]
         for h in hunks:
             lines = [l for l in h.splitlines() if l]
-            if any(l.startswith('-') and not l.startswith('---') for l in lines):
-                return False, f'{f}: a hunk removes or edits a line'
+            removed = [l[1:] for l in lines if l.startswith('-') and not l.startswith('---')]
             added = [l[1:] for l in lines if l.startswith('+') and not l.startswith('+++')]
+            if removed:
+                # A behaviour-neutral edit (2026-11-02, GM-4): each removed line
+                # paired, in order, with an added line that has the same token
+                # multiset once a leading visibility qualifier is dropped. That
+                # covers an import reordered by edition-2024 rustfmt and
+                # `fn x` -> `pub(crate) fn x` for a read-only accessor. Any other
+                # edit still disqualifies the fast path.
+                if len(removed) > len(added) or not all(
+                        _same_tokens(r, a) for r, a in zip(removed, added)):
+                    return False, f'{f}: a hunk removes or edits a line'
+                added = added[len(removed):]
             code = [l for l in added
                     if l.strip() and not l.strip().startswith(('//', '#[', '#!['))]
             if not code:
@@ -306,6 +316,26 @@ def measurement_fast_path_ok(wt, diff_range):
                 return False, f'{f}: an added block has unbalanced braces'
         checked.append(f)
     return True, ('additions-only new items in ' + ', '.join(checked)) if checked else 'no production .rs changes outside measurement-only files'
+
+
+_VIS_RE = re.compile(r'^\s*pub(\s*\((crate|super|self|in\s+[\w:]+)\))?\s+')
+_TOK_RE = re.compile(r'\w+|[^\w\s]')
+
+
+_IMPORT_LIST_RE = re.compile(r'^[\w\s,:{}*;]*$')
+
+
+def _same_tokens(old, new):
+    """True when two lines differ only by a visibility prefix, or are lines of
+    an import list (names and `, :: { } * ;` only) whose names were reordered.
+    Token order is never ignored elsewhere: `a - b` -> `b - a` is a real edit."""
+    strip = lambda s: _VIS_RE.sub('', s.split('//', 1)[0]).strip()  # noqa: E731
+    o, n = strip(old), strip(new)
+    if o == n:
+        return True
+    if _IMPORT_LIST_RE.match(o) and _IMPORT_LIST_RE.match(n):
+        return sorted(_TOK_RE.findall(o)) == sorted(_TOK_RE.findall(n))
+    return False
 
 
 def changed_test_targets(wt, diff_range):
