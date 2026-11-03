@@ -5262,8 +5262,8 @@ fn gm4_edge_tangent(
         side.from_uv[1] + tau * delta[1],
     ];
     let ders = surface.ders(1, uv[0], uv[1]);
-    let du = ders[1][0];
-    let dv = ders[0][1];
+    let du = *ders.get(1)?.first()?;
+    let dv = *ders.first()?.get(1)?;
     normalize([
         du.x * delta[0] + dv.x * delta[1],
         du.y * delta[0] + dv.y * delta[1],
@@ -5322,7 +5322,8 @@ fn gm4_inflections(curve: &[Point]) -> Vec<Point> {
         });
     }
     let maximum = curvature.iter().copied().fold(0.0f64, f64::max);
-    if maximum <= 1.0e-14 {
+    let curvature_floor = 1.0e-14; // H-3: dimensionless curvature-zero floor (GM-2A span_position), measurement only
+    if maximum <= curvature_floor {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -5395,9 +5396,7 @@ fn gm4_face_interior_point(leaves: &[LeafSolid], key: (usize, u32), uv: [f64; 2]
 
 fn gm4_bulge_toward(curve: &[Point], lo: Point, hi: Point, partner: Option<Point>) -> Option<bool> {
     let partner = partner?;
-    let Some(&middle) = curve.get(curve.len() / 2) else {
-        return None;
-    };
+    let &middle = curve.get(curve.len() / 2)?;
     let (chord_middle, _) = nearest_chord_point(middle, lo, hi);
     let (partner_on_chord, _) = nearest_chord_point(partner, lo, hi);
     let bulge = sub(middle, chord_middle);
@@ -5437,7 +5436,7 @@ fn gm4_in_sliver(arc: &[Point], curve: &[Point], lo: Point, hi: Point) -> bool {
     // The closest arc point, expressed as a fraction across the chord-curve
     // sliver: strictly inside means the SSI curve ran between the two.
     let fraction = dot(sub(arc_point, chord_point), width) / denominator;
-    fraction > 1.0e-6 && fraction < 1.0 - 1.0e-6
+    fraction > 1.0e-6 && fraction < 1.0 - 1.0e-6 // H-3: dimensionless sliver-fraction margin (GM-2A in_sliver), measurement only
 }
 
 fn gm4_arc_model_on_face(
