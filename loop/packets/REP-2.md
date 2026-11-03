@@ -52,6 +52,16 @@ tagged. The other rules each target a documented incident.
 - **Each rule must fail on its historical bug before it may gate** (the
   regression corpus, step 7). A rule that cannot reproduce its incident is
   reported, not shipped as a gate.
+- **Domain vocabulary lives in a profile, not in the rules (owner question
+  2026-11-03: could this become a general linter, e.g. for numerical
+  solvers?).** Read everything kernel-specific from
+  `loop/registry/profile.toml`: entity names, "geometric" type patterns,
+  certified-sink names (`P2Grade::Certified`, `certified_*`), tolerance-name
+  patterns (`*_TOL`, `tau_in`), identity-name patterns, and the
+  boolean-pipeline file globs. The rules themselves name no kernel type. A
+  test runs one rule on a fixture with a second, toy profile (a two-entity
+  'grid / boundary' vocabulary) to prove the separation is real. Do NOT
+  package the tool as a plugin: that waits for a real second user.
 - Scope: the files REP-1 scans, plus
   `vendor/truck/truck-shapeops/src/boolean/float_trace.rs` if REP-1 did not
   include it.
