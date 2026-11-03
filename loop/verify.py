@@ -695,6 +695,11 @@ def compute_baseline(base_sha, crate_names, out_file, test_args=None):
         # lock serializes it against a concurrent worker); a temp target
         # recompiled the world on every baseline.
         env['CARGO_TARGET_DIR'] = os.environ.get('LOOK_SHARED_TARGET') or str(target_path)
+        if not test_args:
+            # Same cdylib freshness rule as V5 (see there).
+            subprocess.run(['cargo', 'build', *TEST_PROFILE, *p_args, '--lib'],
+                           cwd=str(wt_path), capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', env=env)
         test_res = subprocess.run(
             (nextest_cmd(p_args) if not test_args else
              ['cargo', 'test', *TEST_PROFILE, *p_args, *test_args, '--no-fail-fast']),
@@ -1957,6 +1962,13 @@ def main():
 
         v.write_out_section('V5 tests: cargo nextest run -p --lib --tests (parallel, per-test timeout)')
         len_before = v.out_file.stat().st_size
+        # The python-bridge suites copy the crate cdylib (truck123d.dll ->
+        # truck123d.pyd) out of deps/; `nextest --lib --tests` does not always
+        # rebuild it, so a stale DLL from an earlier build of this slot could be
+        # judged (2026-11-03: FCT-1 run 6, two wave3 tests failed in verify
+        # and passed at the same commit after a plain build). Build the lib
+        # (all crate types) first so every test loads THIS commit's code.
+        v.invoke_native(['cargo', 'build', *TEST_PROFILE, *p_args, '--lib'], v.wt)
         v.invoke_native(nextest_cmd(p_args), v.wt)
         # Tests rewrite tracked fixture files (probe_out/, loop/geomap/); V0
         # proved every packet change is committed, so restoring tracked files
