@@ -1,18 +1,23 @@
-# WORK PACKET EC-0 — causal test of the slit mechanism: subdivide cavity edge 182–183 (and its mirror) along the true curve, rerun the unchanged cut
+# WORK PACKET EC-0 — causal test of the slit mechanism: one seed split into two arrangement vertices (E) vs the chord sliver (A)
 
-Status: **BLOCKED until GM-2A lands** (reads the gm4/1.1 dump fields).
-Authored 2026-11-03; owner: "Yeah keep going" to the intervention-probe
-proposal. **An experiment, not a fix**: it changes the INPUT of one test run,
-never the pipeline.
+Status: **BLOCKED until GM-2A lands** (needs the gm4/1.1 dump, with arc uv
+images). Re-planned 2026-11-03 after the audit addendum
+(`loop/audits/2026-11-03_slit_evidence.md` §9).
+
+Owner: "Yeah keep going". **An experiment on a throwaway branch: it is never
+merged.** The orchestrator adjudicates by the outcome table, not by verify.
 
 ```yaml
 id: EC-0
 class: measurement
 crates: [truck-shapeops, truck123d]
 needs: [GM-2A]
-links: [R1-leaf, R3-split, R4-classify]
+links: [R2-contact, R3-split, R4-classify]
 target_level: 3
 write_allow:
+  - vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs
+  - vendor/truck/truck-shapeops/src/boolean/float_cover.rs
+  - vendor/truck/truck-shapeops/src/boolean/float_trace.rs
   - vendor/truck/truck-shapeops/src/boolean/geomap.rs
   - truck123d/src/realize/mod.rs
   - truck123d/tests/ec0_edge_intervention.rs
@@ -23,133 +28,114 @@ budget: {turns: 70, ctx_tokens: 260000}
 
 House rules:
 - Every cargo invocation goes through the queue. `CARGO_BUILD_JOBS=2`.
-- **No production behaviour change:** the g2 real-cut lines (`G-2 `,
-  `G-3C cover:`, `G-3C2 `, `G-3B R3:`, `G-8 `) are byte-identical before and
-  after on the UNMODIFIED operands.
-- In `realize/mod.rs` add only one read-only accessor next to
-  `gm4_cover_dump`. It returns the cut's leaves (and raw leaves) WITHOUT
-  running R2, so the test can modify them and then run the same pipeline
-  entry.
-- `nary.rs` and `nclassify.rs` are over their G9 size cap: do not edit them.
-  If a needed constructor is not public, record `SPEC_GAP` with the item
-  and stop.
-- `// H-3` on the same line as any float literal in a test.
+- **Each arm is its own commit** on this branch, so arms can be compared and
+  reverted. Arm 0 (instrumentation) must leave the g2 real-cut lines
+  (`G-2 `, `G-3C cover:`, `G-3C2 `, `G-3B R3:`, `G-8 `) byte-identical.
 - Dumps go to `loop/geomap/cache/` (git-ignored), never committed.
-- rustfmt changed files only. RESULT.json at the worktree root, **not
-  committed**. Commit your work.
+- `nary.rs` and `nclassify.rs` are over their G9 size cap: do not edit them.
+- `// H-3` on the same line as any float literal in a test.
+- RESULT.json at the worktree root, **not committed**. Commit your work.
 
-## Why
+## The finding to test (audit §9)
 
-Measured so far on the monocoque cut:
-- GM-4 M1: the 2 slit ends share one identity on both faces, so the
-  identity hypothesis is refuted. M4: the R4 conflict is the slit (W-SLIT).
-- GM-2A M6: the crossing at the slit ends is transversal (85.6°, not
-  grazing, H-27 refuted) and lands inside the chord–curve sliver on the
-  partner-bulge side (T-SLIVER). 53 of the 130 harmless ends are also
-  T-SLIVER.
-- So the sliver is necessary-looking but not shown to be causal, and two
-  explanations in a row were wrong.
+In cavity face 140's DCEL, seed index 4 (identity 4611686018427387908, on
+SKIN edge 1324–1392, inside cavity face 140) is **two vertices**:
+- the two arcs meeting there, arc 44 (skin 1324) and arc 40 (skin 1323),
+  each computed their own uv image of the seed on face 140;
+- |Δu| = 1.08e-12, which exceeds `POINT_TOL = 1e-12`, so `build_dcel`'s
+  `canonical_points` did not merge them;
+- face 153 is the same at seed index 6.
 
-An intervention settles causation where correlation could not: remove the
-sliver at the failing edge only, run the unchanged cut, and see whether the
-slits and the R4 conflict go away.
+Of the 48 seeds lying inside a partner face, 46 have bit-identical per-arc
+uv, and the 2 with gap > 1e-12 are exactly the failures.
 
-## The intervention (test-side only, in `geomap.rs` + the test)
+## Arms
 
-Rebuild leaf 1 (the cavity) with **authored edge 182–183 and its mirror
-195–196 subdivided into k spans along the TRUE boundary curve**:
-- Insert k−1 new vertices on each edge. Each one is the incident face's
-  surface evaluated at the k-th division of the edge's uv side (which lifts
-  to the true curve).
-- Add the matching uv entries to BOTH incident faces' loops and their net
-  `loop_uv`. The faces are 139/140 and 153/154; check the incidence in the
-  dump.
-- Rebuild through `LeafBoundary::from_parts_with_nets` and
-  `LeafSolid::from_boundary`, which run the incidence audit. A rebuild the
-  audit refuses is reported, not forced.
-- Run the cut through the same entry the g2 test uses, then the GM-4
-  exporter, then M1/M4/M6.
+0. **Instrument (no behaviour change).** For seeds 4 and 6, record where
+   each arc's endpoint uv on the partner face comes from:
+   - the function and route (stored seed uv, inversion of the model point,
+     traced polyline end, snap);
+   - the Newton start and iteration count, if an inversion.
 
-**Doses:** k ∈ {1 (the identity control: must reproduce GM-2A byte-for-byte),
-2, 4, 8, 16}. Report each dose's realized max chord sagitta on the two
-edges. It is expected to fall as about 1/k²: from 0.335 to about 0.084,
-0.021, 0.005, 0.0013.
+   Do the same for 3 of the 46 bit-identical seeds as controls. Answer:
+   why do these two differ?
+1. **Tolerance probe (E, causal).** Set `POINT_TOL` to 2e-12 in
+   `face_arrangement.rs` only, rerun the cut and dump, and run
+   M1/M3/M4/M5/M6. A crude intervention, done only to test causation.
+2. **Identity-keyed merge (E, causal, the design candidate).** With
+   `POINT_TOL` back at 1e-12: before `build_dcel`, unify arc endpoints that
+   carry the same seed identity to ONE uv (the seed's own partner-face uv
+   if it has one, else the first arc's). Rerun.
+3. **Chord control (A).** On the arm-0 code, subdivide cavity edge 182–183
+   and its mirror 195–196 into k = 8 spans along the true curve (insert
+   vertices = the face surface at the uv side's divisions; add their uv to
+   both incident faces' loops and nets; rebuild via
+   `LeafBoundary::from_parts_with_nets` + `LeafSolid::from_boundary`, in
+   `geomap.rs` / the test). Rerun.
 
-**Negative control:** subdivide instead ONE harmless T-SLIVER edge from
-GM-2A's population, at k = 8. Pick the one with the largest
-`chord_sagitta`.
-
-## Measurements per dose
-
-- the slit count (GM-4's 158 on the mono cut);
-- the slit-end count in M1;
-- the R4 outcome: refused (at what) / passes R4 / later stage;
-- the M4 witness bins, if R4 still refuses;
-- the M6 bins of the new seeds on the subdivided edges;
-- R3's `unpaired` / `foreign_ids`, and the M5 weld (W1, W2);
-- the wall time.
+Per arm, report:
+- face 140/153 DCEL duplicate-vertex count;
+- the slit count (`slit_drops_at_face` on 140/153; 158 at base);
+- the R4 outcome: refused (where) / passes / reaches R5 or R6;
+- the M4 witness, if R4 still refuses;
+- R3 `unpaired` / `foreign_ids`;
+- M5 W1/W2;
+- wall time.
 
 ## Formal model
 
-- **H-28 (causal):** the slits and the R4 conflict are caused by the
-  chord–curve sliver on edge 182–183 / 195–196. Prediction:
-  - at k = 1, GM-2A's numbers exactly (identity control);
-  - the slits on faces 140/153 disappear once the sagitta < tau_in
-    (k ≥ 2 at 0.084 < 0.1);
-  - R4 no longer refuses on 3992/3993;
-  - the negative control changes nothing on faces 140/153.
-- If H-28 holds, an authoritative edge curve (EC-1) is SUFFICIENT for the
-  monocoque's slits. If it fails, the sliver is not causal: the
-  measurement-to-fix chain must stop and re-diagnose before EC-1.
+**H-30 (causal):** the slits and the R4 conflict are caused by one seed
+becoming two arrangement vertices (a uv gap > POINT_TOL between per-arc
+inversions). Predictions:
+- arm 1 and arm 2 each give 0 duplicates and 0 slits, and R4 no longer
+  refuses on 3992/3994 (it passes, or refuses elsewhere: record it);
+- arm 3 alone leaves the duplicates and slits unchanged, unless it happens
+  to perturb the inversion noise. If it removes them, report the
+  per-seed uv gap after it.
 
-## Observables
-
-- **L0:** the g2 identity on the unmodified operands; the k = 1 control
-  equals GM-2A.
-- **L1:** the dose table (k, sagitta, slits, R4 outcome, witness bins,
-  W1/W2).
-- **L2:** the negative-control row.
-- **L3:** wall time per dose.
+**Consequence for EC-1:** if H-30 holds, the fix is identity-keyed
+arrangement insertion (a seed's per-face uv computed ONCE and owned by the
+seed), not the edge-curve representation. The edge curve stays a separate
+correctness item (M3 bin C: 0.57% area vs OCC).
 
 ## Pre-registered outcome table
 
 | Observation | Meaning | Next |
 |---|---|---|
-| slits → 0 and R4 passes once sagitta < tau_in; control unchanged | the sliver on this edge is causal (H-28) | EC-1 = authoritative edge curve; the expected first effect is the mono cut passing R4 |
-| slits → 0 but R4 still refuses at another site | the sliver was one defect; a second exists | M4 on the new refusal; EC-1 still needed, plus the new site |
-| slits shrink but not to 0 at any k | the deviation contributes, but is not the whole mechanism | report the residual slits' M1/M6 rows |
-| slits unchanged at every k | the sliver is NOT causal | STOP: re-diagnose before EC-1 (the hidden variable is elsewhere) |
-| k = 1 differs from GM-2A | the rebuild path is not neutral | STOP: fix the experiment, not the kernel |
-| the incidence audit refuses the subdivided leaf | the rebuild breaks an invariant | report which; try the subdivision on a copy of the face net |
-| all hypotheses hold, conclusion fails (slits vanish but the cut refuses earlier, at R1/R2) | the intervention perturbed something upstream | report the stage and cause |
+| arms 1 and 2 remove duplicates and slits; R4 passes; arm 3 changes nothing | E is the slit mechanism; A was co-located only | EC-1 = identity-keyed vertex insertion (seed owns its per-face uv); edge curve booked separately |
+| arms 1 and 2 remove the slits but R4 still refuses elsewhere | E was one defect; another site exists | M4 on the new refusal; EC-1 still identity-keyed |
+| arm 1 works, arm 2 does not | merging by identity misses a case that the tolerance hides | report which seeds; do NOT adopt the wider tolerance as the fix |
+| neither arm changes the slits | E is not causal despite the perfect separation | STOP: re-diagnose |
+| arm 3 removes the slits too | the chord perturbs the inversion that splits the vertex (A and E linked) | report the uv gaps after arm 3; EC-1 must cover both |
+| arm 0 changes the g2 lines | the instrumentation is not neutral | STOP: fix the experiment |
+| all hypotheses hold, conclusion fails (duplicates gone, slits gone, R4 passes, but R6 assembly fails) | a further defect downstream | report the R6 refusal (good news: the row advanced two stages) |
 | a value outside every enumerated class | the map is incomplete | STOP; report |
 
 ## Callers (traced 2026-11-03)
 
-- **Link:** none completed. It is an experiment over R1 input → R3/R4 on
-  the monocoque cut.
-- **Production caller:** none, by design. The new accessor sits next to
-  `realize::gm4_cover_dump` (`truck123d/src/realize/mod.rs:302`), and the
-  experiment next to `geomap::gm4_cover_dump`
-  (`vendor/truck/truck-shapeops/src/boolean/geomap.rs:5807`). Both are called
-  only from `truck123d/tests/ec0_edge_intervention.rs` (in this write set).
-  The leaf rebuild uses the public `LeafBoundary::from_parts_with_nets`
-  (`nary.rs:412`) and `LeafSolid::from_boundary` (`nary.rs:576`).
+- **Link:** none completed (an experiment; the branch is not merged).
+- **Production chain touched by arms 1–2:** `float_cover` → the per-face
+  arrangement `face_arrangement::build_dcel`
+  (`vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs:1954`), via
+  `canonical_points` (:2259) and `close_points` (:2482), on the real
+  monocoque cut. The test caller is
+  `truck123d/tests/ec0_edge_intervention.rs` (in this write set), next to
+  `realize::gm4_cover_dump` (`truck123d/src/realize/mod.rs:302`).
 
 ## Anchors (verified 2026-11-03 at the integration head; count exact, `rg -c`)
 
 | file | pattern | expect |
 |---|---|---|
-| `vendor/truck/truck-shapeops/src/boolean/nary.rs` | `pub fn from_parts_with_nets\(` | 1 |
-| same | `pub fn from_boundary\(` | 1 |
+| `vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs` | `pub const POINT_TOL: f64 = 1.0e-12;` | 1 |
+| same | `fn canonical_points\(` | 1 |
+| same | `fn close_points\(` | 1 |
 | `truck123d/src/realize/mod.rs` | `pub fn gm4_cover_dump\(` | 1 |
-| `vendor/truck/truck-shapeops/src/boolean/geomap.rs` | `pub fn gm4_cover_dump\(` | 1 |
 
 If a count differs, STOP: `ANCHOR_MISMATCH`.
 
 ## Done-when
 
-The L0 identity and the k = 1 control hold; the dose table and the negative
-control are recorded; `cargo check -p truck-shapeops -p truck123d
---all-targets` passes; rustfmt clean; RESULT.json with the outcome row;
-work committed.
+Arms 0–3 committed separately, with their rows recorded; arm 0's g2
+identity holds; RESULT.json with the per-arm table, arm 0's answer (why
+these two seeds differ) and the outcome row; work committed. The branch is
+NOT merged.
