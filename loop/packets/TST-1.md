@@ -87,13 +87,13 @@ Write `loop/registry/slow_tests.json`, one record per test:
 
 ## Formal model
 
-- **H1 (coverage):** every test kept in the suite keeps its assertions, and
+- **H1 (coverage; measured at L1: the per-test regression proof):** every test kept in the suite keeps its assertions, and
   fails on a planted regression of the behaviour it checks (the
   `regression_proof` per test).
-- **H2 (speed):** the 13 kept-or-moved tests together take ≤ 120 s in the
+- **H2 (speed; measured at L0 and L1: wall time per changed file):** the 13 kept-or-moved tests together take ≤ 120 s in the
   default suite (from 6,650 s total; these 14 were about 5,600 s). Measure
   each changed file's wall time before and after.
-- **H3 (no lost signal):** every row that a census-bound test covered is
+- **H3 (no lost signal; measured at L2: the census lines vs the old outcomes):** every row that a census-bound test covered is
   covered by a `row_census` function, and the census reproduces each former
   test's base outcome (it is red where the old test was red).
 
@@ -114,7 +114,7 @@ Write `loop/registry/slow_tests.json`, one record per test:
 | a shrunk test no longer fails on its planted regression | the subset is not representative | widen the subset until it does; report it |
 | the census disagrees with an old test's outcome | the move changed behaviour | STOP for that test; report it |
 | a test cannot get under its budget even shrunk | it is intrinsically heavy | move it to the measurement tier; report why |
-| all hypotheses hold, conclusion fails (suite still slow) | another slow test exists | report the next slowest 10 |
+| all hypotheses hold, conclusion fails (suite still slow) = implementation bug, or another slow test exists | report it | report the next slowest 10 |
 | a value outside every enumerated class | the map is incomplete | STOP; report |
 
 ## Callers (traced 2026-11-03)

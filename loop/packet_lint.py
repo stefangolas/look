@@ -557,7 +557,7 @@ def main():
         if not findings and not quiet:
             print(f"{Path(packet).name}: clean")
         for sev, check, msg in findings:
-            print(f"{Path(packet).name}: {sev} {check}: {msg}")
+            print(f"{Path(packet).name}: {sev} {check}: {msg}".encode("ascii", "replace").decode("ascii"))
     return 1 if total else 0
 
 
