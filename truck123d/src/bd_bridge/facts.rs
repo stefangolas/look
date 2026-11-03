@@ -633,19 +633,28 @@ fn difference_contribution(boolean: &BooleanNode) -> Result<CountUnion, Refusal>
 }
 
 /// FCT-1 intersection facts: the componentwise box intersection is an outer
-/// bound; an empty box intersection refuses typed `Empty`. The count is the
-/// same bracket as a difference.
+/// bound. A disjoint intersection is a valid EMPTY result (OCC returns the
+/// empty solid; the volume funnel certifies [0, 0]), never a refusal
+/// (orchestrator amendment 2026-11-02: the packet's "refuses typed Empty" was
+/// wrong and regressed three base tests). Any box is an outer bound of the
+/// empty set, so the base's box is reported, graded `outer_bound`. The count
+/// is the same bracket as a difference.
 fn intersection_contribution(boolean: &BooleanNode) -> Result<CountUnion, Refusal> {
     let base = count_union_of(&boolean.a)?;
     let tool = count_union_of(&boolean.b)?;
     let mut min = [0.0; 3];
     let mut max = [0.0; 3];
+    let mut disjoint = false;
     for axis in 0..3 {
         min[axis] = base.min[axis].max(tool.min[axis]);
         max[axis] = base.max[axis].min(tool.max[axis]);
         if min[axis] > max[axis] {
-            return Err(Refusal::Empty);
+            disjoint = true;
         }
+    }
+    if disjoint {
+        min = base.min;
+        max = base.max;
     }
     Ok(CountUnion {
         count: upper_count(base, tool),
