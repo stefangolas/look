@@ -568,6 +568,12 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   4.1 GB in `debug/incremental`. Both are pure cache: delete
   `loop/target-shared/*/incremental` whenever no worker is live. verify.py
   already sets CARGO_INCREMENTAL=0. The C: drive is 475 GB at ~99%.
+- **Every packet that runs a batch job states a wall-clock budget
+  (2026-11-03).** CI-1 had only a context budget. Its worker ran all 52 build
+  scripts under OCC serially (~7 h projected) and starved REP-1's verify
+  into fake paging-file failures. The packet must say "≤ N minutes of
+  compute; sample or cache rather than run every row", and the worker stops
+  at that budget.
 - **Never delete a slot's target while that slot is being verified
   (2026-11-02).** verify's V2/V3 build into `loop/slots/N/target`; only the
   test baselines use `loop/target-shared`. Deleting slot 7's target mid-V2
