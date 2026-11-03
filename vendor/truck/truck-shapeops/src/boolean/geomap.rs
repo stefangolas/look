@@ -13,7 +13,7 @@
 //! control for each field family lives in this module's tests (unit box, quad,
 //! cylinder-like patch, plane-cut box).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use truck_base::cgmath64::{InnerSpace, Point3, Vector3, Vector4};
 use truck_geometry::prelude::{
@@ -23,8 +23,8 @@ use truck_geometry::prelude::{
 
 use super::contact::{nary_contact, upgrade_contacts};
 use super::float_cover::{
-    face_surface, face_trim, in_trim_polygon, slit_chains, slit_dcel_vertices,
-    SlitChainObservation, SlitDcelVertex,
+    face_surface, face_trim, gm4_identity_audit, in_trim_polygon, slit_chains, slit_dcel_vertices,
+    Gm4IdentityAudit, SlitChainObservation, SlitDcelVertex,
 };
 use super::float_march::{march_intersection, MarchStop};
 use super::float_trace::{trace_operands, TraceArc, TraceOutcome};
@@ -33,7 +33,8 @@ use super::nary::{
     RationalNet, RegularLeaf,
 };
 use super::nclassify::{
-    classify_census, nary_conflict_census, ClassifierCensus, ConflictSite, FragmentSeedCensus,
+    classify_census, disjoint_enclosures, fragment_components, fragment_graph, leaf_enclosure,
+    nary_conflict_census, ClassifierCensus, ConflictSite, EdgeKind, FragmentSeedCensus,
 };
 use super::nsplit::nary_split;
 use super::select::Fragments;
@@ -4579,6 +4580,1337 @@ pub fn gm3b_measure(leaves: &[LeafSolid], _raw_leaves: &[LeafSolid]) -> Result<S
     map.insert("L3".to_string(), l3_section_gm3b(leaves, &dcel, tau_in));
     map.insert("L4".to_string(), l4);
     map.insert("controls_pass".to_string(), json!(controls_pass));
+    Ok(Json::Object(map).render_document())
+}
+
+// ---------------------------------------------------------------------------
+// GM-4: R4 graph and BFS assignment record (read-only).
+// ---------------------------------------------------------------------------
+
+/// One adjacency edge of the production R4 fragment graph.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gm4R4Edge {
+    /// The fragment whose adjacency list carries the edge.
+    pub fragment: usize,
+    /// The neighbour fragment.
+    pub neighbor: usize,
+    /// The 1-cell kind (`authored` or `trace`).
+    pub kind: &'static str,
+    /// The undirected 1-cell identity `(lo, hi)` with `lo < hi`.
+    pub cell: (u64, u64),
+    /// The recorded `CellSegmentSource` of the edge (after the float relabel).
+    pub source: &'static str,
+}
+
+/// One certified seed of the production R4 seed rule.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gm4R4Seed {
+    /// The seeded fragment.
+    pub fragment: usize,
+    /// The side bit seeded to `false`.
+    pub bit: usize,
+}
+
+/// One bit assigned by the BFS propagation, with the fragment and edge that
+/// first set it (`from` is `None` for a seed).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gm4R4Assignment {
+    /// The fragment that received the bit.
+    pub fragment: usize,
+    /// The side bit.
+    pub bit: usize,
+    /// The fragment the bit propagated from (`None` for a seed).
+    pub from: Option<usize>,
+    /// The crossed 1-cell (`None` for a seed).
+    pub cell: Option<(u64, u64)>,
+    /// The crossed 1-cell kind (`None` for a seed).
+    pub kind: Option<&'static str>,
+}
+
+/// The production R4 graph, its seeds, and the BFS assignment record.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gm4R4Graph {
+    /// Every adjacency entry of `fragment_graph`.
+    pub edges: Vec<Gm4R4Edge>,
+    /// Every certified seed.
+    pub seeds: Vec<Gm4R4Seed>,
+    /// Every bit assignment in first-set order.
+    pub assignments: Vec<Gm4R4Assignment>,
+}
+
+fn gm4_source_label(source: CellSegmentSource) -> &'static str {
+    match source {
+        CellSegmentSource::Trace => "trace",
+        CellSegmentSource::FaceBoundary => "face_boundary",
+    }
+}
+
+/// Read-only: the production R4 adjacency, seeds, and BFS assignment record.
+pub fn gm4_r4_graph(fragments: &Fragments, leaves: &[LeafSolid]) -> Gm4R4Graph {
+    let leaf_count = leaves.len();
+    let mut owners: Vec<usize> = Vec::with_capacity(fragments.len());
+    for fragment in fragments.fragments() {
+        owners.push(
+            fragment
+                .geometry()
+                .map_or(0, |geometry| geometry.provenance().leaf()),
+        );
+    }
+    let (adjacency, _authored, _trace, _unpaired) = fragment_graph(fragments);
+    let mut source_of: BTreeMap<(usize, u64, u64), CellSegmentSource> = BTreeMap::new();
+    for fragment in fragments.fragments() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let owner = geometry.provenance().leaf();
+        for ((from, to), source) in geometry
+            .edges()
+            .into_iter()
+            .zip(geometry.edge_sources().iter().copied())
+        {
+            if from == to {
+                continue;
+            }
+            let key = if from < to {
+                (owner, from, to)
+            } else {
+                (owner, to, from)
+            };
+            source_of.entry(key).or_insert(source);
+        }
+    }
+    let mut out = Gm4R4Graph::default();
+    for (fragment, edges) in adjacency.iter().enumerate() {
+        for &(neighbor, kind, cell) in edges {
+            let owner = owners.get(fragment).copied().unwrap_or(0);
+            let source = source_of
+                .get(&(owner, cell.0, cell.1))
+                .copied()
+                .unwrap_or(CellSegmentSource::FaceBoundary);
+            out.edges.push(Gm4R4Edge {
+                fragment,
+                neighbor,
+                kind: kind.label(),
+                cell,
+                source: gm4_source_label(source),
+            });
+        }
+    }
+    out.edges.sort_by_key(|edge| {
+        (
+            edge.fragment,
+            edge.neighbor,
+            edge.cell.0,
+            edge.cell.1,
+            edge.kind,
+        )
+    });
+
+    let enclosures: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_enclosure).collect();
+    let components = fragment_components(&owners, &adjacency, leaf_count);
+    let mut labels: Vec<Vec<Option<bool>>> = Vec::with_capacity(fragments.len());
+    for owner in &owners {
+        let mut bits = vec![None; leaf_count];
+        if let Some(bit) = bits.get_mut(*owner) {
+            *bit = Some(true);
+        }
+        labels.push(bits);
+    }
+    for (component_index, component) in components.iter().enumerate() {
+        let Some(&first) = component.first() else {
+            continue;
+        };
+        let owner = owners.get(first).copied().unwrap_or(0);
+        for other in 0..leaf_count {
+            if other == owner {
+                continue;
+            }
+            let Some(enclosure) = enclosures.get(other).copied().flatten() else {
+                continue;
+            };
+            let mut chosen = None;
+            for &fragment in component {
+                let Some(geometry) = fragments
+                    .get(fragment)
+                    .and_then(|fragment| fragment.geometry())
+                else {
+                    continue;
+                };
+                let face = geometry.provenance().face() as usize;
+                let Some(own) = leaves
+                    .get(owner)
+                    .and_then(|leaf| leaf.boundary().face_bbox(face))
+                else {
+                    continue;
+                };
+                if disjoint_enclosures(own, enclosure) {
+                    chosen = Some(fragment);
+                    break;
+                }
+            }
+            let Some(fragment) = chosen else {
+                let _ = component_index;
+                continue;
+            };
+            if let Some(bit) = labels
+                .get_mut(fragment)
+                .and_then(|bits| bits.get_mut(other))
+            {
+                if *bit == Some(true) {
+                    continue;
+                }
+                *bit = Some(false);
+                out.seeds.push(Gm4R4Seed {
+                    fragment,
+                    bit: other,
+                });
+                out.assignments.push(Gm4R4Assignment {
+                    fragment,
+                    bit: other,
+                    from: None,
+                    cell: None,
+                    kind: None,
+                });
+            }
+        }
+    }
+    let mut queue: VecDeque<usize> = out.seeds.iter().map(|seed| seed.fragment).collect();
+    while let Some(fragment) = queue.pop_front() {
+        let Some(source) = labels.get(fragment).cloned() else {
+            continue;
+        };
+        let owner = owners.get(fragment).copied().unwrap_or(0);
+        for &(neighbor, kind, cell) in adjacency.get(fragment).into_iter().flatten() {
+            let flip = if kind == EdgeKind::Trace && leaf_count == 2 {
+                Some(1 - owner)
+            } else {
+                None
+            };
+            let incoming: Vec<Option<bool>> = source
+                .iter()
+                .enumerate()
+                .map(|(bit, value)| {
+                    value.map(|inside| if flip == Some(bit) { !inside } else { inside })
+                })
+                .collect();
+            let mut changed = false;
+            for (bit, value) in incoming.iter().enumerate() {
+                let Some(value) = value else {
+                    continue;
+                };
+                let Some(slot) = labels.get_mut(neighbor).and_then(|bits| bits.get_mut(bit)) else {
+                    continue;
+                };
+                match *slot {
+                    Some(existing) if existing != *value => {
+                        continue;
+                    }
+                    None => {
+                        *slot = Some(*value);
+                        out.assignments.push(Gm4R4Assignment {
+                            fragment: neighbor,
+                            bit,
+                            from: Some(fragment),
+                            cell: Some(cell),
+                            kind: Some(kind.label()),
+                        });
+                        changed = true;
+                    }
+                    Some(_) => {}
+                }
+            }
+            if changed {
+                queue.push_back(neighbor);
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// GM-4: the cover dump (read-only measurement).
+// ---------------------------------------------------------------------------
+
+fn carrier_text(carrier: CarrierClass) -> &'static str {
+    match carrier {
+        CarrierClass::Line => "line",
+        CarrierClass::Circle => "circle",
+        CarrierClass::Conic => "conic",
+        CarrierClass::Spline => "spline_span",
+    }
+}
+
+fn gm4_faces_section(leaves: &[LeafSolid], crossed: &[(usize, u32)]) -> Vec<Json> {
+    let mut keys: BTreeSet<(usize, u32)> = crossed.iter().copied().collect();
+    for leaf in 0..leaves.len() {
+        if let Some(solid) = leaves.get(leaf) {
+            for face in 0..solid.boundary().faces().len() {
+                keys.insert((leaf, face as u32));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for key in keys {
+        let Some(leaf_solid) = leaves.get(key.0) else {
+            continue;
+        };
+        let Some(face) = leaf_solid.boundary().faces().get(key.1 as usize) else {
+            continue;
+        };
+        let surface = surface_of(leaves, key);
+        let surface_json = json!({
+            "degrees": face.net().map(|net| [net.degrees().0, net.degrees().1]),
+            "closed_u": surface.as_ref().is_some_and(|surface| surface.u_period().is_some()),
+            "closed_v": surface.as_ref().is_some_and(|surface| surface.v_period().is_some()),
+        });
+        let Some(chart) = face_chart(leaves, key) else {
+            out.push(json!({
+                "leaf": key.0,
+                "face": key.1,
+                "kind": face_kind(face),
+                "surface": surface_json,
+                "loop": face.loop_().to_vec(),
+                "loop_uv": Json::Null,
+                "d4": Json::Null,
+                "reason": "the face is not a four-sided chart with an exact surface",
+                "edges": [],
+                "proxy_deviation": Json::Null,
+                "bbox": leaf_solid.boundary().face_bbox(key.1 as usize).map(|b| json!({"lo": b[0], "hi": b[1]})),
+                "net_hull_excess": Json::Null,
+                "degeneracy": Json::Null,
+            }));
+            continue;
+        };
+        let count = chart.loop_uv.len();
+        let mut edges = Vec::new();
+        for side in 0..count {
+            let (Some(&a), Some(&b)) = (
+                chart.loop_vertices.get(side),
+                chart.loop_vertices.get((side + 1) % count),
+            ) else {
+                continue;
+            };
+            let partner_face = edge_incidence(leaves, key.0, a, b)
+                .into_iter()
+                .find(|(face, _)| *face != key.1)
+                .map(|(face, _)| face);
+            let sagitta = match (
+                chart.loop_points.get(side),
+                chart.loop_points.get((side + 1) % count),
+                chart.surface_corners.get(side),
+                chart.surface_corners.get((side + 1) % count),
+            ) {
+                (Some(&pa), Some(&pb), Some(&lo), Some(&hi)) => {
+                    side_samples(&chart.surface, lo, hi).map(|samples| {
+                        samples
+                            .iter()
+                            .map(|point| point_segment_distance(*point, pa, pb))
+                            .fold(0.0f64, f64::max)
+                    })
+                }
+                _ => None,
+            };
+            edges.push(json!({
+                "v0": a,
+                "v1": b,
+                "curve": carrier_text(*face.carriers().get(side).unwrap_or(&CarrierClass::Line)),
+                "partner_face": partner_face,
+                "chord_sagitta": sagitta,
+            }));
+        }
+        let mut proxy = 0.0f64;
+        let mut proxy_any = false;
+        if let Some(centroid) = chart.loop_points.first().copied() {
+            let mut center = [0.0f64; 3];
+            for point in &chart.loop_points {
+                for (c, p) in center.iter_mut().zip(point.iter()) {
+                    *c += *p;
+                }
+            }
+            let scale_ = chart.loop_points.len().max(1) as f64;
+            for c in center.iter_mut() {
+                *c /= scale_;
+            }
+            let _ = centroid;
+            for i in 0..9 {
+                for j in 0..9 {
+                    let uv = [i as f64 / 8.0, j as f64 / 8.0];
+                    let Some(point) = eval_surface(&chart.surface, uv) else {
+                        continue;
+                    };
+                    let mut best = f64::INFINITY;
+                    for index in 0..chart.loop_points.len() {
+                        let (Some(&pa), Some(&pb)) = (
+                            chart.loop_points.get(index),
+                            chart.loop_points.get((index + 1) % chart.loop_points.len()),
+                        ) else {
+                            continue;
+                        };
+                        best = best.min(point_triangle_distance(point, center, pa, pb));
+                    }
+                    if best.is_finite() {
+                        proxy = proxy.max(best);
+                        proxy_any = true;
+                    }
+                }
+            }
+        }
+        let net_excess = match (face.net(), leaf_solid.boundary().face_bbox(key.1 as usize)) {
+            (Some(net), Some(bbox)) => {
+                let mut lo = [f64::INFINITY; 3];
+                let mut hi = [f64::NEG_INFINITY; 3];
+                for point in net.points() {
+                    for ((l, h), p) in lo.iter_mut().zip(hi.iter_mut()).zip(point.iter()) {
+                        *l = l.min(*p);
+                        *h = h.max(*p);
+                    }
+                }
+                let mut excess = 0.0f64;
+                let [box_lo, box_hi] = bbox;
+                for ((l, h), (bl, bh)) in lo
+                    .iter()
+                    .zip(hi.iter())
+                    .zip(box_lo.iter().zip(box_hi.iter()))
+                {
+                    excess = excess.max(l - bl);
+                    excess = excess.max(bh - h);
+                }
+                Some(excess)
+            }
+            _ => None,
+        };
+        let mut degeneracy = f64::INFINITY;
+        for i in 0..9 {
+            for j in 0..9 {
+                let uv = [0.05 + 0.9 * i as f64 / 8.0, 0.05 + 0.9 * j as f64 / 8.0];
+                if let Some(normal) = surface_normal(&chart.surface, uv) {
+                    degeneracy = degeneracy.min(normal.magnitude());
+                }
+            }
+        }
+        out.push(json!({
+            "leaf": key.0,
+            "face": key.1,
+            "kind": face_kind(face),
+            "surface": surface_json,
+            "loop": chart.loop_vertices.clone(),
+            "loop_uv": chart.loop_uv.clone(),
+            "d4": chart.chart_relation.clone(),
+            "edges": edges,
+            "proxy_deviation": proxy_any.then_some(proxy),
+            "bbox": leaf_solid.boundary().face_bbox(key.1 as usize).map(|b| json!({"lo": b[0], "hi": b[1]})),
+            "net_hull_excess": net_excess,
+            "degeneracy": degeneracy.is_finite().then_some(degeneracy),
+        }));
+    }
+    out.sort_by_key(|face| {
+        (
+            face["leaf"].as_usize().unwrap_or(0),
+            face["face"].as_usize().unwrap_or(0),
+        )
+    });
+    out
+}
+
+fn gm4_vertices_section(leaves: &[LeafSolid]) -> Vec<Json> {
+    let mut out = Vec::new();
+    for (leaf_index, leaf_solid) in leaves.iter().enumerate() {
+        let boundary = leaf_solid.boundary();
+        for (vertex_index, stored) in boundary.vertices().iter().enumerate() {
+            let mut on_faces = Vec::new();
+            let mut edge_map: BTreeMap<(usize, usize), Json> = BTreeMap::new();
+            for (face_index, face) in boundary.faces().iter().enumerate() {
+                let key = (leaf_index, face_index as u32);
+                let chart = face_chart(leaves, key);
+                if let Some(position) = face.loop_().iter().position(|v| *v == vertex_index) {
+                    let uv = chart
+                        .as_ref()
+                        .and_then(|chart| chart.loop_uv.get(position).copied());
+                    let model = chart
+                        .as_ref()
+                        .and_then(|chart| uv.and_then(|uv| eval_surface(&chart.surface, uv)));
+                    on_faces.push(json!({
+                        "face": face_index,
+                        "uv": uv,
+                        "model_from_surface": model,
+                    }));
+                }
+                let count = face.loop_().len();
+                for side in 0..count {
+                    let (Some(&a), Some(&b)) =
+                        (face.loop_().get(side), face.loop_().get((side + 1) % count))
+                    else {
+                        continue;
+                    };
+                    if a != vertex_index && b != vertex_index {
+                        continue;
+                    }
+                    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                    let uv = chart.as_ref().and_then(|chart| {
+                        let position = if a == vertex_index {
+                            side
+                        } else {
+                            (side + 1) % count
+                        };
+                        chart.loop_uv.get(position).copied()
+                    });
+                    let curve_end = chart
+                        .as_ref()
+                        .and_then(|chart| uv.and_then(|uv| eval_surface(&chart.surface, uv)));
+                    edge_map.entry((lo, hi)).or_insert_with(|| {
+                        json!({
+                            "edge": [lo, hi],
+                            "curve_end": curve_end,
+                            "chord_end": *stored,
+                        })
+                    });
+                }
+            }
+            out.push(json!({
+                "leaf": leaf_index,
+                "v": vertex_index,
+                "stored": *stored,
+                "on_faces": on_faces,
+                "on_edges": edge_map.into_values().collect::<Vec<Json>>(),
+            }));
+        }
+    }
+    out
+}
+
+fn gm4_shared_edges_section(leaves: &[LeafSolid]) -> Vec<Json> {
+    let mut out = Vec::new();
+    for (leaf_index, leaf_solid) in leaves.iter().enumerate() {
+        let boundary = leaf_solid.boundary();
+        let mut uses: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        for (face_index, face) in boundary.faces().iter().enumerate() {
+            if face.net().is_none() {
+                continue;
+            }
+            let count = face.loop_().len();
+            for side in 0..count {
+                let (Some(&a), Some(&b)) =
+                    (face.loop_().get(side), face.loop_().get((side + 1) % count))
+                else {
+                    continue;
+                };
+                let key = if a <= b { (a, b) } else { (b, a) };
+                uses.entry(key).or_default().push(face_index);
+            }
+        }
+        for (key, faces) in uses {
+            let &[face_a, face_b] = faces.as_slice() else {
+                continue;
+            };
+            if face_a == face_b {
+                continue;
+            }
+            let gap = edge_side_gap(leaf_solid, face_a, face_b, key, true);
+            out.push(json!({
+                "leaf": leaf_index,
+                "v0": key.0,
+                "v1": key.1,
+                "faces": [face_a, face_b],
+                "side_gap_surface_to_surface": gap,
+            }));
+        }
+    }
+    out
+}
+
+fn gm4_seeds_section(
+    leaves: &[LeafSolid],
+    trace: &TraceOutcome,
+    rows: &[SlitChainCensus],
+    audit: &Gm4IdentityAudit,
+) -> Vec<Json> {
+    let mut identity_of_seed: BTreeMap<usize, (u64, [f64; 3])> = BTreeMap::new();
+    for seed in &audit.seed_ids {
+        identity_of_seed.insert(seed.seed, (seed.identity, seed.model));
+    }
+    let mut key_of_seed: BTreeMap<(usize, usize, usize, usize, u32, usize), usize> =
+        BTreeMap::new();
+    for (index, seed) in trace.seeds.iter().enumerate() {
+        key_of_seed.entry(seed.id.key()).or_insert(index);
+    }
+    let mut slit_ids: BTreeSet<(usize, u32, u64)> = BTreeSet::new();
+    for row in rows {
+        for id in &row.vertex_ids {
+            slit_ids.insert((row.leaf, row.face, *id));
+            slit_ids.insert((row.partner_leaf, row.partner_face, *id));
+        }
+    }
+    let mut out = Vec::new();
+    for (index, seed) in trace.seeds.iter().enumerate() {
+        let (identity, identity_model) = identity_of_seed
+            .get(&index)
+            .copied()
+            .unwrap_or((0, seed.model));
+        let mut faces = edge_incidence(leaves, seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi)
+            .into_iter()
+            .map(|(face, _)| (seed.id.edge_leaf, face))
+            .collect::<Vec<(usize, u32)>>();
+        faces.sort_unstable();
+        faces.dedup();
+        if faces.is_empty() {
+            faces.push((seed.id.edge_leaf, seed.id.other_face));
+        }
+        let Some(&f) = faces.first() else {
+            continue;
+        };
+        let g = faces
+            .get(1)
+            .copied()
+            .unwrap_or((seed.id.other_leaf, seed.id.other_face));
+        let on_face = |key: (usize, u32)| {
+            let uv = seed.uv_on(key);
+            let model =
+                uv.and_then(|uv| surface_of(leaves, key).and_then(|s| eval_surface(&s, uv)));
+            json!({
+                "uv": uv,
+                "model_from_surface": model,
+                "identity": identity,
+            })
+        };
+        let (Some(&va), Some(&vb)) = (
+            leaves
+                .get(seed.id.edge_leaf)
+                .and_then(|leaf| leaf.boundary().vertices().get(seed.id.edge_lo)),
+            leaves
+                .get(seed.id.edge_leaf)
+                .and_then(|leaf| leaf.boundary().vertices().get(seed.id.edge_hi)),
+        ) else {
+            continue;
+        };
+        let (model_on_chord, chord_distance) = nearest_chord_point(seed.model, va, vb);
+        let nearest_vertex = distance(seed.model, va).min(distance(seed.model, vb));
+        let mut arcs = Vec::new();
+        let mut degree = 0usize;
+        for (arc_index, arc) in trace.arcs.iter().enumerate() {
+            let hit_start =
+                arc.start.and_then(|id| key_of_seed.get(&id.key()).copied()) == Some(index);
+            let hit_end = arc.end.and_then(|id| key_of_seed.get(&id.key()).copied()) == Some(index);
+            let hits = usize::from(hit_start) + usize::from(hit_end);
+            if hits > 0 {
+                degree += hits;
+                arcs.push(arc_index);
+            }
+        }
+        let _ = slit_ids;
+        let _ = identity_model;
+        out.push(json!({
+            "id": identity,
+            "seed_index": index,
+            "leaf": seed.id.edge_leaf,
+            "edge": [seed.id.edge_lo, seed.id.edge_hi],
+            "faces": [f.1, g.1],
+            "on_face_f": on_face(f),
+            "on_face_g": on_face(g),
+            "model": seed.model,
+            "model_on_chord": model_on_chord,
+            "chord_distance": chord_distance,
+            "dist_to_nearest_vertex": nearest_vertex,
+            "degree": degree,
+            "arcs": arcs,
+            "partner_leaf_face": [seed.id.other_leaf, seed.id.other_face],
+        }));
+    }
+    out
+}
+
+fn nearest_chord_point(point: Point, a: Point, b: Point) -> (Point, f64) {
+    let ab = sub(b, a);
+    let length2 = dot(ab, ab);
+    let t = if length2 > 0.0 {
+        (dot(sub(point, a), ab) / length2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let nearest = add(a, scale(ab, t));
+    (nearest, distance(point, nearest))
+}
+
+fn gm4_arcs_section(
+    leaves: &[LeafSolid],
+    trace: &TraceOutcome,
+    rows: &[SlitChainCensus],
+    audit: &Gm4IdentityAudit,
+) -> Vec<Json> {
+    let mut identity_of_seed: BTreeMap<usize, u64> = BTreeMap::new();
+    for seed in &audit.seed_ids {
+        identity_of_seed.insert(seed.seed, seed.identity);
+    }
+    let mut key_of_seed: BTreeMap<(usize, usize, usize, usize, u32, usize), usize> =
+        BTreeMap::new();
+    for (index, seed) in trace.seeds.iter().enumerate() {
+        key_of_seed.entry(seed.id.key()).or_insert(index);
+    }
+    let mut slit_ids: BTreeSet<(usize, u32, u64)> = BTreeSet::new();
+    for row in rows {
+        for id in &row.vertex_ids {
+            slit_ids.insert((row.leaf, row.face, *id));
+            slit_ids.insert((row.partner_leaf, row.partner_face, *id));
+        }
+    }
+    let mut out = Vec::new();
+    for (arc_index, arc) in trace.arcs.iter().enumerate() {
+        let left_key = arc.pair.0;
+        let right_key = arc.pair.1;
+        let length = arc
+            .left_points
+            .windows(2)
+            .filter_map(|pair| {
+                let (Some(&uva), Some(&uvb)) = (pair.first(), pair.last()) else {
+                    return None;
+                };
+                let (a, b) = (
+                    surface_of(leaves, left_key).and_then(|s| eval_surface(&s, uva)),
+                    surface_of(leaves, left_key).and_then(|s| eval_surface(&s, uvb)),
+                );
+                Some(distance(a?, b?))
+            })
+            .sum::<f64>();
+        let start_id = arc
+            .start
+            .and_then(|id| key_of_seed.get(&id.key()).copied())
+            .and_then(|index| identity_of_seed.get(&index).copied());
+        let end_id = arc
+            .end
+            .and_then(|id| key_of_seed.get(&id.key()).copied())
+            .and_then(|index| identity_of_seed.get(&index).copied());
+        let slit = [start_id, end_id].into_iter().flatten().any(|id| {
+            slit_ids.contains(&(left_key.0, left_key.1, id))
+                || slit_ids.contains(&(right_key.0, right_key.1, id))
+        });
+        let left_surface = surface_of(leaves, left_key);
+        let right_surface = surface_of(leaves, right_key);
+        let mut residual_max = 0.0f64;
+        let mut lift_to_polyline_left = 0.0f64;
+        let mut lift_to_polyline_right = 0.0f64;
+        let mut residual_any = false;
+        for (left_uv, right_uv) in arc.left_points.iter().zip(arc.right_points.iter()) {
+            let (Some(left_point), Some(right_point)) = (
+                left_surface
+                    .as_ref()
+                    .and_then(|s| eval_surface(s, *left_uv)),
+                right_surface
+                    .as_ref()
+                    .and_then(|s| eval_surface(s, *right_uv)),
+            ) else {
+                continue;
+            };
+            residual_max = residual_max.max(distance(left_point, right_point));
+            residual_any = true;
+            let left_polyline: Vec<Point> = arc
+                .right_points
+                .iter()
+                .filter_map(|uv| right_surface.as_ref().and_then(|s| eval_surface(s, *uv)))
+                .collect();
+            let right_polyline: Vec<Point> = arc
+                .left_points
+                .iter()
+                .filter_map(|uv| left_surface.as_ref().and_then(|s| eval_surface(s, *uv)))
+                .collect();
+            if let Some(gap) = point_polyline_distance_3d(left_point, &left_polyline) {
+                lift_to_polyline_left = lift_to_polyline_left.max(gap);
+            }
+            if let Some(gap) = point_polyline_distance_3d(right_point, &right_polyline) {
+                lift_to_polyline_right = lift_to_polyline_right.max(gap);
+            }
+        }
+        out.push(json!({
+            "id": arc_index,
+            "leaf": left_key.0,
+            "face": left_key.1,
+            "partner": {"leaf": right_key.0, "face": right_key.1},
+            "end_seeds": [start_id, end_id],
+            "segments": arc.left_points.len().saturating_sub(1),
+            "length": length,
+            "slit": slit,
+            "residual_left": residual_any.then_some(residual_max),
+            "residual_right": residual_any.then_some(residual_max),
+            "uv_lift_to_polyline_left": residual_any.then_some(lift_to_polyline_left),
+            "uv_lift_to_polyline_right": residual_any.then_some(lift_to_polyline_right),
+        }));
+    }
+    out
+}
+
+fn gm4_dcel_section(
+    leaves: &[LeafSolid],
+    dcel: &[SlitDcelVertex],
+    fragments: &Fragments,
+) -> Vec<Json> {
+    let mut by_face: BTreeMap<(usize, u32), Vec<&SlitDcelVertex>> = BTreeMap::new();
+    for vertex in dcel {
+        by_face
+            .entry((vertex.leaf, vertex.face))
+            .or_default()
+            .push(vertex);
+    }
+    let mut fragment_of_cell: BTreeMap<(usize, u32, u64, u64), Vec<usize>> = BTreeMap::new();
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            continue;
+        };
+        let owner = geometry.provenance().leaf();
+        let face = geometry.provenance().face();
+        for (from, to) in geometry.edges() {
+            if from == to {
+                continue;
+            }
+            let (lo, hi) = if from < to { (from, to) } else { (to, from) };
+            fragment_of_cell
+                .entry((owner, face, lo, hi))
+                .or_default()
+                .push(index);
+        }
+    }
+    let mut out = Vec::new();
+    for ((leaf_index, face), vertices) in by_face {
+        let index_to_id: BTreeMap<usize, u64> = vertices
+            .iter()
+            .map(|vertex| (vertex.index, vertex.id))
+            .collect();
+        let authored_count = leaves
+            .get(leaf_index)
+            .map_or(0, |leaf| leaf.boundary().vertices().len());
+        let authored_directed: BTreeSet<(u64, u64)> = leaves
+            .get(leaf_index)
+            .and_then(|leaf| leaf.boundary().faces().get(face as usize))
+            .map(|face_def| {
+                let loop_ = face_def.loop_();
+                let count = loop_.len();
+                (0..count)
+                    .filter_map(|step| {
+                        let from = *loop_.get(step)?;
+                        let to = *loop_.get((step + 1) % count)?;
+                        Some((from as u64, to as u64))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut vertex_rows = Vec::new();
+        for vertex in &vertices {
+            let degree_arc_only = vertex
+                .incident
+                .iter()
+                .filter(|edge| edge.arc.is_some())
+                .count();
+            let authored_source = if vertex.id < authored_count as u64 {
+                leaves
+                    .get(leaf_index)
+                    .and_then(|leaf| leaf.boundary().vertices().get(vertex.id as usize))
+                    .map(|point| distance(vertex.model, *point))
+            } else {
+                None
+            };
+            vertex_rows.push(json!({
+                "id": vertex.id,
+                "index": vertex.index,
+                "uv": vertex.uv,
+                "model": vertex.model,
+                "identity": vertex.id,
+                "degree": vertex.degree,
+                "degree_arc_only": degree_arc_only,
+                "lift_residual": authored_source,
+                "lift_residual_reason": if authored_source.is_some() {
+                    Json::Null
+                } else {
+                    json!("the identity is not an authored vertex index")
+                },
+            }));
+        }
+        let mut seen: BTreeSet<(usize, usize, Option<usize>, usize)> = BTreeSet::new();
+        let mut edge_rows = Vec::new();
+        for vertex in &vertices {
+            for edge in &vertex.incident {
+                let key = (
+                    edge.from.min(edge.to),
+                    edge.from.max(edge.to),
+                    edge.arc,
+                    edge.segment,
+                );
+                if !seen.insert(key) {
+                    continue;
+                }
+                let (Some(&from_id), Some(&to_id)) =
+                    (index_to_id.get(&edge.from), index_to_id.get(&edge.to))
+                else {
+                    continue;
+                };
+                let (lo, hi) = if from_id <= to_id {
+                    (from_id, to_id)
+                } else {
+                    (to_id, from_id)
+                };
+                let kind = if edge.arc.is_some() {
+                    "arc"
+                } else if from_id < authored_count as u64
+                    && to_id < authored_count as u64
+                    && (authored_directed.contains(&(from_id, to_id))
+                        || authored_directed.contains(&(to_id, from_id)))
+                {
+                    "authored"
+                } else {
+                    "boundary"
+                };
+                let cells = fragment_of_cell
+                    .get(&(leaf_index, face, lo, hi))
+                    .cloned()
+                    .unwrap_or_default();
+                edge_rows.push(json!({
+                    "from": from_id,
+                    "to": to_id,
+                    "kind": kind,
+                    "left_cell": cells.first().copied(),
+                    "right_cell": cells.get(1).copied(),
+                }));
+            }
+        }
+        out.push(json!({
+            "leaf": leaf_index,
+            "face": face,
+            "vertices": vertex_rows,
+            "edges": edge_rows,
+        }));
+    }
+    out
+}
+
+fn stl_contains(point: Point, triangles: &[[Point; 3]]) -> Option<bool> {
+    let mut hits = 0usize;
+    for [a, b, c] in triangles {
+        if ray_hits_triangle(point, RAY_DIRECTION, *a, *b, *c) {
+            hits += 1;
+        }
+    }
+    Some(hits % 2 == 1)
+}
+
+fn gm4_fragments_section(
+    leaves: &[LeafSolid],
+    fragments: &Fragments,
+    census: &super::nclassify::ConflictCensus,
+) -> Vec<Json> {
+    let stl = reference_stl_path()
+        .and_then(|path| std::fs::read(path).ok())
+        .map(|data| parse_stl(&data))
+        .unwrap_or_default();
+    let stl_tolerance = 1.0e-3; // H-3: GM-4 packet M3 threshold (occ_stl null within 1e-3 of the reference STL), measurement only
+    let conflict = census.conflict.as_ref();
+    let mut out = Vec::new();
+    for (index, fragment) in fragments.fragments().iter().enumerate() {
+        let Some(geometry) = fragment.geometry() else {
+            out.push(json!({"id": index, "reason": "the fragment carries no R3 geometry"}));
+            continue;
+        };
+        let key = (geometry.provenance().leaf(), geometry.provenance().face());
+        let area_model = fragment_area(geometry.vertices(), geometry.loops());
+        let (area_uv, _chordal) = fragment_uv_area(leaves, geometry);
+        let mut jacobian_sum = 0.0f64;
+        let mut jacobian_count = 0usize;
+        if let Some(surface) = surface_of(leaves, key) {
+            for i in 0..9 {
+                for j in 0..9 {
+                    let uv = [i as f64 / 8.0, j as f64 / 8.0];
+                    if let Some(normal) = surface_normal(&surface, uv) {
+                        jacobian_sum += normal.magnitude();
+                        jacobian_count += 1;
+                    }
+                }
+            }
+        }
+        let jacobian_mean = (jacobian_count > 0).then(|| jacobian_sum / jacobian_count as f64);
+        let sample = fragment_sample_point(geometry);
+        let inradius = sample.and_then(|point| fragment_inradius(geometry, point));
+        let other_leaf = (0..leaves.len()).find(|leaf| *leaf != key.0);
+        let (pip_label, pip_axes) = match (sample, other_leaf.and_then(|leaf| leaves.get(leaf))) {
+            (Some(point), Some(other)) => point_in_solid(point, other),
+            _ => (None, [None; 3]),
+        };
+        let stl_distance = sample.and_then(|point| {
+            stl.iter()
+                .map(|[a, b, c]| point_triangle_distance(point, *a, *b, *c))
+                .fold(None::<f64>, |best, value| {
+                    Some(best.map_or(value, |current| current.min(value)))
+                })
+        });
+        let occ_stl = match (sample, stl_distance) {
+            (Some(point), Some(gap)) if gap > stl_tolerance => stl_contains(point, &stl),
+            _ => None,
+        };
+        let propagated = census.labels.get(index).cloned().unwrap_or_default();
+        let conflict_flag = conflict.is_some_and(|site| site.left == index || site.right == index);
+        let area_uv_times_jacobian = area_uv
+            .zip(jacobian_mean)
+            .map(|(area, factor)| area * factor);
+        out.push(json!({
+            "id": index,
+            "leaf": key.0,
+            "face": key.1,
+            "area_model": area_model,
+            "area_uv": area_uv,
+            "area_uv_times_jacobian": area_uv_times_jacobian,
+            "sample": sample,
+            "inradius": inradius,
+            "labels": {
+                "propagated": propagated,
+                "conflict": conflict_flag,
+                "pip_axes": pip_axes,
+                "pip_unanimous": pip_label,
+                "occ_stl": occ_stl,
+            },
+        }));
+    }
+    out
+}
+
+fn gm4_symmetry_section(leaves: &[LeafSolid], rows: &[SlitChainCensus]) -> Json {
+    let mut faces: Vec<(usize, u32)> = rows.iter().map(|row| (row.leaf, row.face)).collect();
+    faces.sort_unstable();
+    faces.dedup();
+    let (Some(&face_a), Some(&face_b)) = (faces.first(), faces.get(1)) else {
+        return json!({"detected": false, "reason": "fewer than two slit faces"});
+    };
+    let mirror = best_reflection(leaves, face_a, face_b);
+    let plane = mirror.get("plane_point").and_then(json_point);
+    let normal = mirror.get("plane_normal").and_then(json_point);
+    let (Some(plane), Some(normal)) = (plane, normal) else {
+        return json!({"detected": false, "reason": "no mirror plane"});
+    };
+    let reflect = |point: Point| {
+        let offset = sub(point, plane);
+        sub(point, scale(normal, 2.0 * dot(offset, normal)))
+    };
+    let mut all_faces: Vec<(usize, u32)> = Vec::new();
+    let mut centroids: Vec<((usize, u32), Point)> = Vec::new();
+    for (leaf_index, leaf_solid) in leaves.iter().enumerate() {
+        for face_index in 0..leaf_solid.boundary().faces().len() {
+            let key = (leaf_index, face_index as u32);
+            all_faces.push(key);
+            let points = sampled_face_points(leaves, key);
+            if points.is_empty() {
+                continue;
+            }
+            let mut centroid = [0.0f64; 3];
+            for point in &points {
+                for (c, p) in centroid.iter_mut().zip(point.iter()) {
+                    *c += *p;
+                }
+            }
+            for c in centroid.iter_mut() {
+                *c /= points.len() as f64;
+            }
+            centroids.push((key, centroid));
+        }
+    }
+    let mut images = Vec::new();
+    for (key, centroid) in &centroids {
+        let target = reflect(*centroid);
+        let mut best: Option<((usize, u32), f64)> = None;
+        for (other_key, other_centroid) in &centroids {
+            if other_key == key {
+                continue;
+            }
+            let gap = distance(target, *other_centroid);
+            if best.is_none_or(|(_, current)| gap < current) {
+                best = Some((*other_key, gap));
+            }
+        }
+        let Some((image_key, _)) = best else {
+            continue;
+        };
+        let mut residual = 0.0f64;
+        let mut any = false;
+        if let Some(surface) = surface_of(leaves, image_key) {
+            for point in sampled_face_points(leaves, *key) {
+                let reflected = reflect(point);
+                let target = Point3::new(reflected[0], reflected[1], reflected[2]);
+                if let Some((u, v)) = surface.search_nearest_parameter(target, None, 20) {
+                    if let Some(on_surface) = eval_surface(&surface, [u, v]) {
+                        residual = residual.max(distance(reflected, on_surface));
+                        any = true;
+                    }
+                }
+            }
+        }
+        images.push(json!({
+            "leaf": key.0,
+            "face": key.1,
+            "image_leaf": image_key.0,
+            "image_face": image_key.1,
+            "residual": any.then_some(residual),
+        }));
+    }
+    images.sort_by_key(|image| {
+        (
+            image["leaf"].as_usize().unwrap_or(0),
+            image["face"].as_usize().unwrap_or(0),
+        )
+    });
+    json!({
+        "detected": true,
+        "plane_point": plane,
+        "plane_normal": normal,
+        "face_residual_max": mirror.get("face_residual_max").cloned().unwrap_or(Json::Null),
+        "faces": images,
+        "face_count": all_faces.len(),
+    })
+}
+
+fn gm4_identity_audit_section(
+    audit: &Gm4IdentityAudit,
+    graph: &Gm4R4Graph,
+    fragments: &Fragments,
+) -> Json {
+    let owner_of: Vec<usize> = fragments
+        .fragments()
+        .iter()
+        .map(|fragment| {
+            fragment
+                .geometry()
+                .map_or(0, |geometry| geometry.provenance().leaf())
+        })
+        .collect();
+    let relabel_of: BTreeMap<(usize, u64, u64), &super::float_cover::Gm4Relabel> = audit
+        .relabels
+        .iter()
+        .map(|relabel| ((relabel.leaf, relabel.cell.0, relabel.cell.1), relabel))
+        .collect();
+    let edges: Vec<Json> = graph
+        .edges
+        .iter()
+        .map(|edge| {
+            let owner = owner_of.get(edge.fragment).copied().unwrap_or(0);
+            let relabel = relabel_of.get(&(owner, edge.cell.0, edge.cell.1));
+            let local_fallback = audit.local_fallback_ids.contains(&edge.cell.0)
+                || audit.local_fallback_ids.contains(&edge.cell.1);
+            let rebuild = audit
+                .rebuild_cells
+                .contains(&(owner, edge.cell.0, edge.cell.1));
+            json!({
+                "fragment": edge.fragment,
+                "neighbor": edge.neighbor,
+                "kind": edge.kind,
+                "cell": [edge.cell.0, edge.cell.1],
+                "source_after": edge.source,
+                "source_before": relabel.map(|item| item.source_before).or(Some(edge.source)),
+                "relabel_case": relabel.map(|item| item.case),
+                "local_fallback": local_fallback,
+                "rebuild_fallback": rebuild,
+            })
+        })
+        .collect();
+    let assignments: Vec<Json> = graph
+        .assignments
+        .iter()
+        .map(|assignment| {
+            json!({
+                "fragment": assignment.fragment,
+                "bit": assignment.bit,
+                "from": assignment.from,
+                "cell": assignment.cell.map(|cell| [cell.0, cell.1]),
+                "kind": assignment.kind,
+            })
+        })
+        .collect();
+    json!({
+        "seed_groups": audit.seed_groups.iter().map(|group| json!({
+            "root": group.root,
+            "members": group.members.iter().map(|member| json!({
+                "seed": member.seed,
+                "identity": member.identity,
+                "model": member.model,
+                "to_root": member.to_root,
+            })).collect::<Vec<Json>>(),
+            "max_member_to_root": group.max_member_to_root,
+            "diameter": group.diameter,
+        })).collect::<Vec<Json>>(),
+        "seed_ids": audit.seed_ids.iter().map(|seed| json!({
+            "seed": seed.seed,
+            "identity": seed.identity,
+            "model": seed.model,
+            "root": seed.root,
+        })).collect::<Vec<Json>>(),
+        "identity_drops": audit.identity_drops.iter().map(|drop| json!({
+            "leaf": drop.leaf,
+            "face": drop.face,
+            "arc": drop.arc,
+            "vertex": drop.vertex,
+            "uv": drop.uv,
+            "id": drop.id,
+        })).collect::<Vec<Json>>(),
+        "identity_conflicts": audit.identity_conflicts.iter().map(|conflict| json!({
+            "leaf": conflict.leaf,
+            "face": conflict.face,
+            "dcel_vertex": conflict.dcel_vertex,
+            "kept_id": conflict.kept_id,
+            "dropped_id": conflict.dropped_id,
+            "kept_model": conflict.kept_model,
+            "dropped_model": conflict.dropped_model,
+        })).collect::<Vec<Json>>(),
+        "fallback_hits": {
+            "authored": audit.fallback_hits.authored,
+            "canonical": audit.fallback_hits.canonical,
+            "local_vertex": audit.fallback_hits.local_vertex,
+            "local_position": audit.fallback_hits.local_position,
+        },
+        "local_id_collisions": audit.local_id_collisions.iter().map(|item| json!({
+            "leaf": item.leaf,
+            "face": item.face,
+            "local_id": item.local_id,
+            "a_uv": item.a_uv,
+            "b_uv": item.b_uv,
+            "a_model": item.a_model,
+            "b_model": item.b_model,
+            "distance": item.distance,
+        })).collect::<Vec<Json>>(),
+        "relabels": audit.relabels.iter().map(|item| json!({
+            "leaf": item.leaf,
+            "face": item.face,
+            "cell": [item.cell.0, item.cell.1],
+            "from": item.from,
+            "to": item.to,
+            "from_id": item.from_id,
+            "to_id": item.to_id,
+            "case": item.case,
+            "bits_miss_endpoints": item.bits_miss_endpoints,
+            "off_boundary_endpoints": item.off_boundary_endpoints,
+            "source_before": item.source_before,
+            "source_after": item.source_after,
+        })).collect::<Vec<Json>>(),
+        "slit_drops": audit.slit_drops.iter().map(|item| json!({
+            "leaf": item.leaf,
+            "face": item.face,
+            "id_a": item.id_a,
+            "id_b": item.id_b,
+            "fallback": item.fallback,
+        })).collect::<Vec<Json>>(),
+        "rebuild_fallbacks": audit.rebuild_fallbacks.iter().map(|item| json!({
+            "leaf": item.leaf,
+            "face": item.face,
+            "ids": item.ids.clone(),
+        })).collect::<Vec<Json>>(),
+        "r4_graph": {
+            "edges": edges,
+            "seeds": graph.seeds.iter().map(|seed| json!({
+                "fragment": seed.fragment,
+                "bit": seed.bit,
+            })).collect::<Vec<Json>>(),
+            "assignments": assignments,
+        },
+    })
+}
+
+/// GM-4: the read-only cover dump for one realization row.
+pub fn gm4_cover_dump(leaves: &[LeafSolid], raw_leaves: &[LeafSolid]) -> Result<String, String> {
+    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let contacts = nary_contact(leaves).map_err(|cause| format!("R2 refused: {cause:?}"))?;
+    let upgraded = upgrade_contacts(leaves, &contacts);
+    let fragments =
+        nary_split(leaves, &upgraded).map_err(|cause| format!("R3 refused: {cause:?}"))?;
+    let state = trace_state(leaves, contacts.pairs());
+    let trace = trace_operands(leaves, contacts.pairs(), &state);
+    let chains = slit_chains(leaves, contacts.pairs(), &state);
+    let rows = slit_census(leaves, &fragments, &chains);
+    let dcel = slit_dcel_vertices(leaves, contacts.pairs(), &state);
+    let conflict_census = nary_conflict_census(&fragments, leaves);
+    let conflict = r4_conflict_site(leaves, &fragments, &rows);
+    let audit = gm4_identity_audit(leaves, contacts.pairs(), &state);
+    let graph = gm4_r4_graph(&fragments, leaves);
+
+    let mut crossed: Vec<(usize, u32)> = Vec::new();
+    for (leaf, row) in state.iter().enumerate() {
+        for (face, mark) in row.iter().enumerate() {
+            if *mark != 0 {
+                crossed.push((leaf, face as u32));
+            }
+        }
+    }
+    crossed.sort_unstable();
+
+    let leaves_json: Vec<Json> = leaves
+        .iter()
+        .enumerate()
+        .map(|(index, leaf)| {
+            json!({
+                "leaf": index,
+                "name": leaf.witness().to_string(),
+                "raw_name": raw_leaves.get(index).map(|raw| raw.witness().to_string()),
+            })
+        })
+        .collect();
+
+    let r4_json = match &conflict {
+        Some(site) => json!({
+            "measured": true,
+            "conflict": {
+                "left": site.site.left,
+                "right": site.site.right,
+                "cell": [site.site.cell.0, site.site.cell.1],
+                "cell_kind": site.site.kind,
+                "left_leaf": site.site.left_leaf,
+                "left_face": site.site.left_face,
+                "right_leaf": site.site.right_leaf,
+                "right_face": site.site.right_face,
+                "left_root": site.site.left_root,
+                "right_root": site.site.right_root,
+                "left_labels": site.site.left_labels.clone(),
+                "right_labels": site.site.right_labels.clone(),
+                "incoming_labels": site.site.incoming_labels.clone(),
+                "path_left": path_steps(&site.site.path_left),
+                "path_right": path_steps(&site.site.path_right),
+            },
+            "row": site.row,
+        }),
+        None => json!({"measured": false, "reason": "R4 passes"}),
+    };
+
+    let mut map: BTreeMap<String, Json> = BTreeMap::new();
+    map.insert("schema".to_string(), json!("gm4/1"));
+    map.insert("packet".to_string(), json!("GM-4"));
+    map.insert("tau_in".to_string(), json!(tau_in));
+    map.insert("leaves".to_string(), json!(leaves_json));
+    map.insert(
+        "faces".to_string(),
+        json!(gm4_faces_section(leaves, &crossed)),
+    );
+    map.insert("vertices".to_string(), json!(gm4_vertices_section(leaves)));
+    map.insert(
+        "shared_edges".to_string(),
+        json!(gm4_shared_edges_section(leaves)),
+    );
+    map.insert(
+        "seeds".to_string(),
+        json!(gm4_seeds_section(leaves, &trace, &rows, &audit)),
+    );
+    map.insert(
+        "arcs".to_string(),
+        json!(gm4_arcs_section(leaves, &trace, &rows, &audit)),
+    );
+    map.insert(
+        "dcel".to_string(),
+        json!(gm4_dcel_section(leaves, &dcel, &fragments)),
+    );
+    map.insert(
+        "fragments".to_string(),
+        json!(gm4_fragments_section(leaves, &fragments, &conflict_census)),
+    );
+    map.insert("r4".to_string(), r4_json);
+    map.insert("symmetry".to_string(), gm4_symmetry_section(leaves, &rows));
+    map.insert(
+        "identity_audit".to_string(),
+        gm4_identity_audit_section(&audit, &graph, &fragments),
+    );
+    map.insert(
+        "notes".to_string(),
+        json!({
+            "grade": "FloatDecided diagnostics; no value is certified",
+            "r4_graph": "R4 adjacency and BFS assignment record from gm4_r4_graph",
+            "atlas": "every representation the dump can produce; unproducible fields are null",
+        }),
+    );
     Ok(Json::Object(map).render_document())
 }
 

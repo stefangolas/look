@@ -258,7 +258,7 @@ fn incident_signature(leaves: usize, owner: usize) -> Signature {
 
 /// How one graph edge transfers the side signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EdgeKind {
+pub(crate) enum EdgeKind {
     /// An authored 1-cell: the side signature is unchanged.
     Authored,
     /// An intersection-arc 1-cell: the partner leaf's bit flips.
@@ -267,7 +267,7 @@ enum EdgeKind {
 
 impl EdgeKind {
     /// The stable label the cycle-conflict detail uses.
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Authored => "authored",
             Self::Trace => "trace",
@@ -276,13 +276,13 @@ impl EdgeKind {
 }
 
 /// One adjacency edge of a leaf's fragment graph.
-type GraphEdge = (usize, EdgeKind, (u64, u64));
+pub(crate) type GraphEdge = (usize, EdgeKind, (u64, u64));
 
 /// Builds every leaf's fragment graph: one edge per undirected 1-cell used by
 /// exactly two fragments of that leaf, tagged authored or trace. Returns the
 /// per-fragment adjacency, the authored/trace edge counts, and the number of
 /// 1-cells used by one or more-than-two fragments.
-fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
+pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
     let mut adjacency: Vec<Vec<GraphEdge>> = vec![Vec::new(); fragments.len()];
     let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, CellSegmentSource)>> = BTreeMap::new();
     let mut unpaired_cells = 0usize;
@@ -340,7 +340,7 @@ fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, 
 
 /// The union of every face enclosure of one leaf: a certified enclosure of the
 /// whole boundary and hence of the leaf (RZ-66).
-fn leaf_enclosure(leaf: &LeafSolid) -> Option<[[f64; 3]; 2]> {
+pub(crate) fn leaf_enclosure(leaf: &LeafSolid) -> Option<[[f64; 3]; 2]> {
     let mut enclosure: Option<[[f64; 3]; 2]> = None;
     for face in 0..leaf.boundary().faces().len() {
         let Some(box_) = leaf.boundary().face_bbox(face) else {
@@ -361,13 +361,13 @@ fn leaf_enclosure(leaf: &LeafSolid) -> Option<[[f64; 3]; 2]> {
 }
 
 /// Strict axis-aligned separation: every point of one box is outside the other.
-fn disjoint_enclosures(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
+pub(crate) fn disjoint_enclosures(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
     (0..3).any(|axis| left[1][axis] < right[0][axis] || left[0][axis] > right[1][axis])
 }
 
 /// The connected components of every leaf's fragment graph, in ascending
 /// fragment order (leaf order, then first fragment index).
-fn fragment_components(
+pub(crate) fn fragment_components(
     owners: &[usize],
     adjacency: &[Vec<GraphEdge>],
     leaf_count: usize,
