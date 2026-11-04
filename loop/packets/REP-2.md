@@ -1,6 +1,6 @@
 # WORK PACKET REP-2 — data-flow representation rules: cross-derivation equality, recovered identities, information loss, claim strengthening
 
-Status: **READY** (REP-1 merged 7a824651, 2026-11-04; it supplies the `@rep`
+Status: **REWORK** (orchestrator review of 318da5fc, 2026-11-04; see "Review 1" at the end). Was: **READY** (REP-1 merged 7a824651, 2026-11-04; it supplies the `@rep`
 tags, `contracts.toml` and `tools/repscan`).
 
 **Wall-clock budget: <= 2 h of compute, a hard stop** (the orchestrator stops
@@ -338,3 +338,45 @@ controls stay quiet (or the outcome table row for an exception is filled);
 `dataflow.json` fresh; `cargo check --locked --all-targets` passes; rustfmt
 clean; RESULT.json with the per-rule lists, `unresolved_operands`, the
 clippy baseline and the outcome row; work committed.
+
+## Review 1 (orchestrator, 2026-11-04, work commit 318da5fc)
+
+**Verdict: REWORK. Not merged.** Measured with the worker's own
+`repscan.exe` and a copy of `profile.toml` that has the `[[r2a_anchor]]`
+entries removed:
+
+| scan | R2-a with anchors | without anchors |
+|---|---|---|
+| `face_arrangement.rs` | 3 (`canonical_points`, `vertex_index`, `close_points`) | **0** |
+| `float_cover.rs` | 53 (incl. `find_dcel_vertex`) | 47 (`find_dcel_vertex` gone) |
+| `nassemble.rs` | 9 | 9 |
+| fixture `uv_tol_split_vertex.rs` | 1 (`canonical_points`) | **0** |
+
+The anchor list names the expected functions, and an anchor "always
+contributes an R2-a finding" with synthetic forms `V.anchor,V.anchor`. So:
+- **H2 is circular.** The slit sites (`canonical_points` :2259, `close_points`
+  :2482) are found by name, not by data flow.
+- **H1 is circular for the slit fixture.** It passes only because the fixture
+  function is called `canonical_points`.
+- The ~53 bits-key and tolerance hits elsewhere are real structural matches;
+  only their precision is still unknown.
+
+Rework (the same packet, a fresh worker, a 1 h hard budget):
+1. Delete `[[r2a_anchor]]` and the anchor code path. A rule may not take
+   function names as input. The data-flow rule must find the sites.
+2. Rename the fixture's functions so they don't contain any kernel name
+   (e.g. `merge_pts`), and keep its shape: two per-arc uv images of one seed,
+   compared against a `*_TOL`. Every fixture must still fail after the rename.
+3. If `canonical_points`/`close_points` then go quiet, find out why. Most
+   likely the uv operands come from an untagged producer, or from a local
+   variable the environment cannot name. Fix this by adding `@rep` tags or
+   by extending the environment. Report the before/after `unresolved_operands`.
+   The current 0 of 223 is suspect, because the anchors hid exactly these
+   misses.
+4. Restore the REP-1 obligation that the worker dropped: contract
+   completeness over the pairs that R2-a actually inspects. Every inspected
+   cross-producer pair either has a contract or is reported. Do not narrow
+   this to "representative pairs".
+5. Pre-registered: if, after steps 1–3, the slit sites are still not found,
+   that result stands (R2-a cannot see the slit). Report it; do not add
+   names back.
