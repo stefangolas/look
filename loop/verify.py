@@ -1420,6 +1420,36 @@ def main():
     pkt = read_packet_fields(packet_path)
     if not pkt['crates']:
         sys.exit(f"could not read 'crates' field from packet {args.packet}")
+    # Resource preflight (2026-11-04; floors = what a 2-job build needed on
+    # this machine: a full V5+V9 grows target dirs ~10 GB). TST-1 lost a full V5 pass when V9 hit
+    # the disk floor at the very end, and two passes to commit exhaustion in
+    # the test build. Refuse in seconds instead of failing an hour in.
+    # VERIFY_SKIP_PREFLIGHT=1 overrides (owner/orchestrator, recorded).
+    if os.environ.get('VERIFY_SKIP_PREFLIGHT') != '1':
+        disk_gb = shutil.disk_usage(str(REPO_ROOT.anchor or 'C:\\')).free / 2**30
+        commit_gb = None
+        if sys.platform == 'win32':
+            try:
+                import ctypes
+
+                class _MS(ctypes.Structure):
+                    _fields_ = [('dwLength', ctypes.c_uint32), ('dwMemoryLoad', ctypes.c_uint32),
+                                ('ullTotalPhys', ctypes.c_uint64), ('ullAvailPhys', ctypes.c_uint64),
+                                ('ullTotalPageFile', ctypes.c_uint64), ('ullAvailPageFile', ctypes.c_uint64),
+                                ('ullTotalVirtual', ctypes.c_uint64), ('ullAvailVirtual', ctypes.c_uint64),
+                                ('ullAvailExtendedVirtual', ctypes.c_uint64)]
+                ms = _MS(); ms.dwLength = ctypes.sizeof(_MS)
+                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                    commit_gb = ms.ullAvailPageFile / 2**30
+            except (OSError, AttributeError):
+                commit_gb = None
+        problems = []
+        if disk_gb < 15.0:
+            problems.append(f'{disk_gb:.1f} GB disk free (< 15 GB): run `bash loop/clean_stale.sh`')
+        if commit_gb is not None and commit_gb < 3.0:
+            problems.append(f'{commit_gb:.1f} GB commit headroom (< 3 GB): close apps or enlarge the pagefile')
+        if problems:
+            sys.exit('verify preflight refused: ' + '; '.join(problems))
 
     # `crates` holds cargo package names, not paths -- cargo -p wants the name
     # and the vendored directory happens to match it, so the directory is
@@ -2348,6 +2378,9 @@ def main():
     elif fast_ok:
         v.add_gate('V8 no-regression', 'PASS',
                    f"measurement fast path: production behaviour unchanged by construction ({fast_reason})")
+    elif test_only_ok:
+        v.add_gate('V8 no-regression', 'PASS',
+                   f"test-only fast path: no production file changed ({test_only_reason})")
     else:
         downstream = sorted(reverse_dep_closure(v.wt, crate_names))
         if not downstream:
@@ -2454,6 +2487,9 @@ def main():
     elif not v.failed_early and fast_ok:
         v.add_gate('V9 geometry', 'PASS',
                    f"measurement fast path: production behaviour unchanged by construction ({fast_reason})")
+    elif not v.failed_early and test_only_ok:
+        v.add_gate('V9 geometry', 'PASS',
+                   f"test-only fast path: no production file changed ({test_only_reason})")
     elif not v.failed_early:
         geom_base = load_or_compute_baseline(base, ['look'], v.out_file, GEOM_TESTS)
         v.write_out_section('V9 geometry: cargo test -p look on real STEP fixtures')
