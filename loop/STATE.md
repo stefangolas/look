@@ -574,6 +574,16 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   into fake paging-file failures. The packet must say "≤ N minutes of
   compute; sample or cache rather than run every row", and the worker stops
   at that budget.
+- **Test-running packets name the profile and the cost of "representative"
+  (2026-11-03).** TST-1 (the test-speed packet) ran its changed tests in
+  the default unoptimized dev profile, one thread: ttc_harness 594 s, a
+  4-file job stalled 45 min, and its "representative" shrink kept
+  `hypercar/suspension_rear`, which built for 20+ min in debug. It blew its
+  2 h budget by 1.5 h and the owner had it killed. Every packet that runs
+  tests says `--profile quick` explicitly, defines "representative" as "the
+  CHEAPEST row/case that still exercises the checked behaviour (time each
+  candidate once in quick)", and the orchestrator enforces the compute
+  budget as a hard stop: at budget it stops the worker, not waits.
 - **Never delete a slot's target while that slot is being verified
   (2026-11-02).** verify's V2/V3 build into `loop/slots/N/target`; only the
   test baselines use `loop/target-shared`. Deleting slot 7's target mid-V2
@@ -651,6 +661,27 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   lofts (G-0); do not route production through it.
 
 ## SESSION LOG (most recent first; one short entry per session)
+
+- **2026-11-03/04 (main):** TST-1 (slow-test diet). The worker ran its
+  tests in the dev profile and blew its 2 h budget by 1.5 h; the owner had
+  it killed (pids 31476/21388/24784). Orchestrator finished it in quick
+  (557358f9, 9eded4b0): 14 slow tests 5,597 s -> 238 s kept in suite;
+  realize_oracle 413 -> 1.6 s (cost was realize_path on sphere∪sphere 236 s
+  and sphere∩sphere 288 s: a kernel speed finding); data_row 601 -> 150 s;
+  surface_residue 118 -> 16 s (its dropped rows added to row_census). Five
+  planted regressions, all caught except P4 (law_t1 cannot see a wrong
+  mirror axis: every generated solid is axis-symmetric; TST-2). Findings
+  for TST-2: door rows run ~4.5x slower inside the test than direct (cause
+  unknown); the four realize_laws known hangs finish at 64 cases.
+  Harness: packet_lint TEST_PROFILE (tests in write set => `--profile
+  quick` named); verify defaults CARGO_BUILD_JOBS=2 (d1a617d1; -j=CPUs
+  exhausted commit, os error 1455, with the owner's apps at 13.7 GB of a
+  22.8 GB limit); V5 `retires_tests:` (69b54ddb: exact names, stale
+  declarations fail). The PC slept 23:59-08:14 mid-verify (AC sleep now
+  off). loft_multistation::floor_shaped_stack (wall-bound test) failed at
+  1,104 s under contention, 10 s alone: a contention flake, not TST-1.
+  Stray deadlocked cargoq server on port 8232 (pids 30700/32592) still
+  awaits an owner kill.
 
 - **2026-11-01 (main, later):** reproduced the fold bug outside the test
   harness and bisected it (two non-singleton components, process-random,
