@@ -1,7 +1,12 @@
 # WORK PACKET REP-2 — data-flow representation rules: cross-derivation equality, recovered identities, information loss, claim strengthening
 
-Status: **BLOCKED until REP-1 lands** (needs REP-1's `@rep` tags, `contracts.toml`
-and `tools/repscan`). Authored 2026-11-02; owner approved the lint plan
+Status: **READY** (REP-1 merged 7a824651, 2026-11-04; it supplies the `@rep`
+tags, `contracts.toml` and `tools/repscan`).
+
+**Wall-clock budget: <= 2 h of compute, a hard stop** (the orchestrator stops
+the worker at the budget). `repscan` is a source scanner: run it and the
+`rep2_dataflow_rules` test only, never the full suite. If a step would exceed
+the budget, stop and report it. Authored 2026-11-02; owner approved the lint plan
 ("yeah sounds good keep it moving"). Plan of record:
 `loop/LINT_PLAN.md`.
 
