@@ -584,6 +584,12 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   CHEAPEST row/case that still exercises the checked behaviour (time each
   candidate once in quick)", and the orchestrator enforces the compute
   budget as a hard stop: at budget it stops the worker, not waits.
+- **The cargo queue runs one job at a time; orchestrator ad-hoc jobs
+  block workers (2026-11-04).** The TST-1 census (a 40-min job, then six
+  more queued) held REP-2 in WAITING_CARGO for 36 min. While a worker is
+  live, run long orchestrator measurements only between its jobs or after
+  it finishes; the queue's job timeout is 2400 s, so split censuses into
+  one function per job.
 - **Never delete a slot's target while that slot is being verified
   (2026-11-02).** verify's V2/V3 build into `loop/slots/N/target`; only the
   test baselines use `loop/target-shared`. Deleting slot 7's target mid-V2
