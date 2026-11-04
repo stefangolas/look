@@ -2271,13 +2271,22 @@ pub fn check_rule(root: &Path, profile: &Profile, rule: &str) -> Result<Vec<Stri
     } else {
         return Ok(vec![format!("missing ratchet file {}", path.display())]);
     };
+    let mut errors = Vec::new();
     if count > ceiling {
-        Ok(vec![format!(
+        errors.push(format!(
             "{rule} ratchet exceeded: {count} sites > ceiling {ceiling}"
-        )])
-    } else {
-        Ok(Vec::new())
+        ));
     }
+    if rule == "R2-a" {
+        for ((entity, a, b), audit) in &run.pairs {
+            if !audit.contracted && audit.reported == 0 {
+                errors.push(format!(
+                    "inspected cross-producer pair {entity} {a} / {b} is neither contracted nor reported"
+                ));
+            }
+        }
+    }
+    Ok(errors)
 }
 
 fn census_slug(file: &str) -> String {
