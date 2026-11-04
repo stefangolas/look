@@ -514,6 +514,17 @@ def lint_packet(packet_path, known_ids):
                      "write_allow entries ending in '/' match nothing in verify V1; "
                      "use 'dir/**': " + ', '.join(bad_dirs))
 
+    # TEST_PROFILE (2026-11-03): a packet whose write set includes tests runs
+    # them, and a worker left to defaults uses the unoptimized dev profile.
+    # TST-1 lost ~1.5 h that way (ttc_harness 594 s, one row 20+ min in
+    # debug). Tests in the write set => the packet must name `--profile quick`.
+    writes_tests = any('/tests/' in w.replace('\\', '/') for w in write_allow)
+    if writes_tests and '--profile quick' not in text:
+        findings.add('FAIL', 'TEST_PROFILE',
+                     "packet writes tests but never says `--profile quick`; a "
+                     "worker on defaults runs them unoptimized (TST-1: hours). Name "
+                     "the profile in the house rules.")
+
     # CALLERS_SECTION (ORCHESTRATOR.md "Writing a packet", rule of 2026-10-10):
     # a packet that writes source must name its link and production caller
     # (file:line), or say it is an island. Enforced mechanically 2026-11-02:

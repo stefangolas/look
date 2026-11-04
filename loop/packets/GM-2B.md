@@ -64,8 +64,9 @@ at or after GM-2A's merge.
     parameter distance to a seam for periodic surfaces.
   - **F, per face, where a reference STL exists:** the one-sided Hausdorff
     distance from the face's sampled points to the reference mesh.
-- House rules here override the older text below: `CARGO_BUILD_JOBS=2`; the
-  base is GM-4's merge, not G-3.
+- House rules here override the older text below: `CARGO_BUILD_JOBS=2`; run
+  every test with `--profile quick` (never the dev default); the base is
+  GM-4's merge, not G-3.
 
 **Measurement only.** Production behaviour must not change: the g2 and g3
 tests' outputs are byte-identical before and after. That identity is a

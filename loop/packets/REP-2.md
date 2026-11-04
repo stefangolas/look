@@ -20,7 +20,7 @@ budget: {turns: 90, ctx_tokens: 320000}
 ```
 
 House rules: every cargo invocation goes through the queue;
-`CARGO_BUILD_JOBS=2`; quick profile; `// H-3` on float-literal lines in
+`CARGO_BUILD_JOBS=2`; run every test with `--profile quick`; `// H-3` on float-literal lines in
 tests (same line, not the line above); rustfmt changed files; RESULT.json at
 the worktree root, **not committed**; commit your work. **No production
 code changes**: REP-2 adds rules to `repscan` and their tests. It does not fix
