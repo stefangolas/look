@@ -2,7 +2,7 @@
 # Remove stale build artifacts from a fixed allowlist of locations, and nothing else.
 # Owner-authorized 2026-11-02 so the orchestrator can free disk without a prompt.
 #
-#   bash loop/clean_stale.sh [--keep-slot N]... [--debug] [--dry-run]
+#   bash loop/clean_stale.sh [--keep-slot N]... [--all-slots] [--debug] [--dry-run]
 #
 # Always (unless a verify is running):
 #   %TEMP%/look-verify-baseline-*      leaked base worktrees from interrupted verifies
@@ -13,10 +13,11 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-keep=() ; debug=0 ; dry=0
+keep=() ; debug=0 ; dry=0 ; all=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep-slot) keep+=("$2"); shift 2 ;;
+    --all-slots) all=1; shift ;;
     --debug) debug=1; shift ;;
     --dry-run) dry=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -60,6 +61,13 @@ if [ -n "$tmp" ]; then
   for d in "$tmp"/look-verify-baseline-*; do rm_path "$d"; done
 fi
 for d in loop/slots/*/wt/target; do rm_path "$d"; done
+# 2026-11-04: keep the most recently used slot target unless --all-slots.
+# Deleting every warm target made the next verify rebuild the whole
+# dependency tree at 2 jobs (~1 h for V9 alone on TST-1).
+if [ "$all" = 0 ]; then
+  newest=$(ls -td loop/slots/*/target 2>/dev/null | head -1)
+  [ -n "$newest" ] && keep+=("$(basename "$(dirname "$newest")")")
+fi
 for d in loop/slots/*/target; do
   n=$(basename "$(dirname "$d")")
   skip=0
