@@ -42,7 +42,7 @@ def is_fresh_dispatch(args):
     return not (args.resume or args.resume_interrupted or args.session_id)
 
 
-def align_fresh_dispatch(wt, slot):
+def align_fresh_dispatch(wt, slot, packet_id=None):
     """Fork a fresh attempt at current integration HEAD (DEFECT-1).
 
     A reused slot's worktree is still on the branch its previous attempt
@@ -61,6 +61,17 @@ def align_fresh_dispatch(wt, slot):
     if not branch or branch == 'HEAD':
         sys.exit(f"cannot align slot {slot}: the worktree is in detached HEAD; "
                  "new_slot.py must put it on a packet branch first")
+    if packet_id:
+        # 2026-11-04: fork the attempt on ITS OWN branch. `checkout -B <the
+        # slot's previous branch>` reset that packet's branch to integration
+        # HEAD (REP-2 was dispatched onto packet/TST-1, moving its ref); for
+        # an unmerged packet that silently drops the branch's commits from
+        # every ref but the reflog.
+        prev = branch
+        branch = f'packet/{packet_id}'
+        if git_lines(wt, 'rev-parse', '--verify', '--quiet', branch) and branch != prev:
+            sys.exit(f"cannot align slot {slot}: branch {branch} already exists; "
+                     "resume it (--resume) or delete it deliberately before a fresh dispatch")
     res = subprocess.run(
         ['git', '-C', str(wt), 'checkout', '-B', branch, head[0]],
         capture_output=True, text=True, encoding='utf-8', errors='replace')
@@ -474,7 +485,7 @@ def main():
     # before base_sha is captured so every fresh attempt forks at current
     # integration state by construction. Resume paths keep the branch as-is.
     if is_fresh_dispatch(args):
-        align_fresh_dispatch(wt, args.slot)
+        align_fresh_dispatch(wt, args.slot, Path(args.packet).stem)
 
     # The packet is copied into the worktree and the prompt points at it,
     # rather than being passed as the prompt itself (S2). A packet is ~9 KB
