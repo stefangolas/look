@@ -217,9 +217,11 @@ def nextest_cmd(p_args, only_binaries=None):
             '--color', 'never', *filt]
 
 
-def _package_of(crate_dir):
-    """Cargo package name for a crate directory ('' = the root package)."""
-    toml = (REPO_ROOT / crate_dir / 'Cargo.toml') if crate_dir else (REPO_ROOT / 'Cargo.toml')
+def _package_of(crate_dir, root=None):
+    """Cargo package name for a crate directory ('' = the root package),
+    read from `root` (default: the main checkout)."""
+    root = Path(root) if root else REPO_ROOT
+    toml = (root / crate_dir / 'Cargo.toml') if crate_dir else (root / 'Cargo.toml')
     try:
         m = re.search(r'(?ms)^\[package\].*?^name\s*=\s*"([^"]+)"', toml.read_text(encoding='utf-8'))
     except OSError:
@@ -253,7 +255,7 @@ def test_only_fast_path(wt, diff_range):
         if not m:
             return False, f'{path} is not a top-level test file or loop/ bookkeeping', set(), set()
         crate_dir, stem = m.group(1) or '', m.group(2)
-        pkg = _package_of(crate_dir)
+        pkg = _package_of(crate_dir, wt)
         if not pkg:
             return False, f'{path}: no package for {crate_dir or "root"}', set(), set()
         tests_dir = (Path(wt) / crate_dir / 'tests') if crate_dir else (Path(wt) / 'tests')
@@ -2096,6 +2098,15 @@ def main():
         # and passed at the same commit after a plain build). Build the lib
         # (all crate types) first so every test loads THIS commit's code.
         v.invoke_native(['cargo', 'build', *TEST_PROFILE, *p_args, '--lib'], v.wt)
+        # Tool binaries that tests shell out to (2026-11-04, REP-1:
+        # rep1_map_and_registry runs tools/repscan). `-p truck123d --tests`
+        # never builds another package's bin, so a cold slot target failed
+        # those tests with "repscan is not built". Build every tools/<pkg>
+        # binary in this worktree first, with the same profile.
+        for tool_toml in sorted(Path(v.wt).glob('tools/*/Cargo.toml')):
+            tool_pkg = _package_of(str(tool_toml.parent.relative_to(v.wt)).replace('\\', '/'), v.wt)
+            if tool_pkg:
+                v.invoke_native(['cargo', 'build', *TEST_PROFILE, '-p', tool_pkg, '--bins'], v.wt)
         if test_only_ok:
             if to_run_bins:
                 v.invoke_native(nextest_cmd(p_args, to_run_bins), v.wt)
