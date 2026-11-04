@@ -786,7 +786,7 @@ fn data_row_outcome(record: &serde_json::Value, ok: bool) -> String {
 
 /// The certification band: a sample within this distance of a leaf boundary is
 /// not asserted.
-const DELTA: f64 = 1.0e-6;
+const DELTA: f64 = 1.0e-6; // H-3
 
 fn part(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
     TreeNode::Part {
