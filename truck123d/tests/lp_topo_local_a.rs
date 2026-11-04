@@ -626,6 +626,7 @@ fn differential_certified_set_is_a_superset() {
 // ---------------------------------------------------------------------------
 
 #[test]
+#[ignore = "measurement tier: run with --ignored when the local-a cascade changes"]
 fn cascade_census_on_the_fixture() {
     let patch = bump_patch();
     let plane = flat_plane(0.6);

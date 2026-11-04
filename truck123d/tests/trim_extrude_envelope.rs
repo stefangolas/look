@@ -26,31 +26,13 @@
 //! 3. `line_base_real_trim_refuses_typed` -- a line base profile with a
 //!    recorded trim curve and no pullback net stays outside the admitted
 //!    envelope and refuses typed.
-//! 4. `rear_wing_and_steering_rack_rows_certify` -- the two rows whose
-//!    composition paths are entirely admitted are green end to end under
-//!    `door --engine truck`.
+//! 4. (moved) `rear_wing_and_steering_rack_rows_certify` -- the two rows'
+//!    end-to-end door outcomes are now the post-merge row census
+//!    (`row_census::census_trim_extrude_rows`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
-
-/// The absolute path of the corpus `ttc` directory.
-fn corpus_ttc_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("corpus")
-        .join("ttc")
-}
-
-/// The absolute path of the corpus door script.
-fn door_path() -> PathBuf {
-    corpus_ttc_dir().join("door.py")
-}
-
-/// The absolute path of the F1 corpus tree.
-fn f1_tree() -> PathBuf {
-    corpus_ttc_dir().join("trees").join("f1").join("src")
-}
 
 /// The `python` interpreter prefix (mirrors the sibling integration suites).
 fn python_prefix() -> &'static Path {
@@ -212,32 +194,6 @@ truck123d.bd_stl(sys.argv[1], sys.argv[2], None)
     u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as u64
 }
 
-/// Runs the corpus door with `--engine truck` over the F1 tree.
-fn run_truck_door(module: &str, entry: &str, args_json: &str) -> serde_json::Value {
-    let stl = std::env::temp_dir().join(format!(
-        "ttc_fhc_trim_door_{}_{}.stl",
-        std::process::id(),
-        entry
-    ));
-    let _ = std::fs::remove_file(&stl);
-    let output = python_command()
-        .arg(door_path())
-        .arg("--engine")
-        .arg("truck")
-        .arg(f1_tree())
-        .arg(module)
-        .arg(entry)
-        .arg(args_json)
-        .arg(&stl)
-        .output()
-        .expect("spawn truck door");
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let record: serde_json::Value = serde_json::from_str(&stdout)
-        .unwrap_or_else(|e| panic!("door json for {entry}: {e}\n{stdout}"));
-    let _ = std::fs::remove_file(&stl);
-    record
-}
-
 /// The corpus `rounded_plate_pts` outline (`surfaces.py:656`) as the door
 /// records it: a periodic spline through the corner arc samples, closed on the
 /// first point by `extrude` when the carrier does not already return to it.
@@ -383,29 +339,4 @@ fn line_base_real_trim_refuses_typed() {
     })
     .to_string();
     assert_eq!(native_refusal_kind(&tree), "Refused");
-}
-
-#[test]
-fn rear_wing_and_steering_rack_rows_certify() {
-    // The louvre cutter composition is caught by the corpus endplate builder
-    // and the trim shapes are admitted, so both rows are green end to end.
-    for (module, entry) in [
-        ("lib.rear_wing", "build_rear_wing"),
-        ("lib.suspension", "build_steering_rack"),
-    ] {
-        let record = run_truck_door(module, entry, "[]");
-        assert_eq!(
-            record["ok"], true,
-            "{entry} must build under truck: {record}"
-        );
-        let facts = &record["facts"];
-        assert!(
-            facts["solid_count"].as_u64().unwrap_or(0) >= 1,
-            "{entry} solid count"
-        );
-        assert!(
-            record["stl"]["triangles"].as_u64().unwrap_or(0) > 0,
-            "{entry} STL must carry triangles"
-        );
-    }
 }

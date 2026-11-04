@@ -1,6 +1,7 @@
 //! PB-008 required Rust suite — the text-to-cad corpus harness
-//! (`tests_required`: corpus_runner_executes_canonical_subset,
-//! staged_skips_carry_reasons, compat_surface_table_is_complete).
+//! (`tests_required`: staged_skips_carry_reasons,
+//! compat_surface_table_is_complete). The canonical-subset execution moved to
+//! the post-merge row census (`row_census::census_ttc_canonical_subset`).
 //!
 //! The harness under test is `truck123d/compat/**` (declared here through a
 //! `#[path]` module — see `compat/mod.rs` for why it is not part of the lib
@@ -25,8 +26,6 @@
 mod compat;
 
 use compat::manifest::{self, ManifestFile};
-use compat::reference;
-use compat::runner;
 use compat::skips;
 
 /// Loads the corpus manifest and the skips file once per test process.
@@ -34,144 +33,6 @@ fn corpus_root() -> (std::path::PathBuf, ManifestFile) {
     let corpus = compat::corpus_dir();
     let manifest = manifest::load_manifest(&corpus).expect("the corpus manifest must be valid");
     (corpus, manifest)
-}
-
-/// A scratch output directory unique to this test process.
-fn scratch_out_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("ttc_harness_{}", std::process::id()))
-}
-
-/// Asserts that the corpus manifest row ids are the enrolled corpus rows, and
-/// returns the canonical row count.
-fn row_census() -> (usize, usize) {
-    let (_corpus, manifest) = corpus_root();
-    let canonical = manifest::canonical_rows(&manifest).len();
-    let skipped = manifest::skipped_rows(&manifest).len();
-    assert!(canonical > 0, "the canonical subset must be non-empty");
-    assert!(skipped > 0, "the staged-skip list must be non-empty");
-    (canonical, skipped)
-}
-
-#[test]
-fn corpus_runner_executes_canonical_subset() {
-    let (corpus, manifest) = corpus_root();
-    let canonical = manifest::canonical_rows(&manifest);
-    let (canonical_count, _skipped) = row_census();
-    assert_eq!(
-        canonical.len(),
-        canonical_count,
-        "the canonical row census must match the manifest"
-    );
-
-    // The corpus reach statement: the full Falcon-Heavy vehicle is a canonical
-    // row, and the F1 tree rows are enrolled (as staged skips) on the manifest.
-    let ids: Vec<&str> = canonical.iter().map(|row| row.id.as_str()).collect();
-    assert!(
-        ids.contains(&"falcon_heavy/vehicle"),
-        "the full Falcon-Heavy vehicle must be in the canonical subset"
-    );
-    assert!(
-        manifest.rows.iter().any(|row| row.family == "f1"),
-        "the F1 tree must be enrolled on the corpus manifest"
-    );
-
-    // Every canonical row must have a recorded reference file.
-    for row in &canonical {
-        reference::load_reference(&corpus, row).unwrap_or_else(|e| {
-            panic!("canonical row {} must have a valid reference: {e}", row.id)
-        });
-    }
-
-    // Run the canonical subset end to end: STL + report JSON per row.
-    let out_dir = scratch_out_dir();
-    let outcomes = runner::run_canonical_rows(&corpus, &manifest, &out_dir);
-    assert_eq!(
-        outcomes.len(),
-        canonical_count,
-        "the runner must produce one outcome per canonical row"
-    );
-
-    for (row, outcome) in canonical.iter().zip(outcomes.iter()) {
-        assert!(
-            outcome.ok,
-            "row {} failed end to end: {}",
-            row.id,
-            outcome.error.as_deref().unwrap_or("no error")
-        );
-        let facts = outcome.facts.as_ref().expect("an ok run carries facts");
-
-        // Geometry facts assert against the recorded OCC-derived reference.
-        let reference = runner::compare_against_reference(&corpus, row, outcome)
-            .unwrap_or_else(|e| panic!("row {} geometry facts mismatch: {e}", row.id));
-
-        // The produced STL exists and is a real (non-empty) binary STL.
-        let stl_path = outcome
-            .stl_path
-            .as_ref()
-            .expect("an ok run produces an STL path");
-        assert!(
-            stl_path.is_file(),
-            "row {} must produce an STL file",
-            row.id
-        );
-        let stl_len = std::fs::metadata(stl_path)
-            .map(|m| m.len())
-            .expect("the produced STL must be readable");
-        assert!(
-            stl_len > 84,
-            "row {} STL is not a valid binary STL ({} bytes)",
-            row.id,
-            stl_len
-        );
-
-        // The report JSON exists and round-trips as a typed report.
-        let report_path = outcome
-            .report_path
-            .as_ref()
-            .expect("an ok run writes a report");
-        let report_text = std::fs::read_to_string(report_path)
-            .unwrap_or_else(|e| panic!("row {} report must be readable: {e}", row.id));
-        let report: runner::ReportFile = serde_json::from_str(&report_text)
-            .unwrap_or_else(|e| panic!("row {} report must parse: {e}", row.id));
-        assert_eq!(report.schema, runner::REPORT_SCHEMA);
-        assert!(report.ok, "row {} report must be ok", row.id);
-        assert_eq!(report.row_id, row.id);
-        assert!(
-            report.stl.as_ref().map(|s| s.triangles).unwrap_or(0) > 0,
-            "row {} STL must carry triangles",
-            row.id
-        );
-
-        // The door re-derived the row's solid-count fact exactly.
-        let reference_facts = &reference.facts;
-        assert_eq!(
-            facts.solid_count, reference_facts.solid_count,
-            "row {} solid count must match the recorded reference",
-            row.id
-        );
-    }
-
-    // Determinism across identical ordered input: a second report for the same
-    // row set must agree on the fact census (the runner re-runs in manifest
-    // order; here we re-parse the reports in order and confirm one row per id).
-    let report_ids: Vec<String> = outcomes.iter().map(|o| o.row_id.clone()).collect();
-    let mut sorted = report_ids.clone();
-    sorted.sort();
-    let mut deduped = sorted.clone();
-    deduped.dedup();
-    assert_eq!(
-        sorted.len(),
-        deduped.len(),
-        "row ids in the run must be unique (one report per canonical row)"
-    );
-    assert!(
-        out_dir.join("falcon_heavy__vehicle.report.json").is_file(),
-        "the flagship vehicle row's report must be in the run output"
-    );
-
-    // Best-effort cleanup of the scratch STL/report output (the janitor would
-    // reclaim a TEMP leak eventually; do not leave ~50 MB per run behind).
-    let _ = std::fs::remove_dir_all(&out_dir);
 }
 
 #[test]

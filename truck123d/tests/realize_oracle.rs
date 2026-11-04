@@ -422,10 +422,14 @@ fn realize_path(csg: &Csg) -> Option<Realized> {
     }
 }
 
-/// Runs the oracle on one tree; returns `(certified, uncertified)`.
-fn run_oracle(tree: &TreeNode) -> (usize, usize) {
+/// Runs the oracle on one tree; returns `(certified, uncertified)`. With
+/// `realize`, the tree also goes through `realize_path` and its typed-refusal
+/// checks.
+fn run_oracle(tree: &TreeNode, realize: bool) -> (usize, usize) {
     let csg = normalize_tree(tree).expect("an analytic tree normalizes");
-    let _ = realize_path(&csg);
+    if realize {
+        let _ = realize_path(&csg);
+    }
     let mut samples = grid_points(bound(tree));
     samples.extend(boundary_points(tree));
 
@@ -449,30 +453,50 @@ fn run_oracle(tree: &TreeNode) -> (usize, usize) {
     (certified, uncertified)
 }
 
-fn analytic_trees() -> Vec<TreeNode> {
+/// The analytic trees, each with whether the default suite also realizes it.
+///
+/// TST-1 (2026-11-03, measured in the quick profile): the oracle's point
+/// checks cost microseconds per tree, so every tree keeps them. The cost is
+/// `realize_path` on the two sphere-sphere booleans (union 236 s, intersection
+/// 288 s); those two realizations run only in the post-merge row census
+/// (`row_census::census_realize_oracle_full_set`). Every other tree is
+/// realized here as before.
+fn analytic_trees() -> Vec<(TreeNode, bool)> {
     vec![
-        sphere(1.0, 0.0, 0.0, 0.0),
-        boxed(2.0, 2.0, 2.0, 0.0, 0.0, 0.0),
-        cylinder(1.0, 3.0, 0.0, 0.0, 0.0),
-        boolean(
-            ModeValue::Add,
-            sphere(1.0, -0.5, 0.0, 0.0),
-            sphere(1.0, 0.5, 0.0, 0.0),
+        (sphere(1.0, 0.0, 0.0, 0.0), true),
+        (boxed(2.0, 2.0, 2.0, 0.0, 0.0, 0.0), true),
+        (cylinder(1.0, 3.0, 0.0, 0.0, 0.0), true),
+        (
+            boolean(
+                ModeValue::Add,
+                sphere(1.0, -0.5, 0.0, 0.0),
+                sphere(1.0, 0.5, 0.0, 0.0),
+            ),
+            false,
         ),
-        boolean(
-            ModeValue::Subtract,
-            sphere(1.5, 0.0, 0.0, 0.0),
-            boxed(1.0, 1.0, 1.0, 0.0, 0.0, 0.0),
+        (
+            boolean(
+                ModeValue::Subtract,
+                sphere(1.5, 0.0, 0.0, 0.0),
+                boxed(1.0, 1.0, 1.0, 0.0, 0.0, 0.0),
+            ),
+            true,
         ),
-        boolean(
-            ModeValue::Intersect,
-            sphere(1.2, 0.0, 0.0, 0.0),
-            sphere(1.2, 0.8, 0.0, 0.0),
+        (
+            boolean(
+                ModeValue::Intersect,
+                sphere(1.2, 0.0, 0.0, 0.0),
+                sphere(1.2, 0.8, 0.0, 0.0),
+            ),
+            false,
         ),
-        boolean(
-            ModeValue::Add,
-            cylinder(0.6, 2.4, 0.0, 0.0, 0.0),
-            boxed(0.8, 0.8, 0.8, 0.0, 0.0, 1.4),
+        (
+            boolean(
+                ModeValue::Add,
+                cylinder(0.6, 2.4, 0.0, 0.0, 0.0),
+                boxed(0.8, 0.8, 0.8, 0.0, 0.0, 1.4),
+            ),
+            true,
         ),
     ]
 }
@@ -481,8 +505,8 @@ fn analytic_trees() -> Vec<TreeNode> {
 fn oracle_certifies_the_analytic_trees_and_counts_the_rest() {
     let mut certified = 0usize;
     let mut uncertified = 0usize;
-    for tree in analytic_trees() {
-        let (c, u) = run_oracle(&tree);
+    for (tree, realize) in analytic_trees() {
+        let (c, u) = run_oracle(&tree, realize);
         certified += c;
         uncertified += u;
     }
