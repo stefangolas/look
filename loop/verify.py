@@ -202,12 +202,77 @@ def nextest_threads():
     return os.environ.get('VERIFY_TEST_THREADS', '6')
 
 
-def nextest_cmd(p_args):
+def nextest_cmd(p_args, only_binaries=None):
+    filt = known_hangs_filterset()
+    if only_binaries:
+        # Test-only fast path: run just these binaries (still minus the known
+        # hangs). One -E expression, so the two conditions AND.
+        sel = ' | '.join(f'binary_id(={b})' for b in sorted(only_binaries))
+        expr = f'({sel})' + (f' and {filt[1]}' if filt else '')
+        filt = ['-E', expr]
     return ['cargo', 'nextest', 'run', '--cargo-profile', TEST_PROFILE[-1],
             '--config-file', str(NEXTEST_CONFIG), '--profile', 'verify',
             *p_args, '--lib', '--tests', '--no-fail-fast', '-j', nextest_threads(),
             '--status-level', 'all', '--final-status-level', 'none',
-            '--color', 'never', *known_hangs_filterset()]
+            '--color', 'never', *filt]
+
+
+def _package_of(crate_dir):
+    """Cargo package name for a crate directory ('' = the root package)."""
+    toml = (REPO_ROOT / crate_dir / 'Cargo.toml') if crate_dir else (REPO_ROOT / 'Cargo.toml')
+    try:
+        m = re.search(r'(?ms)^\[package\].*?^name\s*=\s*"([^"]+)"', toml.read_text(encoding='utf-8'))
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
+def test_only_fast_path(wt, diff_range):
+    """(ok, reason, run_bins, all_bins) for a diff that touches ONLY
+    top-level integration test files (`<crate>/tests/<name>.rs`) and loop/
+    bookkeeping (2026-11-04, after TST-1 spent hours in full-suite verifies
+    for a tests-only change). Production code is then byte-identical to the
+    base, so only the changed test binaries can change status: V5 runs just
+    those and compares them with the cached full baseline; V8/V9 cannot move.
+    Fails CLOSED: any other path, a test helper (a file under tests/<dir>/),
+    or a changed file another test pulls in by `#[path]`/`mod`, falls back to
+    the full suite. run_bins excludes deleted files (no binary to run);
+    all_bins includes them so their vanished tests are still compared."""
+    rc, names = git(wt, 'diff', '--name-status', diff_range)
+    if rc != 0:
+        return False, 'git diff failed', set(), set()
+    run_bins, all_bins = set(), set()
+    for line in names.splitlines():
+        parts = line.strip().split('\t')
+        if len(parts) < 2:
+            continue
+        status, path = parts[0], parts[-1].replace('\\', '/')
+        if path.startswith('loop/') and not path.startswith(_LOOP_TEST_INPUTS):
+            continue
+        m = re.match(r'^(?:(.*)/)?tests/([^/]+)\.rs$', path)
+        if not m:
+            return False, f'{path} is not a top-level test file or loop/ bookkeeping', set(), set()
+        crate_dir, stem = m.group(1) or '', m.group(2)
+        pkg = _package_of(crate_dir)
+        if not pkg:
+            return False, f'{path}: no package for {crate_dir or "root"}', set(), set()
+        tests_dir = (Path(wt) / crate_dir / 'tests') if crate_dir else (Path(wt) / 'tests')
+        for other in tests_dir.rglob('*.rs'):
+            if other.name == f'{stem}.rs' and other.parent == tests_dir:
+                continue
+            try:
+                txt = other.read_text(encoding='utf-8', errors='replace')
+            except OSError:
+                continue
+            if f'{stem}.rs' in txt or re.search(rf'(?m)^\s*(pub\s+)?mod\s+{re.escape(stem)}\s*;', txt):
+                return False, f'{path} is included by {other.name}', set(), set()
+        bin_id = f'{pkg}::{stem}'
+        all_bins.add(bin_id)
+        if not status.startswith('D'):
+            run_bins.add(bin_id)
+    if not all_bins:
+        return False, 'no test files changed', set(), set()
+    return True, 'tests-only diff: ' + ', '.join(sorted(all_bins)), run_bins, all_bins
 
 
 def parse_nextest_statuses(text):
@@ -226,6 +291,14 @@ def parse_nextest_statuses(text):
 # packet's own HEAD results serve as the baseline for the next packet once
 # merged (the merge adds only bookkeeping). Conservative: anything not
 # listed counts as source, so a miss is possible but a wrong hit is not.
+# loop/ paths that test code reads (grep of tests/*.rs, 2026-11-04). Every
+# other loop/ path is bookkeeping and stays out of source_key. (loop/results/
+# is read by a few diagnostic tests but was already excluded above; that
+# pre-existing exclusion is unchanged.)
+_LOOP_TEST_INPUTS = (
+    'loop/scripts/', 'loop/registry/', 'loop/geomap/', 'loop/fixtures/',
+    'loop/chart', 'loop/rip_histogram.txt',
+)
 _NON_SOURCE_PREFIXES = (
     'loop/STATE.md', 'loop/LEDGER.jsonl', 'loop/PACKETS.jsonl', 'loop/results/',
     'loop/packets/', 'loop/triage/', 'loop/baselines/', 'loop/cargoq/', 'loop/slots/',
@@ -246,6 +319,12 @@ def source_key(commit):
     for line in out.splitlines():
         meta, _, path = line.partition('\t')
         if path.startswith(_NON_SOURCE_PREFIXES) or path.endswith('.log'):
+            continue
+        # 2026-11-04: everything else under loop/ is orchestrator bookkeeping
+        # (packets, audits, plans, lint, logs) EXCEPT the paths tests read
+        # (grep of every tests/*.rs). Before this, any loop/ commit (a lint
+        # tweak, a plan doc) changed the key and forced a ~35 min base run.
+        if path.startswith('loop/') and not path.startswith(_LOOP_TEST_INPUTS):
             continue
         h.update(meta.split()[-1].encode() + b' ' + path.encode() + b'\n')
     return h.hexdigest()[:16]
@@ -695,6 +774,11 @@ def compute_baseline(base_sha, crate_names, out_file, test_args=None):
         # lock serializes it against a concurrent worker); a temp target
         # recompiled the world on every baseline.
         env['CARGO_TARGET_DIR'] = os.environ.get('LOOK_SHARED_TARGET') or str(target_path)
+        if not test_args:
+            # Same cdylib freshness rule as V5 (see there).
+            subprocess.run(['cargo', 'build', *TEST_PROFILE, *p_args, '--lib'],
+                           cwd=str(wt_path), capture_output=True, text=True,
+                           encoding='utf-8', errors='replace', env=env)
         test_res = subprocess.run(
             (nextest_cmd(p_args) if not test_args else
              ['cargo', 'test', *TEST_PROFILE, *p_args, *test_args, '--no-fail-fast']),
@@ -1018,6 +1102,7 @@ def read_packet_fields(path):
         'crates': yaml_list_field(yaml_text, 'crates'),
         'write_allow': yaml_list_field(yaml_text, 'write_allow'),
         'tests_required': yaml_list_field(yaml_text, 'tests_required'),
+        'retires_tests': yaml_list_field(yaml_text, 'retires_tests'),
         'class': m_class.group(1).strip() if m_class else 'mechanical',
     }
 
@@ -1277,6 +1362,14 @@ def ensure_test_dll_path():
         pass
     cur = os.environ.get('PATH', '')
     os.environ['PATH'] = os.pathsep.join([p for p in extra if p and os.path.isdir(p)] + [cur])
+    # 2026-11-04: V5's `nextest run` builds ~200 test binaries at cargo's
+    # default -j (= logical CPUs). With the owner's desktop apps resident
+    # (~13.7 GB of a 22.8 GB commit limit) that exhausted commit twice in a
+    # row (rustc alloc failure; "paging file is too small", os error 1455;
+    # corrupt rlib metadata), so TST-1 never reached its tests. Every other
+    # path (cargoq, workers) already builds at 2; verify now does too unless
+    # the caller sets it.
+    os.environ.setdefault('CARGO_BUILD_JOBS', '2')
 
 
 def nextest_run_failed(chunk, statuses):
@@ -1327,6 +1420,36 @@ def main():
     pkt = read_packet_fields(packet_path)
     if not pkt['crates']:
         sys.exit(f"could not read 'crates' field from packet {args.packet}")
+    # Resource preflight (2026-11-04; floors = what a 2-job build needed on
+    # this machine: a full V5+V9 grows target dirs ~10 GB). TST-1 lost a full V5 pass when V9 hit
+    # the disk floor at the very end, and two passes to commit exhaustion in
+    # the test build. Refuse in seconds instead of failing an hour in.
+    # VERIFY_SKIP_PREFLIGHT=1 overrides (owner/orchestrator, recorded).
+    if os.environ.get('VERIFY_SKIP_PREFLIGHT') != '1':
+        disk_gb = shutil.disk_usage(str(REPO_ROOT.anchor or 'C:\\')).free / 2**30
+        commit_gb = None
+        if sys.platform == 'win32':
+            try:
+                import ctypes
+
+                class _MS(ctypes.Structure):
+                    _fields_ = [('dwLength', ctypes.c_uint32), ('dwMemoryLoad', ctypes.c_uint32),
+                                ('ullTotalPhys', ctypes.c_uint64), ('ullAvailPhys', ctypes.c_uint64),
+                                ('ullTotalPageFile', ctypes.c_uint64), ('ullAvailPageFile', ctypes.c_uint64),
+                                ('ullTotalVirtual', ctypes.c_uint64), ('ullAvailVirtual', ctypes.c_uint64),
+                                ('ullAvailExtendedVirtual', ctypes.c_uint64)]
+                ms = _MS(); ms.dwLength = ctypes.sizeof(_MS)
+                if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                    commit_gb = ms.ullAvailPageFile / 2**30
+            except (OSError, AttributeError):
+                commit_gb = None
+        problems = []
+        if disk_gb < 15.0:
+            problems.append(f'{disk_gb:.1f} GB disk free (< 15 GB): run `bash loop/clean_stale.sh`')
+        if commit_gb is not None and commit_gb < 3.0:
+            problems.append(f'{commit_gb:.1f} GB commit headroom (< 3 GB): close apps or enlarge the pagefile')
+        if problems:
+            sys.exit('verify preflight refused: ' + '; '.join(problems))
 
     # `crates` holds cargo package names, not paths -- cargo -p wants the name
     # and the vendored directory happens to match it, so the directory is
@@ -1926,6 +2049,15 @@ def main():
         fast_ok, fast_reason = measurement_fast_path_ok(v.wt, diff_range)
         print(f"measurement fast path: {'YES' if fast_ok else 'NO'} ({fast_reason})")
 
+    test_only_ok, test_only_reason, to_run_bins, to_all_bins = (False, '', set(), set())
+    if not fast_ok:
+        test_only_ok, test_only_reason, to_run_bins, to_all_bins = test_only_fast_path(v.wt, diff_range)
+        if test_only_ok and not baseline_cache_path(base, crate_names).is_file():
+            # The comparison needs the full base inventory; never compute a
+            # partial one (it would be cached as if it were the whole base).
+            test_only_ok, test_only_reason = False, test_only_reason + '; no cached base inventory'
+        print(f"test-only fast path: {'YES' if test_only_ok else 'NO'} ({test_only_reason})")
+
     if not gate_wanted('V5'):
         skip_not_requested('V5 tests')
     elif not v.failed_early and fast_ok:
@@ -1957,15 +2089,29 @@ def main():
 
         v.write_out_section('V5 tests: cargo nextest run -p --lib --tests (parallel, per-test timeout)')
         len_before = v.out_file.stat().st_size
-        v.invoke_native(nextest_cmd(p_args), v.wt)
+        # The python-bridge suites copy the crate cdylib (truck123d.dll ->
+        # truck123d.pyd) out of deps/; `nextest --lib --tests` does not always
+        # rebuild it, so a stale DLL from an earlier build of this slot could be
+        # judged (2026-11-03: FCT-1 run 6, two wave3 tests failed in verify
+        # and passed at the same commit after a plain build). Build the lib
+        # (all crate types) first so every test loads THIS commit's code.
+        v.invoke_native(['cargo', 'build', *TEST_PROFILE, *p_args, '--lib'], v.wt)
+        if test_only_ok:
+            if to_run_bins:
+                v.invoke_native(nextest_cmd(p_args, to_run_bins), v.wt)
+        else:
+            v.invoke_native(nextest_cmd(p_args), v.wt)
         # Tests rewrite tracked fixture files (probe_out/, loop/geomap/); V0
         # proved every packet change is committed, so restoring tracked files
         # only undoes test artifacts (2026-11-01: they blocked the next V0).
         git(v.wt, 'checkout', '--', '.')
         chunk = v.out_file.read_bytes()[len_before:].decode('utf-8', errors='replace')
 
-        compile_error = has_compile_error(chunk) or nextest_run_failed(chunk, parse_nextest_statuses(chunk))
-        if not compile_error:
+        compile_error = has_compile_error(chunk) or (
+            (not test_only_ok or to_run_bins)
+            and nextest_run_failed(chunk, parse_nextest_statuses(chunk)))
+        if not compile_error and not test_only_ok:
+            # Never save a partial (test-only) run as a full head inventory.
             save_head_as_baseline(commit_sha, crate_names, parse_nextest_statuses(chunk))
 
         if compile_error:
@@ -1990,6 +2136,10 @@ def main():
         else:
             now = parse_nextest_statuses(chunk)
             base_tests = baseline['tests']
+            if test_only_ok:
+                # Compare only the binaries this diff can change.
+                base_tests = {n: st for n, st in base_tests.items()
+                              if n.split(' ', 1)[0] in to_all_bins}
 
             newly_failing = sorted(n for n, s in now.items()
                                     if s == 'FAILED' and base_tests.get(n) != 'FAILED')
@@ -2012,8 +2162,21 @@ def main():
             disappeared = [n for n in disappeared if n not in set(moved)]
             newly_ignored = sorted(n for n, s in now.items()
                                    if s == 'ignored' and base_tests.get(n) == 'ok')
+            # Declared retirements (2026-11-04, TST-1). A packet whose job is
+            # to retire slow tests (census / measurement tier / removal) lists
+            # each one by EXACT full name ("<binary-id> <test>") under
+            # `retires_tests:`. Only those leave the disappearance and
+            # ignore charges; anything else that vanishes still fails, so
+            # the property "you cannot delete or #[ignore] your way to green"
+            # holds for every undeclared test. A declared name that is still
+            # present and passing is itself an error (a stale declaration).
+            declared = set(pkt.get('retires_tests') or [])
+            retired = sorted(n for n in disappeared + newly_ignored if n in declared)
+            disappeared = [n for n in disappeared if n not in declared]
+            newly_ignored = [n for n in newly_ignored if n not in declared]
+            stale_retire = sorted(n for n in declared if now.get(n) == 'ok')
 
-            regressions = newly_failing + disappeared + newly_ignored
+            regressions = newly_failing + disappeared + newly_ignored + stale_retire
 
             if regressions:
                 parts = []
@@ -2023,6 +2186,9 @@ def main():
                     parts.append('passed at base, absent now (deleted?): ' + ', '.join(disappeared[:8]))
                 if newly_ignored:
                     parts.append('passed at base, #[ignore]d now: ' + ', '.join(newly_ignored[:8]))
+                if stale_retire:
+                    parts.append('declared in retires_tests but still running and passing: '
+                                 + ', '.join(stale_retire[:8]))
                 v.add_gate('V5 tests', 'FAIL', '; '.join(parts) + '; see out.txt', code='ADDED_TEST_FAILED')
                 v.failed_early = True
             else:
@@ -2034,6 +2200,9 @@ def main():
                 if still_failing:
                     detail += (f"; {len(still_failing)} baseline failure(s) ignored (failed at base too): "
                                + ', '.join(still_failing[:8]))
+                if retired:
+                    detail += (f"; {len(retired)} test(s) retired as declared in retires_tests: "
+                               + ', '.join(retired))
                 v.add_gate('V5 tests', 'PASS', detail)
     else:
         v.add_gate('V5 tests', 'SKIP', 'earlier gate failed')
@@ -2209,6 +2378,9 @@ def main():
     elif fast_ok:
         v.add_gate('V8 no-regression', 'PASS',
                    f"measurement fast path: production behaviour unchanged by construction ({fast_reason})")
+    elif test_only_ok:
+        v.add_gate('V8 no-regression', 'PASS',
+                   f"test-only fast path: no production file changed ({test_only_reason})")
     else:
         downstream = sorted(reverse_dep_closure(v.wt, crate_names))
         if not downstream:
@@ -2315,6 +2487,9 @@ def main():
     elif not v.failed_early and fast_ok:
         v.add_gate('V9 geometry', 'PASS',
                    f"measurement fast path: production behaviour unchanged by construction ({fast_reason})")
+    elif not v.failed_early and test_only_ok:
+        v.add_gate('V9 geometry', 'PASS',
+                   f"test-only fast path: no production file changed ({test_only_reason})")
     elif not v.failed_early:
         geom_base = load_or_compute_baseline(base, ['look'], v.out_file, GEOM_TESTS)
         v.write_out_section('V9 geometry: cargo test -p look on real STEP fixtures')

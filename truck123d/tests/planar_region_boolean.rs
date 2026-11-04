@@ -23,9 +23,9 @@
 //!    certifies the base volume exactly.
 //! 4. `ambiguous_form_still_refuses_typed` -- a multi-contour chained cut the
 //!    recording arm cannot express refuses typed with `E_NESTING_INVALID`.
-//! 5. `mixed_mode_region_records_sequential_fold` -- a mixed-mode planar region
-//!    composition records as a SEQUENTIAL chain of same-mode region booleans
-//!    and the record-time kernel probe is reached (BO-066 / L-region-mode-fold).
+//! 5. (moved) `mixed_mode_region_records_sequential_fold` -- the mixed-mode
+//!    region fold's outcome is now the post-merge row census
+//!    (`row_census::census_planar_region_mixed_mode`).
 //! 6. `same_mode_extend_records_a_single_fold` -- a same-mode extend keeps the
 //!    landed left-associated binary record bit-for-bit.
 
@@ -377,106 +377,6 @@ except truck123d.Refused as exc:
         record["code"], "E_NESTING_INVALID",
         "the ambiguous form must name E_NESTING_INVALID: {record}"
     );
-}
-
-#[test]
-fn mixed_mode_region_records_sequential_fold() {
-    // BO-066 / L-region-mode-fold: a mixed-mode planar region composition (a
-    // cut then an add) records as a SEQUENTIAL chain of same-mode region
-    // booleans -- left-associative, matching build123d's cut/add order -- and
-    // the composition no longer refuses at the door; the record-time kernel
-    // probe is reached.
-    let script = String::from(PREAMBLE)
-        + r#"
-region = (bd.Circle(5.0) - (bd.Pos(4.0, 0.0, 0.0) * bd.Circle(3.0))) + (bd.Pos(-3.0, 0.0, 0.0) * bd.Circle(3.0))
-node = region._with_amount(3.0, False)._node()
-outer = node["boolean"]
-inner = outer["a"]["boolean"]
-out = {
-    "recorded": True,
-    "outer_mode": outer["mode"],
-    "inner_mode": inner["mode"],
-    "outer_a_is_boolean": "boolean" in outer["a"],
-    "leaf_kinds": [
-        inner["a"]["part"]["solid"]["kind"],
-        inner["b"]["part"]["solid"]["kind"],
-        outer["b"]["part"]["solid"]["kind"],
-    ],
-}
-# The single-mode STEP (a crossing cut) is kernel-certifiable on its own: the
-# record-time probe accepts it.
-try:
-    step = bd.Circle(5.0) - (bd.Pos(4.0, 0.0, 0.0) * bd.Circle(3.0))
-    step_part = bd.extrude(step, 3.0)
-    step_facts = json.loads(truck123d.bd_facts(json.dumps(step_part._node())))
-    out["step_accepted"] = True
-    out["step_bracket"] = step_facts["volume_bracket"]
-except truck123d.Refused as exc:
-    out["step_accepted"] = False
-    out["step_code"] = exc.refusal_code
-# The full sequential chain reaches the kernel probe; its verdict is recorded.
-try:
-    part = bd.extrude(region, 3.0)
-    facts = json.loads(truck123d.bd_facts(json.dumps(part._node())))
-    out["accepted"] = True
-    out["bracket"] = facts["volume_bracket"]
-except truck123d.Refused as exc:
-    out["accepted"] = False
-    out["code"] = exc.refusal_code
-    out["carrier"] = getattr(exc, "carrier", None)
-    out["verb"] = getattr(exc, "verb", None)
-print(json.dumps(out))
-"#;
-    let record = run_python(&script, &[corpus_ttc_dir().to_str().expect("ttc path")]);
-    let record: serde_json::Value = serde_json::from_str(record.trim()).expect("mixed-mode json");
-    assert_eq!(
-        record["recorded"], true,
-        "the door records the mixed-mode composition instead of refusing it: {record}"
-    );
-    assert_eq!(
-        record["outer_mode"], "union",
-        "the last recorded step is the add fold: {record}"
-    );
-    assert_eq!(
-        record["inner_mode"], "subtract",
-        "the first recorded step is the cut fold: {record}"
-    );
-    assert_eq!(
-        record["outer_a_is_boolean"], true,
-        "the add fold is seeded with the prior cut fold's result: {record}"
-    );
-    assert_eq!(
-        record["leaf_kinds"],
-        serde_json::json!(["section_prism", "section_prism", "section_prism"]),
-        "each sequential step is a same-mode region boolean over section prisms: {record}"
-    );
-    assert_eq!(
-        record["step_accepted"], true,
-        "each same-mode step is kernel-certifiable on its own: {record}"
-    );
-    if record["accepted"] == serde_json::json!(true) {
-        let bracket = record["bracket"].as_array().expect("bracket");
-        let lo = bracket[0].as_f64().expect("lo");
-        let hi = bracket[1].as_f64().expect("hi");
-        assert!(lo <= hi, "the certified chain bracket is ordered: {record}");
-    } else {
-        // Pre-registered BO-066 outcome: the chain draws the kernel's typed
-        // condition. The door fix is proven because this is the KERNEL row
-        // (verb `extrude`), never the removed door mixed-mode admission
-        // refusal (verb `boolean`).
-        assert_eq!(
-            record["code"], "E_UNSUPPORTED_ENVELOPE",
-            "the chain's kernel verdict is recorded: {record}"
-        );
-        assert_eq!(
-            record["carrier"], "region_boolean",
-            "the chain refuses on the region carrier: {record}"
-        );
-        assert_eq!(
-            record["verb"], "extrude",
-            "the refusal is the record-time kernel probe, not the door: {record}"
-        );
-    }
 }
 
 #[test]

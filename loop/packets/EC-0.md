@@ -28,6 +28,8 @@ budget: {turns: 70, ctx_tokens: 260000}
 
 House rules:
 - Every cargo invocation goes through the queue. `CARGO_BUILD_JOBS=2`.
+  Run every test with `--profile quick` (never the dev default: unoptimized
+  geometry turns a minute into an hour).
 - **Each arm is its own commit** on this branch, so arms can be compared and
   reverted. Arm 0 (instrumentation) must leave the g2 real-cut lines
   (`G-2 `, `G-3C cover:`, `G-3C2 `, `G-3B R3:`, `G-8 `) byte-identical.

@@ -176,11 +176,26 @@ fn arb_point() -> impl Strategy<Value = [f64; 3]> {
     uniform3(-6.0f64..6.0)
 }
 
+/// The property-test case count. `PROPTEST_CASES` (proptest's own environment
+/// variable) selects it, so the default suite runs 64 cases and the post-merge
+/// census can run 256; the test carries no hard-coded override.
+fn proptest_cases() -> u32 {
+    std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(64)
+}
+
 // ---------------------------------------------------------------------------
 // Laws (pointwise, through the production oracle).
 // ---------------------------------------------------------------------------
 
 proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: proptest_cases(),
+        ..ProptestConfig::default()
+    })]
+
     /// T2/T5: union and intersection are commutative.
     #[test]
     fn law_commutativity(a in arb_leaf(), b in arb_leaf(), p in arb_point()) {
@@ -409,6 +424,11 @@ fn arb_box_params() -> impl Strategy<Value = (f64, f64, f64, f64, f64, f64)> {
 }
 
 proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: proptest_cases(),
+        ..ProptestConfig::default()
+    })]
+
     /// Inclusion–exclusion: `vol(A∪B) = vol(A) + vol(B) − vol(A∩B)` lies in the
     /// certified enclosure `[max(volA, volB), volA + volB]`, and the two volume
     /// intervals intersect (the enclosure need not equal the exact value).

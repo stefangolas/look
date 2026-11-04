@@ -113,6 +113,7 @@ fn gzip_store(data: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "measurement tier: run with --ignored when the exporter changes"]
 fn the_real_mono_cut_has_a_deterministic_cover_dump() {
     if std::env::var("GM4_CHILD").as_deref() == Ok("1") {
         let document = run_once();

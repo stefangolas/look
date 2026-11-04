@@ -20,7 +20,7 @@ budget: {turns: 90, ctx_tokens: 320000}
 ```
 
 House rules: every cargo invocation goes through the queue;
-`CARGO_BUILD_JOBS=2`; quick profile; `// H-3` on float-literal lines in
+`CARGO_BUILD_JOBS=2`; run every test with `--profile quick`; `// H-3` on float-literal lines in
 tests (same line, not the line above); rustfmt changed files; RESULT.json at
 the worktree root, **not committed**; commit your work. **No production
 code changes**: REP-2 adds rules to `repscan` and their tests. It does not fix
@@ -52,6 +52,16 @@ tagged. The other rules each target a documented incident.
 - **Each rule must fail on its historical bug before it may gate** (the
   regression corpus, step 7). A rule that cannot reproduce its incident is
   reported, not shipped as a gate.
+- **Domain vocabulary lives in a profile, not in the rules (owner question
+  2026-11-03: could this become a general linter, e.g. for numerical
+  solvers?).** Read everything kernel-specific from
+  `loop/registry/profile.toml`: entity names, "geometric" type patterns,
+  certified-sink names (`P2Grade::Certified`, `certified_*`), tolerance-name
+  patterns (`*_TOL`, `tau_in`), identity-name patterns, and the
+  boolean-pipeline file globs. The rules themselves name no kernel type. A
+  test runs one rule on a fixture with a second, toy profile (a two-entity
+  'grid / boundary' vocabulary) to prove the separation is real. Do NOT
+  package the tool as a plugin: that waits for a real second user.
 - Scope: the files REP-1 scans, plus
   `vendor/truck/truck-shapeops/src/boolean/float_trace.rs` if REP-1 did not
   include it.
@@ -185,6 +195,19 @@ scope expands (all within the boolean pipeline). Expected first:
 
 ## Steps
 
+0. **Sharpen the form names first (added 2026-11-03 from REP-1's result).**
+   REP-1 tagged all 549 geometric items, but many forms got generic names:
+   `stored` / `value` appear on Arc, Contact, F, Fragment, Leaf, Other and
+   Seed. R2-a can only tell representations apart if their forms differ.
+   - Rename every `stored` / `value` form to the specific representation it
+     is (e.g. `Seed.uv_per_arc` vs `Seed.uv_on_partner_face`,
+     `Arc.end_uv_partner`, `F.fan_proxy`), in `tags.toml` and the inline
+     tags.
+   - A form may stay generic only with an `@rep-ok(generic_form, "<why>")`
+     on the item.
+   - Re-emit `registry.json`; the 46 UNDECIDED contracts are re-keyed to
+     the new names (still UNDECIDED; the orchestrator adjudicates).
+   - Count generic forms before/after, and report it.
 1. Read REP-1's `tools/repscan`, `contracts.toml` and `registry.json`. Extend
    the scanner with an intra-procedural tag environment (local → form).
 2. Implement R2-a to R2-g as above, each a separate `--rule` you can run alone
