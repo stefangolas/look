@@ -1282,6 +1282,14 @@ def ensure_test_dll_path():
         pass
     cur = os.environ.get('PATH', '')
     os.environ['PATH'] = os.pathsep.join([p for p in extra if p and os.path.isdir(p)] + [cur])
+    # 2026-11-04: V5's `nextest run` builds ~200 test binaries at cargo's
+    # default -j (= logical CPUs). With the owner's desktop apps resident
+    # (~13.7 GB of a 22.8 GB commit limit) that exhausted commit twice in a
+    # row (rustc alloc failure; "paging file is too small", os error 1455;
+    # corrupt rlib metadata), so TST-1 never reached its tests. Every other
+    # path (cargoq, workers) already builds at 2; verify now does too unless
+    # the caller sets it.
+    os.environ.setdefault('CARGO_BUILD_JOBS', '2')
 
 
 def nextest_run_failed(chunk, statuses):
