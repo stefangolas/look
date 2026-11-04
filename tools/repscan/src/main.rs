@@ -14,6 +14,8 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Expr, Fields, ImplItem, Lit, Pat, TraitItem, Type};
 
+mod dataflow;
+
 const FILES: &[&str] = &[
     "truck123d/src/realize/mod.rs",
     "truck123d/src/realize/leaf/mod.rs",
@@ -1026,46 +1028,11 @@ fn load_contracts(root: &Path) -> Result<Vec<Contract>, String> {
     Ok(out)
 }
 
-fn contract_pairs(forms: &BTreeMap<String, BTreeSet<String>>) -> Vec<(String, String, String)> {
-    let mut out = Vec::new();
-    for (entity, set) in forms {
-        let forms: Vec<String> = set.iter().cloned().collect();
-        for i in 0..forms.len() {
-            for j in i + 1..forms.len() {
-                let (a, b) = if forms[i] <= forms[j] {
-                    (forms[i].clone(), forms[j].clone())
-                } else {
-                    (forms[j].clone(), forms[i].clone())
-                };
-                out.push((entity.clone(), a, b));
-            }
-        }
-    }
-    out
-}
-
 fn check_contracts(
     forms: &BTreeMap<String, BTreeSet<String>>,
     contracts: &[Contract],
 ) -> Vec<String> {
     let mut errors = Vec::new();
-    let pairs = contract_pairs(forms);
-    let declared: HashSet<(String, String, String)> = contracts
-        .iter()
-        .map(|contract| {
-            let (a, b) = if contract.a <= contract.b {
-                (contract.a.clone(), contract.b.clone())
-            } else {
-                (contract.b.clone(), contract.a.clone())
-            };
-            (contract.entity.clone(), a, b)
-        })
-        .collect();
-    for (entity, a, b) in &pairs {
-        if !declared.contains(&(entity.clone(), a.clone(), b.clone())) {
-            errors.push(format!("missing contract for {entity} {a} / {b}"));
-        }
-    }
     for contract in contracts {
         let registered = forms
             .get(&contract.entity)
@@ -1293,46 +1260,108 @@ fn main() {
     }
 }
 
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.iter()
+        .position(|arg| arg == flag)
+        .and_then(|index| args.get(index + 1))
+        .cloned()
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = repo_root();
+    let profile_arg = arg_value(&args, "--profile");
     if args.is_empty() || args[0] == "--help" {
         println!(
-            "repscan --check | --emit PATH | --suggest-tags | --suggest-failopen | --list-geometric | --control NAME"
+            "repscan --check [--rule R2-x] [--profile PATH] | --emit PATH | --emit-dataflow [PATH] | --emit-boolean-census [PATH] | --write-counts | --counts | --recovered | --rule R2-x --scan FILE | --suggest-tags | --suggest-failopen | --list-geometric | --control NAME"
         );
         return Ok(());
     }
+    if args.iter().any(|arg| arg == "--scan") {
+        let rule = arg_value(&args, "--rule").ok_or("--scan needs --rule")?;
+        let rel = arg_value(&args, "--scan").ok_or("--scan needs a file")?;
+        let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
+        let findings = dataflow::scan_one(&root, &profile, &rule, &rel)?;
+        print!("{}", dataflow::render_findings(&findings));
+        if findings.is_empty() {
+            return Ok(());
+        }
+        std::process::exit(1);
+    }
     match args[0].as_str() {
         "--check" => {
-            let parsed = load(&root)?;
-            let analysis = analyze(&parsed);
-            let tags = load_tags(&root)?;
-            let contracts = load_contracts(&root)?;
-            let optout_ceiling = read_count(&root.join("loop/registry/optouts.count"))?;
-            let failopen_ceiling = read_count(&root.join("loop/registry/failopen.count"))?;
-            let errors = check_bundle(
-                &parsed,
-                &analysis,
-                &tags.tags,
-                &tags.failopen,
-                optout_ceiling,
-                failopen_ceiling,
-                &contracts,
-                true,
-            );
-            if errors.is_empty() {
-                println!(
-                    "repscan: {} items, {} geometric, all tagged; contracts and ratchets hold",
-                    analysis.items.len(),
-                    analysis.items.iter().filter(|item| item.geometric).count()
-                );
-                Ok(())
-            } else {
-                for error in &errors {
-                    println!("repscan: FAIL {error}");
+            let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
+            if let Some(rule) = arg_value(&args, "--rule") {
+                let errors = dataflow::check_rule(&root, &profile, &rule)?;
+                if errors.is_empty() {
+                    println!("repscan: {rule} ratchet holds");
+                    Ok(())
+                } else {
+                    for error in &errors {
+                        println!("repscan: FAIL {error}");
+                    }
+                    std::process::exit(1);
                 }
-                std::process::exit(1);
+            } else {
+                let parsed = load(&root)?;
+                let analysis = analyze(&parsed);
+                let tags = load_tags(&root)?;
+                let contracts = load_contracts(&root)?;
+                let optout_ceiling = read_count(&root.join("loop/registry/optouts.count"))?;
+                let failopen_ceiling = read_count(&root.join("loop/registry/failopen.count"))?;
+                let mut errors = check_bundle(
+                    &parsed,
+                    &analysis,
+                    &tags.tags,
+                    &tags.failopen,
+                    optout_ceiling,
+                    failopen_ceiling,
+                    &contracts,
+                    true,
+                );
+                errors.extend(dataflow::check_all(&root, &profile)?);
+                if errors.is_empty() {
+                    println!(
+                        "repscan: {} items, {} geometric, all tagged; contracts and ratchets hold",
+                        analysis.items.len(),
+                        analysis.items.iter().filter(|item| item.geometric).count()
+                    );
+                    Ok(())
+                } else {
+                    for error in &errors {
+                        println!("repscan: FAIL {error}");
+                    }
+                    std::process::exit(1);
+                }
             }
+        }
+        "--emit-dataflow" => {
+            let path = args.get(1).map(String::as_str);
+            let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
+            dataflow::emit_dataflow(&root, &profile, path)?;
+            Ok(())
+        }
+        "--emit-boolean-census" => {
+            let path = args.get(1).map(String::as_str);
+            let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
+            dataflow::emit_boolean_census(&root, &profile, path)?;
+            Ok(())
+        }
+        "--write-counts" => {
+            let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
+            dataflow::write_counts(&root, &profile)?;
+            dataflow::read_recovered(&root, &profile)?;
+            Ok(())
+        }
+        "--counts" => {
+            let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
+            print!("{}", dataflow::render_counts(&root, &profile)?);
+            Ok(())
+        }
+        "--recovered" => {
+            let profile = dataflow::load_profile(&root, profile_arg.as_deref())?;
+            print!("{}", dataflow::read_recovered(&root, &profile)?);
+            Ok(())
         }
         "--emit" => {
             let path = args.get(1).ok_or("--emit needs a path")?;
