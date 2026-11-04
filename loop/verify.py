@@ -1023,6 +1023,7 @@ def read_packet_fields(path):
         'crates': yaml_list_field(yaml_text, 'crates'),
         'write_allow': yaml_list_field(yaml_text, 'write_allow'),
         'tests_required': yaml_list_field(yaml_text, 'tests_required'),
+        'retires_tests': yaml_list_field(yaml_text, 'retires_tests'),
         'class': m_class.group(1).strip() if m_class else 'mechanical',
     }
 
@@ -2032,8 +2033,21 @@ def main():
             disappeared = [n for n in disappeared if n not in set(moved)]
             newly_ignored = sorted(n for n, s in now.items()
                                    if s == 'ignored' and base_tests.get(n) == 'ok')
+            # Declared retirements (2026-11-04, TST-1). A packet whose job is
+            # to retire slow tests (census / measurement tier / removal) lists
+            # each one by EXACT full name ("<binary-id> <test>") under
+            # `retires_tests:`. Only those leave the disappearance and
+            # ignore charges; anything else that vanishes still fails, so
+            # the property "you cannot delete or #[ignore] your way to green"
+            # holds for every undeclared test. A declared name that is still
+            # present and passing is itself an error (a stale declaration).
+            declared = set(pkt.get('retires_tests') or [])
+            retired = sorted(n for n in disappeared + newly_ignored if n in declared)
+            disappeared = [n for n in disappeared if n not in declared]
+            newly_ignored = [n for n in newly_ignored if n not in declared]
+            stale_retire = sorted(n for n in declared if now.get(n) == 'ok')
 
-            regressions = newly_failing + disappeared + newly_ignored
+            regressions = newly_failing + disappeared + newly_ignored + stale_retire
 
             if regressions:
                 parts = []
@@ -2043,6 +2057,9 @@ def main():
                     parts.append('passed at base, absent now (deleted?): ' + ', '.join(disappeared[:8]))
                 if newly_ignored:
                     parts.append('passed at base, #[ignore]d now: ' + ', '.join(newly_ignored[:8]))
+                if stale_retire:
+                    parts.append('declared in retires_tests but still running and passing: '
+                                 + ', '.join(stale_retire[:8]))
                 v.add_gate('V5 tests', 'FAIL', '; '.join(parts) + '; see out.txt', code='ADDED_TEST_FAILED')
                 v.failed_early = True
             else:
@@ -2054,6 +2071,9 @@ def main():
                 if still_failing:
                     detail += (f"; {len(still_failing)} baseline failure(s) ignored (failed at base too): "
                                + ', '.join(still_failing[:8]))
+                if retired:
+                    detail += (f"; {len(retired)} test(s) retired as declared in retires_tests: "
+                               + ', '.join(retired))
                 v.add_gate('V5 tests', 'PASS', detail)
     else:
         v.add_gate('V5 tests', 'SKIP', 'earlier gate failed')

@@ -33,7 +33,17 @@ write_allow:
   - truck123d/tests/row_census.rs
   - loop/registry/slow_tests.json
 budget: {turns: 60, ctx_tokens: 220000}
+# Owner-approved retirements (2026-11-03 "almost all of the 14 could be
+# removed or highly optimized"): verify V5 reports these instead of charging
+# them; any other test that disappears still fails.
+retires_tests:
+  - truck123d::gm3_r4_conflict_site the_real_mono_cut_has_a_measurable_r4_conflict_site
+  - truck123d::gm4_cover_dump the_real_mono_cut_has_a_deterministic_cover_dump
+  - truck123d::lp_topo_local_a cascade_census_on_the_fixture
 ```
+
+House rule added 2026-11-04 (TEST_PROFILE): run every test with
+`--profile quick`.
 
 House rules:
 - **No production code changes.**
