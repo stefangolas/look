@@ -3,10 +3,12 @@
 
 use std::collections::BTreeMap;
 
-pub fn canonical_vertices(rows: &[(usize, u64)]) -> BTreeMap<usize, u64> {
+pub type SlotKey = usize;
+
+pub fn first_seen(rows: &[(SlotKey, u64)]) -> BTreeMap<SlotKey, u64> {
     let mut out = BTreeMap::new();
-    for (vertex, identity) in rows {
-        out.entry(*vertex).or_insert(*identity);
+    for (slot, identity) in rows {
+        out.entry(*slot).or_insert(*identity);
     }
     out
 }

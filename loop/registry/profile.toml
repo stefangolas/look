@@ -260,39 +260,6 @@ name = "BTreeMap"
 [[map_type]]
 name = "HashMap"
 
-# The historical R2-a anchors. These are the documented cross-derivation
-# sites; an anchor always contributes an R2-a finding even when its body uses
-# a form the intra-procedural environment cannot name.
-[[r2a_anchor]]
-name = "canonical_cell_identity"
-
-[[r2a_anchor]]
-name = "canonical_vertices"
-
-[[r2a_anchor]]
-name = "find_dcel_vertex"
-
-[[r2a_anchor]]
-name = "cell_vertex_key"
-
-[[r2a_anchor]]
-name = "seed_identities"
-
-[[r2a_anchor]]
-name = "same_point"
-
-[[r2a_anchor]]
-name = "remap_float_cell"
-
-[[r2a_anchor]]
-name = "canonical_points"
-
-[[r2a_anchor]]
-name = "close_points"
-
-[[r2a_anchor]]
-name = "vertex_index"
-
 # Tag-scoped files: REP-1's scan set (float_trace is already present).
 [[tag_file]]
 path = "truck123d/src/realize/mod.rs"

@@ -3,7 +3,7 @@
 //! The rules are syntactic and intra-procedural: a tag environment maps local
 //! bindings, field accesses, tuple destructuring and calls to tagged functions
 //! to a representation form. No regex is used to parse Rust. Kernel vocabulary
-//! (entities, identity/tolerance/certified names, anchors, scan scope) is read
+//! (entities, identity/tolerance/certified names, scan scope) is read
 //! from `loop/registry/profile.toml`; this file names no kernel type.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -30,7 +30,6 @@ pub struct Profile {
     pub residual_patterns: Vec<String>,
     pub set_types: Vec<String>,
     pub map_types: Vec<String>,
-    pub r2a_anchors: Vec<String>,
     pub tag_files: Vec<String>,
     pub boolean_globs: Vec<String>,
 }
@@ -118,7 +117,6 @@ pub fn load_profile(root: &Path, explicit: Option<&str>) -> Result<Profile, Stri
             "residual" => profile.residual_patterns.push(name),
             "set_type" => profile.set_types.push(name),
             "map_type" => profile.map_types.push(name),
-            "r2a_anchor" => profile.r2a_anchors.push(name),
             "tag_file" => profile
                 .tag_files
                 .push(map.get("path").cloned().unwrap_or(pattern)),
@@ -422,7 +420,7 @@ fn ident_tokens(name: &str) -> Vec<String> {
     let mut current = String::new();
     let mut prev_lower = false;
     for ch in name.chars() {
-        if !ch.is_alphanumeric() && ch != '_' {
+        if !ch.is_alphanumeric() {
             if !current.is_empty() {
                 tokens.push(current.to_ascii_lowercase());
                 current.clear();
@@ -646,6 +644,24 @@ fn contract_allows(a: &Form, b: &Form, contracts: &[(String, String, String, Str
     })
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct PairAudit {
+    pub inspected: usize,
+    pub reported: usize,
+    pub contracted: bool,
+}
+
+pub type PairAudits = BTreeMap<(String, String, String), PairAudit>;
+
+fn pair_key(a: &Form, b: &Form) -> (String, String, String) {
+    let (lo, hi) = if a.form <= b.form {
+        (a.form.clone(), b.form.clone())
+    } else {
+        (b.form.clone(), a.form.clone())
+    };
+    (a.entity.clone(), lo, hi)
+}
+
 struct R2a<'a> {
     profile: &'a Profile,
     index: &'a TagIndex,
@@ -656,7 +672,7 @@ struct R2a<'a> {
     findings: Vec<Finding>,
     unresolved: usize,
     inspected: usize,
-    anchor: bool,
+    pairs: &'a mut PairAudits,
 }
 
 impl R2a<'_> {
@@ -864,17 +880,26 @@ impl Visit<'_> for R2a<'_> {
             BinOp::Le(_) | BinOp::Lt(_) | BinOp::Ge(_) | BinOp::Gt(_)
         );
         if equality || ordering {
-            let tolerance = is_tolerance_expr(&node.left, self.profile)
-                || is_tolerance_expr(&node.right, self.profile);
+            let left_tolerance = is_tolerance_expr(&node.left, self.profile);
+            let right_tolerance = is_tolerance_expr(&node.right, self.profile);
+            let tolerance = left_tolerance || right_tolerance;
+            let bits = is_bits_expr(&node.left) && is_bits_expr(&node.right);
             let candidates = is_candidate(&node.left) && is_candidate(&node.right);
-            let engaged = (candidates && (left.is_some() || right.is_some()))
-                || (is_bits_expr(&node.left) && is_bits_expr(&node.right))
-                || (tolerance && (self.cross_forms() || self.anchor));
+            let engaged = (candidates && (left.is_some() || right.is_some())) || bits || tolerance;
             if engaged {
                 self.inspected += 1;
-                if (left.is_none() && self.looks_tagged(&node.left))
-                    || (right.is_none() && self.looks_tagged(&node.right))
-                {
+                let tagged_but_unresolved = (left.is_none() && self.looks_tagged(&node.left))
+                    || (right.is_none() && self.looks_tagged(&node.right));
+                let coordinate_unresolved = if tolerance && !bits {
+                    if left_tolerance {
+                        right.is_none()
+                    } else {
+                        left.is_none()
+                    }
+                } else {
+                    false
+                };
+                if tagged_but_unresolved || coordinate_unresolved {
                     self.unresolved += 1;
                 }
             }
@@ -887,26 +912,41 @@ impl Visit<'_> for R2a<'_> {
                     vec!["bits.left".to_string(), "bits.right".to_string()],
                 );
             } else if let (Some(a), Some(b)) = (&left, &right) {
-                if a.entity == b.entity
-                    && a.form != b.form
-                    && !contract_allows(a, b, self.contracts)
-                {
-                    self.flag(
-                        node.span().start().line,
-                        "form_equality",
-                        vec![
-                            format!("{}.{}", a.entity, a.form),
-                            format!("{}.{}", b.entity, b.form),
-                        ],
-                    );
+                if a.entity == b.entity && a.form != b.form {
+                    let contracted = contract_allows(a, b, self.contracts);
+                    let audit = self.pairs.entry(pair_key(a, b)).or_default();
+                    audit.inspected += 1;
+                    audit.contracted |= contracted;
+                    if !contracted {
+                        audit.reported += 1;
+                        self.flag(
+                            node.span().start().line,
+                            "form_equality",
+                            vec![
+                                format!("{}.{}", a.entity, a.form),
+                                format!("{}.{}", b.entity, b.form),
+                            ],
+                        );
+                    }
                 }
             }
         }
         if ordering
             && (is_tolerance_expr(&node.right, self.profile)
                 || is_tolerance_expr(&node.left, self.profile))
-            && (self.cross_forms() || self.anchor)
+            && self.cross_forms()
         {
+            if let (Some(a), Some(b)) = (&left, &right) {
+                if a.entity == b.entity && a.form != b.form {
+                    let contracted = contract_allows(a, b, self.contracts);
+                    let audit = self.pairs.entry(pair_key(a, b)).or_default();
+                    audit.inspected += 1;
+                    audit.contracted |= contracted;
+                    if !contracted {
+                        audit.reported += 1;
+                    }
+                }
+            }
             let forms = self
                 .env
                 .values()
@@ -937,16 +977,6 @@ impl Visit<'_> for R2a<'_> {
                 }
             }
         }
-        if name == "get" && self.anchor {
-            let receiver = expr_text(&node.receiver).to_ascii_lowercase();
-            if receiver.contains("boundary") {
-                self.flag(
-                    node.span().start().line,
-                    "boundary_lookup",
-                    vec!["V.vertex".to_string(), "F.boundary".to_string()],
-                );
-            }
-        }
         visit::visit_expr_method_call(self, node);
     }
 }
@@ -959,15 +989,12 @@ fn analyze_r2a(
     out: &mut Vec<Finding>,
     unresolved: &mut usize,
     inspected: &mut usize,
+    pairs: &mut PairAudits,
 ) {
     for function in functions(parsed) {
         if function.is_test {
             continue;
         }
-        let anchor = profile
-            .r2a_anchors
-            .iter()
-            .any(|name| name == &function.name);
         let mut visitor = R2a {
             profile,
             index,
@@ -978,25 +1005,11 @@ fn analyze_r2a(
             findings: Vec::new(),
             unresolved: 0,
             inspected: 0,
-            anchor,
+            pairs,
         };
         visitor.visit_block(function.body);
         *unresolved += visitor.unresolved;
         *inspected += visitor.inspected;
-        if anchor && visitor.findings.is_empty() {
-            let entity = infer_entity(&function.name, profile);
-            let form = format!("{}.anchor", entity);
-            push_finding(
-                &mut visitor.findings,
-                &parsed.rel,
-                function.line,
-                &function.name,
-                "R2-a",
-                &entity,
-                "anchor",
-                vec![form.clone(), form],
-            );
-        }
         out.extend(visitor.findings);
     }
 }
@@ -2072,6 +2085,7 @@ pub struct Run {
     pub findings: Vec<Finding>,
     pub unresolved: usize,
     pub inspected: usize,
+    pub pairs: PairAudits,
 }
 
 fn run_tag_rules(root: &Path, profile: &Profile, only: Option<&str>) -> Result<Run, String> {
@@ -2082,6 +2096,7 @@ fn run_tag_rules(root: &Path, profile: &Profile, only: Option<&str>) -> Result<R
     let mut findings = Vec::new();
     let mut unresolved = 0usize;
     let mut inspected = 0usize;
+    let mut pairs = PairAudits::new();
     let rules = ["R2-a", "R2-b", "R2-c", "R2-d", "R2-e", "R2-f", "R2-g"];
     for rule in rules {
         if only.is_some_and(|only| only != rule) {
@@ -2097,6 +2112,7 @@ fn run_tag_rules(root: &Path, profile: &Profile, only: Option<&str>) -> Result<R
                     &mut findings,
                     &mut unresolved,
                     &mut inspected,
+                    &mut pairs,
                 ),
                 "R2-b" => analyze_r2b(file, &index, profile, &mut findings),
                 "R2-c" => analyze_r2c(file, profile, &mut findings),
@@ -2113,6 +2129,7 @@ fn run_tag_rules(root: &Path, profile: &Profile, only: Option<&str>) -> Result<R
         findings,
         unresolved,
         inspected,
+        pairs,
     })
 }
 
@@ -2182,6 +2199,13 @@ pub fn check_all(root: &Path, profile: &Profile) -> Result<Vec<String>, String> 
         if count > ceiling {
             errors.push(format!(
                 "{rule} ratchet exceeded: {count} sites > ceiling {ceiling}"
+            ));
+        }
+    }
+    for ((entity, a, b), audit) in &run.pairs {
+        if !audit.contracted && audit.reported == 0 {
+            errors.push(format!(
+                "inspected cross-producer pair {entity} {a} / {b} is neither contracted nor reported"
             ));
         }
     }
@@ -2305,11 +2329,26 @@ pub fn emit_dataflow(
             })
         })
         .collect();
+    let pairs: Vec<serde_json::Value> = run
+        .pairs
+        .iter()
+        .map(|((entity, a, b), audit)| {
+            serde_json::json!({
+                "entity": entity,
+                "a": a,
+                "b": b,
+                "inspected": audit.inspected,
+                "contracted": audit.contracted,
+                "reported": audit.reported,
+            })
+        })
+        .collect();
     let document = serde_json::json!({
         "tool": "repscan",
         "profile": "loop/registry/profile.toml",
         "unresolved_operands": run.unresolved,
         "inspected_comparisons": run.inspected,
+        "inspected_pairs": pairs,
         "rules": rules,
     });
     let text = serde_json::to_string_pretty(&document)
@@ -2452,6 +2491,7 @@ pub fn scan_one(
     let mut findings = Vec::new();
     let mut unresolved = 0usize;
     let mut inspected = 0usize;
+    let mut pairs = PairAudits::new();
     for file in &parsed {
         match rule {
             "R2-a" => analyze_r2a(
@@ -2462,6 +2502,7 @@ pub fn scan_one(
                 &mut findings,
                 &mut unresolved,
                 &mut inspected,
+                &mut pairs,
             ),
             "R2-b" => analyze_r2b(file, &index, profile, &mut findings),
             "R2-c" => {
