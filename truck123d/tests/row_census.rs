@@ -732,6 +732,42 @@ fn census_data_row_attributes_full_set() {
     );
 }
 
+#[test]
+#[ignore = "row census: post-merge job"]
+fn census_surface_residue_owning_rows_full_set() {
+    // The full owning-row set of
+    // `surface_residue::hypercar_owning_rows_progress_past_the_residue_to_typed_verdicts`
+    // (the default suite keeps a representative subset).
+    let mut red = Vec::new();
+    for module in [
+        "lib.wheels",
+        "lib.chassis",
+        "lib.suspension_front",
+        "lib.brakes",
+    ] {
+        let record = run_truck_door("hypercar", module, "build", "[]");
+        let message = record["error"]["message"].as_str().unwrap_or("");
+        let ok = record["ok"] == serde_json::json!(false)
+            && record["error"]["kind"] == "Refused"
+            && record["error"]["typed"] == serde_json::json!(true)
+            && !message.contains("Pos expects a position")
+            && !message.contains("has no attribute")
+            && !message.contains("takes no arguments");
+        println!(
+            "ROW hypercar/{} door {}",
+            module.trim_start_matches("lib."),
+            data_row_outcome(&record, ok)
+        );
+        if !ok {
+            red.push(module);
+        }
+    }
+    assert!(
+        red.is_empty(),
+        "owning rows did not progress past the surface residue: {red:?}"
+    );
+}
+
 fn data_row_outcome(record: &serde_json::Value, ok: bool) -> String {
     if ok {
         "ok".to_string()

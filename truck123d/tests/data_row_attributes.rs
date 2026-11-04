@@ -22,10 +22,11 @@
 //! 4. `corner_face_bounds_probe_answers_control_net_enclosure` — the corpus
 //!    `surfaces.bbox` on a drop-in `Face` answers a finite enclosure that
 //!    contains the recorded samples.
-//! 5. `claimed_rows_progress_past_the_data_row_attributes` — two representative
+//! 5. `claimed_rows_progress_past_the_data_row_attributes` — the two cheapest
 //!    claimed rows no longer die on the named attribute: `hypercar/details`
-//!    reaches a typed `Refused`, and `hypercar/suspension_rear` advances to its
-//!    next named gap. The full four-row set runs in the post-merge row census.
+//!    reaches a typed `Refused`, and `hypercar/suspension_front` advances to
+//!    its next named gap. The full four-row set runs in the post-merge row
+//!    census.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -372,9 +373,12 @@ print(json.dumps({"ok": True, "lo": list(lo), "hi": list(hi)}))
 
 #[test]
 fn claimed_rows_progress_past_the_data_row_attributes() {
-    // TST-1: two representative rows (one per attribute carrier the residue
-    // covers here). The full four-row set runs in the post-merge row census
-    // (`row_census::census_data_row_attributes_full_set`).
+    // TST-1: the two cheapest claimed rows (measured in the quick profile:
+    // details 10 s, suspension_front 23 s; suspension_rear 70 s and lighting
+    // 192 s). The full four-row set runs in the post-merge row census
+    // (`row_census::census_data_row_attributes_full_set`). The Edge accessor
+    // that suspension_rear exercised is also checked directly by
+    // `edge_edge_answers_the_recorded_kernel_edge` above.
     //
     // `hypercar/details` died on `'Face' object has no attribute 'faces'`;
     // with the attribute answered it reaches a TYPED kernel refusal (the native
@@ -386,13 +390,12 @@ fn claimed_rows_progress_past_the_data_row_attributes() {
         "details must reach a typed refusal: {details}"
     );
 
-    // `suspension_rear` died on `'Edge' object has no attribute 'edge'`; it now
-    // reaches the next named drop-in gap (`Solid.make_loft`), not the old
-    // attribute error.
-    let rear = run_truck_door("hypercar", "lib.suspension_rear", "build", "[]");
-    assert_eq!(rear["ok"], false, "suspension_rear is still red: {rear}");
+    // `suspension_front` died on `'Plane' object has no attribute 'origin'`;
+    // it now reaches the next named drop-in gap, not the old attribute error.
+    let front = run_truck_door("hypercar", "lib.suspension_front", "build", "[]");
+    assert_eq!(front["ok"], false, "suspension_front is still red: {front}");
     assert_ne!(
-        rear["error"]["message"], "'Edge' object has no attribute 'edge'",
-        "the Edge accessor must be answered: {rear}"
+        front["error"]["message"], "'Plane' object has no attribute 'origin'",
+        "the Plane frame attribute must be answered: {front}"
     );
 }

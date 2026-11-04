@@ -36,7 +36,8 @@
 //! 8. `face_vertices_answer_the_recorded_samples`
 //! 9. `fillet_over_a_vertex_selection_refuses_typed`
 //! 10. `hypercar_owning_rows_progress_past_the_residue_to_typed_verdicts`
-//!     (two representative owning rows; the full set is recorded in RESULT.json)
+//!     (a representative owning-row subset; the full four-row set runs in the
+//!     post-merge row census, `row_census::census_surface_residue_owning_rows_full_set`)
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -482,10 +483,12 @@ fn hypercar_owning_rows_progress_past_the_residue_to_typed_verdicts() {
     // position`, `'Part'`/`'Solid'`/`'Rectangle'` name failure or `vertices`
     // attribute failure -- each reaches its next honest verdict, a TYPED kernel
     // refusal.
-    // TST-1: two representative owning rows (anchor/probe and frame/vertex
-    // carriers). The full four-row set is covered by the packet's recorded
-    // measurement; the assertions below are unchanged.
-    for module in ["lib.wheels", "lib.suspension_front"] {
+    // TST-1: the three cheapest owning rows (quick profile, direct door: wheels
+    // 5 s, chassis 6 s, brakes <1 s; suspension_front 23 s). The full four-row
+    // set runs in the post-merge row census
+    // (`row_census::census_surface_residue_owning_rows_full_set`); the
+    // assertions below are unchanged.
+    for module in ["lib.wheels", "lib.chassis", "lib.brakes"] {
         let record = run_truck_door("hypercar", module, "build", "[]");
         assert_eq!(
             record["ok"], false,
