@@ -13,6 +13,8 @@
 //! its `Debug` rendering.
 
 use std::fmt;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -530,6 +532,63 @@ impl fmt::Display for Refusal {
     }
 }
 
+/// The outcome of one observed stage run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageOutcome {
+    /// The stage produced its output and its checker agreed.
+    Ok,
+    /// The stage's own body refused with this kind.
+    Refused(RefusalKind),
+    /// The independent checker disproved the postcondition.
+    CheckerDisproven(RefusalKind),
+    /// The independent checker could not decide.
+    CheckerInconclusive(RefusalKind),
+}
+
+/// One entry of the per-process stage observation trace.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StageTraceEntry {
+    /// The stage that ran.
+    pub stage: Stage,
+    /// Its outcome.
+    pub outcome: StageOutcome,
+    /// Wall time of the stage run, in milliseconds.
+    pub wall_ms: f64,
+}
+
+type StageTrace = Mutex<Vec<StageTraceEntry>>;
+
+fn stage_trace_log() -> &'static StageTrace {
+    static TRACE: OnceLock<StageTrace> = OnceLock::new();
+    TRACE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// The ordered stage trace recorded by this process since the last reset.
+pub fn stage_trace() -> Vec<StageTraceEntry> {
+    stage_trace_log()
+        .lock()
+        .map(|trace| trace.clone())
+        .unwrap_or_default()
+}
+
+/// Clears the process-wide stage trace (called at the top-level realize door).
+pub fn reset_stage_trace() {
+    if let Ok(mut trace) = stage_trace_log().lock() {
+        trace.clear();
+    }
+}
+
+fn record_stage(stage: Stage, outcome: StageOutcome, started: Instant) {
+    if let Ok(mut trace) = stage_trace_log().lock() {
+        trace.push(StageTraceEntry {
+            stage,
+            outcome,
+            wall_ms: started.elapsed().as_secs_f64() * 1000.0,
+        });
+    }
+}
+
 /// Runs a stage and always produces the one [`Refusal`] type (E-R4).
 ///
 /// `f` runs first; its `Err(Cause)` becomes a `Refusal` with `stage` and `node`
@@ -543,29 +602,48 @@ pub fn stage_run<I, O>(
     f: impl FnOnce(&I) -> Result<O, Cause>,
     check: impl FnOnce(&O, &I) -> ClaimVerdict<(), Violation, Reason>,
 ) -> Result<O, Refusal> {
+    let started = Instant::now();
     let output = match f(input) {
         Ok(output) => output,
-        Err(cause) => return Err(Refusal::from_cause(stage, *node, &cause)),
+        Err(cause) => {
+            let refusal = Refusal::from_cause(stage, *node, &cause);
+            record_stage(stage, StageOutcome::Refused(refusal.kind()), started);
+            return Err(refusal);
+        }
     };
     if !checker_enabled() {
+        record_stage(stage, StageOutcome::Ok, started);
         return Ok(output);
     }
     match check(&output, input) {
-        ClaimVerdict::Proven(()) => Ok(output),
-        ClaimVerdict::Disproven(violation) => Err(Refusal::from_parts(
-            stage,
-            *node,
-            Backing::Disproven,
-            violation.kind,
-            violation.detail,
-        )),
-        ClaimVerdict::Inconclusive(reason) => Err(Refusal::from_parts(
-            stage,
-            *node,
-            Backing::Inconclusive,
-            reason.kind,
-            reason.detail,
-        )),
+        ClaimVerdict::Proven(()) => {
+            record_stage(stage, StageOutcome::Ok, started);
+            Ok(output)
+        }
+        ClaimVerdict::Disproven(violation) => {
+            let kind = violation.kind.clone();
+            let refusal = Refusal::from_parts(
+                stage,
+                *node,
+                Backing::Disproven,
+                violation.kind,
+                violation.detail,
+            );
+            record_stage(stage, StageOutcome::CheckerDisproven(kind), started);
+            Err(refusal)
+        }
+        ClaimVerdict::Inconclusive(reason) => {
+            let kind = reason.kind.clone();
+            let refusal = Refusal::from_parts(
+                stage,
+                *node,
+                Backing::Inconclusive,
+                reason.kind,
+                reason.detail,
+            );
+            record_stage(stage, StageOutcome::CheckerInconclusive(kind), started);
+            Err(refusal)
+        }
     }
 }
 

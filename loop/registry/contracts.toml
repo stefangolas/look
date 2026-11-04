@@ -1,0 +1,324 @@
+# REP-1 representation contracts: one entry per pair of forms of one entity.
+# Every pair the code does not force to agree is an adjudication item.
+
+[[contract]]
+entity = "Arc"
+a = "polyline"
+b = "stored"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Arc.polyline and Arc.stored"
+
+[[contract]]
+entity = "Arc"
+a = "polyline"
+b = "uv"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Arc.polyline and Arc.uv"
+
+[[contract]]
+entity = "Arc"
+a = "polyline"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Arc.polyline and Arc.value"
+
+[[contract]]
+entity = "Arc"
+a = "stored"
+b = "uv"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Arc.stored and Arc.uv"
+
+[[contract]]
+entity = "Arc"
+a = "stored"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Arc.stored and Arc.value"
+
+[[contract]]
+entity = "Arc"
+a = "uv"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Arc.uv and Arc.value"
+
+[[contract]]
+entity = "Contact"
+a = "stored"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Contact.stored and Contact.value"
+
+[[contract]]
+entity = "DcelV"
+a = "identity"
+b = "lift"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between DcelV.identity and DcelV.lift"
+
+[[contract]]
+entity = "DcelV"
+a = "identity"
+b = "uv"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between DcelV.identity and DcelV.uv"
+
+[[contract]]
+entity = "DcelV"
+a = "lift"
+b = "uv"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between DcelV.lift and DcelV.uv"
+
+[[contract]]
+entity = "E"
+a = "chord"
+b = "side_on_face"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between E.chord and E.side_on_face"
+
+[[contract]]
+entity = "F"
+a = "identity"
+b = "net"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.identity and F.net"
+
+[[contract]]
+entity = "F"
+a = "identity"
+b = "stored"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.identity and F.stored"
+
+[[contract]]
+entity = "F"
+a = "identity"
+b = "surface"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.identity and F.surface"
+
+[[contract]]
+entity = "F"
+a = "identity"
+b = "trim"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.identity and F.trim"
+
+[[contract]]
+entity = "F"
+a = "identity"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.identity and F.value"
+
+[[contract]]
+entity = "F"
+a = "net"
+b = "stored"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.net and F.stored"
+
+[[contract]]
+entity = "F"
+a = "net"
+b = "surface"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.net and F.surface"
+
+[[contract]]
+entity = "F"
+a = "net"
+b = "trim"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.net and F.trim"
+
+[[contract]]
+entity = "F"
+a = "net"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.net and F.value"
+
+[[contract]]
+entity = "F"
+a = "stored"
+b = "surface"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.stored and F.surface"
+
+[[contract]]
+entity = "F"
+a = "stored"
+b = "trim"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.stored and F.trim"
+
+[[contract]]
+entity = "F"
+a = "stored"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.stored and F.value"
+
+[[contract]]
+entity = "F"
+a = "surface"
+b = "trim"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.surface and F.trim"
+
+[[contract]]
+entity = "F"
+a = "surface"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.surface and F.value"
+
+[[contract]]
+entity = "F"
+a = "trim"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between F.trim and F.value"
+
+[[contract]]
+entity = "Fragment"
+a = "stored"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Fragment.stored and Fragment.value"
+
+[[contract]]
+entity = "Leaf"
+a = "stored"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Leaf.stored and Leaf.value"
+
+[[contract]]
+entity = "Other"
+a = "identity"
+b = "stored"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Other.identity and Other.stored"
+
+[[contract]]
+entity = "Other"
+a = "identity"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Other.identity and Other.value"
+
+[[contract]]
+entity = "Other"
+a = "stored"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Other.stored and Other.value"
+
+[[contract]]
+entity = "Seed"
+a = "gap"
+b = "identity"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.gap and Seed.identity"
+
+[[contract]]
+entity = "Seed"
+a = "gap"
+b = "position"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.gap and Seed.position"
+
+[[contract]]
+entity = "Seed"
+a = "gap"
+b = "stored"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.gap and Seed.stored"
+
+[[contract]]
+entity = "Seed"
+a = "gap"
+b = "uv"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.gap and Seed.uv"
+
+[[contract]]
+entity = "Seed"
+a = "gap"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.gap and Seed.value"
+
+[[contract]]
+entity = "Seed"
+a = "identity"
+b = "position"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.identity and Seed.position"
+
+[[contract]]
+entity = "Seed"
+a = "identity"
+b = "stored"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.identity and Seed.stored"
+
+[[contract]]
+entity = "Seed"
+a = "identity"
+b = "uv"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.identity and Seed.uv"
+
+[[contract]]
+entity = "Seed"
+a = "identity"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.identity and Seed.value"
+
+[[contract]]
+entity = "Seed"
+a = "position"
+b = "stored"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.position and Seed.stored"
+
+[[contract]]
+entity = "Seed"
+a = "position"
+b = "uv"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.position and Seed.uv"
+
+[[contract]]
+entity = "Seed"
+a = "position"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.position and Seed.value"
+
+[[contract]]
+entity = "Seed"
+a = "stored"
+b = "uv"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.stored and Seed.uv"
+
+[[contract]]
+entity = "Seed"
+a = "stored"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.stored and Seed.value"
+
+[[contract]]
+entity = "Seed"
+a = "uv"
+b = "value"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-1 found no code-justified relation between Seed.uv and Seed.value"
