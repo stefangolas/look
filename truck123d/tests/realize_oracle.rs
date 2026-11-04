@@ -81,19 +81,6 @@ fn boxed(length: f64, width: f64, height: f64, x: f64, y: f64, z: f64) -> TreeNo
     )
 }
 
-fn cylinder(radius: f64, height: f64, x: f64, y: f64, z: f64) -> TreeNode {
-    part(
-        SolidSpec::Cylinder {
-            radius,
-            height,
-            axis: "z".to_string(),
-        },
-        x,
-        y,
-        z,
-    )
-}
-
 // ---------------------------------------------------------------------------
 // The independent analytic reference (never calls production `eval`).
 // ---------------------------------------------------------------------------
@@ -449,11 +436,13 @@ fn run_oracle(tree: &TreeNode) -> (usize, usize) {
     (certified, uncertified)
 }
 
+/// The representative tree set: one tree per structural class (leaf, add,
+/// subtract, intersect). TST-1 moved the full seven-tree set to the post-merge
+/// row census (`row_census::census_realize_oracle_full_set`) so the default
+/// suite keeps the same oracle assertions over a representative input.
 fn analytic_trees() -> Vec<TreeNode> {
     vec![
         sphere(1.0, 0.0, 0.0, 0.0),
-        boxed(2.0, 2.0, 2.0, 0.0, 0.0, 0.0),
-        cylinder(1.0, 3.0, 0.0, 0.0, 0.0),
         boolean(
             ModeValue::Add,
             sphere(1.0, -0.5, 0.0, 0.0),
@@ -468,11 +457,6 @@ fn analytic_trees() -> Vec<TreeNode> {
             ModeValue::Intersect,
             sphere(1.2, 0.0, 0.0, 0.0),
             sphere(1.2, 0.8, 0.0, 0.0),
-        ),
-        boolean(
-            ModeValue::Add,
-            cylinder(0.6, 2.4, 0.0, 0.0, 0.0),
-            boxed(0.8, 0.8, 0.8, 0.0, 0.0, 1.4),
         ),
     ]
 }

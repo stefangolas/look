@@ -19,8 +19,9 @@
 //!    it.
 //! 4. `v1_literals_are_preserved` — `kind`/`message`/`payload` are
 //!    byte-identical to the v1 literals.
-//! 5. `census_row_refusals_marshal_with_their_codes` — the three census-row
-//!    spot-checks (airbox, brakes, corner_fl) marshal with their codes.
+//! 5. (moved) `census_row_refusals_marshal_with_their_codes` — the three
+//!    census-row spot-checks (airbox, brakes, corner_fl) are now the post-merge
+//!    row census (`row_census::census_refusal_metadata_rows`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -149,28 +150,6 @@ fn run_python(script: &str, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     stdout
-}
-
-/// Runs the corpus door with `--engine truck` over one family tree; returns
-/// the parsed JSON record (ok true or a typed refusal).
-fn run_truck_door(family: &str, module: &str, entry: &str, args_json: &str) -> serde_json::Value {
-    let stl = std::env::temp_dir().join(format!("ttc_fhc_g7_{}_{}.stl", std::process::id(), entry));
-    let _ = std::fs::remove_file(&stl);
-    let output = python_command()
-        .arg(corpus_ttc_dir().join("door.py"))
-        .arg("--engine")
-        .arg("truck")
-        .arg(corpus_ttc_dir().join("trees").join(family).join("src"))
-        .arg(module)
-        .arg(entry)
-        .arg(args_json)
-        .arg(&stl)
-        .output()
-        .expect("spawn truck door");
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let _ = std::fs::remove_file(&stl);
-    serde_json::from_str(&stdout)
-        .unwrap_or_else(|e| panic!("door json for {module}.{entry}: {e}\n{stdout}"))
 }
 
 /// The shared preamble: make `door` importable and expose `truck123d`.
@@ -342,52 +321,4 @@ print(json.dumps(record))
             "envelope": "non_canonical_carrier",
         })
     );
-}
-
-// ---------------------------------------------------------------------------
-// Test 5: the three census-row spot-checks marshal with their codes.
-// ---------------------------------------------------------------------------
-
-#[test]
-fn census_row_refusals_marshal_with_their_codes() {
-    let airbox = run_truck_door("f1", "lib.engine_cover", "build_airbox", "[]");
-    assert_eq!(airbox["schema"], "ttc_door_run.v2", "airbox: {airbox}");
-    assert_eq!(airbox["ok"], false, "airbox is still red: {airbox}");
-    assert_eq!(airbox["error"]["kind"], "Refused", "airbox: {airbox}");
-    assert_eq!(
-        airbox["error"]["refusal_code"], "E_UNSUPPORTED_ENVELOPE",
-        "airbox: {airbox}"
-    );
-    assert_eq!(airbox["error"]["typed"], true, "airbox: {airbox}");
-    assert_eq!(
-        airbox["error"]["payload"],
-        serde_json::json!({
-            "case": "unsupported_envelope",
-            "envelope": "non_canonical_carrier",
-        }),
-        "airbox payload: {airbox}"
-    );
-
-    let brakes = run_truck_door("hypercar", "lib.brakes", "build", "[]");
-    assert_eq!(brakes["schema"], "ttc_door_run.v2", "brakes: {brakes}");
-    assert_eq!(brakes["error"]["kind"], "Refused", "brakes: {brakes}");
-    assert_eq!(
-        brakes["error"]["refusal_code"], "E_UNSUPPORTED_ENVELOPE",
-        "brakes: {brakes}"
-    );
-    assert_eq!(brakes["error"]["verb"], "cut", "brakes: {brakes}");
-    assert_eq!(
-        brakes["error"]["carrier"], "face_boolean",
-        "brakes: {brakes}"
-    );
-    assert_eq!(brakes["error"]["phase"], "admission", "brakes: {brakes}");
-
-    let corner = run_truck_door("f1", "lib.wheels", "build_corner", "[\"fl\"]");
-    assert_eq!(corner["schema"], "ttc_door_run.v2", "corner_fl: {corner}");
-    assert_eq!(corner["error"]["kind"], "Refused", "corner_fl: {corner}");
-    assert_eq!(
-        corner["error"]["refusal_code"], "E_UNSUPPORTED_ENVELOPE",
-        "corner_fl: {corner}"
-    );
-    assert_eq!(corner["error"]["typed"], true, "corner_fl: {corner}");
 }

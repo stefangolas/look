@@ -27,25 +27,13 @@
 //!    disconnected interior trim loop and no pullback net refuses typed
 //!    naming the constructive missing piece (`construct_refused`), never a
 //!    silent fallback or a bare envelope.
-//! 4. `corpus_unary_trim_prism_rows_clear_the_extrude_admission` -- the two
-//!    R4 rows no longer refuse at `extrude` / `trim_prism` through the door.
+//! 4. (moved) `corpus_unary_trim_prism_rows_clear_the_extrude_admission` -- the
+//!    two R4 rows' door outcomes are now the post-merge row census
+//!    (`row_census::census_trim_prism_unary_rows`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
-
-/// The absolute path of the corpus `ttc` directory.
-fn corpus_ttc_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("corpus")
-        .join("ttc")
-}
-
-/// The absolute path of the corpus door script.
-fn door_path() -> PathBuf {
-    corpus_ttc_dir().join("door.py")
-}
 
 /// The `python` interpreter prefix (mirrors the sibling integration suites).
 fn python_prefix() -> &'static Path {
@@ -207,32 +195,6 @@ truck123d.bd_stl(sys.argv[1], sys.argv[2], None)
     u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as u64
 }
 
-/// Runs the corpus door with `--engine truck` over one tree/module/entry.
-fn run_truck_door(tree: &str, module: &str, entry: &str, args_json: &str) -> serde_json::Value {
-    let stl = std::env::temp_dir().join(format!(
-        "ttc_fhc_g17_door_{}_{}.stl",
-        std::process::id(),
-        entry
-    ));
-    let _ = std::fs::remove_file(&stl);
-    let output = python_command()
-        .arg(door_path())
-        .arg("--engine")
-        .arg("truck")
-        .arg(corpus_ttc_dir().join("trees").join(tree).join("src"))
-        .arg(module)
-        .arg(entry)
-        .arg(args_json)
-        .arg(&stl)
-        .output()
-        .expect("spawn truck door");
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let record: serde_json::Value = serde_json::from_str(&stdout)
-        .unwrap_or_else(|e| panic!("door json for {entry}: {e}\n{stdout}"));
-    let _ = std::fs::remove_file(&stl);
-    record
-}
-
 /// One recorded line edge.
 fn line(a: [f64; 3], b: [f64; 3]) -> serde_json::Value {
     serde_json::json!({"kind": "line", "a": a, "b": b})
@@ -357,25 +319,4 @@ fn uncertifiable_trim_record_refuses_typed() {
         }),
         "the missing boundary piece is named: {refusal}"
     );
-}
-
-#[test]
-fn corpus_unary_trim_prism_rows_clear_the_extrude_admission() {
-    // The two R4 rows refused a UNARY construction at `extrude` / `trim_prism`.
-    // After admission they either construct end to end or progress to their
-    // next honest carrier (a boolean pair), never back to the extrude refusal.
-    for (tree, module, entry) in [
-        ("f1", "lib.engine_cover", "build_engine_cover"),
-        ("hypercar", "lib.aero", "build"),
-    ] {
-        let record = run_truck_door(tree, module, entry, "[]");
-        if record["ok"] == serde_json::json!(true) {
-            continue;
-        }
-        let error = &record["error"];
-        assert!(
-            !(error["verb"] == "extrude" && error["carrier"] == "trim_prism"),
-            "{entry} must clear the unary trim-prism extrude admission: {record}"
-        );
-    }
 }
