@@ -42,7 +42,7 @@ def is_fresh_dispatch(args):
     return not (args.resume or args.resume_interrupted or args.session_id)
 
 
-def align_fresh_dispatch(wt, slot, packet_id=None):
+def align_fresh_dispatch(wt, slot, packet_id=None, dry_run=False):
     """Fork a fresh attempt at current integration HEAD (DEFECT-1).
 
     A reused slot's worktree is still on the branch its previous attempt
@@ -72,6 +72,20 @@ def align_fresh_dispatch(wt, slot, packet_id=None):
         if git_lines(wt, 'rev-parse', '--verify', '--quiet', branch) and branch != prev:
             sys.exit(f"cannot align slot {slot}: branch {branch} already exists; "
                      "resume it (--resume) or delete it deliberately before a fresh dispatch")
+        # 2026-11-04: a REWORK dispatch of a packet whose branch carries
+        # unmerged commits must keep them (a fresh worker continues on the
+        # reviewed attempt). `checkout -B` here dropped REP-2's 318da5fc,
+        # and it did so under --dry-run.
+        if git_lines(wt, 'rev-parse', '--verify', '--quiet', branch):
+            ahead = git_lines(wt, 'rev-list', f'{head[0]}..{branch}')
+            if ahead:
+                print(f"slot {slot}: {branch} has {len(ahead)} unmerged commit(s); "
+                      "keeping it as-is (rework dispatch, no realign)")
+                return
+    if dry_run:
+        print(f"slot {slot}: DRY RUN -- would align {branch} to "
+              f"{INTEGRATION_BRANCH}@{head[0][:7]}")
+        return
     res = subprocess.run(
         ['git', '-C', str(wt), 'checkout', '-B', branch, head[0]],
         capture_output=True, text=True, encoding='utf-8', errors='replace')
@@ -485,7 +499,7 @@ def main():
     # before base_sha is captured so every fresh attempt forks at current
     # integration state by construction. Resume paths keep the branch as-is.
     if is_fresh_dispatch(args):
-        align_fresh_dispatch(wt, args.slot, Path(args.packet).stem)
+        align_fresh_dispatch(wt, args.slot, Path(args.packet).stem, args.dry_run)
 
     # The packet is copied into the worktree and the prompt points at it,
     # rather than being passed as the prompt itself (S2). A packet is ~9 KB
