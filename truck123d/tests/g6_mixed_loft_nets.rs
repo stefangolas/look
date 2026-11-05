@@ -15,6 +15,10 @@
 //! (D9). The final assertions pin the after state, the controls, the exactness
 //! control and determinism.
 
+#![allow(
+    clippy::result_large_err,
+    reason = "test helpers forward the kernel's own `Result<LeafSolid, Cause>`; the size is the API's, not the test's"
+)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
