@@ -316,7 +316,7 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity **constructs** (all of R0-R6; realize_tree Ok, 270 s, EC-1 merge 8cef5a65). Correctness open: 28.96% of fragment area disagrees with OCC (M3 bin C) -> CORR-1; residual tie 14/14 stored vs corrected seed uv | 2026-11-05 (EC-1: R4 -> constructed) | First production-row advance since G-3C2. The slit was one seed split into two DCEL vertices (uv gap 1.09e-12 > POINT_TOL 1e-12), proved causal by EC-0 (loop/audits/2026-11-04_slit_causal_report.md). Next for the row: render it (FloatDecided), CORR-1, re-census the 4 grown bodies; 13 bodies still refuse alone at R2 not_built (G-6) |
+| f1/monocoque | skin - cavity **constructs** (all of R0-R6; realize_tree Ok, 270 s, EC-1 merge 8cef5a65). Correctness: **M3 bin C (28.96%) is NOT a correctness measure** (2026-11-05 audit: it compares 'inside the other operand' with 'inside OCC's cut' for a point ON our surface, sampled at a vertex centroid that sits off curved faces; CORR-1's bin-A control showed the same distances). The measure is now volume vs OCC (cut 608,993,433 mm^3) -> RENDER-1 follow-up; residual tie 14/14 stored vs corrected seed uv | 2026-11-05 (EC-1: R4 -> constructed) | First production-row advance since G-3C2. The slit was one seed split into two DCEL vertices (uv gap 1.09e-12 > POINT_TOL 1e-12), proved causal by EC-0 (loop/audits/2026-11-04_slit_causal_report.md). Next for the row: render it (FloatDecided), CORR-1, re-census the 4 grown bodies; 13 bodies still refuse alone at R2 not_built (G-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
@@ -546,6 +546,16 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   `packet` field.
 
 ## TRAPS (do not relearn; deduplicated)
+
+- **Do not quote M3 bin C as a correctness number** (2026-11-05). M3
+  (`geomap.rs` fragment labels + `loop/geomap/gm4/m3_label_oracle.py`) bins a
+  fragment C when 3-axis ray parity against the OTHER operand disagrees with
+  ray parity against OCC's STL of the CUT RESULT. Those are different
+  predicates, the sample point lies on the result's boundary, and the
+  fallback sample (vertex centroid) sits off curved faces. Bin C then mostly
+  says which side of OCC's coarse mesh our surface falls on. CORR-1's bin A
+  control has the same distance profile as bin C. Use volume and two-sided
+  surface distance against the OCC reference instead.
 
 - **0 tests is not a pass** (2026-11-01): verify launched from a bare shell
   lacked the python dir and the gnullvm `bin` on PATH, so the pyo3 test
