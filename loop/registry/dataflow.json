@@ -1065,7 +1065,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "face_inside",
-          "line": 6843,
+          "line": 6841,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1074,7 +1074,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "adjacent_partner_face",
-          "line": 6853,
+          "line": 6851,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1083,7 +1083,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "adjacent_partner_face",
-          "line": 6854,
+          "line": 6852,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1092,7 +1092,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l5_section",
-          "line": 7180,
+          "line": 7178,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1101,7 +1101,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l5_section",
-          "line": 7264,
+          "line": 7262,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1110,7 +1110,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l5_section",
-          "line": 7265,
+          "line": 7263,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -6500,7 +6500,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "ray_membership_axis",
-          "line": 7038,
+          "line": 7036,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6509,7 +6509,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l5_section",
-          "line": 7224,
+          "line": 7222,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
