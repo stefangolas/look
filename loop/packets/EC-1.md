@@ -21,6 +21,7 @@ write_allow:
   - vendor/truck/truck-shapeops/src/boolean/mod.rs
   - vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs
   - truck123d/tests/ec1_seed_owned_uv.rs
+  - truck123d/tests/rep1_map_and_registry.rs   # orchestrator amendment 2026-11-05: its mono-cut test required a refusal; now covers both outcomes
   - loop/registry/**
   - loop/geomap/f1__monocoque/ec1.json
 budget: {turns: 80, ctx_tokens: 280000}
@@ -230,3 +231,21 @@ If a count differs, STOP: `ANCHOR_MISMATCH`.
   passes; rustfmt is clean on the changed files.
 - RESULT.json written with the table and the outcome row; work committed;
   ≤ 2 h of compute.
+
+## Orchestrator amendments (2026-11-05, recorded)
+
+Verify rejected the worker's commit 7e60a4b9 four times on mechanical grounds,
+fixed in-branch by the orchestrator, with no behaviour change:
+1. `7199dad2` (V3): redundant `super::super::float_trace` qualifications.
+2. `b30b9635` (V3): `entry` API instead of `contains_key`+`insert`; test-only
+   lints allowed on seed_uv's test module with a reason.
+3. `2521e1fe` (V4 H-3): marker on a test comment quoting 1.1e-12.
+4. (V5) `rep1_map_and_registry::the_mono_cut_trace_is_a_prefix_of_the_map`
+   began with `Ok(_) => panic!("the mono cut must reach its typed refusal")`,
+   so it fails because the fix works. Rewritten to assert the same property
+   (the trace is a prefix of the map's link order and every stage before the
+   last is ok) for both outcomes. A refusal keeps every prior assertion; a
+   construction must run through R6 with the last stage ok. **Flagged for the
+   owner's review: an existing test's precondition changed.** The REP-2
+   freshness/ratchet failures were the registry going stale; it is
+   regenerated with REP-3's linter after merging integration (e4abe87d).

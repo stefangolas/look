@@ -1,25 +1,9 @@
 {
-  "inspected_comparisons": 271,
+  "inspected_comparisons": 72,
   "inspected_pairs": [
     {
-      "a": "identity",
-      "b": "surface",
-      "contracted": false,
-      "entity": "F",
-      "inspected": 1,
-      "reported": 1
-    },
-    {
-      "a": "distance",
-      "b": "tau_in",
-      "contracted": false,
-      "entity": "Other",
-      "inspected": 1,
-      "reported": 1
-    },
-    {
-      "a": "model_gap",
-      "b": "tau_in",
+      "a": "certificate",
+      "b": "pairs",
       "contracted": false,
       "entity": "Other",
       "inspected": 1,
@@ -29,1330 +13,1286 @@
   "profile": "loop/registry/profile.toml",
   "rules": [
     {
-      "count": 97,
+      "count": 1,
       "rule": "R2-a",
       "sites": [
-        {
-          "entity": "Leaf",
-          "file": "truck123d/src/realize/leaf/loft.rs",
-          "forms": [
-            "Leaf.norm",
-            "Leaf.pts",
-            "Leaf.scale",
-            "Leaf.sub"
-          ],
-          "function": "certify_patch_regularity",
-          "line": 732,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Leaf",
-          "file": "truck123d/src/realize/leaf/loft.rs",
-          "forms": [
-            "Leaf.dot",
-            "Leaf.norm",
-            "Leaf.scale",
-            "Leaf.sub"
-          ],
-          "function": "band_winding",
-          "line": 948,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "E",
-          "file": "truck123d/src/realize/leaf/mod.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
-          "function": "edge",
-          "line": 148,
-          "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "E",
-          "file": "truck123d/src/realize/leaf/mod.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
-          "function": "g8_shared_edge_side_gap_census",
-          "line": 1371,
-          "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "F",
-          "file": "truck123d/src/realize/leaf/mod.rs",
-          "forms": [
-            "F.faces",
-            "F.net",
-            "F.trim",
-            "Leaf.boundary",
-            "Other.eval",
-            "Other.tau_in",
-            "V.loop_"
-          ],
-          "function": "g8_shared_edge_side_gap_census",
-          "line": 1455,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Leaf",
-          "file": "truck123d/src/realize/leaf/mod.rs",
-          "forms": [
-            "Leaf.k",
-            "Leaf.signed_volume",
-            "Other.tau_in"
-          ],
-          "function": "check_leaf",
-          "line": 1573,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
           "forms": [
-            "Other.chain",
-            "Other.chart_box",
-            "Other.clip_cell",
-            "Other.iter",
-            "Other.witness"
+            "Other.certificate",
+            "Other.pairs"
           ],
-          "function": "build_from_census",
-          "line": 1518,
-          "mechanism": "tolerance_compare",
+          "function": "merge_pair_arrangements",
+          "line": 1372,
+          "mechanism": "form_equality",
           "rule": "R2-a"
+        }
+      ]
+    },
+    {
+      "count": 140,
+      "rule": "R2-a-proxy",
+      "sites": [
+        {
+          "entity": "Other",
+          "file": "truck123d/src/atlas/characteristic.rs",
+          "forms": [],
+          "function": "matches",
+          "line": 1505,
+          "mechanism": "bits_equality",
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "F",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "F.surface",
-            "Other.boundary_distance",
-            "Other.nearest_boundary_point"
-          ],
-          "function": "clip_and_join",
-          "line": 709,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "entity": "Other",
+          "file": "truck123d/src/atlas/characteristic.rs",
+          "forms": [],
+          "function": "matches",
+          "line": 1507,
+          "mechanism": "bits_equality",
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "F",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "F.surface",
-            "Leaf.model_distance",
-            "Other.boundary_distance",
-            "Other.nearest_boundary_point"
-          ],
-          "function": "clip_and_join",
-          "line": 720,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "entity": "Other",
+          "file": "truck123d/src/atlas/characteristic.rs",
+          "forms": [],
+          "function": "matches",
+          "line": 1508,
+          "mechanism": "bits_equality",
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "F",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "F.surface",
-            "Leaf.model_distance",
-            "Other.boundary_distance",
-            "Other.nearest_boundary_point"
-          ],
-          "function": "clip_and_join",
-          "line": 735,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "entity": "Other",
+          "file": "truck123d/src/atlas/characteristic.rs",
+          "forms": [],
+          "function": "observe_root",
+          "line": 3990,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/atlas/patch_atlas.rs",
+          "forms": [],
+          "function": "same_node",
+          "line": 173,
+          "mechanism": "bits_equality",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge.rs",
+          "forms": [],
+          "function": "boolean_product_volume_certified",
+          "line": 2078,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge.rs",
+          "forms": [],
+          "function": "top_volume_bracket",
+          "line": 3338,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge.rs",
+          "forms": [],
+          "function": "extract_patches",
+          "line": 5344,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/facts.rs",
+          "forms": [],
+          "function": "tree_facts",
+          "line": 160,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/facts.rs",
+          "forms": [],
+          "function": "count_union_of",
+          "line": 430,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/mesh.rs",
+          "forms": [],
+          "function": "cached_solid_mesh",
+          "line": 138,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/mesh.rs",
+          "forms": [],
+          "function": "realized_result_of",
+          "line": 225,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/mesh.rs",
+          "forms": [],
+          "function": "triangles_to_glb_mesh",
+          "line": 2174,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/mesh.rs",
+          "forms": [],
+          "function": "emit_shared_glb",
+          "line": 2307,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/mesh.rs",
+          "forms": [],
+          "function": "emit_shared_glb",
+          "line": 2317,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/telemetry.rs",
+          "forms": [],
+          "function": "record_envelope_refusal",
+          "line": 70,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/bd_bridge/telemetry.rs",
+          "forms": [],
+          "function": "bracket_entry",
+          "line": 1014,
+          "mechanism": "bits_equality",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/oracle/membership.rs",
+          "forms": [],
+          "function": "format_fanout_diag",
+          "line": 1761,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/oracle/membership.rs",
+          "forms": [],
+          "function": "net_memo_lookup_numerator_into",
+          "line": 6826,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/oracle/membership.rs",
+          "forms": [],
+          "function": "net_memo_lookup_weights_into",
+          "line": 6842,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/oracle/membership.rs",
+          "forms": [],
+          "function": "region_cache_clear_flux",
+          "line": 11274,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/oracle/membership.rs",
+          "forms": [],
+          "function": "region_cache_clear_flux",
+          "line": 11287,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/oracle/membership.rs",
+          "forms": [],
+          "function": "region_cache_clear_flux",
+          "line": 11316,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/oracle/membership.rs",
+          "forms": [],
+          "function": "membership",
+          "line": 13000,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/oracle/membership.rs",
+          "forms": [],
+          "function": "own_volume_bracket",
+          "line": 20517,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/realize/leaf/mod.rs",
+          "forms": [],
+          "function": "edge",
+          "line": 148,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "truck123d/src/realize/leaf/mod.rs",
+          "forms": [],
+          "function": "g8_shared_edge_side_gap_census",
+          "line": 1371,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "forms": [],
+          "function": "check_fragments",
+          "line": 214,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "forms": [],
+          "function": "collect_edge_uses",
+          "line": 441,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "forms": [],
+          "function": "check_boundary_gluing",
+          "line": 535,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "forms": [],
+          "function": "realized_homology_passes",
+          "line": 592,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/checks.rs",
+          "forms": [],
+          "function": "realized_homology_passes",
+          "line": 595,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+          "forms": [],
+          "function": "upgrade_contacts",
+          "line": 254,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/contact.rs",
+          "forms": [],
+          "function": "upgrade_contacts",
+          "line": 256,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Other.chain",
-            "Other.chart_box"
-          ],
-          "function": "certified_arcs",
-          "line": 854,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "append_certified_fallback",
           "line": 900,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "V",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "classify_endpoints",
           "line": 1121,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "V",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "classify_endpoints",
           "line": 1170,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Other.collect",
-            "Other.face_trim",
-            "Other.surface_point",
-            "Other.trim_nearest"
-          ],
-          "function": "classify_endpoints",
-          "line": 1197,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Other.collect",
-            "Other.face_trim",
-            "Other.surface_point",
-            "Other.trim_nearest"
-          ],
-          "function": "classify_endpoints",
-          "line": 1199,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Other.collect",
-            "Other.face_trim",
-            "Other.surface_point",
-            "Other.trim_nearest"
-          ],
-          "function": "classify_endpoints",
-          "line": 1201,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Other.collect",
-            "Other.face_trim",
-            "Other.surface_point",
-            "Other.trim_nearest"
-          ],
-          "function": "classify_endpoints",
-          "line": 1206,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "chain_face_arcs",
           "line": 1338,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Other.collect",
-            "Other.shortest_end_distance",
-            "V.classify_endpoints"
-          ],
-          "function": "chain_face_arcs",
-          "line": 1351,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Other.collect",
-            "Other.own_distance",
-            "Other.shortest_end_distance",
-            "Other.uv",
-            "V.classify_endpoints"
-          ],
-          "function": "chain_face_arcs",
-          "line": 1452,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "insert",
           "line": 1541,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "Arc",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "march_face_arcs",
           "line": 1662,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "Seed",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "seed_identities",
           "line": 1848,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "E",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "chart_edge_corners",
           "line": 1913,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "E",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "chart_edge_corners",
           "line": 1916,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "E",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "chart_edge_corners",
           "line": 1923,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "E",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "chart_edge_corners",
           "line": 1924,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "Arc",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
+          "function": "trace_face_arcs",
+          "line": 2056,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+          "forms": [],
           "function": "trace_face_arcs",
           "line": 2057,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "Arc",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_face_arcs",
           "line": 2167,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "F",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "F.identity",
-            "F.surface"
-          ],
-          "function": "dedup_face_arc",
-          "line": 2229,
-          "mechanism": "form_equality",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.canonical",
-            "F.identity",
-            "F.surface"
-          ],
-          "function": "dedup_face_arc",
-          "line": 2239,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "V",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "cell_vertex_key",
           "line": 2354,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "canonical_cell_identity",
           "line": 2376,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "canonical_cell_identity",
           "line": 2379,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "remap_float_cell",
           "line": 2428,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "float_cover",
           "line": 2722,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "float_cover",
           "line": 2793,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.trace_face_arcs",
-            "F.surface",
-            "Other.chain",
-            "Other.collect",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.position"
-          ],
-          "function": "float_cover",
-          "line": 2804,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "float_cover",
           "line": 2817,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "float_cover",
           "line": 2974,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.dedup_face_arc",
-            "Arc.trace_face_arcs",
-            "F.surface",
-            "Other.chain",
-            "Other.collect",
-            "Other.identity",
-            "Other.iter",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.position"
-          ],
-          "function": "float_cover",
-          "line": 2985,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.dedup_face_arc",
-            "Arc.trace_face_arcs",
-            "F.surface",
-            "Other.chain",
-            "Other.collect",
-            "Other.identity",
-            "Other.iter",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.position"
-          ],
-          "function": "float_cover",
-          "line": 2986,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.dedup_face_arc",
-            "Arc.trace_face_arcs",
-            "F.surface",
-            "Other.chain",
-            "Other.collect",
-            "Other.identity",
-            "Other.iter",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.position"
-          ],
-          "function": "float_cover",
-          "line": 2987,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.dedup_face_arc",
-            "Arc.trace_face_arcs",
-            "F.surface",
-            "Other.chain",
-            "Other.collect",
-            "Other.identity",
-            "Other.iter",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.position"
-          ],
-          "function": "float_cover",
-          "line": 2988,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "float_cover",
           "line": 3003,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "float_cover",
           "line": 3013,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "float_cover",
           "line": 3076,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.dedup_face_arc",
-            "Arc.trace_face_arcs",
-            "F.faces",
-            "F.surface",
-            "Other.chain",
-            "Other.collect",
-            "Other.identity",
-            "Other.iter",
-            "Other.lift_float_leaves",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.position",
-            "V.loop_"
-          ],
-          "function": "float_cover",
-          "line": 3170,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "slit_chains",
           "line": 3439,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "slit_chains",
           "line": 3491,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "slit_chains",
           "line": 3501,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "slit_chains",
           "line": 3668,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "slit_chains",
           "line": 3689,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "V",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "slit_dcel_vertices",
           "line": 3786,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "V",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "slit_dcel_vertices",
           "line": 3837,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "V",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "slit_dcel_vertices",
           "line": 3844,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "gm4_canonical_branch",
           "line": 4163,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "gm4_canonical_branch",
           "line": 4166,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "gm4_identity_audit",
           "line": 4267,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "gm4_identity_audit",
           "line": 4375,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "gm4_identity_audit",
           "line": 4382,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.arcs",
-            "Arc.dedup_face_arc",
-            "Arc.float_arrangement_with_ids",
-            "Arc.trace_face_arcs",
-            "Other.collect",
-            "Other.iter",
-            "Other.model_gap",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.seed_identities",
-            "Seed.seeds",
-            "V.vertices"
-          ],
-          "function": "gm4_identity_audit",
-          "line": 4391,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.arcs",
-            "Arc.dedup_face_arc",
-            "Arc.float_arrangement_with_ids",
-            "Arc.trace_face_arcs",
-            "Other.collect",
-            "Other.iter",
-            "Other.model_gap",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.seed_identities",
-            "Seed.seeds",
-            "V.vertices"
-          ],
-          "function": "gm4_identity_audit",
-          "line": 4392,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.arcs",
-            "Arc.dedup_face_arc",
-            "Arc.float_arrangement_with_ids",
-            "Arc.trace_face_arcs",
-            "Other.collect",
-            "Other.iter",
-            "Other.model_gap",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.seed_identities",
-            "Seed.seeds",
-            "V.vertices"
-          ],
-          "function": "gm4_identity_audit",
-          "line": 4393,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.arcs",
-            "Arc.dedup_face_arc",
-            "Arc.float_arrangement_with_ids",
-            "Arc.trace_face_arcs",
-            "Other.collect",
-            "Other.iter",
-            "Other.model_gap",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.seed_identities",
-            "Seed.seeds",
-            "V.vertices"
-          ],
-          "function": "gm4_identity_audit",
-          "line": 4394,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "gm4_identity_audit",
           "line": 4476,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "gm4_identity_audit",
           "line": 4480,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Arc",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "Arc.arcs",
-            "Arc.dedup_face_arc",
-            "Arc.float_arrangement_with_ids",
-            "Arc.trace_face_arcs",
-            "F.faces",
-            "Other.collect",
-            "Other.identity",
-            "Other.iter",
-            "Other.lift_float_leaves",
-            "Other.model_gap",
-            "Other.pairs",
-            "Other.tau_in",
-            "Seed.seed_identities",
-            "Seed.seeds",
-            "V.loop_",
-            "V.vertices"
-          ],
-          "function": "gm4_identity_audit",
-          "line": 4515,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "gm4_audit_remap",
           "line": 4610,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "Other.distance",
-            "Other.surface_point"
-          ],
-          "function": "edge_face_roots",
-          "line": 345,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Leaf",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "Leaf.project",
-            "Other.distance",
-            "Other.normal",
-            "Other.surface_point"
-          ],
-          "function": "edge_face_roots",
-          "line": 406,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "Other.distance",
-            "Other.surface_point"
-          ],
-          "function": "interior_seeds",
-          "line": 532,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "Other.distance",
-            "Other.iter",
-            "Other.surface_point"
-          ],
-          "function": "interior_seeds",
-          "line": 536,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_operands",
           "line": 893,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_operands",
           "line": 935,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_operands",
           "line": 1023,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_operands",
           "line": 1041,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_operands",
           "line": 1082,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_operands",
           "line": 1100,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "F",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "F.faces",
-            "Leaf.face_bbox",
-            "Other.collect",
-            "Other.edge_uv",
-            "Other.iter",
-            "Other.point3",
-            "Other.surface",
-            "Other.surface_point",
-            "Other.tau_in",
-            "V.loop_"
-          ],
-          "function": "trace_operands",
-          "line": 1165,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_operands",
           "line": 1167,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "trace_operands",
           "line": 1259,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "F",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "F.faces",
-            "Leaf.face_bbox",
-            "Other.collect",
-            "Other.edge_uv",
-            "Other.iter",
-            "Other.point3",
-            "Other.surface",
-            "Other.surface_point",
-            "Other.tau_in",
-            "Seed.interior_seeds",
-            "V.id",
-            "V.loop_"
-          ],
-          "function": "trace_operands",
-          "line": 1291,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "get",
+          "line": 136,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "F",
-          "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
-          "forms": [
-            "F.surface",
-            "Other.distance",
-            "Other.iter",
-            "Other.surface_point",
-            "Seed.uv_on",
-            "V.id"
-          ],
-          "function": "match_exit_seed",
-          "line": 1607,
-          "mechanism": "tolerance_compare",
-          "rule": "R2-a"
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "index",
+          "line": 177,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "edges_section",
+          "line": 881,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "leaves_section",
+          "line": 1123,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "arc_trim_min",
+          "line": 1304,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "arc_trim_min",
+          "line": 1308,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "r4_section",
+          "line": 1645,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "arc_cells_on_face",
+          "line": 2285,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "surface_of",
+          "line": 2752,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "push_worst",
+          "line": 2870,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "push_worst",
+          "line": 2871,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "trim_model_segments",
+          "line": 3002,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "trim_model_segments",
+          "line": 3003,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "surface_ruling_axis",
+          "line": 3029,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "surface_ruling_axis",
+          "line": 3030,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "face_chart",
+          "line": 3735,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "face_chart",
+          "line": 3736,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "end_image",
+          "line": 4166,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "end_image",
+          "line": 4168,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_r4_graph",
+          "line": 4679,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_faces_section",
+          "line": 4854,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_faces_section",
+          "line": 4857,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_shared_edges_section",
+          "line": 5098,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_face_interior_point",
+          "line": 5377,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_face_interior_point",
+          "line": 5378,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_seeds_section",
+          "line": 5583,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_seeds_section",
+          "line": 5694,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_seeds_section",
+          "line": 5695,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_arcs_section",
+          "line": 5763,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_arcs_section",
+          "line": 5792,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "gm4_arcs_section",
+          "line": 5796,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "face_inside",
+          "line": 6799,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "adjacent_partner_face",
+          "line": 6809,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "adjacent_partner_face",
+          "line": 6810,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "l5_section",
+          "line": 7136,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "l5_section",
+          "line": 7220,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+          "forms": [],
+          "function": "l5_section",
+          "line": 7221,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "audit",
           "line": 543,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "nary_assemble",
           "line": 127,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "nary_assemble",
           "line": 147,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "homology_passes",
           "line": 208,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "homology_passes",
           "line": 211,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
-          "entity": "V",
+          "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "bits.left",
-            "bits.right"
-          ],
+          "forms": [],
           "function": "same_point",
           "line": 268,
           "mechanism": "bits_equality",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "realize_survey",
           "line": 509,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "realize_survey",
           "line": 529,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "realize_survey",
           "line": 530,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nassemble.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
           "function": "result_survey",
           "line": 628,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
-        },
-        {
-          "entity": "Fragment",
-          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
-          "function": "fragment_graph",
-          "line": 308,
-          "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
         },
         {
           "entity": "Other",
           "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-          "forms": [
-            "coordinate.bits",
-            "map.entry"
-          ],
+          "forms": [],
+          "function": "fragment_graph",
+          "line": 308,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
+          "forms": [],
           "function": "adjacency_pairs_with_key",
           "line": 1096,
           "mechanism": "bits_key_lookup",
-          "rule": "R2-a"
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+          "forms": [],
+          "function": "check_r3_identities",
+          "line": 160,
+          "mechanism": "bits_equality",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/nsplit.rs",
+          "forms": [],
+          "function": "check_r3_identities",
+          "line": 201,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/seed_uv.rs",
+          "forms": [],
+          "function": "owned_uv_table",
+          "line": 64,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/seed_uv.rs",
+          "forms": [],
+          "function": "owned_uv_table",
+          "line": 82,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/seed_uv.rs",
+          "forms": [],
+          "function": "owned_endpoint",
+          "line": 98,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/seed_uv.rs",
+          "forms": [],
+          "function": "settle_seed_endpoint",
+          "line": 119,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/split.rs",
+          "forms": [],
+          "function": "collect_sew",
+          "line": 713,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
+        },
+        {
+          "entity": "Other",
+          "file": "vendor/truck/truck-shapeops/src/boolean/split.rs",
+          "forms": [],
+          "function": "sew_edge_for",
+          "line": 1417,
+          "mechanism": "bits_key_lookup",
+          "rule": "R2-a-proxy"
         }
       ]
     },
@@ -1375,15 +1315,6 @@
       "count": 8,
       "rule": "R2-b",
       "sites": [
-        {
-          "entity": "Other",
-          "file": "truck123d/src/realize/leaf/mod.rs",
-          "forms": [],
-          "function": "digest",
-          "line": 497,
-          "mechanism": "to_bits_key",
-          "rule": "R2-b"
-        },
         {
           "entity": "V",
           "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
@@ -1435,7 +1366,16 @@
           "forms": [],
           "function": "seed_identities",
           "line": 1834,
-          "mechanism": "tolerance_match",
+          "mechanism": "nearest_search+tolerance_match",
+          "rule": "R2-b"
+        },
+        {
+          "entity": "V",
+          "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+          "forms": [],
+          "function": "cell_vertex_key",
+          "line": 2348,
+          "mechanism": "to_bits_key",
           "rule": "R2-b"
         },
         {
@@ -1444,7 +1384,7 @@
           "forms": [],
           "function": "gm4_identity_audit",
           "line": 4188,
-          "mechanism": "nearest_search+tolerance_match",
+          "mechanism": "to_bits_key+nearest_search+tolerance_match",
           "rule": "R2-b"
         }
       ]
@@ -6667,5 +6607,5 @@
     }
   ],
   "tool": "repscan",
-  "unresolved_operands": 44
+  "unresolved_operands": 45
 }

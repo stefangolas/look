@@ -3,13 +3,6 @@
   "rule": "R2-b",
   "sites": [
     {
-      "entity": "Other",
-      "file": "truck123d/src/realize/leaf/mod.rs",
-      "function": "digest",
-      "line": 497,
-      "mechanism": "to_bits_key"
-    },
-    {
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
       "function": "canonical_points",
@@ -49,14 +42,21 @@
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "seed_identities",
       "line": 1834,
-      "mechanism": "tolerance_match"
+      "mechanism": "nearest_search+tolerance_match"
+    },
+    {
+      "entity": "V",
+      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+      "function": "cell_vertex_key",
+      "line": 2348,
+      "mechanism": "to_bits_key"
     },
     {
       "entity": "Other",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "gm4_identity_audit",
       "line": 4188,
-      "mechanism": "nearest_search+tolerance_match"
+      "mechanism": "to_bits_key+nearest_search+tolerance_match"
     }
   ],
   "tool": "repscan"
