@@ -468,25 +468,6 @@ fn expr_text(expr: &Expr) -> String {
     expr.to_token_stream().to_string()
 }
 
-fn is_candidate(expr: &Expr) -> bool {
-    matches!(
-        expr,
-        Expr::Path(_)
-            | Expr::Field(_)
-            | Expr::MethodCall(_)
-            | Expr::Call(_)
-            | Expr::Index(_)
-            | Expr::Cast(_)
-            | Expr::Unary(_)
-            | Expr::Try(_)
-            | Expr::Reference(_)
-            | Expr::Paren(_)
-            | Expr::Group(_)
-            | Expr::Tuple(_)
-            | Expr::Array(_)
-    )
-}
-
 fn is_bits_expr(expr: &Expr) -> bool {
     match expr {
         Expr::MethodCall(call) => {
@@ -644,11 +625,21 @@ fn contract_allows(a: &Form, b: &Form, contracts: &[(String, String, String, Str
     })
 }
 
+/// Whether `contracts.toml` records this pair at all, under any relation.
+fn contract_known(a: &Form, b: &Form, contracts: &[(String, String, String, String)]) -> bool {
+    contracts.iter().any(|(entity, x, y, _)| {
+        entity == &a.entity && ((x == &a.form && y == &b.form) || (x == &b.form && y == &a.form))
+    })
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PairAudit {
     pub inspected: usize,
     pub reported: usize,
     pub contracted: bool,
+    /// The pair has an entry in `contracts.toml` with any relation, including
+    /// an UNDECIDED one. A reported pair without one is a new, unrecorded pair.
+    pub known: bool,
 }
 
 pub type PairAudits = BTreeMap<(String, String, String), PairAudit>;
@@ -662,13 +653,100 @@ fn pair_key(a: &Form, b: &Form) -> (String, String, String) {
     (a.entity.clone(), lo, hi)
 }
 
+/// The set of tagged forms an expression's value is derived from.
+type Forms = BTreeSet<Form>;
+
+/// What R2-a knows about a value (REP-3 step 1, after the external review).
+///
+/// - `known`: the tagged producers the value may come from (a union over
+///   arithmetic, branches and fallbacks).
+/// - `unknown`: some input could not be traced (an untagged call, a parameter,
+///   an unsupported expression). Losing information sets this flag; it never
+///   makes a value look fully resolved.
+/// - `diff`: the value is difference-shaped (`x - y`, its abs/square/norm, or a
+///   sum of such terms), i.e. it measures how far apart two things are. Only a
+///   difference-shaped value compared with a tolerance is a proximity claim.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Prov {
+    known: Forms,
+    unknown: bool,
+    diff: bool,
+}
+
+impl Prov {
+    fn unknown() -> Self {
+        Prov {
+            known: Forms::new(),
+            unknown: true,
+            diff: false,
+        }
+    }
+
+    fn of(form: Form) -> Self {
+        Prov {
+            known: [form].into_iter().collect(),
+            unknown: false,
+            diff: false,
+        }
+    }
+
+    /// The join of two possible values (a branch, a fallback, an operand).
+    fn join(mut self, other: Prov) -> Self {
+        self.known.extend(other.known);
+        self.unknown |= other.unknown;
+        self.diff |= other.diff;
+        self
+    }
+}
+
+/// Methods whose result is their receiver's value (possibly with a fallback
+/// argument): provenance passes through and stays as certain as its inputs.
+/// Any other untagged method marks its result `unknown`.
+const PASS_THROUGH: &[&str] = &[
+    "clone", "copied", "cloned", "unwrap", "expect", "unwrap_or", "unwrap_or_else",
+    "unwrap_or_default", "as_ref", "as_mut", "iter", "iter_mut", "into_iter", "enumerate", "get",
+    "get_mut", "first", "last", "to_vec", "to_owned", "rev", "skip", "take", "chain", "min", "max",
+    "to_bits",
+];
+
+/// Methods that turn a difference into a distance (still difference-shaped).
+const DISTANCE_OF: &[&str] = &["abs", "sqrt", "powi", "powf", "norm", "norm2", "magnitude", "hypot"];
+
+/// One (entity, form) per candidate, or `None` when the name is ambiguous.
+fn unique_form(candidates: &[Form]) -> Option<Form> {
+    let mut distinct: Vec<&Form> = Vec::new();
+    for form in candidates {
+        if !distinct
+            .iter()
+            .any(|seen| seen.entity == form.entity && seen.form == form.form)
+        {
+            distinct.push(form);
+        }
+    }
+    match distinct.as_slice() {
+        [only] => Some((*only).clone()),
+        _ => None,
+    }
+}
+
+fn is_const_name(name: &str) -> bool {
+    name.chars().any(|c| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
 struct R2a<'a> {
     profile: &'a Profile,
     index: &'a TagIndex,
     contracts: &'a [(String, String, String, String)],
     file: &'a str,
     function: &'a str,
-    env: HashMap<String, Form>,
+    /// Lexical scopes, innermost last.
+    scopes: Vec<HashMap<String, Prov>>,
+    /// >0 inside a branch or loop body: an assignment there may not happen,
+    /// so it joins with the previous value instead of replacing it.
+    conditional: usize,
     findings: Vec<Finding>,
     unresolved: usize,
     inspected: usize,
@@ -676,308 +754,410 @@ struct R2a<'a> {
 }
 
 impl R2a<'_> {
-    fn resolve(&self, expr: &Expr) -> Option<Form> {
+    fn lookup(&self, name: &str) -> Option<&Prov> {
+        self.scopes.iter().rev().find_map(|scope| scope.get(name))
+    }
+
+    fn declare(&mut self, name: String, prov: Prov) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name, prov);
+        }
+    }
+
+    fn assign(&mut self, name: &str, prov: Prov) {
+        let conditional = self.conditional > 0;
+        for scope in self.scopes.iter_mut().rev() {
+            if let Some(slot) = scope.get_mut(name) {
+                *slot = if conditional {
+                    slot.clone().join(prov)
+                } else {
+                    prov
+                };
+                return;
+            }
+        }
+    }
+
+    fn tagged_fn(&self, name: &str) -> Option<Form> {
+        self.index
+            .fn_by_name
+            .get(name)
+            .and_then(|candidates| unique_form(candidates))
+    }
+
+    fn prov(&self, expr: &Expr) -> Prov {
         match expr {
+            Expr::Lit(_) => Prov::default(),
             Expr::Path(path) => {
-                if path.path.segments.len() == 1 {
-                    let name = path.path.segments[0].ident.to_string();
-                    if let Some(form) = self.env.get(&name) {
-                        return Some(form.clone());
-                    }
-                    if let Some(forms) = self.index.fn_by_name.get(&name) {
-                        if let Some(form) = forms.first() {
-                            return Some(form.clone());
-                        }
-                    }
+                if path.path.segments.len() != 1 {
+                    // `Self::X`, `module::CONST`, an enum variant: no producer.
+                    return Prov::default();
                 }
-                None
+                let name = path.path.segments[0].ident.to_string();
+                if let Some(prov) = self.lookup(&name) {
+                    return prov.clone();
+                }
+                if let Some(form) = self.tagged_fn(&name) {
+                    return Prov::of(form);
+                }
+                if is_const_name(&name) {
+                    return Prov::default();
+                }
+                // A parameter or an outer binding we never saw: untracked.
+                Prov::unknown()
             }
             Expr::Field(field) => {
                 let name = field.member.to_token_stream().to_string();
-                let base = self.resolve(&field.base);
-                if let Some(forms) = self.index.field_by_name.get(&name) {
-                    if let Some(base) = &base {
-                        if let Some(form) = forms.iter().find(|form| form.entity == base.entity) {
-                            return Some(form.clone());
-                        }
-                    }
-                    if let Some(form) = forms.first() {
-                        return Some(form.clone());
-                    }
+                let base = self.prov(&field.base);
+                let Some(candidates) = self.index.field_by_name.get(&name) else {
+                    // An untagged field (`.0`, `.x`) of a value keeps its provenance.
+                    return base;
+                };
+                if base.known.is_empty() {
+                    // Name-only resolution, allowed only for an untracked base.
+                    return match unique_form(candidates) {
+                        Some(form) => Prov::of(form),
+                        None => Prov::unknown(),
+                    };
                 }
-                base
+                let entities: BTreeSet<&str> =
+                    base.known.iter().map(|form| form.entity.as_str()).collect();
+                let matching: Vec<Form> = candidates
+                    .iter()
+                    .filter(|form| entities.contains(form.entity.as_str()))
+                    .cloned()
+                    .collect();
+                match unique_form(&matching) {
+                    Some(form) => Prov::of(form),
+                    // The base's entity is known and the field's tag belongs
+                    // to another entity, or is ambiguous: do not invent one.
+                    None => Prov::unknown(),
+                }
             }
             Expr::MethodCall(call) => {
                 let name = call.method.to_string();
-                if name == "clone"
-                    || name == "to_bits"
-                    || name == "copied"
-                    || name == "unwrap"
-                    || name == "unwrap_or"
-                    || name == "unwrap_or_else"
-                    || name == "unwrap_or_default"
-                {
-                    return self.resolve(&call.receiver);
+                let mut inputs = self.prov(&call.receiver);
+                for arg in &call.args {
+                    inputs = inputs.join(self.prov(arg));
                 }
-                if let Some(forms) = self.index.fn_by_name.get(&name) {
-                    if let Some(form) = forms.first() {
-                        return Some(form.clone());
-                    }
+                if DISTANCE_OF.contains(&name.as_str()) {
+                    return inputs;
                 }
-                self.resolve(&call.receiver)
+                if distance_name(&name) {
+                    // `a.distance(b)`: a proximity measure between its inputs.
+                    return Prov { diff: true, ..inputs };
+                }
+                if PASS_THROUGH.contains(&name.as_str()) {
+                    return inputs;
+                }
+                // A method is never resolved through a tag by its name alone:
+                // without the receiver's type, `x.collect()` and a tagged
+                // `Foo::collect()` are indistinguishable (a generated tag on
+                // `collect()` captured every `.collect()` in the scan). Call a
+                // tagged method as `Type::method(x)` to make it resolvable.
+                // An untagged transformation keeps the dependencies, but the
+                // result's representation is not established.
+                // Influence is not representation (review #10, minimal form):
+                // the result of an untagged method is not "its inputs' forms".
+                let _ = inputs;
+                Prov::unknown()
             }
             Expr::Call(call) => {
-                let name = call.func.to_token_stream().to_string();
-                let name = name.rsplit("::").next().unwrap_or(&name).to_string();
-                if let Some(forms) = self.index.fn_by_name.get(&name) {
-                    if let Some(form) = forms.first() {
-                        return Some(form.clone());
-                    }
+                let text = call.func.to_token_stream().to_string();
+                let name = text.rsplit("::").next().unwrap_or(&text).trim().to_string();
+                if let Some(form) = self.tagged_fn(&name) {
+                    // A tagged producer returns its declared form, whatever
+                    // its arguments were.
+                    return Prov::of(form);
                 }
-                call.args.iter().find_map(|arg| self.resolve(arg))
+                let mut inputs = Prov::default();
+                for arg in &call.args {
+                    inputs = inputs.join(self.prov(arg));
+                }
+                if distance_name(&name) {
+                    return Prov { diff: true, ..inputs };
+                }
+                if matches!(name.as_str(), "Some" | "Ok") {
+                    // Wrapping a value does not change what it represents.
+                    return Prov { diff: false, ..inputs };
+                }
+                // An untagged function's result has an unestablished
+                // representation, whatever its arguments were.
+                Prov::unknown()
             }
-            Expr::Index(index) => self.resolve(&index.expr),
-            Expr::Reference(reference) => self.resolve(&reference.expr),
-            Expr::Paren(paren) => self.resolve(&paren.expr),
-            Expr::Group(group) => self.resolve(&group.expr),
-            Expr::Cast(cast) => self.resolve(&cast.expr),
-            Expr::Unary(unary) => self.resolve(&unary.expr),
-            Expr::Try(try_expr) => self.resolve(&try_expr.expr),
-            Expr::Tuple(tuple) => tuple.elems.iter().find_map(|elem| self.resolve(elem)),
-            Expr::Array(array) => array.elems.iter().find_map(|elem| self.resolve(elem)),
-            _ => None,
+            Expr::Binary(binary) => {
+                let left = self.prov(&binary.left);
+                let right = self.prov(&binary.right);
+                let diff = match binary.op {
+                    BinOp::Sub(_) => true,
+                    BinOp::Add(_) | BinOp::Mul(_) => left.diff && right.diff,
+                    BinOp::Div(_) => left.diff,
+                    _ => false,
+                };
+                Prov {
+                    diff,
+                    ..left.join(right)
+                }
+            }
+            Expr::Index(index) => Prov {
+                diff: false,
+                ..self.prov(&index.expr)
+            },
+            Expr::Reference(reference) => self.prov(&reference.expr),
+            Expr::Paren(paren) => self.prov(&paren.expr),
+            Expr::Group(group) => self.prov(&group.expr),
+            Expr::Cast(cast) => self.prov(&cast.expr),
+            Expr::Unary(unary) => self.prov(&unary.expr),
+            Expr::Try(try_expr) => self.prov(&try_expr.expr),
+            Expr::Tuple(tuple) => tuple
+                .elems
+                .iter()
+                .fold(Prov::default(), |acc, elem| acc.join(self.prov(elem))),
+            Expr::Array(array) => array
+                .elems
+                .iter()
+                .fold(Prov::default(), |acc, elem| acc.join(self.prov(elem))),
+            Expr::Block(block) => self.block_value(&block.block),
+            Expr::If(expr_if) => {
+                let then = self.block_value(&expr_if.then_branch);
+                match &expr_if.else_branch {
+                    Some((_, other)) => then.join(self.prov(other)),
+                    None => Prov::unknown(),
+                }
+            }
+            Expr::Match(expr_match) => expr_match
+                .arms
+                .iter()
+                .fold(Prov::default(), |acc, arm| acc.join(self.prov(&arm.body))),
+            _ => Prov::unknown(),
         }
     }
 
-    fn looks_tagged(&self, expr: &Expr) -> bool {
-        match expr {
-            Expr::Field(field) => {
-                let name = field.member.to_token_stream().to_string();
-                self.index.field_by_name.contains_key(&name) || self.looks_tagged(&field.base)
-            }
-            Expr::MethodCall(call) => {
-                self.index.fn_by_name.contains_key(&call.method.to_string())
-                    || self.looks_tagged(&call.receiver)
-            }
-            Expr::Call(call) => {
-                let name = call.func.to_token_stream().to_string();
-                let name = name.rsplit("::").next().unwrap_or(&name);
-                self.index.fn_by_name.contains_key(name)
-            }
-            Expr::Path(path) => {
-                path.path.segments.len() == 1
-                    && self
-                        .index
-                        .fn_by_name
-                        .contains_key(&path.path.segments[0].ident.to_string())
-            }
-            Expr::Index(index) => self.looks_tagged(&index.expr),
-            Expr::Reference(reference) => self.looks_tagged(&reference.expr),
-            Expr::Paren(paren) => self.looks_tagged(&paren.expr),
-            Expr::Group(group) => self.looks_tagged(&group.expr),
-            Expr::Cast(cast) => self.looks_tagged(&cast.expr),
-            Expr::Unary(unary) => self.looks_tagged(&unary.expr),
-            Expr::Try(try_expr) => self.looks_tagged(&try_expr.expr),
-            _ => false,
+    /// The provenance of a block's trailing expression (bindings inside the
+    /// block are not visible to it here, so it is conservative).
+    fn block_value(&self, block: &syn::Block) -> Prov {
+        match block.stmts.last() {
+            Some(Stmt::Expr(expr, None)) => self.prov(expr),
+            _ => Prov::unknown(),
         }
     }
 
-    fn bind_pat(&mut self, pat: &Pat, form: Option<Form>, rhs: &Expr) {
+    fn bind_pat(&mut self, pat: &Pat, prov: &Prov, rhs: Option<&Expr>) {
         match pat {
-            Pat::Ident(ident) => {
-                if let Some(form) = form {
-                    self.env.insert(ident.ident.to_string(), form);
-                }
-            }
-            Pat::Type(typed) => self.bind_pat(&typed.pat, form, rhs),
-            Pat::Reference(reference) => self.bind_pat(&reference.pat, form, rhs),
-            Pat::Paren(paren) => self.bind_pat(&paren.pat, form, rhs),
+            Pat::Ident(ident) => self.declare(ident.ident.to_string(), prov.clone()),
+            Pat::Type(typed) => self.bind_pat(&typed.pat, prov, rhs),
+            Pat::Reference(reference) => self.bind_pat(&reference.pat, prov, rhs),
+            Pat::Paren(paren) => self.bind_pat(&paren.pat, prov, rhs),
             Pat::Tuple(tuple) => {
-                if let Expr::Tuple(rhs_tuple) = rhs {
-                    for (pat, expr) in tuple.elems.iter().zip(rhs_tuple.elems.iter()) {
-                        let form = self.resolve(expr);
-                        self.bind_pat(pat, form, expr);
+                if let Some(Expr::Tuple(rhs_tuple)) = rhs {
+                    if rhs_tuple.elems.len() == tuple.elems.len() {
+                        for (pat, expr) in tuple.elems.iter().zip(rhs_tuple.elems.iter()) {
+                            let prov = self.prov(expr);
+                            self.bind_pat(pat, &prov, Some(expr));
+                        }
+                        return;
                     }
-                } else if let Some(form) = form {
-                    for elem in &tuple.elems {
-                        self.bind_pat(elem, Some(form.clone()), rhs);
-                    }
+                }
+                for elem in &tuple.elems {
+                    self.bind_pat(elem, prov, None);
                 }
             }
             Pat::TupleStruct(tuple) => {
-                if let Some(form) = form {
-                    for elem in &tuple.elems {
-                        self.bind_pat(elem, Some(form.clone()), rhs);
-                    }
+                for elem in &tuple.elems {
+                    self.bind_pat(elem, prov, None);
+                }
+            }
+            Pat::Slice(slice) => {
+                for elem in &slice.elems {
+                    self.bind_pat(elem, prov, None);
+                }
+            }
+            Pat::Struct(fields) => {
+                for field in &fields.fields {
+                    self.bind_pat(&field.pat, prov, None);
                 }
             }
             _ => {}
         }
     }
 
-    fn cross_forms(&self) -> bool {
-        let mut by_entity: HashMap<&str, HashSet<&str>> = HashMap::new();
-        for form in self.env.values() {
-            by_entity
-                .entry(form.entity.as_str())
-                .or_default()
-                .insert(form.form.as_str());
+    /// Reports every cross-producer pair (same entity, different form) between
+    /// `left` and `right`, once per pair per comparison, under `rule`.
+    fn check_pairs(&mut self, left: &Forms, right: &Forms, line: usize, rule: &str, mechanism: &str) {
+        let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
+        for a in left {
+            for b in right {
+                if a.entity != b.entity || a.form == b.form {
+                    continue;
+                }
+                let key = pair_key(a, b);
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                let contracted = contract_allows(a, b, self.contracts);
+                if rule == "R2-a" {
+                    let known = contract_known(a, b, self.contracts);
+                    let audit = self.pairs.entry(key.clone()).or_default();
+                    audit.inspected += 1;
+                    audit.contracted |= contracted;
+                    audit.known |= known;
+                    if !contracted {
+                        audit.reported += 1;
+                    }
+                }
+                if contracted {
+                    continue;
+                }
+                push_finding(
+                    &mut self.findings,
+                    self.file,
+                    line,
+                    self.function,
+                    rule,
+                    &a.entity.clone(),
+                    mechanism,
+                    vec![
+                        format!("{}.{}", key.0, key.1),
+                        format!("{}.{}", key.0, key.2),
+                    ],
+                );
+            }
         }
-        by_entity.values().any(|set| set.len() >= 2)
     }
 
-    fn flag(&mut self, line: usize, mechanism: &str, forms: Vec<String>) {
-        let entity = forms
-            .first()
-            .and_then(|text| text.split('.').next())
-            .unwrap_or("Other")
-            .to_string();
-        let entity = if self.profile.entities.iter().any(|e| e == &entity) {
-            entity
-        } else {
-            infer_entity(self.function, self.profile)
-        };
-        push_finding(
-            &mut self.findings,
-            self.file,
-            line,
-            self.function,
-            "R2-a",
-            &entity,
-            mechanism,
-            forms,
-        );
+    fn visit_conditional_block(&mut self, block: &syn::Block) {
+        self.conditional += 1;
+        self.visit_block(block);
+        self.conditional -= 1;
     }
 }
 
 impl Visit<'_> for R2a<'_> {
+    fn visit_block(&mut self, node: &syn::Block) {
+        self.scopes.push(HashMap::new());
+        visit::visit_block(self, node);
+        self.scopes.pop();
+    }
+
     fn visit_local(&mut self, node: &syn::Local) {
-        if let Some(init) = &node.init {
-            let form = self.resolve(&init.expr);
-            self.bind_pat(&node.pat, form, &init.expr);
-        }
-        visit::visit_local(self, node);
+        // Evaluate (and visit) the initializer in the OLD scope, then bind.
+        let prov = match &node.init {
+            Some(init) => {
+                self.visit_expr(&init.expr);
+                if let Some((_, diverge)) = &init.diverge {
+                    self.visit_expr(diverge);
+                }
+                self.prov(&init.expr)
+            }
+            None => Prov::unknown(),
+        };
+        let rhs = node.init.as_ref().map(|init| &*init.expr);
+        self.bind_pat(&node.pat, &prov, rhs);
     }
 
     fn visit_expr_assign(&mut self, node: &syn::ExprAssign) {
+        visit::visit_expr_assign(self, node);
         if let Expr::Path(path) = &*node.left {
             if path.path.segments.len() == 1 {
                 let name = path.path.segments[0].ident.to_string();
-                if let Some(form) = self.resolve(&node.right) {
-                    self.env.insert(name, form);
-                }
+                let prov = self.prov(&node.right);
+                self.assign(&name, prov);
             }
         }
-        visit::visit_expr_assign(self, node);
+    }
+
+    fn visit_expr_if(&mut self, node: &syn::ExprIf) {
+        self.visit_expr(&node.cond);
+        self.visit_conditional_block(&node.then_branch);
+        if let Some((_, other)) = &node.else_branch {
+            self.conditional += 1;
+            self.visit_expr(other);
+            self.conditional -= 1;
+        }
+    }
+
+    fn visit_expr_match(&mut self, node: &syn::ExprMatch) {
+        self.visit_expr(&node.expr);
+        self.conditional += 1;
+        for arm in &node.arms {
+            self.scopes.push(HashMap::new());
+            if let Some((_, guard)) = &arm.guard {
+                self.visit_expr(guard);
+            }
+            self.visit_expr(&arm.body);
+            self.scopes.pop();
+        }
+        self.conditional -= 1;
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &syn::ExprForLoop) {
+        self.visit_expr(&node.expr);
+        let prov = self.prov(&node.expr);
+        self.scopes.push(HashMap::new());
+        self.bind_pat(&node.pat, &Prov { diff: false, ..prov }, None);
+        self.visit_conditional_block(&node.body);
+        self.scopes.pop();
+    }
+
+    fn visit_expr_while(&mut self, node: &syn::ExprWhile) {
+        self.visit_expr(&node.cond);
+        self.visit_conditional_block(&node.body);
+    }
+
+    fn visit_expr_loop(&mut self, node: &syn::ExprLoop) {
+        self.visit_conditional_block(&node.body);
+    }
+
+    fn visit_expr_closure(&mut self, _node: &syn::ExprClosure) {
+        // Closure bodies run elsewhere with their own parameters; not analyzed.
     }
 
     fn visit_expr_binary(&mut self, node: &syn::ExprBinary) {
-        let left = self.resolve(&node.left);
-        let right = self.resolve(&node.right);
+        visit::visit_expr_binary(self, node);
         let equality = matches!(node.op, BinOp::Eq(_) | BinOp::Ne(_));
         let ordering = matches!(
             node.op,
             BinOp::Le(_) | BinOp::Lt(_) | BinOp::Ge(_) | BinOp::Gt(_)
         );
-        if equality || ordering {
-            let left_tolerance = is_tolerance_expr(&node.left, self.profile);
-            let right_tolerance = is_tolerance_expr(&node.right, self.profile);
-            let tolerance = left_tolerance || right_tolerance;
-            let bits = is_bits_expr(&node.left) && is_bits_expr(&node.right);
-            let candidates = is_candidate(&node.left) && is_candidate(&node.right);
-            let engaged = (candidates && (left.is_some() || right.is_some())) || bits || tolerance;
-            if engaged {
+        let line = node.span().start().line;
+        let left_tolerance = is_tolerance_expr(&node.left, self.profile);
+        let right_tolerance = is_tolerance_expr(&node.right, self.profile);
+        if ordering && (left_tolerance != right_tolerance) {
+            let side = if left_tolerance {
+                &node.right
+            } else {
+                &node.left
+            };
+            let prov = self.prov(side);
+            self.inspected += 1;
+            if prov.unknown {
+                self.unresolved += 1;
+            }
+            if prov.diff {
+                // `|x - y| <= TOL`: a proximity claim between x and y.
+                self.check_pairs(&prov.known, &prov.known, line, "R2-a", "tolerance_compare");
+            } else {
+                // Mixed producers in a non-difference against a tolerance is
+                // ordinary arithmetic, not an identity claim: advisory only.
+                self.check_pairs(
+                    &prov.known,
+                    &prov.known,
+                    line,
+                    "R2-a-advisory",
+                    "mixed_tolerance_compare",
+                );
+            }
+        } else if equality {
+            let left = self.prov(&node.left);
+            let right = self.prov(&node.right);
+            if !left.known.is_empty() || !right.known.is_empty() {
                 self.inspected += 1;
-                let tagged_but_unresolved = (left.is_none() && self.looks_tagged(&node.left))
-                    || (right.is_none() && self.looks_tagged(&node.right));
-                let coordinate_unresolved = if tolerance && !bits {
-                    if left_tolerance {
-                        right.is_none()
-                    } else {
-                        left.is_none()
-                    }
-                } else {
-                    false
-                };
-                if tagged_but_unresolved || coordinate_unresolved {
+                if left.unknown || right.unknown {
                     self.unresolved += 1;
                 }
             }
+            self.check_pairs(&left.known, &right.known, line, "R2-a", "form_equality");
         }
-        if equality {
-            if is_bits_expr(&node.left) && is_bits_expr(&node.right) {
-                self.flag(
-                    node.span().start().line,
-                    "bits_equality",
-                    vec!["bits.left".to_string(), "bits.right".to_string()],
-                );
-            } else if let (Some(a), Some(b)) = (&left, &right) {
-                if a.entity == b.entity && a.form != b.form {
-                    let contracted = contract_allows(a, b, self.contracts);
-                    let audit = self.pairs.entry(pair_key(a, b)).or_default();
-                    audit.inspected += 1;
-                    audit.contracted |= contracted;
-                    if !contracted {
-                        audit.reported += 1;
-                        self.flag(
-                            node.span().start().line,
-                            "form_equality",
-                            vec![
-                                format!("{}.{}", a.entity, a.form),
-                                format!("{}.{}", b.entity, b.form),
-                            ],
-                        );
-                    }
-                }
-            }
-        }
-        if ordering
-            && (is_tolerance_expr(&node.right, self.profile)
-                || is_tolerance_expr(&node.left, self.profile))
-            && self.cross_forms()
-        {
-            if let (Some(a), Some(b)) = (&left, &right) {
-                if a.entity == b.entity && a.form != b.form {
-                    let contracted = contract_allows(a, b, self.contracts);
-                    let audit = self.pairs.entry(pair_key(a, b)).or_default();
-                    audit.inspected += 1;
-                    audit.contracted |= contracted;
-                    if !contracted {
-                        audit.reported += 1;
-                    }
-                }
-            }
-            let forms = self
-                .env
-                .values()
-                .map(|form| format!("{}.{}", form.entity, form.form))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            self.flag(node.span().start().line, "tolerance_compare", forms);
-        }
-        visit::visit_expr_binary(self, node);
-    }
-
-    fn visit_expr_method_call(&mut self, node: &syn::ExprMethodCall) {
-        let name = node.method.to_string();
-        if name == "get" || name == "entry" {
-            if let Some(arg) = node.args.first() {
-                let text = expr_text(arg).to_ascii_lowercase();
-                let bits_key = is_bits_expr(arg)
-                    || ident_tokens(&text).iter().any(|token| {
-                        matches!(token.as_str(), "bits" | "bit" | "key" | "coordinate")
-                    });
-                if bits_key {
-                    self.flag(
-                        node.span().start().line,
-                        "bits_key_lookup",
-                        vec!["coordinate.bits".to_string(), "map.entry".to_string()],
-                    );
-                }
-            }
-        }
-        visit::visit_expr_method_call(self, node);
     }
 }
 
@@ -1001,7 +1181,8 @@ fn analyze_r2a(
             contracts,
             file: &parsed.rel,
             function: &function.name,
-            env: HashMap::new(),
+            scopes: vec![HashMap::new()],
+            conditional: 0,
             findings: Vec::new(),
             unresolved: 0,
             inspected: 0,
@@ -1032,28 +1213,168 @@ fn identity_return(function: &FnRef<'_>, profile: &Profile, index: &TagIndex) ->
     name_match || type_match || tag_match
 }
 
+/// A distance-like expression: a coordinate difference, a call whose name
+/// says distance/norm, or a variable already bound to one.
+fn is_distance_expr(expr: &Expr, vars: &HashSet<String>) -> bool {
+    match expr {
+        Expr::Binary(binary) => {
+            matches!(binary.op, BinOp::Sub(_))
+                || is_distance_expr(&binary.left, vars)
+                || is_distance_expr(&binary.right, vars)
+        }
+        Expr::Path(path) => {
+            path.path.segments.len() == 1
+                && vars.contains(&path.path.segments[0].ident.to_string())
+        }
+        Expr::MethodCall(call) => {
+            distance_name(&call.method.to_string())
+                || is_distance_expr(&call.receiver, vars)
+                || call.args.iter().any(|arg| is_distance_expr(arg, vars))
+        }
+        Expr::Call(call) => {
+            let name = call.func.to_token_stream().to_string();
+            distance_name(name.rsplit("::").next().unwrap_or(&name).trim())
+                || call.args.iter().any(|arg| is_distance_expr(arg, vars))
+        }
+        Expr::Paren(paren) => is_distance_expr(&paren.expr, vars),
+        Expr::Group(group) => is_distance_expr(&group.expr, vars),
+        Expr::Unary(unary) => is_distance_expr(&unary.expr, vars),
+        Expr::Cast(cast) => is_distance_expr(&cast.expr, vars),
+        Expr::Reference(reference) => is_distance_expr(&reference.expr, vars),
+        _ => false,
+    }
+}
+
+fn distance_name(name: &str) -> bool {
+    ident_tokens(name).iter().any(|token| {
+        matches!(
+            token.as_str(),
+            "distance" | "distance2" | "dist" | "dist2" | "norm" | "norm2" | "magnitude" | "hypot"
+        )
+    })
+}
+
+/// R2-b's detector on the syntax tree (REP-3 fix 6): a bits key used in a map
+/// operation, a nearest search (a loop comparing a distance, or a
+/// `min_by`/`position`-style adaptor over one), and a tolerance comparison.
+struct RecoveryVisitor<'a> {
+    profile: &'a Profile,
+    loop_depth: usize,
+    distance_vars: HashSet<String>,
+    bits_key: bool,
+    nearest: bool,
+    tolerance: bool,
+}
+
+impl Visit<'_> for RecoveryVisitor<'_> {
+    fn visit_local(&mut self, node: &syn::Local) {
+        if let (Some(init), Pat::Ident(ident)) = (&node.init, &node.pat) {
+            if is_distance_expr(&init.expr, &self.distance_vars) {
+                self.distance_vars.insert(ident.ident.to_string());
+            }
+        }
+        visit::visit_local(self, node);
+    }
+
+    fn visit_expr_for_loop(&mut self, node: &syn::ExprForLoop) {
+        self.loop_depth += 1;
+        visit::visit_expr_for_loop(self, node);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_expr_while(&mut self, node: &syn::ExprWhile) {
+        self.loop_depth += 1;
+        visit::visit_expr_while(self, node);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_expr_loop(&mut self, node: &syn::ExprLoop) {
+        self.loop_depth += 1;
+        visit::visit_expr_loop(self, node);
+        self.loop_depth -= 1;
+    }
+
+    fn visit_expr_binary(&mut self, node: &syn::ExprBinary) {
+        let ordering = matches!(
+            node.op,
+            BinOp::Le(_) | BinOp::Lt(_) | BinOp::Ge(_) | BinOp::Gt(_)
+        );
+        if ordering {
+            let left_tolerance = is_tolerance_expr(&node.left, self.profile);
+            let right_tolerance = is_tolerance_expr(&node.right, self.profile);
+            if left_tolerance != right_tolerance {
+                self.tolerance = true;
+            }
+            if self.loop_depth > 0
+                && (is_distance_expr(&node.left, &self.distance_vars)
+                    || is_distance_expr(&node.right, &self.distance_vars))
+            {
+                self.nearest = true;
+            }
+        }
+        visit::visit_expr_binary(self, node);
+    }
+
+    fn visit_expr_method_call(&mut self, node: &syn::ExprMethodCall) {
+        let name = node.method.to_string();
+        if matches!(
+            name.as_str(),
+            "get" | "get_mut" | "entry" | "insert" | "contains_key" | "remove"
+        ) && node.args.first().is_some_and(is_bits_expr)
+        {
+            self.bits_key = true;
+        }
+        if matches!(
+            name.as_str(),
+            "min_by" | "min_by_key" | "max_by" | "max_by_key" | "position" | "find"
+        ) && node.args.iter().any(closure_has_distance)
+        {
+            self.nearest = true;
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+}
+
+fn closure_has_distance(expr: &Expr) -> bool {
+    let Expr::Closure(closure) = expr else {
+        return false;
+    };
+    struct Finder(bool);
+    impl Visit<'_> for Finder {
+        fn visit_expr(&mut self, node: &Expr) {
+            if is_distance_expr(node, &HashSet::new()) {
+                self.0 = true;
+            }
+            visit::visit_expr(self, node);
+        }
+    }
+    let mut finder = Finder(false);
+    finder.visit_expr(&closure.body);
+    finder.0
+}
+
 fn analyze_r2b(parsed: &Parsed, index: &TagIndex, profile: &Profile, out: &mut Vec<Finding>) {
     for function in functions(parsed) {
         if function.is_test || !identity_return(&function, profile, index) {
             continue;
         }
-        let text = function.body.to_token_stream().to_string();
-        let lower = text.to_ascii_lowercase();
+        let mut visitor = RecoveryVisitor {
+            profile,
+            loop_depth: 0,
+            distance_vars: HashSet::new(),
+            bits_key: false,
+            nearest: false,
+            tolerance: false,
+        };
+        visitor.visit_block(function.body);
         let mut mechanisms = Vec::new();
-        if lower.contains("to_bits") {
+        if visitor.bits_key {
             mechanisms.push("to_bits_key");
         }
-        if lower.contains("for ")
-            && lower.contains("distance")
-            && (lower.contains("best") || lower.contains("nearest") || lower.contains("min"))
-        {
+        if visitor.nearest {
             mechanisms.push("nearest_search");
         }
-        if profile
-            .tolerance_patterns
-            .iter()
-            .any(|pattern| lower.contains(&pattern.to_ascii_lowercase()))
-        {
+        if visitor.tolerance {
             mechanisms.push("tolerance_match");
         }
         if mechanisms.is_empty() {
@@ -1071,6 +1392,88 @@ fn analyze_r2b(parsed: &Parsed, index: &TagIndex, profile: &Profile, out: &mut V
             Vec::new(),
         );
     }
+}
+
+/// The name-based checks REP-2 shipped inside R2-a (a map lookup whose key
+/// text says "bits"/"key"/"coordinate", and `to_bits() == to_bits()`) do not
+/// track producers, so they live in the census, not the gate (REP-3 fix 2).
+struct BitsProxy<'a> {
+    file: &'a str,
+    function: String,
+    out: &'a mut Vec<Finding>,
+}
+
+impl BitsProxy<'_> {
+    fn mark(&mut self, line: usize, mechanism: &str) {
+        let function = self.function.clone();
+        push_finding(
+            self.out,
+            self.file,
+            line,
+            &function,
+            "R2-a-proxy",
+            "Other",
+            mechanism,
+            Vec::new(),
+        );
+    }
+}
+
+impl Visit<'_> for BitsProxy<'_> {
+    fn visit_item_fn(&mut self, node: &syn::ItemFn) {
+        let old = std::mem::replace(&mut self.function, node.sig.ident.to_string());
+        visit::visit_item_fn(self, node);
+        self.function = old;
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &syn::ImplItemFn) {
+        let old = std::mem::replace(&mut self.function, node.sig.ident.to_string());
+        visit::visit_impl_item_fn(self, node);
+        self.function = old;
+    }
+
+    fn visit_item_mod(&mut self, node: &syn::ItemMod) {
+        if node.ident.to_string().starts_with("test") || has_cfg_test(&node.attrs) {
+            return;
+        }
+        visit::visit_item_mod(self, node);
+    }
+
+    fn visit_expr_binary(&mut self, node: &syn::ExprBinary) {
+        if matches!(node.op, BinOp::Eq(_) | BinOp::Ne(_))
+            && is_bits_expr(&node.left)
+            && is_bits_expr(&node.right)
+        {
+            self.mark(node.span().start().line, "bits_equality");
+        }
+        visit::visit_expr_binary(self, node);
+    }
+
+    fn visit_expr_method_call(&mut self, node: &syn::ExprMethodCall) {
+        let name = node.method.to_string();
+        if name == "get" || name == "entry" {
+            if let Some(arg) = node.args.first() {
+                let text = expr_text(arg).to_ascii_lowercase();
+                let keyish = is_bits_expr(arg)
+                    || ident_tokens(&text).iter().any(|token| {
+                        matches!(token.as_str(), "bits" | "bit" | "key" | "coordinate")
+                    });
+                if keyish {
+                    self.mark(node.span().start().line, "bits_key_lookup");
+                }
+            }
+        }
+        visit::visit_expr_method_call(self, node);
+    }
+}
+
+fn analyze_r2a_proxy(parsed: &Parsed, out: &mut Vec<Finding>) {
+    let mut visitor = BitsProxy {
+        file: &parsed.rel,
+        function: String::new(),
+        out,
+    };
+    visitor.visit_file(&parsed.file);
 }
 
 struct R2c<'a> {
@@ -2147,13 +2550,14 @@ fn run_census(root: &Path, profile: &Profile) -> Result<Census, String> {
         analyze_r2c_type(file, profile, &mut findings);
         analyze_r2e_proxy(file, profile, &mut findings);
         scan_text_rules(file, &mut findings);
+        analyze_r2a_proxy(file, &mut findings);
     }
     dedup_sort(&mut findings);
     Ok(Census { findings })
 }
 
 fn rule_is_warn(rule: &str) -> bool {
-    rule == "R2-f"
+    rule == "R2-f" || rule == "R2-a-advisory"
 }
 
 fn read_count(path: &Path) -> Result<usize, String> {
@@ -2175,6 +2579,104 @@ fn write_count(path: &Path, count: usize) -> Result<(), String> {
 
 fn rule_count_path(root: &Path, rule: &str) -> PathBuf {
     root.join("loop/registry").join(format!("{rule}.count"))
+}
+
+
+/// A reported cross-producer pair with no entry in `contracts.toml` at all is
+/// a new, unrecorded pair, and fails (REP-3 fix 4). UNDECIDED entries pass
+/// this check; their sites still count against the R2-a ratchet.
+pub fn uncontracted_pairs(pairs: &PairAudits) -> Vec<String> {
+    pairs
+        .iter()
+        .filter(|(_, audit)| audit.reported > 0 && !audit.known)
+        .map(|((entity, a, b), _)| {
+            format!(
+                "R2-a reports {entity} {a} / {b}, which has no entry in contracts.toml \
+                 (record it; UNDECIDED is allowed)"
+            )
+        })
+        .collect()
+}
+
+/// A site's identity for the ratchet: rule, file, function, mechanism. Line
+/// numbers are left out so unrelated edits do not churn the baseline.
+fn site_key(finding: &Finding) -> String {
+    // The producer pair is part of the key (review #7): replacing one
+    // comparison with another inside the same function is a new site.
+    format!(
+        "{}|{}|{}|{}|{}",
+        finding.rule,
+        finding.file,
+        finding.function,
+        finding.mechanism,
+        finding.forms.join("+")
+    )
+}
+
+fn site_counts<'a>(findings: impl Iterator<Item = &'a Finding>) -> BTreeMap<String, usize> {
+    let mut out = BTreeMap::new();
+    for finding in findings {
+        *out.entry(site_key(finding)).or_insert(0) += 1;
+    }
+    out
+}
+
+/// Every site whose count exceeds its baseline, including a site that is not
+/// in the baseline at all. Swapping one bad site for another fails even when
+/// the total is unchanged (REP-3 fix 5).
+pub fn site_regressions(
+    baseline: &BTreeMap<String, usize>,
+    current: &BTreeMap<String, usize>,
+) -> Vec<String> {
+    current
+        .iter()
+        .filter_map(|(key, &count)| {
+            let allowed = baseline.get(key).copied().unwrap_or(0);
+            (count > allowed).then(|| format!("new site {key}: {count} > baseline {allowed}"))
+        })
+        .collect()
+}
+
+fn rule_site_regressions(
+    root: &Path,
+    findings: &[Finding],
+    rule: &str,
+) -> Result<Vec<String>, String> {
+    let Some(baseline) = read_sites(&sites_path(root))? else {
+        return Ok(vec![format!(
+            "missing site baseline {}",
+            sites_path(root).display()
+        )]);
+    };
+    let prefix = format!("{rule}|");
+    let baseline: BTreeMap<String, usize> = baseline
+        .into_iter()
+        .filter(|(key, _)| key.starts_with(&prefix))
+        .collect();
+    let current = site_counts(findings.iter().filter(|finding| finding.rule == rule));
+    Ok(site_regressions(&baseline, &current))
+}
+
+fn sites_path(root: &Path) -> PathBuf {
+    root.join("loop/registry/sites.json")
+}
+
+fn read_sites(path: &Path) -> Result<Option<BTreeMap<String, usize>>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|e| format!("bad site baseline {}: {e}", path.display()))
+}
+
+fn write_sites(path: &Path, sites: &BTreeMap<String, usize>) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(sites)
+        .map(|text| text + "\n")
+        .map_err(|e| format!("cannot serialize sites: {e}"))?;
+    fs::write(path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
 pub fn check_all(root: &Path, profile: &Profile) -> Result<Vec<String>, String> {
@@ -2202,13 +2704,7 @@ pub fn check_all(root: &Path, profile: &Profile) -> Result<Vec<String>, String> 
             ));
         }
     }
-    for ((entity, a, b), audit) in &run.pairs {
-        if !audit.contracted && audit.reported == 0 {
-            errors.push(format!(
-                "inspected cross-producer pair {entity} {a} / {b} is neither contracted nor reported"
-            ));
-        }
-    }
+    errors.extend(uncontracted_pairs(&run.pairs));
     let census = run_census(root, profile)?;
     let mut by_file: BTreeMap<(String, String), usize> = BTreeMap::new();
     for finding in &census.findings {
@@ -2225,11 +2721,22 @@ pub fn check_all(root: &Path, profile: &Profile) -> Result<Vec<String>, String> 
             ));
         }
     }
+    let current = site_counts(
+        run.findings
+            .iter()
+            .filter(|finding| !rule_is_warn(&finding.rule))
+            .chain(census.findings.iter()),
+    );
+    match read_sites(&sites_path(root))? {
+        Some(baseline) => errors.extend(site_regressions(&baseline, &current)),
+        None => errors.push(format!("missing site baseline {}", sites_path(root).display())),
+    }
     Ok(errors)
 }
 
 pub fn check_rule(root: &Path, profile: &Profile, rule: &str) -> Result<Vec<String>, String> {
     if rule.starts_with("R2-address")
+        || rule == "R2-a-proxy"
         || rule == "R2-b-proxy"
         || rule == "R2-c-type"
         || rule == "R2-semantic-default"
@@ -2254,6 +2761,7 @@ pub fn check_rule(root: &Path, profile: &Profile, rule: &str) -> Result<Vec<Stri
                 ));
             }
         }
+        errors.extend(rule_site_regressions(root, &census.findings, rule)?);
         return Ok(errors);
     }
     let run = run_tag_rules(root, profile, Some(rule))?;
@@ -2278,14 +2786,9 @@ pub fn check_rule(root: &Path, profile: &Profile, rule: &str) -> Result<Vec<Stri
         ));
     }
     if rule == "R2-a" {
-        for ((entity, a, b), audit) in &run.pairs {
-            if !audit.contracted && audit.reported == 0 {
-                errors.push(format!(
-                    "inspected cross-producer pair {entity} {a} / {b} is neither contracted nor reported"
-                ));
-            }
-        }
+        errors.extend(uncontracted_pairs(&run.pairs));
     }
+    errors.extend(rule_site_regressions(root, &run.findings, rule)?);
     Ok(errors)
 }
 
@@ -2478,7 +2981,13 @@ pub fn write_counts(root: &Path, profile: &Profile) -> Result<(), String> {
     for ((file, rule), count) in by_file {
         write_count(&census_count_path(root, &file, &rule), count)?;
     }
-    Ok(())
+    let sites = site_counts(
+        run.findings
+            .iter()
+            .filter(|finding| !rule_is_warn(&finding.rule))
+            .chain(census.findings.iter()),
+    );
+    write_sites(&sites_path(root), &sites)
 }
 
 pub fn scan_one(
@@ -2503,7 +3012,7 @@ pub fn scan_one(
     let mut pairs = PairAudits::new();
     for file in &parsed {
         match rule {
-            "R2-a" => analyze_r2a(
+            "R2-a" | "R2-a-advisory" => analyze_r2a(
                 file,
                 &index,
                 profile,
@@ -2523,6 +3032,7 @@ pub fn scan_one(
             "R2-f" => analyze_r2f(file, profile, &mut findings),
             "R2-g" => analyze_r2g(file, &mut findings),
             "R2-address"
+            | "R2-a-proxy"
             | "R2-b-proxy"
             | "R2-c-type"
             | "R2-semantic-default"
@@ -2534,10 +3044,14 @@ pub fn scan_one(
                 analyze_r2c_type(file, profile, &mut findings);
                 analyze_r2e_proxy(file, profile, &mut findings);
                 scan_text_rules(file, &mut findings);
+                analyze_r2a_proxy(file, &mut findings);
                 findings.retain(|finding| finding.rule == rule);
             }
             _ => return Err(format!("unknown rule {rule}")),
         }
+    }
+    if rule == "R2-a" || rule == "R2-a-advisory" {
+        findings.retain(|finding| finding.rule == rule);
     }
     dedup_sort(&mut findings);
     Ok(findings)
@@ -2622,4 +3136,157 @@ pub fn read_recovered(root: &Path, profile: &Profile) -> Result<String, String> 
     }
     fs::write(&path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swapping_one_site_for_another_fails_the_site_ratchet() {
+        let baseline: BTreeMap<String, usize> =
+            [("R2-a|f.rs|old_fn|form_equality".to_string(), 1)].into_iter().collect();
+        let swapped: BTreeMap<String, usize> =
+            [("R2-a|f.rs|new_fn|form_equality".to_string(), 1)].into_iter().collect();
+        let regressions = site_regressions(&baseline, &swapped);
+        assert_eq!(regressions.len(), 1, "a new site fails even at an equal total");
+        assert!(regressions[0].contains("new_fn"));
+        assert!(site_regressions(&baseline, &baseline).is_empty());
+        let fixed: BTreeMap<String, usize> = BTreeMap::new();
+        assert!(site_regressions(&baseline, &fixed).is_empty(), "removing a site passes");
+    }
+
+    #[test]
+    fn an_unrecorded_reported_pair_fails_and_a_recorded_one_passes() {
+        let mut pairs = PairAudits::new();
+        let key = ("V".to_string(), "a".to_string(), "b".to_string());
+        pairs.insert(
+            key.clone(),
+            PairAudit { inspected: 1, reported: 1, contracted: false, known: false },
+        );
+        assert_eq!(uncontracted_pairs(&pairs).len(), 1, "the check can fail");
+        pairs.get_mut(&key).map(|audit| audit.known = true);
+        assert!(uncontracted_pairs(&pairs).is_empty(), "an UNDECIDED entry records the pair");
+    }
+
+    /// Runs R2-a on one in-memory source (no repo tags, no contracts unless
+    /// given) and returns (R2-a findings, advisory findings, unresolved).
+    fn r2a_on(
+        source: &str,
+        contracts: &[(String, String, String, String)],
+    ) -> (Vec<Finding>, Vec<Finding>, usize, PairAudits) {
+        let parsed = vec![parse_file("fixture.rs", source.to_string()).expect("fixture parses")];
+        let index = load_tag_index(Path::new("::no-root::"), &parsed).expect("tags load");
+        let profile = Profile {
+            tolerance_patterns: vec!["tol".into(), "TOL".into()],
+            ..Profile::default()
+        };
+        let mut findings = Vec::new();
+        let (mut unresolved, mut inspected) = (0usize, 0usize);
+        let mut pairs = PairAudits::new();
+        analyze_r2a(&parsed[0], &index, &profile, contracts, &mut findings,
+            &mut unresolved, &mut inspected, &mut pairs);
+        let (gate, advisory): (Vec<_>, Vec<_>) =
+            findings.into_iter().partition(|finding| finding.rule == "R2-a");
+        (gate, advisory, unresolved, pairs)
+    }
+
+    fn adversarial(name: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/adversarial").join(name);
+        std::fs::read_to_string(path).expect("fixture exists")
+    }
+
+    fn pair_of(finding: &Finding) -> Vec<String> {
+        finding.forms.clone()
+    }
+
+    #[test]
+    fn a01_known_plus_unknown_stays_unresolved() {
+        let (gate, _, unresolved, _) = r2a_on(&adversarial("a01_unknown_mix.rs"), &[]);
+        assert!(gate.is_empty());
+        assert_eq!(unresolved, 1, "an untagged call must leave the comparison unresolved");
+    }
+
+    #[test]
+    fn a02_known_base_does_not_borrow_another_entitys_field_tag() {
+        let (gate, _, unresolved, _) = r2a_on(&adversarial("a02_field_other_entity.rs"), &[]);
+        assert!(gate.is_empty(), "invented provenance: {gate:?}");
+        assert!(unresolved >= 1);
+    }
+
+    #[test]
+    fn a03_conditional_reassignment_keeps_both_origins() {
+        let (gate, _, _, _) = r2a_on(&adversarial("a03_conditional_reassign.rs"), &[]);
+        assert_eq!(gate.len(), 1);
+        let (gate, _, _, _) = r2a_on(&adversarial("a03b_branch_join.rs"), &[]);
+        assert_eq!(gate.len(), 1, "x may still be the stored image after the branch");
+        assert_eq!(pair_of(&gate[0]), vec!["V.stored_image", "V.traced_image"]);
+    }
+
+    #[test]
+    fn a04_inner_shadow_does_not_leak() {
+        let (gate, _, _, _) = r2a_on(&adversarial("a04_shadowing.rs"), &[]);
+        assert!(gate.is_empty(), "the inner x leaked: {gate:?}");
+    }
+
+    #[test]
+    fn a05_tagged_producer_returns_its_declared_form() {
+        let (gate, _, _, _) = r2a_on(&adversarial("a05_tagged_fn_unrelated_args.rs"), &[]);
+        assert!(gate.is_empty(), "{gate:?}");
+    }
+
+    #[test]
+    fn a06_unwrap_or_keeps_the_fallback_origin() {
+        let (gate, _, _, _) = r2a_on(&adversarial("a06_unwrap_or_fallback.rs"), &[]);
+        assert_eq!(gate.len(), 1);
+    }
+
+    #[test]
+    fn a07_a_sum_against_a_tolerance_is_advisory_not_a_proximity_claim() {
+        let (gate, advisory, _, _) = r2a_on(&adversarial("a07_sum_not_identity.rs"), &[]);
+        assert!(gate.is_empty(), "{gate:?}");
+        assert_eq!(advisory.len(), 1, "still visible as advisory");
+    }
+
+    #[test]
+    fn a08_replacing_a_comparison_inside_one_function_is_a_new_site() {
+        let (base, _, _, _) = r2a_on(&adversarial("a08_same_fn_swap_base.rs"), &[]);
+        let (swapped, _, _, _) = r2a_on(&adversarial("a08_same_fn_swap_new.rs"), &[]);
+        let base = site_counts(base.iter());
+        let swapped = site_counts(swapped.iter());
+        assert_eq!(base.values().sum::<usize>(), swapped.values().sum::<usize>());
+        assert_eq!(site_regressions(&base, &swapped).len(), 1);
+    }
+
+    #[test]
+    fn a09_a_new_use_of_an_undecided_pair_is_a_new_obligation() {
+        let undecided = vec![(
+            "V".to_string(),
+            "stored_image".to_string(),
+            "traced_image".to_string(),
+            "not_comparable".to_string(),
+        )];
+        let (gate, _, _, pairs) = r2a_on(&adversarial("a08_same_fn_swap_base.rs"), &undecided);
+        assert_eq!(gate.len(), 1, "UNDECIDED is reported, not approved");
+        assert!(uncontracted_pairs(&pairs).is_empty(), "the pair is recorded");
+        let baseline = BTreeMap::new();
+        assert_eq!(site_regressions(&baseline, &site_counts(gate.iter())).len(), 1,
+            "a use not in the baseline fails even though the pair is recorded");
+    }
+
+    #[test]
+    fn a10_renaming_locals_changes_nothing() {
+        let (a, _, _, _) = r2a_on(&adversarial("a03_conditional_reassign.rs"), &[]);
+        let (b, _, _, _) = r2a_on(&adversarial("a10_renamed.rs"), &[]);
+        let keys = |f: &[Finding]| f.iter().map(|x| (x.mechanism.clone(), x.forms.clone())).collect::<Vec<_>>();
+        assert_eq!(keys(&a), keys(&b));
+    }
+
+    #[test]
+    fn an_ambiguous_name_resolves_to_no_form() {
+        let a = Form { entity: "V".into(), form: "uv".into(), from: None };
+        let b = Form { entity: "E".into(), form: "uv".into(), from: None };
+        assert_eq!(unique_form(&[a.clone(), a.clone()]), Some(a.clone()));
+        assert_eq!(unique_form(&[a, b]), None);
+    }
 }

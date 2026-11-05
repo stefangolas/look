@@ -1,0 +1,4 @@
+
+# Generated registry artifacts are compared byte-for-byte by the REP freshness
+# tests; keep them LF on every checkout (core.autocrlf=true rewrote them as CRLF).
+loop/registry/** text eol=lf

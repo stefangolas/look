@@ -459,6 +459,66 @@
       "grade": null,
       "reason": "UNDECIDED: REP-2 re-keyed REP-1 generic form pair uv/candidate_seeds",
       "relation": "not_comparable"
+    },
+    {
+      "a": "net",
+      "b": "surface",
+      "bound": null,
+      "entity": "F",
+      "function": null,
+      "grade": null,
+      "reason": "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact",
+      "relation": "not_comparable"
+    },
+    {
+      "a": "flatten_state",
+      "b": "pts",
+      "bound": null,
+      "entity": "Leaf",
+      "function": null,
+      "grade": null,
+      "reason": "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact",
+      "relation": "not_comparable"
+    },
+    {
+      "a": "k",
+      "b": "probes",
+      "bound": null,
+      "entity": "Leaf",
+      "function": null,
+      "grade": null,
+      "reason": "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact",
+      "relation": "not_comparable"
+    },
+    {
+      "a": "norm",
+      "b": "pts",
+      "bound": null,
+      "entity": "Leaf",
+      "function": null,
+      "grade": null,
+      "reason": "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact",
+      "relation": "not_comparable"
+    },
+    {
+      "a": "place_point",
+      "b": "probes",
+      "bound": null,
+      "entity": "Leaf",
+      "function": null,
+      "grade": null,
+      "reason": "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact",
+      "relation": "not_comparable"
+    },
+    {
+      "a": "certificate",
+      "b": "pairs",
+      "bound": null,
+      "entity": "Other",
+      "function": null,
+      "grade": null,
+      "reason": "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact",
+      "relation": "not_comparable"
     }
   ],
   "entities": {

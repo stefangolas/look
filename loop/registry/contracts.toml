@@ -322,3 +322,45 @@ a = "uv"
 b = "candidate_seeds"
 relation = "not_comparable"
 reason = "UNDECIDED: REP-2 re-keyed REP-1 generic form pair uv/candidate_seeds"
+
+[[contract]]
+entity = "F"
+a = "net"
+b = "surface"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact"
+
+[[contract]]
+entity = "Leaf"
+a = "flatten_state"
+b = "pts"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact"
+
+[[contract]]
+entity = "Leaf"
+a = "k"
+b = "probes"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact"
+
+[[contract]]
+entity = "Leaf"
+a = "norm"
+b = "pts"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact"
+
+[[contract]]
+entity = "Leaf"
+a = "place_point"
+b = "probes"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact"
+
+[[contract]]
+entity = "Other"
+a = "certificate"
+b = "pairs"
+relation = "not_comparable"
+reason = "UNDECIDED: REP-3 data-flow R2-a reports this pair; both forms are REP-1 generated tags (form = item name), so the pair may be a tagging artefact"
