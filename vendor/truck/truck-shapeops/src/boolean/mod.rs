@@ -104,6 +104,8 @@ pub mod nassemble;
 pub mod nclassify;
 /// RZ-12: R3 split stage (stub).
 pub mod nsplit;
+/// EC-1: identity-keyed, role-aware arc endpoint ownership (the slit fix).
+mod seed_uv;
 /// RZ-23: the R5-select stage implementation (replaced RZ-12's NotBuilt stub).
 pub mod select;
 /// RZ-56: the trace-topology face census instrument (theory §17, first
