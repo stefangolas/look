@@ -967,14 +967,8 @@
       "reconciled_rings": [
         "realize/leaf/loft.rs::reconciled_rings()"
       ],
-      "recorded_line_pairs": [
-        "realize/leaf/loft.rs::recorded_line_pairs()"
-      ],
       "recorded_spans": [
         "realize/leaf/loft.rs::recorded_spans()"
-      ],
-      "recorded_spline_pairs": [
-        "realize/leaf/loft.rs::recorded_spline_pairs()"
       ],
       "revolve_profile": [
         "realize/leaf/mod.rs::revolve_profile()"
@@ -1006,9 +1000,6 @@
       ],
       "seam_analytic_box_leaf": [
         "realize/leaf/mod.rs::seam_analytic_box_leaf()"
-      ],
-      "segment_nets": [
-        "realize/leaf/loft.rs::segment_nets()"
       ],
       "signed_area": [
         "realize/leaf/prism.rs::signed_area()"
@@ -3124,30 +3115,6 @@
       "path": "realize/leaf/loft.rs::SegmentNet::reversed()",
       "tag": null,
       "type": "Self"
-    },
-    {
-      "geometric": true,
-      "path": "realize/leaf/loft.rs::segment_nets()",
-      "tag": "@rep(entity=Leaf, form=segment_nets, role=authoritative)",
-      "type": "(Vec < SegmentNet > , Vec < EdgeGeom >)"
-    },
-    {
-      "geometric": true,
-      "path": "realize/leaf/loft.rs::recorded_line_pairs()",
-      "tag": "@rep(entity=Leaf, form=recorded_line_pairs, role=authoritative)",
-      "type": "Vec < (P3 , P3) >"
-    },
-    {
-      "geometric": true,
-      "path": "realize/leaf/loft.rs::recorded_spline_pairs()",
-      "tag": "@rep(entity=Leaf, form=recorded_spline_pairs, role=authoritative)",
-      "type": "Vec < (P3 , P3) >"
-    },
-    {
-      "geometric": false,
-      "path": "realize/leaf/loft.rs::pair_matches()",
-      "tag": null,
-      "type": "bool"
     },
     {
       "geometric": true,

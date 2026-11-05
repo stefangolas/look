@@ -2619,7 +2619,7 @@
               "file": "truck123d/src/realize/leaf/loft.rs",
               "forms": [],
               "function": "make_probes",
-              "line": 1079,
+              "line": 977,
               "mechanism": "semantic_default",
               "rule": "R2-semantic-default"
             },
@@ -2628,7 +2628,7 @@
               "file": "truck123d/src/realize/leaf/loft.rs",
               "forms": [],
               "function": "the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes",
-              "line": 2808,
+              "line": 2706,
               "mechanism": "semantic_default",
               "rule": "R2-semantic-default"
             }
