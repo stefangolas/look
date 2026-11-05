@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use serde_json::json;
+use truck_epistemics::realize::stage_trace;
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_loop;
 use truck123d::realize::realize_tree;
@@ -104,6 +105,68 @@ fn facet(boundary: &LeafBoundary) -> Result<(GlbMesh, usize, usize), String> {
 
     let triangle_count = indices.len() / 3;
     Ok((GlbMesh { positions, indices }, triangle_count, degenerate))
+}
+
+/// The signed volume enclosed by the faceted boundary (divergence theorem:
+/// the sum of a·(b×c)/6 over every triangle). Positive for an outward-oriented
+/// shell. Faceting from the cell loops (no surface refinement) under-counts a
+/// convex curved region by its chordal sagitta.
+fn faceted_volume(boundary: &LeafBoundary) -> Result<f64, String> {
+    let vertices = boundary.vertices();
+    let mut volume = 0.0_f64; // H-3: accumulator start
+    for face in boundary.faces() {
+        let loop_ = face.loop_();
+        let mut points = Vec::with_capacity(loop_.len());
+        for index in loop_ {
+            let point = vertices
+                .get(*index)
+                .ok_or_else(|| format!("face vertex {index} is out of range"))?;
+            points.push(*point);
+        }
+        for [i, j, k] in triangulate_loop(&points) {
+            let (Some(a), Some(b), Some(c)) = (points.get(i), points.get(j), points.get(k)) else {
+                return Err("triangle index out of range".to_string());
+            };
+            volume += tetra_volume(*a, *b, *c);
+        }
+    }
+    Ok(volume)
+}
+
+fn tetra_volume(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+    let cross = [
+        b[1] * c[2] - b[2] * c[1],
+        b[2] * c[0] - b[0] * c[2],
+        b[0] * c[1] - b[1] * c[0],
+    ];
+    (a[0] * cross[0] + a[1] * cross[1] + a[2] * cross[2]) / 6.0 // H-3: tetrahedron volume factor
+}
+
+/// The signed volume of a binary STL (the OCC reference mesh), computed the same
+/// way as [`faceted_volume`], as the control for the comparison.
+fn stl_volume(path: &std::path::Path) -> Result<(f64, usize), String> {
+    let data = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let count_bytes = data.get(80..84).ok_or("STL shorter than its header")?;
+    let count = u32::from_le_bytes([
+        count_bytes[0],
+        count_bytes[1],
+        count_bytes[2],
+        count_bytes[3],
+    ]) as usize;
+    let mut volume = 0.0_f64; // H-3: accumulator start
+    for triangle in 0..count {
+        let base = 84 + triangle * 50 + 12;
+        let mut corner = [[0.0_f64; 3]; 3]; // H-3: zero-initialized corners
+        for (v, slot) in corner.iter_mut().enumerate() {
+            for (axis, value) in slot.iter_mut().enumerate() {
+                let at = base + v * 12 + axis * 4;
+                let bytes = data.get(at..at + 4).ok_or("STL truncated")?;
+                *value = f64::from(f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+            }
+        }
+        volume += tetra_volume(corner[0], corner[1], corner[2]);
+    }
+    Ok((volume, count))
 }
 
 fn bounding_box(vertices: &[[f64; 3]]) -> Result<[[f64; 3]; 2], String> {
@@ -200,6 +263,19 @@ fn the_real_mono_cut_renders_a_faceted_glb() -> Result<(), String> {
     let vertices = boundary.vertices().len();
     let (mesh, triangles, degenerate) = facet(boundary)?;
     let bbox = bounding_box(boundary.vertices())?;
+    let trace = stage_trace();
+    let stage_times: Vec<serde_json::Value> = trace
+        .iter()
+        .map(|entry| serde_json::to_value(entry).unwrap_or(serde_json::Value::Null))
+        .collect();
+    let volume = faceted_volume(boundary)?;
+    let occ_cut_volume = 608_993_432.697_363_3_f64; // H-3: loop/references/f1_monocoque_cut.json facts.cut.volume (OCC)
+    let (stl_volume_value, stl_triangles) = stl_volume(
+        &root
+            .join("loop")
+            .join("references")
+            .join("f1_monocoque_cut_occ.stl"),
+    )?;
 
     let payload = GlbNodePayload {
         name: "monocoque".to_string(),
@@ -238,6 +314,17 @@ fn the_real_mono_cut_renders_a_faceted_glb() -> Result<(), String> {
         "glb_bytes": glb.len(),
         "realize_seconds": realize_seconds,
         "wall_seconds": wall_seconds,
+        "volume": {
+            "ours_faceted": volume,
+            "occ_cut_exact": occ_cut_volume,
+            "occ_stl_faceted": stl_volume_value,
+            "occ_stl_triangles": stl_triangles,
+            "ours_vs_occ_exact_rel": (volume - occ_cut_volume) / occ_cut_volume,
+            "ours_vs_occ_stl_rel": (volume - stl_volume_value) / stl_volume_value,
+            "occ_stl_vs_exact_rel": (stl_volume_value - occ_cut_volume) / occ_cut_volume,
+            "note": "both meshes are faceted, so compare ours_vs_occ_stl first; occ_stl_vs_exact is the faceting error of a comparable mesh",
+        },
+        "stage_trace": stage_times,
     });
     write_json(&report_path, &document)?;
 
