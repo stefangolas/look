@@ -23,18 +23,18 @@ use truck_geometry::prelude::{
 
 use super::contact::{nary_contact, upgrade_contacts};
 use super::float_cover::{
-    Gm4IdentityAudit, SlitChainObservation, SlitDcelVertex, face_surface, face_trim,
-    gm4_identity_audit, in_trim_polygon, slit_chains, slit_dcel_vertices,
+    face_surface, face_trim, gm4_identity_audit, in_trim_polygon, slit_chains, slit_dcel_vertices,
+    Gm4IdentityAudit, SlitChainObservation, SlitDcelVertex,
 };
-use super::float_march::{MarchStop, march_intersection};
-use super::float_trace::{TraceArc, TraceOutcome, trace_operands};
+use super::float_march::{march_intersection, MarchStop};
+use super::float_trace::{trace_operands, TraceArc, TraceOutcome};
 use super::nary::{
     CarrierClass, CellSegmentSource, FaceRef, LeafBoundary, LeafFace, LeafSolid, PairOutcome,
     RationalNet, RegularLeaf,
 };
 use super::nclassify::{
-    ClassifierCensus, ConflictSite, EdgeKind, FragmentSeedCensus, classify_census,
-    disjoint_enclosures, fragment_components, fragment_graph, leaf_enclosure, nary_conflict_census,
+    classify_census, disjoint_enclosures, fragment_components, fragment_graph, leaf_enclosure,
+    nary_conflict_census, ClassifierCensus, ConflictSite, EdgeKind, FragmentSeedCensus,
 };
 use super::nsplit::nary_split;
 use super::select::Fragments;
@@ -6581,18 +6581,16 @@ fn fragment_row(leaves: &[LeafSolid], fragments: &Fragments, index: usize) -> Va
 }
 
 fn path_steps(steps: &[super::nclassify::ConflictStep]) -> Value {
-    json!(
-        steps
-            .iter()
-            .map(|step| json!({
-                "fragment": step.fragment,
-                "leaf": step.leaf,
-                "face": step.face,
-                "crossed_cell": [step.crossed_cell.0, step.crossed_cell.1],
-                "cell_kind": step.kind,
-            }))
-            .collect::<Vec<Value>>()
-    )
+    json!(steps
+        .iter()
+        .map(|step| json!({
+            "fragment": step.fragment,
+            "leaf": step.leaf,
+            "face": step.face,
+            "crossed_cell": [step.crossed_cell.0, step.crossed_cell.1],
+            "cell_kind": step.kind,
+        }))
+        .collect::<Vec<Value>>())
 }
 
 fn l1_section(

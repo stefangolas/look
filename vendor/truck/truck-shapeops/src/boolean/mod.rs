@@ -334,7 +334,7 @@ pub fn fragment_decision(op: BoolOp, m: MaterialState4) -> FragmentDecision {
 #[cfg(test)]
 mod tests {
     use super::{
-        BoolOp, FragmentDecision, MaterialState4, SideState, State, extract, fragment_decision,
+        extract, fragment_decision, BoolOp, FragmentDecision, MaterialState4, SideState, State,
     };
 
     /// The four general-position fragment classes, each named by its

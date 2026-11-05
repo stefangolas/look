@@ -25,10 +25,10 @@ use super::contact::{nary_contact, upgrade_contacts};
 use super::float_cover::{gm4_identity_audit, slit_chains, slit_dcel_vertices};
 use super::float_trace::trace_operands;
 use super::geomap::{
-    FaceChart, Json, SlitChainCensus, eval_surface, face_chart, gm4_arcs_section, gm4_dcel_section,
-    gm4_faces_section, gm4_fragments_section, gm4_identity_audit_section, gm4_r4_graph,
-    gm4_seeds_section, gm4_shared_edges_section, gm4_symmetry_section, gm4_vertices_section,
-    gm4_witness_section, r4_conflict_site, slit_census, surface_normal, trace_state,
+    eval_surface, face_chart, gm4_arcs_section, gm4_dcel_section, gm4_faces_section,
+    gm4_fragments_section, gm4_identity_audit_section, gm4_r4_graph, gm4_seeds_section,
+    gm4_shared_edges_section, gm4_symmetry_section, gm4_vertices_section, gm4_witness_section,
+    r4_conflict_site, slit_census, surface_normal, trace_state, FaceChart, Json, SlitChainCensus,
 };
 use super::nary::{FacePairContact, LeafSolid, PairOutcome};
 use super::nclassify::{nary_classify, nary_conflict_census};
