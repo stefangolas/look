@@ -8,7 +8,8 @@
 #   %TEMP%/look-verify-baseline-*      leaked base worktrees from interrupted verifies
 #   loop/slots/*/wt/target             the second target workers create inside the worktree
 # Slot targets loop/slots/N/target, except slots passed with --keep-slot (warm builds).
-# --debug: also target/debug (never target/quick, target/release or loop/target-shared).
+# --debug: also target/debug and target/rust-analyzer (never target/quick, target/release or loop/target-shared).
+# Always: every slot's target/*/incremental (kept slots too).
 # Then: git worktree prune.
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -76,6 +77,13 @@ for d in loop/slots/*/target; do
   rm_path "$d"
 done
 [ "$debug" = 1 ] && rm_path target/debug
+# The editor's rust-analyzer builds here (.vscode/settings.json, 2026-11-05).
+[ "$debug" = 1 ] && rm_path target/rust-analyzer
+# A kept slot keeps its warm deps, but not its incremental cache: the quick
+# profile turns incremental on for orchestrator builds in the slot, and that
+# cache reached 6.1 GB on 2026-11-05 (verify and workers run with
+# CARGO_INCREMENTAL=0, so it only speeds up ad-hoc rebuilds).
+for d in loop/slots/*/target/*/incremental; do rm_path "$d"; done
 # Incremental caches in the shared verify target: verify runs with
 # CARGO_INCREMENTAL=0 and workers build into their own slot targets, so these
 # are never read (STATE trap 2026-10-31; 4.7 GB on 2026-11-02).
