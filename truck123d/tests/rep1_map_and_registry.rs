@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use truck_epistemics::realize::{StageOutcome, stage_trace};
+use truck_epistemics::realize::{Stage, StageOutcome, stage_trace};
 use truck123d::realize::{STAGES, realize_tree};
 use truck123d::{BooleanNode, ModeValue, TreeNode};
 
@@ -118,11 +118,14 @@ fn mono_cut() -> TreeNode {
 
 #[test]
 fn the_mono_cut_trace_is_a_prefix_of_the_map() {
+    // Amended 2026-11-05 (orchestrator, EC-1): the cut used to refuse at R4 and
+    // this test required that. Since EC-1 the cut constructs. The property
+    // under test is unchanged: the collapsed stage trace is a prefix of the
+    // map's link order and every stage before the last is ok. A refusal must
+    // still be the last stage with its kind; a construction must have run through R6
+    // (assembly), all ok.
     let tree = mono_cut();
-    let refusal = match realize_tree(&tree) {
-        Ok(_) => panic!("the mono cut must reach its typed refusal"),
-        Err(refusal) => refusal,
-    };
+    let outcome = realize_tree(&tree);
     let trace = stage_trace();
     assert!(!trace.is_empty(), "the mono cut records its stages");
 
@@ -144,17 +147,28 @@ fn the_mono_cut_trace_is_a_prefix_of_the_map() {
         "every stage before the last must be ok: {trace:?}"
     );
     let last = &trace[trace.len() - 1];
-    assert_eq!(last.stage, refusal.stage(), "the last stage is the refusal");
-    assert_eq!(
-        last.outcome,
-        StageOutcome::Refused(refusal.kind()),
-        "the last outcome is the refusal's kind"
-    );
-    let residual = refusal.evidence().residual.as_deref().unwrap_or("");
-    assert!(
-        residual.contains(refusal.stage().id()) || residual.is_empty(),
-        "the refusal residual names its stage: {residual:?}"
-    );
+    match outcome {
+        Err(refusal) => {
+            assert_eq!(last.stage, refusal.stage(), "the last stage is the refusal");
+            assert_eq!(
+                last.outcome,
+                StageOutcome::Refused(refusal.kind()),
+                "the last outcome is the refusal's kind"
+            );
+            let residual = refusal.evidence().residual.as_deref().unwrap_or("");
+            assert!(
+                residual.contains(refusal.stage().id()) || residual.is_empty(),
+                "the refusal residual names its stage: {residual:?}"
+            );
+        }
+        Ok(_) => {
+            assert!(
+                stages.contains(&Stage::R6),
+                "a constructed cut ran through assembly (R6): {stages:?}"
+            );
+            assert_eq!(last.outcome, StageOutcome::Ok, "the last stage is ok");
+        }
+    }
 
     let path = repo_root().join("loop/registry/mono_stage_trace.json");
     if let Some(parent) = path.parent() {
