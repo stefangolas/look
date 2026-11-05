@@ -157,6 +157,10 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    reason = "test assertions: a failed expectation is the test failure"
+)]
 mod tests {
     use super::*;
 
