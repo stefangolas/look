@@ -17,7 +17,7 @@ one is, STOP and say why.
 ```yaml
 id: CORR-1
 class: measurement
-crates: []
+crates: [truck123d]   # measurement-only (python); named so verify can run its gates
 needs: [EC-1, GM-2B]
 links: [R1-leaf, R4-classify]
 target_level: 2
