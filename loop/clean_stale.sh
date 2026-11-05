@@ -2,24 +2,25 @@
 # Remove stale build artifacts from a fixed allowlist of locations, and nothing else.
 # Owner-authorized 2026-11-02 so the orchestrator can free disk without a prompt.
 #
-#   bash loop/clean_stale.sh [--keep-slot N]... [--all-slots] [--debug] [--dry-run]
+#   bash loop/clean_stale.sh [--keep-slot N]... [--all-slots] [--debug] [--incremental] [--dry-run]
 #
 # Always (unless a verify is running):
 #   %TEMP%/look-verify-baseline-*      leaked base worktrees from interrupted verifies
 #   loop/slots/*/wt/target             the second target workers create inside the worktree
 # Slot targets loop/slots/N/target, except slots passed with --keep-slot (warm builds).
 # --debug: also target/debug and target/rust-analyzer (never target/quick, target/release or loop/target-shared).
-# Always: every slot's target/*/incremental (kept slots too).
+# --incremental: also every slot's target/*/incremental (only when no worker is building).
 # Then: git worktree prune.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
-keep=() ; debug=0 ; dry=0 ; all=0
+keep=() ; debug=0 ; dry=0 ; all=0 ; incr=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep-slot) keep+=("$2"); shift 2 ;;
     --all-slots) all=1; shift ;;
     --debug) debug=1; shift ;;
+    --incremental) incr=1; shift ;;
     --dry-run) dry=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -79,11 +80,11 @@ done
 [ "$debug" = 1 ] && rm_path target/debug
 # The editor's rust-analyzer builds here (.vscode/settings.json, 2026-11-05).
 [ "$debug" = 1 ] && rm_path target/rust-analyzer
-# A kept slot keeps its warm deps, but not its incremental cache: the quick
-# profile turns incremental on for orchestrator builds in the slot, and that
-# cache reached 6.1 GB on 2026-11-05 (verify and workers run with
-# CARGO_INCREMENTAL=0, so it only speeds up ad-hoc rebuilds).
-for d in loop/slots/*/target/*/incremental; do rm_path "$d"; done
+# A kept slot's incremental cache only goes on request: a worker may be building
+# there, and deleting it mid-build broke the 2026-11-05 "always" version's premise.
+if [ "$incr" = 1 ]; then
+  for d in loop/slots/*/target/*/incremental; do rm_path "$d"; done
+fi
 # Incremental caches in the shared verify target: verify runs with
 # CARGO_INCREMENTAL=0 and workers build into their own slot targets, so these
 # are never read (STATE trap 2026-10-31; 4.7 GB on 2026-11-02).
