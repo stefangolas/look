@@ -185,13 +185,12 @@ rep = "@rep(entity=Leaf, form=line_row, role=authoritative)"
 item = "realize/leaf/loft.rs::SegmentNet::curve()"
 rep = "@rep(entity=Leaf, form=curve, role=authoritative)"
 
-[[tag]]
-item = "realize/leaf/loft.rs::segment_nets()"
-rep = "@rep(entity=Leaf, form=segment_nets, role=authoritative)"
 
 [[tag]]
 item = "realize/leaf/loft.rs::recorded_spans()"
 rep = "@rep(entity=Leaf, form=recorded_spans, role=authoritative)"
+
+
 
 [[tag]]
 item = "realize/leaf/loft.rs::spline_spans()"

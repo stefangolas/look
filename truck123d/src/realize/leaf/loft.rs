@@ -175,65 +175,9 @@ impl SegmentNet {
     }
 }
 
-/// One authored ring segment's net, aligned with `ring.pts`. The wrap segment
-/// is the authored closing chord for an open ring and the recorded last edge
-/// for a closed one (the same rule [`wrap_geom`] applies to the carrier class).
-///
-/// A recorded spline edge is decomposed into its exact Bezier spans (the
-/// span-wise Bernstein form over the recorded clamped knot vector). A ring
-/// segment is that span whose two recorded sample endpoints it joins; a
-/// reversal is the same span traversed backwards. Inserted/derived points
-/// (which join no consecutive recorded sample pair) stay `Missing`: no net is
-/// re-derived from samples (D9).
-fn segment_nets(
-    edges: &[ProfileEdge],
-    pts: &[P3],
-    geoms: &[EdgeGeom],
-    closed: bool,
-) -> Vec<SegmentNet> {
-    let recorded = recorded_spans(edges);
-    let m = pts.len();
-    let mut out = Vec::with_capacity(m);
-    for i in 0..m {
-        let j = (i + 1) % m;
-        let geom = if j == 0 {
-            if closed {
-                if section_has_line_wrap(edges, pts) {
-                    EdgeGeom::Line
-                } else {
-                    geoms.last().copied().unwrap_or(EdgeGeom::Line)
-                }
-            } else {
-                EdgeGeom::Line
-            }
-        } else {
-            geoms.get(i).copied().unwrap_or(EdgeGeom::Line)
-        };
-        let net = if geom == EdgeGeom::Line {
-            match (pts.get(i).copied(), pts.get(j).copied()) {
-                (Some(a), Some(b)) => SegmentNet::Line([a, b]),
-                _ => SegmentNet::Missing,
-            }
-        } else {
-            match (pts.get(i).copied(), pts.get(j).copied()) {
-                (Some(a), Some(b)) => recorded
-                    .iter()
-                    .find(|(from, to, _)| *from == a && *to == b)
-                    .map(|(_, _, curve)| SegmentNet::Curve(curve.clone()))
-                    .or_else(|| {
-                        recorded
-                            .iter()
-                            .find(|(from, to, _)| *from == b && *to == a)
-                            .map(|(_, _, curve)| SegmentNet::Curve(curve.reversed()))
-                    })
-                    .unwrap_or(SegmentNet::Missing),
-                _ => SegmentNet::Missing,
-            }
-        };
-        out.push(net);
-    }
-    out
-}
+#[path = "loft_nets.rs"]
+mod nets;
+use nets::segment_nets;
 
 /// The exact Bezier spans of every recorded spline edge, as directed
 /// `(from, to, span)` rows in the recording's traversal order.
@@ -520,10 +464,10 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
                 &format!("loft station {idx} has a non-finite point"),
             ));
         }
-        let segments = segment_nets(section, &ring.pts, &ring.geoms, ring.closed);
+        let (segments, geoms) = segment_nets(section, &ring.pts, &ring.geoms, ring.closed);
         rings.push(Ring {
             pts: ring.pts,
-            geoms: ring.geoms,
+            geoms,
             segments,
             closed: ring.closed,
             reversed: false,
@@ -763,14 +707,18 @@ fn reconciled_rings(
             .rings
             .iter()
             .enumerate()
-            .map(|(station, ring): (usize, &ReconciledRing)| Ring {
-                pts: ring.pts.clone(),
-                geoms: ring.geoms.clone(),
-                segments: segment_nets(&sections[station], &ring.pts, &ring.geoms, ring.closed),
-                closed: ring.closed,
-                reversed: false,
-                run_reversals: ring.run_reversals.clone(),
-                candidates: ring.candidates.clone(),
+            .map(|(station, ring): (usize, &ReconciledRing)| {
+                let (segments, geoms) =
+                    segment_nets(&sections[station], &ring.pts, &ring.geoms, ring.closed);
+                Ring {
+                    pts: ring.pts.clone(),
+                    geoms,
+                    segments,
+                    closed: ring.closed,
+                    reversed: false,
+                    run_reversals: ring.run_reversals.clone(),
+                    candidates: ring.candidates.clone(),
+                }
             })
             .collect();
         (rings, Some(reconciled))
@@ -1506,6 +1454,42 @@ mod tests {
         let built = build(&spec).expect("an open sheet is closed by its authored chord");
         assert!(built.k.validate().is_ok());
         assert_eq!(built.chi, 2);
+    }
+
+    #[test]
+    fn an_inserted_point_without_a_recorded_parameter_stays_missing() {
+        // D9 negative control: a point that joins no consecutive recorded
+        // sample pair is derived, not authored. Its parameter exists only as
+        // coordinates, so the two segments that touch it stay `Missing`; the
+        // authored closing chord is still the exact straight edge.
+        let a = [0.0, 0.0, 0.0];
+        let b = [2.0, 0.0, 0.0];
+        let derived = [1.0, 0.0, 0.0];
+
+        let line = vec![ProfileEdge::Line { a, b }];
+        let (nets, carriers) = segment_nets(&line, &[a, derived, b], &[EdgeGeom::Line; 3], false);
+        assert!(matches!(nets[0], SegmentNet::Missing));
+        assert!(matches!(nets[1], SegmentNet::Missing));
+        assert!(matches!(nets[2], SegmentNet::Line(_)), "authored chord");
+        assert_eq!(carriers[0], EdgeGeom::Line);
+        assert_eq!(carriers[2], EdgeGeom::Line);
+
+        let net = crate::bd_bridge::SplineNet {
+            degree: 1,
+            control_points: vec![a, b],
+            weights: vec![1.0, 1.0],
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            knot_multiplicities: Vec::new(),
+        };
+        let spline = vec![ProfileEdge::Spline {
+            points: vec![a, b],
+            net: Some(net),
+        }];
+        let (nets, _) = segment_nets(&spline, &[a, derived, b], &[EdgeGeom::Spline; 3], false);
+        assert!(
+            matches!(nets[0], SegmentNet::Missing) && matches!(nets[1], SegmentNet::Missing),
+            "a derived point inside a recorded spline span is never re-parameterized"
+        );
     }
 
     fn fixture_part(name: &str) -> PartSpec {

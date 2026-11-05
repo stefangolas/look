@@ -1001,9 +1001,6 @@
       "seam_analytic_box_leaf": [
         "realize/leaf/mod.rs::seam_analytic_box_leaf()"
       ],
-      "segment_nets": [
-        "realize/leaf/loft.rs::segment_nets()"
-      ],
       "signed_area": [
         "realize/leaf/prism.rs::signed_area()"
       ],
@@ -1909,10 +1906,6 @@
     }
   },
   "failopen": [
-    {
-      "file": "truck123d/src/realize/leaf/loft.rs",
-      "line": 229
-    },
     {
       "file": "truck123d/src/realize/leaf/mod.rs",
       "line": 268
@@ -3122,12 +3115,6 @@
       "path": "realize/leaf/loft.rs::SegmentNet::reversed()",
       "tag": null,
       "type": "Self"
-    },
-    {
-      "geometric": true,
-      "path": "realize/leaf/loft.rs::segment_nets()",
-      "tag": "@rep(entity=Leaf, form=segment_nets, role=authoritative)",
-      "type": "Vec < SegmentNet >"
     },
     {
       "geometric": true,
