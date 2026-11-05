@@ -214,8 +214,8 @@ fn the_13_mixed_bodies_build_with_exact_nets_and_the_controls_are_unchanged() {
         // L4 exactness: the band net reproduces the authored loop corners.
         let deviation = net_corner_deviation(&leaf);
         assert!(
-            deviation <= 1.0e-12,
-            "{name}: net corner deviation {deviation:e} exceeds 1e-12"
+            deviation <= 1.0e-12, // H-3: exactness bound (L4)
+            "{name}: net corner deviation {deviation:e} exceeds 1e-12"  // H-3: exactness bound (L4)
         );
 
         stage0.push(format!(
@@ -326,8 +326,8 @@ fn the_track_rod_group_leaves_no_missing_net() {
         assert_eq!(census(&again), census(&leaf), "{label}: census is stable");
         let deviation = net_corner_deviation(&leaf);
         assert!(
-            deviation <= 1.0e-12,
-            "{label}: net corner deviation {deviation:e} exceeds 1e-12"
+            deviation <= 1.0e-12, // H-3: exactness bound (L4)
+            "{label}: net corner deviation {deviation:e} exceeds 1e-12"  // H-3: exactness bound (L4)
         );
         eprintln!(
             "G6 track {label}: spline_faces={spline} with_net={with_net} missing={missing} \
