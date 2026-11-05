@@ -79,10 +79,10 @@ House rules:
 
 ## Formal model
 
-- **H1:** with the variable unset, no production code path runs V6.
-- **H2:** with it set, behaviour is identical to before, and V6 runs once per
+- **H1 (measured at L1: the `v6_runs()` counter):** with the variable unset, no production code path runs V6.
+- **H2 (measured at L1: `v6_runs()` and the existing V6 unit test):** with it set, behaviour is identical to before, and V6 runs once per
   door call, not twice.
-- **H3:** the monocoque's `realize_tree` time drops to about the stage total.
+- **H3 (measured at L2: the monocoque's `realize_tree` wall seconds):** the monocoque's `realize_tree` time drops to about the stage total.
 
 ## Pre-registered outcome table
 
