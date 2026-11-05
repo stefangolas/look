@@ -1,6 +1,6 @@
 # WORK PACKET EC-1 — a seed owns its uv: identity-keyed, role-aware arc endpoints (the slit fix)
 
-Status: **READY** (EC-0 done 2026-11-04, `loop/results/EC-0.json`; theory and
+Status: **MERGED** 8cef5a65 (2026-11-05). The monocoque cut constructs. See the ledger row and loop/results/EC-1.json.
 derivation in `loop/audits/2026-11-04_slit_causal_report.md`, read §§2–7
 first). Owner: "keep it going too with EC-1".
 
