@@ -1,0 +1,140 @@
+{
+  "schema": "geomap-rows/1",
+  "note": "GM-2B: every recorded fixture row. `tree` is a fixture path (relative to the repository root) or a {mode,a,b} Boolean of fixture paths. A null tree records an absent fixture; the harness reports it and continues.",
+  "rows": [
+    {
+      "row": "f1/monocoque",
+      "tree": {
+        "mode": "subtract",
+        "a": "corpus/ttc/trees/f1/fixtures/mono_skin.json",
+        "b": "corpus/ttc/trees/f1/fixtures/mono_cavity.json"
+      }
+    },
+    {
+      "row": "f1/mono_downstream/blister",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/blister.json"
+    },
+    {
+      "row": "f1/mono_downstream/headrest_shoulder",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/headrest_shoulder.json"
+    },
+    {
+      "row": "f1/mono_downstream/headrest_shoulder_mirror",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/headrest_shoulder_mirror.json"
+    },
+    {
+      "row": "f1/mono_downstream/hoop",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/hoop.json"
+    },
+    {
+      "row": "f1/mono_downstream/hoop_stay",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/hoop_stay.json"
+    },
+    {
+      "row": "f1/mono_downstream/hoop_stay_mirror",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/hoop_stay_mirror.json"
+    },
+    {
+      "row": "f1/mono_downstream/rack",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/rack.json"
+    },
+    {
+      "row": "f1/mono_downstream/rack_mirror",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/rack_mirror.json"
+    },
+    {
+      "row": "f1/mono_downstream/rim_bead",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/rim_bead.json"
+    },
+    {
+      "row": "f1/mono_downstream/wb_lower_aft",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/wb_lower_aft.json"
+    },
+    {
+      "row": "f1/mono_downstream/wb_lower_aft_mirror",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/wb_lower_aft_mirror.json"
+    },
+    {
+      "row": "f1/mono_downstream/wb_lower_fwd",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/wb_lower_fwd.json"
+    },
+    {
+      "row": "f1/mono_downstream/wb_lower_fwd_mirror",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/wb_lower_fwd_mirror.json"
+    },
+    {
+      "row": "f1/mono_downstream/wb_upper_aft",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/wb_upper_aft.json"
+    },
+    {
+      "row": "f1/mono_downstream/wb_upper_aft_mirror",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/wb_upper_aft_mirror.json"
+    },
+    {
+      "row": "f1/mono_downstream/wb_upper_fwd",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/wb_upper_fwd.json"
+    },
+    {
+      "row": "f1/mono_downstream/wb_upper_fwd_mirror",
+      "tree": "corpus/ttc/trees/f1/fixtures/mono_downstream/wb_upper_fwd_mirror.json"
+    },
+    {
+      "row": "f1/grown/blister_skin",
+      "tree": {
+        "mode": "union",
+        "a": "corpus/ttc/trees/f1/fixtures/mono_skin.json",
+        "b": "corpus/ttc/trees/f1/fixtures/mono_downstream/blister.json"
+      }
+    },
+    {
+      "row": "f1/grown/rim_bead_skin",
+      "tree": {
+        "mode": "union",
+        "a": "corpus/ttc/trees/f1/fixtures/mono_skin.json",
+        "b": "corpus/ttc/trees/f1/fixtures/mono_downstream/rim_bead.json"
+      }
+    },
+    {
+      "row": "f1/grown/headrest_shoulder_skin",
+      "tree": {
+        "mode": "union",
+        "a": "corpus/ttc/trees/f1/fixtures/mono_skin.json",
+        "b": "corpus/ttc/trees/f1/fixtures/mono_downstream/headrest_shoulder.json"
+      }
+    },
+    {
+      "row": "f1/grown/headrest_shoulder_mirror_skin",
+      "tree": {
+        "mode": "union",
+        "a": "corpus/ttc/trees/f1/fixtures/mono_skin.json",
+        "b": "corpus/ttc/trees/f1/fixtures/mono_downstream/headrest_shoulder_mirror.json"
+      }
+    },
+    {
+      "row": "f1/engine_cover_core",
+      "tree": "corpus/ttc/trees/f1/fixtures/engine_cover_core.json"
+    },
+    {
+      "row": "f1/engine_cover_sheets",
+      "tree": "corpus/ttc/trees/f1/fixtures/engine_cover_sheets.json"
+    },
+    {
+      "row": "f1/engine_cover_sill_trimmed",
+      "tree": "corpus/ttc/trees/f1/fixtures/engine_cover_sill_trimmed.json"
+    },
+    {
+      "row": "f1/track_rod_left",
+      "tree": "corpus/ttc/trees/f1/fixtures/track_rod_left.json"
+    },
+    {
+      "row": "f1/loft_cut_pair",
+      "tree": "corpus/ttc/trees/f1/fixtures/loft_cut_pair.json"
+    },
+    {
+      "row": "hypercar/body",
+      "tree": null,
+      "status": "fixture_missing",
+      "note": "No recorded hypercar/body tree fixture exists under corpus/ttc/trees; producing one is authoring work outside this packet's write set, so the row is reported unmeasured."
+    }
+  ]
+}

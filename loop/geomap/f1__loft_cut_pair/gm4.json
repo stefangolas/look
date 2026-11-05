@@ -1,0 +1,91 @@
+{
+ "M1": {
+  "contingency": {
+   "Q-OUT": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q0": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q1": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q2": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q3": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q4": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   }
+  },
+  "ends": [],
+  "note": "FloatDecided diagnostics; Q1..Q4, Q0, Q-OUT per the packet table",
+  "population": 0,
+  "rule": null,
+  "slit_ends": 0
+ },
+ "M4": {
+  "bit": 0,
+  "candidate_edges": [],
+  "cycle": [],
+  "note": "FloatDecided diagnostics; parity union-find over fragment_graph",
+  "witness": "none"
+ },
+ "M6": {
+  "bins": [
+   "T-GRAZE",
+   "T-DEG",
+   "T-SLIVER",
+   "T-CROSS",
+   "T-OUT"
+  ],
+  "contingency": {
+   "T-CROSS": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "T-DEG": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "T-GRAZE": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "T-OUT": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "T-SLIVER": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   }
+  },
+  "ends": [],
+  "note": "FloatDecided diagnostics; H-27 is measured, not certified",
+  "population": 0,
+  "rule": null,
+  "schema": "gm4/2",
+  "slit_ends": 0,
+  "turning_points": []
+ }
+}

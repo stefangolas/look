@@ -138,7 +138,7 @@ impl Json {
         }
     }
 
-    fn as_f64(&self) -> Option<f64> {
+    pub(crate) fn as_f64(&self) -> Option<f64> {
         match self {
             Json::Float(value) => Some(*value),
             Json::Int(value) => Some(*value as f64),
@@ -423,7 +423,10 @@ fn formula() -> Value {
 // R2 state replication (the float-cover upgrade's crossed-face map).
 // ---------------------------------------------------------------------------
 
-fn trace_state(leaves: &[LeafSolid], pairs: &[super::nary::FacePairContact]) -> Vec<Vec<u8>> {
+pub(crate) fn trace_state(
+    leaves: &[LeafSolid],
+    pairs: &[super::nary::FacePairContact],
+) -> Vec<Vec<u8>> {
     let mut state: Vec<Vec<u8>> = leaves
         .iter()
         .map(|leaf| vec![0u8; leaf.boundary().faces().len()])
@@ -2748,14 +2751,14 @@ fn ray_hits_triangle(origin: Point, direction: Point, a: Point, b: Point, c: Poi
 // Small geometry helpers.
 // ---------------------------------------------------------------------------
 
-fn surface_of(leaves: &[LeafSolid], key: (usize, u32)) -> Option<NurbsSurface<Vector4>> {
+pub(crate) fn surface_of(leaves: &[LeafSolid], key: (usize, u32)) -> Option<NurbsSurface<Vector4>> {
     let leaf = leaves.get(key.0)?;
     face_surface(leaf, FaceRef::new(key.0, key.1))
         .ok()
         .map(|surface| surface.surface)
 }
 
-fn eval_surface(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<Point> {
+pub(crate) fn eval_surface(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<Point> {
     if !uv[0].is_finite() || !uv[1].is_finite() {
         return None;
     }
@@ -2764,7 +2767,7 @@ fn eval_surface(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<Point> 
         .then_some([point.x, point.y, point.z])
 }
 
-fn surface_normal(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<Vector3> {
+pub(crate) fn surface_normal(surface: &NurbsSurface<Vector4>, uv: [f64; 2]) -> Option<Vector3> {
     if !uv[0].is_finite() || !uv[1].is_finite() {
         return None;
     }
@@ -3717,21 +3720,21 @@ fn surface_corner_targets(
     Some(out)
 }
 
-struct FaceChart {
-    leaf: usize,
-    face: u32,
-    loop_uv: Vec<[f64; 2]>,
-    loop_vertices: Vec<usize>,
-    loop_points: Vec<Point>,
-    surface_corners: Vec<[f64; 2]>,
-    surface: NurbsSurface<Vector4>,
-    chart_relation: String,
-    chart_residual: f64,
-    chart_ambiguous: bool,
-    chart_scores: Vec<(String, f64)>,
+pub(crate) struct FaceChart {
+    pub(crate) leaf: usize,
+    pub(crate) face: u32,
+    pub(crate) loop_uv: Vec<[f64; 2]>,
+    pub(crate) loop_vertices: Vec<usize>,
+    pub(crate) loop_points: Vec<Point>,
+    pub(crate) surface_corners: Vec<[f64; 2]>,
+    pub(crate) surface: NurbsSurface<Vector4>,
+    pub(crate) chart_relation: String,
+    pub(crate) chart_residual: f64,
+    pub(crate) chart_ambiguous: bool,
+    pub(crate) chart_scores: Vec<(String, f64)>,
 }
 
-fn face_chart(leaves: &[LeafSolid], key: (usize, u32)) -> Option<FaceChart> {
+pub(crate) fn face_chart(leaves: &[LeafSolid], key: (usize, u32)) -> Option<FaceChart> {
     let leaf = leaves.get(key.0)?;
     let face = leaf.boundary().faces().get(key.1 as usize)?;
     let loop_uv = face_uv(leaf.boundary(), face)?;
@@ -4840,7 +4843,7 @@ fn carrier_text(carrier: CarrierClass) -> &'static str {
     }
 }
 
-fn gm4_faces_section(leaves: &[LeafSolid], crossed: &[(usize, u32)]) -> Vec<Json> {
+pub(crate) fn gm4_faces_section(leaves: &[LeafSolid], crossed: &[(usize, u32)]) -> Vec<Json> {
     let mut keys: BTreeSet<(usize, u32)> = crossed.iter().copied().collect();
     for leaf in 0..leaves.len() {
         if let Some(solid) = leaves.get(leaf) {
@@ -5012,7 +5015,7 @@ fn gm4_faces_section(leaves: &[LeafSolid], crossed: &[(usize, u32)]) -> Vec<Json
     out
 }
 
-fn gm4_vertices_section(leaves: &[LeafSolid]) -> Vec<Json> {
+pub(crate) fn gm4_vertices_section(leaves: &[LeafSolid]) -> Vec<Json> {
     let mut out = Vec::new();
     for (leaf_index, leaf_solid) in leaves.iter().enumerate() {
         let boundary = leaf_solid.boundary();
@@ -5078,7 +5081,7 @@ fn gm4_vertices_section(leaves: &[LeafSolid]) -> Vec<Json> {
     out
 }
 
-fn gm4_shared_edges_section(leaves: &[LeafSolid]) -> Vec<Json> {
+pub(crate) fn gm4_shared_edges_section(leaves: &[LeafSolid]) -> Vec<Json> {
     let mut out = Vec::new();
     for (leaf_index, leaf_solid) in leaves.iter().enumerate() {
         let boundary = leaf_solid.boundary();
@@ -5567,7 +5570,7 @@ fn gm4_seed_face_measure(
     })
 }
 
-fn gm4_seeds_section(
+pub(crate) fn gm4_seeds_section(
     leaves: &[LeafSolid],
     trace: &TraceOutcome,
     rows: &[SlitChainCensus],
@@ -5747,7 +5750,7 @@ fn nearest_chord_point(point: Point, a: Point, b: Point) -> (Point, f64) {
     (nearest, distance(point, nearest))
 }
 
-fn gm4_arcs_section(
+pub(crate) fn gm4_arcs_section(
     leaves: &[LeafSolid],
     trace: &TraceOutcome,
     rows: &[SlitChainCensus],
@@ -5871,7 +5874,7 @@ fn gm4_arcs_section(
     out
 }
 
-fn gm4_dcel_section(
+pub(crate) fn gm4_dcel_section(
     leaves: &[LeafSolid],
     dcel: &[SlitDcelVertex],
     fragments: &Fragments,
@@ -6023,7 +6026,7 @@ fn stl_contains(point: Point, triangles: &[[Point; 3]]) -> Option<bool> {
     Some(hits % 2 == 1)
 }
 
-fn gm4_fragments_section(
+pub(crate) fn gm4_fragments_section(
     leaves: &[LeafSolid],
     fragments: &Fragments,
     census: &super::nclassify::ConflictCensus,
@@ -6101,7 +6104,7 @@ fn gm4_fragments_section(
     out
 }
 
-fn gm4_symmetry_section(leaves: &[LeafSolid], rows: &[SlitChainCensus]) -> Json {
+pub(crate) fn gm4_symmetry_section(leaves: &[LeafSolid], rows: &[SlitChainCensus]) -> Json {
     let mut faces: Vec<(usize, u32)> = rows.iter().map(|row| (row.leaf, row.face)).collect();
     faces.sort_unstable();
     faces.dedup();
@@ -6194,7 +6197,7 @@ fn gm4_symmetry_section(leaves: &[LeafSolid], rows: &[SlitChainCensus]) -> Json 
     })
 }
 
-fn gm4_identity_audit_section(
+pub(crate) fn gm4_identity_audit_section(
     audit: &Gm4IdentityAudit,
     graph: &Gm4R4Graph,
     fragments: &Fragments,
@@ -6339,7 +6342,7 @@ fn gm4_identity_audit_section(
 }
 
 /// WIT-1: the deterministic runtime-witness snapshot embedded in the GM-4 dump.
-fn gm4_witness_section() -> Json {
+pub(crate) fn gm4_witness_section() -> Json {
     let snapshot = super::witness::snapshot();
     let events: Vec<Json> = snapshot
         .events
@@ -6369,6 +6372,11 @@ fn gm4_witness_section() -> Json {
         "events": events,
         "margins": margins,
     })
+}
+
+/// GM-2B: the row-generic layered dump (see [`super::geomap_rows`]).
+pub fn gm2_row_dump(leaves: &[LeafSolid], raw_leaves: &[LeafSolid]) -> String {
+    super::geomap_rows::row_dump(leaves, raw_leaves)
 }
 
 /// GM-4: the read-only cover dump for one realization row.

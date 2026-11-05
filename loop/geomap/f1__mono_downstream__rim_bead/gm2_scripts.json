@@ -1,0 +1,16 @@
+{
+ "row": "f1/mono_downstream/rim_bead",
+ "scripts": {
+  "m1_slit_discriminator": {
+   "ran": false,
+   "error": "TypeError: 'NoneType' object is not subscriptable"
+  },
+  "m4_conflict_witness": {
+   "ran": true
+  },
+  "m6_transversality": {
+   "ran": false,
+   "error": "TypeError: 'NoneType' object is not subscriptable"
+  }
+ }
+}

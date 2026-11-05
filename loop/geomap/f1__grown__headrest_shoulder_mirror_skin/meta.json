@@ -1,0 +1,35 @@
+{
+ "schema": "geomap-1",
+ "dump_schema": "gm4/2",
+ "packet": "GM-2B",
+ "row": "f1/grown/headrest_shoulder_mirror_skin",
+ "command": "cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture",
+ "tau_in": 0.1,
+ "units": "model",
+ "layer_status": {
+  "contact": {
+   "reached": true
+  },
+  "handoff": {
+   "cause": "ClassificationParity (Inconclusive) <- excluded leaf=0 faces=2145:carrier-refused,2146:carrier-refused,2147:carrier-refused,2148:carrier-refused,2149:carrier-refused <- excluded leaf=1 faces=0:carrier-refused,12:carrier-refused,196:carrier-refused,197:carrier-refused,198:carrier-refused,199:carrier-refused,200:carrier-refused,201:carrier-refused,202:carrier-refused,203:carrier-refused,204:carrier-refused,205:carrier-refused,206:carrier-refused,207:carrier-refused <- exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=19 <- cover_tier=incomplete",
+   "reached": false,
+   "stage": "R3"
+  },
+  "input": {
+   "reached": true
+  },
+  "split": {
+   "cause": "ClassificationParity (Inconclusive) <- excluded leaf=0 faces=2145:carrier-refused,2146:carrier-refused,2147:carrier-refused,2148:carrier-refused,2149:carrier-refused <- excluded leaf=1 faces=0:carrier-refused,12:carrier-refused,196:carrier-refused,197:carrier-refused,198:carrier-refused,199:carrier-refused,200:carrier-refused,201:carrier-refused,202:carrier-refused,203:carrier-refused,204:carrier-refused,205:carrier-refused,206:carrier-refused,207:carrier-refused <- exclusion_counts trace-crossed=0 singular=0 coincident=0 disconnected=0 carrier-refused=19 <- cover_tier=incomplete",
+   "reached": false,
+   "stage": "R3"
+  }
+ },
+ "layers": {
+  "input": true,
+  "contact": true,
+  "split": false,
+  "handoff": false
+ },
+ "reference": null,
+ "population_note": "full per-entity tables from the layered gm4/2 dump; witness.csv carries WIT-1 events and margins"
+}

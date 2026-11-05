@@ -1,0 +1,3 @@
+leaf,signature,faces_count,edges_count,vertices_count,euler,closed_ok
+0,digest=6829715483179526249,176,334,160,2,1
+1,digest=6835014308906121837,96,174,80,2,1

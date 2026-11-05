@@ -1,0 +1,1332 @@
+{
+ "schema": "gm2b-result/1",
+ "packet": "GM-2B",
+ "title": "one geometry-map tool for every row: layered, stage-independent, geomap-1 tables, one command",
+ "branch": "packet/GM-2B",
+ "date": "2026-11-05",
+ "status": "partial: 26/27 recorded rows dumped and tabulated; engine_cover_sheets hit the hard R2 budget; hypercar/body has no fixture",
+ "budget": {
+  "hard_stop": "3 h of packet compute; exceeded while measuring engine_cover_core (about 99 min for its two fresh runs) and engine_cover_sheets (R2 did not terminate)",
+  "cost_model_target": "under 10 min for all rows at the quick profile",
+  "measured": "monocoque two fresh runs about 4 min; engine_cover_core about 99 min for two runs; every other dumped row under 1 min except grown blister_skin about 5 min",
+  "rows_dumped": 26,
+  "rows_expected": 27,
+  "unmeasured": [
+   "f1/engine_cover_sheets (R2 did not return)",
+   "hypercar/body (no fixture)"
+  ]
+ },
+ "one_command": {
+  "dump_and_tables": "cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture",
+  "selector": "GEOMAP_ROWS=<row,...>",
+  "reuse": "existing cache dumps are reused unless GM2B_REUSE=0; GM2B_ROW_TIMEOUT_SECS bounds each fresh child (default 1800)",
+  "tables_only": "python loop/geomap/gm2_tables.py --all",
+  "gm4_scripts_per_row": "python loop/geomap/gm2_run_gm4.py --row <row>"
+ },
+ "layers": {
+  "input": "R0+R1 only: leaves, faces, vertices, shared edges, tree, P9 scale. Never calls R2+.",
+  "contact": "R2: per-pair outcome records (certified / refused / float_decided), cause, min_gap, normal_angle_deg, near_miss, cause histogram, seeds, arcs, P9 near-miss gap histogram.",
+  "split": "R3: fragments, DCEL, slit rows, symmetry.",
+  "handoff": "R4 attempted: R4 graph, identity audit, nary_classify verdict."
+ },
+ "rows": [
+  {
+   "row": "f1/monocoque",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": true,
+    "handoff": true
+   },
+   "counts": {
+    "faces": 4008,
+    "edges": 7910,
+    "pairs": 192,
+    "fragments": 4166,
+    "witness_rows": 2
+   },
+   "max_proxy_deviation": {
+    "value": 7.506159457417624,
+    "tan": 75.06159457417624
+   },
+   "min_pair_gap_tau": 10.066925173371217,
+   "pair_signatures": {
+    "float_decided": 38,
+    "transversal": 154
+   },
+   "pair_causes": {
+    "R2-contact: no transverse contact could be certified within the search budget": 34,
+    "R2-contact: R2-contact": 4
+   },
+   "max_shared_edge_side_gap": {
+    "value": 126.07944051137342,
+    "tan": 1260.7944051137342
+   },
+   "witness_events": 1232,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=7.50616 (75.1 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/blister",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": true,
+    "handoff": true
+   },
+   "counts": {
+    "faces": 332,
+    "edges": 638,
+    "pairs": 0,
+    "fragments": 332,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 1.2410722746777527,
+    "tan": 12.410722746777527
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 45.498806151361734,
+    "tan": 454.9880615136173
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=1.24107 (12.4 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/headrest_shoulder",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": true,
+    "handoff": true
+   },
+   "counts": {
+    "faces": 248,
+    "edges": 470,
+    "pairs": 0,
+    "fragments": 248,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.801512004667219,
+    "tan": 8.01512004667219
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 36.32697490372223,
+    "tan": 363.2697490372223
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.801512 (8.02 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/headrest_shoulder_mirror",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": true,
+    "handoff": true
+   },
+   "counts": {
+    "faces": 248,
+    "edges": 470,
+    "pairs": 0,
+    "fragments": 248,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.801512004667219,
+    "tan": 8.01512004667219
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 36.32697490372223,
+    "tan": 363.2697490372223
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.801512 (8.02 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/hoop",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 1074,
+    "edges": 2040,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.24250490664001184,
+    "tan": 2.4250490664001183
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 52.29952161030563,
+    "tan": 522.9952161030562
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.242505 (2.43 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/hoop_stay",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.11672700001083691,
+    "tan": 1.1672700001083691
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 25.402785716146624,
+    "tan": 254.02785716146624
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.116727 (1.17 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/hoop_stay_mirror",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.11672700001083691,
+    "tan": 1.1672700001083691
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 25.402785716146624,
+    "tan": 254.02785716146624
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.116727 (1.17 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/rack",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.24279416229584505,
+    "tan": 2.4279416229584503
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 52.30762565371514,
+    "tan": 523.0762565371514
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.242794 (2.43 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/rack_mirror",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.24279416229584505,
+    "tan": 2.4279416229584503
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 52.30762565371514,
+    "tan": 523.0762565371514
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.242794 (2.43 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/rim_bead",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": true,
+    "handoff": true
+   },
+   "counts": {
+    "faces": 1228,
+    "edges": 2430,
+    "pairs": 0,
+    "fragments": 1228,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.13048168550546968,
+    "tan": 1.3048168550546968
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 4.041905491225692,
+    "tan": 40.41905491225692
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.130482 (1.3 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/wb_lower_aft",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.18206378904337175,
+    "tan": 1.8206378904337175
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 39.34916472655047,
+    "tan": 393.4916472655047
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.182064 (1.82 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/wb_lower_aft_mirror",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.18206378904337175,
+    "tan": 1.8206378904337175
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 39.34916472655047,
+    "tan": 393.4916472655047
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.182064 (1.82 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/wb_lower_fwd",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.18206378904343012,
+    "tan": 1.8206378904343012
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 39.34916472655047,
+    "tan": 393.4916472655047
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.182064 (1.82 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/wb_lower_fwd_mirror",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.18206378904343012,
+    "tan": 1.8206378904343012
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 39.34916472655047,
+    "tan": 393.4916472655047
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.182064 (1.82 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/wb_upper_aft",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.15652703515257907,
+    "tan": 1.5652703515257906
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 33.882264264720156,
+    "tan": 338.8226426472015
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.156527 (1.57 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/wb_upper_aft_mirror",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.15652703515257907,
+    "tan": 1.5652703515257906
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 33.882264264720156,
+    "tan": 338.8226426472015
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.156527 (1.57 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/wb_upper_fwd",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.15652703515257907,
+    "tan": 1.5652703515257906
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 33.882264264720156,
+    "tan": 338.8226426472015
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.156527 (1.57 tau_in)"
+  },
+  {
+   "row": "f1/mono_downstream/wb_upper_fwd_mirror",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 235,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.15652703515257907,
+    "tan": 1.5652703515257906
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 33.882264264720156,
+    "tan": 338.8226426472015
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.156527 (1.57 tau_in)"
+  },
+  {
+   "row": "f1/grown/blister_skin",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": true,
+    "handoff": true
+   },
+   "counts": {
+    "faces": 3252,
+    "edges": 6412,
+    "pairs": 394,
+    "fragments": 3326,
+    "witness_rows": 2
+   },
+   "max_proxy_deviation": {
+    "value": 1.868826876803163,
+    "tan": 18.68826876803163
+   },
+   "min_pair_gap_tau": 29.33028140298144,
+   "pair_signatures": {
+    "float_decided": 330,
+    "transversal": 64
+   },
+   "pair_causes": {
+    "R2-contact: no transverse contact could be certified within the search budget": 309,
+    "R2-contact: R2-contact": 21
+   },
+   "max_shared_edge_side_gap": {
+    "value": 126.07944051137342,
+    "tan": 1260.7944051137342
+   },
+   "witness_events": 560,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=1.86883 (18.7 tau_in)"
+  },
+  {
+   "row": "f1/grown/rim_bead_skin",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 4148,
+    "edges": 8204,
+    "pairs": 662,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 1.868826876803163,
+    "tan": 18.68826876803163
+   },
+   "min_pair_gap_tau": 5.153176175350874,
+   "pair_signatures": {
+    "float_decided": 632,
+    "transversal": 30
+   },
+   "pair_causes": {
+    "R2-contact: no transverse contact could be certified within the search budget": 628,
+    "R2-contact: R2-contact": 4
+   },
+   "max_shared_edge_side_gap": {
+    "value": 126.07944051137342,
+    "tan": 1260.7944051137342
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=1.86883 (18.7 tau_in)"
+  },
+  {
+   "row": "f1/grown/headrest_shoulder_skin",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 3168,
+    "edges": 6244,
+    "pairs": 312,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 1.868826876803163,
+    "tan": 18.68826876803163
+   },
+   "min_pair_gap_tau": 17.000017528625577,
+   "pair_signatures": {
+    "transversal": 65,
+    "float_decided": 247
+   },
+   "pair_causes": {
+    "R2-contact: no transverse contact could be certified within the search budget": 231,
+    "R2-contact: R2-contact": 16
+   },
+   "max_shared_edge_side_gap": {
+    "value": 126.07944051137342,
+    "tan": 1260.7944051137342
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=1.86883 (18.7 tau_in)"
+  },
+  {
+   "row": "f1/grown/headrest_shoulder_mirror_skin",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 3168,
+    "edges": 6244,
+    "pairs": 312,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 1.868826876803163,
+    "tan": 18.68826876803163
+   },
+   "min_pair_gap_tau": 17.00001752862571,
+   "pair_signatures": {
+    "transversal": 65,
+    "float_decided": 247
+   },
+   "pair_causes": {
+    "R2-contact: no transverse contact could be certified within the search budget": 231,
+    "R2-contact: R2-contact": 16
+   },
+   "max_shared_edge_side_gap": {
+    "value": 126.07944051137342,
+    "tan": 1260.7944051137342
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=1.86883 (18.7 tau_in)"
+  },
+  {
+   "row": "f1/engine_cover_core",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 5863,
+    "edges": 10994,
+    "pairs": 25245,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 3.759339422899249,
+    "tan": 37.59339422899249
+   },
+   "min_pair_gap_tau": 6.648019001800228,
+   "pair_signatures": {
+    "float_decided": 23436,
+    "disjoint": 115,
+    "transversal": 1694
+   },
+   "pair_causes": {
+    "R2-contact: no transverse contact could be certified within the search budget": 21325,
+    "R2-contact: R2-contact": 2084,
+    "R2-contact: the certified enclosure proves no transverse contact": 115
+   },
+   "max_shared_edge_side_gap": {
+    "value": 500.85854702917464,
+    "tan": 5008.585470291746
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=3.75934 (37.6 tau_in)"
+  },
+  {
+   "row": "f1/engine_cover_sheets",
+   "status": "timed_out",
+   "layers": {
+    "input": true,
+    "contact": null,
+    "split": null,
+    "handoff": null
+   },
+   "largest_defect": "R2-contact did not return within the 3 h packet budget (phase logs stop at contact begin; a 40 min standalone child was also killed); no shortcut taken, no dump written."
+  },
+  {
+   "row": "f1/engine_cover_sill_trimmed",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": true,
+    "handoff": true
+   },
+   "counts": {
+    "faces": 143,
+    "edges": 92,
+    "pairs": 0,
+    "fragments": 143,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 8.526426788718872e-14,
+    "tan": 8.526426788718872e-13
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 500.85854702917464,
+    "tan": 5008.585470291746
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=8.52643e-14 (8.53e-13 tau_in)"
+  },
+  {
+   "row": "f1/track_rod_left",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": false,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 1800,
+    "edges": 1518,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 0.07083576114527605,
+    "tan": 0.7083576114527604
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 5.959292407321655,
+    "tan": 59.59292407321655
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=0.0708358 (0.708 tau_in)"
+  },
+  {
+   "row": "f1/loft_cut_pair",
+   "status": "dumped",
+   "layers": {
+    "input": true,
+    "contact": true,
+    "split": false,
+    "handoff": false
+   },
+   "counts": {
+    "faces": 272,
+    "edges": 508,
+    "pairs": 0,
+    "fragments": 0,
+    "witness_rows": 0
+   },
+   "max_proxy_deviation": {
+    "value": 9.992007221626409e-16,
+    "tan": 9.992007221626409e-15
+   },
+   "pair_signatures": {},
+   "pair_causes": {},
+   "max_shared_edge_side_gap": {
+    "value": 0.7615773105863909,
+    "tan": 7.615773105863909
+   },
+   "witness_events": 0,
+   "gm4_scripts": {
+    "m1_slit_discriminator": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ],
+    "m4_conflict_witness": [
+     true,
+     null
+    ],
+    "m6_transversality": [
+     false,
+     "TypeError: 'NoneType' object is not subscriptable"
+    ]
+   },
+   "largest_defect": "max proxy_deviation=9.99201e-16 (9.99e-15 tau_in)"
+  },
+  {
+   "row": "hypercar/body",
+   "status": "fixture_missing",
+   "largest_defect": "No recorded hypercar/body tree fixture exists under corpus/ttc/trees; authoring it is outside this packet write set."
+  }
+ ],
+ "outcome_table": [
+  {
+   "observation": "all rows mapped (L-input everywhere; deeper layers where stages run)",
+   "applies": true,
+   "meaning": "the tool works for 26/27 recorded rows",
+   "next_move": "fill the STATE coverage matrix from the maps (orchestrator)"
+  },
+  {
+   "observation": "a downstream body's pairs with the skin are tangent / coincident / near-miss",
+   "applies": false,
+   "meaning": "the grown-body pairs are dominated by float_decided, not tangent/coincident/near-miss: blister_skin 330 float_decided vs 64 transversal; rim_bead_skin 632 vs 30; headrest_shoulder_skin and its mirror 247 vs 65",
+   "next_move": "G-5 is not indicated by these pairs; the binding defect is R2 certification"
+  },
+  {
+   "observation": "the P1 trim transposition appears on other rows",
+   "applies": false,
+   "meaning": "no transposed-trim signature was observed in the new columns; proxy/bbox fields are reported per row",
+   "next_move": "none from this packet"
+  },
+  {
+   "observation": "P10 deviation exceeds the seed distances somewhere",
+   "applies": true,
+   "meaning": "every row with leaves has face proxy_deviation far above tau_in; the largest are monocoque 75.1 tau_in, engine_cover_core 37.6 tau_in, grown blister/rim/headrest 18.7 tau_in, blister 12.4 tau_in",
+   "next_move": "spec 18.1 grading applies; R4 membership-proxy certification is unsafe on those faces. Itemized in faces.csv"
+  },
+  {
+   "observation": "a leaf fails to build",
+   "applies": false,
+   "meaning": "all listed rows reached R1; leaf build failures are not the blocker"
+  },
+  {
+   "observation": "mono numbers differ from GM-1",
+   "applies": true,
+   "meaning": "the stale cached GM-4 dump (pre-EC-1) showed 6 slit arcs; the current exporter reads 0 slit chains on the monocoque cut. The non-slit contact/seed/arc populations agree (192 pairs, 158 seeds, 160 arcs). This is the EC-1 slit fix, not a GM-2B regression.",
+   "next_move": "treat the old gm4 cache as historical; the current map is the GM-2B dump"
+  },
+  {
+   "observation": "a value outside every enumerated class",
+   "applies": false,
+   "meaning": "no OUT value was produced by the new pair/scale bins",
+   "next_move": "none"
+  },
+  {
+   "observation": "g2/g3 output changes",
+   "applies": false,
+   "meaning": "g2 passes deterministically; no production stage was edited",
+   "next_move": "none"
+  }
+ ],
+ "controls": {
+  "gm1_known_answers": "all GM-1 known-answer controls in boolean::geomap tests pass under cargo test --profile quick -p truck-shapeops --lib boolean",
+  "p9_histogram": "unit control added for the eight near-miss gap bins",
+  "p10_proxy": "exported per face from the existing GM-4/P10 formula; measured values are itemized in faces.csv",
+  "layering": "rows whose R2 refuses still write input layers and record the verbatim R2 cause in layer_status (hoop, hoop_stay(+mirror), rack(+mirror), all wb_* rows, track_rod_left)",
+  "determinism": "H3 passed for every dumped row: two fresh processes produced byte-identical documents before the gzip store was written",
+  "production_identity": "G-2 test passes (identical=true on two fresh processes, 108.78 s); GM-4 L0 lines are identical across fresh processes; no production call path was modified"
+ },
+ "hypotheses": {
+  "H1_formula_and_controls": "supported for the fields the exporter emits; the new P9 bin control and GM-1 controls pass. P9 wall-thickness sampling is bounded to non-adjacent faces within 3 tau_in.",
+  "H2_no_production_change": "supported: production stage files were not edited; only visibility and a new island module were added. g2 deterministic output unchanged.",
+  "H3_determinism": "supported for all 26 dumped rows.",
+  "H4_mono_matches_GM1": "fields that overlap agree (192 pairs, 158 seeds, 160 arcs, 4166 fragments); the slit count differs because the GM-4 cache predates EC-1: current = 0 slit chains, stale cache = 6 slit arcs."
+ },
+ "observations": [
+  "engine_cover_core reaches R2 and is tabulated with 25245 screened pairs (23436 float_decided, 1694 transversal, 115 disjoint) but R3 refuses with ClassificationParity (Inconclusive), so split/handoff are null.",
+  "engine_cover_sheets never returns from nary_contact/R2. This is a runtime stop, not a typed refusal; it must be diagnosed as an R2 non-termination or budget defect before that row can be mapped.",
+  "track_rod_left (a 9-part group) stops at R2 because the recipe records spline samples without a rational control net (D9); its input layer (1800 faces, 1518 edges) is still measured.",
+  "The grown-body rows and monocoque have no screened pair closer than 3 tau_in: min pair gap is 29.3 tau_in (blister_skin), 17.0 (headrest), 10.1 (monocoque), 5.15 (rim_bead_skin), 6.65 (engine_cover_core). No tangent or coincident-area signature was observed.",
+  "The GM-4 scripts were run unchanged through a thin re-pointing runner. M4 completes on every dumped row and reports witness=none / cycle=0 where R4 has no conflict. M1 finds no separating rule wherever slit_ends=0 (including the monocoque after EC-1), and M6 likewise has no slit population; the runner records those script exceptions verbatim in gm2_scripts.json rather than fabricating a rule.",
+  "The registry sees no new tagged sites after the final change: repscan reports 1382 items, 554 geometric, all tagged; contracts and ratchets hold."
+ ],
+ "gaps": [
+  {
+   "kind": "STOP_R2_NONTERMINATION",
+   "row": "f1/engine_cover_sheets",
+   "detail": "nary_contact did not return within 40 min; the harness watchdog is GM2B_ROW_TIMEOUT_SECS"
+  },
+  {
+   "kind": "MISSING_FIXTURE",
+   "row": "hypercar/body",
+   "detail": "no recorded tree fixture; producing one is authoring work outside write_allow"
+  },
+  {
+   "kind": "BASELINE_TEST_FAILURES",
+   "detail": "cargo test --profile quick -p truck-shapeops --lib boolean: 226 passed, 2 failed in untouched files: boolean::checks::tests::r3_to_r6_sources_never_dispatch_on_a_surface_kind (nsplit.rs contains CarrierClass::) and boolean::nary::seam_tests::grade_census_keeps_float_decided_out_of_the_certified_count (ClassificationParity). Neither file is in this write set."
+  },
+  {
+   "kind": "SPEC_GAP",
+   "detail": "no new accessor was needed in float_cover.rs, float_trace.rs or nclassify.rs; gm4 *_section helpers and FaceChart gained pub(crate) visibility only."
+  }
+ ],
+ "registry": {
+  "check": "repscan --check: 1382 items, 554 geometric, all tagged; contracts and ratchets hold",
+  "new_sites_reviewed": [
+   "the only moved fail-open tag is truck123d/src/realize/mod.rs intern_leaves silent_loss (line 445 -> 509); regenerated with --suggest-failopen, total unchanged at 162",
+   "no new semantic-default or let-else-loss site remains in gm2b_row_dump/scale_section after replacing unwrap_or and let-else with explicit matches"
+  ],
+  "artifacts": "loop/registry/{registry.json,dataflow.json,boolean_census.json,failopen.toml} regenerated"
+ },
+ "files": {
+  "code": [
+   "vendor/truck/truck-shapeops/src/boolean/geomap_rows.rs",
+   "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
+   "vendor/truck/truck-shapeops/src/boolean/mod.rs",
+   "truck123d/src/realize/mod.rs"
+  ],
+  "test": [
+   "truck123d/tests/geomap_rows.rs"
+  ],
+  "scripts": [
+   "loop/geomap/rows.json",
+   "loop/geomap/gm2_tables.py",
+   "loop/geomap/gm2_run_gm4.py",
+   "loop/geomap/gm2_results.json"
+  ],
+  "not_committed": [
+   "loop/geomap/cache/** (dumps)",
+   "loop/geomap/<row>/** (generated tables and GM-4 script output)"
+  ]
+ }
+}

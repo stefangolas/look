@@ -310,6 +310,70 @@ pub fn gm4_cover_dump(tree: &TreeNode) -> Result<String, String> {
     truck_shapeops::boolean::geomap::gm4_cover_dump(&leaves, &raw_leaves)
 }
 
+/// GM-2B: the row-generic layered geometry-map dump of one recorded row.
+///
+/// Unlike [`geometry_map`], this collects every leaf of a multi-member
+/// `Compound` row (a group is a row too) and measures R0-R4 stage by stage; a
+/// refusing stage does not suppress the earlier layers. It is an island on
+/// purpose: no production path calls it.
+#[doc(hidden)]
+pub fn gm2b_row_dump(tree: &TreeNode) -> Result<String, String> {
+    let node = node_of_tree();
+    let csg = csg::normalize_tree(tree)
+        .map_err(|not_built| format!("R0 refused: {}", not_built.link()))?;
+    let mut raw_leaves = Vec::new();
+    collect_row_uninterned(&csg, &node, &mut raw_leaves)
+        .map_err(|refusal| format!("{refusal:?}"))?;
+    let variables: Vec<Expr> = (0..raw_leaves.len() as u32).map(Expr::Var).collect();
+    let expr = if variables.len() == 1 {
+        match variables.into_iter().next() {
+            Some(variable) => variable,
+            None => Expr::Var(0),
+        }
+    } else {
+        Expr::And(variables)
+    };
+    let (leaves, _f) = intern_leaves(raw_leaves.clone(), BoolFn::new(expr));
+    Ok(truck_shapeops::boolean::geomap::gm2_row_dump(
+        &leaves,
+        &raw_leaves,
+    ))
+}
+
+/// Collects the leaves of a row without interning, peeling every `Compound`
+/// member (never forming a Boolean across members). Read-only.
+fn collect_row_uninterned(
+    csg: &Csg,
+    node: &NodeId,
+    out: &mut Vec<leaf::LeafSolid>,
+) -> Result<(), Refusal> {
+    match csg {
+        Csg::Leaf { recipe, place, .. } => {
+            let leaf = stage_run(
+                Stage::R1,
+                node,
+                &(recipe, place),
+                |(recipe, place)| leaf::build_leaf(recipe, place),
+                |_, _| ClaimVerdict::Proven(()),
+            )?;
+            out.push(leaf);
+            Ok(())
+        }
+        Csg::Op { args, .. } => {
+            for arg in args {
+                collect_row_uninterned(arg, node, out)?;
+            }
+            Ok(())
+        }
+        Csg::Compound { members, .. } => {
+            for member in members {
+                collect_row_uninterned(member, node, out)?;
+            }
+            Ok(())
+        }
+    }
+}
+
 /// The ONE composed entry (map: `realize_csg`). Chains R1..R8 over a
 /// normalized [`Csg`] and memoizes the outcome by content [`NodeId`].
 pub fn realize_csg(csg: &Csg) -> Result<Realized, Refusal> {

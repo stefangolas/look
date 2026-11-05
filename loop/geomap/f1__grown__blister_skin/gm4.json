@@ -1,0 +1,6143 @@
+{
+ "M1": {
+  "contingency": {
+   "Q-OUT": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q0": {
+    "not_slit": 22,
+    "slit": 0,
+    "total": 22
+   },
+   "Q1": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q2": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q3": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "Q4": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   }
+  },
+  "ends": [
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.45166899023707,
+    "end": "f",
+    "face": 2,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.3022514385288012,
+    "gap_g_to_chord": 0.3022514385288716,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 7.105427357601002e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.3716160796626583,
+    "seed": 40,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.45166899023707,
+    "end": "g",
+    "face": 30,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.3022514385288012,
+    "gap_g_to_chord": 0.3022514385288716,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 7.105427357601002e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.3716160796626583,
+    "seed": 40,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.453181167860122,
+    "end": "f",
+    "face": 11,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.30059264835092314,
+    "gap_g_to_chord": 0.30059264835095356,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 5.859285502108464e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.3702202607227939,
+    "seed": 42,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.453181167860122,
+    "end": "g",
+    "face": 39,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.30059264835092314,
+    "gap_g_to_chord": 0.30059264835095356,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 5.859285502108464e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.3702202607227939,
+    "seed": 42,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.5912550428579575,
+    "end": "f",
+    "face": 28,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.3227979077546532,
+    "gap_g_to_chord": 0.3227979077546532,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 5.684341886080802e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.8043393495999908,
+    "seed": 45,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.5912550428579575,
+    "end": "g",
+    "face": 56,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.3227979077546532,
+    "gap_g_to_chord": 0.3227979077546532,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 5.684341886080802e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.8043393495999908,
+    "seed": 45,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 1.3877787807814457e-17,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.590983715451196,
+    "end": "f",
+    "face": 41,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.252640597497779,
+    "gap_g_to_chord": 0.25264059749779316,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.4210854715202004e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.7111314994576484,
+    "seed": 47,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.590983715451196,
+    "end": "g",
+    "face": 69,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.252640597497779,
+    "gap_g_to_chord": 0.25264059749779316,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.4210854715202004e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.7111314994576484,
+    "seed": 47,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 6.188372878595952,
+    "end": "f",
+    "face": 70,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5373193654124965,
+    "gap_g_to_chord": 0.5373193654124965,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 0.0,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.6085831415386208,
+    "seed": 50,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 6.188372878595952,
+    "end": "g",
+    "face": 98,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5373193654124965,
+    "gap_g_to_chord": 0.5373193654124965,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 0.0,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.6085831415386208,
+    "seed": 50,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.348255493211021,
+    "end": "f",
+    "face": 98,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.545905209835402,
+    "gap_g_to_chord": 0.5459052098354232,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 6.355287432313019e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.6706242041320455,
+    "seed": 52,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.348255493211021,
+    "end": "g",
+    "face": 126,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.545905209835402,
+    "gap_g_to_chord": 0.5459052098354232,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 6.355287432313019e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.6706242041320455,
+    "seed": 52,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 9.89383063482007,
+    "end": "f",
+    "face": 126,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.6938121011497486,
+    "gap_g_to_chord": 0.6938121011497326,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.1368683772161603e-13,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.7056329545192136,
+    "seed": 55,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 9.89383063482007,
+    "end": "g",
+    "face": 154,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.6938121011497486,
+    "gap_g_to_chord": 0.6938121011497326,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.1368683772161603e-13,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.7056329545192136,
+    "seed": 55,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.8999907740631565,
+    "end": "f",
+    "face": 140,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5693363708688773,
+    "gap_g_to_chord": 0.5693363708688773,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.842170943040401e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 1.2410722746777527,
+    "seed": 57,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.8999907740631565,
+    "end": "g",
+    "face": 168,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5693363708688773,
+    "gap_g_to_chord": 0.5693363708688773,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.842170943040401e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 1.2410722746777527,
+    "seed": 57,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 5.551115123125783e-17,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.897174500570964,
+    "end": "f",
+    "face": 153,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.38328367332795216,
+    "gap_g_to_chord": 0.38328367332798047,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.842170943040401e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.9789369781017612,
+    "seed": 59,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.897174500570964,
+    "end": "g",
+    "face": 181,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.38328367332795216,
+    "gap_g_to_chord": 0.38328367332798047,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.842170943040401e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.9789369781017612,
+    "seed": 59,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.669059785954671,
+    "end": "f",
+    "face": 169,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5373779936766659,
+    "gap_g_to_chord": 0.53737799367672,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.1457157353758233e-13,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.5374315829090021,
+    "seed": 61,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.669059785954671,
+    "end": "g",
+    "face": 197,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5373779936766659,
+    "gap_g_to_chord": 0.53737799367672,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.1457157353758233e-13,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.5374315829090021,
+    "seed": 61,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 5.551115123125783e-17,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.638503196421122,
+    "end": "f",
+    "face": 180,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5833621192096105,
+    "gap_g_to_chord": 0.5833621192096221,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.0097183471152322e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.5832434268185291,
+    "seed": 72,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   },
+   {
+    "bin": "Q0",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.638503196421122,
+    "end": "g",
+    "face": 208,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5833621192096105,
+    "gap_g_to_chord": 0.5833621192096221,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.0097183471152322e-14,
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.5832434268185291,
+    "seed": 72,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "slit": false,
+    "slit_drops_at_face": 0
+   }
+  ],
+  "note": "FloatDecided diagnostics; Q1..Q4, Q0, Q-OUT per the packet table",
+  "population": 22,
+  "rule": null,
+  "slit_ends": 0
+ },
+ "M4": {
+  "bit": 0,
+  "candidate_edges": [],
+  "cycle": [],
+  "note": "FloatDecided diagnostics; parity union-find over fragment_graph",
+  "witness": "none"
+ },
+ "M6": {
+  "bins": [
+   "T-GRAZE",
+   "T-DEG",
+   "T-SLIVER",
+   "T-CROSS",
+   "T-OUT"
+  ],
+  "contingency": {
+   "T-CROSS": {
+    "not_slit": 13,
+    "slit": 0,
+    "total": 13
+   },
+   "T-DEG": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "T-GRAZE": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "T-OUT": {
+    "not_slit": 0,
+    "slit": 0,
+    "total": 0
+   },
+   "T-SLIVER": {
+    "not_slit": 9,
+    "slit": 0,
+    "total": 9
+   }
+  },
+  "ends": [
+   {
+    "angle_deg": 85.81157513874558,
+    "angle_deg_chord": 82.94817502301343,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.45166899023707,
+    "edge_curve_model": [
+     [
+      520.0,
+      68.86476795442111,
+      382.5586889099123
+     ],
+     [
+      520.0,
+      68.7007696818962,
+      382.7884242981105
+     ],
+     [
+      520.0,
+      68.53390989473846,
+      383.01618483998783
+     ],
+     [
+      520.0,
+      68.36423904006085,
+      383.2419687633027
+     ],
+     [
+      520.0,
+      68.1918075649764,
+      383.4657742958133
+     ],
+     [
+      520.0,
+      68.01666591659807,
+      383.6875996652783
+     ],
+     [
+      520.0,
+      67.83886454203882,
+      383.90744309945603
+     ],
+     [
+      520.0,
+      67.65845388841166,
+      384.12530282610487
+     ],
+     [
+      520.0,
+      67.47548440282957,
+      384.34117707298327
+     ],
+     [
+      520.0,
+      67.29000653240551,
+      384.5550640678497
+     ],
+     [
+      520.0,
+      67.1020707242525,
+      384.7669620384623
+     ],
+     [
+      520.0,
+      66.91172742548349,
+      384.9768692125797
+     ],
+     [
+      520.0,
+      66.71902708321147,
+      385.1847838179603
+     ],
+     [
+      520.0,
+      66.52402014454943,
+      385.39070408236256
+     ],
+     [
+      520.0,
+      66.32675705661035,
+      385.59462823354477
+     ],
+     [
+      520.0,
+      66.12728826650721,
+      385.79655449926526
+     ],
+     [
+      519.9999999999999,
+      65.92566422135297,
+      385.9964811072827
+     ],
+     [
+      519.9999999999999,
+      65.72193536826067,
+      386.19440628535534
+     ],
+     [
+      519.9999999999999,
+      65.51615215434325,
+      386.39032826124156
+     ],
+     [
+      519.9999999999999,
+      65.30836502671369,
+      386.5842452626998
+     ],
+     [
+      519.9999999999999,
+      65.09862443248498,
+      386.77615551748863
+     ],
+     [
+      519.9999999999999,
+      64.88698081877011,
+      386.9660572533662
+     ],
+     [
+      519.9999999999999,
+      64.67348463268206,
+      387.153948698091
+     ],
+     [
+      519.9999999999999,
+      64.45818632133381,
+      387.3398280794215
+     ],
+     [
+      519.9999999999999,
+      64.24113633183835,
+      387.52369362511615
+     ],
+     [
+      519.9999999999999,
+      64.02238511130864,
+      387.70554356293314
+     ],
+     [
+      519.9999999999999,
+      63.80198310685769,
+      387.8853761206312
+     ],
+     [
+      519.9999999999999,
+      63.579980765598464,
+      388.0631895259684
+     ],
+     [
+      519.9999999999999,
+      63.356428534643946,
+      388.23898200670345
+     ],
+     [
+      519.9999999999999,
+      63.131376861107114,
+      388.4127517905946
+     ],
+     [
+      519.9999999999999,
+      62.90487619210098,
+      388.58449710540026
+     ],
+     [
+      519.9999999999999,
+      62.67697697473849,
+      388.7542161788789
+     ],
+     [
+      519.9999999999999,
+      62.447729656132644,
+      388.92190723878883
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.7100782393301361,
+     0.7041227833480564
+    ],
+    "edge_tangent_curve": [
+     -2.3527416783207335e-14,
+     -0.65666195528771,
+     0.7541850412715182
+    ],
+    "end": "f",
+    "face": 2,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.3022514385288012,
+    "gap_g_to_chord": 0.3022514385288716,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 7.105427357601002e-14,
+    "normal": [
+     -0.6842529830338024,
+     -0.5499854559208587,
+     -0.4788672608196013
+    ],
+    "normal_other": [
+     -0.48403120854807846,
+     -0.014488916122948918,
+     -0.8749307746679555
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.3716160796626583,
+    "seed": 40,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 0.5765605069531899,
+    "span_nearest_feature_distance": 0.5765605069531899,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.27118875535148623,
+    "ssi_cross_norm": 0.6520869418072125,
+    "ssi_tangent": [
+     0.7272970872787664,
+     -0.5626355475072123,
+     -0.39303967677205526
+    ],
+    "tau_along_edge": 0.27118875535148623
+   },
+   {
+    "angle_deg": 87.64128983902647,
+    "angle_deg_chord": 84.86055829638283,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.45166899023707,
+    "edge_curve_model": [
+     [
+      520.0,
+      68.86476795442111,
+      382.5586889099123
+     ],
+     [
+      520.0,
+      68.7007696818962,
+      382.7884242981105
+     ],
+     [
+      520.0,
+      68.53390989473846,
+      383.01618483998783
+     ],
+     [
+      520.0,
+      68.36423904006085,
+      383.2419687633027
+     ],
+     [
+      520.0,
+      68.1918075649764,
+      383.4657742958133
+     ],
+     [
+      520.0,
+      68.01666591659807,
+      383.6875996652783
+     ],
+     [
+      520.0,
+      67.83886454203882,
+      383.90744309945603
+     ],
+     [
+      520.0,
+      67.65845388841166,
+      384.12530282610487
+     ],
+     [
+      520.0,
+      67.47548440282957,
+      384.34117707298327
+     ],
+     [
+      520.0,
+      67.29000653240551,
+      384.5550640678497
+     ],
+     [
+      520.0,
+      67.1020707242525,
+      384.7669620384623
+     ],
+     [
+      520.0,
+      66.91172742548349,
+      384.9768692125797
+     ],
+     [
+      520.0,
+      66.71902708321147,
+      385.1847838179603
+     ],
+     [
+      520.0,
+      66.52402014454943,
+      385.39070408236256
+     ],
+     [
+      520.0,
+      66.32675705661035,
+      385.59462823354477
+     ],
+     [
+      520.0,
+      66.12728826650721,
+      385.79655449926526
+     ],
+     [
+      519.9999999999999,
+      65.92566422135297,
+      385.9964811072827
+     ],
+     [
+      519.9999999999999,
+      65.72193536826067,
+      386.19440628535534
+     ],
+     [
+      519.9999999999999,
+      65.51615215434325,
+      386.39032826124156
+     ],
+     [
+      519.9999999999999,
+      65.30836502671369,
+      386.5842452626998
+     ],
+     [
+      519.9999999999999,
+      65.09862443248498,
+      386.77615551748863
+     ],
+     [
+      519.9999999999999,
+      64.88698081877011,
+      386.9660572533662
+     ],
+     [
+      519.9999999999999,
+      64.67348463268206,
+      387.153948698091
+     ],
+     [
+      519.9999999999999,
+      64.45818632133381,
+      387.3398280794215
+     ],
+     [
+      519.9999999999999,
+      64.24113633183835,
+      387.52369362511615
+     ],
+     [
+      519.9999999999999,
+      64.02238511130864,
+      387.70554356293314
+     ],
+     [
+      519.9999999999999,
+      63.80198310685769,
+      387.8853761206312
+     ],
+     [
+      519.9999999999999,
+      63.579980765598464,
+      388.0631895259684
+     ],
+     [
+      519.9999999999999,
+      63.356428534643946,
+      388.23898200670345
+     ],
+     [
+      519.9999999999999,
+      63.131376861107114,
+      388.4127517905946
+     ],
+     [
+      519.9999999999999,
+      62.90487619210098,
+      388.58449710540026
+     ],
+     [
+      519.9999999999999,
+      62.67697697473849,
+      388.7542161788789
+     ],
+     [
+      519.9999999999999,
+      62.447729656132644,
+      388.92190723878883
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.7100782393301361,
+     0.7041227833480564
+    ],
+    "edge_tangent_curve": [
+     -2.3527416783207335e-14,
+     -0.65666195528771,
+     0.7541850412715182
+    ],
+    "end": "g",
+    "face": 30,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.3022514385288012,
+    "gap_g_to_chord": 0.3022514385288716,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 7.105427357601002e-14,
+    "normal": [
+     -0.6639683007653445,
+     -0.5639499500815149,
+     -0.4910260170111539
+    ],
+    "normal_other": [
+     -0.48403120854807846,
+     -0.014488916122948918,
+     -0.8749307746679555
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.3716160796626583,
+    "seed": 40,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 0.5765605069531899,
+    "span_nearest_feature_distance": 0.5765605069531899,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.27118875535148623,
+    "ssi_cross_norm": 0.6508968560198332,
+    "ssi_tangent": [
+     0.7471271791014713,
+     -0.5273560321063706,
+     -0.40459435691677986
+    ],
+    "tau_along_edge": 0.27118875535148623
+   },
+   {
+    "angle_deg": 85.8021342816966,
+    "angle_deg_chord": 82.9436704481769,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.453181167860122,
+    "edge_curve_model": [
+     [
+      520.0,
+      -62.44772965613264,
+      388.92190723878895
+     ],
+     [
+      520.0,
+      -62.676690162620794,
+      388.7543870207297
+     ],
+     [
+      520.0,
+      -62.90428076547357,
+      388.584851774573
+     ],
+     [
+      520.0,
+      -63.130455048217954,
+      388.4133008718078
+     ],
+     [
+      520.0,
+      -63.355166594380904,
+      388.2397336839231
+     ],
+     [
+      520.0,
+      -63.578368987489405,
+      388.064149582408
+     ],
+     [
+      520.0,
+      -63.80001581107045,
+      387.8865479387513
+     ],
+     [
+      520.0,
+      -64.02006064865101,
+      387.7069281244421
+     ],
+     [
+      520.0,
+      -64.23845708375806,
+      387.5252895109693
+     ],
+     [
+      520.0,
+      -64.45515869991858,
+      387.34163146982183
+     ],
+     [
+      520.0,
+      -64.67011908065956,
+      387.15595337248897
+     ],
+     [
+      520.0,
+      -64.88329180950797,
+      386.9682545904594
+     ],
+     [
+      520.0,
+      -65.09463046999078,
+      386.7785344952223
+     ],
+     [
+      520.0,
+      -65.30408864563498,
+      386.5867924582664
+     ],
+     [
+      520.0,
+      -65.51161991996756,
+      386.39302785108094
+     ],
+     [
+      520.0,
+      -65.71717787651548,
+      386.1972400451548
+     ],
+     [
+      520.0,
+      -65.92071609880571,
+      385.99942841197696
+     ],
+     [
+      520.0,
+      -66.12218817036528,
+      385.7995923230364
+     ],
+     [
+      520.0,
+      -66.3215476747211,
+      385.59773114982215
+     ],
+     [
+      520.0,
+      -66.5187481954002,
+      385.39384426382315
+     ],
+     [
+      520.0,
+      -66.71374331592956,
+      385.1879310365284
+     ],
+     [
+      520.0,
+      -66.90648661983613,
+      384.97999083942693
+     ],
+     [
+      520.0,
+      -67.0969316906469,
+      384.77002304400753
+     ],
+     [
+      520.0,
+      -67.28503211188885,
+      384.5580270217595
+     ],
+     [
+      520.0,
+      -67.47074146708896,
+      384.34400214417155
+     ],
+     [
+      520.0,
+      -67.65401333977421,
+      384.1279477827327
+     ],
+     [
+      520.0,
+      -67.83480131347157,
+      383.90986330893213
+     ],
+     [
+      520.0,
+      -68.01305897170803,
+      383.68974809425856
+     ],
+     [
+      520.0,
+      -68.18873989801058,
+      383.4676015102011
+     ],
+     [
+      520.0,
+      -68.36179767590617,
+      383.24342292824883
+     ],
+     [
+      520.0,
+      -68.53218588892182,
+      383.0172117198906
+     ],
+     [
+      520.0,
+      -68.69985812058445,
+      382.7889672566154
+     ],
+     [
+      520.0,
+      -68.8647679544211,
+      382.5586889099123
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.7100782393301329,
+     -0.7041227833480596
+    ],
+    "edge_tangent_curve": [
+     0.0,
+     -0.6567606394944052,
+     -0.754099106491249
+    ],
+    "end": "f",
+    "face": 11,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.30059264835092314,
+    "gap_g_to_chord": 0.30059264835095356,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 5.859285502108464e-14,
+    "normal": [
+     -0.6842954721539638,
+     0.5498927224866093,
+     -0.47891304069303514
+    ],
+    "normal_other": [
+     -0.4840312404484565,
+     0.014488445176643357,
+     -0.8749307648187322
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.3702202607227939,
+    "seed": 42,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 0.5851920095002855,
+    "span_nearest_feature_distance": 0.5851920095002855,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.7292329304711688,
+    "ssi_cross_norm": 0.6520182991179111,
+    "ssi_tangent": [
+     -0.7272485382089754,
+     -0.5627177767195157,
+     0.39301179045513857
+    ],
+    "tau_along_edge": 0.7292329304711688
+   },
+   {
+    "angle_deg": 87.63234195074625,
+    "angle_deg_chord": 84.85640675781262,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.453181167860122,
+    "edge_curve_model": [
+     [
+      520.0,
+      -62.44772965613264,
+      388.92190723878895
+     ],
+     [
+      520.0,
+      -62.676690162620794,
+      388.7543870207297
+     ],
+     [
+      520.0,
+      -62.90428076547357,
+      388.584851774573
+     ],
+     [
+      520.0,
+      -63.130455048217954,
+      388.4133008718078
+     ],
+     [
+      520.0,
+      -63.355166594380904,
+      388.2397336839231
+     ],
+     [
+      520.0,
+      -63.578368987489405,
+      388.064149582408
+     ],
+     [
+      520.0,
+      -63.80001581107045,
+      387.8865479387513
+     ],
+     [
+      520.0,
+      -64.02006064865101,
+      387.7069281244421
+     ],
+     [
+      520.0,
+      -64.23845708375806,
+      387.5252895109693
+     ],
+     [
+      520.0,
+      -64.45515869991858,
+      387.34163146982183
+     ],
+     [
+      520.0,
+      -64.67011908065956,
+      387.15595337248897
+     ],
+     [
+      520.0,
+      -64.88329180950797,
+      386.9682545904594
+     ],
+     [
+      520.0,
+      -65.09463046999078,
+      386.7785344952223
+     ],
+     [
+      520.0,
+      -65.30408864563498,
+      386.5867924582664
+     ],
+     [
+      520.0,
+      -65.51161991996756,
+      386.39302785108094
+     ],
+     [
+      520.0,
+      -65.71717787651548,
+      386.1972400451548
+     ],
+     [
+      520.0,
+      -65.92071609880571,
+      385.99942841197696
+     ],
+     [
+      520.0,
+      -66.12218817036528,
+      385.7995923230364
+     ],
+     [
+      520.0,
+      -66.3215476747211,
+      385.59773114982215
+     ],
+     [
+      520.0,
+      -66.5187481954002,
+      385.39384426382315
+     ],
+     [
+      520.0,
+      -66.71374331592956,
+      385.1879310365284
+     ],
+     [
+      520.0,
+      -66.90648661983613,
+      384.97999083942693
+     ],
+     [
+      520.0,
+      -67.0969316906469,
+      384.77002304400753
+     ],
+     [
+      520.0,
+      -67.28503211188885,
+      384.5580270217595
+     ],
+     [
+      520.0,
+      -67.47074146708896,
+      384.34400214417155
+     ],
+     [
+      520.0,
+      -67.65401333977421,
+      384.1279477827327
+     ],
+     [
+      520.0,
+      -67.83480131347157,
+      383.90986330893213
+     ],
+     [
+      520.0,
+      -68.01305897170803,
+      383.68974809425856
+     ],
+     [
+      520.0,
+      -68.18873989801058,
+      383.4676015102011
+     ],
+     [
+      520.0,
+      -68.36179767590617,
+      383.24342292824883
+     ],
+     [
+      520.0,
+      -68.53218588892182,
+      383.0172117198906
+     ],
+     [
+      520.0,
+      -68.69985812058445,
+      382.7889672566154
+     ],
+     [
+      520.0,
+      -68.8647679544211,
+      382.5586889099123
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.7100782393301329,
+     -0.7041227833480596
+    ],
+    "edge_tangent_curve": [
+     0.0,
+     -0.6567606394944052,
+     -0.754099106491249
+    ],
+    "end": "g",
+    "face": 39,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.30059264835092314,
+    "gap_g_to_chord": 0.30059264835095356,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 5.859285502108464e-14,
+    "normal": [
+     -0.6640100046255106,
+     0.5638577651042894,
+     -0.4910754875666523
+    ],
+    "normal_other": [
+     -0.4840312404484565,
+     0.014488445176643357,
+     -0.8749307648187322
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.3702202607227939,
+    "seed": 42,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 0.5851920095002855,
+    "span_nearest_feature_distance": 0.5851920095002855,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.7292329304711688,
+    "ssi_cross_norm": 0.6508246708833683,
+    "ssi_tangent": [
+     -0.7470853628405368,
+     -0.5274337608124972,
+     0.4045702517296704
+    ],
+    "tau_along_edge": 0.7292329304711688
+   },
+   {
+    "angle_deg": 62.94137785730837,
+    "angle_deg_chord": 64.82133140956701,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.5912550428579575,
+    "edge_curve_model": [
+     [
+      450.0,
+      96.0,
+      418.78425
+     ],
+     [
+      450.0,
+      96.039498294322,
+      419.4431424494405
+     ],
+     [
+      450.0,
+      96.07392337114673,
+      420.1050510539351
+     ],
+     [
+      450.0,
+      96.10319174167623,
+      420.76980144718664
+     ],
+     [
+      450.0,
+      96.12721991711247,
+      421.4372192628978
+     ],
+     [
+      450.0,
+      96.14592440865752,
+      422.1071301347711
+     ],
+     [
+      450.0,
+      96.15922172751337,
+      422.7793596965095
+     ],
+     [
+      450.0,
+      96.16702838488203,
+      423.4537335818155
+     ],
+     [
+      450.0,
+      96.16926089196556,
+      424.13007742439186
+     ],
+     [
+      450.0,
+      96.16583575996596,
+      424.8082168579412
+     ],
+     [
+      450.0,
+      96.15666950008524,
+      425.48797751616615
+     ],
+     [
+      450.0,
+      96.14167862352542,
+      426.16918503276963
+     ],
+     [
+      450.0,
+      96.12077964148854,
+      426.85166504145405
+     ],
+     [
+      450.0,
+      96.09388906517661,
+      427.5352431759223
+     ],
+     [
+      450.0,
+      96.06092340579164,
+      428.2197450698769
+     ],
+     [
+      450.0,
+      96.02179917453566,
+      428.9049963570206
+     ],
+     [
+      450.0,
+      95.97643288261068,
+      429.5908226710561
+     ],
+     [
+      450.0,
+      95.92474104121874,
+      430.2770496456862
+     ],
+     [
+      450.0,
+      95.86664016156183,
+      430.96350291461334
+     ],
+     [
+      450.0,
+      95.80204675484201,
+      431.6500081115404
+     ],
+     [
+      450.0,
+      95.73087733226126,
+      432.33639087016996
+     ],
+     [
+      450.0,
+      95.65304840502164,
+      433.0224768242047
+     ],
+     [
+      450.0,
+      95.56847648432513,
+      433.70809160734746
+     ],
+     [
+      450.0,
+      95.47707808137378,
+      434.3930608533007
+     ],
+     [
+      450.0,
+      95.37876970736957,
+      435.0772101957673
+     ],
+     [
+      450.0,
+      95.27346787351456,
+      435.76036526844973
+     ],
+     [
+      450.0,
+      95.16108909101077,
+      436.4423517050509
+     ],
+     [
+      450.00000000000006,
+      95.0415498710602,
+      437.12299513927337
+     ],
+     [
+      450.00000000000006,
+      94.91476672486488,
+      437.80212120481985
+     ],
+     [
+      450.00000000000006,
+      94.78065616362682,
+      438.47955553539305
+     ],
+     [
+      450.00000000000006,
+      94.63913469854805,
+      439.15512376469553
+     ],
+     [
+      450.00000000000006,
+      94.49011884083058,
+      439.8286515264301
+     ],
+     [
+      450.00000000000006,
+      94.33352510167644,
+      440.4999644542995
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.07651553194514371,
+     0.9970683895155596
+    ],
+    "edge_tangent_curve": [
+     -3.9230431460114073e-16,
+     0.03273777631194623,
+     0.9994639753398562
+    ],
+    "end": "f",
+    "face": 28,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.3227979077546532,
+    "gap_g_to_chord": 0.3227979077546532,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 5.684341886080802e-14,
+    "normal": [
+     -0.2752141379366553,
+     -0.9608676259297441,
+     0.0314735399966589
+    ],
+    "normal_other": [
+     -0.4688417060304801,
+     -0.027258857287905724,
+     -0.8828614893548061
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.8043393495999908,
+    "seed": 45,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 2.5912550428579575,
+    "span_nearest_feature_distance": 2.5912550428579575,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.12197410533001718,
+    "ssi_cross_norm": 0.9918466358692205,
+    "ssi_tangent": [
+     0.8561514707282142,
+     -0.25985072951448696,
+     -0.44663436672596596
+    ],
+    "tau_along_edge": 0.12197410533001718
+   },
+   {
+    "angle_deg": 62.51133739702888,
+    "angle_deg_chord": 63.93832928310377,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.5912550428579575,
+    "edge_curve_model": [
+     [
+      450.0,
+      96.0,
+      418.78425
+     ],
+     [
+      450.0,
+      96.039498294322,
+      419.4431424494405
+     ],
+     [
+      450.0,
+      96.07392337114673,
+      420.1050510539351
+     ],
+     [
+      450.0,
+      96.10319174167623,
+      420.76980144718664
+     ],
+     [
+      450.0,
+      96.12721991711247,
+      421.4372192628978
+     ],
+     [
+      450.0,
+      96.14592440865752,
+      422.1071301347711
+     ],
+     [
+      450.0,
+      96.15922172751337,
+      422.7793596965095
+     ],
+     [
+      450.0,
+      96.16702838488203,
+      423.4537335818155
+     ],
+     [
+      450.0,
+      96.16926089196556,
+      424.13007742439186
+     ],
+     [
+      450.0,
+      96.16583575996596,
+      424.8082168579412
+     ],
+     [
+      450.0,
+      96.15666950008524,
+      425.48797751616615
+     ],
+     [
+      450.0,
+      96.14167862352542,
+      426.16918503276963
+     ],
+     [
+      450.0,
+      96.12077964148854,
+      426.85166504145405
+     ],
+     [
+      450.0,
+      96.09388906517661,
+      427.5352431759223
+     ],
+     [
+      450.0,
+      96.06092340579164,
+      428.2197450698769
+     ],
+     [
+      450.0,
+      96.02179917453566,
+      428.9049963570206
+     ],
+     [
+      450.0,
+      95.97643288261068,
+      429.5908226710561
+     ],
+     [
+      450.0,
+      95.92474104121874,
+      430.2770496456862
+     ],
+     [
+      450.0,
+      95.86664016156183,
+      430.96350291461334
+     ],
+     [
+      450.0,
+      95.80204675484201,
+      431.6500081115404
+     ],
+     [
+      450.0,
+      95.73087733226126,
+      432.33639087016996
+     ],
+     [
+      450.0,
+      95.65304840502164,
+      433.0224768242047
+     ],
+     [
+      450.0,
+      95.56847648432513,
+      433.70809160734746
+     ],
+     [
+      450.0,
+      95.47707808137378,
+      434.3930608533007
+     ],
+     [
+      450.0,
+      95.37876970736957,
+      435.0772101957673
+     ],
+     [
+      450.0,
+      95.27346787351456,
+      435.76036526844973
+     ],
+     [
+      450.0,
+      95.16108909101077,
+      436.4423517050509
+     ],
+     [
+      450.00000000000006,
+      95.0415498710602,
+      437.12299513927337
+     ],
+     [
+      450.00000000000006,
+      94.91476672486488,
+      437.80212120481985
+     ],
+     [
+      450.00000000000006,
+      94.78065616362682,
+      438.47955553539305
+     ],
+     [
+      450.00000000000006,
+      94.63913469854805,
+      439.15512376469553
+     ],
+     [
+      450.00000000000006,
+      94.49011884083058,
+      439.8286515264301
+     ],
+     [
+      450.00000000000006,
+      94.33352510167644,
+      440.4999644542995
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.07651553194514371,
+     0.9970683895155596
+    ],
+    "edge_tangent_curve": [
+     -3.9230431460114073e-16,
+     0.03273777631194623,
+     0.9994639753398562
+    ],
+    "end": "g",
+    "face": 56,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.3227979077546532,
+    "gap_g_to_chord": 0.3227979077546532,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 5.684341886080802e-14,
+    "normal": [
+     -0.20123192908622017,
+     -0.9790185641543125,
+     0.03206808004023327
+    ],
+    "normal_other": [
+     -0.4688417060304801,
+     -0.027258857287905724,
+     -0.8828614893548061
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.8043393495999908,
+    "seed": 45,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 1.3877787807814457e-17,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 2.5912550428579575,
+    "span_nearest_feature_distance": 2.5912550428579575,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.12197410533001718,
+    "ssi_cross_norm": 0.9956921128743709,
+    "ssi_tangent": [
+     0.8689552881712542,
+     -0.19352847279036228,
+     -0.45548154449839395
+    ],
+    "tau_along_edge": 0.12197410533001718
+   },
+   {
+    "angle_deg": 63.30566278937223,
+    "angle_deg_chord": 64.89769706702288,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.590983715451196,
+    "edge_curve_model": [
+     [
+      449.99999999999994,
+      -94.33352510167644,
+      440.49996445429946
+     ],
+     [
+      449.99999999999994,
+      -94.48503274737435,
+      439.8351469473174
+     ],
+     [
+      449.99999999999994,
+      -94.62825196083318,
+      439.1690220464027
+     ],
+     [
+      449.99999999999994,
+      -94.7633700994373,
+      438.5016314679184
+     ],
+     [
+      449.9999999999999,
+      -94.89057452057114,
+      437.8330169282275
+     ],
+     [
+      449.9999999999999,
+      -95.01005258161904,
+      437.16322014369297
+     ],
+     [
+      449.99999999999994,
+      -95.12199163996543,
+      436.49228283067777
+     ],
+     [
+      449.99999999999994,
+      -95.22657905299468,
+      435.8202467055448
+     ],
+     [
+      449.99999999999994,
+      -95.3240021780912,
+      435.1471534846571
+     ],
+     [
+      449.99999999999994,
+      -95.41444837263936,
+      434.4730448843776
+     ],
+     [
+      449.99999999999994,
+      -95.49810499402355,
+      433.7979626210693
+     ],
+     [
+      449.99999999999994,
+      -95.57515939962819,
+      433.12194841109516
+     ],
+     [
+      449.99999999999994,
+      -95.64579894683763,
+      432.4450439708182
+     ],
+     [
+      450.0,
+      -95.71021099303628,
+      431.76729101660135
+     ],
+     [
+      450.0,
+      -95.76858289560855,
+      431.0887312648075
+     ],
+     [
+      450.0,
+      -95.82110201193879,
+      430.40940643179965
+     ],
+     [
+      450.0,
+      -95.86795569941143,
+      429.729358233941
+     ],
+     [
+      450.0,
+      -95.90933131541082,
+      429.0486283875942
+     ],
+     [
+      450.0,
+      -95.9454162173214,
+      428.36725860912236
+     ],
+     [
+      450.0,
+      -95.97639776252751,
+      427.68529061488846
+     ],
+     [
+      450.0,
+      -96.00246330841355,
+      427.00276612125543
+     ],
+     [
+      450.0,
+      -96.02380021236395,
+      426.3197268445863
+     ],
+     [
+      450.0,
+      -96.04059583176307,
+      425.636214501244
+     ],
+     [
+      450.0,
+      -96.0530375239953,
+      424.9522708075915
+     ],
+     [
+      450.0,
+      -96.06131264644505,
+      424.2679374799918
+     ],
+     [
+      450.0,
+      -96.06560855649667,
+      423.58325623480783
+     ],
+     [
+      450.0,
+      -96.0661126115346,
+      422.89826878840256
+     ],
+     [
+      450.0,
+      -96.06301216894319,
+      422.213016857139
+     ],
+     [
+      450.0,
+      -96.05649458610685,
+      421.52754215738
+     ],
+     [
+      450.0,
+      -96.04674722040998,
+      420.8418864054887
+     ],
+     [
+      450.0,
+      -96.03395742923695,
+      420.156091317828
+     ],
+     [
+      450.0,
+      -96.01831256997217,
+      419.4701986107609
+     ],
+     [
+      450.0,
+      -96.0,
+      418.7842500006503
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.07651553194742075,
+     -0.9970683895153849
+    ],
+    "edge_tangent_curve": [
+     1.2548661697887305e-15,
+     0.012949787513323584,
+     -0.9999161479860998
+    ],
+    "end": "f",
+    "face": 41,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.252640597497779,
+    "gap_g_to_chord": 0.25264059749779316,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.4210854715202004e-14,
+    "normal": [
+     -0.29033927056185904,
+     0.9568435333473215,
+     0.012391959531108053
+    ],
+    "normal_other": [
+     -0.46884324989420845,
+     0.02722119653737841,
+     -0.8828618314819767
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.7111314994576484,
+    "seed": 47,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 2.5909837154511393,
+    "span_nearest_feature_distance": 2.5909837154511393,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.8819685976119676,
+    "ssi_cross_norm": 0.9884986567930976,
+    "ssi_tangent": [
+     -0.8549308109332808,
+     -0.265189380822168,
+     0.4458339386095659
+    ],
+    "tau_along_edge": 0.8819685976119676
+   },
+   {
+    "angle_deg": 62.78237186271702,
+    "angle_deg_chord": 64.00685065752076,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.590983715451196,
+    "edge_curve_model": [
+     [
+      449.99999999999994,
+      -94.33352510167644,
+      440.49996445429946
+     ],
+     [
+      449.99999999999994,
+      -94.48503274737435,
+      439.8351469473174
+     ],
+     [
+      449.99999999999994,
+      -94.62825196083318,
+      439.1690220464027
+     ],
+     [
+      449.99999999999994,
+      -94.7633700994373,
+      438.5016314679184
+     ],
+     [
+      449.9999999999999,
+      -94.89057452057114,
+      437.8330169282275
+     ],
+     [
+      449.9999999999999,
+      -95.01005258161904,
+      437.16322014369297
+     ],
+     [
+      449.99999999999994,
+      -95.12199163996543,
+      436.49228283067777
+     ],
+     [
+      449.99999999999994,
+      -95.22657905299468,
+      435.8202467055448
+     ],
+     [
+      449.99999999999994,
+      -95.3240021780912,
+      435.1471534846571
+     ],
+     [
+      449.99999999999994,
+      -95.41444837263936,
+      434.4730448843776
+     ],
+     [
+      449.99999999999994,
+      -95.49810499402355,
+      433.7979626210693
+     ],
+     [
+      449.99999999999994,
+      -95.57515939962819,
+      433.12194841109516
+     ],
+     [
+      449.99999999999994,
+      -95.64579894683763,
+      432.4450439708182
+     ],
+     [
+      450.0,
+      -95.71021099303628,
+      431.76729101660135
+     ],
+     [
+      450.0,
+      -95.76858289560855,
+      431.0887312648075
+     ],
+     [
+      450.0,
+      -95.82110201193879,
+      430.40940643179965
+     ],
+     [
+      450.0,
+      -95.86795569941143,
+      429.729358233941
+     ],
+     [
+      450.0,
+      -95.90933131541082,
+      429.0486283875942
+     ],
+     [
+      450.0,
+      -95.9454162173214,
+      428.36725860912236
+     ],
+     [
+      450.0,
+      -95.97639776252751,
+      427.68529061488846
+     ],
+     [
+      450.0,
+      -96.00246330841355,
+      427.00276612125543
+     ],
+     [
+      450.0,
+      -96.02380021236395,
+      426.3197268445863
+     ],
+     [
+      450.0,
+      -96.04059583176307,
+      425.636214501244
+     ],
+     [
+      450.0,
+      -96.0530375239953,
+      424.9522708075915
+     ],
+     [
+      450.0,
+      -96.06131264644505,
+      424.2679374799918
+     ],
+     [
+      450.0,
+      -96.06560855649667,
+      423.58325623480783
+     ],
+     [
+      450.0,
+      -96.0661126115346,
+      422.89826878840256
+     ],
+     [
+      450.0,
+      -96.06301216894319,
+      422.213016857139
+     ],
+     [
+      450.0,
+      -96.05649458610685,
+      421.52754215738
+     ],
+     [
+      450.0,
+      -96.04674722040998,
+      420.8418864054887
+     ],
+     [
+      450.0,
+      -96.03395742923695,
+      420.156091317828
+     ],
+     [
+      450.0,
+      -96.01831256997217,
+      419.4701986107609
+     ],
+     [
+      450.0,
+      -96.0,
+      418.7842500006503
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.07651553194742075,
+     -0.9970683895153849
+    ],
+    "edge_tangent_curve": [
+     1.2548661697887305e-15,
+     0.012949787513323584,
+     -0.9999161479860998
+    ],
+    "end": "g",
+    "face": 69,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.252640597497779,
+    "gap_g_to_chord": 0.25264059749779316,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.4210854715202004e-14,
+    "normal": [
+     -0.21724894938865955,
+     0.9760343804425188,
+     0.012640497763620074
+    ],
+    "normal_other": [
+     -0.46884324989420845,
+     0.02722119653737841,
+     -0.8828618314819767
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.7111314994576484,
+    "seed": 47,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 2.5909837154511393,
+    "span_nearest_feature_distance": 2.5909837154511393,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.8819685976119676,
+    "ssi_cross_norm": 0.9931006931894516,
+    "ssi_tangent": [
+     -0.8680364399024354,
+     -0.19910087542237104,
+     0.4548313757949765
+    ],
+    "tau_along_edge": 0.8819685976119676
+   },
+   {
+    "angle_deg": 61.42283977931277,
+    "angle_deg_chord": 61.71730008605748,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 6.188372878595952,
+    "edge_curve_model": [
+     [
+      390.0,
+      -109.99999999999999,
+      468.34117857227466
+     ],
+     [
+      390.0,
+      -109.98229398122596,
+      467.65905491932523
+     ],
+     [
+      390.0,
+      -109.9627728064775,
+      466.9769659888021
+     ],
+     [
+      390.0,
+      -109.94124791755439,
+      466.29496151591064
+     ],
+     [
+      390.0,
+      -109.91753075625643,
+      465.6130912358566
+     ],
+     [
+      390.0,
+      -109.89143276438341,
+      464.93140488384535
+     ],
+     [
+      390.0,
+      -109.86276538373512,
+      464.24995219508264
+     ],
+     [
+      390.0,
+      -109.83134005611137,
+      463.56878290477385
+     ],
+     [
+      390.0,
+      -109.79696822331194,
+      462.8879467481247
+     ],
+     [
+      390.0,
+      -109.75946132713666,
+      462.2074934603406
+     ],
+     [
+      390.0,
+      -109.71863080938527,
+      461.5274727766271
+     ],
+     [
+      390.0,
+      -109.67428811185763,
+      460.84793443218996
+     ],
+     [
+      390.0,
+      -109.62624467635351,
+      460.1689281622345
+     ],
+     [
+      390.0,
+      -109.57431194467267,
+      459.4905037019664
+     ],
+     [
+      390.0,
+      -109.51830135861493,
+      458.81271078659114
+     ],
+     [
+      390.0,
+      -109.45802435998013,
+      458.1355991513144
+     ],
+     [
+      390.0,
+      -109.39329239056799,
+      457.4592185313416
+     ],
+     [
+      390.0,
+      -109.32391689217836,
+      456.7836186618784
+     ],
+     [
+      390.0,
+      -109.24970930661101,
+      456.1088492781303
+     ],
+     [
+      390.0,
+      -109.17048107566575,
+      455.43496011530283
+     ],
+     [
+      390.0,
+      -109.08604364114237,
+      454.76200090860164
+     ],
+     [
+      390.0,
+      -108.99620844484066,
+      454.0900213932321
+     ],
+     [
+      390.0,
+      -108.90078692856042,
+      453.41907130440006
+     ],
+     [
+      390.0,
+      -108.79959053410145,
+      452.74920037731084
+     ],
+     [
+      390.0,
+      -108.69243070326354,
+      452.08045834717007
+     ],
+     [
+      390.0,
+      -108.5791188778465,
+      451.4128949491833
+     ],
+     [
+      390.0,
+      -108.45946649965012,
+      450.74655991855604
+     ],
+     [
+      390.0,
+      -108.33328501047417,
+      450.08150299049396
+     ],
+     [
+      390.0,
+      -108.20038585211847,
+      449.4177739002025
+     ],
+     [
+      390.0,
+      -108.06058046638283,
+      448.75542238288733
+     ],
+     [
+      390.0,
+      -107.913680295067,
+      448.0944981737539
+     ],
+     [
+      390.0,
+      -107.75949677997083,
+      447.4350510080078
+     ],
+     [
+      390.0,
+      -107.59784136289407,
+      446.7771306208546
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     0.11071165940112947,
+     -0.9938525687810281
+    ],
+    "edge_tangent_curve": [
+     5.2446496626186614e-15,
+     0.1524915409513527,
+     -0.9883047758350063
+    ],
+    "end": "f",
+    "face": 70,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5373193654124965,
+    "gap_g_to_chord": 0.5373193654124965,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 0.0,
+    "normal": [
+     -0.11065475395482982,
+     0.9822355035006998,
+     0.15155507609421345
+    ],
+    "normal_other": [
+     -0.46939481856529863,
+     0.03325462748976039,
+     -0.8823619631730324
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.6085831415386208,
+    "seed": 50,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 1.0898467180847118,
+    "span_nearest_feature_distance": 1.0898467180847118,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.7142895569952753,
+    "ssi_cross_norm": 0.9987927961765768,
+    "ssi_tangent": [
+     -0.8727807790603166,
+     -0.16898070753612823,
+     0.45792928731787436
+    ],
+    "tau_along_edge": 0.7142895569952753
+   },
+   {
+    "angle_deg": 61.507538305718796,
+    "angle_deg_chord": 61.730305038641106,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 6.188372878595952,
+    "edge_curve_model": [
+     [
+      390.0,
+      -109.99999999999999,
+      468.34117857227466
+     ],
+     [
+      390.0,
+      -109.98229398122596,
+      467.65905491932523
+     ],
+     [
+      390.0,
+      -109.9627728064775,
+      466.9769659888021
+     ],
+     [
+      390.0,
+      -109.94124791755439,
+      466.29496151591064
+     ],
+     [
+      390.0,
+      -109.91753075625643,
+      465.6130912358566
+     ],
+     [
+      390.0,
+      -109.89143276438341,
+      464.93140488384535
+     ],
+     [
+      390.0,
+      -109.86276538373512,
+      464.24995219508264
+     ],
+     [
+      390.0,
+      -109.83134005611137,
+      463.56878290477385
+     ],
+     [
+      390.0,
+      -109.79696822331194,
+      462.8879467481247
+     ],
+     [
+      390.0,
+      -109.75946132713666,
+      462.2074934603406
+     ],
+     [
+      390.0,
+      -109.71863080938527,
+      461.5274727766271
+     ],
+     [
+      390.0,
+      -109.67428811185763,
+      460.84793443218996
+     ],
+     [
+      390.0,
+      -109.62624467635351,
+      460.1689281622345
+     ],
+     [
+      390.0,
+      -109.57431194467267,
+      459.4905037019664
+     ],
+     [
+      390.0,
+      -109.51830135861493,
+      458.81271078659114
+     ],
+     [
+      390.0,
+      -109.45802435998013,
+      458.1355991513144
+     ],
+     [
+      390.0,
+      -109.39329239056799,
+      457.4592185313416
+     ],
+     [
+      390.0,
+      -109.32391689217836,
+      456.7836186618784
+     ],
+     [
+      390.0,
+      -109.24970930661101,
+      456.1088492781303
+     ],
+     [
+      390.0,
+      -109.17048107566575,
+      455.43496011530283
+     ],
+     [
+      390.0,
+      -109.08604364114237,
+      454.76200090860164
+     ],
+     [
+      390.0,
+      -108.99620844484066,
+      454.0900213932321
+     ],
+     [
+      390.0,
+      -108.90078692856042,
+      453.41907130440006
+     ],
+     [
+      390.0,
+      -108.79959053410145,
+      452.74920037731084
+     ],
+     [
+      390.0,
+      -108.69243070326354,
+      452.08045834717007
+     ],
+     [
+      390.0,
+      -108.5791188778465,
+      451.4128949491833
+     ],
+     [
+      390.0,
+      -108.45946649965012,
+      450.74655991855604
+     ],
+     [
+      390.0,
+      -108.33328501047417,
+      450.08150299049396
+     ],
+     [
+      390.0,
+      -108.20038585211847,
+      449.4177739002025
+     ],
+     [
+      390.0,
+      -108.06058046638283,
+      448.75542238288733
+     ],
+     [
+      390.0,
+      -107.913680295067,
+      448.0944981737539
+     ],
+     [
+      390.0,
+      -107.75949677997083,
+      447.4350510080078
+     ],
+     [
+      390.0,
+      -107.59784136289407,
+      446.7771306208546
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     0.11071165940112947,
+     -0.9938525687810281
+    ],
+    "edge_tangent_curve": [
+     5.2446496626186614e-15,
+     0.1524915409513527,
+     -0.9883047758350063
+    ],
+    "end": "g",
+    "face": 98,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5373193654124965,
+    "gap_g_to_chord": 0.5373193654124965,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 0.0,
+    "normal": [
+     -0.08092652322649442,
+     0.9850632053008674,
+     0.15199137936360943
+    ],
+    "normal_other": [
+     -0.46939481856529863,
+     0.03325462748976039,
+     -0.8823619631730324
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.6085831415386208,
+    "seed": 50,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 1.0898467180847118,
+    "span_nearest_feature_distance": 1.0898467180847118,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.7142895569952753,
+    "ssi_cross_norm": 0.9979902914786103,
+    "ssi_tangent": [
+     -0.875997219457843,
+     -0.14303791636617147,
+     0.4606180912466984
+    ],
+    "tau_along_edge": 0.7142895569952753
+   },
+   {
+    "angle_deg": 59.78401233048525,
+    "angle_deg_chord": 60.0587935298697,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.348255493211021,
+    "edge_curve_model": [
+     [
+      319.99999999999994,
+      -121.99999999999999,
+      508.04375000084934
+     ],
+     [
+      319.99999999999994,
+      -121.98004932338087,
+      507.35719757659604
+     ],
+     [
+      319.99999999999994,
+      -121.95805314954724,
+      506.67069346967367
+     ],
+     [
+      319.99999999999994,
+      -121.93380760268533,
+      505.98429839556644
+     ],
+     [
+      319.99999999999994,
+      -121.90710880698136,
+      505.29807306975874
+     ],
+     [
+      319.99999999999994,
+      -121.87775288662151,
+      504.6120782077348
+     ],
+     [
+      319.99999999999994,
+      -121.84553596579198,
+      503.926374524979
+     ],
+     [
+      319.99999999999994,
+      -121.81025416867902,
+      503.2410227369756
+     ],
+     [
+      319.99999999999994,
+      -121.77170361946881,
+      502.5560835592089
+     ],
+     [
+      319.99999999999994,
+      -121.72968044234756,
+      501.8716177071632
+     ],
+     [
+      319.99999999999994,
+      -121.68398076150147,
+      501.18768589632276
+     ],
+     [
+      319.99999999999994,
+      -121.63440070111677,
+      500.5043488421719
+     ],
+     [
+      319.99999999999994,
+      -121.58073638537968,
+      499.82166726019506
+     ],
+     [
+      319.99999999999994,
+      -121.52278393847637,
+      499.13970186587636
+     ],
+     [
+      320.0,
+      -121.46033948459305,
+      498.4585133747001
+     ],
+     [
+      320.0,
+      -121.39319914791596,
+      497.7781625021507
+     ],
+     [
+      320.0,
+      -121.32115905263129,
+      497.09870996371234
+     ],
+     [
+      320.0,
+      -121.24401532292525,
+      496.42021647486945
+     ],
+     [
+      320.0,
+      -121.16156408298401,
+      495.7427427511062
+     ],
+     [
+      320.0,
+      -121.07360145699387,
+      495.06634950790703
+     ],
+     [
+      320.0,
+      -120.97992356914096,
+      494.3910974607561
+     ],
+     [
+      320.0,
+      -120.8803265436115,
+      493.71704732513774
+     ],
+     [
+      320.0,
+      -120.77460650459173,
+      493.0442598165363
+     ],
+     [
+      320.0,
+      -120.66255957626784,
+      492.37279565043605
+     ],
+     [
+      320.0,
+      -120.54398188282602,
+      491.70271554232124
+     ],
+     [
+      320.0,
+      -120.4186695484525,
+      491.03408020767637
+     ],
+     [
+      320.0,
+      -120.28641869733349,
+      490.36695036198546
+     ],
+     [
+      320.0,
+      -120.14702545365517,
+      489.701386720733
+     ],
+     [
+      320.0,
+      -120.00028594160379,
+      489.0374499994033
+     ],
+     [
+      320.0,
+      -119.84599628536554,
+      488.3752009134805
+     ],
+     [
+      320.0,
+      -119.6839526091266,
+      487.714700178449
+     ],
+     [
+      320.0,
+      -119.51395103707324,
+      487.0560085097932
+     ],
+     [
+      320.0,
+      -119.33578769339161,
+      486.39918662299715
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     0.1221672187522295,
+     -0.9925095317740504
+    ],
+    "edge_tangent_curve": [
+     0.0,
+     0.18051867283339135,
+     -0.983571557518044
+    ],
+    "end": "f",
+    "face": 98,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.545905209835402,
+    "gap_g_to_chord": 0.5459052098354232,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 6.355287432313019e-14,
+    "normal": [
+     -0.06419262934518512,
+     0.9815429670190212,
+     0.18014635781288577
+    ],
+    "normal_other": [
+     -0.4945887003238723,
+     0.037020953818874984,
+     -0.8683383364163322
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.6706242041320455,
+    "seed": 52,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 1.9346385108720485,
+    "span_nearest_feature_distance": 1.9346385108720485,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.7541906859203855,
+    "ssi_cross_norm": 0.9960902570076733,
+    "ssi_tangent": [
+     -0.8623521523803641,
+     -0.14540778100736604,
+     0.48497973412037254
+    ],
+    "tau_along_edge": 0.7541906859203855
+   },
+   {
+    "angle_deg": 59.86968898135407,
+    "angle_deg_chord": 60.08190048205198,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.348255493211021,
+    "edge_curve_model": [
+     [
+      319.99999999999994,
+      -121.99999999999999,
+      508.04375000084934
+     ],
+     [
+      319.99999999999994,
+      -121.98004932338087,
+      507.35719757659604
+     ],
+     [
+      319.99999999999994,
+      -121.95805314954724,
+      506.67069346967367
+     ],
+     [
+      319.99999999999994,
+      -121.93380760268533,
+      505.98429839556644
+     ],
+     [
+      319.99999999999994,
+      -121.90710880698136,
+      505.29807306975874
+     ],
+     [
+      319.99999999999994,
+      -121.87775288662151,
+      504.6120782077348
+     ],
+     [
+      319.99999999999994,
+      -121.84553596579198,
+      503.926374524979
+     ],
+     [
+      319.99999999999994,
+      -121.81025416867902,
+      503.2410227369756
+     ],
+     [
+      319.99999999999994,
+      -121.77170361946881,
+      502.5560835592089
+     ],
+     [
+      319.99999999999994,
+      -121.72968044234756,
+      501.8716177071632
+     ],
+     [
+      319.99999999999994,
+      -121.68398076150147,
+      501.18768589632276
+     ],
+     [
+      319.99999999999994,
+      -121.63440070111677,
+      500.5043488421719
+     ],
+     [
+      319.99999999999994,
+      -121.58073638537968,
+      499.82166726019506
+     ],
+     [
+      319.99999999999994,
+      -121.52278393847637,
+      499.13970186587636
+     ],
+     [
+      320.0,
+      -121.46033948459305,
+      498.4585133747001
+     ],
+     [
+      320.0,
+      -121.39319914791596,
+      497.7781625021507
+     ],
+     [
+      320.0,
+      -121.32115905263129,
+      497.09870996371234
+     ],
+     [
+      320.0,
+      -121.24401532292525,
+      496.42021647486945
+     ],
+     [
+      320.0,
+      -121.16156408298401,
+      495.7427427511062
+     ],
+     [
+      320.0,
+      -121.07360145699387,
+      495.06634950790703
+     ],
+     [
+      320.0,
+      -120.97992356914096,
+      494.3910974607561
+     ],
+     [
+      320.0,
+      -120.8803265436115,
+      493.71704732513774
+     ],
+     [
+      320.0,
+      -120.77460650459173,
+      493.0442598165363
+     ],
+     [
+      320.0,
+      -120.66255957626784,
+      492.37279565043605
+     ],
+     [
+      320.0,
+      -120.54398188282602,
+      491.70271554232124
+     ],
+     [
+      320.0,
+      -120.4186695484525,
+      491.03408020767637
+     ],
+     [
+      320.0,
+      -120.28641869733349,
+      490.36695036198546
+     ],
+     [
+      320.0,
+      -120.14702545365517,
+      489.701386720733
+     ],
+     [
+      320.0,
+      -120.00028594160379,
+      489.0374499994033
+     ],
+     [
+      320.0,
+      -119.84599628536554,
+      488.3752009134805
+     ],
+     [
+      320.0,
+      -119.6839526091266,
+      487.714700178449
+     ],
+     [
+      320.0,
+      -119.51395103707324,
+      487.0560085097932
+     ],
+     [
+      320.0,
+      -119.33578769339161,
+      486.39918662299715
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     0.1221672187522295,
+     -0.9925095317740504
+    ],
+    "edge_tangent_curve": [
+     0.0,
+     0.18051867283339135,
+     -0.983571557518044
+    ],
+    "end": "g",
+    "face": 126,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.545905209835402,
+    "gap_g_to_chord": 0.5459052098354232,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 6.355287432313019e-14,
+    "normal": [
+     -0.04569854078435892,
+     0.9825439966677604,
+     0.18033008063638276
+    ],
+    "normal_other": [
+     -0.4945887003238723,
+     0.037020953818874984,
+     -0.8683383364163322
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.6706242041320455,
+    "seed": 52,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 1.9346385108720485,
+    "span_nearest_feature_distance": 1.9346385108720485,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.7541906859203855,
+    "ssi_cross_norm": 0.9952246615506656,
+    "ssi_tangent": [
+     -0.8639824195774881,
+     -0.1294893706630994,
+     0.48658697223240965
+    ],
+    "tau_along_edge": 0.7541906859203855
+   },
+   {
+    "angle_deg": 67.15039515839707,
+    "angle_deg_chord": 67.08186821184587,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 9.89383063482007,
+    "edge_curve_model": [
+     [
+      250.00000000000003,
+      -130.0,
+      532.0925925933776
+     ],
+     [
+      250.00000000000003,
+      -129.97814172935708,
+      531.4548225298958
+     ],
+     [
+      250.00000000000003,
+      -129.95403291859262,
+      530.8171267002544
+     ],
+     [
+      250.00000000000003,
+      -129.92746728097438,
+      530.1795786349198
+     ],
+     [
+      250.00000000000006,
+      -129.89823852977003,
+      529.5422518643579
+     ],
+     [
+      250.00000000000006,
+      -129.8661403782473,
+      528.9052199190346
+     ],
+     [
+      250.00000000000006,
+      -129.830966539674,
+      528.2685563294159
+     ],
+     [
+      250.00000000000003,
+      -129.79251072731773,
+      527.6323346259676
+     ],
+     [
+      250.00000000000003,
+      -129.7505666544463,
+      526.9966283391557
+     ],
+     [
+      250.00000000000003,
+      -129.7049280343274,
+      526.3615109994462
+     ],
+     [
+      250.00000000000003,
+      -129.65538858022873,
+      525.7270561373049
+     ],
+     [
+      250.00000000000003,
+      -129.6017420054181,
+      525.093337283198
+     ],
+     [
+      250.0,
+      -129.54378202316312,
+      524.4604279675913
+     ],
+     [
+      250.0,
+      -129.48130234673158,
+      523.8284017209506
+     ],
+     [
+      250.0,
+      -129.4140966893912,
+      523.197332073742
+     ],
+     [
+      250.0,
+      -129.3419587644097,
+      522.5672925564315
+     ],
+     [
+      250.0,
+      -129.2646822850548,
+      521.9383566994851
+     ],
+     [
+      250.0,
+      -129.18206096459423,
+      521.3105980333686
+     ],
+     [
+      250.0,
+      -129.0938885162957,
+      520.6840900885479
+     ],
+     [
+      250.0,
+      -128.99995865342694,
+      520.058906395489
+     ],
+     [
+      250.0,
+      -128.9000650892557,
+      519.4351204846579
+     ],
+     [
+      250.0,
+      -128.79400153704964,
+      518.8128058865204
+     ],
+     [
+      250.0,
+      -128.68156171007655,
+      518.1920361315427
+     ],
+     [
+      250.0,
+      -128.5625393216041,
+      517.5728847501907
+     ],
+     [
+      250.0,
+      -128.43672808490007,
+      516.9554252729301
+     ],
+     [
+      250.0,
+      -128.30392171323214,
+      516.339731230227
+     ],
+     [
+      249.99999999999994,
+      -128.16391391986804,
+      515.7258761525475
+     ],
+     [
+      249.99999999999994,
+      -128.0164984180755,
+      515.1139335703573
+     ],
+     [
+      249.99999999999994,
+      -127.86146892112228,
+      514.5039770141224
+     ],
+     [
+      249.99999999999997,
+      -127.69861914227604,
+      513.8960800143088
+     ],
+     [
+      249.99999999999997,
+      -127.52774279480452,
+      513.2903161013825
+     ],
+     [
+      249.99999999999997,
+      -127.34863359197549,
+      512.6867588058092
+     ],
+     [
+      249.99999999999997,
+      -127.16108524705662,
+      512.0854816580552
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     0.14048802341785316,
+     -0.9900823780252553
+    ],
+    "edge_tangent_curve": [
+     -4.205093922202864e-15,
+     0.12232579963144342,
+     -0.9924899993171357
+    ],
+    "end": "f",
+    "face": 126,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.6938121011497486,
+    "gap_g_to_chord": 0.6938121011497326,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.1368683772161603e-13,
+    "normal": [
+     -0.06912754381793675,
+     0.9901157946191299,
+     0.12203317553611573
+    ],
+    "normal_other": [
+     -0.38392444150560157,
+     0.041936318967690143,
+     -0.9224117130468651
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.7056329545192136,
+    "seed": 55,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 3.1030435234654306,
+    "span_nearest_feature_distance": 3.1030435234654306,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.48582361559333054,
+    "ssi_cross_norm": 0.9990092388955492,
+    "ssi_tangent": [
+     -0.9193228577331869,
+     -0.11072527717258566,
+     0.37760481491149006
+    ],
+    "tau_along_edge": 0.48582361559333054
+   },
+   {
+    "angle_deg": 67.35974064973847,
+    "angle_deg_chord": 67.36302049080517,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 9.89383063482007,
+    "edge_curve_model": [
+     [
+      250.00000000000003,
+      -130.0,
+      532.0925925933776
+     ],
+     [
+      250.00000000000003,
+      -129.97814172935708,
+      531.4548225298958
+     ],
+     [
+      250.00000000000003,
+      -129.95403291859262,
+      530.8171267002544
+     ],
+     [
+      250.00000000000003,
+      -129.92746728097438,
+      530.1795786349198
+     ],
+     [
+      250.00000000000006,
+      -129.89823852977003,
+      529.5422518643579
+     ],
+     [
+      250.00000000000006,
+      -129.8661403782473,
+      528.9052199190346
+     ],
+     [
+      250.00000000000006,
+      -129.830966539674,
+      528.2685563294159
+     ],
+     [
+      250.00000000000003,
+      -129.79251072731773,
+      527.6323346259676
+     ],
+     [
+      250.00000000000003,
+      -129.7505666544463,
+      526.9966283391557
+     ],
+     [
+      250.00000000000003,
+      -129.7049280343274,
+      526.3615109994462
+     ],
+     [
+      250.00000000000003,
+      -129.65538858022873,
+      525.7270561373049
+     ],
+     [
+      250.00000000000003,
+      -129.6017420054181,
+      525.093337283198
+     ],
+     [
+      250.0,
+      -129.54378202316312,
+      524.4604279675913
+     ],
+     [
+      250.0,
+      -129.48130234673158,
+      523.8284017209506
+     ],
+     [
+      250.0,
+      -129.4140966893912,
+      523.197332073742
+     ],
+     [
+      250.0,
+      -129.3419587644097,
+      522.5672925564315
+     ],
+     [
+      250.0,
+      -129.2646822850548,
+      521.9383566994851
+     ],
+     [
+      250.0,
+      -129.18206096459423,
+      521.3105980333686
+     ],
+     [
+      250.0,
+      -129.0938885162957,
+      520.6840900885479
+     ],
+     [
+      250.0,
+      -128.99995865342694,
+      520.058906395489
+     ],
+     [
+      250.0,
+      -128.9000650892557,
+      519.4351204846579
+     ],
+     [
+      250.0,
+      -128.79400153704964,
+      518.8128058865204
+     ],
+     [
+      250.0,
+      -128.68156171007655,
+      518.1920361315427
+     ],
+     [
+      250.0,
+      -128.5625393216041,
+      517.5728847501907
+     ],
+     [
+      250.0,
+      -128.43672808490007,
+      516.9554252729301
+     ],
+     [
+      250.0,
+      -128.30392171323214,
+      516.339731230227
+     ],
+     [
+      249.99999999999994,
+      -128.16391391986804,
+      515.7258761525475
+     ],
+     [
+      249.99999999999994,
+      -128.0164984180755,
+      515.1139335703573
+     ],
+     [
+      249.99999999999994,
+      -127.86146892112228,
+      514.5039770141224
+     ],
+     [
+      249.99999999999997,
+      -127.69861914227604,
+      513.8960800143088
+     ],
+     [
+      249.99999999999997,
+      -127.52774279480452,
+      513.2903161013825
+     ],
+     [
+      249.99999999999997,
+      -127.34863359197549,
+      512.6867588058092
+     ],
+     [
+      249.99999999999997,
+      -127.16108524705662,
+      512.0854816580552
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     0.14048802341785316,
+     -0.9900823780252553
+    ],
+    "edge_tangent_curve": [
+     -4.205093922202864e-15,
+     0.12232579963144342,
+     -0.9924899993171357
+    ],
+    "end": "g",
+    "face": 154,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.6938121011497486,
+    "gap_g_to_chord": 0.6938121011497326,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.1368683772161603e-13,
+    "normal": [
+     -0.0006962320089567396,
+     0.9924897587677964,
+     0.12232576998339804
+    ],
+    "normal_other": [
+     -0.38392444150560157,
+     0.041936318967690143,
+     -0.9224117130468651
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.7056329545192136,
+    "seed": 55,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 3.1030435234654306,
+    "span_nearest_feature_distance": 3.1030435234654306,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.48582361559333054,
+    "ssi_cross_norm": 0.9974801537949479,
+    "ssi_tangent": [
+     -0.922939737268914,
+     -0.04772632849040624,
+     0.38197439565867997
+    ],
+    "tau_along_edge": 0.48582361559333054
+   },
+   {
+    "angle_deg": 73.7769444163927,
+    "angle_deg_chord": 74.15095773096641,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.8999907740631565,
+    "edge_curve_model": [
+     [
+      170.0,
+      132.0,
+      546.0514074074074
+     ],
+     [
+      170.0,
+      132.08080757772555,
+      546.7362108671961
+     ],
+     [
+      170.0,
+      132.15146863821778,
+      547.4227695571047
+     ],
+     [
+      170.0,
+      132.2120145175805,
+      548.110920448636
+     ],
+     [
+      170.0,
+      132.26247655191773,
+      548.8005005132926
+     ],
+     [
+      170.0,
+      132.30288607733328,
+      549.4913467225773
+     ],
+     [
+      170.0,
+      132.3332744299311,
+      550.1832960479926
+     ],
+     [
+      170.0,
+      132.35367294581505,
+      550.8761854610414
+     ],
+     [
+      170.0,
+      132.36411296108903,
+      551.5698519332262
+     ],
+     [
+      170.0,
+      132.36462581185694,
+      552.2641324360499
+     ],
+     [
+      170.0,
+      132.35524283422268,
+      552.958863941015
+     ],
+     [
+      170.0,
+      132.33599536429014,
+      553.6538834196241
+     ],
+     [
+      170.0,
+      132.30691473816324,
+      554.3490278433802
+     ],
+     [
+      170.0,
+      132.26803229194584,
+      555.0441341837858
+     ],
+     [
+      170.0,
+      132.21937936174183,
+      555.7390394123437
+     ],
+     [
+      170.0,
+      132.16098728365517,
+      556.4335805005563
+     ],
+     [
+      170.0,
+      132.09288739378968,
+      557.1275944199265
+     ],
+     [
+      170.0,
+      132.0151110282493,
+      557.8209181419571
+     ],
+     [
+      170.0,
+      131.92768952313793,
+      558.5133886381507
+     ],
+     [
+      170.0,
+      131.83065421455944,
+      559.2048428800097
+     ],
+     [
+      170.0,
+      131.72403643861776,
+      559.8951178390371
+     ],
+     [
+      170.0,
+      131.60786753141673,
+      560.5840504867356
+     ],
+     [
+      170.0,
+      131.4821788290603,
+      561.2714777946078
+     ],
+     [
+      170.0,
+      131.34700166765236,
+      561.9572367341564
+     ],
+     [
+      170.0,
+      131.20236738329677,
+      562.641164276884
+     ],
+     [
+      170.0,
+      131.04830731209748,
+      563.3230973942933
+     ],
+     [
+      170.0,
+      130.88485279015833,
+      564.0028730578871
+     ],
+     [
+      170.0,
+      130.71203515358323,
+      564.680328239168
+     ],
+     [
+      170.0,
+      130.5298857384761,
+      565.3552999096388
+     ],
+     [
+      170.0,
+      130.33843588094084,
+      566.027625040802
+     ],
+     [
+      170.0,
+      130.13771691708132,
+      566.6971406041605
+     ],
+     [
+      170.0,
+      129.92776018300145,
+      567.3636835712168
+     ],
+     [
+      170.0,
+      129.70859701480512,
+      568.0270909134737
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.1037076879564804,
+     0.9946078199263876
+    ],
+    "edge_tangent_curve": [
+     8.575150502331891e-16,
+     0.06275776860242001,
+     0.9980287884024415
+    ],
+    "end": "f",
+    "face": 140,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5693363708688773,
+    "gap_g_to_chord": 0.5693363708688773,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.842170943040401e-14,
+    "normal": [
+     -0.015072140437034549,
+     -0.997915421154501,
+     0.06275063987467588
+    ],
+    "normal_other": [
+     -0.2791515254582766,
+     -0.044443504179124474,
+     -0.959218015245021
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 1.2410722746777527,
+    "seed": 57,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 2.8999907740631565,
+    "span_nearest_feature_distance": 2.8999907740631565,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.13125452107363728,
+    "ssi_cross_norm": 0.999932331166264,
+    "ssi_tangent": [
+     0.9600722749588815,
+     -0.03197656929715645,
+     -0.27791855978192986
+    ],
+    "tau_along_edge": 0.13125452107363728
+   },
+   {
+    "angle_deg": 73.88876931862261,
+    "angle_deg_chord": 73.44402879568547,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.8999907740631565,
+    "edge_curve_model": [
+     [
+      170.0,
+      132.0,
+      546.0514074074074
+     ],
+     [
+      170.0,
+      132.08080757772555,
+      546.7362108671961
+     ],
+     [
+      170.0,
+      132.15146863821778,
+      547.4227695571047
+     ],
+     [
+      170.0,
+      132.2120145175805,
+      548.110920448636
+     ],
+     [
+      170.0,
+      132.26247655191773,
+      548.8005005132926
+     ],
+     [
+      170.0,
+      132.30288607733328,
+      549.4913467225773
+     ],
+     [
+      170.0,
+      132.3332744299311,
+      550.1832960479926
+     ],
+     [
+      170.0,
+      132.35367294581505,
+      550.8761854610414
+     ],
+     [
+      170.0,
+      132.36411296108903,
+      551.5698519332262
+     ],
+     [
+      170.0,
+      132.36462581185694,
+      552.2641324360499
+     ],
+     [
+      170.0,
+      132.35524283422268,
+      552.958863941015
+     ],
+     [
+      170.0,
+      132.33599536429014,
+      553.6538834196241
+     ],
+     [
+      170.0,
+      132.30691473816324,
+      554.3490278433802
+     ],
+     [
+      170.0,
+      132.26803229194584,
+      555.0441341837858
+     ],
+     [
+      170.0,
+      132.21937936174183,
+      555.7390394123437
+     ],
+     [
+      170.0,
+      132.16098728365517,
+      556.4335805005563
+     ],
+     [
+      170.0,
+      132.09288739378968,
+      557.1275944199265
+     ],
+     [
+      170.0,
+      132.0151110282493,
+      557.8209181419571
+     ],
+     [
+      170.0,
+      131.92768952313793,
+      558.5133886381507
+     ],
+     [
+      170.0,
+      131.83065421455944,
+      559.2048428800097
+     ],
+     [
+      170.0,
+      131.72403643861776,
+      559.8951178390371
+     ],
+     [
+      170.0,
+      131.60786753141673,
+      560.5840504867356
+     ],
+     [
+      170.0,
+      131.4821788290603,
+      561.2714777946078
+     ],
+     [
+      170.0,
+      131.34700166765236,
+      561.9572367341564
+     ],
+     [
+      170.0,
+      131.20236738329677,
+      562.641164276884
+     ],
+     [
+      170.0,
+      131.04830731209748,
+      563.3230973942933
+     ],
+     [
+      170.0,
+      130.88485279015833,
+      564.0028730578871
+     ],
+     [
+      170.0,
+      130.71203515358323,
+      564.680328239168
+     ],
+     [
+      170.0,
+      130.5298857384761,
+      565.3552999096388
+     ],
+     [
+      170.0,
+      130.33843588094084,
+      566.027625040802
+     ],
+     [
+      170.0,
+      130.13771691708132,
+      566.6971406041605
+     ],
+     [
+      170.0,
+      129.92776018300145,
+      567.3636835712168
+     ],
+     [
+      170.0,
+      129.70859701480512,
+      568.0270909134737
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.1037076879564804,
+     0.9946078199263876
+    ],
+    "edge_tangent_curve": [
+     8.575150502331891e-16,
+     0.06275776860242001,
+     0.9980287884024415
+    ],
+    "end": "g",
+    "face": 168,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5693363708688773,
+    "gap_g_to_chord": 0.5693363708688773,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.842170943040401e-14,
+    "normal": [
+     0.07085945893338075,
+     -0.9955200526380247,
+     0.06260001497805807
+    ],
+    "normal_other": [
+     -0.2791515254582766,
+     -0.044443504179124474,
+     -0.959218015245021
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 1.2410722746777527,
+    "seed": 57,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 5.551115123125783e-17,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 2.8999907740631565,
+    "span_nearest_feature_distance": 2.8999907740631565,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.13125452107363728,
+    "ssi_cross_norm": 0.9993667178229312,
+    "ssi_tangent": [
+     0.9583098135804061,
+     0.0505267775922916,
+     -0.28122828083538537
+    ],
+    "tau_along_edge": 0.13125452107363728
+   },
+   {
+    "angle_deg": 73.82361651632812,
+    "angle_deg_chord": 74.09531837583734,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.897174500570964,
+    "edge_curve_model": [
+     [
+      170.0,
+      -129.70859701480515,
+      568.0270909134738
+     ],
+     [
+      170.0,
+      -129.9143998205862,
+      567.367561834484
+     ],
+     [
+      170.0,
+      -130.10923246723513,
+      566.705409106826
+     ],
+     [
+      170.0,
+      -130.29332618703617,
+      566.0407195403305
+     ],
+     [
+      170.0,
+      -130.46691221227348,
+      565.3735799448287
+     ],
+     [
+      170.0,
+      -130.63022177523135,
+      564.7040771301514
+     ],
+     [
+      170.0,
+      -130.78348610819396,
+      564.0322979061299
+     ],
+     [
+      170.0,
+      -130.92693644344556,
+      563.3583290825949
+     ],
+     [
+      170.0,
+      -131.06080401327034,
+      562.6822574693775
+     ],
+     [
+      170.0,
+      -131.18532004995254,
+      562.004169876309
+     ],
+     [
+      170.0,
+      -131.3007157857764,
+      561.3241531132201
+     ],
+     [
+      170.0,
+      -131.40722245302607,
+      560.6422939899415
+     ],
+     [
+      170.0,
+      -131.50507128398587,
+      559.9586793163049
+     ],
+     [
+      170.0,
+      -131.59449351093997,
+      559.2733959021409
+     ],
+     [
+      170.0,
+      -131.67572036617256,
+      558.5865305572805
+     ],
+     [
+      170.0,
+      -131.74898308196794,
+      557.8981700915549
+     ],
+     [
+      170.0,
+      -131.81451289061027,
+      557.2084013147949
+     ],
+     [
+      170.0,
+      -131.8725410243838,
+      556.5173110368315
+     ],
+     [
+      170.0,
+      -131.9232987155727,
+      555.8249860674958
+     ],
+     [
+      170.0,
+      -131.96701719646128,
+      555.1315132166188
+     ],
+     [
+      170.0,
+      -132.0039276993337,
+      554.4369792940315
+     ],
+     [
+      169.99999999999997,
+      -132.0342614564742,
+      553.741471109565
+     ],
+     [
+      169.99999999999997,
+      -132.05824970016698,
+      553.04507547305
+     ],
+     [
+      169.99999999999997,
+      -132.07612366269632,
+      552.3478791943179
+     ],
+     [
+      169.99999999999997,
+      -132.08811457634636,
+      551.6499690831994
+     ],
+     [
+      169.99999999999997,
+      -132.09445367340138,
+      550.9514319495256
+     ],
+     [
+      170.0,
+      -132.09537218614557,
+      550.2523546031275
+     ],
+     [
+      170.0,
+      -132.09110134686318,
+      549.5528238538361
+     ],
+     [
+      169.99999999999997,
+      -132.0818723878384,
+      548.8529265114826
+     ],
+     [
+      169.99999999999997,
+      -132.0679165413555,
+      548.1527493858977
+     ],
+     [
+      169.99999999999997,
+      -132.04946503969862,
+      547.4523792869124
+     ],
+     [
+      169.99999999999997,
+      -132.02674911515206,
+      546.751903024358
+     ],
+     [
+      169.99999999999997,
+      -132.0,
+      546.0514074080653
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.10370768795955232,
+     -0.9946078199260672
+    ],
+    "edge_tangent_curve": [
+     8.3254899648786885e-16,
+     0.015699258001072147,
+     -0.9998767590549428
+    ],
+    "end": "f",
+    "face": 153,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.38328367332795216,
+    "gap_g_to_chord": 0.38328367332798047,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.842170943040401e-14,
+    "normal": [
+     -0.02240665199187511,
+     0.9996257294534405,
+     0.01569531653684246
+    ],
+    "normal_other": [
+     -0.2791465832348793,
+     0.04442835190472097,
+     -0.9592201554467685
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.9789369781017612,
+    "seed": 59,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 2.8971745005710776,
+    "span_nearest_feature_distance": 2.8971745005710776,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.8707834647151824,
+    "ssi_cross_norm": 0.9993657200596866,
+    "ssi_tangent": [
+     -0.9601674796129331,
+     -0.025890628096781464,
+     0.2782230875942932
+    ],
+    "tau_along_edge": 0.8707834647151824
+   },
+   {
+    "angle_deg": 73.70942301856711,
+    "angle_deg_chord": 73.36620579067463,
+    "bin": "T-SLIVER",
+    "bulge_toward_partner": true,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 2.897174500570964,
+    "edge_curve_model": [
+     [
+      170.0,
+      -129.70859701480515,
+      568.0270909134738
+     ],
+     [
+      170.0,
+      -129.9143998205862,
+      567.367561834484
+     ],
+     [
+      170.0,
+      -130.10923246723513,
+      566.705409106826
+     ],
+     [
+      170.0,
+      -130.29332618703617,
+      566.0407195403305
+     ],
+     [
+      170.0,
+      -130.46691221227348,
+      565.3735799448287
+     ],
+     [
+      170.0,
+      -130.63022177523135,
+      564.7040771301514
+     ],
+     [
+      170.0,
+      -130.78348610819396,
+      564.0322979061299
+     ],
+     [
+      170.0,
+      -130.92693644344556,
+      563.3583290825949
+     ],
+     [
+      170.0,
+      -131.06080401327034,
+      562.6822574693775
+     ],
+     [
+      170.0,
+      -131.18532004995254,
+      562.004169876309
+     ],
+     [
+      170.0,
+      -131.3007157857764,
+      561.3241531132201
+     ],
+     [
+      170.0,
+      -131.40722245302607,
+      560.6422939899415
+     ],
+     [
+      170.0,
+      -131.50507128398587,
+      559.9586793163049
+     ],
+     [
+      170.0,
+      -131.59449351093997,
+      559.2733959021409
+     ],
+     [
+      170.0,
+      -131.67572036617256,
+      558.5865305572805
+     ],
+     [
+      170.0,
+      -131.74898308196794,
+      557.8981700915549
+     ],
+     [
+      170.0,
+      -131.81451289061027,
+      557.2084013147949
+     ],
+     [
+      170.0,
+      -131.8725410243838,
+      556.5173110368315
+     ],
+     [
+      170.0,
+      -131.9232987155727,
+      555.8249860674958
+     ],
+     [
+      170.0,
+      -131.96701719646128,
+      555.1315132166188
+     ],
+     [
+      170.0,
+      -132.0039276993337,
+      554.4369792940315
+     ],
+     [
+      169.99999999999997,
+      -132.0342614564742,
+      553.741471109565
+     ],
+     [
+      169.99999999999997,
+      -132.05824970016698,
+      553.04507547305
+     ],
+     [
+      169.99999999999997,
+      -132.07612366269632,
+      552.3478791943179
+     ],
+     [
+      169.99999999999997,
+      -132.08811457634636,
+      551.6499690831994
+     ],
+     [
+      169.99999999999997,
+      -132.09445367340138,
+      550.9514319495256
+     ],
+     [
+      170.0,
+      -132.09537218614557,
+      550.2523546031275
+     ],
+     [
+      170.0,
+      -132.09110134686318,
+      549.5528238538361
+     ],
+     [
+      169.99999999999997,
+      -132.0818723878384,
+      548.8529265114826
+     ],
+     [
+      169.99999999999997,
+      -132.0679165413555,
+      548.1527493858977
+     ],
+     [
+      169.99999999999997,
+      -132.04946503969862,
+      547.4523792869124
+     ],
+     [
+      169.99999999999997,
+      -132.02674911515206,
+      546.751903024358
+     ],
+     [
+      169.99999999999997,
+      -132.0,
+      546.0514074080653
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.10370768795955232,
+     -0.9946078199260672
+    ],
+    "edge_tangent_curve": [
+     8.3254899648786885e-16,
+     0.015699258001072147,
+     -0.9998767590549428
+    ],
+    "end": "g",
+    "face": 181,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.38328367332795216,
+    "gap_g_to_chord": 0.38328367332798047,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.842170943040401e-14,
+    "normal": [
+     0.06765968270268025,
+     0.9975854995528484,
+     0.01566328249334603
+    ],
+    "normal_other": [
+     -0.2791465832348793,
+     0.04442835190472097,
+     -0.9592201554467685
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.9789369781017612,
+    "seed": 59,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 2.8971745005710776,
+    "span_nearest_feature_distance": 2.8971745005710776,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.8707834647151824,
+    "ssi_cross_norm": 0.9999458189156093,
+    "ssi_tangent": [
+     -0.9576518983974469,
+     0.060531459229384535,
+     0.28149384351940543
+    ],
+    "tau_along_edge": 0.8707834647151824
+   },
+   {
+    "angle_deg": 70.66213147476397,
+    "angle_deg_chord": 70.65516324954928,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": false,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.669059785954671,
+    "edge_curve_model": [
+     [
+      80.0,
+      123.81275169595031,
+      569.2185648129482
+     ],
+     [
+      80.0,
+      123.66270455514238,
+      569.5417727537005
+     ],
+     [
+      80.0,
+      123.50883936196546,
+      569.8633335070829
+     ],
+     [
+      80.0,
+      123.3511840876497,
+      570.183192480513
+     ],
+     [
+      80.0,
+      123.18976670342539,
+      570.5012950814086
+     ],
+     [
+      80.0,
+      123.02461518052273,
+      570.8175867171873
+     ],
+     [
+      80.0,
+      122.85575749017197,
+      571.132012795267
+     ],
+     [
+      80.0,
+      122.68322160360329,
+      571.4445187230651
+     ],
+     [
+      80.0,
+      122.50703549204695,
+      571.7550499079998
+     ],
+     [
+      80.0,
+      122.3272271267332,
+      572.0635517574885
+     ],
+     [
+      80.0,
+      122.14382447889221,
+      572.3699696789491
+     ],
+     [
+      80.0,
+      121.95685551975427,
+      572.6742490797991
+     ],
+     [
+      80.0,
+      121.76634822054956,
+      572.9763353674566
+     ],
+     [
+      80.0,
+      121.57233055250832,
+      573.2761739493388
+     ],
+     [
+      80.0,
+      121.37483048686079,
+      573.573710232864
+     ],
+     [
+      80.0,
+      121.17387599483719,
+      573.8688896254495
+     ],
+     [
+      80.0,
+      120.96949504766775,
+      574.1616575345132
+     ],
+     [
+      80.0,
+      120.76171561658268,
+      574.4519593674727
+     ],
+     [
+      80.0,
+      120.55056567281223,
+      574.7397405317458
+     ],
+     [
+      80.0,
+      120.33607318758662,
+      575.0249464347504
+     ],
+     [
+      80.0,
+      120.11826613213606,
+      575.307522483904
+     ],
+     [
+      80.0,
+      119.89717247769079,
+      575.5874140866244
+     ],
+     [
+      80.0,
+      119.67282019548107,
+      575.8645666503294
+     ],
+     [
+      80.0,
+      119.44523725673707,
+      576.1389255824365
+     ],
+     [
+      80.0,
+      119.21445163268905,
+      576.4104362903636
+     ],
+     [
+      80.0,
+      118.98049129456723,
+      576.6790441815284
+     ],
+     [
+      80.0,
+      118.74338421360184,
+      576.9446946633486
+     ],
+     [
+      80.0,
+      118.50315836102313,
+      577.2073331432421
+     ],
+     [
+      80.0,
+      118.25984170806129,
+      577.4669050286262
+     ],
+     [
+      80.0,
+      118.01346222594654,
+      577.7233557269192
+     ],
+     [
+      80.0,
+      117.76404788590914,
+      577.9766306455383
+     ],
+     [
+      80.0,
+      117.51162665917931,
+      578.2266751919014
+     ],
+     [
+      80.0,
+      117.25622651698727,
+      578.4734347734264
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.5780755973676573,
+     0.8159832128959676
+    ],
+    "edge_tangent_curve": [
+     9.32875210356972e-16,
+     -0.5763204851814795,
+     0.8172237749601905
+    ],
+    "end": "f",
+    "face": 169,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5373779936766659,
+    "gap_g_to_chord": 0.53737799367672,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.1457157353758233e-13,
+    "normal": [
+     0.056961585856569935,
+     -0.8158969065618757,
+     -0.5753847544030574
+    ],
+    "normal_other": [
+     -0.23767381155623007,
+     -0.03706203436493766,
+     -0.9706377104301408
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.5374315829090021,
+    "seed": 61,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 1.9176575237068527,
+    "span_nearest_feature_distance": 1.9176575237068527,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.49706212759452034,
+    "ssi_cross_norm": 0.8180193773142941,
+    "ssi_tangent": [
+     0.9420502706446592,
+     0.23476577241864702,
+     -0.23963789282790926
+    ],
+    "tau_along_edge": 0.49706212759452034
+   },
+   {
+    "angle_deg": 68.34309489217027,
+    "angle_deg_chord": 68.32841919798989,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": false,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.669059785954671,
+    "edge_curve_model": [
+     [
+      80.0,
+      123.81275169595031,
+      569.2185648129482
+     ],
+     [
+      80.0,
+      123.66270455514238,
+      569.5417727537005
+     ],
+     [
+      80.0,
+      123.50883936196546,
+      569.8633335070829
+     ],
+     [
+      80.0,
+      123.3511840876497,
+      570.183192480513
+     ],
+     [
+      80.0,
+      123.18976670342539,
+      570.5012950814086
+     ],
+     [
+      80.0,
+      123.02461518052273,
+      570.8175867171873
+     ],
+     [
+      80.0,
+      122.85575749017197,
+      571.132012795267
+     ],
+     [
+      80.0,
+      122.68322160360329,
+      571.4445187230651
+     ],
+     [
+      80.0,
+      122.50703549204695,
+      571.7550499079998
+     ],
+     [
+      80.0,
+      122.3272271267332,
+      572.0635517574885
+     ],
+     [
+      80.0,
+      122.14382447889221,
+      572.3699696789491
+     ],
+     [
+      80.0,
+      121.95685551975427,
+      572.6742490797991
+     ],
+     [
+      80.0,
+      121.76634822054956,
+      572.9763353674566
+     ],
+     [
+      80.0,
+      121.57233055250832,
+      573.2761739493388
+     ],
+     [
+      80.0,
+      121.37483048686079,
+      573.573710232864
+     ],
+     [
+      80.0,
+      121.17387599483719,
+      573.8688896254495
+     ],
+     [
+      80.0,
+      120.96949504766775,
+      574.1616575345132
+     ],
+     [
+      80.0,
+      120.76171561658268,
+      574.4519593674727
+     ],
+     [
+      80.0,
+      120.55056567281223,
+      574.7397405317458
+     ],
+     [
+      80.0,
+      120.33607318758662,
+      575.0249464347504
+     ],
+     [
+      80.0,
+      120.11826613213606,
+      575.307522483904
+     ],
+     [
+      80.0,
+      119.89717247769079,
+      575.5874140866244
+     ],
+     [
+      80.0,
+      119.67282019548107,
+      575.8645666503294
+     ],
+     [
+      80.0,
+      119.44523725673707,
+      576.1389255824365
+     ],
+     [
+      80.0,
+      119.21445163268905,
+      576.4104362903636
+     ],
+     [
+      80.0,
+      118.98049129456723,
+      576.6790441815284
+     ],
+     [
+      80.0,
+      118.74338421360184,
+      576.9446946633486
+     ],
+     [
+      80.0,
+      118.50315836102313,
+      577.2073331432421
+     ],
+     [
+      80.0,
+      118.25984170806129,
+      577.4669050286262
+     ],
+     [
+      80.0,
+      118.01346222594654,
+      577.7233557269192
+     ],
+     [
+      80.0,
+      117.76404788590914,
+      577.9766306455383
+     ],
+     [
+      80.0,
+      117.51162665917931,
+      578.2266751919014
+     ],
+     [
+      80.0,
+      117.25622651698727,
+      578.4734347734264
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.5780755973676573,
+     0.8159832128959676
+    ],
+    "edge_tangent_curve": [
+     9.32875210356972e-16,
+     -0.5763204851814795,
+     0.8172237749601905
+    ],
+    "end": "g",
+    "face": 197,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5373779936766659,
+    "gap_g_to_chord": 0.53737799367672,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 1.1457157353758233e-13,
+    "normal": [
+     0.1195950267237254,
+     -0.8113583624802584,
+     -0.5721840938162343
+    ],
+    "normal_other": [
+     -0.23767381155623007,
+     -0.03706203436493766,
+     -0.9706377104301408
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.5374315829090021,
+    "seed": 61,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 5.551115123125783e-17,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 1.9176575237068527,
+    "span_nearest_feature_distance": 1.9176575237068527,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.49706212759452034,
+    "ssi_cross_norm": 0.8304927441183694,
+    "ssi_tangent": [
+     0.9227398098000411,
+     0.3035265740638091,
+     -0.23753497057753684
+    ],
+    "tau_along_edge": 0.49706212759452034
+   },
+   {
+    "angle_deg": 70.61043072563476,
+    "angle_deg_chord": 70.61610739435523,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": false,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.638503196421122,
+    "edge_curve_model": [
+     [
+      80.0,
+      -117.25622651698725,
+      578.4734347734266
+     ],
+     [
+      80.0,
+      -117.51456410593974,
+      578.2271446508813
+     ],
+     [
+      80.0,
+      -117.77014225702084,
+      577.9776046398803
+     ],
+     [
+      80.0,
+      -118.02289209997178,
+      577.7248627965996
+     ],
+     [
+      80.0,
+      -118.27274476453388,
+      577.468967177216
+     ],
+     [
+      80.0,
+      -118.51963138044837,
+      577.2099658379057
+     ],
+     [
+      80.0,
+      -118.76348307745657,
+      576.947906834845
+     ],
+     [
+      80.0,
+      -119.00423098529969,
+      576.6828382242106
+     ],
+     [
+      80.0,
+      -119.24180623371903,
+      576.4148080621788
+     ],
+     [
+      80.0,
+      -119.47613995245587,
+      576.1438644049264
+     ],
+     [
+      80.0,
+      -119.70716327125143,
+      575.8700553086293
+     ],
+     [
+      80.0,
+      -119.93480731984705,
+      575.5934288294643
+     ],
+     [
+      80.0,
+      -120.15900322798396,
+      575.3140330236076
+     ],
+     [
+      80.0,
+      -120.37968212540343,
+      575.0319159472358
+     ],
+     [
+      80.0,
+      -120.59677514184676,
+      574.7471256565253
+     ],
+     [
+      80.0,
+      -120.81021340705519,
+      574.4597102076524
+     ],
+     [
+      80.0,
+      -121.01992805076999,
+      574.1697176567936
+     ],
+     [
+      80.0,
+      -121.22585020273243,
+      573.8771960601255
+     ],
+     [
+      80.0,
+      -121.42791099268379,
+      573.5821934738244
+     ],
+     [
+      80.00000000000001,
+      -121.62604155036534,
+      573.2847579540668
+     ],
+     [
+      80.00000000000001,
+      -121.82017300551836,
+      572.984937557029
+     ],
+     [
+      80.00000000000001,
+      -122.01023648788407,
+      572.6827803388875
+     ],
+     [
+      80.00000000000001,
+      -122.19616312720382,
+      572.3783343558187
+     ],
+     [
+      80.00000000000001,
+      -122.37788405321882,
+      572.0716476639991
+     ],
+     [
+      80.00000000000001,
+      -122.55533039567035,
+      571.7627683196051
+     ],
+     [
+      80.00000000000001,
+      -122.7284332842997,
+      571.4517443788134
+     ],
+     [
+      80.0,
+      -122.89712384884811,
+      571.1386238978
+     ],
+     [
+      80.00000000000001,
+      -123.06133321905688,
+      570.8234549327415
+     ],
+     [
+      80.00000000000001,
+      -123.22099252466725,
+      570.5062855398144
+     ],
+     [
+      80.00000000000001,
+      -123.37603289542052,
+      570.1871637751949
+     ],
+     [
+      80.00000000000001,
+      -123.52638546105796,
+      569.8661376950598
+     ],
+     [
+      80.00000000000001,
+      -123.67198135132081,
+      569.5432553555854
+     ],
+     [
+      80.00000000000001,
+      -123.81275169595035,
+      569.218564812948
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.5780755973676535,
+     -0.8159832128959704
+    ],
+    "edge_tangent_curve": [
+     1.706641297048351e-15,
+     -0.579495282313458,
+     -0.8149755933624305
+    ],
+    "end": "f",
+    "face": 180,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5833621192096105,
+    "gap_g_to_chord": 0.5833621192096221,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": false,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.0097183471152322e-14,
+    "normal": [
+     0.056605115093556514,
+     0.8136688982507425,
+     -0.5785661457125433
+    ],
+    "normal_other": [
+     -0.2376756823881705,
+     0.03708812465221401,
+     -0.9706362557678851
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.5832434268185291,
+    "seed": 72,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 1,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 1.9340477799485734,
+    "span_nearest_feature_distance": 1.9340477799485734,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.5040417323640984,
+    "ssi_cross_norm": 0.8158234310420884,
+    "ssi_tangent": [
+     -0.9417706948177927,
+     0.23590163402736783,
+     0.23962132093290361
+    ],
+    "tau_along_edge": 0.5040417323640984
+   },
+   {
+    "angle_deg": 68.26640059992116,
+    "angle_deg_chord": 68.2783481887572,
+    "bin": "T-CROSS",
+    "bulge_toward_partner": false,
+    "carrier": "spline_span",
+    "carrier_label": "band",
+    "curve": "spline_span",
+    "degree": 2,
+    "dist_to_nearest_vertex": 5.638503196421122,
+    "edge_curve_model": [
+     [
+      80.0,
+      -117.25622651698725,
+      578.4734347734266
+     ],
+     [
+      80.0,
+      -117.51456410593974,
+      578.2271446508813
+     ],
+     [
+      80.0,
+      -117.77014225702084,
+      577.9776046398803
+     ],
+     [
+      80.0,
+      -118.02289209997178,
+      577.7248627965996
+     ],
+     [
+      80.0,
+      -118.27274476453388,
+      577.468967177216
+     ],
+     [
+      80.0,
+      -118.51963138044837,
+      577.2099658379057
+     ],
+     [
+      80.0,
+      -118.76348307745657,
+      576.947906834845
+     ],
+     [
+      80.0,
+      -119.00423098529969,
+      576.6828382242106
+     ],
+     [
+      80.0,
+      -119.24180623371903,
+      576.4148080621788
+     ],
+     [
+      80.0,
+      -119.47613995245587,
+      576.1438644049264
+     ],
+     [
+      80.0,
+      -119.70716327125143,
+      575.8700553086293
+     ],
+     [
+      80.0,
+      -119.93480731984705,
+      575.5934288294643
+     ],
+     [
+      80.0,
+      -120.15900322798396,
+      575.3140330236076
+     ],
+     [
+      80.0,
+      -120.37968212540343,
+      575.0319159472358
+     ],
+     [
+      80.0,
+      -120.59677514184676,
+      574.7471256565253
+     ],
+     [
+      80.0,
+      -120.81021340705519,
+      574.4597102076524
+     ],
+     [
+      80.0,
+      -121.01992805076999,
+      574.1697176567936
+     ],
+     [
+      80.0,
+      -121.22585020273243,
+      573.8771960601255
+     ],
+     [
+      80.0,
+      -121.42791099268379,
+      573.5821934738244
+     ],
+     [
+      80.00000000000001,
+      -121.62604155036534,
+      573.2847579540668
+     ],
+     [
+      80.00000000000001,
+      -121.82017300551836,
+      572.984937557029
+     ],
+     [
+      80.00000000000001,
+      -122.01023648788407,
+      572.6827803388875
+     ],
+     [
+      80.00000000000001,
+      -122.19616312720382,
+      572.3783343558187
+     ],
+     [
+      80.00000000000001,
+      -122.37788405321882,
+      572.0716476639991
+     ],
+     [
+      80.00000000000001,
+      -122.55533039567035,
+      571.7627683196051
+     ],
+     [
+      80.00000000000001,
+      -122.7284332842997,
+      571.4517443788134
+     ],
+     [
+      80.0,
+      -122.89712384884811,
+      571.1386238978
+     ],
+     [
+      80.00000000000001,
+      -123.06133321905688,
+      570.8234549327415
+     ],
+     [
+      80.00000000000001,
+      -123.22099252466725,
+      570.5062855398144
+     ],
+     [
+      80.00000000000001,
+      -123.37603289542052,
+      570.1871637751949
+     ],
+     [
+      80.00000000000001,
+      -123.52638546105796,
+      569.8661376950598
+     ],
+     [
+      80.00000000000001,
+      -123.67198135132081,
+      569.5432553555854
+     ],
+     [
+      80.00000000000001,
+      -123.81275169595035,
+      569.218564812948
+     ]
+    ],
+    "edge_tangent_chord": [
+     0.0,
+     -0.5780755973676535,
+     -0.8159832128959704
+    ],
+    "edge_tangent_curve": [
+     1.706641297048351e-15,
+     -0.579495282313458,
+     -0.8149755933624305
+    ],
+    "end": "g",
+    "face": 208,
+    "face_kinds": [
+     "net",
+     "net"
+    ],
+    "fallback_hits_local_position": 0,
+    "fallback_hits_local_vertex": 0,
+    "gap_f_to_chord": 0.5833621192096105,
+    "gap_g_to_chord": 0.5833621192096221,
+    "identity_conflicts_at_face": 0,
+    "identity_drops_at_face": 0,
+    "identity_drops_at_id": 0,
+    "identity_equal": true,
+    "in_sliver": true,
+    "leaf": 1,
+    "local_id_collisions_at_face": 0,
+    "model_gap": 2.0097183471152322e-14,
+    "normal": [
+     0.11943651918475398,
+     0.8091418671069486,
+     -0.5753471619637236
+    ],
+    "normal_other": [
+     -0.2376756823881705,
+     0.03708812465221401,
+     -0.9706362557678851
+    ],
+    "q2_face_arc_only_off_boundary": false,
+    "q3_vertex_one_side": false,
+    "rebuild_fallbacks_at_face": 0,
+    "relabels_at_face": 0,
+    "sagitta": 0.5832434268185291,
+    "seed": 72,
+    "seed_group_diameter": 0.0,
+    "seed_group_max_member_to_root": 0.0,
+    "seed_group_size": 1,
+    "side_gap_uv": 0.0,
+    "side_index": 3,
+    "slit": false,
+    "slit_drops_at_face": 0,
+    "span_nearest_control_point_distance": 1.9340477799485734,
+    "span_nearest_feature_distance": 1.9340477799485734,
+    "span_nearest_inflection_distance": null,
+    "span_tau": 0.5040417323640984,
+    "ssi_cross_norm": 0.8284417634718806,
+    "ssi_tangent": [
+     -0.922266257812158,
+     0.3050008537164248,
+     0.23748563942565049
+    ],
+    "tau_along_edge": 0.5040417323640984
+   }
+  ],
+  "note": "FloatDecided diagnostics; H-27 is measured, not certified",
+  "population": 22,
+  "rule": null,
+  "schema": "gm4/2",
+  "slit_ends": 0,
+  "turning_points": []
+ }
+}
