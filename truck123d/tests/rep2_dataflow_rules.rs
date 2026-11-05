@@ -84,7 +84,17 @@ fn every_fixture_fails_its_rule() {
 #[test]
 fn controls_stay_quiet() {
     let rules = ["R2-a", "R2-b", "R2-c", "R2-d", "R2-e", "R2-f", "R2-g"];
-    for control in ["checked_weld.rs", "ignored_face_ref.rs"] {
+    // `tolerance_same_form.rs` (REP-3): REP-2's whole-function check fired on
+    // it; the operand-level check must not. `slit_two_functions.rs` (REP-3):
+    // a KNOWN MISS -- the slit's real two-function shape is invisible to an
+    // intra-procedural R2-a. When cross-function flow lands, move it to
+    // `every_fixture_fails_its_rule`.
+    for control in [
+        "checked_weld.rs",
+        "ignored_face_ref.rs",
+        "tolerance_same_form.rs",
+        "slit_two_functions.rs",
+    ] {
         for rule in rules {
             let output = run_scan(rule, &fixture(control));
             assert!(
