@@ -1,6 +1,6 @@
 # WORK PACKET EC-0 — causal test of the slit mechanism: one seed split into two arrangement vertices (E) vs the chord sliver (A)
 
-Status: **READY** (GM-2A landed; dispatched 2026-11-04 after REP-2). Needs the gm4/1.1 dump, with arc uv
+Status: **DONE (experiment, not merged)** 2026-11-04, branch packet/EC-0 @3c5913bc; result loop/results/EC-0.json. Arm 1 causal (R4 passes, realize_tree constructs); arm 3 not causal; arm 2 over-unifies corner seeds (R3 refuses). Was: **READY**. Needs the gm4/1.1 dump, with arc uv
 images). Re-planned 2026-11-03 after the audit addendum
 (`loop/audits/2026-11-03_slit_evidence.md` §9).
 
