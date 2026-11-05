@@ -1,6 +1,6 @@
 # WORK PACKET GM-2B — one geometry-map tool for every row: layered, stage-independent, geomap-1 tables, one command
 
-Status: **BLOCKED until GM-2A lands** (split from GM-2 on 2026-11-02, owner-approved).
+Status: **BLOCKED until WIT-1 merges** (GM-2A landed; re-sequenced 2026-11-05: both GM-2B and WIT-1 edit `geomap.rs`, and the every-row dump must carry WIT-1's `witness` section so every blocked row gets its silent-failure counts alongside the geometry map. Owner: "we should run the geometry probes on the other blocked rows"). Was: **BLOCKED until GM-2A lands** (split from GM-2 on 2026-11-02, owner-approved).
 GM-2A took the monocoque's slit question: transversality, arc polylines, the
 edge-local fields. GM-2B is the every-row breadth and runs IN PARALLEL with
 EC-1, so it must not edit the files EC-1 rewrites. Base: integration/kernel-bg
@@ -240,3 +240,13 @@ crossings and slivers; the σ signs; and the symmetry-orbit check (§8). Each
 field's known-answer control must exercise every one of its bins. A value
 in `OUT` is reported with its raw data, and the field is listed as an
 atlas defect.
+
+## Amendment (2026-11-05): include WIT-1's witnesses per row
+
+The layered dump carries one more section: `witness`, the
+`witness::snapshot()` taken after the row's cover is built (`null` with the
+refusing stage when the row does not reach R3). The table converter emits
+`witness.csv` (one row per row id × site × event, plus the margin bins). This
+is how every blocked row gets the slit-class counters (duplicate identities,
+dropped second identities, skipped bridges, fallbacks firing) next to its
+geometry map.
