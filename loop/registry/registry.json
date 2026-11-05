@@ -1939,7 +1939,7 @@
     },
     {
       "file": "truck123d/src/realize/mod.rs",
-      "line": 445
+      "line": 509
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
@@ -2630,6 +2630,18 @@
       "path": "realize/mod.rs::gm4_cover_dump()",
       "tag": null,
       "type": "Result < String , String >"
+    },
+    {
+      "geometric": false,
+      "path": "realize/mod.rs::gm2b_row_dump()",
+      "tag": null,
+      "type": "Result < String , String >"
+    },
+    {
+      "geometric": false,
+      "path": "realize/mod.rs::collect_row_uninterned()",
+      "tag": null,
+      "type": "Result < () , Refusal >"
     },
     {
       "geometric": true,

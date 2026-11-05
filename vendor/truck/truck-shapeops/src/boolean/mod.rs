@@ -96,6 +96,8 @@ pub mod float_cover;
 pub mod float_march;
 pub mod float_trace;
 pub mod geomap;
+/// GM-2B: the row-generic, layered geometry-map dump.
+pub mod geomap_rows;
 /// RZ-12: the n-ary realization core (seam types + composed entry).
 pub mod nary;
 /// RZ-12: R6 assemble stage (stub).
@@ -332,7 +334,7 @@ pub fn fragment_decision(op: BoolOp, m: MaterialState4) -> FragmentDecision {
 #[cfg(test)]
 mod tests {
     use super::{
-        extract, fragment_decision, BoolOp, FragmentDecision, MaterialState4, SideState, State,
+        BoolOp, FragmentDecision, MaterialState4, SideState, State, extract, fragment_decision,
     };
 
     /// The four general-position fragment classes, each named by its
