@@ -166,14 +166,14 @@ mod tests {
 
     fn cube_boundary() -> LeafBoundary {
         let vertices = vec![
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 1.0],
-            [1.0, 1.0, 1.0],
-            [0.0, 1.0, 1.0],
+            [0.0, 0.0, 0.0], // H-3: cube fixture vertex
+            [1.0, 0.0, 0.0], // H-3: cube fixture vertex
+            [1.0, 1.0, 0.0], // H-3: cube fixture vertex
+            [0.0, 1.0, 0.0], // H-3: cube fixture vertex
+            [0.0, 0.0, 1.0], // H-3: cube fixture vertex
+            [1.0, 0.0, 1.0], // H-3: cube fixture vertex
+            [1.0, 1.0, 1.0], // H-3: cube fixture vertex
+            [0.0, 1.0, 1.0], // H-3: cube fixture vertex
         ];
         let quads = [
             [0, 3, 2, 1],
@@ -210,7 +210,7 @@ mod tests {
                 other_face: other.1,
                 root: 0,
             },
-            tau: 0.5,
+            tau: 0.5,               // H-3: fixture edge parameter
             model: [0.5, 0.5, 0.0], // H-3: fixture model point
             uv_incident,
             uv_other,
@@ -307,7 +307,7 @@ mod tests {
         let base_right = [0.5, 0.5]; // H-3: the stored image
         let base_arcs = drafts(base_left, base_right);
         let base_ids = vec![vec![0xaaa, 0xfeed], vec![0xfeed, 0xbbb]];
-        let base = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], base_arcs, base_ids)
+        let base = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], base_arcs, base_ids) // H-3: unit-square domain
             .expect("the base DCEL assembles");
         assert_eq!(duplicates(&base), 1, "base splits the seed identity");
         assert_eq!(bounded(&base), 1, "base leaves the slit unsplit");
@@ -330,7 +330,7 @@ mod tests {
             },
         ];
         let fixed_ids = vec![vec![0xaaa, 0xfeed], vec![0xfeed, 0xbbb]];
-        let fixed = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], fixed_arcs, fixed_ids)
+        let fixed = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], fixed_arcs, fixed_ids) // H-3: unit-square domain
             .expect("the fixed DCEL assembles");
         assert_eq!(duplicates(&fixed), 0, "one identity is one DCEL vertex");
         assert_eq!(bounded(&fixed), 2, "the intact chain separates the face");
@@ -361,10 +361,10 @@ mod tests {
         );
         let value = owned_endpoint(&ids, &owned, (0, 0), seeds[0].id)
             .expect("the incident role has an owned value");
-        assert_eq!(value[0].to_bits(), 0.0_f64.to_bits(), "u is bit-exact 0.0");
-        // Arm 2 unified from the stored value and left the side: show why the
-        // snap must be applied to the one unified value.
-        assert_ne!(stored[0].to_bits(), 0.0_f64.to_bits());
+        assert_eq!(value[0].to_bits(), 0.0_f64.to_bits(), "u is bit-exact 0.0"); // H-3: exact zero
+                                                                                 // Arm 2 unified from the stored value and left the side: show why the
+                                                                                 // snap must be applied to the one unified value.
+        assert_ne!(stored[0].to_bits(), 0.0_f64.to_bits()); // H-3: exact zero
     }
 
     #[test]

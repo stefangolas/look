@@ -5320,7 +5320,7 @@ mod tests {
         };
         let mut surfaces = BTreeMap::new();
         let mut stats = SeedConformity::default();
-        let mut face_arcs = trace_face_arcs(&leaves, &mut surfaces, &trace, 1.0e-6, &mut stats);
+        let mut face_arcs = trace_face_arcs(&leaves, &mut surfaces, &trace, 1.0e-6, &mut stats); // H-3: no corner union
         let arcs = face_arcs
             .remove(&(0, 0))
             .expect("the face carries both arcs");
@@ -5335,7 +5335,7 @@ mod tests {
             })
             .collect();
         let ids: Vec<Vec<u64>> = arcs.iter().map(|arc| arc.ids.clone()).collect();
-        let fixed = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], drafts, ids)
+        let fixed = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], drafts, ids) // H-3: unit-square domain
             .expect("the fixed DCEL assembles");
         assert_eq!(
             u1_duplicate_identities(&fixed),
@@ -5349,7 +5349,7 @@ mod tests {
         );
 
         let base = assemble_float_owned(
-            [[0.0, 0.0], [1.0, 1.0]],
+            [[0.0, 0.0], [1.0, 1.0]], // H-3: unit-square domain
             vec![
                 ArcDraft {
                     run: 0,
