@@ -2220,3 +2220,15 @@ rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"
 [[tag]]
 item = "boolean/float_cover.rs::tests::triangle_cell()"
 rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"
+
+[[tag]]
+item = "realize/leaf/loft_nets.rs::segment_nets()"
+rep = "@rep(entity=Leaf, form=segment_nets, role=authoritative)"
+
+[[tag]]
+item = "realize/leaf/loft_nets.rs::recorded_line_pairs()"
+rep = "@rep(entity=Leaf, form=recorded_line_pairs, role=authoritative)"
+
+[[tag]]
+item = "realize/leaf/loft_nets.rs::recorded_spline_pairs()"
+rep = "@rep(entity=Leaf, form=recorded_spline_pairs, role=authoritative)"
