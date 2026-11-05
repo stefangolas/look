@@ -316,7 +316,7 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity at **R4** (R3 contract holds since G-3C2: foreign_ids=0 unpaired=0; R4 refuses T3 cycle conflict on fragments 3993/3992; 158 slits remain on leaf 1 faces 140/153, a mirrored straight chain) | 2026-10-31 (G-3C2, merge 32f25f54: R3 -> R4) | First reached R4 on 10-30 (G-2D) but that R3 pass was unchecked; G-3B's checker sent it back to R3. Stall review 2026-10-31 (loop/STALL_REVIEW_2026-10-31.md): owner chose measure-first -> GM-3. Downstream (G-4): 4 grown bodies hit the cut's class; 13 bodies netless (C-25) -> G-6; n-ary fuse unmeasured (D-6) |
+| f1/monocoque | skin - cavity **constructs** (all of R0-R6; realize_tree Ok, 270 s, EC-1 merge 8cef5a65). Correctness open: 28.96% of fragment area disagrees with OCC (M3 bin C) -> CORR-1; residual tie 14/14 stored vs corrected seed uv | 2026-11-05 (EC-1: R4 -> constructed) | First production-row advance since G-3C2. The slit was one seed split into two DCEL vertices (uv gap 1.09e-12 > POINT_TOL 1e-12), proved causal by EC-0 (loop/audits/2026-11-04_slit_causal_report.md). Next for the row: render it (FloatDecided), CORR-1, re-census the 4 grown bodies; 13 bodies still refuse alone at R2 not_built (G-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
@@ -668,6 +668,35 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## SESSION LOG (most recent first; one short entry per session)
 
+- **2026-11-04/05 (main, overnight):** REP-2 attempt 1 found the slit
+  sites only through a hard-coded function-name anchor list (Review 1);
+  the rework removed it and R2-a then could not see the slit (merge
+  c135bed3). An orchestrator read of the shipped `dataflow.rs` found R2-a
+  mostly name heuristics, a contract check that could never fail, and
+  count-only ratchets (memory: read instrument code before merging).
+  **REP-3 step 1** (orchestrator-authored, merge e4abe87d, after an external
+  review; proposal loop/audits/2026-11-05_linter_and_witness_proposal.md):
+  provenance {known, unknown, diff}, difference-shaped proximity only,
+  untagged calls -> unknown, scopes and branch joins, site-set ratchet keyed
+  by producer pair, contract check that can fail, R2-b on syntax, name
+  checks moved to census R2-a-proxy; 13/13 unit tests incl. 10 adversarial;
+  R2-a 97 -> 1 on the tree; 46/77 comparisons unresolved (labels are
+  name-generated). `.gitattributes` pins loop/registry to LF
+  (core.autocrlf had broken every freshness test after a checkout, incl. the
+  long-standing registry_json_is_fresh base failure). **EC-0** (unmerged
+  experiment, results loop/results/EC-0.json): the seed split is causal; the
+  chord is not; a literal identity merge breaks corner seeds (Lemma 4).
+  **EC-1 MERGED 8cef5a65**: the monocoque cut constructs. Orchestrator
+  amendments to the worker's commit: three mechanical lint fixes and
+  **one test whose precondition changed (owner, please review):**
+  `rep1_map_and_registry::the_mono_cut_trace_is_a_prefix_of_the_map`
+  required the cut to refuse; it now asserts the same trace/map property
+  for both outcomes (a0053fb1). Harness: run_packet --dry-run reset a
+  packet branch (fixed 1cb225ee: dry runs never move branches; a fresh
+  dispatch keeps a branch with unmerged commits). Disk: the IDE's
+  rust-analyzer rebuilds target/debug (3.2 GB) and trips verify's 15 GB
+  floor; loop/target-shared (5.4 GB, idle) deleted. WIT-1 (runtime
+  witnesses) dispatched to slot 7 at 02:35; GM-2B re-sequenced after it.
 - **2026-11-03/04 (main):** TST-1 (slow-test diet). The worker ran its
   tests in the dev profile and blew its 2 h budget by 1.5 h; the owner had
   it killed (pids 31476/21388/24784). Orchestrator finished it in quick
