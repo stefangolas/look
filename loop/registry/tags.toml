@@ -2213,3 +2213,11 @@ rep = "@rep(entity=E, form=side_on_face, role=authoritative)"
 item = "boolean/nary.rs::LeafFace::carriers()"
 rep = "@rep(entity=E, form=side_on_face, role=derived, from=E.side_on_face)"
 
+
+[[tag]]
+item = "boolean/float_cover.rs::tests::triangle_chart()"
+rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"
+
+[[tag]]
+item = "boolean/float_cover.rs::tests::triangle_cell()"
+rep = "@rep(entity=Other, form=wit1_test_fixture, role=authoritative)"
