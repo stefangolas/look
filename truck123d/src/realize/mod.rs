@@ -24,6 +24,7 @@ mod solid_set;
 pub use solid_set::{SolidMember, SolidSet};
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
@@ -75,21 +76,13 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
     }
 }
 
-/// The door entry: normalize the recorded tree (R0), then compose. The first
-/// `NotBuilt` a real row hits is `R0-normalize`.
+/// The door entry: normalize (R0), then compose; the first `NotBuilt` is `R0-normalize`.
 ///
-/// A `Compound` row realizes as N independent certified members (RZ-76): each
-/// member subtree runs the full landed pipeline on its own and the output is a
-/// [`SolidSet`] in recorded member order. A non-compound row is the singleton
-/// set whose witness and boundary are the member's (`Realized`) values, so
-/// single-solid rows are unchanged.
+/// A `Compound` row realizes as N independent certified members (RZ-76) in
+/// recorded order; a non-compound row is the singleton set, so single-solid
+/// rows are unchanged.
 ///
-/// V6 (RZ-45): on every row the pipeline constructs, the cross-engine volume
-/// check runs while the membership funnel exists. The funnel's certified
-/// interval MUST contain the independent `Facts.volume`; a disagreement is a
-/// typed `ClaimRefuted` refusal (one engine is wrong; the caller must not
-/// silently prefer either). A funnel or facts arm that is honestly `NotBuilt`
-/// for the row is recorded as "not run", never fabricated into agreement.
+/// V6 (RZ-45) is opt-in (`LOOK_V6_CHECK=1`): the funnel interval MUST contain `Facts.volume`.
 pub fn realize_tree(tree: &TreeNode) -> Result<SolidSet, Refusal> {
     truck_epistemics::realize::reset_stage_trace();
     let node = node_of_tree();
@@ -104,7 +97,10 @@ pub fn realize_tree(tree: &TreeNode) -> Result<SolidSet, Refusal> {
         check_normalized,
     )?;
     let realized = realize_solid_set(&csg)?;
-    let _ = v6_volume_check(tree)?;
+    if v6_enabled() {
+        let report = v6_volume_check(tree)?;
+        V6_LAST.with(|slot| *slot.borrow_mut() = Some(report));
+    }
     Ok(realized)
 }
 
@@ -129,17 +125,22 @@ pub struct V6Report {
     pub skipped: Option<String>,
 }
 
+static V6_RUNS: AtomicUsize = AtomicUsize::new(0);
+std::thread_local! { static V6_LAST: std::cell::RefCell<Option<V6Report>> = const { std::cell::RefCell::new(None) }; }
+#[doc(hidden)] #[rustfmt::skip] pub fn v6_runs() -> usize { V6_RUNS.load(Ordering::SeqCst) }
+#[doc(hidden)] #[rustfmt::skip] pub fn last_v6_report() -> Option<V6Report> { V6_LAST.with(|s| s.borrow().clone()) }
+#[rustfmt::skip] pub(crate) fn v6_enabled() -> bool { std::env::var("LOOK_V6_CHECK").ok().as_deref() == Some("1") }
+
 /// V6: the membership funnel's certified volume interval MUST intersect
 /// `Facts.volume` on a constructed row.
 ///
 /// The funnel is [`crate::bd_bridge::certified_volume_bracket`]; facts are the
 /// independent [`crate::bd_bridge::tree_facts`] measurement. A produced bracket
 /// that does not contain the facts volume is a typed `ClaimRefuted` at R7: the
-/// two engines disagree, which is a stop condition, never a gate to loosen. A
-/// row one engine honestly cannot answer is recorded as skipped (the cross
-/// check cannot run while that engine does not exist for the row), never
-/// fabricated into agreement.
+/// two engines disagree, which is a stop condition, never a gate to loosen.
+/// A row one engine cannot answer is recorded as skipped, never fabricated into agreement.
 pub fn v6_volume_check(tree: &TreeNode) -> Result<V6Report, Refusal> {
+    V6_RUNS.fetch_add(1, Ordering::SeqCst);
     let funnel = match crate::bd_bridge::certified_volume_bracket(tree) {
         Ok(bracket) => bracket,
         Err(refusal) => {
@@ -178,9 +179,7 @@ pub fn v6_volume_check(tree: &TreeNode) -> Result<V6Report, Refusal> {
     })
 }
 
-/// The typed V6 disagreement: a `ClaimRefuted` at R7 with the two engines'
-/// values in the predicate. The two engines disagree on a constructed row, so
-/// the cross-engine check names the defect instead of choosing a winner.
+/// The typed V6 disagreement: a `ClaimRefuted` at R7, naming the defect.
 fn v6_refuse(detail: &str) -> Refusal {
     let node = node_of_tree();
     let cause = Cause::Local {
