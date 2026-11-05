@@ -1,0 +1,29 @@
+{
+  "bounding_box": {
+    "max": [
+      700.0,
+      396.30400345135536,
+      697.912112695424
+    ],
+    "min": [
+      -1980.0,
+      -396.30400345135536,
+      104.0
+    ]
+  },
+  "cut": "mono_skin - mono_cavity",
+  "degenerate_faces": 0,
+  "faces": 3570,
+  "glb": "loop/geomap/cache/f1__monocoque/render1.glb (git-ignored)",
+  "glb_bytes": 325652,
+  "grade": "FloatDecided; faceted from the assembled cell loops, no surface refinement",
+  "outcome": "constructed",
+  "packet": "RENDER-1",
+  "realize_seconds": 324.8532064,
+  "row": "f1__monocoque",
+  "schema": "render1/1",
+  "triangles": 18038,
+  "units": "model",
+  "vertices": 9021,
+  "wall_seconds": 324.8751956
+}
