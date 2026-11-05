@@ -547,6 +547,19 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## TRAPS (do not relearn; deduplicated)
 
+- **Monocoque hot path (2026-11-05, RIP sampler, quick + line tables, 297
+  in-module samples):** V6's membership funnel 31% of samples, exact
+  arithmetic 12%, homology 5%, bd_bridge on V6's path 6%, V6 facts 3%, the
+  Boolean stages about 5%, std-only 36%. About 63% of the attributable
+  samples are V6, which agrees with stage timing (stages about 53 s of a
+  195–368 s `realize_tree`). The hottest line is `oracle/membership.rs:276`
+  `Patch::unit_weight`, re-scanned for every control point inside
+  `solid_bounds`, which `cast_ray_with` calls twice per ray. Fix: hoist
+  `unit_weight` per patch, and compute the bounds and scale once. The sampler
+  (`loop/scripts/native_rip_sampler.py`) enumerates threads only once at
+  start, so later worker threads are not sampled; re-enumerate each round
+  before trusting a stage share.
+
 - **Do not quote M3 bin C as a correctness number** (2026-11-05). M3
   (`geomap.rs` fragment labels + `loop/geomap/gm4/m3_label_oracle.py`) bins a
   fragment C when 3-axis ray parity against the OTHER operand disagrees with
