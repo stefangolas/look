@@ -20,7 +20,6 @@ const FILES: &[&str] = &[
     "truck123d/src/realize/mod.rs",
     "truck123d/src/realize/leaf/mod.rs",
     "truck123d/src/realize/leaf/loft.rs",
-    "truck123d/src/realize/leaf/loft_nets.rs",
     "truck123d/src/realize/leaf/prism.rs",
     "vendor/truck/truck-shapeops/src/boolean/nary.rs",
     "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
