@@ -243,7 +243,9 @@ fn contact_section(leaves: &[LeafSolid], pairs: &[FacePairContact], tau_in: f64)
             } else {
                 7
             };
-            gap_bins[bin] += 1;
+            if let Some(slot) = gap_bins.get_mut(bin) {
+                *slot += 1;
+            }
         }
     }
     let labels = [
@@ -322,10 +324,13 @@ fn face_area(vertices: &[[f64; 3]], face: &super::nary::LeafFace) -> f64 {
         .filter_map(|index| vertices.get(*index).copied())
         .collect();
     let mut sum = [0.0f64; 3];
-    for index in 1..points.len().saturating_sub(1) {
-        let a = points[index];
-        let b = points[index + 1];
-        let origin = points[0];
+    let Some(&origin) = points.first() else {
+        return 0.0;
+    };
+    for pair in points.windows(2).skip(1) {
+        let &[a, b] = pair else {
+            continue;
+        };
         let u = [a[0] - origin[0], a[1] - origin[1], a[2] - origin[2]];
         let v = [b[0] - origin[0], b[1] - origin[1], b[2] - origin[2]];
         sum[0] += u[1] * v[2] - u[2] * v[1];
@@ -340,9 +345,9 @@ fn bbox_of(vertices: &[[f64; 3]], face: &super::nary::LeafFace) -> Option<([f64;
     let mut hi = [f64::NEG_INFINITY; 3];
     for index in face.loop_() {
         let point = vertices.get(*index)?;
-        for axis in 0..3 {
-            lo[axis] = lo[axis].min(point[axis]);
-            hi[axis] = hi[axis].max(point[axis]);
+        for ((lo, hi), value) in lo.iter_mut().zip(hi.iter_mut()).zip(point.iter()) {
+            *lo = lo.min(*value);
+            *hi = hi.max(*value);
         }
     }
     Some((lo, hi))
@@ -350,10 +355,14 @@ fn bbox_of(vertices: &[[f64; 3]], face: &super::nary::LeafFace) -> Option<([f64;
 
 fn bbox_gap(left: ([f64; 3], [f64; 3]), right: ([f64; 3], [f64; 3])) -> f64 {
     let mut gap = 0.0f64;
-    for axis in 0..3 {
-        let value = (left.0[axis] - right.1[axis])
-            .max(right.0[axis] - left.1[axis])
-            .max(0.0);
+    for (((left_lo, left_hi), right_lo), right_hi) in left
+        .0
+        .iter()
+        .zip(left.1.iter())
+        .zip(right.0.iter())
+        .zip(right.1.iter())
+    {
+        let value = (left_lo - right_hi).max(right_lo - left_hi).max(0.0);
         gap = gap.max(value);
     }
     gap
@@ -633,7 +642,10 @@ pub fn row_dump(leaves: &[LeafSolid], raw_leaves: &[LeafSolid]) -> String {
                     };
                     let handoff = object(vec![
                         ("r4", top_r4.clone()),
-                        ("r4_graph", top_audit["r4_graph"].clone()),
+                        (
+                            "r4_graph",
+                            std::ops::Index::index(&top_audit, "r4_graph").clone(),
+                        ), // Json indexing returns null for a missing key
                         ("identity_audit", top_audit.clone()),
                         ("r4_classify", classify_json),
                     ]);
