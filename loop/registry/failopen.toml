@@ -1,11 +1,6 @@
 # REP-1 fail-open audit tags (L0 ceiling). Each entry records a reviewed, expected site.
 
 [[failopen]]
-file = "truck123d/src/realize/leaf/loft.rs"
-line = 229
-reason = "semantic_default"
-
-[[failopen]]
 file = "truck123d/src/realize/leaf/mod.rs"
 line = 268
 reason = "silent_loss"

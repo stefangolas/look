@@ -175,9 +175,18 @@ impl SegmentNet {
     }
 }
 
-/// One authored ring segment's net, aligned with `ring.pts`. The wrap segment
-/// is the authored closing chord for an open ring and the recorded last edge
-/// for a closed one (the same rule [`wrap_geom`] applies to the carrier class).
+/// One authored ring segment's net, aligned with `ring.pts`, together with the
+/// carrier class of that same segment. The net and the carrier MUST be aligned:
+/// the ring builder stores one carrier per point, so a run boundary shifts the
+/// class array by one relative to the segment array it is read against. The
+/// recorded edge list is the authority here: a segment is a line exactly when
+/// its endpoints are a recorded line edge, and a spline exactly when they are a
+/// consecutive sample pair of a recorded spline, whichever slot that run's
+/// trailing carrier landed in.
+///
+/// The wrap segment is the authored closing chord for an open ring and the
+/// recorded last edge for a closed one (the same rule [`wrap_geom`] applies to
+/// the carrier class).
 ///
 /// A recorded spline edge is decomposed into its exact Bezier spans (the
 /// span-wise Bernstein form over the recorded clamped knot vector). A ring
@@ -190,49 +199,86 @@ fn segment_nets(
     pts: &[P3],
     geoms: &[EdgeGeom],
     closed: bool,
-) -> Vec<SegmentNet> {
+) -> (Vec<SegmentNet>, Vec<EdgeGeom>) {
     let recorded = recorded_spans(edges);
+    let line_pairs = recorded_line_pairs(edges);
+    let spline_pairs = recorded_spline_pairs(edges);
     let m = pts.len();
     let mut out = Vec::with_capacity(m);
+    let mut carriers = Vec::with_capacity(m);
     for i in 0..m {
         let j = (i + 1) % m;
-        let geom = if j == 0 {
-            if closed {
-                if section_has_line_wrap(edges, pts) {
-                    EdgeGeom::Line
-                } else {
-                    geoms.last().copied().unwrap_or(EdgeGeom::Line)
-                }
-            } else {
-                EdgeGeom::Line
-            }
+        let a = pts[i];
+        let b = pts[j];
+        let wrap = j == 0;
+        let authored_chord = wrap && (!closed || section_has_line_wrap(edges, pts));
+        let (net, carrier) = if authored_chord {
+            // The authored straight closing chord is exact by construction.
+            (SegmentNet::Line([a, b]), EdgeGeom::Line)
+        } else if pair_matches(&line_pairs, a, b) {
+            (SegmentNet::Line([a, b]), EdgeGeom::Line)
+        } else if pair_matches(&spline_pairs, a, b) {
+            let curve = recorded
+                .iter()
+                .find(|(from, to, _)| *from == a && *to == b)
+                .map(|(_, _, curve)| curve.clone())
+                .or_else(|| {
+                    recorded
+                        .iter()
+                        .find(|(from, to, _)| *from == b && *to == a)
+                        .map(|(_, _, curve)| curve.reversed())
+                });
+            let net = match curve {
+                Some(curve) => SegmentNet::Curve(curve),
+                None => SegmentNet::Missing,
+            };
+            (net, EdgeGeom::Spline)
         } else {
-            geoms.get(i).copied().unwrap_or(EdgeGeom::Line)
-        };
-        let net = if geom == EdgeGeom::Line {
-            match (pts.get(i).copied(), pts.get(j).copied()) {
-                (Some(a), Some(b)) => SegmentNet::Line([a, b]),
-                _ => SegmentNet::Missing,
-            }
-        } else {
-            match (pts.get(i).copied(), pts.get(j).copied()) {
-                (Some(a), Some(b)) => recorded
-                    .iter()
-                    .find(|(from, to, _)| *from == a && *to == b)
-                    .map(|(_, _, curve)| SegmentNet::Curve(curve.clone()))
-                    .or_else(|| {
-                        recorded
-                            .iter()
-                            .find(|(from, to, _)| *from == b && *to == a)
-                            .map(|(_, _, curve)| SegmentNet::Curve(curve.reversed()))
-                    })
-                    .unwrap_or(SegmentNet::Missing),
-                _ => SegmentNet::Missing,
-            }
+            // A derived/inserted point joins no recorded sample pair. Its
+            // parameter is not authored, so the segment stays Missing (D9);
+            // the recorded run class is kept for the face's incidence type.
+            (SegmentNet::Missing, geoms[i])
         };
         out.push(net);
+        carriers.push(carrier);
+    }
+    (out, carriers)
+}
+
+/// The directed endpoint pairs of every recorded straight edge.
+fn recorded_line_pairs(edges: &[ProfileEdge]) -> Vec<(P3, P3)> {
+    edges
+        .iter()
+        .filter_map(|edge| match edge {
+            ProfileEdge::Line { a, b } => Some((*a, *b)),
+            ProfileEdge::Spline { .. }
+            | ProfileEdge::Circle { .. }
+            | ProfileEdge::Ellipse { .. }
+            | ProfileEdge::Arc { .. } => None,
+        })
+        .collect()
+}
+
+/// Every consecutive sample pair of every recorded spline edge, whether or not
+/// the edge records a rational net.
+fn recorded_spline_pairs(edges: &[ProfileEdge]) -> Vec<(P3, P3)> {
+    let mut out = Vec::new();
+    for edge in edges {
+        let ProfileEdge::Spline { points, .. } = edge else {
+            continue;
+        };
+        for pair in points.windows(2) {
+            out.push((pair[0], pair[1]));
+        }
     }
     out
+}
+
+/// Whether `(a, b)` is one of the recorded directed pairs, in either traversal.
+fn pair_matches(pairs: &[(P3, P3)], a: P3, b: P3) -> bool {
+    pairs
+        .iter()
+        .any(|(from, to)| (*from == a && *to == b) || (*from == b && *to == a))
 }
 
 /// The exact Bezier spans of every recorded spline edge, as directed
@@ -520,10 +566,10 @@ fn station_rings(sections: &[Vec<ProfileEdge>]) -> Result<Vec<Ring>, Cause> {
                 &format!("loft station {idx} has a non-finite point"),
             ));
         }
-        let segments = segment_nets(section, &ring.pts, &ring.geoms, ring.closed);
+        let (segments, geoms) = segment_nets(section, &ring.pts, &ring.geoms, ring.closed);
         rings.push(Ring {
             pts: ring.pts,
-            geoms: ring.geoms,
+            geoms,
             segments,
             closed: ring.closed,
             reversed: false,
@@ -763,14 +809,18 @@ fn reconciled_rings(
             .rings
             .iter()
             .enumerate()
-            .map(|(station, ring): (usize, &ReconciledRing)| Ring {
-                pts: ring.pts.clone(),
-                geoms: ring.geoms.clone(),
-                segments: segment_nets(&sections[station], &ring.pts, &ring.geoms, ring.closed),
-                closed: ring.closed,
-                reversed: false,
-                run_reversals: ring.run_reversals.clone(),
-                candidates: ring.candidates.clone(),
+            .map(|(station, ring): (usize, &ReconciledRing)| {
+                let (segments, geoms) =
+                    segment_nets(&sections[station], &ring.pts, &ring.geoms, ring.closed);
+                Ring {
+                    pts: ring.pts.clone(),
+                    geoms,
+                    segments,
+                    closed: ring.closed,
+                    reversed: false,
+                    run_reversals: ring.run_reversals.clone(),
+                    candidates: ring.candidates.clone(),
+                }
             })
             .collect();
         (rings, Some(reconciled))
@@ -1506,6 +1556,42 @@ mod tests {
         let built = build(&spec).expect("an open sheet is closed by its authored chord");
         assert!(built.k.validate().is_ok());
         assert_eq!(built.chi, 2);
+    }
+
+    #[test]
+    fn an_inserted_point_without_a_recorded_parameter_stays_missing() {
+        // D9 negative control: a point that joins no consecutive recorded
+        // sample pair is derived, not authored. Its parameter exists only as
+        // coordinates, so the two segments that touch it stay `Missing`; the
+        // authored closing chord is still the exact straight edge.
+        let a = [0.0, 0.0, 0.0];
+        let b = [2.0, 0.0, 0.0];
+        let derived = [1.0, 0.0, 0.0];
+
+        let line = vec![ProfileEdge::Line { a, b }];
+        let (nets, carriers) = segment_nets(&line, &[a, derived, b], &[EdgeGeom::Line; 3], false);
+        assert!(matches!(nets[0], SegmentNet::Missing));
+        assert!(matches!(nets[1], SegmentNet::Missing));
+        assert!(matches!(nets[2], SegmentNet::Line(_)), "authored chord");
+        assert_eq!(carriers[0], EdgeGeom::Line);
+        assert_eq!(carriers[2], EdgeGeom::Line);
+
+        let net = crate::bd_bridge::SplineNet {
+            degree: 1,
+            control_points: vec![a, b],
+            weights: vec![1.0, 1.0],
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            knot_multiplicities: Vec::new(),
+        };
+        let spline = vec![ProfileEdge::Spline {
+            points: vec![a, b],
+            net: Some(net),
+        }];
+        let (nets, _) = segment_nets(&spline, &[a, derived, b], &[EdgeGeom::Spline; 3], false);
+        assert!(
+            matches!(nets[0], SegmentNet::Missing) && matches!(nets[1], SegmentNet::Missing),
+            "a derived point inside a recorded spline span is never re-parameterized"
+        );
     }
 
     fn fixture_part(name: &str) -> PartSpec {

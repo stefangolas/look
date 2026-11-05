@@ -239,10 +239,6 @@
       },
       {
         "count": 5,
-        "file": "truck123d/src/realize/leaf/loft.rs"
-      },
-      {
-        "count": 5,
         "file": "vendor/truck/truck-shapeops/src/boolean/arrangement.rs"
       },
       {
@@ -252,6 +248,10 @@
       {
         "count": 4,
         "file": "truck123d/src/atlas/flux.rs"
+      },
+      {
+        "count": 4,
+        "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs"
       }
     ],
     "R2-silent-loss": [
@@ -2611,42 +2611,15 @@
       "file": "truck123d/src/realize/leaf/loft.rs",
       "rules": [
         {
-          "count": 5,
+          "count": 2,
           "rule": "R2-semantic-default",
           "sites": [
             {
               "entity": "Other",
               "file": "truck123d/src/realize/leaf/loft.rs",
               "forms": [],
-              "function": "segment_nets",
-              "line": 204,
-              "mechanism": "semantic_default",
-              "rule": "R2-semantic-default"
-            },
-            {
-              "entity": "Other",
-              "file": "truck123d/src/realize/leaf/loft.rs",
-              "forms": [],
-              "function": "segment_nets",
-              "line": 210,
-              "mechanism": "semantic_default",
-              "rule": "R2-semantic-default"
-            },
-            {
-              "entity": "Other",
-              "file": "truck123d/src/realize/leaf/loft.rs",
-              "forms": [],
-              "function": "segment_nets",
-              "line": 219,
-              "mechanism": "semantic_default",
-              "rule": "R2-semantic-default"
-            },
-            {
-              "entity": "Other",
-              "file": "truck123d/src/realize/leaf/loft.rs",
-              "forms": [],
               "function": "make_probes",
-              "line": 1029,
+              "line": 1079,
               "mechanism": "semantic_default",
               "rule": "R2-semantic-default"
             },
@@ -2655,7 +2628,7 @@
               "file": "truck123d/src/realize/leaf/loft.rs",
               "forms": [],
               "function": "the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes",
-              "line": 2722,
+              "line": 2808,
               "mechanism": "semantic_default",
               "rule": "R2-semantic-default"
             }
@@ -7515,7 +7488,7 @@
     "R2-e": 5,
     "R2-g": 141,
     "R2-literal-verdict": 6,
-    "R2-semantic-default": 127,
+    "R2-semantic-default": 124,
     "R2-silent-loss": 96
   }
 }
