@@ -1,0 +1,1417 @@
+{
+ "bin_C_classes": {
+  "C-label": {
+   "area_model": 37004.792235178975,
+   "count": 21,
+   "fraction_of_bin_C_area": 0.0172226444153172,
+   "per_leaf": {
+    "0": {
+     "area_model": 21383.115197554474,
+     "count": 7,
+     "fraction_of_class_area": 0.5778471896736229
+    },
+    "1": {
+     "area_model": 15621.6770376245,
+     "count": 14,
+     "fraction_of_class_area": 0.4221528103263771
+    }
+   },
+   "reasons": {
+    "clean": 21
+   },
+   "top10": [
+    {
+     "area_model": 3819.340831731567,
+     "borders_over_tau_edge": false,
+     "face": 2484,
+     "fragment": 2428,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 236.37781857653678,
+     "nearest_over_tau_edge_tau": 2363.7781857653677,
+     "nearest_seam": 231.79444980936694,
+     "nearest_seam_tau": 2317.944498093669,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.07340723883858212,
+     "proxy_tau": 0.7340723883858211,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.9369305214548386,
+     "stl_distance_tau": 9.369305214548385
+    },
+    {
+     "area_model": 3818.286574768722,
+     "borders_over_tau_edge": false,
+     "face": 2483,
+     "fragment": 2427,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 221.9935968040388,
+     "nearest_over_tau_edge_tau": 2219.9359680403877,
+     "nearest_seam": 220.1431631265336,
+     "nearest_seam_tau": 2201.431631265336,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.034042192780821184,
+     "proxy_tau": 0.34042192780821184,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.6069521999044516,
+     "stl_distance_tau": 6.0695219990445155
+    },
+    {
+     "area_model": 3817.7279449426615,
+     "borders_over_tau_edge": false,
+     "face": 2481,
+     "fragment": 2425,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 217.50529674834982,
+     "nearest_over_tau_edge_tau": 2175.052967483498,
+     "nearest_seam": 217.3552600852478,
+     "nearest_seam_tau": 2173.552600852478,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.047300695399453974,
+     "proxy_tau": 0.47300695399453974,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.9690180307549047,
+     "stl_distance_tau": 9.690180307549046
+    },
+    {
+     "area_model": 3817.7279449426615,
+     "borders_over_tau_edge": false,
+     "face": 2482,
+     "fragment": 2426,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 217.50529674834982,
+     "nearest_over_tau_edge_tau": 2175.052967483498,
+     "nearest_seam": 217.35525624897932,
+     "nearest_seam_tau": 2173.552562489793,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.04730069539968136,
+     "proxy_tau": 0.4730069539968136,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.6109399220803382,
+     "stl_distance_tau": 6.109399220803382
+    },
+    {
+     "area_model": 3629.792388893696,
+     "borders_over_tau_edge": false,
+     "face": 2615,
+     "fragment": 2559,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 166.8566122483362,
+     "nearest_over_tau_edge_tau": 1668.566122483362,
+     "nearest_seam": 166.8566122483362,
+     "nearest_seam_tau": 1668.566122483362,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.07386915510071575,
+     "proxy_tau": 0.7386915510071574,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.9236776550981799,
+     "stl_distance_tau": 9.236776550981798
+    },
+    {
+     "area_model": 2344.9322400971355,
+     "borders_over_tau_edge": false,
+     "face": 203,
+     "fragment": 203,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 163.4344005991055,
+     "nearest_over_tau_edge_tau": 1634.3440059910547,
+     "nearest_seam": 163.4344005991055,
+     "nearest_seam_tau": 1634.3440059910547,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.012895866683210062,
+     "proxy_tau": 0.1289586668321006,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.8931280125163285,
+     "stl_distance_tau": 8.931280125163283
+    },
+    {
+     "area_model": 1518.1164485927686,
+     "borders_over_tau_edge": false,
+     "face": 673,
+     "fragment": 3465,
+     "kept": true,
+     "leaf": 1,
+     "nearest_over_tau_edge": 452.61319895088576,
+     "nearest_over_tau_edge_tau": 4526.131989508857,
+     "nearest_seam": 426.31797979033615,
+     "nearest_seam_tau": 4263.179797903361,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.0011339624309698593,
+     "proxy_tau": 0.011339624309698593,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.6633326010580347,
+     "stl_distance_tau": 6.633326010580347
+    },
+    {
+     "area_model": 1518.1164485927686,
+     "borders_over_tau_edge": false,
+     "face": 712,
+     "fragment": 3502,
+     "kept": true,
+     "leaf": 1,
+     "nearest_over_tau_edge": 452.61319895088576,
+     "nearest_over_tau_edge_tau": 4526.131989508857,
+     "nearest_seam": 426.3179797903362,
+     "nearest_seam_tau": 4263.179797903362,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.0009200015267651906,
+     "proxy_tau": 0.009200015267651906,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.8348220924174592,
+     "stl_distance_tau": 8.34822092417459
+    },
+    {
+     "area_model": 1397.1367714409914,
+     "borders_over_tau_edge": false,
+     "face": 754,
+     "fragment": 3542,
+     "kept": true,
+     "leaf": 1,
+     "nearest_over_tau_edge": 413.7369510667309,
+     "nearest_over_tau_edge_tau": 4137.3695106673085,
+     "nearest_seam": 391.6773641231885,
+     "nearest_seam_tau": 3916.773641231885,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.000859711081830028,
+     "proxy_tau": 0.00859711081830028,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.8041541008273829,
+     "stl_distance_tau": 8.041541008273828
+    },
+    {
+     "area_model": 1337.274900238809,
+     "borders_over_tau_edge": false,
+     "face": 756,
+     "fragment": 3544,
+     "kept": true,
+     "leaf": 1,
+     "nearest_over_tau_edge": 367.38675407716187,
+     "nearest_over_tau_edge_tau": 3673.8675407716187,
+     "nearest_seam": 346.85749964538087,
+     "nearest_seam_tau": 3468.5749964538086,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.0001627313612289072,
+     "proxy_tau": 0.001627313612289072,
+     "reason": "clean",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.7533337871914073,
+     "stl_distance_tau": 7.533337871914073
+    }
+   ]
+  },
+  "C-operand": {
+   "area_model": 1700656.1529719592,
+   "count": 893,
+   "fraction_of_bin_C_area": 0.7915135966501309,
+   "per_leaf": {
+    "0": {
+     "area_model": 1545674.538065576,
+     "count": 795,
+     "fraction_of_class_area": 0.9088695180177679
+    },
+    "1": {
+     "area_model": 154981.61490638324,
+     "count": 98,
+     "fraction_of_class_area": 0.09113048198223207
+    }
+   },
+   "reasons": {
+    "face_proxy_deviation": 834,
+    "kept_sample_far_from_reference": 59
+   },
+   "top10": [
+    {
+     "area_model": 6466.12330877964,
+     "borders_over_tau_edge": false,
+     "face": 1859,
+     "fragment": 1829,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 494.6065966837407,
+     "nearest_over_tau_edge_tau": 4946.065966837406,
+     "nearest_seam": 141.22534401815057,
+     "nearest_seam_tau": 1412.2534401815055,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.8411463139423735,
+     "proxy_tau": 8.411463139423734,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.9510483415311501,
+     "stl_distance_tau": 9.510483415311501
+    },
+    {
+     "area_model": 6457.975940151656,
+     "borders_over_tau_edge": false,
+     "face": 1791,
+     "fragment": 1763,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 547.2592943154475,
+     "nearest_over_tau_edge_tau": 5472.592943154475,
+     "nearest_seam": 141.6875151613096,
+     "nearest_seam_tau": 1416.8751516130958,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.8412654888256507,
+     "proxy_tau": 8.412654888256506,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 1.03273041938474,
+     "stl_distance_tau": 10.327304193847398
+    },
+    {
+     "area_model": 6444.602391764076,
+     "borders_over_tau_edge": false,
+     "face": 1927,
+     "fragment": 1895,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 445.1100433960838,
+     "nearest_over_tau_edge_tau": 4451.100433960838,
+     "nearest_seam": 141.2762844374144,
+     "nearest_seam_tau": 1412.762844374144,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.8368863170266765,
+     "proxy_tau": 8.368863170266764,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.9918992721040311,
+     "stl_distance_tau": 9.91899272104031
+    },
+    {
+     "area_model": 6392.152473957869,
+     "borders_over_tau_edge": false,
+     "face": 1995,
+     "fragment": 1961,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 400.0280647864182,
+     "nearest_over_tau_edge_tau": 4000.280647864182,
+     "nearest_seam": 142.19020429478667,
+     "nearest_seam_tau": 1421.9020429478667,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.8278313555675545,
+     "proxy_tau": 8.278313555675544,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.6967530643110291,
+     "stl_distance_tau": 6.967530643110291
+    },
+    {
+     "area_model": 6297.51994961655,
+     "borders_over_tau_edge": false,
+     "face": 2063,
+     "fragment": 2027,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 361.25028028651155,
+     "nearest_over_tau_edge_tau": 3612.5028028651154,
+     "nearest_seam": 147.05093162450564,
+     "nearest_seam_tau": 1470.5093162450562,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.811041315574184,
+     "proxy_tau": 8.11041315574184,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.4993646129243191,
+     "stl_distance_tau": 4.99364612924319
+    },
+    {
+     "area_model": 6297.51994961655,
+     "borders_over_tau_edge": false,
+     "face": 2084,
+     "fragment": 2044,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 361.25028028651155,
+     "nearest_over_tau_edge_tau": 3612.5028028651154,
+     "nearest_seam": 147.0509316245055,
+     "nearest_seam_tau": 1470.5093162450548,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.8110413155741758,
+     "proxy_tau": 8.110413155741757,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.8351120028897635,
+     "stl_distance_tau": 8.351120028897634
+    },
+    {
+     "area_model": 6229.517264812189,
+     "borders_over_tau_edge": false,
+     "face": 1451,
+     "fragment": 1437,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 353.3973436394723,
+     "nearest_over_tau_edge_tau": 3533.9734363947227,
+     "nearest_seam": 178.22124312657022,
+     "nearest_seam_tau": 1782.212431265702,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.8145201887900987,
+     "proxy_tau": 8.145201887900987,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.12167612472815033,
+     "stl_distance_tau": 1.2167612472815033
+    },
+    {
+     "area_model": 6229.517264812189,
+     "borders_over_tau_edge": false,
+     "face": 1472,
+     "fragment": 1454,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 353.39734363947235,
+     "nearest_over_tau_edge_tau": 3533.973436394723,
+     "nearest_seam": 178.22124312659332,
+     "nearest_seam_tau": 1782.2124312659332,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.8145201887902002,
+     "proxy_tau": 8.145201887902001,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.4734525481804012,
+     "stl_distance_tau": 4.734525481804012
+    },
+    {
+     "area_model": 6208.5784842559515,
+     "borders_over_tau_edge": false,
+     "face": 1383,
+     "fragment": 1373,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 318.46892213398684,
+     "nearest_over_tau_edge_tau": 3184.6892213398683,
+     "nearest_seam": 197.39063222061088,
+     "nearest_seam_tau": 1973.9063222061088,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.818726233270019,
+     "proxy_tau": 8.18726233270019,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.03676439867043078,
+     "stl_distance_tau": 0.36764398670430776
+    },
+    {
+     "area_model": 6208.5784842559515,
+     "borders_over_tau_edge": false,
+     "face": 1404,
+     "fragment": 1390,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 318.46892213398684,
+     "nearest_over_tau_edge_tau": 3184.6892213398683,
+     "nearest_seam": 197.39063222061083,
+     "nearest_seam_tau": 1973.9063222061081,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.8187262332699506,
+     "proxy_tau": 8.187262332699506,
+     "reason": "face_proxy_deviation",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.35025153849727597,
+     "stl_distance_tau": 3.5025153849727597
+    }
+   ]
+  },
+  "C-oracle": {
+   "area_model": 410951.73835196893,
+   "count": 147,
+   "fraction_of_bin_C_area": 0.19126375893455144,
+   "per_leaf": {
+    "0": {
+     "area_model": 383294.7479074649,
+     "count": 121,
+     "fraction_of_class_area": 0.9327001497659646
+    },
+    "1": {
+     "area_model": 27656.990444504027,
+     "count": 26,
+     "fraction_of_class_area": 0.06729985023403544
+    }
+   },
+   "reasons": {
+    "open_seam": 4,
+    "pip_vs_cut_predicate": 90,
+    "stl_chordal_error": 53
+   },
+   "top10": [
+    {
+     "area_model": 3819.340831731567,
+     "borders_over_tau_edge": false,
+     "face": 2479,
+     "fragment": 2423,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 236.37781857653678,
+     "nearest_over_tau_edge_tau": 2363.7781857653677,
+     "nearest_seam": 231.7947760898944,
+     "nearest_seam_tau": 2317.947760898944,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.07340723883880947,
+     "proxy_tau": 0.7340723883880946,
+     "reason": "stl_chordal_error",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.2134195797892633,
+     "stl_distance_tau": 2.134195797892633
+    },
+    {
+     "area_model": 3768.897068960325,
+     "borders_over_tau_edge": false,
+     "face": 2787,
+     "fragment": 2731,
+     "kept": true,
+     "leaf": 0,
+     "nearest_over_tau_edge": 32.76940360174284,
+     "nearest_over_tau_edge_tau": 327.69403601742835,
+     "nearest_seam": 32.76940360174284,
+     "nearest_seam_tau": 327.69403601742835,
+     "occ_stl": true,
+     "pip": false,
+     "pip_axes": [
+      false,
+      false,
+      false
+     ],
+     "propagated_other": false,
+     "proxy_deviation": 0.0006545128980664211,
+     "proxy_tau": 0.006545128980664211,
+     "reason": "stl_chordal_error",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 0.06289245621776948,
+     "stl_distance_tau": 0.6289245621776948
+    },
+    {
+     "area_model": 3723.5290141768673,
+     "borders_over_tau_edge": false,
+     "face": 2209,
+     "fragment": 2160,
+     "kept": false,
+     "leaf": 0,
+     "nearest_over_tau_edge": 61.39102689459746,
+     "nearest_over_tau_edge_tau": 613.9102689459745,
+     "nearest_seam": 53.23100216623871,
+     "nearest_seam_tau": 532.310021662387,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.02742605926871465,
+     "proxy_tau": 0.2742605926871465,
+     "reason": "pip_vs_cut_predicate",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 40.939583812957856,
+     "stl_distance_tau": 409.3958381295785
+    },
+    {
+     "area_model": 3723.5290141768673,
+     "borders_over_tau_edge": false,
+     "face": 2210,
+     "fragment": 2161,
+     "kept": false,
+     "leaf": 0,
+     "nearest_over_tau_edge": 61.39102689459749,
+     "nearest_over_tau_edge_tau": 613.9102689459748,
+     "nearest_seam": 53.23101169211939,
+     "nearest_seam_tau": 532.3101169211939,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.0274260592687149,
+     "proxy_tau": 0.274260592687149,
+     "reason": "pip_vs_cut_predicate",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 41.60805956664036,
+     "stl_distance_tau": 416.08059566640355
+    },
+    {
+     "area_model": 3723.356107500092,
+     "borders_over_tau_edge": false,
+     "face": 2139,
+     "fragment": 4153,
+     "kept": false,
+     "leaf": 0,
+     "nearest_over_tau_edge": 150.78830101081792,
+     "nearest_over_tau_edge_tau": 1507.8830101081792,
+     "nearest_seam": 55.07164423342314,
+     "nearest_seam_tau": 550.7164423342314,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.0631326660911409,
+     "proxy_tau": 0.631326660911409,
+     "reason": "pip_vs_cut_predicate",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 55.89250157080491,
+     "stl_distance_tau": 558.925015708049
+    },
+    {
+     "area_model": 3723.356107500092,
+     "borders_over_tau_edge": false,
+     "face": 2144,
+     "fragment": 4154,
+     "kept": false,
+     "leaf": 0,
+     "nearest_over_tau_edge": 150.78830101081792,
+     "nearest_over_tau_edge_tau": 1507.8830101081792,
+     "nearest_seam": 55.071644233423456,
+     "nearest_seam_tau": 550.7164423342346,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.0631326660911068,
+     "proxy_tau": 0.631326660911068,
+     "reason": "pip_vs_cut_predicate",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 55.91952952870578,
+     "stl_distance_tau": 559.1952952870578
+    },
+    {
+     "area_model": 3723.2846414420937,
+     "borders_over_tau_edge": false,
+     "face": 2140,
+     "fragment": 2097,
+     "kept": false,
+     "leaf": 0,
+     "nearest_over_tau_edge": 130.19679739772488,
+     "nearest_over_tau_edge_tau": 1301.9679739772487,
+     "nearest_seam": 88.51530903772115,
+     "nearest_seam_tau": 885.1530903772115,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.01242640129935278,
+     "proxy_tau": 0.1242640129935278,
+     "reason": "pip_vs_cut_predicate",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 89.2985874020929,
+     "stl_distance_tau": 892.985874020929
+    },
+    {
+     "area_model": 3723.2846414420937,
+     "borders_over_tau_edge": false,
+     "face": 2143,
+     "fragment": 2100,
+     "kept": false,
+     "leaf": 0,
+     "nearest_over_tau_edge": 130.19679739772488,
+     "nearest_over_tau_edge_tau": 1301.9679739772487,
+     "nearest_seam": 88.51530903772154,
+     "nearest_seam_tau": 885.1530903772153,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.01242640129935278,
+     "proxy_tau": 0.1242640129935278,
+     "reason": "pip_vs_cut_predicate",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 89.22581534044474,
+     "stl_distance_tau": 892.2581534044474
+    },
+    {
+     "area_model": 3723.2442697333577,
+     "borders_over_tau_edge": false,
+     "face": 2141,
+     "fragment": 2098,
+     "kept": false,
+     "leaf": 0,
+     "nearest_over_tau_edge": 125.70772100972647,
+     "nearest_over_tau_edge_tau": 1257.0772100972647,
+     "nearest_seam": 115.4096615066622,
+     "nearest_seam_tau": 1154.096615066622,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.02601427144946145,
+     "proxy_tau": 0.26014271449461446,
+     "reason": "pip_vs_cut_predicate",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 106.27378677506428,
+     "stl_distance_tau": 1062.7378677506426
+    },
+    {
+     "area_model": 3723.2442697333577,
+     "borders_over_tau_edge": false,
+     "face": 2142,
+     "fragment": 2099,
+     "kept": false,
+     "leaf": 0,
+     "nearest_over_tau_edge": 125.70772100972647,
+     "nearest_over_tau_edge_tau": 1257.0772100972647,
+     "nearest_seam": 115.40966150666176,
+     "nearest_seam_tau": 1154.0966150666175,
+     "occ_stl": false,
+     "pip": true,
+     "pip_axes": [
+      true,
+      true,
+      true
+     ],
+     "propagated_other": true,
+     "proxy_deviation": 0.02601427144946144,
+     "proxy_tau": 0.26014271449461435,
+     "reason": "pip_vs_cut_predicate",
+     "stl_chordal": 0.5715221446341165,
+     "stl_chordal_tau": 5.7152214463411655,
+     "stl_distance": 106.96696320471162,
+     "stl_distance_tau": 1069.669632047116
+    }
+   ]
+  }
+ },
+ "bin_C_proxy_context": {
+  ">10tau": {
+   "area_model": 279032.8930529487,
+   "count": 112,
+   "fraction_of_bin_C_area": 0.12986653908732385
+  },
+  ">1tau": {
+   "area_model": 1617568.9128361316,
+   "count": 834,
+   "fraction_of_bin_C_area": 0.7528434162255249
+  },
+  ">50tau": {
+   "area_model": 1145.1659487225852,
+   "count": 4,
+   "fraction_of_bin_C_area": 0.0005329792370143019
+  }
+ },
+ "bins_per_leaf": {
+  "A|leaf0": {
+   "area_model": 3473660.3389820554,
+   "count": 1901
+  },
+  "A|leaf1": {
+   "area_model": 1476795.63092979,
+   "count": 1047
+  },
+  "B|leaf0": {
+   "area_model": 14281.489952756392,
+   "count": 14
+  },
+  "B|leaf1": {
+   "area_model": 7036.5504695633945,
+   "count": 13
+  },
+  "C|leaf0": {
+   "area_model": 1950352.4011705958,
+   "count": 923
+  },
+  "C|leaf1": {
+   "area_model": 198260.28238851196,
+   "count": 138
+  },
+  "E|leaf0": {
+   "area_model": 299273.0740015584,
+   "count": 130
+  }
+ },
+ "bins_total": {
+  "A": {
+   "area_model": 4950455.969911861,
+   "count": 2948
+  },
+  "B": {
+   "area_model": 21318.040422319784,
+   "count": 27
+  },
+  "C": {
+   "area_model": 2148612.683559108,
+   "count": 1061
+  },
+  "D": {
+   "area_model": 0.0,
+   "count": 0
+  },
+  "E": {
+   "area_model": 299273.0740015584,
+   "count": 130
+  },
+  "F": {
+   "area_model": 0.0,
+   "count": 0
+  },
+  "OUT": {
+   "area_model": 0.0,
+   "count": 0
+  }
+ },
+ "control": {
+  "bins": {
+   "A": {
+    "area_model": 4950455.969911845,
+    "count": 2948,
+    "median_nearest_over_tau_edge_tau": 3967.8419980249464,
+    "median_nearest_seam_tau": 2994.1745691795736,
+    "median_proxy_tau": 4.128325898835783,
+    "median_stl_distance_tau": 39.61678354546539,
+    "nearest_over_tau_edge_le_10tau_area_fraction": 0.00027452572266424286,
+    "nearest_seam_le_5tau_area_fraction": 0.009417786914784702,
+    "proxy_gt_10tau_area_fraction": 0.11368021781536496,
+    "proxy_gt_1tau_area_fraction": 0.7778874293902653,
+    "proxy_gt_50tau_area_fraction": 0.02426288086271265,
+    "stl_le_chordal_area_fraction": 0.1181430005180315
+   },
+   "C": {
+    "area_model": 2148612.683559107,
+    "count": 1061,
+    "median_nearest_over_tau_edge_tau": 3365.3870437653004,
+    "median_nearest_seam_tau": 2294.556330445435,
+    "median_proxy_tau": 4.501311446754002,
+    "median_stl_distance_tau": 15.345732084140339,
+    "nearest_over_tau_edge_le_10tau_area_fraction": 0.0,
+    "nearest_seam_le_5tau_area_fraction": 0.00567847647778753,
+    "proxy_gt_10tau_area_fraction": 0.1298665390873239,
+    "proxy_gt_1tau_area_fraction": 0.7528434162255252,
+    "proxy_gt_50tau_area_fraction": 0.0005329792370143022,
+    "stl_le_chordal_area_fraction": 0.24100362750919246
+   }
+  },
+  "control_same_distances": true,
+  "rule": "C is not more often on high-deviation faces, nor nearer an over-tau edge or an open seam, than bin A by more than 5 percentage points of area"
+ },
+ "grade": "FloatDecided diagnostics; no value is certified",
+ "histograms": {
+  "bin_A_nearest_over_tau_edge_tau": {
+   "area_model": [
+    55.097938890573914,
+    51.83192783564027,
+    255.09122007861197,
+    997.0064158527384,
+    14441.834416462942,
+    5032.469809745144,
+    326741.7446575697,
+    4602880.893525415
+   ],
+   "count": [
+    16,
+    9,
+    4,
+    13,
+    91,
+    11,
+    354,
+    2450
+   ],
+   "labels": [
+    "[0,1)",
+    "[1,2)",
+    "[2,5)",
+    "[5,10)",
+    "[10,50)",
+    "[50,100)",
+    "[100,1000)",
+    "[1000,inf)"
+   ]
+  },
+  "bin_A_nearest_seam_tau": {
+   "area_model": [
+    6713.531651342047,
+    6433.099831651177,
+    33475.707972660355,
+    15630.097584252468,
+    124331.95268735009,
+    34699.625792493585,
+    647056.7876166526,
+    4082115.1667754557
+   ],
+   "count": [
+    23,
+    24,
+    25,
+    25,
+    171,
+    54,
+    412,
+    2214
+   ],
+   "labels": [
+    "[0,1)",
+    "[1,2)",
+    "[2,5)",
+    "[5,10)",
+    "[10,50)",
+    "[50,100)",
+    "[100,1000)",
+    "[1000,inf)"
+   ]
+  },
+  "bin_A_stl_distance_tau": {
+   "area_model": [
+    100458.28159051742,
+    90070.90879013088,
+    322392.56922503654,
+    517781.0012339188,
+    1773851.5520343485,
+    715746.881582248,
+    1163962.7543918914,
+    266192.02106375556
+   ],
+   "count": [
+    70,
+    70,
+    177,
+    272,
+    1041,
+    396,
+    802,
+    120
+   ],
+   "labels": [
+    "[0,1)",
+    "[1,2)",
+    "[2,5)",
+    "[5,10)",
+    "[10,50)",
+    "[50,100)",
+    "[100,1000)",
+    "[1000,inf)"
+   ]
+  },
+  "bin_C_nearest_over_tau_edge_tau": {
+   "area_model": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    262842.2503653011,
+    1885770.4331938077
+   ],
+   "count": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    205,
+    856
+   ],
+   "labels": [
+    "[0,1)",
+    "[1,2)",
+    "[2,5)",
+    "[5,10)",
+    "[10,50)",
+    "[50,100)",
+    "[100,1000)",
+    "[1000,inf)"
+   ]
+  },
+  "bin_C_nearest_seam_tau": {
+   "area_model": [
+    1798.312860172214,
+    704.3370367419224,
+    9698.196686552195,
+    26026.60596888815,
+    62769.434558018766,
+    17483.42751551644,
+    379468.28372824413,
+    1650664.085204974
+   ],
+   "count": [
+    7,
+    9,
+    9,
+    17,
+    42,
+    8,
+    207,
+    762
+   ],
+   "labels": [
+    "[0,1)",
+    "[1,2)",
+    "[2,5)",
+    "[5,10)",
+    "[10,50)",
+    "[50,100)",
+    "[100,1000)",
+    "[1000,inf)"
+   ]
+  },
+  "bin_C_stl_distance_tau": {
+   "area_model": [
+    127806.30906468685,
+    96360.09194565557,
+    247327.48032854358,
+    319512.7174417785,
+    620536.0029445881,
+    230913.2231120687,
+    357268.2594925335,
+    148888.59922925144
+   ],
+   "count": [
+    70,
+    57,
+    144,
+    166,
+    349,
+    110,
+    124,
+    41
+   ],
+   "labels": [
+    "[0,1)",
+    "[1,2)",
+    "[2,5)",
+    "[5,10)",
+    "[10,50)",
+    "[50,100)",
+    "[100,1000)",
+    "[1000,inf)"
+   ]
+  }
+ },
+ "inputs": {
+  "ec1_dump": "C:\\Users\\stefa\\look\\loop\\geomap\\cache\\f1__monocoque\\ec1_gm4.json.gz",
+  "gm2b_dump": "C:\\Users\\stefa\\look\\loop\\geomap\\cache\\f1__monocoque\\gm2b_dump.json.gz",
+  "over_tau_shared_edges": 356,
+  "reference_bbox_diagonal": 2857.6107231705823,
+  "reference_stl": "C:\\Users\\stefa\\look\\loop\\slots\\3\\wt\\loop\\references\\f1_monocoque_cut_occ.stl",
+  "stl_chordal_error": 0.5715221446341165,
+  "stl_chordal_error_tau": 5.7152214463411655,
+  "tables": "C:\\Users\\stefa\\look\\loop\\slots\\3\\wt\\loop\\geomap\\f1__monocoque",
+  "tau_in": 0.1
+ },
+ "matched_observations": [
+  "control_same_distances"
+ ],
+ "notes": [
+  "C-operand is decided first: face proxy_deviation (F metric) > tau, or the face borders a shared edge with side_gap > tau, or a kept fragment's sample is farther than 10 tau from the reference STL.",
+  "C-oracle is decided next: sample within 5 tau of an open seam, or within the REF-1 STL chordal error of the reference surface, or a discarded fragment (whose pip bit is membership in the other leaf while occ_stl is membership in the cut result; those predicates are not comparable).",
+  "C-label is the residue: kept fragment, low proxy deviation, no near seam, and the sample is more than the STL chordal error from the reference.",
+  "Bin A is the control. Its kept and discarded fragments are reported with the same distances; 'same' means C is not farther/more deviant than A by more than 5 percentage points of area."
+ ],
+ "observations": {
+  "control_same_distances": true,
+  "label_ge_20": false,
+  "map_incomplete": false,
+  "operand_ge_80_and_label_lt_5": false,
+  "oracle_ge_30": false,
+  "reconciliation_failed": false
+ },
+ "outcome": "STOP_CONTROL_SAME_DISTANCES",
+ "outcome_table": {
+  "C_LABEL_ERROR": "C-label >= 20%: a real classification or selection error; report clusters, then classify/select fix",
+  "C_OPERAND": "C-operand >= 80% and C-label < 5%: the Boolean is right on our operands; fix the leaves; M3 stays the yardstick",
+  "C_ORACLE_UNRELIABLE": "C-oracle >= 30%: the yardstick is unreliable; report; better oracle before any fix",
+  "STOP_CONTROL_SAME_DISTANCES": "bin A control shows the same distances as bin C: distances do not explain bin C; STOP and re-diagnose",
+  "STOP_MAP_INCOMPLETE": "a value outside every enumerated class: the map is incomplete",
+  "STOP_NO_ENUMERATED_ROW": "no pre-registered row matched: STOP and report",
+  "STOP_SCRIPT_BUG": "classes sum wrong or area does not reconcile with EC-1: fix the scripts"
+ },
+ "packet": "CORR-1",
+ "reconciliation": {
+  "all_bins": {
+   "A": {
+    "corr1_area_model": 4950455.969911861,
+    "ec1_area_model": 4950455.969911861,
+    "relative_error": 0.0
+   },
+   "B": {
+    "corr1_area_model": 21318.040422319784,
+    "ec1_area_model": 21318.040422319784,
+    "relative_error": 0.0
+   },
+   "C": {
+    "corr1_area_model": 2148612.683559108,
+    "ec1_area_model": 2148612.683559108,
+    "relative_error": 0.0
+   },
+   "D": {
+    "corr1_area_model": 0.0,
+    "ec1_area_model": 0.0,
+    "relative_error": 0.0
+   },
+   "E": {
+    "corr1_area_model": 299273.0740015584,
+    "ec1_area_model": 299273.0740015584,
+    "relative_error": 0.0
+   },
+   "F": {
+    "corr1_area_model": 0.0,
+    "ec1_area_model": 0.0,
+    "relative_error": 0.0
+   },
+   "OUT": {
+    "corr1_area_model": 0.0,
+    "ec1_area_model": 0.0,
+    "relative_error": 0.0
+   }
+  },
+  "ec1_bin_C_area_model": 2148612.683559108,
+  "reconciled_within_0.1pct": true
+ },
+ "sensitivity": {
+  "proxy>0.5tau,sample>10tau": {
+   "C-label": {
+    "area_model": 29420.35174237567,
+    "count": 18,
+    "fraction_of_bin_C_area": 0.01369271994319693
+   },
+   "C-operand": {
+    "area_model": 1846386.841592872,
+    "count": 946,
+    "fraction_of_bin_C_area": 0.8593390775923334
+   },
+   "C-oracle": {
+    "area_model": 272805.49022386153,
+    "count": 97,
+    "fraction_of_bin_C_area": 0.12696820246447021
+   }
+  },
+  "proxy>0.5tau,sample>50tau": {
+   "C-label": {
+    "area_model": 92503.80291923568,
+    "count": 65,
+    "fraction_of_bin_C_area": 0.043052805015562925
+   },
+   "C-operand": {
+    "area_model": 1783303.3904160114,
+    "count": 899,
+    "fraction_of_bin_C_area": 0.8299789925199671
+   },
+   "C-oracle": {
+    "area_model": 272805.49022386153,
+    "count": 97,
+    "fraction_of_bin_C_area": 0.12696820246447021
+   }
+  },
+  "proxy>10tau,sample>10tau": {
+   "C-label": {
+    "area_model": 232472.63800910243,
+    "count": 117,
+    "fraction_of_bin_C_area": 0.10819662370419361
+   },
+   "C-operand": {
+    "area_model": 1078567.0985396092,
+    "count": 568,
+    "fraction_of_bin_C_area": 0.501983026905062
+   },
+   "C-oracle": {
+    "area_model": 837572.9470103947,
+    "count": 376,
+    "fraction_of_bin_C_area": 0.38982034939074356
+   }
+  },
+  "proxy>10tau,sample>50tau": {
+   "C-label": {
+    "area_model": 702900.823364851,
+    "count": 383,
+    "fraction_of_bin_C_area": 0.32714170810930815
+   },
+   "C-operand": {
+    "area_model": 608138.9131838597,
+    "count": 302,
+    "fraction_of_bin_C_area": 0.283037942499947
+   },
+   "C-oracle": {
+    "area_model": 837572.9470103947,
+    "count": 376,
+    "fraction_of_bin_C_area": 0.38982034939074356
+   }
+  },
+  "proxy>1tau,sample>10tau": {
+   "C-label": {
+    "area_model": 37004.79223517898,
+    "count": 21,
+    "fraction_of_bin_C_area": 0.017222644415317203
+   },
+   "C-operand": {
+    "area_model": 1700656.1529719608,
+    "count": 893,
+    "fraction_of_bin_C_area": 0.7915135966501317
+   },
+   "C-oracle": {
+    "area_model": 410951.73835196905,
+    "count": 147,
+    "fraction_of_bin_C_area": 0.1912637589345515
+   }
+  },
+  "proxy>1tau,sample>50tau": {
+   "C-label": {
+    "area_model": 115751.61135743305,
+    "count": 78,
+    "fraction_of_bin_C_area": 0.053872720869214186
+   },
+   "C-operand": {
+    "area_model": 1621909.333849706,
+    "count": 836,
+    "fraction_of_bin_C_area": 0.7548635201962344
+   },
+   "C-oracle": {
+    "area_model": 410951.73835196905,
+    "count": 147,
+    "fraction_of_bin_C_area": 0.1912637589345515
+   }
+  },
+  "proxy>50tau,sample>10tau": {
+   "C-label": {
+    "area_model": 261026.76836389437,
+    "count": 127,
+    "fraction_of_bin_C_area": 0.12148618983832483
+   },
+   "C-operand": {
+    "area_model": 1031537.6048180248,
+    "count": 545,
+    "fraction_of_bin_C_area": 0.48009472005411225
+   },
+   "C-oracle": {
+    "area_model": 856048.3103771873,
+    "count": 389,
+    "fraction_of_bin_C_area": 0.3984190901075622
+   }
+  },
+  "proxy>50tau,sample>50tau": {
+   "C-label": {
+    "area_model": 807503.8324169887,
+    "count": 422,
+    "fraction_of_bin_C_area": 0.37582568445020276
+   },
+   "C-operand": {
+    "area_model": 485060.5407649299,
+    "count": 250,
+    "fraction_of_bin_C_area": 0.22575522544223403
+   },
+   "C-oracle": {
+    "area_model": 856048.3103771873,
+    "count": 389,
+    "fraction_of_bin_C_area": 0.3984190901075622
+   }
+  }
+ },
+ "thresholds": {
+  "C_operand_kept_sample_tau": 10.0,
+  "C_operand_proxy_tau": 1.0,
+  "C_oracle_seam_tau": 5.0,
+  "C_oracle_stl_chordal": 0.5715221446341165,
+  "control_same_pp": 0.05,
+  "open_seam_definition": "polyline of each R2 intersection arc plus every shared edge with side_gap > tau",
+  "pip_graze_note": "the dump carries pip_axes booleans only; per-ray graze margins are not recorded, so graze is not separately measured"
+ },
+ "title": "CORR-1: attribution of M3 bin C on the EC-1 monocoque cut"
+}
