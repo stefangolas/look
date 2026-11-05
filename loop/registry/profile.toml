@@ -1,0 +1,323 @@
+# REP-2 domain profile.
+#
+# Every kernel-specific name the data-flow rules know lives here. The rule
+# implementations (tools/repscan/src/dataflow.rs) contain no kernel type or
+# function names: swapping this file for a second vocabulary changes exactly
+# what is flagged. The toy profile in
+# tools/repscan/fixtures/profile_toy.toml proves the separation.
+
+[[entity]]
+name = "V"
+
+[[entity]]
+name = "E"
+
+[[entity]]
+name = "F"
+
+[[entity]]
+name = "Seed"
+
+[[entity]]
+name = "Arc"
+
+[[entity]]
+name = "DcelV"
+
+[[entity]]
+name = "DcelE"
+
+[[entity]]
+name = "Fragment"
+
+[[entity]]
+name = "Leaf"
+
+[[entity]]
+name = "Contact"
+
+[[entity]]
+name = "Other"
+
+# Entity hints turn a producer name into an entity without a tag. The rules
+# only use them for census/reporting; R2-a prefers the tag environment.
+[[entity_hint]]
+entity = "Seed"
+token = "seed"
+
+[[entity_hint]]
+entity = "Arc"
+token = "arc"
+
+[[entity_hint]]
+entity = "DcelV"
+token = "dcel_vertex"
+
+[[entity_hint]]
+entity = "DcelE"
+token = "dcel_edge"
+
+[[entity_hint]]
+entity = "V"
+token = "vertex"
+
+[[entity_hint]]
+entity = "V"
+token = "vertices"
+
+[[entity_hint]]
+entity = "V"
+token = "point"
+
+[[entity_hint]]
+entity = "V"
+token = "uv"
+
+[[entity_hint]]
+entity = "F"
+token = "face"
+
+[[entity_hint]]
+entity = "E"
+token = "edge"
+
+[[entity_hint]]
+entity = "Fragment"
+token = "fragment"
+
+[[entity_hint]]
+entity = "Leaf"
+token = "leaf"
+
+[[entity_hint]]
+entity = "Contact"
+token = "contact"
+
+# Geometric type patterns (the type closure of REP-1).
+[[geometric_type]]
+pattern = "Point"
+
+[[geometric_type]]
+pattern = "Vector"
+
+[[geometric_type]]
+pattern = "Matrix"
+
+[[geometric_type]]
+pattern = "BSpline"
+
+[[geometric_type]]
+pattern = "Nurbs"
+
+[[geometric_type]]
+pattern = "NURBS"
+
+[[geometric_type]]
+pattern = "RationalNet"
+
+[[geometric_type]]
+pattern = "CurveNet"
+
+[[geometric_type]]
+pattern = "SegmentNet"
+
+[[geometric_type]]
+pattern = "Point3"
+
+[[geometric_type]]
+pattern = "Vector3"
+
+[[geometric_type]]
+pattern = "P3"
+
+[[geometric_type]]
+pattern = "P2"
+
+# Identity/index-tagged forms (R2-b and information-loss rules).
+[[identity_name]]
+pattern = "id"
+
+[[identity_name]]
+pattern = "ids"
+
+[[identity_name]]
+pattern = "key"
+
+[[identity_name]]
+pattern = "keys"
+
+[[identity_name]]
+pattern = "identity"
+
+[[identity_name]]
+pattern = "identities"
+
+[[identity_name]]
+pattern = "digest"
+
+[[identity_name]]
+pattern = "index"
+
+[[identity_name]]
+pattern = "idx"
+
+# Incidence / edge / role forms (R2-c multiset violations).
+[[incidence_name]]
+pattern = "Role"
+
+[[incidence_name]]
+pattern = "Roles"
+
+[[incidence_name]]
+pattern = "Edge"
+
+[[incidence_name]]
+pattern = "Incidence"
+
+[[incidence_name]]
+pattern = "Incident"
+
+[[incidence_name]]
+pattern = "Id"
+
+[[incidence_name]]
+pattern = "Identity"
+
+[[incidence_name]]
+pattern = "Key"
+
+[[incidence_name]]
+pattern = "Segment"
+
+[[incidence_name]]
+pattern = "Root"
+
+# Tolerances whose name identifies a tolerance comparison.
+[[tolerance_name]]
+pattern = "tol"
+
+[[tolerance_name]]
+pattern = "TOL"
+
+[[tolerance_name]]
+pattern = "tau_in"
+
+[[tolerance_name]]
+pattern = "tau"
+
+# A certified sink: the grade must come from a checker, not a fallback.
+[[certified]]
+pattern = "P2Grade::Certified"
+
+[[certified]]
+pattern = "certified_"
+
+[[certified]]
+pattern = "Certified"
+
+# Variables that hold a solved coordinate quantity (R2-f).
+[[coordinate_name]]
+pattern = "root"
+
+[[coordinate_name]]
+pattern = "uv"
+
+[[coordinate_name]]
+pattern = "model"
+
+[[coordinate_name]]
+pattern = "point"
+
+[[coordinate_name]]
+pattern = "position"
+
+[[coordinate_name]]
+pattern = "coordinate"
+
+# Residual re-evaluations that make a transformation checked.
+[[residual]]
+name = "surface_point"
+
+[[residual]]
+name = "distance"
+
+[[residual]]
+name = "ders"
+
+[[residual]]
+name = "residual"
+
+# Collection element types (R2-c by type name, boolean census).
+[[set_type]]
+name = "BTreeSet"
+
+[[set_type]]
+name = "HashSet"
+
+[[map_type]]
+name = "BTreeMap"
+
+[[map_type]]
+name = "HashMap"
+
+# Tag-scoped files: REP-1's scan set (float_trace is already present).
+[[tag_file]]
+path = "truck123d/src/realize/mod.rs"
+
+[[tag_file]]
+path = "truck123d/src/realize/leaf/mod.rs"
+
+[[tag_file]]
+path = "truck123d/src/realize/leaf/loft.rs"
+
+[[tag_file]]
+path = "truck123d/src/realize/leaf/prism.rs"
+
+[[tag_file]]
+path = "vendor/truck/truck-shapeops/src/boolean/nary.rs"
+
+[[tag_file]]
+path = "vendor/truck/truck-shapeops/src/boolean/float_cover.rs"
+
+[[tag_file]]
+path = "vendor/truck/truck-shapeops/src/boolean/nassemble.rs"
+
+[[tag_file]]
+path = "vendor/truck/truck-shapeops/src/boolean/float_trace.rs"
+
+[[tag_file]]
+path = "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs"
+
+[[tag_file]]
+path = "vendor/truck/truck-shapeops/src/boolean/nclassify.rs"
+
+[[tag_file]]
+path = "vendor/truck/truck-epistemics/src/realize.rs"
+
+# The boolean pipeline we wrote (tag-free census scope).
+[[boolean_glob]]
+pattern = "vendor/truck/truck-shapeops/src/boolean/**"
+
+[[boolean_glob]]
+pattern = "truck123d/src/realize/**"
+
+[[boolean_glob]]
+pattern = "truck123d/src/csg/**"
+
+[[boolean_glob]]
+pattern = "truck123d/src/observe/**"
+
+[[boolean_glob]]
+pattern = "truck123d/src/oracle/**"
+
+[[boolean_glob]]
+pattern = "truck123d/src/atlas/**"
+
+[[boolean_glob]]
+pattern = "truck123d/src/bd_bridge.rs"
+
+[[boolean_glob]]
+pattern = "truck123d/src/bd_bridge/**"
+
+[[boolean_glob]]
+pattern = "vendor/truck/truck-epistemics/src/**"

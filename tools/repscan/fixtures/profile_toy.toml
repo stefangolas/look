@@ -1,0 +1,27 @@
+# A deliberately non-kernel vocabulary: a two-entity grid / boundary profile.
+# It proves that the rules read domain names from the profile, not the code.
+
+[[entity]]
+name = "Grid"
+
+[[entity]]
+name = "Boundary"
+
+[[entity_hint]]
+entity = "Grid"
+token = "grid"
+
+[[identity_name]]
+pattern = "grid_key"
+
+[[incidence_name]]
+pattern = "Boundary"
+
+[[set_type]]
+name = "GridSet"
+
+[[coordinate_name]]
+pattern = "grid_point"
+
+[[tolerance_name]]
+pattern = "grid_tol"
