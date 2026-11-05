@@ -5232,13 +5232,13 @@ mod tests {
 
     #[test]
     fn u1_the_trace_owns_a_partner_seed_across_two_arcs() {
-        use crate::boolean::float_trace::TraceArc;
+        use crate::boolean::float_trace::{TraceArc, TraceOutcome};
         let leaves = vec![
             LeafSolid::from_boundary(0, cube_boundary()),
             LeafSolid::from_boundary(1, cube_boundary()),
         ];
-        let a = super::super::float_trace::EdgeFaceSeed {
-            id: super::super::float_trace::SeedId {
+        let a = EdgeFaceSeed {
+            id: SeedId {
                 edge_leaf: 0,
                 edge_lo: 2,
                 edge_hi: 3,
@@ -5254,8 +5254,8 @@ mod tests {
             broadphase_miss: false,
             other_crossed: true,
         };
-        let b = super::super::float_trace::EdgeFaceSeed {
-            id: super::super::float_trace::SeedId {
+        let b = EdgeFaceSeed {
+            id: SeedId {
                 edge_leaf: 0,
                 edge_lo: 4,
                 edge_hi: 5,
@@ -5271,8 +5271,8 @@ mod tests {
             broadphase_miss: false,
             other_crossed: true,
         };
-        let s = super::super::float_trace::EdgeFaceSeed {
-            id: super::super::float_trace::SeedId {
+        let s = EdgeFaceSeed {
+            id: SeedId {
                 edge_leaf: 1,
                 edge_lo: 0,
                 edge_hi: 1,
@@ -5290,7 +5290,7 @@ mod tests {
         };
         let base_left = [0.5 + 1.1e-12, 0.5]; // H-3: marcher-corrected start
         let stored = [0.5, 0.5]; // H-3: stored partner-face image
-        let trace = super::super::float_trace::TraceOutcome {
+        let trace = TraceOutcome {
             seeds: vec![a.clone(), b.clone(), s.clone()],
             arcs: vec![
                 TraceArc {
