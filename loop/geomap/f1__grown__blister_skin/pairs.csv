@@ -1,0 +1,395 @@
+identity,pair_left_leaf,pair_left_face,pair_right_leaf,pair_right_face,signature,outcome,cause,min_gap,min_gap_tau,normal_angle_deg,near_miss
+0:99-1:0,0,99,1,0,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,27.632845282832466,276.32845282832466,63.58762632766655,0
+0:99-1:1,0,99,1,1,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.332391116271886,263.32391116271884,46.27728221592608,0
+0:99-1:2,0,99,1,2,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.386905534845145,263.8690553484514,42.83967067922729,0
+0:99-1:3,0,99,1,3,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,28.166794456997156,281.66794456997155,31.96294247781495,0
+0:99-1:24,0,99,1,24,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,49.72508810860766,497.25088108607656,151.0425341879349,0
+0:99-1:25,0,99,1,25,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.94596229306604,439.4596229306604,134.95810157632914,0
+0:99-1:26,0,99,1,26,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,38.54887903408726,385.4887903408725,108.10862286162487,0
+0:99-1:27,0,99,1,27,float_decided,float_decided,R2-contact: R2-contact,32.90912404091385,329.0912404091385,92.05309952048378,0
+0:100-1:0,0,100,1,0,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,28.071895393656543,280.7189539365654,63.6161560880083,0
+0:100-1:1,0,100,1,1,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.047009341251247,260.4700934125124,46.299980586350124,0
+0:100-1:2,0,100,1,2,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,24.116187505155235,241.16187505155233,31.801272542985725,0
+0:100-1:3,0,100,1,3,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.896976176730895,218.96976176730894,26.460608649407302,0
+0:100-1:4,0,100,1,4,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.356173429679096,193.56173429679095,24.128628170804745,0
+0:100-1:5,0,100,1,5,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.330861223590833,193.30861223590833,23.873826432842176,0
+0:100-1:23,0,100,1,23,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,51.963819708299894,519.6381970829989,161.8937420548477,0
+0:100-1:24,0,100,1,24,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,48.33359878633832,483.3359878633832,151.18153070062706,0
+0:100-1:25,0,100,1,25,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.54525651994648,435.45256519946474,134.9951902288425,0
+0:100-1:26,0,100,1,26,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,38.770131330820654,387.7013133082065,108.14318871055463,0
+0:100-1:27,0,100,1,27,float_decided,float_decided,R2-contact: R2-contact,33.42097857484115,334.2097857484115,92.08621330731394,0
+0:100-1:283,0,100,1,283,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:100-1:284,0,100,1,284,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:100-1:285,0,100,1,285,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:100-1:286,0,100,1,286,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:100-1:287,0,100,1,287,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:100-1:288,0,100,1,288,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:100-1:289,0,100,1,289,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:100-1:290,0,100,1,290,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:101-1:4,0,101,1,4,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.768211871222224,197.68211871222223,24.14280804685119,0
+0:101-1:5,0,101,1,5,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.573133203054393,185.7313320305439,23.48707655228191,0
+0:101-1:6,0,101,1,6,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,17.70444324265876,177.04443242658758,23.08323741160142,0
+0:101-1:7,0,101,1,7,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.34846259367911,183.48462593679108,23.08335285253823,0
+0:101-1:23,0,101,1,23,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,53.64307823333863,536.4307823333862,162.12835204389467,0
+0:101-1:284,0,101,1,284,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:101-1:285,0,101,1,285,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:101-1:286,0,101,1,286,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:101-1:287,0,101,1,287,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:101-1:288,0,101,1,288,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:101-1:289,0,101,1,289,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:101-1:290,0,101,1,290,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:102-1:7,0,102,1,7,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,17.704438868359727,177.04438868359725,23.083244794966593,0
+0:102-1:8,0,102,1,8,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.57312491559016,185.7312491559016,23.487023503174864,0
+0:102-1:9,0,102,1,9,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.768164083127957,197.68164083127957,24.143039924274706,0
+0:102-1:18,0,102,1,18,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,53.64331261267208,536.4331261267207,162.11779072522978,0
+0:102-1:287,0,102,1,287,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:102-1:288,0,102,1,288,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:102-1:289,0,102,1,289,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:102-1:290,0,102,1,290,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:103-1:8,0,103,1,8,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.330845185868966,193.30845185868966,23.87387386616891,0
+0:103-1:9,0,103,1,9,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.356173621151658,193.56173621151657,24.128858154053233,0
+0:103-1:10,0,103,1,10,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.89691008803324,218.9691008803324,26.457483017502835,0
+0:103-1:11,0,103,1,11,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,24.116021520123304,241.16021520123303,31.828657378340967,0
+0:103-1:12,0,103,1,12,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.04739285436403,260.4739285436403,46.14869439131555,0
+0:103-1:13,0,103,1,13,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,28.065552620316442,280.6555262031644,64.77432022401463,0
+0:103-1:14,0,103,1,14,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,33.45131679904132,334.5131679904132,84.26241285948882,0
+0:103-1:15,0,103,1,15,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,38.7658195335804,387.65819533580395,109.17998464966435,0
+0:103-1:16,0,103,1,16,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.546223038844154,435.4622303884415,134.75550879798152,0
+0:103-1:17,0,103,1,17,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,48.3331153021916,483.331153021916,151.23225819966987,0
+0:103-1:18,0,103,1,18,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,51.963894571220365,519.6389457122036,161.8831838823183,0
+0:103-1:289,0,103,1,289,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:103-1:290,0,103,1,290,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,,,,0
+0:104-1:10,0,104,1,10,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,28.166391834937908,281.66391834937906,31.970247485860565,0
+0:104-1:11,0,104,1,11,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.387400718664672,263.8740071866467,42.7693922089725,0
+0:104-1:12,0,104,1,12,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.33192286428773,263.3192286428773,46.12606471248754,0
+0:104-1:13,0,104,1,13,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,27.63118820712059,276.3118820712059,64.74553628673776,0
+0:104-1:14,0,104,1,14,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,32.92192828948367,329.2192828948366,84.23028278009674,0
+0:104-1:15,0,104,1,15,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,38.54654750247293,385.4654750247293,109.14531401044849,0
+0:104-1:16,0,104,1,16,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.94634764245679,439.4634764245679,134.7184499989332,0
+0:104-1:17,0,104,1,17,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,49.725136489519194,497.2513648951919,151.0932370934781,0
+0:166-1:28,0,166,1,28,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,23.109690668951547,231.09690668951546,64.77044237616829,0
+0:166-1:29,0,166,1,29,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,22.830193334224166,228.30193334224165,60.76002595131753,0
+0:166-1:54,0,166,1,54,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,32.16388120463405,321.6388120463405,103.34893922179324,0
+0:166-1:55,0,166,1,55,float_decided,float_decided,R2-contact: R2-contact,27.84172219557274,278.41722195572737,89.76783081990048,0
+0:167-1:0,0,167,1,0,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,14.446521809143082,144.4652180914308,63.74699093003942,0
+0:167-1:1,0,167,1,1,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.982488598685997,109.82488598685997,46.48502476908036,0
+0:167-1:2,0,167,1,2,transversal,certified,,10.889734759480612,108.89734759480612,43.00209492110633,0
+0:167-1:3,0,167,1,3,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.854033585312093,138.54033585312092,31.18068664016969,0
+0:167-1:27,0,167,1,27,float_decided,float_decided,R2-contact: R2-contact,24.18012213927471,241.8012213927471,90.12319865535848,0
+0:167-1:28,0,167,1,28,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.697001343903308,106.97001343903307,65.21641917518794,0
+0:167-1:29,0,167,1,29,transversal,certified,,6.457690613618709,64.57690613618709,54.48646856538208,0
+0:167-1:30,0,167,1,30,transversal,certified,,5.113959249851667,51.13959249851666,37.90926075534114,0
+0:167-1:31,0,167,1,31,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,7.7587489837295145,77.58748983729514,31.348051940024906,0
+0:167-1:51,0,167,1,51,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,49.98045406195822,499.80454061958216,157.77536674236637,0
+0:167-1:52,0,167,1,52,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.09582634437529,430.95826344375286,145.2678868482937,0
+0:167-1:53,0,167,1,53,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,36.08487188381417,360.84871883814174,127.99409882817774,0
+0:167-1:54,0,167,1,54,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,29.981941843512125,299.81941843512124,103.81334238649451,0
+0:167-1:55,0,167,1,55,float_decided,float_decided,R2-contact: R2-contact,24.881698151334106,248.81698151334106,90.99139864360176,0
+0:168-1:0,0,168,1,0,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.454590047730694,184.54590047730693,63.94310464906881,0
+0:168-1:1,0,168,1,1,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.924488774536943,139.24488774536943,46.52118320420421,0
+0:168-1:2,0,168,1,2,transversal,certified,,12.73446604755631,127.3446604755631,37.364212544274764,0
+0:168-1:3,0,168,1,3,transversal,certified,,12.812938748506426,128.12938748506426,25.046440443507596,0
+0:168-1:4,0,168,1,4,transversal,certified,,12.784574510114467,127.84574510114467,24.187804310364747,0
+0:168-1:5,0,168,1,5,transversal,certified,,12.88450367561307,128.8450367561307,21.541325933310752,0
+0:168-1:27,0,168,1,27,float_decided,float_decided,R2-contact: R2-contact,27.41084419022474,274.10844190224736,90.3288966059203,0
+0:168-1:31,0,168,1,31,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,8.76375482757265,87.63754827572649,31.38037820349927,0
+0:168-1:32,0,168,1,32,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.2762149731583,132.76214973158298,24.458898837060314,0
+0:168-1:50,0,168,1,50,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,53.90580969906634,539.0580969906633,168.1630290593091,0
+0:168-1:51,0,168,1,51,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,49.175356758897664,491.75356758897664,157.82235158290248,0
+0:168-1:52,0,168,1,52,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.95612623883626,439.5612623883626,145.31469158789216,0
+0:168-1:53,0,168,1,53,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,40.06303814512217,400.6303814512217,130.7763724788582,0
+0:169-1:4,0,169,1,4,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.730293528260914,157.30293528260913,21.932195230335157,0
+0:169-1:5,0,169,1,5,transversal,certified,,13.079081266281577,130.79081266281577,20.993703207722117,0
+0:169-1:6,0,169,1,6,transversal,certified,,13.246379722840263,132.46379722840263,20.420312040538438,0
+0:169-1:7,0,169,1,7,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,14.234270507963856,142.34270507963856,20.420459502664155,0
+0:169-1:49,0,169,1,49,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,56.38961600711988,563.8961600711988,175.2026440133007,0
+0:169-1:50,0,169,1,50,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,54.47300290982034,544.7300290982033,168.2534340837427,0
+0:170-1:7,0,170,1,7,transversal,certified,,13.246383684882696,132.46383684882696,20.420318427827265,0
+0:170-1:8,0,170,1,8,transversal,certified,,13.079098713167788,130.79098713167787,20.99368712946787,0
+0:170-1:9,0,170,1,9,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.73021611546739,157.3021611546739,21.932030365753153,0
+0:170-1:47,0,170,1,47,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,54.47291051399697,544.7291051399696,168.25627700279256,0
+0:170-1:48,0,170,1,48,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,56.38964879748802,563.8964879748802,175.20188981464793,0
+0:170-1:49,0,170,1,49,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,57.203229192223745,572.0322919222374,178.99702274738482,0
+0:171-1:8,0,171,1,8,transversal,certified,,12.884506091867845,128.84506091867843,21.541171394079736,0
+0:171-1:9,0,171,1,9,transversal,certified,,12.78459767662655,127.8459767662655,24.187534037375492,0
+0:171-1:10,0,171,1,10,transversal,certified,,12.81297204472941,128.1297204472941,25.04535391216671,0
+0:171-1:11,0,171,1,11,transversal,certified,,12.733096074429358,127.33096074429358,37.37191988971493,0
+0:171-1:12,0,171,1,12,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.926789507996675,139.26789507996673,46.41150447961901,0
+0:171-1:13,0,171,1,13,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.434012376911827,184.34012376911826,64.88031898387942,0
+0:171-1:14,0,171,1,14,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,27.48458790514226,274.84587905142257,83.0241004416384,0
+0:171-1:37,0,171,1,37,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.276488271400286,132.76488271400285,24.460012126308907,0
+0:171-1:38,0,171,1,38,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,8.763755938807616,87.63755938807616,31.381199421773008,0
+0:171-1:44,0,171,1,44,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,40.06583105898585,400.6583105898585,130.5626989028019,0
+0:171-1:45,0,171,1,45,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.95519253903223,439.5519253903223,145.3618109212406,0
+0:171-1:46,0,171,1,46,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,49.17558170260548,491.75581702605473,157.81095825967125,0
+0:171-1:47,0,171,1,47,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,53.90573100663222,539.0573100663222,168.16587192391896,0
+0:172-1:10,0,172,1,10,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.853496603320105,138.53496603320104,31.183245455476683,0
+0:172-1:11,0,172,1,11,transversal,certified,,10.889497435490904,108.89497435490904,42.95437102361365,0
+0:172-1:12,0,172,1,12,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.983387343895954,109.83387343895953,46.375375637527995,0
+0:172-1:13,0,172,1,13,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,14.448717904588744,144.48717904588742,64.6837106068921,0
+0:172-1:14,0,172,1,14,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,24.177677971127,241.77677971127,82.8203321699033,0
+0:172-1:38,0,172,1,38,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,7.758097809419023,77.58097809419023,31.348872262985825,0
+0:172-1:39,0,172,1,39,transversal,certified,,5.113411125784778,51.13411125784778,37.915046327702456,0
+0:172-1:40,0,172,1,40,transversal,certified,,6.453426066206677,64.53426066206677,54.41304395012771,0
+0:172-1:41,0,172,1,41,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.688015181323154,106.88015181323154,66.0684921480946,0
+0:172-1:42,0,172,1,42,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,24.898953637981457,248.98953637981455,83.90463166835578,0
+0:172-1:43,0,172,1,43,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,29.974962072432284,299.7496207243228,104.48609720197292,0
+0:172-1:44,0,172,1,44,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,36.08688522519252,360.86885225192515,127.80502913936769,0
+0:172-1:45,0,172,1,45,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.095026986856205,430.95026986856203,145.31500456639577,0
+0:172-1:46,0,172,1,46,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,49.98063263405097,499.80632634050966,157.76397381250692,0
+0:173-1:40,0,173,1,40,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,22.823245821992206,228.23245821992205,61.115503045140855,0
+0:173-1:41,0,173,1,41,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,23.123413962384568,231.23413962384566,65.62177463058063,0
+0:173-1:42,0,173,1,42,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,27.78835145593935,277.88351455939346,83.17286689411294,0
+0:173-1:43,0,173,1,43,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,32.163974908503135,321.6397490850313,104.02151307951124,0
+0:234-1:28,0,234,1,28,transversal,certified,,13.163485170357056,131.63485170357055,75.44027677528342,0
+0:234-1:29,0,234,1,29,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.045410403870797,180.45410403870795,63.27474322207252,0
+0:234-1:54,0,234,1,54,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.345516057309297,213.45516057309297,102.25596020624492,0
+0:234-1:55,0,234,1,55,float_decided,float_decided,R2-contact: R2-contact,14.939732556698079,149.39732556698078,89.34699839376698,0
+0:234-1:56,0,234,1,56,transversal,certified,,2.9330281402981444,29.33028140298144,84.87003535225266,0
+0:234-1:81,0,234,1,81,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,30.272354860464084,302.7235486046408,124.17661896088067,0
+0:234-1:82,0,234,1,82,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.210506146602995,192.10506146602995,103.64894006185425,0
+0:234-1:83,0,234,1,83,float_decided,float_decided,R2-contact: R2-contact,3.0272406980033453,30.272406980033452,91.11650014109213,0
+0:235-1:28,0,235,1,28,transversal,certified,,11.980411091772137,119.80411091772136,75.6110686625075,0
+0:235-1:29,0,235,1,29,transversal,certified,,14.22616930542279,142.2616930542279,56.28707048928938,0
+0:235-1:30,0,235,1,30,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.681970053565868,156.81970053565868,33.94312563655706,0
+0:235-1:31,0,235,1,31,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.767402838682322,157.6740283868232,31.966704993915002,0
+0:235-1:32,0,235,1,32,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,20.134688010527242,201.34688010527242,25.2183898420629,0
+0:235-1:54,0,235,1,54,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,20.420489825426777,204.20489825426776,102.4299678365212,0
+0:235-1:55,0,235,1,55,float_decided,float_decided,R2-contact: R2-contact,14.390034871362287,143.90034871362286,89.51944011128761,0
+0:235-1:56,0,235,1,56,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,5.058917576374777,50.58917576374777,85.04581205068341,0
+0:235-1:79,0,235,1,79,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,46.28520176132783,462.8520176132783,154.8498976546977,0
+0:235-1:80,0,235,1,80,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,38.1760320239145,381.760320239145,141.45041352425395,0
+0:235-1:81,0,235,1,81,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,29.740813147279063,297.4081314727906,124.3555419853775,0
+0:235-1:82,0,235,1,82,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.980333690136117,189.80333690136115,103.82662523264291,0
+0:235-1:83,0,235,1,83,float_decided,float_decided,R2-contact: R2-contact,4.858047537690025,48.580475376900246,91.29313627255122,0
+0:236-1:30,0,236,1,30,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,16.72518997192484,167.2518997192484,33.97511492741578,0
+0:236-1:31,0,236,1,31,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.795259851092124,157.95259851092123,28.645408418336036,0
+0:236-1:32,0,236,1,32,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,17.025102534983166,170.25102534983165,23.61164655678893,0
+0:236-1:33,0,236,1,33,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.105233182509174,181.05233182509173,21.42711730930457,0
+0:236-1:34,0,236,1,34,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.13092808568332,211.30928085683317,20.914067452377886,0
+0:236-1:78,0,236,1,78,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,52.742840309660586,527.4284030966058,165.24708303395659,0
+0:236-1:79,0,236,1,79,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,46.720450032514975,467.20450032514975,154.91078521027757,0
+0:236-1:80,0,236,1,80,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.749509115885466,437.4950911588546,141.70866809858234,0
+0:237-1:33,0,237,1,33,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.435093097320294,184.35093097320294,21.06053966162389,0
+0:237-1:34,0,237,1,34,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.839399612607824,188.39399612607824,20.756516286291983,0
+0:237-1:35,0,237,1,35,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.715002242108724,197.15002242108724,20.75669608714271,0
+0:237-1:78,0,237,1,78,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,55.48289934397095,554.8289934397095,169.7037776569179,0
+0:238-1:35,0,238,1,35,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.839413138704252,188.3941313870425,20.75651731359445,0
+0:238-1:36,0,238,1,36,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.435078219011068,184.35078219011066,21.060671882335576,0
+0:238-1:75,0,238,1,75,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,55.48268086326549,554.8268086326549,169.7031234924471,0
+0:239-1:35,0,239,1,35,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.13097396489236,211.30973964892357,20.91414119782551,0
+0:239-1:36,0,239,1,36,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.105170975798536,181.05170975798535,21.427167794220416,0
+0:239-1:37,0,239,1,37,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,17.02516279561002,170.25162795610018,23.61138959785785,0
+0:239-1:38,0,239,1,38,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.795177431588286,157.95177431588286,28.64569620656447,0
+0:239-1:39,0,239,1,39,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,16.72480895070914,167.24808950709138,33.97942745622721,0
+0:239-1:73,0,239,1,73,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,43.74839235631536,437.48392356315355,141.7451701096991,0
+0:239-1:74,0,239,1,74,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,46.72078684859283,467.20786848592826,154.90114282980716,0
+0:239-1:75,0,239,1,75,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,52.742735044905004,527.42735044905,165.24964036278269,0
+0:240-1:37,0,240,1,37,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,20.13489777699311,201.34897776993108,25.219471655841932,0
+0:240-1:38,0,240,1,38,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.767296375889659,157.67296375889657,31.967507073709374,0
+0:240-1:39,0,240,1,39,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.68195071110198,156.8195071110198,33.94743473236029,0
+0:240-1:40,0,240,1,40,transversal,certified,,14.226918058580589,142.26918058580588,56.2352778966776,0
+0:240-1:41,0,240,1,41,transversal,certified,,11.965601838116651,119.6560183811665,76.02251958142787,0
+0:240-1:42,0,240,1,42,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,14.40884200236586,144.08842002365859,83.2912023141514,0
+0:240-1:43,0,240,1,43,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,20.411922139756825,204.11922139756825,102.99314037251307,0
+0:240-1:69,0,240,1,69,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,5.036291054008858,50.36291054008858,83.51971736704682,0
+0:240-1:70,0,240,1,70,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,5.006175056232189,50.06175056232189,85.14008164677814,0
+0:240-1:71,0,240,1,71,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.966394051388306,189.66394051388306,104.3327020719835,0
+0:240-1:72,0,240,1,72,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,29.74297063969541,297.4297063969541,124.22390231124412,0
+0:240-1:73,0,240,1,73,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,38.175103022962325,381.7510302296232,141.4869104798312,0
+0:240-1:74,0,240,1,74,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,46.285511585924866,462.85511585924866,154.84025567849045,0
+0:241-1:40,0,241,1,40,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.03607833757485,180.3607833757485,63.46743827110677,0
+0:241-1:41,0,241,1,41,transversal,certified,,13.20573131935038,132.05731319350377,75.85163262196612,0
+0:241-1:42,0,241,1,42,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,14.894155437949205,148.94155437949203,83.11994332626091,0
+0:241-1:43,0,241,1,43,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.340446747090233,213.40446747090232,102.81906274510784,0
+0:241-1:69,0,241,1,69,transversal,certified,,3.0231383813267154,30.231383813267154,83.34419351733034,0
+0:241-1:70,0,241,1,70,transversal,certified,,2.9360320995057534,29.36032099505753,84.96431781139329,0
+0:241-1:71,0,241,1,71,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.200059498599472,192.00059498599472,104.15497260296387,0
+0:241-1:72,0,241,1,72,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,30.273977757991712,302.73977757991713,124.04498795619354,0
+0:302-1:56,0,302,1,56,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.951740474694455,129.51740474694455,77.37063006221636,0
+0:302-1:57,0,302,1,57,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.075930202103642,210.7593020210364,64.92128501590203,0
+0:302-1:58,0,302,1,58,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,33.41843754960909,334.18437549609087,47.16715244294751,0
+0:302-1:81,0,302,1,81,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,22.97775077053726,229.77750770537259,122.57396214166438,0
+0:302-1:82,0,302,1,82,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,11.417604956250345,114.17604956250345,101.65304118933645,0
+0:302-1:83,0,302,1,83,float_decided,float_decided,R2-contact: R2-contact,10.94420662667781,109.44206626677808,90.0357903900356,0
+0:302-1:108,0,302,1,108,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,36.624137017024765,366.24137017024765,140.40514142559087,0
+0:302-1:109,0,302,1,109,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.06369895878747,260.63698958787467,122.2868493385851,0
+0:302-1:110,0,302,1,110,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,11.276227295082384,112.76227295082383,101.88752924101426,0
+0:302-1:111,0,302,1,111,float_decided,float_decided,R2-contact: R2-contact,7.992015097741125,79.92015097741124,90.9732261718688,0
+0:303-1:56,0,303,1,56,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.152070907241026,131.52070907241026,77.54527999584066,0
+0:303-1:57,0,303,1,57,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,20.454730482106743,204.54730482106743,65.09221930730226,0
+0:303-1:58,0,303,1,58,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,31.871709406421388,318.7170940642139,47.32730651430029,0
+0:303-1:59,0,303,1,59,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,40.63840679354503,406.3840679354503,33.97189233744331,0
+0:303-1:81,0,303,1,81,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,23.111927518239813,231.11927518239813,122.7551462544869,0
+0:303-1:82,0,303,1,82,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.116065293599059,151.16065293599058,101.83282541494953,0
+0:303-1:83,0,303,1,83,float_decided,float_decided,R2-contact: R2-contact,14.816310921069453,148.16310921069453,90.67280773578427,0
+0:303-1:107,0,303,1,107,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,44.5579063286688,445.579063286688,154.65506483043833,0
+0:303-1:108,0,303,1,108,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,35.31964229034198,353.1964229034198,140.588656597214,0
+0:303-1:109,0,303,1,109,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.699546316763186,266.99546316763184,122.46769807712779,0
+0:304-1:105,0,304,1,105,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,56.68526173598093,566.8526173598093,173.7342579948407,0
+0:304-1:106,0,304,1,106,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,51.71298714825577,517.1298714825576,165.23194457245657,0
+0:304-1:107,0,304,1,107,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,45.89004735821835,458.90047358218345,154.73223353525535,0
+0:305-1:105,0,305,1,105,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,56.156704470533924,561.5670447053392,173.8552566574983,0
+0:305-1:106,0,305,1,106,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,55.627943239162455,556.2794323916245,172.285890382617,0
+0:306-1:103,0,306,1,103,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,55.62789181678163,556.2789181678162,172.28465018083355,0
+0:306-1:104,0,306,1,104,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,56.15675195221495,561.5675195221494,173.85452633881516,0
+0:306-1:105,0,306,1,105,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,57.8541280718278,578.541280718278,178.70872898846548,0
+0:307-1:102,0,307,1,102,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,45.89044265686608,458.90442656866077,154.72278423985148,0
+0:307-1:103,0,307,1,103,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,51.71286332575735,517.1286332575735,165.23444167716397,0
+0:307-1:104,0,307,1,104,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,56.68530585583575,566.8530585583575,173.7335272614462,0
+0:308-1:66,0,308,1,66,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,40.63768893003014,406.37688930030134,33.9669490219818,0
+0:308-1:67,0,308,1,67,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,31.874240523688684,318.74240523688684,47.32101718996402,0
+0:308-1:68,0,308,1,68,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,20.44707860065579,204.4707860065579,65.26379971240209,0
+0:308-1:69,0,308,1,69,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.165273275618734,131.65273275618733,77.90956028439514,0
+0:308-1:70,0,308,1,70,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,14.947847275473233,149.4784727547323,98.17961633427721,0
+0:308-1:71,0,308,1,71,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.107011554779952,151.0701155477995,102.1694283186717,0
+0:308-1:72,0,308,1,72,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,23.115996147724708,231.15996147724707,122.64113279435244,0
+0:308-1:100,0,308,1,100,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.70199818992376,267.01998189923756,122.35777963086683,0
+0:308-1:101,0,308,1,101,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,35.31878710947043,353.18787109470424,140.6241469187349,0
+0:308-1:102,0,308,1,102,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,44.55827825074666,445.58278250746656,154.6456159047794,0
+0:309-1:67,0,309,1,67,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,33.421224732937375,334.2122473293737,47.16086986665625,0
+0:309-1:68,0,309,1,68,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.066090916126445,210.66090916126444,65.09280154848204,0
+0:309-1:69,0,309,1,69,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,13.019305286921291,130.1930528692129,77.73485867027964,0
+0:309-1:70,0,309,1,70,transversal,certified,,11.055120943469827,110.55120943469826,97.21950245196365,0
+0:309-1:71,0,309,1,71,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,11.409628174734362,114.09628174734361,101.98961279545505,0
+0:309-1:72,0,309,1,72,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,22.981302783224418,229.81302783224416,122.45995669995754,0
+0:309-1:98,0,309,1,98,transversal,certified,,7.724754539316263,77.24754539316262,90.11003081135449,0
+0:309-1:99,0,309,1,99,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,11.259528853345188,112.59528853345188,102.20352135977764,0
+0:309-1:100,0,309,1,100,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,26.065724181911637,260.65724181911634,122.17693381080541,0
+0:309-1:101,0,309,1,101,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,36.62345273111327,366.23452731113264,140.44063054816223,0
+0:370-1:84,0,370,1,84,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,17.521965258957696,175.21965258957695,85.29958629540785,0
+0:370-1:85,0,370,1,85,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,40.369220935084115,403.69220935084115,68.99250714589236,0
+0:370-1:109,0,370,1,109,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.18820944937171,211.88209449371706,123.21320011584083,0
+0:370-1:110,0,370,1,110,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.562832924958618,125.62832924958617,102.28066999740422,0
+0:370-1:111,0,370,1,111,float_decided,float_decided,R2-contact: R2-contact,12.802693792917188,128.02693792917188,91.02100160216011,0
+0:370-1:136,0,370,1,136,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,37.52914587465163,375.2914587465163,139.65458640280963,0
+0:370-1:137,0,370,1,137,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,25.104819723929804,251.04819723929802,123.22597819888657,0
+0:370-1:138,0,370,1,138,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,8.101526058733326,81.01526058733324,102.9984063672346,0
+0:370-1:139,0,370,1,139,float_decided,float_decided,R2-contact: R2-contact,4.225908426835792,42.25908426835792,92.17259964833661,0
+0:371-1:85,0,371,1,85,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,41.470597728127764,414.7059772812776,69.17208647926806,0
+0:371-1:109,0,371,1,109,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,22.619729373956595,226.19729373956594,123.39320914072287,0
+0:371-1:110,0,371,1,110,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.173897066699265,191.73897066699263,111.45053023269531,0
+0:371-1:135,0,371,1,135,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,45.64066500038119,456.4066500038119,153.22751338688965,0
+0:371-1:136,0,371,1,136,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,36.7327315299804,367.32731529980396,139.83198422221184,0
+0:371-1:137,0,371,1,137,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,27.092731206755417,270.92731206755417,123.40820508140911,0
+0:372-1:134,0,372,1,134,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,52.82394350436225,528.2394350436224,163.54146623421326,0
+0:372-1:135,0,372,1,135,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,47.793203767267244,477.93203767267244,153.5239561242017,0
+0:373-1:134,0,373,1,134,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,56.57925044817107,565.7925044817106,169.75525959888137,0
+0:374-1:131,0,374,1,131,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,56.57919505959146,565.7919505959146,169.75421989324596,0
+0:375-1:130,0,375,1,130,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,47.79364443815135,477.93644438151347,153.51385333435078,0
+0:375-1:131,0,375,1,131,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,52.823809078031445,528.2380907803145,163.54398587972625,0
+0:376-1:96,0,376,1,96,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,41.46071496035298,414.60714960352976,69.23190239763896,0
+0:376-1:99,0,376,1,99,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.149485013472823,191.4948501347282,111.34145107162135,0
+0:376-1:100,0,376,1,100,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,22.624089732597426,226.24089732597426,123.26839722829443,0
+0:376-1:128,0,376,1,128,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,27.098280147944966,270.9828014794496,123.270464109763,0
+0:376-1:129,0,376,1,129,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,36.73184747332003,367.3184747332003,139.87068355392785,0
+0:376-1:130,0,376,1,130,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,45.640970848713955,456.40970848713954,153.21739537846776,0
+0:377-1:96,0,377,1,96,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,40.358119849009405,403.58119849009404,69.05232476763456,0
+0:377-1:97,0,377,1,97,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,17.595250231672022,175.9525023167202,84.05967158552319,0
+0:377-1:98,0,377,1,98,transversal,certified,,12.709264615062823,127.09264615062823,97.96552913982589,0
+0:377-1:99,0,377,1,99,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.565605954880953,125.65605954880952,102.65888179986806,0
+0:377-1:100,0,377,1,100,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.192049718918042,211.92049718918042,123.08838892784483,0
+0:377-1:126,0,377,1,126,transversal,certified,,4.177336758957536,41.77336758957536,98.88351918025273,0
+0:377-1:127,0,377,1,127,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,8.089777456538355,80.89777456538354,103.43373861559607,0
+0:377-1:128,0,377,1,128,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,25.109804392841134,251.09804392841133,123.088215328488,0
+0:377-1:129,0,377,1,129,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,37.52848283622035,375.2848283622035,139.6932971807081,0
+0:438-1:112,0,438,1,112,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.5725586561409,125.725586561409,88.14153538395759,0
+0:438-1:138,0,438,1,138,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,16.691483397398304,166.91483397398304,104.7134949761971,0
+0:438-1:139,0,438,1,139,float_decided,float_decided,R2-contact: R2-contact,8.844949641132036,88.44949641132035,93.56049057782873,0
+0:438-1:164,0,438,1,164,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,41.571933823218174,415.7193382321817,143.40788817197028,0
+0:438-1:165,0,438,1,165,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,27.48777979314975,274.87779793149747,127.82830801314026,0
+0:438-1:166,0,438,1,166,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.991896061852218,129.91896061852216,106.8991486791269,0
+0:438-1:167,0,438,1,167,float_decided,float_decided,R2-contact: R2-contact,7.150136210013724,71.50136210013723,95.26261266507737,0
+0:439-1:138,0,439,1,138,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,25.362842672414686,253.62842672414686,105.90445234757074,0
+0:439-1:164,0,439,1,164,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,40.41437533097865,404.14375330978646,143.60965420157584,0
+0:439-1:165,0,439,1,165,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,29.42559023674706,294.2559023674706,128.03127773083187,0
+0:444-1:127,0,444,1,127,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,25.340508215008757,253.40508215008757,106.52177571729466,0
+0:444-1:156,0,444,1,156,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,29.431427486040064,294.31427486040064,127.85445881355513,0
+0:444-1:157,0,444,1,157,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,40.41327504512256,404.1327504512256,143.65594078125838,0
+0:445-1:125,0,445,1,125,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.643881381695424,126.43881381695424,86.15892447301138,0
+0:445-1:126,0,445,1,126,transversal,certified,,8.754797857722446,87.54797857722446,92.67953812634235,0
+0:445-1:127,0,445,1,127,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,16.6886944956605,166.886944956605,105.2413403578359,0
+0:445-1:154,0,445,1,154,transversal,certified,,7.04815554546519,70.4815554546519,94.43121953510047,0
+0:445-1:155,0,445,1,155,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.985577902517958,129.85577902517957,107.52431707205308,0
+0:445-1:156,0,445,1,156,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,27.49235000667969,274.92350006679686,127.65147485391257,0
+0:445-1:157,0,445,1,157,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,41.57122339201694,415.71223392016935,143.45418315282836,0
+0:506-1:140,0,506,1,140,transversal,certified,,6.623797086580315,66.23797086580315,90.7221953937809,0
+0:506-1:166,0,506,1,166,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,17.158575266085393,171.58575266085393,107.13148691012297,0
+0:506-1:167,0,506,1,167,float_decided,float_decided,R2-contact: R2-contact,4.344204940018942,43.44204940018942,95.95074309382402,0
+0:507-1:166,0,507,1,166,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,23.881829150662394,238.81829150662392,108.76218806141765,0
+0:512-1:155,0,512,1,155,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,23.857592258496013,238.57592258496013,109.5008894294937,0
+0:513-1:153,0,513,1,153,transversal,certified,,6.749932379111056,67.49932379111056,88.18407427100567,0
+0:513-1:154,0,513,1,154,transversal,certified,,4.135411714556063,41.35411714556062,89.92842813843156,0
+0:513-1:155,0,513,1,155,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,17.15180425059362,171.5180425059362,107.76362305478061,0
+0:574-1:140,0,574,1,140,transversal,certified,,10.725897735942125,107.25897735942124,91.36921418913006,0
+0:574-1:141,0,574,1,141,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.381453871089477,213.81453871089477,67.37636382855545,0
+0:574-1:167,0,574,1,167,float_decided,float_decided,R2-contact: R2-contact,12.278397398774173,122.78397398774172,96.7296815830329,0
+0:574-1:168,0,574,1,168,transversal,certified,,7.29598773291604,72.95987732916039,70.99389489783309,0
+0:574-1:195,0,574,1,195,float_decided,float_decided,R2-contact: R2-contact,12.78404121955035,127.84041219550349,98.42117413626171,0
+0:575-1:141,0,575,1,141,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,24.37607664470251,243.7607664470251,67.58925037734055,0
+0:575-1:168,0,575,1,168,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.354727884459948,103.54727884459948,71.20057901734668,0
+0:575-1:195,0,575,1,195,float_decided,float_decided,R2-contact: R2-contact,18.697718103964743,186.9771810396474,98.63433228720478,0
+0:580-1:152,0,580,1,152,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,24.382381900680333,243.82381900680332,68.12965667479227,0
+0:580-1:181,0,580,1,181,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.318510755405262,103.1851075540526,72.78437404638959,0
+0:580-1:182,0,580,1,182,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.87793221249794,188.7793221249794,92.10081452733493,0
+0:581-1:152,0,581,1,152,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.38064564942295,213.80645649422948,67.91670393306856,0
+0:581-1:153,0,581,1,153,transversal,certified,,10.823522259319956,108.23522259319955,88.30811830938086,0
+0:581-1:154,0,581,1,154,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.166593510842917,121.66593510842917,90.24282664061089,0
+0:581-1:181,0,581,1,181,transversal,certified,,7.302549784615539,73.02549784615539,72.5772257349124,0
+0:581-1:182,0,581,1,182,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.919976128726294,129.19976128726293,91.88847742299215,0
+0:642-1:168,0,642,1,168,transversal,certified,,13.103448406310967,131.03448406310966,68.31473098019909,0
+0:642-1:169,0,642,1,169,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.600215790018739,126.00215790018738,63.41679479038457,0
+0:642-1:196,0,642,1,196,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.564616480079842,125.64616480079842,68.12462209283149,0
+0:643-1:168,0,643,1,168,transversal,certified,,12.393080235250842,123.93080235250842,68.52410018230715,0
+0:643-1:169,0,643,1,169,transversal,certified,,9.994743410991223,99.94743410991222,55.67827284033051,0
+0:643-1:170,0,643,1,170,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.481465176001393,124.81465176001393,43.10366386436986,0
+0:643-1:196,0,643,1,196,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.633347466161164,106.33347466161163,68.33016224355929,0
+0:643-1:197,0,643,1,197,transversal,certified,,8.338147025166071,83.3814702516607,55.27786590460752,0
+0:643-1:198,0,643,1,198,transversal,certified,,11.370956075214341,113.7095607521434,43.15795139899486,0
+0:643-1:199,0,643,1,199,transversal,certified,,13.19637856131348,131.9637856131348,30.201598219149766,0
+0:643-1:200,0,643,1,200,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,16.992135057538093,169.92135057538093,24.89426757418672,0
+0:644-1:199,0,644,1,199,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.78183042962551,197.8183042962551,24.720277047926224,0
+0:644-1:200,0,644,1,200,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.290396467570712,182.9039646757071,23.77600891804631,0
+0:644-1:201,0,644,1,201,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.059195734285765,190.59195734285765,22.71668131699848,0
+0:644-1:202,0,644,1,202,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.201434697604217,212.01434697604216,22.469937071695124,0
+0:645-1:201,0,645,1,201,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,20.641283747731975,206.41283747731975,22.489401159405002,0
+0:645-1:202,0,645,1,202,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.49582663395892,194.9582663395892,22.47374766281785,0
+0:645-1:203,0,645,1,203,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.374090882274444,213.74090882274444,22.492739892741493,0
+0:646-1:203,0,646,1,203,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.495757327222744,194.95757327222742,22.4737281304726,0
+0:646-1:204,0,646,1,204,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,20.64139435187367,206.41394351873672,22.488907855330467,0
+0:647-1:203,0,647,1,203,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,21.201468527757296,212.01468527757294,22.469931068698678,0
+0:647-1:204,0,647,1,204,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.059327762189184,190.59327762189184,22.7179650540486,0
+0:647-1:205,0,647,1,205,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,18.289847359663394,182.89847359663392,23.778346429623824,0
+0:647-1:206,0,647,1,206,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,19.78244634280119,197.82446342801188,24.699184243161994,0
+0:648-1:179,0,648,1,179,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.484601777529276,124.84601777529275,42.898032289037516,0
+0:648-1:180,0,648,1,180,transversal,certified,,9.991783699329535,99.91783699329534,55.44604687450182,0
+0:648-1:181,0,648,1,181,transversal,certified,,12.384376326808269,123.84376326808268,70.51568130657844,0
+0:648-1:205,0,648,1,205,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,16.9918902924606,169.918902924606,24.888117674555186,0
+0:648-1:206,0,648,1,206,transversal,certified,,13.196667915523456,131.96667915523454,30.24221386947534,0
+0:648-1:207,0,648,1,207,transversal,certified,,11.375327396592034,113.75327396592034,42.933773805778515,0
+0:648-1:208,0,648,1,208,transversal,certified,,8.32463220177494,83.24632201774939,55.032940354744625,0
+0:648-1:209,0,648,1,209,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.634338138656453,106.34338138656453,70.42664802925258,0
+0:649-1:180,0,649,1,180,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.585622226321775,125.85622226321775,64.35975140949692,0
+0:649-1:181,0,649,1,181,transversal,certified,,13.128994008445012,131.2899400844501,70.30587950587642,0
+0:649-1:209,0,649,1,209,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,12.59951022222816,125.99510222228159,70.22036165520618,0
+0:711-1:198,0,711,1,198,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,7.168424703522677,71.68424703522678,27.9217895392147,0
+0:711-1:199,0,711,1,199,transversal,certified,,4.934816978180991,49.34816978180991,22.441299480378337,0
+0:711-1:200,0,711,1,200,transversal,certified,,6.665387613752639,66.65387613752638,21.792390742109003,0
+0:712-1:199,0,712,1,199,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,8.905934570674528,89.05934570674528,22.492205046921214,0
+0:712-1:200,0,712,1,200,transversal,certified,,6.369167458601208,63.69167458601208,21.83748842614354,0
+0:712-1:201,0,712,1,201,transversal,certified,,6.105318902901026,61.05318902901026,20.19139785916117,0
+0:712-1:202,0,712,1,202,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.95556027463358,109.5556027463358,19.87916877738015,0
+0:712-1:229,0,712,1,229,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.541585560540446,155.41585560540446,20.966809159158785,0
+0:713-1:201,0,713,1,201,transversal,certified,,9.59489623034331,95.94896230343309,19.90819121013319,0
+0:713-1:202,0,713,1,202,transversal,certified,,6.867187583436078,68.67187583436078,19.884765059816907,0
+0:713-1:203,0,713,1,203,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,11.092412195213637,110.92412195213636,19.899683278715333,0
+0:714-1:203,0,714,1,203,transversal,certified,,6.867066572444879,68.6706657244488,19.884730146581504,0
+0:714-1:204,0,714,1,204,transversal,certified,,9.595094130263552,95.95094130263551,19.907659739959843,0
+0:715-1:203,0,715,1,203,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,10.955674208713532,109.55674208713532,19.879149140421905,0
+0:715-1:204,0,715,1,204,transversal,certified,,6.105577275150225,61.055772751502246,20.192848008284408,0
+0:715-1:205,0,715,1,205,transversal,certified,,6.368291449063278,63.68291449063278,21.826598004500468,0
+0:715-1:206,0,715,1,206,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,8.907012524579446,89.07012524579446,22.46921542613967,0
+0:715-1:232,0,715,1,232,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,15.541327493833368,155.41327493833367,20.965968489576543,0
+0:716-1:205,0,716,1,205,transversal,certified,,6.666087360620822,66.66087360620821,21.781586963008067,0
+0:716-1:206,0,716,1,206,transversal,certified,,4.934595390020666,49.34595390020666,22.418447355389414,0
+0:716-1:207,0,716,1,207,float_decided,float_decided,R2-contact: no transverse contact could be certified within the search budget,7.171115750334179,71.71115750334178,28.03967494790733,0
