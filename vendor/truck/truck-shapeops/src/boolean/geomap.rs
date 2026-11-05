@@ -6338,6 +6338,39 @@ fn gm4_identity_audit_section(
     })
 }
 
+/// WIT-1: the deterministic runtime-witness snapshot embedded in the GM-4 dump.
+fn gm4_witness_section() -> Json {
+    let snapshot = super::witness::snapshot();
+    let events: Vec<Json> = snapshot
+        .events
+        .iter()
+        .map(|((site, what), count)| {
+            json!({
+                "site": *site,
+                "what": *what,
+                "count": *count,
+            })
+        })
+        .collect();
+    let margins: Vec<Json> = snapshot
+        .margins
+        .iter()
+        .map(|(site, record)| {
+            let [b0, b1, b2, b3] = record.bins;
+            json!({
+                "site": *site,
+                "bins": [b0, b1, b2, b3],
+                "decisions": record.decisions,
+                "min_cliff": record.min_cliff,
+            })
+        })
+        .collect();
+    json!({
+        "events": events,
+        "margins": margins,
+    })
+}
+
 /// GM-4: the read-only cover dump for one realization row.
 pub fn gm4_cover_dump(leaves: &[LeafSolid], raw_leaves: &[LeafSolid]) -> Result<String, String> {
     let tau_in = truck_epistemics::Policy::default_construction().tau_in;
@@ -6438,6 +6471,7 @@ pub fn gm4_cover_dump(leaves: &[LeafSolid], raw_leaves: &[LeafSolid]) -> Result<
         "identity_audit".to_string(),
         gm4_identity_audit_section(&audit, &graph, &fragments),
     );
+    map.insert("witness".to_string(), gm4_witness_section());
     map.insert(
         "notes".to_string(),
         json!({

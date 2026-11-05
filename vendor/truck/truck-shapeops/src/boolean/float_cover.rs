@@ -909,6 +909,9 @@ fn append_certified_fallback(
         record.certified_override = true;
         report.pairs_with_certified_override += 1;
     }
+    super::witness::event("cover", "certified_fallback");
+    super::witness::event_by("cover", "certified_fallback_arcs", record.arcs_kept as u64);
+    // @witness(cover.certified_fallback)
 }
 
 /// Builds a typed R2 witness from a face's residual list.
@@ -2323,6 +2326,12 @@ fn canonical_vertices(
             };
             if let Some(vertex) = find_dcel_vertex(&certificate.dcel.vertices, *uv) {
                 out.entry(vertex).or_insert((identity, coordinate));
+                super::witness::event_if(
+                    "cover",
+                    "vertex_second_identity",
+                    out.get(&vertex)
+                        .is_some_and(|existing| existing.0 != identity),
+                ); // @witness(cover.vertex_second_identity)
             }
         }
     }
@@ -2351,6 +2360,11 @@ fn cell_vertex_key(
 ) -> Option<Vec<usize>> {
     let mut key = Vec::with_capacity(cell.vertices().len());
     for coordinate in cell.vertices() {
+        super::witness::event_if(
+            "cover",
+            "cell_key_miss",
+            !bits_to_vertex.contains_key(&bits3(*coordinate)),
+        ); // @witness(cover.cell_key_miss)
         key.push(*bits_to_vertex.get(&bits3(*coordinate))?);
     }
     key.sort_unstable();
@@ -2511,6 +2525,7 @@ fn remap_float_cell(
             edges.remove(high);
             edges.remove(low);
             conformity.slits_dropped += 1;
+            super::witness::event("cover", "slit_dropped"); // @witness(cover.slit_dropped)
         }
     }
     let mut position_of: BTreeMap<u64, usize> = BTreeMap::new();
@@ -2538,6 +2553,11 @@ fn remap_float_cell(
     let ids = rebuilt_ids;
     let vertices = rebuilt_vertices;
     let loops = rebuilt_loops;
+    super::witness::event_if(
+        "cover",
+        "rebuild_certified",
+        matches!(cell.grade(), P2Grade::Certified),
+    ); // @witness(cover.rebuild_certified)
     let rebuilt = match cell.grade() {
         P2Grade::Certified => RegularLeaf::certified_with_cell(
             leaf,
@@ -2567,6 +2587,7 @@ fn remap_float_cell(
     match rebuilt {
         Some(cell) => cell,
         None => {
+            super::witness::event("cover", "rebuild_fallback"); // @witness(cover.rebuild_fallback)
             conformity.rebuild_rejected += 1;
             cell.clone()
         }
@@ -3210,6 +3231,7 @@ pub fn float_cover(
         conformity.rebuild_rejected,
         dcel_dup_id_total(),
     );
+    eprintln!("{}", super::witness::g_line(&super::witness::snapshot()));
     eprintln!(
         "EC1 residual: differing={} owned_better={} arc_better={} equal={}",
         conformity.residual_differing,
@@ -4814,7 +4836,7 @@ fn gm4_audit_remap(
 mod tests {
     use super::*;
     use crate::boolean::nary::carrier_bspline::RationalPatch;
-    use crate::boolean::nary::{CarrierClass, LeafBoundary};
+    use crate::boolean::nary::{CarrierClass, CellSide, LeafBoundary};
     use crate::face_arrangement::assemble_float;
     use crate::transversal::intersection_curve::intersection_curves;
     use truck_geometry::prelude::Point3;
@@ -5392,5 +5414,209 @@ mod tests {
         assert_ne!(ids.get(&a.id), ids.get(&b.id));
         assert_eq!(stats.corners, 0);
         assert_eq!(stats.corner_eta_max, 0.0); // H-3: no corner was recorded
+    }
+
+    fn witness_count(
+        snapshot: &crate::boolean::witness::WitnessSnapshot,
+        site: &'static str,
+        what: &'static str,
+    ) -> u64 {
+        snapshot.events.get(&(site, what)).copied().unwrap_or(0)
+    }
+
+    fn triangle_chart() -> crate::boolean::nary::RegularChart {
+        let witness = crate::boolean::nary::UniquenessWitness::certified(
+            [0.5, 0.5, 0.5], // H-3: fixture centre
+            [0.1, 0.1, 0.1], // H-3: fixture radius
+            0.5,             // H-3: fixture contraction
+        )
+        .expect("the fixture witness is well formed");
+        crate::boolean::nary::RegularChart::from_parts(
+            0,
+            (1.0, 2.0), // H-3: non-singular Jacobian interval
+            witness,
+            Vec::new(),
+        )
+        .expect("the fixture chart is well formed")
+    }
+
+    fn triangle_cell(ids: [u64; 3], grade: P2Grade) -> RegularLeaf {
+        let vertices = vec![
+            [0.0, 0.0, 0.0], // H-3: triangle fixture
+            [1.0, 0.0, 0.0], // H-3: triangle fixture
+            [0.0, 1.0, 0.0], // H-3: triangle fixture
+        ];
+        let loops = vec![vec![0, 1, 2]];
+        let ids = ids.to_vec();
+        let segments = vec![
+            CellSegment::new(ids[0], ids[1], CellSegmentSource::FaceBoundary),
+            CellSegment::new(ids[1], ids[2], CellSegmentSource::FaceBoundary),
+            CellSegment::new(ids[2], ids[0], CellSegmentSource::FaceBoundary),
+        ];
+        let chart = triangle_chart();
+        if matches!(&grade, P2Grade::Certified) {
+            RegularLeaf::certified_with_cell(
+                0,
+                0,
+                0,
+                vertices,
+                loops,
+                ids,
+                chart,
+                CellSide::Minus,
+                segments,
+            )
+            .expect("the synthetic triangle is well formed")
+        } else {
+            RegularLeaf::graded_with_cell(
+                0,
+                0,
+                0,
+                vertices,
+                loops,
+                ids,
+                chart,
+                CellSide::Minus,
+                segments,
+                grade,
+                1.0, // H-3: unit triangle measure
+            )
+            .expect("the synthetic triangle is well formed")
+        }
+    }
+
+    #[test]
+    fn wit1_cover_witnesses_fire_and_stay_controlled() {
+        let _guard = crate::boolean::witness::test_lock();
+        let before = crate::boolean::witness::snapshot();
+
+        // canonical_vertices: two arcs give one DCEL vertex two identities.
+        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+        let certificate = assemble_float(
+            [[0.0, 0.0], [1.0, 1.0]], // H-3: unit-square domain
+            vec![
+                ArcDraft {
+                    run: 0,
+                    preimages: Vec::new(),
+                    vertices: vec![[0.5, 0.0], [0.5, 0.5]], // H-3: shared start
+                    tube_radius: POINT_TOL,
+                },
+                ArcDraft {
+                    run: 1,
+                    preimages: Vec::new(),
+                    vertices: vec![[0.5, 0.0], [0.5, 0.7]], // H-3: shared start
+                    tube_radius: POINT_TOL,
+                },
+            ],
+        )
+        .expect("the two arcs assemble");
+        let arc_records = vec![
+            Some((
+                vec![10, 20],
+                vec![[0.5, 0.0, 0.0], [0.5, 0.5, 0.0]], // H-3: arc image
+            )),
+            Some((
+                vec![11, 21],
+                vec![[0.5, 0.0, 0.0], [0.5, 0.7, 0.0]], // H-3: arc image
+            )),
+        ];
+        let _ = canonical_vertices(&leaf, FaceRef::new(0, 0), &certificate, &arc_records);
+
+        // cell_vertex_key: an empty coordinate map loses every seed vertex.
+        let cell = triangle_cell([10, 20, 30], P2Grade::FloatDecided);
+        assert!(cell_vertex_key(&cell, &BTreeMap::new()).is_none());
+
+        // remap_float_cell: a certified cell fires the certified arm.
+        let certified = triangle_cell([10, 20, 30], P2Grade::Certified);
+        let _ = remap_float_cell(
+            &certified,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &[],
+            false,
+            0,
+            0,
+            &mut SeedConformity::default(),
+        );
+
+        // remap_float_cell: collapsing two loop vertices fires the slit drop
+        // and the raw-cell fallback.
+        let slit = triangle_cell([10, 20, 30], P2Grade::FloatDecided);
+        let mut authored: BTreeMap<[u64; 3], u64> = BTreeMap::new();
+        authored.insert(bits3([0.0, 0.0, 0.0]), 1); // H-3: collapse head
+        authored.insert(bits3([1.0, 0.0, 0.0]), 2); // H-3: middle identity
+        authored.insert(bits3([0.0, 1.0, 0.0]), 1); // H-3: collapse tail onto head
+        let _ = remap_float_cell(
+            &slit,
+            &authored,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &[],
+            false,
+            0,
+            0,
+            &mut SeedConformity::default(),
+        );
+
+        // certified_fallback: an empty chain still records the fallback call.
+        let chain = CertifiedTraceChain::from_accepted(Vec::new(), Vec::new());
+        let mut next_run = 0usize;
+        let mut raw_arcs = BTreeMap::new();
+        let mut record = FloatPairRecord {
+            pair: (FaceRef::new(0, 0), FaceRef::new(0, 1)),
+            certified: true,
+            certified_override: false,
+            curves: 0,
+            arcs_kept: 0,
+            ends_joined: 0,
+            max_joined_distance: 0.0, // H-3: no joins in the fixture
+            residual_ends: 0,
+            failure: None,
+        };
+        let mut report = FloatCoverReport::default();
+        append_certified_fallback(
+            &chain,
+            [(0, 0), (0, 1)],
+            [false, false],
+            &BTreeSet::new(),
+            &mut next_run,
+            &mut raw_arcs,
+            (FaceRef::new(0, 0), FaceRef::new(0, 1)),
+            &mut record,
+            &mut report,
+            Policy::default_construction().tau_in,
+        );
+
+        let after = crate::boolean::witness::snapshot();
+        for what in [
+            "vertex_second_identity",
+            "cell_key_miss",
+            "rebuild_certified",
+            "slit_dropped",
+            "rebuild_fallback",
+            "certified_fallback",
+        ] {
+            assert!(
+                witness_count(&after, "cover", what) > witness_count(&before, "cover", what),
+                "the planted input fires cover.{what}: {after:?}"
+            );
+        }
+
+        // Control: a clean cell with a complete coordinate map loses no seed and
+        // does not fire the miss witness.
+        let misses = witness_count(&after, "cover", "cell_key_miss");
+        let clean = triangle_cell([10, 20, 30], P2Grade::FloatDecided);
+        let mut complete = BTreeMap::new();
+        for (index, coordinate) in clean.vertices().iter().enumerate() {
+            complete.insert(bits3(*coordinate), index);
+        }
+        assert!(cell_vertex_key(&clean, &complete).is_some());
+        let control = crate::boolean::witness::snapshot();
+        assert_eq!(
+            witness_count(&control, "cover", "cell_key_miss"),
+            misses,
+            "the control fires no cell key miss"
+        );
     }
 }

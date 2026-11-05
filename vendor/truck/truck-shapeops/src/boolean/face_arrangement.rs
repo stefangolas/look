@@ -2046,9 +2046,12 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
             let distance =
                 ((target[0] - endpoint[0]).powi(2) + (target[1] - endpoint[1]).powi(2)).sqrt();
             if distance > tolerance {
+                crate::boolean::witness::event("dcel", "bridge_skipped"); // @witness(dcel.bridge_skipped)
                 continue;
             }
             if distance > POINT_TOL {
+                crate::boolean::witness::event("dcel", "bridge_inserted");
+                crate::boolean::witness::margin("dcel.bridge_inserted", distance, tolerance); // @witness(dcel.bridge_inserted)
                 segments.push(RawSegment {
                     a: endpoint,
                     b: target,
@@ -2135,6 +2138,7 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
     }
     let vertices = canonical_points(&points);
     let duplicates = duplicate_vertex_identities(arcs, &vertices);
+    crate::boolean::witness::event_by("dcel", "dup_vertex_ids", duplicates as u64); // @witness(dcel.dup_vertex_ids)
     DCEL_DUP_ID_TOTAL.fetch_add(duplicates, std::sync::atomic::Ordering::Relaxed);
     let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
@@ -2315,6 +2319,13 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
         let mut nearest: Option<(usize, f64)> = None;
         let mut within = 0usize;
         for (index, vertex) in out.iter().enumerate() {
+            crate::boolean::witness::margin(
+                "dcel.merge_margin",
+                (vertex[0] - point[0])
+                    .abs()
+                    .max((vertex[1] - point[1]).abs()),
+                POINT_TOL,
+            ); // @witness(dcel.merge_margin)
             if close_points(*vertex, point) {
                 within += 1;
                 let dx = vertex[0] - point[0];
@@ -2757,5 +2768,71 @@ mod tests {
             .filter(|vertex| close_points(**vertex, [0.0, 0.5])) // H-3: the shared value
             .count();
         assert_eq!(near, 1, "one vertex for the near-duplicate: {vertices:?}");
+    }
+
+    fn witness_count(
+        snapshot: &crate::boolean::witness::WitnessSnapshot,
+        site: &'static str,
+        what: &'static str,
+    ) -> u64 {
+        snapshot.events.get(&(site, what)).copied().unwrap_or(0)
+    }
+
+    #[test]
+    fn wit1_dcel_witnesses_fire_and_stay_controlled() {
+        let _guard = crate::boolean::witness::test_lock();
+        let before = crate::boolean::witness::snapshot();
+        let domain = [[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square domain
+
+        // Two crossing chords: merge margins and a skipped bridge on each far
+        // endpoint.
+        let horizontal = make_arc(0, vec![[0.2, 0.5], [0.8, 0.5]]); // H-3: crossing fixture
+        let vertical = make_arc(1, vec![[0.5, 0.2], [0.5, 0.8]]); // H-3: crossing fixture
+        let _ = build_dcel(&[horizontal, vertical], domain);
+
+        // One endpoint just inside a larger tube radius: a bridge is inserted.
+        let mut bridged = make_arc(
+            2,
+            vec![[5.0e-7, 0.3], [0.5, 0.7]], // H-3: near-side bridge fixture
+        );
+        bridged.tube_radius = 1.0e-6; // H-3: bridge radius
+        let _ = build_dcel(&[bridged], domain);
+
+        // One identity on two distant vertices: a duplicate identity.
+        let mut duplicated = make_arc(3, vec![[0.2, 0.2], [0.8, 0.8]]); // H-3: distant fixture
+        duplicated.ids = vec![7, 7];
+        let _ = build_dcel(&[duplicated], domain);
+
+        let after = crate::boolean::witness::snapshot();
+        for what in ["bridge_skipped", "bridge_inserted", "dup_vertex_ids"] {
+            assert!(
+                witness_count(&after, "dcel", what) > witness_count(&before, "dcel", what),
+                "the planted input fires dcel.{what}: {after:?}"
+            );
+        }
+        for site in ["dcel.merge_margin", "dcel.bridge_inserted"] {
+            let decisions = |snapshot: &crate::boolean::witness::WitnessSnapshot| {
+                snapshot
+                    .margins
+                    .get(site)
+                    .map(|record| record.decisions)
+                    .unwrap_or(0)
+            };
+            assert!(
+                decisions(&after) > decisions(&before),
+                "the planted input records margins at {site}: {after:?}"
+            );
+        }
+
+        // Control: an arc with no identities cannot create a duplicate identity.
+        let duplicates = witness_count(&after, "dcel", "dup_vertex_ids");
+        let clean = make_arc(4, vec![[0.3, 0.3], [0.7, 0.7]]); // H-3: identity-free fixture
+        let _ = build_dcel(&[clean], domain);
+        let control = crate::boolean::witness::snapshot();
+        assert_eq!(
+            witness_count(&control, "dcel", "dup_vertex_ids"),
+            duplicates,
+            "the control fires no duplicate identity"
+        );
     }
 }
