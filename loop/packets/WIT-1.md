@@ -1,6 +1,6 @@
 # WORK PACKET WIT-1 — runtime witnesses at the sites the linter lists: injectivity, margins, fallback firing
 
-Status: **READY** (EC-1 merged 8cef5a65). Was: **BLOCKED until EC-1 merges** (same files). Owner 2026-11-05:
+Status: **MERGED** 48d9d6b8 (2026-11-05). See the ledger row and loop/results/WIT-1.json.
 "this seems to be the most important one … yeah send it". The design and
 the evidence for it are in `loop/audits/2026-11-05_linter_and_witness_proposal.md`
 §4 and §6 step 2. Read those first.
