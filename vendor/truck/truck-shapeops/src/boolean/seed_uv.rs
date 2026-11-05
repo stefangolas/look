@@ -307,7 +307,7 @@ mod tests {
             &mut cache,
             &mut stats,
         );
-        // Base: the two producer images differ by 1.1e-12 > POINT_TOL.
+        // Base: the two producer images differ by 1.1e-12 > POINT_TOL. // H-3
         let base_left = [0.5 + 1.1e-12, 0.5]; // H-3: the measured split gap
         let base_right = [0.5, 0.5]; // H-3: the stored image
         let base_arcs = drafts(base_left, base_right);
