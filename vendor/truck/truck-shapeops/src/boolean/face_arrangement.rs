@@ -16,6 +16,7 @@
 //! consumed without that verdict.
 
 use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
 
 use truck_base::evidence::Budget;
 use truck_epistemics::P2Grade;
@@ -43,9 +44,17 @@ pub const POINT_TOL: f64 = 1.0e-12;
 /// The process-wide count of split values that bridge two vertex clusters (H3).
 static DCEL_CHAINED_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// The process-wide count of identities that occur as more than one DCEL vertex.
+static DCEL_DUP_ID_TOTAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// The process-wide chained-value total recorded by [`build_dcel`]'s clustering.
 pub(super) fn dcel_chained_total() -> usize {
     DCEL_CHAINED_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The process-wide duplicate-identity total recorded by [`build_dcel`].
+pub(super) fn dcel_dup_id_total() -> usize {
+    DCEL_DUP_ID_TOTAL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Why the TT-6 producer could not assemble its input.
@@ -174,6 +183,10 @@ pub struct ArcCertificate {
     pub preimages: Vec<usize>,
     /// The projected polyline.
     pub vertices: Vec<Point2>,
+    /// @rep(entity=Arc, form=vertex_identities, role=authoritative)
+    /// The cross-operand identity of each polyline vertex, when the producer
+    /// carries one. Empty when the arc has no identity record.
+    pub ids: Vec<u64>,
     /// The per-segment A3.2 certificates.
     pub segments: Vec<ArcSegmentCertificate>,
     /// The union projected footprint `[lo, hi]`.
@@ -1593,6 +1606,35 @@ fn projected_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
 pub fn assemble(
     input: ArrangementInput,
 ) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
+    assemble_rows(input, None)
+}
+
+/// @rep(entity=Arc, form=float_arrangement_with_ids, role=authoritative)
+/// Assembles a float-mode face arrangement whose arcs carry cross-operand
+/// identities (EC-1). The identities reach the DCEL so the duplicate-identity
+/// counter can be read from the vertices the arcs actually carry.
+pub fn assemble_float_owned(
+    domain: [Point2; 2],
+    arcs: Vec<ArcDraft>,
+    arc_keys: Vec<Vec<u64>>,
+) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
+    assemble_rows(
+        ArrangementInput {
+            domain,
+            preimages: Vec::new(),
+            arcs,
+            holes: Vec::new(),
+            incidence: None,
+        },
+        Some(arc_keys),
+    )
+}
+
+/// @rep(entity=Arc, form=float_arrangement_identity_rows, role=authoritative)
+fn assemble_rows(
+    input: ArrangementInput,
+    arc_keys: Option<Vec<Vec<u64>>>,
+) -> Result<FaceArrangementCertificate, FaceArrangementRefusal> {
     let domain = input.domain;
     if !(domain[0][0].is_finite()
         && domain[0][1].is_finite()
@@ -1638,11 +1680,17 @@ pub fn assemble(
             footprint_hi[0] = footprint_hi[0].max(from[0]).max(to[0]);
             footprint_hi[1] = footprint_hi[1].max(from[1]).max(to[1]);
         }
+        let ids = arc_keys
+            .as_ref()
+            .and_then(|rows| rows.get(index))
+            .cloned()
+            .unwrap_or_default();
         arcs.push(ArcCertificate {
             index,
             run: draft.run,
             preimages: draft.preimages.clone(),
             vertices: draft.vertices.clone(),
+            ids,
             segments,
             footprint: [footprint_lo, footprint_hi],
             tube_radius: draft.tube_radius,
@@ -2086,6 +2134,8 @@ fn build_dcel(arcs: &[ArcCertificate], domain: [Point2; 2]) -> PlanarDcel {
         points.extend(list.iter().map(|&(_, point)| point));
     }
     let vertices = canonical_points(&points);
+    let duplicates = duplicate_vertex_identities(arcs, &vertices);
+    DCEL_DUP_ID_TOTAL.fetch_add(duplicates, std::sync::atomic::Ordering::Relaxed);
     let mut edges: Vec<(usize, usize, Option<usize>, usize)> = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
         let Some(list) = splits.get(index) else {
@@ -2285,6 +2335,30 @@ fn canonical_points(points: &[Point2]) -> Vec<Point2> {
     }
     DCEL_CHAINED_TOTAL.fetch_add(chained, std::sync::atomic::Ordering::Relaxed);
     out
+}
+
+/// @rep(entity=DcelV, form=duplicate_identity_count, role=authoritative)
+/// Counts the identities that occur as more than one DCEL vertex. The count is
+/// read from the identities the arcs carry, never from uv proximity.
+fn duplicate_vertex_identities(arcs: &[ArcCertificate], vertices: &[Point2]) -> usize {
+    let mut by_identity: BTreeMap<u64, BTreeSet<usize>> = BTreeMap::new();
+    for arc in arcs {
+        if arc.ids.len() != arc.vertices.len() {
+            continue;
+        }
+        for (&identity, &point) in arc.ids.iter().zip(arc.vertices.iter()) {
+            match vertex_index(vertices, point) {
+                Some(index) => {
+                    by_identity.entry(identity).or_default().insert(index);
+                }
+                None => {}
+            }
+        }
+    }
+    by_identity
+        .values()
+        .filter(|vertices| vertices.len() > 1)
+        .count()
 }
 
 fn vertex_index(vertices: &[Point2], point: Point2) -> Option<usize> {
@@ -2597,6 +2671,7 @@ mod tests {
             run: index,
             preimages: Vec::new(),
             vertices,
+            ids: Vec::new(),
             segments: Vec::new(),
             footprint: [[0.0, 1.0], [0.0, 1.0]], // H-3: unit fixture footprint
             tube_radius: POINT_TOL,              // H-3: fixture tube radius is the merge tolerance

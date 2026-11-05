@@ -36,7 +36,8 @@ use super::nary::{
 };
 use super::nassemble::{local_vertex_identity, shared_arc_identity, shared_seed_identity};
 use crate::face_arrangement::{
-    assemble_float, lift_float_leaves, ArcDraft, FaceArrangementRefusal, POINT_TOL,
+    assemble_float_owned, dcel_dup_id_total, lift_float_leaves, ArcDraft, FaceArrangementRefusal,
+    POINT_TOL,
 };
 
 /// The branch budget of one patch mesh. The mesh only has to seed the SSI; the
@@ -1792,7 +1793,7 @@ fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<usize> {
 
 /// The G-3C conformity counters of one float-cover run.
 #[derive(Clone, Copy, Debug, Default)]
-struct SeedConformity {
+pub(super) struct SeedConformity {
     corners: usize,
     corner_eta_max: f64,
     snapped: usize,
@@ -1801,6 +1802,10 @@ struct SeedConformity {
     snap_refused: usize,
     slits_dropped: usize,
     rebuild_rejected: usize,
+    pub(super) residual_differing: usize,
+    pub(super) residual_owned_better: usize,
+    pub(super) residual_arc_better: usize,
+    pub(super) residual_equal: usize,
 }
 
 /// The largest chart-side travel a side snap may correct. The measured
@@ -1898,7 +1903,7 @@ fn seed_identities(
 
 /// The arrangement-chart corners of one authored edge in one face, in the same
 /// order `canonical_vertices` places them.
-fn chart_edge_corners(
+pub(super) fn chart_edge_corners(
     leaves: &[LeafSolid],
     key: (usize, u32),
     edge_lo: usize,
@@ -1937,7 +1942,7 @@ fn chart_edge_corners(
 /// A coordinate that is a shared bound of both edge corners is set bit-exactly
 /// to `0.0` or `1.0`. A non-axis side is counted, never snapped. A snap that
 /// would move the point by more than [`SIDE_SNAP_TOL`] is refused and counted.
-fn snap_endpoint_to_side(
+pub(super) fn snap_endpoint_to_side(
     uv: &mut [f64; 2],
     c_lo: [f64; 2],
     c_hi: [f64; 2],
@@ -2033,16 +2038,26 @@ fn trace_face_arcs(
     let (seed_ids, seed_models, rep_of, members) =
         seed_identities(&trace.seeds, tau_in, conformity);
     let mut corner_cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
+    let owned = super::seed_uv::owned_uv_table(
+        leaves,
+        &trace.seeds,
+        &seed_ids,
+        &members,
+        &mut corner_cache,
+        conformity,
+    );
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
     for (ordinal, arc) in trace.arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
             continue;
         }
         let left_key = arc.pair.0;
-        if !surfaces.contains_key(&left_key) {
-            if let Some(leaf) = leaves.get(left_key.0) {
-                if let Ok(face) = face_surface(leaf, FaceRef::new(left_key.0, left_key.1)) {
-                    surfaces.insert(left_key, face.surface);
+        for key in [arc.pair.0, arc.pair.1] {
+            if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
+                if let Some(leaf) = leaves.get(key.0) {
+                    if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
+                        slot.insert(face.surface);
+                    }
                 }
             }
         }
@@ -2050,58 +2065,102 @@ fn trace_face_arcs(
         let mut right_points = arc.right_points.clone();
         if let Some(start) = arc.start {
             if let Some(first) = left_points.first_mut() {
-                snap_arc_endpoint(
-                    leaves,
+                if !super::seed_uv::settle_seed_endpoint(
                     arc.pair.0,
                     start,
                     first,
-                    &trace.seeds,
-                    &rep_of,
-                    &members,
-                    &mut corner_cache,
+                    &seed_ids,
+                    &owned,
+                    &seed_models,
+                    surfaces,
                     conformity,
-                );
+                ) {
+                    snap_arc_endpoint(
+                        leaves,
+                        arc.pair.0,
+                        start,
+                        first,
+                        &trace.seeds,
+                        &rep_of,
+                        &members,
+                        &mut corner_cache,
+                        conformity,
+                    );
+                }
             }
             if let Some(first) = right_points.first_mut() {
-                snap_arc_endpoint(
-                    leaves,
+                if !super::seed_uv::settle_seed_endpoint(
                     arc.pair.1,
                     start,
                     first,
-                    &trace.seeds,
-                    &rep_of,
-                    &members,
-                    &mut corner_cache,
+                    &seed_ids,
+                    &owned,
+                    &seed_models,
+                    surfaces,
                     conformity,
-                );
+                ) {
+                    snap_arc_endpoint(
+                        leaves,
+                        arc.pair.1,
+                        start,
+                        first,
+                        &trace.seeds,
+                        &rep_of,
+                        &members,
+                        &mut corner_cache,
+                        conformity,
+                    );
+                }
             }
         }
         if let Some(end) = arc.end {
             if let Some(last) = left_points.last_mut() {
-                snap_arc_endpoint(
-                    leaves,
+                if !super::seed_uv::settle_seed_endpoint(
                     arc.pair.0,
                     end,
                     last,
-                    &trace.seeds,
-                    &rep_of,
-                    &members,
-                    &mut corner_cache,
+                    &seed_ids,
+                    &owned,
+                    &seed_models,
+                    surfaces,
                     conformity,
-                );
+                ) {
+                    snap_arc_endpoint(
+                        leaves,
+                        arc.pair.0,
+                        end,
+                        last,
+                        &trace.seeds,
+                        &rep_of,
+                        &members,
+                        &mut corner_cache,
+                        conformity,
+                    );
+                }
             }
             if let Some(last) = right_points.last_mut() {
-                snap_arc_endpoint(
-                    leaves,
+                if !super::seed_uv::settle_seed_endpoint(
                     arc.pair.1,
                     end,
                     last,
-                    &trace.seeds,
-                    &rep_of,
-                    &members,
-                    &mut corner_cache,
+                    &seed_ids,
+                    &owned,
+                    &seed_models,
+                    surfaces,
                     conformity,
-                );
+                ) {
+                    snap_arc_endpoint(
+                        leaves,
+                        arc.pair.1,
+                        end,
+                        last,
+                        &trace.seeds,
+                        &rep_of,
+                        &members,
+                        &mut corner_cache,
+                        conformity,
+                    );
+                }
             }
         }
         let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(left_points.len());
@@ -2840,12 +2899,18 @@ pub fn float_cover(
             continue;
         }
         let mut arcs = Vec::new();
+        let mut arc_keys: Vec<Vec<u64>> = Vec::new();
         let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
         for polyline in polylines {
             let face_arc = dedup_face_arc(polyline);
             if face_arc.points.len() < 2 {
                 continue;
             }
+            let ids = if face_arc.ids.len() == face_arc.points.len() {
+                face_arc.ids.clone()
+            } else {
+                Vec::new()
+            };
             let record = if face_arc.ids.len() == face_arc.points.len()
                 && face_arc.canonical.len() == face_arc.points.len()
             {
@@ -2859,6 +2924,7 @@ pub fn float_cover(
                 vertices: face_arc.points,
                 tube_radius: POINT_TOL,
             });
+            arc_keys.push(ids);
             arc_records.push(record);
             next_run = next_run.saturating_add(1);
         }
@@ -2882,7 +2948,7 @@ pub fn float_cover(
             });
             continue;
         }
-        match assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs) {
+        match assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) {
             Ok(certificate) => {
                 report.arrangements_built += 1;
                 let bounded = certificate
@@ -3133,7 +3199,7 @@ pub fn float_cover(
     eprintln!("{}", report.summary_line());
     eprintln!(
         "G-3C cover: corners={} corner_eta_max={:.6e} snapped={} duv_max={:.6e} non_axis={} \
-         snap_refused={} slits_dropped={} rebuild_rejected={}",
+         snap_refused={} slits_dropped={} rebuild_rejected={} dup_vertex_ids={}",
         conformity.corners,
         conformity.corner_eta_max,
         conformity.snapped,
@@ -3142,6 +3208,14 @@ pub fn float_cover(
         conformity.snap_refused,
         conformity.slits_dropped,
         conformity.rebuild_rejected,
+        dcel_dup_id_total(),
+    );
+    eprintln!(
+        "EC1 residual: differing={} owned_better={} arc_better={} equal={}",
+        conformity.residual_differing,
+        conformity.residual_owned_better,
+        conformity.residual_arc_better,
+        conformity.residual_equal,
     );
     if std::env::var("LOOK_G2_PAIRS").as_deref() == Ok("1") {
         for record in &pair_records {
@@ -3370,6 +3444,7 @@ pub fn slit_chains(
         };
         let reference = FaceRef::new(leaf, face);
         let mut arcs = Vec::new();
+        let mut arc_keys: Vec<Vec<u64>> = Vec::new();
         let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
         let mut run = 0usize;
         for polyline in polylines {
@@ -3377,6 +3452,11 @@ pub fn slit_chains(
             if face_arc.points.len() < 2 {
                 continue;
             }
+            let ids = if face_arc.ids.len() == face_arc.points.len() {
+                face_arc.ids.clone()
+            } else {
+                Vec::new()
+            };
             let record = if face_arc.ids.len() == face_arc.points.len()
                 && face_arc.canonical.len() == face_arc.points.len()
             {
@@ -3390,13 +3470,14 @@ pub fn slit_chains(
                 vertices: face_arc.points,
                 tube_radius: POINT_TOL,
             });
+            arc_keys.push(ids);
             arc_records.push(record);
             run = run.saturating_add(1);
         }
         if arcs.is_empty() {
             continue;
         }
-        let Ok(certificate) = assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs) else {
+        let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else {
             continue;
         };
         let canonical = canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
@@ -3710,6 +3791,7 @@ pub fn slit_dcel_vertices(
         };
         let reference = FaceRef::new(leaf, face);
         let mut arcs = Vec::new();
+        let mut arc_keys: Vec<Vec<u64>> = Vec::new();
         let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
         let mut run = 0usize;
         for polyline in polylines {
@@ -3717,6 +3799,11 @@ pub fn slit_dcel_vertices(
             if face_arc.points.len() < 2 {
                 continue;
             }
+            let ids = if face_arc.ids.len() == face_arc.points.len() {
+                face_arc.ids.clone()
+            } else {
+                Vec::new()
+            };
             let record = if face_arc.ids.len() == face_arc.points.len()
                 && face_arc.canonical.len() == face_arc.points.len()
             {
@@ -3730,13 +3817,14 @@ pub fn slit_dcel_vertices(
                 vertices: face_arc.points,
                 tube_radius: POINT_TOL,
             });
+            arc_keys.push(ids);
             arc_records.push(record);
             run = run.saturating_add(1);
         }
         if arcs.is_empty() {
             continue;
         }
-        let Ok(certificate) = assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs) else {
+        let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else {
             continue;
         };
         let canonical = canonical_vertices(leaf_solid, reference, &certificate, &arc_records);
@@ -4184,6 +4272,7 @@ pub fn gm4_identity_audit(
         };
         let reference = FaceRef::new(leaf, face);
         let mut arcs = Vec::new();
+        let mut arc_keys: Vec<Vec<u64>> = Vec::new();
         let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
         let mut run = 0usize;
         for polyline in polylines {
@@ -4191,6 +4280,11 @@ pub fn gm4_identity_audit(
             if face_arc.points.len() < 2 {
                 continue;
             }
+            let ids = if face_arc.ids.len() == face_arc.points.len() {
+                face_arc.ids.clone()
+            } else {
+                Vec::new()
+            };
             let record = if face_arc.ids.len() == face_arc.points.len()
                 && face_arc.canonical.len() == face_arc.points.len()
             {
@@ -4204,13 +4298,14 @@ pub fn gm4_identity_audit(
                 vertices: face_arc.points,
                 tube_radius: POINT_TOL,
             });
+            arc_keys.push(ids);
             arc_records.push(record);
             run = run.saturating_add(1);
         }
         if arcs.is_empty() {
             continue;
         }
-        let Ok(certificate) = assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs) else {
+        let Ok(certificate) = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], arcs, arc_keys) else {
             continue;
         };
 
@@ -4720,6 +4815,7 @@ mod tests {
     use super::*;
     use crate::boolean::nary::carrier_bspline::RationalPatch;
     use crate::boolean::nary::{CarrierClass, LeafBoundary};
+    use crate::face_arrangement::assemble_float;
     use crate::transversal::intersection_curve::intersection_curves;
     use truck_geometry::prelude::Point3;
 
@@ -5104,6 +5200,183 @@ mod tests {
         assert_eq!(rep_of.get(&a.id), rep_of.get(&b.id));
         assert_eq!(stats.corners, 1);
         assert!((stats.corner_eta_max - 1.0e-12).abs() <= 1.0e-15); // H-3: recorded corner eta
+    }
+
+    fn u1_duplicate_identities(
+        certificate: &crate::face_arrangement::FaceArrangementCertificate,
+    ) -> usize {
+        let mut by_id: BTreeMap<u64, BTreeSet<usize>> = BTreeMap::new();
+        for arc in &certificate.arcs {
+            if arc.ids.len() != arc.vertices.len() {
+                continue;
+            }
+            for (&identity, &uv) in arc.ids.iter().zip(arc.vertices.iter()) {
+                let mut nearest: Option<(usize, f64)> = None;
+                for (index, vertex) in certificate.dcel.vertices.iter().enumerate() {
+                    let dx = vertex[0] - uv[0];
+                    let dy = vertex[1] - uv[1];
+                    let distance = dx * dx + dy * dy;
+                    if distance <= POINT_TOL * POINT_TOL
+                        && nearest.is_none_or(|(_, best)| distance < best)
+                    {
+                        nearest = Some((index, distance));
+                    }
+                }
+                if let Some((index, _)) = nearest {
+                    by_id.entry(identity).or_default().insert(index);
+                }
+            }
+        }
+        by_id.values().filter(|vertices| vertices.len() > 1).count()
+    }
+
+    #[test]
+    fn u1_the_trace_owns_a_partner_seed_across_two_arcs() {
+        use crate::boolean::float_trace::{TraceArc, TraceOutcome};
+        let leaves = vec![
+            LeafSolid::from_boundary(0, cube_boundary()),
+            LeafSolid::from_boundary(1, cube_boundary()),
+        ];
+        let a = EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf: 0,
+                edge_lo: 2,
+                edge_hi: 3,
+                other_leaf: 1,
+                other_face: 0,
+                root: 0,
+            },
+            tau: 0.0,                                // H-3: fixture edge parameter
+            model: [0.5, 0.0, 0.0],                  // H-3: fixture model point
+            uv_incident: vec![((0, 0), [0.5, 0.0])], // H-3: fixture incident uv
+            uv_other: [0.5, 0.0],                    // H-3: fixture partner uv
+            edge_side_gap: 0.0,                      // H-3: fixture gap
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        let b = EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf: 0,
+                edge_lo: 4,
+                edge_hi: 5,
+                other_leaf: 1,
+                other_face: 0,
+                root: 0,
+            },
+            tau: 1.0,                                // H-3: fixture edge parameter
+            model: [0.5, 1.0, 0.0],                  // H-3: fixture model point
+            uv_incident: vec![((0, 0), [0.5, 1.0])], // H-3: fixture incident uv
+            uv_other: [0.5, 1.0],                    // H-3: fixture partner uv
+            edge_side_gap: 0.0,                      // H-3: fixture gap
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        let s = EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf: 1,
+                edge_lo: 0,
+                edge_hi: 1,
+                other_leaf: 0,
+                other_face: 0,
+                root: 0,
+            },
+            tau: 0.5,                                // H-3: fixture edge parameter
+            model: [0.5, 0.5, 0.0],                  // H-3: fixture model point
+            uv_incident: vec![((1, 0), [0.5, 0.5])], // H-3: fixture incident uv
+            uv_other: [0.5, 0.5],                    // H-3: the stored partner-face image
+            edge_side_gap: 0.0,                      // H-3: fixture gap
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        let base_left = [0.5 + 1.1e-12, 0.5]; // H-3: marcher-corrected start
+        let stored = [0.5, 0.5]; // H-3: stored partner-face image
+        let trace = TraceOutcome {
+            seeds: vec![a.clone(), b.clone(), s.clone()],
+            arcs: vec![
+                TraceArc {
+                    pair: ((0, 0), (1, 0)),
+                    left_points: vec![[0.5, 0.0], stored], // H-3: fixture boundary and seed
+                    right_points: vec![[0.5, 0.0], stored], // H-3: fixture boundary and seed
+                    start: Some(a.id),
+                    end: Some(s.id),
+                    closed: false,
+                    unmatched: false,
+                    stop: "seed",
+                    eta: 0.0, // H-3: fixture residual
+                },
+                TraceArc {
+                    pair: ((0, 0), (1, 0)),
+                    left_points: vec![base_left, [0.5, 1.0]], // H-3: corrected start and boundary
+                    right_points: vec![base_left, [0.5, 1.0]], // H-3: corrected start and boundary
+                    start: Some(s.id),
+                    end: Some(b.id),
+                    closed: false,
+                    unmatched: false,
+                    stop: "seed",
+                    eta: 0.0, // H-3: fixture residual
+                },
+            ],
+            ..Default::default()
+        };
+        let mut surfaces = BTreeMap::new();
+        let mut stats = SeedConformity::default();
+        let mut face_arcs = trace_face_arcs(&leaves, &mut surfaces, &trace, 1.0e-6, &mut stats); // H-3: no corner union
+        let arcs = face_arcs
+            .remove(&(0, 0))
+            .expect("the face carries both arcs");
+        let drafts: Vec<ArcDraft> = arcs
+            .iter()
+            .enumerate()
+            .map(|(run, arc)| ArcDraft {
+                run,
+                preimages: Vec::new(),
+                vertices: arc.points.clone(),
+                tube_radius: POINT_TOL,
+            })
+            .collect();
+        let ids: Vec<Vec<u64>> = arcs.iter().map(|arc| arc.ids.clone()).collect();
+        let fixed = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], drafts, ids) // H-3: unit-square domain
+            .expect("the fixed DCEL assembles");
+        assert_eq!(
+            u1_duplicate_identities(&fixed),
+            0,
+            "one vertex per identity"
+        );
+        assert_eq!(
+            fixed.dcel.faces.iter().filter(|face| face.bounded).count(),
+            2,
+            "the owned value joins the chain and splits the face"
+        );
+
+        let base = assemble_float_owned(
+            [[0.0, 0.0], [1.0, 1.0]], // H-3: unit-square domain
+            vec![
+                ArcDraft {
+                    run: 0,
+                    preimages: Vec::new(),
+                    vertices: vec![[0.5, 0.0], stored], // H-3: base stored end
+                    tube_radius: POINT_TOL,
+                },
+                ArcDraft {
+                    run: 1,
+                    preimages: Vec::new(),
+                    vertices: vec![base_left, [0.5, 1.0]], // H-3: base corrected start
+                    tube_radius: POINT_TOL,
+                },
+            ],
+            vec![vec![0xaaa, 0xfeed], vec![0xfeed, 0xbbb]],
+        )
+        .expect("the base DCEL assembles");
+        assert_eq!(
+            u1_duplicate_identities(&base),
+            1,
+            "base splits the identity"
+        );
+        assert_eq!(
+            base.dcel.faces.iter().filter(|face| face.bounded).count(),
+            1,
+            "base leaves the slit unsplit"
+        );
     }
 
     #[test]
