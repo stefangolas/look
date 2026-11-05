@@ -90,6 +90,11 @@ fn load(root: &Path) -> Result<Vec<Parsed>, String> {
     let mut out = Vec::new();
     for rel in FILES {
         let path = root.join(rel);
+        // A listed file that does not exist on this branch is skipped, as the
+        // REP-2 tag scan does (a module can be added by a packet in flight).
+        if !path.exists() {
+            continue;
+        }
         let source = fs::read_to_string(&path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let file = syn::parse_file(&source)
