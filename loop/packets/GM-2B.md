@@ -86,7 +86,32 @@ write_allow:
   - truck123d/tests/gm1_mono_geometry_map.rs
   - loop/geomap/rows.json
   - loop/geomap/**
+  - vendor/truck/truck-shapeops/src/boolean/geomap_rows.rs
+  - vendor/truck/truck-shapeops/src/boolean/mod.rs
+  - loop/registry/**
+budget: {turns: 90, ctx_tokens: 320000}
 ```
+
+**Amendment (2026-11-05, orchestrator, before dispatch):**
+- **Compute budget: <= 3 h, a hard stop.** Dump the monocoque first, using its
+  existing gm4 path, then the other rows from smallest to largest. If the
+  budget runs out, report which rows were dumped; do not shortcut a row.
+- **G9:** `geomap.rs` is 7.6k lines. Put the row-generic code in the new
+  module `boolean/geomap_rows.rs` (new modules carry
+  `#![deny(clippy::unwrap_used)]`, H-1, and stay under 1500 lines), and keep
+  the edits to `geomap.rs` to the calls into it.
+- **Registry (lesson from EC-1/WIT-1, which were each rejected twice for it):**
+  after your last code change, rebuild and run `repscan`
+  (`cargo build --profile quick -p repscan`, then `repscan --check`). Review every
+  new site it reports and say why it is acceptable in RESULT.json. Then run
+  `repscan --write-counts`, `--emit-dataflow`, `--emit-boolean-census` and
+  `--emit loop/registry/registry.json`, and commit `loop/registry/`. If
+  `--check` reports untagged fail-open sites only because line numbers moved,
+  regenerate the `failopen.toml` entries for the files you edited from
+  `repscan --suggest-failopen`, and show that the total is unchanged.
+- **Witness section (from the earlier amendment):** WIT-1 merged 48d9d6b8; the
+  `witness` section and `witness.csv` are required per row.
+
 
 House rules: all cargo invocations go through the queue (the `cargo` on PATH
 IS the queue shim). Build with `CARGO_BUILD_JOBS=1` (16 GB host; a previous
