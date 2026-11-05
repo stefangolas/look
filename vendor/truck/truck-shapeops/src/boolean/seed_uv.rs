@@ -157,6 +157,11 @@ fn record_residual(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test fixtures: a failed expectation or an out-of-range index is the test failure"
+)]
 mod tests {
     use std::collections::BTreeSet;
 

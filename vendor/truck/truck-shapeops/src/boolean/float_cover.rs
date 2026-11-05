@@ -2053,10 +2053,10 @@ fn trace_face_arcs(
         }
         let left_key = arc.pair.0;
         for key in [arc.pair.0, arc.pair.1] {
-            if !surfaces.contains_key(&key) {
+            if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
                 if let Some(leaf) = leaves.get(key.0) {
                     if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
-                        surfaces.insert(key, face.surface);
+                        slot.insert(face.surface);
                     }
                 }
             }
