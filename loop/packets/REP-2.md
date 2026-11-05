@@ -1,6 +1,6 @@
 # WORK PACKET REP-2 — data-flow representation rules: cross-derivation equality, recovered identities, information loss, claim strengthening
 
-Status: **REWORK** (orchestrator review of 318da5fc, 2026-11-04; see "Review 1" at the end). Was: **READY** (REP-1 merged 7a824651, 2026-11-04; it supplies the `@rep`
+Status: **MERGED** c135bed3 (2026-11-04, after Review 1 rework).  Was: **REWORK** (orchestrator review of 318da5fc; see "Review 1" at the end).
 tags, `contracts.toml` and `tools/repscan`).
 
 **Wall-clock budget: <= 2 h of compute, a hard stop** (the orchestrator stops
