@@ -1,0 +1,229 @@
+#![deny(clippy::unwrap_used)]
+
+//! WIT-1: runtime witnesses at the sites the linter lists.
+//!
+//! A witness only records. It never changes a value, a branch, a grade or a
+//! refusal. The registry is process-wide and deterministic: events are keyed by
+//! `(site, what)`, margins are aggregated per site into four log bins plus the
+//! closest approach to the decision cliff `|gap / tol - 1|`.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+/// The margin histogram and cliff distance of one witness site.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MarginRecord {
+    /// Decision counts in `[0, 0.1)`, `[0.1, 1)`, `[1, 10)`, `[10, inf)`.
+    pub bins: [u64; 4],
+    /// The smallest `|gap / tol - 1|` seen at this site.
+    pub min_cliff: Option<f64>,
+    /// Every margin decision recorded at this site.
+    pub decisions: u64,
+}
+
+/// A deterministic copy of the whole witness registry.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WitnessSnapshot {
+    /// Event counts in `(site, what)` order.
+    pub events: BTreeMap<(&'static str, &'static str), u64>,
+    /// Margin records in site order.
+    pub margins: BTreeMap<&'static str, MarginRecord>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SiteWitness {
+    events: BTreeMap<&'static str, u64>,
+    margins: Option<MarginRecord>,
+}
+
+static REGISTRY: Mutex<BTreeMap<&'static str, SiteWitness>> = Mutex::new(BTreeMap::new());
+
+fn registry() -> std::sync::MutexGuard<'static, BTreeMap<&'static str, SiteWitness>> {
+    match REGISTRY.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Counts one event at `site.what`.
+pub fn event(site: &'static str, what: &'static str) {
+    event_by(site, what, 1);
+}
+
+/// Counts one event only when `condition` holds.
+pub fn event_if(site: &'static str, what: &'static str, condition: bool) {
+    if condition {
+        event(site, what);
+    }
+}
+
+/// Counts `count` events at `site.what`.
+pub fn event_by(site: &'static str, what: &'static str, count: u64) {
+    if count == 0 {
+        return;
+    }
+    let mut registry = registry();
+    let site = registry.entry(site).or_default();
+    *site.events.entry(what).or_insert(0) += count;
+}
+
+/// Records one tolerance decision. The ratio `gap / tol` lands in one of four
+/// log bins, and the site keeps the smallest distance to the cliff at ratio 1.
+pub fn margin(site: &'static str, gap: f64, tol: f64) {
+    // H-3: reject non-finite or non-positive tolerances
+    if !gap.is_finite() || !tol.is_finite() || tol <= 0.0 {
+        return;
+    }
+    let ratio = gap / tol;
+    // H-3: the four log bins of the packet
+    let bin = if ratio < 0.1 {
+        0
+    } else if ratio < 1.0 {
+        1
+    } else if ratio < 10.0 {
+        2
+    } else {
+        3
+    };
+    // H-3: distance to the decision cliff at ratio 1
+    let cliff = (ratio - 1.0).abs();
+    let mut registry = registry();
+    let record = registry
+        .entry(site)
+        .or_default()
+        .margins
+        .get_or_insert_with(MarginRecord::default);
+    record.decisions += 1;
+    if let Some(slot) = record.bins.get_mut(bin) {
+        *slot += 1;
+    }
+    record.min_cliff = Some(match record.min_cliff {
+        Some(current) if current <= cliff => current,
+        _ => cliff,
+    });
+}
+
+/// Copies the registry into deterministic order.
+pub fn snapshot() -> WitnessSnapshot {
+    let registry = registry();
+    let mut events = BTreeMap::new();
+    let mut margins = BTreeMap::new();
+    for (site, witness) in registry.iter() {
+        for (what, count) in &witness.events {
+            if *count > 0 {
+                events.insert((*site, *what), *count);
+            }
+        }
+        if let Some(record) = &witness.margins {
+            margins.insert(*site, record.clone());
+        }
+    }
+    WitnessSnapshot { events, margins }
+}
+
+/// Clears every event and margin.
+pub fn reset() {
+    registry().clear();
+}
+
+/// Renders the one-line `G-WIT` record of a snapshot.
+pub fn g_line(snapshot: &WitnessSnapshot) -> String {
+    let mut parts = vec!["G-WIT".to_string()];
+    for ((site, what), count) in &snapshot.events {
+        parts.push(format!("{site}.{what}={count}"));
+    }
+    for (site, record) in &snapshot.margins {
+        let [b0, b1, b2, b3] = record.bins;
+        let cliff = record
+            .min_cliff
+            .map(|value| format!("{value:.6e}"))
+            .unwrap_or_else(|| "none".to_string());
+        parts.push(format!("margin {site}=[{b0},{b1},{b2},{b3}]"));
+        parts.push(format!("min_cliff={cliff}"));
+    }
+    parts.join(" ")
+}
+
+#[cfg(test)]
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Serializes the planted witness tests across modules (they share the registry).
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    match TEST_LOCK.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_counted_per_site_and_what() {
+        let _guard = test_lock();
+        reset();
+        event("wit_unit_a", "first");
+        event("wit_unit_a", "first");
+        event("wit_unit_a", "second");
+        event_by("wit_unit_b", "first", 3);
+        let snapshot = snapshot();
+        assert_eq!(snapshot.events.get(&("wit_unit_a", "first")), Some(&2));
+        assert_eq!(snapshot.events.get(&("wit_unit_a", "second")), Some(&1));
+        assert_eq!(snapshot.events.get(&("wit_unit_b", "first")), Some(&3));
+        reset();
+    }
+
+    #[test]
+    fn margins_bin_at_the_bin_edges() {
+        let _guard = test_lock();
+        reset();
+        margin("wit_unit_edges", 0.0, 1.0); // H-3: bin 0
+        margin("wit_unit_edges", 0.1, 1.0); // H-3: bin 1 (lower edge)
+        margin("wit_unit_edges", 0.999, 1.0); // H-3: bin 1
+        margin("wit_unit_edges", 1.0, 1.0); // H-3: bin 2 (cliff)
+        margin("wit_unit_edges", 9.999, 1.0); // H-3: bin 2
+        margin("wit_unit_edges", 10.0, 1.0); // H-3: bin 3 (upper edge)
+        let snapshot = snapshot();
+        let record = snapshot
+            .margins
+            .get("wit_unit_edges")
+            .expect("the site has a margin record");
+        assert_eq!(record.bins, [1, 2, 2, 1]);
+        assert_eq!(record.decisions, 6);
+        assert_eq!(record.min_cliff, Some(0.0));
+        reset();
+    }
+
+    #[test]
+    fn snapshot_and_g_line_are_deterministic() {
+        let _guard = test_lock();
+        reset();
+        event("wit_unit_zzz", "event");
+        event("wit_unit_aaa", "event");
+        margin("wit_unit_mmm", 2.0, 1.0); // H-3: bin 2
+        let first = g_line(&snapshot());
+        let second = g_line(&snapshot());
+        assert_eq!(first, second);
+        let aaa = first.find("wit_unit_aaa.event").expect("aaa is rendered");
+        let zzz = first.find("wit_unit_zzz.event").expect("zzz is rendered");
+        assert!(aaa < zzz, "events render in site order: {first}");
+        assert!(first.contains("margin wit_unit_mmm=[0,0,1,0]")); // H-3: bin 2
+        assert!(first.contains("min_cliff=1.000000e0")); // H-3: |2 - 1|
+        reset();
+    }
+
+    #[test]
+    fn reset_clears_every_site() {
+        let _guard = test_lock();
+        event("wit_unit_reset", "event");
+        margin("wit_unit_reset", 0.5, 1.0); // H-3: one margin decision
+        reset();
+        let snapshot = snapshot();
+        assert!(!snapshot.events.contains_key(&("wit_unit_reset", "event")));
+        assert!(!snapshot.margins.contains_key("wit_unit_reset"));
+        let line = g_line(&snapshot);
+        assert!(!line.contains("wit_unit_reset"));
+    }
+}

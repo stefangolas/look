@@ -113,6 +113,9 @@ pub mod select;
 /// `Contacts` and emits per-crossed-face records plus a deterministic
 /// aggregate; it never changes the pipeline.
 pub mod trace_census;
+/// WIT-1: process-wide runtime witnesses (counts and tolerance margins). A
+/// witness only records; it never changes a value, branch, grade or refusal.
+pub mod witness;
 
 /// BIE-006-CLASSIFY: the sweep lift/path adapters + windowed sweep output
 /// (the pipeline tie-in that lets a `SpineFrameSweep` face through the funnel).
