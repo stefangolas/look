@@ -2188,7 +2188,7 @@ mod tests {
         assert_eq!(trace_crossed, 177); // HEADREST-1: owner-approved, see crossed_face_count below
         assert_eq!(cover.singular().len(), 0);
         assert_eq!(cover.regular().len(), 3831); // HEADREST-1: face 1072 moved to the crossed class
-        assert_eq!(cover.excluded().len(), 176);
+        assert_eq!(cover.excluded().len(), 177); // HEADREST-1: same move as regular above
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
 
         // Every skin non-spline face (the 42) is now a regular cell. On the
@@ -2245,8 +2245,8 @@ mod tests {
             "R3 sees zero carrier-refused cells: {counts}"
         );
         assert!(
-            counts.contains("trace-crossed=176"),
-            "R3 sees the 176 trace-crossed frontier: {counts}"
+            counts.contains("trace-crossed=177"),
+            "R3 sees the 177 trace-crossed frontier: {counts}"
         );
         assert_eq!(tier, "cover_tier=incomplete");
     }
