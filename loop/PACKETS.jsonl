@@ -794,3 +794,4 @@
 {"id": "RIMBEAD-1", "kind": "geometry", "title": "three unpaired cells stop skin + rim bead at R3", "crates": ["truck-shapeops", "truck123d"], "needs": [], "status": "DONE"}
 {"id": "V6OPT-1", "kind": "mechanical", "title": "the V6 volume check becomes opt-in", "crates": ["truck123d"], "needs": [], "status": "DONE"}
 {"id": "RENDER-1", "kind": "measurement", "title": "first faceted render of the monocoque cut", "crates": ["truck123d"], "needs": [], "status": "DONE"}
+{"id": "SEEDFLOAT-1", "kind": "geometry", "title": "R4 seeds a component with a graded point test when no box test applies", "crates": ["truck-shapeops", "truck123d"], "needs": [], "status": "READY"}
