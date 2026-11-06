@@ -40,6 +40,7 @@ write_allow:
   - vendor/truck/truck-shapeops/src/boolean/mod.rs
   - truck123d/src/realize/leaf/loft.rs
   - truck123d/tests/headrest1_caps.rs
+  - truck123d/tests/g6_mixed_loft_nets.rs   # owner-approved re-pin of capped-leaf witnesses, 2026-11-06
   - loop/geomap/f1__grown__headrest_shoulder_skin/headrest1.json
   - loop/registry/**
 budget: {turns: 90, ctx_tokens: 320000}

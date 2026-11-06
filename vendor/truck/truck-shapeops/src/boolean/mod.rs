@@ -74,6 +74,10 @@ pub mod boolfn;
 /// marcher, and the A2 partition driver. Additive: the landed funnel is
 /// untouched.
 pub mod arrangement;
+/// HEADREST-1: the exact planar chart of a loft end-cap triangle (a
+/// non-degenerate chart whose three authored loop edges are the chart's three
+/// UV edges, including a recorded spline boundary).
+pub mod cap_chart;
 /// TT-2: the Gate-1 certificate checker skeleton (theory §14). An independent
 /// recompute over the landed trace chain and the exclusion-cause ledger; it
 /// reads `Contacts` and never changes the pipeline.
@@ -110,6 +114,8 @@ pub mod nsplit;
 mod seed_uv;
 /// RZ-23: the R5-select stage implementation (replaced RZ-12's NotBuilt stub).
 pub mod select;
+/// RIMBEAD-1: duplicate dangling-trace detection at the arrangement seam.
+pub mod sliver_cell;
 /// RZ-56: the trace-topology face census instrument (theory §17, first
 /// measurable slice). Additive and diagnostic: it reads R2's landed
 /// `Contacts` and emits per-crossed-face records plus a deterministic

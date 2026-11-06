@@ -63,6 +63,8 @@ if [ -n "$tmp" ]; then
   for d in "$tmp"/look-verify-baseline-*; do rm_path "$d"; done
 fi
 for d in loop/slots/*/wt/target; do rm_path "$d"; done
+# A killed verify leaves its private TEMP (verify.py, 2026-11-06).
+for d in loop/slots/*/verify-tmp-*; do rm_path "$d"; done
 # 2026-11-04: keep the most recently used slot target unless --all-slots.
 # Deleting every warm target made the next verify rebuild the whole
 # dependency tree at 2 jobs (~1 h for V9 alone on TST-1).
