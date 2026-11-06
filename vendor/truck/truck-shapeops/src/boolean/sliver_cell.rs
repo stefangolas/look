@@ -59,6 +59,7 @@ pub fn seeded_anchors(arcs: &[TraceArc]) -> Anchors {
 }
 
 /// The measurement carried by one dropped retrace.
+#[derive(Debug)]
 pub struct RetraceDrop {
     /// The largest point-to-anchored-polyline distance, over both faces.
     pub largest_distance: f64,
@@ -125,15 +126,13 @@ fn match_points(candidate: &[[f64; 2]], anchored: &[[f64; 2]], far_at_start: boo
     } else {
         anchored.last().copied()
     };
-    let Some(far_uv) = far_uv else {
-        return None;
-    };
+    let far_uv = far_uv?;
     if prefix == candidate.len() {
         return Some(largest);
     }
-    let Some(last_matched) = prefix.checked_sub(1).and_then(|index| candidate.get(index)) else {
-        return None;
-    };
+    let last_matched = prefix
+        .checked_sub(1)
+        .and_then(|index| candidate.get(index))?;
     // The matched prefix must reach the anchored far seed; only then is the
     // remainder a tail past it.
     if point_distance(*last_matched, far_uv) > RETRACE_TAIL_SPAN {
