@@ -1,6 +1,6 @@
 # WORK PACKET RIMBEAD-1 — three unpaired cells stop skin + rim bead at R3
 
-Status: **READY** (2026-11-05). Owner: "Fix the headrest caps and rim-bead slivers".
+Status: **REWORK** (Review 1 at the end; was READY 2026-11-05). Owner: "Fix the headrest caps and rim-bead slivers".
 
 Measured (GM-2B dump, `f1/grown/rim_bead_skin`):
 - R3 stops: `ClassificationParity (Inconclusive)`,
@@ -124,3 +124,53 @@ afterwards, on the row and on the cut.
 - Tests pass, and the monocoque cut's counts hold.
 - The row's first refusing stage is recorded.
 - The registry is regenerated; RESULT.json written; ≤ 2 h.
+
+## Review 1 (orchestrator, 2026-11-06, work commit 2e2075c3)
+
+The diagnosis is good: Stage 0 explains all three edges, and the row now reaches R4
+with `unpaired_cells 0`. **The fix is not accepted yet, for one reason: its predicate
+does not check what its name claims.**
+
+`retraces_an_anchored_arc` returns true for **any** unmatched arc whose start seed is
+an anchor on the same face pair. It never looks at the arc's points. So a real second
+branch leaving that seed, in a different direction, ending at an unmatched exit, would
+be dropped silently, and the intersection would lose a curve. An unmatched exit is a
+residual the cover exists to report. Exact seed identity proves the two arcs share an
+endpoint, not that they are the same curve.
+
+Change these and nothing else:
+
+1. **Check the retrace.** Drop the arc only if its points really lie along the anchored
+   arc on the same face pair, in both faces' uv:
+   - Measure first and record in `rimbead1.json`: for arc 53 against arc 54, each
+     point's distance to arc 54's polyline, split into points inside the chart and
+     points past the far seed or outside the chart.
+   - Set the bound from that measurement and the arc's march step, with a `// H-3`
+     comment saying why. Grade it honestly: this is a float-decided decision.
+   - Only the tail past the anchored arc's far seed may deviate, and only by a bounded
+     length, also measured. An arc that fails the check stays in, and the row refuses
+     as it did.
+2. **Make the drop visible.** One `witness::event_by` per dropped arc
+   (`// @witness(cover.retrace_dropped)`), plus a `witness::margin` of the largest
+   measured distance. Report the counts for the rim-bead row and the monocoque cut.
+3. **State what happens to the residual.** `trace.report.unmatched_items`
+   (`float_cover.rs`, about :2715) still lists arc 53's unmatched exit. Say in
+   RESULT.json whether the dropped arc's residual is still reported, and why the cover
+   passes. A residual must not vanish without a recorded reason. Read the code; do not
+   infer it from the row passing.
+4. **Failure-path tests** in `rimbead1_sliver.rs`, on the predicate directly:
+   - an unmatched arc from an anchored seed that **leaves in another direction** is
+     kept;
+   - the same arc on a **different face pair** is kept;
+   - a real retrace with a short overshoot is dropped.
+   The first test must fail against 2e2075c3's predicate. Confirm that and record it.
+5. **Root cause, report only.** Arc 53 is a return trace from seed 86 that missed seed
+   84 by 2.8e-8 in uv and marched on. Say where its seed match was decided and what
+   tolerance missed it. Don't change it here: a follow-up packet decides between that
+   and this filter.
+
+Also record in RESULT.json whether Stage 0's table came before the fix. The packet asked
+for that order, and the table's file time is later than the module's.
+
+Re-run the row, its monocoque count check, and the repscan registry steps. Budget for
+this review: ≤ 1 h.
