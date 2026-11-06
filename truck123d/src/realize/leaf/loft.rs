@@ -2185,9 +2185,9 @@ mod tests {
             cover.excluded().len()
         );
         assert_eq!(carrier_refused, 0, "no carrier-refused cover cell remains");
-        assert_eq!(trace_crossed, 176);
+        assert_eq!(trace_crossed, 177); // HEADREST-1: owner-approved, see crossed_face_count below
         assert_eq!(cover.singular().len(), 0);
-        assert_eq!(cover.regular().len(), 3832);
+        assert_eq!(cover.regular().len(), 3831); // HEADREST-1: face 1072 moved to the crossed class
         assert_eq!(cover.excluded().len(), 176);
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
 
@@ -2277,8 +2277,8 @@ mod tests {
 
         assert_eq!(
             first.crossed_face_count(),
-            176,
-            "the RZ-47 trace-crossed witness class reads 176 faces"
+            177, // HEADREST-1: cap charts widen a box; pairs with face 1072 are float-decided, no arc
+            "the RZ-47 trace-crossed witness class reads 177 faces"
         );
         assert!(
             first.n_seg_certified_total() > 0,

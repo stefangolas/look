@@ -46,16 +46,19 @@ const MIXED: &[&str] = &[
 
 /// The four already-building all-spline bodies (and the two mono controls) pin
 /// their pre-fix witnesses: the fix must not change a built leaf.
+/// Re-pinned for HEADREST-1 (owner-approved 2026-11-06): its cap charts change every
+/// capped leaf's witness on purpose. On the monocoque, all 4,008 faces kept the same
+/// fragments, areas and labels (loop/geomap/f1__grown__headrest_shoulder_skin/headrest1.json).
 const CONTROLS: &[(&str, u64)] = &[
-    ("mono_downstream/blister", 13963800238711418171),
-    ("mono_downstream/rim_bead", 10242332906858465944),
-    ("mono_downstream/headrest_shoulder", 14207832749385733946),
+    ("mono_downstream/blister", 4243447917997298067),
+    ("mono_downstream/rim_bead", 10888751710439556528),
+    ("mono_downstream/headrest_shoulder", 9276906015093118571),
     (
         "mono_downstream/headrest_shoulder_mirror",
-        6721048959371211152,
+        13569331861109336509,
     ),
-    ("mono_skin", 9728307281059754015),
-    ("mono_cavity", 12015043499025616339),
+    ("mono_skin", 864921054138745566),
+    ("mono_cavity", 1110295807538917684),
 ];
 
 fn fixture_path(relative: &str) -> PathBuf {
