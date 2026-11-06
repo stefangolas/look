@@ -46,7 +46,7 @@ fn line_knots() -> Vec<f64> {
 /// The clamped single-span knot vector of a degree-`degree` Bezier.
 fn bezier_knots(degree: usize) -> Vec<f64> {
     let mut knots = vec![0.0; degree + 1]; // H-3: unit parameter interval
-    knots.extend(std::iter::repeat(1.0).take(degree + 1)); // H-3: unit parameter interval
+    knots.extend(std::iter::repeat_n(1.0, degree + 1)); // H-3: unit parameter interval
     knots
 }
 
