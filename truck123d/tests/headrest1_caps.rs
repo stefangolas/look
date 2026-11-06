@@ -21,15 +21,15 @@
 
 use std::path::PathBuf;
 
+use truck_epistemics::realize::{Cause, CauseInfo};
+use truck_shapeops::boolean::cap_chart::triangle_chart;
+use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
+use truck_shapeops::boolean::nary::{LeafSolid, RationalNet, nary_contact, upgrade_contacts};
+use truck_shapeops::boolean::nsplit::nary_split;
 use truck123d::realize::realize_tree;
 use truck123d::test_internals::bd_bridge::{BooleanNode, TreeNode};
 use truck123d::test_internals::csg;
 use truck123d::test_internals::leaf::{build_leaf, seam_analytic_box_leaf};
-use truck_epistemics::realize::{Cause, CauseInfo};
-use truck_shapeops::boolean::cap_chart::triangle_chart;
-use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
-use truck_shapeops::boolean::nary::{nary_contact, upgrade_contacts, LeafSolid, RationalNet};
-use truck_shapeops::boolean::nsplit::nary_split;
 
 const ROW: &str = "f1/grown/headrest_shoulder_skin";
 const MIRROR: &str = "f1/grown/headrest_shoulder_mirror_skin";
