@@ -29,7 +29,7 @@ LOG = ROOT / "loop" / "verify_queue.log"
 DISK_FLOOR_GB = 15
 SCRATCH_PREFIXES = ("truck123d_", "ttc_harness_", "pb_parity")
 SCRATCH_AGE_SECONDS = 2 * 3600
-VERDICTS = {0: "ACCEPTED", 1: "REJECTED or harness stop", 2: "BLOCKED"}
+VERDICTS = {0: "ACCEPTED", 1: "REJECTED or harness stop", 2: "BLOCKED", 3: "PARTIAL (--only)"}
 
 
 def log(message: str) -> None:

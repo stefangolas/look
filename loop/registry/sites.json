@@ -214,6 +214,7 @@
   "R2-e|vendor/truck/truck-shapeops/src/boolean/arrangement.rs|evaluate_seed|first_wins|": 1,
   "R2-e|vendor/truck/truck-shapeops/src/boolean/cert_check.rs|canonical_cycle|first_wins|": 1,
   "R2-e|vendor/truck/truck-shapeops/src/boolean/float_cover.rs|cell_vertex_key|first_wins|": 1,
+  "R2-e|vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs|seeded_anchors|first_wins|": 1,
   "R2-g|truck123d/src/atlas/characteristic.rs|first_order_recurse|reasonless_allow|": 1,
   "R2-g|truck123d/src/atlas/characteristic.rs|fold_route_attempt|reasonless_allow|": 1,
   "R2-g|truck123d/src/atlas/characteristic.rs|seed_pair_cleared|reasonless_allow|": 1,
@@ -486,6 +487,8 @@
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/nclassify.rs|newell|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/nclassify.rs|point_in_loop|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/nsplit.rs|check_r3_identities|let_else_loss|": 1,
+  "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs|match_points|let_else_loss|": 1,
+  "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs|retrace_drop|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/trace_census.rs|chain_pairing|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/trace_census.rs|refine_boundary_endpoint|let_else_loss|": 2,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/trace_census.rs|restricted_root|let_else_loss|": 2

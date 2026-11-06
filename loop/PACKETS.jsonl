@@ -791,5 +791,6 @@
 {"id": "HEADREST-1", "kind": "geometry", "title": "the loft end-cap triangles stop skin + headrest at R3", "crates": ["truck-shapeops", "truck123d"], "needs": [], "status": "READY"}
 {"id": "REC-2", "kind": "measurement", "title": "re-record and re-probe the rows on production's route", "crates": ["truck123d"], "needs": [], "status": "READY"}
 {"id": "PERF-0", "kind": "measurement", "title": "release timing and hot-path profile with V6 off", "crates": ["truck123d"], "needs": [], "status": "READY"}
-{"id": "RIMBEAD-1", "kind": "geometry", "title": "three unpaired cells stop skin + rim bead at R3", "crates": ["truck-shapeops", "truck123d"], "needs": [], "status": "READY"}
+{"id": "RIMBEAD-1", "kind": "geometry", "title": "three unpaired cells stop skin + rim bead at R3", "crates": ["truck-shapeops", "truck123d"], "needs": [], "status": "DONE"}
 {"id": "V6OPT-1", "kind": "mechanical", "title": "the V6 volume check becomes opt-in", "crates": ["truck123d"], "needs": [], "status": "DONE"}
+{"id": "RENDER-1", "kind": "measurement", "title": "first faceted render of the monocoque cut", "crates": ["truck123d"], "needs": [], "status": "DONE"}

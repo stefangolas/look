@@ -2049,9 +2049,19 @@ fn trace_face_arcs(
         &mut corner_cache,
         conformity,
     );
+    let anchors = super::sliver_cell::seeded_anchors(&trace.arcs);
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
     for (ordinal, arc) in trace.arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
+            continue;
+        }
+        if let Some(drop) = super::sliver_cell::retrace_drop(arc, &trace.arcs, &anchors) {
+            super::witness::event_by("cover", "retrace_dropped", 1); // @witness(cover.retrace_dropped)
+            super::witness::margin(
+                "cover.retrace_dropped",
+                drop.largest_distance,
+                super::sliver_cell::RETRACE_UV_BOUND,
+            );
             continue;
         }
         let left_key = arc.pair.0;

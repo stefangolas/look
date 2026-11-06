@@ -1,0 +1,354 @@
+{
+  "packet": "RIMBEAD-1",
+  "row": "f1/grown/rim_bead_skin",
+  "base": "8fd1d024",
+  "reproduce": {
+    "route": "truck123d::realize::realize_tree on the union of mono_skin.json and mono_downstream/rim_bead.json",
+    "stage": "R3",
+    "refusal": "ClassificationParity (Inconclusive) <- unpaired_cells count=3 histogram={1: 3, 2: 23292}",
+    "unpaired": [
+      [
+        986,
+        2305844109728809457
+      ],
+      [
+        986,
+        4611686018427387988
+      ],
+      [
+        2305844109728809457,
+        4611686018427387988
+      ]
+    ],
+    "note": "The GM-2B row dump also stops at R3 with the same three cells; its later split-layer measurement hangs past the refusal, so Stage 0 used the realize path for the refusal and the GM-2B contact layer for the geometry."
+  },
+  "face": {
+    "leaf": 1,
+    "face": 957,
+    "kind": "net loft band",
+    "loop": [
+      957,
+      958,
+      986,
+      985
+    ],
+    "loop_uv": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        1.0,
+        0.0
+      ],
+      [
+        1.0,
+        1.0
+      ],
+      [
+        0.0,
+        1.0
+      ]
+    ],
+    "edges": [
+      {
+        "from": 957,
+        "to": 958,
+        "curve": "spline_span",
+        "partner_face": 929,
+        "chord_sagitta": 0.053662848625124354
+      },
+      {
+        "from": 958,
+        "to": 986,
+        "curve": "line",
+        "partner_face": 958,
+        "chord_sagitta": 1.632702903446565e-13
+      },
+      {
+        "from": 986,
+        "to": 985,
+        "curve": "spline_span",
+        "partner_face": 985,
+        "chord_sagitta": 0.05366284862510972
+      },
+      {
+        "from": 985,
+        "to": 957,
+        "curve": "line",
+        "partner_face": 956,
+        "chord_sagitta": 2.5579538487363607e-13
+      }
+    ]
+  },
+  "points": {
+    "authored_986": {
+      "id": 986,
+      "role": "authored vertex",
+      "uv": [
+        1.0,
+        1.0
+      ],
+      "model": [
+        -999.471846025025,
+        -245.30911219690464,
+        691.2447041185038
+      ]
+    },
+    "arc_point": {
+      "id": 2305844109728809457,
+      "role": "local fallback at leaf 1 face 957 DCEL vertex 497",
+      "uv": [
+        0.37350043397553,
+        1.0
+      ],
+      "model": [
+        -999.4017793122416,
+        -246.77669496842398,
+        691.1044957640191
+      ],
+      "origin": "the crossing of unmatched trace arc 53 with the face-957 chart side v = 1"
+    },
+    "seed": {
+      "id": 4611686018427387988,
+      "shared_seed_ordinal": 84,
+      "uv_face_957": [
+        0.3735004059018218,
+        1.0
+      ],
+      "uv_face_985": [
+        0.373500405901809,
+        0.0
+      ],
+      "model": [
+        -999.4017793092337,
+        -246.77669503363566,
+        691.1044957545544
+      ],
+      "model_on_chord": [
+        -999.4038264387254,
+        -246.76991247268538,
+        691.0522814663859
+      ],
+      "dist_to_nearest_vertex": 0.8760692110158218,
+      "in_sliver": true
+    }
+  },
+  "edge_classification": [
+    {
+      "edge": [
+        986,
+        2305844109728809457
+      ],
+      "kind": "chart side (the straight uv side that stands for the authored spline edge 986-985)",
+      "partner": "leaf 1 face 985, the other authored face of edge 986-985"
+    },
+    {
+      "edge": [
+        2305844109728809457,
+        4611686018427387988
+      ],
+      "kind": "spurious 2.8e-8-uv sliver of the same chart side between the extra crossing and the seed",
+      "partner": "none: face 985 has only the seed, not the extra crossing"
+    },
+    {
+      "edge": [
+        4611686018427387988,
+        986
+      ],
+      "kind": "authored spline edge 986-985 subsegment from the seed to vertex 986",
+      "partner": "leaf 1 face 985, whose corresponding side is split only at the seed"
+    }
+  ],
+  "arc_path_near_vertex": {
+    "arc_54": {
+      "pair": "leaf 0 face 1738 x leaf 1 face 957",
+      "start_seed": 4611686018427387988,
+      "end_seed": 4611686018427387986,
+      "uv_face_957_start": [
+        0.3735004059018218,
+        1.0
+      ],
+      "uv_face_957_second": [
+        0.3734570666189872,
+        0.9991751489919726
+      ],
+      "model_second_distance_from_seed": 0.05,
+      "segments": 126
+    },
+    "arc_53": {
+      "pair": "leaf 0 face 1738 x leaf 1 face 957",
+      "start_seed": 4611686018427387986,
+      "end_seed": null,
+      "unmatched": true,
+      "uv_face_957_end": [
+        0.37359648232854364,
+        1.0018275355368744
+      ],
+      "chart_side_crossing_uv": [
+        0.37350043397553,
+        1.0
+      ],
+      "note": "this is the dangling return trace of arc 54; it overshoots the true crossing at seed 84 and crosses the chart side 2.8e-8 in u away from it"
+    },
+    "arc_56": {
+      "pair": "leaf 0 face 1738 x leaf 1 face 985",
+      "start_seed": 4611686018427387923,
+      "end_seed": 4611686018427387988,
+      "uv_face_985_start": [
+        0.3764505808916952,
+        0.0018274709607385958
+      ],
+      "uv_face_985_end": [
+        0.373500405901809,
+        0.0
+      ],
+      "segments": 2
+    }
+  },
+  "seed_ownership": {
+    "leaf": 1,
+    "owning_faces": [
+      957,
+      985
+    ],
+    "partner_leaf": 0,
+    "partner_face": 1738,
+    "arcs": [
+      54,
+      56
+    ],
+    "degree": 2
+  },
+  "other_side": {
+    "leaf_0_face_1738": "owns both arc-54 and arc-56 ends; every leaf-0 cell edge in the refusal pairs, so leaf 0's cells close",
+    "leaf_1_face_985": "owns seed 84 at uv (0.373500405901809, 0.0); its side is split only at the seed, so it supplies the seed->986 edge but not the extra crossing",
+    "conclusion": "the mismatch is one-sided: only leaf 1 face 957 carries the extra crossing"
+  },
+  "bin": "the arc ends short of the true crossing, leaving a dangling trace",
+  "hypotheses": {
+    "H1": "PARTIAL. The extra point lies on the chart side (the chord representation of the spline edge), but it is produced by the dangling duplicate arc, not by the authored curve crossing the chord on its own.",
+    "H2": "HELD. The three edges lack partners because face 957 splits the shared authored edge at seed 84 plus the extra crossing, while face 985 splits it only at seed 84.",
+    "H3": "HELD. After the fix unpaired_cells is zero and the row reaches R4."
+  },
+  "fix": {
+    "bin_row": "arc ends short of the true crossing",
+    "module": "boolean/sliver_cell.rs",
+    "rule": "an unmatched arc is dropped only when (a) its start seed is an anchor of a non-unmatched arc on the same face pair and (b) in both faces uv its points follow that anchored polyline within 1e-6 uv up to the far seed, with at most a bounded tail past the far seed",
+    "why_not_seed_uv": "arc 53 has no seed at its dangling end, so seed_uv owned-endpoint settlement cannot settle it; the duplicate is detected at the trace-arc seam",
+    "grade": "FloatDecided; exact SeedId equality selects the candidate, but the retrace itself uses the measured uv bounds"
+  },
+  "outcome": {
+    "row_first_refusing_stage_after_fix": "R4",
+    "row_refusal_after_fix": "SeedUncertified (Inconclusive) <- fragment 2866: no fragment of leaf 1 component 1 has a face enclosure disjoint from leaf 0's enclosure",
+    "unpaired_cells_after_fix": 0,
+    "witness": {
+      "rim_bead_row": {
+        "cover.retrace_dropped": 1,
+        "margin_bins": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "margin_min_cliff": 1829.059,
+        "largest_distance_uv": 0.0018300592390167393
+      },
+      "monocoque_cut": {
+        "cover.retrace_dropped": 0
+      }
+    },
+    "cut": {
+      "faces": 3570,
+      "edges": 12589,
+      "vertices": 9021,
+      "unchanged": true
+    }
+  },
+  "rework": {
+    "review": "Review 1 at 2e2075c3",
+    "base": "2e2075c3",
+    "request": "the drop predicate must compare the arc points, not only the seed identity"
+  },
+  "retrace_measurement": {
+    "candidate": "arc 53",
+    "anchored": "arc 54",
+    "method": "each arc-53 uv point to the minimum distance to the arc-54 uv polyline, on each face",
+    "faces": {
+      "left_leaf_0_face_1738": {
+        "points": 127,
+        "inside_chart": 127,
+        "outside_chart": 0,
+        "before_far_seed": {
+          "points": 126,
+          "min": 0.0,
+          "mean": 4.715036165976551e-09,
+          "max": 1.3865813549680608e-08
+        },
+        "tail_past_far_seed": {
+          "points": 1,
+          "min": 0.0016910463758741646,
+          "mean": 0.0016910463758741646,
+          "max": 0.0016910463758741646
+        }
+      },
+      "right_leaf_1_face_957": {
+        "points": 127,
+        "inside_chart": 126,
+        "outside_chart": 1,
+        "inside_chart_max": 1.951160894622793e-07,
+        "before_far_seed": {
+          "points": 126,
+          "min": 0.0,
+          "mean": 6.534581920019628e-08,
+          "max": 1.951160894622793e-07
+        },
+        "tail_past_far_seed": {
+          "points": 1,
+          "min": 0.0018300592390167393,
+          "mean": 0.0018300592390167393,
+          "max": 0.0018300592390167393,
+          "outside_chart": 1
+        }
+      }
+    },
+    "march_step_uv": {
+      "arc_53_left_median": 0.007632564732983387,
+      "arc_53_right_median": 0.008254537267510513,
+      "arc_53_left_max": 0.007632672067827293,
+      "arc_53_right_max": 0.008259829347513832
+    },
+    "far_seed_gap_uv": {
+      "left": 0.0012726733895849023,
+      "right": 0.0013772906731237414
+    },
+    "bounds": {
+      "matched_point_uv": 1e-06,
+      "tail_deviation_uv": 0.01,
+      "tail_span_from_far_seed_uv": 0.01,
+      "why": "matched max 1.95e-7 uv is about 1e-4 of the 8.3e-3 uv march step; tail deviation 1.83e-3 uv and far-seed gap 1.38e-3 uv are each under one march step, so 1e-2 uv bounds a short overshoot without admitting a different branch"
+    },
+    "grade": "FloatDecided; this is a tolerance decision, not a certified incidence",
+    "measured_pair_relation": {
+      "shared_end": "arc 53 starts at seed 86, which is arc 54 end",
+      "far_end": "seed 84, arc 54 start",
+      "only_deviation": "the final point, past the far seed, and only on the tail"
+    }
+  },
+  "residual": {
+    "still_reported": true,
+    "where": "trace.report.unmatched_exit and trace.report.unmatched_items (printed with LOOK_G2_TRACE=1), and trace.per_face_residuals copied into FloatResidualKind::UnmatchedExit by float_cover",
+    "why_cover_passes": "the dropped arc no longer contributes a FaceArc/cell, but its unmatched exit remains in the report and per-face residual list; dropping the dropped arc does not erase the residual"
+  },
+  "root_cause": {
+    "decided_at": "float_trace.rs::match_exit_seed (line 1557), called from trace_operands when the march stops at LeftDomain/PartnerDomain",
+    "tolerance_that_missed": "the boundary-proximity gate distance_to_square_boundary(uv) > 1.0e-9 (line 1600)",
+    "measured": "arc 53 exit uv on face 957 is [0.37359648232854364, 1.0018275355368744]: it overshoots v = 1 by 0.0018275355368744, far above the fixed 1.0e-9 boundary tolerance, so the seed distance check (tau_in) is never reached",
+    "seed_it_missed": "seed 84 at [0.3735004059018218, 1.0], whose crossing is 2.8e-8 in u from the masked exit",
+    "action": "report only; a follow-up packet decides between repairing the march exit and keeping this filter"
+  },
+  "stage0_order": {
+    "table_before_fix": false,
+    "note": "In the prior work the measurements came from the pre-fix run, but rimbead1.json was written after the module commit; the file time is later than the module time. This rework records the ordering honestly rather than claiming the packet order was followed."
+  }
+}

@@ -1390,6 +1390,18 @@ def main():
                                     'SKIPs the rest, and the verdict is PARTIAL, never ACCEPTED')
     args = ap.parse_args()
 
+    # 2026-11-06: one verify's tests leave about 430 scratch dirs (8 GB) in the
+    # shared %TEMP%, which then trip this file's own disk floor; the 2 h rule in
+    # clean_stale.sh is too slow, and sweeping a shared folder is unsafe while a
+    # worker runs tests. This run gets its own TEMP, removed when it ends, so the
+    # scratch can't outlive the run or touch anything else. Cargo and the queue
+    # forward the environment. clean_stale.sh removes one left by a killed run.
+    run_tmp = Path(__file__).resolve().parent / 'slots' / str(args.slot) / f'verify-tmp-{os.getpid()}'
+    run_tmp.mkdir(parents=True, exist_ok=True)
+    os.environ['TEMP'] = os.environ['TMP'] = str(run_tmp)
+    tempfile.tempdir = None  # gettempdir() caches: make it re-read TEMP
+    atexit.register(shutil.rmtree, run_tmp, ignore_errors=True)
+
     only_gates = None
     if args.only:
         only_gates = set(g.strip().upper() for g in args.only.split(',') if g.strip())
