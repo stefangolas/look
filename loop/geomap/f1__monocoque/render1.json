@@ -19,11 +19,73 @@
   "grade": "FloatDecided; faceted from the assembled cell loops, no surface refinement",
   "outcome": "constructed",
   "packet": "RENDER-1",
-  "realize_seconds": 324.8532064,
+  "realize_seconds": 194.5860444,
   "row": "f1__monocoque",
   "schema": "render1/1",
+  "stage_trace": [
+    {
+      "outcome": "ok",
+      "stage": "R0-normalize",
+      "wall_ms": 3.1932
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 17.6745
+    },
+    {
+      "outcome": "ok",
+      "stage": "R1-leaf",
+      "wall_ms": 5.7588
+    },
+    {
+      "outcome": "ok",
+      "stage": "R2-contact",
+      "wall_ms": 9216.4562
+    },
+    {
+      "outcome": "ok",
+      "stage": "R3-split",
+      "wall_ms": 10702.5183
+    },
+    {
+      "outcome": "ok",
+      "stage": "R4-classify",
+      "wall_ms": 40.2251
+    },
+    {
+      "outcome": "ok",
+      "stage": "R5-select",
+      "wall_ms": 0.1981
+    },
+    {
+      "outcome": "ok",
+      "stage": "R6-assemble",
+      "wall_ms": 8552.5465
+    },
+    {
+      "outcome": "ok",
+      "stage": "R7-observe",
+      "wall_ms": 0.9079
+    },
+    {
+      "outcome": "ok",
+      "stage": "R8-tessellate",
+      "wall_ms": 0.0351
+    }
+  ],
   "triangles": 18038,
   "units": "model",
   "vertices": 9021,
-  "wall_seconds": 324.8751956
+  "volume": {
+    "note": "both meshes are faceted, so compare ours_vs_occ_stl first; occ_stl_vs_exact is the faceting error of a comparable mesh",
+    "occ_cut_exact": 608993432.6973633,
+    "occ_stl_faceted": 586731830.7908909,
+    "occ_stl_triangles": 5752,
+    "occ_stl_vs_exact_rel": -0.03655474872343186,
+    "ours_faceted": 607077601.6857116,
+    "ours_vs_occ_exact_rel": -0.003145897654702131,
+    "ours_vs_occ_stl_rel": 0.03467643960511808
+  },
+  "wall_seconds": 194.6159682
 }
