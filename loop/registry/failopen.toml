@@ -32,7 +32,7 @@ reason = "silent_loss"
 
 [[failopen]]
 file = "truck123d/src/realize/mod.rs"
-line = 509
+line = 508
 reason = "silent_loss"
 
 [[failopen]]

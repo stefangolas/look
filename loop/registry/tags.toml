@@ -18,6 +18,10 @@ item = "realize/mod.rs::v6_refuse()"
 rep = "@rep(entity=Other, form=v6_refuse, role=authoritative)"
 
 [[tag]]
+item = "realize/mod.rs::last_v6_report()"
+rep = "@rep(entity=Other, form=last_v6_report, role=authoritative)"
+
+[[tag]]
 item = "realize/mod.rs::realize_csg()"
 rep = "@rep(entity=Other, form=realize_csg, role=authoritative)"
 
