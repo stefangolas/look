@@ -5736,7 +5736,7 @@
       ]
     },
     {
-      "count": 98,
+      "count": 97,
       "rule": "R2-silent-loss",
       "sites": [
         {
@@ -6563,16 +6563,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs",
           "forms": [],
           "function": "retrace_drop",
-          "line": 76,
-          "mechanism": "let_else_loss",
-          "rule": "R2-silent-loss"
-        },
-        {
-          "entity": "V",
-          "file": "vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs",
-          "forms": [],
-          "function": "match_points",
-          "line": 134,
+          "line": 77,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
