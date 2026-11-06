@@ -525,6 +525,23 @@ def lint_packet(packet_path, known_ids):
                      "worker on defaults runs them unoptimized (TST-1: hours). Name "
                      "the profile in the house rules.")
 
+    # MEASUREMENT_ROUTE (2026-11-05): a packet that drives a row through the door
+    # must name the route. REC-1 said "the truck engine"; its script set
+    # LOOK_REALIZE=0, so 37 rows were recorded on the legacy path, not production's.
+    if 'door.py' in text and 'LOOK_REALIZE' not in text:
+        findings.add('FAIL', 'MEASUREMENT_ROUTE',
+                     "packet drives the door but never names LOOK_REALIZE: say "
+                     "which route is being measured, and record it in RESULT.json")
+
+    # TIMING_QUIET (2026-11-05): V6HOIST-1 asked for an idle machine and got a
+    # concurrent build, and nothing marked the number. A recorded timing carries
+    # loop/scripts/busy_check.py's line from before and after the run.
+    if (re.search(r"wall seconds|`#\[ignore = \"measurement tier\"\]`.*\btime\b|^- \*\*The number", text, re.M)
+            and 'busy_check' not in text):
+        findings.add('WARN', 'TIMING_QUIET',
+                     "packet records a timing but never names loop/scripts/busy_check.py; "
+                     "record its output before and after the run")
+
     # CALLERS_SECTION (ORCHESTRATOR.md "Writing a packet", rule of 2026-10-10):
     # a packet that writes source must name its link and production caller
     # (file:line), or say it is an island. Enforced mechanically 2026-11-02:
