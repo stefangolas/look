@@ -10,8 +10,7 @@
 //! leaf's bit. Each connected component is seeded once from a certified
 //! enclosure test (a fragment whose own face enclosure is disjoint from the
 //! other leaf's enclosure lies outside it), and the labels propagate along the
-//! graph. A component with no such fragment refuses typed (`SeedUncertified`);
-//! there is no point-evaluation or fan fallback near a curved cut.
+//! graph. A component with no such fragment takes the graded three-axis point seed (FloatDecided) and only refuses when that cannot agree.
 //!
 //! The classification obeys T3's invariants, checked during propagation:
 //!
@@ -34,8 +33,9 @@ use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
 
 use super::boolfn::Signature;
 use super::nary::{
-    eval_fragment_face, CellSegmentSource, FragmentGeometry, Fragments, LeafBoundary, LeafSolid,
+    CellSegmentSource, FragmentGeometry, Fragments, LeafBoundary, LeafSolid, eval_fragment_face,
 };
+use super::seed_float::{self, boundary_extent};
 use super::select::{FragmentSignature, Signatures};
 
 /// One point in the part-local frame.
@@ -112,8 +112,8 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     }
 
     let components = fragment_components(&owners, &adjacency, leaf_count);
-    let mut seeds: Vec<(usize, usize)> = Vec::new();
-    for (component_index, component) in components.iter().enumerate() {
+    let mut seeds: Vec<(usize, usize, bool, bool)> = Vec::new();
+    for (component_no, component) in components.iter().enumerate() {
         let Some(&first) = component.first() else {
             continue;
         };
@@ -142,29 +142,36 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
                     break;
                 }
             }
-            let Some(fragment) = chosen else {
+            let Some((fragment, inside, certified)) = seed_float::choose_seed(
+                chosen,
+                component,
+                fragments,
+                &leaves[other],
+                owner,
+                component_no,
+            ) else {
                 return Err(seed_uncertified(
                     first,
                     &format!(
-                        "no fragment of leaf {owner} component {component_index} has a face enclosure disjoint from leaf {other}'s enclosure"
+                        "no seed of leaf {owner} component {component_no} classifies against leaf {other}"
                     ),
                 ));
             };
             if let Some(bit) = labels[fragment].get_mut(other) {
-                if *bit == Some(true) {
+                if bit.is_some_and(|existing| existing != inside) {
                     return Err(parity(
                         fragment,
                         fragment,
-                        "a certified seed contradicts another certified seed",
+                        "a seed contradicts another seed",
                     ));
                 }
-                *bit = Some(false);
+                *bit = Some(inside);
             }
-            seeds.push((fragment, other));
+            seeds.push((fragment, other, inside, certified));
         }
     }
 
-    let mut queue: VecDeque<usize> = seeds.iter().map(|&(fragment, _)| fragment).collect();
+    let mut queue: VecDeque<usize> = seeds.iter().map(|&(fragment, _, _, _)| fragment).collect();
     while let Some(fragment) = queue.pop_front() {
         let source = labels[fragment].clone();
         let owner = owners[fragment];
@@ -213,13 +220,13 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     }
 
     let mut cross_checks = 0usize;
-    for &(fragment, other) in &seeds {
+    for &(fragment, other, expected, _) in &seeds {
         cross_checks += 1;
-        if labels[fragment].get(other).copied().flatten() != Some(false) {
+        if labels[fragment].get(other).copied().flatten() != Some(expected) {
             return Err(parity(
                 fragment,
                 fragment,
-                "propagated bit disagrees with a certified seed",
+                "propagated bit disagrees with a seed",
             ));
         }
     }
@@ -243,9 +250,10 @@ pub fn nary_classify(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Sign
     }
 
     eprintln!(
-        "G-3A R4: leaves={leaf_count} components={} seeds_certified={} seeds_float=0 authored_edges={authored_edges} trace_edges={trace_edges} unpaired_cells={unpaired_cells} conflicts=0 cross_checks={cross_checks}",
+        "G-3A R4: leaves={leaf_count} components={} seeds_certified={} seeds_float={} authored_edges={authored_edges} trace_edges={trace_edges} unpaired_cells={unpaired_cells} conflicts=0 cross_checks={cross_checks}",
         components.len(),
-        seeds.len()
+        seeds.iter().filter(|seed| seed.3).count(),
+        seeds.iter().filter(|seed| !seed.3).count()
     );
     Ok(Signatures::new(sides))
 }
@@ -475,31 +483,6 @@ fn leaf_membership(point: Point, leaf: &LeafSolid) -> Option<bool> {
         return None;
     }
     Some(ray_parity(point, boundary))
-}
-
-/// The closed authored leaf's extent scale (its bbox diagonal, at least one).
-fn boundary_extent(boundary: &LeafBoundary) -> f64 {
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for vertex in boundary.vertices() {
-        for (axis, coordinate) in vertex.iter().enumerate() {
-            if let (Some(low), Some(high)) = (lo.get_mut(axis), hi.get_mut(axis)) {
-                *low = low.min(*coordinate);
-                *high = high.max(*coordinate);
-            }
-        }
-    }
-    let mut squared = 0.0;
-    for axis in 0..3 {
-        let (Some(low), Some(high)) = (lo.get(axis), hi.get(axis)) else {
-            return 1.0;
-        };
-        let span = high - low;
-        if span.is_finite() {
-            squared += span * span;
-        }
-    }
-    squared.sqrt().max(1.0)
 }
 
 /// Whether `point` lies in the closed boundary surface within `band` (a

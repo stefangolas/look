@@ -786,7 +786,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "get",
-          "line": 136,
+          "line": 137,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -795,7 +795,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "index",
-          "line": 177,
+          "line": 178,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -804,7 +804,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "edges_section",
-          "line": 884,
+          "line": 885,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -813,7 +813,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "leaves_section",
-          "line": 1126,
+          "line": 1127,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -822,7 +822,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "arc_trim_min",
-          "line": 1307,
+          "line": 1308,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -831,7 +831,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "arc_trim_min",
-          "line": 1311,
+          "line": 1312,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -840,7 +840,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "r4_section",
-          "line": 1648,
+          "line": 1649,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -849,7 +849,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "arc_cells_on_face",
-          "line": 2288,
+          "line": 2289,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -858,7 +858,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "surface_of",
-          "line": 2755,
+          "line": 2762,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -867,7 +867,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "push_worst",
-          "line": 2873,
+          "line": 2880,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -876,7 +876,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "push_worst",
-          "line": 2874,
+          "line": 2881,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -885,7 +885,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "trim_model_segments",
-          "line": 3005,
+          "line": 3012,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -894,7 +894,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "trim_model_segments",
-          "line": 3006,
+          "line": 3013,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -903,7 +903,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "surface_ruling_axis",
-          "line": 3032,
+          "line": 3039,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -912,7 +912,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "surface_ruling_axis",
-          "line": 3033,
+          "line": 3040,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -921,7 +921,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "face_chart",
-          "line": 3738,
+          "line": 3745,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -930,7 +930,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "face_chart",
-          "line": 3739,
+          "line": 3746,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -939,7 +939,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "end_image",
-          "line": 4169,
+          "line": 4176,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -948,7 +948,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "end_image",
-          "line": 4171,
+          "line": 4178,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -957,7 +957,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_r4_graph",
-          "line": 4682,
+          "line": 4689,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -966,7 +966,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_faces_section",
-          "line": 4857,
+          "line": 4864,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -975,7 +975,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_faces_section",
-          "line": 4860,
+          "line": 4867,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -984,7 +984,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_shared_edges_section",
-          "line": 5101,
+          "line": 5108,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -993,7 +993,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_face_interior_point",
-          "line": 5380,
+          "line": 5387,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1002,7 +1002,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_face_interior_point",
-          "line": 5381,
+          "line": 5388,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1011,7 +1011,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_seeds_section",
-          "line": 5586,
+          "line": 5593,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1020,7 +1020,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_seeds_section",
-          "line": 5697,
+          "line": 5704,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1029,7 +1029,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_seeds_section",
-          "line": 5698,
+          "line": 5705,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1038,7 +1038,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_arcs_section",
-          "line": 5766,
+          "line": 5773,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1047,7 +1047,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_arcs_section",
-          "line": 5795,
+          "line": 5802,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1056,7 +1056,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_arcs_section",
-          "line": 5799,
+          "line": 5806,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1065,7 +1065,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "face_inside",
-          "line": 6841,
+          "line": 6850,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1074,7 +1074,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "adjacent_partner_face",
-          "line": 6851,
+          "line": 6860,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1083,7 +1083,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "adjacent_partner_face",
-          "line": 6852,
+          "line": 6861,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1092,7 +1092,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l5_section",
-          "line": 7178,
+          "line": 7102,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1101,7 +1101,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l5_section",
-          "line": 7262,
+          "line": 7186,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1110,7 +1110,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l5_section",
-          "line": 7263,
+          "line": 7187,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1209,7 +1209,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
           "forms": [],
           "function": "fragment_graph",
-          "line": 308,
+          "line": 316,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1218,7 +1218,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
           "forms": [],
           "function": "adjacency_pairs_with_key",
-          "line": 1096,
+          "line": 1079,
           "mechanism": "bits_key_lookup",
           "rule": "R2-a-proxy"
         },
@@ -1632,7 +1632,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "nearest_side_uv",
-          "line": 3768,
+          "line": 3775,
           "mechanism": "nearest_search",
           "rule": "R2-b-proxy"
         },
@@ -1641,7 +1641,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "nearest_side_model",
-          "line": 3782,
+          "line": 3789,
           "mechanism": "nearest_search",
           "rule": "R2-b-proxy"
         },
@@ -1650,7 +1650,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "nearest_surface_side",
-          "line": 3805,
+          "line": 3812,
           "mechanism": "nearest_search",
           "rule": "R2-b-proxy"
         },
@@ -2550,7 +2550,7 @@
             "identity.as_u32"
           ],
           "function": "faces_section",
-          "line": 526,
+          "line": 527,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -2561,7 +2561,7 @@
             "identity.as_u32"
           ],
           "function": "face_orientation_agree",
-          "line": 985,
+          "line": 986,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -2572,7 +2572,7 @@
             "identity.as_u32"
           ],
           "function": "face_uv_corrected",
-          "line": 1043,
+          "line": 1044,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -2583,7 +2583,7 @@
             "identity.as_u32"
           ],
           "function": "surface_distance_within",
-          "line": 2404,
+          "line": 2405,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -2594,7 +2594,7 @@
             "identity.as_u32"
           ],
           "function": "exact_parity",
-          "line": 2548,
+          "line": 2549,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -2605,7 +2605,7 @@
             "identity.as_u32"
           ],
           "function": "edge_incidence",
-          "line": 3970,
+          "line": 3977,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -2616,7 +2616,7 @@
             "identity.as_u32"
           ],
           "function": "gm4_vertices_section",
-          "line": 5026,
+          "line": 5033,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -2627,7 +2627,7 @@
             "identity.as_u32"
           ],
           "function": "gm4_symmetry_section",
-          "line": 6128,
+          "line": 6135,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -3278,7 +3278,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
           "forms": [],
           "function": "propagate_with_parents",
-          "line": 1225,
+          "line": 1208,
           "mechanism": "reasonless_allow",
           "rule": "R2-g"
         },
@@ -4502,7 +4502,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
           "forms": [],
           "function": "propagate_with_parents",
-          "line": 1225,
+          "line": 1208,
           "mechanism": "reasonless_allow",
           "rule": "R2-g"
         },
@@ -4607,7 +4607,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
           "forms": [],
           "function": "<top>",
-          "line": 246,
+          "line": 253,
           "mechanism": "literal_verdict",
           "rule": "R2-literal-verdict"
         }
@@ -5486,7 +5486,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "face_uv_corrected",
-          "line": 1056,
+          "line": 1057,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5495,7 +5495,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "arc_cells_on_face",
-          "line": 2297,
+          "line": 2298,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5504,7 +5504,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "stats_value",
-          "line": 2853,
+          "line": 2860,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5513,7 +5513,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "push_worst",
-          "line": 2875,
+          "line": 2882,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5522,7 +5522,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "classify_chart_pairs",
-          "line": 3682,
+          "line": 3689,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5531,7 +5531,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l4_controls",
-          "line": 4490,
+          "line": 4497,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5540,7 +5540,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l4_controls",
-          "line": 4505,
+          "line": 4512,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5549,7 +5549,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l4_controls",
-          "line": 4520,
+          "line": 4527,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5558,7 +5558,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l4_controls",
-          "line": 4537,
+          "line": 4544,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5567,7 +5567,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_r4_graph",
-          "line": 4689,
+          "line": 4696,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5576,7 +5576,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_seed_face_measure",
-          "line": 5537,
+          "line": 5544,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5585,7 +5585,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_seeds_section",
-          "line": 5677,
+          "line": 5684,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5594,7 +5594,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_seeds_section",
-          "line": 5689,
+          "line": 5696,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -5736,7 +5736,7 @@
       ]
     },
     {
-      "count": 98,
+      "count": 96,
       "rule": "R2-silent-loss",
       "sites": [
         {
@@ -6239,7 +6239,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "arc_normal_min",
-          "line": 1279,
+          "line": 1280,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6248,7 +6248,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "coincidence_candidates",
-          "line": 1406,
+          "line": 1407,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6257,7 +6257,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "fragment_area",
-          "line": 1598,
+          "line": 1599,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6266,7 +6266,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "seed_inside_fragment",
-          "line": 2021,
+          "line": 2022,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6275,7 +6275,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "r6_section",
-          "line": 2137,
+          "line": 2138,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6284,7 +6284,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "arc_cells_on_face",
-          "line": 2267,
+          "line": 2268,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6293,7 +6293,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "arc_cells_on_face",
-          "line": 2270,
+          "line": 2271,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6302,7 +6302,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "cell_use_count",
-          "line": 2335,
+          "line": 2336,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6311,7 +6311,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "surface_distance_within",
-          "line": 2398,
+          "line": 2399,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6320,7 +6320,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "fan_distance_within",
-          "line": 2428,
+          "line": 2429,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6329,7 +6329,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "fan_distance_within",
-          "line": 2443,
+          "line": 2444,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6338,7 +6338,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "exact_parity",
-          "line": 2542,
+          "line": 2543,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6347,7 +6347,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "ray_surface_hits",
-          "line": 2585,
+          "line": 2586,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6356,7 +6356,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "ray_hits_face_fan",
-          "line": 2717,
+          "line": 2718,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6365,7 +6365,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "edge_incidence",
-          "line": 3958,
+          "line": 3965,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6374,7 +6374,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "edge_images_json",
-          "line": 3986,
+          "line": 3993,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6383,7 +6383,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l3_section_gm3b",
-          "line": 4365,
+          "line": 4372,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6392,7 +6392,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_faces_section",
-          "line": 4946,
+          "line": 4953,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6401,7 +6401,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_inflections",
-          "line": 5304,
+          "line": 5311,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6410,7 +6410,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_inflections",
-          "line": 5308,
+          "line": 5315,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6419,7 +6419,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_inflections",
-          "line": 5312,
+          "line": 5319,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6428,7 +6428,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_inflections",
-          "line": 5334,
+          "line": 5341,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6437,7 +6437,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_in_sliver",
-          "line": 5419,
+          "line": 5426,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6446,7 +6446,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "gm4_dcel_section",
-          "line": 5975,
+          "line": 5982,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6455,7 +6455,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "fragment_uv_area",
-          "line": 6516,
+          "line": 6523,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6464,7 +6464,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "fragment_uv_area",
-          "line": 6527,
+          "line": 6534,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6473,16 +6473,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "fragment_row",
-          "line": 6561,
-          "mechanism": "let_else_loss",
-          "rule": "R2-silent-loss"
-        },
-        {
-          "entity": "Other",
-          "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
-          "forms": [],
-          "function": "ray_membership_axis",
-          "line": 7036,
+          "line": 6568,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6491,7 +6482,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/geomap.rs",
           "forms": [],
           "function": "l5_section",
-          "line": 7222,
+          "line": 7146,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6536,7 +6527,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
           "forms": [],
           "function": "point_in_loop",
-          "line": 713,
+          "line": 696,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6545,7 +6536,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
           "forms": [],
           "function": "newell",
-          "line": 733,
+          "line": 716,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
@@ -6563,16 +6554,7 @@
           "file": "vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs",
           "forms": [],
           "function": "retrace_drop",
-          "line": 76,
-          "mechanism": "let_else_loss",
-          "rule": "R2-silent-loss"
-        },
-        {
-          "entity": "V",
-          "file": "vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs",
-          "forms": [],
-          "function": "match_points",
-          "line": 134,
+          "line": 77,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
