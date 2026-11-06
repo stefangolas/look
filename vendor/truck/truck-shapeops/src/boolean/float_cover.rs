@@ -2055,7 +2055,13 @@ fn trace_face_arcs(
         if arc.left_points.len() != arc.right_points.len() {
             continue;
         }
-        if super::sliver_cell::retraces_an_anchored_arc(arc, &anchors) {
+        if let Some(drop) = super::sliver_cell::retrace_drop(arc, &trace.arcs, &anchors) {
+            super::witness::event_by("cover", "retrace_dropped", 1); // @witness(cover.retrace_dropped)
+            super::witness::margin(
+                "cover.retrace_dropped",
+                drop.largest_distance,
+                super::sliver_cell::RETRACE_UV_BOUND,
+            );
             continue;
         }
         let left_key = arc.pair.0;

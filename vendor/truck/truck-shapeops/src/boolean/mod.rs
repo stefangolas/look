@@ -111,7 +111,7 @@ mod seed_uv;
 /// RZ-23: the R5-select stage implementation (replaced RZ-12's NotBuilt stub).
 pub mod select;
 /// RIMBEAD-1: duplicate dangling-trace detection at the arrangement seam.
-mod sliver_cell;
+pub mod sliver_cell;
 /// RZ-56: the trace-topology face census instrument (theory §17, first
 /// measurable slice). Additive and diagnostic: it reads R2's landed
 /// `Contacts` and emits per-crossed-face records plus a deterministic

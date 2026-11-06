@@ -115,3 +115,135 @@ fn an_open_cell_still_refuses_with_unpaired_cells() {
     let rendered = format!("{cause:?}");
     assert!(rendered.contains("unpaired_cells count="), "{rendered}");
 }
+
+use truck_shapeops::boolean::float_trace::{FaceKey, SeedId, TraceArc};
+use truck_shapeops::boolean::sliver_cell::{Anchors, retrace_drop, seeded_anchors};
+
+fn seed(root: usize) -> SeedId {
+    SeedId {
+        edge_leaf: 0,
+        edge_lo: root,
+        edge_hi: root + 1,
+        other_leaf: 1,
+        other_face: 2,
+        root,
+    }
+}
+
+fn trace_arc(
+    pair: (FaceKey, FaceKey),
+    start: Option<SeedId>,
+    end: Option<SeedId>,
+    unmatched: bool,
+    points: Vec<[f64; 2]>,
+) -> TraceArc {
+    TraceArc {
+        pair,
+        left_points: points.clone(),
+        right_points: points,
+        start,
+        end,
+        closed: false,
+        unmatched,
+        stop: "test",
+        eta: 0.0, // H-3: synthetic trace residual
+    }
+}
+
+/// The 2e2075c3 predicate: seed and face pair only, never the arc's points.
+fn seed_only_predicate(arc: &TraceArc, anchors: &Anchors) -> bool {
+    let Some(start) = arc.start else {
+        return false;
+    };
+    arc.unmatched && anchors.contains_key(&(arc.pair.0, arc.pair.1, start))
+}
+
+#[test]
+fn an_unmatched_branch_in_another_direction_is_kept() {
+    let pair = ((0, 1), (1, 2));
+    let shared = seed(0);
+    let other = seed(1);
+    let anchored = trace_arc(
+        pair,
+        Some(shared),
+        Some(other),
+        false,
+        vec![[0.0, 0.0], [0.5, 0.0], [1.0, 0.0]], // H-3: synthetic anchored arc
+    );
+    let branch = trace_arc(
+        pair,
+        Some(other),
+        None,
+        true,
+        vec![[1.0, 0.0], [1.0, 0.1], [1.0, 0.2]], // H-3: synthetic branch
+    );
+    let arcs = vec![anchored, branch];
+    let anchors = seeded_anchors(&arcs);
+    assert!(
+        seed_only_predicate(&arcs[1], &anchors),
+        "2e2075c3 would drop this branch on seed identity alone"
+    );
+    assert!(
+        retrace_drop(&arcs[1], &arcs, &anchors).is_none(),
+        "a branch leaving in another direction must be kept"
+    );
+}
+
+#[test]
+fn a_retrace_on_a_different_face_pair_is_kept() {
+    let pair = ((0, 1), (1, 2));
+    let other_pair = ((0, 1), (1, 3));
+    let shared = seed(0);
+    let other = seed(1);
+    let anchored = trace_arc(
+        pair,
+        Some(shared),
+        Some(other),
+        false,
+        vec![[0.0, 0.0], [0.5, 0.0], [1.0, 0.0]], // H-3: synthetic anchored arc
+    );
+    let retrace = trace_arc(
+        other_pair,
+        Some(other),
+        None,
+        true,
+        vec![[1.0, 0.0], [0.5, 0.0], [0.0, 0.0]], // H-3: synthetic retrace
+    );
+    let arcs = vec![anchored, retrace];
+    let anchors = seeded_anchors(&arcs);
+    assert!(
+        retrace_drop(&arcs[1], &arcs, &anchors).is_none(),
+        "the anchor is on another face pair"
+    );
+}
+
+#[test]
+fn a_real_retrace_with_a_short_overshoot_is_dropped() {
+    let pair = ((0, 1), (1, 2));
+    let shared = seed(0);
+    let other = seed(1);
+    let anchored = trace_arc(
+        pair,
+        Some(shared),
+        Some(other),
+        false,
+        vec![[0.0, 0.0], [0.5, 0.0], [1.0, 0.0]], // H-3: synthetic anchored arc
+    );
+    let retrace = trace_arc(
+        pair,
+        Some(other),
+        None,
+        true,
+        vec![
+            [1.0, 0.0],
+            [0.5, 0.0],
+            [0.0, 0.0],
+            [-0.001, 0.0], // H-3: synthetic short overshoot past the far seed
+        ],
+    );
+    let arcs = vec![anchored, retrace];
+    let anchors = seeded_anchors(&arcs);
+    let drop = retrace_drop(&arcs[1], &arcs, &anchors)
+        .expect("a true retrace with a short overshoot is dropped");
+    assert!(drop.largest_distance >= 0.001); // H-3: the measured overshoot
+}
