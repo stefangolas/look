@@ -3128,7 +3128,7 @@
           "file": "truck123d/src/realize/leaf/loft.rs",
           "forms": [],
           "function": "band_net",
-          "line": 388,
+          "line": 332,
           "mechanism": "unchecked_snap:loop_uv",
           "rule": "R2-f"
         },
@@ -3137,7 +3137,7 @@
           "file": "truck123d/src/realize/leaf/loft.rs",
           "forms": [],
           "function": "band_net",
-          "line": 414,
+          "line": 358,
           "mechanism": "unchecked_snap:loop_uv",
           "rule": "R2-f"
         },
@@ -4605,7 +4605,7 @@
       ]
     },
     {
-      "count": 127,
+      "count": 124,
       "rule": "R2-semantic-default",
       "sites": [
         {
@@ -4954,35 +4954,8 @@
           "entity": "Other",
           "file": "truck123d/src/realize/leaf/loft.rs",
           "forms": [],
-          "function": "segment_nets",
-          "line": 204,
-          "mechanism": "semantic_default",
-          "rule": "R2-semantic-default"
-        },
-        {
-          "entity": "Other",
-          "file": "truck123d/src/realize/leaf/loft.rs",
-          "forms": [],
-          "function": "segment_nets",
-          "line": 210,
-          "mechanism": "semantic_default",
-          "rule": "R2-semantic-default"
-        },
-        {
-          "entity": "Other",
-          "file": "truck123d/src/realize/leaf/loft.rs",
-          "forms": [],
-          "function": "segment_nets",
-          "line": 219,
-          "mechanism": "semantic_default",
-          "rule": "R2-semantic-default"
-        },
-        {
-          "entity": "Other",
-          "file": "truck123d/src/realize/leaf/loft.rs",
-          "forms": [],
           "function": "make_probes",
-          "line": 1029,
+          "line": 977,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },
@@ -4991,7 +4964,7 @@
           "file": "truck123d/src/realize/leaf/loft.rs",
           "forms": [],
           "function": "the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes",
-          "line": 2722,
+          "line": 2706,
           "mechanism": "semantic_default",
           "rule": "R2-semantic-default"
         },

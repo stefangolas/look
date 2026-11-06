@@ -271,6 +271,9 @@ path = "truck123d/src/realize/leaf/mod.rs"
 path = "truck123d/src/realize/leaf/loft.rs"
 
 [[tag_file]]
+path = "truck123d/src/realize/leaf/loft_nets.rs"
+
+[[tag_file]]
 path = "truck123d/src/realize/leaf/prism.rs"
 
 [[tag_file]]

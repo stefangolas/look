@@ -316,7 +316,7 @@ further dispatch on the line.
 
 | row | first unpassed stage | stage last moved | note |
 |---|---|---|---|
-| f1/monocoque | skin - cavity **constructs** (all of R0-R6; realize_tree Ok, 270 s, EC-1 merge 8cef5a65). Correctness open: 28.96% of fragment area disagrees with OCC (M3 bin C) -> CORR-1; residual tie 14/14 stored vs corrected seed uv | 2026-11-05 (EC-1: R4 -> constructed) | First production-row advance since G-3C2. The slit was one seed split into two DCEL vertices (uv gap 1.09e-12 > POINT_TOL 1e-12), proved causal by EC-0 (loop/audits/2026-11-04_slit_causal_report.md). Next for the row: render it (FloatDecided), CORR-1, re-census the 4 grown bodies; 13 bodies still refuse alone at R2 not_built (G-6) |
+| f1/monocoque | skin - cavity **constructs** (all of R0-R6; realize_tree Ok, 270 s, EC-1 merge 8cef5a65). Correctness: **M3 bin C (28.96%) is NOT a correctness measure** (2026-11-05 audit: it compares 'inside the other operand' with 'inside OCC's cut' for a point ON our surface, sampled at a vertex centroid that sits off curved faces; CORR-1's bin-A control showed the same distances). The measure is now volume vs OCC (cut 608,993,433 mm^3) -> RENDER-1 follow-up; residual tie 14/14 stored vs corrected seed uv | 2026-11-05 (EC-1: R4 -> constructed) | First production-row advance since G-3C2. The slit was one seed split into two DCEL vertices (uv gap 1.09e-12 > POINT_TOL 1e-12), proved causal by EC-0 (loop/audits/2026-11-04_slit_causal_report.md). Next for the row: render it (FloatDecided), CORR-1, re-census the 4 grown bodies; 13 bodies still refuse alone at R2 not_built (G-6) |
 | f1/engine_cover | R2-contact (0/10679 pairs certified, C-21) | ~2026-10-22 | parked until mono's cut renders |
 | f1/track_rod_left | R2-contact | 2026-10-27 (RZ-76: past R0) | parked |
 | hypercar/body | fixture not dumped (last census: trace-crossed 1430) | unknown - re-measure | parked |
@@ -547,6 +547,29 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## TRAPS (do not relearn; deduplicated)
 
+- **Monocoque hot path (2026-11-05, RIP sampler, quick + line tables, 297
+  in-module samples):** V6's membership funnel 31% of samples, exact
+  arithmetic 12%, homology 5%, bd_bridge on V6's path 6%, V6 facts 3%, the
+  Boolean stages about 5%, std-only 36%. About 63% of the attributable
+  samples are V6, which agrees with stage timing (stages about 53 s of a
+  195–368 s `realize_tree`). The hottest line is `oracle/membership.rs:276`
+  `Patch::unit_weight`, re-scanned for every control point inside
+  `solid_bounds`, which `cast_ray_with` calls twice per ray. Fix: hoist
+  `unit_weight` per patch, and compute the bounds and scale once. The sampler
+  (`loop/scripts/native_rip_sampler.py`) enumerates threads only once at
+  start, so later worker threads are not sampled; re-enumerate each round
+  before trusting a stage share.
+
+- **Do not quote M3 bin C as a correctness number** (2026-11-05). M3
+  (`geomap.rs` fragment labels + `loop/geomap/gm4/m3_label_oracle.py`) bins a
+  fragment C when 3-axis ray parity against the OTHER operand disagrees with
+  ray parity against OCC's STL of the CUT RESULT. Those are different
+  predicates, the sample point lies on the result's boundary, and the
+  fallback sample (vertex centroid) sits off curved faces. Bin C then mostly
+  says which side of OCC's coarse mesh our surface falls on. CORR-1's bin A
+  control has the same distance profile as bin C. Use volume and two-sided
+  surface distance against the OCC reference instead.
+
 - **0 tests is not a pass** (2026-11-01): verify launched from a bare shell
   lacked the python dir and the gnullvm `bin` on PATH, so the pyo3 test
   binary died 0xc0000135 at nextest's `--list` step. Base and packet both
@@ -688,14 +711,14 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   chord is not; a literal identity merge breaks corner seeds (Lemma 4).
   **EC-1 MERGED 8cef5a65**: the monocoque cut constructs. Orchestrator
   amendments to the worker's commit: three mechanical lint fixes and
-  **one test whose precondition changed (owner, please review):**
+  **one test whose precondition changed (owner ACCEPTED 2026-11-05):**
   `rep1_map_and_registry::the_mono_cut_trace_is_a_prefix_of_the_map`
   required the cut to refuse; it now asserts the same trace/map property
   for both outcomes (a0053fb1). Harness: run_packet --dry-run reset a
   packet branch (fixed 1cb225ee: dry runs never move branches; a fresh
   dispatch keeps a branch with unmerged commits). Disk: the IDE's
   rust-analyzer rebuilds target/debug (3.2 GB) and trips verify's 15 GB
-  floor; loop/target-shared (5.4 GB, idle) deleted. WIT-1 (runtime
+  floor; loop/target-shared (5.4 GB, idle) deleted. The stray cargoq server on port 8232 (pids 32212/32592/30700, started 11-01; it had resumed running `cargo check` jobs in slot 10) was killed on the owner's instruction 2026-11-05. WIT-1 (runtime
   witnesses) dispatched to slot 7 at 02:35; GM-2B re-sequenced after it.
 - **2026-11-03/04 (main):** TST-1 (slow-test diet). The worker ran its
   tests in the dev profile and blew its 2 h budget by 1.5 h; the owner had
