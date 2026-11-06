@@ -93,19 +93,31 @@ def main():
     assert base is not None and size is not None, f"module {module_prefix!r} not found"
     print(f"{module_prefix} module: base=0x{base:x} size=0x{size:x}", flush=True)
 
-    t_snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
-    te = THREADENTRY32(); te.dwSize = ctypes.sizeof(THREADENTRY32)
-    tids = []
-    ok = k32.Thread32First(t_snap, ctypes.byref(te))
-    while ok:
-        if te.th32OwnerProcessID == pid:
-            tids.append(te.th32ThreadID)
-        ok = k32.Thread32Next(t_snap, ctypes.byref(te))
+    def thread_ids():
+        # Re-enumerated every round (2026-11-05): a one-time snapshot misses
+        # worker threads a parallel stage starts after sampling begins.
+        t_snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
+        te = THREADENTRY32(); te.dwSize = ctypes.sizeof(THREADENTRY32)
+        found = []
+        ok = k32.Thread32First(t_snap, ctypes.byref(te))
+        while ok:
+            if te.th32OwnerProcessID == pid:
+                found.append(te.th32ThreadID)
+            ok = k32.Thread32Next(t_snap, ctypes.byref(te))
+        k32.CloseHandle(t_snap)
+        return found
+
+    tids = thread_ids()
+    seen_threads = set(tids)
 
     hits = collections.Counter()
     ctx = CONTEXT(); ctx.ContextFlags = CONTEXT_FULL
     foreign = 0
     for _ in range(samples):
+        tids = thread_ids()
+        if not tids:
+            break  # the process exited
+        seen_threads.update(tids)
         for tid in tids:
             th = k32.OpenThread(THREAD_ALL, False, tid)
             if not th:
@@ -122,7 +134,7 @@ def main():
         time.sleep(0.4)
 
     in_module = sum(hits.values())
-    print(f"{in_module} in-module samples of {samples} x {len(tids)} threads "
+    print(f"{in_module} in-module samples of {samples} rounds x up to {len(seen_threads)} threads "
           f"({foreign} foreign)", flush=True)
     with open(out, "w") as f:
         for off, n in hits.most_common():

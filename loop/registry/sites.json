@@ -372,7 +372,6 @@
   "R2-semantic-default|truck123d/src/oracle/membership.rs|ray_slab|semantic_default|": 2,
   "R2-semantic-default|truck123d/src/realize/leaf/lathe.rs|contour|semantic_default|": 1,
   "R2-semantic-default|truck123d/src/realize/leaf/loft.rs|make_probes|semantic_default|": 1,
-  "R2-semantic-default|truck123d/src/realize/leaf/loft.rs|segment_nets|semantic_default|": 3,
   "R2-semantic-default|truck123d/src/realize/leaf/loft.rs|the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes|semantic_default|": 1,
   "R2-semantic-default|truck123d/src/realize/leaf/member.rs|member|semantic_default|": 2,
   "R2-semantic-default|truck123d/src/realize/leaf/prism.rs|choose_missing|semantic_default|": 1,

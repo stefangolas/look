@@ -547,6 +547,19 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 
 ## TRAPS (do not relearn; deduplicated)
 
+- **Monocoque hot path (2026-11-05, RIP sampler, quick + line tables, 297
+  in-module samples):** V6's membership funnel 31% of samples, exact
+  arithmetic 12%, homology 5%, bd_bridge on V6's path 6%, V6 facts 3%, the
+  Boolean stages about 5%, std-only 36%. About 63% of the attributable
+  samples are V6, which agrees with stage timing (stages about 53 s of a
+  195–368 s `realize_tree`). The hottest line is `oracle/membership.rs:276`
+  `Patch::unit_weight`, re-scanned for every control point inside
+  `solid_bounds`, which `cast_ray_with` calls twice per ray. Fix: hoist
+  `unit_weight` per patch, and compute the bounds and scale once. The sampler
+  (`loop/scripts/native_rip_sampler.py`) enumerates threads only once at
+  start, so later worker threads are not sampled; re-enumerate each round
+  before trusting a stage share.
+
 - **Do not quote M3 bin C as a correctness number** (2026-11-05). M3
   (`geomap.rs` fragment labels + `loop/geomap/gm4/m3_label_oracle.py`) bins a
   fragment C when 3-axis ray parity against the OTHER operand disagrees with
@@ -698,14 +711,14 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
   chord is not; a literal identity merge breaks corner seeds (Lemma 4).
   **EC-1 MERGED 8cef5a65**: the monocoque cut constructs. Orchestrator
   amendments to the worker's commit: three mechanical lint fixes and
-  **one test whose precondition changed (owner, please review):**
+  **one test whose precondition changed (owner ACCEPTED 2026-11-05):**
   `rep1_map_and_registry::the_mono_cut_trace_is_a_prefix_of_the_map`
   required the cut to refuse; it now asserts the same trace/map property
   for both outcomes (a0053fb1). Harness: run_packet --dry-run reset a
   packet branch (fixed 1cb225ee: dry runs never move branches; a fresh
   dispatch keeps a branch with unmerged commits). Disk: the IDE's
   rust-analyzer rebuilds target/debug (3.2 GB) and trips verify's 15 GB
-  floor; loop/target-shared (5.4 GB, idle) deleted. WIT-1 (runtime
+  floor; loop/target-shared (5.4 GB, idle) deleted. The stray cargoq server on port 8232 (pids 32212/32592/30700, started 11-01; it had resumed running `cargo check` jobs in slot 10) was killed on the owner's instruction 2026-11-05. WIT-1 (runtime
   witnesses) dispatched to slot 7 at 02:35; GM-2B re-sequenced after it.
 - **2026-11-03/04 (main):** TST-1 (slow-test diet). The worker ran its
   tests in the dev profile and blew its 2 h budget by 1.5 h; the owner had

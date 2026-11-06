@@ -967,8 +967,14 @@
       "reconciled_rings": [
         "realize/leaf/loft.rs::reconciled_rings()"
       ],
+      "recorded_line_pairs": [
+        "realize/leaf/loft_nets.rs::recorded_line_pairs()"
+      ],
       "recorded_spans": [
         "realize/leaf/loft.rs::recorded_spans()"
+      ],
+      "recorded_spline_pairs": [
+        "realize/leaf/loft_nets.rs::recorded_spline_pairs()"
       ],
       "revolve_profile": [
         "realize/leaf/mod.rs::revolve_profile()"
@@ -1002,7 +1008,7 @@
         "realize/leaf/mod.rs::seam_analytic_box_leaf()"
       ],
       "segment_nets": [
-        "realize/leaf/loft.rs::segment_nets()"
+        "realize/leaf/loft_nets.rs::segment_nets()"
       ],
       "signed_area": [
         "realize/leaf/prism.rs::signed_area()"
@@ -1910,10 +1916,6 @@
   },
   "failopen": [
     {
-      "file": "truck123d/src/realize/leaf/loft.rs",
-      "line": 229
-    },
-    {
       "file": "truck123d/src/realize/leaf/mod.rs",
       "line": 268
     },
@@ -2562,6 +2564,7 @@
     "truck123d/src/realize/mod.rs",
     "truck123d/src/realize/leaf/mod.rs",
     "truck123d/src/realize/leaf/loft.rs",
+    "truck123d/src/realize/leaf/loft_nets.rs",
     "truck123d/src/realize/leaf/prism.rs",
     "vendor/truck/truck-shapeops/src/boolean/nary.rs",
     "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
@@ -3125,12 +3128,6 @@
     },
     {
       "geometric": true,
-      "path": "realize/leaf/loft.rs::segment_nets()",
-      "tag": "@rep(entity=Leaf, form=segment_nets, role=authoritative)",
-      "type": "Vec < SegmentNet >"
-    },
-    {
-      "geometric": true,
       "path": "realize/leaf/loft.rs::recorded_spans()",
       "tag": "@rep(entity=Leaf, form=recorded_spans, role=authoritative)",
       "type": "Vec < (P3 , P3 , CurveNet) >"
@@ -3464,6 +3461,30 @@
       "path": "realize/leaf/loft.rs::tests::measure_bilinear_invariant()",
       "tag": "@rep(entity=Leaf, form=measure_bilinear_invariant, role=authoritative)",
       "type": "(f64 , f64)"
+    },
+    {
+      "geometric": true,
+      "path": "realize/leaf/loft_nets.rs::segment_nets()",
+      "tag": "@rep(entity=Leaf, form=segment_nets, role=authoritative)",
+      "type": "(Vec < SegmentNet > , Vec < EdgeGeom >)"
+    },
+    {
+      "geometric": true,
+      "path": "realize/leaf/loft_nets.rs::recorded_line_pairs()",
+      "tag": "@rep(entity=Leaf, form=recorded_line_pairs, role=authoritative)",
+      "type": "Vec < (P3 , P3) >"
+    },
+    {
+      "geometric": true,
+      "path": "realize/leaf/loft_nets.rs::recorded_spline_pairs()",
+      "tag": "@rep(entity=Leaf, form=recorded_spline_pairs, role=authoritative)",
+      "type": "Vec < (P3 , P3) >"
+    },
+    {
+      "geometric": false,
+      "path": "realize/leaf/loft_nets.rs::pair_matches()",
+      "tag": null,
+      "type": "bool"
     },
     {
       "geometric": true,
