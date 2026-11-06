@@ -35,7 +35,7 @@ use crate::bd_bridge::{ProfileEdge, SolidSpec, SplineNet};
 
 use truck_geometry::base::Vector4;
 use truck_geometry::nurbs::{BSplineCurve, KnotVec};
-use truck_shapeops::boolean::nary::RationalNet;
+use truck_shapeops::boolean::{cap_chart, nary::RationalNet};
 
 use super::{
     AuthoredK, EdgeGeom, LeafBuilt, P3, earclip_checked, orient_outward,
@@ -580,21 +580,16 @@ fn wrap_geom(r: &Ring) -> EdgeGeom {
     }
 }
 
-/// The exact rational net of one planar cap triangle. The tensor patch
-/// `(1-u)(1-v) a + u(1-v) b + v c` (with a collapsed `c` row) has the triangle
-/// `a-b-c` as its image, so the cap face carries a net even though its loop
-/// shares spline-classed ring edges with the bands (RZ-45; the cap's own
-/// carrier is the planar triangle, never a re-derived spline).
-fn triangle_net(a: P3, b: P3, c: P3) -> Option<RationalNet> {
-    RationalNet::from_parts(
-        1,
-        1,
-        line_knots(),
-        line_knots(),
-        vec![a, b, c, c],
-        vec![1.0; 4],
-        vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
-    )
+/// The authored carrier of the cap triangle's middle loop edge `b -> c`.
+fn cap_edge(src: &Ring, b: usize, c: usize) -> Option<CurveNet> {
+    let m = src.pts.len();
+    if (b + 1) % m == c {
+        src.segments.get(b)?.curve()
+    } else if (c + 1) % m == b {
+        src.segments.get(c)?.curve().map(|curve| curve.reversed())
+    } else {
+        None
+    }
 }
 
 /// Adds the ear-clipped cap triangles of one end ring (the ring's shared edges
@@ -616,7 +611,12 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring) -> Result<(), Cause> {
         .collect();
     for tri in earclip_checked(&poly)? {
         let [a, b, c] = [tri[0], tri[1], tri[2]];
-        let net = triangle_net(src.pts[a], src.pts[b], src.pts[c]);
+        let edge = cap_edge(src, b, c);
+        let (controls, weights): (&[[f64; 3]], &[f64]) = match &edge {
+            Some(curve) => (&curve.controls, &curve.weights),
+            None => (&[], &[]),
+        };
+        let net = cap_chart::triangle_chart(src.pts[a], src.pts[b], src.pts[c], controls, weights);
         k.face_with_net(&[ring[a], ring[b], ring[c]], &[EdgeGeom::Line; 3], net);
     }
     Ok(())

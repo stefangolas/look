@@ -1,0 +1,433 @@
+{
+ "schema": "headrest1/1",
+ "packet": "HEADREST-1",
+ "row": "f1/grown/headrest_shoulder_skin",
+ "mirror": "f1/grown/headrest_shoulder_mirror_skin",
+ "command": "cargo test --profile quick -p truck123d --test geomap_rows -- --ignored --nocapture",
+ "tau_in": 0.1,
+ "stage0": {
+  "measured": "pre-fix, via the row fixtures and nary_contact + upgrade_contacts",
+  "regular": 3195,
+  "singular": 0,
+  "excluded": 19,
+  "tier": "Incomplete",
+  "bins": {
+   "cap_cells_196_207": "float-cover residuals: the straight triangle_net edge disagrees with the authored spline ring edge (edge_side_gap), the collapsed c row makes the fan diagonal a parabola (edge_side_gap), and the trace starts/ends off the crossing face (off_intersection/unmatched_exit)",
+   "band_cells_1_0_1_12": "edge_side_gap: the cap/band shared spline edge is not represented by the straight cap chart",
+   "skin_cells_0_2134_2138": "off_intersection/unmatched_exit: the trace against the refused cap stops off the intersection or at an unmatched domain exit"
+  },
+  "cells": [
+   {
+    "leaf": 0,
+    "face": 2134,
+    "arcs_count": 3,
+    "trace_free": false,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 0 face 2134: the float cover left the cell excluded (residuals=5 [off_intersection=3,unmatched_exit=2]): off_intersection:0:2134 x 1:196 trace stopped off_intersection after 0 points, eta 5.364813e-1; unmatched_exit:0:2134 x 1:196 trace stopped partner_domain after 5 points, eta 4.823324e-13; off_intersection:0:2134 x 1:197 trace stopped off_intersection after 0 points, eta 2.734270e-1; unmatched_exit:0:2134 x 1:197 trace stopped partner_domain after 10 points, eta 4.721769e-13; off_intersection:0:2134 x 1:198 trace stopped off_intersection after 0 points, eta 7.018003e-1",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 0,
+    "face": 2135,
+    "arcs_count": 3,
+    "trace_free": false,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 0 face 2135: the float cover left the cell excluded (residuals=6 [off_intersection=3,unmatched_exit=3]): unmatched_exit:0:2135 x 1:198 trace stopped partner_domain after 11 points, eta 7.710616e-13; off_intersection:0:2135 x 1:199 trace stopped off_intersection after 0 points, eta 1.081166e0; unmatched_exit:0:2135 x 1:199 trace stopped partner_domain after 12 points, eta 5.209785e-13; off_intersection:0:2135 x 1:200 trace stopped off_intersection after 0 points, eta 1.481290e0; unmatched_exit:0:2135 x 1:200 trace stopped partner_domain after 14 points, eta 4.987990e-13; off_intersection:0:2135 x 1:201 trace stopped off_intersection after 0 points, eta 1.939236e0",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 0,
+    "face": 2136,
+    "arcs_count": 2,
+    "trace_free": false,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 0 face 2136: the float cover left the cell excluded (residuals=3 [off_intersection=1,unmatched_exit=2]): unmatched_exit:0:2136 x 1:201 trace stopped left_domain after 17 points, eta 1.041787e-11; unmatched_exit:0:2136 x 1:202 trace stopped partner_domain after 21 points, eta 3.875871e-11; off_intersection:0:2136 x 1:202 trace stopped off_intersection after 0 points, eta 2.514393e0",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 0,
+    "face": 2137,
+    "arcs_count": 6,
+    "trace_free": false,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 0 face 2137: the float cover left the cell excluded (residuals=9 [off_intersection=4,unmatched_exit=5]): unmatched_exit:0:2137 x 1:202 trace stopped partner_domain after 11 points, eta 3.881519e-11; off_intersection:0:2137 x 1:203 trace stopped off_intersection after 0 points, eta 4.089168e0; unmatched_exit:0:2137 x 1:203 trace stopped partner_domain after 27 points, eta 5.328024e-11; off_intersection:0:2137 x 1:204 trace stopped off_intersection after 0 points, eta 3.668051e0; unmatched_exit:0:2137 x 1:204 trace stopped partner_domain after 20 points, eta 4.764347e-13; off_intersection:0:2137 x 1:205 trace stopped off_intersection after 0 points, eta 2.289575e0; unmatched_exit:0:2137 x 1:205 trace stopped partner_domain after 21 points, eta 7.126850e-11; unmatched_exit:0:2137 x 1:206 trace stopped partner_domain after 18 points, eta 5.572873e-11",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 0,
+    "face": 2138,
+    "arcs_count": 4,
+    "trace_free": false,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 0 face 2138: the float cover left the cell excluded (residuals=5 [off_intersection=3,unmatched_exit=2]): unmatched_exit:0:2138 x 1:206 trace stopped partner_domain after 14 points, eta 5.613701e-11; off_intersection:0:2138 x 1:207 trace stopped off_intersection after 0 points, eta 2.229066e0; unmatched_exit:0:2138 x 1:207 trace stopped partner_domain after 40 points, eta 3.314590e-11; off_intersection:0:2138 x 1:208 trace stopped off_intersection after 0 points, eta 3.801042e-1; off_intersection:0:2138 x 1:208 trace stopped off_intersection after 0 points, eta 2.231833e0",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 0,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 0: the float cover left the cell excluded (residuals=1 [edge_side_gap=1]): edge_side_gap:edge (0, 1) on leaf 1 against face 0:2134 gap 5.364813e-1 > tau_in",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 12,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 12: the float cover left the cell excluded (residuals=1 [edge_side_gap=1]): edge_side_gap:edge (12, 13) on leaf 1 against face 0:2138 gap 3.801042e-1 > tau_in",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 196,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 196: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (0, 1) on leaf 1 against face 0:2134 gap 5.364813e-1 > tau_in; edge_side_gap:edge (1, 27) on leaf 1 against face 0:2134 gap 2.734270e-1 > tau_in; off_intersection:0:2134 x 1:196 trace stopped off_intersection after 0 points, eta 5.364813e-1; unmatched_exit:0:2134 x 1:196 trace stopped partner_domain after 5 points, eta 4.823324e-13",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 197,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 197: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (1, 27) on leaf 1 against face 0:2134 gap 2.734270e-1 > tau_in; edge_side_gap:edge (2, 27) on leaf 1 against face 0:2134 gap 7.018003e-1 > tau_in; off_intersection:0:2134 x 1:197 trace stopped off_intersection after 0 points, eta 2.734270e-1; unmatched_exit:0:2134 x 1:197 trace stopped partner_domain after 10 points, eta 4.721769e-13",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 198,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 198: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (2, 27) on leaf 1 against face 0:2134 gap 7.018003e-1 > tau_in; edge_side_gap:edge (3, 27) on leaf 1 against face 0:2135 gap 1.081166e0 > tau_in; off_intersection:0:2134 x 1:198 trace stopped off_intersection after 0 points, eta 7.018003e-1; unmatched_exit:0:2135 x 1:198 trace stopped partner_domain after 11 points, eta 7.710616e-13",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 199,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 199: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (3, 27) on leaf 1 against face 0:2135 gap 1.081166e0 > tau_in; edge_side_gap:edge (4, 27) on leaf 1 against face 0:2135 gap 1.481290e0 > tau_in; off_intersection:0:2135 x 1:199 trace stopped off_intersection after 0 points, eta 1.081166e0; unmatched_exit:0:2135 x 1:199 trace stopped partner_domain after 12 points, eta 5.209785e-13",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 200,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 200: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (4, 27) on leaf 1 against face 0:2135 gap 1.481290e0 > tau_in; edge_side_gap:edge (5, 27) on leaf 1 against face 0:2135 gap 1.939236e0 > tau_in; off_intersection:0:2135 x 1:200 trace stopped off_intersection after 0 points, eta 1.481290e0; unmatched_exit:0:2135 x 1:200 trace stopped partner_domain after 14 points, eta 4.987990e-13",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 201,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 201: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (5, 27) on leaf 1 against face 0:2135 gap 1.939236e0 > tau_in; edge_side_gap:edge (6, 27) on leaf 1 against face 0:2136 gap 2.514393e0 > tau_in; off_intersection:0:2135 x 1:201 trace stopped off_intersection after 0 points, eta 1.939236e0; unmatched_exit:0:2136 x 1:201 trace stopped left_domain after 17 points, eta 1.041787e-11",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 202,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 202: the float cover left the cell excluded (residuals=5 [edge_side_gap=2,off_intersection=1,unmatched_exit=2]): edge_side_gap:edge (6, 27) on leaf 1 against face 0:2136 gap 2.514393e0 > tau_in; edge_side_gap:edge (7, 27) on leaf 1 against face 0:2137 gap 4.089168e0 > tau_in; unmatched_exit:0:2136 x 1:202 trace stopped partner_domain after 21 points, eta 3.875871e-11; off_intersection:0:2136 x 1:202 trace stopped off_intersection after 0 points, eta 2.514393e0; unmatched_exit:0:2137 x 1:202 trace stopped partner_domain after 11 points, eta 3.881519e-11",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 203,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 203: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (7, 27) on leaf 1 against face 0:2137 gap 4.089168e0 > tau_in; edge_side_gap:edge (8, 27) on leaf 1 against face 0:2137 gap 3.668051e0 > tau_in; off_intersection:0:2137 x 1:203 trace stopped off_intersection after 0 points, eta 4.089168e0; unmatched_exit:0:2137 x 1:203 trace stopped partner_domain after 27 points, eta 5.328024e-11",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 204,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 204: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (8, 27) on leaf 1 against face 0:2137 gap 3.668051e0 > tau_in; edge_side_gap:edge (9, 27) on leaf 1 against face 0:2137 gap 2.289575e0 > tau_in; off_intersection:0:2137 x 1:204 trace stopped off_intersection after 0 points, eta 3.668051e0; unmatched_exit:0:2137 x 1:204 trace stopped partner_domain after 20 points, eta 4.764347e-13",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 205,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 205: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (9, 27) on leaf 1 against face 0:2137 gap 2.289575e0 > tau_in; edge_side_gap:edge (10, 27) on leaf 1 against face 0:2137 gap 2.156548e0 > tau_in; off_intersection:0:2137 x 1:205 trace stopped off_intersection after 0 points, eta 2.289575e0; unmatched_exit:0:2137 x 1:205 trace stopped partner_domain after 21 points, eta 7.126850e-11",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 206,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 206: the float cover left the cell excluded (residuals=5 [edge_side_gap=2,off_intersection=1,unmatched_exit=2]): edge_side_gap:edge (10, 27) on leaf 1 against face 0:2137 gap 2.156548e0 > tau_in; edge_side_gap:edge (11, 27) on leaf 1 against face 0:2138 gap 2.229066e0 > tau_in; unmatched_exit:0:2137 x 1:206 trace stopped partner_domain after 18 points, eta 5.572873e-11; off_intersection:0:2137 x 1:206 trace stopped off_intersection after 0 points, eta 2.156548e0; unmatched_exit:0:2138 x 1:206 trace stopped partner_domain after 14 points, eta 5.613701e-11",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   },
+   {
+    "leaf": 1,
+    "face": 207,
+    "arcs_count": 0,
+    "trace_free": true,
+    "r3_class": "carrier-refused",
+    "failure_kinds": [
+     "edge_side_gap",
+     "off_intersection",
+     "unmatched_exit"
+    ],
+    "predicate": "float-cover trace residual",
+    "message": "cover leaf 1 face 207: the float cover left the cell excluded (residuals=4 [edge_side_gap=2,off_intersection=1,unmatched_exit=1]): edge_side_gap:edge (11, 27) on leaf 1 against face 0:2138 gap 2.229066e0 > tau_in; edge_side_gap:edge (12, 27) on leaf 1 against face 0:2138 gap 2.231833e0 > tau_in; off_intersection:0:2138 x 1:207 trace stopped off_intersection after 0 points, eta 2.229066e0; unmatched_exit:0:2138 x 1:207 trace stopped partner_domain after 40 points, eta 3.314590e-11",
+    "code_sites": [
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1165 (seed edge_side_gap; edge chart from float_trace.rs:798/697 and the cap net in truck123d/src/realize/leaf/loft.rs:588 pre-fix)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1455 (march stop UnmatchedExit)",
+     "vendor/truck/truck-shapeops/src/boolean/float_trace.rs:1458 (march stop OffIntersection)"
+    ]
+   }
+  ]
+ },
+ "fix": {
+  "module": "vendor/truck/truck-shapeops/src/boolean/cap_chart.rs",
+  "chart": "S(u,v) = (1-u) L(v) + u C(v), where C is the recorded rational Bezier span of the authored ring edge b->c and L is chosen so the UV diagonal u=v is the straight edge a->c. The authored loop is (0,0)->(1,0)->(1,1) in UV; no parameter edge collapses.",
+  "face_geometry": "unchanged: the chart image over the authored loop is the authored planar triangle with its recorded spline boundary; the loop vertices and edges are untouched.",
+  "grade": "the cap cells are decided through the existing cover path; no gate or refusal was loosened."
+ },
+ "stage2": {
+  "row": {
+   "first_refusing_stage": "R3",
+   "cause": "ClassificationParity (Inconclusive), predicate cover_complete",
+   "stage0_cells_remaining": 0,
+   "remaining_cells": [
+    {
+     "leaf": 0,
+     "face": 2132,
+     "class": "carrier-refused",
+     "failure_kind": "no_arcs",
+     "message": "cover leaf 0 face 2132: the float cover left the cell excluded (residuals=1 [no_arcs=1]): no_arcs:the traced arrangement carried no usable arc"
+    },
+    {
+     "leaf": 1,
+     "face": 216,
+     "class": "carrier-refused",
+     "failure_kind": "no_arcs",
+     "message": "cover leaf 1 face 216: the float cover left the cell excluded (residuals=1 [no_arcs=1]): no_arcs:the traced arrangement carried no usable arc"
+    },
+    {
+     "leaf": 1,
+     "face": 217,
+     "class": "carrier-refused",
+     "failure_kind": "no_arcs",
+     "message": "cover leaf 1 face 217: the float cover left the cell excluded (residuals=1 [no_arcs=1]): no_arcs:the traced arrangement carried no usable arc"
+    }
+   ],
+   "carrier_refused_before": 19,
+   "carrier_refused_after": 3
+  },
+  "mirror": {
+   "first_refusing_stage": "R3",
+   "cause": "ClassificationParity (Inconclusive), predicate cover_complete",
+   "remaining_cells": [
+    {
+     "leaf": 0,
+     "face": 2151,
+     "class": "carrier-refused",
+     "failure_kind": "no_arcs"
+    },
+    {
+     "leaf": 1,
+     "face": 216,
+     "class": "carrier-refused",
+     "failure_kind": "no_arcs"
+    },
+    {
+     "leaf": 1,
+     "face": 217,
+     "class": "carrier-refused",
+     "failure_kind": "no_arcs"
+    }
+   ],
+   "carrier_refused_after": 3
+  },
+  "monocoque_cut": {
+   "faces": 3570,
+   "triangles": 18038,
+   "unchanged": true
+  }
+ }
+}
