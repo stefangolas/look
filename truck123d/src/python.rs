@@ -206,16 +206,21 @@ fn finite_or_null(value: f64) -> serde_json::Value {
     }
 }
 
-/// R9-marshal: the realize door entry. Takes a construction-tree JSON, runs
-/// the CSG realization path (`crate::realize::realize_tree`), and returns the
-/// realized result as JSON. A typed refusal crosses as a `Refused` exception
-/// carrying the E-R5 two-namespace payload `{kernel, client, extensions}`;
-/// `kernel.stage` names the first unpassed stage.
+#[cfg(not(test))] #[rustfmt::skip]
+fn v6_value(report: Option<crate::realize::V6Report>) -> serde_json::Value {
+    match report {
+        Some(r) => serde_json::json!({"funnel": r.funnel, "facts_volume": r.facts_volume, "intersects": r.intersects, "skipped": r.skipped}),
+        None => serde_json::json!({"funnel": null, "facts_volume": null, "intersects": null, "skipped": "V6 is opt-in: set LOOK_V6_CHECK=1"}),
+    }
+}
+
+/// R9-marshal: the realize door entry. Runs `crate::realize::realize_tree` on
+/// a construction-tree JSON and returns the realized result as JSON. A typed
+/// refusal crosses as a `Refused` exception carrying the E-R5 two-namespace
+/// payload; `kernel.stage` names the first unpassed stage.
 ///
-/// `cfg(not(test))`: the `#[path]` module-tree test harnesses include this file
-/// without the `realize` module, so the realize entry is compiled only in the
-/// real library build (the door's pyd), exactly like the landed
-/// `#[cfg(not(test))]` re-exports in `lib.rs`.
+/// `cfg(not(test))`: the `#[path]` harnesses include this file without
+/// `realize`, so this entry compiles only in the real build.
 #[cfg(not(test))]
 #[pyfunction]
 pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String> {
@@ -223,25 +228,19 @@ pub fn bd_realize(py: Python<'_>, tree_json: &str) -> PyResult<String> {
         .map_err(|e| PyValueError::new_err(format!("invalid construction tree: {e}")))?;
     let (outcome, v6) = gil::with_kernel_gil_released(py, move || {
         let outcome = crate::realize::realize_tree(&tree);
-        // V6 is the constructed-row cross-engine observation; `realize_tree`
-        // already refuses on a disagreement, so this is report-only.
-        let v6 = match &outcome {
-            Ok(_) => crate::realize::v6_volume_check(&tree).ok(),
-            Err(_) => None,
+        let v6 = if crate::realize::v6_enabled() && outcome.is_ok() {
+            crate::realize::last_v6_report().or_else(|| crate::realize::v6_volume_check(&tree).ok())
+        } else {
+            None
         };
-        (outcome, v6)
+        (outcome, v6_value(v6))
     });
     match outcome {
         Ok(realized) => Ok(serde_json::json!({
             "ok": true,
             "kind": "realized",
             "witness": realized.witness(),
-            "v6": v6.map(|report| serde_json::json!({
-                "funnel": report.funnel,
-                "facts_volume": report.facts_volume,
-                "intersects": report.intersects,
-                "skipped": report.skipped,
-            })),
+            "v6": v6,
         })
         .to_string()),
         Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),

@@ -1427,6 +1427,9 @@
       "kept_model": [
         "boolean/float_cover.rs::Gm4IdentityConflict::kept_model"
       ],
+      "last_v6_report": [
+        "realize/mod.rs::last_v6_report()"
+      ],
       "leaves": [
         "boolean/float_cover.rs::FloatFaceOutcome::leaves"
       ],
@@ -1941,7 +1944,7 @@
     },
     {
       "file": "truck123d/src/realize/mod.rs",
-      "line": 509
+      "line": 508
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
@@ -2591,6 +2594,24 @@
       "path": "realize/mod.rs::realize_solid_set()",
       "tag": null,
       "type": "Result < SolidSet , Refusal >"
+    },
+    {
+      "geometric": false,
+      "path": "realize/mod.rs::v6_runs()",
+      "tag": null,
+      "type": "usize"
+    },
+    {
+      "geometric": true,
+      "path": "realize/mod.rs::last_v6_report()",
+      "tag": "@rep(entity=Other, form=last_v6_report, role=authoritative)",
+      "type": "Option < V6Report >"
+    },
+    {
+      "geometric": false,
+      "path": "realize/mod.rs::v6_enabled()",
+      "tag": null,
+      "type": "bool"
     },
     {
       "geometric": true,

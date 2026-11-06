@@ -1676,7 +1676,7 @@
             "identity.as_u32"
           ],
           "function": "remap_expr",
-          "line": 575,
+          "line": 574,
           "mechanism": "narrow_identity",
           "rule": "R2-c"
         },
@@ -2001,7 +2001,7 @@
             "identity.as_u32"
           ],
           "function": "remap_expr",
-          "line": 575,
+          "line": 574,
           "mechanism": "narrow_identity",
           "rule": "R2-c-type"
         },
@@ -5834,7 +5834,7 @@
           "file": "truck123d/src/realize/mod.rs",
           "forms": [],
           "function": "intern_leaves",
-          "line": 509,
+          "line": 508,
           "mechanism": "let_else_loss",
           "rule": "R2-silent-loss"
         },
