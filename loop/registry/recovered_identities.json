@@ -48,14 +48,14 @@
       "entity": "V",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "cell_vertex_key",
-      "line": 2357,
+      "line": 2361,
       "mechanism": "to_bits_key"
     },
     {
       "entity": "Other",
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
       "function": "gm4_identity_audit",
-      "line": 4210,
+      "line": 4214,
       "mechanism": "to_bits_key+nearest_search+tolerance_match"
     }
   ],

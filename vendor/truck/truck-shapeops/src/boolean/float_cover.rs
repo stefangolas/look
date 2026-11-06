@@ -2049,9 +2049,13 @@ fn trace_face_arcs(
         &mut corner_cache,
         conformity,
     );
+    let anchors = super::sliver_cell::seeded_anchors(&trace.arcs);
     let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
     for (ordinal, arc) in trace.arcs.iter().enumerate() {
         if arc.left_points.len() != arc.right_points.len() {
+            continue;
+        }
+        if super::sliver_cell::retraces_an_anchored_arc(arc, &anchors) {
             continue;
         }
         let left_key = arc.pair.0;
