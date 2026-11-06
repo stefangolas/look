@@ -753,6 +753,9 @@
       "build_local": [
         "realize/leaf/mod.rs::build_local()"
       ],
+      "cap_edge": [
+        "realize/leaf/loft.rs::cap_edge()"
+      ],
       "cap_triangle_geoms": [
         "realize/leaf/prism.rs::cap_triangle_geoms()"
       ],
@@ -1034,7 +1037,6 @@
         "realize/leaf/mod.rs::SplitParameter::t"
       ],
       "triangle_net": [
-        "realize/leaf/loft.rs::triangle_net()",
         "realize/leaf/prism.rs::triangle_net()"
       ],
       "trim": [
@@ -3227,9 +3229,9 @@
     },
     {
       "geometric": true,
-      "path": "realize/leaf/loft.rs::triangle_net()",
-      "tag": "@rep(entity=Leaf, form=triangle_net, role=authoritative)",
-      "type": "Option < RationalNet >"
+      "path": "realize/leaf/loft.rs::cap_edge()",
+      "tag": "@rep(entity=Leaf, form=cap_edge, role=authoritative)",
+      "type": "Option < CurveNet >"
     },
     {
       "geometric": false,

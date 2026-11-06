@@ -487,7 +487,6 @@
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/nclassify.rs|newell|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/nclassify.rs|point_in_loop|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/nsplit.rs|check_r3_identities|let_else_loss|": 1,
-  "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs|match_points|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/sliver_cell.rs|retrace_drop|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/trace_census.rs|chain_pairing|let_else_loss|": 1,
   "R2-silent-loss|vendor/truck/truck-shapeops/src/boolean/trace_census.rs|refine_boundary_endpoint|let_else_loss|": 2,
