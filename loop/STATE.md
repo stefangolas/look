@@ -371,10 +371,10 @@ the mono line until the owner answers.
   through cargoq (ping ok, 2 queued, 1 running); events silent ~20 min under the 90-min watchdog
   threshold, so it is not being reaped. Its test file is written (47 KB, 09:00). Let it finish; if it
   is still silent >90 min, read the cargoq queue before resetting.
-- **TRACE-1** (slot 3, branch `packet/TRACE-1@158d737a`): worker done, **PARTIAL**. `verify_queue.log`
-  last line is a preflight refusal (1.9 GB commit headroom < 3 GB) after the mechanical fix, so there is
-  **no valid verdict for 158d737a**. Slot 3's `VERDICT.json` is **STALE** (REJECTED at `2ea477b3`) - do
-  not land against it.
+- **TRACE-1** (slot 3, branch `packet/TRACE-1@158d737a`): worker done, **PARTIAL**. The queue's last
+  attempt was a preflight refusal (1.9 GB commit headroom < 3 GB), so **158d737a has no verdict**.
+  Slot 3's `VERDICT.json` is for the earlier head `2ea477b3` (REJECTED: G9 + V3); it is not stale, but
+  it does not cover `158d737a`. Do not land on either until the rework below passes.
 - **Operator runner** pid 10744 + **watchdog** pid 13916 (`LOOK_WATCHDOG_STAGNANT=5400`). Disk 22.0 GB;
   free physical ~1.8 GB (this is why the verify refused).
 - Owner holds are mechanical: `loop/OPERATOR_HOLD`; `dispatch_ready.py` skips them on the inline,
@@ -387,15 +387,23 @@ the mono line until the owner answers.
 - **Not implemented:** invariant 2 (one crossing identity per authored edge, shared by both incident
   authored faces) and invariant 3 (parity). `02_rim_bead`'s 112 unpaired cells and `rim_bead`'s
   face-257 cycle remain; the worker's `next` names the exact approach.
-- **Mechanical amendment:** the first verify rejected only on clippy `expect_err` in two added tests;
-  fixed at `158d737a`. Not a geometry failure.
-- **To re-verify** (when commit headroom >3 GB):
-  `python loop/verify_queue.py 3:TRACE-1:8991f65b`
-  If ACCEPTED at `158d737a`: copy `loop/slots/3/wt/RESULT.json` to the repo root and run
-  `python loop/land_packet.py --slot 3 --packet loop/packets/TRACE-1.md`. The ledger note must state:
+- **Verdict at `2ea477b3` is REJECTED, and not only on tests:** read `loop/slots/3/VERDICT.json`.
+  - **G9 FAIL:** `nary.rs` 4204 > 1500; `nclassify.rs` 2068 > 1500. The packet's own G9 rule said
+    `nclassify.rs` may not grow; the worker added ~251 lines there and ~68 in `nary.rs`.
+  - **V3 FAIL:** five added-line clippy findings in `nclassify.rs` (189:50, 374:9, 375:9, 452:46
+    "indexing may panic"; 1598:24 `expect()` on an `Option`).
+  - The mechanical amendment `158d737a` fixed only two **test** `expect_err` sites; the five lib
+    findings and G9 remain. **Do not re-queue the verify at 158d737a** - it would fail again.
+- **Next action is a TRACE-1 rework, not a verify:** move the new partner logic (and the added tests)
+  out of `nclassify.rs`/`nary.rs` into a new module / `truck123d/tests/trace1.rs` so both files stay at
+  or below their base length (never raise the ratchet), fix the five clippy sites, then re-queue
+  `python loop/verify_queue.py 3:TRACE-1:8991f65b` (memory: >3 GB commit headroom).
+- The row move (`ladder/01` R4 -> constructed) is **real but unlanded**; it is pending this gate work.
+  Do not land on the PARTIAL RESULT alone. If a re-verified head is ACCEPTED: copy
+  `loop/slots/3/wt/RESULT.json` to the repo root and run
+  `python loop/land_packet.py --slot 3 --packet loop/packets/TRACE-1.md`; the ledger note must state
   `row delta: f1/ladder/01_blister R4 -> constructed (invariant 1 only); 02_rim_bead and rim_bead
-  unchanged; invariants 2-3 booked`. Then rework invariants 2/3 on the same line (resume or fresh
-  packet; the RESULT's `next` is the spec).
+  unchanged; invariants 2-3 booked`. Then rework invariants 2/3 (the RESULT's `next` is the spec).
 
 ### CENSUS-1 and the held theory packets
 - COVER-1 and CONTACT-1 are authored, READY, `needs: [CENSUS-1]`, write sets disjoint. Dispatch both
