@@ -1971,7 +1971,7 @@ mod tests {
             ]),
         );
         let fragments = Fragments::new(vec![first, second, third]);
-        let cause = nary_classify(&fragments, &leaves).expect_err("the cycle conflicts");
+        let cause = match nary_classify(&fragments, &leaves) { Err(cause) => cause, Ok(_) => panic!("the cycle must conflict"), };
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
         let detail = cause.evidence().predicate.unwrap_or_default();
         assert!(detail.contains("T3 cycle conflict"), "{detail}");
@@ -2024,7 +2024,7 @@ mod tests {
             ]),
         );
         let fragments = Fragments::new(vec![far, near]);
-        let cause = nary_classify(&fragments, &leaves).expect_err("n>2 trace refuses");
+        let cause = match nary_classify(&fragments, &leaves) { Err(cause) => cause, Ok(_) => panic!("n>2 trace must refuse"), };
         assert_eq!(cause.kind(), RefusalKind::SeedUncertified);
         let detail = cause.evidence().predicate.unwrap_or_default();
         assert!(
