@@ -4691,7 +4691,7 @@ pub fn gm4_r4_graph(fragments: &Fragments, leaves: &[LeafSolid]) -> Gm4R4Graph {
     }
     let mut out = Gm4R4Graph::default();
     for (fragment, edges) in adjacency.iter().enumerate() {
-        for &(neighbor, kind, cell) in edges {
+        for &(neighbor, kind, cell, _) in edges {
             let owner = owners.get(fragment).copied().unwrap_or(0);
             let source = source_of
                 .get(&(owner, cell.0, cell.1))
@@ -4790,9 +4790,13 @@ pub fn gm4_r4_graph(fragments: &Fragments, leaves: &[LeafSolid]) -> Gm4R4Graph {
             continue;
         };
         let owner = owners.get(fragment).copied().unwrap_or(0);
-        for &(neighbor, kind, cell) in adjacency.get(fragment).into_iter().flatten() {
-            let flip = if kind == EdgeKind::Trace && leaf_count == 2 {
-                Some(1 - owner)
+        for &(neighbor, kind, cell, partner) in adjacency.get(fragment).into_iter().flatten() {
+            let flip = if kind == EdgeKind::Trace {
+                match partner {
+                    Some(partner) => Some(partner),
+                    None if leaf_count == 2 => Some(1 - owner),
+                    None => None,
+                }
             } else {
                 None
             };

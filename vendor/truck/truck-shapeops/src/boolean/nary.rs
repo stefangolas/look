@@ -1787,6 +1787,10 @@ pub struct FragmentGeometry {
     ids: Vec<u64>,
     /// The source of each flattened loop 1-cell, aligned with [`Self::edges`].
     sources: Vec<CellSegmentSource>,
+    /// The producing pair's other leaf of each flattened loop 1-cell, aligned
+    /// with [`Self::sources`] (TRACE-1). `None` is a bridge/relabel with no
+    /// producing pair.
+    partners: Vec<Option<usize>>,
     /// The R2 producer's interior seed point, when the cell carries one.
     seed: Option<[f64; 3]>,
 }
@@ -1824,9 +1828,30 @@ impl FragmentGeometry {
         ids: Vec<u64>,
         sources: Vec<CellSegmentSource>,
     ) -> Option<Self> {
+        let partners = vec![None; sources.len()];
+        Self::from_parts_with_sources_and_partners(
+            provenance, param, vertices, loops, ids, sources, partners,
+        )
+    }
+
+    /// The producer-only constructor (R3 `nary_split`) that also carries the
+    /// producing pair's other leaf for each 1-cell (TRACE-1). `partners` is
+    /// aligned with `sources`; a `None` is a bridge or relabel with no
+    /// producing pair. Returns `None` unless the same audit as
+    /// [`Self::from_parts_with_sources`] holds and the lists align.
+    pub(crate) fn from_parts_with_sources_and_partners(
+        provenance: FaceRef,
+        param: u8,
+        vertices: Vec<[f64; 3]>,
+        loops: Vec<Vec<usize>>,
+        ids: Vec<u64>,
+        sources: Vec<CellSegmentSource>,
+        partners: Vec<Option<usize>>,
+    ) -> Option<Self> {
         if param < 3
             && well_formed_cell(&vertices, &loops, &ids)
             && sources.len() == loop_edge_count(&loops)
+            && partners.len() == sources.len()
         {
             Some(Self {
                 provenance,
@@ -1835,6 +1860,7 @@ impl FragmentGeometry {
                 loops,
                 ids,
                 sources,
+                partners,
                 seed: None,
             })
         } else {
@@ -1881,6 +1907,12 @@ impl FragmentGeometry {
     /// The source of each flattened loop 1-cell, aligned with [`Self::edges`].
     pub fn edge_sources(&self) -> &[CellSegmentSource] {
         &self.sources
+    }
+
+    /// The producing pair's other leaf of each flattened loop 1-cell, aligned
+    /// with [`Self::edge_sources`]. `None` is a bridge/relabel.
+    pub fn edge_partners(&self) -> &[Option<usize>] {
+        &self.partners
     }
 
     /// The 1-cell adjacency: one directed half-edge `(from, to)` per boundary
@@ -1980,14 +2012,41 @@ pub struct CellSegment {
     from: u64,
     to: u64,
     source: CellSegmentSource,
+    /// The other leaf of the producing pair, when a trace segment names one
+    /// (TRACE-1). `None` is a bridge/relabel with no producing pair: on a
+    /// two-leaf row it falls back to `1 - owner`; on a wider row it refuses.
+    partner: Option<usize>,
 }
 
 impl CellSegment {
     /// The producer-only constructor (R2). `from`/`to` are the endpoint
-    /// identities in the cell's id list.
+    /// identities in the cell's id list. A segment minted here carries no
+    /// partner; use [`Self::with_partner`] when the producing pair is known.
     #[doc(hidden)]
     pub const fn new(from: u64, to: u64, source: CellSegmentSource) -> Self {
-        Self { from, to, source }
+        Self {
+            from,
+            to,
+            source,
+            partner: None,
+        }
+    }
+
+    /// The producer-only constructor (R2) that also names the other leaf of the
+    /// producing pair.
+    #[doc(hidden)]
+    pub const fn with_partner(
+        from: u64,
+        to: u64,
+        source: CellSegmentSource,
+        partner: Option<usize>,
+    ) -> Self {
+        Self {
+            from,
+            to,
+            source,
+            partner,
+        }
     }
 
     /// The segment's start identity.
@@ -2003,6 +2062,11 @@ impl CellSegment {
     /// Where the segment comes from (trace or authored face boundary).
     pub const fn source(&self) -> CellSegmentSource {
         self.source
+    }
+
+    /// The other leaf of the producing pair, when the producer knows it.
+    pub const fn partner(&self) -> Option<usize> {
+        self.partner
     }
 }
 

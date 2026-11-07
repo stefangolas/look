@@ -81,13 +81,19 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             .iter()
             .map(|segment| segment.source())
             .collect::<Vec<_>>();
-        let Some(geometry) = FragmentGeometry::from_parts_with_sources(
+        let partners = cell
+            .segments()
+            .iter()
+            .map(|segment| segment.partner())
+            .collect::<Vec<_>>();
+        let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners(
             provenance,
             cell.param(),
             cell.vertices().to_vec(),
             cell.loops().to_vec(),
             cell.ids().to_vec(),
             sources,
+            partners,
         ) else {
             return Err(not_built("R3-split"));
         };

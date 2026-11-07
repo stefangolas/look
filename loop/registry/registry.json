@@ -1974,87 +1974,79 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 900
+      "line": 907
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1075
+      "line": 1095
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1135
+      "line": 1155
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1139
+      "line": 1159
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1215
+      "line": 1235
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1251
+      "line": 1271
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1487
+      "line": 1507
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1497
+      "line": 1517
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1659
+      "line": 1679
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1727
+      "line": 1747
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 1929
+      "line": 1949
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2018
+      "line": 2038
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2034
+      "line": 2054
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2100
+      "line": 2120
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2105
+      "line": 2125
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2116
+      "line": 2136
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2145
+      "line": 2165
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2150
+      "line": 2170
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2158
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2193
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2208
+      "line": 2178
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
@@ -2062,23 +2054,31 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2251
+      "line": 2228
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2621
+      "line": 2233
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2624
+      "line": 2271
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2660
+      "line": 2641
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
-      "line": 2663
+      "line": 2644
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+      "line": 2680
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/face_arrangement.rs",
+      "line": 2683
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
@@ -2134,211 +2134,191 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 1856
+      "line": 1858
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2000
+      "line": 2002
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2003
+      "line": 2005
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2007
+      "line": 2009
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2013
+      "line": 2015
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2070
+      "line": 2072
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2180
+      "line": 2182
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2244
+      "line": 2248
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2329
+      "line": 2334
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2333
+      "line": 2338
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2337
+      "line": 2342
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2350
+      "line": 2355
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2353
+      "line": 2358
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2356
+      "line": 2361
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2465
+      "line": 2472
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2471
+      "line": 2478
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2482
+      "line": 2492
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2488
+      "line": 2498
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2515
+      "line": 2526
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2549
+      "line": 2560
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2640
+      "line": 2660
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 2896
+      "line": 2922
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3033
+      "line": 3077
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3091
+      "line": 3135
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3096
+      "line": 3140
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3416
+      "line": 3462
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3417
+      "line": 3463
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3471
+      "line": 3517
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3474
+      "line": 3520
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3593
+      "line": 3639
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3644
+      "line": 3690
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3698
+      "line": 3744
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3806
+      "line": 3852
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3807
+      "line": 3853
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3818
+      "line": 3864
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3821
+      "line": 3867
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3863
+      "line": 3909
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3898
+      "line": 3944
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3901
+      "line": 3947
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 3919
+      "line": 3965
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4240
+      "line": 4286
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4241
+      "line": 4287
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4252
+      "line": 4298
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4271
+      "line": 4317
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4299
+      "line": 4345
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4302
+      "line": 4348
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4351
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4355
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4388
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4389
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4391
-    },
-    {
-      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4394
+      "line": 4397
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
@@ -2346,47 +2326,67 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4467
+      "line": 4434
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4471
+      "line": 4435
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4543
+      "line": 4437
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4650
+      "line": 4440
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4656
+      "line": 4447
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4662
+      "line": 4513
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4665
+      "line": 4517
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4679
+      "line": 4589
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4729
+      "line": 4696
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4777
+      "line": 4702
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
-      "line": 4827
+      "line": 4708
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+      "line": 4711
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+      "line": 4725
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+      "line": 4775
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+      "line": 4823
+    },
+    {
+      "file": "vendor/truck/truck-shapeops/src/boolean/float_cover.rs",
+      "line": 4873
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/float_trace.rs",
@@ -2478,99 +2478,99 @@
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 1894
+      "line": 1926
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 1897
+      "line": 1929
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2246
+      "line": 2310
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2249
+      "line": 2313
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2277
+      "line": 2341
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2280
+      "line": 2344
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nary.rs",
-      "line": 2955
+      "line": 3019
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 117
+      "line": 128
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 145
+      "line": 156
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 259
+      "line": 274
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 328
+      "line": 349
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 501
+      "line": 553
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 523
+      "line": 575
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 572
+      "line": 624
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 585
+      "line": 637
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 656
+      "line": 708
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 702
+      "line": 754
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 722
+      "line": 774
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 956
+      "line": 1008
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 984
+      "line": 1036
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1241
+      "line": 1293
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1249
+      "line": 1301
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1254
+      "line": 1306
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/nclassify.rs",
-      "line": 1261
+      "line": 1313
     },
     {
       "file": "vendor/truck/truck-shapeops/src/boolean/seed_float.rs",
@@ -4613,6 +4613,12 @@
       "type": "Option < Self >"
     },
     {
+      "geometric": false,
+      "path": "boolean/nary.rs::FragmentGeometry::from_parts_with_sources_and_partners()",
+      "tag": null,
+      "type": "Option < Self >"
+    },
+    {
       "geometric": true,
       "path": "boolean/nary.rs::FragmentGeometry::seed()",
       "tag": "@rep(entity=Seed, form=position, role=derived, from=Seed.position)",
@@ -4662,6 +4668,12 @@
     },
     {
       "geometric": false,
+      "path": "boolean/nary.rs::FragmentGeometry::edge_partners()",
+      "tag": null,
+      "type": "& [Option < usize >]"
+    },
+    {
+      "geometric": false,
       "path": "boolean/nary.rs::FragmentGeometry::edges()",
       "tag": null,
       "type": "Vec < (u64 , u64) >"
@@ -4686,6 +4698,12 @@
     },
     {
       "geometric": false,
+      "path": "boolean/nary.rs::CellSegment::with_partner()",
+      "tag": null,
+      "type": "Self"
+    },
+    {
+      "geometric": false,
       "path": "boolean/nary.rs::CellSegment::from()",
       "tag": null,
       "type": "u64"
@@ -4701,6 +4719,12 @@
       "path": "boolean/nary.rs::CellSegment::source()",
       "tag": null,
       "type": "CellSegmentSource"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nary.rs::CellSegment::partner()",
+      "tag": null,
+      "type": "Option < usize >"
     },
     {
       "geometric": false,
@@ -6401,6 +6425,12 @@
       "type": "(Vec < Vec < GraphEdge > > , usize , usize , usize)"
     },
     {
+      "geometric": false,
+      "path": "boolean/nclassify.rs::partnerless_trace_cells()",
+      "tag": null,
+      "type": "(usize , Option < (u64 , u64) >)"
+    },
+    {
       "geometric": true,
       "path": "boolean/nclassify.rs::leaf_enclosure()",
       "tag": "@rep(entity=Leaf, form=leaf_enclosure, role=authoritative)",
@@ -6625,6 +6655,12 @@
     {
       "geometric": false,
       "path": "boolean/nclassify.rs::tests::fragment()",
+      "tag": null,
+      "type": "Fragment"
+    },
+    {
+      "geometric": false,
+      "path": "boolean/nclassify.rs::tests::fragment_with_partners()",
       "tag": null,
       "type": "Fragment"
     },
@@ -8181,6 +8217,13 @@
           "type": "Vec < CellSegmentSource >"
         },
         {
+          "geometric": false,
+          "name": "partners",
+          "path": "boolean/nary.rs::FragmentGeometry::partners",
+          "tag": null,
+          "type": "Vec < Option < usize > >"
+        },
+        {
           "geometric": true,
           "name": "seed",
           "path": "boolean/nary.rs::FragmentGeometry::seed",
@@ -8213,6 +8256,13 @@
           "path": "boolean/nary.rs::CellSegment::source",
           "tag": null,
           "type": "CellSegmentSource"
+        },
+        {
+          "geometric": false,
+          "name": "partner",
+          "path": "boolean/nary.rs::CellSegment::partner",
+          "tag": null,
+          "type": "Option < usize >"
         }
       ],
       "name": "CellSegment",
@@ -9598,6 +9648,13 @@
           "path": "boolean/float_cover.rs::FaceArc::canonical",
           "tag": "@rep(entity=Arc, form=canonical, role=authoritative)",
           "type": "Vec < [f64 ; 3] >"
+        },
+        {
+          "geometric": false,
+          "name": "partner",
+          "path": "boolean/float_cover.rs::FaceArc::partner",
+          "tag": null,
+          "type": "Option < usize >"
         }
       ],
       "name": "FaceArc",
