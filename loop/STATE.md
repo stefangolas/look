@@ -820,7 +820,7 @@ AMBIG resolution policy - decisions terminate in code, never in packets).
 - **2026-11-05/06 (main):** Merged CORR-1 (694ee1dc, M3 not a correctness measure), V6OPT-1 (054eed06; cut
   368 s -> 26 s, quick), RENDER-1 (b3ae9dbf, first render, -0.31% vs OCC), RIMBEAD-1 (cccd98f4, rim bead skin
   R3 -> R4), HEADREST-1 (19 -> 3 refused cells, row stays R3), filter_continue rule (eb2b7909), SWEEP-1 tool
-  (ab5be797). Tier 1: 18 construct (cut, 15 bodies alone, sill_trimmed, row dup), 8 refuse, 19 time out at
+  (ab5be797). Tier 1: 18 construct (the cut twice, as `f1/monocoque` and `f1/ladder/00_cut`; 15 bodies alone; sill_trimmed), 8 refuse, 19 time out at
   120 s (all 17 ladder rungs and 2 engine-cover rows). Written: REC-2, PERF-0, SEEDFLOAT-1. Harness:
   verify_queue.py, busy_check.py, private verify TEMP, lint MEASUREMENT_ROUTE and TIMING_QUIET. Outcome check:
   one row moved a stage; full row not attempted to completion. Next: HANDOFF section.
