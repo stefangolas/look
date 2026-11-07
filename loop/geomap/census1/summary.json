@@ -1,0 +1,147 @@
+{
+  "notes": {
+    "arc_measurement": "the independent per-face trace runs on every row that reaches the R3 identity verdict or R4; on a cover-completeness refusal the trace is skipped under the 2 h budget and arc_count/arc_touches_cell are unmeasured (0/false), with the witness failure_kinds and the pair-contact columns carrying the classification",
+    "cover_whole_requires": "no certified contact, no arc, and a unanimous (+ or -) point answer",
+    "ray": "independent fan-triangle cast along +x,+y,+z against every other leaf; boundary -> ?",
+    "sample": "face vertex centroid (excluded cells carry no cell_seed)",
+    "seed_answer_independent": "not_measured; nary_conflict_census exposes one conflict site, not a seeded rerun"
+  },
+  "packet": "CENSUS-1",
+  "reconciliation": {
+    "engine_cover_core_cells": 117,
+    "engine_cover_sheets_cells": 2,
+    "headrest_shoulder_skin_cells": 3,
+    "ladder_02_rim_bead_unpaired": 112,
+    "mono_downstream_wb_upper_aft_cells": 18,
+    "track_rod_left_cells": 1
+  },
+  "rows": {
+    "f1/engine_cover_core": {
+      "cells": 117,
+      "cycles": 0,
+      "dispositions": {
+        "contact_search": 15,
+        "need_arc": 102
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    },
+    "f1/engine_cover_sheets": {
+      "cells": 2,
+      "cycles": 0,
+      "dispositions": {
+        "contact_search": 2
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    },
+    "f1/grown/blister_skin": {
+      "cells": 0,
+      "cycles": 0,
+      "dispositions": {},
+      "stage": "constructed",
+      "unpaired": 0
+    },
+    "f1/grown/headrest_shoulder_skin": {
+      "cells": 3,
+      "cycles": 0,
+      "dispositions": {
+        "need_arc": 3
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    },
+    "f1/grown/rim_bead_skin": {
+      "cells": 0,
+      "cycles": 1,
+      "dispositions": {},
+      "stage": "R4-classify",
+      "unpaired": 0
+    },
+    "f1/ladder/01_blister": {
+      "cells": 0,
+      "cycles": 0,
+      "dispositions": {},
+      "stage": "R4-classify",
+      "unpaired": 0
+    },
+    "f1/ladder/02_rim_bead": {
+      "cells": 0,
+      "cycles": 0,
+      "dispositions": {},
+      "stage": "R3-split",
+      "unpaired": 112
+    },
+    "f1/ladder/07_wb_upper_aft": {
+      "cells": 24,
+      "cycles": 0,
+      "dispositions": {
+        "contact_search": 4,
+        "cover_whole": 14,
+        "need_arc": 6
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    },
+    "f1/ladder/09_wb_lower_fwd": {
+      "cells": 45,
+      "cycles": 0,
+      "dispositions": {
+        "contact_search": 8,
+        "cover_whole": 28,
+        "need_arc": 9
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    },
+    "f1/ladder/15_hoop": {
+      "cells": 70,
+      "cycles": 0,
+      "dispositions": {
+        "contact_search": 8,
+        "cover_whole": 28,
+        "need_arc": 34
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    },
+    "f1/loft_cut_pair": {
+      "cells": 272,
+      "cycles": 0,
+      "dispositions": {
+        "cover_whole": 272
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    },
+    "f1/mono_downstream/wb_upper_aft": {
+      "cells": 18,
+      "cycles": 0,
+      "dispositions": {
+        "cover_whole": 18
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    },
+    "f1/track_rod_left": {
+      "cells": 1,
+      "cycles": 0,
+      "dispositions": {
+        "need_arc": 1
+      },
+      "stage": "R3-split",
+      "unpaired": 0
+    }
+  },
+  "schema": "census1/1",
+  "totals": {
+    "cells": 552,
+    "cycles": 1,
+    "dispositions": {
+      "contact_search": 37,
+      "cover_whole": 360,
+      "need_arc": 155
+    },
+    "unpaired": 112
+  }
+}
