@@ -368,14 +368,16 @@ the mono line until the owner answers.
 
 ### What is running when this was written, all detached (a dead session doesn't stop them)
 
-- **SEEDFLOAT-1's full verify** in slot 10 (`loop/verify_queue.py`; base ab5be797; log
+- **SWEEP-1 tier 2** (pid 38424), started 20:44 on 11-06: 20 min per row, 2 jobs, the 19 rows that timed out.
+  Up to about 3 h. Log `loop/geomap/sweep/t0_tier2.log`; results `loop/geomap/sweep/t0/`. **Do not reset or
+  clean slot 9 until tiers finish:** the test binary
+  `loop/slots/9/target/quick/deps/sweep_row-81e730a705f64599.exe` is there and reads fixtures from slot 9's
+  worktree. Run it with Python's and LLVM-MinGW's bin on PATH.
+- **SEEDFLOAT-1's full verify** in slot 10 starts automatically when tier 2's process exits, so they don't
+  contend (`loop/verify_queue.py`; base ab5be797; head after two mechanical amendments; log
   `loop/verify_queue.log`; output `loop/slots/10/verify_queue_SEEDFLOAT-1.log`; verdict
-  `loop/slots/10/VERDICT.json`).
-- **SWEEP-1 tier 2** starts automatically when that verify's queue process exits: 20 min per row,
-  2 jobs, rows that timed out only. Log `loop/geomap/sweep/t0_tier2.log`; results
-  `loop/geomap/sweep/t0/`. **Do not reset or clean slot 9 until tiers finish:** the test binary
-  `loop/slots/9/target/quick/deps/sweep_row-81e730a705f64599.exe` is there and reads fixtures from
-  slot 9's worktree. Run it with Python's and LLVM-MinGW's bin on PATH.
+  `loop/slots/10/VERDICT.json`). Earlier attempts failed only on rustfmt and clippy. Its tests have not
+  been re-run by a verify since those amendments.
 
 ### Do first, in order
 
@@ -398,8 +400,8 @@ the mono line until the owner answers.
 |---|---|
 | V6OPT-1, RENDER-1, CORR-1, RIMBEAD-1, HEADREST-1, EC-1, G-6, WIT-1, GM-2B | **merged** |
 | filter_continue rule in R2-silent-loss | **merged**, 19 sites baselined; a bool computed above the `if` (`float_trace.rs:1293 close_to_existing`) is still missed |
-| SEEDFLOAT-1 | worker done (3c657edc), verify running |
-| SWEEP-1 tool | **merged**; tier 1 done, tier 2 chained, tier 3 (1 h, overnight) not started |
+| SEEDFLOAT-1 | worker done (3c657edc) + 2 mechanical amendments; full verify queued behind tier 2 |
+| SWEEP-1 tool | **merged**; tier 1 done and committed; tier 2 running; tier 3 (1 h, overnight) not started |
 | REC-1 | done on `packet/REC-1` (slot 4), held on purpose: 75 MB of fixtures in git. Merge once, with REC-2 |
 | REC-2 | written, READY: re-record all 37 rows with `LOOK_REALIZE=1`, re-probe at 3600 s. Decides recorder work. Run from REC-1's branch after merging integration |
 | PERF-0 | written, READY; needs a quiet machine (use `loop/scripts/busy_check.py`). OCC script ready: `loop/scripts/occ_cut_timing.py` |
